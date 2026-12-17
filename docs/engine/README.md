@@ -19,7 +19,7 @@ The input is JSON. The folder holds `manifest.json`, `netlist.json`, `diagnostic
 | `packages/socs/microchip` | `orbe-microchip` | The ATmega328P around `orbe-avr`, and its bridge on `orbe-mcu`. `orbe-engine` runs it for each `atmega328p` part. |
 | `packages/socs/espressif` | `orbe-espressif` | The ESP32-S3 around `orbe-xtensa`: both cores in one time order, its memories, its peripherals and its boot path, from the captured state in `src/s3/boot/state.txt`, and its bridge on `orbe-mcu`. `orbe-engine` runs it for each `esp32s3` part. [esp32s3.md](esp32s3.md) says what it models. |
 
-`packages/engine/tests/circuits` holds the netlists the tests and checks run, each with its blobs and references. `packages/engine/tests/firmware` holds their firmware sources and images. `packages/engine/scripts` holds the scripts that rebuild that firmware and check run folders apart from the engine.
+`packages/engine/tests/circuits` holds the netlists the tests and checks run, each with its blobs and references. `packages/engine/tests/pack` holds the hard-case pack, circuits where a simpler model could get a verdict wrong, each naming its source. Its [README](../../packages/engine/tests/pack/README.md) says how to add a case. `packages/engine/tests/firmware` holds their firmware sources and images. `packages/engine/scripts` holds the scripts that rebuild that firmware and check run folders apart from the engine.
 
 ## Local test CA
 
@@ -84,6 +84,21 @@ diff -u /tmp/engine-before /tmp/engine-after
 `--time` adds a `time circuits/<name> <milliseconds>` line for each circuit after the hashes. The number is the median wall time of five runs. It also runs every Block's 2 s netlist three times and prints simulated seconds per wall second. The median is the middle run. Each Block has a floor in `scripts/block-speed-floors`, and the script exits 1 when a median is more than 20% below its floor. Those extra runs happen only with `--time`. Leave `--time` off when you diff two manifests. The timing waits until the 1-minute load is at most 2.
 
 The runs go through `orbe-run`. `RUNNER` selects the binary `scripts/run-hashes.sh` runs. When `RUNNER` is unset, the script builds release `orbe-run`.
+
+## Comparing a branch
+
+`scripts/compare-runs.sh` runs every Block and every case of the hard-case pack on a base commit and on the working tree, and compares each pair of run folders with `packages/engine/scripts/compare_runs.py`. [run-folder.md](run-folder.md#comparing-two-runs) says what that tool counts as a verdict, a time and a reading.
+
+The base defaults to the merge base of `origin/main` and `HEAD`, and `--base <ref>` names another. `scripts/main-baseline.sh` builds the base once per machine and keeps its release `orbe-run` and the netlist each Block's scene resolved to there, so the base side runs that commit's scenes and parts. The working tree's side runs its own. A Block runs its first 2 s, as in the run manifest. A pack case runs to its own stop, from the working tree's netlist on both sides.
+
+```sh
+git fetch origin main
+scripts/compare-runs.sh                                  # every Block and pack case, about ten minutes
+scripts/compare-runs.sh nano-button-led pack/hb-20k-fast # only these
+scripts/compare-runs.sh --warnings                       # also list each run's warnings
+```
+
+The run folders stay in `.scratch/compare/base` and `.scratch/compare/branch`, or under `--out <dir>`, so `compare_runs.py` can compare them again with other options. It exits 0 when every verdict is the same, 1 when one changed, and 2 when it cannot read a run in full, as [run-folder.md](run-folder.md#comparing-two-runs) says.
 
 ## Check
 

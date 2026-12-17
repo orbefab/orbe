@@ -1,0 +1,8 @@
+{
+  "covers": "A PMOS and NMOS half bridge on 12 V into 4.8 ohm at 20 kHz, 10 ohm gate resistors. The low side turns on 200 ns before the high side turns off, and off 200 ns after it turns on, so both conduct at once twice a period. Shoot-through is a check orbe never skips.",
+  "source": {
+    "kind": "written",
+    "says": "Written for the switch-shortcut tests as a motor bridge built from discrete MOSFETs, switching at 20 kHz, the rate motor drivers use to stay above hearing."
+  },
+  "warnings": []
+}

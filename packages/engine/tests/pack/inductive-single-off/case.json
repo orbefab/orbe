@@ -1,0 +1,15 @@
+{
+  "covers": "An NMOS holding a 1 mH, 10 ohm coil on 12 V turns off once, at 1 ms, with nothing across the coil. The drain rings far outside the rails, and full physics warns that the body diode, which the model leaves out, would conduct.",
+  "source": {
+    "kind": "written",
+    "says": "Written for the switch-shortcut tests as a coil switched off by a MOSFET with no flyback diode."
+  },
+  "warnings": [
+    {
+      "code": "mosfet.body_diode",
+      "refs": [
+        "#q1"
+      ]
+    }
+  ]
+}
