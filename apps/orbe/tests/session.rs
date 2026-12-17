@@ -137,6 +137,182 @@ fn a_live_read_gives_the_engine_value_pressed_at_50ms_and_read_at_100ms() {
     runtime.orbe(dir.path(), &["close"]).ok();
 }
 
+/// Only the word right after `contains` is text. A needle `contains` leaves each flag after it
+/// a flag, and a lone `--` ends `step`'s own `--until` and `--timeout` too.
+#[test]
+fn a_needle_contains_leaves_the_flags_after_it_flags() {
+    let dir = project("open\n");
+    let runtime = Runtime::new();
+    runtime.orbe(dir.path(), &["open", "--session", "cc"]).ok();
+    let run = |args: &[&str]| runtime.orbe(dir.path(), args);
+    let json = run(&[
+        "expect",
+        "--session",
+        "cc",
+        "serial",
+        "contains",
+        "contains",
+        "--json",
+    ]);
+    assert_eq!(json.code, 1, "{}{}", json.stdout, json.stderr);
+    let envelope = json.json();
+    assert_eq!(envelope["error"]["code"], "expect_failed", "{envelope}");
+    assert_eq!(
+        envelope["data"]["expected"], "serial contains \"contains\"",
+        "{envelope}"
+    );
+    let text = run(&[
+        "expect",
+        "serial",
+        "contains",
+        "contains",
+        "--session",
+        "cc",
+    ]);
+    assert_eq!(text.code, 1, "{}{}", text.stdout, text.stderr);
+    assert!(
+        format!("{}{}", text.stdout, text.stderr)
+            .contains("error[expect_failed]: expected serial contains \"contains\""),
+        "{}{}",
+        text.stdout,
+        text.stderr
+    );
+    for help in ["--help", "-h"] {
+        let run = run(&[
+            "expect",
+            "--session",
+            "cc",
+            "serial",
+            "contains",
+            "contains",
+            help,
+        ]);
+        assert_eq!(run.code, 0, "{help}: {}{}", run.stdout, run.stderr);
+        assert!(run.stdout.contains("Usage: orbe expect"), "{}", run.stdout);
+    }
+    let until = run(&[
+        "step",
+        "--session",
+        "cc",
+        "--until",
+        "serial",
+        "contains",
+        "contains",
+        "--timeout",
+        "1ms",
+        "--json",
+    ]);
+    assert_eq!(until.code, 1, "{}{}", until.stdout, until.stderr);
+    let envelope = until.json();
+    assert_eq!(envelope["error"]["code"], "until_timeout", "{envelope}");
+    assert_eq!(
+        envelope["data"]["check"]["expected"], "serial contains \"contains\"",
+        "{envelope}"
+    );
+    // After a lone `--`, `--timeout` and `--until` are words of the condition, never `step`'s.
+    let after = run(&[
+        "step",
+        "--session",
+        "cc",
+        "--until",
+        "serial",
+        "contains",
+        "foo",
+        "--",
+        "--timeout",
+        "1ms",
+    ]);
+    assert_eq!(after.code, 2, "{}{}", after.stdout, after.stderr);
+    assert!(
+        after.stderr.contains("is not a condition"),
+        "{}",
+        after.stderr
+    );
+    let before = run(&[
+        "step",
+        "--session",
+        "cc",
+        "--",
+        "--until",
+        "serial",
+        "contains",
+        "foo",
+        "--timeout",
+        "1ms",
+    ]);
+    assert_eq!(before.code, 2, "{}{}", before.stdout, before.stderr);
+    assert!(
+        before.stderr.contains("takes a duration"),
+        "{}",
+        before.stderr
+    );
+    runtime.orbe(dir.path(), &["close", "--session", "cc"]).ok();
+}
+
+/// An LCD line's text is text, so a word there that starts with `-` is what the line holds, and
+/// a flag after that text is a flag.
+#[test]
+fn an_lcd_line_s_text_is_never_a_flag() {
+    let dir = tempfile::tempdir().unwrap();
+    common::copy_dir(&common::repo().join("blocks/nano-lcd1602"), dir.path());
+    fs::remove_file(dir.path().join("block.jsonc")).unwrap();
+    common::link_parts(dir.path());
+    let runtime = Runtime::new();
+    runtime.orbe(dir.path(), &["open", "--session", "lcd"]).ok();
+    let run = |args: &[&str]| runtime.orbe(dir.path(), args);
+    for text in ["--json", "--help", "-h"] {
+        let run = run(&["expect", "--session", "lcd", "@lcd.text", "line", "0", text]);
+        assert_eq!(run.code, 1, "{text}: {}{}", run.stdout, run.stderr);
+        let both = format!("{}{}", run.stdout, run.stderr);
+        assert!(
+            both.contains(&format!(
+                "error[expect_failed]: expected @lcd.text line 0 \"{text}\""
+            )),
+            "{text}: {both}"
+        );
+    }
+    let json = run(&[
+        "expect",
+        "--session",
+        "lcd",
+        "@lcd.text",
+        "line",
+        "0",
+        "hi",
+        "--json",
+    ]);
+    assert_eq!(json.code, 1, "{}{}", json.stdout, json.stderr);
+    assert_eq!(
+        json.json()["data"]["expected"],
+        "@lcd.text line 0 \"hi\"",
+        "{}",
+        json.stdout
+    );
+    let until = run(&[
+        "step",
+        "--session",
+        "lcd",
+        "--until",
+        "@lcd.text",
+        "line",
+        "0",
+        "--timeout=5s",
+        "--timeout",
+        "1ms",
+        "--json",
+    ]);
+    assert_eq!(until.code, 1, "{}{}", until.stdout, until.stderr);
+    let envelope = until.json();
+    assert_eq!(envelope["error"]["code"], "until_timeout", "{envelope}");
+    assert_eq!(
+        envelope["data"]["check"]["expected"], "@lcd.text line 0 \"--timeout=5s\"",
+        "{envelope}"
+    );
+    runtime
+        .orbe(dir.path(), &["close", "--session", "lcd"])
+        .ok();
+}
+
 #[test]
 fn a_command_with_no_session_says_which_open_to_run() {
     let dir = project("open\n");

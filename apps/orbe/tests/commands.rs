@@ -393,10 +393,10 @@ fn a_flag_on_a_test_line_is_a_usage_error_except_as_serial_text() {
         let envelope: serde_json::Value = serde_json::from_str(&run.stdout).unwrap();
         assert_eq!(envelope["error"]["code"], "usage", "{args:?}: {envelope}");
     }
-    // A topic and a `set` value are text too.
+    // A topic `get network.mqtt.retained` needs and a `set` value are text too.
     for args in [
-        &["get", "network.mqtt", "--json"][..],
-        &["get", "network.mqtt", "--help"],
+        &["get", "network.mqtt.retained", "--json"][..],
+        &["get", "network.mqtt.retained", "--help"],
         &["set", "@led1", "--json"],
         &["set", "@led1", "--help"],
     ] {
@@ -408,6 +408,13 @@ fn a_flag_on_a_test_line_is_a_usage_error_except_as_serial_text() {
         );
         assert!(both.contains("error["), "{args:?}: {both}");
     }
+    // `get network.mqtt` reads the whole broker without a topic, so a flag after it is a flag.
+    let whole = runtime.orbe(dir, &["get", "network.mqtt", "--json"]);
+    let envelope: serde_json::Value = serde_json::from_str(&whole.stdout).unwrap();
+    assert_eq!(envelope["ok"], false, "{envelope}");
+    let help = runtime.orbe(dir, &["get", "network.mqtt", "--help"]);
+    assert_eq!(help.code, 0, "{}{}", help.stdout, help.stderr);
+    assert!(help.stdout.contains("Usage: orbe get"), "{}", help.stdout);
     runtime.orbe(dir, &["close"]).ok();
     fs::write(
         dir.join("tests/text.test"),

@@ -357,9 +357,11 @@ fn parse_set(args: &[String]) -> Result<Command, String> {
 }
 
 /// Whether the word that follows `operands` in a `name` command is text the command reads as it
-/// is, so a word there that starts with `-` is never a flag. These are the text after
-/// `contains`, an MQTT topic and payload, and the value `set` takes. `step`'s operands start
-/// with `--until`.
+/// is, so a word there that starts with `-` is never a flag. These are the one word right after
+/// `contains`, an LCD line's text, an MQTT topic and payload, and the value `set` takes. Each is
+/// a word the command needs, so a flag never stands there. `get network.mqtt` reads the whole
+/// broker without a topic, so a word after it that starts with `-` is a flag. `step`'s operands
+/// start with `--until`.
 pub fn takes_text(name: &str, operands: &[&str]) -> bool {
     match name {
         "set" => match operands {
@@ -367,19 +369,21 @@ pub fn takes_text(name: &str, operands: &[&str]) -> bool {
             [name, _] => PUBLISH.contains(name),
             _ => false,
         },
-        "get" => matches!(operands, ["network.mqtt" | "network.mqtt.retained"]),
+        "get" => operands == ["network.mqtt.retained"],
         "expect" => condition_takes_text(operands),
         "step" => matches!(operands, ["--until", rest @ ..] if condition_takes_text(rest)),
         _ => false,
     }
 }
 
-/// [`takes_text`] for the words of a condition.
+/// [`takes_text`] for the words of a condition, as [`Condition::parse`] reads them. The word
+/// after `contains` is text only right after the subject's `contains`, so in `serial contains
+/// contains --json` the second `contains` is the text and `--json` a flag.
 fn condition_takes_text(words: &[&str]) -> bool {
     matches!(
         words,
-        [.., "contains"] | ["network.mqtt"] | ["network.mqtt", _]
-    )
+        [_, "contains"] | ["network.mqtt"] | ["network.mqtt", _] | ["network.mqtt", _, "contains"]
+    ) || matches!(words, [r, "line", _] if r.starts_with('@'))
 }
 
 /// The `set` paths that publish, each followed by a topic and a payload.

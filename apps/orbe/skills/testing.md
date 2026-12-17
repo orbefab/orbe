@@ -80,7 +80,7 @@ A command sent while a `step` runs waits for it. Ctrl-C during a long `step` sto
 
 With `--json`, a command prints `{"ok": true, "data": {...}}` or `{"ok": false, "error": {"code", "message", "hint"}}`. A live command adds `session`, `t_ps` in picoseconds, and `state`, which is `paused`, `playing`, `stopped`, `faulted` or `closed`. A failed `check` or `open` lists each finding in `data.diagnostics`.
 
-A flag such as `--json` counts wherever the command reads no text. A word where it reads text is that text, even one that starts with `-`. That is the text after `contains`, an MQTT topic and payload, and a `set` value. So `orbe expect serial contains --json` looks for `--json`, and `orbe expect serial contains -- --json` looks for `--` and prints JSON. A lone `--` anywhere else ends the flags. Flags before the command's first word always stay flags.
+A flag such as `--json` counts wherever the command reads no text. A word where it reads text is that text, even one that starts with `-`. That is the one word right after `contains`, an LCD line's text, an MQTT topic and payload a command needs, and a `set` value. So `orbe expect serial contains --json` looks for `--json`, `orbe expect serial contains -- --json` looks for `--` and prints JSON, and `orbe expect serial contains contains --json` looks for `contains` and prints JSON. `orbe get network.mqtt` reads the whole broker without a topic, so a flag after it is a flag. Put a topic that starts with `-` after `--`. A lone `--` anywhere else ends the flags, `step`'s `--until` and `--timeout` too. Flags before the command's first word always stay flags.
 
 ## The page
 

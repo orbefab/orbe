@@ -205,6 +205,65 @@ fn the_last_and_the_retained_payload_are_two_readings_of_the_same_shape() {
     runtime.orbe(&root, &["close"]).ok();
 }
 
+/// `get network.mqtt` with no topic reads the whole broker, so a flag after it is a flag, as
+/// `--session`, `--session=`, `--json` and `-h` are. A topic that starts with `-` goes after
+/// `--`. Only the word right after `contains` is text, so a needle `contains` leaves `--json`
+/// after it a flag.
+#[test]
+fn flags_after_get_network_mqtt_and_a_needle_contains_are_flags() {
+    let runtime = Runtime::new();
+    let dir = relay("open\nexpect no diagnostics\n");
+    let root = dir.path().join("blocks").join(RELAY);
+    runtime.orbe(&root, &["open", "--session", "mq"]).ok();
+    for args in [
+        &["get", "network.mqtt", "--session", "mq"][..],
+        &["get", "network.mqtt", "--session=mq"],
+    ] {
+        let run = runtime.orbe(&root, args).ok();
+        assert!(
+            run.stdout.starts_with("broker mqtt.orbe.test; "),
+            "{args:?}: {}",
+            run.stdout
+        );
+    }
+    let json = runtime
+        .orbe(&root, &["get", "network.mqtt", "--json", "--session", "mq"])
+        .ok()
+        .json();
+    assert_eq!(json["data"]["path"], "network.mqtt", "{json}");
+    assert_eq!(json["data"]["value"]["host"], "mqtt.orbe.test", "{json}");
+    let help = runtime.orbe(&root, &["get", "network.mqtt", "-h"]).ok();
+    assert!(help.stdout.contains("Usage: orbe get"), "{}", help.stdout);
+    let dashed = runtime
+        .orbe(
+            &root,
+            &["get", "--session", "mq", "network.mqtt", "--", "-t"],
+        )
+        .ok();
+    assert_eq!(dashed.stdout, "(none)\n");
+    let needle = runtime.orbe(
+        &root,
+        &[
+            "expect",
+            "--session",
+            "mq",
+            "network.mqtt",
+            "t1",
+            "contains",
+            "contains",
+            "--json",
+        ],
+    );
+    assert_eq!(needle.code, 1, "{}{}", needle.stdout, needle.stderr);
+    let envelope = needle.json();
+    assert_eq!(envelope["error"]["code"], "expect_failed", "{envelope}");
+    assert_eq!(
+        envelope["data"]["expected"], "network.mqtt \"t1\" contains \"contains\"",
+        "{envelope}"
+    );
+    runtime.orbe(&root, &["close", "--session", "mq"]).ok();
+}
+
 /// `step` marks a retained publish, and lists an empty payload with no trailing space.
 #[test]
 fn step_marks_a_retained_publish_and_ends_an_empty_payload_at_the_topic() {

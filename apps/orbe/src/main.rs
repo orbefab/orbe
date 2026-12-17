@@ -378,9 +378,9 @@ pub(crate) enum Word {
 }
 
 /// Reads a live command's words, `args` after its name, with one rule. A word that starts with
-/// `-` is a flag, wherever it stands, except where the command reads text. That is the text
-/// after `contains`, an MQTT topic and payload, and a `set` value, which
-/// [`orbe_session::takes_text`] names. There a word is the command's own, so
+/// `-` is a flag, wherever it stands, except where the command reads text. That is the word
+/// right after `contains`, an LCD line's text, an MQTT topic and payload, and a `set` value,
+/// which [`orbe_session::takes_text`] names. There a word is the command's own, so
 /// `orbe expect serial contains --json` looks for the text `--json`. A lone `--` outside text
 /// ends the flags, and every word after it is the command's own. `step` reads `--until` as its
 /// first word and takes `--timeout` with a value.
@@ -422,10 +422,11 @@ pub(crate) fn live_words(name: &str, args: &[String]) -> Vec<Word> {
 #[cfg(any(unix, test))]
 pub(crate) type Flags<'a> = Vec<(&'a str, Option<&'a str>)>;
 
-/// A live command's words, and its [`Flags`], as [`live_words`] reads them. `open` keeps a
-/// `--` that ends the flags, since it reads it. A flag the command does not share stays among
-/// its words, where its parser names it. `step` reads its `--timeout` last, so the flag moves
-/// after the condition.
+/// A live command's words, and its [`Flags`], as [`live_words`] reads them. `open` and `step`
+/// keep a `--` that ends the flags, since their parsers read words that start with `-`. So
+/// `step` never reads `--until` or `--timeout` after it as its own. A flag the command does not
+/// share stays among its words, where its parser names it. `step` reads its `--timeout` last, so
+/// the flag moves after the condition.
 #[cfg(any(unix, test))]
 pub(crate) fn split_live<'a>(name: &str, args: &'a [String]) -> (Vec<String>, Flags<'a>) {
     let shared = |flag: &str| match flag {
@@ -442,7 +443,7 @@ pub(crate) fn split_live<'a>(name: &str, args: &'a [String]) -> (Vec<String>, Fl
             .map(|(value, _)| value.as_str());
         match word {
             Word::Operand => words.push(arg.clone()),
-            Word::End if name == "open" => words.push(arg.clone()),
+            Word::End if name == "open" || name == "step" => words.push(arg.clone()),
             Word::End | Word::Value => {}
             Word::Flag if shared(arg) => flags.push((arg.as_str(), value)),
             Word::Flag
@@ -1636,7 +1637,7 @@ fn print_json(value: &Value) {
 mod tests {
     use std::ffi::OsString;
 
-    use super::{Word, flag_before_command, flag_words, live_words};
+    use super::{Word, flag_before_command, flag_words, live_words, split_live};
 
     fn words(line: &str) -> Vec<String> {
         line.split(' ').map(String::from).collect()
@@ -1686,8 +1687,43 @@ mod tests {
             ("set", "@btn1 --help", &[]),
             ("set", "@btn1 --", &[]),
             ("set", "light 50 --json", &["--json"]),
-            ("get", "network.mqtt --json", &[]),
-            ("get", "network.mqtt --help", &[]),
+            // `get network.mqtt` reads the whole broker without a topic, so flags follow it.
+            ("get", "network.mqtt --json", &["--json"]),
+            ("get", "network.mqtt --help", &["--help"]),
+            ("get", "network.mqtt -h", &["-h"]),
+            ("get", "network.mqtt --session=mq", &["--session=mq"]),
+            (
+                "get",
+                "network.mqtt --json --session mq",
+                &["--json", "--session"],
+            ),
+            ("get", "network.mqtt -- --json", &[]),
+            ("get", "network.mqtt.retained --json --json", &["--json"]),
+            // Only the word right after `contains` is text.
+            ("expect", "serial contains contains --json", &["--json"]),
+            (
+                "expect",
+                "serial contains contains --session bme",
+                &["--session"],
+            ),
+            ("expect", "serial contains contains --help", &["--help"]),
+            ("expect", "serial contains contains -h", &["-h"]),
+            (
+                "expect",
+                "network.mqtt t1 contains contains --json",
+                &["--json"],
+            ),
+            (
+                "step",
+                "--until serial contains contains --timeout 1ms --json",
+                &["--timeout", "--json"],
+            ),
+            // An LCD line's text is text.
+            ("expect", "@lcd.text line 0 --json", &[]),
+            ("expect", "@lcd.text line 0 --help", &[]),
+            ("expect", "@lcd.text line 0 -h", &[]),
+            ("expect", "@lcd.text line 0 hi --json", &["--json"]),
+            ("step", "--until @lcd.text line 0 --timeout=5s", &[]),
             ("get", "network --json", &["--json"]),
             ("get", "@led1 --help", &["--help"]),
             ("step", "--until serial contains --timeout=5s", &[]),
@@ -1708,6 +1744,53 @@ mod tests {
             live_words("open", &words("--json -- --headed")),
             [Word::Flag, Word::End, Word::Operand]
         );
+    }
+
+    /// `step` keeps a `--` that ends the flags, so words after it are never its `--until` or
+    /// `--timeout`, and a `--` that is text stays text.
+    #[test]
+    fn a_lone_dash_dash_ends_steps_own_flags() {
+        let split = |name: &str, line: &str| {
+            let args = words(line);
+            let (words, flags) = split_live(name, &args);
+            let flags: Vec<String> = flags.iter().map(|(flag, _)| flag.to_string()).collect();
+            (words.join(" "), flags)
+        };
+        assert_eq!(
+            split("step", "--until serial contains foo -- --timeout 1ms"),
+            (
+                "--until serial contains foo -- --timeout 1ms".into(),
+                vec![]
+            )
+        );
+        assert_eq!(
+            split("step", "-- --until serial contains foo --timeout 1ms"),
+            (
+                "-- --until serial contains foo --timeout 1ms".into(),
+                vec![]
+            )
+        );
+        assert_eq!(
+            split("step", "--until serial contains -- --timeout 1ms --json"),
+            (
+                "--until serial contains -- --timeout 1ms".into(),
+                vec!["--json".into()]
+            )
+        );
+        assert_eq!(split("expect", "-- --json"), ("--json".into(), vec![]));
+        let parse = |line: &str| {
+            let args = words(line);
+            let (words, _) = split_live("step", &args);
+            orbe_session::spec("step")
+                .unwrap()
+                .command(&words, std::path::Path::new("."))
+        };
+        let error = parse("--until serial contains foo -- --timeout 1ms").unwrap_err();
+        assert!(error.contains("is not a condition"), "{error}");
+        let error = parse("-- --until serial contains foo --timeout 1ms").unwrap_err();
+        assert!(error.contains("takes a duration"), "{error}");
+        assert!(parse("--until serial contains -- --timeout 1ms").is_ok());
+        assert!(parse("--until serial contains contains --timeout 1ms").is_ok());
     }
 
     /// A flag before a live command lands right after its name, so it is never an operand.
