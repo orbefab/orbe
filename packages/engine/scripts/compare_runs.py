@@ -24,6 +24,7 @@ import csv
 import io
 import json
 import math
+import os
 import re
 import sys
 from array import array
@@ -32,9 +33,6 @@ from pathlib import Path
 RUN_FILES = ("manifest.json", "diagnostics.json", "observations.json", "traces")
 # The files `orbe-run run` writes for every netlist, rejected or not.
 ENGINE_FILES = ("manifest.json", "diagnostics.json", "observations.json")
-# Files of traces/ that carry analog readings or the logic levels. Every other file there
-# is compared as a table, as network rows, or byte for byte.
-ANALOG_FILES = {"index.json", "time.u64", "analog.f64", "envelope.f64"}
 # Columns that name who sent a row. Rows are compared in order within each sender, since
 # a time that moves can reorder two senders' rows in the file.
 SENDER_COLUMNS = ("part", "usart", "pin")
@@ -56,7 +54,74 @@ def need(ok, path, what):
 
 
 def is_run(path):
-    return any((path / name).exists() for name in RUN_FILES)
+    # A link that leads nowhere still marks a run, so the run names it as unreadable.
+    return any((path / name).exists() or (path / name).is_symlink() for name in RUN_FILES)
+
+
+def follow(path, ancestors, inside=None):
+    """`path`'s real path, and whether it is a folder. A link that leads nowhere or round in
+    a circle, a folder that holds itself, and with `inside` a link that leaves that folder are
+    each unreadable. `ancestors` holds the real path of each folder above `path`."""
+    try:
+        real = Path(os.path.realpath(path, strict=True))
+    except OSError as error:
+        raise Unreadable(f"{path} links to nothing it can read ({error.strerror})") from error
+    if inside is not None and real != inside and inside not in real.parents:
+        raise Unreadable(f"{path} links to {real}, outside the run folder")
+    if real.is_dir():
+        need(real not in ancestors, path, "links back to a folder that holds it")
+        return real, True
+    need(real.is_file(), path, "is neither a file nor a folder")
+    return real, False
+
+
+def children(folder):
+    try:
+        return sorted(folder.iterdir())
+    except OSError as error:
+        raise Unreadable(f"{folder}: {error}") from error
+
+
+def run_files(root):
+    """Each file of a run folder the tool reads, relative to it. That is `manifest.json`,
+    `diagnostics.json` and `observations.json`, and every file under `traces/`, through any
+    link that stays inside the folder."""
+    inside = Path(os.path.realpath(root))
+    out = []
+
+    def visit(folder, prefix, ancestors):
+        for path in children(folder):
+            name = prefix + path.name
+            if not prefix and path.name not in RUN_FILES:
+                continue
+            real, is_folder = follow(path, ancestors, inside)
+            if not prefix:
+                need(is_folder == (path.name == "traces"), path, "is a folder" if is_folder else "is not a folder")
+            if is_folder:
+                visit(path, name + "/", ancestors | {real})
+            else:
+                out.append(name)
+
+    visit(root, "", {inside})
+    return sorted(out)
+
+
+def runs_under(root):
+    """Each run folder under `root`, following every link."""
+    out = []
+
+    def visit(folder, ancestors):
+        for path in children(folder):
+            real, is_folder = follow(path, ancestors)
+            if not is_folder:
+                continue
+            if is_run(path):
+                out.append(path)
+            else:
+                visit(path, ancestors | {real})
+
+    visit(root, {Path(os.path.realpath(root))})
+    return out
 
 
 def is_int(value):
@@ -74,11 +139,27 @@ def read_text(path):
         raise Unreadable(f"{path}: {error}") from error
 
 
+def finite_float(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(f"{text} is not a finite number")
+    return value
+
+
+def no_constant(name):
+    raise ValueError(f"{name} is not a number JSON allows")
+
+
+def parse_json(text):
+    """JSON text, where NaN, Infinity and a number too large for a float are errors."""
+    return json.loads(text, parse_float=finite_float, parse_constant=no_constant)
+
+
 def read_json(path):
     text = read_text(path)
     need(text.strip(), path, "is empty")
     try:
-        return json.loads(text)
+        return parse_json(text)
     except ValueError as error:
         raise Unreadable(f"{path}: {error}") from error
 
@@ -112,15 +193,14 @@ class Run:
         self.path = Path(path)
         if not self.path.is_dir():
             raise Unreadable(f"{self.path} is not a folder")
+        self.files = run_files(self.path)
         manifest = self.path / "manifest.json"
-        self.manifest = read_json(manifest) if manifest.exists() else None
+        self.manifest = read_json(manifest) if self.has("manifest.json") else None
+        need(self.manifest is None or isinstance(self.manifest, dict), manifest, "is not an object")
         # The engine wrote this folder, so a file one side lacks is a change, not a gap.
-        self.engine = isinstance(self.manifest, dict) and "run_format" in self.manifest
-        self.files = sorted(
-            str(path.relative_to(self.path))
-            for path in self.path.rglob("*")
-            if path.is_file() and path.name != "netlist.json" and (path.parent != self.path or path.name in RUN_FILES)
-        )
+        self.engine = self.manifest is not None and "run_format" in self.manifest
+        # The trace files `analog` reads, which no other comparison reads again.
+        self.trace_files = set()
         if self.engine:
             for name in ENGINE_FILES:
                 need(self.has(name), self.path, f"has no {name}, which every engine run folder holds")
@@ -205,6 +285,13 @@ class Run:
         )
         refs = [column["ref"] for column in columns]
         need(len(set(refs)) == len(refs), where, "names one column twice")
+        # A trace of one row has no interval, so its envelope file is not read.
+        read = [time_file, analog_file] + ([envelope_file] if envelope_file and rows > 1 else [])
+        for name in read:
+            need(isinstance(name, str) and f"traces/{name}" in self.files, where, f"names {name!r}, not in traces/")
+        self.trace_files = {"traces/index.json", *(f"traces/{name}" for name in read)}
+        if isinstance(envelope_file, str):
+            self.trace_files.add(f"traces/{envelope_file}")
         times = load(self.path / "traces" / time_file, "Q")
         values = load(self.path / "traces" / analog_file, "d")
         if len(times) != rows or len(values) != rows * len(columns):
@@ -256,7 +343,7 @@ class Run:
             if not line.strip():
                 continue
             try:
-                row = json.loads(line)
+                row = parse_json(line)
             except ValueError as error:
                 raise Unreadable(f"{path}: line {k}: {error}") from error
             need(isinstance(row, dict), path, f"line {k} is not an object")
@@ -270,13 +357,15 @@ class Run:
         return rows
 
     def others(self):
-        """Every file of traces/ compared byte for byte, such as a screen's frame memory."""
+        """Every file of traces/ that no other comparison reads, such as a screen's frame
+        memory, compared byte for byte. `analog` must run first."""
         return [
             name
             for name in self.files
             if name.startswith("traces/")
-            and name.removeprefix("traces/") not in ANALOG_FILES
-            and not name.endswith((".csv", ".vcd", ".jsonl"))
+            and name not in self.trace_files
+            and name not in ("traces/logic.vcd", "traces/network.jsonl")
+            and not name.endswith(".csv")
         ]
 
     def bytes(self, name):
@@ -366,8 +455,10 @@ def parse_vcd(tokens, path):
     while k < len(tokens):
         token = tokens[k]
         if token == "$scope":
+            end = end_of(tokens, k)
+            need(end - k >= 3, path, "has a $scope without a name")
             scopes.append(tokens[k + 2])
-            k = end_of(tokens, k) + 1
+            k = end + 1
         elif token == "$upscope":
             need(scopes, path, "closes a scope it never opened")
             scopes.pop()
@@ -390,6 +481,7 @@ def parse_vcd(tokens, path):
             scale = int(match.group(1)) * VCD_UNITS[match.group(2)]
             k = end + 1
         elif token == "$enddefinitions":
+            need(not scopes, path, "leaves a scope open")
             defined = True
             k = end_of(tokens, k) + 1
         elif token in ("$dumpvars", "$dumpall", "$dumpon", "$dumpoff"):
@@ -426,6 +518,7 @@ def parse_vcd(tokens, path):
             order += 1
             k += 1
     need(defined, path, "is cut short, with no $enddefinitions")
+    need(not dumping, path, "is cut short inside $dumpvars")
     need(out, path, "declares no pin")
     span = None if first is None else (first, at)
     return Logic({ref: (initial, edges) for ref, (initial, edges) in out.items()}, span)
@@ -480,15 +573,15 @@ def compare(base, branch, label):
     base_traces, branch_traces = base.analog(), branch.analog()
     base_observations, branch_observations = base.observations(), branch.observations()
     if base_observations is not None and branch_observations is not None:
-        compare_observations(
+        if compare_observations(
             base_observations,
             branch_observations,
             report,
             has_vcd=base.has("traces/logic.vcd") and branch.has("traces/logic.vcd"),
             has_trace=base_traces is not None and branch_traces is not None,
             gaps=gaps,
-        )
-        compared.append("observations.json")
+        ):
+            compared.append("observations.json")
     if base_traces is not None and branch_traces is not None:
         if compare_analog(base_traces, branch_traces, report, gaps):
             compared.append("traces/analog.f64")
@@ -587,13 +680,15 @@ def at(item):
 
 
 def relative(was, now):
-    if was == now or (math.isnan(was) and math.isnan(now)):
+    if was == now:
         return 0.0
     scale = max(abs(was), abs(now))
     return abs(now - was) / scale if scale else math.inf
 
 
 def compare_observations(base, branch, report, has_vcd, has_trace, gaps):
+    """Compares each key both files hold. Returns whether any value was compared."""
+    compared = False
     for key in sorted(set(base) | set(branch)):
         if key not in base or key not in branch:
             side = "base" if key in base else "branch"
@@ -604,6 +699,7 @@ def compare_observations(base, branch, report, has_vcd, has_trace, gaps):
             continue
         old, new = base.get(key), branch.get(key)
         if key == "end_ps":
+            compared = True
             if old != new:
                 report.verdict(f"the run ends at {ends(branch)}, was {ends(base)}")
         elif key == "op":
@@ -612,21 +708,28 @@ def compare_observations(base, branch, report, has_vcd, has_trace, gaps):
                 report.gap(gaps, f"reading {ref} is only in the {'base' if ref in old else 'branch'}")
             if not has_trace:
                 for ref in sorted(set(old) & set(new)):
+                    compared = True
                     share = relative(old[ref], new[ref])
                     if share:
                         report.reading(share, f"{ref} {number(new[ref])}, was {number(old[ref])}")
         elif key == "switches":
+            compared = compared or bool(set(old or {}) & set(new or {}))
             for ref in sorted(set(old or {}) | set(new or {})):
                 edges(f"switch {ref}", (old or {}).get(ref), (new or {}).get(ref), report)
         elif key == "logic":
+            compared = compared or bool(set(old or {}) & set(new or {}))
             for ref in sorted(set(old or {}) | set(new or {})):
                 summary(ref, (old or {}).get(ref), (new or {}).get(ref), report)
         elif isinstance(old, dict) and isinstance(new, dict):
+            compared = True
             for name in sorted(set(old) | set(new)):
                 if old.get(name) != new.get(name):
                     report.verdict(f"observations {key}.{name} differs{fields(old.get(name), new.get(name))}")
-        elif old != new:
-            report.verdict(f"observations {key} differs")
+        else:
+            compared = True
+            if old != new:
+                report.verdict(f"observations {key} differs")
+    return compared
 
 
 def ends(observations):
@@ -938,15 +1041,14 @@ def pairs(base, branch):
         return [(str(branch), base, branch)], []
     found, missing = [], []
     for side, root in ((0, base), (1, branch)):
-        for folder in sorted(root.rglob("*")):
-            if folder.is_dir() and is_run(folder) and not is_run(folder.parent):
-                rel = folder.relative_to(root)
-                other = (branch if side == 0 else base) / rel
-                if is_run(other):
-                    if side == 0:
-                        found.append((str(rel), folder, other))
-                else:
-                    missing.append((str(rel), "base" if side == 0 else "branch"))
+        for folder in runs_under(root):
+            rel = folder.relative_to(root)
+            other = (branch if side == 0 else base) / rel
+            if is_run(other):
+                if side == 0:
+                    found.append((str(rel), folder, other))
+            else:
+                missing.append((str(rel), "base" if side == 0 else "branch"))
     return found, missing
 
 
@@ -985,13 +1087,20 @@ def show(report, args):
     return lines, failed
 
 
+def nonnegative(text):
+    value = float(text)
+    if not math.isfinite(value) or value < 0:
+        raise argparse.ArgumentTypeError(f"{text} is not a share of 0 or more")
+    return value
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("base", type=Path, help="the run folder, or tree of them, to compare against")
     parser.add_argument("branch", type=Path, help="the run folder, or tree of them, to compare")
     parser.add_argument(
         "--bar",
-        type=float,
+        type=nonnegative,
         help="fail when a reading moves by more than this share of its span, such as 0.001",
     )
     parser.add_argument(
@@ -1051,7 +1160,7 @@ def main(argv=None):
         )
     if errors:
         return 2
-    if not found:
+    if not found and not missing:
         print("compare_runs: no run folders to compare", file=sys.stderr)
         return 2
     return 1 if failed or missing else 0

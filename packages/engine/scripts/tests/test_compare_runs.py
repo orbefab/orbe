@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 import compare_runs
+import pytest
 
 REPO = Path(__file__).resolve().parents[4]
 
@@ -572,3 +573,234 @@ def test_a_bad_option_prints_the_usage_line(tmp_path):
     )
     assert result.returncode == 2
     assert result.stderr.startswith("Usage: scripts/compare-runs.sh [--base <ref>]")
+
+
+# Links are followed, and a link the tool cannot follow is an error.
+
+
+def linked_traces(root):
+    """Moves a run's traces/ to .store/traces inside the run and links traces/ to it."""
+    (root / ".store").mkdir()
+    (root / "traces").rename(root / ".store" / "traces")
+    (root / "traces").symlink_to(Path(".store") / "traces")
+    return root
+
+
+def test_a_linked_traces_folder_is_read_through_its_link(tmp_path, capsys):
+    base = write_run(tmp_path / "a")
+    branch = linked_traces(write_run(tmp_path / "b"))
+    code, out = run(capsys, base, branch)
+    assert code == 0, out
+    assert out == f"{branch}: same verdicts\n"
+    other = linked_traces(write_run(tmp_path / "c", serial=(("1000", "u1", "USART0", "99"),)))
+    code, out = run(capsys, branch, other)
+    assert code == 1
+    assert "verdict  traces/serial.csv part=u1 usart=USART0 has 1 rows, was 2" in out
+
+
+def test_a_link_that_leaves_the_run_folder_is_an_error(tmp_path, capsys):
+    base = write_run(tmp_path / "a")
+    branch = write_run(tmp_path / "b")
+    (branch / "traces").rename(tmp_path / "shared")
+    (branch / "traces").symlink_to(tmp_path / "shared")
+    assert "outside the run folder" in fails(capsys, base, branch)
+
+
+def test_a_dangling_link_is_an_error(tmp_path, capsys):
+    base = write_run(tmp_path / "a")
+    branch = write_run(tmp_path / "b")
+    for root in (base, branch):
+        (root / "traces" / "serial.csv").unlink()
+        (root / "traces" / "serial.csv").symlink_to(tmp_path / "missing.csv")
+    assert "traces/serial.csv links to nothing" in fails(capsys, base, branch)
+
+
+def test_a_link_that_loops_is_an_error(tmp_path, capsys):
+    base = write_run(tmp_path / "a")
+    branch = write_run(tmp_path / "b")
+    (branch / "traces" / "again").symlink_to("..")
+    assert "links back to a folder that holds it" in fails(capsys, base, branch)
+    (branch / "traces" / "again").unlink()
+    (branch / "traces" / "self").symlink_to("self")
+    assert "traces/self links to nothing" in fails(capsys, base, branch)
+
+
+def test_a_tree_follows_a_linked_folder(tmp_path, capsys):
+    write_run(tmp_path / "base" / "blocks" / "one")
+    write_run(tmp_path / "elsewhere" / "one")
+    write_run(tmp_path / "elsewhere" / "extra")
+    (tmp_path / "branch").mkdir()
+    (tmp_path / "branch" / "blocks").symlink_to(tmp_path / "elsewhere")
+    code, out = run(capsys, tmp_path / "base", tmp_path / "branch")
+    assert code == 1
+    assert "blocks/one: same verdicts" in out
+    assert "blocks/extra: only in the branch" in out
+    (tmp_path / "again").mkdir()
+    (tmp_path / "again" / "blocks").symlink_to(tmp_path / "elsewhere")
+    code, out = run(capsys, tmp_path / "again", tmp_path / "branch")
+    assert code == 0, out
+    assert out.splitlines()[-1] == "compared 2 runs: 2 same, 0 changed"
+
+
+def test_a_tree_that_loops_is_an_error(tmp_path, capsys):
+    write_run(tmp_path / "base" / "blocks" / "one")
+    write_run(tmp_path / "branch" / "blocks" / "one")
+    (tmp_path / "branch" / "blocks" / "again").symlink_to(tmp_path / "branch")
+    assert "links back to a folder that holds it" in fails(capsys, tmp_path / "base", tmp_path / "branch")
+
+
+# A run only one tree holds is a change, even when no run pairs.
+
+
+def test_two_trees_whose_runs_were_all_renamed_are_a_change(tmp_path, capsys):
+    write_run(tmp_path / "base" / "blocks" / "one")
+    write_run(tmp_path / "branch" / "blocks" / "one_renamed")
+    code, out = run(capsys, tmp_path / "base", tmp_path / "branch")
+    assert code == 1
+    assert "blocks/one: only in the base" in out
+    assert "blocks/one_renamed: only in the branch" in out
+    assert out.splitlines()[-1] == "compared 0 runs: 0 same, 0 changed, 2 only in one tree"
+
+
+def test_two_trees_without_runs_are_an_error(tmp_path, capsys):
+    (tmp_path / "base" / "blocks").mkdir(parents=True)
+    (tmp_path / "branch" / "blocks").mkdir(parents=True)
+    assert "no run folders" in fails(capsys, tmp_path / "base", tmp_path / "branch")
+
+
+# A file is compared only when a value in it was.
+
+
+@pytest.mark.parametrize("observations", [{}, {"unrelated": 1}])
+def test_capture_observations_that_share_no_value_are_an_error(tmp_path, capsys, observations):
+    base = write_run(tmp_path / "a")
+    branch = tmp_path / "bench"
+    branch.mkdir()
+    (branch / "observations.json").write_text(json.dumps(observations))
+    assert "nothing both can compare" in fails(capsys, base, branch)
+
+
+def test_capture_observations_that_share_a_value_are_compared(tmp_path, capsys):
+    base = write_run(tmp_path / "a")
+    branch = tmp_path / "bench"
+    branch.mkdir()
+    (branch / "observations.json").write_text(json.dumps({"end_ps": STOP}))
+    code, out = run(capsys, base, branch)
+    assert code == 0, out
+    assert "  compared observations.json\n" in out
+
+
+def test_a_manifest_that_is_not_an_object_is_an_error(tmp_path, capsys):
+    base = write_run(tmp_path / "a")
+    branch = write_run(tmp_path / "b")
+    (branch / "manifest.json").write_text("[]")
+    (branch / "diagnostics.json").unlink()
+    assert "manifest.json is not an object" in fails(capsys, base, branch)
+
+
+# A number JSON does not allow, and a bar that is no share, are errors.
+
+
+@pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity", "1e999"])
+def test_an_operating_point_that_is_not_finite_is_an_error(tmp_path, capsys, value):
+    base = op_run(tmp_path / "a", {"#net.a": 1.0})
+    branch = op_run(tmp_path / "b", {"#net.a": 1.0})
+    (branch / "observations.json").write_text('{"op": {"#net.a": %s}}' % value)
+    assert "observations.json" in fails(capsys, "--bar", "0.0001", base, branch)
+
+
+def test_a_warning_value_that_is_not_finite_is_an_error(tmp_path, capsys):
+    base = write_run(tmp_path / "a")
+    branch = write_run(tmp_path / "b")
+    text = (branch / "diagnostics.json").read_text().replace('"peak": 0.03', '"peak": NaN')
+    (branch / "diagnostics.json").write_text(text)
+    assert "diagnostics.json" in fails(capsys, "--bar", "0.0001", base, branch)
+
+
+def test_a_network_time_that_is_not_finite_is_an_error(tmp_path, capsys):
+    base = write_run(tmp_path / "a")
+    branch = write_run(tmp_path / "b")
+    (base / "traces" / "network.jsonl").write_text('{"t_ps": 12, "rtt": 1.0}\n')
+    (branch / "traces" / "network.jsonl").write_text('{"t_ps": 12, "rtt": NaN}\n')
+    assert "network.jsonl" in fails(capsys, base, branch)
+
+
+@pytest.mark.parametrize("bar", ["nan", "inf", "-0.1"])
+def test_a_bar_that_is_no_share_is_a_usage_error(tmp_path, capsys, bar):
+    base = write_run(tmp_path / "a")
+    branch = write_run(tmp_path / "b", vout=(0.0, 1.0, 2.5, 3.0, 3.3))
+    with pytest.raises(SystemExit) as stop:
+        compare_runs.main(["--bar", bar, str(base), str(branch)])
+    assert stop.value.code == 2
+    assert "--bar" in capsys.readouterr().err
+
+
+# A VCD cut short or with a malformed scope is an error.
+
+
+def test_a_vcd_cut_inside_its_dumpvars_is_an_error(tmp_path, capsys):
+    base = write_run(tmp_path / "a", edges=())
+    vcd = "$timescale 1 ps $end\n$scope module u1 $end\n$var wire 1 ! PB5 $end\n$upscope $end\n"
+    branch = write_run(tmp_path / "b", vcd=vcd + "$enddefinitions $end\n#0\n$dumpvars\n0!\n")
+    assert "inside $dumpvars" in fails(capsys, base, branch)
+    two = write_run(tmp_path / "c", vcd=two_pins([]))
+    cut = write_run(tmp_path / "d", vcd=two_pins([]).removesuffix('0"\n$end\n'))
+    assert "inside $dumpvars" in fails(capsys, two, cut)
+
+
+@pytest.mark.parametrize("scope", ["$scope $end", "$scope module $end"])
+def test_a_scope_without_a_name_is_an_error(tmp_path, capsys, scope):
+    base = write_run(tmp_path / "a")
+    vcd = (base / "traces" / "logic.vcd").read_text().replace("$scope module u1 $end", scope)
+    branch = write_run(tmp_path / "b", vcd=vcd)
+    assert "$scope without a name" in fails(capsys, base, branch)
+
+
+def test_a_vcd_that_leaves_a_scope_open_is_an_error(tmp_path, capsys):
+    base = write_run(tmp_path / "a")
+    vcd = (base / "traces" / "logic.vcd").read_text().replace("$upscope $end\n", "")
+    branch = write_run(tmp_path / "b", vcd=vcd)
+    assert "leaves a scope open" in fails(capsys, base, branch)
+
+
+# Every file the tool reads is compared.
+
+
+def test_every_other_file_of_traces_is_compared_byte_for_byte(tmp_path, capsys):
+    base = write_run(tmp_path / "a")
+    branch = write_run(tmp_path / "b")
+    for name in ("extra.vcd", "extra.jsonl", "deep/frame.bin"):
+        for root, text in ((base, "one"), (branch, "two")):
+            (root / "traces" / name).parent.mkdir(exist_ok=True)
+            (root / "traces" / name).write_text(text)
+    code, out = run(capsys, base, branch)
+    assert code == 1
+    for name in ("extra.vcd", "extra.jsonl", "deep/frame.bin"):
+        assert f"verdict  traces/{name} differs" in out
+
+
+def test_a_folder_outside_traces_is_not_read(tmp_path, capsys):
+    base = write_run(tmp_path / "a")
+    branch = write_run(tmp_path / "b")
+    for root, text in ((base, "one"), (branch, "two")):
+        (root / "extra").mkdir()
+        (root / "extra" / "data.bin").write_text(text)
+    (branch / "extra" / "only.bin").write_text("three")
+    code, out = run(capsys, base, branch)
+    assert code == 0, out
+    assert out == f"{branch}: same verdicts\n"
+
+
+def test_trace_files_index_json_names_are_read_as_readings(tmp_path, capsys):
+    roots = []
+    for name, vout in (("a", (0.0, 1.0, 2.0, 3.0, 3.3)), ("b", (0.0, 1.0, 2.001, 3.0, 3.3))):
+        root = write_run(tmp_path / name, vout=vout)
+        index = json.loads((root / "traces" / "index.json").read_text())
+        index["analog"]["file"] = "custom.f64"
+        (root / "traces" / "index.json").write_text(json.dumps(index))
+        (root / "traces" / "analog.f64").rename(root / "traces" / "custom.f64")
+        roots.append(root)
+    code, out = run(capsys, *roots)
+    assert code == 0, out
+    assert "same verdicts, 1 reading moved" in out
+    assert "differs" not in out
