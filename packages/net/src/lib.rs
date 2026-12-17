@@ -103,8 +103,8 @@ impl fmt::Display for Mac {
 /// The stations that have joined the network, as the access point and its router hold them
 /// after one of its rows. A station has joined while it is associated, has its keys under
 /// WPA2-PSK, and holds the address the router acked it during that association, or, when it
-/// never took a lease, the address it sent from. Each change to them comes with a row, so
-/// those after the last row a run made are those at its end.
+/// took no lease in that association, the address it sent from. Each change to them comes with
+/// a row, so those after the last row a run made are those at its end.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Joined {
     /// Whether the access point is up.
@@ -500,7 +500,7 @@ struct Station {
     /// The rate of the Data frames the access point sends it, from its association.
     rate: Rate,
     /// The address the router acked it during its association, once it did, or the one it
-    /// sent from when it never took a lease.
+    /// sent from when it took no lease in that association.
     ip: Option<Ipv4Addr>,
 }
 
@@ -1720,10 +1720,11 @@ impl Network {
     /// subnet. The router's answers go back at once, under CCMP-128 on a WPA2-PSK network.
     fn deliver(&mut self, at: Time, sta: Mac, da: Mac, msdu: Vec<u8>) {
         let config = Arc::clone(&self.config);
-        // A station that sends from an address of the subnet and never took a lease holds it
-        // as one its firmware set, as `WiFi.config` does, and it has joined with it.
+        // A station that sends from an address of the subnet and took no lease in this
+        // association holds it as one its firmware set, as `WiFi.config` does, and it has
+        // joined with it. A lease from an earlier association does not count, since the
+        // station may come back with a static address.
         if let Some(ip) = subnet::sender_address(&config.subnet, &msdu)
-            && !self.state.subnet.leased.contains(&sta)
             && let Some(station) = self.station(sta)
             && station.aid.is_some()
             && station.ip.is_none()

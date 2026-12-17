@@ -719,3 +719,32 @@ fn a_static_station_joins_and_a_packet_past_the_router_is_unreachable() {
         ]
     );
 }
+
+// A station that took a lease, left, and joined again with a static address holds the static
+// one. The router keeps the lease for its MAC, which once kept it from reading as joined at all.
+#[test]
+fn a_station_back_with_a_static_address_after_a_lease_joins_with_it() {
+    let mine = [192, 168, 1, 50];
+    let request = lan::dhcp(lan::REQUEST, [0; 4], Some(LEASE), Some(ROUTER));
+    let script = join_and_discover(Script::default(), STA, 10.0)
+        .send(ms(15.0), clear(STA, Mac::BROADCAST, &request))
+        .send(ms(20.0), common::deauth(3))
+        .send(ms(30.0), common::auth(0, 1))
+        .send(ms(31.0), common::assoc(common::SSID, None))
+        .send(
+            ms(35.0),
+            clear(STA, Mac::BROADCAST, &lan::arp_request(mine, ROUTER)),
+        );
+    let mut net = network(Security::Open);
+    let mut air = Air::new(script);
+    air.run_through(&mut net, ms(18.0));
+    assert_eq!(net.joined().ip(STA), Some(Ipv4Addr::from(LEASE)));
+    air.run_through(&mut net, ms(40.0));
+    assert_eq!(net.joined().ip(STA), Some(Ipv4Addr::from(mine)));
+    assert!(
+        (air.rows_seen().into_iter())
+            .any(|row| row.contains(r#""static_ip""#) && row.contains(r#""ip":"192.168.1.50""#)),
+        "{:?}",
+        air.rows_seen()
+    );
+}

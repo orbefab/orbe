@@ -129,8 +129,8 @@ pub enum Event {
         sta: Mac,
         ip: Ipv4Addr,
     },
-    /// A station that never took a lease sent from `ip`, a host address of the subnet, so it
-    /// holds that address as one its firmware set, and has joined with it.
+    /// A station that took no lease in its association sent from `ip`, a host address of the
+    /// subnet, so it holds that address as one its firmware set, and has joined with it.
     StaticIp {
         sta: Mac,
         ip: Ipv4Addr,
