@@ -42,8 +42,7 @@ fn an_until_met_by_an_edge_ends_1ps_past_it_where_reads_show_it() {
     assert_eq!(edge["level"], "high");
     assert_eq!(met_at(step), ps(&edge["at_ms"]));
     assert_eq!(met_at(step), 76_093_500_000);
-    assert_eq!(
-        ps(&step["t_ms"]), 76_093_500_001u64, "1 ps past the edge");
+    assert_eq!(ps(&step["t_ms"]), 76_093_500_001u64, "1 ps past the edge");
     assert_eq!(json[2]["data"]["value"]["level"], "high", "{}", json[2]);
     assert_eq!(json[3]["ok"], true, "{}", json[3]);
 
@@ -68,8 +67,7 @@ fn an_until_met_by_an_edge_at_its_start_moves_past_it() {
     let until = &json[3];
     assert_eq!(until["ok"], true, "{until}");
     assert_eq!(met_at(until), 76_093_500_000);
-    assert_eq!(
-        ps(&until["t_ms"]), 76_093_500_001u64, "{until}");
+    assert_eq!(ps(&until["t_ms"]), 76_093_500_001u64, "{until}");
     assert!(
         edges(until, "@nano.D13").is_empty(),
         "the step before listed it: {until}"
@@ -82,8 +80,7 @@ fn a_press_then_an_until_on_its_pin_agrees_with_expect() {
     let pressed = "open\nstep 10ms\npress @btn1\nstep --until @nano.D2 high\n";
     let json = replies(&format!("{pressed}expect @nano.D2 high\n"));
     assert_eq!(met_at(&json[3]), 10_000_000_000, "{}", json[3]);
-    assert_eq!(
-        ps(&json[3]["t_ms"]), 10_000_000_001u64, "{}", json[3]);
+    assert_eq!(ps(&json[3]["t_ms"]), 10_000_000_001u64, "{}", json[3]);
     assert_eq!(json[4]["ok"], true, "{}", json[4]);
 
     let (error, entry) = failed(&format!("{pressed}expect @nano.D2 low\n"));
@@ -155,16 +152,14 @@ fn a_serial_match_is_dated_by_the_read_that_found_it() {
     let step = &json[2];
     assert!(step["data"]["met_at_ms"].is_null(), "{step}");
     assert_eq!(met_by(step), ps(&step["t_ms"]), "{step}");
-    assert_eq!(
-        ps(&step["data"]["sent_at_ms"]), 66_219_375_000u64, "{step}");
+    assert_eq!(ps(&step["data"]["sent_at_ms"]), 66_219_375_000u64, "{step}");
     let byte = step["data"]["changes"]
         .as_array()
         .unwrap()
         .iter()
         .find(|c| c["kind"] == "serial")
         .unwrap_or_else(|| panic!("{step}"));
-    assert_eq!(
-        ps(&byte["by_ms"]), met_by(step), "{step}");
+    assert_eq!(ps(&byte["by_ms"]), met_by(step), "{step}");
     assert!(byte["at_ms"].is_null(), "{byte}");
 }
 
@@ -179,15 +174,19 @@ fn a_failed_step_shows_the_changes_it_saw() {
         run.stdout
     );
     assert!(
-        run.stdout
-            .contains("\n    edges  nano.D2 1 (now high), nano.D13 1 (now high); `--edges` lists them\n"),
+        run.stdout.contains(
+            "\n    edges  nano.D2 1 (now high), nano.D13 1 (now high); `--edges` lists them\n"
+        ),
         "{}",
         run.stdout
     );
 
     let run = orbe(dir.path(), &["test", "--json"]);
     let entry = &run.json()["data"]["tests"][0];
-    assert_eq!(entry["data"]["edge_counts"][0]["ref"], "@nano.D2", "{entry}");
+    assert_eq!(
+        entry["data"]["edge_counts"][0]["ref"], "@nano.D2",
+        "{entry}"
+    );
 }
 
 #[test]
@@ -196,8 +195,7 @@ fn an_led_change_is_labeled_as_sampled_at_the_slice_end() {
     // The session is older than 20 ms, so the average over the last 20 ms passes `dim` first.
     let led = change(&json[3], "led", "@led1");
     assert_eq!(led["state"], "dim", "{led}");
-    assert_eq!(
-        ps(&led["by_ms"]), 79_000_000_000u64, "{led}");
+    assert_eq!(ps(&led["by_ms"]), 79_000_000_000u64, "{led}");
     assert!(led["at_ms"].is_null(), "{led}");
 
     let dir = project("open\nstep 76ms\npress @btn1\nstep 5ms\n");
@@ -275,7 +273,8 @@ fn a_step_reports_the_diagnostics_that_arose_during_it() {
 
     let run = orbe(dir.path(), &["test", "-v"]);
     assert!(
-        run.stdout.contains("warning[rating.current] led1.i averages "),
+        run.stdout
+            .contains("warning[rating.current] led1.i averages "),
         "{}",
         run.stdout
     );
@@ -342,7 +341,10 @@ fn every_number_a_reply_prints_reads_back_in_a_condition() {
         let dir = project(&format!("open\nexpect @led1.i {op} {amount}\n"));
         let run = orbe(dir.path(), &["test"]);
         assert!(
-            run.code == 0 || run.stdout.contains(&format!("actual:   led1.i = {printed}\n")),
+            run.code == 0
+                || run
+                    .stdout
+                    .contains(&format!("actual:   led1.i = {printed}\n")),
             "{}",
             run.stdout
         );
@@ -388,12 +390,7 @@ fn edges(reply: &Value, reference: &str) -> Vec<(u64, String)> {
         .unwrap()
         .iter()
         .filter(|c| c["ref"] == reference)
-        .map(|c| {
-            (
-                ps(&c["at_ms"]),
-                c["level"].as_str().unwrap().to_string(),
-            )
-        })
+        .map(|c| (ps(&c["at_ms"]), c["level"].as_str().unwrap().to_string()))
         .collect()
 }
 
@@ -406,15 +403,13 @@ fn until_reads_its_condition_at_its_start_as_get_does() {
     let until = &json[2];
     assert_eq!(until["ok"], true, "{until}");
     assert_eq!(met_at(until), 76_093_500_000);
-    assert_eq!(
-        ps(&until["t_ms"]), 76_093_500_000u64, "it takes no time");
+    assert_eq!(ps(&until["t_ms"]), 76_093_500_000u64, "it takes no time");
 
     let json = replies("open\nstep 10ms\npress @btn1\nstep --until @nano.D2 high --timeout 0s\n");
     let until = &json[3];
     assert_eq!(until["error"]["code"], "until_timeout", "{until}");
     assert_eq!(until["data"]["check"]["actual"], "nano.D2 low", "{until}");
-    assert_eq!(
-        ps(&until["t_ms"]), 10_000_000_000u64, "it takes no time");
+    assert_eq!(ps(&until["t_ms"]), 10_000_000_000u64, "it takes no time");
 }
 
 #[test]
@@ -427,8 +422,7 @@ fn an_until_whose_edge_ends_its_timeout_says_reads_show_it_after() {
     let until = &json[1];
     assert_eq!(until["ok"], true, "{until}");
     assert_eq!(met_at(until), 76_093_500_000);
-    assert_eq!(
-        ps(&until["t_ms"]), 76_093_500_000u64);
+    assert_eq!(ps(&until["t_ms"]), 76_093_500_000u64);
     assert_eq!(
         edges(until, "@nano.D13"),
         [(76_093_500_000, "high".to_string())]
@@ -459,8 +453,7 @@ fn a_sampled_until_says_by() {
     let dir = project("open\nstep 100ms\npress @btn1\nstep --until @led1 lit --timeout 50ms\n");
     let json = replies_in(&dir);
     let until = &json[3]["data"];
-    assert_eq!(
-        ps(&until["met_by_ms"]), 104_000_000_000u64, "{until}");
+    assert_eq!(ps(&until["met_by_ms"]), 104_000_000_000u64, "{until}");
     assert!(until["met_at_ms"].is_null(), "{until}");
     let run = orbe(dir.path(), &["test", "-v"]);
     assert!(
@@ -481,10 +474,12 @@ fn a_serial_time_is_one_an_expect_of_the_text_passes_at() {
     let until = &json[2];
     assert!(until["data"]["met_at_ms"].is_null(), "{until}");
     assert_eq!(met_by(until), 67_324_500_000, "{until}");
+    assert_eq!(ps(&until["t_ms"]), 67_324_500_000u64, "{until}");
     assert_eq!(
-        ps(&until["t_ms"]), 67_324_500_000u64, "{until}");
-    assert_eq!(
-        ps(&until["data"]["sent_at_ms"]), 66_272_875_000u64, "{until}");
+        ps(&until["data"]["sent_at_ms"]),
+        66_272_875_000u64,
+        "{until}"
+    );
     assert_eq!(json[3]["ok"], true, "{}", json[3]);
     let run = orbe(dir.path(), &["test", "-v"]);
     assert!(

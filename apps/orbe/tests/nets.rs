@@ -116,9 +116,14 @@ fn a_bare_nano_does_not_mark_its_internal_nets_floating() {
     .unwrap();
     let run = orbe(dir.path(), &["nets"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    assert!(!run.stdout.contains("nano__usb_serial__DTR"), "{}", run.stdout);
     assert!(
-        run.stdout.contains(" nets only pins inside boards share; `--all` lists them\n"),
+        !run.stdout.contains("nano__usb_serial__DTR"),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout
+            .contains(" nets only pins inside boards share; `--all` lists them\n"),
         "{}",
         run.stdout
     );

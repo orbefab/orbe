@@ -135,7 +135,10 @@ fn say_step_timeout(
             let asked_part = if from_ps == 0 {
                 format!("asked for {asked}")
             } else {
-                format!("{} of the {asked} asked", crate::duration::ms_text(advanced_ps))
+                format!(
+                    "{} of the {asked} asked",
+                    crate::duration::ms_text(advanced_ps)
+                )
             };
             error.message = format!(
                 "step stopped at t={reached} ({asked_part}) after the {budget_shown} wall-time limit{pace_note}"

@@ -1055,7 +1055,11 @@ fn supply_low_tracks_most_recent_held_level_exact_duration_and_step_snapshot_par
                 .iter()
                 .find(|c| c["diagnostic"]["code"] == "chip.supply_cycling")
                 .unwrap_or_else(|| panic!("{tag}: {last}"));
-            assert_eq!(Some(live::ps(&cycling["diagnostic"]["t_ms"])), Some(at), "{tag}");
+            assert_eq!(
+                Some(live::ps(&cycling["diagnostic"]["t_ms"])),
+                Some(at),
+                "{tag}"
+            );
             assert_eq!(
                 Some(live::ps(&cycling["diagnostic"]["data"]["period_ms"])),
                 Some(period_ns * 1_000),
@@ -1116,7 +1120,10 @@ fn supply_low_tracks_most_recent_held_level_exact_duration_and_step_snapshot_par
             .collect();
         assert_eq!(Some(live::ps(&snaps[0]["data"]["over_ms"])), Some(0));
         assert_eq!(Some(live::ps(&snaps[1]["data"]["over_ms"])), Some(ps(4, 0)));
-        assert_eq!(Some(live::ps(&snaps[2]["data"]["over_ms"])), Some(ps(10, 0)));
+        assert_eq!(
+            Some(live::ps(&snaps[2]["data"]["over_ms"])),
+            Some(ps(10, 0))
+        );
     }
 }
 
@@ -1278,12 +1285,18 @@ fn open_supply_low_episodes_report_on_step_and_pause() {
             steps[0], snaps[0],
             "5 ms mid-sag step should match snapshot"
         );
-        assert_eq!(Some(live::ps(&steps[0][0]["data"]["over_ms"])), Some(ps(3, 0)));
+        assert_eq!(
+            Some(live::ps(&steps[0][0]["data"]["over_ms"])),
+            Some(ps(3, 0))
+        );
         assert_eq!(
             steps[1], snaps[1],
             "10 ms recovery step should match snapshot"
         );
-        assert_eq!(Some(live::ps(&steps[1][0]["data"]["over_ms"])), Some(ps(6, 0)));
+        assert_eq!(
+            Some(live::ps(&steps[1][0]["data"]["over_ms"])),
+            Some(ps(6, 0))
+        );
     }
 
     // 3. Flat 2.0 V rail (`dc-2v`): `open` reports it once; later steps stay quiet while
@@ -1424,7 +1437,10 @@ fn open_supply_low_episodes_report_on_step_and_pause() {
     );
     assert_eq!(pause_mid.len(), 1);
     assert_eq!(pause_mid, snap_mid, "pause mid-sag should match snapshot");
-    assert_eq!(Some(live::ps(&pause_mid[0]["data"]["over_ms"])), Some(ps(15, 0)));
+    assert_eq!(
+        Some(live::ps(&pause_mid[0]["data"]["over_ms"])),
+        Some(ps(15, 0))
+    );
 
     // Pause after recovery spanning multiple ticks: one deduplicated entry matching snapshot.
     let (pause_stair, snap_stair) = run_play_pause(
@@ -1446,7 +1462,10 @@ fn open_supply_low_episodes_report_on_step_and_pause() {
         pause_stair, snap_stair,
         "pause after recovery should match snapshot"
     );
-    assert_eq!(Some(live::ps(&pause_stair[0]["data"]["over_ms"])), Some(ps(15, 0)));
+    assert_eq!(
+        Some(live::ps(&pause_stair[0]["data"]["over_ms"])),
+        Some(ps(15, 0))
+    );
 
     // Clean power-up spanning two ticks (tick 1 stops mid-staircase, tick 2 finishes at 5 V):
     // pause drops the transient open-episode warning and matches the clean snapshot.

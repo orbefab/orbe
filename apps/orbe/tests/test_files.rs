@@ -447,8 +447,7 @@ fn a_failed_open_leaves_the_running_session() {
     .unwrap();
     let run = orbe(dir.path(), &["test", "--json", "-v"]);
     let reply = &run.json()["data"]["tests"][1]["replies"][2]["reply"];
-    assert_eq!(
-        ps(&reply["t_ms"]), 20_000_000_000u64, "{reply}");
+    assert_eq!(ps(&reply["t_ms"]), 20_000_000_000u64, "{reply}");
 }
 
 #[test]
@@ -493,8 +492,7 @@ fn a_step_past_the_stop_is_refused_before_it_runs() {
         "an until that holds takes no time: {}",
         held[2]
     );
-    assert_eq!(
-        ps(&held[2]["t_ms"]), 1_000_000_000_000u64);
+    assert_eq!(ps(&held[2]["t_ms"]), 1_000_000_000_000u64);
 
     let (error, _) = failed("open\nstep 18446744s\n");
     assert_eq!(error["code"], "past_stop");

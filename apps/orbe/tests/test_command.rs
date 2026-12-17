@@ -128,7 +128,11 @@ fn a_reversed_adapter_on_nano_vin_warns_unless_a_series_diode_holds_it() {
         "{}",
         bare.stdout
     );
-    assert!(bare.stdout.contains("] nano.VIN reaches"), "{}", bare.stdout);
+    assert!(
+        bare.stdout.contains("] nano.VIN reaches"),
+        "{}",
+        bare.stdout
+    );
     assert!(bare.stdout.contains("-0.3"), "{}", bare.stdout);
 
     let protected = run_scene(
@@ -530,13 +534,11 @@ fn the_first_target_reads_the_engine_values_while_pressed() {
     assert!(current > 0.005 && current < 0.02, "{current}");
     let glow = json[5]["data"]["value"]["brightness"].as_f64().unwrap();
     assert!(glow > 0.001, "{glow}");
-    assert_eq!(
-        ps(&json[5]["data"]["value"]["over_ms"]), 20_000_000_000u64);
+    assert_eq!(ps(&json[5]["data"]["value"]["over_ms"]), 20_000_000_000u64);
     assert_eq!(json[6]["data"]["kind"], "quantity");
     let amps = json[6]["data"]["value"].as_f64().unwrap();
     assert!(amps > 0.005 && amps < 0.02, "{amps}");
-    assert_eq!(
-        ps(&json[6]["t_ms"]), 100_000_000_000u64);
+    assert_eq!(ps(&json[6]["t_ms"]), 100_000_000_000u64);
 }
 
 const TRANSCRIPT: &str = "\
@@ -742,10 +744,8 @@ fn each_command_replies_with_one_json_envelope() {
     );
     assert_eq!(open["data"]["diagnostics"].as_array().unwrap().len(), 0);
 
-    assert_eq!(
-        ps(&step["t_ms"]), 100_000_000_000u64);
-    assert_eq!(
-        ps(&step["data"]["from_ms"]), 0);
+    assert_eq!(ps(&step["t_ms"]), 100_000_000_000u64);
+    assert_eq!(ps(&step["data"]["from_ms"]), 0);
     assert!(step["data"]["met_at_ms"].is_null());
     assert!(step["data"]["changes"].as_array().unwrap().is_empty());
     assert_eq!(step["data"]["more"], 0);
@@ -762,12 +762,9 @@ fn each_command_replies_with_one_json_envelope() {
         serde_json::json!({ "ref": "@btn1", "landed_ms": 100.0 })
     );
 
-    assert_eq!(
-        ps(&until["t_ms"]), 104_000_000_000u64);
-    assert_eq!(
-        ps(&until["data"]["from_ms"]), 100_000_000_000u64);
-    assert_eq!(
-        ps(&until["data"]["met_by_ms"]), 104_000_000_000u64);
+    assert_eq!(ps(&until["t_ms"]), 104_000_000_000u64);
+    assert_eq!(ps(&until["data"]["from_ms"]), 100_000_000_000u64);
+    assert_eq!(ps(&until["data"]["met_by_ms"]), 104_000_000_000u64);
     assert_eq!(until["data"]["check"]["passed"], true);
     let edges = until["data"]["edges"].as_array().unwrap();
     assert_eq!(
@@ -797,8 +794,7 @@ fn each_command_replies_with_one_json_envelope() {
     assert_eq!(snapshot["data"]["serial"], "");
     assert_eq!(snapshot["data"]["diagnostics"].as_array().unwrap().len(), 0);
 
-    assert_eq!(
-        ps(&release["data"]["landed_ms"]), 104_000_000_000u64);
+    assert_eq!(ps(&release["data"]["landed_ms"]), 104_000_000_000u64);
     assert_eq!(step2["data"]["edges"][0]["level"], "low");
     assert_eq!(
         clean["data"]["actual"],
@@ -817,10 +813,8 @@ fn each_command_replies_with_one_json_envelope() {
 #[test]
 fn step_until_a_condition_that_already_holds_takes_no_time() {
     let json = replies("open\nstep 10ms\nstep --until @led1 off\n");
-    assert_eq!(
-        ps(&json[2]["t_ms"]), 10_000_000_000u64);
-    assert_eq!(
-        ps(&json[2]["data"]["met_at_ms"]), 10_000_000_000u64);
+    assert_eq!(ps(&json[2]["t_ms"]), 10_000_000_000u64);
+    assert_eq!(ps(&json[2]["data"]["met_at_ms"]), 10_000_000_000u64);
 }
 
 #[test]
@@ -1269,8 +1263,9 @@ expect @ldr.v > 0V
         run.stdout
     );
     assert!(
-        run.stdout
-            .contains("\n  set light to 80 lx at t=0.000000001ms; dropped 1 later scheduled step of light\n"),
+        run.stdout.contains(
+            "\n  set light to 80 lx at t=0.000000001ms; dropped 1 later scheduled step of light\n"
+        ),
         "{}",
         run.stdout
     );
@@ -1653,8 +1648,7 @@ fn a_bmp280_back_powered_through_oled_pullups_warns_supply_low_and_powered_stays
     let run = orbe(back_powered.path(), &["test", "-v"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
-        run.stdout
-            .contains("warning[rating.supply_low] mod.VCC")
+        run.stdout.contains("warning[rating.supply_low] mod.VCC")
             && run.stdout.contains("below its 1.71 V minimum"),
         "{}",
         run.stdout
@@ -1694,7 +1688,8 @@ fn set_pressure_back_before_time_moves_keeps_the_value_in_force() {
     let run = orbe(dir.path(), &["test", "-v"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
-        run.stdout.contains("set pressure to 30000 Pa at t=0.000000001ms"),
+        run.stdout
+            .contains("set pressure to 30000 Pa at t=0.000000001ms"),
         "{}",
         run.stdout
     );

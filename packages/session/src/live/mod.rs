@@ -233,9 +233,7 @@ impl Live {
             (Command::Set(set), Some(open)) => open.set(set),
             (Command::SetParam(set), Some(open)) => open.set_param(set),
             (Command::Get(r), Some(open)) => open.get(r).map(Data::Got).map_err(fail),
-            (Command::GetPixels(r), Some(open)) => {
-                open.get_pixels(r).map(Data::Got).map_err(fail)
-            }
+            (Command::GetPixels(r), Some(open)) => open.get_pixels(r).map(Data::Got).map_err(fail),
             (Command::GetSerial, Some(open)) => Ok(Data::Serial {
                 text: open.serial.text().to_string(),
                 held: open.serial.held(),

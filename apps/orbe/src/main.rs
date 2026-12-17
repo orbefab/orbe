@@ -317,10 +317,17 @@ fn main() -> ExitCode {
 /// and so does the session's own process, which prints nothing a person reads.
 fn hold_output(args: &[OsString]) {
     let words: Vec<&str> = args.iter().skip(1).filter_map(|a| a.to_str()).collect();
-    let command = words.iter().find(|w| !w.starts_with('-')).copied().unwrap_or("orbe");
+    let command = words
+        .iter()
+        .find(|w| !w.starts_with('-'))
+        .copied()
+        .unwrap_or("orbe");
     let skill = command == "skills" && words.contains(&"get");
     // `test` prints each file's result as it ends, so it is not held.
-    if !skill && !["daemon", "test"].contains(&command) && command.chars().all(|c| c.is_ascii_lowercase()) {
+    if !skill
+        && !["daemon", "test"].contains(&command)
+        && command.chars().all(|c| c.is_ascii_lowercase())
+    {
         out::hold(command);
     }
 }
@@ -1239,7 +1246,11 @@ fn print_skill(command: SkillsCommand) -> ExitCode {
             };
             // The version heads the text, so an agent that kept a skill can tell which orbe
             // it came from.
-            let text = format!("<!-- orbe {VERSION}, skill {} -->\n{}", skill.name, skill.text());
+            let text = format!(
+                "<!-- orbe {VERSION}, skill {} -->\n{}",
+                skill.name,
+                skill.text()
+            );
             if json {
                 print_json(&json!({
                     "ok": true,
@@ -1328,7 +1339,9 @@ fn pins_text(pins: &[String], holes: &BTreeSet<String>) -> Vec<String> {
     let mut ranges = Vec::new();
     for (board, mut list) in by_board {
         let split = |name: &str| {
-            let at = name.find(|c: char| c.is_ascii_digit()).unwrap_or(name.len());
+            let at = name
+                .find(|c: char| c.is_ascii_digit())
+                .unwrap_or(name.len());
             let (row, column) = name.split_at(at);
             (row.to_string(), column.parse::<u32>().unwrap_or(0))
         };
@@ -1390,7 +1403,10 @@ fn nets(scene: &Path, only: Option<&str>, all: bool, json: bool) -> ExitCode {
             match found {
                 Some(name) => Some(name.clone()),
                 None => {
-                    let message = format!("no net or pin on a net named `{word}` in {}", scene.display());
+                    let message = format!(
+                        "no net or pin on a net named `{word}` in {}",
+                        scene.display()
+                    );
                     let hint = "`orbe nets` lists each net with its pins";
                     if json {
                         print_json(&json!({

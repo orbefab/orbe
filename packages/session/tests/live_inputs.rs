@@ -223,10 +223,7 @@ fn set_get_and_device_response_for_leaf_multibody_and_composite() {
     ok(&mut live, "expect @sensor.OUT0 < 1V");
     ok(&mut live, "set @sensor.distance 4m");
     ok(&mut live, "step 1ms");
-    assert_eq!(
-        ok(&mut live, "get @sensor.distance"),
-        "sensor.distance 4 m"
-    );
+    assert_eq!(ok(&mut live, "get @sensor.distance"), "sensor.distance 4 m");
     ok(&mut live, "expect @sensor.OUT0 > 4V");
 
     // Multi-body part and composite wrapper respond identically.
@@ -411,7 +408,10 @@ fn centi_prefix_is_refused_before_format_8_and_accepted_on_format_8() {
         &mut live,
         r#"{"id": 1, "cmd": "set", "ref": "@joy.position", "value": "90c"}"#,
     );
-    assert!(!v_reply.ok(), "viewer set `90c` on a format 7 pot must fail");
+    assert!(
+        !v_reply.ok(),
+        "viewer set `90c` on a format 7 pot must fail"
+    );
     assert_eq!(v_msg["reply"]["error"]["code"], "usage");
     assert!(
         v_msg["reply"]["error"]["message"]

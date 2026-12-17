@@ -380,11 +380,7 @@ fn open_replaces_the_socket_a_killed_process_left() {
         run.stdout
     );
     // A board LED that did not change is left out.
-    assert!(
-        !run.stdout.contains("nano.led_l"),
-        "{}",
-        run.stdout
-    );
+    assert!(!run.stdout.contains("nano.led_l"), "{}", run.stdout);
     runtime
         .orbe(dir.path(), &[&["close"][..], &session].concat())
         .ok();
@@ -1432,14 +1428,8 @@ fn two_sessions_with_different_names_run_side_by_side() {
         .ok()
         .json();
     let b = by_env(&["snapshot", "--json"]).ok().json();
-    assert_eq!(
-        (&a["session"], &a["t_ms"]),
-        (&"a".into(), &10.0.into())
-    );
-    assert_eq!(
-        (&b["session"], &b["t_ms"]),
-        (&"b".into(), &21.0.into())
-    );
+    assert_eq!((&a["session"], &a["t_ms"]), (&"a".into(), &10.0.into()));
+    assert_eq!((&b["session"], &b["t_ms"]), (&"b".into(), &21.0.into()));
     let pressed = |s: &Value| s["data"]["parts"][2]["value"]["i"].as_f64().unwrap().abs() > 1e-6;
     assert!(!pressed(&a) && pressed(&b), "{a}\n{b}");
 
@@ -1598,8 +1588,7 @@ fn a_session_socket_that_is_a_symlink_is_refused_and_the_session_it_names_is_unt
         .orbe(dir.path(), &["snapshot", "--json", "--session", "real"])
         .ok()
         .json();
-    assert_eq!(
-        ps(&snapshot["t_ms"]), 20_000_000_000u64);
+    assert_eq!(ps(&snapshot["t_ms"]), 20_000_000_000u64);
     assert_eq!(runtime.daemons().len(), 1, "no process starts for `plant`");
 }
 
@@ -2625,7 +2614,8 @@ fn a_command_whose_process_crashed_while_another_shell_opened_again_says_so() {
         .ok()
         .json();
     assert_eq!(
-        ps(&run["t_ms"]), 1_000_000_000u64,
+        ps(&run["t_ms"]),
+        1_000_000_000u64,
         "the new session is untouched"
     );
 }

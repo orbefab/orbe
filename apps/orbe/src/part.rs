@@ -174,7 +174,10 @@ pub fn text(
     }
     if !more.sources && has_sources(card, from_children) {
         lines.push(String::new());
-        lines.push("est. marks a value the sheet does not give; `--sources` says what each value rests on".into());
+        lines.push(
+            "est. marks a value the sheet does not give; `--sources` says what each value rests on"
+                .into(),
+        );
     }
     lines.push(String::new());
     lines.push("buy".into());

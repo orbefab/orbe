@@ -282,7 +282,10 @@ fn skills_list_and_get_print_text_and_json_and_name_the_skills_on_a_typo() {
     let first = text.lines().next().unwrap();
     assert_eq!(
         first,
-        format!("<!-- orbe {}, skill core -->", json["data"]["version"].as_str().unwrap())
+        format!(
+            "<!-- orbe {}, skill core -->",
+            json["data"]["version"].as_str().unwrap()
+        )
     );
     assert!(first.contains(env!("CARGO_PKG_VERSION")), "{first}");
 

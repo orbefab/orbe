@@ -550,7 +550,12 @@ fn a_unique_id_segment_prints_that_part_and_several_list_like_an_unknown_id() {
     assert!(data.get("hash").is_none(), "{stdout}");
     let (code, stdout, stderr) = orbe(&["part", "1N4007", "--json", "--sources"]);
     assert_eq!(code, 0, "{stderr}");
-    assert!(card_json(&stdout)["hash"].as_str().unwrap().starts_with("sha256:"));
+    assert!(
+        card_json(&stdout)["hash"]
+            .as_str()
+            .unwrap()
+            .starts_with("sha256:")
+    );
     assert!(
         data["ratings"]
             .as_array()

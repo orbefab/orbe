@@ -561,7 +561,8 @@ fn play_then_pause_advances_time_at_wall_speed() {
     assert_eq!(paused["state"], "paused");
     assert_eq!(paused["data"]["playing"], false);
     assert_eq!(
-        ps(&paused["data"]["from_ms"]), 0,
+        ps(&paused["data"]["from_ms"]),
+        0,
         "the listed stretch is this play, from t=0: {paused}"
     );
     let edges = paused["data"]["edges"]
@@ -571,9 +572,7 @@ fn play_then_pause_advances_time_at_wall_speed() {
     let t = ps(&paused["t_ms"]);
     assert!(
         edges.iter().any(|change| {
-            change["ref"] == "@nano.D2"
-                && change["level"] == "high"
-                && ps(&change["at_ms"]) <= t
+            change["ref"] == "@nano.D2" && change["level"] == "high" && ps(&change["at_ms"]) <= t
         }),
         "pause lists the press from this play, through t={t}: {paused}"
     );
@@ -646,7 +645,11 @@ fn assert_drawn_as_read(frame: &Value, got: &Value) {
     let drawn = frame["led_a"][0].as_f64().unwrap();
     let read = got["data"]["value"]["i"].as_f64().unwrap();
     assert!(
-        if read == 0.0 { drawn.abs() < 1e-9 } else { (drawn / read - 1.0).abs() < 1e-3 },
+        if read == 0.0 {
+            drawn.abs() < 1e-9
+        } else {
+            (drawn / read - 1.0).abs() < 1e-3
+        },
         "the page draws @led1 at the current `get` reads: {frame} {got}"
     );
 }

@@ -696,8 +696,7 @@ fn a_flag_before_open_prints_one_json_envelope() {
     assert_eq!(reply["ok"], true, "{reply}");
     assert_eq!(reply["data"]["scene"], "scene.jsonc", "{reply}");
     assert_eq!(reply["state"], "paused", "{reply}");
-    assert_eq!(
-        ps(&reply["t_ms"]), 0, "{reply}");
+    assert_eq!(ps(&reply["t_ms"]), 0, "{reply}");
     runtime.orbe(dir, &["close", "--all"]).ok();
 }
 
@@ -859,7 +858,8 @@ fn a_command_sent_while_a_step_runs_waits_for_it() {
     let reached = ps(&Run::new(stepping.wait_with_output().unwrap()).json()["t_ms"]);
     let read = Run::new(reading.wait_with_output().unwrap()).ok().json();
     assert_eq!(
-        ps(&read["t_ms"]), reached,
+        ps(&read["t_ms"]),
+        reached,
         "snapshot reads where the step stopped"
     );
     runtime.orbe(dir, &["close"]).ok();
@@ -947,16 +947,10 @@ fn a_load_over_the_usb_supply_warns_and_a_wire_across_it_is_a_short() {
     // crosses, `55 ms * ln(1.82 / 1.32)`, about 18 ms, after open.
     let open = orbe(&["open", "--json"]).ok().json();
     let supply = found(&open, "usb.host.i ").unwrap_or_else(|| panic!("{open}"));
-    assert!(
-        found(&open, "nano.diode.i ").is_none(),
-        "{open}"
-    );
+    assert!(found(&open, "nano.diode.i ").is_none(), "{open}");
     orbe(&["step", "17ms"]).ok();
     let early = orbe(&["snapshot", "--json"]).ok().json();
-    assert!(
-        found(&early, "nano.diode.i ").is_none(),
-        "{early}"
-    );
+    assert!(found(&early, "nano.diode.i ").is_none(), "{early}");
     orbe(&["step", "2ms"]).ok();
     let held = orbe(&["snapshot", "--json"]).ok().json();
     let diode = found(&held, "nano.diode.i ").unwrap_or_else(|| panic!("{held}"));
@@ -1001,8 +995,7 @@ fn a_button_with_no_pull_down_warns_that_its_input_floats() {
     // The sketch reads `D2` 66 ms after power-on.
     let step = orbe(&["step", "86ms"]).ok();
     orbe(&["close"]).ok();
-    let said =
-        "warning[chip.floating_input] nano.D2 floats at ";
+    let said = "warning[chip.floating_input] nano.D2 floats at ";
     assert!(step.stdout.contains(said), "{}", step.stdout);
     assert!(
         step.stdout
@@ -1268,7 +1261,8 @@ fn orbe_test_leaves_an_open_session_alone_and_none_to_close() {
         .ok()
         .json();
     assert_eq!(
-        ps(&kept["t_ms"]), 7_000_000_000u64,
+        ps(&kept["t_ms"]),
+        7_000_000_000u64,
         "the open session is left at 7ms"
     );
     runtime.orbe(dir, &[&["close"][..], &live].concat()).ok();
