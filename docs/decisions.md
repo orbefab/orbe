@@ -12,7 +12,7 @@ The engine runs firmware built with any toolchain, and users bring whatever they
 - Files are the record. They hold the scene, part files, tests and the paths of firmware the user built. The live session is the agent's working loop.
 - Scenes are data files. No Python scenes at first.
 - Tests are command files, `tests/*.test`, with `expect` lines.
-- Output is plain text, or JSON with `--json`.
+- Output is plain text, or JSON with `--json`. [Output](#output-dec-16-2026) says what each holds.
 - A recording is for replay and checking only. To continue, rerun the commands on the scene.
 - A board with a network stack gets the time of day from the scene's `network.time`, the UTC clock at t = 0, which SNTP answers from. No command sends text to a board's serial.
 - Skills work with every agent. A thin stub, installed with skills.sh, points at the CLI, which serves the full skill for its own version.
@@ -34,7 +34,7 @@ orbe runs a maker's firmware on simulated parts and checks the build against eac
 - **Detail has no bar.** The inside of a board or module, edge shapes, ripple, internal capacitor currents. It can still be read.
 - The bar, the ADC bar and the warning-time tolerance are measured across every Block and written in `docs/engine/`. Until one is set, today's values hold. No reading moves, except that a stand-in inside a board or module may move a reading outside it by at most 0.1%.
 - Results are for a typical part at room temperature. No worst-case corners, no temperature range.
-- Every number comes from the cited sheet. Where the sheet gives none, it is an estimate, and its `source` says what it rests on. An unpowered part does nothing.
+- Every number comes from the cited sheet. Where the sheet gives none, the card marks it as an estimate and says what it rests on. An unpowered part does nothing.
 - **One model per part kind.** Nothing switches models during a run, and no full-physics twin is kept beside a simplified model. A part kind with no simplified model runs on the circuit solver. This rule is about circuit and device models. A core's or chip's fast path that gives the same results bit for bit is not a second model, and it keeps its test against plain stepping.
 - **Never skip the check** on coil turn-off (flyback), power-on, inrush, a load step on a rail, or bridge dead time. The model behind the check may be simpler when the hard-case pack shows the check fires wherever full physics fires.
 - **Passive loads.** A bus may run as records past loads that do not read it, disclosed on the card.
@@ -53,7 +53,7 @@ orbe runs what the maker wired.
 
 ## Disclosure (Dec 16 2026)
 orbe says what it simplified or did not check, where it matters, and never on every run.
-- A part's card lists every simplification and gap.
+- A part's card lists every simplification and gap. The site shows them in a section collapsed by default. `orbe part` prints a board's inner notes by title, `--notes` prints them whole, and `--json` carries what the text carries.
 
 ## Speed (Dec 16 2026)
 - A Block finishes its own tests inside the step limits, 30 s for a live step and 120 s in a test, on the CI runner, or it does not ship.
@@ -63,9 +63,14 @@ orbe says what it simplified or did not check, where it matters, and never on ev
 
 ## Output (Dec 16 2026)
 - The default output is what the agent needs for its next step. Everything else is one flag or one command away, and the output says which.
-- Each thing is said once.
-- A failure brings its cause. A failed `expect` prints what it found as `actual`.
+- No default output passes 8,000 characters. Skills are exempt, since an agent loads them on purpose, and so are `--json` and `orbe test`'s report, which a program reads whole. Output that would pass it, such as a long step's events, goes to a file, and the output prints the path.
+- A big artefact, such as a screen image, goes to a file, and the output prints its path.
+- Output uses scene names only. No engine names, no picoseconds and no pins inside a board, unless asked.
+- Analog readings have four significant digits and a unit, as [The CLI](#the-cli-nov-21-2026) says.
+- Each thing is said once. A hint shared by several errors, or a warning shared by several copies of a part, prints once.
+- A failure brings its cause. A failed `test`, `expect` or `step --until` prints the warnings and readings that explain it.
 - Cut output says how to get the rest.
+- `--json` carries the same facts as the text. More comes from the same flags, such as `--sources`, `--notes`, `--all` or `--edges`, never by default.
 - A flag asks for more of the same answer. A different question or a different reader gets its own command.
 
 ## Catalog versions (Dec 16 2026)
@@ -93,7 +98,7 @@ orbe runs on Linux x86_64 and on macOS arm64. Windows is not supported yet. [Rel
 - A param is a number, a bool, a choice or a file. A choice picks a named set of values and may tint the 3D model. A param never changes pins or shape. Variants that share one fit take a choice. A variant whose readings or ratings differ is its own part.
 - A part with children passes a param to a child with `{ "param": "<name>" }` on the child, as a prop passes through a component. The whole value passes, with no arithmetic for now.
 - A module's jumpers are part settings, set by default as the module ships. A pin wired against a fitted jumper gets the real pin fight and a warning.
-- Catalog parts name the real object in `real` (maker, part number, datasheet), and every model value cites its source. A value the sheet does not give is an estimate, and its source says what it rests on.
+- Catalog parts name the real object in `real` (maker, part number, datasheet), and every model value cites its source. A value the sheet does not give is an estimate, and its source says what it rests on. The card face shows the values, with an "est." mark on each estimate. Each value's basis sits in a Sources section, collapsed by default on the site and printed by `orbe part <id> --sources`. Sources stay in the published files.
 - A part's files live in its folder. A file param's `default` names one, as a path relative to the part file.
 - A project reads only inside the scene's folder, the project root. An absolute path, a `..` that steps out and a link that leads out are refused, with a hint to copy the file in. A link that stays inside is followed. A Block reads its parts from the `parts/` beside `blocks/`, and each of those reads only inside that `parts/`. orbe opens each name in a path without following links, which needs a Unix system, so elsewhere a scene does not read these files from disk. The exact walk, the file limits and `orbe test`'s paths sit in comments beside the code and its tests.
 - A file param reads its file as text, UTF-8 into the model as a string, or as a blob, bytes handed to the engine beside the netlist with their sha256. `"as": "blob"` needs part format 2, so only a part that uses a blob declares it. A scene's format is its own, and scene format 2 adds `network`.
@@ -189,19 +194,20 @@ Type checking, linting and runtime diagnostics are separate.
 
 ## Motors (Dec 8 2026, changed Dec 16 2026)
 - A motor's model keeps its winding, back-EMF, inertia and friction, so its inrush, its flyback and its speed are held readings within the bar.
-- Each constant comes from the motor's sheet or a stated measurement. A figure the sheet lacks, such as the RF-300FA's inductance, inertia and iron loss, is an estimate the part file marks `// verify` and its card names under `not_simulated`.
+- Each constant comes from the motor's sheet or a stated measurement. A figure the sheet lacks, such as inductance, inertia or iron loss, is an estimate, as [Parts](#parts-nov-4-2026) says.
 
 ## The CLI (Nov 21 2026)
-- `orbe nets [scene]` prints each net and the pins on it. A net with no DC path to ground is `(floating)`, except a board net lint leaves quiet, such as an open AREF. A pin on no net is `not connected`. `--json` gives the same lists.
-- Human text prints a current where the reply builds it, in A, mA, µA or nA. The digits are the shortest decimal in that unit that parses back to the same value. A current under 1 nA stays in A, in scientific form. A rating's `for … ps` duration prints in ms or s. `--json` keeps the exact number and the same field names. Serial text and words the user wrote stay as they are. Voltages and power stay as the engine reports them.
+- `orbe nets [scene]` prints each net with its scene pins, and a breadboard strip as a range. `--all` adds the pins inside boards, and `orbe nets <net>` prints one net. A net with no DC path to ground is `(floating)`, except a board net lint leaves quiet, such as an open AREF. A pin on no net is `not connected`.
+- Analog readings print to four significant digits with a unit, in text and in `--json`, where the value stays a number. A current takes A, mA, µA or nA, and a duration ms or s. Counts, ADC codes and times print exactly. Serial text and words the user wrote stay as they are.
 - `orbe get light`, `orbe get temperature`, `orbe get humidity` and `orbe get pressure` read a world quantity the scene declares, and `orbe get @world.light` reads the same. The value is the one in force at the session's time, so a `get` just after `set` shows the previous value until a `step`. `--json` names `quantity`, `value` and `unit`.
 - `orbe set @pot1.position 0.8` turns a live param from then on, and `orbe get @pot1.position` reads it. A value outside the param's bounds is `value`, and a param that is not live is `not_settable`. The page's Inputs card row for it sends the same `set`, so the CLI and the page take one path to the engine.
 - `orbe set` of a world quantity lands at the session's time and drops that quantity's later scheduled steps. The reply names how many it dropped. A set of the value already in force, with nothing left to drop, succeeds and says so. `press` and `release` of a switch already in that state still fail with `no_change`.
-- `orbe press @tp 180 90` puts a finger down on a touch controller at a point in its coordinates, a later press moves it, and `orbe release @tp` lifts it. Each lands at least 10 ms after the controller's report before, so a script's touches sent at once read as the controller reports them, and the reply gives `landed_ps`. A press with no point on a touch controller is `usage`, and a point on any other part is `not_settable`.
+- `orbe press @tp 180 90` puts a finger down on a touch controller at a point in its coordinates, a later press moves it, and `orbe release @tp` lifts it. Each lands at least 10 ms after the controller's report before, so a script's touches sent at once read as the controller reports them, and the reply gives the time it landed in ms. A press with no point on a touch controller is `usage`, and a point on any other part is `not_settable`.
 - `orbe test` lands each `press`, `release` and `set` at the time its line runs, as a bench does. It declares those times to the session before it runs, at `open` and again after each `step --until`, so the engine cuts its steps there and the run equals one with those inputs scheduled. A session from `orbe open` and the page cannot know their next command, so they keep the engine's rule, and an input there can land up to one engine step late.
 - A serial byte reaches a session, `orbe test` and the serial trace when its stop bit ends, as on a bench. The end of each stop bit is a stop of its chip, so a step lands there, in a batch run and in a session alike. A byte that ends as the next start bit begins costs no step, and the last byte of a print costs one.
-- `orbe search` with no words lists every part a scene can place, grouped by its first category, then the Blocks. A part that only exists inside a board is left out. With words, the search is unchanged.
-- `orbe part` adds one line on how the part plugs into a breadboard, derived from its anchors and the hole pitch. A part whose legs cannot sit one to a hole says when two legs would share a strip and short. `--json` is the card, unchanged.
+- `orbe search` with no words lists every part a scene can place, grouped by its first category, then the Blocks. A part that only exists inside a board is left out. With words, it lists the parts, then the Blocks, each under its heading. `--json` gives each hit's id, title and kind.
+- `orbe part` adds one line on how the part plugs into a breadboard, derived from its anchors and the hole pitch. A part whose legs cannot sit one to a hole says when two legs would share a strip and short. A board's card lists each inner `not_simulated` note by title, and `--notes` prints them whole. `--json` is the card without sources or file hashes, and `--sources` adds the sources.
+- `step` never cuts its events, and raw edges come with `--edges`. `get` of a screen prints a summary, `--out` writes it as PNG, `.screen` or `.rgb565`, and `--art` prints it as text. `snapshot --json` leaves bitmaps out. Warnings group by part and kind, in scene names and ms.
 - `play`, from the CLI or in the browser, keeps real time on a scene the engine keeps up with. A tick that comes late is made up over the ticks after it, at most 4 ms more each and 64 ms in all, so the simulated time since `play` never passes the wall time, a slow engine still plays in slow motion, and a command waits at most about one tick. Pacing decides only how much time runs per wall second, never what a reading at a given time says.
 - `scripts/install.sh` gives its downloads a 15 second connect timeout, three tries, and fails a transfer that stays under 1 byte/s for 30 seconds.
 
