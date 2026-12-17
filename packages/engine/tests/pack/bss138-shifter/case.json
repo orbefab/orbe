@@ -2,7 +2,7 @@
   "covers": "One BSS138 channel of a two-way level shifter, 10 kohm pull-ups to 3.3 V and 5 V, its low side driven at 10 kHz through 100 ohm. The 5 V side rises through the pull-up, an edge that decides whether a bus through a shifter works.",
   "source": {
     "kind": "real_build",
-    "says": "A build tried in orbe: a 3.3 V board driving a 5 V MAX7219 LED matrix through BSS138 shifters, where the shifter's slow rise set the fastest SPI clock that still worked. This is one channel of that shifter, first written for the switch-shortcut tests."
+    "says": "A build tried in orbe, a 3.3 V board driving a 5 V MAX7219 LED matrix through BSS138 shifters, where the shifter's slow rise set the fastest SPI clock that still worked. This is one channel of that shifter, first written for the switch-shortcut tests."
   },
   "warnings": []
 }

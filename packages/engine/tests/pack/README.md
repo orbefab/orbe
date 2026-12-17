@@ -4,6 +4,8 @@ Circuits where a simpler model could get a verdict wrong, such as a coil turned 
 
 `scripts/compare-runs.sh` runs every case on a base commit and on the working tree and compares the two, as [the engine docs](../../../../docs/engine/README.md#comparing-a-branch) say.
 
+It exits 0 when every case's verdicts are the same, 1 when one changed, 2 when it cannot read a run folder in full, and 3 when a run cannot write its folder. [run-folder.md](../../../../docs/engine/run-folder.md#comparing-two-runs) says what each code covers, and how a bench capture compares with a case on the files both hold.
+
 ## A case
 
 Each case is a folder named for it, holding two files and nothing else.

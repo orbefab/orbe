@@ -98,7 +98,7 @@ scripts/compare-runs.sh nano-button-led pack/hb-20k-fast # only these
 scripts/compare-runs.sh --warnings                       # also list each run's warnings
 ```
 
-The run folders stay in `.scratch/compare/base` and `.scratch/compare/branch`, or under `--out <dir>`, so `compare_runs.py` can compare them again with other options. It exits 1 when a verdict changed.
+The run folders stay in `.scratch/compare/base` and `.scratch/compare/branch`, or under `--out <dir>`, so `compare_runs.py` can compare them again with other options. It exits 0 when every verdict is the same, 1 when one changed, and 2 when it cannot read a run in full, as [run-folder.md](run-folder.md#comparing-two-runs) says.
 
 ## Check
 

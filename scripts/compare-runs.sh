@@ -14,10 +14,11 @@
 # With no name it runs them all, which takes about ten minutes.
 #
 # The run folders go to <dir>/base and <dir>/branch, <dir> taken from the repo root and by
-# default .scratch/compare, and stay there to read. packages/engine/scripts/compare_runs.py compares the two trees, and these
-# options pass to it: --bar <share>, --time-ps <ps>, --limit <n> and --warnings. Its report
-# is the output, and the exit status is its own: 0 when every verdict is the same, 1 when
-# one changed. A run that cannot write its folder stops the script and exits 3.
+# default .scratch/compare, and stay there to read. packages/engine/scripts/compare_runs.py
+# compares the two trees, and --bar <share>, --time-ps <ps>, --limit <n> and --warnings pass
+# to it. Its report is the output, and its exit status is the script's. That is 0 when every
+# verdict is the same, 1 when one changed, and 2 when a run folder cannot be read in full. A
+# run that cannot write its folder stops the script and exits 3.
 #
 # It needs python3, cargo and what scripts/main-baseline.sh needs. Outside CI it builds
 # as a build job of scripts/check-lock.sh and runs as a light job.
@@ -26,7 +27,7 @@ cd "$(dirname "$0")/.."
 export LC_ALL=C
 
 usage() {
-  sed -n '4p' "$0" | sed 's/^# //' >&2
+  sed -n '5p' "$0" | sed 's/^# //' >&2
   exit 2
 }
 
@@ -56,7 +57,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     -h | --help)
-      sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     -*) usage ;;

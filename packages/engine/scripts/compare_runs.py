@@ -2,23 +2,26 @@
 
     uv run packages/engine/scripts/compare_runs.py [options] <base> <branch>
 
-A verdict is what a run decides: each warning's kind, part and pin, each pin's levels in
-order, every serial byte, bus phase, record, pixel write, LED latch and network row, each
-screen, and where the run ended. A verdict that differs is a change. A reading is a number
-the run measures: an analog column of `traces/analog.f64` and its envelope, the operating
-point when the run has no trace, and the decimal values inside a warning. The report gives
-each reading's worst deviation, as a share of its span. A time is when an edge, a row or a
-warning happened. `docs/engine/run-folder.md#comparing-two-runs` says what each file adds.
+A verdict is what a run decides. That is each warning's kind, part and pin, each pin's levels
+in order, the order of edges across pins, every serial byte, bus phase, record, pixel write,
+LED latch and network row, each screen, and where the run ended. A verdict that differs is a
+change. A reading is a number the run measures. That is an analog column of
+`traces/analog.f64` and its envelope, the operating point when the run has no trace, and the
+decimal values inside a warning. The report gives each reading's worst deviation, as a share
+of its span. A time is when an edge, a row or a warning happened.
+`docs/engine/run-folder.md#comparing-two-runs` says what each file adds.
 
-When <base> holds a run folder's files it is one run, and <branch> is the other. Otherwise
+When <base> or <branch> holds a run folder's files, both must, and each is one run. Otherwise
 each run folder under <base> is paired with the folder at the same path under <branch>.
 
-Exit status 0 means every verdict is the same, 1 that one changed or a time or reading
-went past its option, and 2 a usage error or a folder it cannot read.
+Exit status 0 means every file was read and every verdict is the same. 1 means a verdict
+changed, a run is in only one tree, or a time or reading went past its option. 2 means a usage
+error or input the tool cannot read in full, which it names on stderr.
 """
 
 import argparse
 import csv
+import io
 import json
 import math
 import re
@@ -27,6 +30,8 @@ from array import array
 from pathlib import Path
 
 RUN_FILES = ("manifest.json", "diagnostics.json", "observations.json", "traces")
+# The files `orbe-run run` writes for every netlist, rejected or not.
+ENGINE_FILES = ("manifest.json", "diagnostics.json", "observations.json")
 # Files of traces/ that carry analog readings or the logic levels. Every other file there
 # is compared as a table, as network rows, or byte for byte.
 ANALOG_FILES = {"index.json", "time.u64", "analog.f64", "envelope.f64"}
@@ -36,22 +41,45 @@ SENDER_COLUMNS = ("part", "usart", "pin")
 # The share of the widest span in a unit under which a column's own span holds only digits
 # no reading shows. The engine's own model tests use the same floor.
 RESIDUE = 1e-6
-LEVELS = {"0": "low", "1": "high"}
+LEVELS = {"0": "low", "1": "high", None: "unknown"}
 VCD_UNITS = {"s": 10**12, "ms": 10**9, "us": 10**6, "ns": 10**3, "ps": 1}
+WHOLE = re.compile(r"-?[0-9]+")
 
 
 class Unreadable(Exception):
-    """A folder or file the tool cannot read."""
+    """A folder or file the tool cannot read in full."""
+
+
+def need(ok, path, what):
+    if not ok:
+        raise Unreadable(f"{path} {what}")
 
 
 def is_run(path):
     return any((path / name).exists() for name in RUN_FILES)
 
 
-def read_json(path):
+def is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def read_text(path):
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise Unreadable(f"{path}: {error}") from error
+
+
+def read_json(path):
+    text = read_text(path)
+    need(text.strip(), path, "is empty")
+    try:
+        return json.loads(text)
+    except ValueError as error:
         raise Unreadable(f"{path}: {error}") from error
 
 
@@ -68,12 +96,17 @@ def seconds(ps):
     return f"{ps:.6g} ps"
 
 
+def when(ps):
+    return "no time" if ps is None else seconds(ps)
+
+
 def number(value):
     return f"{value:.4g}"
 
 
 class Run:
-    """One run folder. Every file is optional, so a folder from a capture compares too."""
+    """One run folder. A folder the engine wrote holds every file `orbe-run` writes for
+    each run. In any other folder every file is optional, so a capture compares too."""
 
     def __init__(self, path):
         self.path = Path(path)
@@ -88,6 +121,9 @@ class Run:
             for path in self.path.rglob("*")
             if path.is_file() and path.name != "netlist.json" and (path.parent != self.path or path.name in RUN_FILES)
         )
+        if self.engine:
+            for name in ENGINE_FILES:
+                need(self.has(name), self.path, f"has no {name}, which every engine run folder holds")
 
     def has(self, name):
         return name in self.files
@@ -96,31 +132,95 @@ class Run:
         return read_json(self.path / name)
 
     def diagnostics(self):
-        return self.json("diagnostics.json") if self.has("diagnostics.json") else None
+        if not self.has("diagnostics.json"):
+            return None
+        path = self.path / "diagnostics.json"
+        items = self.json("diagnostics.json")
+        need(isinstance(items, list), path, "is not a list")
+        for k, item in enumerate(items, start=1):
+            need(isinstance(item, dict), path, f"entry {k} is not an object")
+            need(isinstance(item.get("code"), str), path, f"entry {k} has no code")
+            refs = item.get("refs")
+            need(
+                refs is None or (isinstance(refs, list) and all(isinstance(ref, str) for ref in refs)),
+                path,
+                f"entry {k} refs is not a list of refs",
+            )
+            need(item.get("t_ps") is None or is_int(item["t_ps"]), path, f"entry {k} t_ps is not a whole number")
+            need(item.get("data") is None or isinstance(item["data"], dict), path, f"entry {k} data is not an object")
+        return items
 
     def observations(self):
-        return self.json("observations.json") if self.has("observations.json") else None
+        if not self.has("observations.json"):
+            return None
+        path = self.path / "observations.json"
+        data = self.json("observations.json")
+        need(isinstance(data, dict), path, "is not an object")
+        need(data.get("end_ps") is None or is_int(data["end_ps"]), path, "end_ps is not a whole number")
+        op = data.get("op")
+        need(
+            op is None or (isinstance(op, dict) and all(is_number(value) for value in op.values())),
+            path,
+            "op is not an object of numbers",
+        )
+        switches = data.get("switches")
+        need(switches is None or isinstance(switches, dict), path, "switches is not an object")
+        for ref, edges in (switches or {}).items():
+            need(
+                isinstance(edges, list) and all(isinstance(edge, dict) and is_int(edge.get("t_ps")) for edge in edges),
+                path,
+                f"switches {ref} is not a list of edges with a whole t_ps",
+            )
+        logic = data.get("logic")
+        need(
+            logic is None or (isinstance(logic, dict) and all(isinstance(item, dict) for item in logic.values())),
+            path,
+            "logic is not an object of pin summaries",
+        )
+        for ref, item in (logic or {}).items():
+            for key in ("first_ps", "last_ps"):
+                need(item.get(key) is None or is_int(item[key]), path, f"logic {ref} {key} is not a whole number")
+        return data
 
     def analog(self):
         """`(times, {ref: (unit, rows, lows, highs)})`, or None with no trace."""
         if not self.has("traces/index.json"):
             return None
+        where = self.path / "traces" / "index.json"
         index = self.json("traces/index.json")
         try:
             rows = index["rows"]
             columns = index["analog"]["columns"]
-            times = load(self.path / "traces" / index["time"]["file"], "Q")
-            values = load(self.path / "traces" / index["analog"]["file"], "d")
-            envelope_file = index.get("envelope", {}).get("file")
-        except (KeyError, TypeError) as error:
-            raise Unreadable(f"{self.path}/traces/index.json: no {error}") from error
+            time_file = index["time"]["file"]
+            analog_file = index["analog"]["file"]
+            envelope_file = (index.get("envelope") or {}).get("file")
+        except (KeyError, TypeError, AttributeError) as error:
+            raise Unreadable(f"{where}: no {error}") from error
+        need(is_int(rows) and rows >= 1, where, f"rows is {rows!r}, and a trace holds at least 1 row")
+        need(
+            isinstance(columns, list)
+            and all(isinstance(column, dict) and isinstance(column.get("ref"), str) for column in columns),
+            where,
+            "analog.columns is not a list of columns with a ref",
+        )
+        refs = [column["ref"] for column in columns]
+        need(len(set(refs)) == len(refs), where, "names one column twice")
+        times = load(self.path / "traces" / time_file, "Q")
+        values = load(self.path / "traces" / analog_file, "d")
         if len(times) != rows or len(values) != rows * len(columns):
             raise Unreadable(f"{self.path}/traces: sizes do not match index.json")
+        need(
+            all(a < b for a, b in zip(times, times[1:], strict=False)),
+            self.path / "traces" / time_file,
+            "does not rise from row to row",
+        )
+        finite(values, refs, rows, self.path / "traces" / analog_file)
         envelope = None
         if envelope_file and rows > 1:
             envelope = load(self.path / "traces" / envelope_file, "d")
             if len(envelope) != 2 * (rows - 1) * len(columns):
                 raise Unreadable(f"{self.path}/traces/{envelope_file}: size does not match")
+            finite(envelope, refs, 2 * (rows - 1), self.path / "traces" / envelope_file)
         out = {}
         for k, column in enumerate(columns):
             series = values[k * rows : (k + 1) * rows]
@@ -133,30 +233,41 @@ class Run:
         return times, out
 
     def logic(self):
-        """`{ref: (initial, [(t_ps, level)])}` from `traces/logic.vcd`, or None."""
+        """`traces/logic.vcd` as `read_vcd` gives it, or None."""
         if not self.has("traces/logic.vcd"):
             return None
         return read_vcd(self.path / "traces" / "logic.vcd")
 
     def tables(self):
-        """Each CSV of traces/, as `{name: (header, rows)}`."""
+        """Each CSV of traces/, as `{name: (header, rows)}`, with each time a whole number of
+        picoseconds or None for an empty cell."""
         out = {}
         for name in self.files:
             if name.startswith("traces/") and name.endswith(".csv"):
-                with open(self.path / name, newline="", encoding="utf-8") as handle:
-                    reader = csv.reader(handle)
-                    header = next(reader, [])
-                    out[name] = (header, [dict(zip(header, row, strict=False)) for row in reader])
+                out[name] = read_csv(self.path / name)
         return out
 
     def network(self):
         if not self.has("traces/network.jsonl"):
             return None
-        text = (self.path / "traces" / "network.jsonl").read_text(encoding="utf-8")
-        try:
-            return [json.loads(line) for line in text.splitlines() if line.strip()]
-        except ValueError as error:
-            raise Unreadable(f"{self.path}/traces/network.jsonl: {error}") from error
+        path = self.path / "traces" / "network.jsonl"
+        rows = []
+        for k, line in enumerate(read_text(path).splitlines(), start=1):
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError as error:
+                raise Unreadable(f"{path}: line {k}: {error}") from error
+            need(isinstance(row, dict), path, f"line {k} is not an object")
+            for key, value in row.items():
+                need(
+                    not is_time_key(key) or value is None or is_int(value),
+                    path,
+                    f"line {k} {key} is not a whole number",
+                )
+            rows.append(row)
+        return rows
 
     def others(self):
         """Every file of traces/ compared byte for byte, such as a screen's frame memory."""
@@ -167,6 +278,15 @@ class Run:
             and name.removeprefix("traces/") not in ANALOG_FILES
             and not name.endswith((".csv", ".vcd", ".jsonl"))
         ]
+
+    def bytes(self, name):
+        path = self.path / name
+        try:
+            data = path.read_bytes()
+        except OSError as error:
+            raise Unreadable(f"{path}: {error}") from error
+        need(data, path, "is empty")
+        return data
 
 
 def load(path, kind):
@@ -180,58 +300,135 @@ def load(path, kind):
     return data
 
 
+def finite(values, refs, per_column, path):
+    if all(map(math.isfinite, values)):
+        return
+    k = next(k for k, value in enumerate(values) if not math.isfinite(value))
+    raise Unreadable(f"{path} holds {values[k]}, which is not finite, in column {refs[k // per_column]}")
+
+
+def read_csv(path):
+    text = read_text(path)
+    try:
+        lines = list(csv.reader(io.StringIO(text, newline="")))
+    except csv.Error as error:
+        raise Unreadable(f"{path}: {error}") from error
+    need(lines and lines[0], path, "is empty, with no header")
+    header = lines[0]
+    need(len(set(header)) == len(header), path, "names one column twice")
+    rows = []
+    for k, cells in enumerate(lines[1:], start=2):
+        need(len(cells) == len(header), path, f"line {k} has {len(cells)} cells, and its header {len(header)}")
+        row = dict(zip(header, cells, strict=True))
+        for column in header:
+            if is_time_key(column):
+                cell = row[column]
+                need(cell == "" or WHOLE.fullmatch(cell), path, f"line {k} {column} is {cell!r}, not a whole number")
+                row[column] = int(cell) if cell else None
+        rows.append(row)
+    return header, rows
+
+
+class Logic:
+    """A logic.vcd. `signals` maps each `#scope.logic.var` to its initial level and its edges
+    as `[(t_ps, level, order)]`. A level is "0", "1", "x" or "z", and the initial level is
+    None when the file names none at its start. `order` counts the value changes in the file,
+    so two edges at one time keep the order the file gives them. `span` is the first and last
+    time the file names, or None when it names none."""
+
+    def __init__(self, signals, span):
+        self.signals = signals
+        self.span = span
+
+
 def read_vcd(path):
-    """`{"#scope.logic.var": (initial, [(t_ps, level)])}`. Levels are "0", "1", "x" or "z"."""
-    tokens = path.read_text(encoding="utf-8").split()
+    tokens = read_text(path).split()
+    need(tokens, path, "is empty")
+    try:
+        return parse_vcd(tokens, path)
+    except (ValueError, IndexError) as error:
+        raise Unreadable(f"{path} is cut short or malformed ({error})") from error
+
+
+def end_of(tokens, k):
+    return tokens.index("$end", k)
+
+
+def parse_vcd(tokens, path):
     scale = 1
     names = {}
     out = {}
     scopes = []
-    at = None
+    at = first = None
+    defined = dumping = False
+    order = 0
     k = 0
     while k < len(tokens):
         token = tokens[k]
         if token == "$scope":
             scopes.append(tokens[k + 2])
-            k = tokens.index("$end", k) + 1
+            k = end_of(tokens, k) + 1
         elif token == "$upscope":
+            need(scopes, path, "closes a scope it never opened")
             scopes.pop()
-            k = tokens.index("$end", k) + 1
+            k = end_of(tokens, k) + 1
         elif token == "$var":
-            end = tokens.index("$end", k)
+            end = end_of(tokens, k)
+            need(end - k >= 5, path, "has a $var without a code and a name")
+            need(tokens[k + 2] == "1", path, "has a vector signal, which is not a pin")
             code, name = tokens[k + 3], tokens[k + 4]
             ref = f"#{'.'.join(scopes)}.logic.{name}"
+            need(ref not in out, path, f"declares {ref} twice")
             names.setdefault(code, []).append(ref)
             out[ref] = [None, []]
             k = end + 1
         elif token == "$timescale":
-            end = tokens.index("$end", k)
+            end = end_of(tokens, k)
             match = re.fullmatch(r"(1|10|100)\s*(s|ms|us|ns|ps)", " ".join(tokens[k + 1 : end]))
             if not match:
                 raise Unreadable(f"{path}: timescale {' '.join(tokens[k + 1 : end])}")
             scale = int(match.group(1)) * VCD_UNITS[match.group(2)]
             k = end + 1
-        elif token in ("$enddefinitions", "$dumpvars", "$dumpall", "$dumpon", "$dumpoff", "$end"):
+        elif token == "$enddefinitions":
+            defined = True
+            k = end_of(tokens, k) + 1
+        elif token in ("$dumpvars", "$dumpall", "$dumpon", "$dumpoff"):
+            dumping = True
+            k += 1
+        elif token == "$end":
+            dumping = False
             k += 1
         elif token.startswith("$"):
             # $date, $version, $comment and the rest hold nothing a level needs.
-            k = tokens.index("$end", k) + 1
+            k = end_of(tokens, k) + 1
+        elif not defined:
+            raise Unreadable(f"{path} changes a value before $enddefinitions")
         elif token.startswith("#"):
-            at = int(token[1:]) * scale
+            need(token[1:].isdigit(), path, f"has the time {token}, which is not a whole number")
+            t = int(token[1:]) * scale
+            need(at is None or t >= at, path, f"goes back in time at {token}")
+            at = t
+            first = t if first is None else first
             k += 1
         else:
-            if token[0] in "bBrR":
-                raise Unreadable(f"{path}: a vector or real signal is not a pin")
+            need(token[0] not in "bBrR", path, "has a vector or real value, which is not a pin")
             level, code = token[0].lower(), token[1:]
-            for ref in names.get(code, ()):
+            need(level in "01xz" and code in names, path, f"has {token!r}, which is no level of a declared pin")
+            need(at is not None or dumping, path, f"changes {token!r} before it names a time")
+            for ref in names[code]:
                 signal = out[ref]
-                last = signal[1][-1][1] if signal[1] else signal[0]
-                if signal[0] is None:
+                if at is None or (signal[0] is None and not signal[1] and (dumping or at == 0)):
                     signal[0] = level
-                elif level != last:
-                    signal[1].append((at, level))
+                else:
+                    last = signal[1][-1][1] if signal[1] else signal[0]
+                    if level != last:
+                        signal[1].append((at, level, order))
+            order += 1
             k += 1
-    return {ref: (initial, edges) for ref, (initial, edges) in out.items()}
+    need(defined, path, "is cut short, with no $enddefinitions")
+    need(out, path, "declares no pin")
+    span = None if first is None else (first, at)
+    return Logic({ref: (initial, edges) for ref, (initial, edges) in out.items()}, span)
 
 
 class Report:
@@ -244,9 +441,18 @@ class Report:
         self.readings = []  # (share, line)
         self.notes = []
         self.warnings = []
+        self.compared = None
 
     def verdict(self, text):
         self.verdicts.append(text)
+
+    def gap(self, gaps, text):
+        """Something only one run holds. Between two engine runs it is a change, and with a
+        capture on either side it is noted and not compared."""
+        if gaps:
+            self.notes.append(f"{text}, so it is not compared")
+        else:
+            self.verdict(text)
 
     def time(self, moved_ps, what):
         if moved_ps:
@@ -259,50 +465,76 @@ class Report:
 def compare(base, branch, label):
     report = Report(label)
     gaps = not (base.engine and branch.engine)
-    only = sorted(set(base.files) ^ set(branch.files))
-    for name in only:
+    compared = []
+    for name in sorted(set(base.files) ^ set(branch.files)):
         side = "base" if name in base.files else "branch"
-        if gaps:
-            report.notes.append(f"{name} is only in the {side}, so it is not compared")
-        else:
-            report.verdict(f"{name} is only in the {side}")
+        report.gap(gaps, f"{name} is only in the {side}")
     if base.engine and branch.engine:
-        base_input = base.manifest.get("input", {}).get("sha256")
-        if base_input != branch.manifest.get("input", {}).get("sha256"):
+        base_input = (base.manifest.get("input") or {}).get("sha256")
+        if base_input != (branch.manifest.get("input") or {}).get("sha256"):
             report.notes.append("the two runs read different netlists")
-    compare_diagnostics(base.diagnostics(), branch.diagnostics(), report)
+    base_diagnostics, branch_diagnostics = base.diagnostics(), branch.diagnostics()
+    if base_diagnostics is not None and branch_diagnostics is not None:
+        compare_diagnostics(base_diagnostics, branch_diagnostics, report)
+        compared.append("diagnostics.json")
     base_traces, branch_traces = base.analog(), branch.analog()
-    compare_observations(
-        base.observations(),
-        branch.observations(),
-        report,
-        has_vcd=base.has("traces/logic.vcd") and branch.has("traces/logic.vcd"),
-        has_trace=base_traces is not None and branch_traces is not None,
-    )
+    base_observations, branch_observations = base.observations(), branch.observations()
+    if base_observations is not None and branch_observations is not None:
+        compare_observations(
+            base_observations,
+            branch_observations,
+            report,
+            has_vcd=base.has("traces/logic.vcd") and branch.has("traces/logic.vcd"),
+            has_trace=base_traces is not None and branch_traces is not None,
+            gaps=gaps,
+        )
+        compared.append("observations.json")
     if base_traces is not None and branch_traces is not None:
-        compare_analog(base_traces, branch_traces, report)
+        if compare_analog(base_traces, branch_traces, report, gaps):
+            compared.append("traces/analog.f64")
     base_logic, branch_logic = base.logic(), branch.logic()
     if base_logic is not None and branch_logic is not None:
-        compare_logic(base_logic, branch_logic, report, gaps)
+        ends = (end_of_run(base_observations, base_traces), end_of_run(branch_observations, branch_traces))
+        if compare_logic(base_logic, branch_logic, report, gaps, ends):
+            compared.append("traces/logic.vcd")
     base_tables, branch_tables = base.tables(), branch.tables()
     for name in sorted(set(base_tables) & set(branch_tables)):
-        compare_table(name, base_tables[name], branch_tables[name], report)
+        if compare_table(name, base_tables[name], branch_tables[name], report, gaps):
+            compared.append(name)
     base_rows, branch_rows = base.network(), branch.network()
     if base_rows is not None and branch_rows is not None:
         compare_rows("traces/network.jsonl", base_rows, branch_rows, report)
+        compared.append("traces/network.jsonl")
     for name in sorted(set(base.others()) & set(branch.others())):
-        if (base.path / name).read_bytes() != (branch.path / name).read_bytes():
+        if base.bytes(name) != branch.bytes(name):
             report.verdict(f"{name} differs")
-    report.warnings = summarize(branch.diagnostics() or [])
+        compared.append(name)
+    if gaps:
+        # A capture on either side compares only what both hold, so nothing in common
+        # would read as no change.
+        if not compared:
+            raise Unreadable(f"{base.path} and {branch.path} hold nothing both can compare")
+        report.compared = compared
+    report.warnings = summarize(branch_diagnostics or [])
     return report
 
 
+def end_of_run(observations, traces):
+    """The last time a run covers, from `end_ps` or its last trace row, or None."""
+    if observations and observations.get("end_ps") is not None:
+        return observations["end_ps"]
+    if traces is not None:
+        return traces[0][-1]
+    return None
+
+
 def split_data(data):
-    """A warning's data as its exact part and its readings: every decimal, and every time
-    such as `peak_ps` or `over_ps`, which says when or how long and is read like a value."""
+    """A warning's data as its exact part and its readings. The readings are every decimal,
+    and every time such as `peak_ps` or `over_ps`, which says when or how long and is read
+    like a value."""
     exact, values = [], {}
     for key, value in sorted((data or {}).items()):
-        if isinstance(value, float) or (isinstance(value, int) and not isinstance(value, bool) and key.endswith("_ps")):
+        if isinstance(value, float) or (is_int(value) and key.endswith("_ps")):
             values[key] = value
         else:
             exact.append((key, json.dumps(value, sort_keys=True)))
@@ -320,8 +552,6 @@ def name_of(item):
 
 
 def compare_diagnostics(base, branch, report):
-    if base is None or branch is None:
-        return
     groups = {}
     for side, items in ((0, base), (1, branch)):
         for item in items:
@@ -332,8 +562,11 @@ def compare_diagnostics(base, branch, report):
             name = name_of(old)
             _, old_values = split_data(old.get("data"))
             _, new_values = split_data(new.get("data"))
-            if old.get("t_ps") is not None and new.get("t_ps") is not None:
-                report.time(abs(new["t_ps"] - old["t_ps"]), f"{name} starts")
+            was, now = old.get("t_ps"), new.get("t_ps")
+            if (was is None) != (now is None):
+                report.verdict(f"{name} starts at {when(now)}, was {when(was)}")
+            elif was is not None:
+                report.time(abs(now - was), f"{name} starts")
             for field in sorted(set(old_values) | set(new_values)):
                 if field not in old_values or field not in new_values:
                     report.verdict(f"{name} data.{field} is only in one run")
@@ -360,18 +593,25 @@ def relative(was, now):
     return abs(now - was) / scale if scale else math.inf
 
 
-def compare_observations(base, branch, report, has_vcd, has_trace):
-    if base is None or branch is None:
-        return
-    if base.get("end_ps") != branch.get("end_ps"):
-        report.verdict(f"the run ends at {ends(branch)}, was {ends(base)}")
+def compare_observations(base, branch, report, has_vcd, has_trace, gaps):
     for key in sorted(set(base) | set(branch)):
-        if key == "end_ps" or (key == "logic" and has_vcd):
+        if key not in base or key not in branch:
+            side = "base" if key in base else "branch"
+            if gaps:
+                report.notes.append(f"observations {key} is only in the {side}, so it is not compared")
+                continue
+        if key == "logic" and has_vcd:
             continue
         old, new = base.get(key), branch.get(key)
-        if key == "op":
+        if key == "end_ps":
+            if old != new:
+                report.verdict(f"the run ends at {ends(branch)}, was {ends(base)}")
+        elif key == "op":
+            old, new = old or {}, new or {}
+            for ref in sorted(set(old) ^ set(new)):
+                report.gap(gaps, f"reading {ref} is only in the {'base' if ref in old else 'branch'}")
             if not has_trace:
-                for ref in sorted(set(old or {}) & set(new or {})):
+                for ref in sorted(set(old) & set(new)):
                     share = relative(old[ref], new[ref])
                     if share:
                         report.reading(share, f"{ref} {number(new[ref])}, was {number(old[ref])}")
@@ -423,39 +663,91 @@ def summary(ref, old, new, report):
             report.verdict(f"pin {ref} {key} is {new.get(key)}, was {old.get(key)}")
             return
     for key in ("first_ps", "last_ps"):
-        if old.get(key) is not None and new.get(key) is not None:
+        if (old.get(key) is None) != (new.get(key) is None):
+            report.verdict(f"pin {ref} {key} is {new.get(key)}, was {old.get(key)}")
+        elif old.get(key) is not None:
             report.time(abs(new[key] - old[key]), f"pin {ref} {key}")
 
 
-def compare_logic(base, branch, report, gaps):
-    for ref in sorted(set(base) | set(branch)):
-        if ref not in base or ref not in branch:
-            side = "base" if ref in base else "branch"
-            if gaps:
-                report.notes.append(f"pin {ref} is only in the {side}, so it is not compared")
-            else:
-                report.verdict(f"pin {ref} is only in the {side}")
-            continue
-        (old_initial, old), (new_initial, new) = base[ref], branch[ref]
+def compare_logic(base, branch, report, gaps, ends):
+    """Compares each pin both files hold, and the order of their edges. Returns whether any
+    pin was compared."""
+    shared = sorted(set(base.signals) & set(branch.signals))
+    for ref in sorted(set(base.signals) ^ set(branch.signals)):
+        report.gap(gaps, f"pin {ref} is only in the {'base' if ref in base.signals else 'branch'}")
+    if not shared:
+        return False
+    if gaps:
+        windows = []
+        for logic, end in zip((base, branch), ends, strict=True):
+            if logic.span is not None:
+                windows.append((logic.span[0], max(logic.span[1], end if end is not None else logic.span[1])))
+        if len(windows) == 2 and (windows[0][1] < windows[1][0] or windows[1][1] < windows[0][0]):
+            raise Unreadable(
+                f"traces/logic.vcd covers {when(windows[0][0])} to {when(windows[0][1])} in the base and"
+                f" {when(windows[1][0])} to {when(windows[1][1])} in the branch, which do not overlap"
+            )
+    matched = []
+    for ref in shared:
+        (old_initial, old), (new_initial, new) = base.signals[ref], branch.signals[ref]
         if old_initial != new_initial:
             report.verdict(
                 f"pin {ref} starts {LEVELS.get(new_initial, new_initial)}, was {LEVELS.get(old_initial, old_initial)}"
             )
             continue
-        old_levels = [level for _, level in old]
-        new_levels = [level for _, level in new]
+        old_levels = [edge[1] for edge in old]
+        new_levels = [edge[1] for edge in new]
         if old_levels != new_levels:
             first = next(
                 (k for k, (a, b) in enumerate(zip(old_levels, new_levels, strict=False)) if a != b),
                 min(len(old), len(new)),
             )
-            when = old[first][0] if first < len(old) else new[first][0]
+            t = old[first][0] if first < len(old) else new[first][0]
             report.verdict(
-                f"pin {ref} has {len(new)} edges, was {len(old)}, first apart at edge {first + 1} ({seconds(when)})"
+                f"pin {ref} has {len(new)} edges, was {len(old)}, first apart at edge {first + 1} ({seconds(t)})"
             )
             continue
+        matched.append(ref)
         moved = max((abs(a[0] - b[0]) for a, b in zip(old, new, strict=False)), default=0)
         report.time(moved, f"pin {ref} edges")
+    # Two engine files order edges at one time as the file gives them. A capture's clock
+    # rounds edges onto one time, so there two edges at one time have no order.
+    swapped = reorder(base.signals, branch.signals, matched, exact=not gaps)
+    if swapped:
+        (early, m, _), (late, n, t) = swapped
+        report.verdict(f"pin {late} edge {n} now comes before pin {early} edge {m} (at {seconds(t)})")
+    return True
+
+
+def reorder(base, branch, refs, exact):
+    """The first two edges on the pins `refs` whose order the branch reverses, as
+    `(earlier in the base, later in the base)`, each `(ref, edge number, base t_ps)`, or None.
+    An edge's rank is its time, and with `exact` its place in the file too."""
+
+    def rank(edge):
+        return (edge[0], edge[2]) if exact else (edge[0],)
+
+    events = []
+    for ref in refs:
+        for n, (old, new) in enumerate(zip(base[ref][1], branch[ref][1], strict=True), start=1):
+            events.append((rank(old), rank(new), ref, n, old[0]))
+    events.sort(key=lambda event: (event[0], event[1]))
+    latest = None  # the edge with the latest branch rank among those earlier in the base
+    k = 0
+    while k < len(events):
+        j = k
+        while j < len(events) and events[j][0] == events[k][0]:
+            j += 1
+        group = events[k:j]
+        if latest is not None:
+            for event in group:
+                if event[1] < latest[1]:
+                    return latest[2:4] + (latest[4],), event[2:4] + (event[4],)
+        for event in group:
+            if latest is None or event[1] > latest[1]:
+                latest = event
+        k = j
+    return None
 
 
 def senders(rows, header):
@@ -466,11 +758,14 @@ def senders(rows, header):
     return keys, out
 
 
-def compare_table(name, base, branch, report):
+def compare_table(name, base, branch, report, gaps):
+    """Compares one CSV on the columns both hold. Returns whether it shares any column."""
     (old_header, old_rows), (new_header, new_rows) = base, branch
     header = [column for column in old_header if column in new_header]
     for column in sorted(set(old_header) ^ set(new_header)):
-        report.notes.append(f"{name} column {column} is only in one run, so it is not compared")
+        report.gap(gaps, f"{name} column {column} is only in the {'base' if column in old_header else 'branch'}")
+    if not header:
+        return False
     times = [column for column in header if is_time_key(column)]
     keys, old_groups = senders(old_rows, header)
     _, new_groups = senders(new_rows, header)
@@ -478,8 +773,8 @@ def compare_table(name, base, branch, report):
         who = " ".join(f"{key}={value}" for key, value in zip(keys, sender, strict=False))
         what = f"{name}" + (f" {who}" if who else "")
         olds, news = old_groups.get(sender, []), new_groups.get(sender, [])
-        strip = [[row.get(column) for column in header if column not in times] for row in olds]
-        stripped = [[row.get(column) for column in header if column not in times] for row in news]
+        strip = [[row[column] for column in header if column not in times] for row in olds]
+        stripped = [[row[column] for column in header if column not in times] for row in news]
         if strip != stripped:
             first = next(
                 (k for k, (a, b) in enumerate(zip(strip, stripped, strict=False)) if a != b),
@@ -487,14 +782,26 @@ def compare_table(name, base, branch, report):
             )
             report.verdict(f"{what} has {len(news)} rows, was {len(olds)}, first apart at row {first + 1}")
             continue
-        moved = 0
-        for old, new in zip(olds, news, strict=False):
-            for column in times:
-                try:
-                    moved = max(moved, abs(int(new[column]) - int(old[column])))
-                except (KeyError, TypeError, ValueError):
-                    continue
-        report.time(moved, f"{what} rows")
+        moved = moved_times(what, olds, news, times, report)
+        if moved is not None:
+            report.time(moved, f"{what} rows")
+    return True
+
+
+def moved_times(what, olds, news, keys, report):
+    """The most any time of paired rows moved, or None after a time that only one row has,
+    which is a verdict. `keys` lists the time keys, or None for every `_ps` key a row has."""
+    moved = 0
+    for k, (old, new) in enumerate(zip(olds, news, strict=True), start=1):
+        names = keys if keys is not None else sorted({key for key in (*old, *new) if is_time_key(key)})
+        for key in names:
+            was, now = old.get(key), new.get(key)
+            if (was is None) != (now is None):
+                report.verdict(f"{what} row {k} {key} is {when(now)}, was {when(was)}")
+                return None
+            if was is not None:
+                moved = max(moved, abs(now - was))
+    return moved
 
 
 def compare_rows(name, base, branch, report):
@@ -506,27 +813,39 @@ def compare_rows(name, base, branch, report):
         )
         report.verdict(f"{name} has {len(branch)} rows, was {len(base)}, first apart at row {first + 1}")
         return
-    moved = max((abs(b.get("t_ps", 0) - a.get("t_ps", 0)) for a, b in zip(base, branch, strict=False)), default=0)
-    report.time(moved, f"{name} rows")
+    moved = moved_times(name, base, branch, None, report)
+    if moved is not None:
+        report.time(moved, f"{name} rows")
 
 
-def compare_analog(base, branch, report):
+def compare_analog(base, branch, report, gaps):
+    """Compares each column both traces hold. Returns whether any column was compared."""
     (old_times, old_columns), (new_times, new_columns) = base, branch
     for ref in sorted(set(old_columns) ^ set(new_columns)):
-        side = "base" if ref in old_columns else "branch"
-        report.notes.append(f"reading {ref} is only in the {side}, so it is not compared")
+        report.gap(gaps, f"reading {ref} is only in the {'base' if ref in old_columns else 'branch'}")
+    shared = sorted(set(old_columns) & set(new_columns))
+    if not shared:
+        return False
     same_rows = old_times == new_times
     if not same_rows:
+        inside = [t for t in old_times if new_times[0] <= t <= new_times[-1]]
+        if not inside:
+            raise Unreadable(
+                f"traces/analog.f64 samples {when(old_times[0])} to {when(old_times[-1])} in the base and"
+                f" {when(new_times[0])} to {when(new_times[-1])} in the branch, which do not overlap"
+            )
         report.notes.append(
             "the traces have different rows, so the branch is read as straight lines between its rows,"
             " and the envelopes are not compared"
         )
+        if inside[0] != old_times[0] or inside[-1] != old_times[-1]:
+            report.notes.append(f"the traces overlap from {when(inside[0])} to {when(inside[-1])} only")
     spans = {ref: span_of(*old_columns[ref][1:]) for ref in old_columns}
     widest = {}
     for ref, span in spans.items():
         unit = old_columns[ref][0]
         widest[unit] = max(widest.get(unit, 0.0), span)
-    for ref in sorted(set(old_columns) & set(new_columns)):
+    for ref in shared:
         unit, old, old_lows, old_highs = old_columns[ref]
         new_unit, new, new_lows, new_highs = new_columns[ref]
         if unit != new_unit:
@@ -541,9 +860,9 @@ def compare_analog(base, branch, report):
                     gap, k = deviation(a, b)
                     if gap > worst:
                         worst, where, kind = gap, k, f"{name} between rows"
-            when = old_times[where]
+            t = old_times[where]
         else:
-            worst, when = resampled(old_times, old, new_times, new)
+            worst, t = resampled(old_times, old, new_times, new)
             kind = "row"
         if not worst:
             continue
@@ -551,10 +870,12 @@ def compare_analog(base, branch, report):
         # such as nanovolts on an ideal rail, so its share is taken of that floor.
         floor = max(span, RESIDUE * widest[unit])
         share = worst / floor if floor else math.inf
-        where = f"at the {kind} at {seconds(when)}"
         report.reading(
-            share, f"{ref} moved {number(worst)} {unit} {where}, {percent(share)} of its span {number(span)} {unit}"
+            share,
+            f"{ref} moved {number(worst)} {unit} at the {kind} at {seconds(t)}, {percent(share)} of its span"
+            f" {number(span)} {unit}",
         )
+    return True
 
 
 def span_of(values, lows, highs):
@@ -574,7 +895,7 @@ def deviation(old, new):
 
 def resampled(old_times, old, new_times, new):
     """The worst gap of `old` from `new` read as straight lines, over the times both hold."""
-    worst, when, j = 0.0, 0, 0
+    worst, at_ps, j = 0.0, 0, 0
     for t, value in zip(old_times, old, strict=False):
         if t < new_times[0] or t > new_times[-1]:
             continue
@@ -587,8 +908,8 @@ def resampled(old_times, old, new_times, new):
             guess = new[j] + (new[j + 1] - new[j]) * (t - t0) / (t1 - t0)
         gap = abs(guess - value)
         if gap > worst:
-            worst, when = gap, t
-    return worst, when
+            worst, at_ps = gap, t
+    return worst, at_ps
 
 
 def percent(share):
@@ -611,17 +932,19 @@ def summarize(diagnostics):
 
 def pairs(base, branch):
     """`[(label, base run, branch run)]`, and the paths only one side holds."""
-    if is_run(base):
+    if is_run(base) or is_run(branch):
+        for path in (base, branch):
+            need(is_run(path), path, "holds no run folder files, so there is nothing to compare")
         return [(str(branch), base, branch)], []
     found, missing = [], []
     for side, root in ((0, base), (1, branch)):
-        for manifest in sorted(root.rglob("*")):
-            if manifest.is_dir() and is_run(manifest) and not is_run(manifest.parent):
-                rel = manifest.relative_to(root)
+        for folder in sorted(root.rglob("*")):
+            if folder.is_dir() and is_run(folder) and not is_run(folder.parent):
+                rel = folder.relative_to(root)
                 other = (branch if side == 0 else base) / rel
                 if is_run(other):
                     if side == 0:
-                        found.append((str(rel), manifest, other))
+                        found.append((str(rel), folder, other))
                 else:
                     missing.append((str(rel), "base" if side == 0 else "branch"))
     return found, missing
@@ -653,6 +976,8 @@ def show(report, args):
         lines.append(f"  reading  {text}")
     if len(ranked) > args.limit:
         lines.append(f"  reading  and {len(ranked) - args.limit} more")
+    if report.compared is not None:
+        lines.append(f"  compared {', '.join(report.compared)}")
     lines += [f"  note     {text}" for text in report.notes]
     if args.warnings:
         lines += [f"  warns    {text}" for text in report.warnings] or ["  warns    none"]
@@ -693,29 +1018,43 @@ def main(argv=None):
             return 2
     try:
         found, missing = pairs(args.base, args.branch)
-        failed = 0
-        changed = []
-        for label, base, branch in found:
-            lines, bad = show(compare(Run(base), Run(branch), label), args)
-            print("\n".join(lines))
-            if bad:
-                failed += 1
-                changed.append(label)
     except Unreadable as error:
         print(f"compare_runs: {error}", file=sys.stderr)
         return 2
+    failed = errors = 0
+    changed = []
+    for label, base, branch in found:
+        try:
+            lines, bad = show(compare(Run(base), Run(branch), label), args)
+        except Unreadable as error:
+            print(f"compare_runs: {error}", file=sys.stderr)
+            errors += 1
+            continue
+        except Exception as error:  # noqa: BLE001
+            # Any other failure still leaves the two runs unread, so it is no answer either.
+            print(f"compare_runs: {label} could not be read, {type(error).__name__} {error}", file=sys.stderr)
+            errors += 1
+            continue
+        print("\n".join(lines))
+        if bad:
+            failed += 1
+            changed.append(label)
     for label, side in missing:
         print(f"{label}: only in the {side}")
     if len(found) > 1 or missing:
         total = len(found)
         print(
-            f"compared {total} runs: {total - failed} same, {failed} changed"
+            f"compared {total} run{'s' if total != 1 else ''}: {total - failed - errors} same, {failed} changed"
             + (f" ({', '.join(changed)})" if changed else "")
+            + (f", {len(missing)} only in one tree" if missing else "")
+            + (f", {errors} unreadable" if errors else "")
         )
+    if errors:
+        return 2
     if not found:
         print("compare_runs: no run folders to compare", file=sys.stderr)
         return 2
-    return 1 if failed else 0
+    return 1 if failed or missing else 0
 
 
 if __name__ == "__main__":
