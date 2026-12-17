@@ -318,6 +318,51 @@ fn an_lcd_line_s_text_is_never_a_flag() {
         .ok();
 }
 
+/// `get <screen> --out` writes a PNG to look at, and the `.rgb565` and `.screen` files that
+/// `shows` reads back.
+#[test]
+fn get_out_writes_a_screen_as_a_png_and_as_files_shows_reads_back() {
+    let dir = tempfile::tempdir().unwrap();
+    common::copy_dir(&common::repo().join("blocks/nano-lcd-st7789"), dir.path());
+    fs::remove_file(dir.path().join("block.jsonc")).unwrap();
+    common::link_parts(dir.path());
+    let runtime = Runtime::new();
+    let run = |args: &[&str]| runtime.orbe(dir.path(), args);
+    run(&["open", "--session", "out"]).ok();
+    run(&["step", "1500ms", "--session", "out"]).ok();
+    let png = run(&["get", "@lcd", "--out", "lcd.png", "--session", "out"]).ok();
+    assert!(
+        png.stdout.contains("\nwrote lcd.png, 240x240\n"),
+        "{}",
+        png.stdout
+    );
+    let bytes = fs::read(dir.path().join("lcd.png")).unwrap();
+    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+    // IHDR's width and height.
+    assert_eq!(&bytes[16..24], &[0, 0, 0, 240, 0, 0, 0, 240]);
+    for file in ["lcd.rgb565", "lcd.screen"] {
+        run(&["get", "@lcd", "--out", file, "--session", "out"]).ok();
+        run(&[
+            "expect",
+            "@lcd.display.screen",
+            "shows",
+            file,
+            "--session",
+            "out",
+        ])
+        .ok();
+    }
+    let bmp = run(&["get", "@lcd", "--out", "lcd.bmp", "--session", "out"]);
+    assert_ne!(bmp.code, 0, "{}", bmp.stdout);
+    assert!(
+        bmp.stderr.contains("is not a picture file orbe writes"),
+        "{}",
+        bmp.stderr
+    );
+    assert!(!dir.path().join("lcd.bmp").exists());
+    run(&["close", "--session", "out"]).ok();
+}
+
 #[test]
 fn a_command_with_no_session_says_which_open_to_run() {
     let dir = project("open\n");
