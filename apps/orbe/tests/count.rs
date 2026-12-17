@@ -1,6 +1,8 @@
 //! The anonymous count on requests to the official registry, end to end. A local proxy stands
 //! in for orbefab.com, with a certificate the test makes, and serves the registry built from
-//! this commit, so nothing here leaves the machine. curl reaches it through `https_proxy`.
+//! this commit, so nothing here leaves the machine. curl reaches it through `https_proxy`. It
+//! also stands in for other.example, a host that is not the registry, and answers a request
+//! with a redirect when a test asks it to.
 
 #[path = "registry_env.rs"]
 mod registry_env;
@@ -49,7 +51,7 @@ import sys
 import threading
 from urllib.parse import unquote
 
-port_file, cert, key, root, log = sys.argv[1:6]
+port_file, cert, key, root, log, moves = sys.argv[1:7]
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 context.load_cert_chain(cert, key)
 lock = threading.Lock()
@@ -62,10 +64,24 @@ def head(reader):
             return lines
         lines.append(line.rstrip(b"\r\n").decode("latin-1"))
 
+def moved(host, path):
+    try:
+        with open(moves, encoding="utf-8") as handle:
+            for line in handle:
+                words = line.split()
+                if len(words) == 3 and words[0] == host and words[1] == path:
+                    return words[2]
+    except OSError:
+        pass
+    return None
+
 def serve(conn):
     try:
         connect = head(conn.makefile("rb"))
-        if not connect or not connect[0].startswith("CONNECT orbefab.com:443 "):
+        hosts = ("orbefab.com", "other.example")
+        target = connect[0].split(" ") if connect else []
+        host = target[1].rsplit(":", 1)[0] if len(target) > 1 else ""
+        if target[:1] != ["CONNECT"] or host not in hosts or not target[1].endswith(":443"):
             conn.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
             return
         conn.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
@@ -79,6 +95,11 @@ def serve(conn):
                 with open(log, "a", encoding="utf-8") as handle:
                     handle.write("\n".join(request) + "\n\n")
             path = request[0].split(" ")[1]
+            location = moved(host, path)
+            if location:
+                tls.sendall(b"HTTP/1.1 302 Found\r\nLocation: " + location.encode() + b"\r\nContent-Length: 0\r\n\r\n")
+                continue
+            path = path.split("?")[0]
             rel = unquote(path[len("/orbe/r/"):]) if path.startswith("/orbe/r/") else ""
             body, status = b"no", b"404 Not Found"
             if rel and ".." not in rel.split("/"):
@@ -132,7 +153,7 @@ impl Proxy {
                 "-subj",
                 "/CN=orbefab.com",
                 "-addext",
-                "subjectAltName=DNS:orbefab.com",
+                "subjectAltName=DNS:orbefab.com,DNS:other.example",
                 "-addext",
                 "basicConstraints=CA:TRUE",
             ])
@@ -155,6 +176,7 @@ impl Proxy {
             .arg(&key)
             .arg(registry_env::dir())
             .arg(&log)
+            .arg(dir.path().join("moves"))
             .stdout(out.try_clone().unwrap())
             .stderr(out)
             .spawn()
@@ -182,6 +204,15 @@ impl Proxy {
             child,
             dir,
         }
+    }
+
+    /// From now on `host` answers a GET of `path` with a 302 to `location`.
+    fn redirect(&self, host: &str, path: &str, location: &str) {
+        fs::write(
+            self.dir.path().join("moves"),
+            format!("{host} {path} {location}\n"),
+        )
+        .unwrap();
     }
 
     /// Each request the proxy saw since the last call, as its request line and headers.
@@ -405,4 +436,43 @@ fn a_broken_or_unwritable_count_file_changes_nothing_but_the_count() {
     let index = index_request(&requests);
     assert!(header(index, "X-Orbe-Env").is_some());
     assert_eq!(header(index, "X-Orbe-Count"), None);
+}
+
+#[test]
+fn the_facts_follow_a_redirect_only_within_the_official_registry() {
+    let proxy = Proxy::start();
+    let env = env_header(&os_arch(), "search", 0, "none");
+    // A redirect within the registry keeps the facts. The count went with the first request,
+    // so the second does not send it again.
+    let moved = "https://orbefab.com/orbe/r/index.json?moved";
+    proxy.redirect("orbefab.com", "/orbe/r/index.json", moved);
+    let home = tempfile::tempdir().unwrap();
+    let run = orbe(&proxy, home.path(), &["search", "led"], &[]);
+    assert!(run.ok, "{}", run.stderr);
+    let requests = proxy.take();
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert_eq!(requests[0][0], "GET /orbe/r/index.json HTTP/1.1");
+    assert_eq!(header(&requests[0], "X-Orbe-Env"), Some(env.as_str()));
+    assert_eq!(header(&requests[0], "X-Orbe-Count"), Some("1"));
+    assert_eq!(requests[1][0], "GET /orbe/r/index.json?moved HTTP/1.1");
+    assert_eq!(header(&requests[1], "Host"), Some("orbefab.com"));
+    assert_eq!(header(&requests[1], "X-Orbe-Env"), Some(env.as_str()));
+    assert_eq!(header(&requests[1], "X-Orbe-Count"), None);
+
+    // A redirect to another host reaches it with neither header.
+    let away = "https://other.example/orbe/r/index.json";
+    proxy.redirect("orbefab.com", "/orbe/r/index.json", away);
+    let home = tempfile::tempdir().unwrap();
+    let run = orbe(&proxy, home.path(), &["search", "led"], &[]);
+    assert!(run.ok, "{}", run.stderr);
+    let requests = proxy.take();
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert_eq!(header(&requests[0], "Host"), Some("orbefab.com"));
+    assert_eq!(header(&requests[0], "X-Orbe-Count"), Some("1"));
+    assert_eq!(header(&requests[1], "Host"), Some("other.example"));
+    let sent: Vec<&String> = requests[1]
+        .iter()
+        .filter(|line| line.to_ascii_lowercase().starts_with("x-orbe-"))
+        .collect();
+    assert!(sent.is_empty(), "{:?}", requests[1]);
 }
