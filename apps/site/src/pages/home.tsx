@@ -64,7 +64,7 @@ export function HomePage({ home }: { home: Home }) {
         A hardware simulator for the AI agent you already use.
       </h1>
       <p className="mt-4 max-w-[42rem] text-[1.125rem] text-muted-foreground leading-relaxed">
-        orbe runs real firmware on simulated Arduino boards, so your agent can test a circuit before you build it.
+        orbe runs your firmware on simulated Arduino and ESP32-S3 boards, so your agent can test a project's circuit and code before you buy parts or build it.
       </p>
       <div className="mt-8 grid border-border border-y sm:grid-cols-3">
         <div className="py-4 sm:pr-6">

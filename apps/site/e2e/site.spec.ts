@@ -487,7 +487,7 @@ test.describe("landing", () => {
     expect(await page.title()).toBe("Get orbe | Orbefab");
     const body = await bodyText(page);
     expect(body).toContain("GET ORBE");
-    expect(body).toContain("orbe runs real firmware on simulated Arduino boards, so your agent can test a circuit before you build it.");
+    expect(body).toContain("orbe runs your firmware on simulated Arduino and ESP32-S3 boards, so your agent can test a project's circuit and code before you buy parts or build it.");
     expect(body).toContain("Use the AI agent you already have, on your own subscription.");
     expect(body).toContain("Every step is a command an agent can run, and orbe skills get core tells it how.");
     expect(body).toContain("In a terminal for the agent, or live in 3D for you, on every Block page.");

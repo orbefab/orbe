@@ -4,7 +4,7 @@ import { head, softwareApplicationJsonLd } from "../head";
 import { HomePage } from "../pages/home";
 import { at } from "../paths";
 
-const DESCRIPTION = "orbe runs real firmware on simulated Arduino boards, so your agent can test a circuit before you build it.";
+const DESCRIPTION = "orbe runs your firmware on simulated Arduino and ESP32-S3 boards, so your agent can test a project's circuit and code before you buy parts or build it.";
 
 export const Route = createFileRoute("/")({
   loader: () => getHome(),

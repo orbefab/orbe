@@ -3,7 +3,7 @@ import { at, ORIGIN } from "./paths.ts";
 export { ORIGIN };
 
 export const HOME_DESCRIPTION =
-  "orbe runs real firmware on simulated Arduino boards, so your agent can test a circuit before you build it.";
+  "orbe runs your firmware on simulated Arduino and ESP32-S3 boards, so your agent can test a project's circuit and code before you buy parts or build it.";
 
 export const BLOCKS_DESCRIPTION =
   "Small circuits that work. Play each one live in your browser.";
