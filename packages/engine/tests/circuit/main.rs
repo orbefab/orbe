@@ -9,6 +9,7 @@ mod inductor;
 mod inrush;
 mod junction;
 mod led_forward;
+mod pack;
 mod potentiometer;
 mod power;
 mod rating_times;

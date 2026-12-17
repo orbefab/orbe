@@ -1,0 +1,8 @@
+{
+  "covers": "Three PMOS and NMOS half bridges on 12 V, phases 20 us apart in a 60 us period, 600 ns of dead time, each into 4 ohm to a star point held by 100 ohm. Six transistors switch on one supply.",
+  "source": {
+    "kind": "written",
+    "says": "Written for the switch-shortcut tests as the three-phase bridge a brushless motor driver runs."
+  },
+  "warnings": []
+}

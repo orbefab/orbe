@@ -4,7 +4,8 @@
 //! observations and logic changes, and each column's mean within 0.1% of its span. Every time
 //! and value is exact, but where a test lists a move with its allowance: the time its analog
 //! signal takes to change by 0.1% at its slope there. A switch that never enters runs full
-//! physics bit for bit. The circuits are in `shortcut/<name>/netlist.json`.
+//! physics bit for bit. The circuits are in `shortcut/<name>/netlist.json`, or in the hard-case
+//! pack, `tests/pack/<name>/netlist.json`.
 
 use orbe_model::Time;
 
@@ -34,12 +35,13 @@ fn fixture(name: &str) -> Netlist {
     netlist::parse(&fixture_bytes(name)).unwrap()
 }
 
+/// A circuit in `shortcut/`, or one that moved to the hard-case pack in `tests/pack/`.
 fn fixture_bytes(name: &str) -> Vec<u8> {
-    let path = format!(
-        "{}/tests/circuit/shortcut/{name}/netlist.json",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    std::fs::read(path).unwrap()
+    let root = env!("CARGO_MANIFEST_DIR");
+    let path = format!("{root}/tests/circuit/shortcut/{name}/netlist.json");
+    std::fs::read(&path)
+        .or_else(|_| std::fs::read(format!("{root}/tests/pack/{name}/netlist.json")))
+        .unwrap_or_else(|error| panic!("{name}: {error}"))
 }
 
 /// `netlist` run with the shortcut, and the session's record of its switches.
