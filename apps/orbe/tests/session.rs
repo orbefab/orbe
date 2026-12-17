@@ -290,8 +290,9 @@ fn close_during_a_long_step_returns() {
     assert!(runtime.sockets().is_empty(), "close left the session");
 }
 
-/// Opens a session whose `step` and `play` never return from t = 5 ms on, as a stuck engine
-/// would not, and which ends as stuck after 1 s with no finished slice.
+/// Opens a session whose `step` and `play` never return from t = 5 ms on, and work on, as a
+/// stuck engine would, and which ends as stuck after 1 s of processor time with no finished
+/// slice.
 fn stuck_session(runtime: &Runtime, dir: &Path, name: &str) {
     let open = Run::new(
         runtime
@@ -317,7 +318,11 @@ fn assert_stuck_log(text: &str, what: &str) {
     let path = crashed_log(text);
     let log = fs::read_to_string(path).unwrap();
     assert!(log.contains(&format!("is stuck: {what} at t=")), "{log}");
-    assert!(log.contains("finished no 1 ms slice in 1 s"), "{log}");
+    assert!(
+        log.contains("worked 1 s of processor time and finished no 1 ms slice"),
+        "{log}"
+    );
+    assert!(log.contains("This is an orbe bug"), "{log}");
 }
 
 #[test]
@@ -408,6 +413,28 @@ fn a_slow_scene_that_finishes_its_slices_plays_and_steps() {
     assert_eq!(pause.code, 0, "{}{}", pause.stdout, pause.stderr);
 }
 
+/// A slice that takes 3 s of wall time against a 1 s watch, while the process works almost none
+/// of it, is slow: the session says so once in its log, finishes the step and stays open.
+#[test]
+fn a_slow_slice_is_said_in_the_log_and_never_ends_the_session() {
+    let dir = project("open\n");
+    let runtime = Runtime::new();
+    slow_session(&runtime, dir.path(), "starved", "3s", "1s");
+    let step = runtime.orbe(dir.path(), &["step", "2ms", "--session", "starved"]);
+    assert_eq!(step.code, 0, "{}{}", step.stdout, step.stderr);
+    let log = fs::read_to_string(runtime.sessions().join("starved").join("log")).unwrap();
+    assert_eq!(
+        log.matches("session `starved` is slow: a step at t=")
+            .count(),
+        1,
+        "once for the step: {log}"
+    );
+    assert!(log.contains("of processor time; it goes on"), "{log}");
+    assert!(!log.contains("is stuck"), "{log}");
+    let snapshot = runtime.orbe(dir.path(), &["snapshot", "--session", "starved"]);
+    assert_eq!(snapshot.code, 0, "{}{}", snapshot.stdout, snapshot.stderr);
+}
+
 /// A session process stopped with `SIGSTOP` for three times its watch, inside a `play` tick,
 /// is no stuck engine: once `SIGCONT` lets it go on, it plays on and answers `pause`.
 #[test]
@@ -491,7 +518,8 @@ fn close_ends_a_stuck_session_in_one_call() {
             "{stuck}: {left:?}"
         );
         let log = fs::read_to_string(runtime.sessions().join(stuck).join(&left[0])).unwrap();
-        assert!(log.contains("is stuck:"), "{stuck}: {log}");
+        assert!(log.contains("was closed while"), "{stuck}: {log}");
+        assert!(!log.contains("orbe bug"), "{stuck}: {log}");
         assert!(
             runtime.daemons().is_empty(),
             "{stuck}: the process lives on"
@@ -1616,6 +1644,49 @@ fn close_on_a_crashed_session_removes_its_socket() {
     );
 }
 
+/// `close --all` closes the sessions of the project it runs in, named or not, and leaves those
+/// of another project open, naming them.
+#[test]
+fn close_all_closes_this_projects_sessions_and_names_the_others() {
+    let mine = project("open\n");
+    let theirs = project("open\n");
+    let runtime = Runtime::new();
+    runtime.orbe(mine.path(), &["open"]).ok();
+    runtime
+        .orbe(mine.path(), &["open", "--session", "mine2"])
+        .ok();
+    runtime
+        .orbe(theirs.path(), &["open", "--session", "theirs"])
+        .ok();
+    let run = runtime.orbe(mine.path(), &["close", "--all"]).ok();
+    let lines: Vec<&str> = run.stdout.lines().collect();
+    assert_eq!(lines.len(), 3, "{}", run.stdout);
+    assert!(lines.contains(&"mine2: closed at t=0s"), "{}", run.stdout);
+    assert_eq!(
+        lines[2],
+        "still open in other projects: theirs; close one with `orbe close --session theirs`"
+    );
+    let left = runtime.orbe(theirs.path(), &["snapshot", "--session", "theirs"]);
+    assert_eq!(left.code, 0, "{}{}", left.stdout, left.stderr);
+
+    let run = runtime
+        .orbe(mine.path(), &["close", "--all", "--json"])
+        .ok();
+    let envelope: serde_json::Value = serde_json::from_str(&run.stdout).unwrap();
+    assert_eq!(envelope["data"]["sessions"], serde_json::json!([]));
+    assert_eq!(envelope["data"]["others"], serde_json::json!(["theirs"]));
+    let run = runtime.orbe(mine.path(), &["close", "--all"]).ok();
+    assert!(
+        run.stdout.starts_with(
+            "no sessions of this project are running\nstill open in other projects: theirs;"
+        ),
+        "{}",
+        run.stdout
+    );
+    runtime.orbe(theirs.path(), &["close", "--all"]).ok();
+    wait_until("every closed process ends", || runtime.daemons().is_empty());
+}
+
 #[test]
 fn close_all_reports_an_entry_it_cannot_remove_as_what_it_is() {
     let dir = project("open\n");
@@ -1944,7 +2015,7 @@ fn opens_at_once_leave_only_the_listening_process_in_the_log() {
     assert_eq!(session_files(&runtime), ["lg"]);
     assert_eq!(
         state_files(&runtime, "lg"),
-        ["lock", "log", "pid", "sock", "version"]
+        ["lock", "log", "pid", "scene", "sock", "version"]
     );
     let log = fs::read_to_string(runtime.sessions().join("lg/log")).unwrap();
     assert_eq!(log, "", "the log holds only the listening process's output");
@@ -2160,7 +2231,8 @@ fn opens_at_once_over_a_killed_process_leave_only_the_session_files() {
             &format!("round {round} leaves only the session's files"),
             || {
                 session_files(&runtime) == ["sl"]
-                    && state_files(&runtime, "sl") == ["lock", "log", "pid", "sock", "version"]
+                    && state_files(&runtime, "sl")
+                        == ["lock", "log", "pid", "scene", "sock", "version"]
             },
         );
         runtime.orbe(dir.path(), &["close", "--session", "sl"]).ok();
@@ -2287,7 +2359,7 @@ fn an_open_read_after_the_no_scene_wait_still_opens_on_the_process_it_started() 
     assert_eq!(session_files(&runtime), ["late"]);
     assert_eq!(
         state_files(&runtime, "late"),
-        ["lock", "log", "pid", "sock", "version"]
+        ["lock", "log", "pid", "scene", "sock", "version"]
     );
     runtime
         .orbe(dir.path(), &["close", "--session", "late"])

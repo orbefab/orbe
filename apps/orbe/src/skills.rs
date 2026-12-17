@@ -3,6 +3,8 @@
 pub struct Skill {
     pub name: &'static str,
     pub about: &'static str,
+    /// The catalog boards whose firmware this skill builds.
+    pub boards: &'static [&'static str],
     text: &'static str,
 }
 
@@ -10,31 +12,37 @@ pub const SKILLS: &[Skill] = &[
     Skill {
         name: "core",
         about: "Read first: the rules, the check loop, one example, troubleshooting, and which topic to load.",
+        boards: &[],
         text: include_str!("../skills/core.md"),
     },
     Skill {
         name: "arduino",
         about: "Load for Nano or Uno firmware, or its chip's warnings.",
+        boards: &["nano-board", "uno-board"],
         text: include_str!("../skills/arduino.md"),
     },
     Skill {
         name: "esp32",
         about: "Load for ESP32-S3 firmware on an esp32s3-devkitc-1 or a jc3636k718, or the chip's errors.",
+        boards: &["esp32s3-devkitc-1", "jc3636k718"],
         text: include_str!("../skills/esp32.md"),
     },
     Skill {
         name: "wifi",
         about: "Load when an ESP32-S3 sketch joins Wi-Fi, or a scene needs `network`.",
+        boards: &[],
         text: include_str!("../skills/wifi.md"),
     },
     Skill {
         name: "scenes",
         about: "Load for a scene key, world, layout and seating, parts/, a rating warning, or what is not simulated.",
+        boards: &[],
         text: include_str!("../skills/scenes.md"),
     },
     Skill {
         name: "testing",
         about: "Load for a test file, when a step or a set lands, a session, the page, or a session error.",
+        boards: &[],
         text: include_str!("../skills/testing.md"),
     },
 ];
@@ -587,6 +595,29 @@ mod tests {
         assert!(!core.contains("\n### `"), "core holds a part's section");
         for line in ["`orbe search <words>`", "`orbe part <id>`"] {
             assert!(core.contains(line), "core does not name {line}");
+        }
+    }
+
+    /// Each board a skill builds is a catalog part that passes its firmware to a chip, and the
+    /// skill's text names it, so a `firmware_missing` hint sends to the right skill.
+    #[test]
+    fn each_board_a_skill_builds_passes_firmware_and_is_named() {
+        for skill in SKILLS {
+            for board in skill.boards {
+                let card = std::fs::read_to_string(repo_parts().join(board).join("part.jsonc"))
+                    .unwrap_or_else(|_| panic!("{}: no part `{board}`", skill.name));
+                assert!(
+                    card.contains("\"firmware\": { \"param\"")
+                        || card.contains("\"app\": { \"param\""),
+                    "{}: `{board}` passes no firmware to a chip",
+                    skill.name
+                );
+                assert!(
+                    skill.text.contains(&format!("`{board}`")),
+                    "{} does not name `{board}`",
+                    skill.name
+                );
+            }
         }
     }
 }

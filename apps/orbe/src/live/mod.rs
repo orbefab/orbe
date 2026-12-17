@@ -66,6 +66,10 @@ const TRIES: u32 = 5;
 /// than it waits for its viewers to take their close.
 const ENDING: u32 = 1500;
 
+/// A dead session's log is kept only once its process has exited, which it is given this many
+/// 2 ms looks, 2 s, to do. A busy machine can be that slow to end a process.
+const CRASH_LOOKS: u32 = 1000;
+
 /// A killed process can close a connection just before its socket, so a connection that ended
 /// with no reply looks at a socket that still answers this many more times, `POLL` apart.
 const DYING: u32 = 10;
@@ -126,12 +130,26 @@ impl Invocation {
             headed: false,
             browser: true,
         };
-        let mut args = args.iter();
-        while let Some(arg) = args.next() {
+        let text = crate::text_words(args);
+        let mut args = args.iter().zip(text);
+        while let Some((arg, text)) = args.next() {
+            if text {
+                invocation.words.push(arg.clone());
+                continue;
+            }
             match arg.as_str() {
+                // Every word after it is the command's own. `open` reads the `--` itself.
+                "--" => {
+                    if spec.name == "open" {
+                        invocation.words.push(arg.clone());
+                    }
+                    invocation
+                        .words
+                        .extend(args.by_ref().map(|(arg, _)| arg.clone()));
+                }
                 "--json" => {}
                 "--session" => {
-                    let name = args.next().ok_or("`--session` takes a name")?;
+                    let (name, _) = args.next().ok_or("`--session` takes a name")?;
                     one_session(&mut invocation.session, name)?;
                 }
                 "--all" if spec.name == "close" => invocation.all = true,
@@ -165,7 +183,7 @@ fn one_session(have: &mut Option<String>, name: &str) -> Result<(), String> {
 
 /// `orbe <command> [--session <name>] [--json]`.
 pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
-    let json = args.iter().any(|arg| arg == "--json");
+    let json = crate::flag_words(args).any(|arg| arg == "--json");
     let answer = Invocation::parse(spec, args)
         .map_err(|message| {
             refusal(
@@ -216,7 +234,13 @@ enum Answer {
     One(Done),
     /// `open --headed`: `open`'s reply, `show`'s, and whether to open a browser.
     Headed(Box<Reply>, Result<Box<Reply>, Refusal>, bool),
-    All(Vec<Result<Done, Refusal>>),
+    All(Closed),
+}
+
+/// What `close --all` closed, and the sessions of other projects it left open.
+struct Closed {
+    closed: Vec<Result<Done, Refusal>>,
+    others: Vec<Name>,
 }
 
 /// `orbe show [--session <name>] [--json] [--no-browser]`.
@@ -865,11 +889,16 @@ impl Client {
                 }
                 line
             }
-            Err(ReadEnd::TimedOut) => {
+            Err(ReadEnd::TimedOut) => return Err(self.no_answer(deadline)),
+            Err(ReadEnd::TooLong) => {
                 return Err(self.refuse(
                     Code::IoError,
-                    format!("session `{}` did not answer in time", self.name),
-                    "",
+                    format!(
+                        "session `{}` sent a reply longer than {} MiB, which orbe does not read",
+                        self.name,
+                        LINE >> 20
+                    ),
+                    "ask for less, such as one part with `orbe get @<part>` instead of `snapshot`",
                 ));
             }
             Err(ReadEnd::Closed) => return Err(self.unanswered(park)),
@@ -878,7 +907,10 @@ impl Client {
             self.refuse(
                 Code::IoError,
                 format!("the session process sent a reply this orbe cannot read: {error}"),
-                "run `orbe close --all`, then open the session again",
+                format!(
+                    "run `orbe close{}`, then open the session again",
+                    self.session_flag()
+                ),
             )
         })?;
         if let Some(error) = &mut reply.error {
@@ -915,6 +947,40 @@ impl Client {
                 self.open_hint("to start it"),
             )
         }
+    }
+
+    /// A process that is alive and did not answer within `waited`. A run that finishes no slice
+    /// holds every answer off. The process writes to its log when that run is slow, and ends
+    /// itself when it is stuck, so a process still alive here is slow, and its log says how.
+    fn no_answer(&self, waited: Duration) -> Refusal {
+        let log = self.place.log(&self.name);
+        let said = fs::read_to_string(&log).ok().and_then(|text| {
+            text.lines().rev().find_map(|line| {
+                line.split_once("` is slow: ")
+                    .map(|(_, why)| why.to_string())
+            })
+        });
+        let message = match said {
+            Some(why) => format!(
+                "session `{}` did not answer in {} s, as it is slow: {why}",
+                self.name,
+                waited.as_secs()
+            ),
+            None => format!(
+                "session `{}` did not answer in {} s",
+                self.name,
+                waited.as_secs()
+            ),
+        };
+        self.refuse(
+            Code::IoError,
+            message,
+            format!(
+                "ask again once it finishes its slice, or run `orbe close{}` to end it; its log is {}",
+                self.session_flag(),
+                log.display()
+            ),
+        )
     }
 
     /// A connection that ended with no reply: the process it reached ended before it answered.
@@ -980,10 +1046,15 @@ impl Client {
     /// so a pid that still looks alive is given a moment to exit.
     fn preserve_crash(&self) -> Option<PathBuf> {
         let pid = self.place.read_pid(&self.name)?;
-        if !Self::exited(pid) {
+        // A process that panicked wrote its crash file before it began to exit. A busy machine
+        // can take longer than any wait to end it, and the file is already whole.
+        let crash = self.place.crashed(&self.name, pid);
+        if place::holds_output(&crash) {
+            return Some(crash);
+        }
+        if !Self::ends_within(pid, CRASH_LOOKS) {
             return None;
         }
-        let crash = self.place.crashed(&self.name, pid);
         if crash.exists() {
             return place::holds_output(&crash).then_some(crash);
         }
@@ -1039,6 +1110,7 @@ impl Client {
             self.place.pid(&self.name),
             self.place.log(&self.name),
             self.place.version(&self.name),
+            self.place.scene(&self.name),
             self.place.lock(&self.name),
         ] {
             if let Err(error) = fs::remove_file(&path)
@@ -1141,9 +1213,10 @@ impl Client {
         }
     }
 
-    /// Closes every session for this user, whichever version started it, and removes what a
-    /// process that ended left. A process with no scene is left to end on its own.
-    fn close_all(&self) -> Result<Vec<Result<Done, Refusal>>, Refusal> {
+    /// Closes every session of this project, whichever version started it, and removes what a
+    /// process that ended left. A process with no scene is left to end on its own. A live
+    /// session whose scene is in another project stays open, and the second list names it.
+    fn close_all(&self) -> Result<Closed, Refusal> {
         let names = self.place.names().map_err(|error| {
             self.refuse(
                 Code::IoError,
@@ -1151,7 +1224,17 @@ impl Client {
                 "",
             )
         })?;
-        let closed = names
+        let cwd = Path::new(&self.cwd);
+        let project = place::project_folder(cwd);
+        let project = project
+            .canonicalize()
+            .unwrap_or_else(|_| project.to_path_buf());
+        let (ours, others): (Vec<Name>, Vec<Name>) = names.into_iter().partition(|name| {
+            let elsewhere = fs::read_to_string(self.place.scene(name))
+                .is_ok_and(|scene| !Path::new(scene.trim_end_matches('\n')).starts_with(&project));
+            !elsewhere || !self.place.read_pid(name).is_some_and(place::pid_alive)
+        });
+        let closed = ours
             .into_iter()
             .map(|name| {
                 let client = Client::named(name, true, self.place.clone(), self.cwd.clone())?;
@@ -1163,7 +1246,7 @@ impl Client {
                 }
             })
             .collect();
-        Ok(closed)
+        Ok(Closed { closed, others })
     }
 }
 
@@ -1196,6 +1279,8 @@ static HANGUP: Mutex<Option<UnixStream>> = Mutex::new(None);
 enum ReadEnd {
     TimedOut,
     Closed,
+    /// The reply passed [`LINE`].
+    TooLong,
 }
 
 /// Reads one reply line. Each wait is a second. A dead session process ends the wait. `step`
@@ -1215,7 +1300,7 @@ fn read_reply(
     let mut line = String::new();
     loop {
         if line.len() as u64 >= LINE {
-            return Err(ReadEnd::Closed);
+            return Err(ReadEnd::TooLong);
         }
         let now = Instant::now();
         if now >= until {
@@ -1269,7 +1354,9 @@ fn what_is(meta: &fs::Metadata) -> (&'static str, &'static str) {
     }
 }
 
-fn print_all(closed: &[Result<Done, Refusal>], json: bool) -> ExitCode {
+fn print_all(all: &Closed, json: bool) -> ExitCode {
+    let closed = &all.closed;
+    let others: Vec<&str> = all.others.iter().map(Name::as_str).collect();
     let exit = closed
         .iter()
         .map(|c| c.as_ref().map_or_else(Refusal::exit, Done::exit))
@@ -1280,16 +1367,25 @@ fn print_all(closed: &[Result<Done, Refusal>], json: bool) -> ExitCode {
             .iter()
             .map(|c| c.as_ref().map_or_else(Refusal::json, Done::json))
             .collect();
-        print_json(&json!({ "ok": exit == 0, "data": { "sessions": sessions } }));
-    } else if closed.is_empty() {
+        print_json(&json!({ "ok": exit == 0, "data": { "sessions": sessions, "others": others } }));
+        return ExitCode::from(exit);
+    }
+    if closed.is_empty() && others.is_empty() {
         println!("no sessions are running");
-    } else {
-        for c in closed {
-            match c {
-                Ok(done) => println!("{}: {}", done.session(), done.text()),
-                Err(refused) => println!("{}: {}", refused.session, refused.text()),
-            }
+    } else if closed.is_empty() {
+        println!("no sessions of this project are running");
+    }
+    for c in closed {
+        match c {
+            Ok(done) => println!("{}: {}", done.session(), done.text()),
+            Err(refused) => println!("{}: {}", refused.session, refused.text()),
         }
+    }
+    if let Some(first) = others.first() {
+        println!(
+            "still open in other projects: {}; close one with `orbe close --session {first}`",
+            others.join(", ")
+        );
     }
     ExitCode::from(exit)
 }

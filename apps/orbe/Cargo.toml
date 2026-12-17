@@ -27,7 +27,7 @@ strsim.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 ctrlc.workspace = true
-rustix = { workspace = true, features = ["process", "stdio"] }
+rustix = { workspace = true, features = ["process", "stdio", "time"] }
 httparse.workspace = true
 tungstenite.workspace = true
 

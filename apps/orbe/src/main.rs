@@ -285,7 +285,7 @@ fn live_help(spec: &orbe_session::Spec) -> clap::Command {
             Arg::new("all")
                 .long("all")
                 .action(ArgAction::SetTrue)
-                .help("Close every session"),
+                .help("Close every session of this project, and name those of other projects"),
         );
     }
     command
@@ -325,7 +325,7 @@ fn main() -> ExitCode {
             eprintln!("error[usage]: `orbe {}` takes UTF-8 arguments", spec.name);
             return ExitCode::from(USAGE);
         };
-        if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        if flag_words(&args).any(|arg| arg == "--help" || arg == "-h") {
             let help = cli().try_get_matches_from(["orbe", spec.name, "--help"]);
             return usage(help.expect_err("--help stops the parse"));
         }
@@ -362,6 +362,41 @@ fn main() -> ExitCode {
         },
         Err(err) => usage(err),
     }
+}
+
+/// Which of a live command's words are text the command reads, never a flag: the word after
+/// `contains`, the topic and payload after `network.mqtt.publish` or `network.mqtt.retain`, and
+/// every word after `--`. So `orbe expect serial contains --json` looks for the text `--json`.
+pub(crate) fn text_words(args: &[String]) -> Vec<bool> {
+    let mut text = vec![false; args.len()];
+    let mut next = 0;
+    for (at, arg) in args.iter().enumerate() {
+        if next > 0 {
+            text[at] = true;
+            next -= 1;
+            continue;
+        }
+        match arg.as_str() {
+            "--" => {
+                text[at + 1..].fill(true);
+                break;
+            }
+            "contains" => next = 1,
+            "network.mqtt.publish" | "network.mqtt.retain" => next = 2,
+            _ => {}
+        }
+    }
+    text
+}
+
+/// A live command's words that may be flags: those [`text_words`] does not claim, up to `--`.
+pub(crate) fn flag_words(args: &[String]) -> impl Iterator<Item = &String> {
+    let text = text_words(args);
+    args.iter()
+        .zip(text)
+        .take_while(|(arg, _)| *arg != "--")
+        .filter(|(_, text)| !text)
+        .map(|(arg, _)| arg)
 }
 
 /// The flags that take the next word as their value, so that word is never the command name.
@@ -494,7 +529,7 @@ fn live_command(spec: &orbe_session::Spec, args: &[String]) -> ExitCode {
         "write `{}` in a tests/<name>.test file and run `orbe test`",
         spec.usage
     );
-    if args.iter().any(|arg| arg == "--json") {
+    if flag_words(args).any(|arg| arg == "--json") {
         print_json(&json!({
             "ok": false,
             "error": { "code": "usage", "message": message, "hint": hint }
@@ -667,49 +702,119 @@ fn test_files(paths: &[PathBuf]) -> Result<Vec<test::Located>, (u8, String, Stri
     Ok(files)
 }
 
-/// Wall time after which a running `orbe test` step prints one progress line to stderr.
+/// Wall time after which a running `orbe test` step prints a progress line to stderr, and then
+/// again each [`STEP_PROGRESS_EVERY`], so the time it shows moves.
 const STEP_PROGRESS_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// How often a long `orbe test` step prints its progress again after the first line.
+const STEP_PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// How long past its wall-time limit a `step` may go on before `orbe test` stops the run as
-/// stuck. A step checks its limit after each 1 ms slice, so only one whose slice never ends
+/// slow. A step checks its limit after each 1 ms slice, so only one whose slice has not ended
 /// gets this far.
 const STEP_STUCK_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// How much processor time a test `step` may work on one 1 ms slice before `orbe test` stops
+/// the run as stuck, as a session's process does.
+const STEP_STALL: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// In a debug build, `ORBE_TEST_HANG_AT`: the simulated time from which a test's `step` never
-/// returns, as a stuck engine would not.
-fn test_hang_at() -> Option<u64> {
-    #[cfg(debug_assertions)]
-    {
-        std::env::var("ORBE_TEST_HANG_AT")
-            .ok()
-            .and_then(|value| orbe_session::Duration::parse(&value).ok())
-            .map(|at| at.as_ps())
+/// returns, as a stuck engine would not, and works on while it does not.
+/// `ORBE_TEST_SLICE_WALL`: the wall time each slice takes at least, as a slow scene's would on
+/// a busy machine. `ORBE_TEST_STALL`: the processor time a stuck step works before the run ends.
+/// A release build has none of them.
+#[derive(Clone, Copy, Default)]
+struct TestSeams {
+    hang_at: Option<u64>,
+    slice_wall: Option<std::time::Duration>,
+    stall: Option<std::time::Duration>,
+}
+
+impl TestSeams {
+    fn from_env() -> TestSeams {
+        #[cfg(debug_assertions)]
+        {
+            let duration = |name: &str| {
+                std::env::var(name)
+                    .ok()
+                    .and_then(|value| orbe_session::Duration::parse(&value).ok())
+            };
+            TestSeams {
+                hang_at: duration("ORBE_TEST_HANG_AT").map(|at| at.as_ps()),
+                slice_wall: duration("ORBE_TEST_SLICE_WALL")
+                    .map(|wall| std::time::Duration::from_nanos(wall.as_ps() / 1000)),
+                stall: duration("ORBE_TEST_STALL")
+                    .map(|wall| std::time::Duration::from_nanos(wall.as_ps() / 1000))
+                    .filter(|stall| !stall.is_zero()),
+            }
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            TestSeams::default()
+        }
     }
-    #[cfg(not(debug_assertions))]
-    {
-        None
+
+    /// A slice reached `t_ps`.
+    fn slice(self, t_ps: u64) {
+        if let Some(wall) = self.slice_wall {
+            std::thread::sleep(wall);
+        }
+        if self.hang_at.is_some_and(|at| t_ps >= at) {
+            loop {
+                std::hint::spin_loop();
+            }
+        }
     }
 }
 
 /// Watches each test `step` from another thread, so a step whose engine never finishes a slice,
-/// and so never reads its wall-time limit, still fails once it runs `budget` and
-/// [`STEP_STUCK_GRACE`]: it prints the failure and ends the run with exit code 1, since the
-/// stuck step never gives its thread back.
-fn watch_test_steps(budget: std::time::Duration, json: bool) -> stall::Watch {
+/// and so never reads its wall-time limit, still ends. One that works `stall` of processor time
+/// on one slice is stuck. One past `budget` and [`STEP_STUCK_GRACE`] that the machine gave less
+/// than half its time is slow. Either prints a `TIMEOUT` line and ends the run with exit code 1,
+/// since the step never gives its thread back.
+fn watch_test_steps(
+    budget: std::time::Duration,
+    stall: std::time::Duration,
+    json: bool,
+) -> stall::Watch {
+    let starved = move |stalled: &stall::Stalled| {
+        stalled.running >= budget + STEP_STUCK_GRACE && stalled.busy < stalled.quiet / 2
+    };
     stall::Watch::start(
-        move |stalled| stalled.running >= budget + STEP_STUCK_GRACE,
+        move |stalled| {
+            if stalled.stuck(stall) || starved(stalled) {
+                stall::Look::End
+            } else {
+                stall::Look::Going
+            }
+        },
+        |_| {},
         move |stalled| {
             let limit = orbe_session::Duration::from_ps(
                 u64::try_from(budget.as_nanos())
                     .unwrap_or(u64::MAX)
                     .saturating_mul(1000),
             );
-            let message = format!(
-                "step stopped responding at t={} after the {limit} wall-time limit: it finished no 1 ms slice in the last {} s, so the run ends here",
-                stalled.at(),
-                stalled.quiet.as_secs(),
-            );
-            let hint = "the engine is stuck inside this step, which is an orbe bug; report it with the scene, its firmware and this test";
+            let (message, hint) = if stalled.stuck(stall) {
+                (
+                    format!(
+                        "step is stuck at t={}: it worked {} s of processor time and finished no 1 ms slice, so the run ends here",
+                        stalled.at(),
+                        stalled.busy.as_secs(),
+                    ),
+                    "the engine is stuck inside this step, which is an orbe bug; report it with the scene, its firmware and this test".to_string(),
+                )
+            } else {
+                (
+                    format!(
+                        "step stopped at t={} after the {limit} wall-time limit: it is slow, as its last 1 ms slice ran {} s, while the machine gave it {} s of processor time",
+                        stalled.at(),
+                        stalled.quiet.as_secs(),
+                        stalled.busy.as_secs(),
+                    ),
+                    "the machine is busy with other work; run the test again when it is not, or run `orbe test --step-timeout <duration>` for a longer limit".to_string(),
+                )
+            };
             if json {
                 print_json(&json!({
                     "ok": false,
@@ -717,7 +822,7 @@ fn watch_test_steps(budget: std::time::Duration, json: bool) -> stall::Watch {
                 }));
             } else {
                 println!(
-                    "FAIL {}\n  error[step_timeout]: {message}\n    hint: {hint}",
+                    "TIMEOUT {}\n  error[step_timeout]: {message}\n    hint: {hint}",
                     stalled.what
                 );
             }
@@ -726,7 +831,9 @@ fn watch_test_steps(budget: std::time::Duration, json: bool) -> stall::Watch {
     )
 }
 
-fn step_progress_after() -> std::time::Duration {
+/// When a long test step first prints its progress, and how often it prints it again. In a
+/// debug build, `ORBE_TEST_STEP_PROGRESS` sets both.
+fn step_progress() -> (std::time::Duration, std::time::Duration) {
     #[cfg(debug_assertions)]
     {
         std::env::var("ORBE_TEST_STEP_PROGRESS")
@@ -734,11 +841,13 @@ fn step_progress_after() -> std::time::Duration {
             .and_then(|value| orbe_session::Duration::parse(&value).ok())
             .map(|duration| std::time::Duration::from_nanos(duration.as_ps() / 1000))
             .filter(|duration| !duration.is_zero())
-            .unwrap_or(STEP_PROGRESS_AFTER)
+            .map_or((STEP_PROGRESS_AFTER, STEP_PROGRESS_EVERY), |every| {
+                (every, every)
+            })
     }
     #[cfg(not(debug_assertions))]
     {
-        STEP_PROGRESS_AFTER
+        (STEP_PROGRESS_AFTER, STEP_PROGRESS_EVERY)
     }
 }
 
@@ -799,9 +908,9 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
             return ExitCode::from(code);
         }
     };
-    let progress_after = step_progress_after();
-    let watch = watch_test_steps(step_budget, json);
-    let hang_at = test_hang_at();
+    let (progress_after, progress_every) = step_progress();
+    let seams = TestSeams::from_env();
+    let watch = watch_test_steps(step_budget, seams.stall.unwrap_or(STEP_STALL), json);
     let mut reports = Vec::new();
     for located in &files {
         let (file, root) = (&located.file, &located.root);
@@ -818,7 +927,7 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
             }
             Err(error) => return io_exit(&format!("{}: {error}", file.display()), json),
         };
-        let mut reported_progress = false;
+        let mut next_progress = progress_after;
         let report = test::run_with(
             Files::disk(),
             file,
@@ -827,32 +936,32 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
             step_budget,
             &mut |update| {
                 match update.phase {
-                    StepPhase::Start => watch.arm(
-                        format!("{}:{}: {}", file.display(), update.line, update.text),
-                        update.t_ps,
-                    ),
+                    StepPhase::Start => {
+                        next_progress = progress_after;
+                        watch.arm(
+                            format!("{}:{}: {}", file.display(), update.line, update.text),
+                            update.t_ps,
+                        );
+                    }
                     StepPhase::Slice => {
                         watch.beat(update.t_ps);
-                        if hang_at.is_some_and(|at| update.t_ps >= at) {
-                            loop {
-                                std::thread::sleep(std::time::Duration::from_secs(1));
-                            }
-                        }
+                        seams.slice(update.t_ps);
                     }
                     StepPhase::End => watch.disarm(),
                 }
                 if !json
-                    && !reported_progress
-                    && update.elapsed >= progress_after
+                    && update.phase == StepPhase::Slice
+                    && update.elapsed >= next_progress
                     && update.elapsed < step_budget
                     && update.t_ps < update.end_ps
                 {
-                    reported_progress = true;
+                    next_progress = update.elapsed + progress_every;
                     eprintln!(
-                        "{}:{}: still running at t={}",
+                        "{}:{}: still running at t={} after {} s",
                         file.display(),
                         update.line,
                         orbe_session::Duration::from_ps(update.t_ps),
+                        update.elapsed.as_secs(),
                     );
                 }
             },
@@ -863,17 +972,21 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
         reports.push(report);
     }
     let exit = reports.iter().map(Report::exit).max().unwrap_or(0);
-    let failed = reports.iter().filter(|r| !r.passed()).count();
-    let passed = reports.len() - failed;
+    let timed_out = reports.iter().filter(|r| r.timed_out()).count();
+    let failed = reports.iter().filter(|r| !r.passed()).count() - timed_out;
+    let passed = reports.len() - failed - timed_out;
     if json {
         print_json(&json!({
-            "ok": failed == 0,
+            "ok": failed + timed_out == 0,
             "data": {
                 "passed": passed,
                 "failed": failed,
+                "timed_out": timed_out,
                 "tests": reports.iter().map(|r| report_json(r, verbose)).collect::<Vec<_>>(),
             },
         }));
+    } else if timed_out > 0 {
+        println!("{passed} passed, {failed} failed, {timed_out} timed out");
     } else {
         println!("{passed} passed, {failed} failed");
     }
@@ -906,7 +1019,15 @@ fn print_report(report: &Report, verbose: bool) {
         println!("PASS {file}{scene}");
         return;
     };
-    println!("FAIL {file}:{}{scene}: {}", failure.number, failure.text);
+    let status = if report.timed_out() {
+        "TIMEOUT"
+    } else {
+        "FAIL"
+    };
+    println!(
+        "{status} {file}:{}{scene}: {}",
+        failure.number, failure.text
+    );
     if !verbose {
         for text in failure.reply.text().lines() {
             println!("  {text}");
@@ -916,6 +1037,9 @@ fn print_report(report: &Report, verbose: bool) {
 
 fn report_json(report: &Report, verbose: bool) -> Value {
     let mut entry = json!({ "file": report.file.display().to_string(), "ok": report.passed() });
+    if report.timed_out() {
+        entry["timed_out"] = json!(true);
+    }
     if let Some(scene) = report.scene() {
         entry["scene"] = json!(scene);
     }
@@ -1037,12 +1161,18 @@ fn nets(scene: &Path, json: bool) -> ExitCode {
     if let Some(exit) = no_scene(scene, json) {
         return exit;
     }
-    let netlist = match orbe_scene::read(&Files::disk(), scene) {
-        Ok(netlist) => netlist,
+    let (netlist, unbuilt) = match orbe_scene::read_unbuilt(&Files::disk(), scene) {
+        Ok(Ok(netlist)) => (netlist, None),
+        Ok(Err(unbuilt)) => (unbuilt.netlist, Some(built_hints(scene, unbuilt.errors))),
         Err(errors) => return invalid(scene, errors, json),
     };
     let holes = hole_pins(&netlist);
-    let floating_nets = netlist.floating();
+    // A chip left out for its missing firmware loads none of its nets, so none is marked.
+    let floating_nets = if unbuilt.is_some() {
+        BTreeSet::new()
+    } else {
+        netlist.floating()
+    };
     let mut pins_of: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut unconnected = Vec::new();
     for (part, map) in &netlist.refs.parts {
@@ -1065,8 +1195,8 @@ fn nets(scene: &Path, json: bool) -> ExitCode {
         })
         .collect();
     if json {
-        print_json(&json!({
-            "ok": true,
+        let mut envelope = json!({
+            "ok": unbuilt.is_none(),
             "data": {
                 "scene": scene.display().to_string(),
                 "ground": netlist.ground,
@@ -1077,8 +1207,16 @@ fn nets(scene: &Path, json: bool) -> ExitCode {
                 })).collect::<Vec<_>>(),
                 "unconnected": unconnected,
             },
-        }));
+        });
+        if let Some(errors) = &unbuilt {
+            envelope["error"] = unbuilt_error(scene, errors);
+            envelope["data"]["diagnostics"] = errors.iter().map(diagnostic_json).collect();
+        }
+        print_json(&envelope);
     } else {
+        for error in unbuilt.iter().flatten() {
+            println!("{error}");
+        }
         for (name, pins, floating) in &rows {
             let mark = if *floating { " (floating)" } else { "" };
             println!("{name}{mark}: {}", pins.join(" "));
@@ -1086,8 +1224,61 @@ fn nets(scene: &Path, json: bool) -> ExitCode {
         if !unconnected.is_empty() {
             println!("not connected: {}", unconnected.join(" "));
         }
+        if unbuilt.is_some() {
+            println!("the nets hold no floating mark until the firmware is built");
+        }
     }
-    ExitCode::SUCCESS
+    if unbuilt.is_some() {
+        ExitCode::from(FAILED)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+/// The envelope's error for a scene whose only errors are firmware not built yet.
+fn unbuilt_error(scene: &Path, errors: &[Diagnostic]) -> Value {
+    json!({
+        "code": scene_code(errors).as_str(),
+        "message": format!("{} in {}", counted(errors.len(), "error"), scene.display()),
+    })
+}
+
+/// Each `firmware_missing` error, placed, with a hint that names the skill that builds the
+/// scene's boards, where a skill builds one.
+fn built_hints(scene: &Path, errors: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    let mut errors = placed(scene, errors);
+    let missing = |error: &Diagnostic| error.code == orbe_scene::Code::FirmwareMissing;
+    if !errors.iter().any(missing) {
+        return errors;
+    }
+    let Ok(parts) = orbe_scene::scene_parts(&Files::disk(), scene) else {
+        return errors;
+    };
+    let named: Vec<String> = skills::SKILLS
+        .iter()
+        .filter(|skill| {
+            skill.boards.iter().any(|board| {
+                parts.iter().any(|part| {
+                    part.part == *board
+                        || part
+                            .part
+                            .strip_prefix(board)
+                            .is_some_and(|rest| rest.starts_with('@'))
+                })
+            })
+        })
+        .map(|skill| format!("`orbe skills get {}`", skill.name))
+        .collect();
+    if named.is_empty() {
+        return errors;
+    }
+    for error in errors.iter_mut().filter(|error| missing(error)) {
+        error.hint = format!(
+            "build it as {} shows, or fix the path; it is relative to the file that sets it",
+            named.join(" or ")
+        );
+    }
+    errors
 }
 
 /// Breadboard holes, as `part.pin`, from each part the scene read that has holes.
@@ -1105,8 +1296,9 @@ fn lint(scene: &Path, json: bool) -> ExitCode {
     if let Some(exit) = no_scene(scene, json) {
         return exit;
     }
-    let warnings = match orbe_scene::lint(&Files::disk(), scene) {
-        Ok(warnings) => placed(scene, warnings),
+    let warnings = match orbe_scene::lint_unbuilt(&Files::disk(), scene) {
+        Ok(Ok(warnings)) => placed(scene, warnings),
+        Ok(Err(unbuilt)) => return lint_unbuilt(scene, unbuilt, json),
         Err(errors) => return invalid(scene, errors, json),
     };
     if json {
@@ -1130,6 +1322,44 @@ fn lint(scene: &Path, json: bool) -> ExitCode {
         );
     }
     ExitCode::SUCCESS
+}
+
+/// `orbe lint` on a scene whose only errors are firmware not built yet: the errors, then every
+/// warning the wiring gives, and the rules that wait for the firmware. It exits as `check` does.
+fn lint_unbuilt(scene: &Path, unbuilt: orbe_scene::Unbuilt, json: bool) -> ExitCode {
+    let errors = built_hints(scene, unbuilt.errors);
+    let warnings = placed(scene, unbuilt.warnings);
+    let waiting = unbuilt
+        .skipped
+        .iter()
+        .map(|code| format!("`{code}`"))
+        .collect::<Vec<_>>();
+    if json {
+        print_json(&json!({
+            "ok": false,
+            "error": unbuilt_error(scene, &errors),
+            "data": {
+                "scene": scene.display().to_string(),
+                "diagnostics": errors.iter().chain(&warnings).map(diagnostic_json).collect::<Vec<_>>(),
+                "skipped": unbuilt.skipped,
+            },
+        }));
+    } else {
+        for found in errors.iter().chain(&warnings) {
+            println!("{found}");
+        }
+        println!(
+            "{} read the chips, so they wait for the firmware",
+            waiting.join(" and ")
+        );
+        println!(
+            "{} and {} in {}",
+            counted(errors.len(), "error"),
+            counted(warnings.len(), "warning"),
+            scene.display()
+        );
+    }
+    ExitCode::from(FAILED)
 }
 
 /// The `io_error` for a scene that is not there, looked for inside its folder, the project's.
@@ -1218,7 +1448,7 @@ fn scene_refused(errors: &[Diagnostic], json: bool) -> ExitCode {
 }
 
 fn invalid(scene: &Path, errors: Vec<Diagnostic>, json: bool) -> ExitCode {
-    let errors = placed(scene, errors);
+    let errors = built_hints(scene, errors);
     let count = format!("{} in {}", counted(errors.len(), "error"), scene.display());
     if json {
         let found: Vec<Value> = errors.iter().map(diagnostic_json).collect();
@@ -1346,4 +1576,27 @@ fn io_exit(message: &str, json: bool) -> ExitCode {
 
 fn print_json(value: &Value) {
     out::json(value);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{flag_words, text_words};
+
+    fn words(line: &str) -> Vec<String> {
+        line.split(' ').map(String::from).collect()
+    }
+
+    #[test]
+    fn operand_text_is_never_a_flag() {
+        let args = words("serial contains --json --json --session s");
+        assert_eq!(text_words(&args), [false, false, true, false, false, false]);
+        assert_eq!(
+            flag_words(&args).collect::<Vec<_>>(),
+            ["serial", "contains", "--json", "--session", "s"]
+        );
+        let args = words("network.mqtt.publish --help --json --json");
+        assert_eq!(text_words(&args), [false, true, true, false]);
+        let args = words("--session s -- --json --help");
+        assert_eq!(flag_words(&args).collect::<Vec<_>>(), ["--session", "s"]);
+    }
 }

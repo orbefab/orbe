@@ -35,7 +35,7 @@ use super::page::Page;
 use super::place::{Name, Place};
 use super::viewer::{self, Models, Out, Viewer};
 use super::{Ask, Request, read_line};
-use crate::stall::Watch;
+use crate::stall::{Look, Watch};
 
 /// The process ends after this long with no command while it is not playing, page or not.
 /// The hour does not run during `play`. A tick can be late when the machine is busy,
@@ -55,10 +55,12 @@ const WRITE: Duration = Duration::from_secs(5);
 /// How long the ending process waits for its viewers to take their close.
 const FAREWELL: Duration = Duration::from_secs(1);
 
-/// How long a `step` or a `play` tick may go without finishing a 1 ms slice before the process
-/// ends as stuck. A scene that plays at a thousandth of real time still finishes a slice a
-/// second, and a client waits 30 s for the answer to `pause` or `snapshot`, so a stuck engine
-/// ends the process inside that wait and the client reads why, not a time-out.
+/// How much processor time a `step` or a `play` tick may work without finishing a 1 ms slice
+/// before the process ends as stuck. A scene that plays at a thousandth of real time still
+/// finishes a slice a second, and a client waits 30 s for the answer to `pause` or `snapshot`,
+/// so a stuck engine ends the process inside that wait and the client reads why, not a
+/// time-out. A run that goes this long on the wall clock with less processor time is slow, as on
+/// a machine busy with other work: the log says so once, and the run goes on.
 const STALL: Duration = Duration::from_secs(20);
 
 /// How long a `step` or a `play` tick that a `close` waits on may go without finishing a slice
@@ -101,6 +103,8 @@ struct Held {
     watch: Watch,
     /// What a debug build's tests make of each slice.
     seams: Seams,
+    /// Where the open scene's real path is kept, for `close --all`.
+    scene_file: PathBuf,
 }
 
 /// In a debug build, `ORBE_TEST_HANG_AT`, the simulated time from which a `step` or a tick never
@@ -145,8 +149,9 @@ impl Seams {
                 "the run hangs at t={}",
                 orbe_session::Duration::from_ps(t_ps)
             );
+            // A stuck engine works on, so the hang does too.
             loop {
-                thread::sleep(Duration::from_secs(1));
+                std::hint::spin_loop();
             }
         }
     }
@@ -324,6 +329,9 @@ impl Held {
                     .canonicalize()
                     .ok()
                     .map(|real| (cwd.to_path_buf(), real));
+                if let Some((_, real)) = &self.scene {
+                    let _ = std::fs::write(&self.scene_file, format!("{}\n", real.display()));
+                }
             }
             (Command::Close, Data::Closed { .. }) => self.scene = None,
             (_, Data::Snapshot(snapshot)) => {
@@ -588,16 +596,37 @@ pub fn run(name: &Name) -> ExitCode {
     let closing = Arc::new(AtomicBool::new(false));
     let asked_to_close = Arc::clone(&closing);
     let stuck_name = name.to_string();
+    let slow_name = name.to_string();
     let watch = Watch::start(
         move |stalled| {
-            stalled.quiet >= stall
+            if stalled.stuck(stall)
                 || asked_to_close.load(Ordering::Relaxed) && stalled.quiet >= CLOSE_STALL.min(stall)
+            {
+                Look::End
+            } else if stalled.slow(stall) {
+                Look::Slow
+            } else {
+                Look::Going
+            }
+        },
+        // The log is the process's stderr. A client that waits past its time reads this line.
+        move |stalled| {
+            eprintln!(
+                "session `{slow_name}` is slow: {}; it goes on",
+                stalled.slow_text()
+            );
         },
         move |stalled| {
             // The crash hook keeps this text and the log as `<pid>.crashed`, ends the process,
             // and the client waiting on it says the session ended before it answered.
+            if stalled.stuck(stall) {
+                panic!(
+                    "session `{stuck_name}` is stuck: {}, so it could not stop, pause or answer. This is an orbe bug; report it with the scene and its firmware",
+                    stalled.stuck_text(),
+                )
+            }
             panic!(
-                "session `{stuck_name}` is stuck: {} at t={} finished no 1 ms slice in {} s, so it could not stop, pause or answer. This is an orbe bug; report it with the scene and its firmware",
+                "session `{stuck_name}` was closed while {} at t={} finished no 1 ms slice in {} s",
                 stalled.what,
                 stalled.at(),
                 stalled.quiet.as_secs(),
@@ -618,6 +647,7 @@ pub fn run(name: &Name) -> ExitCode {
         closing: Arc::clone(&closing),
         watch,
         seams: Seams::from_env(),
+        scene_file: place.scene(name),
     };
     thread::spawn(move || accept(listener, &events, &reading, &closing));
     let (why, unanswered) = serve(&mut held, &queue, idle, timer);
@@ -633,6 +663,7 @@ pub fn run(name: &Name) -> ExitCode {
     if pid_inode.is_some() && inode(&pid_path) == pid_inode {
         let _ = std::fs::remove_file(&pid_path);
     }
+    let _ = std::fs::remove_file(&held.scene_file);
     if let Some((job, reply)) = unanswered {
         job.answer(&reply);
     }

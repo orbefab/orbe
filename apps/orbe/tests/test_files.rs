@@ -706,7 +706,9 @@ fn orbe_with_env(dir: &std::path::Path, args: &[&str], envs: &[(&str, &str)]) ->
         .current_dir(dir)
         .env_remove("ORBE_TEST_STEP_BUDGET")
         .env_remove("ORBE_TEST_STEP_PROGRESS")
-        .env_remove("ORBE_TEST_HANG_AT");
+        .env_remove("ORBE_TEST_HANG_AT")
+        .env_remove("ORBE_TEST_SLICE_WALL")
+        .env_remove("ORBE_TEST_STALL");
     for (key, value) in envs {
         command.env(key, value);
     }
@@ -733,7 +735,7 @@ fn a_slow_test_step_hits_step_timeout_and_the_remaining_tests_still_run() {
     assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout
-            .contains("FAIL tests/a_slow.test:3 (scene.jsonc): step 3000ms\n"),
+            .contains("TIMEOUT tests/a_slow.test:3 (scene.jsonc): step 3000ms\n"),
         "{}",
         run.stdout
     );
@@ -762,22 +764,25 @@ fn a_slow_test_step_hits_step_timeout_and_the_remaining_tests_still_run() {
         run.stdout
     );
     assert!(
-        run.stdout.ends_with("1 passed, 1 failed\n"),
+        run.stdout.ends_with("1 passed, 0 failed, 1 timed out\n"),
         "{}",
         run.stdout
     );
 
-    // Same failure with explicit `--step-timeout` and `--json`.
+    // Same timeout with explicit `--step-timeout` and `--json`.
     let json_run = orbe(dir.path(), &["test", "--step-timeout", "200ms", "--json"]);
     assert_eq!(json_run.code, 1, "{}{}", json_run.stdout, json_run.stderr);
     assert!(json_run.stderr.is_empty(), "{}", json_run.stderr);
     let envelope = json_run.json();
     assert_eq!(envelope["ok"], false, "{envelope}");
     assert_eq!(envelope["data"]["passed"], 1, "{envelope}");
-    assert_eq!(envelope["data"]["failed"], 1, "{envelope}");
+    assert_eq!(envelope["data"]["failed"], 0, "{envelope}");
+    assert_eq!(envelope["data"]["timed_out"], 1, "{envelope}");
     let tests = envelope["data"]["tests"].as_array().unwrap();
     assert_eq!(tests[0]["file"], "tests/a_slow.test");
     assert_eq!(tests[0]["ok"], false);
+    assert_eq!(tests[0]["timed_out"], true);
+    assert!(tests[1].get("timed_out").is_none(), "{envelope}");
     assert_eq!(tests[0]["line"], 3);
     assert_eq!(tests[0]["error"]["code"], "step_timeout");
     let msg = tests[0]["error"]["message"].as_str().unwrap();
@@ -858,8 +863,10 @@ fn step_timeout_flag_raises_limit_and_handles_until_and_usage() {
     }
 }
 
+/// A long step prints its progress again and again, so the time it shows moves. `--json`
+/// prints none.
 #[test]
-fn a_long_test_prints_one_progress_line_to_stderr_unless_json() {
+fn a_long_test_prints_progress_lines_whose_time_moves_unless_json() {
     let dir = slow_oled_project(&[(
         "a.test",
         "open\nstep 188ms\nstep 2ms\nstep 2ms\nexpect no diagnostics\n",
@@ -871,18 +878,24 @@ fn a_long_test_prints_one_progress_line_to_stderr_unless_json() {
         &[("ORBE_TEST_STEP_PROGRESS", "1ms")],
     );
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    let lines: Vec<&str> = run.stderr.lines().collect();
-    assert_eq!(lines.len(), 1, "expected one progress line: {:?}", lines);
-    let after_t = lines[0]
-        .strip_prefix("tests/a.test:")
-        .and_then(|rest| rest.split_once(": still running at t="))
-        .map(|(_, reached)| reached)
-        .unwrap_or_else(|| panic!("unexpected progress line: {}", lines[0]));
-    assert!(
-        orbe_session::Duration::parse(after_t).is_ok_and(|reached| reached.as_ps() > 0),
-        "{}",
-        lines[0]
-    );
+    let reached: Vec<u64> = run
+        .stderr
+        .lines()
+        .filter(|line| line.starts_with("tests/a.test:2: "))
+        .map(|line| {
+            let after_t = line
+                .split_once(": still running at t=")
+                .and_then(|(_, rest)| rest.split_once(" after "))
+                .filter(|(_, wall)| wall.ends_with(" s"))
+                .map(|(reached, _)| reached)
+                .unwrap_or_else(|| panic!("unexpected progress line: {line}"));
+            orbe_session::Duration::parse(after_t)
+                .unwrap_or_else(|_| panic!("{line}"))
+                .as_ps()
+        })
+        .collect();
+    assert!(reached.len() >= 2, "{}", run.stderr);
+    assert!(reached.windows(2).all(|w| w[0] < w[1]), "{}", run.stderr);
 
     let json = orbe_with_env(
         dir.path(),
@@ -894,37 +907,32 @@ fn a_long_test_prints_one_progress_line_to_stderr_unless_json() {
     assert_eq!(json.json()["ok"], true);
 }
 
-/// A step whose engine never finishes a slice still fails once it has run its 1 s limit and
-/// the 2 s grace, so its last slice is 2 or 3 s old.
+/// A step whose engine works on one slice and never finishes it is stuck: the run ends once it
+/// has worked the stall limit, 1 s here, and says so as a timeout and an orbe bug.
 #[test]
-fn a_test_step_that_stops_finishing_slices_fails_at_its_limit() {
+fn a_test_step_that_stops_finishing_slices_ends_as_stuck() {
     let dir = project("open\nstep 100ms\nexpect no diagnostics\n");
-    let run = orbe_with_env(
-        dir.path(),
-        &["test", "--step-timeout", "1s"],
-        &[("ORBE_TEST_HANG_AT", "5ms")],
-    );
+    let stuck = [("ORBE_TEST_HANG_AT", "5ms"), ("ORBE_TEST_STALL", "1s")];
+    let run = orbe_with_env(dir.path(), &["test", "--step-timeout", "60s"], &stuck);
     assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
-    let quiet = run
-        .stdout
-        .strip_prefix(
-            "FAIL tests/a.test:2: step 100ms\n  error[step_timeout]: step stopped responding at t=5ms after the 1s wall-time limit: it finished no 1 ms slice in the last ",
-        )
-        .and_then(|rest| rest.split_once(" s, so the run ends here\n"))
-        .unwrap_or_else(|| panic!("{}", run.stdout))
-        .0;
-    assert!(matches!(quiet, "2" | "3"), "{}", run.stdout);
+    assert!(
+        run.stdout.starts_with(
+            "TIMEOUT tests/a.test:2: step 100ms\n  error[step_timeout]: step is stuck at t=5ms: it worked 1 s of processor time and finished no 1 ms slice, so the run ends here\n"
+        ),
+        "{}",
+        run.stdout
+    );
     assert!(
         run.stdout
-            .contains("hint: the engine is stuck inside this step"),
+            .contains("hint: the engine is stuck inside this step, which is an orbe bug"),
         "{}",
         run.stdout
     );
 
     let json = orbe_with_env(
         dir.path(),
-        &["test", "--step-timeout", "1s", "--json"],
-        &[("ORBE_TEST_HANG_AT", "5ms")],
+        &["test", "--step-timeout", "60s", "--json"],
+        &stuck,
     );
     assert_eq!(json.code, 1, "{}{}", json.stdout, json.stderr);
     let envelope = json.json();
@@ -934,6 +942,33 @@ fn a_test_step_that_stops_finishing_slices_fails_at_its_limit() {
         envelope["error"]["at"], "tests/a.test:2: step 100ms",
         "{envelope}"
     );
+}
+
+/// A slice that takes 10 s of wall time while the machine gives it almost no processor time is
+/// slow, not stuck. Once the step is past its 1 s limit and the 2 s grace, the run ends as a
+/// timeout that says so, and calls nothing an orbe bug.
+#[test]
+fn a_test_step_starved_past_its_limit_ends_as_slow() {
+    let dir = project("open\nstep 100ms\nexpect no diagnostics\n");
+    let run = orbe_with_env(
+        dir.path(),
+        &["test", "--step-timeout", "1s"],
+        &[("ORBE_TEST_SLICE_WALL", "10s")],
+    );
+    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.starts_with(
+            "TIMEOUT tests/a.test:2: step 100ms\n  error[step_timeout]: step stopped at t=1ms after the 1s wall-time limit: it is slow, as its last 1 ms slice ran "
+        ),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout.contains("hint: the machine is busy"),
+        "{}",
+        run.stdout
+    );
+    assert!(!run.stdout.contains("orbe bug"), "{}", run.stdout);
 }
 
 /// `blocks/uno-button-led` with a 10 kohm pull-up from 5V to D6. D6 is the comparator's `AIN0`,

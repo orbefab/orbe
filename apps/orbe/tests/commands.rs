@@ -319,10 +319,31 @@ fn a_flag_on_a_test_line_is_a_usage_error_except_as_serial_text() {
         "{}",
         run.stdout
     );
-    let live = runtime
-        .orbe(dir, &["expect", "serial", "contains", "--help"])
-        .ok();
-    assert!(live.stdout.contains("Usage: orbe expect"));
+    // A live command reads the word after `contains` as its text too, never as a flag. A
+    // `--json` or `--session` past it still is one.
+    runtime.orbe(dir, &["open"]).ok();
+    let live = runtime.orbe(dir, &["expect", "serial", "contains", "--help"]);
+    assert_eq!(live.code, 1, "{}{}", live.stdout, live.stderr);
+    let both = format!("{}{}", live.stdout, live.stderr);
+    assert!(
+        both.contains("error[expect_failed]: expected serial contains \"--help\""),
+        "{both}"
+    );
+    assert!(!both.contains("Usage:"), "{both}");
+    let json = runtime.orbe(dir, &["expect", "serial", "contains", "--json", "--json"]);
+    assert_eq!(json.code, 1, "{}{}", json.stdout, json.stderr);
+    let envelope: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
+    assert_eq!(envelope["data"]["expected"], "serial contains \"--json\"");
+    let text = runtime.orbe(dir, &["expect", "serial", "contains", "--session"]);
+    assert_eq!(text.code, 1, "{}{}", text.stdout, text.stderr);
+    assert!(
+        format!("{}{}", text.stdout, text.stderr)
+            .contains("expected serial contains \"--session\""),
+        "{}{}",
+        text.stdout,
+        text.stderr
+    );
+    runtime.orbe(dir, &["close"]).ok();
     fs::write(
         dir.join("tests/text.test"),
         "open\nexpect serial contains \"a\\nb\"\n",
