@@ -502,7 +502,8 @@ impl Esp32s3 {
                     soc.restore(RTC_CNTL_RESET_STATE_REG, RESET_STATE_POWERON);
                 }
                 boot::program_rom_uart(&state, &mut soc);
-                for segment in segments.iter() {
+                // An empty segment copies and maps nothing, and one may start where a RAM ends.
+                for segment in segments.iter().filter(|segment| segment.len > 0) {
                     if segment.mapped() {
                         soc.map_flash(segment.addr, segment.offset, segment.len);
                     } else {
@@ -1786,6 +1787,43 @@ mod tests {
             assert_eq!(halts(&mut split, 1000, step), seen, "limits {step} apart");
             assert_eq!(split.tick(), whole.tick());
         }
+    }
+
+    /// An app image may hold an empty segment, and one that starts where internal SRAM ends
+    /// copies nothing. The boot skips it, as the bootloader does, where it once looked for RAM at
+    /// that address and panicked.
+    #[test]
+    fn an_empty_segment_at_the_end_of_sram_boots() {
+        let rom = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../parts/esp32s3-qfn56/esp32s3_rev0_rom.elf"
+        ))
+        .unwrap();
+        let mut flash = vec![0xff; 0x2000];
+        flash[0x1000..0x1003].copy_from_slice(&LOOP);
+        let segments = [
+            Segment {
+                addr: 0x4037_5000,
+                offset: 0x1000,
+                len: 3,
+            },
+            Segment {
+                addr: 0x403e_0000,
+                offset: 0x1003,
+                len: 0,
+            },
+        ];
+        let mut chip = Esp32s3::boot(
+            &[21],
+            Boot {
+                rom: &rom,
+                flash: flash.into(),
+                entry: 0x4037_5000,
+                segments: &segments,
+            },
+        );
+        chip.run_until(c(100));
+        assert_eq!(chip.pro_pc(), pro(0x4037_5000));
     }
 
     /// Routes GPIO21 to UART0, sends 0x55 at 1 Mbaud from the APB clock, and checks the edges
