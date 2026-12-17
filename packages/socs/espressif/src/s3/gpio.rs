@@ -449,10 +449,11 @@ impl Gpio {
         (pad < PADS).then_some(pad)
     }
 
-    /// The level a pad with a net reads from now on.
+    /// The level a pad with a net reads from now on. A pad with no net reads no level, so a
+    /// host that sets one breaks the contract, in every build.
     pub(crate) fn set_pad(&mut self, gpio: u8, level: bool) {
         let pad = &mut self.pads[usize::from(gpio)];
-        debug_assert!(pad.is_some(), "GPIO{gpio} has a net");
+        assert!(pad.is_some(), "GPIO{gpio} has a net");
         *pad = Some(level);
         self.sense();
     }
@@ -461,7 +462,7 @@ impl Gpio {
     /// without latching edge interrupts.
     pub(crate) fn set_pad_sleeping(&mut self, gpio: u8, level: bool) {
         let pad = &mut self.pads[usize::from(gpio)];
-        debug_assert!(pad.is_some(), "GPIO{gpio} has a net");
+        assert!(pad.is_some(), "GPIO{gpio} has a net");
         *pad = Some(level);
     }
 
@@ -716,6 +717,15 @@ mod tests {
         assert_eq!(gpio.drive(21), PadDrive::Low);
         assert_eq!(gpio.read(0x04), Some(0));
         assert_eq!(gpio.read(0x20), Some(1 << 21));
+    }
+
+    /// A level set on a pad with no net breaks the host contract, and panics in a release build
+    /// too. It once passed there and gave the pad a net.
+    #[test]
+    #[should_panic(expected = "GPIO5 has a net")]
+    fn a_level_on_a_pad_with_no_net_panics() {
+        let mut gpio = Gpio::new(&[0, 4]);
+        gpio.set_pad_sleeping(5, true);
     }
 
     #[test]
