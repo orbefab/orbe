@@ -54,7 +54,7 @@ pub use boot::Bootloader;
 pub use bridge::{Bridge, PACKAGE, PORT_PINS, Pad, port_index};
 pub use cpu::{Channel, Cpu, Parity, ResetKind, SerialFrame, SpiClock, SupplyChannel};
 pub use fuses::FuseBytes;
-pub use gaps::{Noted, Refusal, Refused, Unmodeled};
+pub use gaps::{Noted, Refusal, Refused, StackOverflow, Unmodeled};
 pub use hex::{FLASH_BYTES, HexFault, HexRule, parse_hex};
 pub use periph::twi::{I2cNote, I2cStamp};
 pub use periph::usart::Sent;

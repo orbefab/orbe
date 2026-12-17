@@ -410,27 +410,38 @@ impl Mcu for Bridge {
     }
 
     /// Each register the firmware reached by `through` that the model keeps without running
-    /// what it does, once per run.
+    /// what it does, once per run, and the first store with the stack run out of RAM.
     fn notes(&self, through: Time) -> Vec<(Time, Note)> {
-        self.cpu()
-            .noted()
-            .iter()
-            .take_while(|noted| self.cpu().refusal().is_none_or(|r| noted.at <= r.at))
-            .map(|noted| (self.time(noted.at), noted))
+        let pc = |pc: u16| Pc {
+            pc: u32::from(pc) * 2,
+            core: 0,
+        };
+        let registers = self.cpu().noted().iter().map(|noted| {
+            let note = Note::UnmodeledRegister {
+                address: u32::from(noted.what.address()),
+                register: noted.what.register().to_string(),
+                pc: pc(noted.pc),
+                write: noted.write,
+                kept: true,
+            };
+            (noted.at, note)
+        });
+        let stack = self.cpu().stack_overflow().map(|overflow| {
+            let note = Note::StackOverflow {
+                sp: u32::from(overflow.sp),
+                pc: pc(overflow.pc),
+            };
+            (overflow.at, note)
+        });
+        let mut notes: Vec<(u64, Note)> = registers
+            .chain(stack)
+            .filter(|(at, _)| self.cpu().refusal().is_none_or(|r| *at <= r.at))
+            .collect();
+        notes.sort_by_key(|(at, _)| *at);
+        notes
+            .into_iter()
+            .map(|(at, note)| (self.time(at), note))
             .filter(|&(at, _)| at <= through)
-            .map(|(at, noted)| {
-                let note = Note::UnmodeledRegister {
-                    address: u32::from(noted.what.address()),
-                    register: noted.what.register().to_string(),
-                    pc: Pc {
-                        pc: u32::from(noted.pc) * 2,
-                        core: 0,
-                    },
-                    write: noted.write,
-                    kept: true,
-                };
-                (at, note)
-            })
             .collect()
     }
 }

@@ -93,6 +93,19 @@ pub struct Noted {
     pub write: bool,
 }
 
+/// The first store under SRAM while the stack pointer sat there too, in the registers and I/O
+/// space below `0x0100`: the stack ran out of RAM, which the sketch's build leaves to the maker.
+/// The chip runs on, as it does, and the pushes overwrite the I/O registers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StackOverflow {
+    /// The oscillator cycle from power-on.
+    pub at: u64,
+    /// The word address of the instruction.
+    pub pc: u16,
+    /// The stack pointer at the store.
+    pub sp: u16,
+}
+
 /// What a run noted and the refusal that stopped it, which an in-run reset keeps, and the
 /// state a check needs from one access to the next, which it does not.
 #[derive(Clone, Debug, Default)]
@@ -101,6 +114,7 @@ pub(crate) struct Gaps {
     pub on: bool,
     pub noted: Vec<Noted>,
     seen: u8,
+    pub stack_overflow: Option<StackOverflow>,
     pub refusal: Option<Refusal>,
     /// A load of `ACSR` while the comparator was on, at this CPU cycle, that no later access
     /// has yet shown to be a use or a read-modify-write that turns it off, and its refusal.
@@ -132,6 +146,7 @@ impl Gaps {
             on: self.on,
             noted: std::mem::take(&mut self.noted),
             seen: self.seen,
+            stack_overflow: self.stack_overflow,
             refusal: self.refusal,
             acsr_read: None,
             twar_set: false,

@@ -5,8 +5,9 @@
 
 use orbe_avr::Core;
 
-use super::Bus;
-use crate::gaps::{Gaps, Noted, Refusal, Refused, Unmodeled};
+use super::{Bus, SRAM_BASE};
+use crate::chip::{SPH, SPL};
+use crate::gaps::{Gaps, Noted, Refusal, Refused, StackOverflow, Unmodeled};
 
 const ACSR: u16 = 0x0050;
 const MCUCR: u16 = 0x0055;
@@ -94,6 +95,40 @@ impl Bus {
     pub(crate) fn refuse(&mut self, what: Refused, cycle: u64, pc: u16) {
         let at = self.oscillator_cycles(cycle);
         self.gaps.refuse(Refusal { what, at, pc });
+    }
+
+    /// §8.3: data memory ends at RAMEND, and nothing past it is memory the datasheet names.
+    #[cold]
+    pub(super) fn past_ramend(&mut self, core: &Core, what: &'static str) {
+        let what = Refused::Unsimulated {
+            peripheral: "data memory",
+            what,
+        };
+        self.refuse(what, self.cycle, core.pc());
+    }
+
+    /// A store under SRAM while the stack pointer sits there too, before any is noted: a push
+    /// that ran the stack out of RAM, or a store into a frame there. A store to `SPL` or `SPH`
+    /// is not one. avr-gcc moves the stack pointer `SPH` first, so between the two stores it
+    /// holds neither the old value nor the new.
+    #[inline(always)]
+    pub(super) fn stack_watched(&self, core: &Core, addr: u16) -> bool {
+        addr < SRAM_BASE
+            && addr != SPL
+            && addr != SPH
+            && core.sp() < SRAM_BASE
+            && self.gaps.on
+            && self.gaps.stack_overflow.is_none()
+    }
+
+    /// Notes the first store [`Self::stack_watched`] names.
+    #[cold]
+    pub(super) fn stack_store(&mut self, core: &Core) {
+        self.gaps.stack_overflow = Some(StackOverflow {
+            at: self.oscillator_cycles(self.cycle),
+            pc: core.pc(),
+            sp: core.sp(),
+        });
     }
 
     fn note(&mut self, what: Unmodeled, pc: u16, write: bool) {

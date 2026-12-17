@@ -105,6 +105,8 @@ The chip says when the firmware reaches something on this list. A refusal is `ch
 | `UMSEL0` 01 or 10, or `UPM0` 01 | refusal, `USART0` `synchronous`, `UMSEL` or `UPM` | Table 20-8: 01 is synchronous mode, clocked on `XCK`, and 10 is reserved. Table 20-9 marks `UPM` 01 reserved. |
 | `SLEEP` with `SM` 100 or 101 | refusal, a sleep | Table 10-2 marks both reserved. |
 | A firmware store to `TWAR`, or a nonzero bit 7:1 mask in `TWAMR`, while `TWCR` has `TWEN` and `TWEA` set, as `Wire.begin(address)` makes | refusal, `TWI` `slave` | §22.7.3, §22.7.4 and §22.9.6: the TWI would answer its own address, a masked address, or the general call as a slave. The TWI is a master only, so enabling slave reception refuses. Master-only `Wire.begin()` leaves `TWAR` at reset (`0xFE`) and `TWAMR` at `0x00` and stays quiet. |
+| A load or store past RAMEND, `0x08FF` | refusal, `data memory`, a load or a store past RAMEND | §8.3 ends data memory at RAMEND, and nothing past it is memory the datasheet names. The model once read such a load as 0. |
+| A store under `0x0100` with `SP` there, a push or a store into a frame, not the stores to `SPL` and `SPH` that moved it | `chip.stack_overflow`, once per run | §7.5. The stack grows down from RAMEND, so a sketch that runs out of RAM pushes into the I/O registers. The run goes on, as the chip does, and a register the push writes that the model does not run may then end it. |
 | A START at a bit rate below about 18 kHz | note on `TWBR` | `D` is `T/16` (see [The TWI](#the-twi)), which passes Table 29-14's 3.45 us `tHD;DAT` maximum there. |
 | A store to `OSCCAL` | note on `OSCCAL` | §9.12.1. It tunes the RC oscillator, which times EEPROM writes (§8.6.3). The system clock is the crystal, so only the EEPROM write time is off. |
 

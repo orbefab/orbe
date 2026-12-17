@@ -837,6 +837,22 @@ fn an_esp32s3_refusal_names_its_reason_in_its_message_and_data() {
     );
     assert_eq!(data, serde_json::json!({}));
 
+    let (message, data) = chip_json(Diagnostic::ChipStackOverflow {
+        part: part("u1"),
+        at,
+        sp: 0xff,
+        pc: 0x10,
+        symbol: Some("loop".into()),
+    });
+    assert_eq!(
+        message,
+        "#u1 moved its stack pointer to 0x00ff, under its RAM, at 0x00000010 in loop at 5 ps: the sketch's stack ran out of RAM and its pushes overwrite the I/O registers, so use less RAM, such as fewer or smaller arrays and strings"
+    );
+    assert_eq!(
+        data,
+        serde_json::json!({ "sp": 0xff, "pc": 0x10, "symbol": "loop" })
+    );
+
     let (message, data) = chip_json(Diagnostic::ChipUnmappedLoad {
         part: part("u1"),
         at,

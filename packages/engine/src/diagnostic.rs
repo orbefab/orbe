@@ -733,6 +733,16 @@ pub enum Diagnostic {
         app: bool,
         symbol: Option<String>,
     },
+    /// A store from `pc` found the stack pointer at `sp`, under the chip's RAM: the firmware's
+    /// stack ran out of RAM and its pushes overwrite the registers below it. The run goes on,
+    /// as the chip does.
+    ChipStackOverflow {
+        part: Ref,
+        at: Time,
+        sp: u32,
+        pc: u32,
+        symbol: Option<String>,
+    },
     /// A chip's firmware reset the chip from the store at `pc` after recording `reason`, or no
     /// reason the model can read. It ends the run.
     ChipFaultRestart {
@@ -1087,6 +1097,7 @@ impl Diagnostic {
             Diagnostic::ChipFlashCommand { .. } => "chip.flash_command",
             Diagnostic::ChipUnsupportedClock { .. } => "chip.unsupported_clock",
             Diagnostic::ChipRestart { .. } => "chip.restart",
+            Diagnostic::ChipStackOverflow { .. } => "chip.stack_overflow",
             Diagnostic::ChipFaultRestart { .. } => "chip.fault_restart",
             Diagnostic::ChipPowerOnRestart { .. } => "chip.power_on_restart",
             Diagnostic::ChipUnmappedLoad { .. } => "chip.unmapped_load",
@@ -1118,6 +1129,7 @@ impl Diagnostic {
             | Diagnostic::ChipFloatingInput { .. }
             | Diagnostic::ChipUnmodeledRegister { .. }
             | Diagnostic::ChipRestart { .. }
+            | Diagnostic::ChipStackOverflow { .. }
             | Diagnostic::TraceRowInterpolated { .. }
             | Diagnostic::RatingCurrent(_)
             | Diagnostic::RatingPower(_)
@@ -1195,6 +1207,7 @@ impl Diagnostic {
             | Diagnostic::ChipFlashCommand { at, .. }
             | Diagnostic::ChipUnsupportedClock { at, .. }
             | Diagnostic::ChipRestart { at, .. }
+            | Diagnostic::ChipStackOverflow { at, .. }
             | Diagnostic::ChipFaultRestart { at, .. }
             | Diagnostic::ChipPowerOnRestart { at, .. }
             | Diagnostic::ChipUnmappedLoad { at, .. }
@@ -1281,6 +1294,7 @@ impl Diagnostic {
             | Diagnostic::ChipFlashCommand { part, .. }
             | Diagnostic::ChipUnsupportedClock { part, .. }
             | Diagnostic::ChipRestart { part, .. }
+            | Diagnostic::ChipStackOverflow { part, .. }
             | Diagnostic::ChipFaultRestart { part, .. }
             | Diagnostic::ChipPowerOnRestart { part, .. }
             | Diagnostic::ChipUnmappedLoad { part, .. }
@@ -2481,6 +2495,20 @@ impl Diagnostic {
                     at.as_ps()
                 )
             }
+            Diagnostic::ChipStackOverflow {
+                part,
+                at,
+                sp,
+                pc,
+                symbol,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} moved its stack pointer to {sp:#06x}, under its RAM, at {pc:#010x}{} at {} ps: the sketch's stack ran out of RAM and its pushes overwrite the I/O registers, so use less RAM, such as fewer or smaller arrays and strings",
+                    symbol_text(symbol),
+                    at.as_ps()
+                )
+            }
             Diagnostic::ChipFaultRestart {
                 part,
                 at,
@@ -2822,6 +2850,9 @@ impl Diagnostic {
             | Diagnostic::ChipUnsupportedClock { pc, symbol, .. }
             | Diagnostic::ChipRestart { pc, symbol, .. } => {
                 serde_json::json!({ "pc": pc, "symbol": symbol })
+            }
+            Diagnostic::ChipStackOverflow { sp, pc, symbol, .. } => {
+                serde_json::json!({ "sp": sp, "pc": pc, "symbol": symbol })
             }
             Diagnostic::ChipFlashCommand {
                 command,

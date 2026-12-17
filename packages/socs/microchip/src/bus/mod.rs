@@ -175,6 +175,9 @@ impl orbe_avr::Bus for Bus {
             }
             return self.load_io(index);
         }
+        if addr > RAMEND {
+            self.past_ramend(core, "a load past RAMEND (0x08FF)");
+        }
         0
     }
 
@@ -198,7 +201,8 @@ impl orbe_avr::Bus for Bus {
     #[inline(always)]
     fn steady(&self, addr: u16) -> bool {
         let Some(index) = io_index(addr) else {
-            return true;
+            // A load past RAMEND is refused, so the core makes it on the bus.
+            return addr <= RAMEND || !self.gaps.on;
         };
         if addr == SREG || addr == SPL || addr == SPH {
             return true;
@@ -228,6 +232,9 @@ impl orbe_avr::Bus for Bus {
     /// schedule.
     #[inline(always)]
     fn store_idle(&self, core: &Core, addr: u16, value: u8) -> bool {
+        if self.stack_watched(core, addr) {
+            return false;
+        }
         if (SRAM_BASE..=RAMEND).contains(&addr)
             || addr <= 0x001F
             || addr == SREG
@@ -237,7 +244,8 @@ impl orbe_avr::Bus for Bus {
             return self.peek(core, addr) == value;
         }
         let Some(index) = io_index(addr) else {
-            return true;
+            // A store past RAMEND is refused, so the core makes it on the bus.
+            return addr <= RAMEND || !self.gaps.on;
         };
         if self.gap_watched(addr) {
             return false;
@@ -980,6 +988,9 @@ impl Bus {
             self.sram[usize::from(addr - SRAM_BASE)] = value;
             return;
         }
+        if self.stack_watched(core, addr) {
+            self.stack_store(core);
+        }
         if addr <= 0x001F {
             core.set_reg(addr as u8, value);
             return;
@@ -996,6 +1007,8 @@ impl Bus {
             if self.gap_watched(addr) {
                 self.gap_store(core, addr, value);
             }
+        } else if addr > RAMEND {
+            self.past_ramend(core, "a store past RAMEND (0x08FF)");
         }
     }
 

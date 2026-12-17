@@ -739,6 +739,14 @@ The message is `{part} reset itself at {pc} at {t_ps} ps; the model does not run
 
 `data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. The store set `RTC_CNTL_SW_PROCPU_RST` or `RTC_CNTL_SW_SYS_RST` in `RTC_CNTL_OPTIONS0_REG` while `RTC_CNTL_STORE6_REG` held 0 or the hint `ESP_RST_SW`, as `esp_restart` leaves it. From that cycle the core runs no further and each pad drives as at power-on, while the rest of the circuit runs on to `stop_ps`. Any other reset is `chip.fault_restart`.
 
+## chip.stack_overflow
+
+Severity `warning`. Refs are the chip. `t_ps` is the time of the store.
+
+The message is `{part} moved its stack pointer to {sp}, under its RAM, at {pc} at {t_ps} ps: the sketch's stack ran out of RAM and its pushes overwrite the I/O registers, so use less RAM, such as fewer or smaller arrays and strings`, with ` in {symbol}` after the PC when the firmware has a symbol at or below it.
+
+`data` holds `sp`, the stack pointer, and `pc` and `symbol`, as `chip.unsupported_instruction` writes them. An ATmega328P's stack grows down from RAMEND, `0x08FF`, so a sketch that runs out of RAM moves its stack pointer under `0x0100`, and its pushes land in the I/O registers (DS40002061B §7.5). The first store under `0x0100` with the stack pointer there warns, once per run. That is the first push there or the first store into a frame there. The stores to `SPL` and `SPH` that move the stack pointer do not warn, since between the two it holds a value that is neither the old one nor the new. The run goes on, as the chip does, so a store into a register the model does not run may then end it with `chip.unsupported_setting`, as a stack that wraps past `0x0000` to the top of the data space does.
+
 ## chip.fault_restart
 
 Severity `error`. Refs are the chip. `t_ps` is the time of the store. It ends the run.

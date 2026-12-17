@@ -2,11 +2,12 @@
 //! note names a register it keeps without running, once per run. The checks are on for a host
 //! that asks, as a timeline does, and off for a bare core.
 
-use crate::common::{imm, in_io, ldi, out, spin, sts};
+use crate::common::{imm, in_io, ldi, lds, out, spin, sts};
 
 use orbe_mcu::{Fault, Mcu, Note, Unsupported};
 use orbe_microchip::{
-    Bootloader, Bridge, Cpu, FuseBytes, Noted, PinDrive, Refusal, Refused, Timeline, Unmodeled,
+    Bootloader, Bridge, Cpu, FuseBytes, Noted, PinDrive, Refusal, Refused, StackOverflow, Timeline,
+    Unmodeled,
 };
 use orbe_model::Time;
 
@@ -519,5 +520,85 @@ fn the_bridge_reports_the_refusal_as_its_fault_and_notes_as_unmodeled_registers(
         bridge
             .notes(Time::from_ps((start + 1) * 62_500 - 1))
             .is_empty()
+    );
+}
+
+const SPL_IO: u16 = 0x3D;
+const SPH_IO: u16 = 0x3E;
+
+fn push(r: u16) -> u16 {
+    0x920F | (r << 4)
+}
+
+/// §7.5: the stack grows down from RAMEND, and a push under `0x0100` lands in the I/O
+/// registers, as a sketch that runs out of RAM does. The first such push is noted, and the run
+/// goes on, as the chip does.
+#[test]
+fn a_push_below_sram_is_noted_once_and_the_run_goes_on() {
+    let words = [
+        ldi(16, 0x01),
+        out(16, SPH_IO),
+        ldi(16, 0x01),
+        out(16, SPL_IO),
+        push(16),
+        push(16),
+        push(16),
+        push(16),
+        ldi(17, 1),
+        spin(),
+    ];
+    let cpu = run(&words, 100);
+    assert_eq!(
+        cpu.stack_overflow(),
+        Some(StackOverflow {
+            at: 8,
+            pc: 6,
+            sp: 0x00FF,
+        })
+    );
+    assert_eq!((cpu.refusal(), cpu.reg(17)), (None, 1));
+}
+
+/// A frame that crosses under `0x0100` moves the stack pointer `SPH` first, as avr-gcc does, so
+/// between the two stores it reads `0x0010`. The note names the push into the frame, with the
+/// stack pointer the frame left. It once named the store to `SPL`, with that passing value.
+#[test]
+fn moving_the_stack_pointer_is_not_the_store_that_is_noted() {
+    let words = [
+        ldi(16, 0x01),
+        out(16, SPH_IO),
+        ldi(16, 0x10),
+        out(16, SPL_IO),
+        ldi(16, 0x00),
+        out(16, SPH_IO),
+        ldi(16, 0xE0),
+        out(16, SPL_IO),
+        push(16),
+        spin(),
+    ];
+    let cpu = run(&words, 100);
+    let noted = cpu.stack_overflow().expect("the push is noted");
+    assert_eq!((noted.pc, noted.sp), (8, 0x00E0));
+}
+
+/// §8.3: data memory ends at RAMEND, `0x08FF`. A load or store past it reaches no memory the
+/// datasheet names, so the chip stops there rather than read a quiet 0.
+#[test]
+fn a_load_or_store_past_ramend_stops_the_chip_there() {
+    let mut load = lds(16, 0x0900).to_vec();
+    load.push(spin());
+    assert_eq!(
+        refused(&load),
+        Some(Refused::Unsimulated {
+            peripheral: "data memory",
+            what: "a load past RAMEND (0x08FF)",
+        })
+    );
+    assert_eq!(
+        refused(&store(0xFFFF, 1)),
+        Some(Refused::Unsimulated {
+            peripheral: "data memory",
+            what: "a store past RAMEND (0x08FF)",
+        })
     );
 }

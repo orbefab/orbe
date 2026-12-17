@@ -18,7 +18,7 @@ use crate::irq;
 use crate::periph::spi::{HeldByte, Hold};
 use crate::periph::system::{BORF, EXTRF, PORF, WDRF};
 use crate::periph::usart::Sent;
-use crate::{Level, Noted, PinLevels, PinReport, Refusal, Refused};
+use crate::{Level, Noted, PinLevels, PinReport, Refusal, Refused, StackOverflow};
 
 mod seam;
 
@@ -466,6 +466,11 @@ impl Cpu {
     /// reset keeps it.
     pub fn refusal(&self) -> Option<Refusal> {
         self.bus.refusal()
+    }
+
+    /// The first store with the stack run out of SRAM, which an in-run reset keeps.
+    pub fn stack_overflow(&self) -> Option<StackOverflow> {
+        self.bus.gaps().stack_overflow
     }
 
     /// The registers the firmware reached that the model keeps without running, each once, in
