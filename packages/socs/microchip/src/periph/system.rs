@@ -389,6 +389,20 @@ impl System {
         out
     }
 
+    /// A store of `value` to `CLKPR` at `now` puts a reserved `CLKPS` code in force: it lands
+    /// inside the `CLKPCE` window (§9.12.2), and Table 9-17 marks codes 1001 to 1111 reserved.
+    pub(crate) fn sets_reserved_clkps(&self, value: u8, now: u64) -> bool {
+        let window = self.clkpce_until != 0 && now < self.clkpce_until;
+        window && value & CLKPCE == 0 && fuses::clkps_reserved(value & CLKPS_MASK)
+    }
+
+    /// A store of `value` to `WDTCSR` at `now` puts a reserved `WDP` code in force: it lands
+    /// inside the `WDCE` window (§11.9.2), and Table 11-2 marks codes 1010 to 1111 reserved.
+    pub(crate) fn sets_reserved_wdp(&self, value: u8, now: u64) -> bool {
+        let window = self.wdce_until != 0 && now < self.wdce_until;
+        window && value & WDCE == 0 && wdp_code(value) >= 10
+    }
+
     fn write_wdt(&mut self, value: u8, now: u64) {
         if value & WDIF != 0 {
             self.wdtcsr &= !WDIF;

@@ -769,11 +769,17 @@ impl Timer {
     /// Takes the whole counts up to `now` at the APB rate `apb`, so it counts on from there at
     /// another rate. Only a timer group's watchdog counts the APB clock.
     fn settle(&mut self, now: Tick, apb: u64) {
-        let (per_count, _) = self.rate(apb);
         if !self.runs() {
             self.since = now;
             return;
         }
+        // The RTC slow clock's rate does not follow the APB clock, so its counts carry on as
+        // they were, and moving `since` by a fraction of a tick per count would shift the
+        // deadline.
+        if self.layout.slow {
+            return;
+        }
+        let (per_count, _) = self.rate(apb);
         let counts = (now.0 - self.since.0) / per_count;
         self.done += counts;
         self.since.0 += counts * per_count;
@@ -1387,6 +1393,29 @@ mod tests {
 
     fn dues(timer: &Systimer) -> [Option<u64>; 2] {
         [timer.alarms[0].due, timer.alarms[1].due]
+    }
+
+    /// Settling takes whole counts and leaves the deadline where it was, on the RTC slow clock
+    /// as on the APB clock. The slow clock's rate is a fraction of a tick per count, and an
+    /// earlier settle took one count per `TICK_HZ` ticks.
+    #[test]
+    fn settling_a_watchdog_keeps_its_deadline() {
+        // Each `now` falls before the stage runs out, past one `TICK_HZ`.
+        let timers = [
+            (Watchdogs::rtc_timer(), Tick(1_000_000_123)),
+            (Watchdogs::mwdt(true), Tick(100_000_123)),
+        ];
+        for (mut timer, now) in timers {
+            let apb = 6;
+            let before = timer.deadline(apb).expect("it runs from reset");
+            timer.settle(now, apb);
+            assert_eq!(
+                timer.deadline(apb),
+                Some(before),
+                "slow: {}",
+                timer.layout.slow
+            );
+        }
     }
 
     #[test]

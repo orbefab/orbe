@@ -1,15 +1,27 @@
-# Builds release binaries and opens a draft GitHub release. It does not publish.
-# A draft stays off the public releases page until someone publishes it by hand.
+# Builds release binaries, checks them, and opens a draft GitHub release. It does not
+# publish. A draft stays off the public releases page until someone publishes it by hand.
 #
 # It runs on a push of a v* tag, or on a manual run that names an existing v* tag.
 # It does not run on pull requests or on main. Deleting a tag does not run it.
+# A manual run with no tag is a dry run of the branch it runs on. It builds and checks
+# every target and the part models, as a tag run does. It attests nothing and opens no
+# draft, so it publishes nothing.
+#
+# Each target installs its archive with scripts/install.sh --tarball, then runs every
+# Block's tests with that installed binary, so each release passes them on Linux x86_64,
+# Linux arm64 and macOS arm64. The step summary lists each Block's time.
+# The part models job runs scripts/check-assets.sh, which tests packages/cad and rebuilds
+# every part model. A failed test, install or model build fails the run and holds the draft.
+# Its last step compares the rebuilt models with the commit and reports a change without
+# failing the run, since a model can build to other GLB bytes on another runner's CPU. That
+# step's log names the CPU and shows each changed record.
 #
 # Linux x86_64 uses ubuntu-22.04, so the binary needs glibc 2.35 or newer and runs
 # on Ubuntu 22.04 and Debian 12. Built on ubuntu-24.04 it needs 2.39 and does not
-# start on either. macOS arm64 uses the
+# start on either. Linux arm64 uses ubuntu-22.04-arm for the same glibc. macOS arm64 uses the
 # repository variable ORBE_MACOS_RUNNER when that names a runner. Otherwise it
 # uses macos-15, a hosted Apple Silicon runner. macos-14 was retired on
-# 2026-11-02. Both are GitHub-hosted standard runners, which are free on a public
+# 2026-11-02. All three are GitHub-hosted standard runners, which are free on a public
 # repository. Set the variable to choose another runner, including a self-hosted
 # Mac, before the first tag.
 #
@@ -27,8 +39,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing v* tag to build, such as v0.1.0"
-        required: true
+        description: "Existing v* tag to build, such as v0.1.0. Leave it empty for a dry run of the branch, which publishes nothing."
+        required: false
+        default: ""
         type: string
 
 permissions:
@@ -54,6 +67,9 @@ jobs:
           - name: Linux x86_64
             target: x86_64-unknown-linux-gnu
             runner: ubuntu-22.04
+          - name: Linux arm64
+            target: aarch64-unknown-linux-gnu
+            runner: ubuntu-22.04-arm
           - name: macOS arm64
             target: aarch64-apple-darwin
             runner: ${{ vars.ORBE_MACOS_RUNNER || 'macos-15' }}
@@ -61,6 +77,7 @@ jobs:
       CARGO_INCREMENTAL: "0"
       NO_COLOR: "1"
       COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.tag == '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -95,7 +112,7 @@ jobs:
         run: scripts/release-build.sh ${{ matrix.target }}
 
       - name: Check the glibc the binary needs
-        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        if: runner.os == 'Linux'
         run: |
           need=$(objdump -T target/${{ matrix.target }}/release/orbe | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
           echo "orbe needs $need"
@@ -104,7 +121,51 @@ jobs:
       - name: Check the release archive
         run: scripts/check-release.sh .scratch/release/*.tar.gz
 
+      - name: Install the archive with install.sh
+        run: |
+          set -eu
+          sh scripts/install.sh --tarball .scratch/release/orbe-*-${{ matrix.target }}.tar.gz --dir "$RUNNER_TEMP/orbe-bin"
+          "$RUNNER_TEMP/orbe-bin/orbe" --version
+
+      - name: Run every Block's tests with the release binary
+        run: |
+          set -u
+          orbe=$RUNNER_TEMP/orbe-bin/orbe
+          now() { python3 -c 'import time; print(time.time())'; }
+          failed=""
+          all=$(now)
+          {
+            echo "### Block tests on ${{ matrix.name }}"
+            echo
+            echo "| Block | Result | Seconds |"
+            echo "| --- | --- | ---: |"
+          } >>"$GITHUB_STEP_SUMMARY"
+          for dir in blocks/*/; do
+            id=$(basename "$dir")
+            start=$(now)
+            if "$orbe" test "blocks/$id" >"$RUNNER_TEMP/block.log" 2>&1; then
+              result=passed
+            else
+              result=failed
+              failed="$failed $id"
+              echo "::group::$id failed"
+              cat "$RUNNER_TEMP/block.log"
+              echo "::endgroup::"
+            fi
+            took=$(python3 -c "print(f'{$(now) - $start:.1f}')")
+            echo "$id $result in $took s"
+            echo "| $id | $result | $took |" >>"$GITHUB_STEP_SUMMARY"
+          done
+          total=$(python3 -c "print(f'{$(now) - $all:.0f}')")
+          echo "every Block ran in $total s"
+          echo "| all | | $total |" >>"$GITHUB_STEP_SUMMARY"
+          if [ -n "$failed" ]; then
+            echo "these Blocks failed on ${{ matrix.name }}:$failed" >&2
+            exit 1
+          fi
+
       - name: Attest the archive's build
+        if: env.DRY_RUN != 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: .scratch/release/*.tar.gz
@@ -118,10 +179,57 @@ jobs:
             .scratch/release/*.tar.gz.sha256
           if-no-files-found: error
 
+  models:
+    name: Part models
+    if: github.event_name != 'push' || github.event.deleted != true
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      NO_COLOR: "1"
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.sha }}
+
+      - name: Install Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - name: Enable pnpm
+        run: corepack enable && corepack prepare --activate
+
+      - name: Install uv
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install dependencies
+        run: |
+          pnpm install --frozen-lockfile
+          uv sync --project packages/cad --frozen
+
+      - name: Run the packages/cad tests and rebuild every part model
+        run: scripts/check-assets.sh --build
+
+      # A model's bytes can depend on the CPU, so this step reports a change
+      # without failing the job, and names the CPU beside the result.
+      - name: Compare the rebuilt models with the commit
+        continue-on-error: true
+        run: |
+          echo "CPU: $(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -n 1)"
+          if ! scripts/check-assets.sh --compare; then
+            echo "::warning title=Part models::the rebuilt models differ from the commit. The log names the CPU and each changed record."
+            exit 1
+          fi
+
   draft:
     name: Draft release
-    needs: build
-    if: github.event_name != 'push' || github.event.deleted != true
+    needs: [build, models]
+    if: (github.event_name == 'push' && github.event.deleted != true) || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -147,7 +255,7 @@ jobs:
               ;;
           esac
           version=${TAG#v}
-          for target in x86_64-unknown-linux-gnu aarch64-apple-darwin; do
+          for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-darwin; do
             archive="dist/orbe-${version}-${target}.tar.gz"
             sum="${archive}.sha256"
             if [ ! -f "$archive" ] || [ ! -f "$sum" ]; then
@@ -173,7 +281,7 @@ jobs:
           )
           notes=$(mktemp)
           {
-            echo "Prebuilt orbe ${version} for Linux x86_64 and macOS arm64. Each archive includes the 3D viewer."
+            echo "Prebuilt orbe ${version} for Linux x86_64, Linux arm64 and macOS arm64. Each archive includes the 3D viewer."
             echo
             echo "Install:"
             echo

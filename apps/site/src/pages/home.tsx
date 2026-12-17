@@ -99,7 +99,7 @@ export function HomePage({ home }: { home: Home }) {
           {__ORBE_SITE_INSTALL__ ? (
             <Install
               lines={["curl -fsSL https://orbefab.com/orbe/install.sh | sh"]}
-              note="For Linux x86_64 and macOS arm64."
+              note="For Linux x86_64, Linux arm64 and macOS arm64."
             />
           ) : (
             <CliComing />

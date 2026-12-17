@@ -194,6 +194,14 @@ impl Eeprom {
         }
     }
 
+    /// A store of `value` to `EECR` at `cycle` starts a program in `EEPM` 11, which Table 8-1
+    /// marks reserved: it sets `EEPE` inside the `EEMPE` window while no program runs. The
+    /// store's own `EEPM` bits take effect first, as [`Self::write`] has them.
+    pub(crate) fn programs_reserved(&self, value: u8, cycle: u64) -> bool {
+        let armed = self.eempe_until != 0 && cycle < self.eempe_until;
+        armed && value & EEPE != 0 && self.eecr & EEPE == 0 && value & EEPM_MASK == EEPM_MASK
+    }
+
     fn try_program(&mut self, _value: u8, cycle: u64, touch: &mut Touch) {
         if self.eecr & EEPE != 0 {
             return;

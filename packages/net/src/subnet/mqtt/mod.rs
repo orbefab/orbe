@@ -6,8 +6,8 @@
 //! `UNSUBSCRIBE`/`UNSUBACK`, `PINGREQ`/`PINGRESP`, and `DISCONNECT`, plus keepalive timeout at
 //! 1.5x the client's keepalive interval and Last Will and Testament delivery on unclean disconnect.
 //!
-//! Session semantics: live clean-session handling (no persistent offline session queuing across
-//! reconnects, so `CONNACK` `session_present` is always `0`). For QoS 1 broker-to-client
+//! Session semantics: clean sessions only. A CONNECT with CleanSession 0 is refused, and every
+//! `CONNACK` has `session_present` `0`. For QoS 1 broker-to-client
 //! publishes, each unacknowledged Packet Identifier (`1..=65535`) is tracked until `PUBACK`
 //! arrives so IDs are never reused while in flight; per MQTT 3.1.1 Section 4.4, unacknowledged
 //! messages are not retransmitted within an active TCP connection (the subnet's TCP layer handles
@@ -17,7 +17,8 @@
 //! (`MAX_RX_BUFFER`; ESP32-S3 clients buffer whole messages in RAM, so firmware does not send
 //! larger frames). Every ended session and every broker-initiated close emits
 //! [`Event::MqttDisconn`] with a [`MqttDisconnReason`]: `disconnect`, `tcp_close`,
-//! `protocol_error`, `packet_too_large`, `keep_alive_timeout`, or `takeover`.
+//! `protocol_error`, `packet_too_large`, `keep_alive_timeout`, `takeover`, or
+//! `persistent_session`.
 
 mod packet;
 mod topic;
@@ -451,6 +452,13 @@ impl Broker {
                     self.disconnect_unclean(io, id, MqttDisconnReason::ProtocolError);
                     false
                 }
+                // The broker keeps no session across connections, so it refuses one that asks
+                // for it rather than answer as a clean session the client did not ask for.
+                // MQTT 3.1.1 has no CONNACK code for it, so it closes without one.
+                ClientPacket::ConnectPersistentSession => {
+                    self.disconnect_unclean(io, id, MqttDisconnReason::PersistentSession);
+                    false
+                }
                 _ => {
                     self.disconnect_unclean(io, id, MqttDisconnReason::ProtocolError);
                     false
@@ -467,7 +475,8 @@ impl Broker {
             // A second CONNECT packet is a protocol violation (`[MQTT-3.1.0-2]`).
             ClientPacket::Connect(_)
             | ClientPacket::ConnectBadProtocolLevel
-            | ClientPacket::ConnectIdentifierRejected => {
+            | ClientPacket::ConnectIdentifierRejected
+            | ClientPacket::ConnectPersistentSession => {
                 self.disconnect_unclean(io, id, MqttDisconnReason::ProtocolError);
                 false
             }

@@ -28,7 +28,7 @@ lines() {
 }
 
 # check <want> <path>...: from the tag, writes each path, commits, and checks the yes or no of
-# speed, esp32s3-diff, replay and macbook, in that order.
+# speed, esp32s3-diff and replay, in that order.
 check() {
   local want=$1 path got rev
   shift
@@ -44,8 +44,8 @@ check() {
   [[ $got == "$want" ]] || fail "$* gave $got, not $want"
 }
 
-all="yes yes yes yes"
-none="no no no no"
+all="yes yes yes"
+none="no no no"
 
 # Docs, contributor skills, CI config other than the release build, the site, and tests no
 # check runs feed none of them.
@@ -66,21 +66,21 @@ for path in .cargo/config.toml Cargo.toml Cargo.lock rust-toolchain.toml pnpm-lo
   packages/socs/espressif/src/s3/tests/mcpwm.rs packages/socs/espressif/src/s3/boot/state.txt \
   apps/orbe/src/live/place.rs apps/orbe/src/live/mod.rs apps/orbe/src/live/mac_sub.rs \
   apps/orbe/Cargo.toml apps/orbe/build.rs apps/orbe/skills/esp32.md skills/orbe/SKILL.md \
-  .github/workflows/release.yml scripts/install.sh scripts/release-build.sh packages/viewer/src/glow.ts \
+  .github/workflows/release.yml scripts/install.sh scripts/release-build.sh scripts/check-release.sh \
+  packages/viewer/src/glow.ts \
   apps/viewer/src/main.ts packages/net/src/lib.rs new-folder/thing.txt; do
   check "$all" "$path"
 done
 
 # A check's harness calls for it, and is on every other check's list.
-check "yes no no no" scripts/check-speed.sh
-check "yes no no no" scripts/run-hashes.sh
-check "yes no no no" scripts/block-speed-floors
-check "yes no no no" packages/wasm/tests/speed.mjs
-check "no yes no no" scripts/diff-esp32s3.sh
-check "no yes no no" scripts/diff_esp32s3.py
-check "no no yes no" packages/net/tests/induction.rs
-check "no no yes no" packages/net/tests/http.rs
-check "no no no yes" scripts/check-release.sh
+check "yes no no" scripts/check-speed.sh
+check "yes no no" scripts/run-hashes.sh
+check "yes no no" scripts/block-speed-floors
+check "yes no no" packages/wasm/tests/speed.mjs
+check "no yes no" scripts/diff-esp32s3.sh
+check "no yes no" scripts/diff_esp32s3.py
+check "no no yes" packages/net/tests/induction.rs
+check "no no yes" packages/net/tests/http.rs
 
 # One path a check reads among docs still calls for it.
 check "$all" docs/a.md packages/engine/src/solve.rs

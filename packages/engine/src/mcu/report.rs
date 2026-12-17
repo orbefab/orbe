@@ -194,5 +194,12 @@ pub(crate) fn note(
             app: app(pc),
             symbol: symbol(pc.pc),
         },
+        Note::StackOverflow { sp, pc } => Diagnostic::ChipStackOverflow {
+            part,
+            at,
+            sp,
+            pc: pc.pc,
+            symbol: symbol(pc.pc),
+        },
     }
 }

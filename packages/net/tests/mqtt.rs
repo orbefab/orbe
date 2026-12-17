@@ -518,6 +518,19 @@ fn connect_connack_return_codes_client_ids_and_takeover() {
     );
     assert!(c2.drain(&mut net, &mut air, ms(350.0)).is_empty());
     assert!(c2.got_fin);
+    // 9. A ClientId with CleanSession = 0 asks for a kept session, which the broker does not
+    // keep: closed without CONNACK, with its own reason. It was once answered as clean.
+    let prev = disconn_reasons(&air.seen).len();
+    let mut c_kept = MqttClient::open(&mut net, &mut air, ms(360.0), 40023, 800);
+    c_kept.send(
+        &mut net,
+        &mut air,
+        ms(370.0),
+        &pkt_connect("kept", false, 0, None, None),
+    );
+    assert!(c_kept.drain(&mut net, &mut air, ms(380.0)).is_empty());
+    assert!(c_kept.got_fin);
+    assert_eq!(&disconn_reasons(&air.seen)[prev..], ["persistent_session"]);
 }
 
 #[test]

@@ -549,6 +549,34 @@ fn power_down_startup_is_16k_and_standby_is_six() {
     assert_eq!(standby.pc(), 0x000C);
 }
 
+/// Table 9-4 counts the start-up in CK, the oscillator's clock, and `CLKPR` divides only the
+/// clocks after it (§9.12). So at `clock_div_8` the 16K CK of a power-down wake are 2,048 CPU
+/// cycles, not 16,384.
+#[test]
+fn power_down_startup_counts_oscillator_clocks_under_the_prescaler() {
+    let mut down = fresh();
+    let mut words = vec![ldi(16, 0x80)];
+    words.extend(sts(16, CLKPR));
+    words.push(ldi(16, 0x03));
+    words.extend(sts(16, CLKPR));
+    words.push(0x9588);
+    down.load_words(&words);
+    down.run_until(6);
+    down.poke(SMCR, 0x05);
+    arm_wdt(&mut down, WDIE, 0);
+    let armed = down.cycles();
+    down.set_sreg(0x80);
+    down.step();
+    assert!(down.is_sleeping());
+    // The watchdog runs on its own oscillator, so it wakes the chip 256,000 / 8 CPU cycles
+    // after it is armed, give or take the few cycles of the sleep's entry.
+    let wake = armed + 256_000 / 8;
+    down.run_until(wake + 2_040);
+    assert_ne!(down.pc(), 0x000C, "still starting up");
+    down.run_until(wake + 2_056);
+    assert_eq!(down.pc(), 0x000C);
+}
+
 #[test]
 fn a_low_level_that_ends_during_startup_does_not_interrupt() {
     // §10.5 / §13.2.1. The core still wakes. No vector is taken.

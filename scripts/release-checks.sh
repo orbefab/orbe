@@ -27,9 +27,6 @@
 #   esp32s3-diff  scripts/diff-esp32s3.sh. Its harness is that and scripts/diff_esp32s3.py.
 #   replay        the WPA2-PSK replay test, `cargo nextest run -p orbe-net --test induction`. Its
 #                 harness is packages/net/tests/.
-#   macbook       scripts/check-release.sh --browser on an Apple silicon Mac, which opens the
-#                 viewer in the Mac's own browser. CI runs that script on a macOS runner with no
-#                 browser. Its harness is scripts/check-release.sh.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export LC_ALL=C
@@ -72,12 +69,11 @@ if [[ -n $rev ]] && ! git rev-parse -q --verify "${rev}^{commit}" >/dev/null; th
   exit 1
 fi
 
-checks=(speed esp32s3-diff replay macbook)
+checks=(speed esp32s3-diff replay)
 declare -A harness=(
   [speed]='^(scripts/(check-speed\.sh|run-hashes\.sh|block-speed-floors)$|packages/wasm/tests/)'
   [esp32s3-diff]='^scripts/(diff-esp32s3\.sh|diff_esp32s3\.py)$'
   [replay]='^packages/net/tests/'
-  [macbook]='^scripts/check-release\.sh$'
 )
 
 # feeds_none <path>: whether the path is on rules 1 to 5 of the header.
