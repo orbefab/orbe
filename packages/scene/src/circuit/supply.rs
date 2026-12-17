@@ -1,6 +1,18 @@
 //! `scene.no_supply`: a chip that runs firmware whose supply pins reach no source. The engine
 //! finds the chips from its model kinds. This names each one and the inputs that would feed it.
-//! It is a warning: the scene runs, and the chip stays off as an unpowered chip does.
+//! It is a warning: the scene runs, and the chip stays off as an unpowered chip does. A user
+//! who forgot to power the board learns it from the warning, and one who runs a board with no
+//! supply on purpose can.
+//!
+//! The message reads as ``` `nano.mcu` has no supply: no source reaches its `VCC` or `AVCC`, so
+//! it stays off and its firmware will not run ```, and the hint as ``` mate a `usb-cable-mini-b`
+//! into `nano.usb`, or feed `nano.5V` or `nano.VIN`: wire the + of a battery or supply that suits
+//! that input to one of them, and its - to `nano.GND` ```. The hint's inputs are the scene part's
+//! own pins and the sockets inside it, a socket being a part inside it that declares `mate` as a
+//! socket. A socket that names its usual `plug` is offered first, as that cable mated into it,
+//! and any other socket by its kind among the inputs. The list stops at a resistor over 10 ohm,
+//! a pull-up rather than an input, and at a net that holds another pin of a chip that runs
+//! firmware, such as `RESET`.
 
 use std::collections::BTreeMap;
 

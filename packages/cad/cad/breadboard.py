@@ -13,7 +13,11 @@ column and takes its number, so X20 sits beside a20; every sixth column has
 no rail hole.
 
 Every hole is a socket, lead n, cut into the body with no node of its own,
-its anchor at the hole's mouth on the top face, axis +Z (out of the hole):
+its anchor at the hole's mouth on the top face, axis +Z (out of the hole).
+So the merge keeps no node for a hole, and a breadboard is one mesh per
+material, four draw calls however many holes it has. The asset step checks
+that each socket has a vertex of the model within 1 mm of its mouth.
+Leads are numbered:
 
 - terminal hole at row r and column c: n = (index of r in a–j) × columns + c,
   so a1 is 1, a2 is 2 and j<columns> is 10 × columns;
