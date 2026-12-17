@@ -1297,9 +1297,11 @@ fn read_reply(
 ) -> Result<String, ReadEnd> {
     let until = Instant::now() + deadline;
     let mut reader = BufReader::new(stream);
-    let mut line = String::new();
+    // Bytes, so a character a wait splits stays whole. The read stops one byte past `LINE`, so a
+    // longer reply is refused before it is held, whether or not it ends its line.
+    let mut line = Vec::new();
     loop {
-        if line.len() as u64 >= LINE {
+        if line.len() as u64 > LINE {
             return Err(ReadEnd::TooLong);
         }
         let now = Instant::now();
@@ -1307,9 +1309,12 @@ fn read_reply(
             return Err(ReadEnd::TimedOut);
         }
         let _ = stream.set_read_timeout(Some((until - now).min(Duration::from_secs(1))));
-        match reader.read_line(&mut line) {
+        let room = LINE + 1 - line.len() as u64;
+        match (&mut reader).take(room).read_until(b'\n', &mut line) {
             Ok(0) => return Err(ReadEnd::Closed),
-            Ok(_) if line.ends_with('\n') => return Ok(line),
+            Ok(_) if line.ends_with(b"\n") && line.len() as u64 <= LINE => {
+                return Ok(String::from_utf8_lossy(&line).into_owned());
+            }
             Ok(_) => {}
             Err(error) if error.kind() == ErrorKind::Interrupted => {}
             Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
@@ -1392,4 +1397,54 @@ fn print_all(all: &Closed, json: bool) -> ExitCode {
 
 fn print_json(value: &Value) {
     crate::out::json(value);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+    use std::os::unix::net::UnixStream;
+    use std::thread;
+    use std::time::Duration;
+
+    use super::{LINE, ReadEnd, read_reply};
+
+    /// Writes `reply` from another thread, which then hangs up, and reads it back as a client
+    /// does.
+    fn read(reply: Vec<u8>) -> Result<String, ReadEnd> {
+        let (ours, mut theirs) = UnixStream::pair().unwrap();
+        let writer = thread::spawn(move || {
+            let _ = theirs.write_all(&reply);
+        });
+        let read = read_reply(&ours, Duration::from_secs(10), || false);
+        drop(ours);
+        writer.join().unwrap();
+        read
+    }
+
+    fn line_of(len: u64) -> Vec<u8> {
+        let mut line = vec![b'a'; usize::try_from(len - 1).unwrap()];
+        line.push(b'\n');
+        line
+    }
+
+    /// A whole reply over 1 MiB is refused as too long, ended by its newline or not, and one
+    /// that fits is read.
+    #[test]
+    fn a_reply_over_the_limit_is_too_long() {
+        assert!(matches!(read(line_of(LINE + 1)), Err(ReadEnd::TooLong)));
+        assert!(matches!(
+            read(line_of(LINE + 200_000)),
+            Err(ReadEnd::TooLong)
+        ));
+        assert!(matches!(
+            read(vec![b'a'; usize::try_from(LINE + 10).unwrap()]),
+            Err(ReadEnd::TooLong)
+        ));
+        assert_eq!(
+            read(line_of(LINE)).ok().map(|line| line.len() as u64),
+            Some(LINE)
+        );
+        assert_eq!(read(b"{}\n".to_vec()).ok().as_deref(), Some("{}\n"));
+        assert!(matches!(read(b"{}".to_vec()), Err(ReadEnd::Closed)));
+    }
 }
