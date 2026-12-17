@@ -1323,10 +1323,12 @@ impl Cpu {
 
     /// Arms the SPI master to shift each master byte with `SCK` and `MOSI` held, for a host
     /// that knows every part on those pins takes the bytes as a target reads them. `cs` holds
-    /// the id of each pin whose low selects a target. A byte holds only as the SPI module says.
-    /// Empty `cs` disarms it. Every reset keeps the arming and the held bytes not yet taken.
-    pub fn hold_spi(&mut self, cs: &[u32]) {
-        let hold = (!cs.is_empty()).then(|| Box::new(Hold::new(cs)));
+    /// the id of each pin whose low selects a target, and `tied` says a target has its `CS`
+    /// tied, so it takes the bytes no pin selects too. A byte holds only as the SPI module says.
+    /// Empty `cs` with `tied` false disarms it. Every reset keeps the arming and the held bytes
+    /// not yet taken.
+    pub fn hold_spi(&mut self, cs: &[u32], tied: bool) {
+        let hold = (!cs.is_empty() || tied).then(|| Box::new(Hold::new(cs)));
         self.bus.set_spi_hold(hold);
     }
 

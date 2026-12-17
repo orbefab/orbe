@@ -175,24 +175,9 @@ impl Routing {
             return Routing::default();
         }
         let net_count = circuit.netlist.nets().len();
-        let mut fixed_rails = vec![false; net_count];
-        fixed_rails[NetId::GROUND.index()] = true;
+        let fixed_rails = fixed_rails(&circuit.netlist);
         let mut net_pins = vec![Vec::new(); net_count];
         for (part_id, part) in circuit.netlist.parts() {
-            match &part.model {
-                Model::VoltageSource(vs)
-                    if vs.voltage.as_steps().is_some_and(|s| s.events().is_empty()) =>
-                {
-                    fixed_rails[vs.pins[0].index()] = true;
-                    fixed_rails[vs.pins[1].index()] = true;
-                }
-                Model::LinearRegulator(reg) => {
-                    // `LinearRegulator::PINS` is `["in", "out", "gnd"]`.
-                    fixed_rails[reg.pins[1].index()] = true;
-                    fixed_rails[reg.pins[2].index()] = true;
-                }
-                _ => {}
-            }
             for (pin_idx, &net) in part.model.pins().iter().enumerate() {
                 net_pins[net.index()].push((part_id, pin_idx));
             }
@@ -882,6 +867,65 @@ fn pin_ref(netlist: &Netlist, part: PartId, pin: usize) -> Ref {
         part.name.clone(),
         Name::new(part.model.pin_names()[pin]).expect("a part pin name is a valid Name"),
     )
+}
+
+/// Indexed by `NetId::index()`. True for ground, DC voltage-source pins, and linear regulator
+/// output and ground pins, the rails a line's resistors cannot move.
+fn fixed_rails(netlist: &Netlist) -> Vec<bool> {
+    let mut fixed_rails = vec![false; netlist.nets().len()];
+    fixed_rails[NetId::GROUND.index()] = true;
+    for (_, part) in netlist.parts() {
+        match &part.model {
+            Model::VoltageSource(vs)
+                if vs.voltage.as_steps().is_some_and(|s| s.events().is_empty()) =>
+            {
+                fixed_rails[vs.pins[0].index()] = true;
+                fixed_rails[vs.pins[1].index()] = true;
+            }
+            Model::LinearRegulator(reg) => {
+                // `LinearRegulator::PINS` is `["in", "out", "gnd"]`.
+                fixed_rails[reg.pins[1].index()] = true;
+                fixed_rails[reg.pins[2].index()] = true;
+            }
+            _ => {}
+        }
+    }
+    fixed_rails
+}
+
+/// A netlist's fixed rails and lines, as [`Routing`] runs a record's line through them, for a
+/// chip that decides before the run whether its records reach their takers.
+pub(crate) struct NetLines {
+    fixed_rails: Vec<bool>,
+    line_of: Vec<usize>,
+    lines: Vec<Vec<NetId>>,
+}
+
+impl NetLines {
+    pub(crate) fn new(netlist: &Netlist) -> NetLines {
+        let fixed_rails = fixed_rails(netlist);
+        let (line_of, lines) = lines(netlist, &fixed_rails);
+        NetLines {
+            fixed_rails,
+            line_of,
+            lines,
+        }
+    }
+
+    /// Whether `net` is a rail a line's resistors cannot move.
+    pub(crate) fn fixed(&self, net: NetId) -> bool {
+        self.fixed_rails[net.index()]
+    }
+
+    /// The nets of `net`'s line, `net` among them.
+    pub(crate) fn line(&self, net: NetId) -> &[NetId] {
+        &self.lines[self.line_of[net.index()]]
+    }
+
+    /// Whether `a` and `b` are on one line.
+    pub(crate) fn same(&self, a: NetId, b: NetId) -> bool {
+        self.line_of[a.index()] == self.line_of[b.index()]
+    }
 }
 
 /// The line of each net and each line's nets: the nets joined through resistors whose ends

@@ -5,12 +5,13 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use crate::active::route::led_loads;
+use crate::active::route::{NetLines, led_loads};
 use crate::active::{Chip, Core, Output, Supply};
 use crate::diagnostic::{Diagnostic, FirmwareRule, ValueRule};
 use crate::mna::Node;
 use crate::name::{Name, Ref};
 use crate::netlist::IntValue;
+use crate::netlist::Model;
 use crate::netlist::NetId;
 use crate::netlist::Netlist;
 use crate::netlist::PartId;
@@ -188,24 +189,35 @@ pub(crate) fn chip(part: PartId, mcu: &Atmega328p) -> Chip {
 }
 
 /// Arms each ATmega328P whose SPI master drives only targets that read `Spi` records to send
-/// its bursts as records: every part on its `SCK`, its `MOSI` and the chip select of each target
-/// on that `SCK` is one of those targets, or a resistor that feeds an LED to the chip's own
-/// `VCC` or `GND` with nothing else between them, each target's `D0` is on `MOSI` and none
-/// drives `MISO`, each chip select is one port pin of its own, and each target reads on the
-/// chip's own ground, and on the chip's own supply reads its highs and lows. A target on another
-/// supply takes the records too, held to their levels at each record's end. Any other part on
-/// those nets, such as a part that reads the edges, another resistor or another pin of the chip,
+/// its bursts as records. A line is a net and every net it reaches through resistors, stopping
+/// at fixed supply and ground rails, as `active/route.rs` has it. Every part on the lines of its
+/// `SCK` and its `MOSI` is one of those targets, a resistor, or an LED a resistor feeds from the
+/// pin to the chip's own `VCC` or `GND` with nothing else between them. So a series resistor or
+/// a divider that brings the levels down to a target on another supply keeps the records. Each
+/// target's `SCLK` is on the line of `SCK` and its `D0` on the line of `MOSI`, and none drives
+/// `MISO`. Each target's `CS` is on the line of one port pin of its own, with nothing but
+/// targets' `CS` pins and resistors there, or is tied: on a fixed rail, or on a line of only
+/// targets' `CS` pins and resistors. A tied target takes the bytes no pin selects, framed by its
+/// own `CS` as each record's end reads it. Each target reads on the chip's own ground, and on
+/// the chip's own supply reads its highs and lows. A target on another supply, or behind a
+/// resistor, takes the records too, held to their levels at each record's end. Any other part
+/// on those lines, such as a capacitor, a part that reads the edges or another pin of the chip,
 /// keeps the edges.
 pub(crate) fn hold_spi(netlist: &Netlist, actives: &mut [Chip]) {
+    let host = |chip: &Chip| matches!(chip.core, Core::Mcu(super::Mcu::Atmega328p(_)));
+    if !actives.iter().any(host) {
+        return;
+    }
+    let lines = NetLines::new(netlist);
     for k in 0..actives.len() {
-        let Some(cs) = record_bus(netlist, actives, k) else {
+        let Some((cs, tied)) = record_bus(netlist, &lines, actives, k) else {
             continue;
         };
         let chip = &mut actives[k];
         let Core::Mcu(super::Mcu::Atmega328p(host)) = &mut chip.core else {
             unreachable!("only an ATmega328P has a record bus");
         };
-        host.mcu.hold_spi(&cs);
+        host.mcu.hold_spi(&cs, tied);
         chip.sends = true;
     }
 }
@@ -224,9 +236,14 @@ pub(crate) fn spi_masters_on(actives: &[Chip], net: NetId) -> Vec<usize> {
         .collect()
 }
 
-/// The outputs of the chip selects of `actives[k]`'s SPI targets, when every part on its bus
-/// takes records as [`hold_spi`] says.
-fn record_bus(netlist: &Netlist, actives: &[Chip], k: usize) -> Option<Vec<usize>> {
+/// The outputs of the chip selects of `actives[k]`'s SPI targets, and whether a target's `CS` is
+/// tied, when every part on its bus takes records as [`hold_spi`] says.
+fn record_bus(
+    netlist: &Netlist,
+    lines: &NetLines,
+    actives: &[Chip],
+    k: usize,
+) -> Option<(Vec<usize>, bool)> {
     let chip = &actives[k];
     let Core::Mcu(super::Mcu::Atmega328p(_)) = &chip.core else {
         return None;
@@ -237,19 +254,23 @@ fn record_bus(netlist: &Netlist, actives: &[Chip], k: usize) -> Option<Vec<usize
     let targets: Vec<&Chip> = actives
         .iter()
         .enumerate()
-        .filter(|&(j, other)| j != k && other.takes.spi.is_some_and(|t| t.sclk == net(sck)))
+        .filter(|&(j, other)| {
+            j != k && (other.takes.spi).is_some_and(|t| lines.same(t.sclk, net(sck)))
+        })
         .map(|(_, other)| other)
         .collect();
     if targets.is_empty() {
         return None;
     }
+    // Every part pin on the line of `net`.
     let on = |net: NetId| -> Vec<(PartId, usize)> {
+        let line = lines.line(net);
         netlist
             .parts()
             .flat_map(|(id, part)| {
                 let pins = part.model.pins();
                 (0..pins.len())
-                    .filter(move |&pin| pins[pin] == net)
+                    .filter(move |&pin| line.contains(&pins[pin]))
                     .map(move |pin| (id, pin))
             })
             .collect()
@@ -261,44 +282,67 @@ fn record_bus(netlist: &Netlist, actives: &[Chip], k: usize) -> Option<Vec<usize
                 && target.takes.spi.and_then(|t| t.pins).map(|p| p[lane]) == Some(pin)
         })
     };
+    let resistor = |(id, _): (PartId, usize)| matches!(netlist.part(id).model, Model::Resistor(_));
     // An LED a resistor feeds from the pin to the chip's own rail draws current and reads
     // nothing, so it shows the pin's idle level while the bytes go as records.
     let loads = led_loads(netlist);
     let lights = |net: NetId, output: usize, (id, _): (PartId, usize)| {
         let output = &chip.outputs[output];
-        (loads.iter()).any(|load| load.resistor == id && load.on(net, [output.vcc, output.gnd]))
+        (loads.iter()).any(|load| load.led == id && load.on(net, [output.vcc, output.gnd]))
     };
     let only = |net: NetId, output: usize, lane: usize| {
         on(net).into_iter().all(|pin| {
-            pin == (part, PORT_PINS[output]) || target_pin(lane, pin) || lights(net, output, pin)
+            pin == (part, PORT_PINS[output])
+                || target_pin(lane, pin)
+                || resistor(pin)
+                || lights(net, output, pin)
         })
     };
     if !only(net(sck), sck, 1) || !only(net(mosi), mosi, 2) {
         return None;
     }
     let mut cs = Vec::new();
+    let mut tied = false;
     for target in &targets {
         let bus = target.takes.spi?;
         if let (Some(id), Some(pins)) = (target.part, bus.pins) {
             let wired = netlist.part(id).model.pins();
-            if wired[pins[2]] != net(mosi) || pins[3..].iter().any(|&d| wired[d] == net(miso)) {
+            if !lines.same(wired[pins[2]], net(mosi))
+                || pins[3..].iter().any(|&d| lines.same(wired[d], net(miso)))
+            {
                 return None;
             }
         }
         let select = (0..PORT_PINS.len()).find(|&output| {
-            output != sck && output != mosi && output != miso && net(output) == bus.cs
-        })?;
-        if !only(bus.cs, select, 0) {
+            output != sck && output != mosi && output != miso && lines.same(net(output), bus.cs)
+        });
+        let used = match select {
+            Some(select) => {
+                if !only(bus.cs, select, 0) {
+                    return None;
+                }
+                if !cs.contains(&select) {
+                    cs.push(select);
+                }
+                vec![sck, mosi, select]
+            }
+            None => {
+                let held = lines.fixed(bus.cs)
+                    || on(bus.cs)
+                        .into_iter()
+                        .all(|pin| target_pin(0, pin) || resistor(pin));
+                if !held {
+                    return None;
+                }
+                tied = true;
+                vec![sck, mosi]
+            }
+        };
+        if !reads_levels(&chip.outputs, &used, target) {
             return None;
-        }
-        if !reads_levels(&chip.outputs, [sck, mosi, select], target) {
-            return None;
-        }
-        if !cs.contains(&select) {
-            cs.push(select);
         }
     }
-    Some(cs)
+    Some((cs, tied))
 }
 
 /// Whether `target` can take records from each of `outputs` on its own ground. On the chip's
@@ -307,11 +351,11 @@ fn record_bus(netlist: &Netlist, actives: &[Chip], k: usize) -> Option<Vec<usize
 /// the run sets, so the record's level check alone holds them at each record's end, as
 /// `active/route.rs` says: a taker that would not read a level does not take the record, and a
 /// level past its input rating warns.
-fn reads_levels(outputs: &[Output], used: [usize; 3], target: &Chip) -> bool {
+fn reads_levels(outputs: &[Output], used: &[usize], target: &Chip) -> bool {
     let Some(input) = target.takes.levels else {
         return true;
     };
-    used.into_iter().all(|k| {
+    used.iter().all(|&k| {
         let output = &outputs[k];
         let leak = output.leakage.map_or(0.0, |ohm| 1.0 / ohm);
         let (up, down) = (1.0 / output.high.resistance, 1.0 / output.low.resistance);

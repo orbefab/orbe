@@ -7,8 +7,9 @@
 //! host reached.
 //!
 //! An SPI master byte shifted with its pins held ([`Cpu::hold_spi`]) joins a burst on its `CS`
-//! pin. The burst ends at the first halt where any drive changes, so a target takes it before
-//! that change lands, as it takes the last bit before `CS` rises or `DC` changes.
+//! pin, or, on a bus with a target whose `CS` is tied, a burst no pin selects when no `CS` pin
+//! was low. The burst ends at the first halt where any drive changes, so a target takes it
+//! before that change lands, as it takes the last bit before `CS` rises or `DC` changes.
 
 use std::collections::VecDeque;
 
@@ -29,12 +30,13 @@ pub struct Halt {
     pub record: bool,
 }
 
-/// The SPI master bytes shifted with the pins held while one `CS` pin stayed low, up to a
-/// drive change.
+/// The SPI master bytes shifted with the pins held while one `CS` pin stayed low, or while
+/// none was on a bus with a tied target, up to a drive change.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpiBurst {
-    /// The id of the pin whose low selected the targets.
-    pub cs: u32,
+    /// The id of the pin whose low selected the targets, or `None` for a burst no pin selected,
+    /// which reaches the targets whose `CS` is tied low.
+    pub cs: Option<u32>,
     /// Each byte in the order a target reads its bits, most significant first.
     pub data: Vec<u8>,
     /// The oscillator cycle the first byte's shift began on.
@@ -43,7 +45,7 @@ pub struct SpiBurst {
     pub end: u64,
     /// The oscillator cycles the fastest byte took, from its `SPDR` write to its `SPIF`.
     pub byte_cycles: u64,
-    /// `CS` is no longer low from `end`.
+    /// `CS` is no longer low from `end`. A burst no pin selected is never released.
     pub released: bool,
 }
 
@@ -75,6 +77,8 @@ pub struct Timeline {
     burst: Option<SpiBurst>,
     /// The burst the last halt ended, until the host takes it.
     ended: Option<SpiBurst>,
+    /// The bus has a target whose `CS` is tied, so a held byte no `CS` pin selected reaches it.
+    tied: bool,
 }
 
 clone_fields!(Timeline {
@@ -89,7 +93,8 @@ clone_fields!(Timeline {
     refused,
     spi,
     burst,
-    ended
+    ended,
+    tied
 });
 
 impl Timeline {
@@ -115,6 +120,7 @@ impl Timeline {
             spi: VecDeque::new(),
             burst: None,
             ended: None,
+            tied: false,
         }
     }
 
@@ -255,8 +261,9 @@ impl Timeline {
     }
 
     /// See [`Cpu::hold_spi`]. A burst under way ends at the next drive change as before.
-    pub fn hold_spi(&mut self, cs: &[u32]) {
-        self.cpu.hold_spi(cs);
+    pub fn hold_spi(&mut self, cs: &[u32], tied: bool) {
+        self.tied = tied;
+        self.cpu.hold_spi(cs, tied);
     }
 
     /// See [`Cpu::spi_edges`].
@@ -296,7 +303,9 @@ impl Timeline {
             && let Some(mut burst) = self.burst.take()
         {
             burst.end = at;
-            burst.released = self.drives[burst.cs as usize] != PinDrive::Low;
+            burst.released = burst
+                .cs
+                .is_some_and(|cs| self.drives[cs as usize] != PinDrive::Low);
             self.ended = Some(burst);
         }
         let due = self.holds.partition_point(|&(when, _)| when <= at);
@@ -315,12 +324,15 @@ impl Timeline {
     }
 
     /// Adds each held byte whose `SPIF` is at or before `through` to the burst on its `CS`. A
-    /// byte no `CS` selected reaches no target.
+    /// byte no `CS` selected reaches only a target whose `CS` is tied, and no target without one.
     fn gather(&mut self, through: u64) {
         while let Some(byte) = self.spi.front().filter(|byte| byte.end <= through) {
             let byte = *byte;
             self.spi.pop_front();
-            let Some(cs) = byte.cs else { continue };
+            if byte.cs.is_none() && !self.tied {
+                continue;
+            }
+            let cs = byte.cs;
             let cycles = byte.end - byte.start;
             match &mut self.burst {
                 Some(burst) if burst.cs == cs => {

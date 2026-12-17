@@ -5,12 +5,12 @@
 
 use orbe_model::Time;
 
-use super::active::{US, resistor, scripted};
+use super::active::{US, capacitor, resistor, scripted};
 use super::avr::{FUSES, MHZ_16, atmega, stepped_board};
 use super::fixtures::open;
 use crate::active::script::{self, Taken};
 use crate::active::{self, Core, SpiTarget};
-use crate::diagnostic::{Diagnostic, LinkLimit};
+use crate::diagnostic::{Diagnostic, LinkLimit, ProtocolRule};
 use crate::logic::Level;
 use crate::name::Ref;
 use crate::netlist::Netlist;
@@ -154,14 +154,28 @@ fn the_records_are_the_rows_of_link_csv() {
     assert_eq!(csv.lines().collect::<Vec<_>>(), rows);
 }
 
+/// A capacitor on `SCK` charges on each edge, which a record does not carry.
 #[test]
 fn a_part_on_sck_that_is_no_target_keeps_the_edges() {
-    let resistor = resistor("rsck", "pb5", "gnd", 10e3);
-    let netlist = netlist(SPI_BURST, BURST_STOP, US, &[resistor]);
+    let capacitor = capacitor("csck", "pb5", 100e-12);
+    let netlist = netlist(SPI_BURST, BURST_STOP, US, &[capacitor]);
     let (taken, trace, diagnostics) = finish(session(&netlist), BURST_STOP);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     assert!(taken.is_empty(), "{taken:?}");
     assert_eq!(edges(&trace, "PB5").len(), 16 * 12);
+}
+
+/// A pull-down on `SCK` reads nothing, so the bus still sends records. It once kept the edges,
+/// as any resistor on the bus did.
+#[test]
+fn a_pull_down_on_sck_keeps_the_records() {
+    let resistor = resistor("rsck", "pb5", "gnd", 10e3);
+    let netlist = netlist(SPI_BURST, BURST_STOP, US, &[resistor]);
+    let (taken, trace, diagnostics) = finish(session(&netlist), BURST_STOP);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(data(&taken), BURST);
+    let sck = edges(&trace, "PB5");
+    assert!(sck.len() <= 1, "{sck:?}");
 }
 
 /// An LED from `anode` to `cathode`, as the Nano's L LED is.
@@ -265,6 +279,69 @@ fn a_panel_on_another_supply_takes_the_records_and_warns_past_its_rating() {
             !warned(net, LinkLimit::Vih),
             "{net} reads its high: {diagnostics:?}"
         );
+    }
+}
+
+/// An `st7789` on 3.3 V wired as its sheet asks of a 5 V host. 1 kohm and 2 kohm dividers bring
+/// `SCK`, `MOSI` and `DC` down to its levels, and its `CS` is tied to ground. The bytes go as
+/// records, held to the divided levels, which it reads with no level warning. `spi_burst.S`
+/// sends its first command inside the panel's wait after power-on, so the panel warns rule
+/// `timing`, which shows it read the command. With a 4.7 kohm top the
+/// divided high falls under its VIH, so it warns and takes nothing. Once any resistor kept every
+/// byte on its edges, which the panel cannot read, so it warned rule `bus` and drew nothing,
+/// after minutes of an analog solve for each edge.
+#[test]
+fn a_panel_behind_dividers_with_cs_tied_low_takes_the_records() {
+    let supply = r#"{ "name": "v2", "kind": "voltage_source", "pins": { "p": "v33", "n": "gnd" },
+          "voltage": { "value": 3.3, "unit": "V" } }"#;
+    let panel = r#"{ "name": "lcd1", "kind": "st7789",
+          "pins": { "VCC": "v33", "GND": "gnd", "CS": "gnd", "SCLK": "clk", "DIN": "din",
+                    "DC": "dc", "RST": "v33", "BL": "v33" },
+          "input_threshold": { "low": { "value": 0.3, "unit": "1" },
+                               "high": { "value": 0.7, "unit": "1" } },
+          "ratings": { "rail_margin": { "value": 0.3, "unit": "V" },
+                       "supply_voltage": { "value": 4.6, "unit": "V" } } }"#;
+    for (top, reads) in [(1e3, true), (4.7e3, false)] {
+        let mut parts = vec![supply.to_string(), panel.to_string()];
+        for (pin, line) in [("pb5", "clk"), ("pb3", "din"), ("pb1", "dc")] {
+            parts.push(resistor(&format!("rt{line}"), pin, line, top));
+            parts.push(resistor(&format!("rb{line}"), line, "gnd", 2e3));
+        }
+        let netlist = stepped_board(
+            BURST_STOP,
+            US,
+            &["v33", "clk", "din", "dc"],
+            &parts,
+            atmega("vcc", SPI_BURST, MHZ_16, FUSES),
+        );
+        let mut session = open(&netlist, Vec::new(), BUDGET);
+        session.warnings.clear();
+        session.advance_to(Time::from_ps(BURST_STOP));
+        let mut diagnostics = Vec::new();
+        let trace = session.outcome(&mut diagnostics).trace.unwrap();
+        let sck = edges(&trace, "PB5");
+        assert!(
+            sck.len() <= 1,
+            "{top}: SCK holds, the bytes went as records: {sck:?}"
+        );
+        let vih = |net: &str| {
+            diagnostics.iter().any(|diagnostic| {
+                matches!(diagnostic, Diagnostic::ChipLinkLevels(levels)
+                    if levels.limit == LinkLimit::Vih && levels.net.to_string() == net)
+            })
+        };
+        if reads {
+            let read = |diagnostic: &Diagnostic| {
+                matches!(diagnostic, Diagnostic::ChipProtocol { rule, .. }
+                    if *rule == ProtocolRule::Timing)
+            };
+            assert!(
+                !diagnostics.is_empty() && diagnostics.iter().all(read),
+                "{top}: {diagnostics:?}"
+            );
+        } else {
+            assert!(vih("#net.din") && vih("#net.clk"), "{top}: {diagnostics:?}");
+        }
     }
 }
 

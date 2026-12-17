@@ -84,7 +84,7 @@ fn bridge(words: &[u16]) -> Bridge {
 
 fn armed(words: &[u16]) -> Bridge {
     let mut bridge = bridge(words);
-    bridge.hold_spi(&[port_index(CS)]);
+    bridge.hold_spi(&[port_index(CS)], false);
     bridge
 }
 
@@ -194,6 +194,38 @@ fn a_burst_is_one_record_for_each_cs_and_dc_window() {
         }
     );
     assert_eq!((changes(&run, SCK), changes(&run, MOSI)), (0, 0));
+}
+
+/// A target whose `CS` is tied low, as a display wired with `CS` to ground is, takes the bytes
+/// no pin of the chip selects. Each burst still ends at a drive change, here `DC` and then the
+/// pin the firmware toggles as its `CS`, and names no `CS` of its own, which it never releases.
+#[test]
+fn a_bus_with_a_tied_target_sends_the_bytes_no_pin_selects() {
+    let words = command_then_data(0);
+    let mut tied = bridge(&words);
+    tied.hold_spi(&[], true);
+    let held = run(tied, 2_000, 2_000);
+    let dc_high = when(&held, DC, Drive::High);
+    let cs_high = when(&held, CS, Drive::High);
+    let [command, data] = &held.records[..] else {
+        panic!("two records: {:?}", held.records);
+    };
+    let bytes = |record: &Sent| (spi(record).data.to_vec(), spi(record).cs);
+    assert_eq!(bytes(command), (vec![0x2C], Cs::Held));
+    assert_eq!(bytes(data), (vec![0x11, 0x22, 0x33], Cs::Held));
+    assert_eq!((command.end, data.end), (dc_high, cs_high));
+    assert_eq!((command.peripheral, command.pin), ("SPI", "PB5"));
+    let SentKind::Spi { pins, .. } = &data.kind else {
+        unreachable!()
+    };
+    assert_eq!(pins.cs, None);
+    assert_eq!((changes(&held, SCK), changes(&held, MOSI)), (0, 0));
+
+    let mut disarmed = bridge(&words);
+    disarmed.hold_spi(&[], false);
+    let edges = run(disarmed, 2_000, 2_000);
+    assert!(edges.records.is_empty(), "{:?}", edges.records);
+    assert!(changes(&edges, SCK) > 0);
 }
 
 #[test]

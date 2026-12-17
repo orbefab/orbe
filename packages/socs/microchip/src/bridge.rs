@@ -180,12 +180,14 @@ impl Bridge {
 
     /// Takes each SPI master byte as part of a record, with `SCK` and `MOSI` held, for a host
     /// that knows every part on them is a target that reads a record. `cs` holds the output of
-    /// each pin whose low selects a target. A burst is the bytes from the first after a drive
-    /// change, while one of them stays low, to the next drive change, and the record ends
-    /// there. See [`Cpu::hold_spi`] for the bytes that still go on the edges.
-    pub fn hold_spi(&mut self, cs: &[usize]) {
+    /// each pin whose low selects a target, and `tied` says a target's `CS` is tied, so no pin
+    /// of the chip selects it. A burst is the bytes from the first after a drive change, while
+    /// one of them stays low, or while none is on a bus with a tied target, to the next drive
+    /// change, and the record ends there. A burst no pin selects names no `CS` and is never
+    /// released. See [`Cpu::hold_spi`] for the bytes that still go on the edges.
+    pub fn hold_spi(&mut self, cs: &[usize], tied: bool) {
         let pins: Vec<u32> = cs.iter().map(|&output| DIE[output]).collect();
-        self.timeline.hold_spi(&pins);
+        self.timeline.hold_spi(&pins, tied);
     }
 
     /// Puts every SPI master byte from the next one on its edges while `on`, as for a host that
@@ -200,17 +202,18 @@ impl Bridge {
     }
 
     fn record(&self, burst: SpiBurst) -> Sent {
-        let cs = DIE
-            .iter()
-            .position(|&pin| pin == burst.cs)
-            .expect("a port pin selects");
+        let cs = burst.cs.map(|cs| {
+            DIE.iter()
+                .position(|&pin| pin == cs)
+                .expect("a port pin selects")
+        });
         let [sclk, mosi, miso] = Self::spi_outputs();
         let clock_hz = self.clock_hz * 8 / burst.byte_cycles.max(1);
         Sent {
             start: self.time(burst.start),
             end: self.time(burst.end),
             peripheral: "SPI",
-            pin: NAMES[cs],
+            pin: NAMES[cs.unwrap_or(sclk)],
             kind: SentKind::Spi {
                 spi: Spi {
                     phases: Vec::new(),
@@ -225,7 +228,7 @@ impl Bridge {
                     miso: Miso::None,
                 },
                 pins: SpiPins {
-                    cs: Some(cs),
+                    cs,
                     sclk: Some(sclk),
                     data: [Some(mosi), Some(miso), None, None],
                 },

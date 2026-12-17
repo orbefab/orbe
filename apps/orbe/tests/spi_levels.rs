@@ -1,6 +1,7 @@
-//! A 3.3 V SPI display on a 5 V Nano: the Nano LCD Block with the panel's `VCC` moved to the
-//! Nano's `3V3`. The Nano sends its SPI bytes as records, so the frame draws in about a second,
-//! and the 5 V highs on the panel's data and clock lines warn, since they pass its input rating.
+//! A 3.3 V SPI display on a 5 V Nano. The Nano sends its SPI bytes as records, so the frame
+//! draws in about a second. Wired straight to the Nano's pins, the 5 V highs on the panel's
+//! data and clock lines warn, since they pass its input rating. Wired through dividers, as the
+//! panel's sheet asks of a 5 V host, it draws with no warning.
 
 #![cfg(unix)]
 
@@ -12,10 +13,8 @@ use std::fs;
 
 use live::{common, orbe};
 
-/// Once the panel on another supply kept every SPI byte on its edges, an analog solve for each,
-/// and the first frame stopped the step at 684 ms as stuck after two minutes.
-#[test]
-fn a_3v3_panel_on_a_5v_nano_draws_its_frame_and_warns_on_din_and_clk() {
+/// A folder with the Nano LCD Block's firmware and reference screen, and `scene`.
+fn project(scene: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     common::link_parts(dir.path());
     let block = common::repo().join("blocks/nano-lcd-st7789");
@@ -24,11 +23,19 @@ fn a_3v3_panel_on_a_5v_nano_draws_its_frame_and_warns_on_din_and_clk() {
         fs::create_dir_all(to.parent().unwrap()).unwrap();
         fs::copy(block.join(file), to).unwrap();
     }
+    fs::write(dir.path().join("scene.jsonc"), scene).unwrap();
+    dir
+}
+
+/// Once the panel on another supply kept every SPI byte on its edges, an analog solve for each,
+/// and the first frame stopped the step at 684 ms as stuck after two minutes.
+#[test]
+fn a_3v3_panel_on_a_5v_nano_draws_its_frame_and_warns_on_din_and_clk() {
+    let block = common::repo().join("blocks/nano-lcd-st7789");
     let scene = fs::read_to_string(block.join("scene.jsonc")).unwrap();
     let five_volt = r#"["bb.b12", "bb.g20""#;
     assert!(scene.contains(five_volt), "the Block wires 5V to VCC");
-    let scene = scene.replace(five_volt, r#"["bb.b2", "bb.g20""#);
-    fs::write(dir.path().join("scene.jsonc"), scene).unwrap();
+    let dir = project(&scene.replace(five_volt, r#"["bb.b2", "bb.g20""#));
     let over = |pin: &str| {
         format!("expect diagnostics contains \"{pin} sees its high at 4.76 V, over the 3.59 V\"\n")
     };
@@ -38,6 +45,55 @@ fn a_3v3_panel_on_a_5v_nano_draws_its_frame_and_warns_on_din_and_clk() {
         over("(lcd.CLK) on #net.lcd__CLK"),
     ]
     .concat();
+    fs::write(dir.path().join("tests/hello.test"), test).unwrap();
+
+    let run = orbe(dir.path(), &["test", "-v"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+}
+
+/// The panel on the Nano's `3V3`, wired as its sheet asks of a 5 V host. 1 kohm and 2 kohm
+/// dividers bring `DIN`, `CLK` and `DC` to 3.2 V, `CS` is tied to ground and `RST` and `BL` to
+/// `3V3`. The bytes reach it as records at the divided levels, so it draws the Block's frame in
+/// about a second with no warning. Once the dividers kept every byte on its edges, which the
+/// panel cannot read, so it warned rule `bus` and stayed dark after minutes.
+#[test]
+fn a_3v3_panel_behind_dividers_draws_its_frame_with_no_warning() {
+    let mut parts = String::new();
+    let mut wires = String::new();
+    for (pin, line) in [("D11", "DIN"), ("D13", "CLK"), ("D7", "DC")] {
+        let name = line.to_lowercase();
+        parts += &format!(
+            r#""{name}_top": {{ "type": "resistor-axial", "resistance": "1k" }},
+    "{name}_bottom": {{ "type": "resistor-axial", "resistance": "2k" }},
+    "#
+        );
+        wires += &format!(
+            r#"["nano.{pin}", "{name}_top.a"], ["{name}_top.b", "lcd.{line}"],
+    ["{name}_bottom.a", "lcd.{line}"], ["{name}_bottom.b", "nano.GND"],
+    "#
+        );
+    }
+    let scene = format!(
+        r#"{{
+  "format": 4,
+  "parts": {{
+    "nano": {{ "type": "nano-board", "firmware": "build/hello.ino.hex" }},
+    "usb": {{ "type": "usb-cable-mini-b" }},
+    "lcd": {{ "type": "lcd-st7789-240x240" }},
+    {parts}
+  }},
+  "layout": {{ "nano": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "nano.usb" }} }},
+  "nets": {{ "GND": "nano.GND" }},
+  "wires": [
+    ["nano.3V3", "lcd.VCC"], ["nano.GND", "lcd.GND"], ["nano.GND", "lcd.CS"],
+    ["nano.3V3", "lcd.RST"], ["nano.3V3", "lcd.BL"],
+    {wires}
+  ],
+}}
+"#
+    );
+    let dir = project(&scene);
+    let test = "open\nstep 1500ms\nexpect @lcd.display.screen shows tests/hello.screen\nexpect no diagnostics\n";
     fs::write(dir.path().join("tests/hello.test"), test).unwrap();
 
     let run = orbe(dir.path(), &["test", "-v"]);
