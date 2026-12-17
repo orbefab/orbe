@@ -945,8 +945,7 @@ fn a_test_step_that_stops_finishing_slices_ends_as_stuck_at_its_limit() {
             "{}",
             run.stdout
         );
-        #[cfg(target_os = "linux")]
-        if let Some(worked) = worked {
+        if let Some(worked) = worked.filter(|_| cfg!(target_os = "linux")) {
             assert!(
                 run.stdout
                     .contains(&format!("in which it worked {worked} s of processor time")),
