@@ -210,7 +210,10 @@ jobs:
           uv sync --project packages/cad --frozen
 
       - name: Rebuild every part model and run the packages/cad tests
-        run: scripts/check-assets.sh
+        run: |
+          # A model's bytes can depend on the CPU, so name it beside the result.
+          echo "CPU: $(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -n 1)"
+          scripts/check-assets.sh
 
   draft:
     name: Draft release
