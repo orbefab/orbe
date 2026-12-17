@@ -175,11 +175,23 @@ impl orbe_avr::Bus for Bus {
             }
             return self.load_io(index);
         }
+        if addr > RAMEND {
+            self.past_ramend(core, "a load past RAMEND (0x08FF)");
+        }
         0
     }
 
     #[inline(always)]
     fn store(&mut self, core: &mut Core, addr: u16, value: u8, cycles: u64) {
+        self.store(core, addr, value, cycles);
+    }
+
+    /// A push or a store through a pointer, which [`Self::stack_watched`] checks.
+    #[inline(always)]
+    fn store_indirect(&mut self, core: &mut Core, addr: u16, value: u8, cycles: u64) {
+        if self.stack_watched(core, addr) {
+            self.stack_store(core);
+        }
         self.store(core, addr, value, cycles);
     }
 
@@ -198,7 +210,8 @@ impl orbe_avr::Bus for Bus {
     #[inline(always)]
     fn steady(&self, addr: u16) -> bool {
         let Some(index) = io_index(addr) else {
-            return true;
+            // A load past RAMEND is refused, so the core makes it on the bus.
+            return addr <= RAMEND || !self.gaps.on;
         };
         if addr == SREG || addr == SPL || addr == SPH {
             return true;
@@ -228,6 +241,9 @@ impl orbe_avr::Bus for Bus {
     /// schedule.
     #[inline(always)]
     fn store_idle(&self, core: &Core, addr: u16, value: u8) -> bool {
+        if self.stack_near(core, addr) {
+            return false;
+        }
         if (SRAM_BASE..=RAMEND).contains(&addr)
             || addr <= 0x001F
             || addr == SREG
@@ -237,7 +253,8 @@ impl orbe_avr::Bus for Bus {
             return self.peek(core, addr) == value;
         }
         let Some(index) = io_index(addr) else {
-            return true;
+            // A store past RAMEND is refused, so the core makes it on the bus.
+            return addr <= RAMEND || !self.gaps.on;
         };
         if self.gap_watched(addr) {
             return false;
@@ -784,6 +801,15 @@ impl Bus {
         self.spi_mut()?.take_held()
     }
 
+    /// The oscillator cycle the held SPI byte under way started at, if one is.
+    pub(crate) fn held_spi_since(&self) -> Option<u64> {
+        let slot = self.index.spi?;
+        match &self.devices[usize::from(slot)] {
+            Device::Spi(spi) => spi.held_since(),
+            _ => None,
+        }
+    }
+
     /// Pin `pin` changed at oscillator cycle `at`, under the held SPI byte that may be under way.
     pub(crate) fn tear_held_spi(&mut self, pin: u32, at: u64) {
         if let Some(spi) = self.spi_mut() {
@@ -992,10 +1018,15 @@ impl Bus {
             return;
         }
         if let Some(index) = io_index(addr) {
+            if self.gap_watched(addr) {
+                self.gap_reserved(core, addr, value);
+            }
             self.store_io(index, value, cycles);
             if self.gap_watched(addr) {
                 self.gap_store(core, addr, value);
             }
+        } else if addr > RAMEND {
+            self.past_ramend(core, "a store past RAMEND (0x08FF)");
         }
     }
 

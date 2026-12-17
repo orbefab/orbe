@@ -123,7 +123,10 @@ impl Bus {
         let Some(fuses) = self.system().map(|sys| sys.fuses()) else {
             return 0;
         };
-        let startup = fuses.startup.cycles(mode.delay(), cpu_hz);
+        // Table 9-4 counts the start-up in CK, the oscillator's clock, which `CLKPR` does not
+        // divide (§9.12), so a wake under the prescaler waits fewer CPU cycles.
+        let ck = fuses.startup.cycles(mode.delay(), cpu_hz);
+        let startup = ck.div_ceil(u64::from(self.clock_div()));
         if !self.bod_off_in_sleep() {
             return startup;
         }

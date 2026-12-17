@@ -1120,16 +1120,23 @@ pub enum Diagnostic {
     /// A record that passes `chip.link_unsupported`, and every `Duty` record, is held to the levels
     /// it implies. The engine solves the record's line twice, once with the sender's pin driving
     /// high through its output stage and once driving low, with every resistor on the line and each
-    /// fixed rail at its voltage at `t_ps`. Each taker on the line should read the high above its
-    /// VIH and the low at or under its VIL, both fractions of its own supply as its part gives
-    /// them, and neither should pass its input rating, when the part rates one. A taker whose
-    /// supply is under what it reads at reads nothing, so only its rating applies. What it reads at
-    /// is its model's own powered state. A `ws2812` with a `min_supply` powers up at it and down
-    /// only under 0.9 of it, so a pixel that powered up at 3.3 V and sagged to 2.85 V still reads
-    /// with a `min_supply` of 3.0 V, and one that started at 2.85 V does not. An `sg90` follows no
-    /// pulse under its own 3.0 V floor, read on each landing's supply. A model with neither reads
-    /// at the `ratings.supply_min` its part gives, and with no rating at any supply over its
-    /// ground.
+    /// fixed rail at its voltage at `t_ps`. On an SPI line each LED load the pin feeds draws its
+    /// current by its own junction law and series resistance. Each taker on the line should read
+    /// the high above its VIH and the low at or under its VIL, both fractions of its own supply as
+    /// its part gives them, and neither should pass its input rating, when the part rates one. On
+    /// an SPI record's clock and data lines the high and low a taker reads are those the line
+    /// reaches half a clock period after the other level, as a line of the taker's resistance to
+    /// the line's sources and 25 pF settles. The engine models no pin, input or wire capacitance,
+    /// so 25 pF is a bound on a logic input and a short wire to it, not a part's value. A line
+    /// through 1 kohm and 2 kohm dividers at 8 MHz settles to all but a few percent, and one
+    /// through 1 Mohm reaches almost nothing, so its taker warns at that level, under its VIH, and
+    /// takes nothing, as a panel wired that way stays dark on the bench. A taker whose supply is
+    /// under what it reads at reads nothing, so only its rating applies. What it reads at is its
+    /// model's own powered state. A `ws2812` with a `min_supply` powers up at it and down only
+    /// under 0.9 of it, so a pixel that powered up at 3.3 V and sagged to 2.85 V still reads with a
+    /// `min_supply` of 3.0 V, and one that started at 2.85 V does not. An `sg90` follows no pulse
+    /// under its own 3.0 V floor, read on each landing's supply. A model with neither reads at the
+    /// `ratings.supply_min` its part gives, and with no rating at any supply over its ground.
     ///
     /// A taker that would not read a level as sent, past its VIH or VIL, does not take the record,
     /// as a real part ignores data it cannot read: a WS2812 never latches the colour and an SPI
@@ -1150,11 +1157,12 @@ pub enum Diagnostic {
     /// takes it.
     ///
     /// `data` holds `kind` (`"spi"`, `"pulses"` or `"duty"`), `peripheral`, `level` (`"high"` or
-    /// `"low"`), `volts`, the level at the taker over its ground, `limit` (`"vih"`, `"vil"`,
-    /// `"max"` or `"min"`), and `limit_volts`, the limit over the taker's ground, each volt value
-    /// to 3 significant digits. A 10 ohm pull-down on an ESP32-S3 DevKitC-1's GPIO38 holds the
-    /// RMT's high near 1.25 V, under its LED's VIH of 2.31 V at 3.3 V, so the first colour warns
-    /// here and the LED never latches.
+    /// `"low"`), `volts`, the level at the taker over its ground, which against a VIH or VIL on an
+    /// SPI clock or data line is the level the line reaches by half a clock period, `limit`
+    /// (`"vih"`, `"vil"`, `"max"` or `"min"`), and `limit_volts`, the limit over the taker's
+    /// ground, each volt value to 3 significant digits. A 10 ohm pull-down on an ESP32-S3
+    /// DevKitC-1's GPIO38 holds the RMT's high near 1.25 V, under its LED's VIH of 2.31 V at 3.3 V,
+    /// so the first colour warns here and the LED never latches.
     ChipLinkLevels(Box<LinkLevels>),
     /// `pin` floats at `at`: it is an input with its pull-up off, no DC path joins `net` to a
     /// supply or to ground but the chip's own leakage, and its firmware has taken in its level
@@ -1705,6 +1713,32 @@ pub enum Diagnostic {
         pc: u32,
         /// The APP CPU ran the code at `pc`, rather than the PRO CPU.
         app: bool,
+        symbol: Option<String>,
+    },
+    /// A push or a frame store from `pc` found the stack pointer at `sp`, under the chip's RAM. The
+    /// firmware's stack ran out of RAM and its pushes overwrite the registers below it. The run
+    /// goes on, as the chip does.
+    ///
+    /// Refs are the chip. `t_ps` is the time of the push or store.
+    ///
+    /// `data` holds `sp`, the stack pointer, and `pc` and `symbol`, as
+    /// `chip.unsupported_instruction` writes them. An ATmega328P's stack grows down from RAMEND,
+    /// `0x08FF`, so a sketch that runs out of RAM moves its stack pointer under `0x0100`, and its
+    /// pushes land in the I/O registers (DS40002061B §7.5). The first push under `0x0100`, or the
+    /// first store through a pointer into the stack there, at or above the stack pointer, warns,
+    /// once per run. That is the first push there or the first store into a frame there. A store at
+    /// an address its instruction names, `OUT`, `STS`, `SBI` or `CBI`, writes a register on purpose
+    /// and does not warn. So the `OUT` to `SREG` that avr-gcc puts between its stores to `SPH` and
+    /// `SPL`, while the stack pointer holds neither the old value nor the new, does not warn, and
+    /// neither does a store to a register under a stack that fills RAM to `0x0100` exactly. The run
+    /// goes on, as the chip does, so a store into a register the model does not run may then end it
+    /// with `chip.unsupported_setting`, as a stack that wraps past `0x0000` to the top of the data
+    /// space does.
+    ChipStackOverflow {
+        part: Ref,
+        at: Time,
+        sp: u32,
+        pc: u32,
         symbol: Option<String>,
     },
     /// A chip's firmware reset the chip from the store at `pc` after recording `reason`, or no
@@ -2404,16 +2438,24 @@ pub enum Diagnostic {
     /// external `diode` from source to drain (for `nmos`) or drain to source (for `pmos`) if the
     /// circuit relies on the body diode path.
     MosfetBodyDiode(BodyDiodeExcursion),
-    /// An HTTP request got 404 or 405. Once per method, host and path.
+    /// An HTTP request got 404 or 405, which no route matched, or 400, 408, 417 or 501, which the
+    /// router refused before a route could answer. Once per method, host and path.
     ///
     /// No refs. `t_ps` is the time of the first request for that method, host and path.
     ///
-    /// `rule` is `unmatched_route`. `status` is 404 or 405.
+    /// `rule` is `unmatched_route` for a `status` of 404 or 405, and `refused_request` for 400,
+    /// 408, 417 or 501.
     ///
-    /// A request the router answers with 404 or 405 breaks the rule. The same method, host and path
-    /// warns once, at that first row's time, however many times it is requested again. A different
-    /// path warns again, and so does a different method on the same path. A 405 is unmatched the
-    /// same way a 404 is. A request that gets any other status does not warn.
+    /// A request the router answers with 404 or 405 breaks `unmatched_route`. A request the router
+    /// refuses before any route answers it breaks `refused_request`. That is 400 for a malformed
+    /// head or a body cut short, 408 for one not finished within 60 s, 417 for an `Expect` other
+    /// than `100-continue`, and 501 for a `Transfer-Encoding`, such as a chunked body. Its method,
+    /// host and path are those read before the refusal, and each is empty when it was not. A
+    /// connection that sent no byte before its 408 made no request, so it makes no row and does not
+    /// warn. The same method, host and path warns once, at that first row's time, however many
+    /// times it is requested again. A different path warns again, and so does a different method on
+    /// the same path. A 405 is unmatched the same way a 404 is. A request that gets any other
+    /// status does not warn.
     NetworkHttp {
         at: Time,
         method: String,
@@ -2463,6 +2505,24 @@ pub enum Diagnostic {
     /// for message 3 and leaves, as an ESP32 does, or the access point gives up first. One station
     /// warns once. An open network never breaks the rule.
     NetworkJoin { at: Time, part: Option<Ref> },
+    /// A station sent to an address no host on the network answers, which the router drops, since
+    /// it forwards nothing. Once per address. `part` is the chip whose MAC the station is, when one
+    /// chip has it.
+    ///
+    /// Refs hold the chip whose station sent, when one chip has that station's MAC, and are empty
+    /// otherwise. `t_ps` is the time of the first packet for that address.
+    ///
+    /// `data` holds `ip`, `part` and `rule`. `rule` is `unreachable`. `part` is the ref, or `null`.
+    ///
+    /// An `unreachable` row breaks the rule. It is an IPv4 packet for an address other than the
+    /// router's, or an ARP request for one, which no host answers since the router is the only one.
+    /// Multicast, broadcast and a packet from 0.0.0.0 do not. One address warns once, at that first
+    /// row's time, whichever station sends. A second address warns on its own.
+    NetworkUnreachable {
+        at: Time,
+        part: Option<Ref>,
+        ip: String,
+    },
 }
 
 /// Which record kind [`Diagnostic::ChipLinkUnsupported`] could not route faithfully, or
@@ -2705,6 +2765,7 @@ impl Diagnostic {
             Diagnostic::ChipFlashCommand { .. } => "chip.flash_command",
             Diagnostic::ChipUnsupportedClock { .. } => "chip.unsupported_clock",
             Diagnostic::ChipRestart { .. } => "chip.restart",
+            Diagnostic::ChipStackOverflow { .. } => "chip.stack_overflow",
             Diagnostic::ChipFaultRestart { .. } => "chip.fault_restart",
             Diagnostic::ChipPowerOnRestart { .. } => "chip.power_on_restart",
             Diagnostic::ChipUnmappedLoad { .. } => "chip.unmapped_load",
@@ -2723,6 +2784,7 @@ impl Diagnostic {
             Diagnostic::NetworkTls { .. } => "network.tls",
             Diagnostic::NetworkDns { .. } => "network.dns",
             Diagnostic::NetworkJoin { .. } => "network.join",
+            Diagnostic::NetworkUnreachable { .. } => "network.unreachable",
         }
     }
 
@@ -2736,6 +2798,7 @@ impl Diagnostic {
             | Diagnostic::ChipFloatingInput { .. }
             | Diagnostic::ChipUnmodeledRegister { .. }
             | Diagnostic::ChipRestart { .. }
+            | Diagnostic::ChipStackOverflow { .. }
             | Diagnostic::TraceRowInterpolated { .. }
             | Diagnostic::RatingCurrent(_)
             | Diagnostic::RatingPower(_)
@@ -2747,7 +2810,8 @@ impl Diagnostic {
             | Diagnostic::NetworkHttp { .. }
             | Diagnostic::NetworkTls { .. }
             | Diagnostic::NetworkDns { .. }
-            | Diagnostic::NetworkJoin { .. } => Severity::Warning,
+            | Diagnostic::NetworkJoin { .. }
+            | Diagnostic::NetworkUnreachable { .. } => Severity::Warning,
             Diagnostic::NetlistSyntax { .. }
             | Diagnostic::NetlistVersion { .. }
             | Diagnostic::NetlistName { .. }
@@ -2813,6 +2877,7 @@ impl Diagnostic {
             | Diagnostic::ChipFlashCommand { at, .. }
             | Diagnostic::ChipUnsupportedClock { at, .. }
             | Diagnostic::ChipRestart { at, .. }
+            | Diagnostic::ChipStackOverflow { at, .. }
             | Diagnostic::ChipFaultRestart { at, .. }
             | Diagnostic::ChipPowerOnRestart { at, .. }
             | Diagnostic::ChipUnmappedLoad { at, .. }
@@ -2832,7 +2897,8 @@ impl Diagnostic {
             Diagnostic::NetworkHttp { at, .. }
             | Diagnostic::NetworkTls { at, .. }
             | Diagnostic::NetworkDns { at, .. }
-            | Diagnostic::NetworkJoin { at, .. } => Some(*at),
+            | Diagnostic::NetworkJoin { at, .. }
+            | Diagnostic::NetworkUnreachable { at, .. } => Some(*at),
             Diagnostic::NetlistSyntax { .. }
             | Diagnostic::NetlistVersion { .. }
             | Diagnostic::NetlistName { .. }
@@ -2899,6 +2965,7 @@ impl Diagnostic {
             | Diagnostic::ChipFlashCommand { part, .. }
             | Diagnostic::ChipUnsupportedClock { part, .. }
             | Diagnostic::ChipRestart { part, .. }
+            | Diagnostic::ChipStackOverflow { part, .. }
             | Diagnostic::ChipFaultRestart { part, .. }
             | Diagnostic::ChipPowerOnRestart { part, .. }
             | Diagnostic::ChipUnmappedLoad { part, .. }
@@ -2918,9 +2985,9 @@ impl Diagnostic {
             Diagnostic::RatingTemperature(excursion) => vec![excursion.part.clone()],
             Diagnostic::MosfetBodyDiode(excursion) => vec![excursion.part.clone()],
             Diagnostic::NetworkHttp { .. } | Diagnostic::NetworkTls { .. } => Vec::new(),
-            Diagnostic::NetworkDns { part, .. } | Diagnostic::NetworkJoin { part, .. } => {
-                part.iter().cloned().collect()
-            }
+            Diagnostic::NetworkDns { part, .. }
+            | Diagnostic::NetworkJoin { part, .. }
+            | Diagnostic::NetworkUnreachable { part, .. } => part.iter().cloned().collect(),
         }
     }
 
@@ -4118,6 +4185,20 @@ impl Diagnostic {
                     time(at.as_ps())
                 )
             }
+            Diagnostic::ChipStackOverflow {
+                part,
+                at,
+                sp,
+                pc,
+                symbol,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} moved its stack pointer to {sp:#06x}, under its RAM, at {pc:#010x}{} at {}; the sketch's stack ran out of RAM and its pushes overwrite the I/O registers, so use less RAM, such as fewer or smaller arrays and strings",
+                    symbol_text(symbol),
+                    time(at.as_ps())
+                )
+            }
             Diagnostic::ChipFaultRestart {
                 part,
                 at,
@@ -4244,7 +4325,8 @@ impl Diagnostic {
                 path,
                 status,
             } => format!(
-                "{method} {host}{path} got {status}, breaking rule unmatched_route at {}, the first time",
+                "{method} {host}{path} got {status}, breaking rule {} at {}, the first time",
+                http_rule(*status),
                 time(at.as_ps())
             ),
             Diagnostic::NetworkTls { at, host } => format!(
@@ -4258,6 +4340,11 @@ impl Diagnostic {
             ),
             Diagnostic::NetworkJoin { at, part } => format!(
                 "{} failed the WPA2 handshake with reason 15 at {}, breaking rule password, the first time; the password the sketch passes to WiFi.begin is not the access point's",
+                part.as_ref().map_or("a station".to_string(), namer),
+                time(at.as_ps())
+            ),
+            Diagnostic::NetworkUnreachable { at, part, ip } => format!(
+                "{} sent to {ip}, which no host on the network answers, at {}, breaking rule unreachable, the first time; the router forwards nothing, so reach a server by a name in the network's hosts",
                 part.as_ref().map_or("a station".to_string(), namer),
                 time(at.as_ps())
             ),
@@ -4460,6 +4547,9 @@ impl Diagnostic {
             | Diagnostic::ChipRestart { pc, symbol, .. } => {
                 serde_json::json!({ "pc": pc, "symbol": symbol })
             }
+            Diagnostic::ChipStackOverflow { sp, pc, symbol, .. } => {
+                serde_json::json!({ "sp": sp, "pc": pc, "symbol": symbol })
+            }
             Diagnostic::ChipFlashCommand {
                 command,
                 reason,
@@ -4600,7 +4690,7 @@ impl Diagnostic {
                 "host": host,
                 "method": method,
                 "path": path,
-                "rule": "unmatched_route",
+                "rule": http_rule(*status),
                 "status": status,
             }),
             Diagnostic::NetworkTls { host, .. } => serde_json::json!({
@@ -4615,6 +4705,11 @@ impl Diagnostic {
             Diagnostic::NetworkJoin { part, .. } => serde_json::json!({
                 "part": part.as_ref().map(ToString::to_string),
                 "rule": "password",
+            }),
+            Diagnostic::NetworkUnreachable { part, ip, .. } => serde_json::json!({
+                "ip": ip,
+                "part": part.as_ref().map(ToString::to_string),
+                "rule": "unreachable",
             }),
         }
     }
@@ -4855,6 +4950,15 @@ fn frequency_text(hz: u32) -> String {
         format!("{} kHz", significant_text(hz / 1e3))
     } else {
         format!("{} Hz", significant_text(hz))
+    }
+}
+
+/// The rule a `network.http` status breaks. It is `unmatched_route` for 404 and 405, which no
+/// route matched, and `refused_request` for a request the router refused before routing it.
+fn http_rule(status: u16) -> &'static str {
+    match status {
+        404 | 405 => "unmatched_route",
+        _ => "refused_request",
     }
 }
 

@@ -18,7 +18,7 @@ use crate::irq;
 use crate::periph::spi::{HeldByte, Hold};
 use crate::periph::system::{BORF, EXTRF, PORF, WDRF};
 use crate::periph::usart::Sent;
-use crate::{Level, Noted, PinLevels, PinReport, Refusal, Refused};
+use crate::{Level, Noted, PinLevels, PinReport, Refusal, Refused, StackOverflow};
 
 mod seam;
 
@@ -466,6 +466,11 @@ impl Cpu {
     /// reset keeps it.
     pub fn refusal(&self) -> Option<Refusal> {
         self.bus.refusal()
+    }
+
+    /// The first store with the stack run out of SRAM, which an in-run reset keeps.
+    pub fn stack_overflow(&self) -> Option<StackOverflow> {
+        self.bus.gaps().stack_overflow
     }
 
     /// The registers the firmware reached that the model keeps without running, each once, in
@@ -1318,10 +1323,12 @@ impl Cpu {
 
     /// Arms the SPI master to shift each master byte with `SCK` and `MOSI` held, for a host
     /// that knows every part on those pins takes the bytes as a target reads them. `cs` holds
-    /// the id of each pin whose low selects a target. A byte holds only as the SPI module says.
-    /// Empty `cs` disarms it. Every reset keeps the arming and the held bytes not yet taken.
-    pub fn hold_spi(&mut self, cs: &[u32]) {
-        let hold = (!cs.is_empty()).then(|| Box::new(Hold::new(cs)));
+    /// the id of each pin whose low selects a target, and `tied` says a target has its `CS`
+    /// tied, so it takes the bytes no pin selects too. A byte holds only as the SPI module says.
+    /// Empty `cs` with `tied` false disarms it. Every reset keeps the arming and the held bytes
+    /// not yet taken.
+    pub fn hold_spi(&mut self, cs: &[u32], tied: bool) {
+        let hold = (!cs.is_empty() || tied).then(|| Box::new(Hold::new(cs)));
         self.bus.set_spi_hold(hold);
     }
 
@@ -1335,6 +1342,16 @@ impl Cpu {
     /// taken, at its `SPIF`.
     pub(crate) fn take_held_spi(&mut self) -> Option<HeldByte> {
         self.bus.take_held()
+    }
+
+    /// The oscillator cycle the SPI byte under way with its pins held started at, if one is.
+    pub(crate) fn held_spi_since(&self) -> Option<u64> {
+        self.bus.held_spi_since()
+    }
+
+    /// The oscillator's frequency, as [`Cpu::set_clock_hz`] set it.
+    pub(crate) fn clock_hz(&self) -> u32 {
+        self.clock_hz
     }
 
     /// Pin `pin` changed at oscillator cycle `at`: a held SPI byte under way that started

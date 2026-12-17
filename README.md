@@ -22,7 +22,7 @@ The common 4-pin 1.3 inch SH1106 OLED module takes the stock Adafruit SH110X lib
 curl -fsSL https://orbefab.com/orbe/install.sh | sh
 ```
 
-It installs `orbe` with the 3D viewer into `~/.local/bin`, on Linux x86_64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12 and later) and macOS arm64. `orbe add`, `orbe search` and `orbe part` need curl.
+It installs `orbe` with the 3D viewer into `~/.local/bin`, on Linux x86_64 and arm64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12 and later) and macOS arm64. `orbe add`, `orbe search` and `orbe part` need curl.
 
 ## Try it
 

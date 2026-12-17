@@ -316,7 +316,10 @@ pub(crate) struct Usart {
     /// is the MSPIM edge while this is `Some`; UART transmit is idle then.
     mspim_sh: Option<Box<MspimSh>>,
     mspim_buf: Option<u8>,
-    mspim_miso: u8,
+    /// The byte a host queued for the target to answer the shifting byte with, which the
+    /// master drives on `RXD` as that target would. With none queued, `RXD` carries what the
+    /// circuit drives, and the master samples that.
+    mspim_miso: Option<u8>,
     xck_on: bool,
     defer_xck: bool,
     defer_tx_pin: bool,
@@ -387,7 +390,7 @@ impl Usart {
             next_host: u64::MAX,
             mspim_sh: None,
             mspim_buf: None,
-            mspim_miso: 0xFF,
+            mspim_miso: None,
             xck_on: false,
             defer_xck: false,
             defer_tx_pin: false,
@@ -1259,7 +1262,7 @@ impl Usart {
             cpol: self.ucsrc & 0x01 != 0,
             lsb: self.ucsrc & 0x04 != 0,
         }));
-        self.mspim_miso = pop_front(&mut self.host_q).unwrap_or(0xFF);
+        self.mspim_miso = pop_front(&mut self.host_q);
         let boundary = self.next_even_tick(at);
         if boundary == at {
             self.begin_mspim(at, mux, ctx);
@@ -1364,7 +1367,7 @@ impl Usart {
                 sh.bit = 0;
                 sh.phase = 1;
             }
-            self.mspim_miso = pop_front(&mut self.host_q).unwrap_or(0xFF);
+            self.mspim_miso = pop_front(&mut self.host_q);
             let (cpha, half) = self
                 .mspim_sh
                 .as_ref()
@@ -1387,16 +1390,18 @@ impl Usart {
             .mspim_sh
             .as_ref()
             .map(|sh| (sh.byte, sh.lsb, self.mspim_miso))
-            .unwrap_or((0, false, 0xFF));
+            .unwrap_or((0, false, None));
         let shift = if lsb { index } else { 7 - index };
         self.drive_tx((byte >> shift) & 1 == 1, at, mux, ctx);
         self.tx_on_pin = true;
-        let level = if (miso >> shift) & 1 == 1 {
-            Level::High
-        } else {
-            Level::Low
-        };
-        self.drive_rx(level, at, mux, ctx);
+        if let Some(miso) = miso {
+            let level = if (miso >> shift) & 1 == 1 {
+                Level::High
+            } else {
+                Level::Low
+            };
+            self.drive_rx(level, at, mux, ctx);
+        }
     }
 
     fn deposit_mspim(&mut self, index: u8, lsb: bool) {

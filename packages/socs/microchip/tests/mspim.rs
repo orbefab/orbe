@@ -262,10 +262,11 @@ fn buffered_tx_keeps_udre_and_txc_and_has_no_gap() {
 #[test]
 fn miso_comes_from_the_usart_channel_and_error_bits_read_zero() {
     // §21.2. Parity, framing, and the data-recovery logic are disabled, so
-    // `FE`/`DOR`/`UPE` read as zero. An empty host queue shifts in 0xFF.
-    // `Channel::Usart0` is the MISO queue while `UMSEL` is 11.
+    // `FE`/`DOR`/`UPE` read as zero. With no byte queued, the shifter reads the pad, here held
+    // high. `Channel::Usart0` is the MISO queue while `UMSEL` is 11.
     let mut empty = Cpu::new();
     arm(&mut empty, 0, UMSEL, (1 << 1) | (1 << 4));
+    empty.drive_pin(16, Level::High);
     let retire = empty.cycles() + 3;
     empty.load_words(&transfer(0x00));
     let end = expect_frame(retire, 0, false, false, false, 0x00).end;
@@ -287,6 +288,57 @@ fn miso_comes_from_the_usart_channel_and_error_bits_read_zero() {
     supplied.insns(1);
     assert_eq!(supplied.reg(17), 0x3C);
     assert_eq!(supplied.peek(UCSR0A) & RXC, 0);
+}
+
+/// §21.2: MISO is the `RXD` pad, sampled on each sampling edge. With no bytes queued, the
+/// shifter reads what the circuit drives on the pad, so a target that holds it low reads 0x00
+/// and one that drives `0xA5` bit by bit reads 0xA5. The master once drove `RXD` high itself
+/// and read 0xFF whatever was on the pin.
+#[test]
+fn miso_reads_the_rxd_pad_when_no_bytes_are_queued() {
+    const PD0: u32 = 16;
+    let mut held = Cpu::new();
+    arm(&mut held, 0, UMSEL, (1 << 1) | (1 << 4));
+    held.drive_pin(PD0, Level::Low);
+    let retire = held.cycles() + 3;
+    held.load_words(&transfer(0xFF));
+    let end = expect_frame(retire, 0, false, false, false, 0xFF).end;
+    held.run_until(end);
+    held.load_words(&lds(17, UDR0));
+    held.insns(1);
+    assert_eq!(held.reg(17), 0x00);
+
+    // A target that shifts out 0xA5 MSB first, setting each bit on XCK's falling edge in mode
+    // 0, as an SPI target does.
+    let mut driven = Cpu::new();
+    arm(&mut driven, 7, UMSEL, (1 << 1) | (1 << 4));
+    let reply = 0xA5u8;
+    driven.drive_pin(PD0, Level::High);
+    let retire = driven.cycles() + 3;
+    driven.load_words(&transfer(0x00));
+    let end = expect_frame(retire, 7, false, false, false, 0x00).end;
+    let mut bit = 0;
+    let level = |bit: u8| {
+        if (reply >> (7 - bit)) & 1 == 1 {
+            Level::High
+        } else {
+            Level::Low
+        }
+    };
+    driven.drive_pin(PD0, level(0));
+    while driven.cycles() < end {
+        driven.insns(1);
+        while let Some(report) = driven.take_pin() {
+            if report.pin == PD4 && report.level == Level::Low && bit < 7 && report.cycle > retire {
+                bit += 1;
+                driven.drive_pin(PD0, level(bit));
+            }
+        }
+    }
+    driven.run_until(end);
+    driven.load_words(&lds(17, UDR0));
+    driven.insns(1);
+    assert_eq!(driven.reg(17), reply);
 }
 
 #[test]

@@ -7,17 +7,26 @@
 //! host reached.
 //!
 //! An SPI master byte shifted with its pins held ([`Cpu::hold_spi`]) joins a burst on its `CS`
-//! pin. The burst ends at the first halt where any drive changes, so a target takes it before
-//! that change lands, as it takes the last bit before `CS` rises or `DC` changes.
+//! pin, or, on a bus with a target whose `CS` is tied, a burst no pin selects when no `CS` pin
+//! was low. The burst ends at the first halt where any drive changes, so a target takes it
+//! before that change lands, as it takes the last bit before `CS` rises or `DC` changes. A
+//! burst no drive change ends, as on a bus whose target has its `CS` tied and whose firmware
+//! drives no pin after its last byte, ends once the bus has sat idle for [`SPI_IDLE_MS`] after
+//! its last byte, so a target takes every byte the firmware sent, at most that late.
 
 use std::collections::VecDeque;
 
 use crate::periph::spi::HeldByte;
 use crate::{Channel, Cpu, I2cStamp, Level, PIN_COUNT, PinDrive, Sent};
 
+/// Milliseconds a burst waits with no held byte on the bus before it ends with no drive change.
+/// A target takes the bytes no later than this after the last one, and a burst that pauses this
+/// long goes as two records, the first with `CS` still held, which a target reads as one.
+pub const SPI_IDLE_MS: u64 = 1;
+
 /// Where [`Timeline::run_until`] stopped: at oscillator cycle `at` a drive changed, the chip
-/// went into or out of a held reset, the ADC samples, a USART frame's stop bit ended, or the
-/// chip refused what the firmware reached.
+/// went into or out of a held reset, the ADC samples, a USART frame's stop bit ended, an SPI
+/// burst sat idle for [`SPI_IDLE_MS`], or the chip refused what the firmware reached.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Halt {
     pub at: u64,
@@ -29,21 +38,22 @@ pub struct Halt {
     pub record: bool,
 }
 
-/// The SPI master bytes shifted with the pins held while one `CS` pin stayed low, up to a
-/// drive change.
+/// The SPI master bytes shifted with the pins held while one `CS` pin stayed low, or while
+/// none was on a bus with a tied target, up to a drive change.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpiBurst {
-    /// The id of the pin whose low selected the targets.
-    pub cs: u32,
+    /// The id of the pin whose low selected the targets, or `None` for a burst no pin selected,
+    /// which reaches the targets whose `CS` is tied low.
+    pub cs: Option<u32>,
     /// Each byte in the order a target reads its bits, most significant first.
     pub data: Vec<u8>,
     /// The oscillator cycle the first byte's shift began on.
     pub start: u64,
-    /// The oscillator cycle of the halt it ends at.
+    /// The oscillator cycle of the halt it ends at, and while it is open its last byte's `SPIF`.
     pub end: u64,
     /// The oscillator cycles the fastest byte took, from its `SPDR` write to its `SPIF`.
     pub byte_cycles: u64,
-    /// `CS` is no longer low from `end`.
+    /// `CS` is no longer low from `end`. A burst no pin selected is never released.
     pub released: bool,
 }
 
@@ -75,6 +85,8 @@ pub struct Timeline {
     burst: Option<SpiBurst>,
     /// The burst the last halt ended, until the host takes it.
     ended: Option<SpiBurst>,
+    /// The bus has a target whose `CS` is tied, so a held byte no `CS` pin selected reaches it.
+    tied: bool,
 }
 
 clone_fields!(Timeline {
@@ -89,7 +101,8 @@ clone_fields!(Timeline {
     refused,
     spi,
     burst,
-    ended
+    ended,
+    tied
 });
 
 impl Timeline {
@@ -115,12 +128,14 @@ impl Timeline {
             spi: VecDeque::new(),
             burst: None,
             ended: None,
+            tied: false,
         }
     }
 
     /// Runs from where it reached and stops at the first oscillator cycle in `(reached, limit]`
     /// where a drive changes, the chip goes into or out of a held reset, the ADC samples, a
-    /// USART frame's stop bit ends, or the chip refuses. `None` once everything up to `limit`
+    /// USART frame's stop bit ends, an SPI burst has sat idle for [`SPI_IDLE_MS`], or the chip
+    /// refuses. `None` once everything up to `limit`
     /// is done, and always after a refusal. What the core did past its refusal never shows.
     /// Two calls to `l1` then `l2` leave the state one call to `l2` does.
     pub fn run_until(&mut self, limit: u64) -> Option<Halt> {
@@ -141,7 +156,8 @@ impl Timeline {
             let edge = self.pending.first().map(|&(at, _, _)| at);
             let hold = self.holds.first().map(|&(at, _)| at);
             let sent = self.cpu.sent_end_after(self.reached);
-            let next = edge.into_iter().chain(hold).chain(self.sample).chain(sent);
+            let next = (edge.into_iter().chain(hold).chain(self.sample).chain(sent))
+                .chain(self.idle_end());
             match next.chain(self.refusal).min() {
                 Some(at) if at <= limit => {
                     if at <= self.done() {
@@ -255,8 +271,9 @@ impl Timeline {
     }
 
     /// See [`Cpu::hold_spi`]. A burst under way ends at the next drive change as before.
-    pub fn hold_spi(&mut self, cs: &[u32]) {
-        self.cpu.hold_spi(cs);
+    pub fn hold_spi(&mut self, cs: &[u32], tied: bool) {
+        self.tied = tied;
+        self.cpu.hold_spi(cs, tied);
     }
 
     /// See [`Cpu::spi_edges`].
@@ -292,11 +309,14 @@ impl Timeline {
         for (_, pin, drive) in self.pending.drain(..due) {
             self.drives[pin as usize] = drive;
         }
-        if due > 0
+        let idle = self.idle_end() == Some(at);
+        if (due > 0 || idle)
             && let Some(mut burst) = self.burst.take()
         {
             burst.end = at;
-            burst.released = self.drives[burst.cs as usize] != PinDrive::Low;
+            burst.released = burst
+                .cs
+                .is_some_and(|cs| self.drives[cs as usize] != PinDrive::Low);
             self.ended = Some(burst);
         }
         let due = self.holds.partition_point(|&(when, _)| when <= at);
@@ -315,16 +335,20 @@ impl Timeline {
     }
 
     /// Adds each held byte whose `SPIF` is at or before `through` to the burst on its `CS`. A
-    /// byte no `CS` selected reaches no target.
+    /// byte no `CS` selected reaches only a target whose `CS` is tied, and no target without one.
     fn gather(&mut self, through: u64) {
         while let Some(byte) = self.spi.front().filter(|byte| byte.end <= through) {
             let byte = *byte;
             self.spi.pop_front();
-            let Some(cs) = byte.cs else { continue };
+            if byte.cs.is_none() && !self.tied {
+                continue;
+            }
+            let cs = byte.cs;
             let cycles = byte.end - byte.start;
             match &mut self.burst {
                 Some(burst) if burst.cs == cs => {
                     burst.data.push(byte.byte);
+                    burst.end = byte.end;
                     burst.byte_cycles = burst.byte_cycles.min(cycles);
                 }
                 burst => {
@@ -342,6 +366,30 @@ impl Timeline {
                 }
             }
         }
+    }
+
+    /// The oscillator cycle the burst under way ends at with no drive change: [`SPI_IDLE_MS`]
+    /// after its last byte's `SPIF`, where no held byte has started since. The bytes the host
+    /// has not gathered yet join it first, each that starts inside the wait of the one before.
+    /// `None` with no burst, or while a held byte that started inside the wait is still
+    /// shifting, as the wait then runs from its `SPIF`. Every held byte that starts by the
+    /// core's cycle is known, so once the core is past the cycle this gives, it is where the
+    /// burst goes idle, however the runs were split.
+    fn idle_end(&self) -> Option<u64> {
+        let wait = u64::from(self.cpu.clock_hz()) * SPI_IDLE_MS / 1000;
+        let mut last = self.burst.as_ref().map(|burst| burst.end);
+        for byte in &self.spi {
+            if byte.cs.is_none() && !self.tied {
+                continue;
+            }
+            if last.is_some_and(|end| byte.start > end + wait) {
+                break;
+            }
+            last = Some(last.map_or(byte.end, |end| end.max(byte.end)));
+        }
+        let end = last? + wait;
+        let shifting = self.cpu.held_spi_since().is_some_and(|start| start <= end);
+        (!shifting).then_some(end)
     }
 
     /// Runs the core at least one step toward `limit`, then files what it reported.

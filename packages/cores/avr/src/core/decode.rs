@@ -607,7 +607,9 @@ mod tests {
     use crate::{Bus, Core};
 
     /// Two little-endian bytes for each word, folded from every run of it in [`Rig::cases`]
-    /// on the flat [`Mem`] bus. `record_the_effects` writes them.
+    /// on the flat [`Mem`] bus. `record_the_effects` writes them from this core, not from a
+    /// chip or a datasheet, so the sweep is a change detector: it finds a word whose effects
+    /// moved, and says nothing about whether the recording was right.
     const RECORDED: &[u8] = include_bytes!("effects.bin");
 
     fn fingerprint(rig: &mut Rig, swept: u16) -> u16 {

@@ -5,12 +5,15 @@
 
 use orbe_avr::Core;
 
-use super::Bus;
-use crate::gaps::{Gaps, Noted, Refusal, Refused, Unmodeled};
+use super::{Bus, SRAM_BASE};
+use crate::gaps::{Gaps, Noted, Refusal, Refused, StackOverflow, Unmodeled};
 
+const EECR: u16 = 0x003F;
 const ACSR: u16 = 0x0050;
 const MCUCR: u16 = 0x0055;
 const SPMCSR: u16 = 0x0057;
+const WDTCSR: u16 = 0x0060;
+const CLKPR: u16 = 0x0061;
 const OSCCAL: u16 = 0x0066;
 const ADCSRB: u16 = 0x007B;
 const ADMUX: u16 = 0x007C;
@@ -37,11 +40,14 @@ const ACSR_RMW_CYCLES: u64 = 1024;
 /// Whether a store to `addr` is one [`Bus::gap_store`] checks.
 #[inline(always)]
 fn watched(addr: u16) -> bool {
-    addr >= ACSR
+    addr >= EECR
         && matches!(
             addr,
-            ACSR | MCUCR
+            EECR | ACSR
+                | MCUCR
                 | SPMCSR
+                | WDTCSR
+                | CLKPR
                 | OSCCAL
                 | ADCSRB
                 | ADMUX
@@ -96,6 +102,48 @@ impl Bus {
         self.gaps.refuse(Refusal { what, at, pc });
     }
 
+    /// §8.3: data memory ends at RAMEND, and nothing past it is memory the datasheet names.
+    #[cold]
+    pub(super) fn past_ramend(&mut self, core: &Core, what: &'static str) {
+        let what = Refused::Unsimulated {
+            peripheral: "data memory",
+            what,
+        };
+        self.refuse(what, self.cycle, core.pc());
+    }
+
+    /// A push or a store through a pointer at `addr`, under SRAM and at or above the stack
+    /// pointer, before any is noted. That is a push that ran the stack out of RAM, or a store
+    /// into a frame there. A store at an address its word names, `OUT`, `STS`, `SBI` or `CBI`, writes
+    /// the register on purpose and is not one. avr-gcc moves the stack pointer `SPH` first and
+    /// restores `SREG` before `SPL`, so that `OUT` runs while the stack pointer holds neither
+    /// the old value nor the new. A sketch whose stack is full to `0x0100` leaves the stack
+    /// pointer at `0x00FF`, and its stores to the registers under it are not pushes.
+    #[inline(always)]
+    pub(super) fn stack_watched(&self, core: &Core, addr: u16) -> bool {
+        addr < SRAM_BASE && core.sp() <= addr && self.gaps.on && self.gaps.stack_overflow.is_none()
+    }
+
+    /// A store at `addr` that [`Self::stack_watched`] names now or one push later, as the second
+    /// byte of a call's return address. A spin skip asks for both bytes before the call pushes.
+    #[inline(always)]
+    pub(super) fn stack_near(&self, core: &Core, addr: u16) -> bool {
+        addr < SRAM_BASE
+            && core.sp().saturating_sub(1) <= addr
+            && self.gaps.on
+            && self.gaps.stack_overflow.is_none()
+    }
+
+    /// Notes the first store [`Self::stack_watched`] names.
+    #[cold]
+    pub(super) fn stack_store(&mut self, core: &Core) {
+        self.gaps.stack_overflow = Some(StackOverflow {
+            at: self.oscillator_cycles(self.cycle),
+            pc: core.pc(),
+            sp: core.sp(),
+        });
+    }
+
     fn note(&mut self, what: Unmodeled, pc: u16, write: bool) {
         let at = self.oscillator_cycles(self.cycle);
         self.gaps.note(Noted {
@@ -146,6 +194,45 @@ impl Bus {
             && now >= cycle + ACSR_RMW_CYCLES
         {
             self.gaps.refuse(refusal);
+        }
+    }
+
+    /// A firmware store of `value` to `addr`, before the device takes it, that puts a reserved
+    /// code in force. Each device ignores the code or runs another in its place, so the check
+    /// needs the change window the store closes.
+    #[cold]
+    pub(super) fn gap_reserved(&mut self, core: &Core, addr: u16, value: u8) {
+        if !self.gaps.on || self.gaps.refusal.is_some() {
+            return;
+        }
+        let cycle = self.cycle;
+        let used = match addr {
+            // Table 9-17. The model keeps the old division, so every time after runs fast.
+            CLKPR => self
+                .system()
+                .is_some_and(|sys| sys.sets_reserved_clkps(value, cycle))
+                .then_some(("CPU", "CLKPS")),
+            // Table 11-2. The model times out as `WDP` 0000 does.
+            WDTCSR => self
+                .system()
+                .is_some_and(|sys| sys.sets_reserved_wdp(value, cycle))
+                .then_some(("WDT", "WDP")),
+            // Table 8-1. The model drops the program and leaves the byte as it was.
+            EECR => self
+                .eeprom()
+                .is_some_and(|ee| ee.programs_reserved(value, cycle))
+                .then_some(("EEPROM", "EEPM")),
+            _ => None,
+        };
+        if let Some((peripheral, setting)) = used {
+            self.refuse(
+                Refused::Setting {
+                    peripheral,
+                    setting,
+                },
+                cycle,
+                core.pc(),
+            );
         }
     }
 

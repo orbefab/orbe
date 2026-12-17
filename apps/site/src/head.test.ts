@@ -24,7 +24,7 @@ describe("head", () => {
       name: "orbe",
       description: HOME_DESCRIPTION,
       applicationCategory: "DeveloperApplication",
-      operatingSystem: "Linux x86_64, macOS arm64",
+      operatingSystem: "Linux x86_64, Linux arm64, macOS arm64",
       offers: {
         "@type": "Offer",
         price: 0,

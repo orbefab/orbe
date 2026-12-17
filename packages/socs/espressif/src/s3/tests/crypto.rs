@@ -191,3 +191,81 @@ fn gating_and_power_down_while_aes_or_rsa_runs_are_refused() {
         "{halt:?}"
     );
 }
+
+/// A program that makes each store in `stores` in turn and then loops.
+fn stores_then_loop(stores: &[(u32, u32)]) -> Program {
+    let literals: Vec<u32> = stores.iter().flat_map(|&(addr, val)| [addr, val]).collect();
+    let mut program = Program::new(&literals);
+    for i in 0..stores.len() {
+        program.l32r(2, 2 * i).l32r(3, 2 * i + 1).rri8(6, 3, 2, 0);
+    }
+    program.raw(&LOOP);
+    program
+}
+
+/// A DMA hash or cipher of `BLOCK_NUM` 0xffff_ffff blocks asks for far more bytes than one
+/// descriptor list in SRAM can carry. The chip refuses the length and the host allocates nothing
+/// for it, where it once reserved the whole length up front and aborted the process.
+#[test]
+fn a_dma_length_past_any_descriptor_list_is_refused_without_allocating_it() {
+    const DESCRIPTOR: u32 = 0x3fce_0000;
+    const BUFFER: u32 = 0x3fce_0100;
+    const OUT_CH0: u32 = GDMA + 0x60;
+    const IN_CH0: u32 = GDMA;
+    let owner_eof_64 = (1 << 31) | (1 << 30) | (64 << 12) | 64;
+    let descriptor = [
+        (DESCRIPTOR, owner_eof_64),
+        (DESCRIPTOR + 4, BUFFER),
+        (DESCRIPTOR + 8, 0),
+    ];
+    let sha = 0x6003_b000;
+    for (block, peripheral, setup) in [
+        (
+            "SHA",
+            7,
+            vec![
+                (sha, 2),               // MODE SHA-256
+                (sha + 0x0c, u32::MAX), // BLOCK_NUM
+                (sha + 0x1c, 1),        // DMA_START
+            ],
+        ),
+        (
+            "AES",
+            6,
+            vec![
+                (AES + 0x40, 0),        // MODE AES-128 encrypt
+                (AES + 0x90, 1),        // DMA_ENABLE
+                (AES + 0x94, 0),        // BLOCK_MODE ECB
+                (AES + 0x98, u32::MAX), // BLOCK_NUM
+                (AES + 0x48, 1),        // TRIGGER
+            ],
+        ),
+    ] {
+        let mut list = descriptor.to_vec();
+        list.extend([
+            (OUT_CH0 + 0x48, peripheral),
+            (OUT_CH0 + 0x20, (DESCRIPTOR & 0xf_ffff) | (1 << 21)),
+        ]);
+        if block == "AES" {
+            // AES writes its result back through an IN list, which it walks first.
+            list.extend([
+                (IN_CH0 + 0x48, peripheral),
+                (IN_CH0 + 0x20, (DESCRIPTOR & 0xf_ffff) | (1 << 22)),
+            ]);
+        }
+        list.extend(setup);
+        let mut chip = stores_then_loop(&list).chip();
+        enable_crypto_gates(&mut chip);
+        let halt = chip.run_until(c(400));
+        assert!(
+            matches!(
+                halt,
+                Some(Halt::Fault(
+                    _,
+                    Fault::Refused(Refused::Register(name, "dma_length"), _)
+                )) if name == block
+            ),
+            "{block}: {halt:?}"
+        );
+    }
+}

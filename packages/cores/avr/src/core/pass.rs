@@ -229,25 +229,18 @@ impl<B: Bus> Bus for Probed<'_, B> {
         self.bus.load(core, addr)
     }
 
-    /// A plain store is noted when it changes the byte, and the pass is skipped only when the byte
-    /// is back by its end. An idle store changes nothing. A store that writes only `SREG` or the
-    /// stack pointer leaves what the visit compares. Any other store reaches a device.
+    /// Watched by [`Probed::watch_store`].
     #[inline(always)]
     fn store(&mut self, core: &mut Core, addr: u16, value: u8, cycles: u64) {
-        if !self.probe.spoiled.get() {
-            if self.bus.plain(addr) {
-                let was = self.bus.peek(core, addr);
-                if was != value {
-                    self.probe.touch(addr, was);
-                }
-            } else if !self.bus.store_idle(core, addr, value)
-                && !self.bus.store_writes_sreg(addr)
-                && !self.bus.store_writes_sp(addr)
-            {
-                self.probe.spoil();
-            }
-        }
+        self.watch_store(core, addr, value);
         self.bus.store(core, addr, value, cycles);
+    }
+
+    /// Watched as [`Bus::store`] is.
+    #[inline(always)]
+    fn store_indirect(&mut self, core: &mut Core, addr: u16, value: u8, cycles: u64) {
+        self.watch_store(core, addr, value);
+        self.bus.store_indirect(core, addr, value, cycles);
     }
 
     /// A stepped `SBIC` or `SBIS` reads through here, as a load.
@@ -332,5 +325,28 @@ impl<B: Bus> Bus for Probed<'_, B> {
             self.probe.spoil();
         }
         stall
+    }
+}
+
+impl<B: Bus> Probed<'_, B> {
+    /// A plain store is noted when it changes the byte, and the pass is skipped only when the byte
+    /// is back by its end. An idle store changes nothing. A store that writes only `SREG` or the
+    /// stack pointer leaves what the visit compares. Any other store reaches a device.
+    #[inline(always)]
+    fn watch_store(&mut self, core: &Core, addr: u16, value: u8) {
+        if self.probe.spoiled.get() {
+            return;
+        }
+        if self.bus.plain(addr) {
+            let was = self.bus.peek(core, addr);
+            if was != value {
+                self.probe.touch(addr, was);
+            }
+        } else if !self.bus.store_idle(core, addr, value)
+            && !self.bus.store_writes_sreg(addr)
+            && !self.bus.store_writes_sp(addr)
+        {
+            self.probe.spoil();
+        }
     }
 }

@@ -478,7 +478,7 @@ impl Core {
     /// length of the instruction that pushes.
     fn push<B: Bus>(&mut self, bus: &mut B, value: u8, cycles: u64) {
         let sp = self.sp;
-        bus.store(self, sp, value, cycles);
+        bus.store_indirect(self, sp, value, cycles);
         self.sp = sp.wrapping_sub(1);
     }
 

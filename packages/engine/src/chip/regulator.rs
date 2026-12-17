@@ -21,6 +21,8 @@ use crate::netlist::json::ParseCtx;
 use crate::netlist::{Conduction, Kind};
 use crate::newton::{RELTOL, Side, VNTOL};
 
+use super::{sigmoid, softplus};
+
 /// Dropout knee, volt. The smooth minimum is within a millivolt of the corner.
 const KNEE_V: f64 = 1e-3;
 /// Ohm. `b` is the smooth maximum of the dropout line and `-FLOOR_OHM * i`.
@@ -82,24 +84,6 @@ pub(crate) struct Law {
     ig: f64,
     dig_di: f64,
     dig_dvi: f64,
-}
-
-/// `sp(x) = ln(1 + e^x)`, branched so `exp` is never of a positive overflow.
-fn softplus(x: f64) -> f64 {
-    if x > 0.0 {
-        x + libm::log1p(libm::exp(-x))
-    } else {
-        libm::log1p(libm::exp(x))
-    }
-}
-
-fn sigmoid(x: f64) -> f64 {
-    if x >= 0.0 {
-        1.0 / (1.0 + libm::exp(-x))
-    } else {
-        let e = libm::exp(x);
-        e / (1.0 + e)
-    }
 }
 
 /// `h` and `h'` of the ground-current step. `h'` is zero outside `(0, 1)`.

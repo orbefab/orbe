@@ -180,12 +180,15 @@ impl Bridge {
 
     /// Takes each SPI master byte as part of a record, with `SCK` and `MOSI` held, for a host
     /// that knows every part on them is a target that reads a record. `cs` holds the output of
-    /// each pin whose low selects a target. A burst is the bytes from the first after a drive
-    /// change, while one of them stays low, to the next drive change, and the record ends
-    /// there. See [`Cpu::hold_spi`] for the bytes that still go on the edges.
-    pub fn hold_spi(&mut self, cs: &[usize]) {
+    /// each pin whose low selects a target, and `tied` says a target's `CS` is tied, so no pin
+    /// of the chip selects it. A burst is the bytes from the first after a drive change, while
+    /// one of them stays low, or while none is on a bus with a tied target, to the next drive
+    /// change, or to [`crate::SPI_IDLE_MS`] after its last byte when no byte follows by then,
+    /// and the record ends there. A burst no pin selects names no `CS` and is never released.
+    /// See [`Cpu::hold_spi`] for the bytes that still go on the edges.
+    pub fn hold_spi(&mut self, cs: &[usize], tied: bool) {
         let pins: Vec<u32> = cs.iter().map(|&output| DIE[output]).collect();
-        self.timeline.hold_spi(&pins);
+        self.timeline.hold_spi(&pins, tied);
     }
 
     /// Puts every SPI master byte from the next one on its edges while `on`, as for a host that
@@ -200,17 +203,18 @@ impl Bridge {
     }
 
     fn record(&self, burst: SpiBurst) -> Sent {
-        let cs = DIE
-            .iter()
-            .position(|&pin| pin == burst.cs)
-            .expect("a port pin selects");
+        let cs = burst.cs.map(|cs| {
+            DIE.iter()
+                .position(|&pin| pin == cs)
+                .expect("a port pin selects")
+        });
         let [sclk, mosi, miso] = Self::spi_outputs();
         let clock_hz = self.clock_hz * 8 / burst.byte_cycles.max(1);
         Sent {
             start: self.time(burst.start),
             end: self.time(burst.end),
             peripheral: "SPI",
-            pin: NAMES[cs],
+            pin: NAMES[cs.unwrap_or(sclk)],
             kind: SentKind::Spi {
                 spi: Spi {
                     phases: Vec::new(),
@@ -225,7 +229,7 @@ impl Bridge {
                     miso: Miso::None,
                 },
                 pins: SpiPins {
-                    cs: Some(cs),
+                    cs,
                     sclk: Some(sclk),
                     data: [Some(mosi), Some(miso), None, None],
                 },
@@ -410,27 +414,38 @@ impl Mcu for Bridge {
     }
 
     /// Each register the firmware reached by `through` that the model keeps without running
-    /// what it does, once per run.
+    /// what it does, once per run, and the first store with the stack run out of RAM.
     fn notes(&self, through: Time) -> Vec<(Time, Note)> {
-        self.cpu()
-            .noted()
-            .iter()
-            .take_while(|noted| self.cpu().refusal().is_none_or(|r| noted.at <= r.at))
-            .map(|noted| (self.time(noted.at), noted))
+        let pc = |pc: u16| Pc {
+            pc: u32::from(pc) * 2,
+            core: 0,
+        };
+        let registers = self.cpu().noted().iter().map(|noted| {
+            let note = Note::UnmodeledRegister {
+                address: u32::from(noted.what.address()),
+                register: noted.what.register().to_string(),
+                pc: pc(noted.pc),
+                write: noted.write,
+                kept: true,
+            };
+            (noted.at, note)
+        });
+        let stack = self.cpu().stack_overflow().map(|overflow| {
+            let note = Note::StackOverflow {
+                sp: u32::from(overflow.sp),
+                pc: pc(overflow.pc),
+            };
+            (overflow.at, note)
+        });
+        let mut notes: Vec<(u64, Note)> = registers
+            .chain(stack)
+            .filter(|(at, _)| self.cpu().refusal().is_none_or(|r| *at <= r.at))
+            .collect();
+        notes.sort_by_key(|(at, _)| *at);
+        notes
+            .into_iter()
+            .map(|(at, note)| (self.time(at), note))
             .filter(|&(at, _)| at <= through)
-            .map(|(at, noted)| {
-                let note = Note::UnmodeledRegister {
-                    address: u32::from(noted.what.address()),
-                    register: noted.what.register().to_string(),
-                    pc: Pc {
-                        pc: u32::from(noted.pc) * 2,
-                        core: 0,
-                    },
-                    write: noted.write,
-                    kept: true,
-                };
-                (at, note)
-            })
             .collect()
     }
 }

@@ -11,6 +11,7 @@
 use std::collections::BTreeMap;
 use std::iter;
 use std::ops::Range;
+use std::sync::Arc;
 
 use orbe_xtensa::{Bus, Cause, Cycle, Exit, PagedRam, Width};
 
@@ -260,8 +261,9 @@ pub(crate) struct Soc {
     netted_mask: u64,
     pub(crate) unmodeled: BTreeMap<u32, Touch>,
     /// Each write that changed a register the model keeps without running its effect, with
-    /// that register, in the order the writes landed.
-    pub(crate) changes: Vec<(u32, Touch)>,
+    /// that register, in the order the writes landed. The chip is copied on every landing, so
+    /// copies share the list, and a change copies it once at most.
+    pub(crate) changes: Arc<Vec<(u32, Touch)>>,
     /// The register, word and touch of the change the last stop reported, which is listed when
     /// the core runs the store again and it lands.
     pub(crate) pending: Option<(u32, u32, Touch)>,
@@ -609,7 +611,7 @@ impl Soc {
             netted: netted.to_vec(),
             netted_mask: netted.iter().fold(0, |mask, &gpio| mask | 1 << gpio),
             unmodeled: BTreeMap::new(),
-            changes: Vec::new(),
+            changes: Arc::default(),
             pending: None,
             in_flight: [Vec::new(), Vec::new()],
             in_flight_psram: [Vec::new(), Vec::new()],
@@ -3253,7 +3255,9 @@ impl Soc {
             if self.ending.is_some() {
                 return Err(Exit::Stop);
             }
-            self.changes.extend(change.map(|touch| (word, touch)));
+            if let Some(touch) = change {
+                Arc::make_mut(&mut self.changes).push((word, touch));
+            }
             if let Some(before) = armed {
                 let after = self.armed();
                 debug_assert!(
@@ -3273,12 +3277,11 @@ impl Soc {
                     || after.ledc != before.ledc
                     || after.mcpwm != before.mcpwm
                     || after.i2c != before.i2c
-                    || after.aes != before.aes
-                    || self.ledc.has_output()
-                    || self.mcpwm.has_output();
-            } else if systimer {
-                self.rearmed |= self.ledc.has_output() || self.mcpwm.has_output();
+                    || after.aes != before.aes;
             }
+            // Outside the comparison, so a release build, which skips it for USB and SYSTIMER
+            // stores, rearms exactly as a debug build does.
+            self.rearmed |= self.ledc.has_output() || self.mcpwm.has_output();
             self.rearmed |= self.usb.next_event(now) != usb_due;
             return Ok(());
         }
@@ -3302,7 +3305,9 @@ impl Soc {
             return Err(Exit::Stop);
         }
         self.note_pcnt_pins(now);
-        self.changes.extend(change.map(|touch| (word, touch)));
+        if let Some(touch) = change {
+            Arc::make_mut(&mut self.changes).push((word, touch));
+        }
         if self.image() != before {
             self.changed = Some(now);
         }
