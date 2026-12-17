@@ -242,7 +242,11 @@ pub fn source_text(source: Option<&Value>) -> String {
         return format!("closed form: {note}");
     }
     let sheet = &source["datasheet"];
-    match (sheet["doc"].as_str(), sheet["at"].as_str(), sheet["basis"].as_str()) {
+    match (
+        sheet["doc"].as_str(),
+        sheet["at"].as_str(),
+        sheet["basis"].as_str(),
+    ) {
         (Some(doc), Some(at), Some(basis)) => format!("{doc}, {at}, {basis}"),
         _ => source.to_string(),
     }
@@ -588,6 +592,31 @@ pub fn missing_fields(cards: &[Card]) -> Missing {
 }
 
 pub fn si_amount(value: f64, unit: &str) -> String {
+    // A prefix on a compound unit, such as `nkg*m^2`, reads as a different unit.
+    if unit.contains(['*', '/', '^']) || unit == "1" {
+        let plain = if value == 0.0 || (1e-3..1e4).contains(&value.abs()) {
+            let digits = 3 - libm::log10(value.abs()).floor().max(-4.0) as i32;
+            let text = format!("{:.*}", digits.max(0) as usize, value);
+            if text.contains('.') {
+                text.trim_end_matches('0').trim_end_matches('.').to_string()
+            } else {
+                text
+            }
+        } else {
+            let text = format!("{value:.3e}");
+            let (mantissa, exponent) = text.split_once('e').expect("an exponent");
+            let mantissa = mantissa.trim_end_matches('0').trim_end_matches('.');
+            format!("{mantissa}e{exponent}")
+        };
+        return if unit == "1" {
+            plain
+        } else {
+            format!("{plain} {unit}")
+        };
+    }
+    if value == 0.0 {
+        return format!("0 {unit}");
+    }
     let (scale, prefix) = [
         (1e6, "M"),
         (1e3, "k"),
@@ -599,8 +628,15 @@ pub fn si_amount(value: f64, unit: &str) -> String {
     .into_iter()
     .find(|(scale, _)| value.abs() >= *scale)
     .unwrap_or((1e-12, "p"));
-    let scaled = format!("{:.6}", value / scale);
-    let scaled = scaled.trim_end_matches('0').trim_end_matches('.');
+    // Four significant digits, as a reply prints.
+    let scaled = value / scale;
+    let digits = (3 - libm::log10(scaled.abs()).floor() as i32).clamp(0, 6) as usize;
+    let scaled = format!("{scaled:.digits$}");
+    let scaled = if scaled.contains('.') {
+        scaled.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        &scaled
+    };
     format!("{scaled} {prefix}{unit}")
 }
 
@@ -1435,6 +1471,18 @@ fn skip_false(value: &bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_amount_prints_four_significant_digits_and_no_prefix_on_a_compound_unit() {
+        assert_eq!(si_amount(1.111_111_1, "W"), "1.111 W");
+        assert_eq!(si_amount(0.0348, "A"), "34.8 mA");
+        assert_eq!(si_amount(7.692_307, "ohm"), "7.692 ohm");
+        assert_eq!(si_amount(1000.0, "ohm"), "1 kohm");
+        assert_eq!(si_amount(0.0, "A"), "0 A");
+        assert_eq!(si_amount(1.8e-7, "kg*m^2"), "1.8e-7 kg*m^2");
+        assert_eq!(si_amount(0.000_169_9, "N*m"), "1.699e-4 N*m");
+        assert_eq!(si_amount(0.007_723, "V*s/rad"), "0.007723 V*s/rad");
+    }
 
     #[test]
     fn a_file_spdx_line_overrides_the_part_license() {
