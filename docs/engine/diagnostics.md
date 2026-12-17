@@ -21,129 +21,99 @@ A run whose diagnostics are all warnings still writes the operating point. A run
 
 Stdout of `orbe-run run` lists the same objects in the same order.
 
+Each code below states its severity, the `data` keys it writes, its refs and its time, and what it means. The page is generated from the doc comment of each `Diagnostic` variant in [diagnostic.rs](../../packages/engine/src/diagnostic.rs), so a change to a code changes its comment. The message text lives in `diagnostic.rs` alone.
+
+<!-- Each code below is generated from its `Diagnostic` variant in packages/engine/src/diagnostic.rs. Run scripts/bless.sh after changing one. -->
+
 ## netlist.syntax
 
-Severity `error`. No refs. `t_ps` is `null`.
+Severity `error`. `data` holds `column`, `detail`, `line` and `path`.
 
-The message is:
+JSON is malformed or does not match the v0 schema.
 
-```text
-schema mismatch at `{path}` ({detail})
-```
+No refs. `t_ps` is `null`.
 
-`data` holds `column`, `detail`, `line`, and `path`. `detail` is the parser text. A typo such as `resistence` lands here. A repeated pin key lands here, with that key in `detail`. Bytes after the JSON value land here. Trailing whitespace does not. Any other `version` is reported only as `netlist.version`, including when the rest of the document is broken.
+`detail` is the parser text. A typo such as `resistence` lands here. A repeated pin key lands here, with that key in `detail`. Bytes after the JSON value land here. Trailing whitespace does not. Any other `version` is reported only as `netlist.version`, including when the rest of the document is broken.
 
 ## netlist.version
 
-Severity `error`. No refs. `t_ps` is `null`.
+Severity `error`. `data` holds `found` and `supported`.
 
-The message is:
+`version` is not one this engine reads. `supported` is every version it reads.
 
-```text
-netlist version {found} is not supported; this engine reads {supported}
-```
+No refs. `t_ps` is `null`.
 
-`data` holds `found` and `supported`. `supported` lists every version this engine reads, `[1]`. The message joins that list with `, `.
+`supported` lists every version this engine reads, `[1]`.
 
 ## netlist.name
 
-Severity `error`. No refs. `t_ps` is `null`.
+Severity `error`. `data` holds `name`, `path` and `problem`.
 
-The message is:
+A name breaks the grammar, or a part is named `net`.
 
-```text
-name `{name}` at `{path}` is not valid ({reason})
-```
+No refs. `t_ps` is `null`.
 
-`data` holds `name`, `path`, and `problem`. `problem` is `empty`, `too_long`, `bad_char`, or `reserved`.
+`problem` is `empty`, `too_long`, `bad_char`, or `reserved`.
 
 `reserved` is a part named `net`. The name grammar is in [netlist.md](netlist.md).
 
 ## netlist.duplicate
 
-Severity `error`. The `refs` array holds one ref, `#<part>` or `#net.<name>`. `t_ps` is `null`.
+Severity `error`. `data` is `{}`.
 
-The message is `{ref} is declared more than once`.
+Two parts, or two nets, share a name.
 
-`data` is `{}`.
+The `refs` array holds one ref, `#<part>` or `#net.<name>`. `t_ps` is `null`.
 
 ## netlist.unknown_net
 
-Severity `error`. Refs is the pin, for example `#r2.pin.b`. `t_ps` is `null`.
+Severity `error`. `data` holds `net`.
 
-The message is:
+A pin names a net that is not in `nets`.
 
-```text
-pin #r2.pin.b names net `gnd2`, which is not in `nets`
-```
+Refs is the pin, for example `#r2.pin.b`. `t_ps` is `null`.
 
 `data` holds `net`, the missing name.
 
 ## netlist.pins
 
-Severity `error`. Refs is the part. `t_ps` is `null`.
+Severity `error`. `data` holds `missing` and `unexpected`.
 
-The message is `{ref} pins do not match its kind`.
+A part's pin keys differ from its kind's pin set.
 
-`data` holds `missing` and `unexpected`. `missing` follows the kind's pin order. `unexpected` is sorted by name.
+Refs is the part. `t_ps` is `null`.
+
+`missing` follows the kind's pin order. `unexpected` is sorted by name.
 
 ## netlist.unit
 
-Severity `error`. Refs is the part. `t_ps` is `null`.
+Severity `error`. `data` holds `expected`, `field` and `found`.
 
-The message is:
+A value's `unit` is not the unit its field is measured in.
 
-```text
-{ref} {field} is in `{found}`; it must be in `{expected}` (SI base units)
-```
+Refs is the part. `t_ps` is `null`.
 
-`data` holds `expected`, `field`, and `found`. Resistance must be `ohm`. Voltage must be `V`. Current must be `A`. A source waveform's levels take the source's unit, with dotted fields such as `voltage.final` and `current.pulsed`. Capacitance must be `F`. A switch's `on_resistance` and `off_resistance` must be `ohm`, `bounce.window` must be `ps`, and `bounce.max_bounces` must be `1`. The diode, LED, zener and linear regulator fields, the `ratings.current` and `ratings.power` fields, and an `atmega328p`'s five `ratings` fields take the units in [netlist.md](netlist.md).
+Resistance must be `ohm`. Voltage must be `V`. Current must be `A`. A source waveform's levels take the source's unit, with dotted fields such as `voltage.final` and `current.pulsed`. Capacitance must be `F`. A switch's `on_resistance` and `off_resistance` must be `ohm`, `bounce.window` must be `ps`, and `bounce.max_bounces` must be `1`. The diode, LED, zener and linear regulator fields, the `ratings.current` and `ratings.power` fields, and an `atmega328p`'s five `ratings` fields take the units in [netlist.md](netlist.md).
 
 ## netlist.value
 
-Severity `error`. Refs is the part. `t_ps` is `null`.
+Severity `error`. `data` holds `field`, `rule` and `value`.
 
-The message for `positive` is `{ref} {field} is {value}; it must be positive`.
+A value is outside its field's domain.
 
-The message for `finite_reciprocal` is `{ref} {field} is {value}; its reciprocal must be finite`.
+Refs is the part. `t_ps` is `null`.
 
-The message for `finite_junction` on a diode, an LED, or a transistor is `{ref} {field} is {value}; n*VT must be normal, and vcrit must be finite and positive`. On a zener, the `zener_impedance` message is `{ref} {field} is {value}; nbvt must be normal`. The `zener_voltage` message is `{ref} {field} is {value}; Isb must be normal and positive, and vcrit must be finite and positive`.
-
-The message for `bounce_room` is `{ref} {field} is {value}; it must fit 2 * max_bounces edges 2000 ps apart`.
-
-The message for `non_negative` is `{ref} {field} is {value}; it must not be negative`.
-
-The message for `fraction` is `{ref} {field} is {value}; it must be between 0 and 1`.
-
-The message for `below_one` is `{ref} {field} is {value}; it must be at least 0 and below 1`.
-
-The message for `above_high` is `{ref} {field} is {value}; it must not be above high`.
-
-The message for `hysteresis` is `{ref} {field} is {value}; it must be below pull_in_current`.
-
-The message for `above_resistance` is `{ref} {field} is {value}; it must exceed series_resistance + breakdown_resistance`.
-
-The message for `above_drop` is `{ref} {field} is {value}; it must exceed zener_current * (series_resistance + breakdown_resistance)`.
-
-The message for `unsupported` is `{ref} {field} is {byte}; the model does not run that mode`, with the byte in hex, such as `0x62`.
-
-The message for `span` is `{ref} {field} is {value}; it must be from 0 to 4095`.
-
-The message for `range` names the field's own bounds. A world value, and a `beta` or `step` curve's `x`, is `{ref} {field} is {value} {unit}; {quantity} must be from {min} to {max} {unit}`, with the quantity's row of the [world table](netlist.md#world), for example `#world.light value is 200000.0 lx; light must be from 0.0 to 100000.0 lx`. A time field in picoseconds, such as an `hc_sr501` `warmup` or `delay`, prints the value and its ends in seconds, for example `#pir delay is 4 s; it must be from 5 s to 300 s, in whole picoseconds`. A 0-or-1 live input, such as `motion`, is `{ref} {field} is {value}; it must be 0 or 1`.
-
-The message for `finite` is `{ref} {field} is {value}; it must be finite`.
-
-The message for `distinct` is `{ref} {field} is {value}; it must differ from x0`.
-
-`data` holds `field`, `rule`, and `value`. `rule` is `positive`, `finite_reciprocal`, `finite_junction`, `bounce_room`, `non_negative`, `fraction`, `below_one`, `above_high`, `hysteresis`, `above_resistance`, `above_drop`, `unsupported`, `span`, `leds`, `delay`, `range`, `finite`, `distinct`, `serial`, `detents`, `no_host`, or `square`. The message prints `value` in the same form as `data.value`, but for `unsupported`, which prints the byte, `leds`, which prints the count as an integer, and a value that is not finite, which `data.value` holds as `null` and the message prints as `NaN`, `inf` or `-inf`. Resistance must be positive, and its reciprocal must be finite. A value that breaks both reports `positive`. A potentiometer's `resistance` follows those rules. Its `position` must be inside (0, 1), which breaks `fraction`. A leg, `position * resistance` or `(1 - position) * resistance`, that breaks the resistance rules is `netlist.value` on field `resistance`, and `value` is that leg. A source's voltage or current, and each level of its waveform, only has to be finite and in its unit. The diode and LED fields follow the resistance rules. `saturation_current` and `emission_coefficient` also follow `finite_junction`, as [netlist.md](netlist.md) defines it. A zener's seven fields follow the resistance rules. `zener_impedance` must exceed `series_resistance + breakdown_resistance`, which breaks `above_resistance`. `zener_voltage` must exceed `zener_current` times that sum, which breaks `above_drop`. The derived breakdown junction follows `finite_junction`, naming `zener_impedance` or `zener_voltage` as [netlist.md](netlist.md#zener) says. An inequality that fails is reported alone, without `finite_junction`. A linear regulator's `output_voltage`, `output_resistance`, `dropout_voltage`, `dropout_resistance` and `current_limit` follow the resistance rules. Its `line_regulation` must be at least 0 and below 1, which breaks `below_one`. Its `quiescent_current` and `ground_current_ratio` must be at least 0, which breaks `non_negative`. Every `npn` and `pnp` field follows the resistance rules. `saturation_current` with `forward_emission`, and `saturation_current` with `reverse_emission`, follow `finite_junction`, which names the emission of the junction that breaks it, as [netlist.md](netlist.md#npn-and-pnp-transistors) says. An `nmos` or `pmos` `transconductance_parameter` and its three capacitances follow the resistance rules. Its `threshold_voltage` only has to be finite and in volts. Its `channel_length_modulation` must be at least 0, which breaks `non_negative`, and a wrong unit on that field reports `netlist.unit` alone. [netlist.md](netlist.md#n-channel-mosfet) says why. A rating must be positive, with field `ratings.current` or `ratings.power`, or on an `atmega328p` `ratings.pin_current`, `ratings.supply_current`, `ratings.rail_margin`, `ratings.reset_voltage` or `ratings.supply_voltage`. Capacitance and a switch's two resistances follow the resistance rules. Every relay field follows the resistance rules, and a `drop_out_current` at or above `pull_in_current` breaks `hysteresis` on `drop_out_current`. `bounce.window` and `bounce.max_bounces` must be positive, and `bounce.window` must be at least `2 * max_bounces * 2000`, which breaks `bounce_room`. An NE555's resistances follow the resistance rules, with dotted fields such as `discharge.on_resistance`. Its `reset_threshold` must be positive, and `output.high_drop` and `output.low_drop` must not be negative. An ATmega328P's output stage follows the NE555's, and its two pull-ups the resistance rules. `clock_hz` must be positive. Each of `input_threshold.low`, `input_threshold.high`, `reset_threshold.low` and `reset_threshold.high` must be inside (0, 1), which breaks `fraction`, and a `low` above its `high` breaks `above_high` on `low`. A fuse byte that selects a clock other than a crystal or ceramic resonator, or programs `CKOUT`, is `unsupported` on `fuses.low`. One that programs `DWEN` or `BOOTRST` is `unsupported` on `fuses.high`, and one with a reserved `BODLEVEL` is `unsupported` on `fuses.extended`. [netlist.md](netlist.md#atmega328p) says why. `value` is then the byte. Its `leakage_resistance` follows the resistance rules. An `ssd1306` or `sh1106` `address` other than 0x3C or 0x3D is `unsupported` on `address`, and `value` is that address. An `hd44780_i2c` `address` outside 0x20 to 0x27 is `unsupported` on `address`, and `value` is that address. A `cst816` coordinate above 4095 breaks `span` on `touches[n].x` or `touches[n].y`. A `ws2812` `leds` from 0 to 65535 outside 1 to 1024 breaks `leds`, and any other number is `netlist.syntax`. Its `dout.delay` above 1000000 ps breaks `delay`, and the message prints it as an integer. A `ds18b20` `serial` above 281474976710655, 2^48 - 1, breaks `serial`. A `quadrature_encoder` `detents_per_turn` that does not divide 4 times `pulses_per_turn` breaks `detents`, since a detent must be a whole number of quarter steps. An `esp32s3` `console` with an event while `usb_host` is `false` breaks `no_host`, and `value` is the number of events. A `gc9a01` glass whose height differs from its width breaks `square` on `glass.height`, and `value` is that height. A round glass is a circle about its centre, so the two are equal. A `detent_knob` `detent_time` at or under its `low_time` breaks `range`, since the contact must open between two detents, and so does either time past 9223372036854775807 ps. A world quantity's value breaks `range` on ref `#world.<quantity>`, with field `value`, `initial` or `events[k].level`. A world-driven field keeps its own rules at both ends of its quantity's range, on field `<field>.curve at <end> <unit>`, and breaks `finite` there when the curve is not finite, for example `#r1 resistance.curve at 125.0 degC is -1250.0; it must be positive`. A `power` curve's `x` follows the resistance rules' `positive`. A `beta` curve's `x` outside the temperature range breaks `range`. A `linear` curve whose `x1` equals its `x0` breaks `distinct` on `<field>.curve.x1`. A number outside the f64 range is `netlist.syntax`, and so is a non-integer `bounce` value, a non-integer or oversized `clock_hz`, and a fuse byte that is not an integer from 0 to 255.
+`rule` is `positive`, `finite_reciprocal`, `finite_junction`, `bounce_room`, `non_negative`, `fraction`, `below_one`, `above_high`, `hysteresis`, `above_resistance`, `above_drop`, `unsupported`, `span`, `leds`, `delay`, `range`, `finite`, `distinct`, `serial`, `detents`, `no_host`, or `square`. Resistance must be positive, and its reciprocal must be finite. A value that breaks both reports `positive`. A potentiometer's `resistance` follows those rules. Its `position` must be inside (0, 1), which breaks `fraction`. A leg, `position * resistance` or `(1 - position) * resistance`, that breaks the resistance rules is `netlist.value` on field `resistance`, and `value` is that leg. A source's voltage or current, and each level of its waveform, only has to be finite and in its unit. The diode and LED fields follow the resistance rules. `saturation_current` and `emission_coefficient` also follow `finite_junction`, as [netlist.md](netlist.md) defines it. A zener's seven fields follow the resistance rules. `zener_impedance` must exceed `series_resistance + breakdown_resistance`, which breaks `above_resistance`. `zener_voltage` must exceed `zener_current` times that sum, which breaks `above_drop`. The derived breakdown junction follows `finite_junction`, naming `zener_impedance` or `zener_voltage` as [netlist.md](netlist.md#zener) says. An inequality that fails is reported alone, without `finite_junction`. A linear regulator's `output_voltage`, `output_resistance`, `dropout_voltage`, `dropout_resistance` and `current_limit` follow the resistance rules. Its `line_regulation` must be at least 0 and below 1, which breaks `below_one`. Its `quiescent_current` and `ground_current_ratio` must be at least 0, which breaks `non_negative`. Every `npn` and `pnp` field follows the resistance rules. `saturation_current` with `forward_emission`, and `saturation_current` with `reverse_emission`, follow `finite_junction`, which names the emission of the junction that breaks it, as [netlist.md](netlist.md#npn-and-pnp-transistors) says. An `nmos` or `pmos` `transconductance_parameter` and its three capacitances follow the resistance rules. Its `threshold_voltage` only has to be finite and in volts. Its `channel_length_modulation` must be at least 0, which breaks `non_negative`, and a wrong unit on that field reports `netlist.unit` alone. [netlist.md](netlist.md#n-channel-mosfet) says why. A rating must be positive, with field `ratings.current` or `ratings.power`, or on an `atmega328p` `ratings.pin_current`, `ratings.supply_current`, `ratings.rail_margin`, `ratings.reset_voltage` or `ratings.supply_voltage`. Capacitance and a switch's two resistances follow the resistance rules. Every relay field follows the resistance rules, and a `drop_out_current` at or above `pull_in_current` breaks `hysteresis` on `drop_out_current`. `bounce.window` and `bounce.max_bounces` must be positive, and `bounce.window` must be at least `2 * max_bounces * 2000`, which breaks `bounce_room`. An NE555's resistances follow the resistance rules, with dotted fields such as `discharge.on_resistance`. Its `reset_threshold` must be positive, and `output.high_drop` and `output.low_drop` must not be negative. An ATmega328P's output stage follows the NE555's, and its two pull-ups the resistance rules. `clock_hz` must be positive. Each of `input_threshold.low`, `input_threshold.high`, `reset_threshold.low` and `reset_threshold.high` must be inside (0, 1), which breaks `fraction`, and a `low` above its `high` breaks `above_high` on `low`. A fuse byte that selects a clock other than a crystal or ceramic resonator, or programs `CKOUT`, is `unsupported` on `fuses.low`. One that programs `DWEN` or `BOOTRST` is `unsupported` on `fuses.high`, and one with a reserved `BODLEVEL` is `unsupported` on `fuses.extended`. [netlist.md](netlist.md#atmega328p) says why. `value` is then the byte. Its `leakage_resistance` follows the resistance rules. An `ssd1306` or `sh1106` `address` other than 0x3C or 0x3D is `unsupported` on `address`, and `value` is that address. An `hd44780_i2c` `address` outside 0x20 to 0x27 is `unsupported` on `address`, and `value` is that address. A `cst816` coordinate above 4095 breaks `span` on `touches[n].x` or `touches[n].y`. A `ws2812` `leds` from 0 to 65535 outside 1 to 1024 breaks `leds`, and any other number is `netlist.syntax`. Its `dout.delay` above 1000000 ps breaks `delay`, and the message prints it as an integer. A `ds18b20` `serial` above 281474976710655, 2^48 - 1, breaks `serial`. A `quadrature_encoder` `detents_per_turn` that does not divide 4 times `pulses_per_turn` breaks `detents`, since a detent must be a whole number of quarter steps. An `esp32s3` `console` with an event while `usb_host` is `false` breaks `no_host`, and `value` is the number of events. A `gc9a01` glass whose height differs from its width breaks `square` on `glass.height`, and `value` is that height. A round glass is a circle about its centre, so the two are equal. A `detent_knob` `detent_time` at or under its `low_time` breaks `range`, since the contact must open between two detents, and so does either time past 9223372036854775807 ps. A world quantity's value breaks `range` on ref `#world.<quantity>`, with field `value`, `initial` or `events[k].level`. A world-driven field keeps its own rules at both ends of its quantity's range, on field `<field>.curve at <end> <unit>`, and breaks `finite` there when the curve is not finite, for example `#r1 resistance.curve at 125.0 degC is -1250.0; it must be positive`. A `power` curve's `x` follows the resistance rules' `positive`. A `beta` curve's `x` outside the temperature range breaks `range`. A `linear` curve whose `x1` equals its `x0` breaks `distinct` on `<field>.curve.x1`. A number outside the f64 range is `netlist.syntax`, and so is a non-integer `bounce` value, a non-integer or oversized `clock_hz`, and a fuse byte that is not an integer from 0 to 255.
 
 ## netlist.firmware
 
-Severity `error`. Refs is the part. `t_ps` is `null`.
+Severity `error`. `data` holds `field`, `line` and `rule`.
 
-The message is `{ref} firmware line {line} {what}`, or `{ref} firmware {what}` when `line` is `null`. `{what}` says the rule.
+A part's `firmware` is not a program for its flash. `line` is 1-based, `None` when no one line is at fault.
 
-`data` holds `field`, `line`, and `rule`. `field` is `firmware`. `line` is the 1-based line of the Intel HEX text at fault, or `null` when no one line is. `rule` is one of these.
+Refs is the part. `t_ps` is `null`.
+
+`field` is `firmware`. `line` is the 1-based line of the Intel HEX text at fault, or `null` when no one line is. `rule` is one of these.
 
 - `record`: the line is not an Intel HEX record. It has no `:`, a digit that is not hexadecimal, an odd number of digits, or a length that does not match its byte count, or an address record is not the length its type takes, or an end-of-file record has data.
 - `checksum`: the record's bytes do not sum to 0.
@@ -158,7 +128,7 @@ An `esp32s3` part's `firmware.elf` blob has three rules, each with `line` `null`
 
 - `elf`: the blob is not a 32-bit little-endian version 1 Xtensa ELF executable with a loadable segment, or a header, a segment or the symbol table runs past the file. A program header table must be at a nonzero offset with 32-byte entries and a count below `0xffff`. A section table with entries must be at a nonzero offset with 40-byte entries.
 - `unmapped`: a loadable segment lies outside the chip's SRAM windows, or the entry lies in no segment on the instruction bus.
-- `overlap`: two loadable segments reach one byte of SRAM, through one window or both. The message is `{ref} firmware loads two segments onto one byte of memory`.
+- `overlap`: two loadable segments reach one byte of SRAM, through one window or both.
 
 An `esp32s3` part's `firmware.flash` and `rom` have these, each with `line` `null` and `field` `firmware`.
 
@@ -171,11 +141,15 @@ Parse stops at the first fault, so a part has at most one. [netlist.md](netlist.
 
 ## netlist.blob
 
-Severity `error`. Refs is the part. `t_ps` is `null`.
+Severity `error`. `data` holds `bytes`, `found`, `role`, `rule` and `sha256`.
 
-A blob the part names is missing or is not the blob it names, as [netlist.md](netlist.md#blobs) says. The message names the part, the role and the hash. For a missing blob it is `{ref} {role} blob {sha256} is not in the blobs folder beside the netlist or in any --blobs folder`. For another hash it is `{ref} {role} blob {sha256}: no file under that name in the blobs folder beside the netlist or in a --blobs folder has that SHA-256`. For another length it is `{ref} {role} blob {sha256} in the blobs folder beside the netlist or a --blobs folder has {found} bytes; the netlist says {bytes}`. Those are the messages of `orbe-run run`. The wasm package takes a blob list, so there a missing blob is `{ref} {role} blob {sha256} is not in the blob list` and another length is `{ref} {role} blob {sha256} in the blob list has {found} bytes; the netlist says {bytes}`.
+A blob the part names in its `role` field is missing, or is not the blob it names. `bytes` is the netlist's length, and `found` the blob's when one was filed.
 
-`data` holds `bytes`, `found`, `role`, `rule` and `sha256`. `bytes` is the netlist's length. `found` is the length of the file the run read under that name, or `null` when there is none. When no file under that name has the right hash, it is the first file found, in the search order of [netlist.md](netlist.md#blobs). `role` is `elf`. `sha256` is the hash the netlist names. `rule` is one of these.
+Refs is the part. `t_ps` is `null`.
+
+A blob the part names is missing or is not the blob it names, as [netlist.md](netlist.md#blobs) says.
+
+`bytes` is the netlist's length. `found` is the length of the file the run read under that name, or `null` when there is none. When no file under that name has the right hash, it is the first file found, in the search order of [netlist.md](netlist.md#blobs). `role` is `elf`. `sha256` is the hash the netlist names. `rule` is one of these.
 
 - `missing`: no folder has a file under that name.
 - `hash`: every file under that name hashes to another digest.
@@ -183,39 +157,31 @@ A blob the part names is missing or is not the blob it names, as [netlist.md](ne
 
 ## netlist.same_net
 
-Severity `error`. Refs are two pins of one part, in order: the pin at fault, then the pin its kind ties it to, for example `#u1.pin.GND_22` and `#u1.pin.GND_8`. `t_ps` is `null`.
+Severity `error`. `data` holds `expected` and `found`.
 
-The message is:
+`pin` is on net `found`, and its kind ties it to `with`, on net `expected`.
 
-```text
-pin #u1.pin.GND_22 is on `agnd`; it must be on `gnd`, as #u1.pin.GND_8 is
-```
+Refs are two pins of one part, in order: the pin at fault, then the pin its kind ties it to, for example `#u1.pin.GND_22` and `#u1.pin.GND_8`. `t_ps` is `null`.
 
 `data` holds `expected` and `found`, both strings. `found` is the net the first pin names, and `expected` the net of the second. An ATmega328P's `GND_22` must be on the net of its `GND_8`, as [netlist.md](netlist.md#atmega328p) says.
 
 ## netlist.ground
 
-Severity `error`. No refs. `t_ps` is `null`.
+Severity `error`. `data` holds `net`.
 
-The message is:
+`ground` names a net that is not in `nets`.
 
-```text
-ground `{net}` is not in `nets`
-```
-
-`data` holds `net`.
+No refs. `t_ps` is `null`.
 
 ## netlist.analysis
 
-Severity `error`. No refs. `t_ps` is `null`.
+Severity `error`. `data` holds `field`, `rule` and `value`.
 
-The message is `analysis {field} is {value}; {requirement}`, for example:
+A transient analysis field breaks a rule.
 
-```text
-analysis max_step_ps is 999; it must be at least 1000
-```
+No refs. `t_ps` is `null`.
 
-`data` holds `field`, `rule`, and `value`. `field` is `stop_ps`, `max_step_ps` or `grid_ps`. `rule` is one of these.
+`field` is `stop_ps`, `max_step_ps` or `grid_ps`. `rule` is one of these.
 
 - `positive`: `stop_ps` is 0.
 - `step_under_1ns`: `max_step_ps` is under 1000, the first step of a segment.
@@ -225,22 +191,13 @@ analysis max_step_ps is 999; it must be at least 1000
 
 One analysis can break more than one rule.
 
-## netlist.world
-
-Severity `error`. Refs is the part whose field reads the quantity, or empty for a name in the netlist's `world`. `t_ps` is `null`.
-
-`data` holds `field`, `name`, and `rule`. `name` is the quantity's name as the netlist wrote it. `rule` is one of these.
-
-- `unknown`: the name is not a row of the [world table](netlist.md#world). The message is ``{field} names `{name}`, which is not a world quantity; the quantities are temperature, humidity, light, pressure``, with the ref before it for a part's field, for example ``#r1 resistance.quantity names `lite`, which is not a world quantity; the quantities are temperature, humidity, light, pressure``. `field` is `world` for a name in `world` and `<field>.quantity` for a part's.
-- `undeclared`: a part's field reads a quantity the netlist's `world` does not declare. The message is ``{ref} {field} reads {name}, which the netlist's `world` does not declare``. `field` is `<field>.quantity`, or `kind` when the part's device reads the quantity, as a `dht22` reads `temperature` and `humidity`.
-- `temperature`: a `beta` curve reads a quantity other than `temperature`. The message is `{ref} {field} is a B equation, which reads temperature, not {name}`. `field` is `<field>.curve.kind`.
-- `non_negative`: a `power` curve reads a quantity whose range goes below 0, which is `temperature`. The message is `{ref} {field} is a power curve, which reads a quantity that does not go below 0, not {name}`. `field` is `<field>.curve.kind`.
-
-A world quantity's schedule follows [netlist.schedule](#netlistschedule), with ref `#world.<quantity>` and field `events`, and a level in another unit is [netlist.unit](#netlistunit) on that ref. A quantity whose value or schedule is rejected is still declared, so a part that reads it reports no `undeclared`.
-
 ## netlist.schedule
 
-Severity `error`. Refs is the part. `t_ps` is `null`.
+Severity `error`. `data` holds `event` and `rule`.
+
+`field[event]` breaks a schedule rule. `field` is `events`, `voltage.events`, `current.events`, or `position.events`. `end_ps` is the previous event's end. Only an `overlap` message reads either one. `data` does not hold them.
+
+Refs is the part. `t_ps` is `null`.
 
 The message names the event by its index in `field`. `field` is `events` for a switch, `voltage.events` or `current.events` for a `steps` or `serial` source, `position.events` for a potentiometer, `events` on `#world.<quantity>` for a world quantity, `touches` for a `cst816`, and `console` for an `esp32s3`. Only the message reads `field`. `data` holds `event` and `rule`.
 
@@ -254,27 +211,42 @@ A source level that is too close says `#v1 voltage.events[1] is less than 2000 p
 
 `rule` is `at_zero`, `same_state`, `not_increasing`, `too_close`, `overflow`, or `overlap`, as [netlist.md](netlist.md#switch) defines them for a switch and [netlist.md](netlist.md#source-waveforms) defines them for a level and a serial event. Each broken event is one diagnostic. After `overflow`, later events of that part are not checked. An event whose end does not fit is `overflow` even when it also starts before the previous event ends. An event that is not after the previous one says `#sw1 events[1] is not after the previous event`.
 
+## netlist.world
+
+Severity `error`. `data` holds `field`, `name` and `rule`.
+
+A world quantity's name breaks a rule. `part` is the part whose field reads it, or `None` for a name in `world`.
+
+Refs is the part whose field reads the quantity, or empty for a name in the netlist's `world`. `t_ps` is `null`.
+
+`name` is the quantity's name as the netlist wrote it. `rule` is one of these.
+
+- `unknown`: the name is not a row of the [world table](netlist.md#world). `field` is `world` for a name in `world` and `<field>.quantity` for a part's.
+- `undeclared`: a part's field reads a quantity the netlist's `world` does not declare. `field` is `<field>.quantity`, or `kind` when the part's device reads the quantity, as a `dht22` reads `temperature` and `humidity`.
+- `temperature`: a `beta` curve reads a quantity other than `temperature`. `field` is `<field>.curve.kind`.
+- `non_negative`: a `power` curve reads a quantity whose range goes below 0, which is `temperature`. `field` is `<field>.curve.kind`.
+
+A world quantity's schedule follows [netlist.schedule](#netlistschedule), with ref `#world.<quantity>` and field `events`, and a level in another unit is [netlist.unit](#netlistunit) on that ref. A quantity whose value or schedule is rejected is still declared, so a part that reads it reports no `undeclared`.
+
 ## netlist.waveform
 
-Severity `error`. Refs is the source. `t_ps` is `null`.
+Severity `error`. `data` holds `field`, `rule` and `value`.
 
-The message is `{ref} {field} is {value}; {requirement}`, for example:
+A source waveform's time field breaks a rule. `field` is owned when it names one event.
 
-```text
-#i1 current.width_ps is 1500; two jumps must be at least 2000 ps apart
-```
+Refs is the source. `t_ps` is `null`.
 
-`data` holds `field`, `rule`, and `value`. `field` is the time's dotted field, such as `voltage.at_ps` or `current.period_ps`. `rule` is `at_zero`, `too_close`, `overflow`, or `equal`, as [netlist.md](netlist.md#source-waveforms) defines them. Each broken rule is one diagnostic, and one waveform can break more than one. An `at_zero` message ends `a jump must come after t = 0`, and an `overflow` message ends `the first fall is past the largest time`.
+`field` is the time's dotted field, such as `voltage.at_ps` or `current.period_ps`. `rule` is `at_zero`, `too_close`, `overflow`, or `equal`, as [netlist.md](netlist.md#source-waveforms) defines them. Each broken rule is one diagnostic, and one waveform can break more than one. An `at_zero` message ends `a jump must come after t = 0`, and an `overflow` message ends `the first fall is past the largest time`.
 
 `equal` says the two levels are equal, for example `#s1 voltage.mark and voltage.space are equal`. Its `field` is `voltage.space` or `current.space`, and `value` is 0. A `baud` above 500000000 uses `too_close` on field `voltage.events[k].baud` or `current.events[k].baud`, and `value` is that baud.
 
 ## net.floating
 
-Severity `warning`. Refs is `#net.<name>`. `t_ps` is `null`.
+Severity `warning`. `data` is `{}`.
 
-The message is `{ref} has no DC path to ground`.
+The net has no DC path to ground. Its voltage is held only by gmin.
 
-`data` is `{}`.
+Refs is `#net.<name>`. `t_ps` is `null`.
 
 A DC path is a chain of resistors, potentiometers, voltage sources, diodes, LEDs, zeners, linear regulators, transistors, inductors, relays, and switches from the net to ground. A resistor, voltage source, diode, LED, zener, inductor, or switch joins its two pins. A linear regulator joins `in` to `gnd` and `out` to `gnd`. An inductor joins them through its series resistance, because its inductance is a short at DC. A relay joins `coil_a` to `coil_b` through its coil, and `com` to `no` and `com` to `nc` in either state, so a net on a contact's open side is not floating. A potentiometer joins `a` to `wiper` and `wiper` to `b`. An `npn` or a `pnp` joins `collector` to `base` and `base` to `emitter`, through its junctions. An `nmos` or a `pmos` joins `drain` to `source`. Its gate joins nothing, so a net reached only through gates and capacitors is `net.floating`. A switch joins its pins open or closed. An NE555 joins VCC to CONT, CONT to GND, VCC to GND, OUT to VCC, OUT to GND, and DISCH to GND, in either latch state, and joins nothing to TRIG, THRES, or RESET. An ATmega328P joins each port pin, `PC6` included, to VCC and to `GND_8`, through the leakage it stamps in every drive state. Its `GND_22` is on the net of its `GND_8`. It joins nothing to `PB6`, `PB7`, `AREF`, or `AVCC`, as [netlist.md](netlist.md#atmega328p) explains. An SPI replay joins `CS`, `SCLK` and `D0` to `D3` each to `VCC` and to `GND`, through the stage it drives. A capacitor with `"initial": null` does not join its pins, because it is open at DC. Neither does a current source. A capacitor with an `initial` voltage joins them, because the operating point holds it. gmin, 1e-12 S from every node to ground, is separate from that chain.
 
@@ -284,210 +256,107 @@ A resistor from `vin` to `lonely`, with a voltage source from `vin` to `gnd`, pu
 
 ## scene.no_supply
 
-Severity `warning`. Refs is the chip's part. `t_ps` is `null`.
+Severity `warning`. `data` holds `pins`.
 
-The message is:
+A chip that runs firmware whose supply pins reach no voltage or current source, so it stays off for the whole run. `pins` are its supply pins, as its kind names them.
 
-```text
-{part} has no supply: no source reaches its {pins}, so it stays off and its firmware will not run
-```
+Refs is the chip's part. `t_ps` is `null`.
 
-`data` holds `pins`, the chip's supply pins as its kind names them: `["VCC", "AVCC"]` on an ATmega328P and `["VCC"]` on an ESP32-S3. The message joins them with `, ` and a last ` or `.
+`data` holds `pins`, the chip's supply pins as its kind names them: `["VCC", "AVCC"]` on an ATmega328P and `["VCC"]` on an ESP32-S3.
 
 A chip that runs firmware, an ATmega328P or an ESP32-S3, gets it when no voltage source or current source reaches its supply pins through the netlist's parts. `unsupplied_chips` in `packages/engine/src/topology.rs` holds the walk, and [decisions.md](../decisions.md#supply-dec-3-2026) says which parts it crosses. Like `net.floating`, it is a static check on the netlist's topology, so its `t_ps` is always `null`. The run goes on. The chip does what an unpowered chip does: it drives nothing, draws nothing and runs none of its firmware. `orbe check` and `orbe lint` print the same condition with the scene's names and a hint that lists the inputs that would feed the chip.
 
 ## net.short
 
-Severity `error`. Refs are the voltage source, then `#net.<name>`, the net both its pins are on. `t_ps` is `null`.
+Severity `error`. `data` is `{}`.
 
-The message is:
+A voltage source's `p` and `n` are both on `net`, so the circuit shorts it.
 
-```text
-{part} holds `p` and `n` apart, but both are on {net}, so the circuit shorts it
-```
-
-`data` is `{}`.
+Refs are the voltage source, then `#net.<name>`, the net both its pins are on. `t_ps` is `null`.
 
 Parse checks it, so the netlist is refused and nothing solves. An ideal source across one net has a branch row of zeros, which the solve would report as `solver.singular` at the source. A wire from a board's 5V straight to its GND does this on a board whose USB source feeds 5V with nothing in between. A source of 0 V across one net is the same short.
 
-## network.http
-
-Severity `warning`. No refs. `t_ps` is the time of the first request for that method, host and path.
-
-The message is:
-
-```text
-{method} {host}{path} got {status}, breaking rule unmatched_route at {t_ps} ps, the first time
-```
-
-`data` holds `host`, `method`, `path`, `rule` and `status`. `rule` is `unmatched_route`. `status` is 404 or 405.
-
-A request the router answers with 404 or 405 breaks the rule. The same method, host and path warns once, at that first row's time, however many times it is requested again. A different path warns again, and so does a different method on the same path. A 405 is unmatched the same way a 404 is. A request that gets any other status does not warn.
-
-## network.tls
-
-Severity `warning`. No refs. `t_ps` is the time of the first alert that client sent for that host.
-
-The message is:
-
-```text
-{host} sent a TLS alert at {t_ps} ps, breaking rule client_alert, the first time; pin the Orbe test CA or call setInsecure()
-```
-
-`data` holds `host` and `rule`. `rule` is `client_alert`.
-
-A TLS alert the station sends on the router's HTTPS port breaks the rule. One host warns once, at that first row's time. A second host warns on its own. An alert the router sends does not warn. A `close_notify` makes no row and no warning.
-
-## network.dns
-
-Severity `warning`. Refs hold the chip whose station asked, when one chip has that station's MAC, and are empty otherwise. `t_ps` is the time of the first lookup of that name.
-
-The message is:
-
-```text
-{part} looked up `{name}`, which the network's DNS does not answer, at {t_ps} ps, breaking rule unknown_name, the first time
-```
-
-`{part}` is `a station` when no one chip has the MAC. `data` holds `name`, `part` and `rule`. `rule` is `unknown_name`. `part` is the ref, or `null`.
-
-A lookup the router answers with NXDOMAIN breaks the rule. The router answers the common public time server names, each name in `hosts` and the `mqtt` host, as [netlist.md](netlist.md#network) says. One name warns once, at that first row's time, whichever station asks. A second name warns on its own.
-
-## network.join
-
-Severity `warning`. Refs hold the chip whose station failed, when one chip has that station's MAC, and are empty otherwise. `t_ps` is the time the station or the access point gave up.
-
-The message is:
-
-```text
-{part} failed the WPA2 handshake with reason 15 at {t_ps} ps, breaking rule password, the first time; the password the sketch passes to WiFi.begin is not the access point's
-```
-
-`{part}` is `a station` when no one chip has the MAC. `data` holds `part` and `rule`. `rule` is `password`. `part` is the ref, or `null`.
-
-The rule is broken when a station leaves, or the access point drops it, with reason 15, a 4-way handshake timeout. The access point ignores each answer whose MIC is not under the network's `passphrase`, which is what a wrong password sends, so the station stops waiting for message 3 and leaves, as an ESP32 does, or the access point gives up first. One station warns once. An open network never breaks the rule.
-
 ## solver.singular
 
-Severity `error`. Refs is the unknown the elimination found no pivot for, a net or a part: every entry left in its column is zero, or within the rounding of the sums that made it. `t_ps` is 0 for the operating point. In a transient it is the end of the step that failed, the probe's time for a probe locating a chip event, or the restart's time for the restart solve after a switch edge, a source jump or a chip drive change.
+Severity `error`. `data` is `{}`.
 
-The message is `singular matrix at {ref}`.
+The MNA matrix is singular at `unknown`.
 
-`data` is `{}`.
+Refs is the unknown the elimination found no pivot for, a net or a part: every entry left in its column is zero, or within the rounding of the sums that made it. `t_ps` is 0 for the operating point. In a transient it is the end of the step that failed, the probe's time for a probe locating a chip event, or the restart's time for the restart solve after a switch edge, a source jump or a chip drive change.
 
 A voltage source whose two pins are on one net never gets here. Parse refuses it as [net.short](#netshort). Two voltage sources in parallel, set to different voltages, are singular. With `v1` at 5 V and `v2` at 3 V, both from `vin` to `gnd`, the ref is `#v2`, with or without a diode beside them.
 
 ## solver.nonfinite
 
-Severity `error`. Refs is the unknown or the part. `t_ps` is 0 for the operating point. In a transient it is the end of the step that failed, or the restart's time for the restart solve after a switch edge, a source jump or a chip drive change.
+Severity `error`. `data` is `{}`.
 
-The message is `non-finite number at {ref}`.
+A solution component or an observed quantity is not finite.
 
-`data` is `{}`.
+Refs is the unknown or the part. `t_ps` is 0 for the operating point. In a transient it is the end of the step that failed, or the restart's time for the restart solve after a switch edge, a source jump or a chip drive change.
 
 A stamped value, a factor or a solution component that is not finite names that unknown, in a linear circuit or a nonlinear one alike. No change of gmin or source scale makes it finite, so no fallback retries it. A 1e200 V source across 1e-300 ohm overflows the solution at `#net.vin`, with or without a diode after the resistor. An observed `ib`, `ic`, `id`, `iin`, `iout`, `i`, `v`, or `p` that is not finite names the part. A 1e200 V source across 1 ohm overflows `p` on the resistor.
 
 ## solver.too_large
 
-Severity `error`. No refs. `t_ps` is 0 for the operating point.
+Severity `error`. `data` holds `limit` and `unknowns`.
 
-The message is `{unknowns} unknowns exceeds the solver limit of {limit}`.
+The dense system has more unknowns than it will allocate.
 
-`data` holds `limit` and `unknowns`. `limit` is 4096. The solver checks the count before it allocates any system, at t = 0, so `observations.json` is `{}`.
+No refs. `t_ps` is 0 for the operating point.
 
-## solver.convergence
-
-Severity `error`. Refs is the junction part that failed worst in the last Newton iteration, or else the unknown that moved most against its tolerance. A rung whose solution is not finite names that unknown. `t_ps` is 0 for the operating point, and the restart's time for the restart solve after a switch edge, a source jump or a chip drive change.
-
-The code comes from one of four solves, told apart by `t_ps`, `step_ps` and the message.
-
-- The operating point. `t_ps` is 0, and `data` has no `step_ps`.
-- The restart solve after a switch edge, a source jump or a chip drive change. `t_ps` is the restart's time, after 0, and `data` has no `step_ps`. The trace ends with the row at that time.
-- A time step. `data` has `step_ps`, and `t_ps` is the last accepted time, the trace's `end_ps`.
-- A probe locating a chip event. `data` has `step_ps`, and `t_ps` is the probe's time, after the trace's `end_ps`.
-
-For the operating point the message is:
-
-```text
-Newton did not converge at {ref} after {iterations} iterations; source stepping reached {source_scale}
-```
-
-`data` holds `gmin`, `iterations`, and `source_scale`. Nothing solved, so `observations.json` is `{}`.
-
-The operating point starts with Newton at nominal conditions. If that fails, gmin stepping adds a conductance to ground from every node but a bipolar transistor's internal ones and the internal nodes of a diode, an LED or a zener, from 1e-2 S down by decades, and ends at nominal. An `nmos` or a `pmos` has no internal node, so the stepping reaches its drain, gate and source. If that fails, source stepping scales every source from 0 up to 1. This code means all three failed. `iterations` counts Newton iterations over all of them. `gmin` is the smallest added conductance that converged, in S, or `null`. `source_scale` is the largest scale that converged, or 0.
-
-The restart solve runs the same ladder, with every capacitor held at its voltage, every inductor held at its current, and the new contacts, source levels and chip states in force. A restart solve follows each switch edge and source jump, and each chip event whose new state stamps differently, at its time. A flip that changes no drive takes none. Its `data` is the same as the operating point's. Its message names the restart and its time:
-
-```text
-Newton did not converge at {ref} after {iterations} iterations in the restart solve at {t_ps} ps; source stepping reached {source_scale}
-```
-
-A fallback that succeeds is not reported. Its answer converged at nominal conditions, the same as plain Newton's. A singular matrix at any step ends the run as `solver.singular`, and a value that is not finite as `solver.nonfinite`.
-
-In a transient, a step whose Newton solve stalls is halved and retried, down to 1 ps. When the 1 ps step stalls too, the code is reported with `t_ps` at the last accepted time, which is also the trace's `end_ps`. The message is:
-
-```text
-Newton did not converge at {ref} after {iterations} iterations; the time step halved to {step_ps} ps
-```
-
-`data` adds `step_ps`, the last step tried. `iterations` counts Newton iterations over every attempt that stalled since the last accepted step, from the first stall down to 1 ps. An attempt rejected for its truncation error converged, so it does not count. `gmin` is `null`, and `source_scale` is 1. The operating point's `data` has no `step_ps` key.
-
-A probe locating a chip event re-solves a step that already converged, so it is not halved. When its midpoint probe stalls, `t_ps` is the probe's time, after the trace's `end_ps`. The message is:
-
-```text
-Newton did not converge at {ref} after {iterations} iterations in the probe at {t_ps} ps locating a chip event
-```
-
-`data` adds `step_ps`, the probe's step from the last accepted time. `iterations` is that probe's.
+`limit` is 4096. The solver checks the count before it allocates any system, at t = 0, so `observations.json` is `{}`.
 
 ## solver.step_limit
 
-Severity `error`. No refs. `t_ps` is the last accepted time, which is the trace's `end_ps`.
+Severity `error`. `data` holds `limit`.
 
-The message is:
+The run accepted `limit` steps and had not reached its stop.
 
-```text
-the run accepted {limit} steps, its limit; dense switch or source schedules cost steps, not rows
-```
+No refs. `t_ps` is the last accepted time, which is the trace's `end_ps`.
 
-`data` holds `limit`. The limit is 100000000 accepted steps. The operating point at t = 0 does not count. The run keeps the observations and the last row up to that time.
+The limit is 100000000 accepted steps. The operating point at t = 0 does not count. The run keeps the observations and the last row up to that time.
 
 A grid that fits in the trace can still ask for more steps than the limit. Edges and jumps are landings, not rows, so a dense switch or source schedule reaches the limit on steps.
 
 ## solver.step_work
 
-Severity `error`. No refs. `t_ps` is the last accepted time, which is the trace's `end_ps`.
+Severity `error`. `data` holds `limit`.
 
-The message is:
+The linear solves toward the step after `at`, the last accepted step, took more than `limit` multiply-adds.
 
-```text
-one step took more than {limit} solver operations, its limit; the circuit is too large or too stiff to step
-```
+No refs. `t_ps` is the last accepted time, which is the trace's `end_ps`.
 
-`data` holds `limit`. The limit is 1073741824 multiply-adds, 2^30, about a second of solving on one core. It counts the linear solves toward one accepted step: every try, retry and probe since the last accepted step. The run keeps the observations and the last row up to that time.
+The limit is 1073741824 multiply-adds, 2^30, about a second of solving on one core. It counts the linear solves toward one accepted step: every try, retry and probe since the last accepted step. The run keeps the observations and the last row up to that time.
 
 ## chip.unsettled
 
-Severity `error`. Refs are the chips whose state changed on the last solve, in part order. `t_ps` is 0 for the operating point, or the time of the restart solve.
+Severity `error`. `data` holds `rounds`.
 
-The message is `the chips kept changing state for {rounds} solves at {t_ps} ps`.
+The chips kept changing state for `rounds` solves at one time. `chips` changed in the last.
+
+Refs are the chips whose state changed on the last solve, in part order. `t_ps` is 0 for the operating point, or the time of the restart solve.
 
 `data` holds `rounds`, which is 8. At one time the run solves, lets every chip react to the levels on that solve, and solves again while any state changed. A chip whose output drives its own inputs with nothing to slow it never agrees with its levels. An NE555 with OUT wired to TRIG and THRES is one: low sets the latch and high resets it. So are two NE555s, each OUT on the other's TRIG, that reset at one time. So is a relay whose `nc` feeds its own coil, when that coil is powered at t = 0. Open, the coil current is above pull-in. Closed, it is below drop-out. When the coil is powered later, it holds its current across each move and the contact buzzes. So is a supply-gated chip whose outputs or post-reset device draw, once powered, pull its own supply below its release supply while releasing lets it rise past its minimum, at t = 0 or at a later edge with no capacitance on that supply. At t = 0 `observations.json` is `{}`.
 
 ## chip.supply_cycling
 
-Severity `error`. Refs are the chip, then its supply net. `t_ps` is the accepted step that closes the cycle.
+Severity `error`. `data` holds `period_ps`.
 
-The message is `{part} supply {net} cycled with a {period_ps} ps period; add capacitance on the supply or make the supply stiffer`.
+`part`'s supply gate closed sixteen cycles in a row, each shorter than 10 us. `period_ps` is the last of those cycles. `net` is that supply. It ends the run.
+
+Refs are the chip, then its supply net. `t_ps` is the accepted step that closes the cycle.
 
 `data` holds `period_ps`, the period of that cycle. A cycle is one off-to-on-to-off round trip. It closes when the gate turns off, and its period runs from the previous close, or from t = 0 when the gate has not closed before. Sixteen closes in a row, each shorter than 10 us, end the run at the step that closes the last one. A longer close clears the count. [engine.md](engine.md#active-chips) describes the gate. The observations and the trace end at that step.
 
 ## chip.protocol
 
-Severity `warning`. Refs are the chip. `t_ps` is the first time that rule fired. A dropped SPI transaction uses the end of that transaction.
+Severity `warning`. `data` holds `rule`.
 
-The message for a dropped transfer is `{part} dropped a transfer that broke rule {rule} at {t_ps} ps, the first time`.
+A chip saw `rule` broken, first at `at`.
 
-`data` holds `rule`. A chip that takes `Spi` records drops one that breaks its protocol, and the run reports each rule once per part, at its first time. An `st77916` has two rules, which [netlist.md](netlist.md#st77916) describes. An `st7789`, an `ili9341` and a `gc9a01` break `command` with a register command the next command cuts short, a window whose start is past its end, a pixel past its frame memory, `PTLON`, `IDMON`, or a `MADCTL` that sets the refresh order bit ML or MH, and run what they can of each. An `ili9341` also breaks `command` with `RAMWRC` in Sleep In, and those pixels are not written. An `st7789` also breaks `command` with an `LCMCTRL` that flips the gate scan. The other two have no `LCMCTRL`. Each breaks `pixel_format` as an `st77916` does, `read` with a command that reads it back, which answers nothing, and `scroll` with a `VSCRSADD` that would move the picture. Each also has rules `timing` and `bus`. [netlist.md](netlist.md#st7789) describes the shared rules, and [ILI9341](netlist.md#ili9341) and [GC9A01](netlist.md#gc9a01) where a row differs. An `ssd1306` breaks `command` with a command the datasheet does not list, addressing mode 3, a multiplex ratio below 15, or a control byte with any of its low six bits set, and also has rules `scroll` and `read`, which [netlist.md](netlist.md#ssd1306) describes. An `sh1106` breaks `command` with a command its sheet does not list, such as an SSD1306's `21h`, `22h` or a scroll command, but for `20h`, `8Dh` and `2Eh`, which stock libraries send and which pass quietly, a byte after `ADh` other than `8Ah` or `8Bh`, a data byte at a column past 131, or a control byte with any of its low six bits set, and also has rule `read`, which [netlist.md](netlist.md#sh1106) describes. A `cst816` has one more. Rule `sda_while_scl_high` means an `SDA` change came due while `SCL` was high, so the target left `SDA` where it was and went idle. A release it refused waits for the next `SCL` fall. A release while the part is in reset is not this rule. Its message is `{part} left SDA unmoved because SCL was high at {t_ps} ps, breaking rule sda_while_scl_high, the first time`. [engine.md](engine.md#i2c-targets) describes the hold. A `ws2812` has one more. Rule `bit` means a high, or a low after a high that was in a window, fell outside the chain's bit times, so that bit was dropped. Its message is `{part} dropped a bit that broke rule bit at {t_ps} ps, the first time`. [engine.md](engine.md#records) has the windows. A `dht22` has one more. Rule `interval` means a start came inside the sensor's 2 s warm-up, or within 2 s of the last start it answered, so the sensor did not answer it. Its message is `{part} did not answer a read that broke rule interval at {t_ps} ps, the first time`. [netlist.md](netlist.md#dht22) has the times.
+Refs are the chip. `t_ps` is the first time that rule fired. A dropped SPI transaction uses the end of that transaction.
+
+A chip that takes `Spi` records drops one that breaks its protocol, and the run reports each rule once per part, at its first time. An `st77916` has two rules, which [netlist.md](netlist.md#st77916) describes. An `st7789`, an `ili9341` and a `gc9a01` break `command` with a register command the next command cuts short, a window whose start is past its end, a pixel past its frame memory, `PTLON`, `IDMON`, or a `MADCTL` that sets the refresh order bit ML or MH, and run what they can of each. An `ili9341` also breaks `command` with `RAMWRC` in Sleep In, and those pixels are not written. An `st7789` also breaks `command` with an `LCMCTRL` that flips the gate scan. The other two have no `LCMCTRL`. Each breaks `pixel_format` as an `st77916` does, `read` with a command that reads it back, which answers nothing, and `scroll` with a `VSCRSADD` that would move the picture. Each also has rules `timing` and `bus`. [netlist.md](netlist.md#st7789) describes the shared rules, and [ILI9341](netlist.md#ili9341) and [GC9A01](netlist.md#gc9a01) where a row differs. An `ssd1306` breaks `command` with a command the datasheet does not list, addressing mode 3, a multiplex ratio below 15, or a control byte with any of its low six bits set, and also has rules `scroll` and `read`, which [netlist.md](netlist.md#ssd1306) describes. An `sh1106` breaks `command` with a command its sheet does not list, such as an SSD1306's `21h`, `22h` or a scroll command, but for `20h`, `8Dh` and `2Eh`, which stock libraries send and which pass quietly, a byte after `ADh` other than `8Ah` or `8Bh`, a data byte at a column past 131, or a control byte with any of its low six bits set, and also has rule `read`, which [netlist.md](netlist.md#sh1106) describes. A `cst816` has one more. Rule `sda_while_scl_high` means an `SDA` change came due while `SCL` was high, so the target left `SDA` where it was and went idle. A release it refused waits for the next `SCL` fall. A release while the part is in reset is not this rule. [engine.md](engine.md#i2c-targets) describes the hold. A `ws2812` has one more. Rule `bit` means a high, or a low after a high that was in a window, fell outside the chain's bit times, so that bit was dropped. [engine.md](engine.md#records) has the windows. A `dht22` has one more. Rule `interval` means a start came inside the sensor's 2 s warm-up, or within 2 s of the last start it answered, so the sensor did not answer it. [netlist.md](netlist.md#dht22) has the times.
 
 | `rule` | What broke |
 | --- | --- |
@@ -501,9 +370,9 @@ The message for a dropped transfer is `{part} dropped a transfer that broke rule
 | `config_in_normal` | A `bmp280` or `bme280` ignored a write to `config` (0xF5) that would change it while `ctrl_meas` was in normal mode (BST-BMP280-DS001 §4.3.5, BST-BME280-DS001 §5.4.6). The message cites the BMP280 sheet on both. Write sleep mode to `ctrl_meas` (0xF4) before `config`. A write that leaves `config` unchanged, or a write in sleep or forced mode, stays silent. The time is the first such write. |
 | `supply` | An `sg90` supply was at least 3.0 V and below 4.5 V. The shaft keeps moving. Below 4.8 V the speed is the 4.8 V figure times the supply over 4.8 V. 4.5 V is the low end of the range the Nano's 5 V pin can read, so a pin in that range does not warn. Below 3.0 V the shaft does not follow and the draw is none, and a supply that returns above 3.0 V follows the next pulse. The part reports the first sample in the slow range. A supply pulled under 3.0 V by the moving draw is `supply_sag` instead. |
 | `supply_sag` | An `sg90` tried to move and the supply under that moving draw was under 3.0 V. The shaft holds. The message says the supply sags under the servo's moving draw. The draw is the 5 mA hold once the rail has recovered, so a read does not sit on the collapsed current for a solver step. A supply that stays under 3.0 V with the moving draw already dropped draws none and does not raise this rule. A real SG90 browns out and jitters there, because its controller resets. The model holds the shaft instead of buzzing. |
-| `scroll` | An `ssd1306` took a scroll command, `26h`, `27h`, `29h`, `2Ah`, `2Fh` or `A3h`, which it does not run. Its message is `{part} did not run a scroll command, breaking rule scroll at {t_ps} ps, the first time`. |
-| `read` | A master read from an `ssd1306` or an `sh1106`, which has no status byte here. It answers 0xFF bytes. Its message is `{part} answered a read with 0xFF bytes, breaking rule read at {t_ps} ps, the first time`. |
-| `timing` | An `st7789`, an `ili9341` or a `gc9a01` took a command inside a wait its sheet sets. On an `st7789` that is within 5 ms of a reset ending, of `SWRESET`, `SLPIN` or `SLPOUT`, an `SLPOUT` within 120 ms of a reset ending or of `SWRESET` in sleep, or an `SLPIN` or `SWRESET` within 120 ms of `SLPOUT`. An `ili9341` uses the same 5 ms and 120 ms, and the 120 ms after `SWRESET` applies when that reset was sent while awake. A `gc9a01` has the 5 ms and 120 ms on `SLPIN` and `SLPOUT` only, not after power-on or `RST` rising, and `01h` is not a reset. The command still runs. Its time is the end of the transaction that carried it, and its message is `{part} ran a command that came inside a wait its datasheet sets, earlier than the sheet allows, breaking rule timing at {t_ps} ps, the first time`. |
+| `scroll` | An `ssd1306` took a scroll command, `26h`, `27h`, `29h`, `2Ah`, `2Fh` or `A3h`, which it does not run. |
+| `read` | A master read from an `ssd1306` or an `sh1106`, which has no status byte here. It answers 0xFF bytes. |
+| `timing` | An `st7789`, an `ili9341` or a `gc9a01` took a command inside a wait its sheet sets. On an `st7789` that is within 5 ms of a reset ending, of `SWRESET`, `SLPIN` or `SLPOUT`, an `SLPOUT` within 120 ms of a reset ending or of `SWRESET` in sleep, or an `SLPIN` or `SWRESET` within 120 ms of `SLPOUT`. An `ili9341` uses the same 5 ms and 120 ms, and the 120 ms after `SWRESET` applies when that reset was sent while awake. A `gc9a01` has the 5 ms and 120 ms on `SLPIN` and `SLPOUT` only, not after power-on or `RST` rising, and `01h` is not a reset. The command still runs. |
 | `bus` | An `st7789`, an `ili9341` or a `gc9a01` took a transaction it cannot read on 4-wire SPI: a phase or data on more than one lane, or phases that are not whole bytes, as 9-bit SPI's are. It drops the transaction. Or it was clocked on its pins with no record, eight `SCLK` rises while `CS` reads low, powered and out of reset, as a bit-banged byte is. It reads no byte from pin edges, so it shows nothing of them. |
 | `bus_width` | An `hd44780_i2c` received an 8-bit command or a function set selecting the 8-bit bus (`DL = 1`), which the PCF8574 backpack cannot drive. |
 | `font` | An `hd44780_i2c` or `hd44780` received a function set selecting one line of the 5x10 font (`N = 0`, `F = 1`), which is not supported on a 16x2 glass. With two lines `F` is don't care. |
@@ -512,10 +381,10 @@ The message for a dropped transfer is `{part} dropped a transfer that broke rule
 | `setup` | An `hd44780` `RS` or `RW` moved less than `tAS` before `E` rose, 40 ns or 60 ns, or a write's data less than `tDSW` before `E` fell, 80 ns or 195 ns. The cycle still runs. |
 | `hold` | An `hd44780` `RS` or `RW` moved less than `tAH` after `E` fell or while `E` was high, 10 ns or 20 ns, or a write's data less than `tH` after `E` fell, 10 ns. The cycle still runs. |
 | `contrast` | An `hd44780` had its display on with `VDD - V0` under its `lcd_voltage`, so its glass shows no characters. Its time is the first such moment. |
-| `parasite_power` | A `ds18b20` saw a 1-Wire reset with `VDD` at or below 0.1 V over `GND`. It does not answer, since parasite power is not modelled. Its message is `{part} saw a 1-Wire reset with VDD at or below 0.1 V and did not answer; parasite power is not modelled, breaking rule parasite_power at {t_ps} ps, the first time`. |
-| `converting` | A `ds18b20` took Read Scratchpad during a temperature conversion and answered the last finished reading. The conversion runs on. Its message is `{part} answered Read Scratchpad with stale data while a temperature conversion was in progress, breaking rule converting at {t_ps} ps, the first time`. |
-| `fifo` | An `mpu6050` took a register access that turns on or reads its FIFO: a write of `FIFO_EN` in `USER_CTRL` or of any bit of the `FIFO_EN` register, or a write or read of `FIFO_R_W`. The FIFO is not modelled and stays empty. Its message is `{part} took a register access that turns on or reads its FIFO, which is not modelled; read the data registers from 0x3B instead, breaking rule fifo at {t_ps} ps, the first time`. |
-| `dmp` | An `mpu6050` took a register access that turns on, loads or reads its digital motion processor: a write that sets bit 7 of `USER_CTRL`, the DMP's enable, or a write or read of the DMP's memory registers 0x6D to 0x70. The DMP is not modelled. Its message is `{part} took a register access that turns on, loads or reads its digital motion processor, which is not modelled; read the data registers from 0x3B instead, breaking rule dmp at {t_ps} ps, the first time`. |
+| `parasite_power` | A `ds18b20` saw a 1-Wire reset with `VDD` at or below 0.1 V over `GND`. It does not answer, since parasite power is not modelled. |
+| `converting` | A `ds18b20` took Read Scratchpad during a temperature conversion and answered the last finished reading. The conversion runs on. |
+| `fifo` | An `mpu6050` took a register access that turns on or reads its FIFO: a write of `FIFO_EN` in `USER_CTRL` or of any bit of the `FIFO_EN` register, or a write or read of `FIFO_R_W`. The FIFO is not modelled and stays empty. |
+| `dmp` | An `mpu6050` took a register access that turns on, loads or reads its digital motion processor: a write that sets bit 7 of `USER_CTRL`, the DMP's enable, or a write or read of the DMP's memory registers 0x6D to 0x70. The DMP is not modelled. |
 | `aux_i2c` | An `mpu6050` took a write that sets `I2C_MST_EN` in `USER_CTRL` or `I2C_BYPASS_EN` in `INT_PIN_CFG`. The auxiliary I2C bus is not modelled. |
 | `interrupt` | An `mpu6050` took a write that sets a bit of `INT_ENABLE`, `FSYNC_INT_EN` in `INT_PIN_CFG`, or `EXT_SYNC_SET` in `CONFIG`. The `INT` pin and FSYNC are not modelled, and `INT` stays undriven. |
 | `low_power` | An `mpu6050` took a write that sets `CYCLE` with `SLEEP` clear in `PWR_MGMT_1`, or any bit of `PWR_MGMT_2`. Low-power cycling and axis standby are not modelled, and every axis keeps sampling. |
@@ -524,27 +393,35 @@ The message for a dropped transfer is `{part} dropped a transfer that broke rule
 | `init_wait` | An `hd44780_i2c` or `hd44780` received a command or data write after its internal reset's busy time and before its power-on reset wait elapsed, 15 ms after `VCC` reaches 4.5 V (Figs. 23–24). The controller runs the write, and the message says it ran early. Its time is the first such `E` falling edge. |
 | `low_supply` | An `hd44780` started a bus cycle, an `E` rise, with `V(VDD) - V(VSS)` under its `operating_voltage`, the module's minimum operating supply, and at or above the controller's 2.7 V. The cycle still runs as the controller runs at that supply. Its time is the first such rise. |
 | `input_level` | A `max7219` driven logic input (`DIN`, `CLK`, or `LOAD`) stayed between its `VIL` (0.8 V) and `VIH` (3.5 V) thresholds longer than a normal edge transition (500 ns) while powered, where the datasheet does not guarantee the logic level (for example, 3.3 V logic driving a 5 V MAX7219 without a level shifter). Undriven high-Z pins during MCU boot are not flagged. |
-| `trigger_width` | An `hc_sr04` saw a `TRIG` high pulse shorter than its 10 us minimum and ignored it. Its message is `{part} ignored a TRIG pulse shorter than 10 us, breaking rule trigger_width at {t_ps} ps, the first time`. |
+| `trigger_width` | An `hc_sr04` saw a `TRIG` high pulse shorter than its 10 us minimum and ignored it. |
 
 ## chip.link_miswired
 
-Severity `warning`. Refs are the chip that dropped a transaction. `t_ps` is the end of the first transaction it dropped.
+Severity `warning`. `data` holds `sender`.
 
-The message is `{part} dropped an SPI transaction from #{sender} whose data lanes are not on its own data pins at {t_ps} ps, the first time`.
+A chip whose CS and SCLK sit on `sender`'s nets dropped an SPI transaction whose data lanes are not on its own data pins, first at `at`.
+
+Refs are the chip that dropped a transaction. `t_ps` is the end of the first transaction it dropped.
 
 `data` holds `sender`, the part name of the chip that sent it. A transaction goes to every chip whose `CS` and `SCLK` are on the sender's. A lane it uses, up to the most lanes any of its phases or its data take, must be on the receiver's pin of the same number, `D0` to `D3`. Otherwise the receiver drops it, and the run reports the first such drop once per part.
 
 ## chip.link_unsupported
 
-Severity `error`. Refs are the sender's pin, then the pin on the record's line that does not take that record kind. `t_ps` is the end of the first such record, or the run's stop for a record of any kind still in flight there, such as an SPI transfer the stop cuts. It ends the run, and no part takes that record.
+Severity `error`. `data` holds `kind` and `peripheral`.
 
-The message depends on `kind`. For `spi`, it is `{pin} sent an SPI record from {peripheral} at {t_ps} ps, but its net reaches {other}, which does not take SPI records there; the model sends {peripheral} output as records rather than pin edges and runs hardware SPI only into parts that take SPI directly, so use shiftOut or bit-banged SPI instead`. For `pulses`, it is `{pin} sent a pulse record from {peripheral} at {t_ps} ps, but its net reaches {other}, which does not take pulse records there; the model sends {peripheral} output as records rather than pin edges, so the data line may carry only resistors between the pin and the pixel's data input`.
+A chip's `peripheral` sent a `kind` record on `pin`, whose net also reaches `other`, which does not take that record kind on that pin. It ends the run.
+
+Refs are the sender's pin, then the pin on the record's line that does not take that record kind. `t_ps` is the end of the first such record, or the run's stop for a record of any kind still in flight there, such as an SPI transfer the stop cuts. It ends the run, and no part takes that record.
 
 `data` holds `kind` (`"spi"` or `"pulses"`) and `peripheral`, the peripheral that sent the record. A `Pulses` or `Spi` record carries no pin edges. Its line is the net of the sender's pin and every net that net reaches through resistors, stopping at ground and fixed supply rails. The line may hold only the sender's pin, parts that take that record kind on that pin, and resistors, so a series resistor and a pull-up or pull-down are fine. On an SPI line, an LED fed through a resistor whose net holds nothing else, back to the sender's own supply or ground, reads nothing and is fine too. Any other element on it, such as a capacitor, a transistor, a level shifter, another chip input that reads pin edges, such as a 74HC595 or a MAX7219, or another GPIO pin, stops the run at the first record. MISO on a transaction that reads is driven by the target, so its net may hold only the two pins and pulls to a fixed rail. `Duty` records also drive pin edges and do not raise this diagnostic.
 
 ## chip.link_levels
 
-Severity `warning`. Refs are the sender's pin, the taker's pin, then `#net.<name>`, the taker's net. `t_ps` is the end of the first record that breaks the limit. The run goes on. It warns once per net and level: the first record whose high, or whose low, breaks a taker's limit on that net warns, and later ones on that net and level do not.
+Severity `warning`. `data` holds `kind`, `level`, `limit`, `limit_volts`, `peripheral` and `volts`.
+
+A chip's `peripheral` sent a `kind` record on `pin`, but the level it reaches `other` with on `net`, through the resistors on the line, breaks that input's `limit`. An input that would not read the level as sent, past its VIH or VIL, does not take the record, as the part ignores data it cannot read. One past its rating still takes it while it is powered. The run goes on. Once per net and level, at the first such record.
+
+Refs are the sender's pin, the taker's pin, then `#net.<name>`, the taker's net. `t_ps` is the end of the first record that breaks the limit. The run goes on. It warns once per net and level: the first record whose high, or whose low, breaks a taker's limit on that net warns, and later ones on that net and level do not.
 
 A record that passes `chip.link_unsupported`, and every `Duty` record, is held to the levels it implies. The engine solves the record's line twice, once with the sender's pin driving high through its output stage and once driving low, with every resistor on the line and each fixed rail at its voltage at `t_ps`. Each taker on the line should read the high above its VIH and the low at or under its VIL, both fractions of its own supply as its part gives them, and neither should pass its input rating, when the part rates one. A taker whose supply is under what it reads at reads nothing, so only its rating applies. What it reads at is its model's own powered state. A `ws2812` with a `min_supply` powers up at it and down only under 0.9 of it, so a pixel that powered up at 3.3 V and sagged to 2.85 V still reads with a `min_supply` of 3.0 V, and one that started at 2.85 V does not. An `sg90` follows no pulse under its own 3.0 V floor, read on each landing's supply. A model with neither reads at the `ratings.supply_min` its part gives, and with no rating at any supply over its ground.
 
@@ -552,21 +429,17 @@ A taker that would not read a level as sent, past its VIH or VIL, does not take 
 
 A `Duty` record drives the pin's edges too, so its line holds anything, but it is held to the levels it carries: a duty of 0 has no high, and a full duty no low. Its line is found as a pulse record's is, so a `BLK` behind a series resistor takes it, and parts other than resistors on the line are left out of the solve. A taker that would not read a level the duty carries, or whose supply is under what it reads at, does not take it, and keeps the duty it had. So a 50% duty on a `BLK` held under its VIH by a pull-down never reads high there: it warns once, and the panel keeps its last brightness, none if it had none, as its backlight stays dark. A duty of 0 on the same line has no high to hold under, so the panel takes it.
 
-The message is `{pin} sent {record} from {peripheral} at {t_ps} ps, but {other} on {net} sees its {level} at {volts} V, {limit}, {then}; warned once per net and level`. `{record}` is `a pulse record`, `an SPI record` or `a duty record`. `{limit}` is `at or under the {limit_volts} V it reads as high`, `over the {limit_volts} V it reads as low`, `over the {limit_volts} V its input rating takes` or `under the {limit_volts} V its input rating takes`. `{then}` is `so it ignores the data, as the part ignores a level it cannot read` after a VIH or VIL limit and `so the input may be damaged; it still takes the data while it is powered` after a rating, with `the duty` for `the data` on a duty record.
-
 `data` holds `kind` (`"spi"`, `"pulses"` or `"duty"`), `peripheral`, `level` (`"high"` or `"low"`), `volts`, the level at the taker over its ground, `limit` (`"vih"`, `"vil"`, `"max"` or `"min"`), and `limit_volts`, the limit over the taker's ground, each volt value to 3 significant digits. A 10 ohm pull-down on an ESP32-S3 DevKitC-1's GPIO38 holds the RMT's high near 1.25 V, under its LED's VIH of 2.31 V at 3.3 V, so the first colour warns here and the LED never latches.
 
 ## chip.floating_input
 
-Severity `warning`. Refs are the chip's pin, then `#net.<name>`, the pin's net. `t_ps` is the first accepted step that found it.
+Severity `warning`. `data` is `{}`.
 
-The message is:
+`pin` floats at `at`: it is an input with its pull-up off, no DC path joins `net` to a supply or to ground but the chip's own leakage, and its firmware has taken in its level since it last became such an input, alone or with the rest of its port. Once per pin.
 
-```text
-{pin} floats on {net} at {t_ps} ps, and the firmware has taken in its level since the pin last became an input with its pull-up off, alone or with the rest of its port: there is no DC path to a supply or to ground, and a capacitor does not hold the pin's level, so the level is whatever leakage and noise leave; add a pull-up or a pull-down resistor, or turn the pin's pull-up on
-```
+Refs are the chip's pin, then `#net.<name>`, the pin's net. `t_ps` is the first accepted step that found it.
 
-`data` is `{}`. The run reports each pin once, at the first accepted step where all three hold:
+The run reports each pin once, at the first accepted step where all three hold:
 
 - The pin's drive is off: an input with its pull-up off, and with no pull-down.
 - Its firmware has read the pin at or before that step, since its drive last turned off. A read while the pin drives or pulls up takes in a level the chip holds, so it does not count, and neither does a read from before the pull-up last came and went. An ATmega328P counts a read of a pin when an instruction loads its port's `PINx` while the pin's drive is off and its digital input is on, and for as long as an enabled `INTn` or pin-change interrupt watches it with its drive off. A pin whose digital input is off, `PC6` while it is `RESET` or a pin `DIDR0` turns off, is not read. A chip on the [contract](mcu.md) that says nothing reads no pin, so the check covers the ATmega328P alone. The engine asks the copy of the core it runs ahead, which has always reached the step, since a landing commits only a core that stops there. That copy is past no change of its drive but the one at its stop, so while the committed drive is off at the step, the copy's stretch with the drive off is the one that holds the step.
@@ -578,26 +451,50 @@ A static check cannot tell this: a sketch sets `INPUT` or `INPUT_PULLUP` as it r
 
 ## chip.unsupported_instruction
 
-Severity `error`. Refs are the chip. `t_ps` is the time the core reached the instruction. It ends the run.
+Severity `error`. `data` holds `op`, `pc`, `reason` and `symbol`.
 
-The message is `{part} reached {what} at {pc}, which the model does not run, at {t_ps} ps`, with ` in {symbol}` after the PC when the firmware has a symbol at or below it.
+A chip's core reached `op` at `pc`, which the model does not run there. `reason` says what is missing. It ends the run.
 
-`data` holds `op`, `pc`, `reason` and `symbol`. `op` is the op's name. `pc` is its address. `symbol` is the ELF symbol at or below the PC, written `name+0x1c` past its start, or `null`. When the APP CPU ran the code, the message has ` on the APP CPU` after the PC and its symbol, and `data` also holds `core`, `"app"`. Every `esp32s3` diagnostic with a `pc` writes the core this way. `reason` is one of these.
+Refs are the chip. `t_ps` is the time the core reached the instruction. It ends the run.
+
+`op` is the op's name. `pc` is its address. `symbol` is the ELF symbol at or below the PC, written `name+0x1c` past its start, or `null`. When the APP CPU ran the code, `data` also holds `core`, `"app"`. Every `esp32s3` diagnostic with a `pc` writes the core this way. `reason` is one of these.
 
 - `op`: the core does not model the op.
 - `unaligned`: the op is an `l32ai`, an `s32ri` or an `s32c1i` at an address that is not a multiple of 4, or another load or store whose access is unaligned and one of whose parts faults.
 - `litbase`: an `l32r` while `LITBASE` is enabled.
 - `loop_end`: the op is the last of a zero-overhead loop and loops back, and it is a call, `isync`, `waiti` or `rsr.lcount`, which the ISA rules out there.
 
-On an `atmega328p`, `op` is `unknown` (a flash word that decodes to no instruction) or `spm` (an `SPM` instruction executed from the Boot Loader Flash section), and `reason` is `op`. For `unknown`, the message reads `a word that decodes to no instruction` for `{what}`. `pc` is the word's byte address. An erased flash is all `0xFFFF` words, so a firmware that runs off its end stops at the first one.
+On an `atmega328p`, `op` is `unknown` (a flash word that decodes to no instruction) or `spm` (an `SPM` instruction executed from the Boot Loader Flash section), and `reason` is `op`. `pc` is the word's byte address. An erased flash is all `0xFFFF` words, so a firmware that runs off its end stops at the first one.
+
+## chip.unmapped_fetch
+
+Severity `error`. `data` holds `pc` and `symbol`.
+
+A chip's core fetched code at `pc`, where the model maps no memory. It ends the run.
+
+Refs are the chip. `t_ps` is the time of the fetch. It ends the run.
+
+`data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. An `esp32s3` fetches only from its instruction-bus SRAM window, as [esp32s3.md](esp32s3.md#what-it-models) says.
+
+## chip.halted
+
+Severity `error`. `data` holds `pc` and `symbol`.
+
+A chip's core reached a jump to itself at `pc` that nothing can take it out of: every enabled interrupt at or below the core's level, no source on the NMI, and no watchdog running. It ends the run.
+
+Refs are the chip. `t_ps` is the time the core reached the jump. With both cores started, it is the time the last core that could run stopped. It ends the run.
+
+`data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. The core reached a `j` to its own address while every interrupt `INTENABLE` enabled was at or below the current interrupt level, `PS.INTLEVEL` or `EXCMLEVEL` while `PS.EXCM` is set, the interrupt matrix mapped no source to that core's CPU interrupt 14, the non-maskable one, and no watchdog ran. ESP-IDF's panic handler ends in such a loop when the app is built to print and halt, so a panic there ends the run with this error. A bare-metal program that ends in such a loop does too.
 
 ## chip.unsupported_setting
 
-Severity `error`. Refs are the chip. `t_ps` is the time of the store that started the transfer or set the setting. It ends the run.
+Severity `error`. `data` holds `pc`, `peripheral`, `setting` and `symbol`.
 
-The message is `{part} started a {peripheral} transfer with setting {setting} at {pc}, which the model does not run, at {t_ps} ps` for a transfer, `{part} enabled a {peripheral} interrupt at {pc}, which the model never raises, at {t_ps} ps` for an interrupt, `{part} set {peripheral} {setting} at {pc}, which the model does not run, at {t_ps} ps` for a register setting, with `; ESP-IDF sets GDMA's reset when it restarts or panics, so the console holds any panic text` after `does not run` for `GDMA` `reset_while_sending`, and `{part} put the chip to sleep at {pc}, which the model does not run, at {t_ps} ps` for sleep, each with ` in {symbol}` after the PC when the firmware has a symbol at or below it.
+A chip's firmware started a `peripheral` transfer from the store at `pc` with `setting`, or set `setting` on `peripheral` there, which the model does not run. It ends the run.
 
-`data` holds `peripheral`, `pc`, `setting` and `symbol`. `pc` is the address of the store, and `symbol` is written as `chip.unsupported_instruction` writes it. For a transfer, `peripheral` is `SPI2` or `SPI3`, and `setting` is the first of these the registers held when the store wrote `SPI_USR`: `slave`, `dma`, `dma_link`, `dma_descriptor`, `dma_external`, `dma_permission`, `dma_block_size`, `dma_length`, `lsb_first`, `qpi`, `octal`, `dtr`, `dummy`, `read`, `high_part`, `three_line`, `full_duplex`, `clock_mode`, `cs_disabled`, `data_length`, `clock_off` or `unsynced`. `setting` is `interrupt` when the store set an interrupt enable bit of a source the model never raises, with `peripheral` `SPI2`, `SPI3`, `GDMA`, `TIMG0`, `TIMG1`, `USB_SERIAL_JTAG`, `SHA`, `AES`, `RSA`, `LEDC`, `MCPWM0`, `MCPWM1`, `PCNT`, `RMT`, `UART0`, `UART1` or `UART2`, or with `peripheral` `SENS` when the store set `RTC_CNTL_SARADC1_INT_ENA`, `RTC_CNTL_TSENS_INT_ENA` or `RTC_CNTL_SARADC2_INT_ENA`, bits 11, 12 and 14 of `RTC_CNTL_INT_ENA_RTC_REG`. It is `sleep`, with `peripheral` `RTC_CNTL`, when the store set `RTC_CNTL_SLEEP_EN`. These register settings end the run too:
+Refs are the chip. `t_ps` is the time of the store that started the transfer or set the setting. It ends the run.
+
+`pc` is the address of the store, and `symbol` is written as `chip.unsupported_instruction` writes it. For a transfer, `peripheral` is `SPI2` or `SPI3`, and `setting` is the first of these the registers held when the store wrote `SPI_USR`: `slave`, `dma`, `dma_link`, `dma_descriptor`, `dma_external`, `dma_permission`, `dma_block_size`, `dma_length`, `lsb_first`, `qpi`, `octal`, `dtr`, `dummy`, `read`, `high_part`, `three_line`, `full_duplex`, `clock_mode`, `cs_disabled`, `data_length`, `clock_off` or `unsynced`. `setting` is `interrupt` when the store set an interrupt enable bit of a source the model never raises, with `peripheral` `SPI2`, `SPI3`, `GDMA`, `TIMG0`, `TIMG1`, `USB_SERIAL_JTAG`, `SHA`, `AES`, `RSA`, `LEDC`, `MCPWM0`, `MCPWM1`, `PCNT`, `RMT`, `UART0`, `UART1` or `UART2`, or with `peripheral` `SENS` when the store set `RTC_CNTL_SARADC1_INT_ENA`, `RTC_CNTL_TSENS_INT_ENA` or `RTC_CNTL_SARADC2_INT_ENA`, bits 11, 12 and 14 of `RTC_CNTL_INT_ENA_RTC_REG`. It is `sleep`, with `peripheral` `RTC_CNTL`, when the store set `RTC_CNTL_SLEEP_EN`. These register settings end the run too:
 
 - `auto_wait_idle`, `auto_suspend`, `suspend` and `interrupt`, with `peripheral` `SPI1`: the store set `SPI_MEM_WAITI_EN` in `SPI_MEM_FLASH_WAITI_CTRL_REG`, `SPI_MEM_FLASH_PES_EN` in `SPI_MEM_FLASH_SUS_CTRL_REG`, a suspend or resume bit in `SPI_MEM_FLASH_SUS_CMD_REG`, or any bit in `SPI_MEM_INT_ENA_REG`.
 - `memory_copy`, `write_back` and `restart`, with `peripheral` `GDMA`: the store set `GDMA_MEM_TRANS_EN`, `GDMA_OUT_AUTO_WRBACK`, `GDMA_INLINK_RESTART` or `GDMA_OUTLINK_RESTART`.
@@ -614,7 +511,7 @@ The message is `{part} started a {peripheral} transfer with setting {setting} at
 - `clock_off` and `held_in_reset`, with `peripheral` `SPI2`, `SPI3`, `LEDC`, `MCPWM0`, `MCPWM1`, `GDMA`, `SHA`, `AES`, `RSA`, `I2C0`, `I2C1`, `RMT` or `PCNT`: a load or a store reached that peripheral, or `RMTMEM` for `RMT`, while its clock gate was clear, or while a reset bit held it. `pc` is that access's.
 - `channel`, `dma`, `sync`, `rx`, `stop_while_sending` and `start_while_sending`, with `peripheral` `RMT`: a store to `CHnCONF0` for n from 1 to 3 sets `TX_START` or `IDLE_OUT_EN`, a store to `CHnCONF0` for n from 0 to 3 sets `DMA_ACCESS_EN`, a store sets `TX_SIM_EN`, a store to `CHmCONF1` for m from 4 to 7 sets `RX_EN`, or a store sets `TX_STOP` or `TX_START` on channel 0 while it sends. `TX_STOP` is named before `TX_START`.
 - `fifo`, `power_down`, `clock_source`, `sclk_active`, `fractional_divider`, `mem_size`, `carrier`, `loop`, `no_wrap`, `idle_out` and `inverted`, with `peripheral` `RMT`: `TX_START` on channel 0 finds `APB_FIFO_MASK` clear, `MEM_FORCE_PD` set, `SCLK_SEL` other than 1, `SCLK_ACTIVE` clear, `SCLK_DIV_A` other than 0, `MEM_SIZE` other than 1, `CARRIER_EN` set, `TX_CONTI_MODE` set, `MEM_TX_WRAP_EN` clear, `IDLE_OUT_EN` clear, or `OUT_INV_SEL` set on a pad that carries signal 81. A store to `CHnDATA`, offsets `0x00` to `0x1c`, is `fifo` as well. The store writes nothing.
-- `dma_underflow`, with `peripheral` `SPI2` or `SPI3`: a transfer that GDMA sends from PSRAM lost a byte, as a burst landed after the byte should have gone out on the wire, which on the chip raises `SPI_DMA_OUTFIFO_EMPTY_ERR`. The run ends at the transfer's end, which is `t_ps`, and the transfer reaches no part. `pc` is the instruction after the store that started it. The message reads `{part} started a {peripheral} transfer from PSRAM that GDMA fell behind (dma_underflow) at {pc}, which the model does not run, as it does not say what the bus sends after an underflow, at {t_ps} ps`.
+- `dma_underflow`, with `peripheral` `SPI2` or `SPI3`: a transfer that GDMA sends from PSRAM lost a byte, as a burst landed after the byte should have gone out on the wire, which on the chip raises `SPI_DMA_OUTFIFO_EMPTY_ERR`. The run ends at the transfer's end, which is `t_ps`, and the transfer reaches no part. `pc` is the instruction after the store that started it.
 - `clock_change_while_sending`, with `peripheral` `SPI2` or `SPI3`: a store would change the CPU clock's source while that port sends from PSRAM, and it writes nothing.
 - `clock_change_while_sending` and `no_end`, with `peripheral` `RMT`: a store would change the APB rate while channel 0 sends, and it writes nothing, or a transmission reaches 65,536 entries with no end word. For `no_end`, `pc` is the instruction after the store that started the transmission.
 - `app_cpu_without_reset`, with `peripheral` `SYSTEM`: a store made the APP CPU runnable and it has not been reset in this run, so the model cannot know its state. The run ends at a later store to `SYSTEM_CORE_1_CONTROL_0_REG` that does not set `RESETING`, or when 1,000 PRO CPU cycles pass with no reset. `pc` is that store, or the instruction the PRO CPU had reached at the bound, which need not be a store. The 1,000 cycles are the model's bound, not a chip figure. ESP-IDF's `cpu_utility_ll_enable_clock_and_reset_app_cpu` sets `CLKGATE_EN`, clears `RUNSTALL`, then sets and clears `RESETING`, and the APP CPU starts at that clear, as [esp32s3.md](esp32s3.md#the-two-cores) says.
@@ -635,9 +532,9 @@ The message is `{part} started a {peripheral} transfer with setting {setting} at
 - `pin_int_ena`, `pin_int_type` and `pin_wakeup`, with `peripheral` `GPIO`: the store set a `GPIO_PINn` word whose `INT_ENA` enables the NMI or an SDIO interrupt, whose `INT_TYPE` is the reserved 6 or 7, or whose `WAKEUP_ENABLE` is set.
 - `pull_down`, with `peripheral` `IO_MUX`: the store set `FUN_WPD` on a pad with a net, and the part names no `pull_down_resistance`. The model has no resistor to stamp. A pad with no net keeps the bit, because it is never stamped.
 - `clock_off`, with `peripheral` `RNG`: a load reached `WDEV_RND_REG` while `SYSTEM_WIFI_CLK_RNG_EN` was clear. No source says what the register reads then.
-- `download_boot`, with `peripheral` `CHIP_PU`: an ESP32-S3 came out of `CHIP_PU` reset with GPIO0 reading low once its power-on pull-up landed. GPIO0 low is the strap for the ROM's joint download boot (ESP32-S3 Series Datasheet v2.2 Table 3-3), and the model runs only the app in flash. The message is `{part} came out of CHIP_PU reset with GPIO0 low, the strap for download boot, at {pc}, and the model runs only the app in flash, not the ROM's download boot, at {t_ps} ps`. `pc` is the app's entry, where the core stands, and `t_ps` is 2 ps after the release.
+- `download_boot`, with `peripheral` `CHIP_PU`: an ESP32-S3 came out of `CHIP_PU` reset with GPIO0 reading low once its power-on pull-up landed. GPIO0 low is the strap for the ROM's joint download boot (ESP32-S3 Series Datasheet v2.2 Table 3-3), and the model runs only the app in flash. `pc` is the app's entry, where the core stands, and `t_ps` is 2 ps after the release.
 - `phy_sel`, `exchg_pins`, `vref`, `pad_pull`, `pullup_value`, `phy_tx_edge` and `jtag_bridge`, with `peripheral` `USB_SERIAL_JTAG`: a store to `USB_SERIAL_JTAG_CONF0_REG` set `PHY_SEL`, `EXCHG_PINS_OVERRIDE` or `EXCHG_PINS`, `VREF_OVERRIDE`, `VREFH` or `VREFL`, `DP_PULLDOWN`, `DM_PULLUP` or `DM_PULLDOWN`, `PULLUP_VALUE`, `PHY_TX_EDGE_SEL`, or `USB_JTAG_BRIDGE_EN`.
-- `unsimulated`, with `peripheral` the block: a load or a store reached a register no model keeps in a block the model does not simulate, such as `I2S0`, `TWAI`, `USB_WRAP`, `BT` or `RADIO`, as [esp32s3.md](esp32s3.md#unmodeled-registers) lists. The message reads `{part} used {peripheral}, {what}, at {pc}, which the model does not simulate, at {t_ps} ps`, where `{what}` names the block for a maker, such as `an I2S audio port`. `pc` is that access's.
+- `unsimulated`, with `peripheral` the block: a load or a store reached a register no model keeps in a block the model does not simulate, such as `I2S0`, `TWAI`, `USB_WRAP`, `BT` or `RADIO`, as [esp32s3.md](esp32s3.md#unmodeled-registers) lists. `pc` is that access's.
 - `slave_mode`, `push_pull`, `not_routed`, `lsb_first`, `arbitration`, `sample_scl_level`, `clock_off` and `timing`, with `peripheral` `I2C0` or `I2C1`: `I2C_TRANS_START` left `MS_MODE` clear, left `SDA_FORCE_OUT` or `SCL_FORCE_OUT` clear or a routed pad without `PAD_DRIVER`, left signals 89 and 90 (I2C0) or 91 and 92 (I2C1) unrouted both ways, set `TX_LSB_FIRST` or `RX_LSB_FIRST`, set `ARBITRATION_EN`, set `SAMPLE_SCL_LEVEL`, left `SCLK_ACTIVE` clear, or copied a timing whose SDA hold is at least the SCL low period or whose SDA sample is at least `I2C_SCL_HIGH_PERIOD`. `I2C_CLK_EN` is kept and is not this `clock_off`.
 - `rc_fast_clock`, `fractional_divider`, `nonfifo`, `fsm_reset`, `clear_bus`, `power_down` and `int_ena`, with `peripheral` `I2C0` or `I2C1`: the store set `SCLK_SEL`, a nonzero `SCLK_DIV_A` or `SCLK_DIV_B`, `NONFIFO_EN`, `FSM_RST`, `SCL_RST_SLV_EN`, `SCL_PD_EN` or `SDA_PD_EN`, or an `INT_ENA` bit outside the NACK, timeout, transfer-complete, arbitration-lost and end-detect bits.
 - `opcode`, with `peripheral` `I2C0` or `I2C1`: a command is op 0, 5 or 7, or a read or a write whose byte count is 0, or the first command on a bus no END holds is neither a repeated START nor a STOP.
@@ -656,7 +553,7 @@ The access writes nothing, apart from an `app_cpu_without_reset` or `pro_cpu_sta
 
 An `atmega328p` ends the run on these, each a firmware store unless it says otherwise. `pc` is the instruction's byte address. The store completes, and nothing the chip does after it shows. [avr.md](avr.md#not-yet-modelled) gives each one's datasheet reason.
 
-- `aco_read`, with `peripheral` `AC`: a load of `ACSR` while `ACD` is clear. The message reads `read the AC output while the comparator is on` and ends `which the model works out from the logic level on each input pin, not its voltage`. A store that sets `ACD` within 1024 CPU cycles of the load shows it was `ACSR |= _BV(ACD)`, and clears it. A second load, a store that leaves `ACD` clear, or the 1024 cycles passing end the run at the load. The 1024 cycles are the model's bound, not a chip figure.
+- `aco_read`, with `peripheral` `AC`: a load of `ACSR` while `ACD` is clear. A store that sets `ACD` within 1024 CPU cycles of the load shows it was `ACSR |= _BV(ACD)`, and clears it. A second load, a store that leaves `ACD` clear, or the 1024 cycles passing end the run at the load. The 1024 cycles are the model's bound, not a chip figure.
 - `ACIE`, `ACIC` and `ACBG`, with `peripheral` `AC`: the store left `ACD` clear and set that bit.
 - `ADTS`, with `peripheral` `ADC`: the store wrote `ADTS` 001, the comparator trigger, while `ACD` was clear.
 - `REFS` and `MUX`, with `peripheral` `ADC`: the store wrote `REFS` 10, or `MUX` 1001 to 1101.
@@ -665,128 +562,132 @@ An `atmega328p` ends the run on these, each a firmware store unless it says othe
 - `AS2` and `EXCLK`, with `peripheral` `TC2`: the store set that bit of `ASSR`.
 - `synchronous`, `UMSEL` and `UPM`, with `peripheral` `USART0`: the store wrote `UMSEL0` 01 or 10, or `UPM0` 01, to `UCSR0C`.
 - `slave`, with `peripheral` `TWI`: a store to `TWAR`, or a store setting a nonzero bit 7:1 mask in `TWAMR`, while `TWCR` holds `TWEN` and `TWEA`, or a store to `TWCR` setting both after such a store since the last reset.
-- `sleep`, with `peripheral` `CPU`: a `SLEEP` with `SE` set in `SM` 100 or 101. The message reads `put the chip to sleep in a reserved sleep mode`, and `pc` is the `SLEEP`'s.
-- `unsimulated`, with `peripheral` `Optiboot`: either a byte reached USART0 while Optiboot waited for an upload after a reset from `RESET`, on a part that names `"bootloader": "optiboot"` with `BOOTRST` programmed (`pc` is `getch`, `0x00007fa6`, and `t_ps` is the poll that found `RXC0` set), or the sketch jumped or called into Optiboot's unloaded boot section (`0x7E00` to `0x7FFF`, such as `do_spm` at `0x7FFC`), where `pc` is the fetched boot-section word and `{what}` is `its boot-section code (such as do_spm)`. Neither is a store.
-
-## chip.halted
-
-Severity `error`. Refs are the chip. `t_ps` is the time the core reached the jump. With both cores started, it is the time the last core that could run stopped. It ends the run.
-
-The message is `{part} halted at {pc}, a jump to itself that no interrupt or watchdog can leave, at {t_ps} ps`, with ` in {symbol}` after the PC when the firmware has a symbol at or below it.
-
-`data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. The core reached a `j` to its own address while every interrupt `INTENABLE` enabled was at or below the current interrupt level, `PS.INTLEVEL` or `EXCMLEVEL` while `PS.EXCM` is set, the interrupt matrix mapped no source to that core's CPU interrupt 14, the non-maskable one, and no watchdog ran. ESP-IDF's panic handler ends in such a loop when the app is built to print and halt, so a panic there ends the run with this error. A bare-metal program that ends in such a loop does too.
-
-## chip.unmapped_fetch
-
-Severity `error`. Refs are the chip. `t_ps` is the time of the fetch. It ends the run.
-
-The message is `{part} fetched code at {pc}, where the model maps no memory, at {t_ps} ps`, with ` in {symbol}` after the PC when the firmware has a symbol at or below it.
-
-`data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. An `esp32s3` fetches only from its instruction-bus SRAM window, as [esp32s3.md](esp32s3.md#what-it-models) says.
+- `sleep`, with `peripheral` `CPU`: a `SLEEP` with `SE` set in `SM` 100 or 101.
+- `unsimulated`, with `peripheral` `Optiboot`: either a byte reached USART0 while Optiboot waited for an upload after a reset from `RESET`, on a part that names `"bootloader": "optiboot"` with `BOOTRST` programmed (`pc` is `getch`, `0x00007fa6`, and `t_ps` is the poll that found `RXC0` set), or the sketch jumped or called into Optiboot's unloaded boot section (`0x7E00` to `0x7FFF`, such as `do_spm` at `0x7FFC`), where `pc` is the fetched boot-section word. Neither is a store.
 
 ## chip.watchdog
 
-Severity `error`. Refs are the chip. `t_ps` is the time the watchdog's stage ran out. It ends the run.
+Severity `error`. `data` holds `reset`, `stage` and `watchdog`.
 
-The message is `{part} {watchdog} watchdog's stage {stage} ran out and reset the {reset} at {t_ps} ps; the firmware neither fed nor disabled it`.
+A stage of a chip's watchdog ran out and reset `reset`, the CPU, the system or the RTC domain. It ends the run.
+
+Refs are the chip. `t_ps` is the time the watchdog's stage ran out. It ends the run.
 
 `data` holds `watchdog`, which is `RTC`, `timer group 0` or `timer group 1`, `stage`, 0 to 3, and `reset`, which is `CPU`, `system` or `RTC domain`. [esp32s3.md](esp32s3.md#what-it-models) says when each runs and what each stage does.
 
 ## chip.efuse_program
 
-Severity `error`. Refs are the chip. `t_ps` is the time of the store. It ends the run.
+Severity `error`. `data` holds `pc` and `symbol`.
 
-The message is `{part} started an eFuse program command at {pc}, which would burn eFuses, at {t_ps} ps`, with ` in {symbol}` after the PC when the firmware has a symbol at or below it.
+A chip's firmware started an eFuse program command from the store at `pc`, which would burn eFuses. It ends the run.
+
+Refs are the chip. `t_ps` is the time of the store. It ends the run.
 
 `data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. The store wrote `EFUSE_PGM_CMD` to `EFUSE_CMD_REG`. The model never burns its eFuses, and the store writes nothing.
 
 ## chip.flash_command
 
-Severity `error`. Refs are the chip. `t_ps` is the time of the store. It ends the run.
+Severity `error`. `data` holds `command`, `pc`, `reason` and `symbol`.
 
-The message is `{part} {what} at {pc}, {why}, at {t_ps} ps`, with ` in {symbol}` after the PC when the firmware has a symbol at or below it. `{what}` and `{why}` follow `reason`, and a command prints as `command 0x20`.
+A chip's firmware sent its flash `command` from the store at `pc`, which the model refuses for `reason`. `command` is `None` when no one command byte went. It ends the run.
 
-`data` holds `command`, `pc`, `reason` and `symbol`. `command` is the command byte SPI1 sent, or `null` when no one byte went. `pc` and `symbol` are as `chip.unsupported_instruction` writes them. The store writes no status bit and no flash byte. `reason` is one of these.
+Refs are the chip. `t_ps` is the time of the store. It ends the run.
 
-- `unsupported`: a command the model does not know. The message reads `sent the flash command 0xb9`, `which the model does not run`.
-- `status_write`: the fixed `WRSR`, or a user `0x01`, `0x31` or `0x11`, with or without `WREN`. A status write can set the flash's protect and one-time lock bits. The message reads `sent the flash the status write command 0x01`, `which could lock the flash`.
+`command` is the command byte SPI1 sent, or `null` when no one byte went. `pc` and `symbol` are as `chip.unsupported_instruction` writes them. The store writes no status bit and no flash byte. `reason` is one of these.
+
+- `unsupported`: a command the model does not know.
+- `status_write`: the fixed `WRSR`, or a user `0x01`, `0x31` or `0x11`, with or without `WREN`. A status write can set the flash's protect and one-time lock bits.
 - `no_command_phase`: a user command with no command phase, or a write that sets only `SPI_MEM_FLASH_PE`. `command` is `null`.
 - `start_bits`: one write of `SPI_MEM_CMD_REG` that starts more than one command, such as `WREN` with a sector erase. None of them runs. `command` is `null`.
-- `past_end`: a read, page program or erase that reaches past the flash's end. A chip with no flash refuses every read, program and erase. The message reads `sent the flash command 0x03`, `which reaches past the flash's end`.
+- `past_end`: a read, page program or erase that reaches past the flash's end. A chip with no flash refuses every read, program and erase.
 - `address_bits`: a command whose address phase is longer than 32 bits, or does not match what the command requires.
 - `busy`: an SPI1 command other than a status read, or a cache fetch or load through the MMU (`command` is `null`), while a program or erase is still in progress (`WIP` set).
 - `length`: a command with an invalid phase or byte count, such as a page program with zero bytes or more than 64 bytes in one SPI1 transaction.
 - `mode`: an SPI1 command started in octal, DDR, or an unsupported write-width mode.
 - `spi0`: a write of SPI0's `SPI_MEM_CMD_REG` that starts a command. `command` is `null`.
-- `pads`: a write that would take one of the flash's pads, GPIO26 to GPIO32, from SPI0 and SPI1. It gives the pad an IO_MUX function other than 0, sets its `GPIO_ENABLE` bit, or moves its `GPIO_FUNCn_OUT_SEL_CFG_REG` from its reset value, as [esp32s3.md](esp32s3.md#what-it-models) says. `command` is `null`. The message reads `took a flash pad from SPI0 and SPI1`, `which could send the flash any command`.
-- `cs`: a user command while `SPI_MEM_MISC_REG` has `CS0_DIS` set or `CS1_DIS` clear. The register resets to `0x2`, so CS0 is on and CS1 is off. The fixed commands do not look at it. The message reads `sent the flash command 0x03 with CS0 disabled or CS1 enabled`, `which the model does not run`.
+- `pads`: a write that would take one of the flash's pads, GPIO26 to GPIO32, from SPI0 and SPI1. It gives the pad an IO_MUX function other than 0, sets its `GPIO_ENABLE` bit, or moves its `GPIO_FUNCn_OUT_SEL_CFG_REG` from its reset value, as [esp32s3.md](esp32s3.md#what-it-models) says. `command` is `null`.
+- `cs`: a user command while `SPI_MEM_MISC_REG` has `CS0_DIS` set or `CS1_DIS` clear. The register resets to `0x2`, so CS0 is on and CS1 is off. The fixed commands do not look at it.
 
 The flash reads, programs, erases, and reports its ID and status, as [esp32s3.md](esp32s3.md#what-it-models) says.
 
 ## chip.unsupported_clock
 
-Severity `error`. Refs are the chip. `t_ps` is the time of the store. It ends the run.
+Severity `error`. `data` holds `pc` and `symbol`.
 
-The message is `{part} picked a CPU clock the model does not run, the RC fast clock or a reserved setting, at {pc} at {t_ps} ps`, with ` in {symbol}` after the PC when the firmware has a symbol at or below it.
+A chip's firmware picked a CPU clock the model does not run from the store at `pc`. It ends the run.
+
+Refs are the chip. `t_ps` is the time of the store. It ends the run.
 
 `data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. The store to `SYSTEM_SYSCLK_CONF_REG` or `SYSTEM_CPU_PER_CONF_REG` left `SYSTEM_SOC_CLK_SEL` at the RC fast clock or its reserved value, or the PLL with the reserved `SYSTEM_CPUPERIOD_SEL` 3, or with `SYSTEM_CPUPERIOD_SEL` 2 while `SYSTEM_PLL_FREQ_SEL` picks the 320 MHz PLL.
 
 ## chip.restart
 
-Severity `warning`. Refs are the chip. `t_ps` is the time of the store.
+Severity `warning`. `data` holds `pc` and `symbol`.
 
-The message is `{part} reset itself at {pc} at {t_ps} ps; the model does not run the boot ROM, so the chip stays in reset`, with ` in {symbol}` after the PC when the firmware has a symbol at or below it.
+A chip's firmware reset the chip from the store at `pc`. The model does not run the boot ROM, so the chip stays in reset to the end of the run.
+
+Refs are the chip. `t_ps` is the time of the store.
 
 `data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. The store set `RTC_CNTL_SW_PROCPU_RST` or `RTC_CNTL_SW_SYS_RST` in `RTC_CNTL_OPTIONS0_REG` while `RTC_CNTL_STORE6_REG` held 0 or the hint `ESP_RST_SW`, as `esp_restart` leaves it. From that cycle the core runs no further and each pad drives as at power-on, while the rest of the circuit runs on to `stop_ps`. Any other reset is `chip.fault_restart`.
 
 ## chip.fault_restart
 
-Severity `error`. Refs are the chip. `t_ps` is the time of the store. It ends the run.
+Severity `error`. `data` holds `pc`, `reason` and `symbol`.
 
-The message is `{part} reset itself at {pc} {why}, at {t_ps} ps`, with ` in {symbol}` after the PC when the firmware has a symbol at or below it. `{why}` follows `reason`, such as `after a panic`.
+A chip's firmware reset the chip from the store at `pc` after recording `reason`, or no reason the model can read. It ends the run.
 
-`data` holds `pc`, `reason` and `symbol`. `pc` and `symbol` are as `chip.unsupported_instruction` writes them. The store set `RTC_CNTL_SW_PROCPU_RST` or `RTC_CNTL_SW_SYS_RST`, and `RTC_CNTL_STORE6_REG` held what ESP-IDF records before such a reset, `hint | hint << 16 | 1 << 31`, as [esp32s3.md](esp32s3.md#what-it-models) says. `reason` is one of these.
+Refs are the chip. `t_ps` is the time of the store. It ends the run.
+
+`pc` and `symbol` are as `chip.unsupported_instruction` writes them. The store set `RTC_CNTL_SW_PROCPU_RST` or `RTC_CNTL_SW_SYS_RST`, and `RTC_CNTL_STORE6_REG` held what ESP-IDF records before such a reset, `hint | hint << 16 | 1 << 31`, as [esp32s3.md](esp32s3.md#what-it-models) says. `reason` is one of these.
 
 - `panic`: the hint `ESP_RST_PANIC`, which IDF's panic handler records after an abort, an assert or an unhandled exception.
 - `interrupt_watchdog`: `ESP_RST_INT_WDT`.
 - `task_watchdog`: `ESP_RST_TASK_WDT`.
 - `watchdog`: `ESP_RST_WDT`.
 - `brownout`: `ESP_RST_BROWNOUT`.
-- `unreadable`: any other word but 0, or no `RTC_CNTL_STORE6_REG` at all, as on a bare-metal chip. The message reads `with no reset reason the model can read`.
+- `unreadable`: any other word but 0, or no `RTC_CNTL_STORE6_REG` at all, as on a bare-metal chip.
 
 Two resets that are no fault on the board end the run here as `unreadable`: a bare-metal program's software reset, and `esp_restart` after a deep-sleep wake stub left its address, whose top bit is clear, in `RTC_CNTL_STORE6_REG`, which IDF reports as `ESP_RST_SW`.
 
 ## chip.power_on_restart
 
-Severity `error`. Refs are the chip. `t_ps` is 1 ps after the supply returned to the chip's operating range following a brown-out. It ends the run.
+Severity `error`. `data` is `{}`.
 
-The message is `{part} supply returned at {t_ps} ps; power-on restart of the ESP32-S3 is not simulated yet`.
+A chip's supply returned after power loss, and power-on restart is not simulated yet. It ends the run.
 
-`data` is `{}`. When an `esp32s3` part's `V(VCC) - V(GND)` falls to or below 2.44 V (ESP-IDF v5.5.5 `CONFIG_ESP_BROWNOUT_DET_LVL_SEL_7`, the default brown-out detector level; ESP32-S3 Series Datasheet v2.2 Section 2.5.3), the chip stops executing instructions, stops all peripherals and releases every GPIO pad to off (leaving only pad leakage). When `V(VCC) - V(GND)` rises back to 3.0 V (ESP32-S3 Series Datasheet v2.2 Section 5.2, Table 5-2 minimum recommended operating `VDD`) after a power loss, the run stops here because booting again from power-on is not simulated yet. A chip that starts unpowered at t = 0 and powers on once does not raise this error.
+Refs are the chip. `t_ps` is 1 ps after the supply returned to the chip's operating range following a brown-out. It ends the run.
+
+When an `esp32s3` part's `V(VCC) - V(GND)` falls to or below 2.44 V (ESP-IDF v5.5.5 `CONFIG_ESP_BROWNOUT_DET_LVL_SEL_7`, the default brown-out detector level; ESP32-S3 Series Datasheet v2.2 Section 2.5.3), the chip stops executing instructions, stops all peripherals and releases every GPIO pad to off (leaving only pad leakage). When `V(VCC) - V(GND)` rises back to 3.0 V (ESP32-S3 Series Datasheet v2.2 Section 5.2, Table 5-2 minimum recommended operating `VDD`) after a power loss, the run stops here because booting again from power-on is not simulated yet. A chip that starts unpowered at t = 0 and powers on once does not raise this error.
 
 ## chip.unmapped_load
 
-Severity `error`. Refs are the chip. `t_ps` is the time of the load. It ends the run.
+Severity `error`. `data` holds `address`, `pc` and `symbol`.
 
-The message is `{part} loaded from {address} at {pc}, where the MMU maps no flash, at {t_ps} ps`, with ` in {symbol}` after the PC when the firmware has a symbol at or below it.
+A chip's core loaded from `address` from `pc`, in a cache window where the MMU maps no flash. It ends the run.
 
-`data` holds `address`, `pc` and `symbol`. `address` is the address the load read, in the instruction or data cache window. `pc` and `symbol` are as `chip.unsupported_instruction` writes them. The MMU entry of that page is invalid, or picks PSRAM, which the chip lacks, or maps a page past the flash's end, or the chip has no flash, as [esp32s3.md](esp32s3.md#what-it-models) says.
+Refs are the chip. `t_ps` is the time of the load. It ends the run.
+
+`address` is the address the load read, in the instruction or data cache window. `pc` and `symbol` are as `chip.unsupported_instruction` writes them. The MMU entry of that page is invalid, or picks PSRAM, which the chip lacks, or maps a page past the flash's end, or the chip has no flash, as [esp32s3.md](esp32s3.md#what-it-models) says.
 
 ## chip.psram_past_end
 
-Severity `error`. Refs are the chip. `t_ps` is the time of the load or store. It ends the run.
+Severity `error`. `data` holds `address`, `pc`, `symbol` and `write`.
 
-The message is `{part} loaded from {address} at {pc}, which is past the 8 MB PSRAM and not modelled, at {t_ps} ps`, with `stored to` for a store, ` in {symbol}` after the PC when the firmware has a symbol at or below it, and ` on the APP CPU` when the APP CPU ran the instruction.
+A chip's core loaded from or stored to `address` from `pc`, in an MMU slot mapped past the end of the 8 MB PSRAM. It ends the run.
+
+Refs are the chip. `t_ps` is the time of the load or store. It ends the run.
 
 `data` holds `address`, `pc`, `symbol` and `write` (plus `core`: `"app"` when the APP CPU ran it). `address` is the data-bus address whose PSRAM MMU entry points past the 8 MB PSRAM (physical page 128 or higher, including the out-of-range half of an unaligned access straddling the 8 MB boundary). `pc` and `symbol` are as `chip.unsupported_instruction` writes them. `write` is true for a store. The chip's real behaviour past the 8 MB PSRAM is not modelled, as [esp32s3.md](esp32s3.md#what-it-models) says.
 
 ## chip.unmodeled_register
 
-Severity `warning`. Refs are the chip. `t_ps` is the time of the first access to the register, or for a register the model keeps without running its effect, the time of that write.
+Severity `warning`. `data` holds `address`, `kept`, `pc`, `register`, `symbol` and `write`.
 
-The message is `{part} read {register} at {address}, which the model does not keep, first at {t_ps} ps from {pc}`, with `wrote` for a write and ` in {symbol}` after the PC when the firmware has a symbol at or below it. For a register the model keeps without running its effect, it reads `{part} wrote {register} at {address}, whose effect the model does not run, at {t_ps} ps from {pc}`.
+A chip's firmware read or wrote `register` at `address`, which the model keeps no state for, first at `at` from `pc`, with a write when `write` is set. A read gives 0 and a write is dropped.
 
-`data` holds `address`, `kept`, `pc`, `register`, `symbol` and `write`. `address` is the register's word address. `register` names it by its block and the offset into the block, such as `RTCIO+0x88` or `TIMG0+0x24`. `pc` is the address of the instruction that made the access, and `symbol` is written as `chip.unsupported_instruction` writes it. `write` is true for a store. A read of such a register gives 0 and a store is dropped. The run reports each register once per chip, at its first access, whatever later accesses do. A register the chip accepts quietly, named in [esp32s3.md](esp32s3.md#unmodeled-registers), is not reported. Its read is still 0 and its store is still dropped. The registers whose writes change the slow clock or SPI0's read command, and the clock gate and reset bits of the peripherals the model keeps without running, are kept, and their effect does not run. `kept` is true for those and false for every other register. The run reports each write that changes one of those, every time, as [esp32s3.md](esp32s3.md#what-it-models) lists. For the peripherals' gate and reset words that is a write that changes a clock bit of SYSTIMER, TIMG0, TIMG1, SPI0, SPI1, the eFuse controller, the USB Serial/JTAG unit, `SYSTEM_TIMERS` or `SYSTEM_WDG`, or a reset bit of SPI0, SPI1, the eFuse controller, the USB Serial/JTAG unit or `SYSTEM_TIMERS`. A reset of SYSTIMER, a timer group or `SYSTEM_WDG` runs, so that write is not listed. Such a write is listed once, when it lands, so a write that the core never runs again after it stops there is not listed. The list is the work queue of registers a firmware needs, as [esp32s3.md](esp32s3.md#unmodeled-registers) says.
+Refs are the chip. `t_ps` is the time of the first access to the register, or for a register the model keeps without running its effect, the time of that write.
+
+`address` is the register's word address. `register` names it by its block and the offset into the block, such as `RTCIO+0x88` or `TIMG0+0x24`. `pc` is the address of the instruction that made the access, and `symbol` is written as `chip.unsupported_instruction` writes it. `write` is true for a store. A read of such a register gives 0 and a store is dropped. The run reports each register once per chip, at its first access, whatever later accesses do. A register the chip accepts quietly, named in [esp32s3.md](esp32s3.md#unmodeled-registers), is not reported. Its read is still 0 and its store is still dropped. The registers whose writes change the slow clock or SPI0's read command, and the clock gate and reset bits of the peripherals the model keeps without running, are kept, and their effect does not run. `kept` is true for those and false for every other register. The run reports each write that changes one of those, every time, as [esp32s3.md](esp32s3.md#what-it-models) lists. For the peripherals' gate and reset words that is a write that changes a clock bit of SYSTIMER, TIMG0, TIMG1, SPI0, SPI1, the eFuse controller, the USB Serial/JTAG unit, `SYSTEM_TIMERS` or `SYSTEM_WDG`, or a reset bit of SPI0, SPI1, the eFuse controller, the USB Serial/JTAG unit or `SYSTEM_TIMERS`. A reset of SYSTIMER, a timer group or `SYSTEM_WDG` runs, so that write is not listed. Such a write is listed once, when it lands, so a write that the core never runs again after it stops there is not listed. The list is the work queue of registers a firmware needs, as [esp32s3.md](esp32s3.md#unmodeled-registers) says.
 
 An `atmega328p` keeps every register, so each of its notes has `kept` true and `write` true, and the run lists each once, at the first store that makes it. `address` is the register's data address, and `register` is its datasheet name. [avr.md](avr.md#not-yet-modelled) gives each one's datasheet reason.
 
@@ -795,36 +696,66 @@ An `atmega328p` keeps every register, so each of its notes has `kept` true and `
 
 ## trace.too_large
 
-Severity `error`. No refs. For an `orbe-run` build, `t_ps` is `null`.
+Severity `error`. `data` holds `columns`, `limit` and `rows`.
 
-The message is `the grid gives {rows} rows; the trace holds {limit} rows of {columns} columns; raise grid_ps or shorten stop_ps`.
+The grid gives more rows than the trace holds, found before the first solve, when `at` is `None`. The test-only step-rows mode can also fill the trace and refuse the next step. Then `at` is that step, and the rows already written stay.
 
-`data` holds `columns`, `limit` and `rows`. `rows` is `ceil(stop_ps / grid_ps) + 1`, the rows the grid gives. `limit` is the row cap, `min(1000000, 67108864 / columns)`. 67108864 is 2^26, so the stored f64 values of `analog.f64` stay within 512 MiB. `envelope.f64` adds at most twice that again, and writing the folder keeps a second copy of both. `columns` is the number of trace columns.
+No refs. For an `orbe-run` build, `t_ps` is `null`.
+
+`rows` is `ceil(stop_ps / grid_ps) + 1`, the rows the grid gives. `limit` is the row cap, `min(1000000, 67108864 / columns)`. 67108864 is 2^26, so the stored f64 values of `analog.f64` stay within 512 MiB. `envelope.f64` adds at most twice that again, and writing the folder keeps a second copy of both. `columns` is the number of trace columns.
 
 The run checks the count before it solves anything, so a refused run writes `{}` to `observations.json` and no `traces/`. The rows depend only on `stop_ps` and `grid_ps`. Edges, jumps, chip events and the error control add steps, not rows, so an `orbe-run` build that passes the check never runs out of rows. The test-only step-rows mode can also stop mid-run with `t_ps` the step that did not fit, keeping its rows.
 
 ## trace.row_interpolated
 
-Severity `warning`. No refs. `t_ps` is the row's time.
+Severity `warning`. `data` holds `from_ps` and `to_ps`.
 
-The message is `the row at {t_ps} ps did not solve; it is the line between the steps at {from_ps} ps and {to_ps} ps`.
+The row at `at` did not solve, twice, so it is the line between the accepted steps at `from` and `to`.
+
+No refs. `t_ps` is the row's time.
 
 `data` holds `from_ps` and `to_ps`, the accepted steps on either side of the row. A row no step lands on is a probe from the last accepted step, as [engine.md](engine.md#rows) says. When its solve fails, it is solved once more with Newton started from the step after it. When that fails too, every column of the row is the straight line from the state the probe was solved from at `from_ps` to the step at `to_ps`, read at `t_ps`. After a restart at `from_ps` that state is the restart's solve, not the step's row. Every column of it takes the new source levels and contacts, a current source's and a switch's included. The run goes on. No step, stop, edge or other diagnostic changes, and a grid with no row between those two steps has no such warning.
 
+## solver.convergence
+
+Severity `error`. `data` holds `gmin`, `iterations` and `source_scale`.
+
+Newton found no operating point.
+
+Refs is the junction part that failed worst in the last Newton iteration, or else the unknown that moved most against its tolerance. A rung whose solution is not finite names that unknown. `t_ps` is 0 for the operating point, and the restart's time for the restart solve after a switch edge, a source jump or a chip drive change.
+
+The code comes from one of four solves, told apart by `t_ps` and `step_ps`.
+
+- The operating point. `t_ps` is 0, and `data` has no `step_ps`.
+- The restart solve after a switch edge, a source jump or a chip drive change. `t_ps` is the restart's time, after 0, and `data` has no `step_ps`. The trace ends with the row at that time.
+- A time step. `data` has `step_ps`, and `t_ps` is the last accepted time, the trace's `end_ps`.
+- A probe locating a chip event. `data` has `step_ps`, and `t_ps` is the probe's time, after the trace's `end_ps`.
+
+Nothing solved, so `observations.json` is `{}`.
+
+The operating point starts with Newton at nominal conditions. If that fails, gmin stepping adds a conductance to ground from every node but a bipolar transistor's internal ones and the internal nodes of a diode, an LED or a zener, from 1e-2 S down by decades, and ends at nominal. An `nmos` or a `pmos` has no internal node, so the stepping reaches its drain, gate and source. If that fails, source stepping scales every source from 0 up to 1. This code means all three failed. `iterations` counts Newton iterations over all of them. `gmin` is the smallest added conductance that converged, in S, or `null`. `source_scale` is the largest scale that converged, or 0.
+
+The restart solve runs the same ladder, with every capacitor held at its voltage, every inductor held at its current, and the new contacts, source levels and chip states in force. A restart solve follows each switch edge and source jump, and each chip event whose new state stamps differently, at its time. A flip that changes no drive takes none. Its `data` is the same as the operating point's.
+
+A fallback that succeeds is not reported. Its answer converged at nominal conditions, the same as plain Newton's. A singular matrix at any step ends the run as `solver.singular`, and a value that is not finite as `solver.nonfinite`.
+
+In a transient, a step whose Newton solve stalls is halved and retried, down to 1 ps. When the 1 ps step stalls too, the code is reported with `t_ps` at the last accepted time, which is also the trace's `end_ps`.
+
+`data` adds `step_ps`, the last step tried. `iterations` counts Newton iterations over every attempt that stalled since the last accepted step, from the first stall down to 1 ps. An attempt rejected for its truncation error converged, so it does not count. `gmin` is `null`, and `source_scale` is 1. The operating point's `data` has no `step_ps` key.
+
+A probe locating a chip event re-solves a step that already converged, so it is not halved. When its midpoint probe stalls, `t_ps` is the probe's time, after the trace's `end_ps`.
+
+`data` adds `step_ps`, the probe's step from the last accepted time. `iterations` is that probe's.
+
 ## rating.current
 
-Severity `warning`. Refs is the rated quantity, `#<part>.i` (a voltage source's too), `#<part>.ic` for a bipolar transistor, `#<part>.id` for an `nmos` or a `pmos`, `#<part>.iout` for a linear regulator, or a chip pin, `#<part>.pin.<pin>`, for an `atmega328p`. `t_ps` is the first time over the rating, 0 for the operating point.
+Severity `warning`. `data` holds `average`, `held_ps`, `limit`, `now`, `over_ps`, `peak`, `peak_ps`, `sample` and `tau_ps`.
 
-The message is one of:
+A rated current went over its limit.
 
-```text
-{ref} peaks at {peak} A, over its {limit} A rating for {over_ps} ps
-{ref} carries {peak} A RMS with a {tau} ms time constant while it is {sample} A, over its {limit} A rating for {over_ps} ps
-{ref} averages {peak} A with a {tau} ms time constant while it is {sample} A, over its {limit} A rating for {over_ps} ps
-{ref} is {sample} A now, over its {limit} A rating; it warns if held about {held_ps} ps
-```
+Refs is the rated quantity, `#<part>.i` (a voltage source's too), `#<part>.ic` for a bipolar transistor, `#<part>.id` for an `nmos` or a `pmos`, `#<part>.iout` for a linear regulator, or a chip pin, `#<part>.pin.<pin>`, for an `atmega328p`. `t_ps` is the first time over the rating, 0 for the operating point.
 
-The first is a peak rating's, or a sustained rating's `peak` limit. The second and third are a [sustained rating](#sustained-ratings)'s, RMS or mean as its basis says. The fourth is a sustained rating [over now](#over-now). When the rating sets `"characterized": true`, the phrase reads `beyond the {limit} A load its sheet characterizes` instead of `over its {limit} A rating`, and `data` includes `"characterized": true`. Each value in a message is rounded to 3 significant digits, `tau` too, and `held_ps` to 2. ` while it is {sample} A` is left out when it prints the same as the reading, as at an operating point. ` for {over_ps} ps` is left out for an operating point, and while `over_ps` is 0, as on the step where the quantity first goes over. A session's `diagnostics()` writes each message as it stands through the last accepted step, so a warning seen early reads a shorter time, or none, than the run folder's. `over_ratings` writes it through its probe, so a live session's `snapshot` reads the time up to `now`.
+A rating is a peak rating, or a [sustained rating](#sustained-ratings), RMS or mean as its basis says, which can also be [over now](#over-now). When the rating sets `"characterized": true`, the warning names the load its sheet characterizes rather than a rating, and `data` includes `"characterized": true`.
 
 `data` holds `average`, `held_ps`, `limit`, `now`, `over_ps`, `peak`, `peak_ps`, `sample` and `tau_ps`, unrounded. `limit` is the rating. `peak` is the largest magnitude of the quantity, or the largest reading of a sustained rating's filter. `peak_ps` is when it peaked. `sample` is the quantity's own magnitude at `peak_ps`, which is `peak` for a peak rating. `over_ps` is `null` for an operating point, which has no duration. `average` is `"rms"` or `"mean"` and `tau_ps` the time constant for a sustained rating, and both are `null` for a peak rating. `now` is `false` and `held_ps` is `null`, except for a rating over now.
 
@@ -886,16 +817,13 @@ The filter crosses 2.98 ms after the press. The step at 53 ms reads:
 
 ## rating.power
 
-Severity `warning`. Refs is the rated quantity, `#<part>.p`. `t_ps` is the first time the rating's reading is over it, 0 for the operating point.
+Severity `warning`. `data` holds `average`, `held_ps`, `limit`, `now`, `over_ps`, `peak`, `peak_ps`, `sample` and `tau_ps`.
 
-The message takes the forms of `rating.current`'s, in W:
+A rated power went over its limit.
 
-```text
-{ref} averages {peak} W with a {tau} ms time constant while it is {sample} W, over its {limit} W rating for {over_ps} ps
-{ref} is {sample} W now, over its {limit} W rating; it warns if held about {held_ps} ps
-```
+Refs is the rated quantity, `#<part>.p`. `t_ps` is the first time the rating's reading is over it, 0 for the operating point.
 
-The second is a rating [over now](#over-now). Values are rounded, and ` while it is {sample} W` and ` for {over_ps} ps` are left out, as for `rating.current`. `data` is the same as `rating.current`'s.
+A rating can be [over now](#over-now). `data` is the same as `rating.current`'s.
 
 A power rating is the heat the part can shed. Every kind that has one, a resistor, a diode, an LED, a zener, a bipolar transistor, a MOSFET and a linear regulator, is checked the same way: as a [sustained rating](#sustained-ratings), a mean with a 10.2 ms time constant unless its part names another basis. An operating point fills the filter with its value, so one over its rating warns at once. A switching edge that spends its rating for a few hundred nanoseconds stays under it. A load held at `k` times the rating crosses after `tau * ln(k / (k - 1))`, and is over now until then. A diode or zener power rating is never over now: its current peak warns at once past the surge, and the power filter warns when the heat crosses, as [over now](#over-now) says.
 
@@ -903,15 +831,13 @@ The 9 V LED example is a steady overload. It reports `#led1.p` over its 0.075 W 
 
 ## rating.voltage
 
-Severity `warning`. Refs is the chip pin, `#<part>.pin.<pin>`. `t_ps` is the first time the pin is outside its window, 0 for the operating point.
+Severity `warning`. `data` holds `high`, `low`, `over_ps`, `peak` and `peak_ps`.
 
-The message is:
+A chip pin's voltage left its rated window.
 
-```text
-{ref} reaches {peak} V over the chip's ground, outside its {low} V to {high} V rating for {over_ps} ps
-```
+Refs is the chip pin, `#<part>.pin.<pin>`. `t_ps` is the first time the pin is outside its window, 0 for the operating point.
 
-A window with no floor reads `outside its {high} V ceiling`, and one with no ceiling `outside its {low} V floor`. Each voltage in the message is rounded to 3 significant digits. ` for {over_ps} ps` is left out as for `rating.current`. A voltage window is checked on each accepted step: a pin past a rail conducts into its clamp at once. A pin is outside its window when its voltage, rounded to 3 significant digits, sits below the rounded floor or above the rounded ceiling. Equal is inside.
+A voltage window is checked on each accepted step: a pin past a rail conducts into its clamp at once. A pin is outside its window when its voltage, rounded to 3 significant digits, sits below the rounded floor or above the rounded ceiling. Equal is inside.
 
 `data` holds `high`, `low`, `over_ps`, `peak`, and `peak_ps`, unrounded. Each voltage is over the chip's ground pin, `GND_8` on an `atmega328p`. `peak` is the pin's voltage where it was farthest outside the window, and `peak_ps` is when. `low` and `high` are the window at that time, and either is `null` when the part rates none. `over_ps` is `null` for an operating point, which has no duration, and counts the time outside the window as `rating.current` counts the time over.
 
@@ -939,7 +865,7 @@ An LM358 comparator on a 5 V supply, `input_headroom` 1.5 V, with `in_p` at 4 V 
 #u1.pin.in_p reaches 4 V over the chip's ground, outside its 3.5 V ceiling
 ```
 
-A resistor with `ratings.voltage` as `{ "min", "max" }` uses the same code on `#<part>.v`. The window is that operating voltage. The message names the peak of a drive that leaves a level under 0.2 V, not a pin over the chip's ground:
+A resistor with `ratings.voltage` as `{ "min", "max" }` uses the same code on `#<part>.v`. The window is that operating voltage. The warning names the peak of a drive that leaves a level under 0.2 V, not a pin over the chip's ground, for example:
 
 ```text
 #bz.v peaks at 0.692 V, outside its 3 V to 5 V operating voltage
@@ -947,42 +873,49 @@ A resistor with `ratings.voltage` as `{ "min", "max" }` uses the same code on `#
 
 A peak inside the window is quiet. A part that never leaves the low level, including DC, is quiet. The part still conducts. The time counts from the start of the first pulse outside the window to the end of the last, with each gap under 17 ms between them, and stops once the part rests longer than that. A pulse starts and ends where `|v|` crosses 0.2 V inside its step, so a long solver step into the rest after it adds nothing. A drive past the top of the window starts where it crossed it, and one under the bottom where its pulse ended.
 
-A resistor with a single-value `ratings.voltage` checks `#<part>.v` against `-limit` to `+limit` on every accepted step, and reads `#<part>.v reaches {peak} V, outside its {low} V to {high} V rating`.
+A resistor with a single-value `ratings.voltage` checks `#<part>.v` against `-limit` to `+limit` on every accepted step.
 
-A `dc_motor` with `ratings.voltage` checks `#<part>.v` against `-limit` to `+limit` on every accepted step. The limit is the top of the sheet's operating range, not a maximum, so it reads `#<part>.v peaks at {peak} V, outside its {low} V to {high} V operating voltage`.
+A `dc_motor` with `ratings.voltage` checks `#<part>.v` against `-limit` to `+limit` on every accepted step. The limit is the top of the sheet's operating range, not a maximum, and the warning names it an operating voltage.
 
 A capacitor with `ratings.reverse_voltage` uses the same code on pin `a`. The floor is that rating below pin `b`, and there is no ceiling. The message calls pin `b` the chip's ground. A capacitor with no `ratings` object, or with `reverse_voltage` null, is not checked. A forward voltage is not checked. A voltage exactly on the floor is inside. A reverse rating of 0 warns on any reverse voltage, and 0 V is inside.
 
 A `linear_regulator` uses the same code on pin `in`. The floor is -0.3 V over pin `gnd`, and there is no ceiling. The message calls `gnd` the chip's ground. A voltage exactly on -0.3 V is inside. The model has no diode from `out` to `in`, so a reversed input stays at the voltage the circuit drives and the warning is what names it.
 
-An `analog_temp_sensor` checks `vs` over `gnd` using the same code. When `ratings.supply_max` is set, a supply above it (up to `ratings.supply_voltage`, when set) emits `#<part>.pin.vs reaches {peak} V over the chip's ground, above its {high} V maximum operating supply`. When `ratings.supply_voltage` is set, exceeding it emits `#<part>.pin.vs reaches {peak} V over the chip's ground, outside its {high} V ceiling`. A supply below `ratings.supply_min` is [`rating.supply_low`](#ratingsupply_low). A `ds18b20` checks `VDD` over `GND` the same way, as `#<part>.pin.VDD` against `ratings.supply_max`, and checks `VDD` and `DQ` against the window from `ratings.pin_margin` below `GND` to `ratings.supply_voltage` above it. An `hc_sr501` checks `VCC` over `GND` against `ratings.supply_max` the same way, as `#<part>.pin.VCC`.
+An `analog_temp_sensor` checks `vs` over `gnd` using the same code. When `ratings.supply_max` is set, a supply above it (up to `ratings.supply_voltage`, when set) warns, naming the maximum operating supply. When `ratings.supply_voltage` is set, exceeding it warns as a ceiling. A supply below `ratings.supply_min` is [`rating.supply_low`](#ratingsupply_low). A `ds18b20` checks `VDD` over `GND` the same way, as `#<part>.pin.VDD` against `ratings.supply_max`, and checks `VDD` and `DQ` against the window from `ratings.pin_margin` below `GND` to `ratings.supply_voltage` above it. An `hc_sr501` checks `VCC` over `GND` against `ratings.supply_max` the same way, as `#<part>.pin.VCC`.
+
 ## rating.supply_low
 
-Severity `warning`. Refs is the chip's supply pin, `#<part>.pin.<pin>`. `t_ps` is the first time the supply pin sat between the unpowered floor and its datasheet minimum, 0 for the operating point. Entering and leaving that band are found inside their steps, as [`rating.current`](#ratingcurrent) finds a crossing.
+Severity `warning`. `data` holds `limit`, `over_ps`, `peak_ps` and `voltage`.
 
-The message is:
+A chip's supply pin dropped between unpowered and its datasheet minimum.
 
-```text
-{ref} supply drops to {voltage} V over the chip's ground, below its {limit} V minimum for {over_ps} ps
-```
+Refs is the chip's supply pin, `#<part>.pin.<pin>`. `t_ps` is the first time the supply pin sat between the unpowered floor and its datasheet minimum, 0 for the operating point. Entering and leaving that band are found inside their steps, as [`rating.current`](#ratingcurrent) finds a crossing.
 
-When the minimum depends on the chip's clock frequency (such as an `atmega328p` per DS40002061B Figure 29-1), the message adds ` at {freq}` after `minimum`, for example `below its 3.78 V minimum at 16 MHz`. Each voltage in the message is rounded to 3 significant digits. ` for {over_ps} ps` is left out for an operating point, and while `over_ps` is 0. All warning episodes for one supply pin merge into one warning per run, naming the level the rail held continuously for at least 1 us most recently while above the unpowered floor and below the minimum (or the episode's upper bound when no warning episode lasted 1 us, or the operating-point voltage).
+All warning episodes for one supply pin merge into one warning per run, naming the level the rail held continuously for at least 1 us most recently while above the unpowered floor and below the minimum (or the episode's upper bound when no warning episode lasted 1 us, or the operating-point voltage).
 
 `data` holds `limit`, `over_ps`, `peak_ps`, and `voltage`, unrounded, plus `clock_hz` when the minimum depends on the clock frequency. `limit` is the part's declared `ratings.supply_min` (or `ratings.io_supply_min` on the `VDDIO` of a `bmp280` or `bme280` and `mpu6050`'s `VLOGIC`, or the safe-operating-area minimum at `clock_hz` on `atmega328p`). `voltage` is `V(pin) - V(ground)` at `peak_ps`, the supply voltage the rail held continuously for at least 1 us most recently while strictly above the unpowered floor and below the minimum (for an operating point or when no warning episode lasted 1 us, the operating-point sample or the episode's upper bound), so nanosecond single-clock dips inside a longer low-supply episode do not replace the voltage the rail held. `over_ps` is `null` for an operating point, and sums the time spent below the minimum across warning episodes in the run.
 
 A supply voltage at or below 0.1 V over the chip's ground is treated as unpowered (switched off or disconnected) and stays silent, and a supply at or above the minimum (once both voltages are rounded to 3 significant digits) stays silent. A clean passage through the band from off to in range or from in range to off is a normal power cycle and stays silent; a sag that leaves and returns above the minimum, a visit that enters from off and falls back to off without reaching the minimum, or a rail in the band when the run starts or ends warns `rating.supply_low` while the part keeps running as its model already behaves.
 
+## regulator.current_limit
+
+Severity `warning`. `data` holds `current`, `limit`, `over_ps`, `peak_ps`, `target` and `voltage`.
+
+A linear regulator was held at its current limit and its output sagged.
+
+Refs is the regulator's output pin, `#<part>.pin.out`. `t_ps` is the first time the regulator was held at its current limit, 0 for the operating point. Reaching the limit and leaving it are found inside their steps, as [`rating.current`](#ratingcurrent) finds a crossing, and `over_ps` runs between them.
+
+`data` holds `current`, `limit`, `over_ps`, `peak_ps`, `target`, and `voltage`, unrounded. `limit` is the part's `current_limit`. `target` is its `output_voltage`. `voltage` is `V(out) - V(gnd)` at `peak_ps`, the lowest output voltage that stayed at or below that level continuously for at least 1 us while the regulator was clamped once the warning triggered (for an operating point, the operating-point voltage), so picosecond-to-nanosecond switching spikes never count, and `current` is the pass current delivered there. `over_ps` is `null` for an operating point and sums the time spent clamped across the run, merged into one warning per regulator.
+
+A regulator is clamped on a sample when its unregulated target `vo_min` is positive and the current-limit term `Rlim * d * sp((i - Ilim) / d)` subtracts at least 0.5% of `output_voltage` (about 99.7% of `current_limit` and above, so a load under the limit and a regulator merely in dropout stay quiet). An operating point warns at once. In a transient, a load that pulls an already-up rail down by at least 0.5% of `output_voltage` warns once the pull-down holds continuously for at least 1 us; shorter spikes, such as picosecond-to-nanosecond MOSFET gate-drain feedthrough on a turn-off edge under the limit, stay quiet because a real regulator's limit loop and output capacitor respond on microsecond timescales, while microsecond brownouts and PWM overloads still warn. While a clamped output starting below target keeps closing its remaining gap `drop = vo_min - vo` at a rate of at least `0.5 * drop` per second (checked over at least 500 us), such as an output capacitor charging at power-on alongside a load up to the limit, it stays quiet until it reaches regulation; because `drop` must decay at least exponentially from `vo_min` to `0.5% * output_voltage`, any real overload that does not reach regulation warns once it stalls below target, after 500 us with no capacitor, within a few `R * C` time constants with one, and in at most `ln(200) / 0.5` (~10.6 s) in any case.
+
 ## rating.temperature
 
-Severity `warning`. Refs is the part, `#<part>`. `t_ps` is when the world's temperature first left the part's operating range, 0 when it starts outside it.
+Severity `warning`. `data` holds `high`, `low`, `over_ps`, `peak` and `peak_ps`.
 
-The message is:
+The world's temperature left a part's operating temperature range.
 
-```text
-{ref} sits at {peak} degC, outside its {low} degC to {high} degC operating temperature for {over_ps} ps
-```
-
-Each temperature in the message is rounded to 3 significant digits. ` for {over_ps} ps` is left out as for `rating.current`.
+Refs is the part, `#<part>`. `t_ps` is when the world's temperature first left the part's operating range, 0 when it starts outside it.
 
 `data` holds `high`, `low`, `over_ps`, `peak` and `peak_ps`, unrounded. `low` and `high` are the part's `ratings.temperature`. `peak` is the level farthest outside the range, and `peak_ps` when the world reached it. `over_ps` is `null` for an operating point and sums the time outside through the last accepted step, every visit merged into one warning per part. `over_ratings` sums it through its probe, so a live session's `snapshot` counts the time up to `now`.
 
@@ -996,35 +929,62 @@ A `dht22`, a `bmp280` and a `bme280` carry the range, as [netlist.md](netlist.md
 #dht__sensor sits at 110 degC, outside its -40 degC to 80 degC operating temperature for 2000000000000 ps
 ```
 
-## regulator.current_limit
-
-Severity `warning`. Refs is the regulator's output pin, `#<part>.pin.out`. `t_ps` is the first time the regulator was held at its current limit, 0 for the operating point. Reaching the limit and leaving it are found inside their steps, as [`rating.current`](#ratingcurrent) finds a crossing, and `over_ps` runs between them.
-
-The message is:
-
-```text
-{pin} regulator output can give {limit} A at {target} V; the circuit asks for more, so it is giving {current} A and has dropped as low as {voltage} V for {over_ps} ps
-```
-
-Each value in the message is rounded to 3 significant digits. ` for {over_ps} ps` is left out for an operating point, and while `over_ps` is 0.
-
-`data` holds `current`, `limit`, `over_ps`, `peak_ps`, `target`, and `voltage`, unrounded. `limit` is the part's `current_limit`. `target` is its `output_voltage`. `voltage` is `V(out) - V(gnd)` at `peak_ps`, the lowest output voltage that stayed at or below that level continuously for at least 1 us while the regulator was clamped once the warning triggered (for an operating point, the operating-point voltage), so picosecond-to-nanosecond switching spikes never count, and `current` is the pass current delivered there. `over_ps` is `null` for an operating point and sums the time spent clamped across the run, merged into one warning per regulator.
-
-A regulator is clamped on a sample when its unregulated target `vo_min` is positive and the current-limit term `Rlim * d * sp((i - Ilim) / d)` subtracts at least 0.5% of `output_voltage` (about 99.7% of `current_limit` and above, so a load under the limit and a regulator merely in dropout stay quiet). An operating point warns at once. In a transient, a load that pulls an already-up rail down by at least 0.5% of `output_voltage` warns once the pull-down holds continuously for at least 1 us; shorter spikes, such as picosecond-to-nanosecond MOSFET gate-drain feedthrough on a turn-off edge under the limit, stay quiet because a real regulator's limit loop and output capacitor respond on microsecond timescales, while microsecond brownouts and PWM overloads still warn. While a clamped output starting below target keeps closing its remaining gap `drop = vo_min - vo` at a rate of at least `0.5 * drop` per second (checked over at least 500 us), such as an output capacitor charging at power-on alongside a load up to the limit, it stays quiet until it reaches regulation; because `drop` must decay at least exponentially from `vo_min` to `0.5% * output_voltage`, any real overload that does not reach regulation warns once it stalls below target, after 500 us with no capacitor, within a few `R * C` time constants with one, and in at most `ln(200) / 0.5` (~10.6 s) in any case.
-
 ## mosfet.body_diode
 
-Severity `warning`. Refs is the MOSFET part, `#<part>`. `t_ps` is the first time the MOSFET's reverse bias exceeded its `body_diode_forward_voltage` in the triggering episode, 0 for the operating point.
+Severity `warning`. `data` holds `channel`, `forward_voltage`, `over_ps`, `peak` and `peak_ps`.
 
-The message is:
+A MOSFET was reverse-biased past its body diode's forward voltage, which the model omits.
 
-```text
-{part} source sits {peak} V above drain, past its {forward_voltage} V body diode forward voltage; the body diode is not simulated, so a real part would conduct from source to drain for {over_ps} ps
-{part} drain sits {peak} V above source, past its {forward_voltage} V body diode forward voltage; the body diode is not simulated, so a real part would conduct from drain to source for {over_ps} ps
-```
-
-The first is for an `nmos` and the second is for a `pmos`. Each voltage in the message is rounded to 3 significant digits. ` for {over_ps} ps` is left out for an operating point, and while `over_ps` is 0.
+Refs is the MOSFET part, `#<part>`. `t_ps` is the first time the MOSFET's reverse bias exceeded its `body_diode_forward_voltage` in the triggering episode, 0 for the operating point.
 
 `data` holds `channel`, `forward_voltage`, `over_ps`, `peak`, and `peak_ps`, unrounded. `channel` is `"nmos"` or `"pmos"`. `forward_voltage` is the part's `body_diode_forward_voltage`. `peak` is the largest reverse bias across the omitted body diode (`V(source) - V(drain)` for `nmos`, `V(drain) - V(source)` for `pmos`) seen across warning episodes, and `peak_ps` is when it occurred. `over_ps` is `null` for an operating point and sums the time spent past `forward_voltage` across warning episodes in the run, merged into one warning per MOSFET.
 
 The Level-1 `nmos` and `pmos` models omit the intrinsic body diode, so an off MOSFET reverse-biased past its datasheet diode knee shows no diode current where a real part conducts freely (such as in H-bridges, reverse-polarity wiring, or inductive kickback through a switch). A MOSFET without `body_diode_forward_voltage` is not checked. Reverse bias is past the threshold when, rounded to 3 significant digits, it is strictly greater than the rounded `body_diode_forward_voltage`; unpowered devices (0 V) and reverse voltages at or below the threshold stay quiet. An operating point warns at once. In a transient, reverse bias must hold continuously for at least 1 us before warning, so single solver steps and nanosecond switching edges (such as a bidirectional level shifter pulling low) stay quiet. The bias passing the threshold and falling back are found inside their steps, as [`rating.current`](#ratingcurrent) finds a crossing, so a spell that held 1 us warns though no accepted step fell 1 us into it. The part keeps running as its model behaves; add an external `diode` from source to drain (for `nmos`) or drain to source (for `pmos`) if the circuit relies on the body diode path.
+
+## network.http
+
+Severity `warning`. `data` holds `host`, `method`, `path`, `rule` and `status`.
+
+An HTTP request got 404 or 405. Once per method, host and path.
+
+No refs. `t_ps` is the time of the first request for that method, host and path.
+
+`rule` is `unmatched_route`. `status` is 404 or 405.
+
+A request the router answers with 404 or 405 breaks the rule. The same method, host and path warns once, at that first row's time, however many times it is requested again. A different path warns again, and so does a different method on the same path. A 405 is unmatched the same way a 404 is. A request that gets any other status does not warn.
+
+## network.tls
+
+Severity `warning`. `data` holds `host` and `rule`.
+
+A station sent a TLS alert. Once per host.
+
+No refs. `t_ps` is the time of the first alert that client sent for that host.
+
+`rule` is `client_alert`.
+
+A TLS alert the station sends on the router's HTTPS port breaks the rule. One host warns once, at that first row's time. A second host warns on its own. An alert the router sends does not warn. A `close_notify` makes no row and no warning.
+
+## network.dns
+
+Severity `warning`. `data` holds `name`, `part` and `rule`.
+
+A station looked up a name the network's DNS does not answer and got NXDOMAIN. Once per name. `part` is the chip whose MAC the station is, when one chip has it.
+
+Refs hold the chip whose station asked, when one chip has that station's MAC, and are empty otherwise. `t_ps` is the time of the first lookup of that name.
+
+`data` holds `name`, `part` and `rule`. `rule` is `unknown_name`. `part` is the ref, or `null`.
+
+A lookup the router answers with NXDOMAIN breaks the rule. The router answers the common public time server names, each name in `hosts` and the `mqtt` host, as [netlist.md](netlist.md#network) says. One name warns once, at that first row's time, whichever station asks. A second name warns on its own.
+
+## network.join
+
+Severity `warning`. `data` holds `part` and `rule`.
+
+A station or the access point gave up the WPA2 handshake with reason 15, because no answer of the station's carried a MIC under the network's passphrase. Once per station.
+
+Refs hold the chip whose station failed, when one chip has that station's MAC, and are empty otherwise. `t_ps` is the time the station or the access point gave up.
+
+`data` holds `part` and `rule`. `rule` is `password`. `part` is the ref, or `null`.
+
+The rule is broken when a station leaves, or the access point drops it, with reason 15, a 4-way handshake timeout. The access point ignores each answer whose MIC is not under the network's `passphrase`, which is what a wrong password sends, so the station stops waiting for message 3 and leaves, as an ESP32 does, or the access point gives up first. One station warns once. An open network never breaks the rule.

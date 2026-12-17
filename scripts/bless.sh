@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Rewrites the viewer's protocol.ts from the viewer messages in packages/session.
+# Rewrites the files generated from code: the viewer's protocol.ts from the viewer messages in
+# packages/session, and docs/engine/diagnostics.md from the Diagnostic variants in
+# packages/engine.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -8,7 +10,8 @@ usage() {
 usage: scripts/bless.sh
 
 Rewrite packages/viewer/src/protocol.ts from the viewer messages in
-packages/session.
+packages/session, and docs/engine/diagnostics.md from the Diagnostic
+variants in packages/engine.
 EOF
 }
 
@@ -37,3 +40,4 @@ bless() {
 }
 
 bless typescript::protocol_ts_is_the_generated_one -p orbe-session --lib
+bless diagnostic::diagnostics_doc_is_the_generated_one -p orbe-engine --test netlist
