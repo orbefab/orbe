@@ -285,7 +285,7 @@ fn live_help(spec: &orbe_session::Spec) -> clap::Command {
             Arg::new("all")
                 .long("all")
                 .action(ArgAction::SetTrue)
-                .help("Close every session"),
+                .help("Close every session of this project, and name those of other projects"),
         );
     }
     command
@@ -325,7 +325,7 @@ fn main() -> ExitCode {
             eprintln!("error[usage]: `orbe {}` takes UTF-8 arguments", spec.name);
             return ExitCode::from(USAGE);
         };
-        if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        if flag_words(spec.name, &args).any(|arg| arg == "--help" || arg == "-h") {
             let help = cli().try_get_matches_from(["orbe", spec.name, "--help"]);
             return usage(help.expect_err("--help stops the parse"));
         }
@@ -364,6 +364,109 @@ fn main() -> ExitCode {
     }
 }
 
+/// What one word of a live command is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Word {
+    /// A flag, a word that starts with `-` where the command reads no text.
+    Flag,
+    /// The value of the flag before it, as the name after `--session`.
+    Value,
+    /// A lone `--`, which ends the flags.
+    End,
+    /// One of the command's own words.
+    Operand,
+}
+
+/// Reads a live command's words, `args` after its name, with one rule. A word that starts with
+/// `-` is a flag, wherever it stands, except where the command reads text. That is the word
+/// right after `contains`, an LCD line's text, an MQTT topic and payload, and a `set` value,
+/// which [`orbe_session::takes_text`] names. There a word is the command's own, so
+/// `orbe expect serial contains --json` looks for the text `--json`. A lone `--` outside text
+/// ends the flags, and every word after it is the command's own. `step` reads `--until` as its
+/// first word and takes `--timeout` with a value.
+pub(crate) fn live_words(name: &str, args: &[String]) -> Vec<Word> {
+    let mut words = Vec::with_capacity(args.len());
+    let mut operands: Vec<&str> = Vec::new();
+    let mut ended = false;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let word = if ended
+            || orbe_session::takes_text(name, &operands)
+            || !arg.starts_with('-')
+            || arg == "-"
+            || name == "step" && arg == "--until" && operands.is_empty()
+        {
+            Word::Operand
+        } else if arg == "--" {
+            Word::End
+        } else {
+            Word::Flag
+        };
+        words.push(word);
+        match word {
+            Word::Operand => operands.push(arg),
+            Word::End => ended = true,
+            Word::Flag
+                if (arg == "--session" || name == "step" && arg == "--timeout")
+                    && args.next().is_some() =>
+            {
+                words.push(Word::Value);
+            }
+            _ => {}
+        }
+    }
+    words
+}
+
+/// The flags a live command shares with every other, each with its value.
+#[cfg(any(unix, test))]
+pub(crate) type Flags<'a> = Vec<(&'a str, Option<&'a str>)>;
+
+/// A live command's words, and its [`Flags`], as [`live_words`] reads them. `open` and `step`
+/// keep a `--` that ends the flags, since their parsers read words that start with `-`. So
+/// `step` never reads `--until` or `--timeout` after it as its own. A flag the command does not
+/// share stays among its words, where its parser names it. `step` reads its `--timeout` last, so
+/// the flag moves after the condition.
+#[cfg(any(unix, test))]
+pub(crate) fn split_live<'a>(name: &str, args: &'a [String]) -> (Vec<String>, Flags<'a>) {
+    let shared = |flag: &str| match flag {
+        "--json" | "--session" => true,
+        "--all" => name == "close",
+        "--headed" | "--no-browser" => name == "open",
+        _ => flag.starts_with("--session="),
+    };
+    let (mut words, mut flags, mut last) = (Vec::new(), Vec::new(), Vec::new());
+    let mut args = args.iter().zip(live_words(name, args)).peekable();
+    while let Some((arg, word)) = args.next() {
+        let value = args
+            .next_if(|(_, word)| *word == Word::Value)
+            .map(|(value, _)| value.as_str());
+        match word {
+            Word::Operand => words.push(arg.clone()),
+            Word::End if name == "open" || name == "step" => words.push(arg.clone()),
+            Word::End | Word::Value => {}
+            Word::Flag if shared(arg) => flags.push((arg.as_str(), value)),
+            Word::Flag
+                if name == "step" && (arg == "--timeout" || arg.starts_with("--timeout=")) =>
+            {
+                last.push(arg.clone());
+                last.extend(value.map(String::from));
+            }
+            Word::Flag => words.push(arg.clone()),
+        }
+    }
+    words.extend(last);
+    (words, flags)
+}
+
+/// A live command's flags, as [`live_words`] reads them.
+pub(crate) fn flag_words<'a>(name: &str, args: &'a [String]) -> impl Iterator<Item = &'a String> {
+    args.iter()
+        .zip(live_words(name, args))
+        .filter(|(_, word)| *word == Word::Flag)
+        .map(|(arg, _)| arg)
+}
+
 /// The flags that take the next word as their value, so that word is never the command name.
 const VALUED: [&str; 5] = ["--session", "-C", "--timeout", "--until", "--step-timeout"];
 
@@ -372,8 +475,8 @@ const VALUED: [&str; 5] = ["--session", "-C", "--timeout", "--until", "--step-ti
 /// after `--session`, `-C`, `--timeout`, `--until` or `--step-timeout`. Any other word stays
 /// where it was,
 /// and clap reports it. A repeat of a flag a clap command takes once is left out.
-/// The flags land before a `--` on a clap command, and at the end of a live command, where
-/// `step` reads `--timeout` last. `--help` and `--version`, and their short forms, stay in front.
+/// The flags land before a `--` on a clap command, and right after a live command's name, before
+/// any word it reads as text. `--help` and `--version`, and their short forms, stay in front.
 /// `None` when the words already start with the command, hold no command after those flags,
 /// or are not UTF-8.
 fn flag_before_command(args: &[OsString]) -> Option<Vec<OsString>> {
@@ -414,7 +517,7 @@ fn flag_before_command(args: &[OsString]) -> Option<Vec<OsString>> {
     };
     let mut line: Vec<&str> = words[at..].to_vec();
     let mut insert = if live {
-        line.len()
+        1
     } else {
         line.iter()
             .position(|word| *word == "--")
@@ -494,7 +597,7 @@ fn live_command(spec: &orbe_session::Spec, args: &[String]) -> ExitCode {
         "write `{}` in a tests/<name>.test file and run `orbe test`",
         spec.usage
     );
-    if args.iter().any(|arg| arg == "--json") {
+    if flag_words(spec.name, args).any(|arg| arg == "--json") {
         print_json(&json!({
             "ok": false,
             "error": { "code": "usage", "message": message, "hint": hint }
@@ -667,49 +770,102 @@ fn test_files(paths: &[PathBuf]) -> Result<Vec<test::Located>, (u8, String, Stri
     Ok(files)
 }
 
-/// Wall time after which a running `orbe test` step prints one progress line to stderr.
+/// Wall time after which a running `orbe test` step prints a progress line to stderr, and then
+/// again each [`STEP_PROGRESS_EVERY`], so the time it shows moves.
 const STEP_PROGRESS_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// How often a long `orbe test` step prints its progress again after the first line.
+const STEP_PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// How long past its wall-time limit a `step` may go on before `orbe test` stops the run as
 /// stuck. A step checks its limit after each 1 ms slice, so only one whose slice never ends
 /// gets this far.
 const STEP_STUCK_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// In a debug build, `ORBE_TEST_HANG_AT`: the simulated time from which a test's `step` never
-/// returns, as a stuck engine would not.
-fn test_hang_at() -> Option<u64> {
+/// How much longer than its limit and [`STEP_STUCK_GRACE`] `orbe test` waits on a step the
+/// machine starved, for it to work as much processor time as it would have had by then on an
+/// idle machine. In a debug build, `ORBE_TEST_STALL` sets it.
+const STEP_STARVED: std::time::Duration = std::time::Duration::from_secs(20);
+
+fn step_starved() -> std::time::Duration {
     #[cfg(debug_assertions)]
     {
-        std::env::var("ORBE_TEST_HANG_AT")
-            .ok()
-            .and_then(|value| orbe_session::Duration::parse(&value).ok())
-            .map(|at| at.as_ps())
+        stall::test_duration("ORBE_TEST_STALL")
+            .map(stall::wall)
+            .filter(|wait| !wait.is_zero())
+            .unwrap_or(STEP_STARVED)
     }
     #[cfg(not(debug_assertions))]
     {
-        None
+        STEP_STARVED
     }
 }
 
 /// Watches each test `step` from another thread, so a step whose engine never finishes a slice,
-/// and so never reads its wall-time limit, still fails once it runs `budget` and
-/// [`STEP_STUCK_GRACE`]: it prints the failure and ends the run with exit code 1, since the
-/// stuck step never gives its thread back.
-fn watch_test_steps(budget: std::time::Duration, json: bool) -> stall::Watch {
+/// and so never reads its wall-time limit, still ends. One that runs `budget` and
+/// [`STEP_STUCK_GRACE`], with no slice in that grace, is stuck, unless the machine starved it,
+/// as [`stall`] says. A starved
+/// one is stuck once it works the processor time it would have had by then on an idle machine,
+/// and past `starved` more orbe cannot tell. Each prints a `TIMEOUT` line and ends the run with
+/// exit code 1, since the step never gives its thread back.
+fn watch_test_steps(
+    budget: std::time::Duration,
+    starved: std::time::Duration,
+    json: bool,
+) -> stall::Watch {
+    let limit = budget + STEP_STUCK_GRACE;
     stall::Watch::start(
-        move |stalled| stalled.running >= budget + STEP_STUCK_GRACE,
         move |stalled| {
+            // A step that just finished a slice reads its limit next, so it is due only once
+            // its slice is quiet for the grace too. By then, on an idle machine, the slice would
+            // have worked as long as it was quiet.
+            let due = stalled.running >= limit && stalled.quiet >= STEP_STUCK_GRACE;
+            let work = limit
+                .saturating_sub(stalled.running.saturating_sub(stalled.quiet))
+                .max(STEP_STUCK_GRACE);
+            match stalled.judge(due, work) {
+                stall::Look::Starved if stalled.running >= limit + starved => {
+                    stall::Look::End(stall::Why::Unsure)
+                }
+                look => look,
+            }
+        },
+        move |stalled| {
+            if !json {
+                eprintln!(
+                    "{}: at t={} the step {}, so orbe waits up to {} s more for it to work that long before it calls the step stuck",
+                    stalled.what,
+                    stalled.at(),
+                    stalled.starved_text(),
+                    starved.as_secs(),
+                );
+            }
+        },
+        move |stalled, why| {
             let limit = orbe_session::Duration::from_ps(
                 u64::try_from(budget.as_nanos())
                     .unwrap_or(u64::MAX)
                     .saturating_mul(1000),
             );
-            let message = format!(
-                "step stopped responding at t={} after the {limit} wall-time limit: it finished no 1 ms slice in the last {} s, so the run ends here",
-                stalled.at(),
-                stalled.quiet.as_secs(),
-            );
-            let hint = "the engine is stuck inside this step, which is an orbe bug; report it with the scene, its firmware and this test";
+            let (message, hint) = if why == stall::Why::Unsure {
+                (
+                    format!(
+                        "step stopped at t={} after the {limit} wall-time limit. It {}, so orbe cannot tell a stuck engine from a starved one",
+                        stalled.at(),
+                        stalled.starved_text(),
+                    ),
+                    "the machine is busy with other work; run the test again when it is not, or run `orbe test --step-timeout <duration>` for a longer limit",
+                )
+            } else {
+                (
+                    format!(
+                        "step stopped responding at t={} after the {limit} wall-time limit. It {}, so the run ends here",
+                        stalled.at(),
+                        stalled.stuck_text(),
+                    ),
+                    "the engine is stuck inside this step, which is an orbe bug; report it with the scene, its firmware and this test",
+                )
+            };
             if json {
                 print_json(&json!({
                     "ok": false,
@@ -717,7 +873,7 @@ fn watch_test_steps(budget: std::time::Duration, json: bool) -> stall::Watch {
                 }));
             } else {
                 println!(
-                    "FAIL {}\n  error[step_timeout]: {message}\n    hint: {hint}",
+                    "TIMEOUT {}\n  error[step_timeout]: {message}\n    hint: {hint}",
                     stalled.what
                 );
             }
@@ -726,7 +882,9 @@ fn watch_test_steps(budget: std::time::Duration, json: bool) -> stall::Watch {
     )
 }
 
-fn step_progress_after() -> std::time::Duration {
+/// When a long test step first prints its progress, and how often it prints it again. In a
+/// debug build, `ORBE_TEST_STEP_PROGRESS` sets both.
+fn step_progress() -> (std::time::Duration, std::time::Duration) {
     #[cfg(debug_assertions)]
     {
         std::env::var("ORBE_TEST_STEP_PROGRESS")
@@ -734,11 +892,13 @@ fn step_progress_after() -> std::time::Duration {
             .and_then(|value| orbe_session::Duration::parse(&value).ok())
             .map(|duration| std::time::Duration::from_nanos(duration.as_ps() / 1000))
             .filter(|duration| !duration.is_zero())
-            .unwrap_or(STEP_PROGRESS_AFTER)
+            .map_or((STEP_PROGRESS_AFTER, STEP_PROGRESS_EVERY), |every| {
+                (every, every)
+            })
     }
     #[cfg(not(debug_assertions))]
     {
-        STEP_PROGRESS_AFTER
+        (STEP_PROGRESS_AFTER, STEP_PROGRESS_EVERY)
     }
 }
 
@@ -799,9 +959,9 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
             return ExitCode::from(code);
         }
     };
-    let progress_after = step_progress_after();
-    let watch = watch_test_steps(step_budget, json);
-    let hang_at = test_hang_at();
+    let (progress_after, progress_every) = step_progress();
+    let seams = stall::Seams::from_env();
+    let watch = watch_test_steps(step_budget, step_starved(), json);
     let mut reports = Vec::new();
     for located in &files {
         let (file, root) = (&located.file, &located.root);
@@ -818,7 +978,7 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
             }
             Err(error) => return io_exit(&format!("{}: {error}", file.display()), json),
         };
-        let mut reported_progress = false;
+        let mut next_progress = progress_after;
         let report = test::run_with(
             Files::disk(),
             file,
@@ -827,32 +987,33 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
             step_budget,
             &mut |update| {
                 match update.phase {
-                    StepPhase::Start => watch.arm(
-                        format!("{}:{}: {}", file.display(), update.line, update.text),
-                        update.t_ps,
-                    ),
+                    StepPhase::Start => {
+                        next_progress = progress_after;
+                        watch.arm(
+                            format!("{}:{}: {}", file.display(), update.line, update.text),
+                            update.t_ps,
+                        );
+                    }
                     StepPhase::Slice => {
+                        seams.work();
                         watch.beat(update.t_ps);
-                        if hang_at.is_some_and(|at| update.t_ps >= at) {
-                            loop {
-                                std::thread::sleep(std::time::Duration::from_secs(1));
-                            }
-                        }
+                        seams.hang(update.t_ps, false);
                     }
                     StepPhase::End => watch.disarm(),
                 }
                 if !json
-                    && !reported_progress
-                    && update.elapsed >= progress_after
+                    && update.phase == StepPhase::Slice
+                    && update.elapsed >= next_progress
                     && update.elapsed < step_budget
                     && update.t_ps < update.end_ps
                 {
-                    reported_progress = true;
+                    next_progress = update.elapsed + progress_every;
                     eprintln!(
-                        "{}:{}: still running at t={}",
+                        "{}:{}: still running at t={} after {} s",
                         file.display(),
                         update.line,
                         orbe_session::Duration::from_ps(update.t_ps),
+                        update.elapsed.as_secs(),
                     );
                 }
             },
@@ -863,17 +1024,21 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
         reports.push(report);
     }
     let exit = reports.iter().map(Report::exit).max().unwrap_or(0);
-    let failed = reports.iter().filter(|r| !r.passed()).count();
-    let passed = reports.len() - failed;
+    let timed_out = reports.iter().filter(|r| r.timed_out()).count();
+    let failed = reports.iter().filter(|r| !r.passed()).count() - timed_out;
+    let passed = reports.len() - failed - timed_out;
     if json {
         print_json(&json!({
-            "ok": failed == 0,
+            "ok": failed + timed_out == 0,
             "data": {
                 "passed": passed,
                 "failed": failed,
+                "timed_out": timed_out,
                 "tests": reports.iter().map(|r| report_json(r, verbose)).collect::<Vec<_>>(),
             },
         }));
+    } else if timed_out > 0 {
+        println!("{passed} passed, {failed} failed, {timed_out} timed out");
     } else {
         println!("{passed} passed, {failed} failed");
     }
@@ -906,7 +1071,15 @@ fn print_report(report: &Report, verbose: bool) {
         println!("PASS {file}{scene}");
         return;
     };
-    println!("FAIL {file}:{}{scene}: {}", failure.number, failure.text);
+    let status = if report.timed_out() {
+        "TIMEOUT"
+    } else {
+        "FAIL"
+    };
+    println!(
+        "{status} {file}:{}{scene}: {}",
+        failure.number, failure.text
+    );
     if !verbose {
         for text in failure.reply.text().lines() {
             println!("  {text}");
@@ -916,6 +1089,9 @@ fn print_report(report: &Report, verbose: bool) {
 
 fn report_json(report: &Report, verbose: bool) -> Value {
     let mut entry = json!({ "file": report.file.display().to_string(), "ok": report.passed() });
+    if report.timed_out() {
+        entry["timed_out"] = json!(true);
+    }
     if let Some(scene) = report.scene() {
         entry["scene"] = json!(scene);
     }
@@ -1037,12 +1213,18 @@ fn nets(scene: &Path, json: bool) -> ExitCode {
     if let Some(exit) = no_scene(scene, json) {
         return exit;
     }
-    let netlist = match orbe_scene::read(&Files::disk(), scene) {
-        Ok(netlist) => netlist,
+    let (netlist, unbuilt) = match orbe_scene::read_unbuilt(&Files::disk(), scene) {
+        Ok(Ok(netlist)) => (netlist, None),
+        Ok(Err(unbuilt)) => (unbuilt.netlist, Some(built_hints(scene, unbuilt.errors))),
         Err(errors) => return invalid(scene, errors, json),
     };
     let holes = hole_pins(&netlist);
-    let floating_nets = netlist.floating();
+    // A chip left out for its missing firmware loads none of its nets, so none is marked.
+    let floating_nets = if unbuilt.is_some() {
+        BTreeSet::new()
+    } else {
+        netlist.floating()
+    };
     let mut pins_of: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut unconnected = Vec::new();
     for (part, map) in &netlist.refs.parts {
@@ -1065,8 +1247,8 @@ fn nets(scene: &Path, json: bool) -> ExitCode {
         })
         .collect();
     if json {
-        print_json(&json!({
-            "ok": true,
+        let mut envelope = json!({
+            "ok": unbuilt.is_none(),
             "data": {
                 "scene": scene.display().to_string(),
                 "ground": netlist.ground,
@@ -1077,8 +1259,16 @@ fn nets(scene: &Path, json: bool) -> ExitCode {
                 })).collect::<Vec<_>>(),
                 "unconnected": unconnected,
             },
-        }));
+        });
+        if let Some(errors) = &unbuilt {
+            envelope["error"] = unbuilt_error(scene, errors);
+            envelope["data"]["diagnostics"] = errors.iter().map(diagnostic_json).collect();
+        }
+        print_json(&envelope);
     } else {
+        for error in unbuilt.iter().flatten() {
+            println!("{error}");
+        }
         for (name, pins, floating) in &rows {
             let mark = if *floating { " (floating)" } else { "" };
             println!("{name}{mark}: {}", pins.join(" "));
@@ -1086,8 +1276,61 @@ fn nets(scene: &Path, json: bool) -> ExitCode {
         if !unconnected.is_empty() {
             println!("not connected: {}", unconnected.join(" "));
         }
+        if unbuilt.is_some() {
+            println!("the nets hold no floating mark until the firmware is built");
+        }
     }
-    ExitCode::SUCCESS
+    if unbuilt.is_some() {
+        ExitCode::from(FAILED)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+/// The envelope's error for a scene whose only errors are firmware not built yet.
+fn unbuilt_error(scene: &Path, errors: &[Diagnostic]) -> Value {
+    json!({
+        "code": scene_code(errors).as_str(),
+        "message": format!("{} in {}", counted(errors.len(), "error"), scene.display()),
+    })
+}
+
+/// Each `firmware_missing` error, placed, with a hint that names the skill that builds the
+/// scene's boards, where a skill builds one.
+fn built_hints(scene: &Path, errors: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    let mut errors = placed(scene, errors);
+    let missing = |error: &Diagnostic| error.code == orbe_scene::Code::FirmwareMissing;
+    if !errors.iter().any(missing) {
+        return errors;
+    }
+    let Ok(parts) = orbe_scene::scene_parts(&Files::disk(), scene) else {
+        return errors;
+    };
+    let named: Vec<String> = skills::SKILLS
+        .iter()
+        .filter(|skill| {
+            skill.boards.iter().any(|board| {
+                parts.iter().any(|part| {
+                    part.part == *board
+                        || part
+                            .part
+                            .strip_prefix(board)
+                            .is_some_and(|rest| rest.starts_with('@'))
+                })
+            })
+        })
+        .map(|skill| format!("`orbe skills get {}`", skill.name))
+        .collect();
+    if named.is_empty() {
+        return errors;
+    }
+    for error in errors.iter_mut().filter(|error| missing(error)) {
+        error.hint = format!(
+            "build it as {} shows, or fix the path; it is relative to the file that sets it",
+            named.join(" or ")
+        );
+    }
+    errors
 }
 
 /// Breadboard holes, as `part.pin`, from each part the scene read that has holes.
@@ -1105,8 +1348,9 @@ fn lint(scene: &Path, json: bool) -> ExitCode {
     if let Some(exit) = no_scene(scene, json) {
         return exit;
     }
-    let warnings = match orbe_scene::lint(&Files::disk(), scene) {
-        Ok(warnings) => placed(scene, warnings),
+    let warnings = match orbe_scene::lint_unbuilt(&Files::disk(), scene) {
+        Ok(Ok(warnings)) => placed(scene, warnings),
+        Ok(Err(unbuilt)) => return lint_unbuilt(scene, unbuilt, json),
         Err(errors) => return invalid(scene, errors, json),
     };
     if json {
@@ -1130,6 +1374,47 @@ fn lint(scene: &Path, json: bool) -> ExitCode {
         );
     }
     ExitCode::SUCCESS
+}
+
+/// `orbe lint` on a scene whose only errors are firmware not built yet: the errors, then every
+/// warning the wiring gives, and the rules that wait for the firmware. It exits as `check` does.
+fn lint_unbuilt(scene: &Path, unbuilt: orbe_scene::Unbuilt, json: bool) -> ExitCode {
+    let errors = built_hints(scene, unbuilt.errors);
+    let warnings = placed(scene, unbuilt.warnings);
+    let waiting = unbuilt
+        .skipped
+        .iter()
+        .map(|code| format!("`{code}`"))
+        .collect::<Vec<_>>();
+    if json {
+        print_json(&json!({
+            "ok": false,
+            "error": unbuilt_error(scene, &errors),
+            "data": {
+                "scene": scene.display().to_string(),
+                "diagnostics": errors.iter().chain(&warnings).map(diagnostic_json).collect::<Vec<_>>(),
+                "skipped": unbuilt.skipped,
+            },
+        }));
+    } else {
+        for found in errors.iter().chain(&warnings) {
+            println!("{found}");
+        }
+        let (last, rest) = waiting
+            .split_last()
+            .expect("a lint without firmware skips rules");
+        println!(
+            "{} and {last} read the chips, so they wait for the firmware",
+            rest.join(", "),
+        );
+        println!(
+            "{} and {} in {}",
+            counted(errors.len(), "error"),
+            counted(warnings.len(), "warning"),
+            scene.display()
+        );
+    }
+    ExitCode::from(FAILED)
 }
 
 /// The `io_error` for a scene that is not there, looked for inside its folder, the project's.
@@ -1218,7 +1503,7 @@ fn scene_refused(errors: &[Diagnostic], json: bool) -> ExitCode {
 }
 
 fn invalid(scene: &Path, errors: Vec<Diagnostic>, json: bool) -> ExitCode {
-    let errors = placed(scene, errors);
+    let errors = built_hints(scene, errors);
     let count = format!("{} in {}", counted(errors.len(), "error"), scene.display());
     if json {
         let found: Vec<Value> = errors.iter().map(diagnostic_json).collect();
@@ -1346,4 +1631,195 @@ fn io_exit(message: &str, json: bool) -> ExitCode {
 
 fn print_json(value: &Value) {
     out::json(value);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+
+    use super::{Word, flag_before_command, flag_words, live_words, split_live};
+
+    fn words(line: &str) -> Vec<String> {
+        line.split(' ').map(String::from).collect()
+    }
+
+    fn flags<'a>(name: &str, args: &'a [String]) -> Vec<&'a str> {
+        flag_words(name, args).map(String::as_str).collect()
+    }
+
+    /// Each word where a command reads text stays text, and every other flag is a flag.
+    #[test]
+    fn operand_text_is_never_a_flag() {
+        let cases: &[(&str, &str, &[&str])] = &[
+            (
+                "expect",
+                "serial contains --json --json --session s",
+                &["--json", "--session"],
+            ),
+            ("expect", "serial contains -- --json", &["--json"]),
+            ("expect", "serial contains -- --help", &["--help"]),
+            (
+                "expect",
+                "--session contains --json serial contains foo",
+                &["--session", "--json"],
+            ),
+            ("expect", "network.mqtt --json --help", &[]),
+            ("expect", "network.mqtt t1 --json", &[]),
+            (
+                "expect",
+                "network.mqtt t1 contains --json --json",
+                &["--json"],
+            ),
+            ("expect", "--json -- serial contains --json", &["--json"]),
+            (
+                "set",
+                "network.mqtt.publish --help --json --json",
+                &["--json"],
+            ),
+            ("set", "network.mqtt.publish -- val --json", &["--json"]),
+            ("set", "network.mqtt.publish t1 -- --json", &["--json"]),
+            (
+                "set",
+                "--json --session s network.mqtt.publish t",
+                &["--json", "--session"],
+            ),
+            ("set", "@btn1 --json", &[]),
+            ("set", "@btn1 --help", &[]),
+            ("set", "@btn1 --", &[]),
+            ("set", "light 50 --json", &["--json"]),
+            // `get network.mqtt` reads the whole broker without a topic, so flags follow it.
+            ("get", "network.mqtt --json", &["--json"]),
+            ("get", "network.mqtt --help", &["--help"]),
+            ("get", "network.mqtt -h", &["-h"]),
+            ("get", "network.mqtt --session=mq", &["--session=mq"]),
+            (
+                "get",
+                "network.mqtt --json --session mq",
+                &["--json", "--session"],
+            ),
+            ("get", "network.mqtt -- --json", &[]),
+            ("get", "network.mqtt.retained --json --json", &["--json"]),
+            // Only the word right after `contains` is text.
+            ("expect", "serial contains contains --json", &["--json"]),
+            (
+                "expect",
+                "serial contains contains --session bme",
+                &["--session"],
+            ),
+            ("expect", "serial contains contains --help", &["--help"]),
+            ("expect", "serial contains contains -h", &["-h"]),
+            (
+                "expect",
+                "network.mqtt t1 contains contains --json",
+                &["--json"],
+            ),
+            (
+                "step",
+                "--until serial contains contains --timeout 1ms --json",
+                &["--timeout", "--json"],
+            ),
+            // An LCD line's text is text.
+            ("expect", "@lcd.text line 0 --json", &[]),
+            ("expect", "@lcd.text line 0 --help", &[]),
+            ("expect", "@lcd.text line 0 -h", &[]),
+            ("expect", "@lcd.text line 0 hi --json", &["--json"]),
+            ("step", "--until @lcd.text line 0 --timeout=5s", &[]),
+            ("get", "network --json", &["--json"]),
+            ("get", "@led1 --help", &["--help"]),
+            ("step", "--until serial contains --timeout=5s", &[]),
+            (
+                "step",
+                "--until serial contains -- --timeout 100ms --json",
+                &["--timeout", "--json"],
+            ),
+            ("step", "--timeout 5s --until @led1 lit", &["--timeout"]),
+            ("step", "100ms --json", &["--json"]),
+            ("open", "-- -x.jsonc", &[]),
+        ];
+        for (name, line, want) in cases {
+            let args = words(line);
+            assert_eq!(&flags(name, &args), want, "orbe {name} {line}");
+        }
+        assert_eq!(
+            live_words("open", &words("--json -- --headed")),
+            [Word::Flag, Word::End, Word::Operand]
+        );
+    }
+
+    /// `step` keeps a `--` that ends the flags, so words after it are never its `--until` or
+    /// `--timeout`, and a `--` that is text stays text.
+    #[test]
+    fn a_lone_dash_dash_ends_steps_own_flags() {
+        let split = |name: &str, line: &str| {
+            let args = words(line);
+            let (words, flags) = split_live(name, &args);
+            let flags: Vec<String> = flags.iter().map(|(flag, _)| flag.to_string()).collect();
+            (words.join(" "), flags)
+        };
+        assert_eq!(
+            split("step", "--until serial contains foo -- --timeout 1ms"),
+            (
+                "--until serial contains foo -- --timeout 1ms".into(),
+                vec![]
+            )
+        );
+        assert_eq!(
+            split("step", "-- --until serial contains foo --timeout 1ms"),
+            (
+                "-- --until serial contains foo --timeout 1ms".into(),
+                vec![]
+            )
+        );
+        assert_eq!(
+            split("step", "--until serial contains -- --timeout 1ms --json"),
+            (
+                "--until serial contains -- --timeout 1ms".into(),
+                vec!["--json".into()]
+            )
+        );
+        assert_eq!(split("expect", "-- --json"), ("--json".into(), vec![]));
+        let parse = |line: &str| {
+            let args = words(line);
+            let (words, _) = split_live("step", &args);
+            orbe_session::spec("step")
+                .unwrap()
+                .command(&words, std::path::Path::new("."))
+        };
+        let error = parse("--until serial contains foo -- --timeout 1ms").unwrap_err();
+        assert!(error.contains("is not a condition"), "{error}");
+        let error = parse("-- --until serial contains foo --timeout 1ms").unwrap_err();
+        assert!(error.contains("takes a duration"), "{error}");
+        assert!(parse("--until serial contains -- --timeout 1ms").is_ok());
+        assert!(parse("--until serial contains contains --timeout 1ms").is_ok());
+    }
+
+    /// A flag before a live command lands right after its name, so it is never an operand.
+    #[test]
+    fn a_flag_before_a_live_command_stays_a_flag() {
+        let line = |text: &str| {
+            let args: Vec<OsString> = text.split(' ').map(OsString::from).collect();
+            flag_before_command(&args).map(|line| {
+                line.iter()
+                    .map(|word| word.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+        };
+        assert_eq!(
+            line("--json set network.mqtt.publish t").as_deref(),
+            Some("set --json network.mqtt.publish t")
+        );
+        assert_eq!(
+            line("--json expect --session s serial contains").as_deref(),
+            Some("expect --json --session s serial contains")
+        );
+        assert_eq!(
+            line("--session s --timeout 5s step --until @led1 lit").as_deref(),
+            Some("step --session s --timeout 5s --until @led1 lit")
+        );
+        assert_eq!(
+            line("--json check -- x").as_deref(),
+            Some("check --json -- x")
+        );
+    }
 }

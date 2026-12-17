@@ -34,12 +34,10 @@ impl Circuit<'_> {
     pub(super) fn check_supply(
         &mut self,
         nets: &BTreeMap<usize, String>,
-        netlist: &super::Netlist,
+        engine: &orbe_engine::netlist::Netlist,
         warnings: &mut Findings,
     ) {
-        let engine = orbe_engine::netlist::parse_with(netlist.json.as_bytes(), &netlist.blobs)
-            .expect("the engine read this netlist when it checked");
-        let found = orbe_engine::unsupplied_chips(&engine);
+        let found = orbe_engine::unsupplied_chips(engine);
         if found.is_empty() {
             return;
         }

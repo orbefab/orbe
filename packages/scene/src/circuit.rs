@@ -23,6 +23,7 @@ mod footprint;
 mod frame;
 mod layout;
 mod lint;
+pub(crate) use lint::NEED_FIRMWARE;
 mod map;
 mod mate;
 mod mount;
@@ -156,6 +157,11 @@ struct Circuit<'p> {
     mounted: BTreeMap<usize, mount::Mounted>,
     /// The bytes each blob param read, under their SHA-256.
     blobs: Blobs,
+    /// A firmware file that is missing leaves its chip out of the netlist instead of stopping
+    /// it, for `orbe lint` and `orbe nets`, which read the wiring and need no program.
+    past_firmware: bool,
+    /// The engine parts left out because their firmware is missing, by flat name.
+    without_firmware: BTreeSet<String>,
 }
 
 /// What [`Circuit::args`] gives an instance, field by field of [`Inst`].
@@ -296,15 +302,19 @@ impl Netlist {
 /// The warnings of a circuit that checks, such as `scene.no_supply`, go to `warnings`. With
 /// `lint`, the lint rules' warnings go there. With `paths`, each path a file param takes goes
 /// there.
+/// With `past_firmware`, a scene whose only errors are missing firmware files still gives its
+/// netlist, with each such chip left out, and lints without the rules that read a chip.
 pub(crate) fn compile(
     project: &Project,
     out: &mut Findings,
     warnings: &mut Findings,
     lint: Option<&mut Findings>,
     paths: Option<&mut Vec<FilePath>>,
+    past_firmware: bool,
 ) -> Option<Netlist> {
     let scene = &project.scene;
     let mut circuit = Circuit::new(project, out);
+    circuit.past_firmware = past_firmware;
     circuit.instantiate(ROOT, Owner::Scene);
     if let Some(paths) = paths {
         *paths = circuit.file_paths();
@@ -322,11 +332,17 @@ pub(crate) fn compile(
     let ground = circuit.ground(scene, &mut nets);
     let netlist = circuit.write(scene, &nets, ground)?;
     // Only a scene with no other finding, since a part or a wire that failed may be its supply.
-    if circuit.out.is_empty() {
-        circuit.check_supply(&nets, &netlist, warnings);
-    }
-    if let Some(lint) = lint {
-        circuit.lint(&nets, &netlist, lint);
+    let supply = circuit.out.is_empty();
+    if supply || lint.is_some() {
+        // The supply check and the lint rules read one parse of the netlist.
+        let engine = orbe_engine::netlist::parse_with(netlist.json.as_bytes(), &netlist.blobs)
+            .expect("the engine read this netlist when it checked");
+        if supply {
+            circuit.check_supply(&nets, &engine, warnings);
+        }
+        if let Some(lint) = lint {
+            circuit.lint(&nets, &netlist, &engine, lint);
+        }
     }
     Some(netlist)
 }
@@ -400,7 +416,7 @@ pub(crate) fn layout(
     out: &mut Findings,
     pose: &Pose,
 ) -> Option<Result<Layout, LayoutFail>> {
-    compile(project, out, &mut Findings::default(), None, None)?;
+    compile(project, out, &mut Findings::default(), None, None, false)?;
     if !out.is_empty() {
         return None;
     }
@@ -472,6 +488,8 @@ impl<'p> Circuit<'p> {
             mated: BTreeMap::new(),
             mounted: BTreeMap::new(),
             blobs: Blobs::new(),
+            past_firmware: false,
+            without_firmware: BTreeSet::new(),
         }
     }
 
@@ -1617,8 +1635,12 @@ impl<'p> Circuit<'p> {
             }
         };
         let quiet_warnings = self.quiet_warnings();
-        if !self.out.is_empty() || ground.is_none() {
+        let only_firmware = self.past_firmware && self.out.only(Code::FirmwareMissing);
+        if (!self.out.is_empty() && !only_firmware) || ground.is_none() {
             return None;
+        }
+        if only_firmware {
+            self.without_firmware = left_out.keys().map(|&i| parts[i].name.clone()).collect();
         }
         let view = self.view(Some(&text));
         let mut refs = self.map(nets);

@@ -29,10 +29,7 @@ impl Name {
     /// The project folder above `cwd` (the nearest one with scene.jsonc or parts/), else
     /// the git worktree root, else `cwd`: its folder name and a short hash of its path.
     pub fn default_for(cwd: &Path) -> Name {
-        let above = |marker: fn(&Path) -> bool| cwd.ancestors().find(|dir| marker(dir));
-        let folder = above(|dir| dir.join("scene.jsonc").is_file() || dir.join("parts").is_dir())
-            .or_else(|| above(|dir| dir.join(".git").exists()))
-            .unwrap_or(cwd);
+        let folder = project_folder(cwd);
         let file = folder
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -64,6 +61,15 @@ impl fmt::Display for Name {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
+}
+
+/// The project folder above `cwd`: the nearest one with scene.jsonc or parts/, else the git
+/// worktree root, else `cwd`.
+pub fn project_folder(cwd: &Path) -> &Path {
+    let above = |marker: fn(&Path) -> bool| cwd.ancestors().find(|dir| marker(dir));
+    above(|dir| dir.join("scene.jsonc").is_file() || dir.join("parts").is_dir())
+        .or_else(|| above(|dir| dir.join(".git").exists()))
+        .unwrap_or(cwd)
 }
 
 /// The folder of this user's sessions: `$XDG_RUNTIME_DIR/orbe`, else `/tmp/orbe-<uid>`.
@@ -127,6 +133,12 @@ impl Place {
     /// The orbe version that started the session, one line, written when that process binds.
     pub fn version(&self, name: &Name) -> PathBuf {
         self.state(name).join("version")
+    }
+
+    /// The real path of the scene the session has open, one line, written when it opens one.
+    /// `close --all` reads it to close only the sessions of its own project.
+    pub fn scene(&self, name: &Name) -> PathBuf {
+        self.state(name).join("scene")
     }
 
     /// Held for as long as the session's process runs, so a second start leaves it alone.
