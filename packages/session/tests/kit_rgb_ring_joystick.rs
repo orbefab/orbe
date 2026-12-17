@@ -384,7 +384,7 @@ fn rgb_led_pulse_power_reverse_voltage_and_dc_overload_match_sheet() {
                     && d["message"]
                         .as_str()
                         .unwrap_or("")
-                        .contains("#rgb__red.v (rgb.red) reaches -6 V, outside its -5 V floor")),
+                        .contains("rgb.red.v reaches -6 V, outside its -5 V floor")),
                 "{part} at {volts} V: expected rating.voltage, got {diags:?}"
             );
         } else {
@@ -472,7 +472,7 @@ fn neopixel_ring_16_full_white_current_matches_ws2812b_sheet_and_unpowered_does_
             && d["message"]
                 .as_str()
                 .unwrap_or("")
-                .starts_with("#usb__host.i")),
+                .starts_with("usb.host.i")),
         "expected USB supply rating.current warning at {i_usb} A, got {diags:?}"
     );
 

@@ -85,7 +85,7 @@ fn snapshot(live: &mut Live, code: &str) -> Vec<(String, Value)> {
         .map(|d| {
             (
                 d["refs"][0].as_str().unwrap().to_string(),
-                d["data"]["over_ps"].clone(),
+                d["data"]["over_ms"].clone(),
             )
         })
         .collect()
@@ -93,9 +93,14 @@ fn snapshot(live: &mut Live, code: &str) -> Vec<(String, Value)> {
 
 fn both(over_ps: u64) -> Vec<(String, Value)> {
     vec![
-        ("#u1__sensor".to_string(), over_ps.into()),
-        ("#u2".to_string(), over_ps.into()),
+        ("u1".to_string(), ms(over_ps)),
+        ("u2".to_string(), ms(over_ps)),
     ]
+}
+
+/// A time in picoseconds as a reply's `*_ms` field gives it.
+fn ms(ps: u64) -> Value {
+    Value::from(orbe_session::ms_value(ps))
 }
 
 #[test]
@@ -143,8 +148,8 @@ fn a_pin_over_its_voltage_rating_counts_its_time_up_to_the_snapshot() {
     run(&mut live, "step 10ms");
     let over = |ms: u64| {
         vec![
-            ("#u2.pin.VDD".to_string(), Value::from(ms * MS)),
-            ("#u2.pin.VDDIO".to_string(), Value::from(ms * MS)),
+            ("u2.VDD".to_string(), self::ms(ms * MS)),
+            ("u2.VDDIO".to_string(), self::ms(ms * MS)),
         ]
     };
     assert_eq!(snapshot(&mut live, "rating.voltage"), over(10));

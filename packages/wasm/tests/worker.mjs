@@ -237,7 +237,7 @@ async function lightInWorker() {
     check("worker: the scene declares light and the first frame reads 300 lx", scene.world?.[0]?.name === "light" && frame.world?.[0] === 300, { scene: scene.world, frame: frame.world });
     await session.send({ cmd: "play" });
     const set = await session.send({ cmd: "set", quantity: "light", value: 50 });
-    const landed = set.data?.landed_ps ?? 0;
+    const landed = (set.data?.landed_ms ?? 0) * 1e9;
     const after = await session.until(
       (m) => m.type === "frame" && m.t_ps > landed && m.world?.[0] === 50,
       5_000,

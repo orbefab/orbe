@@ -207,7 +207,7 @@ fn set_get_and_device_response_for_leaf_multibody_and_composite() {
     );
     assert_eq!(
         motion_reply.json()["data"],
-        json!({ "ref": "@sensor.motion", "value": true, "landed_ps": 7_000_000_000u64 })
+        json!({ "ref": "@sensor.motion", "value": true, "landed_ms": 7.0 })
     );
     ok(&mut live, "step 1ms");
     assert_eq!(ok(&mut live, "get @sensor.motion"), "sensor.motion true");
@@ -225,7 +225,7 @@ fn set_get_and_device_response_for_leaf_multibody_and_composite() {
     ok(&mut live, "step 1ms");
     assert_eq!(
         ok(&mut live, "get @sensor.distance"),
-        "sensor.distance 4.0 m"
+        "sensor.distance 4 m"
     );
     ok(&mut live, "expect @sensor.OUT0 > 4V");
 
@@ -235,10 +235,10 @@ fn set_get_and_device_response_for_leaf_multibody_and_composite() {
     ok(&mut live, "set @wrap.distance 200cm");
     ok(&mut live, "set @wrap.motion true");
     ok(&mut live, "step 1ms");
-    assert_eq!(ok(&mut live, "get @mb.distance"), "mb.distance 2.0 m");
+    assert_eq!(ok(&mut live, "get @mb.distance"), "mb.distance 2 m");
     assert_eq!(ok(&mut live, "get @mb.motion"), "mb.motion true");
     ok(&mut live, "expect @mb.OUT0 > 4V");
-    assert_eq!(ok(&mut live, "get @wrap.distance"), "wrap.distance 2.0 m");
+    assert_eq!(ok(&mut live, "get @wrap.distance"), "wrap.distance 2 m");
     assert_eq!(ok(&mut live, "get @wrap.motion"), "wrap.motion true");
     ok(&mut live, "expect @wrap.OUT0 > 4V");
 }
@@ -361,21 +361,41 @@ expect @sensor.OUT0 < 1V
     );
 }
 
-#[test]
-fn centi_prefix_is_refused_on_nano_joystick_and_accepted_on_format_8() {
-    let block = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blocks/nano-joystick");
-    let scene = block.join("scene.jsonc");
+/// A project with the joystick's axis pot as its own part in format 7, before format 8 read
+/// a prefix on a unit of 1.
+fn format_7_pot() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let parts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../parts/joystick-ky023-pot");
+    let text = std::fs::read_to_string(parts.join("part.jsonc"))
+        .unwrap()
+        .replacen("\"format\": 14,", "\"format\": 7,", 1)
+        .replace("\"estimate\":", "\"closed_form\":");
+    std::fs::create_dir_all(dir.path().join("pot")).unwrap();
+    std::fs::write(dir.path().join("pot/part.jsonc"), text).unwrap();
+    std::fs::write(
+        dir.path().join("scene.jsonc"),
+        r#"{ "format": 4, "parts": { "joy": { "type": "./pot" } }, "nets": { "GND": "joy.a" }, "ground": "joy.a" }"#,
+    )
+    .unwrap();
+    dir
+}
 
-    // `orbe set @joy.x.position 90c` on the published nano-joystick (format 4 / 7) is refused
-    // with the same message as on main, while a plain number still works.
+#[test]
+fn centi_prefix_is_refused_before_format_8_and_accepted_on_format_8() {
+    let project = format_7_pot();
+    let root = project.path();
+    let scene = root.join("scene.jsonc");
+
+    // `orbe set @joy.position 90c` on a part before format 8 is refused, while a plain number
+    // still works.
     let mut live = Live::new("joystick-centi", Files::disk());
     let open = live.run(&Command::Open(scene.clone()));
     assert!(open.ok(), "{}", open.text());
 
-    let refused = live.run(&command("set @joy.x.position 90c"));
+    let refused = live.run(&command("set @joy.position 90c"));
     let err = refused.error.as_ref().unwrap_or_else(|| {
         panic!(
-            "expected `90c` on nano-joystick to fail: {}",
+            "expected `90c` on a format 7 pot to fail: {}",
             refused.text()
         )
     });
@@ -389,9 +409,9 @@ fn centi_prefix_is_refused_on_nano_joystick_and_accepted_on_format_8() {
     // Viewer `set` with `"90c"` is refused the same way.
     let (v_reply, v_msg) = viewer::answer(
         &mut live,
-        r#"{"id": 1, "cmd": "set", "ref": "@joy.x.position", "value": "90c"}"#,
+        r#"{"id": 1, "cmd": "set", "ref": "@joy.position", "value": "90c"}"#,
     );
-    assert!(!v_reply.ok(), "viewer set `90c` on nano-joystick must fail");
+    assert!(!v_reply.ok(), "viewer set `90c` on a format 7 pot must fail");
     assert_eq!(v_msg["reply"]["error"]["code"], "usage");
     assert!(
         v_msg["reply"]["error"]["message"]
@@ -401,19 +421,19 @@ fn centi_prefix_is_refused_on_nano_joystick_and_accepted_on_format_8() {
         "{v_msg}"
     );
 
-    // Plain value on nano-joystick still succeeds.
-    assert!(live.run(&command("set @joy.x.position 0.9")).ok());
+    // A plain value still succeeds.
+    assert!(live.run(&command("set @joy.position 0.9")).ok());
 
-    // `.test` runner refuses `set @joy.x.position 90c` too.
+    // `.test` runner refuses `set @joy.position 90c` too.
     let report = orbe_session::test::run(
         Files::disk(),
-        &block.join("tests/centi.test"),
-        "open scene.jsonc\nset @joy.x.position 90c\n",
-        &block,
+        &root.join("tests/centi.test"),
+        "open scene.jsonc\nset @joy.position 90c\n",
+        root,
     );
     let failure = report
         .failure()
-        .expect("expected `.test` to refuse `90c` on nano-joystick");
+        .expect("expected `.test` to refuse `90c` on a format 7 pot");
     let test_err = failure
         .reply
         .error
@@ -432,7 +452,7 @@ fn centi_prefix_is_refused_on_nano_joystick_and_accepted_on_format_8() {
     let mut sensor = opened();
     assert_eq!(
         ok(&mut sensor, "set @sensor.distance 150cm"),
-        "set sensor.distance to 1.5 m at t=1ps; reads show it after t=1ps"
+        "set sensor.distance to 1.5 m at t=0.000000001ms; reads show it after t=0.000000001ms"
     );
     let (v_ok, _) = viewer::answer(
         &mut sensor,

@@ -40,8 +40,9 @@ function reads(text: string | null, value: number | undefined): boolean {
   return value !== undefined && Math.abs(shownValue(text) - value) <= 1e-3 * Math.abs(value);
 }
 
+/** Whether `found`, which `--json` gives to four significant digits, is `expected`. */
 function near(found: number | undefined, expected: number): boolean {
-  return found !== undefined && Math.abs(found - expected) <= 1e-6 * Math.abs(expected);
+  return found !== undefined && Math.abs(found - expected) <= 1e-3 * Math.abs(expected);
 }
 
 test.describe("light divider", () => {

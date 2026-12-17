@@ -117,8 +117,8 @@ fn say_step_timeout(
     let reached_ps = reply.t_ps;
     let advanced_ps = reached_ps.saturating_sub(from_ps);
     let remaining_ps = end_ps.saturating_sub(reached_ps);
-    let reached = SimDuration::from_ps(reached_ps);
-    let remaining = SimDuration::from_ps(remaining_ps);
+    let reached = crate::duration::ms_text(reached_ps);
+    let remaining = crate::duration::ms_text(remaining_ps);
     let budget_ps = u64::try_from(budget.as_nanos())
         .unwrap_or(u64::MAX)
         .saturating_mul(1000);
@@ -135,7 +135,7 @@ fn say_step_timeout(
             let asked_part = if from_ps == 0 {
                 format!("asked for {asked}")
             } else {
-                format!("{} of the {asked} asked", SimDuration::from_ps(advanced_ps))
+                format!("{} of the {asked} asked", crate::duration::ms_text(advanced_ps))
             };
             error.message = format!(
                 "step stopped at t={reached} ({asked_part}) after the {budget_shown} wall-time limit{pace_note}"
@@ -156,7 +156,7 @@ fn say_step_timeout(
             } else {
                 format!(
                     "{} of the {timeout} timeout",
-                    SimDuration::from_ps(advanced_ps)
+                    crate::duration::ms_text(advanced_ps)
                 )
             };
             let cond = shell_condition(&condition.to_string());

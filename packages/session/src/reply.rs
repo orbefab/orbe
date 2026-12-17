@@ -12,7 +12,6 @@ use orbe_engine::netlist::Average;
 use orbe_engine::world::Quantity;
 
 use crate::condition::Unit;
-use crate::duration::Duration;
 
 /// A command's reply: the envelope `orbe <command> --json` prints. `data` is what the command
 /// returned, and is absent for a command with nothing to return.
@@ -20,7 +19,8 @@ use crate::duration::Duration;
 #[cfg_attr(test, derive(schemars::JsonSchema), schemars(rename = "Reply"))]
 pub(crate) struct Envelope<'a> {
     session: &'a str,
-    t_ps: u64,
+    /// The session's time, in ms.
+    t_ms: f64,
     state: State,
     #[serde(skip_serializing_if = "Option::is_none")]
     data: Option<Value>,
@@ -319,6 +319,12 @@ pub enum Data {
         at_ps: u64,
     },
     Got(Got),
+    /// The serial text the session keeps, and the bytes of a character it holds until the
+    /// rest arrives.
+    Serial {
+        text: String,
+        held: usize,
+    },
     Stepped(Stepped),
     Snapshot(Snapshot),
     Checked(Check),
@@ -367,16 +373,33 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
+    /// `diagnostic` with the engine's own names.
     pub fn new(diagnostic: &orbe_engine::diagnostic::Diagnostic) -> Diagnostic {
-        Diagnostic {
-            code: diagnostic.code().to_string(),
-            json: serde_json::to_value(diagnostic).unwrap_or_default(),
+        Diagnostic::named(diagnostic, &|r| r.to_string())
+    }
+
+    /// `diagnostic` with each ref named by `namer`, and each time in ms or s, in its message,
+    /// its `refs` and its `data`. `t_ps` and each `*_ps` field become `t_ms` and `*_ms`.
+    pub fn named(
+        diagnostic: &orbe_engine::diagnostic::Diagnostic,
+        namer: &dyn Fn(&orbe_engine::name::Ref) -> String,
+    ) -> Diagnostic {
+        let code = diagnostic.code().to_string();
+        let mut json = serde_json::to_value(diagnostic).unwrap_or_default();
+        if json["message"].is_string() {
+            json["message"] = diagnostic.message_in(namer, &t).into();
+            json["message"] = shown_message(&code, &json).into();
         }
+        if json["refs"].is_array() {
+            json["refs"] = diagnostic.refs().iter().map(namer).collect::<Vec<_>>().into();
+        }
+        in_ms(&mut json);
+        Diagnostic { code, json }
     }
 
     pub(crate) fn text(&self) -> String {
         let severity = self.json["severity"].as_str().unwrap_or("warning");
-        let message = shown_message(&self.code, &self.json);
+        let message = self.json["message"].as_str().unwrap_or_default();
         format!("{severity}[{}] {message}", self.code)
             .trim_end()
             .to_string()
@@ -384,7 +407,165 @@ impl Diagnostic {
 
     /// Found while time ran, as opposed to a static warning `open` reports, which has no time.
     pub fn runtime(&self) -> bool {
-        !self.json["t_ps"].is_null() || self.json["severity"] == "error"
+        !self.json["t_ms"].is_null() || self.json["severity"] == "error"
+    }
+
+    /// The message with `name`, the first ref's scene name, taken out, so the same warning on
+    /// several copies of a part reads the same.
+    fn shape(&self) -> (String, Option<String>) {
+        let message = untimed(self.json["message"].as_str().unwrap_or_default());
+        let message = message.as_str();
+        let first = self.json["refs"][0].as_str().filter(|name| !name.is_empty());
+        match first {
+            Some(name) if message.contains(name) => (
+                format!("{}\u{0}{}", self.code, message.replace(name, "\u{1}")),
+                Some(name.to_string()),
+            ),
+            _ => (format!("{}\u{0}{message}", self.code), None),
+        }
+    }
+}
+
+/// `message` with each time, such as `1.5ms` or `2s`, as one mark, so copies that warned at
+/// different times read the same.
+fn untimed(message: &str) -> String {
+    let mut out = String::with_capacity(message.len());
+    let mut rest = message;
+    while let Some(start) = rest.find(|c: char| c.is_ascii_digit()) {
+        let before = &rest[..start];
+        let after_start = &rest[start..];
+        let digits = after_start
+            .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .unwrap_or(after_start.len());
+        let tail = &after_start[digits..];
+        let unit = ["ms", "s"].into_iter().find(|u| {
+            tail.strip_prefix(u)
+                .is_some_and(|end| !end.starts_with(|c: char| c.is_alphanumeric()))
+        });
+        let word_start = before.chars().last().is_none_or(|c| !c.is_alphanumeric());
+        out.push_str(before);
+        match unit {
+            Some(unit) if word_start => {
+                out.push('\u{2}');
+                rest = &tail[unit.len()..];
+            }
+            _ => {
+                out.push_str(&after_start[..digits]);
+                rest = tail;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Each `*_ps` field, at any depth, as `*_ms` in ms.
+fn in_ms(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            let keys: Vec<String> = map.keys().cloned().collect();
+            for key in keys {
+                let Some(stem) = key.strip_suffix("_ps") else {
+                    if let Some(inner) = map.get_mut(&key) {
+                        in_ms(inner);
+                    }
+                    continue;
+                };
+                let Some(old) = map.remove(&key) else {
+                    continue;
+                };
+                let new = match old.as_u64() {
+                    Some(ps) => json!(crate::duration::ms_value(ps)),
+                    None => old,
+                };
+                map.insert(format!("{stem}_ms"), new);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(in_ms),
+        _ => {}
+    }
+}
+
+/// Findings as they print, each `<line>\n  hint: <hint>`, with a hint several share said once,
+/// after the last finding that gives it.
+pub fn hinted_once(found: &[String]) -> Vec<String> {
+    const HINT: &str = "\n  hint: ";
+    let hint = |text: &str| text.split_once(HINT).map(|(_, hint)| hint.to_string());
+    found
+        .iter()
+        .enumerate()
+        .map(|(index, text)| match hint(text) {
+            Some(own) if found[index + 1..].iter().any(|later| hint(later).as_ref() == Some(&own)) => {
+                text.split_once(HINT).map(|(head, _)| head.to_string()).unwrap_or_default()
+            }
+            _ => text.clone(),
+        })
+        .collect()
+}
+
+/// Diagnostics with the same warning on several copies of a part, such as `matrix.m0` to
+/// `matrix.m3`, as one line: the first one's, with the other copies named after its own, as
+/// in `matrix.m0, and likewise matrix.m1 to m3, draws`. Its numbers are the first one's. One
+/// entry for each diagnostic, `None` for each one a line before already says.
+pub fn grouped(diagnostics: &[&Diagnostic]) -> Vec<Option<String>> {
+    // (shape, first name, every name, first's text, its index)
+    let mut groups: Vec<(String, String, Vec<String>, String, usize)> = Vec::new();
+    let mut out: Vec<Option<String>> = Vec::with_capacity(diagnostics.len());
+    for (index, d) in diagnostics.iter().enumerate() {
+        let (shape, name) = d.shape();
+        match (
+            name,
+            groups.iter_mut().find(|(s, ..)| *s == shape),
+        ) {
+            (Some(name), Some((_, _, names, _, _))) => {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+                out.push(None);
+            }
+            (Some(name), None) => {
+                groups.push((shape, name.clone(), vec![name], d.text(), index));
+                out.push(Some(d.text()));
+            }
+            (None, _) => out.push(Some(d.text())),
+        }
+    }
+    for (_, first, names, text, index) in groups {
+        if names.len() > 1 {
+            let named = format!("{first}, and likewise {},", copies(&names[1..]));
+            out[index] = Some(text.replacen(&first, &named, 1));
+        }
+    }
+    out
+}
+
+/// `matrix.m0, matrix.m1 and matrix.m2`, or `led0 to led7` for a numbered run.
+fn copies(names: &[String]) -> String {
+    let split = |name: &str| {
+        let digits = name.len() - name.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+        let (stem, number) = name.split_at(name.len() - digits);
+        (stem.to_string(), number.parse::<u64>().ok())
+    };
+    let parts: Vec<(String, Option<u64>)> = names.iter().map(|n| split(n)).collect();
+    let run = parts.len() > 2
+        && parts.iter().all(|(stem, n)| *stem == parts[0].0 && n.is_some())
+        && parts
+            .windows(2)
+            .all(|w| w[1].1 == w[0].1.map(|n| n + 1));
+    if run {
+        let last = parts[parts.len() - 1].1.expect("a numbered run");
+        let short = names[names.len() - 1]
+            .rsplit('.')
+            .next()
+            .unwrap_or(&names[names.len() - 1])
+            .to_string();
+        let short = if short.ends_with(&last.to_string()) { short } else { last.to_string() };
+        return format!("{} to {short}", names[0]);
+    }
+    match names {
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        [] => String::new(),
     }
 }
 
@@ -517,7 +698,7 @@ impl Colors {
                 map
             }
         };
-        map.insert("latched_ps".into(), json!(self.latched_ps));
+        map.insert("latched_ms".into(), json!(ms(self.latched_ps)));
         Value::Object(map)
     }
 
@@ -549,19 +730,51 @@ pub struct Screen {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brightness: Option<Vec<Vec<f64>>>,
     pub settings: Vec<(String, u32)>,
+    /// Each pixel of the glass, when `get --out` asks for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pixels: Option<Glass565>,
 }
 
+/// A screen's glass, `width` by `height` pixels, each as four hex digits of RGB565, rows top to
+/// bottom, and `----` for a pixel off a round glass.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Glass565 {
+    pub width: u16,
+    pub height: u16,
+    pub hex: String,
+}
+
+/// A screen with at most this many pixels, such as a 32x8 LED matrix, prints its rows by
+/// default.
+const INLINE_PIXELS: usize = 512;
+
 impl Screen {
-    fn json(&self) -> Value {
+    /// Whether the rows print without `--art`.
+    fn inline(&self) -> bool {
+        usize::from(self.width) * usize::from(self.height) <= INLINE_PIXELS
+    }
+
+    fn json(&self, show: &Show) -> Value {
+        self.json_rows(show.art || self.inline())
+    }
+
+    /// The glass, with its rows only when `rows` is true.
+    fn json_rows(&self, rows: bool) -> Value {
         let mut map = serde_json::Map::new();
         map.insert("kind".into(), json!(self.kind));
         map.insert("width".into(), json!(self.width));
         map.insert("height".into(), json!(self.height));
         map.insert("on".into(), json!(self.on));
         map.insert("lit".into(), json!(self.lit));
-        map.insert("rows".into(), json!(self.rows));
-        if let Some(brightness) = &self.brightness {
-            map.insert("brightness".into(), json!(brightness));
+        if rows {
+            map.insert("rows".into(), json!(self.rows));
+            if let Some(brightness) = &self.brightness {
+                let brightness: Vec<Vec<f64>> = brightness
+                    .iter()
+                    .map(|row| row.iter().map(|&a| amperes(a)).collect())
+                    .collect();
+                map.insert("brightness".into(), json!(brightness));
+            }
         }
         map.insert(
             "settings".into(),
@@ -594,12 +807,16 @@ impl Screen {
         out
     }
 
-    /// The brief line, then each row.
-    pub fn text(&self) -> String {
+    /// The brief line, then each row when the screen is small or `--art` asks, or how to see it.
+    pub fn text(&self, show: &Show) -> String {
         let mut text = self.brief();
-        for row in &self.rows {
-            text.push('\n');
-            text.push_str(row);
+        if show.art || self.inline() {
+            for row in &self.rows {
+                text.push('\n');
+                text.push_str(row);
+            }
+        } else {
+            text.push_str("\n  `--out <file>.png` writes it, and `--art` prints it as text");
         }
         text
     }
@@ -652,14 +869,54 @@ impl Level {
     }
 }
 
+/// What a reply shows beyond its default, from the client's flags.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Show {
+    /// `--edges`: the raw pin edges a step ran, every pin's when the list is empty, or only
+    /// the named pins', such as `nano.D13`.
+    pub edges: Option<Vec<String>>,
+    /// `--art`: a screen's rows as text.
+    pub art: bool,
+}
+
+impl Show {
+    /// Whether `--edges` lists `pin`'s edges.
+    fn lists(&self, pin: &str) -> bool {
+        self.edges
+            .as_ref()
+            .is_some_and(|pins| pins.is_empty() || pins.iter().any(|p| p.trim_start_matches('@') == pin))
+    }
+}
+
+/// How many edges one pin made in a step, and its level after the last.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EdgeCount {
+    pub pin: String,
+    pub count: usize,
+    pub level: Level,
+}
+
+/// A pin inside a board or module, such as `nano.mcu.PB5`, as opposed to a scene pin such as
+/// `nano.D13`.
+pub(crate) fn inner_pin(pin: &str) -> bool {
+    pin.matches('.').count() > 1
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Stepped {
     pub from_ps: u64,
     pub met: Option<Met>,
+    /// What the step did: serial, LEDs, warnings and the network, in time order. Raw pin
+    /// edges are apart, in `edges`.
     pub changes: Vec<Change>,
-    /// Changes left out of `changes`. A `step` after `play` leaves out the overflow of each
-    /// list, and each list stops at 20.
+    /// Changes left out of `changes`, past [`crate::EVENTS`].
     pub more: usize,
+    /// The raw pin edges, up to [`crate::EDGES`], each one once.
+    pub edges: Vec<Change>,
+    /// Edges left out of `edges`.
+    pub edges_more: usize,
+    /// Every pin's edges, counted.
+    pub edge_counts: Vec<EdgeCount>,
     /// `--until`'s condition as it stood at the end.
     pub check: Option<Check>,
     /// Each simulated LED at the end of the step, apart from `changes`, so a fade that stays
@@ -668,7 +925,35 @@ pub struct Stepped {
 }
 
 impl Stepped {
-    fn json(&self) -> Value {
+    /// The edge counts `show` prints: every scene pin's, and a pin inside a board only when
+    /// `--edges` names it or asks for every pin.
+    fn counts<'a>(&'a self, show: &'a Show) -> impl Iterator<Item = &'a EdgeCount> {
+        self.edge_counts
+            .iter()
+            .filter(|c| !inner_pin(&c.pin) || show.lists(&c.pin))
+    }
+
+    /// The edges `--edges` lists.
+    fn listed<'a>(&'a self, show: &'a Show) -> impl Iterator<Item = &'a Change> {
+        self.edges.iter().filter(|edge| match edge {
+            Change::Edge { pin, .. } => show.lists(pin),
+            _ => false,
+        })
+    }
+
+    /// The LEDs a step shows at its end: each scene part's, and one inside a board only when
+    /// the step changed it.
+    fn shown_leds(&self) -> impl Iterator<Item = &LedRead> {
+        self.leds.iter().filter(|led| {
+            !led.part.contains('.')
+                || self
+                    .changes
+                    .iter()
+                    .any(|c| matches!(c, Change::Led { part, .. } if *part == led.part))
+        })
+    }
+
+    fn json(&self, show: &Show) -> Value {
         let (at, by, sent) = match self.met {
             Some(Met::At(ps) | Met::Edge(ps)) => (Some(ps), None, None),
             Some(Met::By(ps)) => (None, Some(ps), None),
@@ -676,26 +961,35 @@ impl Stepped {
             None => (None, None, None),
         };
         let mut value = json!({
-            "from_ps": self.from_ps,
-            "met_at_ps": at,
-            "met_by_ps": by,
-            "sent_at_ps": sent,
+            "from_ms": ms(self.from_ps),
+            "met_at_ms": ms(at),
+            "met_by_ms": ms(by),
+            "sent_at_ms": ms(sent),
             "changes": self.changes.iter().map(Change::json).collect::<Vec<_>>(),
             "more": self.more,
-            "leds": self.leds.iter().map(|led| json!({
+            "edge_counts": self.counts(show).map(|c| json!({
+                "ref": format!("@{}", c.pin),
+                "count": c.count,
+                "level": c.level.as_str(),
+            })).collect::<Vec<_>>(),
+            "leds": self.shown_leds().map(|led| json!({
                 "ref": format!("@{}", led.part),
                 "state": led.state.as_str(),
-                "brightness": led.brightness,
-                "over_ps": led.over_ps,
+                "brightness": amperes(led.brightness),
+                "over_ms": ms(led.over_ps),
             })).collect::<Vec<_>>(),
         });
+        if show.edges.is_some() {
+            value["edges"] = self.listed(show).map(Change::json).collect::<Vec<_>>().into();
+            value["edges_more"] = self.edges_more.into();
+        }
         if let Some(check) = &self.check {
             value["check"] = check.json();
         }
         value
     }
 
-    fn write_text(&self, out: &mut String, t_ps: u64) {
+    fn write_text(&self, out: &mut String, t_ps: u64, show: &Show) {
         let _ = write!(out, "t={} (from {})", t(t_ps), t(self.from_ps));
         if let Some(met) = self.met
             && let Some(check) = &self.check
@@ -718,13 +1012,52 @@ impl Stepped {
                 }
             };
         }
+        let diagnostics: Vec<&Diagnostic> = self
+            .changes
+            .iter()
+            .filter_map(|c| match c {
+                Change::Diagnostic { diagnostic, .. } => Some(diagnostic),
+                _ => None,
+            })
+            .collect();
+        // A warning shared by several copies of a part prints once, at its first.
+        let mut warnings = grouped(&diagnostics).into_iter();
         for change in &self.changes {
-            let _ = write!(out, "\n  {}", change.text());
+            match change {
+                Change::Diagnostic { by_ps, .. } => {
+                    if let Some(Some(line)) = warnings.next() {
+                        let _ = write!(out, "\n  by {} {line}", t(*by_ps));
+                    }
+                }
+                change => {
+                    let _ = write!(out, "\n  {}", change.text());
+                }
+            }
         }
         if self.more > 0 {
             let _ = write!(out, "\n  and {} more", self.more);
         }
-        for led in &self.leds {
+        if show.edges.is_some() {
+            for edge in self.listed(show) {
+                let _ = write!(out, "\n  {}", edge.text());
+            }
+            if self.edges_more > 0 {
+                let _ = write!(out, "\n  and {} more edges", self.edges_more);
+            }
+        } else {
+            let counts: Vec<String> = self
+                .counts(show)
+                .map(|c| format!("{} {} (now {})", c.pin, c.count, c.level.as_str()))
+                .collect();
+            if !counts.is_empty() {
+                let _ = write!(
+                    out,
+                    "\n  edges  {}; `--edges` lists them",
+                    counts.join(", ")
+                );
+            }
+        }
+        for led in self.shown_leds() {
             let _ = write!(
                 out,
                 "\n  brightness {} {} {} over {}",
@@ -823,8 +1156,43 @@ pub struct Check {
     pub actual: String,
 }
 
-fn t(ps: u64) -> String {
-    Duration::from_ps(ps).to_string()
+/// A time or a span, in ms or s, as [`crate::duration::ms_text`] writes it.
+pub(crate) fn t(ps: u64) -> String {
+    crate::duration::ms_text(ps)
+}
+
+/// A time as `--json` gives it, in ms. `None` stays `null`.
+fn ms(ps: impl AsPs) -> Option<f64> {
+    ps.ps().map(crate::duration::ms_value)
+}
+
+/// A time in ps, or none.
+trait AsPs {
+    fn ps(self) -> Option<u64>;
+}
+
+impl AsPs for u64 {
+    fn ps(self) -> Option<u64> {
+        Some(self)
+    }
+}
+
+impl AsPs for &u64 {
+    fn ps(self) -> Option<u64> {
+        Some(*self)
+    }
+}
+
+impl AsPs for Option<u64> {
+    fn ps(self) -> Option<u64> {
+        self
+    }
+}
+
+impl AsPs for &Option<u64> {
+    fn ps(self) -> Option<u64> {
+        *self
+    }
 }
 
 /// The note for the bytes of a character the serial holds until the rest arrives.
@@ -838,9 +1206,41 @@ pub(crate) fn held(bytes: usize) -> Option<String> {
     }
 }
 
-/// The shortest text that reads back as the same value: `0.012246558123229083`, `1.34e-13`.
+/// An analog value to four significant digits, the way text and `--json` give it.
+pub(crate) fn round4(value: f64) -> f64 {
+    if value == 0.0 || !value.is_finite() {
+        return value;
+    }
+    format!("{value:.3e}").parse().unwrap_or(value)
+}
+
+/// An analog value to four significant digits: `4.62`, `0.001234`, `12350`, `1.234e-13`.
 pub(crate) fn number(value: f64) -> String {
-    format!("{value:?}")
+    let text = format!("{:?}", round4(value));
+    match text.strip_suffix(".0") {
+        Some(whole) => whole.to_string(),
+        None => text,
+    }
+}
+
+/// A current under this many amperes reads as zero, in text and in `--json`.
+pub(crate) const NO_CURRENT: f64 = 1e-9;
+
+/// A current as `--json` gives it: four significant digits, and zero under 1 nA.
+pub(crate) fn amperes(value: f64) -> f64 {
+    if value.abs() < NO_CURRENT {
+        0.0
+    } else {
+        round4(value)
+    }
+}
+
+/// An analog value in `unit` as `--json` gives it.
+fn analog(unit: Unit, value: f64) -> f64 {
+    match unit {
+        Unit::Ampere => amperes(value),
+        _ => round4(value),
+    }
 }
 
 /// A param's value with its unit, which a fraction, unit `1`, leaves out.
@@ -859,20 +1259,16 @@ fn is_zero(value: &u32) -> bool {
     *value == 0
 }
 
-/// A current in A, mA, µA or nA. The digits are the shortest decimal in that unit that
-/// parses back to the same amperes. Under 1 nA stays in A, in scientific form. Zero is `0 A`.
+/// A current in A, mA, µA or nA, to four significant digits. Under 1 nA is `0 A`.
 pub(crate) fn current(amperes: f64) -> String {
     if !amperes.is_finite() {
         return format!("{amperes} A");
     }
-    if amperes == 0.0 {
+    if amperes.abs() < NO_CURRENT {
         return "0 A".to_string();
     }
     let sign = if amperes.is_sign_negative() { "-" } else { "" };
-    let abs = amperes.abs();
-    if abs < 1e-9 {
-        return format!("{sign}{abs:?} A");
-    }
+    let abs = round4(amperes.abs());
     let (prefix, unit) = if abs >= 1.0 {
         (1.0, "A")
     } else if abs >= 1e-3 {
@@ -882,7 +1278,7 @@ pub(crate) fn current(amperes: f64) -> String {
     } else {
         (1e-9, "nA")
     };
-    format!("{sign}{} {unit}", shortest_scaled(abs, prefix))
+    format!("{sign}{} {unit}", number(abs / prefix))
 }
 
 /// `amperes` in the unit [`current`] picks, to 3 significant digits in that unit.
@@ -908,75 +1304,6 @@ fn quantity_text(unit: Unit, value: f64) -> String {
     }
 }
 
-/// The shortest decimal of `abs / prefix` whose parse, times `prefix`, is `abs`.
-fn shortest_scaled(abs: f64, prefix: f64) -> String {
-    let mut best: Option<String> = None;
-    let mut consider = |text: &str| {
-        let trimmed = trim_number(text);
-        let candidate = if scales_back(&trimmed, abs, prefix) {
-            trimmed
-        } else if scales_back(text, abs, prefix) {
-            text.to_string()
-        } else {
-            return;
-        };
-        if best.as_ref().is_none_or(|cur| shorter(&candidate, cur)) {
-            best = Some(candidate);
-        }
-    };
-    let quot = abs / prefix;
-    if quot.is_finite() && quot > 0.0 {
-        for prec in 0..=17 {
-            consider(&format!("{quot:.prec$}"));
-            consider(&format!("{quot:.prec$e}"));
-        }
-        consider(&format!("{quot:?}"));
-        let bits = quot.to_bits();
-        for delta in 1..=4096u64 {
-            for step in [delta, 0u64.wrapping_sub(delta)] {
-                let near = f64::from_bits(bits.wrapping_add(step));
-                if near.is_finite() && near > 0.0 && near * prefix == abs {
-                    consider(&format!("{near:?}"));
-                }
-            }
-        }
-    }
-    best.unwrap_or_else(|| format!("{quot:?}"))
-}
-
-fn scales_back(text: &str, abs: f64, prefix: f64) -> bool {
-    text.parse::<f64>()
-        .ok()
-        .is_some_and(|parsed| parsed.is_finite() && parsed > 0.0 && parsed * prefix == abs)
-}
-
-fn trim_number(text: &str) -> String {
-    let (body, exp) = match text.find(['e', 'E']) {
-        Some(at) => (&text[..at], Some(&text[at..])),
-        None => (text, None),
-    };
-    let body = match body.split_once('.') {
-        Some((whole, frac)) => {
-            let frac = frac.trim_end_matches('0');
-            if frac.is_empty() {
-                whole.to_string()
-            } else {
-                format!("{whole}.{frac}")
-            }
-        }
-        None => body.to_string(),
-    };
-    match exp {
-        Some(exp) => format!("{body}{exp}"),
-        None => body,
-    }
-}
-
-/// Fewer characters, then a plain decimal ahead of scientific form.
-fn shorter(new: &str, old: &str) -> bool {
-    (new.len(), new.contains(['e', 'E']), new) < (old.len(), old.contains(['e', 'E']), old)
-}
-
 /// A rating message as [`rating_message`] writes it, and a lasted `for … ps` in a duration.
 fn shown_message(code: &str, json: &Value) -> String {
     let message = json["message"].as_str().unwrap_or_default();
@@ -984,12 +1311,6 @@ fn shown_message(code: &str, json: &Value) -> String {
         && let Some(text) = rating_message(code, message, json)
     {
         return text;
-    }
-    if matches!(
-        code,
-        "rating.voltage" | "rating.supply_low" | "rating.temperature" | "mosfet.body_diode"
-    ) {
-        return with_over(message, json);
     }
     if code == "regulator.current_limit"
         && let Some(text) = regulator_limit_message(message, json)
@@ -1008,7 +1329,7 @@ fn regulator_limit_message(message: &str, json: &Value) -> Option<String> {
     let duration = data["over_ps"]
         .as_u64()
         .filter(|over| *over > 0)
-        .map(|over| format!(" for {}", Duration::from_ps(over)))
+        .map(|over| format!(" for {}", t(over)))
         .unwrap_or_default();
     let end = message.find(" regulator output ")?;
     let head = &message[..end];
@@ -1019,17 +1340,6 @@ fn regulator_limit_message(message: &str, json: &Value) -> Option<String> {
         rated_current(current),
         significant_text(voltage),
     ))
-}
-
-fn with_over(message: &str, json: &Value) -> String {
-    let Some(over) = json["data"]["over_ps"].as_u64().filter(|over| *over > 0) else {
-        return message.to_string();
-    };
-    let suffix = format!(" for {over} ps");
-    match message.strip_suffix(&suffix) {
-        Some(head) => format!("{head} for {}", Duration::from_ps(over)),
-        None => message.to_string(),
-    }
 }
 
 /// The engine's rating message with currents in [`current`], each value to 3 significant
@@ -1049,7 +1359,7 @@ fn rating_message(code: &str, message: &str, json: &Value) -> Option<String> {
     let duration = data["over_ps"]
         .as_u64()
         .filter(|over| *over > 0)
-        .map(|over| format!(" for {}", Duration::from_ps(over)))
+        .map(|over| format!(" for {}", t(over)))
         .unwrap_or_default();
     let characterized = data["characterized"].as_bool().unwrap_or(false);
     let bound = if characterized {
@@ -1067,7 +1377,7 @@ fn rating_message(code: &str, message: &str, json: &Value) -> Option<String> {
         return Some(format!(
             "{head} is {} now, {bound}; it warns if held about {}",
             value(sample),
-            Duration::from_ps(significant_ps(held))
+            t(significant_ps(held))
         ));
     }
     Some(match (data["tau_ps"].as_u64(), data["average"].as_str()) {
@@ -1080,7 +1390,7 @@ fn rating_message(code: &str, message: &str, json: &Value) -> Option<String> {
             format!(
                 "{head} {} with a {} time constant{}, {rating}",
                 sustained_text(average, value(peak)),
-                Duration::from_ps(tau),
+                t(tau),
                 while_it_is(value(sample), value(peak)),
             )
         }
@@ -1089,13 +1399,17 @@ fn rating_message(code: &str, message: &str, json: &Value) -> Option<String> {
 }
 
 impl Reading {
-    fn json(&self) -> Value {
+    fn json(&self, show: &Show) -> Value {
         match self {
-            Reading::Pin { level, v } => json!({ "level": level.map(Level::as_str), "v": v }),
-            Reading::Quantity { value, .. } => json!(value),
-            Reading::Brightness { value, over_ps } => json!({ "a": value, "over_ps": over_ps }),
+            Reading::Pin { level, v } => {
+                json!({ "level": level.map(Level::as_str), "v": round4(*v) })
+            }
+            Reading::Quantity { unit, value } => json!(analog(*unit, *value)),
+            Reading::Brightness { value, over_ps } => {
+                json!({ "a": amperes(*value), "over_ms": ms(over_ps) })
+            }
             Reading::Color(colors) => colors.json(),
-            Reading::Screen(screen) => screen.json(),
+            Reading::Screen(screen) => screen.json(show),
             Reading::Text(lcd) => lcd.json(),
             Reading::Backlight(on) => json!({ "state": if *on { "lit" } else { "off" }, "on": on }),
             Reading::Shown(text) => json!({ "shown": text }),
@@ -1135,14 +1449,14 @@ impl Reading {
                     map.insert("state".into(), json!(state.as_str()));
                 }
                 if let Some((value, over_ps)) = brightness {
-                    map.insert("brightness".into(), json!(value));
-                    map.insert("over_ps".into(), json!(over_ps));
+                    map.insert("brightness".into(), json!(amperes(*value)));
+                    map.insert("over_ms".into(), json!(ms(over_ps)));
                 }
                 if let Some(color) = color {
                     map.insert("color".into(), color.json());
                 }
-                for (name, _, value) in quantities {
-                    map.insert(name.clone(), json!(value));
+                for (name, unit, value) in quantities {
+                    map.insert(name.clone(), json!(analog(*unit, *value)));
                 }
                 Value::Object(map)
             }
@@ -1220,7 +1534,7 @@ impl Reading {
                 format!("{} over {}", current(*value), t(*over_ps))
             }
             Reading::Color(colors) => colors.text(),
-            Reading::Screen(screen) => screen.text(),
+            Reading::Screen(screen) => screen.text(&Show::default()),
             Reading::Text(lcd) => lcd.text(),
             Reading::Backlight(on) => if *on { "lit" } else { "off" }.to_string(),
             Reading::Shown(text) => text.clone(),
@@ -1302,7 +1616,7 @@ impl Change {
     fn json(&self) -> Value {
         match self {
             Change::Edge { at_ps, pin, level } => {
-                json!({ "kind": "edge", "at_ps": at_ps, "ref": format!("@{pin}"), "level": level.as_str() })
+                json!({ "kind": "edge", "at_ms": ms(at_ps), "ref": format!("@{pin}"), "level": level.as_str() })
             }
             Change::Led {
                 by_ps,
@@ -1313,11 +1627,11 @@ impl Change {
             } => {
                 json!({
                     "kind": "led",
-                    "by_ps": by_ps,
+                    "by_ms": ms(by_ps),
                     "ref": format!("@{part}"),
                     "state": state.as_str(),
                     "brightness": brightness,
-                    "over_ps": over_ps,
+                    "over_ms": ms(over_ps),
                 })
             }
             Change::Serial {
@@ -1325,13 +1639,13 @@ impl Change {
                 sent_at_ps,
                 text,
             } => {
-                json!({ "kind": "serial", "by_ps": by_ps, "sent_at_ps": sent_at_ps, "text": text })
+                json!({ "kind": "serial", "by_ms": ms(by_ps), "sent_at_ms": ms(sent_at_ps), "text": text })
             }
             Change::Diagnostic { by_ps, diagnostic } => {
-                json!({ "kind": "diagnostic", "by_ps": by_ps, "diagnostic": diagnostic.json })
+                json!({ "kind": "diagnostic", "by_ms": ms(by_ps), "diagnostic": diagnostic.json })
             }
             Change::Network { at_ps, text } => {
-                json!({ "kind": "network", "at_ps": at_ps, "text": text })
+                json!({ "kind": "network", "at_ms": ms(at_ps), "text": text })
             }
         }
     }
@@ -1370,7 +1684,7 @@ impl Change {
 }
 
 impl Data {
-    fn json(&self) -> Option<Value> {
+    fn json(&self, show: &Show) -> Option<Value> {
         Some(match self {
             Data::None => return None,
             Data::Opened {
@@ -1409,11 +1723,11 @@ impl Data {
                     "column": d.column, "message": d.message, "hint": d.hint,
                 })).collect::<Vec<_>>(),
             }),
-            Data::Closed { at_ps } => json!({ "closed": true, "at_ps": at_ps }),
+            Data::Closed { at_ps } => json!({ "closed": true, "at_ms": ms(at_ps) }),
             Data::Paced { playing, played } => {
                 let mut value = played
                     .as_ref()
-                    .map(Stepped::json)
+                    .map(|stepped| stepped.json(show))
                     .unwrap_or_else(|| json!({}));
                 value["playing"] = json!(playing);
                 value
@@ -1421,7 +1735,7 @@ impl Data {
             Data::Viewer { url, viewers } => json!({ "url": url, "viewers": viewers }),
             Data::Landed {
                 target, landed_ps, ..
-            } => json!({ "ref": format!("@{target}"), "landed_ps": landed_ps }),
+            } => json!({ "ref": format!("@{target}"), "landed_ms": ms(landed_ps) }),
             Data::Touched {
                 target,
                 x,
@@ -1433,7 +1747,7 @@ impl Data {
                 "x": x,
                 "y": y,
                 "down": down,
-                "landed_ps": landed_ps,
+                "landed_ms": ms(landed_ps),
             }),
             Data::Set {
                 quantity,
@@ -1446,7 +1760,7 @@ impl Data {
                     "quantity": quantity.name(),
                     "value": value,
                     "unit": quantity.unit(),
-                    "landed_ps": landed_ps,
+                    "landed_ms": ms(landed_ps),
                 });
                 if *already {
                     body["already"] = json!(true);
@@ -1468,14 +1782,14 @@ impl Data {
                     json!({
                         "ref": format!("@{target}"),
                         "value": *value != 0.0,
-                        "landed_ps": landed_ps,
+                        "landed_ms": ms(landed_ps),
                     })
                 } else {
                     json!({
                         "ref": format!("@{target}"),
                         "value": value,
                         "unit": unit,
-                        "landed_ps": landed_ps,
+                        "landed_ms": ms(landed_ps),
                     })
                 };
                 if *already {
@@ -1490,27 +1804,32 @@ impl Data {
             }),
             Data::Network { path, value, .. } => json!({ "path": path, "value": value }),
             Data::SetNetwork { path, value, at_ps } => {
-                json!({ "path": path, "value": value, "at_ps": at_ps })
+                json!({ "path": path, "value": value, "at_ms": ms(at_ps) })
             }
             Data::Published {
                 topic,
                 payload,
                 retain,
                 at_ps,
-            } => json!({ "topic": topic, "payload": payload, "retain": retain, "at_ps": at_ps }),
+            } => json!({ "topic": topic, "payload": payload, "retain": retain, "at_ms": ms(at_ps) }),
             Data::Got(got) => json!({
                 "ref": format!("@{}", got.target),
                 "kind": got.value.kind(),
-                "value": got.value.json(),
+                "value": got.value.json(show),
             }),
-            Data::Stepped(stepped) => stepped.json(),
+            Data::Serial { text, held } => json!({ "text": text, "held": held }),
+            Data::Stepped(stepped) => stepped.json(show),
             Data::Snapshot(snapshot) => json!({
                 "scene": snapshot.scene,
                 "parts": snapshot.parts.iter().map(|p| json!({
                     "ref": format!("@{}", p.name),
                     "type": p.ty,
-                    "value": p.value.as_ref().map(Reading::json),
-                    "pins": p.pins.iter().map(|(pin, r)| (pin.clone(), r.json())).collect::<serde_json::Map<_, _>>(),
+                    // A screen gives its summary, as the text does, and `get` its rows.
+                    "value": p.value.as_ref().map(|r| match r {
+                        Reading::Screen(screen) => screen.json_rows(false),
+                        other => other.json(&Show::default()),
+                    }),
+                    "pins": p.pins.iter().map(|(pin, r)| (pin.clone(), r.json(&Show::default()))).collect::<serde_json::Map<_, _>>(),
                 })).collect::<Vec<_>>(),
                 "serial": snapshot.serial,
                 "serial_held": snapshot.serial_held,
@@ -1520,7 +1839,7 @@ impl Data {
         })
     }
 
-    fn text(&self, t_ps: u64) -> String {
+    fn text(&self, t_ps: u64, show: &Show) -> String {
         let mut out = String::new();
         match self {
             Data::None | Data::Invalid(_) => {}
@@ -1541,8 +1860,8 @@ impl Data {
                 if !made_up.is_empty() {
                     let _ = write!(out, "\n  {}", made_up_note(made_up));
                 }
-                for d in diagnostics {
-                    let _ = write!(out, "\n  {}", d.text());
+                for line in grouped(&diagnostics.iter().collect::<Vec<_>>()).into_iter().flatten() {
+                    let _ = write!(out, "\n  {line}");
                 }
             }
             Data::Closed { at_ps } => {
@@ -1551,7 +1870,7 @@ impl Data {
             Data::Paced {
                 played: Some(stepped),
                 ..
-            } => stepped.write_text(&mut out, t_ps),
+            } => stepped.write_text(&mut out, t_ps, show),
             Data::Paced {
                 playing: true,
                 played: None,
@@ -1674,10 +1993,24 @@ impl Data {
                     t(*at_ps)
                 );
             }
-            Data::Got(got) => {
-                let _ = write!(out, "{} {}", got.target, got.value.text());
+            Data::Serial { text, held: bytes } => {
+                out.push_str(text);
+                if let Some(held) = held(*bytes) {
+                    if !text.is_empty() && !text.ends_with('\n') {
+                        out.push('\n');
+                    }
+                    let _ = write!(out, "({held})");
+                }
             }
-            Data::Stepped(stepped) => stepped.write_text(&mut out, t_ps),
+            Data::Got(got) => match &got.value {
+                Reading::Screen(screen) => {
+                    let _ = write!(out, "{} {}", got.target, screen.text(show));
+                }
+                value => {
+                    let _ = write!(out, "{} {}", got.target, value.text());
+                }
+            },
+            Data::Stepped(stepped) => stepped.write_text(&mut out, t_ps, show),
             Data::Snapshot(snapshot) => {
                 let _ = write!(out, "t={}  scene={}", t(t_ps), snapshot.scene);
                 let width = snapshot
@@ -1711,8 +2044,9 @@ impl Data {
                 if snapshot.diagnostics.is_empty() {
                     out.push_str("\ndiagnostics  none");
                 }
-                for d in &snapshot.diagnostics {
-                    let _ = write!(out, "\n{}", d.text());
+                let diagnostics: Vec<&Diagnostic> = snapshot.diagnostics.iter().collect();
+                for line in grouped(&diagnostics).into_iter().flatten() {
+                    let _ = write!(out, "\n{line}");
                 }
             }
             Data::Checked(check) => {
@@ -1736,6 +2070,28 @@ impl Reply {
         self.error.is_none()
     }
 
+    /// The warnings this reply reports as new: an `open`'s, and each one a step raised.
+    pub fn warnings(&self) -> Vec<&Diagnostic> {
+        fn stepped(stepped: &Stepped) -> Vec<&Diagnostic> {
+            stepped
+                .changes
+                .iter()
+                .filter_map(|c| match c {
+                    Change::Diagnostic { diagnostic, .. } => Some(diagnostic),
+                    _ => None,
+                })
+                .collect()
+        }
+        match &self.data {
+            Data::Opened { diagnostics, .. } => diagnostics.iter().collect(),
+            Data::Stepped(s) => stepped(s),
+            Data::Paced {
+                played: Some(s), ..
+            } => stepped(s),
+            _ => Vec::new(),
+        }
+    }
+
     /// Exit codes: 0 when it succeeded, [`crate::EXIT_USAGE`] for a usage error,
     /// [`crate::EXIT_IO`] for an io error, [`crate::EXIT_LOST`] when the session's process
     /// is gone, and [`crate::EXIT_FAILED`] for any other refusal.
@@ -1755,7 +2111,13 @@ impl Reply {
     }
 
     pub fn json(&self) -> Value {
-        let mut value = serde_json::to_value(self.envelope()).expect("an envelope serializes");
+        self.json_with(&Show::default())
+    }
+
+    /// The envelope, with what `show` asks for beyond the default.
+    pub fn json_with(&self, show: &Show) -> Value {
+        let mut value =
+            serde_json::to_value(self.envelope(show)).expect("an envelope serializes");
         if let Some(note) = &self.previous_crash {
             let data = value
                 .as_object_mut()
@@ -1769,7 +2131,7 @@ impl Reply {
         value
     }
 
-    pub(crate) fn envelope(&self) -> Envelope<'_> {
+    pub(crate) fn envelope(&self, show: &Show) -> Envelope<'_> {
         let outcome = match &self.error {
             None => Outcome::Done { ok: Bool },
             Some(error) => Outcome::Refused {
@@ -1783,21 +2145,27 @@ impl Reply {
         };
         Envelope {
             session: &self.session,
-            t_ps: self.t_ps,
+            t_ms: crate::duration::ms_value(self.t_ps),
             state: self.state,
-            data: self.data.json(),
+            data: self.data.json(show),
             outcome,
         }
     }
 
     pub fn text(&self) -> String {
+        self.text_with(&Show::default())
+    }
+
+    /// The text, with what `show` asks for beyond the default.
+    pub fn text_with(&self, show: &Show) -> String {
         let Some(error) = &self.error else {
-            return with_crash(self.data.text(self.t_ps), self.previous_crash.as_deref());
+            return with_crash(self.data.text(self.t_ps, show), self.previous_crash.as_deref());
         };
         let mut out = String::new();
         match &self.data {
             Data::Invalid(found) => {
-                for d in found {
+                let rendered: Vec<String> = found.iter().map(|d| d.to_string()).collect();
+                for d in hinted_once(&rendered) {
                     let _ = writeln!(out, "{d}");
                 }
                 // One finding whose code, message and hint are this error is already
@@ -1812,7 +2180,7 @@ impl Reply {
                 }
             }
             Data::Stepped(_) => {
-                let _ = writeln!(out, "{}", self.data.text(self.t_ps));
+                let _ = writeln!(out, "{}", self.data.text(self.t_ps, show));
             }
             _ => {}
         }
@@ -1888,33 +2256,30 @@ fn with_crash(mut text: String, note: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::current;
+    use super::{amperes, current};
     use crate::condition::{Amount, Unit};
 
     #[test]
-    fn a_printed_current_parses_back_to_the_same_amperes() {
-        for amperes in [
-            0.0,
-            1.8,
-            0.5,
-            0.04,
-            0.03,
-            0.011292504388060703,
-            0.004627811350286439,
-            0.0030136985454632045,
-            0.0016915818683638896,
-            0.0022562070877605346,
-            1.2775403302175985e-13,
-            1.2775403302174304e-13,
-            -0.00047583015647667537,
-            0.06978612345678901,
+    fn a_current_prints_to_four_significant_digits_and_zero_under_a_nanoamp() {
+        for (amperes, shown) in [
+            (0.0, "0 A"),
+            (1.8, "1.8 A"),
+            (0.5, "500 mA"),
+            (0.04, "40 mA"),
+            (0.011292504388060703, "11.29 mA"),
+            (0.004627811350286439, "4.628 mA"),
+            (0.06978612345678901, "69.79 mA"),
+            (-0.00047583015647667537, "-475.8 µA"),
+            (2.5e-8, "25 nA"),
+            (1.2775403302175985e-13, "0 A"),
+            (-3e-10, "0 A"),
         ] {
-            let text = current(amperes);
-            let parsed = Amount::parse(&text.replace(' ', ""))
-                .unwrap_or_else(|error| panic!("{text}: {error}"));
-            assert_eq!(parsed.unit, Unit::Ampere, "{text}");
-            assert_eq!(parsed.value, amperes, "{text}");
+            assert_eq!(current(amperes), shown, "{amperes}");
+            let parsed = Amount::parse(&shown.replace(' ', "")).unwrap();
+            assert_eq!(parsed.unit, Unit::Ampere, "{shown}");
         }
+        assert_eq!(amperes(0.011292504388060703), 0.01129);
+        assert_eq!(amperes(5e-10), 0.0);
     }
 
     #[test]
@@ -1936,18 +2301,6 @@ mod tests {
                 made_up(Quantity::Pressure, &["baro"]),
             ]),
             "note: the scene sets no temperature, humidity or pressure, so s1, s2 and baro read the defaults 25 degC, 50 %RH and 101325 Pa; set them in the scene's \"world\", as in \"world\": { \"temperature\": 25, \"humidity\": 50, \"pressure\": 101325 }"
-        );
-    }
-
-    #[test]
-    fn mosfet_body_diode_duration_prints_as_a_duration() {
-        let diag = serde_json::json!({
-            "message": "#m1 source sits 3.3 V above drain, past its 0.8 V body diode forward voltage; the body diode is not simulated, so a real part would conduct from source to drain for 2000000 ps",
-            "data": { "over_ps": 2_000_000u64 }
-        });
-        assert_eq!(
-            super::shown_message("mosfet.body_diode", &diag),
-            "#m1 source sits 3.3 V above drain, past its 0.8 V body diode forward voltage; the body diode is not simulated, so a real part would conduct from source to drain for 2us"
         );
     }
 }

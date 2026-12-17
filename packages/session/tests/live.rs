@@ -66,7 +66,10 @@ fn a_cancelled_step_stops_between_slices_and_changes_no_result() {
     let Data::Stepped(stepped) = &reply.data else {
         panic!("{reply:?}")
     };
-    assert!(!stepped.changes.is_empty(), "the changes so far");
+    assert!(
+        !stepped.changes.is_empty() || !stepped.edge_counts.is_empty(),
+        "the changes so far"
+    );
     assert!(cancelled.run(&command("step 3ms")).ok());
 
     let mut whole = pressed_at_100ms();

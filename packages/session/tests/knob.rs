@@ -236,7 +236,7 @@ fn a_page_sees_the_knob_and_turns_it_like_set() {
     assert!(stepped.ok(), "{}", stepped.text());
     let text = stepped.text();
     assert!(
-        text.contains(" nano.D13 high"),
+        text.contains("nano.D13 1 (now high)"),
         "the turn shows in what play ran:\n{text}"
     );
     assert!(text.contains(" led1 lit"), "{text}");

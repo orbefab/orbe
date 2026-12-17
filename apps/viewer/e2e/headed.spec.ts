@@ -262,9 +262,9 @@ test.describe("live session", () => {
   test("play runs the session: `orbe get` sees it playing past t = 0", async () => {
     await page.click('[data-testid="play"]');
     await waitState(page, "playing");
-    await expect.poll(() => orbe("get", "@led1").t_ps ?? 0, { timeout: 10_000 }).toBeGreaterThan(0);
+    await expect.poll(() => orbe("get", "@led1").t_ms ?? 0, { timeout: 10_000 }).toBeGreaterThan(0);
     const before = orbe("get", "@led1");
-    expect({ state: before.state, past: (before.t_ps ?? 0) > 0 }).toEqual({ state: "playing", past: true });
+    expect({ state: before.state, past: (before.t_ms ?? 0) > 0 }).toEqual({ state: "playing", past: true });
     await shot(page, "headed-playing");
   });
 

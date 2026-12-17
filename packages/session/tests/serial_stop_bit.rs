@@ -153,10 +153,16 @@ fn live_replies(root: &Path, script: &str) -> Vec<Reply> {
         .collect()
 }
 
-fn changes(reply: &Reply) -> &[Change] {
+/// A step's changes and its raw edges.
+fn changes(reply: &Reply) -> Vec<Change> {
     match &reply.data {
-        Data::Stepped(stepped) => &stepped.changes,
-        _ => &[],
+        Data::Stepped(stepped) => stepped
+            .changes
+            .iter()
+            .chain(&stepped.edges)
+            .cloned()
+            .collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -229,9 +235,9 @@ fn a_devkitc_uart_byte_is_stamped_at_its_tx_pin_edge() {
     let at_tick = changes(&replies[2]);
     let at_edge = changes(&replies[3]);
     let at_end = changes(&replies[5]);
-    let early = tx_falls(at_tick);
-    let fall = tx_falls(at_edge);
-    let serial = serial_change(at_end);
+    let early = tx_falls(&at_tick);
+    let fall = tx_falls(&at_edge);
+    let serial = serial_change(&at_end);
     assert_eq!(
         (early.as_slice(), fall.as_slice(), serial),
         (
@@ -240,9 +246,9 @@ fn a_devkitc_uart_byte_is_stamped_at_its_tx_pin_edge() {
             Some((DEVKITC_EDGE_PS, end, "\n"))
         ),
         "tick step:\n{}\nedge step:\n{}\nend step:\n{}",
-        shown(at_tick),
-        shown(at_edge),
-        shown(at_end)
+        shown(&at_tick),
+        shown(&at_edge),
+        shown(&at_end)
     );
 }
 

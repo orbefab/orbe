@@ -144,7 +144,7 @@ fn a_nano_driving_an_esp32s3_gpio_at_5v_warns_and_the_s3_still_reads_high() {
         "{snap_text}"
     );
     assert!(
-        snap_text.contains("warning[rating.voltage]") && snap_text.contains("(s3.GPIO4)"),
+        snap_text.contains("warning[rating.voltage]") && snap_text.contains("s3.GPIO4"),
         "{snap_text}"
     );
 
@@ -305,11 +305,11 @@ fn an_oled_on_a_5v_i2c_bus_warns_and_keeps_drawing() {
     // (1 uA draw), pushing VDD over its 4.0 V limit and leaving C3 on RES# briefly high as VDD
     // drops back to 3.3 V on wake.
     assert!(
-        pins.contains(&"#oled__display.pin.SCL".to_string())
-            && pins.contains(&"#oled__display.pin.SDA".to_string()),
+        pins.contains(&"oled.SCL".to_string())
+            && pins.contains(&"oled.SDA".to_string()),
         "{snap_text}\n{diagnostics:#?}"
     );
-    for pin in ["#oled__display.pin.SCL", "#oled__display.pin.SDA"] {
+    for pin in ["oled.SCL", "oled.SDA"] {
         let d = diagnostics
             .iter()
             .find(|d| {
@@ -419,9 +419,9 @@ fn lcd1602_and_sk68xx_on_3v3_driven_by_5v_warn_rating_voltage() {
     assert_eq!(
         pins,
         [
-            "#lcd__display.pin.SCL",
-            "#lcd__display.pin.SDA",
-            "#px.pin.DIN"
+            "lcd.SCL",
+            "lcd.SDA",
+            "px.DIN"
         ],
         "{snap_text}\n{diagnostics:#?}"
     );

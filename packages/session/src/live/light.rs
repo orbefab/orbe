@@ -442,7 +442,7 @@ fn steady_sentence(part: &str, want: Light, end: Glow, lit: f64, dim: f64) -> St
     format!(
         "{part} carries {} averaged over the last {} and {how}. {need}. Check the circuit with snapshot.",
         amperes_text(end.amperes, lit, dim),
-        Duration::from_ps(end.over_ps),
+        crate::duration::ms_text(end.over_ps),
     )
 }
 

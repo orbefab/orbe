@@ -61,8 +61,8 @@ describe("glassPixel", () => {
   });
 });
 
-const ok = (landed_ps: number): Reply => ({ ok: true, session: "t", state: "playing", t_ps: 0, data: { landed_ps } });
-const refused: Reply = { ok: false, session: "t", state: "paused", t_ps: 0, error: { code: "value", message: "no", hint: "" } };
+const ok = (landed_ps: number): Reply => ({ ok: true, session: "t", state: "playing", t_ms: 0, data: { landed_ms: landed_ps / 1e9 } });
+const refused: Reply = { ok: false, session: "t", state: "paused", t_ms: 0, error: { code: "value", message: "no", hint: "" } };
 
 describe("TouchPacer", () => {
   test("a tap is a press at its pixel and then a release, one in flight at a time", () => {

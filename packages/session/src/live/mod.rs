@@ -60,7 +60,7 @@ pub use frame::{Channels, FrameState, Glass, Pace, Sample};
 pub(crate) use frame::{FrameMemory, Source};
 pub(crate) use frame::{LiveParam, WorldQuantity};
 pub use network::NetworkLines;
-pub use step::{CHANGES, Progress};
+pub use step::{EDGES, EVENTS, Progress};
 
 /// The serial lines a snapshot shows, from the end.
 pub const SERIAL_LINES: usize = 10;
@@ -233,6 +233,13 @@ impl Live {
             (Command::Set(set), Some(open)) => open.set(set),
             (Command::SetParam(set), Some(open)) => open.set_param(set),
             (Command::Get(r), Some(open)) => open.get(r).map(Data::Got).map_err(fail),
+            (Command::GetPixels(r), Some(open)) => {
+                open.get_pixels(r).map(Data::Got).map_err(fail)
+            }
+            (Command::GetSerial, Some(open)) => Ok(Data::Serial {
+                text: open.serial.text().to_string(),
+                held: open.serial.held(),
+            }),
             (Command::GetWorld(quantity), Some(open)) => open.get_world(*quantity),
             (Command::GetNetwork { path, topic }, Some(open)) => {
                 open.get_network(path, topic.as_deref())
@@ -569,8 +576,9 @@ fn level(level: EngineLevel) -> Level {
     }
 }
 
-fn t(ps: u64) -> Duration {
-    Duration::from_ps(ps)
+/// A time in ms or s, as replies give it.
+fn t(ps: u64) -> String {
+    crate::duration::ms_text(ps)
 }
 
 fn rejected(rejected: Rejected, target: &str) -> Error {
@@ -863,34 +871,21 @@ impl Open {
             .collect()
     }
 
-    /// `d`, with the scene pin after each engine pin its message names, as in
-    /// `#nano__mcu.pin.PB1 (nano.D9) peaks at ...`, and the scene part after each quantity of
-    /// a part inside another part, as in `#usb__host.i (usb.host) peaks at ...`.
+    /// `d` in scene names and ms: an engine pin as the scene pin on its net, such as
+    /// `nano.D9`, and a part or quantity inside another part by its scene path, such as
+    /// `usb.host.i`.
     fn diagnostic(&self, d: &EngineDiagnostic) -> Diagnostic {
-        let mut diagnostic = Diagnostic::new(d);
-        if diagnostic.json["message"].is_string() {
-            let names = &self.pin_names;
-            let message = d.message_with(&|r| {
-                // A part's quantity is named by the part's ref, as `#usb__host` for
-                // `#usb__host.i`.
-                let named = match r {
-                    EngineRef::Quantity(part, _) => EngineRef::Part(part.clone()).to_string(),
-                    _ => r.to_string(),
-                };
-                match names.get(&named) {
-                    Some(scene) => format!("{r} ({scene})"),
-                    None => r.to_string(),
-                }
-            });
-            diagnostic.json["message"] = if radio_without_network(&self.refs, d) {
-                message.replace(
+        let names = &self.pin_names;
+        let mut diagnostic = Diagnostic::named(d, &|r| scene_name(names, r));
+        if radio_without_network(&self.refs, d)
+            && let Some(message) = diagnostic.json["message"].as_str()
+        {
+            diagnostic.json["message"] = message
+                .replace(
                     "which the model does not simulate",
                     "which runs only when the scene has `network`",
                 )
-            } else {
-                message
-            }
-            .into();
+                .into();
         }
         diagnostic
     }
@@ -1346,6 +1341,15 @@ impl Open {
         Ok(crate::digit::shown(&lit))
     }
 
+    /// `get`, and for a screen each pixel of its glass, so the client can write it.
+    fn get_pixels(&self, r: &Ref) -> Result<Got, Error> {
+        let mut got = self.get(r)?;
+        if let Reading::Screen(screen) = &mut got.value {
+            screen.pixels = Some(self.glass565(r)?);
+        }
+        Ok(got)
+    }
+
     fn get(&self, r: &Ref) -> Result<Got, Error> {
         let (target, value) = match self.resolve(r)? {
             Target::Pin { path, pin, net } => {
@@ -1632,6 +1636,7 @@ impl Open {
                 .iter()
                 .map(|(name, value)| (name.to_string(), value))
                 .collect(),
+            pixels: None,
         }
     }
 
@@ -1728,6 +1733,7 @@ impl Open {
             rows,
             brightness,
             settings: first.settings.clone(),
+            pixels: None,
         }
     }
 
@@ -1919,18 +1925,38 @@ impl Open {
     }
 }
 
-/// Each pin of an engine part inside a board, as its ref text, with the board's pins on its
-/// net, such as `nano.5V, nano.D10` when the scene wires D10 to 5V. A pin with no board pin
-/// on its net is left out. Each such engine part, as its ref text, with its scene path, such as
-/// `uno.usb`.
+/// An engine ref by its scene name: a pin as [`pin_names`] names it, or as its scene part's
+/// path and the pin, a net by its scene name, and a quantity after its part's path.
+fn scene_name(names: &BTreeMap<String, String>, r: &EngineRef) -> String {
+    if let Some(scene) = names.get(&r.to_string()) {
+        return scene.clone();
+    }
+    let part = |name: &Name| {
+        names
+            .get(&EngineRef::Part(name.clone()).to_string())
+            .cloned()
+            .unwrap_or_else(|| name.as_str().replace("__", "."))
+    };
+    match r {
+        EngineRef::Net(net) => net.as_str().replace("__", "."),
+        EngineRef::Part(name) => part(name),
+        EngineRef::Pin(name, pin) | EngineRef::Logic(name, pin) => {
+            format!("{}.{}", part(name), pin.as_str())
+        }
+        EngineRef::Quantity(name, quantity) => format!("{}.{}", part(name), quantity.as_str()),
+        EngineRef::World(quantity) => format!("world.{}", quantity.name()),
+    }
+}
+
+/// Each pin of an engine part, as its ref text, with its scene part's pins on its net, such as
+/// `nano.5V, nano.D10` for a pin inside a board when the scene wires D10 to 5V, or `led1.A`.
+/// A pin with no such pin on its net is left out. Each engine part, as its ref text, with its
+/// scene path, such as `uno.usb`.
 fn pin_names(refs: &RefMap) -> BTreeMap<String, String> {
     let mut names = BTreeMap::new();
     for (path, part) in &refs.parts {
         let top = path.split('.').next().unwrap_or(path);
         for engine in &part.engine {
-            if engine.name == top {
-                continue;
-            }
             if let Ok(name) = Name::new(&engine.name) {
                 names.insert(EngineRef::Part(name).to_string(), path.clone());
             }
@@ -1938,12 +1964,19 @@ fn pin_names(refs: &RefMap) -> BTreeMap<String, String> {
                 let (Ok(part), Ok(pin)) = (Name::new(&engine.name), Name::new(pin)) else {
                     continue;
                 };
-                let on_net: Vec<String> = refs.parts[top]
-                    .pins
-                    .iter()
-                    .filter(|(_, n)| n.as_deref() == Some(net.as_str()))
-                    .map(|(p, _)| format!("{top}.{p}"))
-                    .collect();
+                // A part of the scene names its own pin. A part inside a board takes the
+                // board's pins on its net.
+                let own = path == top && refs.parts[top].pins.contains_key(pin.as_str());
+                let on_net: Vec<String> = if own {
+                    vec![format!("{top}.{}", pin.as_str())]
+                } else {
+                    refs.parts[top]
+                        .pins
+                        .iter()
+                        .filter(|(_, n)| n.as_deref() == Some(net.as_str()))
+                        .map(|(p, _)| format!("{top}.{p}"))
+                        .collect()
+                };
                 if !on_net.is_empty() {
                     names.insert(EngineRef::Pin(part, pin).to_string(), on_net.join(", "));
                 }
@@ -2101,9 +2134,7 @@ mod tests {
             held.text(),
             "\
 t=50ms (from 50ms), @led1 off at 50ms
-  brightness led1 off 307.5193879421847 nA over 20ms
-  brightness nano.led_l off 306.87189322345506 nA over 20ms
-  brightness nano.led_pwr lit 3.024624680601323 mA over 20ms"
+  brightness led1 off 307.5 nA over 20ms"
         );
 
         let unmet = step(&mut live, "--until @led1 lit");
