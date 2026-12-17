@@ -183,8 +183,9 @@ impl Bridge {
     /// each pin whose low selects a target, and `tied` says a target's `CS` is tied, so no pin
     /// of the chip selects it. A burst is the bytes from the first after a drive change, while
     /// one of them stays low, or while none is on a bus with a tied target, to the next drive
-    /// change, and the record ends there. A burst no pin selects names no `CS` and is never
-    /// released. See [`Cpu::hold_spi`] for the bytes that still go on the edges.
+    /// change, or to [`crate::SPI_IDLE_MS`] after its last byte when no byte follows by then,
+    /// and the record ends there. A burst no pin selects names no `CS` and is never released.
+    /// See [`Cpu::hold_spi`] for the bytes that still go on the edges.
     pub fn hold_spi(&mut self, cs: &[usize], tied: bool) {
         let pins: Vec<u32> = cs.iter().map(|&output| DIE[output]).collect();
         self.timeline.hold_spi(&pins, tied);

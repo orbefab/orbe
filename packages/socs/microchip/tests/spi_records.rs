@@ -5,7 +5,7 @@
 use crate::common::{cbi, in_io, ldi, out, sbi, sbrs, spin};
 
 use orbe_mcu::{Mcu, Sent, SentKind, SpiPins};
-use orbe_microchip::{Bootloader, Bridge, FuseBytes, Pad, Port, port_index};
+use orbe_microchip::{Bootloader, Bridge, FuseBytes, Pad, Port, SPI_IDLE_MS, port_index};
 use orbe_model::{Cs, Drive, Lanes, Miso, Spi, Time};
 
 const DDRB_IO: u16 = 0x04;
@@ -226,6 +226,43 @@ fn a_bus_with_a_tied_target_sends_the_bytes_no_pin_selects() {
     let edges = run(disarmed, 2_000, 2_000);
     assert!(edges.records.is_empty(), "{:?}", edges.records);
     assert!(changes(&edges, SCK) > 0);
+}
+
+/// A sketch for a display with `CS` tied, as `Adafruit_ST7789 tft(-1, DC, -1)` is, drives no
+/// pin after its last bytes. The burst still ends, once the bus has sat idle for
+/// [`SPI_IDLE_MS`], so the target takes every byte. It once waited for a drive change that
+/// never came, and the last bytes the sketch sent reached no target. A burst that ends this way
+/// gives the same stops and records however the run is split.
+#[test]
+fn a_burst_no_drive_change_ends_ends_once_the_bus_is_idle() {
+    let mut words = setup(0);
+    for byte in [0x2C, 0x11, 0x22] {
+        words.extend(send(byte));
+    }
+    words.push(spin());
+    let idle = 16_000_000 * SPI_IDLE_MS / 1000;
+    let cycles = 3 * idle;
+    let tied = || {
+        let mut bridge = bridge(&words);
+        bridge.hold_spi(&[], true);
+        bridge
+    };
+    let whole = run(tied(), cycles, cycles);
+    let [record] = &whole.records[..] else {
+        panic!("one record: {:?}", whole.records);
+    };
+    assert_eq!(spi(record).data.to_vec(), [0x2C, 0x11, 0x22]);
+    assert_eq!(spi(record).cs, Cs::Held);
+    // The last byte's `SPIF` is 16 cycles after its `SPDR` write at `fosc/2`, and the record
+    // ends the idle wait after it.
+    let last = record.end.as_ps() / CYCLE_PS - idle;
+    assert!(
+        record.start.as_ps() / CYCLE_PS < last && last < 200,
+        "{record:?}"
+    );
+    for step in [1_000, 7_777, idle, idle + 1] {
+        assert_eq!(run(tied(), cycles, step), whole, "step {step}");
+    }
 }
 
 #[test]

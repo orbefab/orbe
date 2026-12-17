@@ -1344,6 +1344,16 @@ impl Cpu {
         self.bus.take_held()
     }
 
+    /// The oscillator cycle the SPI byte under way with its pins held started at, if one is.
+    pub(crate) fn held_spi_since(&self) -> Option<u64> {
+        self.bus.held_spi_since()
+    }
+
+    /// The oscillator's frequency, as [`Cpu::set_clock_hz`] set it.
+    pub(crate) fn clock_hz(&self) -> u32 {
+        self.clock_hz
+    }
+
     /// Pin `pin` changed at oscillator cycle `at`: a held SPI byte under way that started
     /// before it with `pin` as its chip select reaches no target.
     pub(crate) fn tear_held_spi(&mut self, pin: u32, at: u64) {

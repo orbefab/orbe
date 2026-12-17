@@ -801,6 +801,15 @@ impl Bus {
         self.spi_mut()?.take_held()
     }
 
+    /// The oscillator cycle the held SPI byte under way started at, if one is.
+    pub(crate) fn held_spi_since(&self) -> Option<u64> {
+        let slot = self.index.spi?;
+        match &self.devices[usize::from(slot)] {
+            Device::Spi(spi) => spi.held_since(),
+            _ => None,
+        }
+    }
+
     /// Pin `pin` changed at oscillator cycle `at`, under the held SPI byte that may be under way.
     pub(crate) fn tear_held_spi(&mut self, pin: u32, at: u64) {
         if let Some(spi) = self.spi_mut() {
