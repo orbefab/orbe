@@ -510,6 +510,8 @@ test.describe("landing", () => {
       "It reads no IP address and keeps no ID.",
       "DO_NOT_TRACK=1",
       "ORBE_NO_COUNT=1",
+      "except 0 or an empty value, which leaves the count on",
+      "count.lock",
     ]) {
       expect(text, value).toContain(value);
     }

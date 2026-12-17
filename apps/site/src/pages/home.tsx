@@ -205,15 +205,17 @@ function Privacy() {
       <p>
         The request for the index also carries <code className={CODE}>X-Orbe-Count</code>, at most once a calendar week and never in CI. It is 1 in
         the first week since this install first reached the registry, 2 in weeks 2 to 4, 3 in weeks 5 to 24 and 4 after that. The two dates it needs
-        stay in orbe's config folder, such as <code className={CODE}>~/.config/orbe/count</code>, and are never sent. The first run that counts says so once on stderr.
+        stay in orbe's config folder, such as <code className={CODE}>~/.config/orbe/count</code>, and are never sent. An empty{" "}
+        <code className={CODE}>count.lock</code> beside that file keeps two orbe commands run at once from counting the week twice. The first run that
+        counts says so once on stderr.
       </p>
       <p>
         For each request the registry keeps these values, the kind of file, the name of a part or Block it holds, the{" "}
         <code className={CODE}>orbe/&lt;version&gt;</code> agent and the status, for three months. It reads no IP address and keeps no ID.
       </p>
       <p>
-        <code className={CODE}>DO_NOT_TRACK=1</code> or <code className={CODE}>ORBE_NO_COUNT=1</code> turns the count off. orbe then adds nothing to
-        its requests and writes no file. A registry set with <code className={CODE}>ORBE_REGISTRY</code> never gets these headers.
+        <code className={CODE}>DO_NOT_TRACK=1</code> or <code className={CODE}>ORBE_NO_COUNT=1</code> turns the count off, and so does any other value of
+        either, except 0 or an empty value, which leaves the count on. When it is off, orbe sends its requests without these headers and writes no file. A registry set with <code className={CODE}>ORBE_REGISTRY</code> never gets these headers.
       </p>
     </section>
   );
