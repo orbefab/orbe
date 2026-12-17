@@ -27,6 +27,7 @@ macro_rules! eprintln {
 }
 
 #[cfg(unix)]
+mod count;
 mod live;
 mod out;
 mod part;

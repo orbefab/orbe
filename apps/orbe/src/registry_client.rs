@@ -11,7 +11,8 @@
 //! The copy written into the project is the copy orbe reads. The part reader runs on each
 //! fetched part before anything is written, and a part this binary cannot read is not written.
 //! Nothing here compares a written copy with the registry again. `check`, `open`, `test` and
-//! `show` do not use this module.
+//! `show` do not use this module. A request to the official registry carries the facts
+//! [`count`] adds.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
@@ -31,6 +32,7 @@ use orbe_scene::{
 };
 use serde_json::{Value, json};
 
+use crate::count::{self, Cmd};
 use crate::part;
 
 use orbe_session::{EXIT_FAILED as FAILED, EXIT_IO as IO, EXIT_USAGE as USAGE};
@@ -106,6 +108,7 @@ pub fn add(dir: Option<&Path>, ids: &[String]) -> Outcome {
     if let Some(fail) = not_a_project(dir, &ids) {
         return Outcome::Fail(fail);
     }
+    count::command(Cmd::Add);
     let named = dir.unwrap_or(Path::new("."));
     // The folder the user named, with a symlink followed and `..` resolved. A link inside
     // that folder is still refused. Hints keep the path the user typed.
@@ -131,6 +134,7 @@ pub fn show_part(id: &str) -> Outcome {
     if let Some(fail) = one_id(id, "part") {
         return Outcome::Fail(fail);
     }
+    count::command(Cmd::Part);
     let mut client = Client::new();
     let index = match client.index() {
         Ok(index) => index,
@@ -143,6 +147,7 @@ pub fn show_part(id: &str) -> Outcome {
 }
 
 pub fn search(words: &[String]) -> Outcome {
+    count::command(Cmd::Search);
     let mut client = Client::new();
     let index = match client.index() {
         Ok(index) => index,
@@ -155,6 +160,7 @@ pub fn search(words: &[String]) -> Outcome {
 }
 
 pub fn blocks() -> Outcome {
+    count::command(Cmd::Blocks);
     let mut client = Client::new();
     let index = match client.index() {
         Ok(index) => index,
@@ -2668,6 +2674,9 @@ fn fetch_https(url: &str, size: u64, parallel: usize) -> Result<Got, Fail> {
     ]);
     if name_wave {
         command.args(["--header", header.as_str()]);
+    }
+    for fact in count::headers(url) {
+        command.args(["--header", fact.as_str()]);
     }
     let mut child = match command
         .arg(&request)
