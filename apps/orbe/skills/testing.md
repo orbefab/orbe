@@ -74,7 +74,7 @@ To read the switch settled, step past the last input's landed time plus the wind
 
 `orbe open` starts a background process, and later commands talk to it. It ends on `orbe close`, or after 1 hour with no command while it is not playing. A page does not keep it alive.
 
-The session name comes from the project folder, the nearest one up with `scene.jsonc` or `parts/`, so its `tests/` shares it. Outside a project it comes from the git repository's root, else the current folder. `--session <name>`, or `ORBE_SESSION=<name>`, picks another. `orbe close --all` closes every session.
+The session name comes from the project folder, the nearest one up with `scene.jsonc` or `parts/`, so its `tests/` shares it. Outside a project it comes from the git repository's root, else the current folder. `--session <name>`, or `ORBE_SESSION=<name>`, picks another. `orbe close --all` closes this project's sessions and names those of other projects.
 
 A command sent while a `step` runs waits for it. Ctrl-C during a long `step` stops it, and the session stays paused where it got.
 
@@ -105,7 +105,7 @@ orbe expect @led1 lit
 | --- | --- |
 | `ended` | The session reached its 2-hour stop. Reads still work. Run `orbe open` to start again. |
 | `past_stop` | A `step` or an input would end past the stop. The hint names the time left. |
-| `step_timeout` | A `step` ran 30 s of wall time and stayed paused where it got. Run the `orbe step` in the hint. In `orbe test` the limit is 120 s, that test fails, and `--step-timeout` raises it. |
+| `step_timeout` | A `step` ran 30 s of wall time and stayed paused where it got. Run the `orbe step` in the hint. In `orbe test` the limit is 120 s, and that test prints `TIMEOUT`, counted apart from the failures. The error says whether the step was stuck, an orbe bug, or slow on a busy machine. `--step-timeout` raises the limit. |
 | `cancelled` | Ctrl-C, or `orbe close`, stopped a `step`. Step again, or `orbe open` after a close. |
 | `faulted` | The engine stopped the session. Fix what the message names and run `orbe open`. |
 | `session_crashed` | The session's process died, with exit code 4. Run `orbe open` again. The message names its `.crashed` log when it left one. |
