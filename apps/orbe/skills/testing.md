@@ -8,7 +8,7 @@ A test is `tests/<name>.test`. Each line is a live command without `orbe`. `#` s
 
 `orbe test` runs every `tests/*.test`, each in a fresh session, and stops a file at its first failed line. `orbe test -v` prints each command and its reply. A session from `orbe open` keeps running, untouched. `orbe test` ignores `ORBE_SESSION`. A failure prints the line, what was expected and what it saw.
 
-`--json`, `--session`, `--help` or `-h` on a line is `usage`, except as the text after `serial contains`. A test refuses `play` and `pause`.
+`--json`, `--session`, `--help` or `-h` on a line is `usage`, except where the command reads text, as [Sessions](#sessions) says. A test refuses `play` and `pause`.
 
 ## Conditions
 
@@ -79,6 +79,8 @@ The session name comes from the project folder, the nearest one up with `scene.j
 A command sent while a `step` runs waits for it. Ctrl-C during a long `step` stops it, and the session stays paused where it got.
 
 With `--json`, a command prints `{"ok": true, "data": {...}}` or `{"ok": false, "error": {"code", "message", "hint"}}`. A live command adds `session`, `t_ps` in picoseconds, and `state`, which is `paused`, `playing`, `stopped`, `faulted` or `closed`. A failed `check` or `open` lists each finding in `data.diagnostics`.
+
+A flag such as `--json` counts wherever the command reads no text. A word where it reads text is that text, even one that starts with `-`. That is the text after `contains`, an MQTT topic and payload, and a `set` value. So `orbe expect serial contains --json` looks for `--json`, and `orbe expect serial contains -- --json` looks for `--` and prints JSON. A lone `--` anywhere else ends the flags. Flags before the command's first word always stay flags.
 
 ## The page
 

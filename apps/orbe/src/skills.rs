@@ -205,19 +205,13 @@ mod tests {
             if usage {
                 return;
             }
-            let mut rest = Vec::new();
-            let mut args = words[1..].iter();
-            while let Some(arg) = args.next() {
-                match arg.as_str() {
-                    "--json" => {}
-                    "--all" if spec.name == "close" => {}
-                    "--headed" | "--no-browser" if spec.name == "open" => {}
-                    "--session" => {
-                        args.next().expect("`--session` takes a name");
-                    }
-                    _ => rest.push(arg.clone()),
-                }
-            }
+            let (rest, flags) = crate::split_live(spec.name, &words[1..]);
+            assert!(
+                flags
+                    .iter()
+                    .all(|(flag, value)| *flag != "--session" || value.is_some()),
+                "`--session` takes a name"
+            );
             if let Err(error) = spec.command(&rest, Path::new(".")) {
                 panic!("`orbe {line}` does not parse: {error}");
             }

@@ -325,7 +325,7 @@ fn main() -> ExitCode {
             eprintln!("error[usage]: `orbe {}` takes UTF-8 arguments", spec.name);
             return ExitCode::from(USAGE);
         };
-        if flag_words(&args).any(|arg| arg == "--help" || arg == "-h") {
+        if flag_words(spec.name, &args).any(|arg| arg == "--help" || arg == "-h") {
             let help = cli().try_get_matches_from(["orbe", spec.name, "--help"]);
             return usage(help.expect_err("--help stops the parse"));
         }
@@ -364,38 +364,105 @@ fn main() -> ExitCode {
     }
 }
 
-/// Which of a live command's words are text the command reads, never a flag: the word after
-/// `contains`, the topic and payload after `network.mqtt.publish` or `network.mqtt.retain`, and
-/// every word after `--`. So `orbe expect serial contains --json` looks for the text `--json`.
-pub(crate) fn text_words(args: &[String]) -> Vec<bool> {
-    let mut text = vec![false; args.len()];
-    let mut next = 0;
-    for (at, arg) in args.iter().enumerate() {
-        if next > 0 {
-            text[at] = true;
-            next -= 1;
-            continue;
-        }
-        match arg.as_str() {
-            "--" => {
-                text[at + 1..].fill(true);
-                break;
+/// What one word of a live command is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Word {
+    /// A flag, a word that starts with `-` where the command reads no text.
+    Flag,
+    /// The value of the flag before it, as the name after `--session`.
+    Value,
+    /// A lone `--`, which ends the flags.
+    End,
+    /// One of the command's own words.
+    Operand,
+}
+
+/// Reads a live command's words, `args` after its name, with one rule. A word that starts with
+/// `-` is a flag, wherever it stands, except where the command reads text. That is the text
+/// after `contains`, an MQTT topic and payload, and a `set` value, which
+/// [`orbe_session::takes_text`] names. There a word is the command's own, so
+/// `orbe expect serial contains --json` looks for the text `--json`. A lone `--` outside text
+/// ends the flags, and every word after it is the command's own. `step` reads `--until` as its
+/// first word and takes `--timeout` with a value.
+pub(crate) fn live_words(name: &str, args: &[String]) -> Vec<Word> {
+    let mut words = Vec::with_capacity(args.len());
+    let mut operands: Vec<&str> = Vec::new();
+    let mut ended = false;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let word = if ended
+            || orbe_session::takes_text(name, &operands)
+            || !arg.starts_with('-')
+            || arg == "-"
+            || name == "step" && arg == "--until" && operands.is_empty()
+        {
+            Word::Operand
+        } else if arg == "--" {
+            Word::End
+        } else {
+            Word::Flag
+        };
+        words.push(word);
+        match word {
+            Word::Operand => operands.push(arg),
+            Word::End => ended = true,
+            Word::Flag
+                if (arg == "--session" || name == "step" && arg == "--timeout")
+                    && args.next().is_some() =>
+            {
+                words.push(Word::Value);
             }
-            "contains" => next = 1,
-            "network.mqtt.publish" | "network.mqtt.retain" => next = 2,
             _ => {}
         }
     }
-    text
+    words
 }
 
-/// A live command's words that may be flags: those [`text_words`] does not claim, up to `--`.
-pub(crate) fn flag_words(args: &[String]) -> impl Iterator<Item = &String> {
-    let text = text_words(args);
+/// The flags a live command shares with every other, each with its value.
+#[cfg(any(unix, test))]
+pub(crate) type Flags<'a> = Vec<(&'a str, Option<&'a str>)>;
+
+/// A live command's words, and its [`Flags`], as [`live_words`] reads them. `open` keeps a
+/// `--` that ends the flags, since it reads it. A flag the command does not share stays among
+/// its words, where its parser names it. `step` reads its `--timeout` last, so the flag moves
+/// after the condition.
+#[cfg(any(unix, test))]
+pub(crate) fn split_live<'a>(name: &str, args: &'a [String]) -> (Vec<String>, Flags<'a>) {
+    let shared = |flag: &str| match flag {
+        "--json" | "--session" => true,
+        "--all" => name == "close",
+        "--headed" | "--no-browser" => name == "open",
+        _ => flag.starts_with("--session="),
+    };
+    let (mut words, mut flags, mut last) = (Vec::new(), Vec::new(), Vec::new());
+    let mut args = args.iter().zip(live_words(name, args)).peekable();
+    while let Some((arg, word)) = args.next() {
+        let value = args
+            .next_if(|(_, word)| *word == Word::Value)
+            .map(|(value, _)| value.as_str());
+        match word {
+            Word::Operand => words.push(arg.clone()),
+            Word::End if name == "open" => words.push(arg.clone()),
+            Word::End | Word::Value => {}
+            Word::Flag if shared(arg) => flags.push((arg.as_str(), value)),
+            Word::Flag
+                if name == "step" && (arg == "--timeout" || arg.starts_with("--timeout=")) =>
+            {
+                last.push(arg.clone());
+                last.extend(value.map(String::from));
+            }
+            Word::Flag => words.push(arg.clone()),
+        }
+    }
+    words.extend(last);
+    (words, flags)
+}
+
+/// A live command's flags, as [`live_words`] reads them.
+pub(crate) fn flag_words<'a>(name: &str, args: &'a [String]) -> impl Iterator<Item = &'a String> {
     args.iter()
-        .zip(text)
-        .take_while(|(arg, _)| *arg != "--")
-        .filter(|(_, text)| !text)
+        .zip(live_words(name, args))
+        .filter(|(_, word)| *word == Word::Flag)
         .map(|(arg, _)| arg)
 }
 
@@ -407,8 +474,8 @@ const VALUED: [&str; 5] = ["--session", "-C", "--timeout", "--until", "--step-ti
 /// after `--session`, `-C`, `--timeout`, `--until` or `--step-timeout`. Any other word stays
 /// where it was,
 /// and clap reports it. A repeat of a flag a clap command takes once is left out.
-/// The flags land before a `--` on a clap command, and at the end of a live command, where
-/// `step` reads `--timeout` last. `--help` and `--version`, and their short forms, stay in front.
+/// The flags land before a `--` on a clap command, and right after a live command's name, before
+/// any word it reads as text. `--help` and `--version`, and their short forms, stay in front.
 /// `None` when the words already start with the command, hold no command after those flags,
 /// or are not UTF-8.
 fn flag_before_command(args: &[OsString]) -> Option<Vec<OsString>> {
@@ -449,7 +516,7 @@ fn flag_before_command(args: &[OsString]) -> Option<Vec<OsString>> {
     };
     let mut line: Vec<&str> = words[at..].to_vec();
     let mut insert = if live {
-        line.len()
+        1
     } else {
         line.iter()
             .position(|word| *word == "--")
@@ -529,7 +596,7 @@ fn live_command(spec: &orbe_session::Spec, args: &[String]) -> ExitCode {
         "write `{}` in a tests/<name>.test file and run `orbe test`",
         spec.usage
     );
-    if flag_words(args).any(|arg| arg == "--json") {
+    if flag_words(spec.name, args).any(|arg| arg == "--json") {
         print_json(&json!({
             "ok": false,
             "error": { "code": "usage", "message": message, "hint": hint }
@@ -1583,23 +1650,109 @@ fn print_json(value: &Value) {
 
 #[cfg(test)]
 mod tests {
-    use super::{flag_words, text_words};
+    use std::ffi::OsString;
+
+    use super::{Word, flag_before_command, flag_words, live_words};
 
     fn words(line: &str) -> Vec<String> {
         line.split(' ').map(String::from).collect()
     }
 
+    fn flags<'a>(name: &str, args: &'a [String]) -> Vec<&'a str> {
+        flag_words(name, args).map(String::as_str).collect()
+    }
+
+    /// Each word where a command reads text stays text, and every other flag is a flag.
     #[test]
     fn operand_text_is_never_a_flag() {
-        let args = words("serial contains --json --json --session s");
-        assert_eq!(text_words(&args), [false, false, true, false, false, false]);
+        let cases: &[(&str, &str, &[&str])] = &[
+            (
+                "expect",
+                "serial contains --json --json --session s",
+                &["--json", "--session"],
+            ),
+            ("expect", "serial contains -- --json", &["--json"]),
+            ("expect", "serial contains -- --help", &["--help"]),
+            (
+                "expect",
+                "--session contains --json serial contains foo",
+                &["--session", "--json"],
+            ),
+            ("expect", "network.mqtt --json --help", &[]),
+            ("expect", "network.mqtt t1 --json", &[]),
+            (
+                "expect",
+                "network.mqtt t1 contains --json --json",
+                &["--json"],
+            ),
+            ("expect", "--json -- serial contains --json", &["--json"]),
+            (
+                "set",
+                "network.mqtt.publish --help --json --json",
+                &["--json"],
+            ),
+            ("set", "network.mqtt.publish -- val --json", &["--json"]),
+            ("set", "network.mqtt.publish t1 -- --json", &["--json"]),
+            (
+                "set",
+                "--json --session s network.mqtt.publish t",
+                &["--json", "--session"],
+            ),
+            ("set", "@btn1 --json", &[]),
+            ("set", "@btn1 --help", &[]),
+            ("set", "@btn1 --", &[]),
+            ("set", "light 50 --json", &["--json"]),
+            ("get", "network.mqtt --json", &[]),
+            ("get", "network.mqtt --help", &[]),
+            ("get", "network --json", &["--json"]),
+            ("get", "@led1 --help", &["--help"]),
+            ("step", "--until serial contains --timeout=5s", &[]),
+            (
+                "step",
+                "--until serial contains -- --timeout 100ms --json",
+                &["--timeout", "--json"],
+            ),
+            ("step", "--timeout 5s --until @led1 lit", &["--timeout"]),
+            ("step", "100ms --json", &["--json"]),
+            ("open", "-- -x.jsonc", &[]),
+        ];
+        for (name, line, want) in cases {
+            let args = words(line);
+            assert_eq!(&flags(name, &args), want, "orbe {name} {line}");
+        }
         assert_eq!(
-            flag_words(&args).collect::<Vec<_>>(),
-            ["serial", "contains", "--json", "--session", "s"]
+            live_words("open", &words("--json -- --headed")),
+            [Word::Flag, Word::End, Word::Operand]
         );
-        let args = words("network.mqtt.publish --help --json --json");
-        assert_eq!(text_words(&args), [false, true, true, false]);
-        let args = words("--session s -- --json --help");
-        assert_eq!(flag_words(&args).collect::<Vec<_>>(), ["--session", "s"]);
+    }
+
+    /// A flag before a live command lands right after its name, so it is never an operand.
+    #[test]
+    fn a_flag_before_a_live_command_stays_a_flag() {
+        let line = |text: &str| {
+            let args: Vec<OsString> = text.split(' ').map(OsString::from).collect();
+            flag_before_command(&args).map(|line| {
+                line.iter()
+                    .map(|word| word.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+        };
+        assert_eq!(
+            line("--json set network.mqtt.publish t").as_deref(),
+            Some("set --json network.mqtt.publish t")
+        );
+        assert_eq!(
+            line("--json expect --session s serial contains").as_deref(),
+            Some("expect --json --session s serial contains")
+        );
+        assert_eq!(
+            line("--session s --timeout 5s step --until @led1 lit").as_deref(),
+            Some("step --session s --timeout 5s --until @led1 lit")
+        );
+        assert_eq!(
+            line("--json check -- x").as_deref(),
+            Some("check --json -- x")
+        );
     }
 }

@@ -225,6 +225,52 @@ fn step_takes_a_duration_or_a_condition_with_a_timeout() {
     assert_eq!(UNTIL_TIMEOUT, Duration::parse("10s").unwrap());
 }
 
+/// The text after `contains` is text, so a `--timeout` there is what the condition looks for, and
+/// one after that text is the timeout.
+#[test]
+fn a_timeout_where_the_condition_reads_text_is_that_text() {
+    let until = |text: &str, timeout: Duration| {
+        Some(Command::Step(Step::Until {
+            condition: Condition::SerialContains(Needle::parse(text).unwrap()),
+            timeout,
+        }))
+    };
+    assert_eq!(
+        line("step --until serial contains --timeout=5s").unwrap(),
+        until("--timeout=5s", UNTIL_TIMEOUT)
+    );
+    assert_eq!(
+        line("step --until serial contains --timeout=5s --timeout 50ms").unwrap(),
+        until("--timeout=5s", Duration::from_ms(50))
+    );
+    assert_eq!(
+        line("step --until serial contains -- --timeout=50ms").unwrap(),
+        until("--", Duration::from_ms(50))
+    );
+    assert!(line("step --until serial contains --timeout 5s").is_err());
+}
+
+#[test]
+fn takes_text_names_each_operand_read_as_text() {
+    use orbe_session::takes_text;
+    assert!(takes_text("set", &["@btn1"]));
+    assert!(takes_text("set", &["network.mqtt.publish"]));
+    assert!(takes_text("set", &["network.mqtt.retain", "t"]));
+    assert!(!takes_text("set", &["light", "50"]));
+    assert!(!takes_text("set", &[]));
+    assert!(takes_text("get", &["network.mqtt"]));
+    assert!(takes_text("get", &["network.mqtt.retained"]));
+    assert!(!takes_text("get", &["network"]));
+    assert!(takes_text("expect", &["serial", "contains"]));
+    assert!(takes_text("expect", &["network.mqtt"]));
+    assert!(takes_text("expect", &["network.mqtt", "t"]));
+    assert!(takes_text("expect", &["network.mqtt", "t", "contains"]));
+    assert!(!takes_text("expect", &["serial"]));
+    assert!(takes_text("step", &["--until", "serial", "contains"]));
+    assert!(!takes_text("step", &["serial", "contains"]));
+    assert!(!takes_text("press", &["@btn1"]));
+}
+
 #[test]
 fn a_quoted_comparison_is_the_same_operator() {
     let bare = line("expect @led1.i > 5mA").unwrap();

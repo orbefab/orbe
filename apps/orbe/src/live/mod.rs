@@ -130,35 +130,22 @@ impl Invocation {
             headed: false,
             browser: true,
         };
-        let text = crate::text_words(args);
-        let mut args = args.iter().zip(text);
-        while let Some((arg, text)) = args.next() {
-            if text {
-                invocation.words.push(arg.clone());
-                continue;
-            }
-            match arg.as_str() {
-                // Every word after it is the command's own. `open` reads the `--` itself.
-                "--" => {
-                    if spec.name == "open" {
-                        invocation.words.push(arg.clone());
-                    }
-                    invocation
-                        .words
-                        .extend(args.by_ref().map(|(arg, _)| arg.clone()));
-                }
-                "--json" => {}
+        let (words, flags) = crate::split_live(spec.name, args);
+        invocation.words = words;
+        for (flag, value) in flags {
+            match flag {
                 "--session" => {
-                    let (name, _) = args.next().ok_or("`--session` takes a name")?;
+                    let name = value.ok_or("`--session` takes a name")?;
                     one_session(&mut invocation.session, name)?;
                 }
-                "--all" if spec.name == "close" => invocation.all = true,
-                "--headed" if spec.name == "open" => invocation.headed = true,
-                "--no-browser" if spec.name == "open" => invocation.browser = false,
-                _ => match arg.strip_prefix("--session=") {
-                    Some(name) => one_session(&mut invocation.session, name)?,
-                    None => invocation.words.push(arg.clone()),
-                },
+                "--all" => invocation.all = true,
+                "--headed" => invocation.headed = true,
+                "--no-browser" => invocation.browser = false,
+                _ => {
+                    if let Some(name) = flag.strip_prefix("--session=") {
+                        one_session(&mut invocation.session, name)?;
+                    }
+                }
             }
         }
         if invocation.all && !invocation.words.is_empty() {
@@ -183,7 +170,7 @@ fn one_session(have: &mut Option<String>, name: &str) -> Result<(), String> {
 
 /// `orbe <command> [--session <name>] [--json]`.
 pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
-    let json = crate::flag_words(args).any(|arg| arg == "--json");
+    let json = crate::flag_words(spec.name, args).any(|arg| arg == "--json");
     let answer = Invocation::parse(spec, args)
         .map_err(|message| {
             refusal(
