@@ -873,7 +873,7 @@ fn an_esp32s3_refusal_names_its_reason_in_its_message_and_data() {
     });
     assert_eq!(
         message,
-        "#u1 moved its stack pointer to 0x00ff, under its RAM, at 0x00000010 in loop at 5 ps: the sketch's stack ran out of RAM and its pushes overwrite the I/O registers, so use less RAM, such as fewer or smaller arrays and strings"
+        "#u1 moved its stack pointer to 0x00ff, under its RAM, at 0x00000010 in loop at 5 ps; the sketch's stack ran out of RAM and its pushes overwrite the I/O registers, so use less RAM, such as fewer or smaller arrays and strings"
     );
     assert_eq!(
         data,

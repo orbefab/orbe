@@ -317,7 +317,7 @@ Severity `warning`. No refs. `t_ps` is the time of the first request for that me
 The message is:
 
 ```text
-{method} {host}{path} got {status}, breaking rule unmatched_route at {t_ps} ps, the first time
+{method} {host}{path} got {status}, breaking rule {rule} at {t_ps} ps, the first time
 ```
 
 `data` holds `host`, `method`, `path`, `rule` and `status`. `rule` is `unmatched_route` for a `status` of 404 or 405, and `refused_request` for 400, 408, 417 or 501.
@@ -378,7 +378,7 @@ The message is:
 
 `{part}` is `a station` when no one chip has the MAC. `data` holds `ip`, `part` and `rule`. `rule` is `unreachable`. `part` is the ref, or `null`.
 
-An `unreachable` row breaks the rule: an IPv4 packet for an address other than the router's, or an ARP request for one, which no host answers since the router is the only one. Multicast, broadcast and a packet from 0.0.0.0 do not. One address warns once, at that first row's time, whichever station sends. A second address warns on its own.
+An `unreachable` row breaks the rule. It is an IPv4 packet for an address other than the router's, or an ARP request for one, which no host answers since the router is the only one. Multicast, broadcast and a packet from 0.0.0.0 do not. One address warns once, at that first row's time, whichever station sends. A second address warns on its own.
 
 ## solver.singular
 
@@ -755,11 +755,11 @@ The message is `{part} reset itself at {pc} at {t_ps} ps; the model does not run
 
 ## chip.stack_overflow
 
-Severity `warning`. Refs are the chip. `t_ps` is the time of the store.
+Severity `warning`. Refs are the chip. `t_ps` is the time of the push or store.
 
-The message is `{part} moved its stack pointer to {sp}, under its RAM, at {pc} at {t_ps} ps: the sketch's stack ran out of RAM and its pushes overwrite the I/O registers, so use less RAM, such as fewer or smaller arrays and strings`, with ` in {symbol}` after the PC when the firmware has a symbol at or below it.
+The message is `{part} moved its stack pointer to {sp}, under its RAM, at {pc} at {t_ps} ps; the sketch's stack ran out of RAM and its pushes overwrite the I/O registers, so use less RAM, such as fewer or smaller arrays and strings`, with ` in {symbol}` after the PC when the firmware has a symbol at or below it.
 
-`data` holds `sp`, the stack pointer, and `pc` and `symbol`, as `chip.unsupported_instruction` writes them. An ATmega328P's stack grows down from RAMEND, `0x08FF`, so a sketch that runs out of RAM moves its stack pointer under `0x0100`, and its pushes land in the I/O registers (DS40002061B §7.5). The first store under `0x0100` with the stack pointer there warns, once per run. That is the first push there or the first store into a frame there. The stores to `SPL` and `SPH` that move the stack pointer do not warn, since between the two it holds a value that is neither the old one nor the new. The run goes on, as the chip does, so a store into a register the model does not run may then end it with `chip.unsupported_setting`, as a stack that wraps past `0x0000` to the top of the data space does.
+`data` holds `sp`, the stack pointer, and `pc` and `symbol`, as `chip.unsupported_instruction` writes them. An ATmega328P's stack grows down from RAMEND, `0x08FF`, so a sketch that runs out of RAM moves its stack pointer under `0x0100`, and its pushes land in the I/O registers (DS40002061B §7.5). The first push under `0x0100`, or the first store through a pointer into the stack there, at or above the stack pointer, warns, once per run. That is the first push there or the first store into a frame there. A store at an address its instruction names, `OUT`, `STS`, `SBI` or `CBI`, writes a register on purpose and does not warn. So the `OUT` to `SREG` that avr-gcc puts between its stores to `SPH` and `SPL`, while the stack pointer holds neither the old value nor the new, does not warn, and neither does a store to a register under a stack that fills RAM to `0x0100` exactly. The run goes on, as the chip does, so a store into a register the model does not run may then end it with `chip.unsupported_setting`, as a stack that wraps past `0x0000` to the top of the data space does.
 
 ## chip.fault_restart
 
