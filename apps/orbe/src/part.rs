@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use orbe_scene::{
-    BlockCard, Card, NotSimulated, Rating, holes_text, param_sentence, rating_note, si_amount,
-    strip_text,
+    BlockCard, Card, CardValue, NotSimulated, Rating, holes_text, is_estimate, param_sentence,
+    rating_note, si_amount, source_text, strip_text,
 };
 use orbe_session::BRIGHTNESS_WINDOW;
 
@@ -15,14 +15,22 @@ pub struct ChildNotes {
     pub notes: Vec<NotSimulated>,
 }
 
+/// What `orbe part` adds to its card: each value's source, and the inner notes whole.
+#[derive(Clone, Copy, Default)]
+pub struct More {
+    pub sources: bool,
+    pub notes: bool,
+}
+
 /// When `card` lists no ratings, `from_children` is printed in their place, each part id once.
-/// `child_notes` follow the card's own `not_simulated` notes.
+/// `child_notes` follow the card's own `not_simulated` notes, by title unless `more.notes`.
 pub fn text(
     card: &Card,
     breadboard: Option<&str>,
     read: &str,
     from_children: &[(String, Vec<Rating>)],
     child_notes: &[ChildNotes],
+    more: More,
 ) -> String {
     let mut lines = Vec::new();
     lines.push(format!("{}  {}", card.name, card.version));
@@ -110,17 +118,33 @@ pub fn text(
     for param in &card.params {
         lines.push(format!("  {}: {}", param.name, param_sentence(param)));
     }
+    if !card.values.is_empty() {
+        lines.push(String::new());
+        lines.push("values".into());
+        for value in &card.values {
+            lines.push(value_line(value, "  "));
+            if more.sources {
+                lines.push(format!("    {}", source_text(value.source.as_ref())));
+            }
+        }
+    }
     lines.push(String::new());
     lines.push("ratings".into());
     if !card.ratings.is_empty() {
         for rating in &card.ratings {
             lines.push(rating_line(rating, "  "));
+            if more.sources && rating.value.is_some() {
+                lines.push(format!("    {}", source_text(rating.source.as_ref())));
+            }
         }
     } else if !from_children.is_empty() {
         for (id, ratings) in from_children {
             lines.push(format!("  {id}"));
             for rating in ratings {
                 lines.push(rating_line(rating, "    "));
+                if more.sources {
+                    lines.push(format!("      {}", source_text(rating.source.as_ref())));
+                }
             }
         }
     } else {
@@ -138,8 +162,19 @@ pub fn text(
     for child in child_notes {
         lines.push(format!("  {}  {}", child.refs.join(", "), child.id));
         for gap in &child.notes {
-            lines.push(gap_line(gap, "    "));
+            if more.notes {
+                lines.push(gap_line(gap, "    "));
+            } else {
+                lines.push(format!("    {}{}", gap.what, gap_pins(gap)));
+            }
         }
+    }
+    if !child_notes.is_empty() && !more.notes {
+        lines.push("  `--notes` prints the inner notes whole".into());
+    }
+    if !more.sources && has_sources(card, from_children) {
+        lines.push(String::new());
+        lines.push("est. marks a value the sheet does not give; `--sources` says what each value rests on".into());
     }
     lines.push(String::new());
     lines.push("buy".into());
@@ -265,8 +300,13 @@ pub fn catalog_text(groups: &[(String, Vec<(String, String)>)]) -> String {
     lines.join("\n")
 }
 
-pub fn search_text(found: &[(String, String)], words: &[String]) -> String {
-    if found.is_empty() {
+/// The parts, then the Blocks, that match, each under its heading.
+pub fn search_text(
+    parts: &[(String, String)],
+    blocks: &[(String, String)],
+    words: &[String],
+) -> String {
+    if parts.is_empty() && blocks.is_empty() {
         let mut text = String::from("no parts match\n");
         if let Some(word) = words.first().filter(|_| words.len() > 1) {
             text.push_str(&format!(
@@ -275,10 +315,17 @@ pub fn search_text(found: &[(String, String)], words: &[String]) -> String {
         }
         return text;
     }
-    let mut lines: Vec<String> = found
-        .iter()
-        .map(|(id, title)| format!("{id}  {title}"))
-        .collect();
+    let mut lines = Vec::new();
+    for (heading, found) in [("parts", parts), ("blocks", blocks)] {
+        if found.is_empty() {
+            continue;
+        }
+        if !lines.is_empty() {
+            lines.push(String::new());
+        }
+        lines.push(heading.to_string());
+        lines.extend(found.iter().map(|(id, title)| format!("  {id}  {title}")));
+    }
     lines.push(String::new());
     lines.join("\n")
 }
@@ -305,21 +352,52 @@ fn maker_line(card: &Card) -> Option<String> {
     Some(line)
 }
 
+/// ` est.` after a value the sheet does not give.
+fn est(source: Option<&serde_json::Value>) -> &'static str {
+    if is_estimate(source) { " est." } else { "" }
+}
+
+fn value_line(value: &CardValue, indent: &str) -> String {
+    format!(
+        "{indent}{}  {}{}",
+        value.name,
+        si_amount(value.value, &value.unit),
+        est(value.source.as_ref())
+    )
+}
+
 fn rating_line(rating: &Rating, indent: &str) -> String {
     let shown = match (rating.value, rating.unit.as_deref()) {
         (Some(value), Some(unit)) => si_amount(value, unit),
         _ => "unrated".to_string(),
     };
-    format!("{indent}{}  {shown}{}", rating.name, rating_note(rating))
+    format!(
+        "{indent}{}  {shown}{}{}",
+        rating.name,
+        est(rating.source.as_ref()),
+        rating_note(rating)
+    )
+}
+
+/// Whether the card shows a value or a rating whose source `--sources` would print.
+fn has_sources(card: &Card, from_children: &[(String, Vec<Rating>)]) -> bool {
+    card.values.iter().any(|value| value.source.is_some())
+        || card
+            .ratings
+            .iter()
+            .chain(from_children.iter().flat_map(|(_, ratings)| ratings))
+            .any(|rating| rating.value.is_some() && rating.source.is_some())
+}
+
+fn gap_pins(gap: &NotSimulated) -> String {
+    gap.pins
+        .as_ref()
+        .map(|pins| format!(" ({})", pins.join(", ")))
+        .unwrap_or_default()
 }
 
 fn gap_line(gap: &NotSimulated, indent: &str) -> String {
-    let pins = gap
-        .pins
-        .as_ref()
-        .map(|pins| format!(" ({})", pins.join(", ")))
-        .unwrap_or_default();
-    format!("{indent}{}{pins}: {}", gap.what, gap.why)
+    format!("{indent}{}{}: {}", gap.what, gap_pins(gap), gap.why)
 }
 
 fn push_or_none(lines: &mut Vec<String>, empty: bool) {
@@ -359,7 +437,7 @@ mod tests {
             .iter()
             .find(|c| c.name == "test-sensor")
             .expect("card built");
-        let rendered = text(c, None, "", &[], &[]);
+        let rendered = text(c, None, "", &[], &[], super::More::default());
         assert!(
             rendered.contains("  distance: a value in m from 0.02 to 4 m, step 0.01 m, 0.5 m by default, and `set` changes it while a session runs\n"),
             "{rendered}"

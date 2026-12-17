@@ -143,6 +143,7 @@ pub fn worked_example() -> tempfile::TempDir {
     add_parts(
         dir,
         &[
+            "breadboard-400",
             "led-5mm",
             "nano-board",
             "resistor-axial",

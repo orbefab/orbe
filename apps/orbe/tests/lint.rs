@@ -780,7 +780,7 @@ fn open_reports_the_same_floating_nets_lint_does() {
     ));
     let text = opened(&runtime, wired.path());
     assert!(
-        text.contains("warning[net.floating]") && text.contains("nano__AREF"),
+        text.contains("warning[net.floating]") && text.contains("nano.AREF"),
         "{text}"
     );
 

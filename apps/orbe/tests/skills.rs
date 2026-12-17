@@ -279,6 +279,12 @@ fn skills_list_and_get_print_text_and_json_and_name_the_skills_on_a_typo() {
         .json();
     assert_eq!(json["ok"], true);
     assert_eq!(json["data"]["text"], text);
+    let first = text.lines().next().unwrap();
+    assert_eq!(
+        first,
+        format!("<!-- orbe {}, skill core -->", json["data"]["version"].as_str().unwrap())
+    );
+    assert!(first.contains(env!("CARGO_PKG_VERSION")), "{first}");
 
     let typo = runtime.orbe(here, &["skills", "get", "cor"]);
     assert_eq!(typo.code, 2);
@@ -298,4 +304,50 @@ fn skills_list_and_get_print_text_and_json_and_name_the_skills_on_a_typo() {
         .orbe(here, &["skills", "get", "cor", "--json"])
         .json();
     assert_eq!(typo["error"]["code"], "usage");
+}
+
+/// Each part or Block the board skills send the agent to, by `orbe part <id>`, `orbe add <id>`
+/// or a backticked id, is in the catalog, so a renamed part cannot leave a skill pointing at
+/// nothing.
+#[test]
+fn the_board_skills_name_parts_and_blocks_that_exist() {
+    let repo = common::repo();
+    for name in ["arduino", "esp32", "wifi"] {
+        let text = skill(name);
+        let mut named = BTreeSet::new();
+        for span in text.split('`').skip(1).step_by(2) {
+            let words: Vec<&str> = span.split_whitespace().collect();
+            match words.as_slice() {
+                ["orbe", "part" | "add", id, ..] if !id.starts_with('<') => {
+                    named.insert(id.to_string());
+                }
+                [id] if repo.join("parts").join(id).is_dir() => {
+                    named.insert(id.to_string());
+                }
+                _ => {}
+            }
+        }
+        assert!(!named.is_empty(), "{name} names no part or Block");
+        for id in named {
+            assert!(
+                repo.join("parts").join(&id).is_dir() || repo.join("blocks").join(&id).is_dir(),
+                "`orbe skills get {name}` names `{id}`, which is neither a part nor a Block"
+            );
+        }
+    }
+}
+
+/// The test CA the wifi skill prints is the one the HTTPS Block's sketch trusts.
+#[test]
+fn the_wifi_skill_prints_the_test_ca_a_block_uses() {
+    let text = skill("wifi");
+    let (_, shown) = blocks(&text)
+        .into_iter()
+        .find(|(info, body)| info == "cpp" && body.contains("ORBE_TEST_CA"))
+        .expect("the wifi skill prints the test CA");
+    let sketch = fs::read_to_string(
+        common::repo().join("blocks/devkitc-wifi-bmp280-poster/firmware/poster/poster.ino"),
+    )
+    .unwrap();
+    assert!(sketch.contains(shown.trim_end()), "{shown}");
 }

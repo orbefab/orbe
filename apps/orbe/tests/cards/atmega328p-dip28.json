@@ -1,4 +1,5 @@
 {
+  "breadboard": "plugs into a breadboard: name one pin's hole with on, such as \"on\": { \"PC6\": \"bb.e1\" }, and orbe seats the other leads",
   "categories": [
     "microcontroller",
     "avr",
@@ -12,24 +13,6 @@
     },
     {
       "name": "avr-1.8.6 boards.txt"
-    }
-  ],
-  "files": [
-    {
-      "license": "MIT OR Apache-2.0",
-      "path": "atmega328p-dip28.anchors.json"
-    },
-    {
-      "license": "MIT OR Apache-2.0",
-      "path": "atmega328p-dip28.glb"
-    },
-    {
-      "license": "MIT OR Apache-2.0",
-      "path": "example.hex"
-    },
-    {
-      "license": "MIT OR Apache-2.0",
-      "path": "part.jsonc"
     }
   ],
   "license": "MIT OR Apache-2.0",
@@ -258,24 +241,12 @@
         "sustained": {
           "average": "rms",
           "tau": {
-            "source": {
-              "closed_form": {
-                "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM."
-              }
-            },
             "unit": "s",
             "value": 0.0102
           }
         }
       },
       "name": "pin_current",
-      "source": {
-        "datasheet": {
-          "at": "§29.1 Absolute Maximum Ratings, page 308: DC Current per I/O Pin, 40.0 mA",
-          "basis": "absolute_max",
-          "doc": "DS40002061B"
-        }
-      },
       "unit": "A",
       "value": 0.04
     },
@@ -284,72 +255,32 @@
         "sustained": {
           "average": "rms",
           "tau": {
-            "source": {
-              "closed_form": {
-                "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM."
-              }
-            },
             "unit": "s",
             "value": 0.0102
           }
         }
       },
       "name": "supply_current",
-      "source": {
-        "datasheet": {
-          "at": "§29.1 Absolute Maximum Ratings, page 308: DC Current VCC and GND Pins, 200.0 mA",
-          "basis": "absolute_max",
-          "doc": "DS40002061B"
-        }
-      },
       "unit": "A",
       "value": 0.2
     },
     {
       "name": "rail_margin",
-      "source": {
-        "datasheet": {
-          "at": "§29.1 Absolute Maximum Ratings, page 308: Voltage on any Pin except RESET with respect to Ground, -0.5 V to VCC + 0.5 V",
-          "basis": "absolute_max",
-          "doc": "DS40002061B"
-        }
-      },
       "unit": "V",
       "value": 0.5
     },
     {
       "name": "reset_voltage",
-      "source": {
-        "datasheet": {
-          "at": "§29.1 Absolute Maximum Ratings, page 308: Voltage on RESET with respect to Ground, -0.5 V to +13.0 V",
-          "basis": "absolute_max",
-          "doc": "DS40002061B"
-        }
-      },
       "unit": "V",
       "value": 13.0
     },
     {
       "name": "supply_voltage",
-      "source": {
-        "datasheet": {
-          "at": "§29.1 Absolute Maximum Ratings, page 308: Maximum Operating Voltage, 6.0 V",
-          "basis": "absolute_max",
-          "doc": "DS40002061B"
-        }
-      },
       "unit": "V",
       "value": 6.0
     },
     {
       "name": "supply_min",
-      "source": {
-        "datasheet": {
-          "at": "§29.2 DC Characteristics, page 308: VCC operating voltage 1.8 V to 5.5 V",
-          "basis": "min",
-          "doc": "DS40002061B"
-        }
-      },
       "unit": "V",
       "value": 1.8
     }
@@ -361,5 +292,77 @@
   },
   "title": "ATmega328P, PDIP-28",
   "uses": {},
-  "version": "0.2.5"
+  "values": [
+    {
+      "name": "clock_hz",
+      "unit": "Hz",
+      "value": 16000000.0
+    },
+    {
+      "name": "output.high_drop",
+      "unit": "V",
+      "value": 0.0
+    },
+    {
+      "name": "output.high_resistance",
+      "unit": "ohm",
+      "value": 25.0
+    },
+    {
+      "name": "output.low_drop",
+      "unit": "V",
+      "value": 0.0
+    },
+    {
+      "name": "output.low_resistance",
+      "unit": "ohm",
+      "value": 25.0
+    },
+    {
+      "name": "pull_up_resistance",
+      "unit": "ohm",
+      "value": 35714.0
+    },
+    {
+      "name": "reset_pull_up_resistance",
+      "unit": "ohm",
+      "value": 46296.0
+    },
+    {
+      "name": "leakage_resistance",
+      "unit": "ohm",
+      "value": 5500000.0
+    },
+    {
+      "name": "input_threshold.low",
+      "unit": "1",
+      "value": 0.42
+    },
+    {
+      "name": "input_threshold.high",
+      "unit": "1",
+      "value": 0.52
+    },
+    {
+      "name": "reset_threshold.low",
+      "unit": "1",
+      "value": 0.42
+    },
+    {
+      "name": "reset_threshold.high",
+      "unit": "1",
+      "value": 0.44
+    },
+    {
+      "name": "active_current",
+      "unit": "A",
+      "value": 0.0114
+    },
+    {
+      "name": "reset_current",
+      "unit": "A",
+      "value": 0.002
+    }
+  ],
+  "version": "0.2.6"
 }

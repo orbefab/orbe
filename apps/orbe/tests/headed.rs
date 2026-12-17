@@ -23,7 +23,7 @@ use tungstenite::protocol::Role;
 use tungstenite::{Message, WebSocket};
 
 use harness::{Run, Runtime, gone, wait_until};
-use live::project;
+use live::{project, ps};
 
 /// A page folder with only an `index.html`.
 fn page() -> TempDir {
@@ -507,7 +507,7 @@ fn a_viewer_watching_a_step_changes_no_reply() {
         args.push("--json");
         let a = runtime.orbe(watched.path(), &args).ok().json();
         let b = runtime.orbe(plain.path(), &args).ok().json();
-        end = a["t_ps"].as_u64().unwrap();
+        end = ps(&a["t_ms"]);
         assert_eq!(unnamed(a), unnamed(b), "{line}");
     }
 
@@ -553,33 +553,35 @@ fn play_then_pause_advances_time_at_wall_speed() {
     };
     runtime.orbe(dir.path(), &["press", "@btn1"]).ok();
     std::thread::sleep(Duration::from_millis(300));
-    let paused = runtime.orbe(dir.path(), &["pause", "--json"]).ok().json();
+    let paused = runtime
+        .orbe(dir.path(), &["pause", "--json", "--edges"])
+        .ok()
+        .json();
     let elapsed = started.elapsed();
     assert_eq!(paused["state"], "paused");
     assert_eq!(paused["data"]["playing"], false);
     assert_eq!(
-        paused["data"]["from_ps"], 0,
+        ps(&paused["data"]["from_ms"]), 0,
         "the listed stretch is this play, from t=0: {paused}"
     );
-    let changes = paused["data"]["changes"]
+    let edges = paused["data"]["edges"]
         .as_array()
-        .unwrap_or_else(|| panic!("pause lists what play ran: {paused}"));
-    let t = paused["t_ps"].as_u64().unwrap();
+        .unwrap_or_else(|| panic!("pause lists the edges play ran: {paused}"));
+    let changes = paused["data"]["changes"].as_array().unwrap();
+    let t = ps(&paused["t_ms"]);
     assert!(
-        changes.iter().any(|change| {
-            change["kind"] == "edge"
-                && change["ref"] == "@nano.D2"
+        edges.iter().any(|change| {
+            change["ref"] == "@nano.D2"
                 && change["level"] == "high"
-                && change["at_ps"].as_u64().is_some_and(|at| at <= t)
+                && ps(&change["at_ms"]) <= t
         }),
         "pause lists the press from this play, through t={t}: {paused}"
     );
     assert!(
-        changes.iter().all(|change| {
-            change["at_ps"]
-                .as_u64()
-                .or_else(|| change["by_ps"].as_u64())
-                .is_some_and(|at| at <= t)
+        changes.iter().chain(edges).all(|change| {
+            let at = &change["at_ms"];
+            let at = if at.is_null() { &change["by_ms"] } else { at };
+            ps(at) <= t
         }),
         "every listed change happened during the play, through t={t}: {paused}"
     );
@@ -639,10 +641,13 @@ fn pulse(runtime: &Runtime, dir: &Path) -> Value {
 
 fn assert_drawn_as_read(frame: &Value, got: &Value) {
     assert_eq!(frame["state"], "paused");
-    assert_eq!(frame["t_ps"], got["t_ps"]);
-    assert_eq!(
-        frame["led_a"][0], got["data"]["value"]["i"],
-        "the page draws @led1 at the current `get` reads: {frame}"
+    assert_eq!(frame["t_ps"].as_u64(), Some(ps(&got["t_ms"])));
+    // `get` prints 4 significant digits and 0 under 1 nA, and the page draws the solved value.
+    let drawn = frame["led_a"][0].as_f64().unwrap();
+    let read = got["data"]["value"]["i"].as_f64().unwrap();
+    assert!(
+        if read == 0.0 { drawn.abs() < 1e-9 } else { (drawn / read - 1.0).abs() < 1e-3 },
+        "the page draws @led1 at the current `get` reads: {frame} {got}"
     );
 }
 
@@ -660,7 +665,7 @@ fn a_page_that_joins_late_draws_each_led_as_get_reads_it() {
 
     let got = pulse(&runtime, dir.path());
     let mut seen = Vec::new();
-    while late.until("frame", &mut seen)["t_ps"] != got["t_ps"] {}
+    while late.until("frame", &mut seen)["t_ps"].as_u64() != Some(ps(&got["t_ms"])) {}
     let mut second = Viewer::connect(&url);
     assert_drawn_as_read(&second.until("frame", &mut Vec::new()), &got);
     runtime.orbe(dir.path(), &["close"]).ok();

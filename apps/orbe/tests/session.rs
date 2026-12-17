@@ -22,7 +22,7 @@ use serde_json::Value;
 use tempfile::TempDir;
 
 use harness::{Run, Runtime, gone, kill, kill_daemon, wait_scheduled, wait_until};
-use live::{common, project};
+use live::{common, project, ps};
 
 /// The Nano button Block laid out as in the repo, so `blocks/nano-button-led/scene.jsonc` names
 /// the same files from the folder's root, with `lines` as `tests/live.test`.
@@ -116,6 +116,11 @@ fn the_first_target_runs_live_one_process_per_command_as_orbe_test_runs_it() {
         );
         envelope["session"] = Value::Null;
         expected["session"] = Value::Null;
+        // `orbe test -v --json` lists every edge, as `step --edges` does.
+        if let Some(data) = expected["data"].as_object_mut() {
+            data.remove("edges");
+            data.remove("edges_more");
+        }
         assert_eq!(envelope, expected, "`orbe {line} --json`");
     }
 }
@@ -374,13 +379,9 @@ fn open_replaces_the_socket_a_killed_process_left() {
         "{}",
         run.stdout
     );
+    // A board LED that did not change is left out.
     assert!(
-        run.stdout.contains("brightness nano.led_l off "),
-        "{}",
-        run.stdout
-    );
-    assert!(
-        run.stdout.contains("brightness nano.led_pwr lit "),
+        !run.stdout.contains("nano.led_l"),
         "{}",
         run.stdout
     );
@@ -1432,12 +1433,12 @@ fn two_sessions_with_different_names_run_side_by_side() {
         .json();
     let b = by_env(&["snapshot", "--json"]).ok().json();
     assert_eq!(
-        (&a["session"], &a["t_ps"]),
-        (&"a".into(), &10_000_000_000u64.into())
+        (&a["session"], &a["t_ms"]),
+        (&"a".into(), &10.0.into())
     );
     assert_eq!(
-        (&b["session"], &b["t_ps"]),
-        (&"b".into(), &21_000_000_000u64.into())
+        (&b["session"], &b["t_ms"]),
+        (&"b".into(), &21.0.into())
     );
     let pressed = |s: &Value| s["data"]["parts"][2]["value"]["i"].as_f64().unwrap().abs() > 1e-6;
     assert!(!pressed(&a) && pressed(&b), "{a}\n{b}");
@@ -1465,14 +1466,14 @@ fn ctrl_c_cancels_a_long_step_and_the_session_stays_where_it_stopped() {
     let envelope = run.json();
     assert_eq!(envelope["error"]["code"], "cancelled", "{envelope}");
     assert_eq!(envelope["state"], "paused");
-    let reached = envelope["t_ps"].as_u64().unwrap();
+    let reached = ps(&envelope["t_ms"]);
     assert!(reached > 0 && reached < 600_000_000_000_000, "{envelope}");
 
     let snapshot = runtime
         .orbe(dir.path(), &["snapshot", "--json", "--session", "sigint"])
         .ok()
         .json();
-    assert_eq!(snapshot["t_ps"].as_u64(), Some(reached));
+    assert_eq!(ps(&snapshot["t_ms"]), reached);
     let stepped = runtime
         .orbe(
             dir.path(),
@@ -1480,8 +1481,8 @@ fn ctrl_c_cancels_a_long_step_and_the_session_stays_where_it_stopped() {
         )
         .ok()
         .json();
-    assert_eq!(stepped["data"]["from_ps"].as_u64(), Some(reached));
-    assert_eq!(stepped["t_ps"].as_u64(), Some(reached + 1_000_000_000));
+    assert_eq!(ps(&stepped["data"]["from_ms"]), reached);
+    assert_eq!(ps(&stepped["t_ms"]), reached + 1_000_000_000);
     runtime
         .orbe(dir.path(), &["close", "--session", "sigint"])
         .ok();
@@ -1525,7 +1526,7 @@ fn a_playing_session_outlives_its_idle_timeout() {
         .ok()
         .json();
     assert!(
-        paused["state"] == "paused" && paused["t_ps"].as_u64().unwrap() > 0,
+        paused["state"] == "paused" && ps(&paused["t_ms"]) > 0,
         "play ran past the idle timeout: {paused}"
     );
     wait_until("the paused process ends", || runtime.daemons().is_empty());
@@ -1597,7 +1598,8 @@ fn a_session_socket_that_is_a_symlink_is_refused_and_the_session_it_names_is_unt
         .orbe(dir.path(), &["snapshot", "--json", "--session", "real"])
         .ok()
         .json();
-    assert_eq!(snapshot["t_ps"], 20_000_000_000u64);
+    assert_eq!(
+        ps(&snapshot["t_ms"]), 20_000_000_000u64);
     assert_eq!(runtime.daemons().len(), 1, "no process starts for `plant`");
 }
 
@@ -1669,8 +1671,8 @@ fn commands_queued_behind_close_get_no_session_and_a_queued_open_starts_again() 
         .ok()
         .json();
     assert_eq!(
-        (&snapshot["state"], &snapshot["t_ps"]),
-        (&"paused".into(), &0.into())
+        (&snapshot["state"], &snapshot["t_ms"]),
+        (&"paused".into(), &0.0.into())
     );
     assert_eq!(runtime.daemons().len(), 1, "the open started a new process");
     runtime
@@ -1718,7 +1720,7 @@ fn a_queued_command_whose_client_was_killed_does_not_run() {
     std::thread::sleep(Duration::from_millis(100));
     kill("-INT", stepping.id());
     let run = Run::new(stepping.wait_with_output().unwrap());
-    let reached = run.json()["t_ps"].as_u64().unwrap();
+    let reached = ps(&run.json()["t_ms"]);
 
     let snapshot = runtime
         .orbe(
@@ -1728,8 +1730,8 @@ fn a_queued_command_whose_client_was_killed_does_not_run() {
         .ok()
         .json();
     assert_eq!(
-        snapshot["t_ps"].as_u64(),
-        Some(reached),
+        ps(&snapshot["t_ms"]),
+        reached,
         "the dead step moved no time"
     );
     runtime
@@ -1835,7 +1837,7 @@ fn a_refusal_the_client_makes_shows_the_state_the_process_reports() {
         (
             2,
             "",
-            "error[usage]: takes one ref, such as `@btn1`, or a world quantity, such as `light`; usage: get <ref> | get <quantity> | get network[.<path>] | get network.mqtt <topic> | get network.mqtt.retained <topic>\n"
+            "error[usage]: takes one ref, such as `@btn1`, or a world quantity, such as `light`; usage: get <ref> | get <quantity> | get serial | get network[.<path>] | get network.mqtt <topic> | get network.mqtt.retained <topic>\n"
         )
     );
 
@@ -1844,7 +1846,7 @@ fn a_refusal_the_client_makes_shows_the_state_the_process_reports() {
         .json();
     assert_eq!(unknown["error"]["code"], "usage");
     assert!(
-        unknown.get("state").is_none() && unknown.get("t_ps").is_none(),
+        unknown.get("state").is_none() && unknown.get("t_ms").is_none(),
         "no process told it the state: {unknown}"
     );
     runtime.orbe(dir.path(), &["close", "--session", "n"]).ok();
@@ -2079,8 +2081,8 @@ fn a_session_at_its_stop_answers_reads_and_refuses_inputs_with_ended() {
         .ok()
         .json();
     assert_eq!(
-        (&state["state"], &state["t_ps"]),
-        (&"stopped".into(), &50_000_000_000u64.into())
+        (&state["state"], &state["t_ms"]),
+        (&"stopped".into(), &50.0.into())
     );
     let hint = "  hint: run `orbe open --session end` to start again\n";
     for (line, message) in [
@@ -2623,7 +2625,7 @@ fn a_command_whose_process_crashed_while_another_shell_opened_again_says_so() {
         .ok()
         .json();
     assert_eq!(
-        run["t_ps"], 1_000_000_000u64,
+        ps(&run["t_ms"]), 1_000_000_000u64,
         "the new session is untouched"
     );
 }
@@ -2793,7 +2795,7 @@ fn a_step_over_the_wall_time_budget_stops_cleanly_and_continues() {
     assert_eq!(envelope["ok"], false, "{envelope}");
     assert_eq!(envelope["state"], "paused", "{envelope}");
     assert_eq!(envelope["error"]["code"], "step_timeout", "{envelope}");
-    let reached = envelope["t_ps"].as_u64().unwrap();
+    let reached = ps(&envelope["t_ms"]);
     assert!(reached > 0 && reached < asked_ps, "{envelope}");
 
     let reached_text = orbe_session::Duration::from_ps(reached).to_string();
@@ -2816,7 +2818,7 @@ fn a_step_over_the_wall_time_budget_stops_cleanly_and_continues() {
         )
         .ok()
         .json();
-    assert_eq!(get["t_ps"].as_u64(), Some(reached));
+    assert_eq!(ps(&get["t_ms"]), reached);
     let snap = runtime
         .orbe(
             dir.path(),
@@ -2824,7 +2826,7 @@ fn a_step_over_the_wall_time_budget_stops_cleanly_and_continues() {
         )
         .ok()
         .json();
-    assert_eq!(snap["t_ps"].as_u64(), Some(reached));
+    assert_eq!(ps(&snap["t_ms"]), reached);
     assert_eq!(snap["state"], "paused");
 
     let finish = runtime
@@ -2834,8 +2836,8 @@ fn a_step_over_the_wall_time_budget_stops_cleanly_and_continues() {
         )
         .ok()
         .json();
-    assert_eq!(finish["data"]["from_ps"].as_u64(), Some(reached));
-    assert_eq!(finish["t_ps"].as_u64(), Some(asked_ps));
+    assert_eq!(ps(&finish["data"]["from_ms"]), reached);
+    assert_eq!(ps(&finish["t_ms"]), asked_ps);
 
     // A second timed-out step from t > 0 reports text output cleanly too.
     let again = Run::new(
@@ -2902,7 +2904,7 @@ fn a_step_until_over_the_wall_time_budget_reports_unmet_and_continues() {
     assert_eq!(envelope["ok"], false, "{envelope}");
     assert_eq!(envelope["state"], "paused", "{envelope}");
     assert_eq!(envelope["error"]["code"], "step_timeout", "{envelope}");
-    let reached = envelope["t_ps"].as_u64().unwrap();
+    let reached = ps(&envelope["t_ms"]);
     assert!(reached > 0 && reached < timeout_ps, "{envelope}");
 
     let reached_text = orbe_session::Duration::from_ps(reached).to_string();
@@ -2943,7 +2945,7 @@ fn a_step_until_over_the_wall_time_budget_reports_unmet_and_continues() {
         .ok()
         .json();
     assert_eq!(met["ok"], true, "{met}");
-    assert!(met["t_ps"].as_u64().unwrap() > reached, "{met}");
+    assert!(ps(&met["t_ms"]) > reached, "{met}");
 
     runtime
         .orbe(dir.path(), &[&["close"][..], &session].concat())

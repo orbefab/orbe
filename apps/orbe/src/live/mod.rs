@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
 
-use orbe_session::{Code, Command, Data, Error, Reply, Spec, State};
+use orbe_session::{Code, Command, Data, Error, Reading, Reply, Show, Spec, State};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -119,6 +119,10 @@ struct Invocation {
     /// `open --headed`: `show` after it.
     headed: bool,
     browser: bool,
+    /// `step --edges` and `get --art`: what the reply prints beyond its default.
+    show: Show,
+    /// `get --out <file>`: where the screen or the serial text goes.
+    out: Option<String>,
 }
 
 impl Invocation {
@@ -129,6 +133,8 @@ impl Invocation {
             all: false,
             headed: false,
             browser: true,
+            show: Show::default(),
+            out: None,
         };
         let (words, flags) = crate::split_live(spec.name, args);
         invocation.words = words;
@@ -141,9 +147,24 @@ impl Invocation {
                 "--all" => invocation.all = true,
                 "--headed" => invocation.headed = true,
                 "--no-browser" => invocation.browser = false,
+                "--edges" => invocation.show.edges = Some(Vec::new()),
+                "--art" => invocation.show.art = true,
+                "--out" => {
+                    let file = value.ok_or("`--out` takes a file, such as `--out lcd.png`")?;
+                    invocation.out = Some(file.to_string());
+                }
                 _ => {
                     if let Some(name) = flag.strip_prefix("--session=") {
                         one_session(&mut invocation.session, name)?;
+                    } else if let Some(pins) = flag.strip_prefix("--edges=") {
+                        invocation.show.edges = Some(
+                            pins.split(',')
+                                .filter(|pin| !pin.is_empty())
+                                .map(|pin| pin.trim_start_matches('@').to_string())
+                                .collect(),
+                        );
+                    } else if let Some(file) = flag.strip_prefix("--out=") {
+                        invocation.out = Some(file.to_string());
                     }
                 }
             }
@@ -185,22 +206,41 @@ pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
             if invocation.all {
                 return client.close_all().map(Answer::All);
             }
-            let done = client.run(spec, &invocation.words)?;
+            let done = client.run(spec, &invocation.words, invocation.out.is_some())?;
+            if let (Some(file), Done::Reply(reply)) = (&invocation.out, &done)
+                && reply.ok()
+            {
+                let wrote = write_out(reply, Path::new(file))
+                    .map_err(|message| client.refuse(Code::IoError, message, ""))?;
+                return Ok(Answer::Wrote(done, wrote, invocation.show));
+            }
             match done {
                 Done::Reply(opened) if invocation.headed && opened.ok() => Ok(Answer::Headed(
                     opened,
                     client.show_opened(),
                     invocation.browser,
                 )),
-                done => Ok(Answer::One(done)),
+                done => Ok(Answer::One(done, invocation.show)),
             }
         });
     match answer {
-        Ok(Answer::One(done)) => {
+        Ok(Answer::One(done, show)) => {
             if json {
-                print_json(&done.json());
+                print_json(&done.json_with(&show));
             } else {
-                println!("{}", done.text());
+                println!("{}", done.text_with(&show));
+            }
+            ExitCode::from(done.exit())
+        }
+        Ok(Answer::Wrote(done, wrote, show)) => {
+            if json {
+                let mut envelope = done.json_with(&show);
+                envelope["data"]["wrote"] = json!(wrote);
+                print_json(&envelope);
+            } else {
+                let text = done.text_with(&show);
+                let first = text.lines().next().unwrap_or("");
+                println!("{first}\nwrote {wrote}");
             }
             ExitCode::from(done.exit())
         }
@@ -217,8 +257,76 @@ pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
     }
 }
 
+/// Writes `get --out`'s file: a screen as `.png`, `.rgb565` or `.screen` rows, or the serial
+/// text to any file. The text says what it wrote, such as `lcd.png, 240x240`.
+fn write_out(reply: &Reply, file: &Path) -> Result<String, String> {
+    let shown = file.display();
+    let extension = file.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let (bytes, what) = match &reply.data {
+        Data::Serial { text, .. } => (text.as_bytes().to_vec(), format!("{} bytes", text.len())),
+        Data::Got(got) => {
+            let Reading::Screen(screen) = &got.value else {
+                return Err(format!(
+                    "`--out` writes a screen or the serial text, and {} is neither",
+                    got.target
+                ));
+            };
+            let Some(glass) = &screen.pixels else {
+                return Err(format!("{} sent no pixels", got.target));
+            };
+            let pixels: Vec<Option<u16>> = glass
+                .hex
+                .as_bytes()
+                .chunks_exact(4)
+                .map(|digits| {
+                    std::str::from_utf8(digits)
+                        .ok()
+                        .and_then(|d| u16::from_str_radix(d, 16).ok())
+                })
+                .collect();
+            let size = format!("{}x{}", glass.width, glass.height);
+            let bytes = match extension {
+                "png" => {
+                    let mut rgb = Vec::with_capacity(pixels.len() * 3);
+                    for pixel in &pixels {
+                        let p = pixel.unwrap_or(0);
+                        let (r, g, b) = ((p >> 11) & 0x1f, (p >> 5) & 0x3f, p & 0x1f);
+                        rgb.extend_from_slice(&[
+                            (r * 255 / 31) as u8,
+                            (g * 255 / 63) as u8,
+                            (b * 255 / 31) as u8,
+                        ]);
+                    }
+                    crate::png::rgb(u32::from(glass.width), u32::from(glass.height), &rgb)
+                }
+                "rgb565" => pixels
+                    .iter()
+                    .flatten()
+                    .flat_map(|p| p.to_be_bytes())
+                    .collect(),
+                "screen" => {
+                    let mut rows = screen.rows.join("\n");
+                    rows.push('\n');
+                    rows.into_bytes()
+                }
+                _ => {
+                    return Err(format!(
+                        "`{shown}` is not a picture file orbe writes; name it `.png`, `.screen` or `.rgb565`"
+                    ));
+                }
+            };
+            (bytes, size)
+        }
+        _ => return Err("`--out` writes a screen or the serial text".into()),
+    };
+    fs::write(file, bytes).map_err(|error| format!("cannot write `{shown}`: {error}"))?;
+    Ok(format!("{shown}, {what}"))
+}
+
 enum Answer {
-    One(Done),
+    One(Done, Show),
+    /// `get --out`: the reply, and the file it wrote.
+    Wrote(Done, String, Show),
     /// `open --headed`: `open`'s reply, `show`'s, and whether to open a browser.
     Headed(Box<Reply>, Result<Box<Reply>, Refusal>, bool),
     All(Closed),
@@ -369,8 +477,12 @@ impl Done {
     }
 
     fn text(&self) -> String {
+        self.text_with(&Show::default())
+    }
+
+    fn text_with(&self, show: &Show) -> String {
         match self {
-            Done::Reply(reply) => reply.text(),
+            Done::Reply(reply) => reply.text_with(show),
             Done::Stale(Stale { log, .. }) => {
                 let mut text =
                     String::from("removed the socket of a process that ended without closing");
@@ -384,8 +496,12 @@ impl Done {
     }
 
     fn json(&self) -> Value {
+        self.json_with(&Show::default())
+    }
+
+    fn json_with(&self, show: &Show) -> Value {
         match self {
-            Done::Reply(reply) => reply.json(),
+            Done::Reply(reply) => reply.json_with(show),
             Done::Stale(Stale { session, log }) => {
                 let mut entry =
                     json!({ "ok": true, "session": session.as_str(), "removed": "stale_socket" });
@@ -441,7 +557,7 @@ impl Refusal {
         if self.at.is_none()
             && let Some(fields) = envelope.as_object_mut()
         {
-            fields.remove("t_ps");
+            fields.remove("t_ms");
             fields.remove("state");
         }
         envelope
@@ -543,10 +659,22 @@ impl Client {
         refusal(self.name.as_str(), code, message, hint)
     }
 
-    fn run(&self, spec: &Spec, words: &[String]) -> Result<Done, Refusal> {
+    /// `out` is `get --out`, which asks for a screen's pixels.
+    fn run(&self, spec: &Spec, words: &[String], out: bool) -> Result<Done, Refusal> {
         let command = match spec.command(words, Path::new("")) {
             Ok(command) => command,
             Err(message) => return Err(self.usage(Error::new(Code::Usage, message, ""))),
+        };
+        let command = match command {
+            Command::Get(r) if out => Command::GetPixels(r),
+            command if out && !matches!(command, Command::GetSerial) => {
+                return Err(self.usage(Error::new(
+                    Code::Usage,
+                    "`--out` writes a screen or the serial text",
+                    "use `get <screen> --out <file>.png` or `get serial --out <file>`",
+                )));
+            }
+            command => command,
         };
         match command {
             Command::Close => self.close(),

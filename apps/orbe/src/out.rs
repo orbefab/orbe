@@ -4,12 +4,91 @@
 //! with each control, format or separator character written as its escape. None of that text
 //! can move the cursor, recolour the terminal or reorder a line.
 
+use std::io::Write;
+use std::sync::Mutex;
+
 use serde_json::Value;
 
+/// The most characters a command prints as text. Longer text goes to a file, and the command
+/// prints its start and the file's path.
+pub(crate) const MOST: usize = 8_000;
+
+/// How much of a long text prints before the path.
+const HEAD: usize = 2_000;
+
+/// A command's text, held until it ends, with the command's name for the file.
+static HELD: Mutex<Option<(String, String)>> = Mutex::new(None);
+
+/// Holds the text `command` prints from now on, so [`flush`] can send a long one to a file.
+/// A skill is not held, since an agent loads it whole on purpose, and JSON is not, since a
+/// program reads it whole.
+pub(crate) fn hold(command: &str) {
+    if let Ok(mut held) = HELD.lock() {
+        *held = Some((command.to_string(), String::new()));
+    }
+}
+
+/// Prints what [`hold`] kept. Text over [`MOST`] characters goes to a new file in the system's
+/// temporary folder, and its first lines print with the path.
+pub(crate) fn flush() {
+    let Some((command, text)) = HELD.lock().ok().and_then(|mut held| held.take()) else {
+        return;
+    };
+    if text.chars().count() <= MOST {
+        std::print!("{text}");
+        return;
+    }
+    match spill(&command, &text) {
+        Ok(path) => std::print!("{}", head(&text, &path.display().to_string())),
+        Err(_) => std::print!("{text}"),
+    }
+}
+
+/// The lines of `text` that fit in [`HEAD`] characters, then how much more there is and where.
+fn head(text: &str, path: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut shown = String::new();
+    let mut count = 0;
+    for line in &lines {
+        if shown.chars().count() + line.chars().count() + 1 > HEAD {
+            break;
+        }
+        shown.push_str(line);
+        shown.push('\n');
+        count += 1;
+    }
+    let more = lines.len() - count;
+    format!(
+        "{shown}... and {more} more lines. All {} lines, {} characters, are in {path}\n",
+        lines.len(),
+        text.chars().count()
+    )
+}
+
+/// Writes `text` to a new file named after `command` and this process.
+fn spill(command: &str, text: &str) -> std::io::Result<std::path::PathBuf> {
+    let path = std::env::temp_dir().join(format!("orbe-{command}-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)?;
+    file.write_all(text.as_bytes())?;
+    Ok(path)
+}
+
 /// `text` on standard output, each [`orbe_registry::is_control`] character but a newline and a
-/// tab written as its escape, such as `\u{1b}`.
+/// tab written as its escape, such as `\u{1b}`. While [`hold`] holds the output, it waits for
+/// [`flush`].
 pub(crate) fn stdout(text: &str) {
-    std::print!("{}", orbe_registry::shown(text));
+    let shown = orbe_registry::shown(text);
+    if let Ok(mut held) = HELD.lock()
+        && let Some((_, kept)) = held.as_mut()
+    {
+        kept.push_str(&shown);
+        return;
+    }
+    std::print!("{shown}");
 }
 
 /// [`stdout`], on standard error.
@@ -34,5 +113,17 @@ pub(crate) fn json(value: &Value) {
         }
     }
     line.push('\n');
-    stdout(&line);
+    std::print!("{}", orbe_registry::shown(&line));
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_long_text_prints_its_start_and_the_rest_count() {
+        let text: String = (0..500).map(|n| format!("line {n}\n")).collect();
+        let shown = super::head(&text, "/tmp/x.txt");
+        assert!(shown.starts_with("line 0\nline 1\n"));
+        assert!(shown.chars().count() < super::HEAD + 100);
+        assert!(shown.ends_with("more lines. All 500 lines, 4390 characters, are in /tmp/x.txt\n"));
+    }
 }
