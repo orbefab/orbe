@@ -1,0 +1,90 @@
+import { describe, expect, it } from "vitest";
+import type { PartRecord } from "../src/records.ts";
+import { type Catalog, modelValues, partCards } from "./catalog.ts";
+
+const sheet = { datasheet: { doc: "Sheet", at: "p3", basis: "typical" } };
+const guess = { estimate: { note: "the sheet gives none" } };
+
+describe("modelValues", () => {
+  it("names each value by its path and marks the ratings the record lists", () => {
+    const values = modelValues({
+      kind: "linear_regulator",
+      output_voltage: { value: 3.3, unit: "V", source: sheet },
+      rail: { dropout_voltage: { value: 0.001, unit: "V", source: guess }, ratings: { current: { value: 0.2, unit: "A", source: sheet } } },
+      ratings: {
+        power: { value: 0.25, unit: "W", basis: { sustained: { average: "mean", tau: { value: 0.0102, unit: "s", source: guess } } }, source: sheet },
+        temperature: { min: { value: -40, unit: "degC", source: sheet }, max: { value: 85, unit: "degC", source: sheet } },
+        input_voltage: null,
+      },
+      pins: { in: "VIN" },
+    });
+    expect(values.map((value) => [value.path, value.rated ?? false])).toEqual([
+      ["output_voltage", false],
+      ["rail.dropout_voltage", false],
+      ["rail.ratings.current", false],
+      ["ratings.power", true],
+      ["ratings.power.basis.sustained.tau", true],
+      ["ratings.temperature.min", true],
+      ["ratings.temperature.max", true],
+    ]);
+    expect(values[1]?.source).toEqual(guess);
+  });
+
+  it("marks each body's ratings when the model has no kind", () => {
+    const values = modelValues({ red: { kind: "led", series_resistance: { value: 2, unit: "ohm", source: sheet }, ratings: { current: { value: 0.02, unit: "A", source: sheet } } } });
+    expect(values.map((value) => [value.path, value.rated ?? false])).toEqual([
+      ["red.series_resistance", false],
+      ["red.ratings.current", true],
+    ]);
+  });
+
+  it("reads no values from a part with no model", () => {
+    expect(modelValues(undefined)).toEqual([]);
+  });
+});
+
+function part(name: string, uses: readonly string[], notes: readonly string[], file?: string): PartRecord {
+  return {
+    format: 1,
+    type: "part",
+    name,
+    version: "0.1.0",
+    title: `Part ${name}`,
+    license: "MIT",
+    registryDependencies: uses.map((id) => `${id}@0.1.0`),
+    files: file === undefined ? [] : [{ path: "part.jsonc", url: `files/${name}`, sha256: name, bytes: file.length, license: "MIT" }],
+    hash: "sha256:part",
+    real: {},
+    pins: [],
+    params: [],
+    ratings: [],
+    notSimulated: notes.map((what) => ({ what, why: "Left out." })),
+  };
+}
+
+describe("partCards", () => {
+  it("reads the part file's values and lists each inner part's notes once, deepest included", () => {
+    const board = '// a board\n{ "model": { "kind": "x", "r": { "value": 1, "unit": "ohm", "source": "user" }, }, }';
+    const records = [
+      part("board", ["chip", "module", "chip"], ["The board's own note"], board),
+      part("module", ["chip", "crystal"], []),
+      part("chip", [], ["The comparator", "Brown-out"]),
+      part("crystal", [], ["Drift"]),
+    ];
+    const byName = new Map(records.map((record) => [record.name, record]));
+    const catalog: Catalog = {
+      name: "test",
+      parts: records.map((record) => ({ record })),
+      blocks: [],
+      bytes: (sha256) => new TextEncoder().encode(sha256 === "board" ? board : ""),
+      record: (name, version) => (version === "0.1.0" ? byName.get(name) : undefined),
+    };
+    const cards = partCards(catalog);
+    expect(cards.board?.values).toEqual([{ path: "r", value: 1, unit: "ohm", source: "user" }]);
+    expect(cards.board?.inner).toEqual([
+      { id: "chip", title: "Part chip", notes: ["The comparator", "Brown-out"] },
+      { id: "crystal", title: "Part crystal", notes: ["Drift"] },
+    ]);
+    expect(cards.chip).toEqual({ values: [], inner: [] });
+  });
+});

@@ -22,11 +22,42 @@ interface Common {
   readonly hash: string;
 }
 
-/** Where a value comes from: a datasheet's page, a closed form, or the user's own scene. */
+/** Where a value comes from: a datasheet's page, a closed form, an estimate where the sheet
+ * gives no value, or the user's own scene. */
 export type Source =
   | { readonly datasheet: { readonly doc: string; readonly at: string; readonly basis: string } }
   | { readonly closed_form: { readonly note: string } }
+  | { readonly estimate: { readonly note: string } }
   | "user";
+
+/** True when `source` is an estimate, a value the sheet does not give. */
+export const isEstimate = (source: Source | undefined): boolean =>
+  source !== undefined && source !== "user" && "estimate" in source;
+
+/** One `{ value, unit }` in a part file's `model`, by its path there, such as
+ * `rail.dropout_voltage` or `ratings.power.basis.sustained.tau`. */
+export interface PartValue {
+  readonly path: string;
+  readonly value: number;
+  readonly unit: string;
+  readonly source?: Source;
+  /** The value sits in `ratings` the record lists, so the Ratings table shows it. */
+  readonly rated?: true;
+}
+
+/** A part inside another, with the title of each of its `not_simulated` notes. */
+export interface InnerNotes {
+  readonly id: string;
+  readonly title: string;
+  readonly notes: readonly string[];
+}
+
+/** What a part's page shows beyond its record, read from its part file and its children's
+ * records: each model value with its source, and the notes of each part inside it. */
+export interface PartCard {
+  readonly values: readonly PartValue[];
+  readonly inner: readonly InnerNotes[];
+}
 
 export interface Real {
   readonly maker?: string | null;
@@ -160,6 +191,8 @@ export interface SiteData {
   readonly shown: Readonly<Record<string, string>>;
   /** Each part's params and ratings in the words `orbe part` prints, by part id. */
   readonly described: Readonly<Record<string, PartText>>;
+  /** Each part's model values and inner notes, by part id. */
+  readonly cards: Readonly<Record<string, PartCard>>;
   /** Each listed part id that has a picture at /orbe/parts/<id>/picture.webp, and each Block id
    * that has one at /orbe/blocks/<id>/picture.webp. */
   readonly pictures: { readonly parts: readonly string[]; readonly blocks: readonly string[] };
