@@ -9,8 +9,9 @@
 //! requests with `408 Request Timeout` (RFC 9110 15.5.9) and closes idle keep-alive
 //! connections, returns `404` on an unknown host or path and `405` (with `Allow`) on a known
 //! path with another method, and answers malformed or unsupported requests with `400`, `417`,
-//! or `501` and closes the connection, and resets a plain request that names an HTTPS-only host. Chunked request bodies, gzip/deflate encodings and
-//! HTTP/2 are excluded.
+//! or `501` and closes the connection, with a row for the request, and resets a plain request
+//! that names an HTTPS-only host. Chunked request bodies, gzip/deflate encodings and HTTP/2 are
+//! excluded.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -605,7 +606,28 @@ impl HttpConn {
         out
     }
 
+    /// Answers `status` and closes. A request begun gets an [`Event::Http`] row, with the
+    /// method, host and path as far as they were read, and no record, since no route answered
+    /// it. A connection that sent nothing made no request, so it gets no row.
     fn fail(&mut self, out: &mut HttpOutput, status: u16) {
+        let read = match &self.phase {
+            ConnPhase::Body(head) => {
+                Some((head.method.clone(), head.host.clone(), head.path.clone()))
+            }
+            ConnPhase::Headers if self.buf.is_empty() => None,
+            ConnPhase::Headers | ConnPhase::Closing => Some(read_so_far(&self.buf, self.scheme)),
+        };
+        if let Some((method, host, path)) = read {
+            out.events.push(Event::Http {
+                sta: self.sta,
+                scheme: self.scheme,
+                method,
+                host,
+                path,
+                status,
+                body: String::new(),
+            });
+        }
         let reason = reason_phrase(status);
         write_response(
             &mut out.bytes,
@@ -698,6 +720,27 @@ enum HeadResult {
     Partial,
     Complete { head: ParsedHead, header_end: usize },
     Error(u16),
+}
+
+/// The method, host and path of the request head in `buf` that could not be parsed whole, each
+/// empty where it was not read: the request line's first two words, and the target's host or
+/// the `Host` header.
+fn read_so_far(buf: &[u8], scheme: HttpScheme) -> (String, String, String) {
+    let text = String::from_utf8_lossy(buf);
+    let mut lines = text.split("\r\n");
+    let mut words = lines.next().unwrap_or("").split(' ');
+    let method = words.next().unwrap_or("").to_string();
+    let target = words.next().unwrap_or("");
+    let (target_host, path) = match parse_request_target(target, scheme) {
+        Some((host, path, _)) => (host, path),
+        None => (None, target.to_string()),
+    };
+    let header = lines
+        .take_while(|line| !line.is_empty())
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case("host"))
+        .and_then(|(_, value)| parse_host_header(trim_ows(value), scheme.default_port()));
+    (method, target_host.or(header).unwrap_or_default(), path)
 }
 
 fn parse_head(buf: &[u8], scheme: HttpScheme) -> HeadResult {
@@ -1139,9 +1182,65 @@ mod tests {
         let out2 = conn.on_eof();
         assert!(out2.close);
         assert!(out2.records.is_empty());
+        assert_eq!(
+            out2.events,
+            [Event::Http {
+                sta: STA,
+                scheme: HttpScheme::Http,
+                method: "POST".to_string(),
+                host: "plain.orbe.test".to_string(),
+                path: "/readings".to_string(),
+                status: 400,
+                body: String::new(),
+            }]
+        );
         let text = String::from_utf8(out2.bytes).unwrap();
         assert!(text.starts_with("HTTP/1.1 400 Bad Request\r\n"), "{text}");
         assert!(text.contains("Connection: close\r\n"), "{text}");
+    }
+
+    /// A chunked POST gets 501 and a row with what was read of its head, so the warnings and
+    /// `network contains` see it. An earlier responder wrote the 501 with no row.
+    #[test]
+    fn a_refused_request_gets_a_row() {
+        let table = sample_table();
+        let mut conn = HttpConn::new(STA, HttpScheme::Http, Time::ZERO);
+        let req = b"POST /readings HTTP/1.1\r\nHost: Plain.Orbe.Test:80\r\nTransfer-Encoding: chunked\r\n\r\n";
+        let out = conn.feed(Time::from_ps(10), &table, req);
+        assert!(out.close);
+        assert!(out.records.is_empty());
+        assert_eq!(
+            out.events,
+            [Event::Http {
+                sta: STA,
+                scheme: HttpScheme::Http,
+                method: "POST".to_string(),
+                host: "plain.orbe.test".to_string(),
+                path: "/readings".to_string(),
+                status: 501,
+                body: String::new(),
+            }]
+        );
+
+        // A head cut short at its 408 names what was read. An idle connection names nothing.
+        let mut slow = HttpConn::new(STA, HttpScheme::Http, Time::ZERO);
+        let _ = slow.feed(Time::from_ps(10), &table, b"GET /con");
+        let out = slow.on_timeout();
+        let [
+            Event::Http {
+                method,
+                host,
+                path,
+                status: 408,
+                ..
+            },
+        ] = &out.events[..]
+        else {
+            panic!("{:?}", out.events);
+        };
+        assert_eq!([method, host, path], ["GET", "", "/con"]);
+        let mut idle = HttpConn::new(STA, HttpScheme::Http, Time::ZERO);
+        assert!(idle.on_timeout().events.is_empty());
     }
 
     #[test]

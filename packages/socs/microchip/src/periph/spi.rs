@@ -285,6 +285,11 @@ impl Spi {
         self.hold.as_deref_mut()?.done.pop_front()
     }
 
+    /// The oscillator cycle the held byte under way started at, if one is.
+    pub(crate) fn held_since(&self) -> Option<u64> {
+        self.hold.as_deref()?.current.map(|(_, start)| start)
+    }
+
     /// Pin `pin` changed at oscillator cycle `at`. A held byte under way that started before
     /// it with `pin` as its chip select goes on held, and reaches no target.
     pub(crate) fn tear_held(&mut self, pin: u32, at: u64) {

@@ -423,13 +423,13 @@ A chip's `peripheral` sent a `kind` record on `pin`, but the level it reaches `o
 
 Refs are the sender's pin, the taker's pin, then `#net.<name>`, the taker's net. `t_ps` is the end of the first record that breaks the limit. The run goes on. It warns once per net and level: the first record whose high, or whose low, breaks a taker's limit on that net warns, and later ones on that net and level do not.
 
-A record that passes `chip.link_unsupported`, and every `Duty` record, is held to the levels it implies. The engine solves the record's line twice, once with the sender's pin driving high through its output stage and once driving low, with every resistor on the line and each fixed rail at its voltage at `t_ps`. Each taker on the line should read the high above its VIH and the low at or under its VIL, both fractions of its own supply as its part gives them, and neither should pass its input rating, when the part rates one. A taker whose supply is under what it reads at reads nothing, so only its rating applies. What it reads at is its model's own powered state. A `ws2812` with a `min_supply` powers up at it and down only under 0.9 of it, so a pixel that powered up at 3.3 V and sagged to 2.85 V still reads with a `min_supply` of 3.0 V, and one that started at 2.85 V does not. An `sg90` follows no pulse under its own 3.0 V floor, read on each landing's supply. A model with neither reads at the `ratings.supply_min` its part gives, and with no rating at any supply over its ground.
+A record that passes `chip.link_unsupported`, and every `Duty` record, is held to the levels it implies. The engine solves the record's line twice, once with the sender's pin driving high through its output stage and once driving low, with every resistor on the line and each fixed rail at its voltage at `t_ps`. On an SPI line each LED load the pin feeds draws its current by its own junction law and series resistance. Each taker on the line should read the high above its VIH and the low at or under its VIL, both fractions of its own supply as its part gives them, and neither should pass its input rating, when the part rates one. On an SPI record's clock and data lines the high and low a taker reads are those the line reaches half a clock period after the other level, as a line of the taker's resistance to the line's sources and 25 pF settles. The engine models no pin, input or wire capacitance, so 25 pF is a bound on a logic input and a short wire to it, not a part's value. A line through 1 kohm and 2 kohm dividers at 8 MHz settles to all but a few percent, and one through 1 Mohm reaches almost nothing, so its taker warns at that level, under its VIH, and takes nothing, as a panel wired that way stays dark on the bench. A taker whose supply is under what it reads at reads nothing, so only its rating applies. What it reads at is its model's own powered state. A `ws2812` with a `min_supply` powers up at it and down only under 0.9 of it, so a pixel that powered up at 3.3 V and sagged to 2.85 V still reads with a `min_supply` of 3.0 V, and one that started at 2.85 V does not. An `sg90` follows no pulse under its own 3.0 V floor, read on each landing's supply. A model with neither reads at the `ratings.supply_min` its part gives, and with no rating at any supply over its ground.
 
 A taker that would not read a level as sent, past its VIH or VIL, does not take the record, as a real part ignores data it cannot read: a WS2812 never latches the colour and an SPI part does not take the bytes. The other takers on the line that read both levels still take it. A taker past its input rating alone still takes the record while it is powered, and an unpowered one takes nothing, as it takes nothing on the bench. A record still in flight when the run ends is held to the levels on the last landing's solution. A pulse target takes the part of a `Pulses` record sent by then, and an SPI target takes no part of an `Spi` record.
 
 A `Duty` record drives the pin's edges too, so its line holds anything, but it is held to the levels it carries: a duty of 0 has no high, and a full duty no low. Its line is found as a pulse record's is, so a `BLK` behind a series resistor takes it, and parts other than resistors on the line are left out of the solve. A taker that would not read a level the duty carries, or whose supply is under what it reads at, does not take it, and keeps the duty it had. So a 50% duty on a `BLK` held under its VIH by a pull-down never reads high there: it warns once, and the panel keeps its last brightness, none if it had none, as its backlight stays dark. A duty of 0 on the same line has no high to hold under, so the panel takes it.
 
-`data` holds `kind` (`"spi"`, `"pulses"` or `"duty"`), `peripheral`, `level` (`"high"` or `"low"`), `volts`, the level at the taker over its ground, `limit` (`"vih"`, `"vil"`, `"max"` or `"min"`), and `limit_volts`, the limit over the taker's ground, each volt value to 3 significant digits. A 10 ohm pull-down on an ESP32-S3 DevKitC-1's GPIO38 holds the RMT's high near 1.25 V, under its LED's VIH of 2.31 V at 3.3 V, so the first colour warns here and the LED never latches.
+`data` holds `kind` (`"spi"`, `"pulses"` or `"duty"`), `peripheral`, `level` (`"high"` or `"low"`), `volts`, the level at the taker over its ground, which against a VIH or VIL on an SPI clock or data line is the level the line reaches by half a clock period, `limit` (`"vih"`, `"vil"`, `"max"` or `"min"`), and `limit_volts`, the limit over the taker's ground, each volt value to 3 significant digits. A 10 ohm pull-down on an ESP32-S3 DevKitC-1's GPIO38 holds the RMT's high near 1.25 V, under its LED's VIH of 2.31 V at 3.3 V, so the first colour warns here and the LED never latches.
 
 ## chip.floating_input
 
@@ -629,6 +629,16 @@ A chip's firmware reset the chip from the store at `pc`. The model does not run 
 Refs are the chip. `t_ps` is the time of the store.
 
 `data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. The store set `RTC_CNTL_SW_PROCPU_RST` or `RTC_CNTL_SW_SYS_RST` in `RTC_CNTL_OPTIONS0_REG` while `RTC_CNTL_STORE6_REG` held 0 or the hint `ESP_RST_SW`, as `esp_restart` leaves it. From that cycle the core runs no further and each pad drives as at power-on, while the rest of the circuit runs on to `stop_ps`. Any other reset is `chip.fault_restart`.
+
+## chip.stack_overflow
+
+Severity `warning`. `data` holds `pc`, `sp` and `symbol`.
+
+A push or a frame store from `pc` found the stack pointer at `sp`, under the chip's RAM. The firmware's stack ran out of RAM and its pushes overwrite the registers below it. The run goes on, as the chip does.
+
+Refs are the chip. `t_ps` is the time of the push or store.
+
+`data` holds `sp`, the stack pointer, and `pc` and `symbol`, as `chip.unsupported_instruction` writes them. An ATmega328P's stack grows down from RAMEND, `0x08FF`, so a sketch that runs out of RAM moves its stack pointer under `0x0100`, and its pushes land in the I/O registers (DS40002061B §7.5). The first push under `0x0100`, or the first store through a pointer into the stack there, at or above the stack pointer, warns, once per run. That is the first push there or the first store into a frame there. A store at an address its instruction names, `OUT`, `STS`, `SBI` or `CBI`, writes a register on purpose and does not warn. So the `OUT` to `SREG` that avr-gcc puts between its stores to `SPH` and `SPL`, while the stack pointer holds neither the old value nor the new, does not warn, and neither does a store to a register under a stack that fills RAM to `0x0100` exactly. The run goes on, as the chip does, so a store into a register the model does not run may then end it with `chip.unsupported_setting`, as a stack that wraps past `0x0000` to the top of the data space does.
 
 ## chip.fault_restart
 
@@ -945,13 +955,13 @@ The Level-1 `nmos` and `pmos` models omit the intrinsic body diode, so an off MO
 
 Severity `warning`. `data` holds `host`, `method`, `path`, `rule` and `status`.
 
-An HTTP request got 404 or 405. Once per method, host and path.
+An HTTP request got 404 or 405, which no route matched, or 400, 408, 417 or 501, which the router refused before a route could answer. Once per method, host and path.
 
 No refs. `t_ps` is the time of the first request for that method, host and path.
 
-`rule` is `unmatched_route`. `status` is 404 or 405.
+`rule` is `unmatched_route` for a `status` of 404 or 405, and `refused_request` for 400, 408, 417 or 501.
 
-A request the router answers with 404 or 405 breaks the rule. The same method, host and path warns once, at that first row's time, however many times it is requested again. A different path warns again, and so does a different method on the same path. A 405 is unmatched the same way a 404 is. A request that gets any other status does not warn.
+A request the router answers with 404 or 405 breaks `unmatched_route`. A request the router refuses before any route answers it breaks `refused_request`. That is 400 for a malformed head or a body cut short, 408 for one not finished within 60 s, 417 for an `Expect` other than `100-continue`, and 501 for a `Transfer-Encoding`, such as a chunked body. Its method, host and path are those read before the refusal, and each is empty when it was not. A connection that sent no byte before its 408 made no request, so it makes no row and does not warn. The same method, host and path warns once, at that first row's time, however many times it is requested again. A different path warns again, and so does a different method on the same path. A 405 is unmatched the same way a 404 is. A request that gets any other status does not warn.
 
 ## network.tls
 
@@ -988,3 +998,15 @@ Refs hold the chip whose station failed, when one chip has that station's MAC, a
 `data` holds `part` and `rule`. `rule` is `password`. `part` is the ref, or `null`.
 
 The rule is broken when a station leaves, or the access point drops it, with reason 15, a 4-way handshake timeout. The access point ignores each answer whose MIC is not under the network's `passphrase`, which is what a wrong password sends, so the station stops waiting for message 3 and leaves, as an ESP32 does, or the access point gives up first. One station warns once. An open network never breaks the rule.
+
+## network.unreachable
+
+Severity `warning`. `data` holds `ip`, `part` and `rule`.
+
+A station sent to an address no host on the network answers, which the router drops, since it forwards nothing. Once per address. `part` is the chip whose MAC the station is, when one chip has it.
+
+Refs hold the chip whose station sent, when one chip has that station's MAC, and are empty otherwise. `t_ps` is the time of the first packet for that address.
+
+`data` holds `ip`, `part` and `rule`. `rule` is `unreachable`. `part` is the ref, or `null`.
+
+An `unreachable` row breaks the rule. It is an IPv4 packet for an address other than the router's, or an ARP request for one, which no host answers since the router is the only one. Multicast, broadcast and a packet from 0.0.0.0 do not. One address warns once, at that first row's time, whichever station sends. A second address warns on its own.

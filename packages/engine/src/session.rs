@@ -400,10 +400,12 @@ pub struct Session {
     unanswered: BTreeSet<String>,
     /// Stations already warned as `network.join` `password`.
     unjoined: BTreeSet<[u8; 6]>,
-    /// `(method, host, path)` already warned as `network.http` `unmatched_route`.
+    /// `(method, host, path)` already warned as `network.http`.
     unmatched: BTreeSet<(String, String, String)>,
     /// Hosts already warned as `network.tls` `client_alert`.
     alerted: BTreeSet<String>,
+    /// Addresses already warned as `network.unreachable` `unreachable`.
+    unreached: BTreeSet<std::net::Ipv4Addr>,
     pub(crate) record: Option<Record>,
     /// `net.floating` and `scene.no_supply` warnings. `start` fills this from the netlist.
     pub(crate) warnings: Vec<Diagnostic>,
@@ -745,6 +747,7 @@ impl Session {
             unanswered: BTreeSet::new(),
             unjoined: BTreeSet::new(),
             unmatched: BTreeSet::new(),
+            unreached: BTreeSet::new(),
             alerted: BTreeSet::new(),
             record,
             warnings,
@@ -1193,10 +1196,12 @@ impl Session {
         Ok(applied)
     }
 
-    /// One `network.http` warning per method, host and path that got 404 or 405, one
+    /// One `network.http` warning per method, host and path that got 404 or 405, or that the
+    /// router refused with 400, 408, 417 or 501, one
     /// `network.tls` warning per host whose client sent an alert, one `network.dns` warning per
-    /// name the DNS does not answer, and one `network.join` warning per station whose WPA2
-    /// handshake timed out. Each is at the first row's time.
+    /// name the DNS does not answer, one `network.join` warning per station whose WPA2
+    /// handshake timed out, and one `network.unreachable` warning per address the router
+    /// dropped a station's packet for. Each is at the first row's time.
     fn note_network(&mut self, rows: &[NetworkRow]) {
         for NetworkRow { row, part } in rows {
             let part = || part.clone().map(crate::name::Ref::Part);
@@ -1207,7 +1212,7 @@ impl Session {
                     path,
                     status,
                     ..
-                } if *status == 404 || *status == 405 => {
+                } if matches!(status, 400 | 404 | 405 | 408 | 417 | 501) => {
                     let key = (method.clone(), host.clone(), path.clone());
                     if self.unmatched.insert(key) {
                         self.warnings.push(Diagnostic::NetworkHttp {
@@ -1249,6 +1254,13 @@ impl Session {
                     self.warnings.push(Diagnostic::NetworkJoin {
                         at: row.at,
                         part: part(),
+                    });
+                }
+                orbe_net::Event::Unreachable { ip, .. } if self.unreached.insert(*ip) => {
+                    self.warnings.push(Diagnostic::NetworkUnreachable {
+                        at: row.at,
+                        part: part(),
+                        ip: ip.to_string(),
                     });
                 }
                 _ => {}

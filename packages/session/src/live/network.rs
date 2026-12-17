@@ -191,6 +191,8 @@ fn line(held: &NetworkRow, names: &Names) -> Option<String> {
         } => format!("dns {} {name} {answer}", who(sta)),
         Event::Dns { .. } => return None,
         Event::NxDomain { sta, name } => format!("dns {} {name} unknown", who(sta)),
+        Event::Unreachable { sta, ip } => format!("unreachable {} {ip}", who(sta)),
+        Event::StaticIp { sta, ip } => format!("static {} {ip}", who(sta)),
         Event::Sntp { sta, utc_ms } => format!("sntp {} {}", who(sta), utc(*utc_ms / 1000)),
         Event::Http {
             sta,
@@ -264,6 +266,7 @@ fn mqtt_reason(reason: MqttDisconnReason) -> &'static str {
         MqttDisconnReason::PacketTooLarge => "packet_too_large",
         MqttDisconnReason::KeepAliveTimeout => "keep_alive_timeout",
         MqttDisconnReason::Takeover => "takeover",
+        MqttDisconnReason::PersistentSession => "persistent_session",
     }
 }
 

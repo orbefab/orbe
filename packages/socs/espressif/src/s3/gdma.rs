@@ -414,7 +414,10 @@ impl Gdma {
         let check_owner = conf1 & CHECK_OWNER != 0;
         let block_size = (conf1 >> OUT_EXT_MEM_BK_SIZE_SHIFT) & 0x3;
         let mut at = self.started[channel].expect("started");
-        let mut data = Vec::with_capacity(bytes);
+        // `bytes` comes from a count the sketch wrote, such as SHA's `BLOCK_NUM` times 64, so it
+        // may be far more than any list carries. Reserve no more than one SRAM window up front
+        // and let the walk grow the rest, or refuse it.
+        let mut data = Vec::with_capacity(bytes.min((DMA_RAM.end - DMA_RAM.start) as usize));
         for _ in 0..=MOST_DESCRIPTORS {
             if !at.is_multiple_of(4) || !inside_sram(at, 12) {
                 return Err(Setting::DmaDescriptor);

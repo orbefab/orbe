@@ -12,6 +12,7 @@ mod sntp;
 pub(crate) mod tcp;
 
 use std::net::Ipv4Addr;
+use std::sync::Arc;
 
 use orbe_model::Time;
 
@@ -129,6 +130,47 @@ impl Subnet {
     fn broadcast(&self) -> Ipv4Addr {
         Ipv4Addr::from(u32::from(self.router) | !u32::from(self.mask))
     }
+
+    /// Whether `ip` is a host address of the subnet other than the router's.
+    fn station_host(&self, ip: Ipv4Addr) -> bool {
+        let mask = u32::from(self.mask);
+        let net = u32::from(self.router) & mask;
+        let a = u32::from(ip);
+        a & mask == net && a != net && a != net | !mask && ip != self.router
+    }
+}
+
+/// The address a station sends from in `msdu`, from its LLC header on, when it is a host address
+/// of `subnet` other than the router's: the sender address of an ARP packet, or the source of
+/// an IPv4 datagram. A probe, from 0.0.0.0, names none, and nor does a DHCP client message,
+/// such as a renewal a station sends from the address it leased before (RFC 2131 §4.3.2),
+/// since a station asking the server for a lease is not holding an address of its own.
+pub(crate) fn sender_address(subnet: &Subnet, msdu: &[u8]) -> Option<Ipv4Addr> {
+    let (ethertype, body) = msdu
+        .strip_prefix(&LLC_SNAP)
+        .and_then(|rest| rest.split_first_chunk::<2>())?;
+    let ip = match u16::from_be_bytes(*ethertype) {
+        ARP => ipv4_at(body, 14)?,
+        IPV4 => {
+            let ip = Datagram::parse(body)?;
+            let dhcp = ip.protocol == UDP
+                && udp(&ip)
+                    .is_some_and(|(sport, dport, _)| sport == DHCP_CLIENT && dport == DHCP_SERVER);
+            if dhcp {
+                return None;
+            }
+            ip.src
+        }
+        _ => return None,
+    };
+    subnet.station_host(ip).then_some(ip)
+}
+
+/// Appends `records` to `log`, copying a shared log only when there is something to add.
+fn log_http(log: &mut Arc<Vec<HttpRecord>>, records: Vec<HttpRecord>) {
+    if !records.is_empty() {
+        Arc::make_mut(log).extend(records);
+    }
 }
 
 /// Mutable per-run state of the subnet: DHCP leases, server-side TCP, HTTP responder state, and
@@ -145,8 +187,9 @@ pub(crate) struct SubnetState {
     pub(crate) https_conns: Vec<(TcpId, https::HttpsConn)>,
     /// How many HTTPS connections it has accepted. Each one's random values hash its number.
     pub(crate) https_accepted: u64,
-    /// Completed HTTP exchanges, in chronological order.
-    pub(crate) http_log: Vec<HttpRecord>,
+    /// Completed HTTP exchanges, in chronological order. The state is copied on every landing,
+    /// so clones share the log, and a request copies it once at most.
+    pub(crate) http_log: Arc<Vec<HttpRecord>>,
     pub(crate) mqtt: Option<mqtt::Broker>,
 }
 
@@ -269,7 +312,7 @@ impl SubnetState {
                     if !out.bytes.is_empty() {
                         let _ = self.tcp.write(at, subnet.router, id, &out.bytes, &mut segs);
                     }
-                    self.http_log.extend(out.records);
+                    log_http(&mut self.http_log, out.records);
                     rows.extend(out.events);
                     if out.close {
                         self.tcp.close(at, subnet.router, id, &mut segs);
@@ -361,7 +404,7 @@ impl SubnetState {
                 if !out.bytes.is_empty() {
                     let _ = self.tcp.write(at, router, *id, &out.bytes, segs);
                 }
-                self.http_log.extend(out.records);
+                log_http(&mut self.http_log, out.records);
                 rows.extend(out.events);
                 if out.abort {
                     self.tcp.abort(router, *id, segs);
@@ -376,7 +419,7 @@ impl SubnetState {
                 if !out.bytes.is_empty() {
                     let _ = self.tcp.write(at, router, *id, &out.bytes, segs);
                 }
-                self.http_log.extend(out.records);
+                log_http(&mut self.http_log, out.records);
                 rows.extend(out.events);
                 if out.close {
                     self.tcp.close(at, router, *id, segs);
@@ -444,7 +487,7 @@ impl SubnetState {
         if !out.bytes.is_empty() {
             let _ = self.tcp.write(at, router, id, &out.bytes, segs);
         }
-        self.http_log.extend(out.records);
+        log_http(&mut self.http_log, out.records);
         rows.extend(out.events);
         if out.close {
             self.tcp.close(at, router, id, segs);
@@ -540,7 +583,13 @@ pub(crate) fn answer(
                 }],
                 rows: Vec::new(),
             },
-            None => Outcome::default(),
+            None => Outcome {
+                frames: Vec::new(),
+                rows: unanswered_arp(body)
+                    .map(|ip| Event::Unreachable { sta, ip })
+                    .into_iter()
+                    .collect(),
+            },
         },
         IPV4 => ipv4(subnet, http, certs, state, at, sta, body),
         _ => Outcome::default(),
@@ -567,6 +616,18 @@ fn arp(subnet: &Subnet, router: Mac, packet: &[u8]) -> Option<Vec<u8>> {
     reply.extend(sha);
     reply.extend(spa.octets());
     Some(reply)
+}
+
+/// The address an ARP Request from a station asks for, when it is not the router's: an address
+/// no host on the network answers, since the router is the only one. A probe, from 0.0.0.0, and
+/// an announcement, whose sender and target addresses match, ask for none (RFC 5227 2.1.1 and
+/// 2.3).
+fn unanswered_arp(packet: &[u8]) -> Option<Ipv4Addr> {
+    let head = packet.get(..8)?;
+    let spa = ipv4_at(packet, 14)?;
+    let tpa = ipv4_at(packet, 24)?;
+    let asks = head == [0, 1, 8, 0, 6, 4, 0, 1] && !spa.is_unspecified() && spa != tpa;
+    asks.then_some(tpa)
 }
 
 /// An IPv4 datagram of one fragment, with a good header checksum (RFC 791).
@@ -685,6 +746,14 @@ fn ipv4(
                     msdu: wrap_msdu(IPV4, &datagram(subnet.router, dst, UDP, &segment)),
                 }],
                 rows: event.into_iter().collect(),
+            }
+        }
+        // The router forwards nothing: a datagram for another address, on the subnet or past
+        // it, goes nowhere. A multicast one has no listener to reach.
+        _ if !to_router && !broadcast && !ip.dst.is_multicast() && !ip.src.is_unspecified() => {
+            Outcome {
+                frames: Vec::new(),
+                rows: vec![Event::Unreachable { sta, ip: ip.dst }],
             }
         }
         _ => Outcome::default(),

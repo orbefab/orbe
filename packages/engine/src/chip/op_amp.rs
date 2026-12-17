@@ -11,6 +11,8 @@ use crate::netlist::json::{
 };
 use crate::netlist::{Conduction, Kind, NetId, Value};
 use crate::newton::{RELTOL, Side, VNTOL};
+
+use super::{sigmoid, softplus};
 use crate::passive::capacitor::stamp_capacitor;
 
 /// The integrator's capacitance, farad. The slew current and the transconductance scale with
@@ -36,24 +38,6 @@ const INPUT_HEADROOM: f64 = 0.8;
 const INPUT_KNEE: f64 = 0.05;
 /// The supply at which the supply conductance draws `supply_current`, volt.
 const SUPPLY_NOMINAL: f64 = 5.0;
-
-/// `sp(x) = ln(1 + e^x)`, branched so `exp` is never of a positive overflow.
-fn softplus(x: f64) -> f64 {
-    if x > 0.0 {
-        x + libm::log1p(libm::exp(-x))
-    } else {
-        libm::log1p(libm::exp(x))
-    }
-}
-
-fn sigmoid(x: f64) -> f64 {
-    if x >= 0.0 {
-        1.0 / (1.0 + libm::exp(-x))
-    } else {
-        let e = libm::exp(x);
-        e / (1.0 + e)
-    }
-}
 
 const IN_P: usize = 0;
 const IN_N: usize = 1;

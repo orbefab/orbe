@@ -68,6 +68,9 @@ pub enum Note {
     },
     /// The store at this PC reset the chip, which stays in reset to the end of the run.
     Restart(Pc),
+    /// The stack pointer stood at `sp`, under the chip's RAM, at a store from `pc`: the stack
+    /// ran out of RAM. The run goes on, as the chip does.
+    StackOverflow { sp: u32, pc: Pc },
 }
 
 /// What the model lacks to run an instruction a CPU reached.

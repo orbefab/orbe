@@ -26,6 +26,8 @@ use crate::netlist::json::{
 };
 use crate::netlist::{Conduction, Kind, NetId, Rating, Schedule, Value, broken_positive};
 use crate::newton::{RELTOL, Side, VNTOL};
+
+use super::{sigmoid, softplus};
 use crate::ratings::SUPPLY_UNPOWERED_V;
 use crate::world::json::{FieldRule, WireParam, resolve_param};
 use crate::world::{Param, Quantity as WorldQuantity};
@@ -197,23 +199,6 @@ struct Law {
     i_vs: f64,
     di_vs_di: f64,
     di_vs_dvs: f64,
-}
-
-fn softplus(x: f64) -> f64 {
-    if x > 0.0 {
-        x + libm::log1p(libm::exp(-x))
-    } else {
-        libm::log1p(libm::exp(x))
-    }
-}
-
-fn sigmoid(x: f64) -> f64 {
-    if x >= 0.0 {
-        1.0 / (1.0 + libm::exp(-x))
-    } else {
-        let e = libm::exp(x);
-        e / (1.0 + e)
-    }
 }
 
 /// Smoothstep `h(x)` and `h'(x)` on `[0, 1]`. Both are exact `0` for `x <= 0`.

@@ -5,12 +5,12 @@
 
 use orbe_model::Time;
 
-use super::active::{US, resistor, scripted};
+use super::active::{US, capacitor, resistor, scripted};
 use super::avr::{FUSES, MHZ_16, atmega, stepped_board};
 use super::fixtures::open;
 use crate::active::script::{self, Taken};
-use crate::active::{self, Core, Floor, InputLevels, SpiTarget};
-use crate::diagnostic::Diagnostic;
+use crate::active::{self, Core, SpiTarget};
+use crate::diagnostic::{Diagnostic, LinkLimit, ProtocolRule};
 use crate::logic::Level;
 use crate::name::Ref;
 use crate::netlist::Netlist;
@@ -154,14 +154,28 @@ fn the_records_are_the_rows_of_link_csv() {
     assert_eq!(csv.lines().collect::<Vec<_>>(), rows);
 }
 
+/// A capacitor on `SCK` charges on each edge, which a record does not carry.
 #[test]
 fn a_part_on_sck_that_is_no_target_keeps_the_edges() {
-    let resistor = resistor("rsck", "pb5", "gnd", 10e3);
-    let netlist = netlist(SPI_BURST, BURST_STOP, US, &[resistor]);
+    let capacitor = capacitor("csck", "pb5", 100e-12);
+    let netlist = netlist(SPI_BURST, BURST_STOP, US, &[capacitor]);
     let (taken, trace, diagnostics) = finish(session(&netlist), BURST_STOP);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     assert!(taken.is_empty(), "{taken:?}");
     assert_eq!(edges(&trace, "PB5").len(), 16 * 12);
+}
+
+/// A pull-down on `SCK` reads nothing, so the bus still sends records. It once kept the edges,
+/// as any resistor on the bus did.
+#[test]
+fn a_pull_down_on_sck_keeps_the_records() {
+    let resistor = resistor("rsck", "pb5", "gnd", 10e3);
+    let netlist = netlist(SPI_BURST, BURST_STOP, US, &[resistor]);
+    let (taken, trace, diagnostics) = finish(session(&netlist), BURST_STOP);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(data(&taken), BURST);
+    let sck = edges(&trace, "PB5");
+    assert!(sck.len() <= 1, "{sck:?}");
 }
 
 /// An LED from `anode` to `cathode`, as the Nano's L LED is.
@@ -222,34 +236,282 @@ fn another_pin_of_the_chip_on_sck_keeps_the_edges() {
     assert_eq!(edges(&trace, "PB5").len(), 16 * 12);
 }
 
+/// An `st7789` on a 3.3 V supply beside the 5 V chip takes the records, as a 3.3 V display
+/// wired to a Nano's `3V3` does. The 5 V highs on `SCLK` and `DIN` pass the panel's input
+/// rating, so each of those lines warns. Once a target on another supply kept every byte on its
+/// edges, an analog solve for each, which took minutes for one frame.
 #[test]
-fn a_target_on_another_supply_keeps_the_edges() {
+fn a_panel_on_another_supply_takes_the_records_and_warns_past_its_rating() {
     let supply = r#"{ "name": "v2", "kind": "voltage_source", "pins": { "p": "v33", "n": "gnd" },
           "voltage": { "value": 3.3, "unit": "V" } }"#;
-    let parts = [resistor("rrx", "rx", "gnd", 1000.0), supply.to_string()];
+    let panel = r#"{ "name": "lcd1", "kind": "st7789",
+          "pins": { "VCC": "v33", "GND": "gnd", "CS": "pb2", "SCLK": "pb5", "DIN": "pb3",
+                    "DC": "pb1", "RST": "v33", "BL": "v33" },
+          "input_threshold": { "low": { "value": 0.3, "unit": "1" },
+                               "high": { "value": 0.7, "unit": "1" } },
+          "ratings": { "rail_margin": { "value": 0.3, "unit": "V" },
+                       "supply_voltage": { "value": 4.6, "unit": "V" } } }"#;
     let netlist = stepped_board(
         BURST_STOP,
         US,
-        &["rx", "v33"],
+        &["v33"],
+        &[supply.to_string(), panel.to_string()],
+        atmega("vcc", SPI_BURST, MHZ_16, FUSES),
+    );
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    session.warnings.clear();
+    session.advance_to(Time::from_ps(BURST_STOP));
+    let mut diagnostics = Vec::new();
+    let trace = session.outcome(&mut diagnostics).trace.unwrap();
+    assert!(
+        edges(&trace, "PB5").len() <= 1,
+        "SCK holds: the bytes went as records"
+    );
+    let warned = |net: &str, limit: LinkLimit| {
+        diagnostics.iter().any(|diagnostic| {
+            matches!(diagnostic, Diagnostic::ChipLinkLevels(levels)
+                if levels.limit == limit && levels.net.to_string() == net)
+        })
+    };
+    for net in ["#net.pb3", "#net.pb5"] {
+        assert!(warned(net, LinkLimit::Max), "{net} warns: {diagnostics:?}");
+        assert!(
+            !warned(net, LinkLimit::Vih),
+            "{net} reads its high: {diagnostics:?}"
+        );
+    }
+}
+
+/// An `st7789` on 3.3 V wired as its sheet asks of a 5 V host. 1 kohm and 2 kohm dividers bring
+/// `SCK`, `MOSI` and `DC` down to its levels, and its `CS` is tied to ground. The bytes go as
+/// records, held to the divided levels, which it reads with no level warning. `spi_burst.S`
+/// sends its first command inside the panel's wait after power-on, so the panel warns rule
+/// `timing`, which shows it read the command. With a 4.7 kohm top the
+/// divided high falls under its VIH, so it warns and takes nothing. 1 Mohm and 2 Mohm divide
+/// the same, but with the panel's input on them the line could not settle inside half of the
+/// 8 MHz clock, so the panel warns that it would not read the high and takes nothing, as it
+/// draws nothing on the bench. Once any resistor kept every byte on its edges, which the panel
+/// cannot read, so it warned rule `bus` and drew nothing, after minutes of an analog solve for
+/// each edge, and then the 1 Mohm divider read as cleanly as the 1 kohm one.
+#[test]
+fn a_panel_behind_dividers_with_cs_tied_low_takes_the_records() {
+    let supply = r#"{ "name": "v2", "kind": "voltage_source", "pins": { "p": "v33", "n": "gnd" },
+          "voltage": { "value": 3.3, "unit": "V" } }"#;
+    let panel = r#"{ "name": "lcd1", "kind": "st7789",
+          "pins": { "VCC": "v33", "GND": "gnd", "CS": "gnd", "SCLK": "clk", "DIN": "din",
+                    "DC": "dc", "RST": "v33", "BL": "v33" },
+          "input_threshold": { "low": { "value": 0.3, "unit": "1" },
+                               "high": { "value": 0.7, "unit": "1" } },
+          "ratings": { "rail_margin": { "value": 0.3, "unit": "V" },
+                       "supply_voltage": { "value": 4.6, "unit": "V" } } }"#;
+    for (top, bottom, reads) in [(1e3, 2e3, true), (4.7e3, 2e3, false), (1e6, 2e6, false)] {
+        let mut parts = vec![supply.to_string(), panel.to_string()];
+        for (pin, line) in [("pb5", "clk"), ("pb3", "din"), ("pb1", "dc")] {
+            parts.push(resistor(&format!("rt{line}"), pin, line, top));
+            parts.push(resistor(&format!("rb{line}"), line, "gnd", bottom));
+        }
+        let netlist = stepped_board(
+            BURST_STOP,
+            US,
+            &["v33", "clk", "din", "dc"],
+            &parts,
+            atmega("vcc", SPI_BURST, MHZ_16, FUSES),
+        );
+        let mut session = open(&netlist, Vec::new(), BUDGET);
+        session.warnings.clear();
+        session.advance_to(Time::from_ps(BURST_STOP));
+        let mut diagnostics = Vec::new();
+        let trace = session.outcome(&mut diagnostics).trace.unwrap();
+        let sck = edges(&trace, "PB5");
+        assert!(
+            sck.len() <= 1,
+            "{top}: SCK holds, the bytes went as records: {sck:?}"
+        );
+        let vih = |net: &str| {
+            diagnostics.iter().any(|diagnostic| {
+                matches!(diagnostic, Diagnostic::ChipLinkLevels(levels)
+                    if levels.limit == LinkLimit::Vih && levels.net.to_string() == net)
+            })
+        };
+        if reads {
+            let read = |diagnostic: &Diagnostic| {
+                matches!(diagnostic, Diagnostic::ChipProtocol { rule, .. }
+                    if *rule == ProtocolRule::Timing)
+            };
+            assert!(
+                !diagnostics.is_empty() && diagnostics.iter().all(read),
+                "{top}: {diagnostics:?}"
+            );
+        } else {
+            assert!(vih("#net.din") && vih("#net.clk"), "{top}: {diagnostics:?}");
+        }
+    }
+}
+
+/// An `st7789` on 3.3 V, with its `CS` wired as `cs` and `parts` beside it on the nets `extra`
+/// as well: 1 kohm and 2 kohm dividers bring `SCK`, `MOSI` and `DC` down to it, as its sheet
+/// asks of a 5 V host.
+fn divided_panel(cs: &str, extra: &[&str], parts: &[String], mcu: String) -> Netlist {
+    let supply = r#"{ "name": "v2", "kind": "voltage_source", "pins": { "p": "v33", "n": "gnd" },
+          "voltage": { "value": 3.3, "unit": "V" } }"#;
+    let panel = format!(
+        r#"{{ "name": "lcd1", "kind": "st7789",
+          "pins": {{ "VCC": "v33", "GND": "gnd", "CS": "{cs}", "SCLK": "clk", "DIN": "din",
+                    "DC": "dc", "RST": "v33", "BL": "v33" }},
+          "input_threshold": {{ "low": {{ "value": 0.3, "unit": "1" }},
+                               "high": {{ "value": 0.7, "unit": "1" }} }},
+          "ratings": {{ "rail_margin": {{ "value": 0.3, "unit": "V" }},
+                       "supply_voltage": {{ "value": 4.6, "unit": "V" }} }} }}"#
+    );
+    let mut all = vec![supply.to_string(), panel];
+    for (pin, line) in [("pb5", "clk"), ("pb3", "din"), ("pb1", "dc")] {
+        all.push(resistor(&format!("rt{line}"), pin, line, 1e3));
+        all.push(resistor(&format!("rb{line}"), line, "gnd", 2e3));
+    }
+    all.extend_from_slice(parts);
+    let mut nets = vec!["v33", "clk", "din", "dc"];
+    nets.extend_from_slice(extra);
+    stepped_board(BURST_STOP, US, &nets, &all, mcu)
+}
+
+/// A run of `netlist` with no target of the test's own, its trace and diagnostics.
+fn run_panel(netlist: &Netlist) -> (Trace, Vec<Diagnostic>) {
+    let mut session = open(netlist, Vec::new(), BUDGET);
+    session.warnings.clear();
+    session.advance_to(Time::from_ps(BURST_STOP));
+    let mut diagnostics = Vec::new();
+    let trace = session.outcome(&mut diagnostics).trace.unwrap();
+    (trace, diagnostics)
+}
+
+/// An LED that hangs on the panel's divided `CS` reads no record, and the bus has no pin of its
+/// own there for a record to light it from, so the bus keeps its edges and the run goes on. The
+/// bus once took records anyway, and the first one ended the run with
+/// `chip.link_unsupported`, as the LED sat on the line of `CS`.
+#[test]
+fn an_led_on_a_divided_cs_keeps_the_edges() {
+    let parts = [
+        resistor("rtcs", "pb2", "cs", 1e3),
+        resistor("rbcs", "cs", "gnd", 2e3),
+        resistor("rled", "cs", "lcs", 1e3),
+        led("ledcs", "lcs", "gnd"),
+    ];
+    let netlist = divided_panel(
+        "cs",
+        &["cs", "lcs"],
         &parts,
         atmega("vcc", SPI_BURST, MHZ_16, FUSES),
     );
-    let mut target = target(&netlist);
-    let levels = |vcc: &str| InputLevels {
-        vcc: net(&netlist, vcc),
-        gnd: net(&netlist, "gnd"),
-        low: 0.3,
-        high: 0.7,
-        rail_margin: None,
-        floor: Floor::Rated,
-    };
-    for (vcc, records) in [("vcc", true), ("v33", false)] {
-        target.takes.levels = Some(levels(vcc));
-        let mut session = open(&netlist, vec![target.clone()], BUDGET);
-        session.warnings.clear();
-        let (taken, _, _) = finish(session, BURST_STOP);
-        assert_eq!(!taken.is_empty(), records, "{vcc}: {taken:?}");
+    let (trace, diagnostics) = run_panel(&netlist);
+    assert!(
+        !(diagnostics.iter()).any(|d| matches!(d, Diagnostic::ChipLinkUnsupported { .. })),
+        "{diagnostics:?}"
+    );
+    assert_eq!(edges(&trace, "PB5").len(), 16 * 12);
+}
+
+/// A panel's `CS` on a net that reaches no rail floats, so it is not tied low, and the bus
+/// keeps its edges, which the panel does not read. It once took the bytes as if `CS` were tied
+/// low, and drew the frame.
+#[test]
+fn a_floating_cs_is_not_tied() {
+    let netlist = divided_panel("cs", &["cs"], &[], atmega("vcc", SPI_BURST, MHZ_16, FUSES));
+    let (trace, _) = run_panel(&netlist);
+    assert_eq!(edges(&trace, "PB5").len(), 16 * 12);
+    // Pulled to ground through a resistor, it is tied, and the bytes go as records.
+    let pull = [resistor("rcs", "cs", "gnd", 10e3)];
+    let netlist = divided_panel(
+        "cs",
+        &["cs"],
+        &pull,
+        atmega("vcc", SPI_BURST, MHZ_16, FUSES),
+    );
+    let (trace, _) = run_panel(&netlist);
+    assert!(edges(&trace, "PB5").len() <= 1);
+}
+
+/// The ATmega328P with its absolute maximum pin current and supply, DS40002061B §29.1.
+fn rated_atmega() -> String {
+    let mut mcu: serde_json::Value =
+        serde_json::from_str(&atmega("vcc", SPI_BURST, MHZ_16, FUSES)).unwrap();
+    mcu["ratings"] = serde_json::json!({
+        "pin_current": { "value": 0.04, "unit": "A" },
+        "supply_current": null,
+        "rail_margin": null,
+        "reset_voltage": null,
+        "supply_voltage": { "value": 6.0, "unit": "V" },
+    });
+    mcu.to_string()
+}
+
+/// An LED load on `MOSI` through 1 kohm, as the Nano's L LED is on `SCK`, draws a few mA at
+/// most, so the bus sends records. Through 5 ohm it could draw far past the pin's 40 mA and the
+/// LED's own rating at the level a record never puts on the line, so the bus keeps its edges,
+/// where the run solves that level and checks the ratings on it. It once sent records, and the
+/// run warned of neither rating, and read a high under the panel's VIH as a high.
+#[test]
+fn an_led_load_that_could_pass_a_rating_keeps_the_edges() {
+    for (ohm, records) in [(1e3, true), (5.0, false)] {
+        let parts = [resistor("rled", "pb3", "l", ohm), led("ledm", "l", "gnd")];
+        let netlist = divided_panel("gnd", &["l"], &parts, rated_atmega());
+        let (trace, _) = run_panel(&netlist);
+        let sck = edges(&trace, "PB5").len();
+        assert_eq!(sck <= 1, records, "{ohm} ohm: {sck} SCK edges");
     }
+}
+
+/// A 5 V `st7789` straight on the pins, with an LED through 330 ohm on `MOSI`, and a high
+/// stage of 400 ohm, so the LED's current pulls the high down under the panel's VIH. The
+/// record's level check solves the LED with its own law, so it warns at the high the pin
+/// holds, and the panel takes nothing. It once left the LED out and read the full 5 V.
+#[test]
+fn an_led_load_on_mosi_holds_the_high_the_line_reaches() {
+    let mut mcu: serde_json::Value =
+        serde_json::from_str(&atmega("vcc", SPI_BURST, MHZ_16, FUSES)).unwrap();
+    mcu["output"]["high_resistance"]["value"] = 400.0.into();
+    let panel = r#"{ "name": "lcd1", "kind": "st7789",
+          "pins": { "VCC": "vcc", "GND": "gnd", "CS": "pb2", "SCLK": "pb5", "DIN": "pb3",
+                    "DC": "pb1", "RST": "vcc", "BL": "vcc" },
+          "input_threshold": { "low": { "value": 0.3, "unit": "1" },
+                               "high": { "value": 0.7, "unit": "1" } },
+          "ratings": { "rail_margin": { "value": 0.3, "unit": "V" },
+                       "supply_voltage": { "value": 6.0, "unit": "V" } } }"#;
+    let parts = [
+        panel.to_string(),
+        resistor("rled", "pb3", "l", 330.0),
+        led("ledm", "l", "gnd"),
+    ];
+    let netlist = stepped_board(BURST_STOP, US, &["l"], &parts, mcu.to_string());
+    let (trace, diagnostics) = run_panel(&netlist);
+    assert!(edges(&trace, "PB5").len() <= 1, "the bytes went as records");
+    let high = (diagnostics.iter())
+        .find_map(|diagnostic| match diagnostic {
+            Diagnostic::ChipLinkLevels(levels)
+                if levels.limit == LinkLimit::Vih && levels.net.to_string() == "#net.pb3" =>
+            {
+                Some(levels.volts)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("MOSI warns its high: {diagnostics:?}"));
+    // The pin's high, from the LED's law: 5 V less 400 ohm of the current the LED draws
+    // through 330 ohm and its series resistance, which the junction's voltage sets.
+    let (is, n, rs) = (6.711e-10, 4.427, 2.115);
+    let nvt = n * crate::semiconductor::junction::Junction::VT;
+    let (mut lo, mut hi) = (0.0, 5.0 / 730.0);
+    for _ in 0..200 {
+        let i = 0.5 * (lo + hi);
+        let vj = nvt * libm::log(1.0 + i / is);
+        if 5.0 - i * (400.0 + 330.0 + rs) - vj > 0.0 {
+            lo = i;
+        } else {
+            hi = i;
+        }
+    }
+    let pin = 5.0 - 400.0 * lo;
+    assert!((3.0..3.5).contains(&pin), "{pin} V");
+    // It reaches all but a little of that inside half the 8 MHz clock.
+    assert!(high < pin && pin - high < 0.01, "{high} V against {pin} V");
 }
 
 #[test]
