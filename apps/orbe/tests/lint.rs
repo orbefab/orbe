@@ -1905,7 +1905,7 @@ fn lint_and_nets_read_the_wiring_while_the_firmware_is_missing() {
     );
     assert!(
         run.stdout.contains(
-            "`net.floating` and `scene.led_no_resistor` read the chips, so they wait for the firmware\n1 error and 1 warning in scene.jsonc\n"
+            "`net.floating`, `scene.led_no_resistor` and `scene.no_supply` read the chips, so they wait for the firmware\n1 error and 1 warning in scene.jsonc\n"
         ),
         "{}",
         run.stdout
@@ -1915,7 +1915,10 @@ fn lint_and_nets_read_the_wiring_while_the_firmware_is_missing() {
     let envelope = json(&linted);
     assert_eq!(envelope["error"]["code"], "firmware_missing", "{envelope}");
     assert_eq!(envelope["data"]["diagnostics"].as_array().unwrap().len(), 2);
-    assert_eq!(envelope["data"]["skipped"][0], "net.floating");
+    assert_eq!(
+        envelope["data"]["skipped"],
+        serde_json::json!(["net.floating", "scene.led_no_resistor", "scene.no_supply"])
+    );
 
     let nets = orbe(dir.path(), &["nets", "scene.jsonc"]);
     assert_eq!(nets.code, 1, "{}{}", nets.stdout, nets.stderr);

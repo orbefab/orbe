@@ -1348,9 +1348,12 @@ fn lint_unbuilt(scene: &Path, unbuilt: orbe_scene::Unbuilt, json: bool) -> ExitC
         for found in errors.iter().chain(&warnings) {
             println!("{found}");
         }
+        let (last, rest) = waiting
+            .split_last()
+            .expect("a lint without firmware skips rules");
         println!(
-            "{} read the chips, so they wait for the firmware",
-            waiting.join(" and ")
+            "{} and {last} read the chips, so they wait for the firmware",
+            rest.join(", "),
         );
         println!(
             "{} and {} in {}",

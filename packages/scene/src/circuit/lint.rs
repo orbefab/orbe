@@ -37,8 +37,10 @@ const RULES: [fn(&Scope, &mut Findings); 8] = [
 /// firmware leaves its nets with no load and its pins driving nothing, so these wait for it.
 const CHIP_RULES: [fn(&Scope, &mut Findings); 2] = [floating, led_no_resistor];
 
-/// The codes [`CHIP_RULES`] warn with, as a lint that skipped them names them.
-pub(crate) const NEED_FIRMWARE: [&str; 2] = ["net.floating", "scene.led_no_resistor"];
+/// The codes of the rules a lint skips while a chip's firmware is missing, as it names them.
+/// These are [`CHIP_RULES`]' codes, and `scene.no_supply`, which a scene with any error skips.
+pub(crate) const NEED_FIRMWARE: [&str; 3] =
+    ["net.floating", "scene.led_no_resistor", "scene.no_supply"];
 
 /// A top-level scene part with a known position (`on` or `at`) and its body boxes, computed once.
 struct Placed<'p> {
