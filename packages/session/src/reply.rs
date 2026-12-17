@@ -391,7 +391,12 @@ impl Diagnostic {
             json["message"] = shown_message(&code, &json).into();
         }
         if json["refs"].is_array() {
-            json["refs"] = diagnostic.refs().iter().map(namer).collect::<Vec<_>>().into();
+            json["refs"] = diagnostic
+                .refs()
+                .iter()
+                .map(namer)
+                .collect::<Vec<_>>()
+                .into();
         }
         in_ms(&mut json);
         Diagnostic { code, json }
@@ -415,7 +420,9 @@ impl Diagnostic {
     fn shape(&self) -> (String, Option<String>) {
         let message = untimed(self.json["message"].as_str().unwrap_or_default());
         let message = message.as_str();
-        let first = self.json["refs"][0].as_str().filter(|name| !name.is_empty());
+        let first = self.json["refs"][0]
+            .as_str()
+            .filter(|name| !name.is_empty());
         match first {
             Some(name) if message.contains(name) => (
                 format!("{}\u{0}{}", self.code, message.replace(name, "\u{1}")),
@@ -495,8 +502,14 @@ pub fn hinted_once(found: &[String]) -> Vec<String> {
         .iter()
         .enumerate()
         .map(|(index, text)| match hint(text) {
-            Some(own) if found[index + 1..].iter().any(|later| hint(later).as_ref() == Some(&own)) => {
-                text.split_once(HINT).map(|(head, _)| head.to_string()).unwrap_or_default()
+            Some(own)
+                if found[index + 1..]
+                    .iter()
+                    .any(|later| hint(later).as_ref() == Some(&own)) =>
+            {
+                text.split_once(HINT)
+                    .map(|(head, _)| head.to_string())
+                    .unwrap_or_default()
             }
             _ => text.clone(),
         })
@@ -513,10 +526,7 @@ pub fn grouped(diagnostics: &[&Diagnostic]) -> Vec<Option<String>> {
     let mut out: Vec<Option<String>> = Vec::with_capacity(diagnostics.len());
     for (index, d) in diagnostics.iter().enumerate() {
         let (shape, name) = d.shape();
-        match (
-            name,
-            groups.iter_mut().find(|(s, ..)| *s == shape),
-        ) {
+        match (name, groups.iter_mut().find(|(s, ..)| *s == shape)) {
             (Some(name), Some((_, _, names, _, _))) => {
                 if !names.contains(&name) {
                     names.push(name);
@@ -548,10 +558,10 @@ fn copies(names: &[String]) -> String {
     };
     let parts: Vec<(String, Option<u64>)> = names.iter().map(|n| split(n)).collect();
     let run = parts.len() > 2
-        && parts.iter().all(|(stem, n)| *stem == parts[0].0 && n.is_some())
         && parts
-            .windows(2)
-            .all(|w| w[1].1 == w[0].1.map(|n| n + 1));
+            .iter()
+            .all(|(stem, n)| *stem == parts[0].0 && n.is_some())
+        && parts.windows(2).all(|w| w[1].1 == w[0].1.map(|n| n + 1));
     if run {
         let last = parts[parts.len() - 1].1.expect("a numbered run");
         let short = names[names.len() - 1]
@@ -559,7 +569,11 @@ fn copies(names: &[String]) -> String {
             .next()
             .unwrap_or(&names[names.len() - 1])
             .to_string();
-        let short = if short.ends_with(&last.to_string()) { short } else { last.to_string() };
+        let short = if short.ends_with(&last.to_string()) {
+            short
+        } else {
+            last.to_string()
+        };
         return format!("{} to {short}", names[0]);
     }
     match names {
@@ -882,9 +896,9 @@ pub struct Show {
 impl Show {
     /// Whether `--edges` lists `pin`'s edges.
     fn lists(&self, pin: &str) -> bool {
-        self.edges
-            .as_ref()
-            .is_some_and(|pins| pins.is_empty() || pins.iter().any(|p| p.trim_start_matches('@') == pin))
+        self.edges.as_ref().is_some_and(|pins| {
+            pins.is_empty() || pins.iter().any(|p| p.trim_start_matches('@') == pin)
+        })
     }
 }
 
@@ -980,7 +994,11 @@ impl Stepped {
             })).collect::<Vec<_>>(),
         });
         if show.edges.is_some() {
-            value["edges"] = self.listed(show).map(Change::json).collect::<Vec<_>>().into();
+            value["edges"] = self
+                .listed(show)
+                .map(Change::json)
+                .collect::<Vec<_>>()
+                .into();
             value["edges_more"] = self.edges_more.into();
         }
         if let Some(check) = &self.check {
@@ -1022,7 +1040,32 @@ impl Stepped {
             .collect();
         // A warning shared by several copies of a part prints once, at its first.
         let mut warnings = grouped(&diagnostics).into_iter();
+        // Serial text read over several slices in a row prints as one line.
+        let mut serial: Option<Change> = None;
         for change in &self.changes {
+            if let Change::Serial {
+                by_ps,
+                sent_at_ps,
+                text,
+            } = change
+            {
+                match &mut serial {
+                    Some(Change::Serial {
+                        by_ps: by,
+                        sent_at_ps: sent,
+                        text: joined,
+                    }) => {
+                        *by = *by_ps;
+                        *sent = *sent_at_ps;
+                        joined.push_str(text);
+                    }
+                    _ => serial = Some(change.clone()),
+                }
+                continue;
+            }
+            if let Some(run) = serial.take() {
+                let _ = write!(out, "\n  {}", run.text());
+            }
             match change {
                 Change::Diagnostic { by_ps, .. } => {
                     if let Some(Some(line)) = warnings.next() {
@@ -1033,6 +1076,9 @@ impl Stepped {
                     let _ = write!(out, "\n  {}", change.text());
                 }
             }
+        }
+        if let Some(run) = serial {
+            let _ = write!(out, "\n  {}", run.text());
         }
         if self.more > 0 {
             let _ = write!(out, "\n  and {} more", self.more);
@@ -1811,7 +1857,9 @@ impl Data {
                 payload,
                 retain,
                 at_ps,
-            } => json!({ "topic": topic, "payload": payload, "retain": retain, "at_ms": ms(at_ps) }),
+            } => {
+                json!({ "topic": topic, "payload": payload, "retain": retain, "at_ms": ms(at_ps) })
+            }
             Data::Got(got) => json!({
                 "ref": format!("@{}", got.target),
                 "kind": got.value.kind(),
@@ -1860,7 +1908,10 @@ impl Data {
                 if !made_up.is_empty() {
                     let _ = write!(out, "\n  {}", made_up_note(made_up));
                 }
-                for line in grouped(&diagnostics.iter().collect::<Vec<_>>()).into_iter().flatten() {
+                for line in grouped(&diagnostics.iter().collect::<Vec<_>>())
+                    .into_iter()
+                    .flatten()
+                {
                     let _ = write!(out, "\n  {line}");
                 }
             }
@@ -1994,7 +2045,8 @@ impl Data {
                 );
             }
             Data::Serial { text, held: bytes } => {
-                out.push_str(text);
+                // A sketch's println ends each line with a carriage return and a newline.
+                out.push_str(&text.replace("\r\n", "\n"));
                 if let Some(held) = held(*bytes) {
                     if !text.is_empty() && !text.ends_with('\n') {
                         out.push('\n');
@@ -2116,8 +2168,7 @@ impl Reply {
 
     /// The envelope, with what `show` asks for beyond the default.
     pub fn json_with(&self, show: &Show) -> Value {
-        let mut value =
-            serde_json::to_value(self.envelope(show)).expect("an envelope serializes");
+        let mut value = serde_json::to_value(self.envelope(show)).expect("an envelope serializes");
         if let Some(note) = &self.previous_crash {
             let data = value
                 .as_object_mut()
@@ -2159,7 +2210,10 @@ impl Reply {
     /// The text, with what `show` asks for beyond the default.
     pub fn text_with(&self, show: &Show) -> String {
         let Some(error) = &self.error else {
-            return with_crash(self.data.text(self.t_ps, show), self.previous_crash.as_deref());
+            return with_crash(
+                self.data.text(self.t_ps, show),
+                self.previous_crash.as_deref(),
+            );
         };
         let mut out = String::new();
         match &self.data {
