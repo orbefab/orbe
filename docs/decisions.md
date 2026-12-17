@@ -74,6 +74,9 @@ orbe says what it simplified or did not check, where it matters, and never on ev
 - At 1.0.0 the catalog is rebuilt once more.
 - From 1.0.0 on, the catalog keeps every published version within a major version of orbe. It is rebuilt only at a new major version.
 
+## Telemetry (Dec 16 2026)
+- The registry counts its requests on the server, by path kind, record name and orbe version, with no change to orbe and no IP address read.
+
 ## Platforms (Dec 16 2026)
 orbe runs on Linux x86_64 and on macOS arm64. Windows is not supported yet. [Releases](#releases-dec-16-2026) says how macOS is checked at each tag.
 

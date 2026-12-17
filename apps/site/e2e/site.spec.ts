@@ -23,6 +23,7 @@ import {
   waitState,
 } from "../../../e2e/support";
 
+import worker from "../redirect.js";
 import { blockLicenseSummary } from "../src/format";
 import { PART_SECTIONS } from "../src/sections";
 
@@ -1791,4 +1792,65 @@ test("an old /embedded URL redirects to the same path under /orbe, and the query
   const followed = await fetch(`${host.base}/embedded/r/index.json`);
   expect(followed.status).toBe(200);
   expect(await followed.text()).toBe(await direct.text());
+});
+
+test.describe("registry count", () => {
+  type Point = { indexes: string[]; blobs: string[]; doubles: number[] };
+  const BROWSER = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36";
+
+  // wrangler dev discards Analytics Engine writes, so this runs the Worker's own module with a
+  // dataset that keeps them, and its assets are the registry the server under test serves.
+  async function counted(base: string, path: string, headers: Record<string, string>) {
+    const points: Point[] = [];
+    const env = {
+      ASSETS: { fetch: (request: Request) => fetch(request, { redirect: "manual" }) },
+      REGISTRY_COUNT: { writeDataPoint: (point: Point) => void points.push(point) },
+    };
+    const response: Response = await worker.fetch(new Request(`${base}${path}`, { headers }), env);
+    await response.arrayBuffer();
+    return { status: response.status, points };
+  }
+
+  test("the deploy config binds the dataset the Worker writes to", () => {
+    const config = JSON.parse(readFileSync(join(REPO, "apps/site/dist/orbefab_embedded/wrangler.json"), "utf8")) as {
+      analytics_engine_datasets?: { binding: string; dataset?: string }[];
+    };
+    expect(config.analytics_engine_datasets).toEqual([{ binding: "REGISTRY_COUNT", dataset: "orbe_registry_requests" }]);
+  });
+
+  test("orbe's request for the index writes one data point with its kind and version, and no IP", async ({ host }) => {
+    const ip = "203.0.113.7";
+    const got = await counted(host.base, "/orbe/r/index.json", {
+      "User-Agent": "orbe/0.12.0",
+      "CF-Connecting-IP": ip,
+      "X-Forwarded-For": ip,
+    });
+    expect(got.status).toBe(200);
+    expect(got.points).toEqual([{ indexes: ["index"], blobs: ["index", "", "orbe/0.12.0"], doubles: [200] }]);
+    expect(JSON.stringify(got.points)).not.toContain(ip);
+  });
+
+  test("a browser's record request is counted apart, with the record's name", async ({ host }) => {
+    const index = (await (await fetch(`${host.base}/orbe/r/index.json`)).json()) as {
+      items: { name: string; version: string; url: string }[];
+    };
+    const row = newestRow(index.items, "led-5mm");
+    const got = await counted(host.base, `/orbe/r/${row.url}`, { "User-Agent": BROWSER });
+    expect(got.status, row.url).toBe(200);
+    expect(got.points).toEqual([{ indexes: ["record"], blobs: ["record", "led-5mm", "browser"], doubles: [200] }]);
+  });
+
+  test("an unknown agent counts as other, and a missing record keeps no name", async ({ host }) => {
+    const got = await counted(host.base, "/orbe/r/no-such-part.json", { "User-Agent": "curl/8.5.0" });
+    expect(got.points).toEqual([{ indexes: ["record"], blobs: ["record", "", "other"], doubles: [404] }]);
+  });
+
+  test("the server answers each agent's registry request as before", async ({ host }) => {
+    for (const agent of ["orbe/0.12.0", BROWSER, "curl/8.5.0"]) {
+      const response = await fetch(`${host.base}/orbe/r/index.json`, { headers: { "User-Agent": agent } });
+      const index = (await response.json()) as { items: unknown[] };
+      expect(response.status, agent).toBe(200);
+      expect(index.items.length, agent).toBeGreaterThan(0);
+    }
+  });
 });
