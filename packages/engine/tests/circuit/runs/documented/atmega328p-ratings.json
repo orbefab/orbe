@@ -1,0 +1,9 @@
+{
+  "ratings": {
+    "pin_current": { "value": 0.04, "unit": "A" },
+    "supply_current": { "value": 0.2, "unit": "A" },
+    "rail_margin": { "value": 0.5, "unit": "V" },
+    "reset_voltage": { "value": 13.0, "unit": "V" },
+    "supply_voltage": { "value": 6.0, "unit": "V" }
+  }
+}

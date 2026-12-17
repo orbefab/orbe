@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "seed": 0,
+  "analysis": { "transient": { "stop_ps": 20000000, "max_step_ps": 1000000, "grid_ps": 1000000 } },
+  "ground": "gnd",
+  "nets": [
+    "gnd", "aref", "pb0", "pb1", "pb2", "pb3", "pb4", "pb5", "pc0", "pc1", "pc2", "pc3", "pc4",
+    "pc5", "pc6", "pd0", "pd1", "pd2", "pd3", "pd4", "pd5", "pd6", "pd7", "vcc", "xtal1",
+    "xtal2"
+  ],
+  "parts": [
+    {
+      "name": "v1",
+      "kind": "voltage_source",
+      "pins": { "p": "vcc", "n": "gnd" },
+      "voltage": { "value": 5.0, "unit": "V" }
+    },
+    {
+      "name": "r1",
+      "kind": "resistor",
+      "pins": { "a": "pb5", "b": "gnd" },
+      "resistance": { "value": 1000.0, "unit": "ohm" },
+      "ratings": { "power": null }
+    },
+    {
+      "name": "cx1",
+      "kind": "capacitor",
+      "pins": { "a": "xtal1", "b": "gnd" },
+      "capacitance": { "value": 2.2e-11, "unit": "F" },
+      "initial": { "value": 0.0, "unit": "V" }
+    },
+    {
+      "name": "cx2",
+      "kind": "capacitor",
+      "pins": { "a": "xtal2", "b": "gnd" },
+      "capacitance": { "value": 2.2e-11, "unit": "F" },
+      "initial": { "value": 0.0, "unit": "V" }
+    },
+    {
+      "name": "cref",
+      "kind": "capacitor",
+      "pins": { "a": "aref", "b": "gnd" },
+      "capacitance": { "value": 1e-07, "unit": "F" },
+      "initial": { "value": 0.0, "unit": "V" }
+    },
+    {
+      "name": "u1",
+      "kind": "atmega328p",
+      "pins": {
+        "PC6": "pc6", "PD0": "pd0", "PD1": "pd1", "PD2": "pd2", "PD3": "pd3", "PD4": "pd4",
+        "VCC": "vcc", "GND_8": "gnd", "PB6": "xtal1", "PB7": "xtal2", "PD5": "pd5",
+        "PD6": "pd6", "PD7": "pd7", "PB0": "pb0", "PB1": "pb1", "PB2": "pb2", "PB3": "pb3",
+        "PB4": "pb4", "PB5": "pb5", "AVCC": "vcc", "AREF": "aref", "GND_22": "gnd",
+        "PC0": "pc0", "PC1": "pc1", "PC2": "pc2", "PC3": "pc3", "PC4": "pc4", "PC5": "pc5"
+      },
+      "firmware": ":10000000259A1D9A0FE10A95F1F700000000000003\n:02001000F8CF27\n:00000001FF\n",
+      "clock_hz": { "value": 16000000, "unit": "Hz" },
+      "fuses": { "low": 255, "high": 217, "extended": 253 },
+      "output": {
+        "high_drop": {
+          "value": 0.0, "unit": "V"
+        },
+        "high_resistance": {
+          "value": 25.0, "unit": "ohm"
+        },
+        "low_drop": {
+          "value": 0.0, "unit": "V"
+        },
+        "low_resistance": {
+          "value": 25.0, "unit": "ohm"
+        }
+      },
+      "pull_up_resistance": {
+        "value": 35714.0, "unit": "ohm"
+      },
+      "reset_pull_up_resistance": {
+        "value": 46296.0, "unit": "ohm"
+      },
+      "leakage_resistance": {
+        "value": 5500000.0, "unit": "ohm"
+      },
+      "input_threshold": {
+        "low": {
+          "value": 0.42, "unit": "1"
+        },
+        "high": {
+          "value": 0.52, "unit": "1"
+        }
+      },
+      "reset_threshold": {
+        "low": {
+          "value": 0.42, "unit": "1"
+        },
+        "high": {
+          "value": 0.44, "unit": "1"
+        }
+      }
+    }
+  ]
+}

@@ -15,26 +15,16 @@ const LEAKAGE: f64 = 5.5e6;
 /// The documented `output.*_resistance`.
 const STAGE: f64 = 25.0;
 
-fn section() -> String {
-    let doc = fs::read_to_string(repo("docs/engine/netlist.md")).unwrap();
-    let start = doc.find("### ATmega328P").unwrap();
-    let end = start + doc[start..].find("\n### SPI replay").unwrap();
-    doc[start..end].to_string()
-}
-
-/// The section's code block that starts with `start`.
-fn block(start: &str) -> String {
-    let section = section();
-    let from = section.find(&format!("```json\n{start}")).unwrap() + "```json\n".len();
-    let to = from + section[from..].find("\n```").unwrap();
-    section[from..to].to_string()
+/// A file `docs/engine/netlist.md` documents, in `documented/`.
+fn documented(name: &str) -> serde_json::Value {
+    let path = format!("packages/engine/tests/circuit/runs/documented/{name}");
+    serde_json::from_str(&fs::read_to_string(repo(&path)).unwrap()).unwrap()
 }
 
 /// The documented example, its chip rated with the documented `ratings` object.
 fn rated() -> serde_json::Value {
-    let mut netlist: serde_json::Value = serde_json::from_str(&block("{")).unwrap();
-    let ratings: serde_json::Value =
-        serde_json::from_str(&format!("{{{}}}", block("\"ratings\""))).unwrap();
+    let mut netlist = documented("atmega328p.json");
+    let ratings = documented("atmega328p-ratings.json");
     chip(&mut netlist)["ratings"] = ratings["ratings"].clone();
     netlist
 }
@@ -150,14 +140,13 @@ fn high_into(load: f64) -> f64 {
 
 #[test]
 fn the_documented_ratings_are_the_part_files() {
-    let ratings = block("\"ratings\"");
+    let ratings = fs::read_to_string(repo(
+        "packages/engine/tests/circuit/runs/documented/atmega328p-ratings.json",
+    ))
+    .unwrap();
     for part in ["atmega328p-dip28", "atmega328p-tqfp32"] {
         let file = fs::read_to_string(repo(&format!("parts/{part}/part.jsonc"))).unwrap();
-        for line in ratings
-            .lines()
-            .skip(1)
-            .filter(|line| line.contains("\"value\""))
-        {
+        for line in ratings.lines().filter(|line| line.contains("\"value\"")) {
             // The part file also says where each value came from, which the netlist does not.
             let value = line
                 .trim()
