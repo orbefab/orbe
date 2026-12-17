@@ -16,6 +16,8 @@ changed=$(git status --porcelain -- parts)
 if [ -n "$changed" ]; then
   echo "the asset step changed parts/:"
   echo "$changed"
+  # The records say what moved, such as a hash, a size or a composition count.
+  git --no-pager diff -- 'parts/*/asset.json'
   exit 1
 fi
 echo "parts/ is unchanged"
