@@ -4,4 +4,6 @@ A 10k NTC thermistor sits above a 10k resistor from 5 V to ground, feeding A0. T
 
 `orbe set temperature 40` warms the room and lights the LED.
 
+To rebuild `build/` after you change the sketch, run `arduino-cli compile --fqbn arduino:avr:nano --output-dir build firmware/thermistor` with the libraries `firmware/NOTICE` names.
+
 Check it with `orbe check scene.jsonc` and run its tests with `orbe test`.

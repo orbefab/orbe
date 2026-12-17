@@ -4,4 +4,6 @@ The module runs from 5 V, CLK goes to D2, DT to D3 and SW to D4 with `INPUT_PULL
 
 `orbe set @enc.detents 3` turns the knob three detents clockwise and `orbe press @enc.sw` presses it.
 
+To rebuild `build/` after you change the sketch, run `arduino-cli compile --fqbn arduino:avr:nano --output-dir build firmware/encoder` with the libraries `firmware/NOTICE` names.
+
 Check it with `orbe check scene.jsonc` and run its tests with `orbe test`.
