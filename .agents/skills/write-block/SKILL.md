@@ -20,7 +20,7 @@ A Block is a starter project that `orbe add <id>` installs into an empty folder.
 | `firmware/LICENSE-*` | One file per licence the image carries. |
 | `firmware/NOTICE` | How the image was built, each library with its version, source archive and SHA-256, which `LICENSE-*` file holds which licence, and the licence of every Block file. |
 | `tests/<name>.test` | One test file, since the Block tests expect `orbe test` to report `1 passed`. `orbe skills get testing` gives its syntax. |
-| `README.md` | A title, then 2 to 4 sentences on the wiring, the sketch and its libraries. It lands in the user's project, and the details belong in scene comments and `NOTICE`. A Block that differs from a common shortcut adds a shortcut note of at most two sentences. It gives the shortcut, the warning orbe gives for it, and when it tends to fail. |
+| `README.md` | A title, then 2 to 4 sentences on the wiring, the sketch and its libraries. It lands in the user's project, and the details belong in scene comments and `NOTICE`. It gives the `arduino-cli compile` line that rebuilds `build/` in an installed project, as [docs/engine/toolchains.md](../../../docs/engine/toolchains.md) gives it. A Block that differs from a common shortcut adds a shortcut note of at most two sentences. It gives the shortcut, the warning orbe gives for it, and when it tends to fail. |
 
 A Block has no `parts/` folder. It reads the `parts/` beside `blocks/`, so it always runs the parts of its own commit, and the scene reader refuses a Block that holds `parts`.
 
@@ -30,9 +30,7 @@ A Block is a proven starting point for the maker. Use the in-spec fix when it is
 
 ## Firmware
 
-A Nano or Uno image comes from `packages/engine/scripts/sketches.sh TOOLS_DIR`. It pins the AVR toolchain, the runtime and every library by URL and SHA-256, rebuilds every engine sketch and Block image, and a rebuild is byte-identical to the committed hex. A new library is pinned in that script first, with its link rule in the header, since it builds only from pinned archives. [docs/engine/avr.md](../../../docs/engine/avr.md#compiled-sketches) says more.
-
-No script builds an ESP32-S3 Block. Compile with Arduino CLI 1.5.1 and `esp32:esp32` 3.3.12, fqbn `esp32:esp32:esp32s3`, the way `blocks/devkitc-gy-bmp280/firmware/NOTICE` writes down. Its prefix maps and `SOURCE_DATE_EPOCH` make two builds in different folders the same bytes.
+Build an image with the script or toolchain its board family's doc in `docs/engine/` names, and write it down in `firmware/NOTICE`. [docs/engine/toolchains.md](../../../docs/engine/toolchains.md) pins the versions, and `scripts/check-toolchains.sh` fails a NOTICE that names others.
 
 ## Licences
 

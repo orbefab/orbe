@@ -3,7 +3,7 @@
 # and what it needs. The header of .github/workflows/ci.yml says what CI runs, and when.
 # `lint` runs shellcheck on every shell script git tracks or would add, `scripts/main-baseline.test.sh`,
 # `scripts/check-lock.test.sh`, `scripts/site-assemble.test.sh`, `scripts/next-version.test.sh`,
-# `scripts/release-checks.test.sh`, `scripts/site-wrangler.sh check`,
+# `scripts/release-checks.test.sh`, `scripts/site-wrangler.sh check`, `scripts/check-toolchains.sh`,
 # ruff and vulture on every such Python file, knip, `scripts/core-deps.sh`, cargo-machete,
 # rustfmt, clippy, clippy again with the preview gate open (`--features orbe/preview`), a check
 # that no Cargo.toml turns that gate on, and clippy on orbe-model, orbe-scene, orbe-session and
@@ -12,7 +12,7 @@
 # prints `engine=false` (including uncommitted and untracked edits), in which case it skips
 # Rust lint and tests and runs shellcheck, the main-baseline, check-lock, site-assemble,
 # next-version and release-checks tests,
-# the wrangler lock check, ruff, vulture and knip only.
+# the wrangler lock check, the toolchain check, ruff, vulture and knip only.
 # `ORBE_CHECK_ALL=1` forces everything.
 # `rust` is the Rust tests through cargo-nextest, except the engine tests marked `full tier`, then
 # the tests of orbe-scene, orbe-registry and `apps/orbe/tests/preview.rs` with the preview gate open.
@@ -86,6 +86,7 @@ lint_tracked() {
   scripts/next-version.test.sh
   scripts/release-checks.test.sh
   scripts/site-wrangler.sh check
+  scripts/check-toolchains.sh
   # A download cut short through `curl | sh` must run nothing, so the installer does all its
   # work in main and calls it on its last line.
   [[ $(grep -v '^[[:space:]]*$' scripts/install.sh | tail -n 1) == 'main "$@"' ]] || {
