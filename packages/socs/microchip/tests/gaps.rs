@@ -2,7 +2,7 @@
 //! note names a register it keeps without running, once per run. The checks are on for a host
 //! that asks, as a timeline does, and off for a bare core.
 
-use crate::common::{imm, in_io, ldi, lds, out, spin, sts};
+use crate::common::{imm, in_io, ldi, lds, out, sbi, spin, sts};
 
 use orbe_mcu::{Fault, Mcu, Note, Unsupported};
 use orbe_microchip::{
@@ -601,4 +601,51 @@ fn a_load_or_store_past_ramend_stops_the_chip_there() {
             what: "a store past RAMEND (0x08FF)",
         })
     );
+}
+
+const CLKPR: u16 = 0x0061;
+const WDTCSR: u16 = 0x0060;
+const EECR_IO: u16 = 0x1F;
+
+/// Table 9-17, Table 11-2 and Table 8-1 mark `CLKPS` 1001 to 1111, `WDP` 1010 to 1111 and
+/// `EEPM` 11 reserved. Each stops the chip where it would take effect: a `CLKPR` or `WDTCSR`
+/// write inside its change window, and the `EEPE` that starts a write. The model once ignored
+/// the first, ran the second as the shortest time-out and dropped the third.
+#[test]
+fn a_reserved_clkps_wdp_or_eepm_stops_the_chip_where_it_takes_effect() {
+    let clkps = {
+        let mut words = vec![ldi(16, 0x80)];
+        words.extend(sts(16, CLKPR));
+        words.push(ldi(16, 0x09));
+        words.extend(sts(16, CLKPR));
+        words.push(spin());
+        words
+    };
+    assert_eq!(refused(&clkps), Some(setting("CPU", "CLKPS")));
+
+    let wdp = {
+        let mut words = vec![ldi(16, 0x18)];
+        words.extend(sts(16, WDTCSR));
+        words.push(ldi(16, 0x22));
+        words.extend(sts(16, WDTCSR));
+        words.push(spin());
+        words
+    };
+    assert_eq!(refused(&wdp), Some(setting("WDT", "WDP")));
+
+    // EEPM 11, then EEMPE and EEPE as `EEPROM.write` sets them.
+    let eepm = [
+        ldi(16, 0x30),
+        out(16, EECR_IO),
+        sbi(EECR_IO, 2),
+        sbi(EECR_IO, 1),
+        spin(),
+    ];
+    assert_eq!(refused(&eepm), Some(setting("EEPROM", "EEPM")));
+
+    // Outside its window a reserved code changes nothing, on the chip as in the model.
+    let mut quiet = vec![ldi(16, 0x09)];
+    quiet.extend(sts(16, CLKPR));
+    quiet.push(spin());
+    assert_eq!(refused(&quiet), None);
 }

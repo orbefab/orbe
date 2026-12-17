@@ -9,9 +9,12 @@ use super::{Bus, SRAM_BASE};
 use crate::chip::{SPH, SPL};
 use crate::gaps::{Gaps, Noted, Refusal, Refused, StackOverflow, Unmodeled};
 
+const EECR: u16 = 0x003F;
 const ACSR: u16 = 0x0050;
 const MCUCR: u16 = 0x0055;
 const SPMCSR: u16 = 0x0057;
+const WDTCSR: u16 = 0x0060;
+const CLKPR: u16 = 0x0061;
 const OSCCAL: u16 = 0x0066;
 const ADCSRB: u16 = 0x007B;
 const ADMUX: u16 = 0x007C;
@@ -38,11 +41,14 @@ const ACSR_RMW_CYCLES: u64 = 1024;
 /// Whether a store to `addr` is one [`Bus::gap_store`] checks.
 #[inline(always)]
 fn watched(addr: u16) -> bool {
-    addr >= ACSR
+    addr >= EECR
         && matches!(
             addr,
-            ACSR | MCUCR
+            EECR | ACSR
+                | MCUCR
                 | SPMCSR
+                | WDTCSR
+                | CLKPR
                 | OSCCAL
                 | ADCSRB
                 | ADMUX
@@ -181,6 +187,45 @@ impl Bus {
             && now >= cycle + ACSR_RMW_CYCLES
         {
             self.gaps.refuse(refusal);
+        }
+    }
+
+    /// A firmware store of `value` to `addr`, before the device takes it, that puts a reserved
+    /// code in force. Each device ignores the code or runs another in its place, so the check
+    /// needs the change window the store closes.
+    #[cold]
+    pub(super) fn gap_reserved(&mut self, core: &Core, addr: u16, value: u8) {
+        if !self.gaps.on || self.gaps.refusal.is_some() {
+            return;
+        }
+        let cycle = self.cycle;
+        let used = match addr {
+            // Table 9-17. The model keeps the old division, so every time after runs fast.
+            CLKPR => self
+                .system()
+                .is_some_and(|sys| sys.sets_reserved_clkps(value, cycle))
+                .then_some(("CPU", "CLKPS")),
+            // Table 11-2. The model times out as `WDP` 0000 does.
+            WDTCSR => self
+                .system()
+                .is_some_and(|sys| sys.sets_reserved_wdp(value, cycle))
+                .then_some(("WDT", "WDP")),
+            // Table 8-1. The model drops the program and leaves the byte as it was.
+            EECR => self
+                .eeprom()
+                .is_some_and(|ee| ee.programs_reserved(value, cycle))
+                .then_some(("EEPROM", "EEPM")),
+            _ => None,
+        };
+        if let Some((peripheral, setting)) = used {
+            self.refuse(
+                Refused::Setting {
+                    peripheral,
+                    setting,
+                },
+                cycle,
+                core.pc(),
+            );
         }
     }
 

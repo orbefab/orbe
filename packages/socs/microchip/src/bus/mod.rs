@@ -1003,6 +1003,9 @@ impl Bus {
             return;
         }
         if let Some(index) = io_index(addr) {
+            if self.gap_watched(addr) {
+                self.gap_reserved(core, addr, value);
+            }
             self.store_io(index, value, cycles);
             if self.gap_watched(addr) {
                 self.gap_store(core, addr, value);
