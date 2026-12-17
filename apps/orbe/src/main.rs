@@ -26,8 +26,8 @@ macro_rules! eprintln {
     ($($arg:tt)*) => { $crate::out::stderr(&format!("{}\n", format_args!($($arg)*))) };
 }
 
-#[cfg(unix)]
 mod count;
+#[cfg(unix)]
 mod live;
 mod out;
 mod part;
