@@ -143,7 +143,10 @@ impl Checked {
 #[derive(Default)]
 pub(crate) struct Routing {
     /// Indexed by `NetId::index()`. True for ground, DC voltage-source pins, and linear
-    /// regulator output/ground pins.
+    /// regulator output/ground pins. A fixed rail is one a line's resistors cannot move, not
+    /// one at a set voltage: [`Self::solve`] holds it where the run has it at each record. A
+    /// regulator in dropout still holds its output, through its dropout resistance, at the
+    /// voltage its input leaves it.
     fixed_rails: Vec<bool>,
     /// Indexed by `NetId::index()`. Every `(part, pin_index)` wired to that net, in part order
     /// then pin order.
