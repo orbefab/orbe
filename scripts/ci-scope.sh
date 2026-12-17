@@ -17,6 +17,8 @@
 # except .github/workflows/ci.yml and .github/actions/. Files under apps/site/
 # also skip `engine` (the engine jobs, viewer jobs, and `scripts/check.sh fast`
 # Rust checks), while still setting `site=true` so the site build and tests run.
+# .github/workflows/site.yml and .github/wrangler/, which the site deploy runs,
+# count as files under apps/site/.
 # parts/, blocks/, packages/, apps/orbe/, apps/viewer/, skills/orbe/ and the
 # rest of what the engine, the wasm build, the viewer or the site reads set
 # both `engine=true` and `site=true`. An unknown argument, or a commit git
@@ -67,11 +69,20 @@ skippable() {
     docs/engine/diagnostics.md | docs/engine/run-folder.md) return 1 ;;
   esac
   under "$path" .github/actions && return 1
+  # site.yml and .github/wrangler/ change how the site deploys.
+  [[ $path != .github/workflows/site.yml ]] || return 1
+  under "$path" .github/wrangler && return 1
   under "$path" .agents/skills && return 0
   under "$path" .claude/skills && return 0
   under "$path" docs && return 0
   under "$path" .github && return 0
   return 1
+}
+
+# A file only the site build and its deploy read.
+site_only() {
+  local path=$1
+  under "$path" apps/site || under "$path" .github/wrangler || [[ $path == .github/workflows/site.yml ]]
 }
 
 engine=false
@@ -84,7 +95,7 @@ while IFS= read -r path; do
     continue
   fi
   site=true
-  if ! under "$path" apps/site; then
+  if ! site_only "$path"; then
     engine=true
     break
   fi

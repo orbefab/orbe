@@ -75,7 +75,7 @@ orbe says what it simplified or did not check, where it matters, and never on ev
 - From 1.0.0 on, the catalog keeps every published version within a major version of orbe. It is rebuilt only at a new major version.
 
 ## Platforms (Dec 16 2026)
-orbe runs on Linux x86_64 and on macOS arm64. Windows is not supported yet. [Releases](#releases-dec-16-2026) says how macOS is checked at each tag.
+orbe runs on Linux x86_64 and arm64 and on macOS arm64. Windows is not supported yet. [Releases](#releases-dec-16-2026) says how macOS is checked at each tag.
 
 ## Cores and chips (Dec 16 2026)
 - orbe writes its own cores and chip models, with circuit-level pins, inside the core and chip split. It does not adapt chip models from other emulators.
@@ -209,7 +209,7 @@ Type checking, linting and runtime diagnostics are separate.
 - A release comes when a planned milestone is done, not on a schedule.
 - A release is a patch only when every path that changed since the last tag ships nothing a user runs or reads, such as docs, CI config other than the release build, the site and tests, and a minor otherwise. `scripts/next-version.sh` prints the next version by that rule, and its header lists those paths. A path nobody listed makes a minor. Neither a list of the paths that can change behaviour nor equal run results can show that nothing changed, since a list misses a reader and a new feature needs no run to change. The releaser can take a minor as a patch by hand when no format changed, every run gives the same result, and each change is a fix, as the release skill says. The release takes that version, and the registry names it on a part whose format no tag reads, so the catalog never asks for a patch that will not ship. A new format always makes a minor and rules out a patch by hand.
 - A by-hand check runs only when the code it covers changed. `scripts/release-checks.sh` prints which ones. CI on main covers every other check.
-- The Mac check is the Release workflow's macOS build, which runs `scripts/check-release.sh` on a hosted macOS runner, and the macOS archive's checksum and attestation, checked on any machine. A hosted runner has no desktop, so the check passes `--no-browser`. When the browser opening or the page could have changed, an Apple silicon Mac runs the check with `--browser`, which opens the page in the Mac's default browser and waits until it joins the session.
+- The Mac check is the release workflow's macOS build, which runs `scripts/check-release.sh` and the Block tests on a hosted macOS runner at each tag, and the macOS archive's checksum and attestation.
 
 ## Later
 Joints between two parts, importing outside CAD, PCB routing and drawing traces, per-instance placement overrides, an `orbe lsp` for editors, and more boards, chosen from usage data. Several scenes or boards in one project. Catalogs from others, named `@name/part`. Adding a Block's parts into an existing project. A scaffold for a maker's own part. Importing projects from other tools. Part spread and temperature. Each waits until a real build needs it.

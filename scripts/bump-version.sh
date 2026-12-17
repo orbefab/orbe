@@ -22,10 +22,12 @@ if [[ -z $old || $old == "$new" ]]; then
   exit 1
 fi
 
-sed -i "/^\[workspace\.package\]/,/^\[/s/^version = \"$old\"$/version = \"$new\"/" Cargo.toml
-sed -i -e "s/\"engine_version\": \"$old\"/\"engine_version\": \"$new\"/" \
+# `sed -i.bak` edits in place with GNU and BSD sed alike. A bare `-i` is GNU only.
+sed -i.bak "/^\[workspace\.package\]/,/^\[/s/^version = \"$old\"$/version = \"$new\"/" Cargo.toml
+sed -i.bak -e "s/\"engine_version\": \"$old\"/\"engine_version\": \"$new\"/" \
   -e "s/The current values are 0 and \`$old\`\./The current values are 0 and \`$new\`./" \
   docs/engine/run-folder.md
+rm -f Cargo.toml.bak docs/engine/run-folder.md.bak
 if [[ $(git diff --numstat -- docs/engine/run-folder.md | cut -f1) != 2 ]]; then
   echo "bump-version.sh: docs/engine/run-folder.md does not name $old twice" >&2
   exit 1
