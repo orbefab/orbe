@@ -8,10 +8,12 @@
 //!
 //! The index request also carries `X-Orbe-Count`, at most once per calendar week (UTC, from
 //! Monday), and never in CI. Its value is how long ago this install first reached the
-//! registry, as Fedora's DNF counts its machines: 1 in the first week, 2 in weeks 2 to 4, 3 in
-//! weeks 5 to 24 and 4 after that. The two dates it needs, the first run and the last week
-//! counted, are kept in one file in orbe's config folder and never sent. The run that starts
-//! that file prints one line on stderr saying so, once.
+//! registry, in the buckets Fedora's DNF counts its machines in. It is 1 in the first week, 2
+//! in weeks 2 to 4, 3 in weeks 5 to 24 and 4 after that. The two dates it needs, the first run
+//! and the last week counted, are kept in one file in orbe's config folder and never sent. An
+//! empty `count.lock` beside it lets one orbe at a time read and write that file, so two
+//! commands run at once count the week once. The run that starts that file prints one line on
+//! stderr saying so, once.
 //!
 //! `DO_NOT_TRACK` or `ORBE_NO_COUNT`, set to anything but empty or `0`, and `ORBE_REGISTRY`
 //! turn all of it off. Then no header is added, the file is not read or written, and the
@@ -19,7 +21,7 @@
 //! no count header, and the command goes on as before.
 
 use std::ffi::OsString;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -250,8 +252,8 @@ enum Read {
     Found(State),
 }
 
-/// What one count does: the state to write, the bucket to send once it is written, and
-/// whether this run starts the file and so prints the notice.
+/// What one count does. It holds the state to write, the bucket to send once it is written,
+/// and whether this run starts the file and so prints the notice.
 #[derive(Debug, PartialEq, Eq)]
 struct Plan {
     write: Option<State>,
@@ -295,6 +297,7 @@ fn plan(read: Read, today: i64) -> Plan {
 /// says this week was counted, so a file that cannot be written never counts twice.
 fn weekly(path: Option<&Path>, today: i64) -> Option<u8> {
     let path = path?;
+    let _claim = claim(path)?;
     let plan = plan(read_state(path), today);
     let state = plan.write?;
     write_state(path, state).ok()?;
@@ -302,6 +305,22 @@ fn weekly(path: Option<&Path>, today: i64) -> Option<u8> {
         crate::out::stderr(&format!("{NOTICE}\n"));
     }
     plan.bucket
+}
+
+/// Locks `count.lock` beside the file at `path` while this run reads and writes the file. The
+/// lock is never waited for. A run that finds it held leaves the week to the run that holds it,
+/// and one that cannot take it at all sends no count. The lock goes when the file handle drops.
+fn claim(path: &Path) -> Option<File> {
+    let dir = path.parent()?;
+    fs::create_dir_all(dir).ok()?;
+    let lock = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("count.lock"))
+        .ok()?;
+    lock.try_lock().ok()?;
+    Some(lock)
 }
 
 fn read_state(path: &Path) -> Read {
@@ -334,7 +353,6 @@ fn state_text(state: State) -> String {
 /// Writes beside the file and renames over it, so a reader sees the old file or the new one.
 fn write_state(path: &Path, state: State) -> io::Result<()> {
     let dir = path.parent().ok_or(io::ErrorKind::NotFound)?;
-    fs::create_dir_all(dir)?;
     let tmp = dir.join(format!(".count.{}.tmp", std::process::id()));
     let written = (|| {
         let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
@@ -743,6 +761,46 @@ mod tests {
             "first-run 2026-12-17\ncounted-week 2026-12-28\n"
         );
         assert_eq!(weekly(None, day("2026-12-28")), None);
+    }
+
+    /// Runs `weekly` on eight threads at once, 50 times over, and returns how many counted in
+    /// each round. Each thread opens the files on its own, as a second orbe process would.
+    fn counts_at_once(start: Option<&str>, today: i64) -> Vec<usize> {
+        let threads = 8;
+        (0..50)
+            .map(|_| {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("orbe").join("count");
+                if let Some(text) = start {
+                    fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    fs::write(&path, text).unwrap();
+                }
+                let gate = std::sync::Barrier::new(threads);
+                std::thread::scope(|scope| {
+                    let runs: Vec<_> = (0..threads)
+                        .map(|_| {
+                            scope.spawn(|| {
+                                gate.wait();
+                                weekly(Some(&path), today)
+                            })
+                        })
+                        .collect();
+                    runs.into_iter()
+                        .filter_map(|run| run.join().unwrap())
+                        .count()
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn two_runs_at_once_count_the_week_once() {
+        let today = day("2026-12-17");
+        let first = counts_at_once(None, today);
+        assert!(first.iter().all(|&counted| counted == 1), "{first:?}");
+        let last_week = "first-run 2026-11-02\ncounted-week 2026-12-07\n";
+        let next = counts_at_once(Some(last_week), today);
+        assert!(next.iter().all(|&counted| counted == 1), "{next:?}");
     }
 
     #[test]
