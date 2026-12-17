@@ -105,4 +105,4 @@ Speed comes from fewer solves. The one way to leave physics out is a guarded sho
 
 ## Docs
 
-A model's doc holds its contract. It says what the model does and guarantees, and what it simplifies or leaves out. Derivations go in comments beside the code, or nowhere when the code and tests already say it. A list the code holds, such as diagnostic codes with their groups or format fields, is generated from it.
+A model's doc holds its contract. It says what the model does and guarantees, and what it simplifies or leaves out. Derivations go in comments beside the code, or nowhere when the code and tests already say it. A list the code holds, such as diagnostic codes or format fields, is generated from it.

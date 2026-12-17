@@ -31,19 +31,18 @@ orbe is for maker projects. A maker's AI agent builds and tests the project in o
 orbe runs a maker's firmware on simulated parts and checks the build against each part's datasheet. It checks. It does not measure to fine precision. A change may simplify anything, as long as no verdict changes and every held reading stays within the bar.
 - **Verdicts are exact.** What the firmware does in pins, serial, screen pixels, LED state and colour, and network frames and their order, given the same analog inputs. Each test's pass or fail. Each warning's kind, part and pin. A warning's start time may move by at most the warning-time tolerance.
 - **Held readings stay within the bar.** Voltage and current at the pins, nets and terminals of the scene's parts and at the header pins of boards and modules. Motor speed. Values inside warnings. A net an ADC reads is held tight enough that no Block's printed value changes.
-- **Detail has no bar.** The inside of a board or module, edge shapes, ripple, internal capacitor currents. It can still be read, and a read of it says it is simplified.
-- The bar, the ADC bar, the warning-time tolerance and how close counts as near are measured across every Block and written in `docs/engine/`. Until one is set, today's values hold. No reading moves, except that a stand-in inside a board or module may move a reading outside it by at most 0.1%.
+- **Detail has no bar.** The inside of a board or module, edge shapes, ripple, internal capacitor currents. It can still be read.
+- The bar, the ADC bar and the warning-time tolerance are measured across every Block and written in `docs/engine/`. Until one is set, today's values hold. No reading moves, except that a stand-in inside a board or module may move a reading outside it by at most 0.1%.
 - Results are for a typical part at room temperature. No worst-case corners, no temperature range.
-- Every number comes from the cited sheet. Where the sheet gives none, the card marks it as an estimate and says what it rests on. An unpowered part does nothing.
+- Every number comes from the cited sheet. Where the sheet gives none, it is an estimate, and its `source` says what it rests on. An unpowered part does nothing.
 - **One model per part kind.** Nothing switches models during a run, and no full-physics twin is kept beside a simplified model. A part kind with no simplified model runs on the circuit solver. This rule is about circuit and device models. A core's or chip's fast path that gives the same results bit for bit is not a second model, and it keeps its test against plain stepping.
 - **Never skip the check** on coil turn-off (flyback), power-on, inrush, a load step on a rail, or bridge dead time. The model behind the check may be simpler when the hard-case pack shows the check fires wherever full physics fires.
-- **Edges.** An edge matters when the input takes longer to cross its threshold than a quarter of the shortest time between edges on that line, and then orbe warns. Otherwise the line may run as records. A bus's mode is fixed before the run and never switched during it. An edge that fails the check warns.
 - **Passive loads.** A bus may run as records past loads that do not read it, disclosed on the card.
 - **Unmodelled.** A register, mode or network path orbe does not model is refused loudly or listed in `not_simulated`. Never a quiet zero.
 - **Measure the simplest path first.** Before a solver speed-up, measure whether a simpler model meets this rule. An accuracy fix lands even when it slows a scene.
 - **A simplified model of a part kind lands only when** (1) the compare tool, in a release build, shows no verdict change and every held reading within the bar against the old model, on every Block and the hard-case pack; (2) it is disclosed on the part's card, in `--json` and in the run's not-checked list; (3) it speeds up at least two Blocks or pack cases, or lets a dropped or held Block ship; and (4) the same PR then deletes the old model. Until the compare tool exists, no simplified model of a part kind lands. A stand-in inside a board or module is not a new model of a kind. It keeps every held reading within the bar, keeps the checks that are never skipped, and is disclosed on the board's card. After that the references are ngspice for the device laws on small circuits, the pack's recorded results, and the bench. A model found wrong is fixed, and its case joins the pack.
 - A bug fix may change results when it cites the datasheet, ngspice or a bench capture.
-- **The hard-case pack** lives in the repo. Each case names its source, such as a real build, a bench result, a report or a past escape, and joins in its own PR. The ngspice suite stays strict as a test of the device laws, apart from the bar.
+- The ngspice suite stays strict as a test of the device laws, apart from the bar.
 - **When this rule is silent,** take the side that keeps every verdict honest to the datasheet. Fail what would fail, warn where unsure, disclose what was simplified, and name in the PR the case the rule did not cover.
 
 ## Outside the guarantee (Dec 16 2026)
@@ -64,8 +63,8 @@ orbe says what it simplified or did not check, where it matters, and never on ev
 
 ## Output (Dec 16 2026)
 - The default output is what the agent needs for its next step. Everything else is one flag or one command away, and the output says which.
-- Each thing is said once. A hint shared by several errors, or a warning shared by several copies of a part, prints once.
-- A failure brings its cause. A failed `test`, `expect` or `step --until` prints the warnings and readings that explain it.
+- Each thing is said once.
+- A failure brings its cause. A failed `expect` prints what it found as `actual`.
 - Cut output says how to get the rest.
 - A flag asks for more of the same answer. A different question or a different reader gets its own command.
 
