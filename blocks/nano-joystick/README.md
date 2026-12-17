@@ -4,6 +4,9 @@ The joystick runs from 5 V, its VRX and VRY go to A0 and A1, and SW goes to D2 w
 
 `orbe set @joy.x.position 0.9` and `orbe press @joy.sw` drive it from the CLI.
 
-To rebuild `build/` after you change the sketch, run `arduino-cli compile --fqbn arduino:avr:nano --output-dir build firmware/joystick` with the libraries `firmware/NOTICE` names.
+```sh
+# Rebuild build/ after you change the sketch, with the libraries firmware/NOTICE names.
+arduino-cli compile --fqbn arduino:avr:nano --output-dir build firmware/joystick
+```
 
 Check it with `orbe check scene.jsonc` and run its tests with `orbe test`.

@@ -20,7 +20,7 @@ A Block is a starter project that `orbe add <id>` installs into an empty folder.
 | `firmware/LICENSE-*` | One file per licence the image carries. |
 | `firmware/NOTICE` | How the image was built, each library with its version, source archive and SHA-256, which `LICENSE-*` file holds which licence, and the licence of every Block file. |
 | `tests/<name>.test` | One test file, since the Block tests expect `orbe test` to report `1 passed`. `orbe skills get testing` gives its syntax. |
-| `README.md` | A title, then 2 to 4 sentences on the wiring, the sketch and its libraries. It lands in the user's project, and the details belong in scene comments and `NOTICE`. It gives the `arduino-cli compile` line that rebuilds `build/` in an installed project, as [docs/engine/toolchains.md](../../../docs/engine/toolchains.md) gives it. A Block that differs from a common shortcut adds a shortcut note of at most two sentences. It gives the shortcut, the warning orbe gives for it, and when it tends to fail. |
+| `README.md` | A title, then 2 to 4 sentences on the wiring, the sketch and its libraries. It lands in the user's project, and the details belong in scene comments and `NOTICE`. It gives the `arduino-cli compile` line that rebuilds `build/` in an installed project in a `sh` code block, which the README length check leaves out, as [docs/engine/toolchains.md](../../../docs/engine/toolchains.md) gives it. A Block that differs from a common shortcut adds a shortcut note of at most two sentences. It gives the shortcut, the warning orbe gives for it, and when it tends to fail. |
 
 A Block has no `parts/` folder. It reads the `parts/` beside `blocks/`, so it always runs the parts of its own commit, and the scene reader refuses a Block that holds `parts`.
 

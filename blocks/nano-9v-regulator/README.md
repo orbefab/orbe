@@ -4,6 +4,9 @@ A 9 V battery powers an LM7805 that lights a green LED through 470 ohm, and it f
 
 Holding `btn1` switches a 25 ohm load across the battery, so the 9 V rail sags while both 5 V rails hold.
 
-To rebuild `build/` after you change the sketch, run `arduino-cli compile --fqbn arduino:avr:nano --output-dir build firmware/regulator` with the libraries `firmware/NOTICE` names.
+```sh
+# Rebuild build/ after you change the sketch, with the libraries firmware/NOTICE names.
+arduino-cli compile --fqbn arduino:avr:nano --output-dir build firmware/regulator
+```
 
 Check it with `orbe check scene.jsonc` and run its tests with `orbe test`.

@@ -4,6 +4,9 @@ The sketch is Adafruit's BMP280 example, built with Adafruit BMP280 3.0.0, Adafr
 
 `orbe set temperature` and `orbe set pressure` change what it prints, with pressure in Pa. The stock sketch warns `config_in_normal` once, because the library writes `config` while the chip runs in normal mode.
 
-To rebuild `build/` after you change the sketch, run `arduino-cli compile --fqbn esp32:esp32:esp32s3 --output-dir build firmware/bmp280` with the libraries `firmware/NOTICE` names.
+```sh
+# Rebuild build/ after you change the sketch, with the libraries firmware/NOTICE names.
+arduino-cli compile --fqbn esp32:esp32:esp32s3 --output-dir build firmware/bmp280
+```
 
 Check it with `orbe check scene.jsonc` and run its tests with `orbe test`.

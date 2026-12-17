@@ -4,6 +4,9 @@ A GY-BME280-3.3 module takes VCC from the board's 3V3, and its SDA and SCL go to
 
 `orbe set temperature 30`, `orbe set humidity 60` or `orbe set pressure 98000` changes the air, and the next reading shows it.
 
-To rebuild `build/` after you change the sketch, run `arduino-cli compile --fqbn esp32:esp32:esp32s3 --output-dir build firmware/bme280` with the libraries `firmware/NOTICE` names.
+```sh
+# Rebuild build/ after you change the sketch, with the libraries firmware/NOTICE names.
+arduino-cli compile --fqbn esp32:esp32:esp32s3 --output-dir build firmware/bme280
+```
 
 Check it with `orbe check scene.jsonc` and run its tests with `orbe test`.

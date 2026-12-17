@@ -4,6 +4,9 @@ The TMP36 runs from the Nano's 5 V rail and feeds A0 directly. The sketch reads 
 
 `orbe set temperature 40` warms the room and the printed temperature follows.
 
-To rebuild `build/` after you change the sketch, run `arduino-cli compile --fqbn arduino:avr:nano --output-dir build firmware/tmp36` with the libraries `firmware/NOTICE` names.
+```sh
+# Rebuild build/ after you change the sketch, with the libraries firmware/NOTICE names.
+arduino-cli compile --fqbn arduino:avr:nano --output-dir build firmware/tmp36
+```
 
 Check it with `orbe check scene.jsonc` and run its tests with `orbe test`.

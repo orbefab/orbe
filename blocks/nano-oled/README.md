@@ -4,6 +4,9 @@ The sketch uses Adafruit SSD1306 2.5.17 and Adafruit GFX 1.13.0 to draw a frame,
 
 `tests/hello.screen` holds what the glass shows, and `orbe get @oled` prints the same rows.
 
-To rebuild `build/` after you change the sketch, run `arduino-cli compile --fqbn arduino:avr:nano --output-dir build firmware/hello` with the libraries `firmware/NOTICE` names.
+```sh
+# Rebuild build/ after you change the sketch, with the libraries firmware/NOTICE names.
+arduino-cli compile --fqbn arduino:avr:nano --output-dir build firmware/hello
+```
 
 Check it with `orbe check scene.jsonc` and run its tests with `orbe test`.
