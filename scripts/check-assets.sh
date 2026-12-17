@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the asset step's tests and the packages/cad tests, rebuilds every part that has model.py,
 # and fails if that changes any file under parts/. Needs Node 24 and the packages/cad environment.
-# check.sh does not run this. The Release workflow does, on each tag and each dry run.
+# check.sh does not run this. The Release workflow does, on each tag and each dry run, and
+# reports a change without failing the run.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ $# -ne 0 ]]; then

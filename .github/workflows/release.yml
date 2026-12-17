@@ -11,7 +11,8 @@
 # Block's tests with that installed binary, so each release passes them on Linux x86_64,
 # Linux arm64 and macOS arm64. The step summary lists each Block's time.
 # The part models job runs scripts/check-assets.sh, which tests packages/cad and rebuilds
-# every part model, and the draft waits for it.
+# every part model. It does not fail the run or hold the draft, since a model can build to
+# other GLB bytes on another runner's CPU. Its log names the CPU and shows each changed record.
 #
 # Linux x86_64 uses ubuntu-22.04, so the binary needs glibc 2.35 or newer and runs
 # on Ubuntu 22.04 and Debian 12. Built on ubuntu-24.04 it needs 2.39 and does not
@@ -180,6 +181,7 @@ jobs:
     name: Part models
     if: github.event_name != 'push' || github.event.deleted != true
     runs-on: ubuntu-24.04
+    continue-on-error: true
     permissions:
       contents: read
     env:

@@ -91,6 +91,8 @@ scripts/bump-version.sh X.Y.Z
 
 7. Tag the current `origin/main` and push the tag, then wait until the Release workflow passes. It builds Linux x86_64, Linux arm64 and macOS arm64, installs each archive on its own runner and runs every Block's tests with it, then puts the archives in a draft. It does not publish.
 
+Its `Part models` job rebuilds every part model and does not fail the run, since a model can build to other GLB bytes on another CPU. When that job fails, read the diff in its log. A GLB hash that moved at the same size can come from the runner's CPU, which the log names. Any other change means a committed model is stale. The tag already holds those files, so rebuild that part with `scripts/model.sh <id>` on main for the next release.
+
 ```sh
 git fetch origin
 git tag -a vX.Y.Z -m "orbe X.Y.Z" origin/main
