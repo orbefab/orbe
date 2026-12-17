@@ -5,11 +5,11 @@
 #
 # Usage: scripts/release-build.sh <target> [--out DIR]
 #
-# <target> is x86_64-unknown-linux-gnu or aarch64-apple-darwin, and it must be
-# this machine's rustc host. The tarball is orbe-<version>-<target>.tar.gz and
-# holds the orbe binary and THIRD_PARTY_LICENSES at its top. The sha256 file
-# sits beside the tarball, in the form sha256sum writes. The default output
-# directory is .scratch/release.
+# <target> is x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu or
+# aarch64-apple-darwin, and it must be this machine's rustc host. The tarball is
+# orbe-<version>-<target>.tar.gz and holds the orbe binary and
+# THIRD_PARTY_LICENSES at its top. The sha256 file sits beside the tarball, in
+# the form sha256sum writes. The default output directory is .scratch/release.
 # Needs the repo's Node dependencies (pnpm install --frozen-lockfile), Node 24,
 # pnpm, cargo and rustc. A tag build refuses a tag that is not v<version>. Any
 # build refuses a binary whose --version says it is a preview build.
@@ -21,7 +21,8 @@ usage() {
   cat <<'EOF'
 usage: scripts/release-build.sh <target> [--out DIR]
 
-<target>  x86_64-unknown-linux-gnu or aarch64-apple-darwin.
+<target>  x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu or
+          aarch64-apple-darwin.
           It must be this machine's rustc host.
 --out DIR Directory for the tarball and the sha256 file.
           The default is .scratch/release.
@@ -73,9 +74,9 @@ if [[ -z $target ]]; then
   exit 2
 fi
 case $target in
-  x86_64-unknown-linux-gnu | aarch64-apple-darwin) ;;
+  x86_64-unknown-linux-gnu | aarch64-unknown-linux-gnu | aarch64-apple-darwin) ;;
   *)
-    fail "$target is not a release target. The release targets are x86_64-unknown-linux-gnu and aarch64-apple-darwin."
+    fail "$target is not a release target. The release targets are x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu and aarch64-apple-darwin."
     ;;
 esac
 [[ -n $out ]] || out=$PWD/.scratch/release

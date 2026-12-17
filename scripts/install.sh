@@ -15,7 +15,7 @@
 # A local server can be that directory.
 # --tarball FILE installs that file and checks FILE.sha256. It does not download.
 #
-# The release targets are Linux x86_64 and macOS arm64. Anything else is refused.
+# The release targets are Linux x86_64, Linux arm64 and macOS arm64. Anything else is refused.
 #
 # Everything runs inside main, called on the last line, so a download cut short
 # through `curl | sh` defines main and runs nothing.
@@ -35,8 +35,8 @@ usage() {
 usage: install.sh [--dir DIR] [--version VERSION] [--base URL] [--tarball FILE]
 
 Install orbe into DIR. The default DIR is ~/.local/bin. VERSION is latest, or a
-version such as 0.1.0. The archive is the one for this machine: Linux x86_64 or
-macOS arm64.
+version such as 0.1.0. The archive is the one for this machine. That is Linux
+x86_64, Linux arm64 or macOS arm64.
 
 --base URL     Download from URL instead of the GitHub release. URL is the
                directory of orbe-<version>-<target>.tar.gz and its .sha256 file.
@@ -116,17 +116,17 @@ case "$os:$arch" in
   Linux:x86_64)
     target=x86_64-unknown-linux-gnu
     ;;
+  Linux:aarch64 | Linux:arm64)
+    target=aarch64-unknown-linux-gnu
+    ;;
   Darwin:arm64 | Darwin:aarch64)
     target=aarch64-apple-darwin
     ;;
-  Linux:aarch64 | Linux:arm64)
-    die "Linux arm64 is not supported. orbe publishes Linux x86_64 and macOS arm64."
-    ;;
   Darwin:x86_64)
-    die "macOS Intel is not supported. orbe publishes Linux x86_64 and macOS arm64."
+    die "macOS Intel is not supported. orbe publishes Linux x86_64, Linux arm64 and macOS arm64."
     ;;
   *)
-    die "this machine is $os $arch, which is not supported. orbe publishes Linux x86_64 and macOS arm64."
+    die "this machine is $os $arch, which is not supported. orbe publishes Linux x86_64, Linux arm64 and macOS arm64."
     ;;
 esac
 

@@ -32,7 +32,7 @@ export function softwareApplicationJsonLd(description: string): JsonLdObject {
     name: "orbe",
     description,
     applicationCategory: "DeveloperApplication",
-    operatingSystem: "Linux x86_64, macOS arm64",
+    operatingSystem: "Linux x86_64, Linux arm64, macOS arm64",
     offers: {
       "@type": "Offer",
       price: 0,

@@ -27,7 +27,6 @@ The by-hand checks follow what changed, not the kind of release. `scripts/releas
 | `speed` | the speed checks in step 3 |
 | `esp32s3-diff` | the ESP32-S3 differential check in step 4 |
 | `replay` | the WPA2-PSK replay test in step 3 |
-| `macbook` | the browser check on an Apple silicon Mac in step 10 |
 
 Run both before step 5.
 
@@ -39,7 +38,7 @@ scripts/release-checks.sh origin/main
 
 ## Before the tag
 
-1. Read what the tag will ship. Every new part, Block and skill has to work end to end, and work that is not ready stays unwired, with no scene key, Block, skill or README line.
+1. Read what the tag will ship. Every new part, Block and skill has to work end to end, and work that is not ready stays unwired, with no scene key, Block, skill or README line. Each unwired feature whose GitHub milestone is this release is launched or deleted before the tag.
 
 ```sh
 git diff --stat vPREV..main -- parts blocks apps/orbe/skills skills README.md registry.jsonc
@@ -90,7 +89,7 @@ scripts/bump-version.sh X.Y.Z
 
 6. Hold merges to main from here until publishing. Each push to main deploys the site when `SITE_DEPLOY` is `1`, and that deploy builds the catalog from tags, so a merge before the new card pictures are on main fails the site check and leaves the live catalog behind the release.
 
-7. Tag the current `origin/main` and push the tag, then wait until the Release workflow passes. It builds Linux x86_64 and macOS arm64 into a draft and does not publish.
+7. Tag the current `origin/main` and push the tag, then wait until the Release workflow passes. It builds Linux x86_64, Linux arm64 and macOS arm64, installs each archive on its own runner and runs every Block's tests with it, then puts the archives in a draft. It does not publish.
 
 ```sh
 git fetch origin
@@ -120,17 +119,19 @@ git diff --quiet vPREV origin/main -- packages parts blocks registry.jsonc apps/
 
 That exits 0 when this step is skipped.
 
-9. Download the draft's Linux archive, check that the Release workflow attested its build, and run the release check on it. A failed `gh attestation verify` means the archive did not come from this repository's Release workflow, so stop and do not publish.
+9. On a Linux x86_64 machine, download the draft's Linux archives, check that the Release workflow attested each build, and run the release check on the x86_64 one. A failed `gh attestation verify` means the archive did not come from this repository's Release workflow, so stop and do not publish. The `Linux arm64` job already ran the release check and the Block tests on an arm64 runner, so the arm64 archive takes the checksum and the attestation here.
 
 ```sh
 gh release download vX.Y.Z --dir .scratch/release-linux \
-  --pattern 'orbe-*-x86_64-unknown-linux-gnu.tar.gz' \
-  --pattern 'orbe-*-x86_64-unknown-linux-gnu.tar.gz.sha256'
+  --pattern 'orbe-*-unknown-linux-gnu.tar.gz' \
+  --pattern 'orbe-*-unknown-linux-gnu.tar.gz.sha256'
+(cd .scratch/release-linux && sha256sum -c ./*.sha256)
 gh attestation verify .scratch/release-linux/orbe-X.Y.Z-x86_64-unknown-linux-gnu.tar.gz --repo orbefab/orbe
+gh attestation verify .scratch/release-linux/orbe-X.Y.Z-aarch64-unknown-linux-gnu.tar.gz --repo orbefab/orbe
 scripts/check-release.sh .scratch/release-linux/orbe-X.Y.Z-x86_64-unknown-linux-gnu.tar.gz
 ```
 
-10. Check the macOS build. The Release run from step 7 built the `aarch64-apple-darwin` archive on a hosted macOS runner and ran `scripts/check-release.sh` on it there before attesting it, so its `macOS arm64` job passing is the macOS check. On any machine, download that archive from the draft, check its checksum, and verify its attestation. A failed check or verify means the archive is not the one that job built, so stop and do not publish. On macOS use `shasum -a 256 -c` for `sha256sum -c`.
+10. Check the macOS build. The Release run from step 7 built the `aarch64-apple-darwin` archive on a hosted macOS runner and ran `scripts/check-release.sh` and every Block's tests on it there before attesting it, so its `macOS arm64` job passing is the macOS check. That job opens no browser, and nothing checks the page opening in a Mac's browser. On any machine, download that archive from the draft, check its checksum, and verify its attestation. A failed check or verify means the archive is not the one that job built, so stop and do not publish. On macOS use `shasum -a 256 -c` for `sha256sum -c`.
 
 ```sh
 gh release download vX.Y.Z --dir .scratch/release-mac \
@@ -138,12 +139,6 @@ gh release download vX.Y.Z --dir .scratch/release-mac \
   --pattern 'orbe-*-aarch64-apple-darwin.tar.gz.sha256'
 (cd .scratch/release-mac && sha256sum -c orbe-X.Y.Z-aarch64-apple-darwin.tar.gz.sha256)
 gh attestation verify .scratch/release-mac/orbe-X.Y.Z-aarch64-apple-darwin.tar.gz --repo orbefab/orbe
-```
-
-When `macbook` is `yes`, run the release check with `--browser` on an Apple silicon Mac, logged in at its desktop. It runs what the `macOS arm64` job ran, then lets `orbe show` open the page in the Mac's default browser and waits until the page joins the session. The job passes `--no-browser`, since a hosted runner has no desktop, and CI tests the viewer only in Linux browsers. So this is the only check of the browser opening and of the page in a Mac's browser. A failure here stops the release.
-
-```sh
-scripts/check-release.sh --browser .scratch/release-mac/orbe-X.Y.Z-aarch64-apple-darwin.tar.gz
 ```
 
 11. Write the draft notes for someone installing this release, check each line against the code or a skill, and leave unwired work out. Keep the release a draft, with the title `orbe X.Y.Z`.
@@ -165,7 +160,7 @@ gh workflow run site.yml --ref main -f deploy=true
 
 Run the last line only when there is no pictures pull request.
 
-13. Install the published release the way a newcomer does, into an empty directory. `"$dir/orbe" --version` prints `X.Y.Z`, `"$dir/orbe" search` finds a new part, and a new Block installs from the live catalog and passes its tests.
+13. Install the published release the way a newcomer does, into an empty directory, on Linux x86_64. The script picks the archive for the machine it runs on, so also run it on Linux arm64 or macOS arm64 when such a machine is at hand. `"$dir/orbe" --version` prints `X.Y.Z`, `"$dir/orbe" search` finds a new part, and a new Block installs from the live catalog and passes its tests.
 
 ```sh
 dir=$(mktemp -d)
