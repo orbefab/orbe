@@ -777,109 +777,92 @@ const STEP_PROGRESS_AFTER: std::time::Duration = std::time::Duration::from_secs(
 const STEP_PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// How long past its wall-time limit a `step` may go on before `orbe test` stops the run as
-/// slow. A step checks its limit after each 1 ms slice, so only one whose slice has not ended
+/// stuck. A step checks its limit after each 1 ms slice, so only one whose slice never ends
 /// gets this far.
 const STEP_STUCK_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// How much processor time a test `step` may work on one 1 ms slice before `orbe test` stops
-/// the run as stuck, as a session's process does.
-const STEP_STALL: std::time::Duration = std::time::Duration::from_secs(20);
+/// How much longer than its limit and [`STEP_STUCK_GRACE`] `orbe test` waits on a step the
+/// machine starved, for it to work as much processor time as it would have had by then on an
+/// idle machine. In a debug build, `ORBE_TEST_STALL` sets it.
+const STEP_STARVED: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// In a debug build, `ORBE_TEST_HANG_AT`: the simulated time from which a test's `step` never
-/// returns, as a stuck engine would not, and works on while it does not.
-/// `ORBE_TEST_SLICE_WALL`: the wall time each slice takes at least, as a slow scene's would on
-/// a busy machine. `ORBE_TEST_STALL`: the processor time a stuck step works before the run ends.
-/// A release build has none of them.
-#[derive(Clone, Copy, Default)]
-struct TestSeams {
-    hang_at: Option<u64>,
-    slice_wall: Option<std::time::Duration>,
-    stall: Option<std::time::Duration>,
-}
-
-impl TestSeams {
-    fn from_env() -> TestSeams {
-        #[cfg(debug_assertions)]
-        {
-            let duration = |name: &str| {
-                std::env::var(name)
-                    .ok()
-                    .and_then(|value| orbe_session::Duration::parse(&value).ok())
-            };
-            TestSeams {
-                hang_at: duration("ORBE_TEST_HANG_AT").map(|at| at.as_ps()),
-                slice_wall: duration("ORBE_TEST_SLICE_WALL")
-                    .map(|wall| std::time::Duration::from_nanos(wall.as_ps() / 1000)),
-                stall: duration("ORBE_TEST_STALL")
-                    .map(|wall| std::time::Duration::from_nanos(wall.as_ps() / 1000))
-                    .filter(|stall| !stall.is_zero()),
-            }
-        }
-        #[cfg(not(debug_assertions))]
-        {
-            TestSeams::default()
-        }
+fn step_starved() -> std::time::Duration {
+    #[cfg(debug_assertions)]
+    {
+        stall::test_duration("ORBE_TEST_STALL")
+            .map(stall::wall)
+            .filter(|wait| !wait.is_zero())
+            .unwrap_or(STEP_STARVED)
     }
-
-    /// A slice reached `t_ps`.
-    fn slice(self, t_ps: u64) {
-        if let Some(wall) = self.slice_wall {
-            std::thread::sleep(wall);
-        }
-        if self.hang_at.is_some_and(|at| t_ps >= at) {
-            loop {
-                std::hint::spin_loop();
-            }
-        }
+    #[cfg(not(debug_assertions))]
+    {
+        STEP_STARVED
     }
 }
 
 /// Watches each test `step` from another thread, so a step whose engine never finishes a slice,
-/// and so never reads its wall-time limit, still ends. One that works `stall` of processor time
-/// on one slice is stuck. One past `budget` and [`STEP_STUCK_GRACE`] that the machine gave less
-/// than half its time is slow. Either prints a `TIMEOUT` line and ends the run with exit code 1,
-/// since the step never gives its thread back.
+/// and so never reads its wall-time limit, still ends. One that runs `budget` and
+/// [`STEP_STUCK_GRACE`], with no slice in that grace, is stuck, unless the machine starved it,
+/// as [`stall`] says. A starved
+/// one is stuck once it works the processor time it would have had by then on an idle machine,
+/// and past `starved` more orbe cannot tell. Each prints a `TIMEOUT` line and ends the run with
+/// exit code 1, since the step never gives its thread back.
 fn watch_test_steps(
     budget: std::time::Duration,
-    stall: std::time::Duration,
+    starved: std::time::Duration,
     json: bool,
 ) -> stall::Watch {
-    let starved = move |stalled: &stall::Stalled| {
-        stalled.running >= budget + STEP_STUCK_GRACE && stalled.busy < stalled.quiet / 2
-    };
+    let limit = budget + STEP_STUCK_GRACE;
     stall::Watch::start(
         move |stalled| {
-            if stalled.stuck(stall) || starved(stalled) {
-                stall::Look::End
-            } else {
-                stall::Look::Going
+            // A step that just finished a slice reads its limit next, so it is due only once
+            // its slice is quiet for the grace too. By then, on an idle machine, the slice would
+            // have worked as long as it was quiet.
+            let due = stalled.running >= limit && stalled.quiet >= STEP_STUCK_GRACE;
+            let work = limit
+                .saturating_sub(stalled.running.saturating_sub(stalled.quiet))
+                .max(STEP_STUCK_GRACE);
+            match stalled.judge(due, work) {
+                stall::Look::Starved if stalled.running >= limit + starved => {
+                    stall::Look::End(stall::Why::Unsure)
+                }
+                look => look,
             }
         },
-        |_| {},
         move |stalled| {
+            if !json {
+                eprintln!(
+                    "{}: at t={} the step {}, so orbe waits up to {} s more for it to work that long before it calls the step stuck",
+                    stalled.what,
+                    stalled.at(),
+                    stalled.starved_text(),
+                    starved.as_secs(),
+                );
+            }
+        },
+        move |stalled, why| {
             let limit = orbe_session::Duration::from_ps(
                 u64::try_from(budget.as_nanos())
                     .unwrap_or(u64::MAX)
                     .saturating_mul(1000),
             );
-            let (message, hint) = if stalled.stuck(stall) {
+            let (message, hint) = if why == stall::Why::Unsure {
                 (
                     format!(
-                        "step is stuck at t={}: it worked {} s of processor time and finished no 1 ms slice, so the run ends here",
+                        "step stopped at t={} after the {limit} wall-time limit. It {}, so orbe cannot tell a stuck engine from a starved one",
                         stalled.at(),
-                        stalled.busy.as_secs(),
+                        stalled.starved_text(),
                     ),
-                    "the engine is stuck inside this step, which is an orbe bug; report it with the scene, its firmware and this test".to_string(),
+                    "the machine is busy with other work; run the test again when it is not, or run `orbe test --step-timeout <duration>` for a longer limit",
                 )
             } else {
                 (
                     format!(
-                        "step stopped at t={} after the {limit} wall-time limit: it is slow, as its last 1 ms slice ran {} s, while the machine gave it {} s of processor time",
+                        "step stopped responding at t={} after the {limit} wall-time limit. It {}, so the run ends here",
                         stalled.at(),
-                        stalled.quiet.as_secs(),
-                        stalled.busy.as_secs(),
+                        stalled.stuck_text(),
                     ),
-                    "the machine is busy with other work; run the test again when it is not, or run `orbe test --step-timeout <duration>` for a longer limit".to_string(),
+                    "the engine is stuck inside this step, which is an orbe bug; report it with the scene, its firmware and this test",
                 )
             };
             if json {
@@ -976,8 +959,8 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
         }
     };
     let (progress_after, progress_every) = step_progress();
-    let seams = TestSeams::from_env();
-    let watch = watch_test_steps(step_budget, seams.stall.unwrap_or(STEP_STALL), json);
+    let seams = stall::Seams::from_env();
+    let watch = watch_test_steps(step_budget, step_starved(), json);
     let mut reports = Vec::new();
     for located in &files {
         let (file, root) = (&located.file, &located.root);
@@ -1011,8 +994,9 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
                         );
                     }
                     StepPhase::Slice => {
+                        seams.work();
                         watch.beat(update.t_ps);
-                        seams.slice(update.t_ps);
+                        seams.hang(update.t_ps, false);
                     }
                     StepPhase::End => watch.disarm(),
                 }

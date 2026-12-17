@@ -291,17 +291,21 @@ fn close_during_a_long_step_returns() {
 }
 
 /// Opens a session whose `step` and `play` never return from t = 5 ms on, and work on, as a
-/// stuck engine would, and which ends as stuck after 1 s of processor time with no finished
-/// slice.
+/// stuck engine would, and which ends as stuck after 1 s with no finished slice. `envs` adds
+/// seams, such as `ORBE_TEST_HANG_SLEEPS` for an engine blocked at no processor time.
 fn stuck_session(runtime: &Runtime, dir: &Path, name: &str) {
-    let open = Run::new(
-        runtime
-            .command(dir, &["open", "--session", name])
-            .env("ORBE_TEST_HANG_AT", "5ms")
-            .env("ORBE_TEST_STALL", "1s")
-            .output()
-            .unwrap(),
-    );
+    stuck_session_with(runtime, dir, name, &[]);
+}
+
+fn stuck_session_with(runtime: &Runtime, dir: &Path, name: &str, envs: &[(&str, &str)]) {
+    let mut command = runtime.command(dir, &["open", "--session", name]);
+    command
+        .env("ORBE_TEST_HANG_AT", "5ms")
+        .env("ORBE_TEST_STALL", "1s");
+    for (key, value) in envs {
+        command.env(key, value);
+    }
+    let open = Run::new(command.output().unwrap());
     assert_eq!(open.code, 0, "{}{}", open.stdout, open.stderr);
 }
 
@@ -317,12 +321,95 @@ fn wait_hung(runtime: &Runtime, name: &str) {
 fn assert_stuck_log(text: &str, what: &str) {
     let path = crashed_log(text);
     let log = fs::read_to_string(path).unwrap();
-    assert!(log.contains(&format!("is stuck: {what} at t=")), "{log}");
+    let (_, why) = log
+        .split_once(&format!("is stuck: {what} at t="))
+        .unwrap_or_else(|| panic!("{log}"));
+    assert!(why.contains(" finished no 1 ms slice in "), "{log}");
+    #[cfg(target_os = "linux")]
     assert!(
-        log.contains("worked 1 s of processor time and finished no 1 ms slice"),
+        log.contains(" s of processor time, so it could not stop"),
         "{log}"
     );
     assert!(log.contains("This is an orbe bug"), "{log}");
+}
+
+/// An engine blocked at no processor time is stuck too, as soon as one that works, since no
+/// other work starved it.
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the clock shows the blocked step was answered inside the client's wait"
+)]
+fn a_step_blocked_at_no_processor_time_ends_the_session_as_stuck() {
+    let dir = project("open\n");
+    let runtime = Runtime::new();
+    stuck_session_with(
+        &runtime,
+        dir.path(),
+        "blocked",
+        &[("ORBE_TEST_HANG_SLEEPS", "1")],
+    );
+    let started = std::time::Instant::now();
+    let run = runtime.orbe(dir.path(), &["step", "1s", "--session", "blocked"]);
+    assert!(
+        started.elapsed() < Duration::from_secs(15),
+        "the step took {:?}",
+        started.elapsed()
+    );
+    assert_eq!(run.code, 4, "{}{}", run.stdout, run.stderr);
+    assert_stuck_log(&run.stderr, "a step");
+    #[cfg(target_os = "linux")]
+    assert!(
+        fs::read_to_string(crashed_log(&run.stderr))
+            .unwrap()
+            .contains("in which it worked 0.0 s of processor time"),
+        "{}",
+        run.stderr
+    );
+}
+
+/// A stuck engine the machine starved, given a quarter of its processor time, goes on past its
+/// 1 s watch and says why in its log. Once it has worked 1 s of processor time on the slice it
+/// is stuck.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_starved_stuck_step_goes_on_until_it_works_the_limit() {
+    let dir = project("open\n");
+    let runtime = Runtime::new();
+    stuck_session_with(
+        &runtime,
+        dir.path(),
+        "starved",
+        &[("ORBE_TEST_CPU_SHARE", "25")],
+    );
+    let run = runtime.orbe(dir.path(), &["step", "1s", "--session", "starved"]);
+    assert_eq!(run.code, 4, "{}{}", run.stdout, run.stderr);
+    let log = fs::read_to_string(crashed_log(&run.stderr)).unwrap();
+    assert!(
+        log.contains(
+            "session `starved` waits for the processor: a step at t=5ms finished no 1 ms slice in "
+        ),
+        "{log}"
+    );
+    assert!(
+        log.contains("it goes on, and is stuck once it works 1 s of processor time on this slice"),
+        "{log}"
+    );
+    let (quiet, worked) = log
+        .split_once("is stuck: a step at t=5ms finished no 1 ms slice in ")
+        .and_then(|(_, rest)| rest.split_once(" s, in which it worked "))
+        .and_then(|(quiet, rest)| Some((quiet, rest.split_once(" s of processor time")?.0)))
+        .unwrap_or_else(|| panic!("{log}"));
+    assert!(
+        quiet.parse::<f64>().is_ok_and(|quiet| quiet >= 3.0),
+        "past the 1 s watch: {log}"
+    );
+    assert!(
+        worked
+            .parse::<f64>()
+            .is_ok_and(|worked| (1.0..2.0).contains(&worked)),
+        "{log}"
+    );
 }
 
 #[test]
@@ -413,26 +500,47 @@ fn a_slow_scene_that_finishes_its_slices_plays_and_steps() {
     assert_eq!(pause.code, 0, "{}{}", pause.stdout, pause.stderr);
 }
 
-/// A slice that takes 3 s of wall time against a 1 s watch, while the process works almost none
-/// of it, is slow: the session says so once in its log, finishes the step and stays open.
+/// A slice that works 3 s of wall time against a 1 s watch, on a machine that gives the process
+/// a twentieth of it, is starved, not stuck. The session says so once in its log, finishes the
+/// step and stays open.
+#[cfg(target_os = "linux")]
 #[test]
-fn a_slow_slice_is_said_in_the_log_and_never_ends_the_session() {
+fn a_starved_slice_is_said_in_the_log_and_never_ends_the_session() {
     let dir = project("open\n");
     let runtime = Runtime::new();
-    slow_session(&runtime, dir.path(), "starved", "3s", "1s");
+    let open = Run::new(
+        runtime
+            .command(dir.path(), &["open", "--session", "starved"])
+            .env("ORBE_TEST_SLICE_WALL", "3s")
+            .env("ORBE_TEST_STALL", "1s")
+            .env("ORBE_TEST_CPU_SHARE", "5")
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(open.code, 0, "{}{}", open.stdout, open.stderr);
     let step = runtime.orbe(dir.path(), &["step", "2ms", "--session", "starved"]);
     assert_eq!(step.code, 0, "{}{}", step.stdout, step.stderr);
     let log = fs::read_to_string(runtime.sessions().join("starved").join("log")).unwrap();
     assert_eq!(
-        log.matches("session `starved` is slow: a step at t=")
+        log.matches("session `starved` waits for the processor: a step at t=")
             .count(),
         1,
         "once for the step: {log}"
     );
     assert!(log.contains("of processor time; it goes on"), "{log}");
-    assert!(!log.contains("is stuck"), "{log}");
+    assert!(!log.contains("` is stuck: "), "{log}");
     let snapshot = runtime.orbe(dir.path(), &["snapshot", "--session", "starved"]);
     assert_eq!(snapshot.code, 0, "{}{}", snapshot.stdout, snapshot.stderr);
+}
+
+/// A slice that works 3 s against a 1 s watch on an idle machine is stuck, as it always was.
+#[test]
+fn a_slice_that_works_past_the_watch_is_stuck() {
+    let dir = project("open\n");
+    let runtime = Runtime::new();
+    slow_session(&runtime, dir.path(), "worked", "3s", "1s");
+    let step = runtime.orbe(dir.path(), &["step", "2ms", "--session", "worked"]);
+    assert_eq!(step.code, 4, "{}{}", step.stdout, step.stderr);
 }
 
 /// A session process stopped with `SIGSTOP` for three times its watch, inside a `play` tick,

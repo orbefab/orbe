@@ -937,19 +937,20 @@ impl Client {
     }
 
     /// A process that is alive and did not answer within `waited`. A run that finishes no slice
-    /// holds every answer off. The process writes to its log when that run is slow, and ends
-    /// itself when it is stuck, so a process still alive here is slow, and its log says how.
+    /// holds every answer off. The process writes to its log when the machine starves that run,
+    /// and ends itself when it is stuck. So the log says why a process still alive here has not
+    /// answered, when the machine starved it.
     fn no_answer(&self, waited: Duration) -> Refusal {
         let log = self.place.log(&self.name);
         let said = fs::read_to_string(&log).ok().and_then(|text| {
             text.lines().rev().find_map(|line| {
-                line.split_once("` is slow: ")
+                line.split_once("` waits for the processor: ")
                     .map(|(_, why)| why.to_string())
             })
         });
         let message = match said {
             Some(why) => format!(
-                "session `{}` did not answer in {} s, as it is slow: {why}",
+                "session `{}` did not answer in {} s, as it waits for the processor: {why}",
                 self.name,
                 waited.as_secs()
             ),

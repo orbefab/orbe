@@ -107,7 +107,7 @@ orbe expect @led1 lit
 | --- | --- |
 | `ended` | The session reached its 2-hour stop. Reads still work. Run `orbe open` to start again. |
 | `past_stop` | A `step` or an input would end past the stop. The hint names the time left. |
-| `step_timeout` | A `step` ran 30 s of wall time and stayed paused where it got. Run the `orbe step` in the hint. In `orbe test` the limit is 120 s, and that test prints `TIMEOUT`, counted apart from the failures. The error says whether the step was stuck, an orbe bug, or slow on a busy machine. `--step-timeout` raises the limit. |
+| `step_timeout` | A `step` ran 30 s of wall time and stayed paused where it got. Run the `orbe step` in the hint. In `orbe test` the limit is 120 s, and that test prints `TIMEOUT`, counted apart from the failures. `--step-timeout` raises the limit. A step whose last 1 ms slice never finishes ends 2 s past the limit, and the error calls it stuck, an orbe bug. When the machine starved it of processor time, the error says orbe cannot tell stuck from slow, so run the test again on a quieter machine. |
 | `cancelled` | Ctrl-C, or `orbe close`, stopped a `step`. Step again, or `orbe open` after a close. |
 | `faulted` | The engine stopped the session. Fix what the message names and run `orbe open`. |
 | `session_crashed` | The session's process died, with exit code 4. Run `orbe open` again. The message names its `.crashed` log when it left one. |

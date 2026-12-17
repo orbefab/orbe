@@ -708,7 +708,9 @@ fn orbe_with_env(dir: &std::path::Path, args: &[&str], envs: &[(&str, &str)]) ->
         .env_remove("ORBE_TEST_STEP_PROGRESS")
         .env_remove("ORBE_TEST_HANG_AT")
         .env_remove("ORBE_TEST_SLICE_WALL")
-        .env_remove("ORBE_TEST_STALL");
+        .env_remove("ORBE_TEST_STALL")
+        .env_remove("ORBE_TEST_HANG_SLEEPS")
+        .env_remove("ORBE_TEST_CPU_SHARE");
     for (key, value) in envs {
         command.env(key, value);
     }
@@ -907,32 +909,63 @@ fn a_long_test_prints_progress_lines_whose_time_moves_unless_json() {
     assert_eq!(json.json()["ok"], true);
 }
 
-/// A step whose engine works on one slice and never finishes it is stuck: the run ends once it
-/// has worked the stall limit, 1 s here, and says so as a timeout and an orbe bug.
+/// A step whose engine never finishes a slice is stuck once it has run its 1 s limit and the
+/// 2 s grace, whether it works on, or sleeps as a blocked engine does, since no other work
+/// starved it. It says so as a timeout and an orbe bug.
 #[test]
-fn a_test_step_that_stops_finishing_slices_ends_as_stuck() {
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the clock shows the run ends at the limit"
+)]
+fn a_test_step_that_stops_finishing_slices_ends_as_stuck_at_its_limit() {
     let dir = project("open\nstep 100ms\nexpect no diagnostics\n");
-    let stuck = [("ORBE_TEST_HANG_AT", "5ms"), ("ORBE_TEST_STALL", "1s")];
-    let run = orbe_with_env(dir.path(), &["test", "--step-timeout", "60s"], &stuck);
-    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
-    assert!(
-        run.stdout.starts_with(
-            "TIMEOUT tests/a.test:2: step 100ms\n  error[step_timeout]: step is stuck at t=5ms: it worked 1 s of processor time and finished no 1 ms slice, so the run ends here\n"
-        ),
-        "{}",
-        run.stdout
-    );
-    assert!(
-        run.stdout
-            .contains("hint: the engine is stuck inside this step, which is an orbe bug"),
-        "{}",
-        run.stdout
-    );
+    for (hang, worked) in [(None, None), (Some("1"), Some("0.0"))] {
+        let mut envs = vec![("ORBE_TEST_HANG_AT", "5ms")];
+        envs.extend(hang.map(|hang| ("ORBE_TEST_HANG_SLEEPS", hang)));
+        let started = std::time::Instant::now();
+        let run = orbe_with_env(dir.path(), &["test", "--step-timeout", "1s"], &envs);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(8),
+            "{hang:?}: the run took {:?}",
+            started.elapsed()
+        );
+        assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+        let quiet = run
+            .stdout
+            .strip_prefix(
+                "TIMEOUT tests/a.test:2: step 100ms\n  error[step_timeout]: step stopped responding at t=5ms after the 1s wall-time limit. It finished no 1 ms slice in ",
+            )
+            .and_then(|rest| rest.split_once(" s"))
+            .unwrap_or_else(|| panic!("{}", run.stdout))
+            .0;
+        assert!(
+            quiet
+                .parse::<f64>()
+                .is_ok_and(|quiet| (2.9..4.0).contains(&quiet)),
+            "{}",
+            run.stdout
+        );
+        #[cfg(target_os = "linux")]
+        if let Some(worked) = worked {
+            assert!(
+                run.stdout
+                    .contains(&format!("in which it worked {worked} s of processor time")),
+                "{}",
+                run.stdout
+            );
+        }
+        assert!(
+            run.stdout
+                .contains("hint: the engine is stuck inside this step, which is an orbe bug"),
+            "{}",
+            run.stdout
+        );
+    }
 
     let json = orbe_with_env(
         dir.path(),
-        &["test", "--step-timeout", "60s", "--json"],
-        &stuck,
+        &["test", "--step-timeout", "1s", "--json"],
+        &[("ORBE_TEST_HANG_AT", "5ms")],
     );
     assert_eq!(json.code, 1, "{}{}", json.stdout, json.stderr);
     let envelope = json.json();
@@ -944,21 +977,33 @@ fn a_test_step_that_stops_finishing_slices_ends_as_stuck() {
     );
 }
 
-/// A slice that takes 10 s of wall time while the machine gives it almost no processor time is
-/// slow, not stuck. Once the step is past its 1 s limit and the 2 s grace, the run ends as a
-/// timeout that says so, and calls nothing an orbe bug.
+/// A stuck step the machine starved, given a twentieth of its processor time, goes on past its
+/// limit and says why. When the wait for it to work runs out, the run ends as a timeout that
+/// says orbe cannot tell stuck from slow, and calls nothing an orbe bug.
+#[cfg(target_os = "linux")]
 #[test]
-fn a_test_step_starved_past_its_limit_ends_as_slow() {
+fn a_starved_test_step_is_not_called_stuck_or_slow() {
     let dir = project("open\nstep 100ms\nexpect no diagnostics\n");
     let run = orbe_with_env(
         dir.path(),
         &["test", "--step-timeout", "1s"],
-        &[("ORBE_TEST_SLICE_WALL", "10s")],
+        &[
+            ("ORBE_TEST_HANG_AT", "5ms"),
+            ("ORBE_TEST_CPU_SHARE", "5"),
+            ("ORBE_TEST_STALL", "2s"),
+        ],
     );
     assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout.starts_with(
-            "TIMEOUT tests/a.test:2: step 100ms\n  error[step_timeout]: step stopped at t=1ms after the 1s wall-time limit: it is slow, as its last 1 ms slice ran "
+            "TIMEOUT tests/a.test:2: step 100ms\n  error[step_timeout]: step stopped at t=5ms after the 1s wall-time limit. It finished no 1 ms slice in "
+        ),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout.contains(
+            " of processor time, so orbe cannot tell a stuck engine from a starved one\n"
         ),
         "{}",
         run.stdout
@@ -969,6 +1014,38 @@ fn a_test_step_starved_past_its_limit_ends_as_slow() {
         run.stdout
     );
     assert!(!run.stdout.contains("orbe bug"), "{}", run.stdout);
+    assert!(
+        run.stderr
+            .contains("tests/a.test:2: step 100ms: at t=5ms the step finished no 1 ms slice in ")
+            && run.stderr.contains("so orbe waits up to 2 s more"),
+        "{}",
+        run.stderr
+    );
+}
+
+/// A slow slice the machine starved past the step's limit is left to finish, and the step then
+/// stops at its own limit, as one that finishes its slices does.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_starved_slow_slice_ends_at_the_steps_own_limit() {
+    let dir = project("open\nstep 100ms\nexpect no diagnostics\n");
+    let run = orbe_with_env(
+        dir.path(),
+        &["test", "--step-timeout", "1s"],
+        &[("ORBE_TEST_SLICE_WALL", "3s"), ("ORBE_TEST_CPU_SHARE", "5")],
+    );
+    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout
+            .starts_with("TIMEOUT tests/a.test:2 (scene.jsonc): step 100ms\n")
+            && run
+                .stdout
+                .contains(" (asked for 100ms) after the 1s wall-time limit"),
+        "{}",
+        run.stdout
+    );
+    assert!(!run.stdout.contains("orbe bug"), "{}", run.stdout);
+    assert!(!run.stdout.contains("cannot tell"), "{}", run.stdout);
 }
 
 /// `blocks/uno-button-led` with a 10 kohm pull-up from 5V to D6. D6 is the comparator's `AIN0`,
