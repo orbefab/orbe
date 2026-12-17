@@ -78,7 +78,7 @@ pub struct Unsupplied {
 /// 0.3 mV. A walk through chip pins would also reach the CH340's TX source through the 1k into
 /// D0, and call every board supplied.
 ///
-/// The supply pins are the ones a kind's model draws from: `VCC` and `AVCC` on the ATmega328P,
+/// The supply pins are the ones a kind's model draws from, `VCC` and `AVCC` on the ATmega328P
 /// and `VCC`, which joins every power pin, on the ESP32-S3.
 pub fn unsupplied_chips(netlist: &Netlist) -> Vec<Unsupplied> {
     let count = netlist.nets().len();

@@ -11,7 +11,7 @@
 # and on a pull request when scripts/ci-scope.sh prints engine=true. The site
 # build and wrangler suite run on main and nightly, and on a pull request when
 # scripts/ci-scope.sh prints site=true. A pull request that changes only
-# contributor skills, docs (outside the three docs/engine/ files read by Rust
+# contributor skills, docs (outside the two docs/engine/ files read by Rust
 # tests), README.md, AGENTS.md or non-CI .github/ files skips all of those slow
 # jobs; an apps/site/-only pull request skips the engine and viewer jobs while
 # still running the site build and wrangler suite.
