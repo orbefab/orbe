@@ -57,27 +57,16 @@ A clean run does not prove these things.
 ## Values and ratings
 
 - Each value cites the document, its revision, and the table, figure or page in `at`. A fit names the points it went through. A closed form shows its arithmetic in `note`. A value cited without that is impossible to check.
+- A value the sheet does not give is an estimate. Its `source` says what it rests on.
 - A rating is the sheet's absolute maximum, because a warning tells the agent the real part could be damaged. When the sheet has none, the largest load it characterizes may stand in, with `"characterized": true`, and the warning then says so instead of calling it a rating. When the sheet gives neither, the rating is `null`, which means unrated. Never invent a round number, because the warning prints it as the sheet's limit.
 - Read the conditions on a limit. A supply minimum often holds only at a lower clock, and a power maximum only up to some temperature. Use the limit at the part's own clock and range, or say what is left out in `not_simulated`, since the warning fires against the one number you write.
 - A sustained rating's `tau` comes from this part's own sheet, such as its thermal time constant or a test pulse, and never from another part, because the filter stands for how fast this body heats. A rating with no `basis` takes its kind's, and for power that is a 10.2 ms mean made for a load a PWM pin switches. It fits a battery or a thermal sensor no better than a borrowed figure does.
 - Parts that share an engine model, such as two packages of one chip, each hold a copy of its values. Change them together, because a test fails when the copies differ.
+- A part accepts only a warning about its own internal design that no wiring can change, and its card shows it. A module whose vendor rates a supply its inner chip's sheet forbids states the vendor rating on its card and accepts nothing.
 
 ## A simpler part inside a board
 
-Outside is anything firmware, a test or the user can read. That is pins, serial, screens, LEDs, ADC codes, the voltage and current at every header pin, connector and terminal, every reading a part's card lists, and every warning with its kind, part and time. Inside is a board's or module's own parts and nets, which only probing the board itself reaches. Agents act on outside readings, so a stand-in that keeps them changes nothing they rely on.
-
-Inside a board or module, a part may give way to a simpler stand-in, such as a resistor, a fixed drop or a plain trace, or be left out, only when all four hold.
-
-- Every outside reading still matches the full model within the board's ratings, in the Block and in each hard case inside them. The ratings are the supplies, currents and voltages specified for the board and its inputs. Digital readings and each warning's kind, part and time match exactly, and analog readings fall within 0.1%. The hard cases are power from every input the board has, brownout, overload, back-feed and a power cycle. Beyond the ratings a reading may differ when the card names the difference, since nothing specifies the real board there.
-- Any outside job the part does, such as switching, protecting, limiting or timing, is kept, or the card names the case where it is not.
-- Its warnings on an outside fault still fire, or the card says they do not.
-- A `not_simulated` note says in one sentence what stands in for what and which inside reading changes.
-
-Never do it for a part the user places, where an engine shortcut with guards is the only path. Never do it for a part whose job the Block or the user tests, or with a stand-in that changes an outside reading without saying so. An always-on supply switch inside a board may become a plain trace when the four hold. A switch the firmware turns off may not, since switching is its outside job.
-
-Rail capacitors take the same test. One that changes an outside reading, such as hold-up when power is cut or a weak or back-fed rail, stays in.
-
-The PR carries the proof. It compares the outside readings with the full model's in the Block and the hard cases, explains every line `scripts/run-hashes.sh` changes, and measures the speed with `scripts/check-speed.sh`, as the [engine-model skill](../engine-model/SKILL.md#speed) runs them.
+Inside a board or module is detail with no bar. Its header pins, connectors and terminals are held readings. A simpler stand-in inside a board, or a part left out, is not a new model of a part kind, so the model gate in [docs/decisions.md](../../../docs/decisions.md#accuracy-dec-16-2026) does not apply. It keeps every held reading within the bar, and until the bar is set it may move a reading outside the board by at most 0.1%. The card says in one `not_simulated` sentence what stands in for what. The checks that are never skipped, power-on, inrush and a load step on a rail, stay with the board.
 
 ## Text
 
@@ -87,7 +76,7 @@ The PR carries the proof. It compares the outside readings with the full model's
 
 ## Versions, formats and listing
 
-- Once a release tag has published a version, any change to the folder takes a new version, because the site keeps serving the published bytes at that version. So does every part whose `uses` names it, and every Block whose scene places it or a board that holds it. `orbe registry build` fails when a `uses` names a version the tree lacks. `scripts/registry.sh` prints `` `<id>` <version> has other files than v<tag> published at that version `` (or `other dependencies` for a parent or a Block), names the file to raise, and exits 1.
+- Once a release has published a version, any change to the folder takes a new version, because the catalog serves those bytes until it is next rebuilt. So does every part whose `uses` names it, and every Block whose scene places it or a board that holds it. `orbe registry build` fails when a `uses` names a version the tree lacks. `scripts/registry.sh` prints `` `<id>` <version> has other files than v<tag> published at that version `` (or `other dependencies` for a parent or a Block), names the file to raise, and exits 1.
 - Raise `format` only for a key an older orbe cannot read. A part's format sets the oldest orbe that installs that version, so a needless raise keeps users of an older orbe on the version before.
 - A part people pick goes in `PART_SECTION_BY_ID` in `apps/site/src/sections.ts`. `pnpm --filter @orbe/site test` fails on a listed part with no section. A part that only sits inside a board, such as an SMD chip or a 0603 resistor, goes in `unlisted` in `registry.jsonc` instead, so search does not offer a part nobody places alone. Hiding or showing a part needs no new version.
 - Leave `apps/site/pictures` alone. Its keys follow the catalog the release tags publish, and the [release skill](../release/SKILL.md) draws the pictures after the tag.

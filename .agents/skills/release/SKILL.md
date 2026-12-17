@@ -154,6 +154,8 @@ gh release edit vX.Y.Z --draft=true --title "orbe X.Y.Z" --notes-file RELEASE_NO
 
 ## Publish
 
+Ask the maintainer before you publish.
+
 12. Publish the release, then deploy the site, so the live catalog serves the new tag. With a pictures pull request from step 8, merge it, and the push to main deploys the site with the new card pictures. Without one, start the Site workflow on main with deploy on. Watch the Site workflow until it passes.
 
 ```sh

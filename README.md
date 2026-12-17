@@ -1,8 +1,8 @@
 # orbe
 
-A hardware simulator for the AI agent you already use.
+A hardware simulator for maker projects, driven by the AI agent you already use.
 
-orbe runs real firmware on simulated Arduino boards, so your agent can test a circuit before you build it. Your agent drives it from the command line, headless. You can watch the same circuit live in 3D. It works with any agent, on your own subscription. orbe is made by [Orbefab](https://orbefab.com), and its parts and Blocks are at [orbefab.com/orbe](https://orbefab.com/orbe/).
+orbe runs your firmware on simulated Arduino and ESP32-S3 boards, so your agent can test a project's circuit and code before you buy parts or build it. orbe checks your agent's work, so the agent does not grade its own design. Your agent drives it from the command line, headless. You can watch the same circuit live in 3D. It works with any agent, on your own subscription. orbe is made by [Orbefab](https://orbefab.com), and its parts and Blocks are at [orbefab.com/orbe](https://orbefab.com/orbe/).
 
 It runs the Arduino Nano, the Arduino Uno, the ESP32-S3 DevKitC-1 and the Guition JC3636K718 round knob display. `orbe add knob-dial` draws a dial with LVGL on the knob's round screen.
 
