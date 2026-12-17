@@ -4,7 +4,7 @@
 //!
 //! What the gate opens, each with the GitHub milestone it launches in. By that milestone's
 //! release it is launched or deleted.
-//! - part format 14 and scene format 5, which carry a part's `mounts`, `keepouts` and `fit`
+//! - part format 15 and scene format 5, which carry a part's `mounts`, `keepouts` and `fit`
 //!   and a layout's `mount` ([`crate::mechanics`]), and so a Block's folder of its own part,
 //!   which `orbe-registry` takes only with a scene format this build reads. Milestone
 //!   "Release 4. Mechanics".
@@ -17,9 +17,9 @@
 /// Whether this build opens what has not launched.
 pub const OPEN: bool = cfg!(feature = "preview");
 
-/// The part formats a build with the gate open reads: the launched ones and format 14.
+/// The part formats a build with the gate open reads: the launched ones and format 15.
 #[cfg(feature = "preview")]
-pub(crate) const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
+pub(crate) const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 
 /// The scene formats a build with the gate open reads: the launched ones and format 5.
 #[cfg(feature = "preview")]

@@ -2,7 +2,7 @@
 //! `keepouts`, the boxes a case leaves clear, and `fit`, which marks a printed part such as a
 //! case. A scene's layout puts a part on another part's mount or joint with `mount`.
 //!
-//! A part file that writes them takes part format 14, and a scene that mounts takes scene
+//! A part file that writes them takes part format 15, and a scene that mounts takes scene
 //! format 5. Only a build with the preview gate open reads either ([`crate::preview`]).
 
 use crate::diagnostic::{Code, Findings};
@@ -49,7 +49,7 @@ pub(crate) fn in_bound(
 }
 
 /// The oldest part format that writes `mounts`, `keepouts` and `fit`.
-pub(crate) const PART_FORMAT: u32 = 14;
+pub(crate) const PART_FORMAT: u32 = 15;
 /// The oldest scene format whose layout mounts a part with `mount`.
 pub(crate) const SCENE_FORMAT: u32 = 5;
 
@@ -369,15 +369,15 @@ pub(crate) fn decode_mount(
     })
 }
 
-// These tests read part format 14 or scene format 5, which only the preview gate opens.
+// These tests read part format 15 or scene format 5, which only the preview gate opens.
 #[cfg(all(test, feature = "preview"))]
 mod tests {
     use crate::diagnostic::{Code, Diagnostic};
     use crate::project::part_diagnostics;
 
-    /// A part file of format 14 with `fields` beside its other keys.
+    /// A part file of format 15 with `fields` beside its other keys.
     fn part(fields: &str) -> Vec<Diagnostic> {
-        part_at(14, fields)
+        part_at(15, fields)
     }
 
     fn part_at(format: u32, fields: &str) -> Vec<Diagnostic> {
@@ -398,7 +398,7 @@ mod tests {
     /// that is not a part, such as `{}`, is refused.
     #[test]
     fn a_blocks_own_part_reads_as_its_scene_reads_it() {
-        let case = r#"{ "format": 14, "part": "case", "version": "0.1.0", "title": "Case",
+        let case = r#"{ "format": 15, "part": "case", "version": "0.1.0", "title": "Case",
                         "license": "MIT", "fit": "mesh" }"#;
         assert_eq!(
             crate::block_part_findings("clock", "case", case),
@@ -415,7 +415,7 @@ mod tests {
     }
 
     #[test]
-    fn mounts_keepouts_and_fit_read_at_part_format_14() {
+    fn mounts_keepouts_and_fit_read_at_part_format_15() {
         let found = part(
             r#""mounts": { "h1": { "at": [-66, -13, 4.14], "rotate": [180, 0, 0], "hole": 3.0 } },
                "keepouts": { "jumpers": { "box": [[64.77, -6.35, 6.68], [67.31, 6.35, 24.68]] } },
@@ -425,7 +425,7 @@ mod tests {
     }
 
     #[test]
-    fn each_field_needs_part_format_14() {
+    fn each_field_needs_part_format_15() {
         for (field, written) in [
             ("mounts", r#""mounts": { "h1": { "at": [0, 0, 0] } }"#),
             (
@@ -434,15 +434,15 @@ mod tests {
             ),
             ("fit", r#""fit": "mesh""#),
         ] {
-            let found = part_at(13, written);
+            let found = part_at(14, written);
             assert_eq!(
                 one(&found),
                 (
                     Code::Syntax,
-                    format!("`{field}` needs part format 14; this file is format 13").as_str()
+                    format!("`{field}` needs part format 15; this file is format 14").as_str()
                 )
             );
-            assert_eq!(found[0].hint, "set \"format\": 14 in this part file");
+            assert_eq!(found[0].hint, "set \"format\": 15 in this part file");
         }
     }
 

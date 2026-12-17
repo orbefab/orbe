@@ -43,9 +43,10 @@ const SCENE_KEYS: &[&str] = &[
 /// `detent_knob` model. Format 10 is format 9 plus `mate`. Format 11 is format 10 plus a
 /// continuous joint that follows a param the part hands to a child. Format 12 is format 11 plus
 /// the `dc_motor` and `st7789` models. Format 13 is format 12 plus the `bme280` and `sh1106`
-/// models. `scripts/registry.sh` reads this line from each release tag.
+/// models. Format 14 is format 13 plus the `estimate` source, a value the sheet does not give.
+/// `scripts/registry.sh` reads this line from each release tag.
 #[cfg(not(feature = "preview"))]
-pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
 /// Part `format` values this binary reads, with the preview gate open.
 #[cfg(feature = "preview")]
 pub const PART_FORMATS: &[u32] = crate::preview::PART_FORMATS;
@@ -67,6 +68,8 @@ const HANDED_JOINT_FORMAT: u32 = 11;
 const MOTOR_FORMAT: u32 = 12;
 /// The oldest part format that has the `bme280` and `sh1106` models.
 const BME280_FORMAT: u32 = 13;
+/// The oldest part format whose values take the `estimate` source.
+const ESTIMATE_FORMAT: u32 = 14;
 /// The oldest part format whose file params take `"as": "blob"`.
 const BLOB_FORMAT: u32 = 2;
 /// The oldest part format whose `ws2812` has `DOUT`, and whose readings take `"of": "rgb"`.
@@ -388,7 +391,7 @@ pub(crate) struct MateDecl {
 impl Part {
     /// The id the part's model and anchors files are named by, and whether those files are
     /// only beside the part file. A part read by id is named by that id, and a store may hold
-    /// its files. A part read by path at part format 14 is named by its file's `part`.
+    /// its files. A part read by path at part format 15 is named by its file's `part`.
     pub(crate) fn model_id(&self) -> (&str, bool) {
         match &self.mech.model {
             Some(id) => (id, true),
@@ -3760,10 +3763,20 @@ fn basis_gate(node: &Node, kind: &str, format: u32, out: &mut Findings) {
     }
 }
 
-fn check_sources(node: &Node, pointer: &str, out: &mut Findings) {
+fn check_sources(node: &Node, pointer: &str, format: u32, out: &mut Findings) {
     if let Some(props) = node.props() {
         if node.get("value").is_some() && node.get("unit").is_some() {
             match node.get("source") {
+                Some(source) if format < ESTIMATE_FORMAT && source.get("estimate").is_some() => {
+                    out.push(
+                        Code::Syntax,
+                        source.span,
+                        format!(
+                            "the `estimate` source needs part format {ESTIMATE_FORMAT}; this file is format {format}"
+                        ),
+                        format!("set \"format\": {ESTIMATE_FORMAT} in this part file"),
+                    );
+                }
                 Some(source) => shape::check(source, &shape::Shape::Source, Some("source"), out),
                 None => {
                     let field = dotted(pointer);
@@ -3777,11 +3790,11 @@ fn check_sources(node: &Node, pointer: &str, out: &mut Findings) {
             }
         }
         for prop in props {
-            check_sources(&prop.value, &format!("{pointer}/{}", prop.key), out);
+            check_sources(&prop.value, &format!("{pointer}/{}", prop.key), format, out);
         }
     } else if let Some(items) = node.items() {
         for (index, item) in items.iter().enumerate() {
-            check_sources(item, &format!("{pointer}/{index}"), out);
+            check_sources(item, &format!("{pointer}/{index}"), format, out);
         }
     }
 }
@@ -4082,7 +4095,7 @@ fn decode_body(
     } else {
         engine_pins
     };
-    check_sources(node, "", out);
+    check_sources(node, "", format, out);
     let map = node.get("pins").and_then(Node::props).unwrap_or_default();
     for entry in map {
         if before_dout && entry.key == "DOUT" {

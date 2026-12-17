@@ -33,6 +33,10 @@ pub struct Card {
     pub real: Real,
     pub pins: Vec<Pin>,
     pub params: Vec<Param>,
+    /// Each value of the part's engine model outside its ratings, such as `inductance`, with
+    /// its source. Empty on a card read from a registry record, which carries none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<CardValue>,
     pub ratings: Vec<Rating>,
     pub not_simulated: Vec<NotSimulated>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -204,6 +208,44 @@ pub struct Choice {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub tint: Option<String>,
+}
+
+/// One value of a part's engine model, by its dotted path in the model, such as
+/// `rail.dropout_voltage`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CardValue {
+    pub name: String,
+    pub value: f64,
+    pub unit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Value>,
+}
+
+/// Whether `source` is an estimate, a value the sheet does not give: `{ "estimate": ... }`.
+pub fn is_estimate(source: Option<&Value>) -> bool {
+    source.is_some_and(|source| source.get("estimate").is_some())
+}
+
+/// What a value or a rating rests on, in one line: `estimate: <note>`, `closed form: <note>`,
+/// `<doc>, <at>, <basis>` for a datasheet, or `set by the scene`.
+pub fn source_text(source: Option<&Value>) -> String {
+    let Some(source) = source else {
+        return "no source".into();
+    };
+    if source.as_str() == Some("user") {
+        return "set by the scene".into();
+    }
+    if let Some(note) = source["estimate"]["note"].as_str() {
+        return format!("estimate: {note}");
+    }
+    if let Some(note) = source["closed_form"]["note"].as_str() {
+        return format!("closed form: {note}");
+    }
+    let sheet = &source["datasheet"];
+    match (sheet["doc"].as_str(), sheet["at"].as_str(), sheet["basis"].as_str()) {
+        (Some(doc), Some(at), Some(basis)) => format!("{doc}, {at}, {basis}"),
+        _ => source.to_string(),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -725,6 +767,7 @@ fn build<'a>(
             .iter()
             .filter_map(|prop| param(tree, &prop.key, tree_of))
             .collect(),
+        values: model_values(tree),
         ratings,
         not_simulated: gaps(tree),
         docs: docs(tree),
@@ -1064,6 +1107,48 @@ fn shared_ratings<'a>(
         found = Some(child_ratings);
     }
     found.unwrap_or_default()
+}
+
+/// Each `{ "value", "unit", "source" }` in the part's `model` outside `ratings`, by its dotted
+/// path, in file order. A model of several bodies names each value after its body.
+fn model_values(tree: &Node) -> Vec<CardValue> {
+    fn walk(node: &Node, path: &str, out: &mut Vec<CardValue>) {
+        if let (Some(value), Some(unit), Some(source)) = (
+            node.get("value").and_then(Node::number),
+            node.get("unit").and_then(Node::str),
+            node.get("source"),
+        ) {
+            out.push(CardValue {
+                name: path.to_string(),
+                value,
+                unit: unit.to_string(),
+                source: Some(source.to_value()),
+            });
+            return;
+        }
+        if let Some(props) = node.props() {
+            for prop in props {
+                if matches!(prop.key.as_str(), "ratings" | "pins" | "source") {
+                    continue;
+                }
+                let inner = if path.is_empty() {
+                    prop.key.clone()
+                } else {
+                    format!("{path}.{}", prop.key)
+                };
+                walk(&prop.value, &inner, out);
+            }
+        } else if let Some(items) = node.items() {
+            for (index, item) in items.iter().enumerate() {
+                walk(item, &format!("{path}.{index}"), out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(model) = tree.get("model") {
+        walk(model, "", &mut out);
+    }
+    out
 }
 
 fn own_ratings(tree: &Node) -> Vec<Rating> {

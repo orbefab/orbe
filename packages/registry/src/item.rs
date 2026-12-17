@@ -263,6 +263,7 @@ impl From<Card> for Item {
             real,
             pins,
             params,
+            values: _,
             ratings,
             not_simulated,
             docs,
