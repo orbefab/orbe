@@ -14,7 +14,7 @@
 {
   "format": 7,
   "part": "uno-board",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "title": "Uno R3 compatible board",
   "summary": "Uno R3 compatible: ATmega328P at 16 MHz, CH340G USB-serial driving D0 through 1k. D13 drives led_l, so its pull-up reads low. SDA/SCL join A4/A5, IOREF joins 5V, sw_reset grounds RESET.",
   "tags": ["board", "microcontroller", "avr", "atmega328p", "usb", "ch340g", "arduino", "uno", "r3"],
@@ -35,7 +35,7 @@
     "ams1117-sot223": "0.2.3", "atmega328p-dip28": "0.2.5", "barrel-jack-dc21": "0.2.4", "capacitor-0603": "0.2.0",
     "capacitor-electrolytic-smd": "0.2.3", "ch340g": "0.2.4", "crystal-hc49us": "0.2.1", "diode-cd1206": "0.2.1",
     "diode-m7-sma": "0.2.2", "dip-socket-28": "0.2.0", "led-0805": "0.2.3", "lp2985-sot23-5": "0.2.3",
-    "pin-header-2x3": "0.2.0", "pmos-fdn340p-sot23": "0.2.4", "ptc-fuse-1812": "0.2.1", "resistor-0603": "0.2.0",
+    "pin-header-2x3": "0.2.0", "pmos-fdn340p-sot23": "0.2.5", "ptc-fuse-1812": "0.2.1", "resistor-0603": "0.2.0",
     "socket-strip-1x10": "0.2.0", "socket-strip-1x6": "0.2.0", "socket-strip-1x8": "0.2.1",
     "tactile-switch-ts42": "0.2.1", "usb-b-socket": "0.3.0",
   },

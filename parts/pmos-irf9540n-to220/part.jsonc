@@ -1,7 +1,7 @@
 {
   "format": 7,
   "part": "pmos-irf9540n-to220",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "title": "P-channel MOSFET, IRF9540N (TO-220)",
   "summary": "100 V, 23 A P-channel power MOSFET in TO-220. It is not logic-level: it turns fully on with the gate 10 V below the source.",
   "tags": ["transistor", "mosfet", "pmos", "switch", "power", "through-hole"],
@@ -137,10 +137,6 @@
     {
       "what": "temperature",
       "why": "A real IRF9540N changes with temperature, and the simulated one keeps its 25 C fit."
-    },
-    {
-      "what": "edges driven hard from a pin",
-      "why": "With no coil or other transistor on its circuit, it switches at once, without the edge's shape and heat, until a slow or weak drive, a fault or a near rating."
     }
   ]
 }
