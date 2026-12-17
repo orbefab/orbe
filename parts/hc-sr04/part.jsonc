@@ -3,7 +3,7 @@
 // (20 °C dry air), clamping below 2 cm and holding for 38 ms when the target is past 4 m.
 // Set `@<ref>.distance` in a scene, test, `orbe set`, or the viewer's Inputs card.
 {
-  "format": 8,
+  "format": 14,
   "part": "hc-sr04",
   "version": "0.1.1",
   "title": "HC-SR04 ultrasonic distance sensor",
@@ -28,14 +28,14 @@
     "kind": "hc_sr04",
     "pins": { "VCC": "VCC", "TRIG": "TRIG", "ECHO": "ECHO", "GND": "GND" },
     "output": {
-      "high_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "ElecFreaks p. 1 and Cytron V1.0 p. 7 state a 5 V TTL push-pull ECHO output with no VOH drop specified; rail-to-rail CMOS output stage." } } },
-      "high_resistance": { "value": 100.0, "unit": "ohm", "source": { "closed_form": { "note": "Neither datasheet gives ECHO drive resistance; 100 ohm is a standard CMOS MCU GPIO stage that matches resistive 5 V to 3.3 V dividers and limits a shorted pin near 50 mA at 5 V." } } },
-      "low_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "Rail-to-rail CMOS output stage; no VOL offset specified on the HC-SR04 datasheets." } } },
-      "low_resistance": { "value": 100.0, "unit": "ohm", "source": { "closed_form": { "note": "Symmetric with high_resistance; 100 ohm CMOS MCU GPIO sink resistance." } } },
+      "high_drop": { "value": 0.0, "unit": "V", "source": { "estimate": { "note": "ElecFreaks p. 1 and Cytron V1.0 p. 7 state a 5 V TTL push-pull ECHO output with no VOH drop specified; rail-to-rail CMOS output stage." } } },
+      "high_resistance": { "value": 100.0, "unit": "ohm", "source": { "estimate": { "note": "Neither datasheet gives ECHO drive resistance; 100 ohm is a standard CMOS MCU GPIO stage that matches resistive 5 V to 3.3 V dividers and limits a shorted pin near 50 mA at 5 V." } } },
+      "low_drop": { "value": 0.0, "unit": "V", "source": { "estimate": { "note": "Rail-to-rail CMOS output stage; no VOL offset specified on the HC-SR04 datasheets." } } },
+      "low_resistance": { "value": 100.0, "unit": "ohm", "source": { "estimate": { "note": "Symmetric with high_resistance; 100 ohm CMOS MCU GPIO sink resistance." } } },
     },
     "input_threshold": {
-      "low": { "value": 0.8, "unit": "V", "source": { "closed_form": { "note": "ElecFreaks p. 1 specifies a 10 us TTL pulse on TRIG; standard 5 V TTL VIL maximum is 0.8 V." } } },
-      "high": { "value": 2.0, "unit": "V", "source": { "closed_form": { "note": "ElecFreaks p. 1 specifies a 10 us TTL pulse on TRIG; standard 5 V TTL VIH minimum is 2.0 V." } } },
+      "low": { "value": 0.8, "unit": "V", "source": { "estimate": { "note": "ElecFreaks p. 1 specifies a 10 us TTL pulse on TRIG; standard 5 V TTL VIL maximum is 0.8 V." } } },
+      "high": { "value": 2.0, "unit": "V", "source": { "estimate": { "note": "ElecFreaks p. 1 specifies a 10 us TTL pulse on TRIG; standard 5 V TTL VIH minimum is 2.0 V." } } },
     },
     "ratings": {
       "supply_min": { "value": 4.5, "unit": "V", "source": { "datasheet": { "doc": "Cytron HC-SR04 User's Manual V1.0 (May 2013)", "at": "§4.0 Product Specification and Limitations, p. 6, Operating Voltage 4.50 V min", "basis": "min" } } },

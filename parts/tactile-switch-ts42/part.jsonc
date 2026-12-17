@@ -2,7 +2,7 @@
 // packages/engine/tests/circuits/atmega-board-button/netlist.json, part `sw_reset`. No sheet for the part
 // number was found, so each value here is a guess with a note that says so.
 {
-  "format": 1, "part": "tactile-switch-ts42", "version": "0.2.1", "title": "Push button, TS42, 5 pads", "license": "MIT OR Apache-2.0",
+  "format": 14, "part": "tactile-switch-ts42", "version": "0.2.1", "title": "Push button, TS42, 5 pads", "license": "MIT OR Apache-2.0",
   "summary": "Surface-mount tact switch with five pads. Leads 1-2 are one contact and leads 3-4 the other. Pressing joins the pairs. Lead 5 is the center pad.",
   "tags": ["switch", "button", "tactile", "smd"],
   "docs": { "TS42031-160R-TR-7260": null },
@@ -14,15 +14,15 @@
   },
   "model": {
     "kind": "switch",
-    "on_resistance": { "value": 0.1, "unit": "ohm", "source": { "closed_form": { "note": "A guess. The schematic names TS42031-160R-TR-7260. No sheet for that part number was found. The closed model is 0.1 ohm, a 100 milliohm contact." } } },
-    "off_resistance": { "value": 100000000.0, "unit": "ohm", "source": { "closed_form": { "note": "A guess. The schematic names TS42031-160R-TR-7260. No sheet for that part number was found. The open model is 1e8 ohm, a 100 megohm insulation." } } },
+    "on_resistance": { "value": 0.1, "unit": "ohm", "source": { "estimate": { "note": "A guess. The schematic names TS42031-160R-TR-7260. No sheet for that part number was found. The closed model is 0.1 ohm, a 100 milliohm contact." } } },
+    "off_resistance": { "value": 100000000.0, "unit": "ohm", "source": { "estimate": { "note": "A guess. The schematic names TS42031-160R-TR-7260. No sheet for that part number was found. The open model is 1e8 ohm, a 100 megohm insulation." } } },
     "initial": "open",
     "events": [],
     "bounce": null,
   },
   "controls": { "press": { "input": "contact", "joint": "plunger" } },
   "joints": {
-    "plunger": { "node": "button", "slide": [0, 0, -1], "range": { "value": 0.2, "unit": "mm", "source": { "closed_form": { "note": "A guess. No sheet for TS42031-160R-TR-7260 was found, so the travel is 0.2 mm until one is." } } } },
+    "plunger": { "node": "button", "slide": [0, 0, -1], "range": { "value": 0.2, "unit": "mm", "source": { "estimate": { "note": "A guess. No sheet for TS42031-160R-TR-7260 was found, so the travel is 0.2 mm until one is." } } } },
   },
   "not_simulated": [{ "what": "fifth pad", "pins": ["tab"], "why": "What the real switch's fifth pad connects to is unknown, so the simulation leaves it unconnected." }],
 }

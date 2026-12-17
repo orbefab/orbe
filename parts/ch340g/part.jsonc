@@ -1,5 +1,5 @@
 {
-  "format": 7, "part": "ch340g", "version": "0.2.4", "listed": false, "title": "CH340G USB to serial, SOIC-16", "license": "MIT OR Apache-2.0",
+  "format": 14, "part": "ch340g", "version": "0.2.4", "listed": false, "title": "CH340G USB to serial, SOIC-16", "license": "MIT OR Apache-2.0",
   "summary": "WCH CH340G USB-to-serial bridge in SOIC-16. V3 holds about 3.3 V while VCC is up. The dot marks lead 1.",
   "tags": ["usb", "uart", "bridge", "soic"],
   "docs": {
@@ -19,8 +19,8 @@
       "kind": "voltage_source",
       "voltage": {
         "kind": "serial",
-        "mark": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "A mark is the chip's own VCC, 0 V above it. Its sheet is not cited." } } },
-        "space": { "value": -5.0, "unit": "V", "source": { "closed_form": { "note": "A space is ground, 5 V under VCC on a 5 V rail. The board gives no events, so no space is sent. Its sheet is not cited." } } },
+        "mark": { "value": 0.0, "unit": "V", "source": { "estimate": { "note": "A mark is the chip's own VCC, 0 V above it. Its sheet is not cited." } } },
+        "space": { "value": -5.0, "unit": "V", "source": { "estimate": { "note": "A space is ground, 5 V under VCC on a 5 V rail. The board gives no events, so no space is sent. Its sheet is not cited." } } },
         "events": [],
       },
       "series_resistance": { "value": 300.0, "unit": "ohm", "source": { "datasheet": { "doc": "WCH CH340 datasheet, version 3D", "at": "page 8, section 6.2 5V Electrical Parameters (TA = 25 C, VCC = 5 V): VOH minimum is VCC - 0.6 V at 2 mA output current; 0.6 V / 2 mA = 300 ohm. The sheet gives no typical curve; low-side VOL is 0.5 V max at 6 mA (83.3 ohm)", "basis": "min" } } },
@@ -30,7 +30,7 @@
       "kind": "voltage_source",
       "voltage": {
         "kind": "steps",
-        "initial": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "DTR idles high at the chip's own VCC, 0 V above it. Its sheet is not cited." } } },
+        "initial": { "value": 0.0, "unit": "V", "source": { "estimate": { "note": "DTR idles high at the chip's own VCC, 0 V above it. Its sheet is not cited." } } },
         "events": [],
       },
       "series_resistance": { "value": 300.0, "unit": "ohm", "source": { "datasheet": { "doc": "WCH CH340 datasheet, version 3D", "at": "page 8, section 6.2 5V Electrical Parameters (TA = 25 C, VCC = 5 V): VOH minimum is VCC - 0.6 V at 2 mA output current; 0.6 V / 2 mA = 300 ohm. The sheet gives no typical curve; low-side VOL is 0.5 V max at 6 mA (83.3 ohm)", "basis": "min" } } },
@@ -40,15 +40,15 @@
     "rail": {
       "kind": "linear_regulator",
       "output_voltage": { "value": 3.3, "unit": "V", "source": { "datasheet": { "doc": "WCH CH340 datasheet, version 3D", "at": "Section 5.1 names a 3.3 V supply as the voltage that connects V3 to VCC, and the pin table says the same. The sheet states no V3 output voltage. 3.3 V is that supply.", "basis": "nominal" } } },
-      "line_regulation": { "value": 0, "unit": "1", "source": { "closed_form": { "note": "The sheet states no line regulation. 0 holds the output still while VCC is up." } } },
-      "output_resistance": { "value": 1, "unit": "ohm", "source": { "closed_form": { "note": "A guess. The sheet states no output resistance. 1 ohm keeps a light load near 3.3 V. DigiKey's 2025 note of the PTSolns measurement read about 0.01 V of drop at about 28 mA, which is under 1 ohm." } } },
-      "dropout_voltage": { "value": 0.7, "unit": "V", "source": { "closed_form": { "note": "4.0 V, the section 6.2 minimum VCC when V3 is not tied to VCC, minus 3.3 V. The sheet states no dropout. This still holds the output at that minimum." } } },
-      "dropout_resistance": { "value": 1, "unit": "ohm", "source": { "closed_form": { "note": "A guess. The sheet states no dropout resistance. 1 ohm keeps the field positive." } } },
-      "current_limit": { "value": 0.0348, "unit": "A", "source": { "closed_form": { "note": "30 mA external headroom at V3 (the top of DigiKey's 20 to 30 mA range) plus the 4.8 mA internal 3.3 V domain load (40% of 12 mA ICC at 5 V, WCH CH340 v1D section 6.2), so a 30 mA external load stays inside the clamp." } } },
+      "line_regulation": { "value": 0, "unit": "1", "source": { "estimate": { "note": "The sheet states no line regulation. 0 holds the output still while VCC is up." } } },
+      "output_resistance": { "value": 1, "unit": "ohm", "source": { "estimate": { "note": "A guess. The sheet states no output resistance. 1 ohm keeps a light load near 3.3 V. DigiKey's 2025 note of the PTSolns measurement read about 0.01 V of drop at about 28 mA, which is under 1 ohm." } } },
+      "dropout_voltage": { "value": 0.7, "unit": "V", "source": { "estimate": { "note": "4.0 V, the section 6.2 minimum VCC when V3 is not tied to VCC, minus 3.3 V. The sheet states no dropout. This still holds the output at that minimum." } } },
+      "dropout_resistance": { "value": 1, "unit": "ohm", "source": { "estimate": { "note": "A guess. The sheet states no dropout resistance. 1 ohm keeps the field positive." } } },
+      "current_limit": { "value": 0.0348, "unit": "A", "source": { "estimate": { "note": "30 mA external headroom at V3 (the top of DigiKey's 20 to 30 mA range) plus the 4.8 mA internal 3.3 V domain load (40% of 12 mA ICC at 5 V, WCH CH340 v1D section 6.2), so a 30 mA external load stays inside the clamp." } } },
       "quiescent_current": { "value": 0, "unit": "A", "source": { "closed_form": { "note": "The supply and core resistors already draw the sheet's typical 12 mA working current from VCC, so this regulator adds none." } } },
-      "ground_current_ratio": { "value": 0, "unit": "1", "source": { "closed_form": { "note": "The supply and core resistors already draw the sheet's typical 12 mA working current from VCC, so this regulator adds none." } } },
+      "ground_current_ratio": { "value": 0, "unit": "1", "source": { "estimate": { "note": "The supply and core resistors already draw the sheet's typical 12 mA working current from VCC, so this regulator adds none." } } },
       "ratings": {
-        "current": { "value": 0.0348, "unit": "A", "basis": "peak", "source": { "closed_form": { "note": "The sheet states no V3 output current. DigiKey, Non-compliant use of the CH340 V3 pin, 2025, reckons about 20 to 30 mA external load and measured about 28 mA still near 3.3 V with VCC at 5 V on a CH340C, which that note treats like the CH340G. Adding the 4.8 mA internal 3.3 V domain load (40% of 12 mA ICC at 5 V, WCH CH340 v1D section 6.2) gives 30 mA + 4.8 mA = 34.8 mA total pass current." } } },
+        "current": { "value": 0.0348, "unit": "A", "basis": "peak", "source": { "estimate": { "note": "The sheet states no V3 output current. DigiKey, Non-compliant use of the CH340 V3 pin, 2025, reckons about 20 to 30 mA external load and measured about 28 mA still near 3.3 V with VCC at 5 V on a CH340C, which that note treats like the CH340G. Adding the 4.8 mA internal 3.3 V domain load (40% of 12 mA ICC at 5 V, WCH CH340 v1D section 6.2) gives 30 mA + 4.8 mA = 34.8 mA total pass current." } } },
         "power": null,
         "input_voltage": { "value": 5.3, "unit": "V", "source": { "datasheet": { "doc": "WCH CH340 datasheet, version 3D", "at": "Section 6.2, VCC maximum when V3 is not connected to VCC. The table's maximum of the 5 V operating range, not an absolute maximum the sheet does not state.", "basis": "max" } } },
       },
@@ -59,13 +59,13 @@
     // core's current from VCC, so total VCC current at 5 V stays 12 mA.
     "supply": {
       "kind": "resistor",
-      "resistance": { "value": 694.44, "unit": "ohm", "source": { "closed_form": { "note": "WCH CH340 datasheet (the first), English, version 1D, page 4, 6.2 Electrical parameter, TA = 25 C, VCC = 5 V: ICC 12 mA typical, with all current parameters 40% at 3.3 V. Taking that 40% (4.8 mA) as the V3 node's share is an inference, since the sheet gives no split. Remaining VCC draw is 12 mA - 4.8 mA = 7.2 mA; 5 V / 7.2 mA = 694.44 ohm." } } },
+      "resistance": { "value": 694.44, "unit": "ohm", "source": { "estimate": { "note": "WCH CH340 datasheet (the first), English, version 1D, page 4, 6.2 Electrical parameter, TA = 25 C, VCC = 5 V: ICC 12 mA typical, with all current parameters 40% at 3.3 V. Taking that 40% (4.8 mA) as the V3 node's share is an inference, since the sheet gives no split. Remaining VCC draw is 12 mA - 4.8 mA = 7.2 mA; 5 V / 7.2 mA = 694.44 ohm." } } },
       "ratings": { "power": null },
       "pins": { "a": "VCC", "b": "GND" },
     },
     "core": {
       "kind": "resistor",
-      "resistance": { "value": 687.5, "unit": "ohm", "source": { "closed_form": { "note": "WCH CH340 datasheet (the first), English, version 1D, page 4, 6.2 Electrical parameter, TA = 25 C: ICC is 12 mA typical at 5 V and all current parameters are multiplied by 40% at 3.3 V. The sheet gives no split between VCC and V3, so this takes that 40% (4.8 mA) as the draw of the internal 3.3 V power node V3, an inference; 3.3 V / 4.8 mA = 687.5 ohm." } } },
+      "resistance": { "value": 687.5, "unit": "ohm", "source": { "estimate": { "note": "WCH CH340 datasheet (the first), English, version 1D, page 4, 6.2 Electrical parameter, TA = 25 C: ICC is 12 mA typical at 5 V and all current parameters are multiplied by 40% at 3.3 V. The sheet gives no split between VCC and V3, so this takes that 40% (4.8 mA) as the draw of the internal 3.3 V power node V3, an inference; 3.3 V / 4.8 mA = 687.5 ohm." } } },
       "ratings": { "power": null },
       "pins": { "a": "V3", "b": "GND" },
     },

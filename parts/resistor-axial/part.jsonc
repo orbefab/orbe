@@ -1,5 +1,5 @@
 {
-  "format": 5,
+  "format": 14,
   "part": "resistor-axial",
   "version": "0.2.2",
   "title": "Resistor, 1/4 W axial",
@@ -21,7 +21,7 @@
       "power": {
         "value": 0.25,
         "unit": "W",
-        "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "closed_form": { "note": "The sheet's overloads are pass-or-fail tests, not a pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } },
+        "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet's overloads are pass-or-fail tests, not a pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } },
         "source": { "datasheet": { "doc": "Yageo CFR-25", "at": "Product specification, September 27, 2023, V.2, Table 1, CFR-25 Power Rating at 70 °C, 1/4 W", "basis": "absolute_max" } },
       },
     },

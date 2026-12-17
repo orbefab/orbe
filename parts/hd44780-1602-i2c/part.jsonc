@@ -2,7 +2,7 @@
 // backpack. The model runs the PCF8574 8-bit port (P0 RS, P1 RW, P2 E, P3 backlight, P4..P7 D4..D7)
 // driving the HD44780U in 4-bit mode per Hitachi ADE-207-272.
 {
-  "format": 7,
+  "format": 14,
   "part": "hd44780-1602-i2c",
   "version": "0.1.3",
   "title": "Character LCD panel, 16 x 2, HD44780 + PCF8574 I2C",
@@ -84,7 +84,7 @@
       "backlight_current": {
         "value": 0.02,
         "unit": "A",
-        "source": { "closed_form": { "note": "typical 1602A white LED backlight draw at 5 V through the 100 ohm board resistor" } },
+        "source": { "estimate": { "note": "typical 1602A white LED backlight draw at 5 V through the 100 ohm board resistor" } },
       },
       "holds_above": {
         "value": 2.7,

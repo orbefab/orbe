@@ -1,5 +1,5 @@
 {
-  "format": 5,
+  "format": 14,
   "part": "lm7805-to220",
   "version": "0.2.2",
   "title": "LM7805 5 V regulator, TO-220",
@@ -50,7 +50,7 @@
       "value": 1.999,
       "unit": "V",
       "source": {
-        "closed_form": {
+        "estimate": {
           "note": "2 V typical dropout at IO = 1 A and TJ = 25 C, minus 0.001 ohm times 1 A, so the drop is 2 V at that current. Section 6.6 of TI SNOSBT0L states that one current. Figure 11 defines the drop as the input-to-output gap when the output has fallen 100 mV, and at 25 C the 1 A curve sits near 2 V."
         }
       }
@@ -59,7 +59,7 @@
       "value": 0.001,
       "unit": "ohm",
       "source": {
-        "closed_form": {
+        "estimate": {
           "note": "0.001 ohm, so the drop stays 2 V at 1 A and the resistance stays positive. The sheet states dropout at that one current. Figure 11 shows a smaller drop at a lighter current, and that slope was not read."
         }
       }
@@ -90,7 +90,7 @@
       "value": 0,
       "unit": "1",
       "source": {
-        "closed_form": {
+        "estimate": {
           "note": "The section 6.6 quiescent-current row has no 25 C load term, so the model holds the ground current at 4.6 mA while the input is up. The 0.5 mA typical change from 5 mA to 1 A is over 0 C to 125 C, not a 25 C slope."
         }
       }
@@ -111,7 +111,7 @@
       "power": {
         "value": 1.8518518518518519,
         "unit": "W",
-        "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "closed_form": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } },
+        "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } },
         "source": {
           "closed_form": {
             "note": "(125 C - 25 C) / 54 C/W. 125 C is the LM7805 operating junction maximum, and the absolute-maximum note gives the TO-220 (NDE) junction-to-ambient thermal resistance as 54 C/W. Shutdown is above 150 C. The thermal table's 23.9 C/W is a board figure. This rating is the bare part, so a breadboard warns before the 1.5 A current rating does."

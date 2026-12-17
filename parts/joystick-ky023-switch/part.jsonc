@@ -1,6 +1,6 @@
 // Unlisted center-push tactile switch and thumbstick cap inside joystick-ky023.
 {
-  "format": 1,
+  "format": 14,
   "part": "joystick-ky023-switch",
   "version": "0.1.2",
   "title": "KY-023 push switch and thumbstick cap (internal)",
@@ -27,7 +27,7 @@
       "value": 0.1,
       "unit": "ohm",
       "source": {
-        "closed_form": {
+        "estimate": {
           "note": "Joy-IT COM-KY023JM publishes no contact resistance for the integrated tactile switch; 100 mohm closed matches a standard tactile switch contact.",
         },
       },
@@ -36,7 +36,7 @@
       "value": 1e8,
       "unit": "ohm",
       "source": {
-        "closed_form": {
+        "estimate": {
           "note": "Joy-IT COM-KY023JM publishes no insulation resistance for the integrated tactile switch; 100 Mohm open matches a standard tactile switch.",
         },
       },
@@ -54,7 +54,7 @@
         "value": 0.5,
         "unit": "mm",
         "source": {
-          "closed_form": {
+          "estimate": {
             "note": "Joy-IT COM-KY023JM publishes no button travel; 0.5 mm matches a typical PS2-style thumbstick click.",
           },
         },

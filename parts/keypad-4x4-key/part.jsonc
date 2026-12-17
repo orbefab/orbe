@@ -2,7 +2,7 @@
 // Electrical limits from Parallax #27899 v1.2 (24 VDC, 30 mA), Adafruit 3844 (<100 ohm contact),
 // and Handson Technology 4x4 Matrix Membrane Keypad Data Specs (100 Mohm insulation, <= 5 ms bounce).
 {
-  "format": 7,
+  "format": 14,
   "part": "keypad-4x4-key",
   "version": "0.1.1",
   "title": "4x4 membrane keypad key (internal)",
@@ -93,7 +93,7 @@
         "value": 0.3,
         "unit": "mm",
         "source": {
-          "closed_form": {
+          "estimate": {
             "note": "Typical tactile membrane dome travel (0.3 mm); none of the cited sheets prints key travel.",
           },
         },

@@ -12,7 +12,7 @@
 // quotes their notices, and the LICENSE files beside them are those texts.
 // The part's other files stay MIT OR Apache-2.0.
 {
-  "format": 9,
+  "format": 14,
   "part": "esp32s3-qfn56",
   "version": "0.2.6",
   "title": "ESP32-S3, QFN-56",
@@ -96,8 +96,8 @@
       }
     },
     "ratings": {
-      "pin_current": { "value": 0.04, "unit": "A", "characterized": true, "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "closed_form": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-4, DC Characteristics (3.3 V, 25 C), p. 65: IOH 40 mA typical at VOH >= 2.64 V with PAD_DRIVER = 3, the largest pin load the sheet characterizes; Table 5-1 gives no per-pin maximum", "basis": "typical" } } },
-      "supply_current": { "value": 1.5, "unit": "A", "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "closed_form": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-1, Absolute Maximum Ratings, p. 64: Cumulative IO output current, 1500 mA; VCC and GND carry it here with the chip's own draw", "basis": "absolute_max" } } },
+      "pin_current": { "value": 0.04, "unit": "A", "characterized": true, "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-4, DC Characteristics (3.3 V, 25 C), p. 65: IOH 40 mA typical at VOH >= 2.64 V with PAD_DRIVER = 3, the largest pin load the sheet characterizes; Table 5-1 gives no per-pin maximum", "basis": "typical" } } },
+      "supply_current": { "value": 1.5, "unit": "A", "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-1, Absolute Maximum Ratings, p. 64: Cumulative IO output current, 1500 mA; VCC and GND carry it here with the chip's own draw", "basis": "absolute_max" } } },
       "rail_margin": { "value": 0.3, "unit": "V", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-4, DC Characteristics (3.3 V, 25 C), p. 65: VIH max VDD + 0.3 V and VIL min -0.3 V (footnote 1: VDD is the power pin of a respective power domain, VDD3P3_RTC, VDD3P3_CPU or VDD_SPI, joined into VCC here); Table 5-1 also gives -0.3 V min on input power pins", "basis": "absolute_max" } } },
       "supply_voltage": { "value": 3.6, "unit": "V", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-1, Absolute Maximum Ratings, p. 64: Input power pins, Allowed input voltage, -0.3 V to 3.6 V", "basis": "absolute_max" } } },
       "supply_min": { "value": 3.0, "unit": "V", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-2, Recommended Operating Conditions, p. 64: VDD3P3, VDD3P3_RTC, VDD3P3_CPU, VDDA minimum 3.0 V", "basis": "min" } } }

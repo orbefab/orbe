@@ -8,7 +8,7 @@
 // brings its own series resistor. V0 is the far end of the controller's bias ladder, which
 // holds an open V0 at VDD, so the glass stays blank until V0 is brought down toward VSS.
 {
-  "format": 6,
+  "format": 14,
   "part": "lcd1602",
   "version": "0.1.1",
   "title": "LCD display module, 16 x 2 blue, HD44780, parallel",
@@ -40,7 +40,7 @@
       "resistance": {
         "value": 10000,
         "unit": "ohm",
-        "source": { "closed_form": { "note": "stands in for the bias ladder from VDD to V0, the five equal resistors of Hitachi HD44780U Figure 21 (p. 37), whose value neither sheet gives" } },
+        "source": { "estimate": { "note": "stands in for the bias ladder from VDD to V0, the five equal resistors of Hitachi HD44780U Figure 21 (p. 37), whose value neither sheet gives" } },
       },
     },
   },

@@ -1,5 +1,5 @@
 {
-  "format": 7,
+  "format": 14,
   "part": "sk68xxmini-hs",
   "version": "0.2.5",
   "title": "SK68XXMINI-HS addressable RGB LED",
@@ -76,17 +76,17 @@
       "value": 3.0,
       "unit": "V",
       "source": {
-        "closed_form": {
+        "estimate": {
           "note": "SPC / SK68XX MINI-HS Rev. 04 section 8 lists VDD +3.7 V to +5.5 V and states no under-voltage floor, while ESP32-S3-DevKitC-1 ties this LED to its 3.3 V regulator (SGM2212-3.3, 3.267 V minimum). 3.0 V sits below that rail so the board LED lights while an unpowered or collapsed supply stays off."
         }
       }
     },
     "dout": {
       "output": {
-        "high_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "The sheet gives no DOUT output voltage. DOUT drives the next LED's DIN, which draws no current in the engine, so a high sits at VDD" } } },
-        "high_resistance": { "value": 100.0, "unit": "ohm", "source": { "closed_form": { "note": "The sheet gives no DOUT drive strength. DIN draws no current, so the level DOUT sets does not depend on this value. 100 ohm keeps a DOUT shorted to GND at 50 mA at 5 V" } } },
-        "low_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "The sheet gives no DOUT output voltage. DOUT drives the next LED's DIN, which draws no current in the engine, so a low sits at GND" } } },
-        "low_resistance": { "value": 100.0, "unit": "ohm", "source": { "closed_form": { "note": "The sheet gives no DOUT drive strength. DIN draws no current, so the level DOUT sets does not depend on this value. 100 ohm keeps a DOUT shorted to VDD at 50 mA at 5 V" } } }
+        "high_drop": { "value": 0.0, "unit": "V", "source": { "estimate": { "note": "The sheet gives no DOUT output voltage. DOUT drives the next LED's DIN, which draws no current in the engine, so a high sits at VDD" } } },
+        "high_resistance": { "value": 100.0, "unit": "ohm", "source": { "estimate": { "note": "The sheet gives no DOUT drive strength. DIN draws no current, so the level DOUT sets does not depend on this value. 100 ohm keeps a DOUT shorted to GND at 50 mA at 5 V" } } },
+        "low_drop": { "value": 0.0, "unit": "V", "source": { "estimate": { "note": "The sheet gives no DOUT output voltage. DOUT drives the next LED's DIN, which draws no current in the engine, so a low sits at GND" } } },
+        "low_resistance": { "value": 100.0, "unit": "ohm", "source": { "estimate": { "note": "The sheet gives no DOUT drive strength. DIN draws no current, so the level DOUT sets does not depend on this value. 100 ohm keeps a DOUT shorted to VDD at 50 mA at 5 V" } } }
       },
       "delay": {
         "value": 500000,

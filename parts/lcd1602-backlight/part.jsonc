@@ -3,7 +3,7 @@
 // current of 20 mA typical and 40 mA maximum, and no curve. The fit keeps the curve shape of
 // the Kingbright L-934QWC-D white LED and moves it to pass 4.2 V at 20 mA.
 {
-  "format": 6,
+  "format": 14,
   "part": "lcd1602-backlight",
   "version": "0.1.1",
   "title": "LED backlight, 16 x 2 character LCD",
@@ -26,7 +26,7 @@
     "saturation_current": {
       "value": 5.041e-14,
       "unit": "A",
-      "source": { "closed_form": { "note": "Vishay LCD-016N002B p. 1, LED forward voltage 4.2 V typical at the edge LED's 20 mA typical, on the curve shape of the Kingbright L-934QWC-D white fit (emission coefficient 5.534, series resistance 20.14 ohm) at kT/q for 298.15 K" } },
+      "source": { "estimate": { "note": "Vishay LCD-016N002B p. 1, LED forward voltage 4.2 V typical at the edge LED's 20 mA typical, on the curve shape of the Kingbright L-934QWC-D white fit (emission coefficient 5.534, series resistance 20.14 ohm) at kT/q for 298.15 K" } },
     },
     "emission_coefficient": {
       "value": 5.534,
@@ -42,13 +42,13 @@
       "current": {
         "value": 0.04,
         "unit": "A",
-        "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "closed_form": { "note": "The sheet gives no pulse rating, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } },
+        "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } },
         "source": { "datasheet": { "doc": "Vishay LCD-016N002B, Document Number 37295", "at": "p. 1, Electrical Characteristics, LED forward current, edge, 40 mA maximum at 25 C", "basis": "max" } },
       },
       "power": {
         "value": 0.184,
         "unit": "W",
-        "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "closed_form": { "note": "The sheet gives no pulse rating, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } },
+        "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } },
         "source": { "closed_form": { "note": "Vishay LCD-016N002B p. 1 rates no dissipation. This is its 40 mA maximum edge forward current at its 4.6 V maximum forward voltage, the most the sheet's own limits allow." } },
       },
     },

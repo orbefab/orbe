@@ -1,6 +1,6 @@
 // Unlisted 10 kohm linear axis potentiometer inside joystick-ky023.
 {
-  "format": 7,
+  "format": 14,
   "part": "joystick-ky023-pot",
   "version": "0.1.2",
   "title": "KY-023 axis potentiometer, 10 kohm (internal)",
@@ -27,7 +27,7 @@
       "value": 10000,
       "unit": "ohm",
       "source": {
-        "closed_form": {
+        "estimate": {
           "note": "Standard 10 kohm (B103) linear potentiometer used on KY-023 dual-axis thumbstick modules; Joy-IT COM-KY023JM datasheet specifies ratiometric analog output from 0 V to VCC without printing the track ohms.",
         },
       },
