@@ -38,8 +38,8 @@
     },
     "composition": {
       "children": 6,
-      "lowest_node": "c_bulk/(unnamed)",
-      "z_mm": 0.905,
+      "lowest_node": "pcb",
+      "z_mm": 2.54,
       "draw_calls": 32
     }
   }
