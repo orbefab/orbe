@@ -3273,12 +3273,11 @@ impl Soc {
                     || after.ledc != before.ledc
                     || after.mcpwm != before.mcpwm
                     || after.i2c != before.i2c
-                    || after.aes != before.aes
-                    || self.ledc.has_output()
-                    || self.mcpwm.has_output();
-            } else if systimer {
-                self.rearmed |= self.ledc.has_output() || self.mcpwm.has_output();
+                    || after.aes != before.aes;
             }
+            // Outside the comparison, so a release build, which skips it for USB and SYSTIMER
+            // stores, rearms exactly as a debug build does.
+            self.rearmed |= self.ledc.has_output() || self.mcpwm.has_output();
             self.rearmed |= self.usb.next_event(now) != usb_due;
             return Ok(());
         }

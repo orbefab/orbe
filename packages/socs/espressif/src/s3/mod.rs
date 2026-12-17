@@ -2630,6 +2630,29 @@ mod tests {
         );
     }
 
+    /// A USB Serial/JTAG store while LEDC has output waiting rearms the run, as a SYSTIMER store
+    /// does, in a release build as in a debug one. A release build once skipped the rearm for a
+    /// USB store alone, so `Serial.print` beside a PWM pin ran differently there.
+    #[test]
+    fn a_usb_store_rearms_the_run_while_ledc_output_waits() {
+        let setup = [ledc_on(3), duty(2).to_vec()].concat();
+        let mut chip = Program::new(&[]).raw(&LOOP).chip();
+        for &(addr, value) in &setup {
+            chip.soc
+                .bus()
+                .store(Cycle(0), addr, Width::Word, value)
+                .unwrap();
+        }
+        chip.soc.ledc.settle(c(10), chip.soc.clock.source.apb());
+        assert!(chip.soc.ledc.has_output());
+        chip.soc.rearmed = false;
+        chip.soc
+            .bus()
+            .store(Cycle(10), USB_SERIAL_JTAG, Width::Word, u32::from(b'h'))
+            .unwrap();
+        assert!(chip.soc.rearmed, "a USB store rearmed the run");
+    }
+
     /// A load from a block the model does not simulate ends the run at the load, where one
     /// from a block it runs is listed and reads 0.
     #[test]
