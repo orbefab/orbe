@@ -39,7 +39,9 @@ function maxDate(dates: readonly (string | undefined)[]): string | undefined {
 }
 
 /** Last release-tag date (UTC YYYY-MM-DD) each published Block or listed part's directory tree
- * changed, across release tags v0.2.0 and later. Works in shallow checkouts that fetched tags. */
+ * changed, across release tags v0.2.0 and later. A Block or part no tag holds yet ships in the next
+ * release, so it takes the date of the commit the site is built from. Works in shallow checkouts
+ * that fetched tags. */
 export function releaseLastmod(repo: string, catalog: SitemapCatalog): Record<string, string> {
   const git = (args: readonly string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" });
   let tagLines: string[];
@@ -77,17 +79,19 @@ export function releaseLastmod(repo: string, catalog: SitemapCatalog): Record<st
     }
   }
 
+  if (tags.length === 0) return {};
+  const head = new Date(Number(git(["log", "-1", "--format=%ct", "HEAD"]).trim()) * 1000).toISOString().slice(0, 10);
   const lastmod: Record<string, string> = {};
   const blockDates: (string | undefined)[] = [];
   for (const { record } of catalog.blocks) {
-    const date = dirDates.get(`blocks/${record.name}`);
+    const date = dirDates.get(`blocks/${record.name}`) ?? head;
     if (date !== undefined) lastmod[at.block(record.name)] = date;
     blockDates.push(date);
   }
   const partDates: (string | undefined)[] = [];
   for (const item of catalog.parts) {
     if (item.listed === false) continue;
-    const date = dirDates.get(`parts/${item.record.name}`);
+    const date = dirDates.get(`parts/${item.record.name}`) ?? head;
     if (date !== undefined) lastmod[at.part(item.record.name)] = date;
     partDates.push(date);
   }

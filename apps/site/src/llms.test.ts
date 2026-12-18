@@ -184,7 +184,7 @@ describe("discoveryPaths, sitemapXml and llms output", () => {
     expect(full).toContain("### Get orbe\n\nURL: https://orbefab.com/orbe/\n\n" + HOME_DESCRIPTION);
   });
 
-  it("derives sitemap lastmod dates from release tags and omits unlisted parts", () => {
+  it("derives sitemap lastmod dates from release tags, dates a part no tag holds by the commit, and omits unlisted parts", () => {
     withTempRepo((repo, git) => {
       writeRepoFile(repo, "blocks/nano-button-led/block.jsonc", '{"version":"0.1.0"}\n');
       writeRepoFile(repo, "parts/led-5mm/part.jsonc", '{"version":"0.1.0"}\n');
@@ -200,21 +200,28 @@ describe("discoveryPaths, sitemapXml and llms output", () => {
       git(["commit", "-q", "-m", "v0.2.1"], "2026-06-01T23:30:00-06:00");
       git(["tag", "-a", "v0.2.1", "-m", "v0.2.1"], "2026-06-01T23:30:00-06:00");
 
+      // A part no tag holds yet ships in the next release, dated by the commit the site is built from.
+      writeRepoFile(repo, "parts/bme280/part.jsonc", '{"version":"0.1.0"}\n');
+      git(["add", "."]);
+      git(["commit", "-q", "-m", "bme280"], "2026-06-20T10:00:00Z");
+
       const dates = releaseLastmod(repo, {
         blocks: [blockItem("nano-button-led", "Button and LED on a Nano")],
         parts: [
           partItem("led-5mm", "5 mm LED"),
           partItem("resistor-220", "Resistor 220 ohm"),
           partItem("led-0603", "0603 LED", undefined, false),
+          partItem("bme280", "BME280"),
         ],
       });
       expect(dates).toEqual({
-        "/orbe/": "2026-06-02",
+        "/orbe/": "2026-06-20",
         "/orbe/blocks/": "2026-05-10",
-        "/orbe/parts/": "2026-06-02",
+        "/orbe/parts/": "2026-06-20",
         "/orbe/blocks/nano-button-led/": "2026-05-10",
         "/orbe/parts/led-5mm/": "2026-06-02",
         "/orbe/parts/resistor-220/": "2026-05-10",
+        "/orbe/parts/bme280/": "2026-06-20",
       });
       expect(dates["/orbe/parts/led-0603/"]).toBeUndefined();
     });

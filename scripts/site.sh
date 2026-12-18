@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Builds the site into apps/site/dist from this commit. scripts/registry.sh writes the registry
-# the next release would serve, this commit's parts and Blocks on the records the site stores,
-# scripts/wasm.sh builds orbe-wasm, and the AVR runtime's source archive comes from the blob
+# Builds the site into apps/site/dist from this commit. scripts/registry.sh writes this commit's
+# parts and Blocks on the records the site stores, published at this commit's orbe version, so
+# the pages and this commit's orbe read one catalog. scripts/wasm.sh builds orbe-wasm, and the AVR runtime's source archive comes from the blob
 # cache. All three go to .scratch/site, and `vite build` in apps/site renders every page from
 # them. ORBE_SITE_CATALOG names a registry folder to render instead, as the Site workflow does
 # with the catalog it deploys. Needs what scripts/wasm.sh needs, Node 24, pnpm and
@@ -68,7 +68,8 @@ if [[ -n ${ORBE_SITE_CATALOG:-} ]]; then
   fi
   cp -R "$ORBE_SITE_CATALOG" "$scratch/registry"
 else
-  scripts/registry.sh "$target/debug/orbe" "$scratch/registry"
+  version=$("$target/debug/orbe" --version)
+  scripts/registry.sh --version "${version#orbe }" "$target/debug/orbe" "$scratch/registry"
 fi
 scripts/wasm.sh "$scratch/wasm"
 pnpm --filter @orbe/site build
