@@ -1,7 +1,7 @@
 //! The parts a scene places, with each value the scene writes. A page lists them. It reads no
 //! firmware and builds no netlist: a file param is the path as written.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::Serialize;
@@ -99,6 +99,42 @@ pub fn scene_parts(files: &Files, scene: &Path) -> Result<Vec<ScenePart>, Vec<Di
     } else {
         Err(diagnostics)
     }
+}
+
+/// The values a maker buys each scene part by, by its name in the scene: each value the scene
+/// writes on a param the part requires, such as a resistor's resistance or an LED's colour. A
+/// file, such as firmware, and a live input are not bought by.
+pub(crate) fn bought_by(project: &Project<'_>) -> BTreeMap<String, Vec<WrittenValue>> {
+    let mut found = BTreeMap::new();
+    for (index, instance) in project.scene.comp.parts.iter().enumerate() {
+        let Some(&part_index) = project.types.get(&(Owner::Scene, index)) else {
+            continue;
+        };
+        let mut values = Vec::new();
+        for prop in &instance.params {
+            let Some(decl) = effective(project, part_index, &prop.key) else {
+                continue;
+            };
+            if decl.default.is_some()
+                || decl.live.is_some()
+                || matches!(decl.kind, ParamKind::File(_) | ParamKind::Through)
+            {
+                continue;
+            }
+            if let Ok(Some(value)) = written(
+                project,
+                part_index,
+                &instance.name,
+                &prop.key,
+                &prop.value,
+                prop.key_span,
+            ) {
+                values.push(value);
+            }
+        }
+        found.insert(instance.name.clone(), values);
+    }
+    found
 }
 
 /// The param `name` as the part declares it. A param the part only passes through is the param

@@ -7,7 +7,7 @@
 {
   "format": 8,
   "part": "hc-sr501",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "HC-SR501 PIR motion sensor module",
   "summary": "PIR motion sensor module, 4.5 to 20 V. OUT goes to 3.3 V on motion, holds for the delay, then blocks 2.5 s. Warms up 60 s after power-up.",
   "tags": ["hc-sr501", "pir", "motion", "presence", "infrared", "passive-infrared", "biss0001", "sensor", "module", "digital"],
@@ -17,6 +17,9 @@
     "BISS0001 Micro Power PIR Motion Detector IC": "https://www.makerguides.com/wp-content/uploads/2019/07/BISS0001-Datasheet.pdf",
   },
   "real": { "generic": true, "maker": null, "number": "HC-SR501", "datasheet": "HC-SR501 PIR Motion Detector product description" },
+  "buy": [
+    { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/hc-sr501-pir-motion-sensing-module/", "checked": "2026-12-17" }
+  ],
   "pins": { "VCC": [1], "OUT": [2], "GND": [3] },
   "params": {
     "motion": { "bool": true, "default": false, "sets": "/motion", "live": true },

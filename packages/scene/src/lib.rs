@@ -31,6 +31,7 @@ mod project;
 mod published;
 mod reuse;
 mod shape;
+mod sheet;
 mod source;
 mod summary;
 mod syntax;
@@ -69,6 +70,10 @@ pub use project::{
     project_root, scene_root, shell_word,
 };
 pub use published::is_published;
+pub use sheet::{
+    BenchNote, BenchPart, Feed, Place, Placed, Sheet, SheetFile, SheetPart, SheetWire, Supply,
+    sheet,
+};
 pub use syntax::read_value;
 /// The SI value of `text` in `unit`, using the grammar a scene param uses: `220`, `10k`,
 /// `10kohm`, `4.7 kΩ`, `3.3V`. `unit` is the part file's unit, such as `V`, `ohm` or `1`.

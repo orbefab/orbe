@@ -47,9 +47,12 @@
     "DXF_ESP32-S3-DevKitC-1_V1.1_20220429": "https://dl.espressif.com/dl/schematics/esp_idf/DXF_ESP32-S3-DevKitC-1_V1.1_20220429.pdf"
   },
   "real": { "maker": "Espressif", "number": "ESP32-S3-DevKitC-1-N16R8", "datasheet": "ESP32-S3-DevKitC-1 v1.1 User Guide" },
+  "buy": [
+    { "seller": "Zaitronics", "url": "https://zaitronics.com.au/products/esp32-s3-devkitc-1-n16r8", "checked": "2026-12-17" }
+  ],
   "uses": {
     "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.3", "esp32s3-wroom-1-n16r8": "0.2.8",
-    "lesd5d5-sod523": "0.2.2", "npn-l8050-sot23": "0.2.5", "pin-header-1x22": "0.2.0",
+    "lesd5d5-sod523": "0.2.2", "npn-l8050-sot23": "0.2.5", "pin-header-1x22": "0.2.1",
     "resistor-0603": "0.2.0", "sgm2212-sot223": "0.2.4", "sk68xxmini-hs": "0.2.6",
     "tactile-switch-ntc013": "0.2.2", "usb-micro-b": "0.3.0"
   },

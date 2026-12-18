@@ -117,7 +117,13 @@ fn a_passive_a_chip_and_a_board_keep_only_what_their_files_say() {
             .iter()
             .any(|param| param.name == "firmware" && param.required)
     );
-    assert!(chip.buy.is_none());
+    let buy = chip.buy.unwrap();
+    assert_eq!(buy.len(), 1);
+    assert_eq!(buy[0].seller, "LCSC");
+    assert_eq!(
+        buy[0].url,
+        "https://www.lcsc.com/product-detail/C33901.html"
+    );
 
     let board = card(&parts_dir(), "nano-board").unwrap();
     assert!(board.description.is_some());
@@ -130,7 +136,9 @@ fn a_passive_a_chip_and_a_board_keep_only_what_their_files_say() {
     let docs = board.docs.unwrap();
     assert!(docs.iter().any(|doc| doc.url.is_some()));
     assert!(board.pins.iter().any(|pin| pin.refs.is_some()));
-    assert!(board.buy.is_none());
+    let buy = board.buy.unwrap();
+    assert_eq!(buy.len(), 1);
+    assert_eq!(buy[0].seller, "ProtoSupplies");
 }
 
 /// A part folder whose `part.jsonc` places each of `children` once and uses them.

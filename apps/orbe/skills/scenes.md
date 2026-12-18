@@ -104,7 +104,7 @@ breadboard.jsonc: ok, 7 scene parts, expanding to 23 engine parts, 36 nets, grou
 
 An LED wired to a pin with no series resistor draws far past its rating and pulls the pin's level down. `orbe lint` warns `scene.led_no_resistor` first.
 
-A USB cable's host supply is rated 500 mA peak, and a load past that warns on the cable's host source. A wire from 5V to GND is `net.short`.
+A USB cable's host supply is rated 500 mA peak, and a load past that warns on the cable's host source. `orbe get @usb.i` reads the current the cable gives, which is negative while it supplies. A wire from 5V to GND is `net.short`.
 
 An LED's `brightness` is its average current over the last 20 ms, or since t = 0 when the session is younger. `orbe part` prints the current each state needs. `step` lists a new state once it has held 2 ms, and `step --until` stops where the average crosses. Right after that, `i` is the full current and `brightness` still lags. `step 20ms` fills the window. Under PWM, `brightness` reads the duty. A value near a threshold can read either state.
 

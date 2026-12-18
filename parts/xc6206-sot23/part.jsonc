@@ -7,6 +7,9 @@
   "tags": ["regulator", "ldo", "sot-23", "power", "662k"],
   "docs": { "Torex XC6206 ETR0305_004b": "https://media.githubusercontent.com/media/eiten/EWS/main/doc/datasheets/XC6206P332MR-G.pdf" },
   "real": { "maker": "Torex", "number": "XC6206P332MR", "datasheet": "Torex XC6206 ETR0305_004b" },
+  "buy": [
+    { "seller": "LCSC", "url": "https://www.lcsc.com/product-detail/C5446.html", "checked": "2026-12-17" }
+  ],
   "pins": { "VSS": [1], "VOUT": [2], "VIN": [3] },
   "model": {
     "kind": "linear_regulator",

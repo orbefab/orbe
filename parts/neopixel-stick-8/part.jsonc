@@ -25,7 +25,7 @@
   "buy": [
     { "seller": "Adafruit", "url": "https://www.adafruit.com/product/1426", "checked": "2026-11-22" },
   ],
-  "uses": { "pin-header-1x3": "0.1.0", "sk68xxmini-hs": "0.2.6" },
+  "uses": { "pin-header-1x3": "0.1.1", "sk68xxmini-hs": "0.2.6" },
   "parts": {
     "j": { "type": "pin-header-1x3" },
     "px1": { "type": "sk68xxmini-hs" },

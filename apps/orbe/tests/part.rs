@@ -130,12 +130,26 @@ fn a_part_prints_where_to_buy_it_and_a_part_without_buy_says_none() {
         ])
     );
 
-    let (code, stdout, stderr) = orbe(&["part", "atmega328p-dip28"]);
+    // A chip that only sits inside a board is never bought alone.
+    let (code, stdout, stderr) = orbe(&["part", "atmega328p-tqfp32"]);
     assert_eq!(code, 0, "{stderr}");
     assert!(stdout.contains("\nbuy\n  none\n"), "{stdout}");
-    let (code, stdout, stderr) = orbe(&["part", "atmega328p-dip28", "--json"]);
+    let (code, stdout, stderr) = orbe(&["part", "atmega328p-tqfp32", "--json"]);
     assert_eq!(code, 0, "{stderr}");
     assert!(card_json(&stdout).get("buy").is_none());
+}
+
+/// A cable reads the quantities of the one source inside it, so its card names them.
+#[test]
+fn a_cable_card_names_its_quantities() {
+    let (code, stdout, stderr) = orbe(&["part", "usb-cable-micro-b"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(
+        stdout.contains(
+            "\nread with `orbe get`, with <name> the part's name in your scene: `@<name>.i`, `@<name>.v`, `@<name>.p`, `@<name>.<pin>` for each pin above\n"
+        ),
+        "{stdout}"
+    );
 }
 
 #[test]
@@ -185,7 +199,7 @@ fn a_chip_prints_its_summary_categories_and_datasheet_url() {
         "{stdout}"
     );
     assert!(
-        !stdout.contains("https://"),
+        !stdout.contains("ww1.microchip.com"),
         "doc links stay in --json:\n{stdout}"
     );
     assert!(

@@ -11,6 +11,9 @@
     "Kingbright L-934ID, Spec No DSAA4904, Rev V.12A": "https://static.rapidonline.com/pdf/55-0798.pdf",
   },
   "real": { "maker": "Kingbright", "number": "L-934ID", "datasheet": "Kingbright L-934ID, Spec No DSAA4904, Rev V.12A" },
+  "buy": [
+    { "seller": "Rapid Electronics", "url": "https://www.rapidonline.com/kingbright-l-934id-3mm-led-red-diffused-20mcd-55-0798", "checked": "2026-12-17" }
+  ],
   "pins": { "anode": [1], "cathode": [2] },
   "model": {
     "kind": "led",

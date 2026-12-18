@@ -3,7 +3,7 @@
 {
   "format": 6,
   "part": "buzzer-12mm",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "title": "12 mm magnetic buzzer",
   "summary": "Externally driven 12 mm magnetic buzzer, Same Sky CEM-1203(42), for 3 V to 5 V. It plays the driving note, and hz reads 0 about 17 ms after it stops.",
   "tags": ["buzzer", "sound", "speaker", "beeper", "alarm", "transducer", "passive", "through-hole", "tone"],
@@ -12,6 +12,9 @@
     "Same Sky CEM-1203(42), rev 1.05, 2025-01-29": "https://www.sameskydevices.com/product/resource/cem-1203-42-.pdf",
   },
   "real": { "maker": "Same Sky", "number": "CEM-1203(42)", "datasheet": "Same Sky CEM-1203(42), rev 1.05, 2025-01-29" },
+  "buy": [
+    { "seller": "LCSC", "url": "https://www.lcsc.com/product-detail/C3812098.html", "checked": "2026-12-17" }
+  ],
   "pins": { "+": [1], "-": [2] },
   "model": {
     "kind": "resistor",
