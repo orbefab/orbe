@@ -281,3 +281,177 @@ fn a_built_record_a_client_would_refuse_is_not_published() {
         );
     }
 }
+
+/// A part file named `name` at `version`, with `pins`, `params` and `model` as written.
+fn part(name: &str, version: &str, pins: &str, params: &str, model: &str) -> String {
+    format!(
+        r#"{{ "format": 1, "part": "{name}", "version": "{version}", "title": "{name}", "license": "MIT", "pins": {pins}, "params": {params}, "model": {model} }}"#
+    )
+}
+
+const TWO_PINS: &str = r#"{ "pos": [1], "neg": [2] }"#;
+
+const ESR: &str =
+    r#"{ "value": 1.0, "unit": "ohm", "source": { "estimate": { "note": "a guess" } } }"#;
+
+const REVERSE: &str =
+    r#"{ "value": 5.0, "unit": "V", "source": { "estimate": { "note": "a guess" } } }"#;
+
+/// A source whose model is `extra` on top of a 5 V voltage source.
+fn source_model(extra: &str) -> String {
+    format!(
+        r#"{{ "kind": "voltage_source", "pins": {{ "p": "pos", "n": "neg" }}, "voltage": {{ "value": 5.0, "unit": "V", "source": {{ "estimate": {{ "note": "a guess" }} }} }}{extra} }}"#
+    )
+}
+
+/// A capacitor with an ESR, a reverse voltage rating and a param that sets its ESR.
+fn esr_cap() -> String {
+    part(
+        "cap",
+        "1.0.0",
+        TWO_PINS,
+        r#"{ "esr": { "unit": "ohm", "default": "1", "min_exclusive": 0, "sets": "/series_resistance" } }"#,
+        &format!(
+            r#"{{ "kind": "capacitor", "pins": {{ "a": "pos", "b": "neg" }}, "capacitance": {{ "value": 1e-6, "unit": "F", "source": {{ "estimate": {{ "note": "a guess" }} }} }}, "initial": {{ "value": 0.0, "unit": "V", "source": {{ "estimate": {{ "note": "a guess" }} }} }}, "series_resistance": {ESR}, "ratings": {{ "reverse_voltage": {REVERSE} }} }}"#
+        ),
+    )
+}
+
+/// The `orbe` release 0.14.0 gives `name`@`version` of `after`, published onto release 0.13.0 of
+/// `before`.
+fn orbe_after(
+    before: &[(&str, String)],
+    after: &[(&str, String)],
+    name: &str,
+    version: &str,
+) -> String {
+    let files = |list: &[(&str, String)]| -> Vec<(String, String)> {
+        list.iter()
+            .map(|(id, text)| (format!("parts/{id}/part.jsonc"), text.clone()))
+            .collect()
+    };
+    let build_of = |list: &[(&str, String)]| {
+        let files = files(list);
+        let refs: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(p, t)| (p.as_str(), t.as_str()))
+            .collect();
+        let src = source(common::MANIFEST, &refs);
+        built(src.path())
+    };
+    let stored = read_output(publish(None, &build_of(before), "0.13.0").unwrap()).unwrap();
+    let merged = publish(Some(&stored), &build_of(after), "0.14.0").unwrap();
+    row(&merged, name, version)["orbe"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// A model key one kind has does not make it one every kind has. A voltage source that gains
+/// the ESR a stored capacitor has needs the release, and so does one engine part of a model
+/// with several.
+#[test]
+fn a_model_key_is_new_on_a_kind_that_never_had_it() {
+    let src =
+        |version: &str, extra: &str| part("src", version, TWO_PINS, "{}", &source_model(extra));
+    let esr = format!(r#", "series_resistance": {ESR}"#);
+    let before = [("cap", esr_cap()), ("src", src("1.0.0", ""))];
+    let after = [("cap", esr_cap()), ("src", src("1.1.0", &esr))];
+    assert_eq!(orbe_after(&before, &after, "src", "1.1.0"), "0.14.0");
+
+    // A model with a capacitor and a source: the source body gains the capacitor body's ESR.
+    let pair = |version: &str, extra: &str| {
+        let cap = esr_cap();
+        let cap: serde_json::Value = serde_json::from_str(&cap).unwrap();
+        part(
+            "pair",
+            version,
+            r#"{ "pos": [1], "neg": [2], "pos2": [3], "neg2": [4] }"#,
+            "{}",
+            &format!(
+                r#"{{ "one": {}, "two": {} }}"#,
+                cap["model"],
+                source_model(extra)
+                    .replace("\"pos\"", "\"pos2\"")
+                    .replace("\"neg\"", "\"neg2\""),
+            ),
+        )
+    };
+    let before = [("pair", pair("1.0.0", ""))];
+    let after = [("pair", pair("1.1.0", &esr))];
+    assert_eq!(orbe_after(&before, &after, "pair", "1.1.0"), "0.14.0");
+}
+
+/// A rating one kind has is new on a kind that never had it.
+#[test]
+fn a_rating_is_new_on_a_kind_that_never_had_it() {
+    let diode = |version: &str, ratings: &str| {
+        part(
+            "diode",
+            version,
+            TWO_PINS,
+            "{}",
+            &format!(
+                r#"{{ "kind": "diode", "pins": {{ "anode": "pos", "cathode": "neg" }}, "saturation_current": {{ "value": 1e-12, "unit": "A", "source": {{ "estimate": {{ "note": "a guess" }} }} }}, "emission_coefficient": {{ "value": 1.8, "unit": "1", "source": {{ "estimate": {{ "note": "a guess" }} }} }}, "series_resistance": {ESR}{ratings} }}"#
+            ),
+        )
+    };
+    let reverse = format!(
+        r#", "ratings": {{ "current": null, "power": null, "reverse_voltage": {REVERSE} }}"#
+    );
+    let current = r#", "ratings": { "current": null, "power": null }"#;
+    let before = [("cap", esr_cap()), ("diode", diode("1.0.0", current))];
+    let after = [("cap", esr_cap()), ("diode", diode("1.1.0", &reverse))];
+    assert_eq!(orbe_after(&before, &after, "diode", "1.1.0"), "0.14.0");
+}
+
+/// A param that sets an engine field no stored record of that kind sets needs the release,
+/// even when a part of another kind sets a field of that name.
+#[test]
+fn a_param_that_sets_a_new_field_needs_the_release() {
+    let src = |version: &str, params: &str, extra: &str| {
+        part("src", version, TWO_PINS, params, &source_model(extra))
+    };
+    let volts = r#"{ "volts": { "unit": "V", "default": "5", "sets": "/voltage" } }"#;
+    let both = r#"{ "volts": { "unit": "V", "default": "5", "sets": "/voltage" }, "esr": { "unit": "ohm", "default": "1", "min_exclusive": 0, "sets": "/series_resistance" } }"#;
+    let esr = format!(r#", "series_resistance": {ESR}"#);
+    // The stored source already has the ESR key, so only the param's target is new.
+    let before = [("cap", esr_cap()), ("src", src("1.0.0", volts, &esr))];
+    let after = [("cap", esr_cap()), ("src", src("1.1.0", both, &esr))];
+    assert_eq!(orbe_after(&before, &after, "src", "1.1.0"), "0.14.0");
+    // The same params on an unchanged kind read in the stored release.
+    let after = [
+        ("cap", esr_cap()),
+        ("src", src("1.0.0", volts, &esr)),
+        (
+            "twin",
+            src("1.0.0", volts, &esr).replace("\"src\"", "\"twin\""),
+        ),
+    ];
+    assert_eq!(orbe_after(&before, &after, "twin", "1.0.0"), "0.13.0");
+}
+
+/// A value written with a unit prefix no stored record uses, such as `c`, needs the release.
+#[test]
+fn a_new_unit_prefix_needs_the_release() {
+    let res = |version: &str, default: &str| {
+        part(
+            "res",
+            version,
+            r#"{ "a": [1], "b": [2] }"#,
+            &format!(
+                r#"{{ "r": {{ "unit": "ohm", "default": "{default}", "min_exclusive": 0, "sets": "/resistance" }} }}"#
+            ),
+            r#"{ "kind": "resistor", "ratings": { "power": null } }"#,
+        )
+    };
+    let before = [("res", res("1.0.0", "10k"))];
+    assert_eq!(
+        orbe_after(&before, &[("res", res("1.1.0", "10cohm"))], "res", "1.1.0"),
+        "0.14.0"
+    );
+    assert_eq!(
+        orbe_after(&before, &[("res", res("1.1.0", "47k"))], "res", "1.1.0"),
+        "0.13.0"
+    );
+}
