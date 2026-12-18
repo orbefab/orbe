@@ -5,19 +5,21 @@
 // Waveshare schematic. VCC goes straight to the panel's VDD and LEDA, with C1 to ground, and
 // DIN, CLK, CS, DC and RST go straight to the panel. BL drives U2's base through R2, and R3
 // pulls the base up to VCC, so the backlight is on while BL is high or left open. U2 then sinks
-// the backlight through R1, which the model leaves out with the LEDs. The schematic gives U2 as
-// NPN_SOT23, and the L8050 stands in.
+// the backlight from LEDA through the panel's two white LEDs, LEDK and R1. There is no
+// regulator, so the panel's VDD and its backlight run from VCC as it is. The schematic gives U2
+// as NPN_SOT23, and the L8050 stands in.
 {
   "format": 7,
   "part": "lcd-st7789-240x240",
   "version": "0.1.1",
   "title": "TFT display module, 1.3 inch 240 x 240, ST7789, SPI",
-  "summary": "1.3 inch 240x240 colour IPS TFT module, an ST7789 on 4-wire SPI, for 3.3 V or 5 V. Adafruit ST7789's init(240, 240) drives it. BL high or open lights it.",
+  "summary": "1.3 inch 240x240 ST7789 SPI TFT module. Waveshare rates it for 3.3 V or 5 V, but its panel's VDD is rated 4.6 V, so run it at 3.3 V.",
   "tags": ["tft", "lcd", "display", "screen", "colour", "st7789", "240x240", "spi", "1.3"],
   "license": "MIT OR Apache-2.0",
   "docs": {
     "Waveshare 1.3inch LCD Module wiki": "https://www.waveshare.com/wiki/1.3inch_LCD_Module",
     "Waveshare 1.3inch LCD Module schematic": "https://files.waveshare.com/upload/0/0c/1.3inch_LCD_Module_Schematic.pdf",
+    "LH133T-IG01 panel specification, revision B": "https://files.waveshare.com/wiki/common/1.3inch_LCD_Module.pdf",
   },
   "real": {
     "generic": true,
@@ -27,7 +29,7 @@
   },
   "uses": {
     "capacitor-0603": "0.2.0", "npn-l8050-sot23": "0.2.5", "pin-header-1x8": "0.1.0",
-    "resistor-0603": "0.2.0", "st7789-tft": "0.1.0",
+    "resistor-0603": "0.2.0", "st7789-tft": "0.1.0", "st7789-tft-backlight": "0.1.0",
   },
   "parts": {
     "j": { "type": "pin-header-1x8" },
@@ -35,7 +37,12 @@
     // INVON in its init for these IPS panels (Adafruit_ST7789.cpp, generic_st7789, step 7) and
     // they show true colour with it. # verify on a bench.
     "display": { "type": "st7789-tft", "glass_inverted": true },
+    "backlight": { "type": "st7789-tft-backlight" },
+    // The panel's VDD current, which the st7789 draws none of. A conductance that draws the
+    // sheet's typical at its typical VDD stands in, so it scales with VCC.
+    "vdd_draw": { "type": "resistor-0603", "resistance": { "value": 350, "unit": "ohm", "source": { "closed_form": { "note": "LH133T-IG01 spec rev B, section 4.2: IDD 8 mA typical at VDD 2.8 V typical, so 2.8 V / 8 mA = 350 ohm" } } } },
     "c1": { "type": "capacitor-0603", "capacitance": { "value": 1e-6, "unit": "F", "source": { "datasheet": { "doc": "Waveshare 1.3inch LCD Module schematic", "at": "C1, 1uF, VCC (panel pins 3 and 4) to ground", "basis": "nominal" } } } },
+    "r1": { "type": "resistor-0603", "resistance": { "value": 10, "unit": "ohm", "source": { "datasheet": { "doc": "Waveshare 1.3inch LCD Module schematic", "at": "R1, 10, LEDK to U2's collector", "basis": "nominal" } } } },
     "r2": { "type": "resistor-0603", "resistance": { "value": 1000, "unit": "ohm", "source": { "datasheet": { "doc": "Waveshare 1.3inch LCD Module schematic", "at": "R2, 1K, BL to U2's base", "basis": "nominal" } } } },
     "r3": { "type": "resistor-0603", "resistance": { "value": 10000, "unit": "ohm", "source": { "datasheet": { "doc": "Waveshare 1.3inch LCD Module schematic", "at": "R3, 10K, U2's base to VCC", "basis": "nominal" } } } },
     "u2": { "type": "npn-l8050-sot23" },
@@ -56,27 +63,28 @@
     ["r3.a", "u2.base", { "kind": "trace" }],
     ["j.1", "r3.b", { "kind": "trace" }],
     ["j.2", "u2.emitter", { "kind": "trace" }],
+    ["j.1", "backlight.anode", { "kind": "trace" }],
+    ["backlight.cathode", "r1.a", { "kind": "trace" }],
+    ["r1.b", "u2.collector", { "kind": "trace" }],
+    ["j.1", "vdd_draw.a", { "kind": "trace" }],
+    ["j.2", "vdd_draw.b", { "kind": "trace" }],
   ],
   "layout": {
     "j": { "at": [0, -21.2, 0] },
     "display": { "at": [0, 4.0, 4.14] },
+    // The backlight and the VDD stand-in are the panel's own, drawn inside its body.
+    "backlight": { "at": [-6.0, 4.0, 4.14] },
+    "vdd_draw": { "at": [6.0, 4.0, 4.14] },
     // Underside: a half turn about X hangs each child from the board's underside.
     "c1": { "at": [-6.0, -16.0, 2.54], "rotate": [180, 0, 90] },
+    "r1": { "at": [8.5, -11.5, 2.54], "rotate": [180, 0, 0] },
     "r2": { "at": [4.0, -16.0, 2.54], "rotate": [180, 0, 0] },
     "r3": { "at": [4.0, -13.5, 2.54], "rotate": [180, 0, 0] },
     "u2": { "at": [8.5, -15.0, 2.54], "rotate": [180, 0, 0] },
   },
   "pins": { "VCC": "j.1", "GND": "j.2", "DIN": "j.3", "CLK": "j.4", "CS": "j.5", "DC": "j.6", "RST": "j.7", "BL": "j.8" },
-  "accepted_warnings": [
-    {
-      "code": "rating.voltage",
-      "pin": "display.VCC",
-      "why": "Waveshare rates the module for 3.3 V or 5 V and wires VCC to an Arduino's 5 V, while its schematic takes VCC straight to the panel's 4.6 V rated VDD."
-    }
-  ],
   "not_simulated": [
-    { "what": "the header wired straight to the panel", "why": "The simulated panel takes VCC and the logic lines straight from the header, as the schematic draws them, and never warns on VCC, even past 5 V." },
-    { "what": "the backlight LEDs and R1", "pins": ["VCC"], "why": "The real module lights the panel's LEDs from VCC through U2 and R1, and the simulated one draws only U2's base current, since no sheet gives the LED current." },
+    { "what": "the panel's VDD current", "pins": ["VCC"], "why": "A 350 ohm resistor stands in for the panel's VDD current, 8 mA at 2.8 V, so it scales with VCC and draws in sleep too." },
     { "what": "the PH2.0 connector", "why": "The real board also brings the same eight lines out on a PH2.0 connector, which this model leaves out." },
     { "what": "a measured glass inversion", "why": "The glass is taken as built inverted, so INVON shows true colour, from Adafruit's init for this panel and not yet from a bench." },
   ],

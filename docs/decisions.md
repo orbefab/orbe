@@ -49,7 +49,7 @@ orbe runs a maker's firmware on simulated parts and checks the build against eac
 orbe runs what the maker wired.
 - **In spec** means every reading is inside the part's guaranteed range. A **margin case** is outside it and inside the absolute maximum. A **damage case** is past the absolute maximum.
 - A fix is **free** when it changes only the sketch, a pin, a wire, a jumper or a supply the build already has. It is **small** when it adds one part plus the passives its datasheet requires, such as a decoupling capacitor or a pull-up, or a resistor pair, that the catalog holds and that keeps every check passing at the build's own speed. Anything more is **large**.
-- When the maker is buying parts, the agent designs the in-spec build and names the shortcut in one sentence. With parts on hand, or when asked, it builds the shortcut and keeps the warning. It never designs a damage case unasked. When the maker's scene holds one, it says so first, with the fix. It never hides or silences a warning.
+- When the maker is buying parts, the agent designs the in-spec build and names the shortcut in one sentence. With parts on hand, or when asked, it builds the shortcut and keeps the warning. It never designs a damage case unasked. Starting from a Block that carries one counts as the maker's scene holding one. When the maker's scene holds one, it says so first, with the fix. It never hides or silences a warning.
 
 ## Disclosure (Dec 16 2026)
 orbe says what it simplified or did not check, where it matters, and never on every run.
@@ -134,7 +134,7 @@ orbe runs on Linux x86_64 and arm64 and on macOS arm64. Windows is not supported
 - Parts and Blocks share `orbe add`, so a Block id is never a catalog part id. A test fails when one is both, and one word names one of them.
 - A Block has a version, like a part. `orbe add <block>` installs the latest version. Naming a version is refused, and the hint is the bare id.
 - A Block's registry record lists every part its scene runs, at the versions in the same build. The build does not run the Block's tests. In this repo `scripts/check.sh` runs them against the parts of the same commit.
-- A Block is a proven starting point for the maker. It uses the in-spec fix when the fix is free or small, and its README names the common shortcut. It may carry a margin warning only when the fix is large. It never carries or accepts a damage warning. [Outside the guarantee](#outside-the-guarantee-dec-16-2026) defines these terms.
+- A Block is a proven starting point for the maker. It uses the in-spec fix when the fix is free or small, and its README names the common shortcut. It may carry a margin warning only when the fix is large. It never accepts a damage warning, and carries one only when the part's maker documents that wiring and the in-spec fix is large. Its test expects the warning, and its README gives the fix. [Outside the guarantee](#outside-the-guarantee-dec-16-2026) defines these terms.
 - If the fix part is not in the catalog yet, it is added in the Block's launch PR, and the Block does not ship the shortcut in the meantime.
 - [Speed](#speed-dec-16-2026) says when a Block is fast enough to ship.
 
