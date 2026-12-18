@@ -167,7 +167,57 @@ export function HomePage({ home }: { home: Home }) {
           <span className="mt-2 block text-muted-foreground text-sm">{home.parts} parts in the catalog, from boards to resistors.</span>
         </a>
       </div>
+
+      <Privacy />
     </>
+  );
+}
+
+const CODE = "font-mono text-foreground";
+
+/** What orbe sends when it counts installs, every value of it, and how to turn it off. */
+function Privacy() {
+  const fact = (name: string, text: ReactNode) => (
+    <li>
+      <code className={CODE}>{name}</code> {text}
+    </li>
+  );
+  return (
+    <section className="mt-14 grid max-w-[44rem] gap-3 border-border border-t pt-7 text-muted-foreground" id="privacy">
+      <h2 className="font-medium text-foreground text-xl">Privacy</h2>
+      <p>
+        orbe counts its installs anonymously. It adds a few facts to the requests its add, search, part and blocks commands already make to this
+        registry. It opens no connection of its own, and it sends no ID, no file, no path and no text from your machine.
+      </p>
+      <p>
+        Each request carries <code className={CODE}>X-Orbe-Env</code>, five values from fixed lists.
+      </p>
+      <ul className="grid list-disc gap-1 pl-5">
+        {fact("os", "is linux, macos, windows or other.")}
+        {fact("arch", "is x86_64, aarch64 or other.")}
+        {fact("cmd", "is add, search, part, blocks or other.")}
+        {fact("ci", "is 1 when a CI variable such as CI or GITHUB_ACTIONS is set, and 0 otherwise. Its value is never read.")}
+        {fact(
+          "agent",
+          "is claude, codex, gemini, cursor, copilot, opencode, other or none, from AI_AGENT or the variable an agent sets in its commands.",
+        )}
+      </ul>
+      <p>
+        The request for the index also carries <code className={CODE}>X-Orbe-Count</code>, at most once a calendar week and never in CI. It is 1 in
+        the first week since this install first reached the registry, 2 in weeks 2 to 4, 3 in weeks 5 to 24 and 4 after that. The two dates it needs
+        stay in orbe's config folder, such as <code className={CODE}>~/.config/orbe/count</code>, and are never sent. An empty{" "}
+        <code className={CODE}>count.lock</code> beside that file keeps two orbe commands run at once from counting the week twice. The first run that
+        counts says so once on stderr.
+      </p>
+      <p>
+        For each request the registry keeps these values, the kind of file, the name of a part or Block it holds, the{" "}
+        <code className={CODE}>orbe/&lt;version&gt;</code> agent and the status, for three months. It reads no IP address and keeps no ID.
+      </p>
+      <p>
+        <code className={CODE}>DO_NOT_TRACK=1</code> or <code className={CODE}>ORBE_NO_COUNT=1</code> turns the count off, and so does any other value of
+        either, except 0 or an empty value, which leaves the count on. When it is off, orbe sends its requests without these headers and writes no file. A registry set with <code className={CODE}>ORBE_REGISTRY</code> never gets these headers.
+      </p>
+    </section>
   );
 }
 
