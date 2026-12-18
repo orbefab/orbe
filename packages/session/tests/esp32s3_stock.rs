@@ -205,8 +205,10 @@ fn a_stock_rgb_led_write_through_a_10_ohm_pull_down_warns_and_latches_nothing() 
     );
     assert!(warning.contains("board.GPIO38"), "{warning}");
     assert!(warning.contains("RMT"), "{warning}");
-    // The LED's DIN sits inside the board, so the warning names the board pin on its net.
-    assert!(warning.contains("on board.GPIO38 sees"), "{warning}");
+    // The LED's DIN sits inside the board, so the warning names the board pin on its net,
+    // once, since that pin and its net share the name.
+    assert!(warning.contains("but board.GPIO38 sees"), "{warning}");
+    assert!(!warning.contains("on board.GPIO38"), "{warning}");
     assert!(
         warning.contains("sees its high at 1.25 V, at or under the 2.31 V it reads as high"),
         "{warning}"

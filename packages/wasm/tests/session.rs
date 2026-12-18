@@ -112,7 +112,12 @@ fn set_light_is_on_the_next_frame() {
     let reply = &answered[0]["reply"];
     assert_eq!(reply["ok"], true);
     assert_eq!(reply["data"]["value"].as_f64(), Some(50.0));
-    let landed = reply["data"]["landed_ps"].as_u64().unwrap();
+    // A reply gives its times in ms, and a frame gives its time in ps.
+    let landed_ms = reply["data"]["landed_ms"]
+        .as_f64()
+        .expect("the set says where it landed");
+    let landed = (landed_ms * 1e9).round() as u64;
+    assert!(landed > 0, "the set lands after the session starts");
 
     session.tick(16.0);
     let frame = messages(&mut session)
@@ -159,7 +164,11 @@ fn a_press_lights_the_led_while_it_plays() {
     let paused = messages(&mut session);
     assert_eq!(paused[0]["reply"]["state"], "paused");
     assert!(!session.playing());
-    let at = paused[0]["reply"]["t_ps"].clone();
+    let at = paused[0]["reply"]["t_ms"].clone();
+    assert!(
+        at.as_f64() >= Some(100.0),
+        "the pause reply gives its time in ms, after the 100 ms frame"
+    );
     session.tick(16.0);
     assert!(
         messages(&mut session).is_empty(),
@@ -168,7 +177,7 @@ fn a_press_lights_the_led_while_it_plays() {
     session.command(r#"{"id": 4, "cmd": "step", "ref": "1ms"}"#);
     let refused = messages(&mut session);
     assert_eq!(refused[0]["reply"]["error"]["code"], "usage");
-    assert_eq!(refused[0]["reply"]["t_ps"], at);
+    assert_eq!(refused[0]["reply"]["t_ms"], at);
 }
 
 #[test]

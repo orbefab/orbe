@@ -227,7 +227,7 @@ test.describe("live param controls", () => {
             pushFrame();
             return;
           }
-          push({ type: "reply", id: msg.id, reply: { ok: true, session: "live-controls", state: "paused", t_ps: 0 } });
+          push({ type: "reply", id: msg.id, reply: { ok: true, session: "live-controls", state: "paused", t_ms: 0 } });
           pushFrame();
         });
         push({

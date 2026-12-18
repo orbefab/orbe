@@ -237,13 +237,13 @@ async function lightInWorker() {
     check("worker: the scene declares light and the first frame reads 300 lx", scene.world?.[0]?.name === "light" && frame.world?.[0] === 300, { scene: scene.world, frame: frame.world });
     await session.send({ cmd: "play" });
     const set = await session.send({ cmd: "set", quantity: "light", value: 50 });
-    const landed = (set.data?.landed_ms ?? 0) * 1e9;
+    const landed = Math.round(set.data?.landed_ms * 1e9);
     const after = await session.until(
       (m) => m.type === "frame" && m.t_ps > landed && m.world?.[0] === 50,
       5_000,
       "frame after set light 50"
     );
-    check("worker: a frame past the landing reads 50 lx", set.ok === true && after.world[0] === 50, { set, world: after.world });
+    check("worker: a frame past the landing reads 50 lx", set.ok === true && landed > 0 && after.world[0] === 50, { set, world: after.world });
   } catch (error) {
     check(`worker light: ${error.message}`, false, session.seen.slice(-4));
   } finally {
@@ -266,14 +266,20 @@ async function lightOnMainThread() {
   session.command(JSON.stringify({ id: 2, cmd: "set", quantity: "light", value: 50 }));
   const answered = session.messages().map((text) => JSON.parse(text));
   const reply = answered.find((message) => message.type === "reply" && message.id === 2);
-  const landed = reply?.reply?.data?.landed_ps ?? 0;
+  // A reply gives its times in ms, and a frame gives its time in ps.
+  const landedMs = reply?.reply?.data?.landed_ms;
+  const landed = typeof landedMs === "number" ? Math.round(landedMs * 1e9) : undefined;
   session.tick(16);
   const after = session.messages().map((text) => JSON.parse(text));
   const frame = after.find((message) => message.type === "frame" && message.t_ps > landed);
   session.free();
   check(
     "main thread: set light 50 is on the next frame",
-    first?.world?.[0] === 300 && reply?.reply?.ok === true && frame?.world?.[0] === 50 && frame.t_ps > landed,
+    first?.world?.[0] === 300 &&
+      reply?.reply?.ok === true &&
+      landed > 0 &&
+      frame?.world?.[0] === 50 &&
+      frame.t_ps > landed,
     { first: first?.world, reply: reply?.reply, frame: frame?.world, t: frame?.t_ps, landed }
   );
 }
