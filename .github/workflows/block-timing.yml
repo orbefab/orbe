@@ -8,6 +8,9 @@
 name: block timing
 
 on:
+  # Until the workflow is on main, a push to this branch starts a run with three runs a Block.
+  push:
+    branches: [release-2-timing-runs]
   workflow_dispatch:
     inputs:
       runs:
@@ -42,7 +45,7 @@ jobs:
 
       - name: Time every Block
         env:
-          RUNS: ${{ inputs.runs }}
+          RUNS: ${{ inputs.runs || '3' }}
         run: |
           ORBE=target/release/orbe scripts/block-timing.sh --runs "$RUNS" --out block-timing.tsv
           {
