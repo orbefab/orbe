@@ -29,6 +29,9 @@
     "4tronix SG90, operating voltage": "https://shop.4tronix.co.uk/products/sg90-9g-micro-servo"
   },
   "real": { "maker": "Tower Pro", "number": "SG90", "datasheet": "Tower Pro SG90 Analog" },
+  "buy": [
+    { "seller": "The Pi Hut", "url": "https://thepihut.com/products/towerpro-servo-motor-sg90-analog", "checked": "2026-12-17" }
+  ],
   "pins": { "GND": [1], "VCC": [2], "SIGNAL": [3] },
   "model": {
     "kind": "sg90",

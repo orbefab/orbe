@@ -5,7 +5,7 @@
 {
   "format": 8,
   "part": "ds18b20",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "DS18B20 1-Wire digital thermometer (TO-92)",
   "summary": "1-Wire digital thermometer, -55 to 125 °C, 9 to 12 bits. DQ needs a pull-up. A read returns the last finished conversion, and a 12-bit one takes 750 ms.",
   "tags": ["ds18b20", "temperature", "thermometer", "sensor", "1-wire", "one-wire", "onewire", "dallas", "digital", "to-92", "through-hole"],
@@ -14,6 +14,9 @@
     "Maxim Integrated DS18B20 datasheet, REV 042208": "https://cdn-shop.adafruit.com/datasheets/DS18B20.pdf",
   },
   "real": { "maker": "Maxim Integrated", "number": "DS18B20+", "datasheet": "Maxim Integrated DS18B20 datasheet, REV 042208" },
+  "buy": [
+    { "seller": "LCSC", "url": "https://www.lcsc.com/product-detail/C9753.html", "checked": "2026-12-17" }
+  ],
   "pins": { "GND": [1], "DQ": [2], "VDD": [3] },
   "params": {
     "serial": { "unit": "1", "default": null, "min_exclusive": -1, "max_exclusive": 281474976710656, "sets": "/serial" },

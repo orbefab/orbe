@@ -25,6 +25,9 @@
     "number": "COM-KY040RE",
     "datasheet": "Handsontec Rotary Encoder for Arduino/Raspberry, data specs",
   },
+  "buy": [
+    { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/rotary-encoder-module/", "checked": "2026-12-17" }
+  ],
   "uses": {
     "ec11-encoder": "0.1.1",
     "ec11-switch": "0.1.0",

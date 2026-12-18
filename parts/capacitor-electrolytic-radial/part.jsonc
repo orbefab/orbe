@@ -1,7 +1,7 @@
 {
   "format": 5,
   "part": "capacitor-electrolytic-radial",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "title": "Capacitor, radial electrolytic",
   "summary": "Polarized aluminum electrolytic capacitor, 6.3 mm across, with leads on 2.5 mm; the longer lead is positive and the stripe marks negative. Set its capacitance.",
   "tags": ["capacitor", "electrolytic", "polarized", "passive", "bulk", "filter", "timing", "through-hole"],
@@ -11,6 +11,9 @@
     "Nichicon, General Descriptions of Aluminum Electrolytic Capacitors": "https://www.nichicon.co.jp/english/products/pdf/aluminum.pdf",
   },
   "real": { "generic": true, "maker": "Nichicon", "number": "UVR", "datasheet": "Nichicon UVR" },
+  "buy": [
+    { "seller": "LCSC", "url": "https://www.lcsc.com/product-detail/C445356.html", "checked": "2026-12-17" }
+  ],
   "pins": { "pos": [1], "neg": [2] },
   "params": {
     "capacitance": { "unit": "F", "required": true, "example": 1e-5, "min_exclusive": 0, "sets": "/capacitance" },

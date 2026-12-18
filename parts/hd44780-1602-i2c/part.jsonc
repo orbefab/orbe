@@ -20,6 +20,9 @@
     "number": "HD44780U",
     "datasheet": "Hitachi HD44780U (ADE-207-272)",
   },
+  "buy": [
+    { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/lcd1602-16x2-i2c-blue-lcd-display/", "checked": "2026-12-17" }
+  ],
   "pins": {
     "GND": [1],
     "VCC": [2],

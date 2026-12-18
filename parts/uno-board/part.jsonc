@@ -37,13 +37,16 @@
   // A clone has no maker's sheet. RobotDyn's CH340G board, whose maker publishes its schematic and
   // dimensions, is the representative for the circuit and the interface.
   "real": { "generic": true, "maker": "RobotDyn", "number": "UNO R3 CH340G", "datasheet": "RobotDyn UNO R3 CH340G schematic" },
+  "buy": [
+    { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/uno-r3-smd/", "checked": "2026-12-17" }
+  ],
   "uses": {
-    "ams1117-sot223": "0.2.4", "atmega328p-dip28": "0.2.6", "barrel-jack-dc21": "0.2.4", "capacitor-0603": "0.2.0",
-    "capacitor-electrolytic-smd": "0.2.3", "ch340g": "0.2.5", "crystal-hc49us": "0.2.1", "diode-cd1206": "0.2.2",
-    "diode-m7-sma": "0.2.2", "dip-socket-28": "0.2.0", "led-0805": "0.2.4", "lp2985-sot23-5": "0.2.4",
-    "pin-header-2x3": "0.2.0", "pmos-fdn340p-sot23": "0.2.5", "ptc-fuse-1812": "0.2.1", "resistor-0603": "0.2.0",
-    "socket-strip-1x10": "0.2.0", "socket-strip-1x6": "0.2.0", "socket-strip-1x8": "0.2.1",
-    "tactile-switch-ts42": "0.2.2", "usb-b-socket": "0.3.0",
+    "ams1117-sot223": "0.2.4", "atmega328p-dip28": "0.2.6", "barrel-jack-dc21": "0.2.5", "capacitor-0603": "0.2.0",
+    "capacitor-electrolytic-smd": "0.2.3", "ch340g": "0.2.5", "crystal-hc49us": "0.2.2", "diode-cd1206": "0.2.2",
+    "diode-m7-sma": "0.2.2", "dip-socket-28": "0.2.1", "led-0805": "0.2.4", "lp2985-sot23-5": "0.2.4",
+    "pin-header-2x3": "0.2.1", "pmos-fdn340p-sot23": "0.2.5", "ptc-fuse-1812": "0.2.1", "resistor-0603": "0.2.0",
+    "socket-strip-1x10": "0.2.1", "socket-strip-1x6": "0.2.1", "socket-strip-1x8": "0.2.2",
+    "tactile-switch-ts42": "0.2.2", "usb-b-socket": "0.3.1",
   },
   "params": {
     "firmware": {}, // the scene must set it, as `"firmware": "build/button.ino.hex"`
@@ -383,6 +386,7 @@
     { "what": "Q1's ratings", "why": "Q1's 2 A and 0.5 W ratings never warn, though the USB host's 500 mA rating still warns first on an overload." },
     { "what": "Q1 beyond ratings", "pins": ["5V"], "why": "Beyond USB's rated 4.75 to 5.25 V and 500 mA, Q1's drop would change while its stand-in keeps 0.1286 ohm, so 5V can read high." },
     { "what": "the L LED during hardware SPI", "pins": ["D13"], "why": "While hardware SPI sends a burst, the L LED shows D13's idle level, and the real LED flickers with SCK." },
+    { "what": "hardware SPI edges to a display", "pins": ["D11", "D13"], "why": "A display on wires or resistors alone takes each burst as one record, its levels solved through the resistors and settled as if each line held 25 pF." },
     { "what": "the TX and RX LEDs", "why": "The real CH340G blinks the TX and RX LEDs with USB serial traffic, and the simulated board leaves them out." },
   ],
 }

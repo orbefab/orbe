@@ -49,11 +49,12 @@ orbe runs a maker's firmware on simulated parts and checks the build against eac
 orbe runs what the maker wired.
 - **In spec** means every reading is inside the part's guaranteed range. A **margin case** is outside it and inside the absolute maximum. A **damage case** is past the absolute maximum.
 - A fix is **free** when it changes only the sketch, a pin, a wire, a jumper or a supply the build already has. It is **small** when it adds one part plus the passives its datasheet requires, such as a decoupling capacitor or a pull-up, or a resistor pair, that the catalog holds and that keeps every check passing at the build's own speed. Anything more is **large**.
-- When the maker is buying parts, the agent designs the in-spec build and names the shortcut in one sentence. With parts on hand, or when asked, it builds the shortcut and keeps the warning. It never designs a damage case unasked. When the maker's scene holds one, it says so first, with the fix. It never hides or silences a warning.
+- When the maker is buying parts, the agent designs the in-spec build and names the shortcut in one sentence. With parts on hand, or when asked, it builds the shortcut and keeps the warning. It never designs a damage case unasked. Starting from a Block that carries one counts as the maker's scene holding one. When the maker's scene holds one, it says so first, with the fix. It never hides or silences a warning.
 
 ## Disclosure (Dec 16 2026)
 orbe says what it simplified or did not check, where it matters, and never on every run.
 - A part's card lists every simplification and gap. The site shows them in a section collapsed by default. `orbe part` prints a board's inner notes by title, `--notes` prints them whole, and `--json` carries what the text carries.
+- The build sheet carries the full "check these on the bench" list once, before buying.
 
 ## Speed (Dec 16 2026)
 - A Block finishes its own tests inside the step limits, 30 s for a live step and 120 s in a test, on the CI runner, or it does not ship.
@@ -72,6 +73,10 @@ orbe says what it simplified or did not check, where it matters, and never on ev
 - Cut output says how to get the rest.
 - `--json` carries the same facts as the text. More comes from the same flags, such as `--sources`, `--notes`, `--all` or `--edges`, never by default.
 - A flag asks for more of the same answer. A different question or a different reader gets its own command.
+
+## Images and the build sheet (Dec 16 2026)
+- `orbe sheet` writes one Markdown build sheet from the scene. It holds the parts list with buy links, a wiring table, a power summary, the bench checklist and a build-step skeleton. `--only parts|wiring|power|bench|steps` prints one section, and `--json` carries the same facts. The agent completes the steps that depend on the maker's setup, such as the flashing command.
+- The parts list takes a row for each value a part is bought by, the value of each param the part requires, such as a resistor's resistance. A buy link on such a row shows the part at one value, as an example. A supply feeds only the pins its source's `p` net reaches, through the supply's own passives.
 
 ## Catalog versions (Dec 16 2026)
 - A published version never changes. A rebuild starts the catalog again from main. Old versions retire, and an older orbe is told to update.
@@ -135,7 +140,7 @@ orbe runs on Linux x86_64 and arm64 and on macOS arm64. Windows is not supported
 - Parts and Blocks share `orbe add`, so a Block id is never a catalog part id. A test fails when one is both, and one word names one of them.
 - A Block has a version, like a part. `orbe add <block>` installs the latest version. Naming a version is refused, and the hint is the bare id.
 - A Block's registry record lists every part its scene runs, at the versions in the same build. The build does not run the Block's tests. In this repo `scripts/check.sh` runs them against the parts of the same commit.
-- A Block is a proven starting point for the maker. It uses the in-spec fix when the fix is free or small, and its README names the common shortcut. It may carry a margin warning only when the fix is large. It never carries or accepts a damage warning. [Outside the guarantee](#outside-the-guarantee-dec-16-2026) defines these terms.
+- A Block is a proven starting point for the maker. It uses the in-spec fix when the fix is free or small, and its README names the common shortcut. It may carry a margin warning only when the fix is large. It never accepts a damage warning, and carries one only when the part's maker documents that wiring and the in-spec fix is large. Its test expects the warning, and its README gives the fix. [Outside the guarantee](#outside-the-guarantee-dec-16-2026) defines these terms.
 - If the fix part is not in the catalog yet, it is added in the Block's launch PR, and the Block does not ship the shortcut in the meantime.
 - [Speed](#speed-dec-16-2026) says when a Block is fast enough to ship.
 
@@ -207,6 +212,7 @@ Type checking, linting and runtime diagnostics are separate.
 - `orbe press @tp 180 90` puts a finger down on a touch controller at a point in its coordinates, a later press moves it, and `orbe release @tp` lifts it. Each lands at least 10 ms after the controller's report before, so a script's touches sent at once read as the controller reports them, and the reply gives the time it landed in ms. A press with no point on a touch controller is `usage`, and a point on any other part is `not_settable`.
 - `orbe test` lands each `press`, `release` and `set` at the time its line runs, as a bench does. It declares those times to the session before it runs, at `open` and again after each `step --until`, so the engine cuts its steps there and the run equals one with those inputs scheduled. A session from `orbe open` and the page cannot know their next command, so they keep the engine's rule, and an input there can land up to one engine step late.
 - A serial byte reaches a session, `orbe test` and the serial trace when its stop bit ends, as on a bench. The end of each stop bit is a stop of its chip, so a step lands there, in a batch run and in a session alike. A byte that ends as the next start bit begins costs no step, and the last byte of a print costs one.
+- `orbe get @usb.i` reads a quantity of a part with no engine part of its own, such as a cable, from the one engine part inside it. A part with several inside, such as a battery, names the one to read, as `@bat.cell.i`.
 - `orbe search` with no words lists every part a scene can place, grouped by its first category, then the Blocks. A part that only exists inside a board is left out. With words, it lists the parts, then the Blocks, each under its heading. `--json` gives each hit's id, title and kind.
 - `orbe part` adds one line on how the part plugs into a breadboard, derived from its anchors and the hole pitch. A part whose legs cannot sit one to a hole says when two legs would share a strip and short. A board's card lists each inner `not_simulated` note by title, and `--notes` prints them whole. `--json` is the card without sources or file hashes, and `--sources` adds the sources.
 - `step` never cuts its events, and raw edges come with `--edges`. `get` of a screen prints a summary, `--out` writes it as PNG, `.screen` or `.rgb565`, and `--art` prints it as text. `snapshot --json` leaves bitmaps out. Warnings group by part and kind, in scene names and ms.

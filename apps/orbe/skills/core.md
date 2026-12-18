@@ -1,6 +1,6 @@
 # orbe
 
-orbe simulates a circuit and the firmware on its microcontroller. This text is from the `orbe` you have installed. `orbe <command> --help` shows one command. `orbe blocks`, `orbe search <words>` and `orbe part <id>` browse Blocks and parts.
+orbe simulates a circuit and the firmware on its microcontroller. This text is from the `orbe` you have installed. `orbe <command> --help` shows one command. `orbe blocks` and `orbe search <words>` browse Blocks and parts.
 
 ## Rules
 
@@ -13,7 +13,7 @@ orbe simulates a circuit and the firmware on its microcontroller. This text is f
 
 ## Commands and the check loop
 
-`orbe add <id>…` installs a part. `orbe add <block>` in an empty folder writes a Block's scene, firmware and a test that already work. Start from one only when it is close and the user did not ask to build from parts, and say which Block you changed. `orbe open` starts a session at t = 0, paused. Drive it with `step`, `press`, `release`, `set`, `get`, `expect` and `snapshot`. Save repeatable checks as `tests/<name>.test`.
+`orbe add <id>…` installs a part. `orbe add <block>` in an empty folder writes a Block's scene, firmware and a test that already work. Start from one only when it is close and the user did not ask to build from parts, and say which Block you changed. `orbe open` starts a session at t = 0, paused. Drive it with `step`, `press`, `release`, `set`, `get`, `expect` and `snapshot`. Save repeatable checks as `tests/<name>.test`. Run `orbe sheet` before the user buys parts.
 
 | Change | Check with | What a clean check does not establish |
 | --- | --- | --- |
@@ -34,10 +34,10 @@ A button on D2 lights an LED on D13 of a Nano on a breadboard. A board's sockets
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
-    "usb": { "type": "usb-cable-mini-b" }, // USB power, its plug in the Nano's socket
+    "usb": { "type": "usb-cable-mini-b" }, // USB power, plugged into the Nano
     "btn1": { "type": "tactile-switch-6mm" },
-    "r2": { "type": "resistor-axial", "resistance": "10k" }, // pull-down, so D2 reads low while open
-    "r1": { "type": "resistor-axial", "resistance": "220" }, // in series, so led1 stays under its rating
+    "r2": { "type": "resistor-axial", "resistance": "10k" }, // pulls D2 low while open
+    "r1": { "type": "resistor-axial", "resistance": "220" }, // keeps led1 under its rating
     "led1": { "type": "led-5mm" },
   },
   "layout": {
@@ -119,13 +119,13 @@ An error prints `error[<code>]: <message>` and usually a `hint:`. Do what the hi
 | `error[firmware_missing]` | Build the firmware, or fix the path. It starts from the scene's folder. |
 | `error[unknown_ref]` | The hint lists what exists. |
 | `error[expect_failed]` | Compare `actual`. Fix the circuit or the firmware. |
-| `error[until_timeout]` | The condition did not hold in time. Compare `actual`, or step longer. |
+| `error[until_timeout]` | Compare `actual`, or step longer. |
 | `error[no_session]` | Nothing is open under this name. Run the `orbe open` in the hint. |
-| `warning[rating.current]`, `warning[rating.power]`, `warning[rating.voltage]` or `warning[rating.temperature]` | A part or a pin went past its rating. Load `orbe skills get scenes`. |
+| `warning[rating.current]`, `warning[rating.power]`, `warning[rating.voltage]` or `warning[rating.temperature]` | A part or a pin went past its rating. If a warning is past a part's absolute maximum, tell the user first, with the fix. Load `orbe skills get scenes`. |
 | `warning[chip.floating_input]` | An input nothing drives. Add a pull-down, or use `INPUT_PULLUP` to GND. Load `orbe skills get arduino`. |
 | `warning[scene.no_supply]` | The board has no power, so its firmware does not run. Mate the cable the hint names, or wire a supply. |
 | `error[scene.layout]` | A bad seating. Load `orbe skills get scenes`. |
-| `warning[scene.unplaced]` | A part has no `layout`, or a leg sits in a hole it does not join. Place every part cleanly. Load `orbe skills get scenes`. |
+| `warning[scene.unplaced]` | A part has no `layout`, or a leg sits in a hole it does not join. Load `orbe skills get scenes`. |
 
 ## Load more when you need it
 

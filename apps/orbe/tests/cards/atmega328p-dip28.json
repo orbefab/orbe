@@ -1,5 +1,12 @@
 {
   "breadboard": "plugs into a breadboard: name one pin's hole with on, such as \"on\": { \"PC6\": \"bb.e1\" }, and orbe seats the other leads",
+  "buy": [
+    {
+      "checked": "2026-12-17",
+      "seller": "LCSC",
+      "url": "https://www.lcsc.com/product-detail/C33901.html"
+    }
+  ],
   "categories": [
     "microcontroller",
     "avr",

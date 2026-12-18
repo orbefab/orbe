@@ -33,12 +33,13 @@ mkdir demo && cd demo
 orbe add nano-button-led
 orbe check scene.jsonc
 orbe test
+orbe sheet
 orbe open --headed
 orbe play
 orbe close
 ```
 
-`orbe search <words>` finds parts, and `orbe part <id>` prints one.
+`orbe sheet` prints the build sheet, with the parts to buy, the wiring and the build steps. `orbe search <words>` finds parts, and `orbe part <id>` prints one.
 
 ## Give it to your agent
 

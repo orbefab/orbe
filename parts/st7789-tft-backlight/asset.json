@@ -1,0 +1,44 @@
+{
+  "part": "st7789-tft-backlight",
+  "source": {
+    "script": "model.py",
+    "sha256": "9f392c2375c86d7c42934e5a87a47afdb1e0b62b6ed93ec4b74a7e9888952c61",
+    "bytes": 1197
+  },
+  "files": {
+    "st7789-tft-backlight.glb": {
+      "sha256": "2aed8bd2c2c9478070eb4dabb254c710d9db4776bf952863ca79fd0640dda5bb",
+      "bytes": 10720
+    },
+    "st7789-tft-backlight.anchors.json": {
+      "sha256": "d3c50c9de5380c15c52b317821fec04d26486e86e1d8814b0ec20ebb258e7be8",
+      "bytes": 298
+    }
+  },
+  "box": {
+    "min": [-0.8, -0.4, 0],
+    "max": [0.8, 0.4, 0.58]
+  },
+  "kept_nodes": [],
+  "draw_calls": 4,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 2,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "package",
+      "z_mm": 0
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 5,
+      "primitives_out": 4
+    }
+  }
+}

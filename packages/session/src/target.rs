@@ -636,7 +636,7 @@ pub fn resolve(
                 }
             }
         }
-        let reported = one_engine(&path, part, Code::NoReading)
+        let reported = quantity_engine(map, &path, part)
             .map(|engine| reports(&engine))
             .unwrap_or_default();
         return Err(unknown(
@@ -774,7 +774,7 @@ fn resolve_kind(
                 .copied()
                 .find(|q| q.as_str() == seg)
                 .expect("the segment is a quantity name");
-            let engine = one_engine(&path, part, Code::NoReading)?;
+            let engine = quantity_engine(map, &path, part)?;
             let reported = reports(&engine);
             if !reported.contains(&quantity) {
                 return Err(Error::new(
@@ -857,7 +857,13 @@ fn offer(
             .map(|name| vec![name.to_string()])
             .unwrap_or_default(),
         Kind::Quantity => {
-            let Ok(engine) = one_engine(path, part, Code::NoReading) else {
+            // The engine part `resolve_kind` reads, so a cable offers the quantities of the
+            // one source inside it.
+            let engine = match map {
+                Some(map) => quantity_engine(map, path, part),
+                None => one_engine(path, part, Code::NoReading),
+            };
+            let Ok(engine) = engine else {
                 return Vec::new();
             };
             let reported = reports(&engine);
@@ -892,6 +898,24 @@ fn reading_named<'a>(part: &'a MapPart, of: &str) -> Option<&'a str> {
         .iter()
         .find(|(_, reading)| reading.of == of)
         .map(|(name, _)| name.as_str())
+}
+
+/// The engine part a quantity on `path` reads: the one its own model writes, or, for a part
+/// with none of its own that holds exactly one engine part inside it, that one. So `@usb.i` on
+/// a USB cable reads the current of the host's source inside it.
+fn quantity_engine(map: &RefMap, path: &str, part: &MapPart) -> Result<String, Error> {
+    if part.engine.is_empty() {
+        let below = format!("{path}.");
+        let mut inside = map
+            .parts
+            .iter()
+            .filter(|(name, _)| name.starts_with(&below))
+            .flat_map(|(_, part)| &part.engine);
+        if let (Some(one), None) = (inside.next(), inside.next()) {
+            return Ok(one.name.clone());
+        }
+    }
+    one_engine(path, part, Code::NoReading)
 }
 
 /// The flat name of the one engine part a part's own model writes. `code` is the caller's:

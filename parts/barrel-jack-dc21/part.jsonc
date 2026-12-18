@@ -1,13 +1,16 @@
 {
   "format": 1,
   "part": "barrel-jack-dc21",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "title": "DC barrel jack, 2.1 mm",
   "summary": "2.1 mm DC barrel jack with a center pin, a sleeve and a sleeve switch. It supplies the voltage you set between the center pin and the sleeve.",
   "tags": ["connector", "power", "dc-jack", "power-supply", "psu", "through-hole", "supply", "adapter", "12v"],
   "license": "MIT OR Apache-2.0",
   "docs": { "2.1 mm DC barrel jack": null },
   "real": { "generic": true, "maker": null, "number": null, "datasheet": "2.1 mm DC barrel jack" },
+  "buy": [
+    { "seller": "Adafruit", "url": "https://www.adafruit.com/product/373", "checked": "2026-12-17" }
+  ],
   "pins": { "sleeve": [1], "center": [2], "switch": [3] },
   "params": {
     "voltage": { "unit": "V", "required": true, "example": 9, "min_exclusive": 0, "sets": "/supply/voltage" }

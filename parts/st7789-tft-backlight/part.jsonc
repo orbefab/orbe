@@ -1,0 +1,61 @@
+// The backlight of the LH133T-IG01, the 1.3 inch 240 x 240 ST7789 panel of the Waveshare
+// 1.3inch LCD Module, from LEDA (FPC pin 3) to LEDK (pin 2). Its two white LEDs sit in
+// parallel, and this one part stands in for both. The panel's specification, revision B,
+// section 4.2, gives VLED 2.8 to 3.0 V and ILED 30 to 40 mA for the two, and no curve. The fit
+// keeps the curve shape of the Kingbright L-934QWC-D white LED, two in parallel, and moves it
+// to pass 2.9 V at 35 mA, the middle of both ranges.
+{
+  "format": 14,
+  "part": "st7789-tft-backlight",
+  "version": "0.1.0",
+  "title": "LED backlight, 1.3 inch 240 x 240 TFT panel",
+  "summary": "The two white backlight LEDs inside the st7789-tft panel, as one part from LEDA to LEDK: 2.8 to 3.0 V at 30 to 40 mA.",
+  "tags": ["tft", "lcd", "backlight", "led", "st7789"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "LH133T-IG01 panel specification, revision B": "https://files.waveshare.com/wiki/common/1.3inch_LCD_Module.pdf",
+    "Kingbright L-934QWC-D, Spec No DSAE9128, Rev V.3": null,
+  },
+  "real": {
+    "generic": true,
+    "maker": "Waveshare",
+    "number": "LH133T-IG01 backlight",
+    "datasheet": "LH133T-IG01 panel specification, revision B",
+  },
+  "pins": { "anode": [1], "cathode": [2] },
+  "model": {
+    "kind": "led",
+    "saturation_current": {
+      "value": 5.789e-10,
+      "unit": "A",
+      "source": { "estimate": { "note": "LH133T-IG01 spec rev B, section 4.2, VLED 2.8 to 3.0 V and ILED 30 to 40 mA for 2 LEDs, taken at their middle, 2.9 V at 35 mA, on the curve shape of two Kingbright L-934QWC-D white LEDs in parallel (emission coefficient 5.534, series resistance 10.07 ohm) at kT/q for 298.15 K. The fit then gives 2.83 V at 30 mA and 2.97 V at 40 mA" } },
+    },
+    "emission_coefficient": {
+      "value": 5.534,
+      "unit": "1",
+      "source": { "datasheet": { "doc": "Kingbright L-934QWC-D, Spec No DSAE9128, Rev V.3", "at": "Fig. Forward Current vs. Forward Voltage, TA = 25 C; fit through (2.62 V, 2 mA), (3.01 V, 10 mA), (3.31 V, 20 mA) at kT/q for 298.15 K. Two LEDs in parallel keep it. The panel sheet draws no curve.", "basis": "typical" } },
+    },
+    "series_resistance": {
+      "value": 10.07,
+      "unit": "ohm",
+      "source": { "closed_form": { "note": "Kingbright L-934QWC-D, Spec No DSAE9128, Rev V.3, Fig. Forward Current vs. Forward Voltage, TA = 25 C, fit through (2.62 V, 2 mA), (3.01 V, 10 mA), (3.31 V, 20 mA): 20.14 ohm for one LED, so 20.14 / 2 = 10.07 ohm for two in parallel. The panel sheet draws no curve." } },
+    },
+    "ratings": {
+      // Section 4.1 gives no LED limit, so the largest current section 4.2 characterizes stands in.
+      "current": {
+        "value": 0.04,
+        "unit": "A",
+        "characterized": true,
+        "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } },
+        "source": { "datasheet": { "doc": "LH133T-IG01 panel specification, revision B", "at": "section 4.2, Operating Conditions, Current for LED backlight ILED, 40 mA maximum for 2 LEDs", "basis": "max" } },
+      },
+      "power": null,
+    },
+  },
+  "not_simulated": [
+    { "what": "the forward curve", "why": "The panel sheet gives only 2.8 to 3.0 V at 30 to 40 mA, and the simulation borrows a white LED's shape through the middle of that window." },
+    { "what": "two LEDs", "why": "The real panel has two white LEDs in parallel, and one part with their summed current stands in for both, so a mismatch between them is not read." },
+    { "what": "light", "why": "A real backlight glows with a brightness, and the simulation gives only its current." },
+    { "what": "temperature and reverse breakdown", "why": "A real backlight shifts with temperature and can break down in reverse, and the simulated one keeps its 25 C curve and never conducts in reverse." },
+  ],
+}

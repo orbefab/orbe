@@ -6,8 +6,4 @@ open
 # display on.
 step 500ms
 expect @oled.display.screen shows tests/hello.screen
-# Wire.begin() turns on the Nano's 5 V internal pull-ups, which leak through the module's own
-# pull-ups into its 3.3 V rail while the panel still sleeps. The regulator cannot sink that, so
-# the rail and RES, pulled up to it, rise past the SH1106's 3.6 V for a while, as on a real board.
-expect diagnostics contains "warning[rating.voltage] oled.display.VDD reaches 4.03 V"
-expect diagnostics contains "warning[rating.voltage] oled.display.RES reaches 3.87 V"
+expect no diagnostics

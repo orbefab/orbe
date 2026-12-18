@@ -1,5 +1,6 @@
 //! `orbe`, the CLI. `orbe check` type-checks a scene, and `orbe lint` checks it, then warns of
-//! what is likely wrong or unclear. `orbe nets` prints each net and the pins on it. `orbe add`
+//! what is likely wrong or unclear. `orbe nets` prints each net and the pins on it. `orbe sheet`
+//! prints a build sheet from the scene. `orbe add`
 //! downloads a part or a Block from the registry and writes it into the project. `orbe part`
 //! prints one part or one Block, `orbe search` finds either, and `orbe blocks` lists the Blocks.
 //! `orbe registry build` turns a folder of parts and
@@ -34,6 +35,7 @@ mod part;
 #[cfg(unix)]
 mod png;
 mod registry_client;
+mod sheet;
 mod skills;
 mod stall;
 
@@ -100,6 +102,19 @@ enum Command {
         /// Add the pins inside boards and modules, and the nets only they share.
         #[arg(long)]
         all: bool,
+        /// Print one JSON envelope instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Prints a Markdown build sheet from the scene: the parts list with buy links, the wiring,
+    /// the power, the bench checklist and the build steps.
+    #[command(display_order = 4)]
+    Sheet {
+        /// The scene file, such as scene.jsonc. scene.jsonc when omitted.
+        scene: Option<PathBuf>,
+        /// Print one section only.
+        #[arg(long, value_enum, value_name = "SECTION")]
+        only: Option<sheet::Section>,
         /// Print one JSON envelope instead of text.
         #[arg(long)]
         json: bool,
@@ -383,6 +398,9 @@ fn run() -> ExitCode {
                 let (scene, net) = scene_and_net(words);
                 nets(&scene_or_default(scene), net.as_deref(), all, json)
             }
+            Command::Sheet { scene, only, json } => {
+                sheet::sheet(&scene_or_default(scene), only, json)
+            }
             Command::Add { ids, dir, json } => add(dir.as_deref(), ids, json),
             Command::Part {
                 id,
@@ -525,20 +543,21 @@ pub(crate) fn flag_words<'a>(name: &str, args: &'a [String]) -> impl Iterator<It
 }
 
 /// The flags that take the next word as their value, so that word is never the command name.
-const VALUED: [&str; 6] = [
+const VALUED: [&str; 7] = [
     "--session",
     "-C",
     "--timeout",
     "--until",
     "--step-timeout",
     "--out",
+    "--only",
 ];
 
 /// A flag before the command name, as in `orbe --json open`, moves next to that name.
 /// Only a word that starts with `-` is skipped on the way to the command, plus the word
-/// after `--session`, `-C`, `--timeout`, `--until` or `--step-timeout`. Any other word stays
-/// where it was,
-/// and clap reports it. A repeat of a flag a clap command takes once is left out.
+/// after `--session`, `-C`, `--timeout`, `--until`, `--step-timeout`, `--out` or `--only`. Any
+/// other word stays where it was, and clap reports it. A repeat of a flag a clap command takes
+/// once is left out.
 /// The flags land before a `--` on a clap command, and right after a live command's name, before
 /// any word it reads as text. `--help` and `--version`, and their short forms, stay in front.
 /// `None` when the words already start with the command, hold no command after those flags,

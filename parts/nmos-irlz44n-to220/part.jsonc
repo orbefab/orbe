@@ -8,6 +8,9 @@
   "license": "MIT OR Apache-2.0",
   "docs": { "Infineon IRLZ44NPbF, PD - 94831, 11/11/03": "https://www.infineon.com/dgdl/irlz44npbf.pdf?fileId=5546d462533600a40153567217c32725" },
   "real": { "maker": "Infineon", "number": "IRLZ44NPbF", "datasheet": "Infineon IRLZ44NPbF, PD - 94831, 11/11/03" },
+  "buy": [
+    { "seller": "LCSC", "url": "https://www.lcsc.com/product-detail/C38774.html", "checked": "2026-12-17" }
+  ],
   "pins": { "gate": [1], "drain": [2, 4], "source": [3] },
   "model": {
     "kind": "nmos",

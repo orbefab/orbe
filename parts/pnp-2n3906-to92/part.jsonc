@@ -8,6 +8,9 @@
   "license": "MIT OR Apache-2.0",
   "docs": { "onsemi 2N3906/D, Rev. 4": "https://www.onsemi.com/pdf/datasheet/2n3906-d.pdf" },
   "real": { "maker": "onsemi", "number": "2N3906", "datasheet": "onsemi 2N3906/D, Rev. 4" },
+  "buy": [
+    { "seller": "LCSC", "url": "https://www.lcsc.com/product-detail/C124483.html", "checked": "2026-12-17" }
+  ],
   "pins": { "emitter": [1], "base": [2], "collector": [3] },
   "model": {
     "kind": "pnp",

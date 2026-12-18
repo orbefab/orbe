@@ -1261,7 +1261,7 @@ pub(crate) fn round4(value: f64) -> f64 {
 }
 
 /// An analog value to four significant digits: `4.62`, `0.001234`, `12350`, `1.234e-13`.
-pub(crate) fn number(value: f64) -> String {
+pub fn number(value: f64) -> String {
     let text = format!("{:?}", round4(value));
     match text.strip_suffix(".0") {
         Some(whole) => whole.to_string(),
@@ -1306,7 +1306,7 @@ fn is_zero(value: &u32) -> bool {
 }
 
 /// A current in A, mA, µA or nA, to four significant digits. Under 1 nA is `0 A`.
-pub(crate) fn current(amperes: f64) -> String {
+pub fn current(amperes: f64) -> String {
     if !amperes.is_finite() {
         return format!("{amperes} A");
     }

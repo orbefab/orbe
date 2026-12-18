@@ -1,5 +1,12 @@
 {
   "breadboard": "plugs into a breadboard: name one pin's hole with on, such as \"on\": { \"A2\": \"bb.c21\" }, and orbe seats the other leads",
+  "buy": [
+    {
+      "checked": "2026-12-17",
+      "seller": "ProtoSupplies",
+      "url": "https://protosupplies.com/product/nano-3-0-with-usb-cable/"
+    }
+  ],
   "categories": [
     "board",
     "microcontroller",
@@ -404,6 +411,14 @@
       "why": "While hardware SPI sends a burst, the L LED shows D13's idle level, and the real LED flickers with SCK."
     },
     {
+      "pins": [
+        "D11",
+        "D13"
+      ],
+      "what": "hardware SPI edges to a display",
+      "why": "A display on wires or resistors alone takes each burst as one record, its levels solved through the resistors and settled as if each line held 25 pF."
+    },
+    {
       "what": "upload auto-reset",
       "why": "On the real board the CH340G's DTR resets the chip through a capacitor for an upload, and the simulated board runs no upload."
     },
@@ -609,8 +624,8 @@
     "crystal-3215": "0.2.1",
     "diode-sod123": "0.2.2",
     "led-0603": "0.2.4",
-    "pin-header-1x15": "0.2.0",
-    "pin-header-2x3": "0.2.0",
+    "pin-header-1x15": "0.2.1",
+    "pin-header-2x3": "0.2.1",
     "resistor-0603": "0.2.0",
     "resonator-cstce": "0.2.2",
     "tactile-switch-smd": "0.2.1",

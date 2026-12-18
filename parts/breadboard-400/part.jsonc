@@ -2,13 +2,16 @@
 {
   "format": 1,
   "part": "breadboard-400",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "title": "Breadboard, 400 points",
   "summary": "Half-size solderless breadboard: 30 columns of two 5-hole strips across a center channel, and four 25-hole power rails.",
   "tags": ["breadboard", "prototyping", "solderless"],
   "license": "MIT OR Apache-2.0",
   "docs": { "BusBoard BB400 datasheet, Rev 7": "https://www.busboard.com/documents/datasheets/BPS-DAT-(BB400)-Datasheet.pdf" },
   "real": { "generic": true, "maker": null, "number": null, "datasheet": "BusBoard BB400 datasheet, Rev 7" },
+  "buy": [
+    { "seller": "Adafruit", "url": "https://www.adafruit.com/product/64", "checked": "2026-12-17" }
+  ],
   "joins_only": true,
   "pins": {
     "a1": [1], "a2": [2], "a3": [3], "a4": [4], "a5": [5], "a6": [6], "a7": [7], "a8": [8], "a9": [9], "a10": [10], "a11": [11], "a12": [12], "a13": [13], "a14": [14], "a15": [15], "a16": [16], "a17": [17], "a18": [18], "a19": [19], "a20": [20], "a21": [21], "a22": [22], "a23": [23], "a24": [24], "a25": [25], "a26": [26], "a27": [27], "a28": [28], "a29": [29], "a30": [30],

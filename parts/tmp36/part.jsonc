@@ -3,7 +3,7 @@
 {
   "format": 7,
   "part": "tmp36",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "Analog temperature sensor, TO-92 (TMP36)",
   "summary": "Low-voltage analog temperature sensor (750 mV at 25 °C, 10 mV/°C, 2.7 V to 5.5 V supply, -40 °C to 125 °C, TO-92).",
   "tags": ["tmp36", "temperature", "thermometer", "sensor", "analog", "to-92", "through-hole"],
@@ -16,6 +16,9 @@
     "number": "TMP36GT9Z",
     "datasheet": "Analog Devices TMP35/TMP36/TMP37 Datasheet (Rev. H)",
   },
+  "buy": [
+    { "seller": "LCSC", "url": "https://www.lcsc.com/product-detail/C53490.html", "checked": "2026-12-17" }
+  ],
   "pins": { "VS": [1], "VOUT": [2], "GND": [3] },
   "model": {
     "kind": "analog_temp_sensor",

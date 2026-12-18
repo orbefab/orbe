@@ -12,6 +12,9 @@
     "TI SNx4HC595 datasheet, SCLS041J": "https://www.ti.com/lit/ds/symlink/sn74hc595.pdf"
   },
   "real": { "maker": "Texas Instruments", "number": "SN74HC595N", "datasheet": "TI SNx4HC595 datasheet, SCLS041J" },
+  "buy": [
+    { "seller": "LCSC", "url": "https://www.lcsc.com/product-detail/C78711.html", "checked": "2026-12-17" }
+  ],
   "pins": {
     "QB": [1], "QC": [2], "QD": [3], "QE": [4], "QF": [5], "QG": [6], "QH": [7], "GND": [8],
     "QHp": [9], "SRCLR": [10], "SRCLK": [11], "RCLK": [12], "OE": [13], "SER": [14], "QA": [15], "VCC": [16]
