@@ -62,7 +62,12 @@ async function open({ name, files }) {
   const block = new Block();
   for (const [path, bytes] of files) block.add(path, bytes);
   try {
-    for (const file of block.builtInsNeeded()) giveBuiltIn(file, await readBeside(file));
+    for (const file of block.builtInsNeeded()) {
+      const bytes = await readBeside(file).catch((error) => {
+        throw new Error(`the simulator did not find ${file} beside it: ${error?.message ?? error}`);
+      });
+      giveBuiltIn(file, bytes);
+    }
     session = Session.open(name, block);
   } catch (error) {
     post(JSON.stringify({ type: "closed", reason: error.message }));
