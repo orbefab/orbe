@@ -503,6 +503,12 @@ fn assert_play_then_step(reply: &Reply) {
         .unwrap();
     let (high, low) = (edge("high"), edge("low"));
     assert!(high < lit && lit < low, "{high} {lit} {low}");
+    // A change's brightness is rounded to 4 significant digits, as `get` gives it.
+    for change in changes.iter().filter(|c| c["kind"] == "led") {
+        let brightness = change["brightness"].as_f64().unwrap();
+        let rounded: f64 = format!("{brightness:.3e}").parse().unwrap();
+        assert_eq!(brightness, rounded, "{change}");
+    }
 }
 
 #[test]

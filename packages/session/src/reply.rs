@@ -1676,7 +1676,7 @@ impl Change {
                     "by_ms": ms(by_ps),
                     "ref": format!("@{part}"),
                     "state": state.as_str(),
-                    "brightness": brightness,
+                    "brightness": amperes(*brightness),
                     "over_ms": ms(over_ps),
                 })
             }

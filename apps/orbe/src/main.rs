@@ -1605,7 +1605,7 @@ fn lint_unbuilt(scene: &Path, unbuilt: orbe_scene::Unbuilt, json: bool) -> ExitC
             },
         }));
     } else {
-        for found in errors.iter().chain(&warnings) {
+        for found in once(errors.iter().chain(&warnings)) {
             println!("{found}");
         }
         let (last, rest) = waiting

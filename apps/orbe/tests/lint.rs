@@ -1878,6 +1878,33 @@ fn a_lead_alone_in_a_breadboard_strip_warns_unconnected() {
     assert!(unconnected_messages(&run).is_empty(), "{}", run.stdout);
 }
 
+/// Two boards with no firmware built yet share one hint, so `lint` prints it once, after the
+/// last error that gives it.
+#[test]
+fn lint_prints_a_hint_two_missing_firmwares_share_once() {
+    let dir = project(
+        r#"{ "format": 4, "parts": { "bb": { "type": "breadboard-830" }, "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" }, "nano2": { "type": "nano-board", "firmware": "build/button.ino.hex" }, "usb": { "type": "usb-cable-mini-b" }, "usb2": { "type": "usb-cable-mini-b" } }, "nets": { "GND": "nano.GND" }, "wires": [["nano.GND", "nano2.GND"]], "layout": { "bb": { "at": [0, 0, 0] }, "nano": { "on": { "D13": "bb.d1" } }, "nano2": { "on": { "D13": "bb.d30" } }, "usb": { "mate": "nano.usb" }, "usb2": { "mate": "nano2.usb" } } }
+"#,
+    );
+    fs::remove_file(dir.path().join("build/button.ino.hex")).unwrap();
+    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+    assert_eq!(
+        run.stdout.matches("error[firmware_missing]").count(),
+        2,
+        "{}",
+        run.stdout
+    );
+    assert_eq!(
+        run.stdout
+            .matches("hint: build it as `orbe skills get arduino` shows")
+            .count(),
+        1,
+        "{}",
+        run.stdout
+    );
+}
+
 /// With the firmware not built yet, `lint` still reads the wiring: it prints the missing file
 /// with the skill that builds the board, warns of a lead alone in a strip, and says which rules
 /// wait for the chip. `nets` prints the nets after the same error. Both exit as `check` does.
