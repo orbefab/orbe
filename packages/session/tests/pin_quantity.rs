@@ -334,3 +334,24 @@ fn a_missing_quantity_lists_the_parts_own_readings_and_children() {
         "error[no_reading]: the engine reports no `led1.ib`\n  hint: `led1` reports i, v and p; readings: brightness"
     );
 }
+
+/// A cable has no engine part of its own, and the one inside it is the host's source, so a
+/// quantity on the cable reads that source. A battery holds a cell and its internal resistance,
+/// two engine parts, so a quantity on it still names one of them.
+#[test]
+fn a_quantity_on_a_cable_reads_the_one_source_inside_it() {
+    match decide("nano-button-led", "@usb.i") {
+        Ok(Target::Quantity { path, engine, .. }) => {
+            assert_eq!(path, "usb");
+            assert_eq!(engine, "usb__host");
+        }
+        other => panic!("@usb.i: {other:?}"),
+    }
+    match decide("nano-9v-regulator", "@bat.i") {
+        Err(error) => {
+            assert_eq!(error.code, Code::NoReading, "{error:?}");
+            assert_eq!(error.message, "`bat` has no engine part of its own");
+        }
+        Ok(target) => panic!("@bat.i resolved: {target:?}"),
+    }
+}

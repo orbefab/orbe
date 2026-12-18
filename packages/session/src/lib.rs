@@ -38,7 +38,7 @@ pub use live::{
 pub use orbe_scene::Files;
 pub use reply::{
     Change, Check, Code, Colors, Data, Diagnostic, Error, Finding, Glass565, Got, LedRead, Level,
-    Light, Met, PartState, Reading, Reply, Screen, Show, Snapshot, State, Stepped, grouped,
-    hinted_once,
+    Light, Met, PartState, Reading, Reply, Screen, Show, Snapshot, State, Stepped, current,
+    grouped, hinted_once, number,
 };
 pub use target::{Reads, Ref, Target, model_reports, read_line, read_refs, reads, resolve};

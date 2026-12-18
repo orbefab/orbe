@@ -1,5 +1,6 @@
 //! `orbe`, the CLI. `orbe check` type-checks a scene, and `orbe lint` checks it, then warns of
-//! what is likely wrong or unclear. `orbe nets` prints each net and the pins on it. `orbe add`
+//! what is likely wrong or unclear. `orbe nets` prints each net and the pins on it. `orbe sheet`
+//! prints a build sheet from the scene. `orbe add`
 //! downloads a part or a Block from the registry and writes it into the project. `orbe part`
 //! prints one part or one Block, `orbe search` finds either, and `orbe blocks` lists the Blocks.
 //! `orbe registry build` turns a folder of parts and
@@ -34,6 +35,7 @@ mod part;
 #[cfg(unix)]
 mod png;
 mod registry_client;
+mod sheet;
 mod skills;
 mod stall;
 
@@ -100,6 +102,19 @@ enum Command {
         /// Add the pins inside boards and modules, and the nets only they share.
         #[arg(long)]
         all: bool,
+        /// Print one JSON envelope instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Prints a Markdown build sheet from the scene: the parts list with buy links, the wiring,
+    /// the power, the bench checklist and the build steps.
+    #[command(display_order = 4)]
+    Sheet {
+        /// The scene file, such as scene.jsonc. scene.jsonc when omitted.
+        scene: Option<PathBuf>,
+        /// Print one section only.
+        #[arg(long, value_enum, value_name = "SECTION")]
+        only: Option<sheet::Section>,
         /// Print one JSON envelope instead of text.
         #[arg(long)]
         json: bool,
@@ -382,6 +397,9 @@ fn run() -> ExitCode {
             Command::Nets { words, all, json } => {
                 let (scene, net) = scene_and_net(words);
                 nets(&scene_or_default(scene), net.as_deref(), all, json)
+            }
+            Command::Sheet { scene, only, json } => {
+                sheet::sheet(&scene_or_default(scene), only, json)
             }
             Command::Add { ids, dir, json } => add(dir.as_deref(), ids, json),
             Command::Part {

@@ -1,6 +1,6 @@
 # orbe
 
-orbe simulates a circuit and the firmware on its microcontroller. This text is from the `orbe` you have installed. `orbe <command> --help` shows one command. `orbe blocks`, `orbe search <words>` and `orbe part <id>` browse Blocks and parts.
+orbe simulates a circuit and the firmware on its microcontroller. This text is from the `orbe` you have installed. `orbe <command> --help` shows one command. `orbe blocks` and `orbe search <words>` browse Blocks and parts.
 
 ## Rules
 
@@ -13,7 +13,7 @@ orbe simulates a circuit and the firmware on its microcontroller. This text is f
 
 ## Commands and the check loop
 
-`orbe add <id>…` installs a part. `orbe add <block>` in an empty folder writes a Block's scene, firmware and a test that already work. Start from one only when it is close and the user did not ask to build from parts, and say which Block you changed. `orbe open` starts a session at t = 0, paused. Drive it with `step`, `press`, `release`, `set`, `get`, `expect` and `snapshot`. Save repeatable checks as `tests/<name>.test`.
+`orbe add <id>…` installs a part. `orbe add <block>` in an empty folder writes a Block's scene, firmware and a test that already work. Start from one only when it is close and the user did not ask to build from parts, and say which Block you changed. `orbe open` starts a session at t = 0, paused. Drive it with `step`, `press`, `release`, `set`, `get`, `expect` and `snapshot`. Save repeatable checks as `tests/<name>.test`. Run `orbe sheet` before the user buys parts.
 
 | Change | Check with | What a clean check does not establish |
 | --- | --- | --- |

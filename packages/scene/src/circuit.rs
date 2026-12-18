@@ -267,6 +267,19 @@ pub struct Netlist {
     /// Each world quantity a part's model reads that the scene does not set, in table order.
     /// The netlist holds the table's default for it.
     pub made_up: Vec<MadeUp>,
+    /// Each leg the scene seats in a board's hole, for the build sheet.
+    pub(crate) seats: Vec<Seat>,
+}
+
+/// One leg in one hole of a board, such as a breadboard's.
+#[derive(Clone, Debug)]
+pub(crate) struct Seat {
+    /// The pin as the seated part names it, such as `nano.D1`.
+    pub(crate) pin: String,
+    /// The board, by its path from the scene, such as `bb`.
+    pub(crate) board: String,
+    /// The hole, such as `h11`.
+    pub(crate) hole: String,
 }
 
 /// A world quantity the scene leaves unset while a part reads it, so the part reads the
@@ -1643,6 +1656,16 @@ impl<'p> Circuit<'p> {
             self.without_firmware = left_out.keys().map(|&i| parts[i].name.clone()).collect();
         }
         let view = self.view(Some(&text));
+        let seats = self
+            .seated
+            .values()
+            .flat_map(|seated| &seated.contacts)
+            .map(|contact| Seat {
+                pin: contact.shown.clone(),
+                board: self.insts[contact.board].dotted(),
+                hole: contact.hole.clone(),
+            })
+            .collect();
         let mut refs = self.map(nets);
         refs.quiet_floating = self.quiet_floating(nets);
         refs.quiet_warnings = quiet_warnings;
@@ -1657,6 +1680,7 @@ impl<'p> Circuit<'p> {
             blobs: std::mem::take(&mut self.blobs),
             warnings: Vec::new(),
             made_up,
+            seats,
         })
     }
 

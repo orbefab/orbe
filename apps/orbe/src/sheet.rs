@@ -1,0 +1,458 @@
+//! `orbe sheet`: a Markdown build sheet from the scene, with the parts list and buy links, the
+//! wiring, the power, the bench checklist and a skeleton of the build steps. `--only` prints
+//! one section and `--json` carries the same facts.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::Path;
+use std::process::ExitCode;
+
+use clap::ValueEnum;
+use orbe_scene::{Code, Diagnostic, Files, Place, Sheet};
+use serde_json::{Value, json};
+
+/// A section of the sheet, in the order the whole sheet prints them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub(crate) enum Section {
+    Parts,
+    Wiring,
+    Power,
+    Bench,
+    Steps,
+}
+
+const SECTIONS: [Section; 5] = [
+    Section::Parts,
+    Section::Wiring,
+    Section::Power,
+    Section::Bench,
+    Section::Steps,
+];
+
+impl Section {
+    fn key(self) -> &'static str {
+        match self {
+            Section::Parts => "parts",
+            Section::Wiring => "wiring",
+            Section::Power => "power",
+            Section::Bench => "bench",
+            Section::Steps => "steps",
+        }
+    }
+}
+
+pub(crate) fn sheet(scene: &Path, only: Option<Section>, json: bool) -> ExitCode {
+    if let Some(exit) = crate::no_scene(scene, json) {
+        return exit;
+    }
+    let sheet = match orbe_scene::sheet(&Files::disk(), scene) {
+        Ok(sheet) => sheet,
+        Err(errors) => return crate::invalid(scene, errors, json),
+    };
+    let warnings = crate::placed(scene, sheet.warnings.clone());
+    let unbuilt = crate::built_hints(scene, sheet.unbuilt.clone());
+    let sections: Vec<Section> = match only {
+        Some(section) => vec![section],
+        None => SECTIONS.to_vec(),
+    };
+    if json {
+        let mut data = json!({ "scene": scene.display().to_string() });
+        for section in &sections {
+            data[section.key()] = section_json(*section, &sheet, &warnings);
+        }
+        if !unbuilt.is_empty() {
+            data["unbuilt"] = unbuilt.iter().map(crate::diagnostic_json).collect();
+        }
+        crate::print_json(&json!({ "ok": true, "data": data }));
+        return ExitCode::SUCCESS;
+    }
+    let mut text = String::new();
+    if only.is_none() {
+        let _ = writeln!(text, "# Build sheet: {}\n", name(scene));
+        let _ = writeln!(
+            text,
+            "From {}, as orbe reads it. Run `orbe test` before you buy or build.\n",
+            scene.display()
+        );
+    }
+    if !unbuilt.is_empty() {
+        let _ = writeln!(
+            text,
+            "The firmware is not built yet, so the warnings that read the chips are left out:\n"
+        );
+        for error in crate::once(&unbuilt) {
+            let _ = writeln!(text, "    {}", error.replace('\n', "\n    "));
+        }
+        text.push('\n');
+    }
+    for (index, section) in sections.iter().enumerate() {
+        if index > 0 {
+            text.push('\n');
+        }
+        section_text(&mut text, *section, &sheet, &warnings);
+    }
+    print!("{text}");
+    ExitCode::SUCCESS
+}
+
+/// The project's name: the scene's folder.
+fn name(scene: &Path) -> String {
+    let folder = scene.parent().filter(|p| !p.as_os_str().is_empty());
+    let folder = match folder {
+        Some(folder) => folder.to_path_buf(),
+        None => std::env::current_dir().unwrap_or_default(),
+    };
+    let folder = folder.canonicalize().unwrap_or(folder);
+    folder
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| scene.display().to_string())
+}
+
+/// A table cell: a `|` would end it, and a line break would end the row.
+fn cell(text: &str) -> String {
+    text.replace('|', "\\|").replace('\n', " ")
+}
+
+fn volts(value: f64) -> String {
+    format!("{} V", orbe_session::number(value))
+}
+
+/// Each part's title, by its id.
+fn titles(sheet: &Sheet) -> BTreeMap<&str, &str> {
+    sheet
+        .parts
+        .iter()
+        .filter_map(|p| Some((p.part.as_str(), p.title.as_deref()?)))
+        .collect()
+}
+
+fn refs(names: &[String]) -> String {
+    names
+        .iter()
+        .map(|n| format!("`{n}`"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn place_text(place: &Place) -> String {
+    match place {
+        Place::On { pin, hole, turn } if *turn != 0.0 => {
+            format!(
+                "{pin} in `{hole}`, turned {} degrees",
+                orbe_session::number(*turn)
+            )
+        }
+        Place::On { pin, hole, .. } => format!("{pin} in `{hole}`"),
+        Place::Mate { into } => format!("plugged into `{into}`"),
+        Place::Mount { on } => format!("mounted on `{on}`"),
+        Place::Free => "on its own".to_string(),
+    }
+}
+
+fn pins_text(pins: &[String]) -> String {
+    if pins.is_empty() {
+        "no pin".to_string()
+    } else {
+        refs(pins)
+    }
+}
+
+fn section_text(text: &mut String, section: Section, sheet: &Sheet, warnings: &[Diagnostic]) {
+    match section {
+        Section::Parts => parts_text(text, sheet),
+        Section::Wiring => wiring_text(text, sheet),
+        Section::Power => power_text(text, sheet, warnings),
+        Section::Bench => bench_text(text, sheet, warnings),
+        Section::Steps => steps_text(text, sheet),
+    }
+}
+
+fn parts_text(text: &mut String, sheet: &Sheet) {
+    let _ = writeln!(text, "## Parts\n");
+    let _ = writeln!(text, "| Qty | Part | In the scene | Buy |");
+    let _ = writeln!(text, "| ---: | --- | --- | --- |");
+    let mut unlinked = 0;
+    for part in &sheet.parts {
+        let title = match &part.title {
+            Some(title) => format!("{} (`{}`)", cell(title), part.part),
+            None => format!("`{}`", part.part),
+        };
+        let buy = if part.buy.is_empty() {
+            unlinked += 1;
+            "no link yet".to_string()
+        } else {
+            part.buy
+                .iter()
+                .map(|b| format!("[{}]({}), checked {}", cell(&b.seller), b.url, b.checked))
+                .collect::<Vec<_>>()
+                .join("; ")
+        };
+        let _ = writeln!(
+            text,
+            "| {} | {title} | {} | {buy} |",
+            part.refs.len(),
+            refs(&part.refs)
+        );
+    }
+    text.push('\n');
+    let _ = writeln!(
+        text,
+        "Each part inside a board or a module comes with it. A link was a seller's page on the day it was checked; check the stock and the part number before you order."
+    );
+    if unlinked > 0 {
+        let has = if unlinked == 1 {
+            "part has"
+        } else {
+            "parts have"
+        };
+        let _ = writeln!(
+            text,
+            "{unlinked} {has} no link yet. `orbe part <id>` names the maker and the part number to search for."
+        );
+    }
+}
+
+fn wiring_text(text: &mut String, sheet: &Sheet) {
+    let _ = writeln!(text, "## Wiring\n");
+    let _ = writeln!(text, "| Part | Where |");
+    let _ = writeln!(text, "| --- | --- |");
+    for placed in &sheet.placed {
+        let _ = writeln!(text, "| `{}` | {} |", placed.r#ref, place_text(&placed.at));
+    }
+    text.push('\n');
+    if sheet.wires.is_empty() {
+        let _ = writeln!(text, "The scene runs no wires.");
+        return;
+    }
+    let _ = writeln!(text, "| From | To | Colour | Net | Pins at each end |");
+    let _ = writeln!(text, "| --- | --- | --- | --- | --- |");
+    for wire in &sheet.wires {
+        let _ = writeln!(
+            text,
+            "| `{}` | `{}` | {} | {} | {} to {} |",
+            wire.from,
+            wire.to,
+            wire.color.as_deref().map(cell).unwrap_or_default(),
+            wire.net.as_deref().unwrap_or(""),
+            pins_text(&wire.from_pins),
+            pins_text(&wire.to_pins)
+        );
+    }
+    text.push('\n');
+    let _ = writeln!(
+        text,
+        "A hole joins the pins seated in its strip, and \"no pin\" means none is. `orbe nets` lists every net with its pins."
+    );
+}
+
+fn power_text(text: &mut String, sheet: &Sheet, warnings: &[Diagnostic]) {
+    let _ = writeln!(text, "## Power\n");
+    if sheet.supplies.is_empty() {
+        if warnings.iter().any(|w| w.code == Code::NoSupply) {
+            let _ = writeln!(
+                text,
+                "No part in the scene supplies the build, and `orbe lint` warns that a board has no supply."
+            );
+        } else {
+            let _ = writeln!(
+                text,
+                "No part in the scene is a supply of its own, so each board's supply is inside it. `orbe part <id>` says how the board is powered."
+            );
+        }
+        return;
+    }
+    let titles = titles(sheet);
+    let _ = writeln!(text, "| Supply | Voltage | Rated | Feeds |");
+    let _ = writeln!(text, "| --- | --- | --- | --- |");
+    for supply in &sheet.supplies {
+        let title = titles
+            .get(supply.part.as_str())
+            .map_or_else(|| supply.part.clone(), |t| cell(t));
+        let mated = sheet
+            .placed
+            .iter()
+            .find(|p| p.r#ref == supply.r#ref)
+            .and_then(|p| match &p.at {
+                Place::Mate { into } => Some(into),
+                _ => None,
+            });
+        let feeds = supply
+            .feeds
+            .iter()
+            .map(|feed| {
+                if let (true, Some(into)) = (feed.pins.is_empty(), mated) {
+                    // The pins it feeds are inside the board it plugs into.
+                    format!("`{}` into `{into}`", feed.pin)
+                } else if feed.pins.is_empty() {
+                    format!("`{}` (net {})", feed.pin, feed.net)
+                } else {
+                    format!("`{}` (net {}) to {}", feed.pin, feed.net, refs(&feed.pins))
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        let _ = writeln!(
+            text,
+            "| `{}`, {title} | {} | {} | {} |",
+            supply.r#ref,
+            supply.volts.map(volts).unwrap_or_else(|| "varies".into()),
+            supply
+                .rated_amps
+                .map(orbe_session::current)
+                .unwrap_or_else(|| "unrated".into()),
+            if feeds.is_empty() {
+                "nothing".into()
+            } else {
+                feeds
+            }
+        );
+    }
+    text.push('\n');
+    let reads: Vec<String> = sheet
+        .supplies
+        .iter()
+        .map(|s| format!("`orbe get {}`", s.current))
+        .collect();
+    let _ = writeln!(
+        text,
+        "Ground is net {}. In a session, {} reads the current a supply gives; a source's current reads negative while it supplies.",
+        sheet.ground,
+        reads.join(" or ")
+    );
+}
+
+fn bench_text(text: &mut String, sheet: &Sheet, warnings: &[Diagnostic]) {
+    let _ = writeln!(text, "## Check these on the bench\n");
+    let titles = titles(sheet);
+    if !warnings.is_empty() {
+        let _ = writeln!(
+            text,
+            "`orbe lint` warns of these. Fix each one, or check it on the bench:\n"
+        );
+        for warning in crate::once(warnings) {
+            let _ = writeln!(text, "- {}", warning.replace('\n', "\n  "));
+        }
+        text.push('\n');
+    }
+    if sheet.bench.is_empty() {
+        let _ = writeln!(
+            text,
+            "No part in the scene lists anything orbe does not simulate."
+        );
+        return;
+    }
+    let _ = writeln!(
+        text,
+        "orbe does not simulate these. Check each one on the real build.\n"
+    );
+    for part in &sheet.bench {
+        let title = titles
+            .get(part.part.as_str())
+            .map_or_else(String::new, |t| format!(", {}", cell(t)));
+        let _ = writeln!(text, "### {}{title}\n", refs(&part.refs));
+        for note in &part.notes {
+            // A note that names its pins already needs no list after it.
+            let pins = if note.pins.iter().all(|pin| note.what.contains(pin.as_str())) {
+                String::new()
+            } else {
+                format!(" ({})", note.pins.join(", "))
+            };
+            let _ = writeln!(text, "- {}{pins}: {}", note.what, note.why);
+        }
+        if !part.inside.is_empty() {
+            let _ = writeln!(
+                text,
+                "- The parts inside it list more, which `orbe part <id> --notes` prints: {}.",
+                refs(&part.inside)
+            );
+        }
+        text.push('\n');
+    }
+    // One blank line ends the section, as the others end.
+    while text.ends_with("\n\n") {
+        text.pop();
+    }
+}
+
+/// The build steps, from the scene. Steps that depend on the maker's tools, such as the
+/// command that flashes a board, are left for the agent to complete.
+fn steps(sheet: &Sheet) -> Vec<String> {
+    let supplies: Vec<&str> = sheet.supplies.iter().map(|s| s.r#ref.as_str()).collect();
+    let mut steps = vec!["Get each part in the parts list.".to_string()];
+    for placed in &sheet.placed {
+        let name = &placed.r#ref;
+        if supplies.contains(&name.as_str()) {
+            continue;
+        }
+        match &placed.at {
+            Place::Free => steps.push(format!("Set `{name}` down on the bench.")),
+            Place::On { .. } => {
+                steps.push(format!("Seat `{name}` with {}.", place_text(&placed.at)))
+            }
+            Place::Mate { into } => steps.push(format!("Plug `{name}` into `{into}`.")),
+            Place::Mount { on } => steps.push(format!("Mount `{name}` on `{on}`.")),
+        }
+    }
+    if !sheet.wires.is_empty() {
+        steps.push(format!(
+            "Run the {} in the wiring table, each from hole to hole.",
+            crate::counted(sheet.wires.len(), "wire")
+        ));
+    }
+    let mut by_ref: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for file in &sheet.files {
+        by_ref
+            .entry(file.r#ref.as_str())
+            .or_default()
+            .push(format!("`{}` ({})", file.path, file.param));
+    }
+    for (name, files) in by_ref {
+        steps.push(format!(
+            "Build the firmware and flash `{name}` with {}. The command depends on the board and the tools at hand.",
+            files.join(" and ")
+        ));
+    }
+    if !sheet.bench.is_empty() || !sheet.warnings.is_empty() {
+        steps.push("Check each item under \"Check these on the bench\".".to_string());
+    }
+    for supply in &sheet.supplies {
+        let name = &supply.r#ref;
+        let how = sheet
+            .placed
+            .iter()
+            .find(|p| &p.r#ref == name)
+            .map(|p| &p.at);
+        steps.push(match how {
+            Some(Place::Mate { into }) => {
+                format!("Power the build: plug `{name}` into `{into}`.")
+            }
+            _ => format!("Power the build: connect `{name}` as the wiring table shows."),
+        });
+    }
+    steps.push(
+        "Compare what the build does with what the tests in `tests/` expect, such as its serial output."
+            .to_string(),
+    );
+    steps
+}
+
+fn steps_text(text: &mut String, sheet: &Sheet) {
+    let _ = writeln!(text, "## Steps\n");
+    for (n, step) in steps(sheet).iter().enumerate() {
+        let _ = writeln!(text, "{}. {step}", n + 1);
+    }
+}
+
+fn section_json(section: Section, sheet: &Sheet, warnings: &[Diagnostic]) -> Value {
+    match section {
+        Section::Parts => json!(sheet.parts),
+        Section::Wiring => json!({ "placed": sheet.placed, "wires": sheet.wires }),
+        Section::Power => json!({ "ground": sheet.ground, "supplies": sheet.supplies }),
+        Section::Bench => json!({
+            "warnings": warnings.iter().map(crate::diagnostic_json).collect::<Vec<_>>(),
+            "parts": sheet.bench,
+        }),
+        Section::Steps => json!({ "files": sheet.files, "steps": steps(sheet) }),
+    }
+}
