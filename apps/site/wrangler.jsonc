@@ -31,4 +31,7 @@
     "not_found_handling": "404-page",
     "run_worker_first": ["/orbe/r/*"],
   },
+  // redirect.js writes one data point per registry request here, and docs/site.md says what it
+  // holds. A dataset is created by its first write. wrangler dev discards the writes.
+  "analytics_engine_datasets": [{ "binding": "REGISTRY_COUNT", "dataset": "orbe_registry_requests" }],
 }

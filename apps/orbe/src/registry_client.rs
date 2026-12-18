@@ -11,7 +11,8 @@
 //! The copy written into the project is the copy orbe reads. The part reader runs on each
 //! fetched part before anything is written, and a part this binary cannot read is not written.
 //! Nothing here compares a written copy with the registry again. `check`, `open`, `test` and
-//! `show` do not use this module.
+//! `show` do not use this module. A request to the official registry carries the facts
+//! [`count`] adds.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
@@ -31,6 +32,7 @@ use orbe_scene::{
 };
 use serde_json::{Value, json};
 
+use crate::count::{self, Cmd};
 use crate::part;
 
 use orbe_session::{EXIT_FAILED as FAILED, EXIT_IO as IO, EXIT_USAGE as USAGE};
@@ -43,7 +45,7 @@ const TEMPLATE: &str = "https://orbefab.com/orbe/r/{name}.json";
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// The most bytes one command fetches or reads from the cache. [`budget`] says why.
 const BUDGET: u64 = budget::MOST_BYTES;
-const REDIRECTS: &str = "3";
+const REDIRECTS: usize = 3;
 /// What `orbe add` prints when a fetched part is newer than this binary reads.
 const UPDATE: &str = "curl -fsSL https://orbefab.com/orbe/install.sh | sh";
 /// How many registry URLs are fetched at once. An `https` URL is fetched by running `curl`.
@@ -106,6 +108,7 @@ pub fn add(dir: Option<&Path>, ids: &[String]) -> Outcome {
     if let Some(fail) = not_a_project(dir, &ids) {
         return Outcome::Fail(fail);
     }
+    count::command(Cmd::Add);
     let named = dir.unwrap_or(Path::new("."));
     // The folder the user named, with a symlink followed and `..` resolved. A link inside
     // that folder is still refused. Hints keep the path the user typed.
@@ -131,6 +134,7 @@ pub fn show_part(id: &str) -> Outcome {
     if let Some(fail) = one_id(id, "part") {
         return Outcome::Fail(fail);
     }
+    count::command(Cmd::Part);
     let mut client = Client::new();
     let index = match client.index() {
         Ok(index) => index,
@@ -143,6 +147,7 @@ pub fn show_part(id: &str) -> Outcome {
 }
 
 pub fn search(words: &[String]) -> Outcome {
+    count::command(Cmd::Search);
     let mut client = Client::new();
     let index = match client.index() {
         Ok(index) => index,
@@ -155,6 +160,7 @@ pub fn search(words: &[String]) -> Outcome {
 }
 
 pub fn blocks() -> Outcome {
+    count::command(Cmd::Blocks);
     let mut client = Client::new();
     let index = match client.index() {
         Ok(index) => index,
@@ -2636,7 +2642,37 @@ fn link_below_index(path: &Path) -> Option<PathBuf> {
 fn fetch_https(url: &str, size: u64, parallel: usize) -> Result<Got, Fail> {
     // A record URL contains `@`. Asking for `%40` skips the redirect a host inserts
     // before it serves the same file.
-    let request = url.replace('@', "%40");
+    let mut request = url.replace('@', "%40");
+    for hop in 0..=REDIRECTS {
+        // curl sends every `--header` on to each host a redirect names. So a request that
+        // carries the count's headers follows no redirect itself, and orbe follows it one step
+        // at a time. A step that leaves the official registry carries none of them.
+        let facts = count::headers(&request);
+        let follow = facts.is_empty().then_some(REDIRECTS - hop);
+        match curl(url, &request, size, parallel, &facts, follow)? {
+            Reply::Got(got) => return Ok(got),
+            Reply::Moved(next) => request = next,
+        }
+    }
+    Err(too_many_redirects(url))
+}
+
+enum Reply {
+    Got(Got),
+    /// A redirect to this URL, which curl did not follow.
+    Moved(String),
+}
+
+/// One curl run for `request`, with `url` named in a failure. With `follow`, curl follows up to
+/// that many redirects. Without it, a redirect comes back as [`Reply::Moved`].
+fn curl(
+    url: &str,
+    request: &str,
+    size: u64,
+    parallel: usize,
+    headers: &[String],
+    follow: Option<usize>,
+) -> Result<Reply, Fail> {
     let agent = format!("orbe/{}", env!("CARGO_PKG_VERSION"));
     // A test server holds a wave until every request in it arrives. A release build sends no
     // header a catalog host has no use for.
@@ -2648,13 +2684,8 @@ fn fetch_https(url: &str, size: u64, parallel: usize) -> Result<Got, Fail> {
         "--silent",
         "--show-error",
         "--fail",
-        "--location",
         "--proto",
         "=https",
-        "--proto-redir",
-        "=https",
-        "--max-redirs",
-        REDIRECTS,
         "--connect-timeout",
         "10",
         "--max-time",
@@ -2664,13 +2695,26 @@ fn fetch_https(url: &str, size: u64, parallel: usize) -> Result<Got, Fail> {
         "--user-agent",
         &agent,
         "--write-out",
-        "%{stderr}%{url_effective}",
+        "%{stderr}%{url_effective}\nmoved %{response_code} %{redirect_url}\n",
     ]);
+    if let Some(most) = follow {
+        let most = most.to_string();
+        command.args([
+            "--location",
+            "--proto-redir",
+            "=https",
+            "--max-redirs",
+            &most,
+        ]);
+    }
     if name_wave {
         command.args(["--header", header.as_str()]);
     }
+    for fact in headers {
+        command.args(["--header", fact.as_str()]);
+    }
     let mut child = match command
-        .arg(&request)
+        .arg(request)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -2725,10 +2769,34 @@ fn fetch_https(url: &str, size: u64, parallel: usize) -> Result<Got, Fail> {
     if !status.success() {
         return Err(curl_failed(url, &err_text));
     }
-    Ok(Got {
+    if follow.is_none()
+        && let Some(next) = moved_to(&err_text)
+    {
+        return Ok(Reply::Moved(next));
+    }
+    Ok(Reply::Got(Got {
         url: effective_url(&err_text).unwrap_or_else(|| url.to_string()),
         bytes: body,
-    })
+    }))
+}
+
+/// The URL a redirect curl did not follow names, from the `moved` line curl writes last.
+fn moved_to(stderr: &str) -> Option<String> {
+    let line = stderr
+        .lines()
+        .rev()
+        .find_map(|line| line.strip_prefix("moved "))?;
+    let (code, next) = line.trim().split_once(' ')?;
+    let code: u16 = code.parse().ok()?;
+    ((300..400).contains(&code) && !next.is_empty()).then(|| next.to_string())
+}
+
+fn too_many_redirects(url: &str) -> Fail {
+    registry(
+        url,
+        &format!("followed more than {REDIRECTS} redirects"),
+        "",
+    )
 }
 
 #[derive(Clone)]
@@ -2768,11 +2836,7 @@ fn curl_failed(url: &str, stderr: &str) -> Fail {
         return registry(url, &format!("returned HTTP {code}"), hint);
     }
     if stderr.contains("redirects followed") {
-        return registry(
-            url,
-            &format!("followed more than {REDIRECTS} redirects"),
-            "",
-        );
+        return too_many_redirects(url);
     }
     registry(url, "could not be reached", NETWORK)
 }
