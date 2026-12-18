@@ -302,7 +302,7 @@ pub struct BlockCard {
     pub files: Vec<CardFile>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Missing {
     pub parts: usize,
     pub description: usize,

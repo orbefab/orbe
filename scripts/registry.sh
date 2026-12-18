@@ -1,92 +1,111 @@
 #!/usr/bin/env bash
-# Builds the registry the site serves from release tags v0.2.0 and later.
-# An older tag's record at id@version stays. The newest tag supplies the index
-# name and the schemas. Each index row names the lowest orbe whose part formats
-# include that record's format and the formats of every part it depends on,
-# all the way down. A format no tag reads names the next release.
+# Builds the registry the next release serves: the working tree's parts and Blocks published
+# onto the registry the site stores. A stored record at id@version keeps its bytes and its
+# `orbe`. A new record's `orbe` is worked out from the kinds, keys, units and format it uses,
+# as docs/registry.md#versions says. The run fails when the working tree changes a part or
+# Block at a version the site stores, since the site keeps serving the stored bytes.
 #
-# The working tree is built too, as the next release, the version
-# scripts/next-version.sh prints for it. A part or Block it changes at a version a tag published fails the run,
-# since the site keeps serving the tag's bytes at that version. --with-tree also
-# merges the working tree into <out>, as the next release would serve it.
+# The stored registry is the catalog.tar.gz of the newest published release, fetched from
+# GitHub, or --stored <dir>, a folder of it unpacked, or ORBE_STORED_CATALOG naming one. With
+# --stored none, or when no published release has a catalog.tar.gz, the catalog starts again
+# from the working tree.
 #
-# usage: scripts/registry.sh [--with-tree] <orbe> <out>
+# --version names the release. The Release workflow passes the tag's version. Without it the
+# release is the workspace version in Cargo.toml when it is newer than every tag, else the
+# minor after the newest tag.
+#
+# usage: scripts/registry.sh [--stored <dir>|none] [--version X.Y.Z] <orbe> <out>
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-with_tree=()
-if [[ ${1:-} == --with-tree ]]; then
-  with_tree=(--with-tree)
-  shift
-fi
-if [[ $# -ne 2 ]]; then
-  echo "usage: scripts/registry.sh [--with-tree] <orbe> <out>" >&2
+usage() {
+  echo "usage: scripts/registry.sh [--stored <dir>|none] [--version X.Y.Z] <orbe> <out>" >&2
   exit 2
-fi
+}
+
+stored=${ORBE_STORED_CATALOG:-}
+version=""
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --stored)
+      [[ $# -ge 2 ]] || usage
+      stored=$2
+      shift 2
+      ;;
+    --version)
+      [[ $# -ge 2 ]] || usage
+      version=$2
+      shift 2
+      ;;
+    -*) usage ;;
+    *) break ;;
+  esac
+done
+[[ $# -eq 2 ]] || usage
 orbe=$1
 out=$2
 if [[ ! -x $orbe ]]; then
   echo "scripts/registry.sh: $orbe is not an orbe binary" >&2
   exit 1
 fi
-
-if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  echo "scripts/registry.sh: this is not a git checkout, so there are no release tags to publish" >&2
+if [[ -n $stored && $stored != none && ! -f $stored/index.json ]]; then
+  echo "scripts/registry.sh: $stored holds no index.json, so it is not a stored registry" >&2
   exit 1
 fi
-if ! git rev-parse -q --verify v0.2.0 >/dev/null 2>&1; then
-  git fetch --tags --force origin
+
+if [[ -z $version ]]; then
+  version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+  if [[ -z $(git tag -l 'v*' 2>/dev/null) ]]; then
+    git fetch -q --tags origin 2>/dev/null || true
+  fi
+  newest=$(git tag -l 'v*' 2>/dev/null | sed -n 's/^v\([0-9]*\.[0-9]*\.[0-9]*\)$/\1/p' | sort -V | tail -n 1)
+  if [[ -n $newest && $(printf '%s\n' "$newest" "$version" | sort -V | tail -n 1) == "$newest" ]]; then
+    IFS=. read -r major minor _ <<<"$newest"
+    version=$major.$((minor + 1)).0
+  fi
 fi
-
-mapfile -t tags < <(git tag -l 'v*' | while read -r tag; do
-  ver=${tag#v}
-  [[ $ver =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
-  lowest=$(printf '%s\n' 0.2.0 "$ver" | sort -V | head -n 1)
-  [[ $lowest == 0.2.0 ]] || continue
-  printf '%s\n' "$tag"
-done | sort -V)
-
-if [[ ${#tags[@]} -eq 0 ]]; then
-  echo "scripts/registry.sh: no tag v0.2.0 or later" >&2
+if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "scripts/registry.sh: $version is not a release version such as 0.13.0" >&2
   exit 1
 fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-manifest=$work/manifest.json
-printf '[\n' > "$manifest"
-comma=""
 
-# formats <src> <name>: PART_FORMATS from that source, as a JSON list body.
-formats() {
-  local found
-  found=$(sed -n 's/^pub const PART_FORMATS: &\[u32\] = &\[\([^]]*\)\];/\1/p' "$1/packages/scene/src/model.rs")
-  if [[ -z $found ]]; then
-    echo "scripts/registry.sh: $2 has no PART_FORMATS in packages/scene/src/model.rs" >&2
+if [[ -z $stored ]]; then
+  url=https://github.com/orbefab/orbe/releases/latest/download/catalog.tar.gz
+  if ! code=$(curl -sSL --retry 3 --retry-delay 2 -o "$work/stored.tar.gz" -w '%{http_code}' "$url"); then
+    echo "scripts/registry.sh: could not fetch $url, the registry the site stores." >&2
+    echo "Connect and run it again, or pass --stored <dir> or --stored none." >&2
     exit 1
   fi
-  printf '%s' "$found" | tr -d ' '
-}
+  case $code in
+    200)
+      stored=$work/stored
+      mkdir "$stored"
+      tar -xzf "$work/stored.tar.gz" -C "$stored" --no-same-owner --no-same-permissions
+      ;;
+    404)
+      echo "scripts/registry.sh: no published release has a catalog.tar.gz, so the catalog starts again from the working tree" >&2
+      stored=none
+      ;;
+    *)
+      echo "scripts/registry.sh: $url answered $code" >&2
+      exit 1
+      ;;
+  esac
+fi
+stored_args=()
+if [[ $stored != none ]]; then
+  stored_args=(--stored "$stored")
+fi
 
-for tag in "${tags[@]}"; do
-  version=${tag#v}
-  src=$work/src-$version
-  built=$work/reg-$version
-  mkdir -p "$src"
-  git archive "$tag" | tar -x -C "$src"
-  json_formats=$(formats "$src" "$tag")
-  "$orbe" registry build "$src" "$built"
-  printf '%s{"version":"%s","formats":[%s],"dir":"%s"}' "$comma" "$version" "$json_formats" "$built" >> "$manifest"
-  comma=$',\n'
-done
+"$orbe" registry build . "$work/tree"
 
-next=$(scripts/next-version.sh)
-tree_formats=$(formats . "the working tree")
-"$orbe" registry build . "$work/reg-tree"
-printf '%s{"version":"%s","formats":[%s],"dir":"%s","tree":true}' "$comma" "$next" "$tree_formats" "$work/reg-tree" >> "$manifest"
-printf '\n]\n' >> "$manifest"
-
+# shellcheck source=scripts/check-lock.sh
+source scripts/check-lock.sh
+check_lock "scripts/registry.sh" "scripts/registry.sh"
 cargo build -p orbe-registry --bin publish --locked
 target=$(cargo metadata --format-version 1 --no-deps |
   sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
-"$target/debug/publish" "${with_tree[@]}" "$manifest" "$out"
+"$target/debug/publish" "${stored_args[@]}" --version "$version" "$work/tree" "$out"
