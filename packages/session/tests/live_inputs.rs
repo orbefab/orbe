@@ -362,73 +362,37 @@ expect @sensor.OUT0 < 1V
 }
 
 #[test]
-fn centi_prefix_is_refused_on_nano_joystick_and_accepted_on_format_8() {
+fn centi_prefix_reads_the_same_whatever_format_the_part_says() {
     let block = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blocks/nano-joystick");
     let scene = block.join("scene.jsonc");
 
-    // `orbe set @joy.x.position 90c` on the published nano-joystick (format 4 / 7) is refused
-    // with the same message as on main, while a plain number still works.
+    // nano-joystick's parts say an older format than the sensor's. `90c` reads as 0.9 on
+    // both, through `set`, viewer `set` and a `.test`.
     let mut live = Live::new("joystick-centi", Files::disk());
     let open = live.run(&Command::Open(scene.clone()));
     assert!(open.ok(), "{}", open.text());
-
-    let refused = live.run(&command("set @joy.x.position 90c"));
-    let err = refused.error.as_ref().unwrap_or_else(|| {
-        panic!(
-            "expected `90c` on nano-joystick to fail: {}",
-            refused.text()
-        )
-    });
-    assert_eq!(err.code, Code::Usage);
-    assert!(
-        err.message.contains("`c` is not a prefix or unit of 1"),
-        "{}",
-        err.message
+    assert_eq!(
+        ok(&mut live, "set @joy.x.position 90c"),
+        "set joy.x.position to 0.9 at t=1ps; reads show it after t=1ps"
     );
-
-    // Viewer `set` with `"90c"` is refused the same way.
-    let (v_reply, v_msg) = viewer::answer(
+    let (v_reply, _) = viewer::answer(
         &mut live,
         r#"{"id": 1, "cmd": "set", "ref": "@joy.x.position", "value": "90c"}"#,
     );
-    assert!(!v_reply.ok(), "viewer set `90c` on nano-joystick must fail");
-    assert_eq!(v_msg["reply"]["error"]["code"], "usage");
-    assert!(
-        v_msg["reply"]["error"]["message"]
-            .as_str()
-            .unwrap_or("")
-            .contains("`c` is not a prefix or unit of 1"),
-        "{v_msg}"
-    );
+    assert!(v_reply.ok(), "{}", v_reply.text());
 
-    // Plain value on nano-joystick still succeeds.
-    assert!(live.run(&command("set @joy.x.position 0.9")).ok());
-
-    // `.test` runner refuses `set @joy.x.position 90c` too.
     let report = orbe_session::test::run(
         Files::disk(),
         &block.join("tests/centi.test"),
-        "open scene.jsonc\nset @joy.x.position 90c\n",
+        "open scene.jsonc\nset @joy.x.position 90c\nset @joy.x.position 0.9\n",
         &block,
     );
-    let failure = report
-        .failure()
-        .expect("expected `.test` to refuse `90c` on nano-joystick");
-    let test_err = failure
-        .reply
-        .error
-        .as_ref()
-        .expect("failed `.test` line carries an error");
-    assert_eq!(test_err.code, Code::Usage);
     assert!(
-        test_err
-            .message
-            .contains("`c` is not a prefix or unit of 1"),
-        "{}",
-        failure.reply.text()
+        report.failure().is_none(),
+        "{:?}",
+        report.failure().map(|f| &f.text)
     );
 
-    // Format-8 sensor still accepts `cm` via `set`, viewer `set`, and `.test`.
     let mut sensor = opened();
     assert_eq!(
         ok(&mut sensor, "set @sensor.distance 150cm"),
