@@ -49,6 +49,10 @@ fn main() -> ExitCode {
             blobs,
         } => match run_file(&netlist, &out, &blobs) {
             Ok(results) => {
+                #[allow(clippy::disallowed_methods)]
+                if let Some(path) = std::env::var_os("ORBE_NEAR_OUT") {
+                    let _ = std::fs::write(path, orbe_engine::near::take_json());
+                }
                 let report = RunReport::new(&out, &results);
                 emit(report.status(), &report)
             }

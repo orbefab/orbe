@@ -34,6 +34,7 @@ mod observe;
 mod op;
 mod output_stage;
 pub mod passive;
+pub mod near;
 mod ratings;
 #[cfg(feature = "runner")]
 pub mod runner;

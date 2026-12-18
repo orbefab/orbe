@@ -1792,6 +1792,21 @@ impl Watch {
 
 impl Rated for Watch {
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
+        if step.timing == Timing::Run {
+            let r = self.read(step, row).reading;
+            let kind = match self.kind {
+                RatingKind::Current => "current",
+                RatingKind::Power => "power",
+            };
+            crate::near::record(
+                &format!("{kind} {}", self.quantity),
+                step.at.as_ps(),
+                r,
+                self.limit_rounded - r,
+                self.limit_rounded,
+                f64::NAN,
+            );
+        }
         let was = self.over;
         let WatchReading {
             sample,
@@ -1894,6 +1909,29 @@ impl Rated for Window {
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
         let was = self.over;
         let reading = self.read(row);
+        if step.timing == Timing::Run {
+            let supply = row[self.vcc].get() - row[self.gnd].get();
+            if let Some(low) = reading.low {
+                crate::near::record(
+                    &format!("window-low {}", self.pin),
+                    step.at.as_ps(),
+                    reading.v,
+                    reading.v - low,
+                    low,
+                    supply,
+                );
+            }
+            if let Some(high) = reading.high {
+                crate::near::record(
+                    &format!("window-high {}", self.pin),
+                    step.at.as_ps(),
+                    reading.v,
+                    high - reading.v,
+                    high,
+                    supply,
+                );
+            }
+        }
         let over = reading.over();
         let change = if was == over {
             None
@@ -1971,6 +2009,16 @@ impl Rated for Window {
 impl Rated for SupplyWatch {
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
         let (v, band) = self.read(row);
+        if step.timing == Timing::Run && band == SupplyBand::On {
+            crate::near::record(
+                &format!("supply_min {}", self.pin),
+                step.at.as_ps(),
+                v,
+                v - self.min,
+                self.min,
+                v,
+            );
+        }
         match band {
             SupplyBand::Low => {
                 if let Some(ep) = &mut self.episode {
@@ -2310,6 +2358,16 @@ impl Rated for SupplyCeiling {
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
         let was = self.over;
         let (v, over) = self.read(row);
+        if step.timing == Timing::Run {
+            crate::near::record(
+                &format!("supply_max {}", self.pin),
+                step.at.as_ps(),
+                v,
+                self.max - v,
+                self.max,
+                v,
+            );
+        }
         let change = if was == over {
             None
         } else {
