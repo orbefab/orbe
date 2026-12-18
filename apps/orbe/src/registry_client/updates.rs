@@ -7,16 +7,16 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use orbe_scene::{Folder, PlugPart, Version};
 use serde_json::{Value, json};
 
 use super::{
-    Bytes, Catalog, Client, Done, FAILED, Fail, Forest, Opened, Outcome, USAGE, attach_reads,
-    card_json, clear_staging, copy_hashes, ended, facts_from, fail, fetch_part, io_at, join_rel,
-    jsonc_value, layout, needs_newer, open_project, read_version, record, refuse_large,
-    refuse_nesting, refuse_unreadable, remove_path, unknown, write_new,
+    Bytes, Catalog, Client, Done, FAILED, Fail, Forest, Opened, Outcome, UPDATE, USAGE,
+    attach_reads, card_json, clear_staging, copy_hashes, ended, facts_from, fail, fetch_part,
+    io_at, join_rel, jsonc_value, layout, needs_newer, open_project, read_version, record,
+    refuse_large, refuse_nesting, refuse_unreadable, remove_path, unknown, write_new,
 };
 use crate::{diff, part, project_file};
 
@@ -31,6 +31,9 @@ pub fn outdated(dir: Option<&Path>) -> Outcome {
         let catalog = Catalog::new(&index);
         let mut lines = Vec::new();
         let mut rows = Vec::new();
+        // Whether `orbe update` with no ids would replace a copy, and whether a newer orbe
+        // reads a version this one does not.
+        let (mut replaceable, mut needs_orbe) = (false, false);
         for (id, entry) in &project.parts {
             let state = state_of(&opened.root, id, entry)?;
             let newest = newer_than(&catalog, id, &entry.version);
@@ -40,6 +43,7 @@ pub fn outdated(dir: Option<&Path>) -> Outcome {
                     "missing from parts/; run `orbe update {id}` to write it again, or remove it from orbe.jsonc"
                 )),
                 State::Edited => said.push("edited since published".to_string()),
+                State::NotFolder => said.push(format!("parts/{id} is a file, not a folder")),
                 State::Same => {}
             }
             match &newest {
@@ -58,13 +62,19 @@ pub fn outdated(dir: Option<&Path>) -> Outcome {
             rows.push(json!({
                 "id": id,
                 "version": entry.version,
-                "edited": state == State::Edited,
+                "edited": matches!(state, State::Edited | State::NotFolder),
                 "missing": state == State::Missing,
                 "newest": match &newest {
                     Some(Newer::Readable(version) | Newer::NeedsOrbe(version)) => json!(version),
                     None => Value::Null,
                 },
+                "needs_newer_orbe": matches!(newest, Some(Newer::NeedsOrbe(_))),
             }));
+            match (&newest, state) {
+                (Some(Newer::Readable(_)), State::Same) => replaceable = true,
+                (Some(Newer::NeedsOrbe(_)), _) => needs_orbe = true,
+                _ => {}
+            }
         }
         if project.parts.is_empty() {
             lines.push(format!("{} lists no parts", project_file::NAME));
@@ -73,11 +83,18 @@ pub fn outdated(dir: Option<&Path>) -> Outcome {
                 "every part {} lists is the newest, as published",
                 project_file::NAME
             ));
-        } else if rows.iter().any(|row| row["newest"].is_string()) {
-            lines.push(
-                "run `orbe update` to replace each copy that has a newer version and no edits"
-                    .into(),
-            );
+        } else {
+            if replaceable {
+                lines.push(
+                    "run `orbe update` to replace each copy that has a newer version and no edits"
+                        .into(),
+                );
+            }
+            if needs_orbe {
+                lines.push(format!(
+                    "a version that needs a newer orbe installs once orbe is updated: `{UPDATE}`"
+                ));
+            }
         }
         Ok(Done {
             text: ended(lines),
@@ -117,6 +134,7 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
 
         // Each part to look at, with what `orbe.jsonc` says of it.
         let mut lines = Vec::new();
+        let mut skipped = Vec::new();
         let mut targets: Vec<(String, Option<project_file::Entry>, State)> = Vec::new();
         if ids.is_empty() {
             for (id, entry) in &project.parts {
@@ -127,8 +145,31 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
                     ));
                     continue;
                 }
-                if let Some(Newer::Readable(_)) = newer_than(&catalog, id, &entry.version) {
-                    targets.push((id.clone(), Some(entry.clone()), state));
+                match newer_than(&catalog, id, &entry.version) {
+                    // With no ids an edited copy is named and left as it is, and every other
+                    // copy is still replaced. Naming it shows the diff.
+                    Some(Newer::Readable(version))
+                        if state != State::Same && !force && !diff =>
+                    {
+                        let what = if state == State::NotFolder {
+                            format!("parts/{id} is a file, not a folder")
+                        } else {
+                            "edited since published".to_string()
+                        };
+                        lines.push(format!(
+                            "skipped {id} {}: {what}; `orbe update {id}` shows what {version} changes, and `orbe update --force {id}` replaces it",
+                            entry.version
+                        ));
+                        skipped.push(json!({ "id": id, "version": entry.version, "newest": version }));
+                    }
+                    Some(Newer::Readable(_)) => {
+                        targets.push((id.clone(), Some(entry.clone()), state));
+                    }
+                    Some(Newer::NeedsOrbe(version)) => lines.push(format!(
+                        "skipped {id} {}: {version} is newer and needs a newer orbe; `{UPDATE}` installs it",
+                        entry.version
+                    )),
+                    None => {}
                 }
             }
         } else {
@@ -138,32 +179,43 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
                         let state = state_of(&root, id, entry)?;
                         targets.push((id.clone(), Some(entry.clone()), state));
                     }
-                    None if !root.join("parts").join(id).exists() => {
-                        return Err(fail(
-                            "part_missing",
-                            format!("`{id}` is not in this project"),
-                            format!("run `orbe add {id}` to add it"),
-                            FAILED,
-                        ));
-                    }
-                    None if force => targets.push((id.clone(), None, State::Edited)),
                     None => {
-                        return Err(fail(
-                            "part_edited",
-                            format!(
-                                "`{id}` is not in {}, so orbe cannot tell whether parts/{id} was edited since it was published. nothing was written",
-                                project_file::NAME
-                            ),
-                            format!(
-                                "look at parts/{id}, then run `orbe update --force {id}` to replace it with the newest version"
-                            ),
-                            FAILED,
-                        ));
+                        match reach(&root, &root.join("parts").join(id), &format!("parts/{id}"))? {
+                            At::Missing => {
+                                return Err(fail(
+                                    "part_missing",
+                                    format!("`{id}` is not in this project"),
+                                    format!("run `orbe add {id}` to add it"),
+                                    FAILED,
+                                ));
+                            }
+                            At::NotFolder => targets.push((id.clone(), None, State::NotFolder)),
+                            At::Folder(_) => targets.push((id.clone(), None, State::Edited)),
+                        }
                     }
                 }
             }
         }
-
+        // A copy `orbe.jsonc` does not list may have been edited, so only `--force` or
+        // `--diff` goes on with it.
+        if !force
+            && !diff
+            && let Some((id, ..)) = targets
+                .iter()
+                .find(|(_, entry, state)| entry.is_none() && *state == State::Edited)
+        {
+            return Err(fail(
+                "part_edited",
+                format!(
+                    "`{id}` is not in {}, so orbe cannot tell whether parts/{id} was edited since it was published. nothing was written",
+                    project_file::NAME
+                ),
+                format!(
+                    "look at parts/{id}, or run `orbe update --diff {id}`, then run `orbe update --force {id}` to replace it with the newest version"
+                ),
+                FAILED,
+            ));
+        }
         // The newest row of each, and whether there is anything to write.
         let mut writes: Vec<(String, Option<project_file::Entry>, State, String)> = Vec::new();
         for (id, entry, state) in targets {
@@ -183,8 +235,14 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
                 .as_ref()
                 .is_some_and(|entry| entry.version == row.version);
             if same && state == State::Same {
+                let newest = match newer_than(&catalog, &id, &row.version) {
+                    Some(Newer::NeedsOrbe(version)) => format!(
+                        "the newest this orbe reads; {version} needs a newer orbe, which `{UPDATE}` installs"
+                    ),
+                    _ => "the newest".to_string(),
+                };
                 lines.push(format!(
-                    "parts/{id} is already {id} {}, the newest",
+                    "parts/{id} is already {id} {}, {newest}",
                     row.version
                 ));
                 continue;
@@ -201,7 +259,7 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
             lines.push("nothing was written".into());
             return Ok(Done {
                 text: ended(lines),
-                json: json!({ "ok": true, "data": { "wrote": [] } }),
+                json: json!({ "ok": true, "data": { "wrote": [], "skipped": skipped } }),
             });
         }
 
@@ -242,22 +300,33 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
 
         // What each write changes, from the copy as it is to the newest version.
         let mut changes = BTreeMap::new();
-        for (id, _, state, version) in &writes {
-            let have = if *state == State::Missing {
-                BTreeMap::new()
-            } else {
-                project_file::copy_files(&root.join("parts").join(id))
-                    .map_err(|error| io_at(&root.join("parts").join(id), error))?
-            };
+        for (id, _, _, version) in &writes {
+            let have = copy_of(&root, id)?;
             let want = as_map(&layout(id, version, &forest)?);
             changes.insert(
                 id.clone(),
                 diff::folders(&format!("parts/{id}/"), &have, &want, version),
             );
         }
+        // A file where the copy's folder belongs is in the way, and only `--force` replaces it.
+        if !force
+            && !diff
+            && let Some((id, ..)) = writes
+                .iter()
+                .find(|(_, _, state, _)| *state == State::NotFolder)
+        {
+            return Err(fail(
+                "file_exists",
+                format!("parts/{id} is a file, not a folder. nothing was written"),
+                format!(
+                    "move parts/{id} out of the way and run `orbe update {id}`, or replace it with `orbe update --force {id}`"
+                ),
+                FAILED,
+            ));
+        }
         let edited: Vec<&(String, Option<project_file::Entry>, State, String)> = writes
             .iter()
-            .filter(|(_, _, state, _)| *state == State::Edited)
+            .filter(|(_, _, state, _)| matches!(state, State::Edited | State::NotFolder))
             .collect();
         if !edited.is_empty() && !force && !diff {
             let mut message = Vec::new();
@@ -290,12 +359,12 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
                 let from = match (state, entry) {
                     (State::Missing, _) => "gone".to_string(),
                     (_, Some(entry)) => entry.version.clone(),
-                    (_, None) => "not in orbe.jsonc".to_string(),
+                    (_, None) => "not in orbe.jsonc,".to_string(),
                 };
-                let edited = if *state == State::Edited {
-                    ", edited since published,"
-                } else {
-                    ""
+                let edited = match (state, entry) {
+                    (State::NotFolder, _) => " a file, not a folder,",
+                    (State::Edited, Some(_)) => ", edited since published,",
+                    _ => "",
                 };
                 lines.push(format!("parts/{id}: {from}{edited} to {version}"));
                 lines.extend(changes[id].iter().cloned());
@@ -332,7 +401,7 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
         lines.push(record(&opened, &versions, &hashes)?);
         Ok(Done {
             text: ended(lines),
-            json: json!({ "ok": true, "data": { "wrote": wrote, "project_file": project_file::NAME } }),
+            json: json!({ "ok": true, "data": { "wrote": wrote, "skipped": skipped, "project_file": project_file::NAME } }),
         })
     })();
     outcome(result)
@@ -366,8 +435,11 @@ pub fn copy(id: &str, new_name: &str) -> Outcome {
                 FAILED,
             ));
         }
-        let own = root.join("parts").join(id);
-        let (files, from) = if own.join("part.jsonc").is_file() {
+        let own = match reach(root, &root.join("parts").join(id), &format!("parts/{id}"))? {
+            At::Folder(real) if real.join("part.jsonc").is_file() => Some(real),
+            _ => None,
+        };
+        let (files, from) = if let Some(own) = own {
             let files = project_file::copy_files(&own).map_err(|error| io_at(&own, error))?;
             let version = read_version(&own).unwrap_or_default();
             (files, format!("{id} {version} from parts/{id}"))
@@ -375,6 +447,21 @@ pub fn copy(id: &str, new_name: &str) -> Outcome {
             let mut client = Client::new();
             let index = client.index()?;
             let catalog = Catalog::new(&index);
+            match catalog.best.get(id) {
+                None => {
+                    return Err(needs_newer(catalog.index, id, ". nothing was written")
+                        .unwrap_or_else(|| unknown(id, &catalog.best, false)));
+                }
+                Some(row) if row.kind != orbe_registry::Kind::Part => {
+                    return Err(fail(
+                        "usage",
+                        format!("`{id}` is a Block, and `orbe part copy` copies a part"),
+                        "name a part, such as `orbe part copy led-5mm my-led`",
+                        USAGE,
+                    ));
+                }
+                Some(_) => {}
+            }
             let mut forest = Forest {
                 nodes: BTreeMap::new(),
             };
@@ -437,6 +524,12 @@ pub(super) fn local_card(id: &str, more: part::More) -> Result<Option<Done>, Fai
         let shown = orbe_session::test::shown(&folder, &cwd);
         (folder, shown.display().to_string())
     };
+    // The project reads only inside its own folder, so a path or a link that leads out of
+    // it is refused, never read.
+    let folder = match reach(&root, &folder, &shown)? {
+        At::Folder(real) => real,
+        At::Missing | At::NotFolder => folder,
+    };
     if !folder.join("part.jsonc").is_file() {
         return if own {
             Err(fail(
@@ -449,10 +542,19 @@ pub(super) fn local_card(id: &str, more: part::More) -> Result<Option<Done>, Fai
             Ok(None)
         };
     }
-    let project = project_file::read(&root).ok().flatten();
-    let entry = (!own)
-        .then(|| project.as_ref().and_then(|project| project.parts.get(id)))
-        .flatten();
+    let project = if own {
+        None
+    } else {
+        project_file::read(&root).map_err(|message| {
+            fail(
+                "project_file",
+                message,
+                format!("fix {} by hand, or remove it", project_file::NAME),
+                FAILED,
+            )
+        })?
+    };
+    let entry = project.as_ref().and_then(|project| project.parts.get(id));
     let card_id = if own { own_id(&folder) } else { id.to_string() };
     let folders = local_folders(&root, &folder, &card_id)?;
     let facts = facts_from(&card_id, &folders, "part_unread")?;
@@ -473,7 +575,10 @@ pub(super) fn local_card(id: &str, more: part::More) -> Result<Option<Done>, Fai
         if let Some(files) = folders.get(want) {
             return plug_of(want, files);
         }
-        plug_of(want, &own_files(&root.join("parts").join(want)).ok()?)
+        let At::Folder(real) = reach(&root, &root.join("parts").join(want), want).ok()? else {
+            return None;
+        };
+        plug_of(want, &own_files(&real).ok()?)
     };
     let breadboard = orbe_scene::breadboard_line(&card.name, &plug);
     let edited = match entry {
@@ -533,23 +638,59 @@ enum State {
     Edited,
     /// `parts/<id>/` is gone.
     Missing,
+    /// `parts/<id>` is a file, not a folder.
+    NotFolder,
 }
 
 /// The copy of `id` in `root` against what `orbe.jsonc` records of it.
 fn state_of(root: &Path, id: &str, entry: &project_file::Entry) -> Result<State, Fail> {
-    let folder = root.join("parts").join(id);
-    match fs::symlink_metadata(&folder) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(State::Missing),
-        Err(error) => return Err(io_at(&folder, error)),
-        Ok(meta) if !meta.is_dir() => return Ok(State::Edited),
-        Ok(_) => {}
-    }
+    let folder = match reach(root, &root.join("parts").join(id), &format!("parts/{id}"))? {
+        At::Missing => return Ok(State::Missing),
+        At::NotFolder => return Ok(State::NotFolder),
+        At::Folder(real) => real,
+    };
     let hash = project_file::copy_hash(&folder).map_err(|error| io_at(&folder, error))?;
     Ok(if hash == entry.hash {
         State::Same
     } else {
         State::Edited
     })
+}
+
+/// What is at `path` in the project at `root`.
+enum At {
+    Missing,
+    /// A folder, at its path with every link inside the project resolved.
+    Folder(PathBuf),
+    NotFolder,
+}
+
+/// What is at `path`, read as the project reads its files: only inside `root`, the project's
+/// folder. A link that stays inside is followed. A link or a `..` that leads out is refused,
+/// with `shown` naming the path, and nothing past it is read.
+fn reach(root: &Path, path: &Path, shown: &str) -> Result<At, Fail> {
+    match orbe_scene::Files::disk().reach_inside(path, root) {
+        Ok(Some((orbe_scene::Kind::Dir, real))) => Ok(At::Folder(real)),
+        Ok(Some(_)) => Ok(At::NotFolder),
+        Ok(None) => Err(fail(
+            "outside_project",
+            format!(
+                "{shown} leads out of the project's folder, and a project reads only inside its own folder. nothing was read through it"
+            ),
+            "copy what it leads to into the project in its place",
+            FAILED,
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(At::Missing),
+        Err(error) => Err(io_at(path, error)),
+    }
+}
+
+/// The files of the copy at `parts/<id>/`, none when no folder is there.
+fn copy_of(root: &Path, id: &str) -> Result<BTreeMap<String, Vec<u8>>, Fail> {
+    match reach(root, &root.join("parts").join(id), &format!("parts/{id}"))? {
+        At::Folder(real) => project_file::copy_files(&real).map_err(|error| io_at(&real, error)),
+        At::Missing | At::NotFolder => Ok(BTreeMap::new()),
+    }
 }
 
 enum Newer {
@@ -655,15 +796,41 @@ fn renamed(
             let Ok(text) = String::from_utf8(bytes.clone()) else {
                 return (rel, bytes);
             };
-            let from = format!("\"part\": \"{id}\"");
-            if text.matches(&from).count() == 1 {
-                let text = text.replacen(&from, &format!("\"part\": \"{new_name}\""), 1);
-                (rel, text.into_bytes())
-            } else {
-                (rel, bytes)
+            match part_field(&text, id) {
+                Some(range) => {
+                    let text = format!(
+                        "{}\"{new_name}\"{}",
+                        &text[..range.start],
+                        &text[range.end..]
+                    );
+                    (rel, text.into_bytes())
+                }
+                None => (rel, bytes),
             }
         })
         .collect()
+}
+
+/// Where the string of the top-level `"part"` field sits in a part file's text, quotes
+/// included, when it is `id`. Spacing and comments around it do not matter.
+fn part_field(text: &str, id: &str) -> Option<std::ops::Range<usize>> {
+    let parsed = jsonc_parser::parse_to_ast(
+        text,
+        &jsonc_parser::CollectOptions::default(),
+        &jsonc_parser::ParseOptions::default(),
+    )
+    .ok()?;
+    let jsonc_parser::ast::Value::Object(top) = parsed.value? else {
+        return None;
+    };
+    let prop = top
+        .properties
+        .iter()
+        .find(|prop| prop.name.as_str() == "part")?;
+    let jsonc_parser::ast::Value::StringLit(value) = &prop.value else {
+        return None;
+    };
+    (value.value == id).then_some(value.range.start..value.range.end)
 }
 
 /// `name` in the project's folder, as a command run here names it.
@@ -723,12 +890,15 @@ fn local_folders(root: &Path, folder: &Path, id: &str) -> Result<BTreeMap<String
         }
         for child in children {
             let nested = at.join("parts").join(&child);
-            let place = if nested.join("part.jsonc").is_file() {
-                nested
-            } else {
-                root.join("parts").join(&child)
+            let shown = format!("parts/{child}");
+            let place = match reach(root, &nested, &shown)? {
+                At::Folder(real) if real.join("part.jsonc").is_file() => Some(real),
+                _ => match reach(root, &root.join("parts").join(&child), &shown)? {
+                    At::Folder(real) if real.join("part.jsonc").is_file() => Some(real),
+                    _ => None,
+                },
             };
-            if place.join("part.jsonc").is_file() {
+            if let Some(place) = place {
                 queue.push((child, place, depth + 1));
             }
         }

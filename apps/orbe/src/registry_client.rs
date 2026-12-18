@@ -120,20 +120,13 @@ pub fn add(dir: Option<&Path>, ids: &[String], diff: bool) -> Outcome {
         ));
     }
     count::command(Cmd::Add);
-    let opened = match open_project(dir) {
-        Ok(opened) => opened,
-        Err(fail) => return Outcome::Fail(fail),
-    };
-    if let Err(fail) = clear_staging(&opened.root) {
-        return Outcome::Fail(fail);
-    }
     let mut client = Client::new();
     let index = match client.index() {
         Ok(index) => index,
         Err(fail) => return Outcome::Fail(fail),
     };
     let catalog = Catalog::new(&index);
-    match install(&mut client, &catalog, &opened, &specs, diff) {
+    match install(&mut client, &catalog, dir, &specs, diff) {
         Ok(done) => Outcome::Done(done),
         Err(fail) => Outcome::Fail(fail),
     }
@@ -153,11 +146,24 @@ pub(crate) struct Opened {
 
 /// Finds the project a command writes into from `dir`, `-C`'s folder, or the current one.
 pub(crate) fn open_project(dir: Option<&Path>) -> Result<Opened, Fail> {
+    open_at(dir, true)
+}
+
+/// The folder `dir` names as a project of its own, whatever holds `orbe.jsonc` above it. A
+/// Block brings its own scene, so the folder it installs into is its own project.
+fn open_folder(dir: Option<&Path>) -> Result<Opened, Fail> {
+    open_at(dir, false)
+}
+
+fn open_at(dir: Option<&Path>, above: bool) -> Result<Opened, Fail> {
     let named = dir.unwrap_or(Path::new("."));
     // The folder the user named, with a symlink followed and `..` resolved. A link inside
     // that folder is still refused. Hints keep the path the user typed.
     let start = named.canonicalize().map_err(|error| io_at(named, error))?;
-    let root = project_file::root_above(&start).unwrap_or_else(|| start.clone());
+    let root = above
+        .then(|| project_file::root_above(&start))
+        .flatten()
+        .unwrap_or_else(|| start.clone());
     let at = if root == start {
         dir.map(Path::to_path_buf)
     } else {
@@ -323,16 +329,15 @@ fn one_id(raw: &str, command: &str) -> Option<Fail> {
     None
 }
 
+/// Installs `specs` from `dir`, `-C`'s folder or the current one. Parts go into the project
+/// that folder is in. A Block goes into that folder itself, which becomes a project of its own.
 fn install(
     client: &mut Client,
     catalog: &Catalog,
-    opened: &Opened,
+    dir: Option<&Path>,
     specs: &[Spec],
     diff: bool,
 ) -> Result<Done, Fail> {
-    let root = opened.root.as_path();
-    let dir = opened.at.as_deref();
-    let ids: Vec<String> = specs.iter().map(|(id, _)| id.clone()).collect();
     let mut chosen = Vec::new();
     for (id, version) in specs {
         chosen.push(catalog.chosen(id, *version)?);
@@ -354,7 +359,17 @@ fn install(
             USAGE,
         ));
     }
-    if chosen.len() == 1 && chosen[0].kind == Kind::Block {
+    let block = chosen.len() == 1 && chosen[0].kind == Kind::Block;
+    let opened = if block {
+        open_folder(dir)?
+    } else {
+        open_project(dir)?
+    };
+    clear_staging(&opened.root)?;
+    let opened = &opened;
+    let root = opened.root.as_path();
+    let dir = opened.at.as_deref();
+    if block {
         if specs[0].1.is_some() {
             return Err(fail(
                 "usage",
@@ -374,8 +389,12 @@ fn install(
     let mut other = Vec::new();
     let mut wanted = Vec::new();
     for (row, (id, pinned)) in chosen.iter().zip(specs) {
+        // Only a folder can be the copy asked for. A file or a link there is in the way.
+        let folder =
+            fs::symlink_metadata(root.join("parts").join(id)).is_ok_and(|meta| meta.is_dir());
         match already(root, id) {
             None => wanted.push((id.clone(), *pinned)),
+            Some(line) if !folder => other.push(line),
             Some(line) => match installed_version(root, id, opened.project.as_ref()) {
                 Some(have) if have == row.version => there.push(format!(
                     "parts/{id} is already {id} {have}, {}",
@@ -391,7 +410,7 @@ fn install(
     }
     if !other.is_empty() {
         let pinned = specs.iter().any(|(_, version)| version.is_some());
-        let mut failed = part_exists(dir, &ids, &other);
+        let mut failed = part_exists(dir, &spec_names(specs), &other);
         if !pinned {
             failed.hint = format!(
                 "{}, or run `orbe update` for its newest version",
@@ -493,14 +512,18 @@ fn installed_version(
 
 /// The `orbe add` that writes `specs`, each as it was named.
 fn add_again(dir: Option<&Path>, specs: &[Spec]) -> String {
-    let named: Vec<String> = specs
+    command(dir, &spec_names(specs))
+}
+
+/// Each of `specs` as it was named, `<id>@<version>` when it pins one.
+fn spec_names(specs: &[Spec]) -> Vec<String> {
+    specs
         .iter()
         .map(|(id, version)| match version {
             Some(version) => format!("{id}@{version}"),
             None => id.clone(),
         })
-        .collect();
-    command(dir, &named)
+        .collect()
 }
 
 /// One line per file a write adds below `prefix`.

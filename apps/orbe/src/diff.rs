@@ -41,8 +41,8 @@ pub(crate) fn file(shown: &str, old: &[u8], new: &[u8], theirs: &str) -> Vec<Str
             size(new.len())
         )];
     };
-    let a: Vec<&str> = old_text.lines().collect();
-    let b: Vec<&str> = new_text.lines().collect();
+    let a = lines(old_text);
+    let b = lines(new_text);
     if a.len() > MOST_LINES || b.len() > MOST_LINES {
         return vec![format!(
             "changed {shown}, {} lines to {} lines",
@@ -57,6 +57,24 @@ pub(crate) fn file(shown: &str, old: &[u8], new: &[u8], theirs: &str) -> Vec<Str
     out.extend(hunks(&a, &b));
     out
 }
+
+/// The lines of `text`, each without its `\n` and with whether it had one, so a file that
+/// differs only in its last newline still shows a change. Such a line prints with
+/// [`NO_NEWLINE`] after it, as `diff` marks it.
+fn lines(text: &str) -> Vec<Line<'_>> {
+    text.split_inclusive('\n')
+        .map(|line| match line.strip_suffix('\n') {
+            Some(line) => (line, true),
+            None => (line, false),
+        })
+        .collect()
+}
+
+/// A line and whether a `\n` ends it.
+type Line<'a> = (&'a str, bool);
+
+/// The line printed after a line that has no `\n`.
+const NO_NEWLINE: &str = "\\ No newline at end of file";
 
 /// A size as a person reads it: bytes below 1 kB, else kB or MB with one decimal.
 pub(crate) fn size(bytes: usize) -> String {
@@ -76,7 +94,7 @@ enum Op {
 }
 
 /// The unified hunks from `a` to `b`, each with [`CONTEXT`] lines around its changes.
-fn hunks(a: &[&str], b: &[&str]) -> Vec<String> {
+fn hunks(a: &[Line], b: &[Line]) -> Vec<String> {
     let ops = script(a, b);
     // Each op with the line it stands for and its line numbers in `a` and `b`.
     let mut rows = Vec::new();
@@ -124,7 +142,10 @@ fn hunks(a: &[&str], b: &[&str]) -> Vec<String> {
                 Op::Gone => '-',
                 Op::Added => '+',
             };
-            out.push(format!("{mark}{line}"));
+            out.push(format!("{mark}{}", line.0));
+            if !line.1 {
+                out.push(NO_NEWLINE.to_string());
+            }
         }
         at += 1;
     }
@@ -141,7 +162,7 @@ fn range(start: usize, count: usize) -> String {
 }
 
 /// The edit script from `a` to `b` through their longest common run of lines.
-fn script(a: &[&str], b: &[&str]) -> Vec<Op> {
+fn script(a: &[Line], b: &[Line]) -> Vec<Op> {
     let (n, m) = (a.len(), b.len());
     // `table[i][j]` is the longest common run of `a[i..]` and `b[j..]`.
     let mut table = vec![vec![0u32; m + 1]; n + 1];
@@ -194,6 +215,23 @@ mod tests {
                 "+D",
                 " e",
                 " f",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_change_only_to_the_last_newline_shows() {
+        let lines = file("x", b"a\nb\n", b"a\nb", "0.2.0");
+        assert_eq!(
+            lines,
+            [
+                "--- x (yours)",
+                "+++ x (0.2.0)",
+                "@@ -1,2 +1,2 @@",
+                " a",
+                "-b",
+                "+b",
+                "\\ No newline at end of file",
             ]
         );
     }

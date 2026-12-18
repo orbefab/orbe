@@ -705,26 +705,78 @@ impl Client {
         let pointer = self.place.state(project).join("last");
         let own = &self.name != project;
         match command {
-            "open" if own => {
-                let written = self
-                    .place
-                    .ensure(project)
-                    .ok()
-                    .and_then(|_| fs::write(&pointer, format!("{}\n", self.name)).ok());
-                let beside = self.place.read_pid(project).is_some_and(place::pid_alive);
-                (written.is_some() && beside).then(|| {
-                    format!(
-                        "this scene has its own session, `{0}`, beside `{1}`; commands here reach `{0}` until another scene opens, and `--session {1}` reaches the other",
-                        self.name, project
-                    )
-                })
+            "open" => {
+                let pointed = if own {
+                    self.place
+                        .ensure(project)
+                        .ok()
+                        .and_then(|_| fs::write(&pointer, format!("{}\n", self.name)).ok())
+                        .is_some()
+                } else {
+                    let _ = fs::remove_file(&pointer);
+                    true
+                };
+                let beside = self.beside();
+                if !pointed || beside.is_empty() {
+                    return None;
+                }
+                let listed: Vec<String> = beside.iter().map(|name| format!("`{name}`")).collect();
+                let whose = if own {
+                    format!("this scene has its own session, `{}`", self.name)
+                } else {
+                    format!("this scene opens in the project's session, `{}`", self.name)
+                };
+                let other = match beside.as_slice() {
+                    [one] => format!("`--session {one}` reaches the other"),
+                    _ => "`--session <name>` reaches another".to_string(),
+                };
+                Some(format!(
+                    "{whose}, beside {}; commands here reach `{}` until another scene opens, and {other}",
+                    listed.join(" and "),
+                    self.name
+                ))
             }
-            "open" | "close" => {
+            "close" => {
                 let _ = fs::remove_file(&pointer);
                 None
             }
             _ => None,
         }
+    }
+
+    /// Every other session of this project that runs: the project's own and each scene's.
+    fn beside(&self) -> Vec<Name> {
+        let project = self.project_dir();
+        let Ok(names) = self.place.names() else {
+            return Vec::new();
+        };
+        names
+            .into_iter()
+            .filter(|name| name != &self.name)
+            .filter(|name| self.place.read_pid(name).is_some_and(place::pid_alive))
+            .filter(|name| self.in_project(name, &project) == Some(true))
+            .collect()
+    }
+
+    /// The project folder of the folder this command runs in, every link resolved.
+    fn project_dir(&self) -> PathBuf {
+        let project = place::project_folder(Path::new(&self.cwd));
+        project
+            .canonicalize()
+            .unwrap_or_else(|_| project.to_path_buf())
+    }
+
+    /// Whether the scene session `name` runs is in the project at `project`: the project
+    /// folder found above the scene is that one. A project nested in another, with its own
+    /// `orbe.jsonc`, is a project apart. `None` when the session names no scene.
+    fn in_project(&self, name: &Name, project: &Path) -> Option<bool> {
+        let scene = fs::read_to_string(self.place.scene(name)).ok()?;
+        let scene = Path::new(scene.trim_end_matches('\n'));
+        let folder = place::project_folder(scene.parent()?);
+        let folder = folder
+            .canonicalize()
+            .unwrap_or_else(|_| folder.to_path_buf());
+        Some(folder == project)
     }
 
     fn named(name: Name, flagged: bool, place: Place, cwd: String) -> Result<Client, Refusal> {
@@ -1440,14 +1492,9 @@ impl Client {
                 "",
             )
         })?;
-        let cwd = Path::new(&self.cwd);
-        let project = place::project_folder(cwd);
-        let project = project
-            .canonicalize()
-            .unwrap_or_else(|_| project.to_path_buf());
+        let project = self.project_dir();
         let (ours, others): (Vec<Name>, Vec<Name>) = names.into_iter().partition(|name| {
-            let elsewhere = fs::read_to_string(self.place.scene(name))
-                .is_ok_and(|scene| !Path::new(scene.trim_end_matches('\n')).starts_with(&project));
+            let elsewhere = self.in_project(name, &project) == Some(false);
             !elsewhere || !self.place.read_pid(name).is_some_and(place::pid_alive)
         });
         let closed = ours

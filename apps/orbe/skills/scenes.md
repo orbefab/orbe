@@ -33,9 +33,9 @@ A param is a number with an optional prefix and a unit, such as `"10k"`, `"100n"
 
 `orbe add <id>…` writes the newest version of each part into `parts/<id>/`, with the parts it uses inside it, and records its version and hash in `orbe.jsonc`, the file that marks the project's folder. `orbe add <id>@<version>` pins a version, and `--diff` prints what it would write. `check`, `open` and `test` read each copy as it is and never use the network. A part of your own is a folder named as `"type": "./my-part"`. `orbe part copy <id> <new-name>` makes one from a part, which is how to change a part.
 
-`orbe outdated` lists each part with a newer version and each copy edited since it was published. `orbe update` replaces each copy that has a newer version and no edits. On an edited copy it stops and prints the diff, and `--force` replaces it. `orbe part <id>` reads the project's copy first and says when it was edited.
+`orbe outdated` lists each part with a newer version and each copy edited since it was published. `orbe update` replaces each copy that has a newer version and no edits, and names each edited copy it leaves. `orbe update <id>` on an edited copy stops and prints the diff, and `--force` replaces it. `orbe part <id>` reads the project's copy first and says when it was edited.
 
-`orbe add <block>` writes the Block's parts, `scene.jsonc`, `firmware/`, `tests/` and `README.md`. `orbe add` writes nothing when a folder, a scene or a different file is already there, and the hint says what to remove. `orbe add`, `orbe part`, `orbe search`, `orbe outdated` and `orbe update` need curl and the network. Each error they print has a hint.
+`orbe add <block>` writes the Block's parts, `scene.jsonc`, `firmware/`, `tests/`, `README.md` and `orbe.jsonc` into the folder it runs in, or `-C`'s, never a project above it. That folder is a project of its own. `orbe add` writes nothing when a folder, a scene or a different file is already there, and the hint says what to remove. `orbe add`, `orbe part`, `orbe search`, `orbe outdated` and `orbe update` need curl and the network. Each error they print has a hint.
 
 ## Layout
 
