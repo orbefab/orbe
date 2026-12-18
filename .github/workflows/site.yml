@@ -5,10 +5,15 @@
 # builds and checks. It deploys only on main, when SITE_DEPLOY is `1` and the deploy input
 # is true. The input defaults to false.
 #
-# The build job runs the workspace's npm packages, so it never sees a secret. It builds the
-# site once, checks the install lines and the card pictures on that build, and uploads it.
-# The catalog job builds the registry from the release tags with no npm package. The deploy
-# job alone uses the site environment, limited to main, which holds the two deploy secrets.
+# The catalog job downloads the registry the site stores, the catalog.tar.gz of the newest
+# published release, with no npm package and no cargo build. A deploy never rebuilds it, so a
+# published record never changes. Until a published release has a catalog.tar.gz, it warns and
+# nothing is deployed. The build job runs the workspace's npm packages, so it never sees a
+# secret. It builds the site once on that catalog, checks the install lines and the card
+# pictures on that build, and uploads it. Between a release's pictures and its publishing the
+# pictures check fails, so the site keeps the last deploy until the release is published. The
+# deploy job alone uses the site environment, limited to main, which holds the two deploy
+# secrets.
 # It installs only wrangler, from the lock in .github/wrangler with no install scripts. It
 # uploads a folder scripts/site-assemble.sh writes: the build's pages and files at ordinary
 # paths, r/ from the catalog job, checked against the hash that job printed, and install.sh and
@@ -17,9 +22,8 @@
 # packages.
 # docs/site.md says what the secrets allow.
 #
-# CI has already run scripts/check-site.sh and its Playwright suites on this commit. The
-# pictures check reads the registry this build wrote, which includes a tag pushed since
-# that CI run. ORBE_SITE_INSTALL=1 shows install lines on the build that is uploaded.
+# CI has already run scripts/check-site.sh and its Playwright suites on this commit.
+# ORBE_SITE_INSTALL=1 shows install lines on the build that is uploaded.
 name: Site
 
 on:
@@ -41,7 +45,64 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  catalog:
+    if: github.event_name == 'workflow_dispatch' || vars.SITE_DEPLOY == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Job outputs, which no other job can change. The build job runs npm packages with the
+    # run's artifact token, so it could replace the catalog artifact, and the deploy checks
+    # the registry it downloads against this hash.
+    outputs:
+      found: ${{ steps.stored.outputs.found }}
+      tag: ${{ steps.stored.outputs.tag }}
+      sha256: ${{ steps.stored.outputs.sha256 }}
+    env:
+      NO_COLOR: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the stored catalog
+        id: stored
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
+          if [[ -z $tag ]] || ! gh release download "$tag" --pattern catalog.tar.gz --dir "$RUNNER_TEMP"; then
+            echo "::warning title=Site::no published release has a catalog.tar.gz, so nothing is deployed"
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mkdir "$RUNNER_TEMP/catalog"
+          tar -xzf "$RUNNER_TEMP/catalog.tar.gz" -C "$RUNNER_TEMP/catalog" --no-same-owner --no-same-permissions
+          if [[ ! -f $RUNNER_TEMP/catalog/index.json ]]; then
+            echo "the catalog.tar.gz of $tag holds no index.json" >&2
+            exit 1
+          fi
+          sha256=$(scripts/tree-sha256.sh "$RUNNER_TEMP/catalog")
+          echo "the site serves the catalog of $tag, $sha256"
+          {
+            echo "found=true"
+            echo "tag=$tag"
+            echo "sha256=$sha256"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Upload the registry
+        if: steps.stored.outputs.found == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: catalog
+          path: ${{ runner.temp }}/catalog
+          retention-days: 1
+          if-no-files-found: error
+          include-hidden-files: true
+
   build:
+    needs: catalog
     if: github.event_name == 'workflow_dispatch' || vars.SITE_DEPLOY == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -78,11 +139,22 @@ jobs:
         with:
           node: "true"
           rust: "true"
+          cargo-cache-key: web
           wasm-bindgen: "true"
 
+      - name: Download the registry
+        if: needs.catalog.outputs.found == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: catalog
+          path: ${{ runner.temp }}/catalog
+
+      # With no stored catalog the build renders the working tree as the next release, so a
+      # manual run still checks the build. Nothing is deployed then.
       - name: Build the site
         env:
           ORBE_SITE_INSTALL: ${{ vars.ORBE_SITE_INSTALL }}
+          ORBE_SITE_CATALOG: ${{ needs.catalog.outputs.found == 'true' && format('{0}/catalog', runner.temp) || '' }}
         run: scripts/site.sh
 
       - name: Check the install lines
@@ -90,6 +162,7 @@ jobs:
         run: scripts/site-install.sh
 
       - name: Check the card pictures
+        if: needs.catalog.outputs.found == 'true'
         run: node apps/site/scripts/pictures.ts check
 
       - name: Upload the site
@@ -101,51 +174,9 @@ jobs:
           if-no-files-found: error
           include-hidden-files: true
 
-  catalog:
-    if: vars.SITE_DEPLOY == '1' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.deploy == true)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    # A job output, which no other job can change. The build job runs npm packages with the
-    # run's artifact token, so it could replace the catalog artifact, and the deploy checks
-    # the registry it downloads against this hash.
-    outputs:
-      sha256: ${{ steps.registry.outputs.sha256 }}
-    env:
-      CARGO_BUILD_JOBS: "4"
-      NO_COLOR: "1"
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # No cargo cache. The build job writes that cache after it runs npm packages.
-      - name: Setup
-        uses: ./.github/actions/setup
-        with:
-          rust: "true"
-          cargo-cache: "false"
-
-      - name: Build the registry
-        id: registry
-        run: |
-          cargo build -p orbe --locked
-          scripts/registry.sh target/debug/orbe "$RUNNER_TEMP/catalog"
-          sha256=$(scripts/tree-sha256.sh "$RUNNER_TEMP/catalog")
-          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
-
-      - name: Upload the registry
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: catalog
-          path: ${{ runner.temp }}/catalog
-          retention-days: 1
-          if-no-files-found: error
-          include-hidden-files: true
-
   deploy:
     needs: [build, catalog]
-    if: vars.SITE_DEPLOY == '1' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.deploy == true)
+    if: vars.SITE_DEPLOY == '1' && github.ref == 'refs/heads/main' && needs.catalog.outputs.found == 'true' && (github.event_name != 'workflow_dispatch' || inputs.deploy == true)
     runs-on: ubuntu-24.04
     environment: site
     timeout-minutes: 20
