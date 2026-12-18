@@ -21,83 +21,37 @@ use crate::units::{self, Unit};
 const SCENE_KEYS: &[&str] = &[
     "format", "$schema", "parts", "wires", "layout", "ground", "nets", "sim", "world", "network",
 ];
-/// Part `format` values this binary reads. A part's `format` covers its `model`, its params and
-/// its readings. Format 2 is format 1 plus `"as": "blob"` on a file param. Format 3 is format 2
-/// plus `DOUT` on a `ws2812` and a reading `"of": "rgb"`. Format 4 is format 3 plus `"live"` on
-/// a number param, `"by"` on a joint, and a capacitor's `ratings` and `series_resistance`.
-/// Format 5 is format 4 plus a rating's `basis`, a capacitor's `series_resistance` as
-/// `tan_delta` at a `frequency`, a regulator's `ratings.input_voltage`, an op-amp's `ratings`, a
-/// BJT's `forward_knee_current`, and a `ws2812`'s `draw`. Format 6 is format 5 plus a
-/// resistor's `ratings.voltage`, the operating window of a sounding drive, a reading
-/// `"of": "angle"` on an `sg90`, a reading `"of": "screen"` and `view.screen`, and pin voltage
-/// `ratings` on `esp32s3`, `ssd1306`, `hd44780_i2c`, `hd44780` and `ws2812`. Format 7 is format 6 plus
-/// `steinhart_hart` world curves, a resistor's single-value maximum `ratings.voltage`,
-/// `characterized` on a rating, `ratings.reverse_voltage` on `diode` and `led`, `ratings` on
-/// `potentiometer`, `switch`, `dht22`, `sg90`, `ne555`, `cst816` and `st77916`,
-/// `ratings.supply_min` (and `bmp280`'s `ratings.io_supply_min` and `ratings.temperature`), a
-/// composite part's `accepted_warnings`, `start` and `bootloader` on `atmega328p`,
-/// `body_diode_forward_voltage` on `nmos` and `pmos`, and `series_resistance` on `voltage_source`.
-/// Format 8 is format 7 plus inclusive `min`/`max`, `step`, `bool` params, the `c` prefix,
-/// units `m`, `g` and `deg/s`, and multi-body `live` params. Format 9 is format 8 plus an
-/// `esp32s3`'s `draw`, `ratings.pin_current`, `ratings.supply_current` and `psram`, and the
-/// `detent_knob` model. Format 10 is format 9 plus `mate`. Format 11 is format 10 plus a
-/// continuous joint that follows a param the part hands to a child. Format 12 is format 11 plus
-/// the `dc_motor` and `st7789` models. Format 13 is format 12 plus the `bme280` and `sh1106`
-/// models. `scripts/registry.sh` reads this line from each release tag.
-#[cfg(not(feature = "preview"))]
+/// Part `format` values this binary reads. A format names the shape of a part file, and every
+/// value here names the same one. Before a format named shape only, a format rose with each new
+/// key, so files from then carry any of these numbers, and this binary reads them alike. A
+/// format rises only for a change of shape an older orbe cannot skip, such as a key whose type
+/// changes. A new engine kind, key or unit keeps it, and publishing works out which orbe a
+/// record needs from what the file uses.
 pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
-/// Part `format` values this binary reads, with the preview gate open.
-#[cfg(feature = "preview")]
-pub const PART_FORMATS: &[u32] = crate::preview::PART_FORMATS;
-/// Scene `format` values this binary reads. Format 2 is format 1 plus `network`. Format 3 adds
-/// nothing a scene can use: orbe 0.6.0 reads it and refuses `mate`. Format 4 is format 3 plus a
-/// layout entry's `mate`, so orbe 0.6.0 refuses a scene that mates by its format.
-#[cfg(not(feature = "preview"))]
+/// Scene `format` values this binary reads, each the same shape, as with [`PART_FORMATS`].
 pub const SCENE_FORMATS: &[u32] = &[1, 2, 3, 4];
-/// Scene `format` values this binary reads, with the preview gate open.
-#[cfg(feature = "preview")]
-pub const SCENE_FORMATS: &[u32] = crate::preview::SCENE_FORMATS;
-/// The oldest part format that declares a connector's `mate`.
-const MATE_FORMAT: u32 = 10;
-/// The oldest scene format whose layout mates a part with `mate`.
-const SCENE_MATE_FORMAT: u32 = 4;
-/// The oldest part format whose continuous joint follows a param the part hands to a child.
-const HANDED_JOINT_FORMAT: u32 = 11;
-/// The oldest part format that has the `dc_motor` and `st7789` models.
-const MOTOR_FORMAT: u32 = 12;
-/// The oldest part format that has the `bme280` and `sh1106` models.
-const BME280_FORMAT: u32 = 13;
-/// The oldest part format whose file params take `"as": "blob"`.
-const BLOB_FORMAT: u32 = 2;
-/// The oldest part format whose `ws2812` has `DOUT`, and whose readings take `"of": "rgb"`.
-/// An older part's `DOUT` pin stays off the chain, as it did when the engine had none.
-const DOUT_FORMAT: u32 = 3;
-/// The oldest part format that carries the keys the published 0.2.0 binary refuses. A catalog
-/// part that uses one of these says format 4, and that binary asks for a newer orbe.
-const FIELD_FORMAT: u32 = 4;
-/// The oldest part format that carries the keys orbe 0.2.0 and 0.2.1 refuse, so those binaries
-/// ask for a newer orbe.
-const BASIS_FORMAT: u32 = 5;
-/// The oldest part format whose resistor may rate an operating `voltage`. An older orbe
-/// refuses that key, so the part says format 6 and that orbe asks for a newer one.
-const VOLTAGE_FORMAT: u32 = 6;
-/// The oldest part format that carries `steinhart_hart` world curves, single-value resistor
-/// maximum `ratings.voltage`, `characterized` ratings, `diode`/`led` `ratings.reverse_voltage`,
-/// `ratings` on `potentiometer`, `switch`, `dht22`, `sg90`, `ne555`, `cst816` and `st77916`,
-/// `ratings.supply_min` (and `bmp280`'s `io_supply_min` and `temperature`), `accepted_warnings`,
-/// `atmega328p` `start` and `bootloader`, `nmos`/`pmos` `body_diode_forward_voltage`, and
-/// `voltage_source` `series_resistance` (refused by orbe 0.3.1).
-const RATINGS_FORMAT: u32 = 7;
-/// The oldest part format that carries inclusive `min`/`max`, `step`, `bool` params, the `c`
-/// prefix, units `m`, `g` and `deg/s`, and multi-body `live` params.
-pub(crate) const LIVE_FORMAT: u32 = 8;
-/// The oldest part format whose `esp32s3` takes `draw`, `ratings.pin_current`,
-/// `ratings.supply_current` and `psram`, and that has the `detent_knob` model.
-const DRAW_FORMAT: u32 = 9;
-/// The oldest part format whose readings take `"of": "angle"`.
-const ANGLE_FORMAT: u32 = 6;
-/// The oldest part format whose readings take `"of": "screen"` and whose view takes `screen`.
-const SCREEN_FORMAT: u32 = 6;
+
+/// What [`PART_FORMATS`] and [`SCENE_FORMATS`] mean, as Markdown. docs/registry.md's "Part
+/// formats" holds this text, and a test checks it is the generated one.
+pub fn formats_doc() -> String {
+    let span = |formats: &[u32]| {
+        let first = formats.first().expect("a binary reads a format");
+        let last = formats.last().expect("a binary reads a format");
+        (format!("{first} to {last}"), *last)
+    };
+    let (parts, part) = span(PART_FORMATS);
+    let (scenes, scene) = span(SCENE_FORMATS);
+    format!(
+        "A `format` names the shape of a file. This orbe reads part formats {parts} and scene formats {scenes}. \
+Within each list every number names the same shape, the one this page and [decisions.md](decisions.md) describe. \
+Before a format named shape only, it rose with each new key, so files from then carry any of those numbers, and orbe reads them alike. \
+A new part file says {part}, and a new scene says {scene}.\n\n\
+A format rises only when a file's shape changes in a way an older orbe cannot skip, such as a key whose type changes or an object built another way. \
+A new engine kind, key or unit keeps the format. \
+Publishing works out which orbe a record needs from the kinds, keys and units it uses, as [Versions](#versions) says.\n"
+    )
+}
+
 /// Screen kinds a part file may name, and that a reading `"of": "screen"` reads.
 /// The engine draws a glass for other kinds too, and a part that names one of those
 /// is refused until the kind is added here, except in a build with the preview gate open.
@@ -235,8 +189,6 @@ pub(crate) struct ParamDecl {
     pub(crate) name: String,
     /// The param's key in the part file.
     pub(crate) span: Span,
-    /// The declaring part's `format`, which gates format-specific syntax such as the `c` prefix.
-    pub(crate) format: u32,
     pub(crate) kind: ParamKind,
     /// `None` when the param is required.
     pub(crate) default: Option<Node>,
@@ -388,7 +340,7 @@ pub(crate) struct MateDecl {
 impl Part {
     /// The id the part's model and anchors files are named by, and whether those files are
     /// only beside the part file. A part read by id is named by that id, and a store may hold
-    /// its files. A part read by path at part format 14 is named by its file's `part`.
+    /// its files. A part read by path that writes mechanics is named by its file's `part`.
     pub(crate) fn model_id(&self) -> (&str, bool) {
         match &self.mech.model {
             Some(id) => (id, true),
@@ -492,28 +444,29 @@ fn format_ok(
     formats: &[u32],
     part: Option<&str>,
     add: &str,
-) -> Option<u32> {
+) -> bool {
     let reads = formats
         .iter()
         .map(u32::to_string)
         .collect::<Vec<_>>()
         .join(", ");
     let Some(node) = root.get("format") else {
+        let newest = formats.iter().copied().max().unwrap_or(1);
         report_format(
             out,
             part,
             Span::start_of(file),
             "the file has no `format`".into(),
-            format!("add \"format\": 1; this binary reads format {reads}"),
+            format!("add \"format\": {newest}; this binary reads format {reads}"),
         );
-        return None;
+        return false;
     };
-    if let Some(n) = whole_format(node).filter(|n| formats.contains(n)) {
-        return Some(n);
+    if whole_format(node).is_some_and(|n| formats.contains(&n)) {
+        return true;
     }
     let (message, hint) = format_refusal(node, formats, part, &reads, add);
     report_format(out, part, node.span, message, hint);
-    None
+    false
 }
 
 fn report_format(
@@ -632,7 +585,9 @@ pub(crate) fn decode_scene(
         schema(out, root, "an object");
         return None;
     };
-    let format = format_ok(file, root, out, SCENE_FORMATS, None, "")?;
+    if !format_ok(file, root, out, SCENE_FORMATS, None, "") {
+        return None;
+    }
     let mut scene = Scene {
         file,
         span: root.span,
@@ -650,7 +605,7 @@ pub(crate) fn decode_scene(
         let value = &prop.value;
         match prop.key.as_str() {
             "format" | "$schema" | "layout" => {}
-            "network" => scene.network = crate::network::decode(value, format, out),
+            "network" => scene.network = crate::network::decode(value, out),
             "parts" => scene.comp.parts = decode_instances(value, out),
             "wires" => scene.comp.wires = decode_wires(sources, value, out),
             "ground" => scene.comp.ground = decode_ref(value, out),
@@ -666,8 +621,7 @@ pub(crate) fn decode_scene(
         }
     }
     if let Some(layout) = root.get("layout") {
-        (scene.plugs, scene.mates, scene.mounts) =
-            decode_layout(layout, &scene.comp, Some(format), out);
+        (scene.plugs, scene.mates, scene.mounts) = decode_layout(layout, &scene.comp, true, out);
     }
     Some(scene)
 }
@@ -684,7 +638,9 @@ pub(crate) fn decode_part(
         schema(out, root, "an object");
         return None;
     };
-    let format = format_ok(file, root, out, PART_FORMATS, Some(&label), add)?;
+    if !format_ok(file, root, out, PART_FORMATS, Some(&label), add) {
+        return None;
+    }
     let mut part = Part {
         file,
         label,
@@ -710,7 +666,7 @@ pub(crate) fn decode_part(
             && let Some((_, value_shape)) = mechanics::PART.iter().find(|(k, _)| *k == prop.key)
         {
             shape::check(value, value_shape, Some(&prop.key), out);
-            mechanics::decode(prop, format, &mut part.mech, out);
+            mechanics::decode(prop, &mut part.mech, out);
             continue;
         }
         let Some((_, value_shape)) = shape::PART.iter().find(|(k, _)| *k == prop.key) else {
@@ -735,25 +691,9 @@ pub(crate) fn decode_part(
             "model" => part.model = Some(value.clone()),
             "readings" => {
                 decode_names(value, "reading", out);
-                check_rgb(value, format, out);
-                check_angle(value, format, out);
-                check_screen(value, format, out);
-                check_text_and_backlight(value, format, out);
             }
             "not_simulated" => part.not_simulated = decode_not_simulated(value, out),
-            "accepted_warnings" => {
-                if format < RATINGS_FORMAT {
-                    out.push(
-                        Code::Syntax,
-                        prop.key_span,
-                        format!(
-                            "`accepted_warnings` needs part format {RATINGS_FORMAT}; this file is format {format}"
-                        ),
-                        format!("set \"format\": {RATINGS_FORMAT} in this part file"),
-                    );
-                }
-                part.accepted_warnings = decode_accepted_warnings(value, out);
-            }
+            "accepted_warnings" => part.accepted_warnings = decode_accepted_warnings(value, out),
             "buy" => crate::buy::check(value, out),
             "joins_only" => part.joins_only = matches!(value.json, Json::Bool(true)),
             "open" => {
@@ -762,19 +702,7 @@ pub(crate) fn decode_part(
                 }
             }
             "holes" => part.holes = Some(decode_holes(value)),
-            "mate" => {
-                if format < MATE_FORMAT {
-                    out.push(
-                        Code::Syntax,
-                        prop.key_span,
-                        format!(
-                            "`mate` needs part format {MATE_FORMAT}; this file is format {format}"
-                        ),
-                        format!("set \"format\": {MATE_FORMAT} in this part file"),
-                    );
-                }
-                part.mate = decode_mate_decl(value, out);
-            }
+            "mate" => part.mate = decode_mate_decl(value, out),
             "orbe" => match value.str().and_then(crate::Version::parse) {
                 Some(version) => part.orbe = Some(version.to_string()),
                 None => out.push(
@@ -799,18 +727,18 @@ pub(crate) fn decode_part(
         );
     }
     if let Some(params) = root.get("params") {
-        part.params = decode_params(params, &part, format, out);
+        part.params = decode_params(params, &part, out);
     }
     if let Some(model) = part.model.clone() {
-        part.bodies = decode_bodies(&model, &part, format, out);
+        part.bodies = decode_bodies(&model, &part, out);
         check_sets(&mut part, &model, out);
     }
-    check_live(&part, format, out);
+    check_live(&part, out);
     if let Some(joints) = root.get("joints") {
-        part.child_joints = check_joints(joints, &part, format, out);
+        part.child_joints = check_joints(joints, &part, out);
     }
     if let Some(layout) = root.get("layout") {
-        decode_layout(layout, &part.comp, None, out);
+        decode_layout(layout, &part.comp, false, out);
     }
     check_own_names(root, out);
     if preview::OPEN {
@@ -863,7 +791,9 @@ pub(crate) fn decode_part(
         }
     }
     if preview::OPEN
-        && format >= mechanics::PART_FORMAT
+        && (!part.mech.mounts.is_empty()
+            || !part.mech.keepouts.is_empty()
+            || part.mech.fit.is_some())
         && !is_id(&part.label)
         && let Some(id) = root.get("part").and_then(Node::str)
         && is_id(id)
@@ -1171,11 +1101,11 @@ fn decode_wire_hint(hint: &Node, out: &mut Findings) {
 }
 
 /// Checks every placement, and returns the scene's plugs, mates and mounts. Only a scene plugs,
-/// mates or mounts a part, so `scene` is the scene's format, or `None` for a part's layout.
+/// mates or mounts a part, so `scene` says whether this is a scene's layout or a part's.
 fn decode_layout(
     node: &Node,
     comp: &Comp,
-    scene: Option<u32>,
+    scene: bool,
     out: &mut Findings,
 ) -> (Vec<Plug>, Vec<Mate>, Vec<Mount>) {
     let mut plugs = Vec::new();
@@ -1191,9 +1121,9 @@ fn decode_layout(
         return (plugs, mates, mounts);
     };
     let keys: &[&str] = match (scene, preview::OPEN) {
-        (Some(_), true) => &["at", "rotate", "on", "mate", "mount"],
-        (Some(_), false) => &["at", "rotate", "on", "mate"],
-        (None, _) => &["at", "rotate"],
+        (true, true) => &["at", "rotate", "on", "mate", "mount"],
+        (true, false) => &["at", "rotate", "on", "mate"],
+        (false, _) => &["at", "rotate"],
     };
     for prop in props {
         if !comp.parts.iter().any(|i| i.name == prop.key) {
@@ -1272,36 +1202,36 @@ fn decode_layout(
                     "write [rx, ry, rz]".into(),
                 ),
                 // `mate` or `mount` reports a part that also has `on`.
-                ("on", Some(_)) if mated || mounted => {}
-                ("on", Some(_)) => {
+                ("on", true) if mated || mounted => {}
+                ("on", true) => {
                     if let Some(plug) = decode_on(&prop.key, &prop.value, field, out) {
                         plugs.push(plug);
                     }
                 }
-                ("on", None) => out.push(
+                ("on", false) => out.push(
                     Code::Layout,
                     field.key_span,
                     "only a scene's layout plugs a part in with `on`",
                     "place a part's child with `at` and `rotate`".into(),
                 ),
                 // `mount` reports a part that also has `mate`.
-                ("mate", Some(_)) if mounted => {}
-                ("mate", Some(format)) => {
-                    if let Some(mate) = decode_mate(&prop.key, &prop.value, field, format, out) {
+                ("mate", true) if mounted => {}
+                ("mate", true) => {
+                    if let Some(mate) = decode_mate(&prop.key, &prop.value, field, out) {
                         mates.push(mate);
                     }
                 }
-                ("mate", None) => out.push(
+                ("mate", false) => out.push(
                     Code::Layout,
                     field.key_span,
                     "only a scene's layout mates a part with `mate`",
                     "place a part's child with `at` and `rotate`".into(),
                 ),
-                ("mount", Some(format)) if preview::OPEN => {
-                    let mount = mechanics::decode_mount(&prop.key, &prop.value, field, format, out);
+                ("mount", true) if preview::OPEN => {
+                    let mount = mechanics::decode_mount(&prop.key, &prop.value, field, out);
                     mounts.extend(mount);
                 }
-                ("mount", None) if preview::OPEN => out.push(
+                ("mount", false) if preview::OPEN => out.push(
                     Code::Layout,
                     field.key_span,
                     "only a scene's layout mounts a part with `mount`",
@@ -1325,22 +1255,7 @@ fn decode_layout(
 
 /// `"mate": "<part>"` or `"mate": "<board>.<child>"`: the named part's connector takes this
 /// one's. The mate places the part, so it takes no `at`, `rotate` or `on`.
-fn decode_mate(
-    name: &str,
-    placement: &Node,
-    mate: &Prop,
-    format: u32,
-    out: &mut Findings,
-) -> Option<Mate> {
-    if format < SCENE_MATE_FORMAT {
-        out.push(
-            Code::Layout,
-            mate.key_span,
-            format!("`mate` needs scene format {SCENE_MATE_FORMAT}; this scene is format {format}"),
-            format!("set \"format\": {SCENE_MATE_FORMAT} at the top of the scene"),
-        );
-        return None;
-    }
+fn decode_mate(name: &str, placement: &Node, mate: &Prop, out: &mut Findings) -> Option<Mate> {
     let mut placed = true;
     for field in placement.props().unwrap_or_default() {
         let hint = match field.key.as_str() {
@@ -1669,10 +1584,8 @@ fn decode_sim(node: &Node, scene: &mut Scene, out: &mut Findings) {
             },
             "max_step" => {
                 let ps = match (value.str(), value.number()) {
-                    (Some(text), _) => units::parse(text, Unit::Second, 12, 1),
-                    (None, Some(seconds)) => {
-                        units::parse(&seconds.to_string(), Unit::Second, 12, 1)
-                    }
+                    (Some(text), _) => units::parse(text, Unit::Second, 12),
+                    (None, Some(seconds)) => units::parse(&seconds.to_string(), Unit::Second, 12),
                     _ => Err(format!("found {}", value.what())),
                 };
                 match ps {
@@ -1848,7 +1761,7 @@ fn decode_steps(quantity: Quantity, node: &Node, out: &mut Findings) -> Option<V
 /// A step's time: a duration after t = 0 and before the 2-hour stop, in whole picoseconds.
 fn step_time(node: &Node, out: &mut Findings) -> Option<u64> {
     let ps = match node.str() {
-        Some(text) => units::parse(text, Unit::Second, 12, 1),
+        Some(text) => units::parse(text, Unit::Second, 12),
         None => Err(format!("found {}", node.what())),
     };
     match ps {
@@ -2033,33 +1946,25 @@ fn check_own_names(root: &Node, out: &mut Findings) {
 /// an encoder's detent count that a page steps with `-` and `+`, or a bool param, that sets a
 /// field the engine changes while a session runs on an engine part in `model`, such as a
 /// potentiometer's `/position` or a multi-body part's `/u1/distance`.
-fn check_live(part: &Part, format: u32, out: &mut Findings) {
+fn check_live(part: &Part, out: &mut Findings) {
     for decl in &part.params {
         let Some(span) = decl.live else { continue };
         let missing_bounds = match &decl.kind {
             ParamKind::Number { range, .. } => {
                 let unbounded = !range.has_lower() && !range.has_upper();
-                let stepped = format >= LIVE_FORMAT && range.step.is_some() && unbounded;
+                let stepped = range.step.is_some() && unbounded;
                 !stepped && (!range.has_lower() || !range.has_upper())
             }
             ParamKind::Bool => false,
             _ => continue,
         };
         let problem = if missing_bounds {
-            let (msg, hint) = if format < LIVE_FORMAT {
-                (
-                    "a live param needs `min_exclusive` and `max_exclusive`, the range `set` and a page's slider take",
-                    "add both bounds, or remove \"live\": true",
-                )
-            } else {
-                (
-                    "a live param needs both a lower bound (`min` or `min_exclusive`) and an upper bound (`max` or `max_exclusive`), the range `set` and a page's slider take, or a `step` and neither bound, which a page steps with - and +",
-                    "add both bounds, give it a `step` and no bounds, or remove \"live\": true",
-                )
-            };
-            Some((msg.to_string(), hint.to_string()))
+            Some((
+                "a live param needs both a lower bound (`min` or `min_exclusive`) and an upper bound (`max` or `max_exclusive`), the range `set` and a page's slider take, or a `step` and neither bound, which a page steps with - and +".to_string(),
+                "add both bounds, give it a `step` and no bounds, or remove \"live\": true".to_string(),
+            ))
         } else {
-            check_live_target(part, decl, format)
+            check_live_target(part, decl)
         };
         if let Some((message, hint)) = problem {
             out.push(
@@ -2072,7 +1977,7 @@ fn check_live(part: &Part, format: u32, out: &mut Findings) {
     }
 }
 
-fn check_live_target(part: &Part, decl: &ParamDecl, format: u32) -> Option<(String, String)> {
+fn check_live_target(part: &Part, decl: &ParamDecl) -> Option<(String, String)> {
     let check_fields = |kind: &str,
                         prefix: &str,
                         field: Option<&str>|
@@ -2113,14 +2018,6 @@ fn check_live_target(part: &Part, decl: &ParamDecl, format: u32) -> Option<(Stri
             check_fields(&body.kind, "", field)
         }
         bodies if !bodies.is_empty() && bodies.iter().all(|b| b.name.is_some()) => {
-            if format < LIVE_FORMAT {
-                return Some((
-                    format!(
-                        "a live param on a multi-part `model` is allowed only in part format {LIVE_FORMAT}; this file is format {format}"
-                    ),
-                    format!("set \"format\": {LIVE_FORMAT} in this part file"),
-                ));
-            }
             let parsed = decl
                 .sets
                 .as_deref()
@@ -2153,34 +2050,24 @@ fn check_live_target(part: &Part, decl: &ParamDecl, format: u32) -> Option<(Stri
 
 /// A joint `by` a param follows that param across its range, so the param is a number with both
 /// bounds. A `continuous` joint turns `range` degrees for each unit of its param or reading,
-/// with no ends, so its param needs no bounds, and it is a part format 8 key on a joint that
-/// turns. A joint that turns has its `range` in degrees. From part format 8 a composite part's
-/// joint may follow a child's param and move a child's node. From part format 11 a continuous
-/// joint may follow a param the part hands to a child, which stands for that child's param. Returns those
-/// joints that follow a child's param, whose bounds the loader checks once it has read the child.
-fn check_joints(joints: &Node, part: &Part, format: u32, out: &mut Findings) -> Vec<ChildJoint> {
+/// with no ends, so its param needs no bounds, and only a joint that turns takes it. A joint
+/// that turns has its `range` in degrees. A composite part's joint may follow a child's param
+/// and move a child's node, and a continuous joint may follow a param the part hands to a
+/// child, which stands for that child's param. Returns those joints that follow a child's
+/// param, whose bounds the loader checks once it has read the child.
+fn check_joints(joints: &Node, part: &Part, out: &mut Findings) -> Vec<ChildJoint> {
     let mut child_joints = Vec::new();
     for joint in joints.props().unwrap_or_default() {
         let continuous = joint.value.get("continuous");
-        if let Some(flag) = continuous {
-            if format < LIVE_FORMAT {
-                out.push(
-                    Code::Param,
-                    flag.span,
-                    format!(
-                        "joint `{}` takes \"continuous\" only in part format {LIVE_FORMAT}; this file is format {format}",
-                        joint.key
-                    ),
-                    format!("set \"format\": {LIVE_FORMAT} in this part file"),
-                );
-            } else if joint.value.get("turn").is_none() {
-                out.push(
-                    Code::Param,
-                    flag.span,
-                    format!("joint `{}` is continuous, so it turns", joint.key),
-                    "give it a \"turn\" axis, or remove \"continuous\"".into(),
-                );
-            }
+        if let Some(flag) = continuous
+            && joint.value.get("turn").is_none()
+        {
+            out.push(
+                Code::Param,
+                flag.span,
+                format!("joint `{}` is continuous, so it turns", joint.key),
+                "give it a \"turn\" axis, or remove \"continuous\"".into(),
+            );
         }
         let continuous = continuous.and_then(Node::bool) == Some(true);
         let by = joint.value.get("by");
@@ -2193,15 +2080,7 @@ fn check_joints(joints: &Node, part: &Part, format: u32, out: &mut Findings) -> 
         ];
         let mut child_ok = true;
         for (written, (child, inner), what, sep) in named.into_iter().flatten() {
-            let problem = if format < LIVE_FORMAT {
-                Some((
-                    format!(
-                        "joint `{}` names a child's {what} only in part format {LIVE_FORMAT}; this file is format {format}",
-                        joint.key
-                    ),
-                    format!("set \"format\": {LIVE_FORMAT} in this part file"),
-                ))
-            } else if inner.is_empty() || inner.contains(['.', '/']) {
+            let problem = if inner.is_empty() || inner.contains(['.', '/']) {
                 Some((
                     format!(
                         "joint `{}` names a {what} of a child one level down, as \"<child>{sep}<{what}>\"",
@@ -2237,40 +2116,12 @@ fn check_joints(joints: &Node, part: &Part, format: u32, out: &mut Findings) -> 
                 span: by.span,
             });
         }
-        if format < FIELD_FORMAT
-            && let Some(by) = joint
-                .value
-                .props()
-                .and_then(|props| props.iter().find(|prop| prop.key == "by"))
-        {
-            out.push(
-                Code::Param,
-                by.key_span,
-                format!(
-                    "joint `{}` takes \"by\" only in part format {FIELD_FORMAT}; this file is format {format}",
-                    joint.key
-                ),
-                format!("set \"format\": {FIELD_FORMAT} in this part file"),
-            );
-        }
         if let Some(by) = joint.value.get("by")
             && let Some(name) = by.str()
             && let Some(decl) = part.param(name)
             && matches!(decl.kind, ParamKind::Through)
             && continuous
         {
-            if format < HANDED_JOINT_FORMAT {
-                out.push(
-                    Code::Param,
-                    by.span,
-                    format!(
-                        "joint `{}` follows `{name}`, a param this part hands to a child, only in part format {HANDED_JOINT_FORMAT}; this file is format {format}",
-                        joint.key
-                    ),
-                    format!("set \"format\": {HANDED_JOINT_FORMAT} in this part file"),
-                );
-                continue;
-            }
             // A param the part hands to a child stands for that child's param, which the loader
             // checks once it has read the child.
             for child in &part.comp.parts {
@@ -2295,17 +2146,10 @@ fn check_joints(joints: &Node, part: &Part, format: u32, out: &mut Findings) -> 
                 ParamKind::Number { range, .. } if continuous || (range.has_lower() && range.has_upper())
             );
             if !bounded {
-                let message = if format < LIVE_FORMAT {
-                    format!(
-                        "joint `{}` follows param `{name}`, which is not a number with `min_exclusive` and `max_exclusive`",
-                        joint.key
-                    )
-                } else {
-                    format!(
-                        "joint `{}` follows param `{name}`, which is not a bounded number",
-                        joint.key
-                    )
-                };
+                let message = format!(
+                    "joint `{}` follows param `{name}`, which is not a bounded number",
+                    joint.key
+                );
                 out.push(
                     Code::Param,
                     by.span,
@@ -2330,23 +2174,6 @@ fn check_joints(joints: &Node, part: &Part, format: u32, out: &mut Findings) -> 
     child_joints
 }
 
-/// A reading `"of": "angle"` is a part format 6 reading.
-fn check_angle(readings: &Node, format: u32, out: &mut Findings) {
-    if format >= ANGLE_FORMAT {
-        return;
-    }
-    for prop in readings.props().unwrap_or_default() {
-        if let Some(of) = prop.value.get("of").filter(|of| of.str() == Some("angle")) {
-            out.push(
-                Code::Syntax,
-                of.span,
-                format!("reading `{}` takes \"of\": \"angle\" only in part format {ANGLE_FORMAT}; this file is format {format}", prop.key),
-                format!("set \"format\": {ANGLE_FORMAT} in this part file"),
-            );
-        }
-    }
-}
-
 /// The engine kinds that show a shaft angle, which a reading `"of": "angle"` reads.
 const ANGLE_KINDS: [&str; 2] = ["sg90", "quadrature_encoder"];
 
@@ -2368,23 +2195,6 @@ fn check_angle_kind(readings: &Node, model: Option<&Node>, out: &mut Findings) {
                 ),
                 "read an angle only from a servo or an encoder, whose \"model\" has \"kind\": \"sg90\" or \"quadrature_encoder\""
                     .to_string(),
-            );
-        }
-    }
-}
-
-/// A reading `"of": "rgb"` is a part format 3 reading.
-fn check_rgb(readings: &Node, format: u32, out: &mut Findings) {
-    if format >= DOUT_FORMAT {
-        return;
-    }
-    for prop in readings.props().unwrap_or_default() {
-        if let Some(of) = prop.value.get("of").filter(|of| of.str() == Some("rgb")) {
-            out.push(
-                Code::Syntax,
-                of.span,
-                format!("reading `{}` takes \"of\": \"rgb\" only in part format {DOUT_FORMAT}; this file is format {format}", prop.key),
-                format!("set \"format\": {DOUT_FORMAT} in this part file"),
             );
         }
     }
@@ -2423,21 +2233,6 @@ fn screen_readings(readings: &Node) -> impl Iterator<Item = (&str, &Node)> {
         })
 }
 
-/// A reading `"of": "screen"` is a part format 6 reading.
-fn check_screen(readings: &Node, format: u32, out: &mut Findings) {
-    if format >= SCREEN_FORMAT {
-        return;
-    }
-    for (key, of) in screen_readings(readings) {
-        out.push(
-            Code::Syntax,
-            of.span,
-            format!("reading `{key}` takes \"of\": \"screen\" only in part format {SCREEN_FORMAT}; this file is format {format}"),
-            format!("set \"format\": {SCREEN_FORMAT} in this part file"),
-        );
-    }
-}
-
 /// Only a screen controller has a screen, so `"of": "screen"` needs a model of a kind that
 /// shows one.
 fn check_screen_kind(readings: &Node, model: Option<&Node>, out: &mut Findings) {
@@ -2463,30 +2258,6 @@ fn check_screen_kind(readings: &Node, model: Option<&Node>, out: &mut Findings) 
                 "read a screen only from a part whose \"model\" has \"kind\": {}",
                 and_list(&named.iter().map(String::as_str).collect::<Vec<_>>())
             ),
-        );
-    }
-}
-
-/// A reading `"of": "text"` or `"of": "backlight"` is a part format 6 reading.
-fn check_text_and_backlight(readings: &Node, format: u32, out: &mut Findings) {
-    if format >= SCREEN_FORMAT {
-        return;
-    }
-    for prop in readings.props().unwrap_or_default() {
-        let Some(of) = prop.value.get("of") else {
-            continue;
-        };
-        let Some(kind) = of.str().filter(|s| matches!(*s, "text" | "backlight")) else {
-            continue;
-        };
-        out.push(
-            Code::Syntax,
-            of.span,
-            format!(
-                "reading `{}` takes \"of\": \"{kind}\" only in part format {SCREEN_FORMAT}; this file is format {format}",
-                prop.key
-            ),
-            format!("set \"format\": {SCREEN_FORMAT} in this part file"),
         );
     }
 }
@@ -2651,7 +2422,7 @@ fn decode_accepted_warnings(node: &Node, out: &mut Findings) -> Vec<AcceptedWarn
 
 /// The part's params. `shape` reports an unknown key or a value of the wrong type, so a field
 /// written with the wrong type is left out here without a second finding.
-fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> Vec<ParamDecl> {
+fn decode_params(node: &Node, part: &Part, out: &mut Findings) -> Vec<ParamDecl> {
     let mut params = Vec::new();
     for prop in node.props().unwrap_or_default() {
         if prop.key == "type" || prop.key == "not_simulated" {
@@ -2670,39 +2441,6 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
         if prop.value.props().is_none() {
             continue;
         }
-        if format < FIELD_FORMAT
-            && let Some(live) = prop
-                .value
-                .props()
-                .and_then(|props| props.iter().find(|entry| entry.key == "live"))
-        {
-            out.push(
-                Code::Param,
-                live.key_span,
-                format!(
-                    "param `{}` takes \"live\" only in part format {FIELD_FORMAT}; this file is format {format}",
-                    prop.key
-                ),
-                format!("set \"format\": {FIELD_FORMAT} in this part file"),
-            );
-        }
-        if format < LIVE_FORMAT
-            && let Some(entries) = prop.value.props()
-        {
-            for entry in entries {
-                if matches!(entry.key.as_str(), "min" | "max" | "step" | "bool") {
-                    out.push(
-                        Code::Param,
-                        entry.key_span,
-                        format!(
-                            "param `{}` takes \"{}\" only in part format {LIVE_FORMAT}; this file is format {format}",
-                            prop.key, entry.key
-                        ),
-                        format!("set \"format\": {LIVE_FORMAT} in this part file"),
-                    );
-                }
-            }
-        }
         let field = |key: &str| prop.value.get(key);
         let live = field("live")
             .filter(|node| matches!(node.json, Json::Bool(true)))
@@ -2715,18 +2453,7 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
             }
             ParamShape::File => match field("as").map(|n| (n, n.str())) {
                 Some((_, Some("text"))) => ParamKind::File(FileAs::Text),
-                Some((node, Some("blob"))) => {
-                    if format < BLOB_FORMAT {
-                        // The param stays declared, so a scene that sets it says nothing more.
-                        let message = format!(
-                            "file param `{}` takes \"as\": \"blob\" only in part format {BLOB_FORMAT}; this file is format {format}",
-                            prop.key
-                        );
-                        let hint = format!("set \"format\": {BLOB_FORMAT} in this part file");
-                        out.push(Code::Param, node.span, message, hint);
-                    }
-                    ParamKind::File(FileAs::Blob)
-                }
+                Some((_, Some("blob"))) => ParamKind::File(FileAs::Blob),
                 Some(_) => continue,
                 None => {
                     out.push(
@@ -2763,18 +2490,6 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
                     );
                     continue;
                 };
-                if format < parsed.min_format() {
-                    out.push(
-                        Code::Param,
-                        unit.span,
-                        format!(
-                            "param `{}` takes unit \"{text}\" only in part format {}; this file is format {format}",
-                            prop.key,
-                            parsed.min_format()
-                        ),
-                        format!("set \"format\": {} in this part file", parsed.min_format()),
-                    );
-                }
                 let min = field("min").and_then(Node::number);
                 let max = field("max").and_then(Node::number);
                 let above = field("min_exclusive").and_then(Node::number);
@@ -2930,29 +2645,6 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
             out.push(Code::Param, prop.key_span, message, hint);
         }
         let mut default_refused = false;
-        if format < LIVE_FORMAT
-            && let ParamKind::Number { unit, .. } = kind
-        {
-            for key in ["default", "example"] {
-                if let Some(node) = field(key)
-                    && let Some(text) = node.str()
-                    && units::uses_centi_prefix(text, unit)
-                {
-                    if key == "default" {
-                        default_refused = true;
-                    }
-                    out.push(
-                        Code::Param,
-                        node.span,
-                        format!(
-                            "param `{}` uses the `c` prefix only in part format {LIVE_FORMAT}; this file is format {format}",
-                            prop.key
-                        ),
-                        format!("set \"format\": {LIVE_FORMAT} in this part file"),
-                    );
-                }
-            }
-        }
         if let Some(default_node) = &default {
             match &kind {
                 ParamKind::Number { unit, range } => {
@@ -2973,7 +2665,7 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
                     } else if !default_refused
                         && range_ok
                         && let Err((_, message, hint)) =
-                            crate::params::number(*unit, *range, format, default_node)
+                            crate::params::number(*unit, *range, default_node)
                     {
                         default_refused = true;
                         out.push(
@@ -3015,7 +2707,7 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
         if let Some(example) = field("example")
             && default.is_none()
             && !matches!(kind, ParamKind::Through)
-            && let Err((message, hint)) = example_value(&prop.key, &kind, format, example)
+            && let Err((message, hint)) = example_value(&prop.key, &kind, example)
         {
             out.push(
                 Code::Param,
@@ -3027,7 +2719,6 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
         params.push(ParamDecl {
             name: prop.key.clone(),
             span: prop.key_span,
-            format,
             kind,
             default,
             default_refused,
@@ -3041,15 +2732,10 @@ fn decode_params(node: &Node, part: &Part, format: u32, out: &mut Findings) -> V
 
 /// Why `example` is not a value this param can show. A number is a JSON number, in the
 /// param's unit. A scene may still set that number as a string.
-fn example_value(
-    name: &str,
-    kind: &ParamKind,
-    format: u32,
-    node: &Node,
-) -> Result<(), (String, String)> {
+fn example_value(name: &str, kind: &ParamKind, node: &Node) -> Result<(), (String, String)> {
     match kind {
         ParamKind::Number { unit, range } => match node.number() {
-            Some(_) => crate::params::number(*unit, *range, format, node)
+            Some(_) => crate::params::number(*unit, *range, node)
                 .map(|_| ())
                 .map_err(|(_, message, hint)| (message, hint)),
             None => Err((
@@ -3658,7 +3344,7 @@ fn decode_choices(node: &Node) -> Vec<(String, Vec<(String, Node)>)> {
         .collect()
 }
 
-fn decode_bodies(model: &Node, part: &Part, format: u32, out: &mut Findings) -> Vec<Body> {
+fn decode_bodies(model: &Node, part: &Part, out: &mut Findings) -> Vec<Body> {
     let Some(props) = model.props() else {
         schema(
             out,
@@ -3668,9 +3354,7 @@ fn decode_bodies(model: &Node, part: &Part, format: u32, out: &mut Findings) -> 
         return Vec::new();
     };
     if model.get("kind").is_some() {
-        return decode_body(None, model, part, format, out)
-            .into_iter()
-            .collect();
+        return decode_body(None, model, part, out).into_iter().collect();
     }
     let mut bodies = Vec::new();
     for prop in props {
@@ -3689,13 +3373,7 @@ fn decode_bodies(model: &Node, part: &Part, format: u32, out: &mut Findings) -> 
                 "name engine parts apart from pins, such as `host_tx` beside `TXD`".into(),
             );
         }
-        bodies.extend(decode_body(
-            Some(prop.key.clone()),
-            &prop.value,
-            part,
-            format,
-            out,
-        ));
+        bodies.extend(decode_body(Some(prop.key.clone()), &prop.value, part, out));
     }
     bodies
 }
@@ -3703,63 +3381,6 @@ fn decode_bodies(model: &Node, part: &Part, format: u32, out: &mut Findings) -> 
 /// Each value object in an engine part, an object with a `value` and a `unit`, says where its
 /// value came from in `source`. The netlist leaves `source` out, so the reader checks it here.
 /// `pointer` is where `node` sits in the engine part.
-/// `the engine's `kind` takes `key` only in part format `needs``.
-fn gate(out: &mut Findings, kind: &str, key: &str, span: Span, needs: u32, format: u32) {
-    out.push(
-        Code::Syntax,
-        span,
-        format!(
-            "the engine's `{kind}` takes `{key}` only in part format {needs}; this file is format {format}"
-        ),
-        format!("set \"format\": {needs} in this part file"),
-    );
-}
-
-/// The keys [`BASIS_FORMAT`] adds to an engine model: `basis` on any rating, and the fields
-/// below on their kinds. A dotted key is a field of an object.
-fn basis_gate(node: &Node, kind: &str, format: u32, out: &mut Findings) {
-    let gated: &[&str] = match kind {
-        "ws2812" => &["draw", "min_supply"],
-        "linear_regulator" => &["ratings.input_voltage"],
-        "op_amp" => &["ratings"],
-        "npn" | "pnp" => &["forward_knee_current"],
-        "capacitor" => &["series_resistance.tan_delta", "series_resistance.frequency"],
-        _ => &[],
-    };
-    for key in gated {
-        let (parent, field) = key.rsplit_once('.').unwrap_or(("", key));
-        let holder = if parent.is_empty() {
-            Some(node)
-        } else {
-            node.get(parent)
-        };
-        if let Some(prop) = holder
-            .and_then(Node::props)
-            .unwrap_or_default()
-            .iter()
-            .find(|prop| prop.key == *field)
-        {
-            gate(out, kind, key, prop.key_span, BASIS_FORMAT, format);
-        }
-    }
-    let ratings = node
-        .get("ratings")
-        .and_then(Node::props)
-        .unwrap_or_default();
-    for rating in ratings {
-        if let Some(prop) = rating
-            .value
-            .props()
-            .unwrap_or_default()
-            .iter()
-            .find(|prop| prop.key == "basis")
-        {
-            let key = format!("ratings.{}.basis", rating.key);
-            gate(out, kind, &key, prop.key_span, BASIS_FORMAT, format);
-        }
-    }
-}
-
 fn check_sources(node: &Node, pointer: &str, out: &mut Findings) {
     if let Some(props) = node.props() {
         if node.get("value").is_some() && node.get("unit").is_some() {
@@ -3786,13 +3407,7 @@ fn check_sources(node: &Node, pointer: &str, out: &mut Findings) {
     }
 }
 
-fn decode_body(
-    name: Option<String>,
-    node: &Node,
-    part: &Part,
-    format: u32,
-    out: &mut Findings,
-) -> Option<Body> {
+fn decode_body(name: Option<String>, node: &Node, part: &Part, out: &mut Findings) -> Option<Body> {
     let Some(kind_node) = node.get("kind") else {
         schema(out, node, "an engine part with a `kind`");
         return None;
@@ -3832,252 +3447,10 @@ fn decode_body(
         );
         return None;
     }
-    if format < FIELD_FORMAT {
-        let gated: &[&str] = match kind {
-            "capacitor" => &["ratings", "series_resistance"],
-            _ => &[],
-        };
-        for prop in node.props().unwrap_or_default() {
-            if gated.contains(&prop.key.as_str()) {
-                gate(out, kind, &prop.key, prop.key_span, FIELD_FORMAT, format);
-            }
-        }
-    }
-    if format < BASIS_FORMAT {
-        basis_gate(node, kind, format, out);
-    }
-    if format < VOLTAGE_FORMAT {
-        if kind == "resistor"
-            && let Some(prop) = node
-                .get("ratings")
-                .and_then(Node::props)
-                .unwrap_or_default()
-                .iter()
-                .find(|prop| {
-                    prop.key == "voltage"
-                        && !prop.value.is_null()
-                        && prop.value.get("value").is_none()
-                })
-        {
-            gate(
-                out,
-                kind,
-                "ratings.voltage",
-                prop.key_span,
-                VOLTAGE_FORMAT,
-                format,
-            );
-        }
-        if matches!(
-            kind,
-            "esp32s3" | "ssd1306" | "hd44780_i2c" | "hd44780" | "ws2812"
-        ) && let Some(prop) = node
-            .props()
-            .unwrap_or_default()
-            .iter()
-            .find(|prop| prop.key == "ratings")
-        {
-            gate(out, kind, "ratings", prop.key_span, VOLTAGE_FORMAT, format);
-        }
-    }
-    if format < RATINGS_FORMAT {
-        if kind == "resistor"
-            && let Some(prop) = node
-                .get("ratings")
-                .and_then(Node::props)
-                .unwrap_or_default()
-                .iter()
-                .find(|prop| prop.key == "voltage" && prop.value.get("value").is_some())
-        {
-            gate(
-                out,
-                kind,
-                "ratings.voltage",
-                prop.key_span,
-                RATINGS_FORMAT,
-                format,
-            );
-        }
-        if kind == "resistor"
-            && let Some(curve) = node.get("resistance").and_then(|r| r.get("curve"))
-            && let Some(prop) = curve.props().unwrap_or_default().iter().find(|prop| {
-                prop.key == "kind" && matches!(prop.value.str(), Some("steinhart_hart" | "step"))
-            })
-        {
-            let curve_kind = prop.value.str().unwrap_or("steinhart_hart");
-            gate(
-                out,
-                kind,
-                &format!("resistance.curve.{curve_kind}"),
-                prop.value.span,
-                RATINGS_FORMAT,
-                format,
-            );
-        }
-        if matches!(kind, "diode" | "led")
-            && let Some(prop) = node
-                .get("ratings")
-                .and_then(Node::props)
-                .unwrap_or_default()
-                .iter()
-                .find(|prop| prop.key == "reverse_voltage")
-        {
-            gate(
-                out,
-                kind,
-                "ratings.reverse_voltage",
-                prop.key_span,
-                RATINGS_FORMAT,
-                format,
-            );
-        }
-        if matches!(
-            kind,
-            "potentiometer" | "switch" | "dht22" | "sg90" | "ne555" | "cst816" | "st77916"
-        ) && let Some(prop) = node
-            .props()
-            .unwrap_or_default()
-            .iter()
-            .find(|prop| prop.key == "ratings")
-        {
-            gate(out, kind, "ratings", prop.key_span, RATINGS_FORMAT, format);
-        }
-        if matches!(
-            kind,
-            "atmega328p"
-                | "esp32s3"
-                | "bmp280"
-                | "bme280"
-                | "ssd1306"
-                | "hd44780_i2c"
-                | "hc595"
-                | "ws2812"
-                | "op_amp"
-                | "max7219"
-                | "analog_temp_sensor"
-        ) && let Some(ratings) = node.get("ratings").and_then(Node::props)
-        {
-            for key in ["supply_min", "io_supply_min", "temperature"] {
-                if matches!(key, "io_supply_min" | "temperature")
-                    && !matches!(kind, "bmp280" | "bme280")
-                {
-                    continue;
-                }
-                if let Some(prop) = ratings.iter().find(|prop| prop.key == key) {
-                    gate(
-                        out,
-                        kind,
-                        &format!("ratings.{key}"),
-                        prop.key_span,
-                        RATINGS_FORMAT,
-                        format,
-                    );
-                }
-            }
-        }
-        if kind == "atmega328p" {
-            for prop in node.props().unwrap_or_default() {
-                if matches!(prop.key.as_str(), "start" | "bootloader") {
-                    gate(out, kind, &prop.key, prop.key_span, RATINGS_FORMAT, format);
-                }
-            }
-        }
-        if matches!(kind, "nmos" | "pmos")
-            && let Some(prop) = node
-                .props()
-                .unwrap_or_default()
-                .iter()
-                .find(|prop| prop.key == "body_diode_forward_voltage")
-        {
-            gate(
-                out,
-                kind,
-                "body_diode_forward_voltage",
-                prop.key_span,
-                RATINGS_FORMAT,
-                format,
-            );
-        }
-        if kind == "voltage_source"
-            && let Some(prop) = node
-                .props()
-                .unwrap_or_default()
-                .iter()
-                .find(|prop| prop.key == "series_resistance")
-        {
-            gate(
-                out,
-                kind,
-                "series_resistance",
-                prop.key_span,
-                RATINGS_FORMAT,
-                format,
-            );
-        }
-        let ratings = node
-            .get("ratings")
-            .and_then(Node::props)
-            .unwrap_or_default();
-        for rating in ratings {
-            if let Some(prop) = rating
-                .value
-                .props()
-                .unwrap_or_default()
-                .iter()
-                .find(|prop| prop.key == "characterized")
-            {
-                let key = format!("ratings.{}.characterized", rating.key);
-                gate(out, kind, &key, prop.key_span, RATINGS_FORMAT, format);
-            }
-        }
-    }
-    if format < MOTOR_FORMAT && matches!(kind, "dc_motor" | "st7789") {
-        out.push(
-            Code::Syntax,
-            kind_node.span,
-            format!("the engine model `{kind}` needs part format {MOTOR_FORMAT}; this file is format {format}"),
-            format!("set \"format\": {MOTOR_FORMAT} in this part file"),
-        );
-    }
-    if format < BME280_FORMAT && matches!(kind, "bme280" | "sh1106") {
-        out.push(
-            Code::Syntax,
-            kind_node.span,
-            format!("the engine model `{kind}` needs part format {BME280_FORMAT}; this file is format {format}"),
-            format!("set \"format\": {BME280_FORMAT} in this part file"),
-        );
-    }
-    if format < DRAW_FORMAT && kind == "detent_knob" {
-        out.push(
-            Code::Syntax,
-            kind_node.span,
-            format!("the engine model `{kind}` needs part format {DRAW_FORMAT}; this file is format {format}"),
-            format!("set \"format\": {DRAW_FORMAT} in this part file"),
-        );
-    }
-    if format < DRAW_FORMAT && kind == "esp32s3" {
-        for prop in node
-            .props()
-            .unwrap_or_default()
-            .iter()
-            .filter(|prop| matches!(prop.key.as_str(), "draw" | "psram"))
-        {
-            gate(out, kind, &prop.key, prop.key_span, DRAW_FORMAT, format);
-        }
-        let ratings = node
-            .get("ratings")
-            .and_then(Node::props)
-            .unwrap_or_default();
-        for prop in ratings
-            .iter()
-            .filter(|prop| matches!(prop.key.as_str(), "pin_current" | "supply_current"))
-        {
-            let key = format!("ratings.{}", prop.key);
-            gate(out, kind, &key, prop.key_span, DRAW_FORMAT, format);
-        }
-    }
-    let before_dout = kind == "ws2812" && format < DOUT_FORMAT;
-    let engine_pins = if before_dout {
+    // A `ws2812` passes its bits on through `DOUT` only with a `dout` saying how. A part with no
+    // `dout` keeps a pin of that name off the chain.
+    let no_dout = kind == "ws2812" && node.get("dout").is_none();
+    let engine_pins = if no_dout {
         &engine_pins[..required]
     } else {
         engine_pins
@@ -4085,12 +3458,12 @@ fn decode_body(
     check_sources(node, "", out);
     let map = node.get("pins").and_then(Node::props).unwrap_or_default();
     for entry in map {
-        if before_dout && entry.key == "DOUT" {
+        if no_dout && entry.key == "DOUT" {
             out.push(
                 Code::UnknownPin,
                 entry.key_span,
-                format!("the engine's `ws2812` takes `DOUT` only in part format {DOUT_FORMAT}; this file is format {format}"),
-                format!("set \"format\": {DOUT_FORMAT} in this part file"),
+                "the engine's `ws2812` takes `DOUT` only with a `dout`",
+                "add the model's `dout`, or remove `DOUT`".into(),
             );
         } else if !engine_pins.contains(&entry.key.as_str()) {
             out.push(

@@ -1,6 +1,6 @@
-//! A part in format 2 reads a file param `"as": "blob"` as bytes. The fixture `esp32s3-hello`
-//! is the engine's `packages/engine/tests/circuits/esp32s3-hello` as a scene: a test chip in
-//! format 2 whose scene names the app and the partition table, and whose ROM is the default of
+//! A part reads a file param `"as": "blob"` as bytes. The fixture `esp32s3-hello`
+//! is the engine's `packages/engine/tests/circuits/esp32s3-hello` as a scene: a test chip
+//! whose scene names the app and the partition table, and whose ROM is the default of
 //! its `rom` param. No fixture commits the ROM, so each test copies it from the folder
 //! `packages/engine/scripts/blobs.sh` fills. The same fixture shows that the reader takes the
 //! esp32s3's required pins from the engine: its GPIOs may go unwired, and `VCC` and `GND` may not.
@@ -97,39 +97,6 @@ fn the_reader_keeps_each_blobs_bytes_under_its_hash() {
             .get(&Sha256::of(&bytes))
             .unwrap_or_else(|| panic!("{file} is not kept"));
         assert_eq!(&kept[..], &bytes[..], "{file}");
-    }
-}
-
-#[test]
-fn a_blob_param_in_part_format_1_needs_format_2() {
-    let project = project();
-    edit(
-        project.path(),
-        "chip/part.jsonc",
-        "\"format\": 2",
-        "\"format\": 1",
-    );
-    let found = errors(project.path());
-    assert_eq!(found.len(), 3, "{found:#?}");
-    for (finding, param) in found.iter().zip(["rom", "partition_table", "app"]) {
-        assert_eq!(finding.code, Code::Param, "{finding}");
-        assert_eq!(finding.file, "chip/part.jsonc", "{finding}");
-        assert_eq!(
-            finding.line,
-            line_of(
-                project.path(),
-                "chip/part.jsonc",
-                &format!("\"{param}\": {{")
-            ),
-            "{finding}"
-        );
-        assert_eq!(
-            finding.message,
-            format!(
-                "file param `{param}` takes \"as\": \"blob\" only in part format 2; this file is format 1"
-            )
-        );
-        assert_eq!(finding.hint, "set \"format\": 2 in this part file");
     }
 }
 

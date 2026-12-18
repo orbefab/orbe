@@ -1,5 +1,5 @@
-//! Format 8 live sensor inputs: format gating, Gate 1 part validation, Gate 2 scene initial
-//! values, multi-body `check_live`, composite `Through` live forwarding, and part card text.
+//! Live sensor inputs: Gate 1 part validation, Gate 2 scene initial values, multi-body
+//! `check_live`, composite `Through` live forwarding, the `c` prefix, and part card text.
 
 mod common;
 
@@ -95,56 +95,6 @@ const SUPPLY_PART: &str = r#"{
     "pins": { "p": "pos", "n": "neg" }
   }
 }"#;
-
-#[test]
-fn format_8_features_are_refused_in_format_7_with_format_8_hint() {
-    let text = r#"{
-      "format": 7,
-      "part": "old-sensor",
-      "version": "0.1.0",
-      "title": "Old sensor",
-      "license": "MIT",
-      "pins": { "VCC": [1], "GND": [2], "OUT0": [3], "OUT1": [4], "IN": [5] },
-      "params": {
-        "distance": { "unit": "m", "min": 0.02, "max": 4, "step": 0.01, "default": "50cm", "sets": "/u1/distance", "live": true },
-        "motion": { "bool": true, "default": false, "sets": "/u1/motion", "live": true },
-        "accel": { "unit": "g", "default": 1, "sets": "/u1/distance" },
-        "gyro": { "unit": "deg/s", "default": 0, "sets": "/u1/motion" }
-      },
-      "model": {
-        "u1": {
-          "kind": "test_live",
-          "pins": { "VCC": "VCC", "GND": "GND", "OUT0": "OUT0", "OUT1": "OUT1", "IN": "IN" },
-          "distance": { "value": 0.5, "unit": "m", "source": "user" },
-          "motion": { "value": 0, "unit": "1", "source": "user" }
-        }
-      }
-    }"#;
-    let found = part_findings(text);
-    let messages: Vec<&str> = found.iter().map(|d| d.message.as_str()).collect();
-    for expected in [
-        "param `distance` takes \"min\" only in part format 8; this file is format 7",
-        "param `distance` takes \"max\" only in part format 8; this file is format 7",
-        "param `distance` takes \"step\" only in part format 8; this file is format 7",
-        "param `distance` takes unit \"m\" only in part format 8; this file is format 7",
-        "param `distance` uses the `c` prefix only in part format 8; this file is format 7",
-        "param `motion` takes \"bool\" only in part format 8; this file is format 7",
-        "param `accel` takes unit \"g\" only in part format 8; this file is format 7",
-        "param `gyro` takes unit \"deg/s\" only in part format 8; this file is format 7",
-        "param `distance`: a live param on a multi-part `model` is allowed only in part format 8; this file is format 7",
-    ] {
-        assert!(
-            messages.contains(&expected),
-            "missing `{expected}` in {messages:#?}"
-        );
-    }
-    for d in &found {
-        if d.message.contains("only in part format 8") {
-            assert_eq!(d.code, Code::Param);
-            assert_eq!(d.hint, "set \"format\": 8 in this part file");
-        }
-    }
-}
 
 #[test]
 fn gate1_refuses_bad_bounds_step_bool_defaults_and_live_targets() {
@@ -363,13 +313,15 @@ fn card_and_param_sentence_show_range_step_unit_and_bool() {
     );
 }
 
+/// The `c` prefix reads on every part, whatever its `format` says, since a format names the
+/// file's shape only.
 #[test]
-fn centi_prefix_is_refused_on_pre_format_8_parts_in_scenes() {
-    let pot7 = r#"{
-      "format": 7,
-      "part": "pot7",
+fn the_c_prefix_reads_on_a_part_of_any_format() {
+    let pot = r#"{
+      "format": 1,
+      "part": "pot",
       "version": "0.1.0",
-      "title": "Format 7 pot",
+      "title": "Pot",
       "license": "MIT",
       "pins": { "a": [1], "wiper": [2], "b": [3] },
       "params": {
@@ -385,10 +337,9 @@ fn centi_prefix_is_refused_on_pre_format_8_parts_in_scenes() {
     }"#;
     let scene = r#"{
       "format": 1,
-      "sim": { "max_step": "10cs" },
       "parts": {
         "vcc": { "type": "./supply.jsonc" },
-        "pot": { "type": "./pot7.jsonc", "resistance": "1000000cohm", "position": "50c" },
+        "pot": { "type": "./pot.jsonc", "resistance": "1000000cohm", "position": "50c" },
         "sensor": { "type": "./leaf.jsonc", "distance": "50cm" }
       },
       "wires": [
@@ -400,66 +351,15 @@ fn centi_prefix_is_refused_on_pre_format_8_parts_in_scenes() {
     let files = Files::memory([
         ("scene.jsonc", scene.as_bytes().to_vec()),
         ("supply.jsonc", SUPPLY_PART.as_bytes().to_vec()),
-        ("pot7.jsonc", pot7.as_bytes().to_vec()),
+        ("pot.jsonc", pot.as_bytes().to_vec()),
         ("leaf.jsonc", TEST_LIVE_LEAF.as_bytes().to_vec()),
     ]);
-
-    let errs = match orbe_scene::read(&files, Path::new("scene.jsonc")) {
-        Ok(_) => panic!("expected `c` prefix on format-7 part and sim.max_step to fail"),
-        Err(errs) => errs,
-    };
-    let messages: Vec<&str> = errs.iter().map(|d| d.message.as_str()).collect();
-    assert!(
-        messages
-            .iter()
-            .any(|m| m.contains("`cohm` is not a prefix or unit of ohm")),
-        "expected refusal of `cohm` on format-7 part, got {messages:#?}"
-    );
-    assert!(
-        messages
-            .iter()
-            .any(|m| m.contains("`c` is not a prefix or unit of 1")),
-        "expected refusal of `c` on format-7 part, got {messages:#?}"
-    );
-    assert!(
-        messages
-            .iter()
-            .any(|m| m.contains("`cs` is not a prefix or unit of s")),
-        "expected refusal of `cs` on sim.max_step, got {messages:#?}"
-    );
-    assert!(
-        !messages.iter().any(|m| m.contains("sensor.distance")),
-        "format-8 part's `50cm` must still be accepted, got {messages:#?}"
-    );
-
-    // `scene_parts` (used by viewers/listing) applies the same format gate.
-    let listed_scene = r#"{
-      "format": 1,
-      "parts": {
-        "pot": { "type": "./pot7.jsonc", "resistance": "1000000cohm", "position": "50c" },
-        "sensor": { "type": "./leaf.jsonc", "distance": "50cm" }
-      }
-    }"#;
-    let listed_files = Files::memory([
-        ("scene.jsonc", listed_scene.as_bytes().to_vec()),
-        ("pot7.jsonc", pot7.as_bytes().to_vec()),
-        ("leaf.jsonc", TEST_LIVE_LEAF.as_bytes().to_vec()),
-    ]);
-    let listed_errs = orbe_scene::scene_parts(&listed_files, Path::new("scene.jsonc"))
-        .expect_err("scene_parts must refuse `c` on format-7 part");
-    let listed_msgs: Vec<&str> = listed_errs.iter().map(|d| d.message.as_str()).collect();
-    assert!(
-        listed_msgs
-            .iter()
-            .any(|m| m.contains("`cohm` is not a prefix or unit of ohm")),
-        "{listed_msgs:#?}"
-    );
-    assert!(
-        listed_msgs
-            .iter()
-            .any(|m| m.contains("`c` is not a prefix or unit of 1")),
-        "{listed_msgs:#?}"
-    );
+    if let Err(errs) = orbe_scene::read(&files, Path::new("scene.jsonc")) {
+        panic!("the `c` prefix on a format 1 part was refused: {errs:#?}");
+    }
+    if let Err(errs) = orbe_scene::scene_parts(&files, Path::new("scene.jsonc")) {
+        panic!("scene_parts refused the `c` prefix on a format 1 part: {errs:#?}");
+    }
 }
 
 #[test]
@@ -512,7 +412,7 @@ fn gate1_refuses_step_that_does_not_divide_range() {
     let mut accepted = 0usize;
     for cm in 2..=400 {
         let meters = format!("{:.2}", f64::from(cm) / 100.0);
-        let value_m = orbe_scene::parse_quantity(&meters, "m", 8).unwrap();
+        let value_m = orbe_scene::parse_quantity(&meters, "m").unwrap();
         assert!(
             orbe_scene::on_step(value_m, 0.02, 0.01),
             "{meters}m off step"
@@ -520,7 +420,7 @@ fn gate1_refuses_step_that_does_not_divide_range() {
         accepted += 1;
 
         let centis = format!("{cm}cm");
-        let value_cm = orbe_scene::parse_quantity(&centis, "m", 8).unwrap();
+        let value_cm = orbe_scene::parse_quantity(&centis, "m").unwrap();
         assert!(
             orbe_scene::on_step(value_cm, 0.02, 0.01),
             "{centis} off step"

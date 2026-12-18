@@ -1163,7 +1163,7 @@ impl Open {
                 )),
             };
         }
-        let value = match orbe_scene::parse_quantity(&set.text, &spec.unit, spec.format) {
+        let value = match orbe_scene::parse_quantity(&set.text, &spec.unit) {
             Ok(value) => value,
             Err(reason) => {
                 return Err(Error::new(

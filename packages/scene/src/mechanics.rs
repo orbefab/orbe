@@ -2,8 +2,7 @@
 //! `keepouts`, the boxes a case leaves clear, and `fit`, which marks a printed part such as a
 //! case. A scene's layout puts a part on another part's mount or joint with `mount`.
 //!
-//! A part file that writes them takes part format 14, and a scene that mounts takes scene
-//! format 5. Only a build with the preview gate open reads either ([`crate::preview`]).
+//! Only a build with the preview gate open reads them ([`crate::preview`]).
 
 use crate::diagnostic::{Code, Findings};
 use crate::model::{Ref, name_ok};
@@ -47,11 +46,6 @@ pub(crate) fn in_bound(
     );
     false
 }
-
-/// The oldest part format that writes `mounts`, `keepouts` and `fit`.
-pub(crate) const PART_FORMAT: u32 = 14;
-/// The oldest scene format whose layout mounts a part with `mount`.
-pub(crate) const SCENE_FORMAT: u32 = 5;
 
 const MOUNT: Shape = Shape::Obj(
     "a mount",
@@ -101,18 +95,7 @@ pub(crate) struct Keepout {
 }
 
 /// Decodes one of [`PART`]'s keys into `mech`. `shape` has checked each value's type.
-pub(crate) fn decode(prop: &Prop, format: u32, mech: &mut Mechanics, out: &mut Findings) {
-    if format < PART_FORMAT {
-        out.push(
-            Code::Syntax,
-            prop.key_span,
-            format!(
-                "`{}` needs part format {PART_FORMAT}; this file is format {format}",
-                prop.key
-            ),
-            format!("set \"format\": {PART_FORMAT} in this part file"),
-        );
-    }
+pub(crate) fn decode(prop: &Prop, mech: &mut Mechanics, out: &mut Findings) {
     let entries = prop.value.props().unwrap_or_default();
     match prop.key.as_str() {
         "mounts" => mech.mounts = entries.iter().filter_map(|e| mount(e, out)).collect(),
@@ -299,18 +282,8 @@ pub(crate) fn decode_mount(
     name: &str,
     placement: &Node,
     mount: &Prop,
-    format: u32,
     out: &mut Findings,
 ) -> Option<Mount> {
-    if format < SCENE_FORMAT {
-        out.push(
-            Code::Layout,
-            mount.key_span,
-            format!("`mount` needs scene format {SCENE_FORMAT}; this scene is format {format}"),
-            format!("set \"format\": {SCENE_FORMAT} at the top of the scene"),
-        );
-        return None;
-    }
     let fields = placement.props().unwrap_or_default();
     let mut placed = true;
     for field in fields {
@@ -369,20 +342,16 @@ pub(crate) fn decode_mount(
     })
 }
 
-// These tests read part format 14 or scene format 5, which only the preview gate opens.
+// These tests read the mechanics keys, which only the preview gate opens.
 #[cfg(all(test, feature = "preview"))]
 mod tests {
     use crate::diagnostic::{Code, Diagnostic};
     use crate::project::part_diagnostics;
 
-    /// A part file of format 14 with `fields` beside its other keys.
+    /// A part file with `fields` beside its other keys.
     fn part(fields: &str) -> Vec<Diagnostic> {
-        part_at(14, fields)
-    }
-
-    fn part_at(format: u32, fields: &str) -> Vec<Diagnostic> {
         let text = format!(
-            "{{ \"format\": {format}, \"part\": \"arm\", \"version\": \"0.1.0\", \"title\": \"Arm\", \
+            "{{ \"format\": 13, \"part\": \"arm\", \"version\": \"0.1.0\", \"title\": \"Arm\", \
              \"license\": \"MIT\", {fields} }}"
         );
         part_diagnostics("arm", &text)
@@ -398,7 +367,7 @@ mod tests {
     /// that is not a part, such as `{}`, is refused.
     #[test]
     fn a_blocks_own_part_reads_as_its_scene_reads_it() {
-        let case = r#"{ "format": 14, "part": "case", "version": "0.1.0", "title": "Case",
+        let case = r#"{ "format": 13, "part": "case", "version": "0.1.0", "title": "Case",
                         "license": "MIT", "fit": "mesh" }"#;
         assert_eq!(
             crate::block_part_findings("clock", "case", case),
@@ -415,35 +384,13 @@ mod tests {
     }
 
     #[test]
-    fn mounts_keepouts_and_fit_read_at_part_format_14() {
+    fn mounts_keepouts_and_fit_read() {
         let found = part(
             r#""mounts": { "h1": { "at": [-66, -13, 4.14], "rotate": [180, 0, 0], "hole": 3.0 } },
                "keepouts": { "jumpers": { "box": [[64.77, -6.35, 6.68], [67.31, 6.35, 24.68]] } },
                "fit": "mesh""#,
         );
         assert_eq!(found, Vec::new());
-    }
-
-    #[test]
-    fn each_field_needs_part_format_14() {
-        for (field, written) in [
-            ("mounts", r#""mounts": { "h1": { "at": [0, 0, 0] } }"#),
-            (
-                "keepouts",
-                r#""keepouts": { "k": { "box": [[0, 0, 0], [1, 1, 1]] } }"#,
-            ),
-            ("fit", r#""fit": "mesh""#),
-        ] {
-            let found = part_at(13, written);
-            assert_eq!(
-                one(&found),
-                (
-                    Code::Syntax,
-                    format!("`{field}` needs part format 14; this file is format 13").as_str()
-                )
-            );
-            assert_eq!(found[0].hint, "set \"format\": 14 in this part file");
-        }
     }
 
     #[test]

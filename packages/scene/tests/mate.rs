@@ -288,10 +288,10 @@ fn lint_takes_a_mated_part_as_placed_and_inside_its_socket() {
     assert!(about_usb.is_empty(), "{about_usb:#?}");
 }
 
-/// A board copy from before its socket declared `mate` keeps its own supply. Mating a cable
-/// with it would add a second, so it is refused with the version and the update.
+/// A socket whose part file declares no `mate`, such as one that holds its own supply, mates
+/// nothing.
 #[test]
-fn a_board_whose_socket_has_no_mate_is_refused_with_its_update() {
+fn a_socket_with_no_mate_is_refused() {
     let dir = project(
         4,
         r#"    "usb": { "type": "test-usb-cable" },"#,
@@ -302,14 +302,11 @@ fn a_board_whose_socket_has_no_mate_is_refused_with_its_update() {
     assert_eq!(found.code, Code::Layout);
     assert_eq!(
         found.message,
-        "`nano.usb` is usb-mini-b 0.2.2 with no `mate`; it supplies its own 5 V"
+        "`nano.usb` is a usb-mini-b with no `mate`, so nothing mates it"
     );
-    let project = dir.path().display();
     assert_eq!(
         found.hint,
-        format!(
-            "remove `usb`, or update the board: rm -r {project}/parts/nano-board && orbe add -C {project} nano-board"
-        )
+        "remove `usb`, or give `nano.usb`'s part file a `mate`"
     );
 }
 
@@ -447,23 +444,18 @@ fn each_refusal_names_what_to_change() {
     }
 }
 
+/// A format names the scene's shape only, so a scene of every format this binary reads mates.
 #[test]
-/// orbe 0.6.0 reads scene format 3 and refuses `mate`, so a scene that mates is format 4 and
-/// that release refuses it by its format.
-fn mate_needs_scene_format_4() {
-    let dir = project(
-        3,
-        r#"    "usb": { "type": "test-usb-cable" },"#,
-        r#""nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" }"#,
-        SOCKET,
-    );
-    let found = one(dir.path());
-    assert_eq!(found.code, Code::Layout);
-    assert_eq!(
-        found.message,
-        "`mate` needs scene format 4; this scene is format 3"
-    );
-    assert_eq!(found.hint, "set \"format\": 4 at the top of the scene");
+fn a_scene_of_any_format_mates() {
+    for format in orbe_scene::SCENE_FORMATS {
+        let dir = project(
+            *format,
+            r#"    "usb": { "type": "test-usb-cable" },"#,
+            r#""nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" }"#,
+            SOCKET,
+        );
+        read(dir.path());
+    }
 }
 
 fn part_findings(text: &str) -> Vec<Diagnostic> {
@@ -472,18 +464,16 @@ fn part_findings(text: &str) -> Vec<Diagnostic> {
     orbe_scene::part_findings("test-usb-cable", &files)
 }
 
+/// A part of any format this binary reads declares `mate`.
 #[test]
-fn a_part_declares_mate_from_part_format_10() {
+fn a_part_declares_mate_in_any_format() {
     assert!(part_findings(&fixture("cable.jsonc")).is_empty());
     assert!(part_findings(&fixture("socket.jsonc")).is_empty());
-    let older = fixture("cable.jsonc").replace("\"format\": 10", "\"format\": 9");
-    let found = part_findings(&older);
-    assert_eq!(found.len(), 1, "{found:#?}");
-    assert_eq!(
-        found[0].message,
-        "`mate` needs part format 10; this file is format 9"
-    );
-    assert_eq!(found[0].hint, "set \"format\": 10 in this part file");
+    for format in orbe_scene::PART_FORMATS {
+        let text =
+            fixture("cable.jsonc").replace("\"format\": 10", &format!("\"format\": {format}"));
+        assert_eq!(part_findings(&text), Vec::new(), "format {format}");
+    }
 }
 
 #[test]

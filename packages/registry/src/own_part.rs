@@ -1,17 +1,15 @@
 //! A folder of a Block's own part, such as a printed case: `case/` with its `part.jsonc` and the
 //! `.glb` model the scene draws, and nothing else. How the model was made stays with whoever
-//! made it. A Block ships one only with a scene at [`orbe_scene::MOUNT_SCENE_FORMAT`] or newer,
-//! and a build takes one only when it reads that scene format, so a build that does not treats
-//! such a Block as it treats any file a Block does not ship. Only a build with the preview gate
-//! open reads it for now.
+//! made it. Only a build with the preview gate open takes one, so a build that does not treats
+//! such a Block as it treats any file a Block does not ship.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use orbe_scene::{Diagnostic, MOUNT_SCENE_FORMAT};
+use orbe_scene::Diagnostic;
 use serde_json::Value;
 
-use crate::{BLOCK_FILES, case_clash, declared, declared_format, is_block_file, is_plain_name};
+use crate::{BLOCK_FILES, case_clash, declared, is_block_file, is_plain_name};
 
 /// The folders a Block holds already, in any case. A part folder named like one would be that
 /// folder on a disk that ignores case.
@@ -23,7 +21,7 @@ pub(crate) const HOLDS: &str =
 
 /// Whether this build takes a Block's own part folder.
 pub(crate) fn open() -> bool {
-    orbe_scene::SCENE_FORMATS.contains(&MOUNT_SCENE_FORMAT)
+    orbe_scene::PREVIEW
 }
 
 /// The files a Block ships, for a message that names them, when a build takes a part folder
@@ -33,7 +31,7 @@ pub(crate) fn shipped(open: bool) -> String {
         return BLOCK_FILES.to_string();
     }
     format!(
-        "{BLOCK_FILES}, and, with a scene at format {MOUNT_SCENE_FORMAT} or newer, a folder of its own part the scene names by its path, such as case/, with its part.jsonc and its .glb model"
+        "{BLOCK_FILES}, and a folder of its own part the scene names by its path, such as case/, with its part.jsonc and its .glb model"
     )
 }
 
@@ -139,9 +137,9 @@ pub enum OwnPartProblem {
 }
 
 /// Why the folders of its own part that Block `block` holds, among its `files` by path, are
-/// not ones a Block ships. `Ok` for a Block that holds none. A part folder needs a scene at
-/// [`MOUNT_SCENE_FORMAT`] or newer that this build reads, a `part.jsonc` the part reader
-/// reads, and that scene naming it by its path, as `./case`. Its one model, if any, is the
+/// not ones a Block ships. `Ok` for a Block that holds none. A part folder needs a build with
+/// the preview gate open, a `part.jsonc` the part reader reads, and the scene naming it by its
+/// path, as `./case`. Its one model, if any, is the
 /// `<part>.glb` its part file's `part` names. Laid out beside the copy of each
 /// part the scene names in `parts/<id>/`, no two of its files are one on a disk that ignores
 /// case. `orbe registry build` and `orbe add` run this on a Block's files before anything is
@@ -160,26 +158,15 @@ pub fn own_part_problem<B: AsRef<[u8]>>(
         ));
     }
     let folders = own_folders(paths.iter().copied());
-    let Some(first) = folders.first() else {
+    if folders.is_empty() {
         return Ok(());
-    };
+    }
     let text = |rel: &str| {
         files
             .get(rel)
             .and_then(|bytes| std::str::from_utf8(bytes.as_ref()).ok())
     };
     let scene = text("scene.jsonc").unwrap_or_default();
-    let format = declared_format(scene);
-    if !format.is_some_and(|format| {
-        format >= MOUNT_SCENE_FORMAT && orbe_scene::SCENE_FORMATS.contains(&format)
-    }) {
-        let is = format.map_or("of no format".to_string(), |format| {
-            format!("format {format}")
-        });
-        return refused(format!(
-            "holds `{first}/`, a folder of its own part, and its scene is {is}. A Block holds one only with a scene at format {MOUNT_SCENE_FORMAT} or newer that this orbe reads"
-        ));
-    }
     if let Some(path) = loose(&paths) {
         return refused(format!(
             "lists `{path}`, whose folder holds no part.jsonc, and a Block ships only {}",
@@ -261,15 +248,13 @@ mod tests {
             .to_vec()
     }
 
-    /// A Block that depends on `lamp`, whose scene at `format` names its own part `./case`, and
+    /// A Block that depends on `lamp`, whose scene names its own part `./case`, and
     /// holds `extra` too.
-    fn block(format: u32, extra: &[(&str, &[u8])]) -> BTreeMap<String, Vec<u8>> {
-        let scene = format!(
-            r#"{{ "format": {format}, "parts": {{ "l1": {{ "type": "lamp" }}, "case": {{ "type": "./case" }} }}, "ground": "l1.a" }}"#
-        );
+    fn block(extra: &[(&str, &[u8])]) -> BTreeMap<String, Vec<u8>> {
+        let scene = r#"{ "format": 4, "parts": { "l1": { "type": "lamp" }, "case": { "type": "./case" } }, "ground": "l1.a" }"#;
         let mut files = BTreeMap::from([
             ("block.jsonc".to_string(), b"{}".to_vec()),
-            ("scene.jsonc".to_string(), scene.into_bytes()),
+            ("scene.jsonc".to_string(), scene.as_bytes().to_vec()),
             ("case/part.jsonc".to_string(), case_part()),
             ("case/case.glb".to_string(), b"glTF".to_vec()),
         ]);
@@ -295,8 +280,8 @@ mod tests {
     #[cfg(feature = "preview")]
     #[test]
     fn a_block_with_a_scene_that_mounts_ships_its_own_part_folder() {
-        own_part_problem("lamp-demo", &block(5, &[])).expect("ships");
-        let mut no_model = block(5, &[]);
+        own_part_problem("lamp-demo", &block(&[])).expect("ships");
+        let mut no_model = block(&[]);
         no_model.remove("case/case.glb");
         own_part_problem("lamp-demo", &no_model).expect("a part with no model ships");
         for path in ["case/part.jsonc", "case/case.glb"] {
@@ -304,17 +289,15 @@ mod tests {
         }
     }
 
-    /// Before a build reads scene format 5, a part folder is a file a Block does not ship, as
-    /// it was before part folders, whatever format the scene says.
+    /// With the preview gate shut, a part folder is a file a Block does not ship, as it was
+    /// before part folders.
     #[cfg(not(feature = "preview"))]
     #[test]
-    fn a_build_that_does_not_read_the_mount_format_refuses_a_part_folder() {
-        for format in [1, 4, 5] {
-            assert_eq!(
-                refused(&block(format, &[])),
-                format!("lists `case/case.glb`, and a Block ships only {BLOCK_FILES}")
-            );
-        }
+    fn a_build_with_the_gate_shut_refuses_a_part_folder() {
+        assert_eq!(
+            refused(&block(&[])),
+            format!("lists `case/case.glb`, and a Block ships only {BLOCK_FILES}")
+        );
         for path in ["case/part.jsonc", "case/case.glb"] {
             assert!(!ships(path, open()), "{path}");
         }
@@ -340,18 +323,17 @@ mod tests {
         ] {
             assert!(!ships(path, true), "{path}");
             assert_eq!(
-                refused(&block(5, &[(path, b"x")])),
+                refused(&block(&[(path, b"x")])),
                 format!(
                     "lists `{path}`, and a folder of a Block's own part holds only its part.jsonc and the .glb model its part names"
                 )
             );
         }
         assert_eq!(
-            refused(&block(5, &[("case/other.glb", b"glTF")])),
+            refused(&block(&[("case/other.glb", b"glTF")])),
             "lists `case/other.glb`, and a folder of a Block's own part holds only its part.jsonc and the .glb model its part names, `case/case.glb`"
         );
         let unnamed = block(
-            5,
             &[(
                 "case/part.jsonc",
                 br#"{ "format": 1, "part": "box", "version": "0.1.0", "title": "Case", "license": "MIT" }"#,
@@ -367,7 +349,7 @@ mod tests {
     #[cfg(feature = "preview")]
     #[test]
     fn a_stray_folder_names_what_a_block_ships() {
-        let detail = refused(&block(5, &[("docs/notes.md", b"x")]));
+        let detail = refused(&block(&[("docs/notes.md", b"x")]));
         assert_eq!(
             detail,
             format!(
@@ -375,16 +357,6 @@ mod tests {
                 shipped(true)
             )
         );
-    }
-
-    #[cfg(feature = "preview")]
-    #[test]
-    fn a_part_folder_needs_a_scene_at_the_mount_format() {
-        assert_eq!(
-            refused(&block(4, &[])),
-            "holds `case/`, a folder of its own part, and its scene is format 4. A Block holds one only with a scene at format 5 or newer that this orbe reads"
-        );
-        assert!(refused(&block(6, &[])).contains("its scene is format 6."));
     }
 
     /// `PARTS/` is `parts/` on a disk that ignores case, so a Block's own `PARTS/part.jsonc`
@@ -395,7 +367,7 @@ mod tests {
         for folder in ["PARTS", "Parts", "parts", "FIRMWARE", "Build", "TESTS"] {
             let path = format!("{folder}/part.jsonc");
             assert!(!ships(&path, true), "{path}");
-            let detail = refused(&block(5, &[(&path, &case_part())]));
+            let detail = refused(&block(&[(&path, &case_part())]));
             assert!(
                 detail.starts_with(&format!("lists `{path}`, and a Block ships only")),
                 "{detail}"
@@ -406,8 +378,8 @@ mod tests {
     #[cfg(feature = "preview")]
     #[test]
     fn two_part_folders_that_are_one_by_case_are_refused() {
-        let mut files = block(5, &[]);
-        let scene = r#"{ "format": 5, "parts": { "l1": { "type": "lamp" }, "case": { "type": "./case" }, "c2": { "type": "./CASE" } }, "ground": "l1.a" }"#;
+        let mut files = block(&[]);
+        let scene = r#"{ "format": 4, "parts": { "l1": { "type": "lamp" }, "case": { "type": "./case" }, "c2": { "type": "./CASE" } }, "ground": "l1.a" }"#;
         files.insert("scene.jsonc".into(), scene.as_bytes().to_vec());
         files.insert("CASE/part.jsonc".into(), case_part());
         assert_eq!(
@@ -419,7 +391,7 @@ mod tests {
     #[cfg(feature = "preview")]
     #[test]
     fn a_part_folder_with_no_part_file_is_refused() {
-        let mut files = block(5, &[("arm/arm.glb", b"glTF")]);
+        let mut files = block(&[("arm/arm.glb", b"glTF")]);
         files.remove("block.jsonc");
         assert!(refused(&files).starts_with(
             "lists `arm/arm.glb`, whose folder holds no part.jsonc, and a Block ships only"
@@ -438,7 +410,7 @@ mod tests {
                 "part_format",
             ),
         ] {
-            let files = block(5, &[("case/part.jsonc", text)]);
+            let files = block(&[("case/part.jsonc", text)]);
             match own_part_problem("lamp-demo", &files) {
                 Err(OwnPartProblem::Unread { folder, finding }) => {
                     assert_eq!(folder, "case");
@@ -453,7 +425,7 @@ mod tests {
     #[cfg(feature = "preview")]
     #[test]
     fn a_part_file_its_scene_does_not_name_is_refused() {
-        let files = block(5, &[("arm/part.jsonc", &case_part())]);
+        let files = block(&[("arm/part.jsonc", &case_part())]);
         assert_eq!(
             refused(&files),
             "holds `arm/part.jsonc`, a part its scene does not name. A scene names a Block's own part by its path, as \"type\": \"./arm\""
@@ -468,7 +440,7 @@ mod tests {
         let src = tempfile::tempdir().unwrap();
         let dir = src.path().join("blocks/lamp-demo");
         std::fs::create_dir_all(dir.join("case")).unwrap();
-        for (path, bytes) in block(5, &[]) {
+        for (path, bytes) in block(&[]) {
             std::fs::write(dir.join(path), bytes).unwrap();
         }
         let read = crate::folders_in(src.path(), "blocks", true).expect("taken");

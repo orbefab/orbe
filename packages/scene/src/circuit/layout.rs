@@ -252,7 +252,7 @@ fn axes(frame: &Frame) -> [[f64; 3]; 3] {
     })
 }
 
-// These tests read part format 14 or scene format 5, which only the preview gate opens.
+// These tests read the mechanics keys, which only the preview gate opens.
 #[cfg(all(test, feature = "preview"))]
 mod tests {
     use std::path::{Path, PathBuf};
@@ -262,7 +262,7 @@ mod tests {
     use crate::files::Files;
 
     /// The matrix's mounts and keepouts, and the DevKitC-1's keepouts, in each part's frame.
-    const MATRIX: &str = r#""format": 14,
+    const MATRIX: &str = r#""format": 13,
       "mounts": {
         "h1": { "at": [-66.0, -13.0, 4.14], "hole": 3.0 },
         "h2": { "at": [-66.0, 13.0, 4.14], "hole": 3.0 },
@@ -278,7 +278,7 @@ mod tests {
         "hdr_in_plug": { "box": [[64.77, -6.35, 6.68], [67.31, 6.35, 24.68]] },
         "hdr_out_plug": { "box": [[-67.31, -6.35, 6.68], [-64.77, 6.35, 24.68]] },
       },"#;
-    const BOARD: &str = r#""format": 14,
+    const BOARD: &str = r#""format": 13,
       "keepouts": {
         "pcb": { "box": [[-12.7, -31.4325, 0.0], [12.7, 31.4325, 1.6]] },
         "top": { "box": [[-12.7, -31.4325, 1.6], [12.7, 31.4325, 4.4]] },
