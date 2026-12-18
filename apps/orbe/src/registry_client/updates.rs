@@ -139,36 +139,64 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
         if ids.is_empty() {
             for (id, entry) in &project.parts {
                 let state = state_of(&root, id, entry)?;
+                let newer = newer_than(&catalog, id, &entry.version);
+                let newest = match &newer {
+                    Some(Newer::Readable(version) | Newer::NeedsOrbe(version)) => json!(version),
+                    None => Value::Null,
+                };
+                let mut skip = |reason: &str, line: String| {
+                    lines.push(line);
+                    skipped.push(json!({
+                        "id": id,
+                        "version": entry.version,
+                        "newest": newest,
+                        "reason": reason,
+                    }));
+                };
                 if state == State::Missing {
-                    lines.push(format!(
-                        "skipped {id}: parts/{id} is gone; run `orbe update {id}` to write it again"
-                    ));
+                    skip(
+                        "missing",
+                        format!(
+                            "skipped {id}: parts/{id} is gone; run `orbe update {id}` to write it again"
+                        ),
+                    );
                     continue;
                 }
-                match newer_than(&catalog, id, &entry.version) {
+                match &newer {
                     // With no ids an edited copy is named and left as it is, and every other
-                    // copy is still replaced. Naming it shows the diff.
-                    Some(Newer::Readable(version))
-                        if state != State::Same && !force && !diff =>
-                    {
-                        let what = if state == State::NotFolder {
-                            format!("parts/{id} is a file, not a folder")
+                    // copy is still replaced, with `--diff` too. Naming it shows the diff.
+                    Some(Newer::Readable(version)) if state != State::Same && !force => {
+                        let (reason, what, shows) = if state == State::NotFolder {
+                            (
+                                "not_folder",
+                                format!("parts/{id} is a file, not a folder"),
+                                format!("orbe update --diff {id}"),
+                            )
                         } else {
-                            "edited since published".to_string()
+                            (
+                                "edited",
+                                "edited since published".to_string(),
+                                format!("orbe update {id}"),
+                            )
                         };
-                        lines.push(format!(
-                            "skipped {id} {}: {what}; `orbe update {id}` shows what {version} changes, and `orbe update --force {id}` replaces it",
-                            entry.version
-                        ));
-                        skipped.push(json!({ "id": id, "version": entry.version, "newest": version }));
+                        skip(
+                            reason,
+                            format!(
+                                "skipped {id} {}: {what}; `{shows}` shows what {version} changes, and `orbe update --force {id}` replaces it",
+                                entry.version
+                            ),
+                        );
                     }
                     Some(Newer::Readable(_)) => {
                         targets.push((id.clone(), Some(entry.clone()), state));
                     }
-                    Some(Newer::NeedsOrbe(version)) => lines.push(format!(
-                        "skipped {id} {}: {version} is newer and needs a newer orbe; `{UPDATE}` installs it",
-                        entry.version
-                    )),
+                    Some(Newer::NeedsOrbe(version)) => skip(
+                        "needs_newer_orbe",
+                        format!(
+                            "skipped {id} {}: {version} is newer and needs a newer orbe; `{UPDATE}` installs it",
+                            entry.version
+                        ),
+                    ),
                     None => {}
                 }
             }
@@ -369,6 +397,8 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
                 lines.push(format!("parts/{id}: {from}{edited} to {version}"));
                 lines.extend(changes[id].iter().cloned());
             }
+            // With no ids an edited copy was skipped above, as `orbe update` skips it, and only
+            // its own line names the `--force` that would add it.
             lines.push(format!(
                 "nothing was written; run `orbe update{} {}` to write it",
                 if edited.is_empty() { "" } else { " --force" },
@@ -376,7 +406,7 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
             ));
             return Ok(Done {
                 text: ended(lines),
-                json: json!({ "ok": true, "data": { "wrote": [], "would_write": write_ids } }),
+                json: json!({ "ok": true, "data": { "wrote": [], "would_write": write_ids, "skipped": skipped } }),
             });
         }
 
@@ -436,8 +466,26 @@ pub fn copy(id: &str, new_name: &str) -> Outcome {
             ));
         }
         let own = match reach(root, &root.join("parts").join(id), &format!("parts/{id}"))? {
-            At::Folder(real) if real.join("part.jsonc").is_file() => Some(real),
-            _ => None,
+            At::Folder(real) => {
+                // A copy holds files only. A link in it, at any depth, is refused before
+                // anything past it is read, so it is never written as a file.
+                if let Some(rel) = first_link(&real, "").map_err(|error| io_at(&real, error))? {
+                    return Err(fail(
+                        "symlink",
+                        format!(
+                            "parts/{id}/{rel} is a link, and `orbe part copy` copies only files. nothing was written"
+                        ),
+                        format!(
+                            "put a copy of what it leads to in its place, then run `orbe part copy {id} {new_name}` again"
+                        ),
+                        FAILED,
+                    ));
+                }
+                fs::symlink_metadata(real.join("part.jsonc"))
+                    .is_ok_and(|meta| meta.is_file())
+                    .then_some(real)
+            }
+            At::Missing | At::NotFolder => None,
         };
         let (files, from) = if let Some(own) = own {
             let files = project_file::copy_files(&own).map_err(|error| io_at(&own, error))?;
@@ -763,6 +811,25 @@ fn replace(root: &Path, id: &str, files: &[(String, Bytes)]) -> Result<(), Fail>
         remove_path(&old)?;
     }
     Ok(())
+}
+
+/// The first link below `dir`, by its `/` path from `dir`, never followed.
+fn first_link(dir: &Path, prefix: &str) -> io::Result<Option<String>> {
+    let mut entries = fs::read_dir(dir)?.collect::<io::Result<Vec<_>>>()?;
+    entries.sort_by_key(fs::DirEntry::file_name);
+    for entry in entries {
+        let rel = format!("{prefix}{}", entry.file_name().to_string_lossy());
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            return Ok(Some(rel));
+        }
+        if kind.is_dir()
+            && let Some(found) = first_link(&entry.path(), &format!("{rel}/"))?
+        {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
 }
 
 /// A layout as files by path.

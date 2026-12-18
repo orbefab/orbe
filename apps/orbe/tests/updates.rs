@@ -67,6 +67,14 @@ impl Registry {
         }
     }
 
+    /// Publishes `name` again at its next patch version in this registry's copy, its row
+    /// asking for `orbe`.
+    fn publish_next(&self, name: &str, orbe: &str) {
+        let reg = self._copy.as_ref().unwrap().path().join("r");
+        let old = highest_version(&reg, name);
+        publish(&reg, name, &old, &next_patch(&old), Some(orbe));
+    }
+
     fn run(&self, dir: &Path, args: &[&str]) -> (i32, String, String) {
         let output = Command::new(env!("CARGO_BIN_EXE_orbe"))
             .args(args)
@@ -958,4 +966,194 @@ fn part_copy_renames_the_part_field_whatever_its_spacing() {
         stdout.lines().nth(1).unwrap().starts_with("my-led  "),
         "{stdout}"
     );
+}
+
+/// `orbe update --diff` with no ids shows what `orbe update` with no ids would write: it skips
+/// an edited copy the same way, and only that copy's own line names `--force`.
+#[test]
+fn update_diff_with_no_ids_shows_what_update_writes() {
+    let registry = Registry::changed(&["led-5mm", "resistor-axial"], None, &[]);
+    let led = highest_version(registry_env::dir(), "led-5mm");
+    let resistor = highest_version(registry_env::dir(), "resistor-axial");
+    let (led_new, resistor_new) = (next_patch(&led), next_patch(&resistor));
+    let dir = tempfile::tempdir().unwrap();
+    registry.ok(
+        dir.path(),
+        &[
+            "add",
+            &format!("led-5mm@{led}"),
+            &format!("resistor-axial@{resistor}"),
+        ],
+    );
+    let part = dir.path().join("parts/led-5mm/part.jsonc");
+    let mut text = fs::read_to_string(&part).unwrap();
+    text.push_str("// mine\n");
+    fs::write(&part, &text).unwrap();
+
+    let stdout = registry.ok(dir.path(), &["update", "--diff"]);
+    assert!(
+        stdout.starts_with(&format!(
+            "skipped led-5mm {led}: edited since published; `orbe update led-5mm` shows what {led_new} changes, and `orbe update --force led-5mm` replaces it\nparts/resistor-axial: {resistor} to {resistor_new}\n"
+        )),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("parts/led-5mm/part.jsonc"), "{stdout}");
+    assert!(
+        stdout.ends_with("nothing was written; run `orbe update resistor-axial` to write it\n"),
+        "{stdout}"
+    );
+    let envelope: Value =
+        serde_json::from_str(&registry.ok(dir.path(), &["update", "--diff", "--json"])).unwrap();
+    assert_eq!(envelope["data"]["would_write"], json!(["resistor-axial"]));
+    assert_eq!(envelope["data"]["skipped"][0]["id"], "led-5mm");
+    assert_eq!(envelope["data"]["skipped"][0]["reason"], "edited");
+    assert_eq!(fs::read_to_string(&part).unwrap(), text);
+
+    // `orbe update` writes just what `--diff` named.
+    let envelope: Value =
+        serde_json::from_str(&registry.ok(dir.path(), &["update", "--json"])).unwrap();
+    let wrote: Vec<&Value> = envelope["data"]["wrote"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| &row["id"])
+        .collect();
+    assert_eq!(wrote, [&json!("resistor-axial")]);
+
+    // `--force` adds the edited copy.
+    let stdout = registry.ok(dir.path(), &["update", "--diff", "--force"]);
+    assert!(
+        stdout.ends_with("nothing was written; run `orbe update --force led-5mm` to write it\n"),
+        "{stdout}"
+    );
+}
+
+/// `orbe update` with no ids names each copy it skips, and why, in its text and in `--json`'s
+/// `skipped`: an edited copy, a file in the way, a folder that is gone, and a newer version
+/// only a newer orbe reads. A file in the way names `--diff` to show the change.
+#[test]
+fn update_names_each_skip_and_its_reason() {
+    let registry = Registry::changed(&["led-5mm", "resistor-axial", "battery-9v"], None, &[]);
+    registry.publish_next("tactile-switch-6mm", FAR_ORBE);
+    let have = |id: &str| highest_version(registry_env::dir(), id);
+    let dir = tempfile::tempdir().unwrap();
+    let pinned: Vec<String> = [
+        "battery-9v",
+        "led-5mm",
+        "resistor-axial",
+        "tactile-switch-6mm",
+    ]
+    .iter()
+    .map(|id| format!("{id}@{}", have(id)))
+    .collect();
+    let mut args = vec!["add"];
+    args.extend(pinned.iter().map(String::as_str));
+    registry.ok(dir.path(), &args);
+    fs::remove_dir_all(dir.path().join("parts/battery-9v")).unwrap();
+    let part = dir.path().join("parts/led-5mm/part.jsonc");
+    let mut text = fs::read_to_string(&part).unwrap();
+    text.push_str("// mine\n");
+    fs::write(&part, &text).unwrap();
+    let resistor = dir.path().join("parts/resistor-axial");
+    fs::remove_dir_all(&resistor).unwrap();
+    fs::write(&resistor, "not a folder\n").unwrap();
+
+    let (led, resistor_old, switch) = (
+        have("led-5mm"),
+        have("resistor-axial"),
+        have("tactile-switch-6mm"),
+    );
+    let (led_new, resistor_new, switch_new) = (
+        next_patch(&led),
+        next_patch(&resistor_old),
+        next_patch(&switch),
+    );
+    let stdout = registry.ok(dir.path(), &["update"]);
+    assert_eq!(
+        stdout,
+        format!(
+            "skipped battery-9v: parts/battery-9v is gone; run `orbe update battery-9v` to write it again\n\
+             skipped led-5mm {led}: edited since published; `orbe update led-5mm` shows what {led_new} changes, and `orbe update --force led-5mm` replaces it\n\
+             skipped resistor-axial {resistor_old}: parts/resistor-axial is a file, not a folder; `orbe update --diff resistor-axial` shows what {resistor_new} changes, and `orbe update --force resistor-axial` replaces it\n\
+             skipped tactile-switch-6mm {switch}: {switch_new} is newer and needs a newer orbe; `curl -fsSL https://orbefab.com/orbe/install.sh | sh` installs it\n\
+             nothing was written\n"
+        )
+    );
+    let envelope: Value =
+        serde_json::from_str(&registry.ok(dir.path(), &["update", "--json"])).unwrap();
+    let skipped: Vec<(&str, &str)> = envelope["data"]["skipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| (row["id"].as_str().unwrap(), row["reason"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        skipped,
+        [
+            ("battery-9v", "missing"),
+            ("led-5mm", "edited"),
+            ("resistor-axial", "not_folder"),
+            ("tactile-switch-6mm", "needs_newer_orbe"),
+        ]
+    );
+    assert_eq!(envelope["data"]["skipped"][3]["newest"], json!(switch_new));
+
+    // The command a file in the way names shows the change and writes nothing.
+    let stdout = registry.ok(dir.path(), &["update", "--diff", "resistor-axial"]);
+    assert!(
+        stdout.starts_with(&format!(
+            "parts/resistor-axial: {resistor_old} a file, not a folder, to {resistor_new}\nnew parts/resistor-axial/"
+        )),
+        "{stdout}"
+    );
+    assert!(resistor.is_file());
+}
+
+/// `orbe part copy` copies files only. A link in the copy, at any depth, is refused before
+/// anything past it is read, and nothing is written.
+#[cfg(unix)]
+#[test]
+fn part_copy_refuses_a_link_inside_the_copy() {
+    use std::os::unix::fs::symlink;
+    let registry = Registry::built();
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("p");
+    fs::create_dir(&project).unwrap();
+    registry.ok(&project, &["add", "led-5mm", "nano-board"]);
+    let outside = dir.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("part.jsonc"), "TOP SECRET\n").unwrap();
+
+    // The part file itself a link.
+    let part = project.join("parts/led-5mm/part.jsonc");
+    fs::remove_file(&part).unwrap();
+    symlink(outside.join("part.jsonc"), &part).unwrap();
+    let (code, stdout, stderr) = registry.run(&project, &["part", "copy", "led-5mm", "mine"]);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert_eq!(
+        stderr,
+        "error[symlink]: parts/led-5mm/part.jsonc is a link, and `orbe part copy` copies only files. nothing was written\n  hint: put a copy of what it leads to in its place, then run `orbe part copy led-5mm mine` again\n"
+    );
+    assert!(!stdout.contains("SECRET"), "{stdout}");
+    assert!(!project.join("mine").exists());
+
+    // A board's part inside it a link.
+    let inner = project.join("parts/nano-board/parts/led-0603");
+    fs::remove_dir_all(&inner).unwrap();
+    symlink(&outside, &inner).unwrap();
+    let (code, stdout, stderr) = registry.run(&project, &["part", "copy", "nano-board", "my-nano"]);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(
+        stderr.starts_with(
+            "error[symlink]: parts/nano-board/parts/led-0603 is a link, and `orbe part copy` copies only files. nothing was written\n"
+        ),
+        "{stderr}"
+    );
+    assert!(!project.join("my-nano").exists());
+    let left: Vec<_> = fs::read_dir(&project)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.starts_with('.'))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
 }
