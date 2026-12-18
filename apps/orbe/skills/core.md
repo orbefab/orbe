@@ -34,10 +34,10 @@ A button on D2 lights an LED on D13 of a Nano on a breadboard. A board's sockets
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
-    "usb": { "type": "usb-cable-mini-b" }, // USB power, its plug in the Nano's socket
+    "usb": { "type": "usb-cable-mini-b" }, // USB power, plugged into the Nano
     "btn1": { "type": "tactile-switch-6mm" },
-    "r2": { "type": "resistor-axial", "resistance": "10k" }, // pull-down, so D2 reads low while open
-    "r1": { "type": "resistor-axial", "resistance": "220" }, // in series, so led1 stays under its rating
+    "r2": { "type": "resistor-axial", "resistance": "10k" }, // pulls D2 low while open
+    "r1": { "type": "resistor-axial", "resistance": "220" }, // keeps led1 under its rating
     "led1": { "type": "led-5mm" },
   },
   "layout": {
@@ -121,11 +121,11 @@ An error prints `error[<code>]: <message>` and usually a `hint:`. Do what the hi
 | `error[expect_failed]` | Compare `actual`. Fix the circuit or the firmware. |
 | `error[until_timeout]` | The condition did not hold in time. Compare `actual`, or step longer. |
 | `error[no_session]` | Nothing is open under this name. Run the `orbe open` in the hint. |
-| `warning[rating.current]`, `warning[rating.power]`, `warning[rating.voltage]` or `warning[rating.temperature]` | A part or a pin went past its rating. Load `orbe skills get scenes`. |
+| `warning[rating.current]`, `warning[rating.power]`, `warning[rating.voltage]` or `warning[rating.temperature]` | A part or a pin went past its rating. If a warning is past a part's absolute maximum, tell the user first, with the fix. Load `orbe skills get scenes`. |
 | `warning[chip.floating_input]` | An input nothing drives. Add a pull-down, or use `INPUT_PULLUP` to GND. Load `orbe skills get arduino`. |
 | `warning[scene.no_supply]` | The board has no power, so its firmware does not run. Mate the cable the hint names, or wire a supply. |
 | `error[scene.layout]` | A bad seating. Load `orbe skills get scenes`. |
-| `warning[scene.unplaced]` | A part has no `layout`, or a leg sits in a hole it does not join. Place every part cleanly. Load `orbe skills get scenes`. |
+| `warning[scene.unplaced]` | A part has no `layout`, or a leg sits in a hole it does not join. Load `orbe skills get scenes`. |
 
 ## Load more when you need it
 

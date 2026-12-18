@@ -26,7 +26,7 @@ A Block has no `parts/` folder. It reads the `parts/` beside `blocks/`, so it al
 
 ## Build it in spec
 
-A Block is a proven starting point for the maker. Use the in-spec fix when it is free or small, and name the common shortcut in the README. Carry a margin warning only when the fix is large, and never carry or accept a damage warning. [Outside the guarantee](../../../docs/decisions.md#outside-the-guarantee-dec-16-2026) defines free, small and large. When the fix part is not in the catalog yet, add it in the Block's launch PR, and do not ship the shortcut meanwhile.
+A Block is a proven starting point for the maker. Use the in-spec fix when it is free or small, and name the common shortcut in the README. Carry a margin warning only when the fix is large, and never accept a damage warning. Carry one only as the [Block rule](../../../docs/decisions.md#blocks-nov-8-2026) allows. [Outside the guarantee](../../../docs/decisions.md#outside-the-guarantee-dec-16-2026) defines free, small and large. When the fix part is not in the catalog yet, add it in the Block's launch PR, and do not ship the shortcut meanwhile.
 
 ## Firmware
 
@@ -42,7 +42,7 @@ Build an image with the script or toolchain its board family's doc in `docs/engi
 
 ## Tests
 
-The test drives the circuit and asserts what a user would see, because a test that reads only what the sketch prints passes on a broken circuit. Assert readings such as `@led1 lit`, `@nano.D13 high`, `@servo.angle > 60deg`, `@oled.display.screen shows tests/hello.screen` or a sensor reading. It ends with `expect no diagnostics`, so a new warning from a part or chip fails the Block. When a warning is intended, assert it with `expect diagnostics contains` and say why in a comment, as `blocks/devkitc-gy-bmp280/tests/bmp280.test` does.
+The test drives the circuit and asserts what a user would see, because a test that reads only what the sketch prints passes on a broken circuit. Assert readings such as `@led1 lit`, `@nano.D13 high`, `@servo.angle > 60deg`, `@oled.display.screen shows tests/hello.screen` or a sensor reading. It ends with `expect no diagnostics`, so a new warning from a part or chip fails the Block. When a warning is intended, assert it with `expect diagnostics contains` and say why in a comment, as `blocks/devkitc-gy-bmp280/tests/bmp280.test` does. Bound the reading a damage warning fires on, as `blocks/nano-lcd-st7789/tests/hello.test` does, so a worse one still fails.
 
 A Block finishes its own tests inside the step limits on the CI runner, or it does not ship. A slow Block gets a lighter test, not heavy code.
 
