@@ -8,10 +8,11 @@ It exits 0 when every case's verdicts are the same, 1 when one changed, 2 when i
 
 ## A case
 
-Each case is a folder named for it, holding two files and nothing else.
+Each case is a folder named for it, holding two files, and a `blobs` folder when its netlist names blobs.
 
 - `netlist.json` is a transient netlist v1, as [netlist.md](../../../../docs/engine/netlist.md) gives it. Keep its run under about 10 s on a release `orbe-run`, since CI runs it in debug and each comparison runs it twice.
 - `case.json` names the case's source, says what it covers, and lists the warnings full physics raises on it.
+- `blobs` holds each blob the netlist names, such as an ESP32-S3 app and its partition table, each file named by its SHA-256, as [Blobs](../../../../docs/engine/netlist.md#blobs) says. `orbe-run run` reads that folder beside the netlist. The ESP32-S3 ROM stays out, since the test reads the copy in `packages/scene/rom` and `scripts/compare-runs.sh` passes the cache `packages/engine/scripts/blobs.sh` fills. The sketch behind an app goes in `packages/engine/tests/firmware`, and its NOTICE says how the app was built.
 
 ```json
 {
