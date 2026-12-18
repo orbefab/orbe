@@ -21,7 +21,7 @@ Every other file in the folder is published, such as a ROM with its licence file
 
 The fields of `part.jsonc` hold these.
 
-- `format` names the shape of the file. It changes only when that shape changes. Publishing works out which orbe a part needs from its model kinds.
+- `format` names the shape of the file. It changes only when that shape changes. Publishing works out which orbe a part needs from the keys, kinds, units and format it uses.
 - `part`, `version`, `title`, `summary`, `tags` and `license` make the catalog row. `real` names the maker, part number and datasheet, or `"generic": true` with a representative part.
 - `docs` maps each sheet's name, with its revision, to a URL or `null`. `buy` gives a seller, a URL and the date the link was checked.
 - `pins` maps each pin name to its lead numbers. The 3D model's anchors use the same numbers.

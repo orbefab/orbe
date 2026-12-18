@@ -71,7 +71,7 @@ scripts/run-hashes.sh --time
 scripts/diff-esp32s3.sh
 ```
 
-5. Draw the card pictures from main and merge them before the tag, so the pictures match the catalog this release serves. `scripts/site.sh` builds the working tree as the next release, on the catalog of the newest published release.
+5. Draw the card pictures from main and merge them before the tag, so the pictures match the catalog this release serves. `scripts/site.sh` builds the working tree at this commit's orbe version, on the catalog of the newest published release.
 
 ```sh
 git switch -c pictures-X.Y.Z origin/main
