@@ -339,6 +339,7 @@ const HIDDEN: &[&str] = &[
     "ssd1306-oled-128x64",
     "st77916-round-lcd-360",
     "st7789-tft",
+    "st7789-tft-backlight",
     "sk68xxmini-hs",
     "tactile-switch-ntc013",
     "tactile-switch-smd",
