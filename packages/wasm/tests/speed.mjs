@@ -78,11 +78,11 @@ if (profiled !== undefined && !ids.includes(profiled)) {
 // than 20% below its native floor. Every AVR Block runs here so its Worker rate and first-picture
 // time are measured and printed.
 // An EXEMPT entry with `since`, `floor` and `why` waives the Worker 1.5x bar. `floor` is the
-// Worker real-time factor, the median of 5 runs, measured on 2026-12-14, and nano-buzzer's on
-// 2026-12-17. `since` is the day the exemption was set, and `why` is why the 1.5x bar does not
-// hold. The check fails when the median is more than 20% below `floor`. That Worker run uses a
-// wall-time cap on the timed span so a slow Block still reports its rate and checks first-picture
-// without timing out.
+// Worker real-time factor, the median of 5 runs, measured on 2026-12-14, nano-buzzer's on
+// 2026-12-17 and nano-oled-sh1106's on 2026-12-18. `since` is the day the exemption was set, and
+// `why` is why the 1.5x bar does not hold. The check fails when the median is more than 20% below
+// `floor`. That Worker run uses a wall-time cap on the timed span so a slow Block still reports its
+// rate and checks first-picture without timing out.
 // - `firstPicture` alone waives only the Worker first-picture budget (5 s). It needs no floor, and
 //   the Block stays on the 1.5x bar. That run has no wall-time cap.
 // PAGE is timed on the main thread at 4x as well as in the Worker. The Worker run keeps the 1.5x
@@ -117,6 +117,11 @@ const EXEMPT = {
     since: "2026-11-25",
     floor: 1.92,
     why: "startup I2C framebuffer transfer stays coupled to the reset RC on the 3.3 V rail",
+  },
+  "nano-oled-sh1106": {
+    since: "2026-12-18",
+    floor: 1.078,
+    why: "the sketch turns off the Nano's pull-ups so the module's 3.3 V pull-ups hold the I2C bus, which halves its rate",
   },
 };
 const PAGE = {
