@@ -194,3 +194,9 @@ pub fn part_lines(record: &str) -> Result<String, String> {
     let ratings: Vec<String> = ratings.iter().map(orbe_scene::rating_note).collect();
     Ok(serde_json::json!({ "params": params, "ratings": ratings }).to_string())
 }
+
+/// Prototype only: the spike's scene build, live in the package so its bytes count.
+#[wasm_bindgen(js_name = buildSceneProbe)]
+pub fn build_scene_probe(scene: &str, frame: &str, names: Vec<String>, glbs: &[u8], lens: &[u32]) -> String {
+    orbe_session::built::probe(scene, frame, &names, glbs, lens)
+}

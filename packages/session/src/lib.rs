@@ -11,6 +11,7 @@ mod live;
 mod reply;
 mod target;
 pub mod test;
+pub mod built;
 #[cfg(test)]
 mod typescript;
 pub mod viewer;
