@@ -296,7 +296,7 @@ const OPAQUE: &[&str] = &["json", "body"];
 const REFS: &[&str] = &[
     "type", "on", "mount", "mate", "ground", "by", "node", "default", "example", "file", "plug",
     "part", "block", "version", "title", "tags", "joint", "pins", "param", "what", "ssid",
-    "password", "host", "time", "strips",
+    "password", "host", "time", "strips", "open",
 ];
 
 fn walk(value: &Value, path: &str, out: &mut BTreeSet<String>) {
