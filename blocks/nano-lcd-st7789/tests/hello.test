@@ -7,4 +7,10 @@ expect @lcd.display.screen pixel 30 30 rgb(255,0,0)
 expect @lcd.display.screen pixel 100 30 rgb(0,255,0)
 expect @lcd.display.screen pixel 170 30 rgb(0,0,255)
 expect @lcd.display.screen shows tests/hello.screen
-expect no diagnostics
+# The module runs from the Nano's 5V as Waveshare wires it, with no regulator. So its panel's
+# VDD sits past its 4.6 V absolute maximum, and its backlight past the 40 mA its sheet
+# characterizes. The README gives the fix. The bounds fail a worse supply.
+expect diagnostics contains "warning[rating.voltage] lcd.VCC"
+expect diagnostics contains "warning[rating.current] lcd.backlight.i"
+expect @lcd.VCC < 4.8V
+expect @lcd.backlight.i < 110mA
