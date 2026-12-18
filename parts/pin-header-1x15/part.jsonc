@@ -1,10 +1,13 @@
 {
-  "format": 1, "part": "pin-header-1x15", "version": "0.2.0", "title": "Pin header, 1 x 15, 2.54 mm", "license": "MIT OR Apache-2.0",
+  "format": 1, "part": "pin-header-1x15", "version": "0.2.1", "title": "Pin header, 1 x 15, 2.54 mm", "license": "MIT OR Apache-2.0",
   "summary": "One row of 15 square pins on 2.54 mm, in one plastic bar. Lead 1 is the pin at one end.",
   "tags": ["header", "connector", "through-hole"],
   "joins_only": true,
   "docs": { "2.54 mm pin header": null },
   "real": { "generic": true, "maker": null, "number": null, "datasheet": "2.54 mm pin header" },
+  "buy": [
+    { "seller": "SparkFun", "url": "https://www.sparkfun.com/break-away-headers-straight.html", "checked": "2026-12-17" }
+  ],
   "pins": {
     "1": [1], "2": [2], "3": [3], "4": [4], "5": [5], "6": [6], "7": [7], "8": [8],
     "9": [9], "10": [10], "11": [11], "12": [12], "13": [13], "14": [14], "15": [15],

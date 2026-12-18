@@ -17,6 +17,9 @@
     "number": "SRD-05VDC-SL-C",
     "datasheet": "Songle SRD, coil data chart at 20 C"
   },
+  "buy": [
+    { "seller": "LCSC", "url": "https://www.lcsc.com/product-detail/C35449.html", "checked": "2026-12-17" }
+  ],
   "pins": {
     "COM": [1],
     "coil_a": [2],

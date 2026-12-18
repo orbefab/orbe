@@ -23,6 +23,9 @@
     "number": "COM-KY023JM",
     "datasheet": "Joy-IT COM-KY023JM Joystick Module Datasheet",
   },
+  "buy": [
+    { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/joystick-module/", "checked": "2026-12-17" }
+  ],
   "uses": {
     "joystick-ky023-pot": "0.1.3",
     "joystick-ky023-switch": "0.1.3",
