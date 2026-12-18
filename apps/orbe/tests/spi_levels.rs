@@ -1,7 +1,8 @@
 //! A 3.3 V SPI display on a 5 V Nano. The Nano sends its SPI bytes as records, so the frame
 //! draws in about a second. Wired straight to the Nano's pins, the 5 V highs on the panel's
 //! data and clock lines warn, since they pass its input rating. Wired through dividers, as the
-//! panel's sheet asks of a 5 V host, it draws with no warning.
+//! panel's sheet asks of a 5 V host, and fed from a 3.3 V regulator that can carry the module,
+//! it draws with no warning.
 
 #![cfg(unix)]
 
@@ -29,8 +30,10 @@ fn project(scene: &str) -> tempfile::TempDir {
 
 /// Once the panel on another supply kept every SPI byte on its edges, an analog solve for each,
 /// and the first frame stopped the step at 684 ms as stuck after two minutes. `CLK` sits on
-/// `D13`, whose L LED draws about 3 mA through 1 kohm, so its high is 4.68 V where `DIN`'s is
-/// 4.76 V. It once read 4.76 V on both, as the level check left the LED out.
+/// `D13`, whose L LED draws about 3 mA through 1 kohm, so its high is 4.66 V where `DIN`'s is
+/// 4.74 V. It once read the same on both, as the level check left the LED out. The module's
+/// panel and backlight draw more than the Nano's `3V3` can give, so the rail sags to about
+/// 2.9 V and the input rating with it.
 #[test]
 fn a_3v3_panel_on_a_5v_nano_draws_its_frame_and_warns_on_din_and_clk() {
     let block = common::repo().join("blocks/nano-lcd-st7789");
@@ -40,13 +43,14 @@ fn a_3v3_panel_on_a_5v_nano_draws_its_frame_and_warns_on_din_and_clk() {
     let dir = project(&scene.replace(five_volt, r#"["bb.b2", "bb.g20""#));
     let over = |pin: &str, volts: &str| {
         format!(
-            "expect diagnostics contains \"{pin} sees its high at {volts} V, over the 3.59 V\"\n"
+            "expect diagnostics contains \"{pin} sees its high at {volts} V, over the 3.23 V\"\n"
         )
     };
     let test = [
         "open\nstep 1500ms\nexpect @lcd.display.screen shows tests/hello.screen\n".to_string(),
-        over("but lcd.DIN", "4.76"),
-        over("but lcd.CLK", "4.68"),
+        over("but lcd.DIN", "4.74"),
+        over("but lcd.CLK", "4.66"),
+        "expect diagnostics contains \"warning[regulator.current_limit] nano.3V3\"\n".to_string(),
     ]
     .concat();
     fs::write(dir.path().join("tests/hello.test"), test).unwrap();
@@ -55,9 +59,10 @@ fn a_3v3_panel_on_a_5v_nano_draws_its_frame_and_warns_on_din_and_clk() {
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
 }
 
-/// The panel on the Nano's `3V3`, wired as its sheet asks of a 5 V host. 1 kohm and 2 kohm
+/// The panel on a 3.3 V regulator from the Nano's `5V`, wired as its sheet asks of a 5 V host.
+/// The Nano's own `3V3` cannot feed the module's panel and backlight. 1 kohm and 2 kohm
 /// dividers bring `DIN`, `CLK` and `DC` to 3.2 V, `CS` is tied to ground and `RST` and `BL` to
-/// `3V3`. The bytes reach it as records at the divided levels, so it draws the Block's frame in
+/// the regulator's output. The bytes reach it as records at the divided levels, so it draws the Block's frame in
 /// about a second with no warning. Once the dividers kept every byte on its edges, which the
 /// panel cannot read, so it warned rule `bus` and stayed dark after minutes.
 #[test]
@@ -84,13 +89,15 @@ fn a_3v3_panel_behind_dividers_draws_its_frame_with_no_warning() {
     "nano": {{ "type": "nano-board", "firmware": "build/hello.ino.hex" }},
     "usb": {{ "type": "usb-cable-mini-b" }},
     "lcd": {{ "type": "lcd-st7789-240x240" }},
+    "reg": {{ "type": "xc6206-sot23" }},
     {parts}
   }},
   "layout": {{ "nano": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "nano.usb" }} }},
   "nets": {{ "GND": "nano.GND" }},
   "wires": [
-    ["nano.3V3", "lcd.VCC"], ["nano.GND", "lcd.GND"], ["nano.GND", "lcd.CS"],
-    ["nano.3V3", "lcd.RST"], ["nano.3V3", "lcd.BL"],
+    ["nano.5V", "reg.VIN"], ["nano.GND", "reg.VSS"],
+    ["reg.VOUT", "lcd.VCC"], ["nano.GND", "lcd.GND"], ["nano.GND", "lcd.CS"],
+    ["reg.VOUT", "lcd.RST"], ["reg.VOUT", "lcd.BL"],
     {wires}
   ],
 }}
