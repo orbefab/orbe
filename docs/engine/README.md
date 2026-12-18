@@ -57,6 +57,8 @@ A clean run prints one JSON document and exits 0.
 
 `orbe-run run <netlist> --out <dir> [--blobs <dir>]…` looks up each blob the netlist names as [netlist.md](netlist.md#blobs) says.
 
+`--profile` adds a `profile` object to the report, which says where a run's time went. `counts` holds what the steps and solves cost: landings, rejected and stalled tries, what set each step, Newton iterations by kind, factorisations, the rows probed, and the parts whose capacitance paced the steps most. They are exact and the same on every host. `time` splits the run's wall time, in nanoseconds, into Newton's solves, the chips' cores, the devices on pins and buses, the network, the ratings' checks, and `other`, the rest, such as planning steps and writing rows, with how many times each ran. A part that runs inside another counts only in its own, so the parts add up to `total_ns`. The time covers reading the netlist and the run, not writing the folder. The engine reads no clock itself, so `orbe-run` hands it one, and the run folder is the same bytes with or without `--profile`.
+
 The process exits with one of these codes.
 
 - 0, `ok`. The folder is written. A warning still exits 0.
