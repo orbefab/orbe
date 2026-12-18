@@ -14,6 +14,9 @@
     "number": "LM7805CT/NOPB",
     "datasheet": "TI SNOSBT0L, LM340, LM340A, LM7805, LM7812, LM7815, February 2000, revised September 2016"
   },
+  "buy": [
+    { "seller": "LCSC", "url": "https://www.lcsc.com/product-detail/C50931.html", "checked": "2026-12-17" }
+  ],
   "pins": { "IN": [1], "GND": [2, 4], "OUT": [3] },
   "model": {
     "kind": "linear_regulator",

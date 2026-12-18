@@ -1,0 +1,613 @@
+//! The facts of a build sheet, read from a scene: the parts to buy, where each part sits and
+//! each wire it runs, the supplies, what to check on the bench, and the files to flash.
+//! `orbe sheet` prints them. Every fact comes from the scene and the part files it reads.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::circuit::{self, Instance, Netlist};
+use crate::diagnostic::{Code, Diagnostic, Findings};
+use crate::files::Files;
+use crate::listed::WrittenValue;
+use crate::project::{self, Project};
+use crate::summary::Buy;
+use crate::syntax::{self, Node};
+
+/// What [`sheet`] reads from a scene.
+#[derive(Clone, Debug)]
+pub struct Sheet {
+    /// Each part the scene places, once per part, in the scene's order.
+    pub parts: Vec<SheetPart>,
+    /// Where each scene part sits, in the scene's order.
+    pub placed: Vec<Placed>,
+    /// Each wire the scene runs, in the scene's order.
+    pub wires: Vec<SheetWire>,
+    /// Each part that supplies the build.
+    pub supplies: Vec<Supply>,
+    /// The ground net.
+    pub ground: String,
+    /// What orbe did not simulate, part by part, for a check on the real build.
+    pub bench: Vec<BenchPart>,
+    /// The warnings `orbe lint` gives the scene.
+    pub warnings: Vec<Diagnostic>,
+    /// Each file a scene part takes, such as the firmware a board runs.
+    pub files: Vec<SheetFile>,
+    /// The `firmware_missing` errors of a scene whose firmware is not built yet. The rest of
+    /// the sheet still reads.
+    pub unbuilt: Vec<Diagnostic>,
+}
+
+/// One part to buy, at one value. A part the scene writes at several values, such as
+/// resistors of several resistances, takes a row for each value.
+#[derive(Clone, Debug, Serialize)]
+pub struct SheetPart {
+    /// The catalog id, or the path the scene names the part by.
+    pub part: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// The values the part is bought by, as the scene writes them: each value of a param the
+    /// part requires, such as a resistance. Empty for a part with none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<WrittenValue>,
+    /// The scene's names for it.
+    pub refs: Vec<String>,
+    pub buy: Vec<Buy>,
+    /// The links show the part at one value, as an example, so a maker orders the value in
+    /// `values` instead. True on a row with values and a link.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub buy_example: bool,
+}
+
+/// Where one scene part sits.
+#[derive(Clone, Debug, Serialize)]
+pub struct Placed {
+    #[serde(rename = "ref")]
+    pub r#ref: String,
+    #[serde(flatten)]
+    pub at: Place,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "how", rename_all = "snake_case")]
+pub enum Place {
+    /// Its legs in a board's holes, one pin named: `pin` in `hole`, turned `turn` degrees.
+    On {
+        pin: String,
+        hole: String,
+        turn: f64,
+    },
+    /// Its connector in another part's connector.
+    Mate { into: String },
+    /// On another part's mount or joint.
+    Mount { on: String },
+    /// Placed on its own, such as a breadboard.
+    Free,
+}
+
+/// One wire the scene runs, with the scene pins each end reaches.
+#[derive(Clone, Debug, Serialize)]
+pub struct SheetWire {
+    pub from: String,
+    pub to: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// The scene pins seated in the strip of `from`, or `from` itself when it is a pin.
+    pub from_pins: Vec<String>,
+    /// The same for `to`.
+    pub to_pins: Vec<String>,
+    /// The net the wire is on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub net: Option<String>,
+}
+
+/// A scene part that supplies the build, such as a USB cable or a battery.
+#[derive(Clone, Debug, Serialize)]
+pub struct Supply {
+    #[serde(rename = "ref")]
+    pub r#ref: String,
+    pub part: String,
+    /// In volts. `None` for a source whose voltage changes over the run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub volts: Option<f64>,
+    /// The most current it delivers, in amperes, when the part rates it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rated_amps: Option<f64>,
+    /// Each of its own pins its source feeds, with the other scene pins on that pin's net.
+    pub feeds: Vec<Feed>,
+    /// The ref a session reads its current at, such as `@usb.i`.
+    pub current: String,
+}
+
+/// One supply pin and what it feeds.
+#[derive(Clone, Debug, Serialize)]
+pub struct Feed {
+    pub pin: String,
+    pub net: String,
+    pub pins: Vec<String>,
+    /// The socket the supply plugs into, when the pin feeds only pins inside that part.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub into: Option<String>,
+}
+
+/// What orbe did not simulate in one part the scene places.
+#[derive(Clone, Debug, Serialize)]
+pub struct BenchPart {
+    pub part: String,
+    /// The scene's names for it.
+    pub refs: Vec<String>,
+    /// The scene's own `not_simulated` on these parts: orbe draws them and simulates none of
+    /// them, for this reason.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_simulated: Option<String>,
+    /// The part's own notes, whole.
+    pub notes: Vec<BenchNote>,
+    /// The parts inside it that list notes of their own, each once. `orbe part <id> --notes`
+    /// prints them.
+    pub inside: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct BenchNote {
+    pub what: String,
+    pub why: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pins: Vec<String>,
+}
+
+/// A file a scene part takes, as the scene writes its path.
+#[derive(Clone, Debug, Serialize)]
+pub struct SheetFile {
+    #[serde(rename = "ref")]
+    pub r#ref: String,
+    pub param: String,
+    pub path: String,
+}
+
+/// The engine kinds a supply may hold. A part that holds any other kind, such as a board with
+/// its chips and regulators, is fed rather than a supply.
+const SUPPLY_KINDS: [&str; 9] = [
+    "voltage_source",
+    "current_source",
+    "resistor",
+    "capacitor",
+    "inductor",
+    "switch",
+    "diode",
+    "led",
+    "zener",
+];
+
+/// The build sheet's facts for `scene`. A scene whose only errors are firmware not built yet
+/// still gives them, with those errors in [`Sheet::unbuilt`]. Any other error is the `Err`.
+pub fn sheet(files: &Files, scene: &Path) -> Result<Sheet, Vec<Diagnostic>> {
+    let mut findings = Findings::default();
+    let project = match project::load(files, scene, &mut findings) {
+        Ok(project) => project,
+        Err(sources) => return Err(findings.into_diagnostics(&sources)),
+    };
+    if !findings.is_empty() {
+        return Err(findings.into_diagnostics(&project.sources));
+    }
+    let mut warnings = Findings::default();
+    let mut lints = Findings::default();
+    let netlist = circuit::compile(
+        &project,
+        &mut findings,
+        &mut warnings,
+        Some(&mut lints),
+        None,
+        true,
+    );
+    let unbuilt_only = findings.only(Code::FirmwareMissing);
+    let Some(netlist) = netlist.filter(|_| findings.is_empty() || unbuilt_only) else {
+        return Err(findings.into_diagnostics(&project.sources));
+    };
+    lints.extend_from(&warnings.copied_since(0));
+    let unbuilt = findings.into_diagnostics(&project.sources);
+    let warnings = lints.into_diagnostics(&project.sources);
+    let trees = trees(&project);
+    let values = crate::listed::bought_by(&project);
+    let files = crate::listed::scene_parts(files, scene)
+        .map(|parts| {
+            parts
+                .into_iter()
+                .flat_map(|part| {
+                    let name = part.r#ref.clone();
+                    part.values.into_iter().filter_map(move |value| {
+                        Some(SheetFile {
+                            r#ref: name.clone(),
+                            param: value.name,
+                            path: value.file?,
+                        })
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(Sheet {
+        parts: parts_list(&netlist, &trees, &values),
+        placed: placed(&project, &netlist),
+        wires: wires(&netlist, &trees),
+        supplies: supplies(&project, &netlist),
+        ground: netlist.ground.clone(),
+        bench: bench(&netlist, &trees),
+        warnings,
+        files,
+        unbuilt,
+    })
+}
+
+/// Each part file's tree, by the label a scene or a part names it by.
+fn trees(project: &Project<'_>) -> BTreeMap<String, Node> {
+    let mut trees = BTreeMap::new();
+    let tree = |file| syntax::parse(&project.sources, file, &mut Findings::default());
+    for part in &project.parts {
+        if trees.contains_key(&part.label) {
+            continue;
+        }
+        if let Some(node) = tree(part.file) {
+            trees.insert(part.label.clone(), node);
+        }
+    }
+    if let Some(node) = tree(project.scene.file) {
+        trees.insert(String::new(), node);
+    }
+    trees
+}
+
+fn text(node: &Node, key: &str) -> Option<String> {
+    node.get(key).and_then(Node::str).map(str::to_string)
+}
+
+fn buy_links(node: &Node) -> Vec<Buy> {
+    node.get("buy")
+        .and_then(Node::items)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            Some(Buy {
+                seller: text(item, "seller")?,
+                url: text(item, "url")?,
+                checked: text(item, "checked")?,
+            })
+        })
+        .collect()
+}
+
+/// The scene's own parts, once per part and value, with every name the scene gives each. The
+/// rows of one part stay together, in the order the scene first names each.
+fn parts_list(
+    netlist: &Netlist,
+    trees: &BTreeMap<String, Node>,
+    values: &BTreeMap<String, Vec<WrittenValue>>,
+) -> Vec<SheetPart> {
+    let mut list: Vec<SheetPart> = Vec::new();
+    for instance in &netlist.view.instances {
+        let written = values.get(&instance.name).cloned().unwrap_or_default();
+        if let Some(row) = list
+            .iter_mut()
+            .find(|row| row.part == instance.part && row.values == written)
+        {
+            row.refs.push(instance.name.clone());
+            continue;
+        }
+        let tree = trees.get(&instance.part);
+        let buy = tree.map(buy_links).unwrap_or_default();
+        let at = list
+            .iter()
+            .rposition(|row| row.part == instance.part)
+            .map_or(list.len(), |last| last + 1);
+        list.insert(
+            at,
+            SheetPart {
+                part: instance.part.clone(),
+                title: tree.and_then(|t| text(t, "title")),
+                version: tree.and_then(|t| text(t, "version")),
+                buy_example: !written.is_empty() && !buy.is_empty(),
+                values: written,
+                refs: vec![instance.name.clone()],
+                buy,
+            },
+        );
+    }
+    list
+}
+
+/// Where each scene part sits, from the scene's `layout`.
+fn placed(project: &Project<'_>, netlist: &Netlist) -> Vec<Placed> {
+    let scene = &project.scene;
+    netlist
+        .view
+        .instances
+        .iter()
+        .map(|instance| {
+            let name = instance.name.as_str();
+            let at = if let Some(plug) = scene.plugs.iter().find(|plug| plug.name == name) {
+                Place::On {
+                    pin: plug.pin.clone(),
+                    hole: plug.hole.text.clone(),
+                    turn: plug.turn,
+                }
+            } else if let Some(mate) = scene.mates.iter().find(|mate| mate.name == name) {
+                Place::Mate {
+                    into: mate.target.text.clone(),
+                }
+            } else if let Some(mount) = scene.mounts.iter().find(|mount| mount.name == name) {
+                Place::Mount {
+                    on: mount.target.text.clone(),
+                }
+            } else {
+                Place::Free
+            };
+            Placed {
+                r#ref: instance.name.clone(),
+                at,
+            }
+        })
+        .collect()
+}
+
+/// Each wire the scene file writes, with what each end reaches.
+fn wires(netlist: &Netlist, trees: &BTreeMap<String, Node>) -> Vec<SheetWire> {
+    let Some(scene) = trees.get("") else {
+        return Vec::new();
+    };
+    // Each board's strips, as the holes one clip joins, by the board's path.
+    let mut strips: BTreeMap<&str, &Vec<Vec<String>>> = BTreeMap::new();
+    for instance in &netlist.view.instances {
+        if let Some(data) = netlist.view.parts.get(&instance.part)
+            && !data.strips.is_empty()
+        {
+            strips.insert(instance.name.as_str(), &data.strips);
+        }
+    }
+    let reaches = |end: &str| -> Vec<String> {
+        let Some((board, hole)) = end.split_once('.') else {
+            return vec![end.to_string()];
+        };
+        let Some(board_strips) = strips.get(board) else {
+            return vec![end.to_string()];
+        };
+        let strip: BTreeSet<&str> = board_strips
+            .iter()
+            .find(|strip| strip.iter().any(|h| h == hole))
+            .map(|strip| strip.iter().map(String::as_str).collect())
+            .unwrap_or_else(|| BTreeSet::from([hole]));
+        netlist
+            .seats
+            .iter()
+            .filter(|seat| seat.board == board && strip.contains(seat.hole.as_str()))
+            .map(|seat| seat.pin.clone())
+            .collect()
+    };
+    let net_of = |end: &str| -> Option<String> {
+        let (part, pin) = end.rsplit_once('.')?;
+        netlist.refs.parts.get(part)?.pins.get(pin)?.clone()
+    };
+    scene
+        .get("wires")
+        .and_then(Node::items)
+        .into_iter()
+        .flatten()
+        .filter_map(|wire| {
+            let items = wire.items()?;
+            let from = items.first()?.str()?.trim_start_matches('@').to_string();
+            let to = items.get(1)?.str()?.trim_start_matches('@').to_string();
+            let color = items.get(2).and_then(|style| text(style, "color"));
+            Some(SheetWire {
+                from_pins: reaches(&from),
+                to_pins: reaches(&to),
+                net: net_of(&from).or_else(|| net_of(&to)),
+                from,
+                to,
+                color,
+            })
+        })
+        .collect()
+}
+
+/// Each scene part that supplies the build: one that holds a source and nothing but sources
+/// and passives.
+fn supplies(project: &Project<'_>, netlist: &Netlist) -> Vec<Supply> {
+    let engine: Value = serde_json::from_str(&netlist.json).unwrap_or(Value::Null);
+    let engine_part = |name: &str| -> Option<&Value> {
+        engine["parts"]
+            .as_array()?
+            .iter()
+            .find(|part| part["name"] == name)
+    };
+    let mut found = Vec::new();
+    for top in &netlist.refs.top {
+        let below = format!("{top}.");
+        let inside: Vec<(&String, &circuit::EnginePart)> = netlist
+            .refs
+            .parts
+            .iter()
+            .filter(|(path, _)| *path == top || path.starts_with(&below))
+            .flat_map(|(path, part)| part.engine.iter().map(move |e| (path, e)))
+            .collect();
+        let source = inside
+            .iter()
+            .find(|(_, e)| e.kind == "voltage_source" || e.kind == "current_source");
+        let Some((source_path, source)) = source else {
+            continue;
+        };
+        if inside
+            .iter()
+            .any(|(_, e)| !SUPPLY_KINDS.contains(&e.kind.as_str()))
+        {
+            continue;
+        }
+        let fields = engine_part(&source.name);
+        let volts = fields.and_then(|f| f["voltage"]["value"].as_f64());
+        let rated_amps = fields.and_then(|f| f["ratings"]["current"]["value"].as_f64());
+        let Some(own) = netlist.refs.parts.get(top) else {
+            continue;
+        };
+        // A source feeds its `p` net, and through the passives inside the supply, such as a
+        // battery's internal resistance, the nets they reach. Never its `n` net or ground.
+        let Some(p) = source.pins.get("p") else {
+            continue;
+        };
+        let stop: BTreeSet<&str> = [
+            Some(netlist.ground.as_str()),
+            source.pins.get("n").map(String::as_str),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let mut fed: BTreeSet<&str> = BTreeSet::new();
+        if !stop.contains(p.as_str()) {
+            fed.insert(p.as_str());
+        }
+        loop {
+            let before = fed.len();
+            for (_, part) in &inside {
+                if part.name == source.name || !part.pins.values().any(|n| fed.contains(n.as_str()))
+                {
+                    continue;
+                }
+                for net in part.pins.values() {
+                    if !stop.contains(net.as_str()) {
+                        fed.insert(net.as_str());
+                    }
+                }
+            }
+            if fed.len() == before {
+                break;
+            }
+        }
+        let mated = project
+            .scene
+            .mates
+            .iter()
+            .find(|mate| mate.name == *top)
+            .map(|mate| mate.target.text.clone());
+        let mut feeds = Vec::new();
+        for (pin, net) in &own.pins {
+            let Some(net) = net else { continue };
+            if !fed.contains(net.as_str()) {
+                continue;
+            }
+            let mut pins: Vec<String> = Vec::new();
+            for other in &netlist.refs.top {
+                if other == top {
+                    continue;
+                }
+                let Some(part) = netlist.refs.parts.get(other) else {
+                    continue;
+                };
+                let holes: BTreeSet<&String> = part.holes.iter().collect();
+                for (name, on) in &part.pins {
+                    if on.as_deref() == Some(net.as_str()) && !holes.contains(name) {
+                        pins.push(format!("{other}.{name}"));
+                    }
+                }
+            }
+            feeds.push(Feed {
+                pin: format!("{top}.{pin}"),
+                net: net.clone(),
+                // The pins it feeds are inside the part it plugs into.
+                into: mated.clone().filter(|_| pins.is_empty()),
+                pins,
+            });
+        }
+        let current = if inside.len() == 1 {
+            format!("@{top}.i")
+        } else {
+            format!("@{source_path}.i")
+        };
+        let part = netlist
+            .view
+            .instances
+            .iter()
+            .find(|i| &i.name == top)
+            .map(|i| i.part.clone())
+            .unwrap_or_default();
+        found.push(Supply {
+            r#ref: top.clone(),
+            part,
+            volts: if source.kind == "voltage_source" {
+                volts
+            } else {
+                None
+            },
+            rated_amps,
+            feeds,
+            current,
+        });
+    }
+    found
+}
+
+/// What each part the scene places, and each part inside it, leaves out, once per part and
+/// per reason the scene gives for not simulating it.
+fn bench(netlist: &Netlist, trees: &BTreeMap<String, Node>) -> Vec<BenchPart> {
+    let notes = |part: &str| -> Vec<BenchNote> {
+        trees
+            .get(part)
+            .and_then(|tree| tree.get("not_simulated"))
+            .and_then(Node::items)
+            .into_iter()
+            .flatten()
+            .filter_map(|item| {
+                Some(BenchNote {
+                    what: text(item, "what")?,
+                    why: text(item, "why").unwrap_or_default(),
+                    pins: item
+                        .get("pins")
+                        .and_then(Node::items)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|p| p.str().map(str::to_string))
+                        .collect(),
+                })
+            })
+            .collect()
+    };
+    let mut list: Vec<BenchPart> = Vec::new();
+    for instance in &netlist.view.instances {
+        if let Some(row) = list
+            .iter_mut()
+            .find(|row| row.part == instance.part && row.not_simulated == instance.not_simulated)
+        {
+            row.refs.push(instance.name.clone());
+            continue;
+        }
+        let mut inside = Vec::new();
+        let mut seen = BTreeSet::from([instance.part.clone()]);
+        inner_notes(&instance.children, &notes, &mut seen, &mut inside);
+        let own = notes(&instance.part);
+        if own.is_empty() && inside.is_empty() && instance.not_simulated.is_none() {
+            continue;
+        }
+        list.push(BenchPart {
+            part: instance.part.clone(),
+            refs: vec![instance.name.clone()],
+            not_simulated: instance.not_simulated.clone(),
+            notes: own,
+            inside,
+        });
+    }
+    list
+}
+
+/// The parts inside that list notes of their own, each part once.
+fn inner_notes(
+    children: &[Instance],
+    notes: &dyn Fn(&str) -> Vec<BenchNote>,
+    seen: &mut BTreeSet<String>,
+    out: &mut Vec<String>,
+) {
+    for child in children {
+        if seen.insert(child.part.clone()) && !notes(&child.part).is_empty() {
+            out.push(child.part.clone());
+        }
+        inner_notes(&child.children, notes, seen, out);
+    }
+}

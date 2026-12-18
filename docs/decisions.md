@@ -54,6 +54,7 @@ orbe runs what the maker wired.
 ## Disclosure (Dec 16 2026)
 orbe says what it simplified or did not check, where it matters, and never on every run.
 - A part's card lists every simplification and gap. The site shows them in a section collapsed by default. `orbe part` prints a board's inner notes by title, `--notes` prints them whole, and `--json` carries what the text carries.
+- The build sheet carries the full "check these on the bench" list once, before buying.
 
 ## Speed (Dec 16 2026)
 - A Block finishes its own tests inside the step limits, 30 s for a live step and 120 s in a test, on the CI runner, or it does not ship.
@@ -72,6 +73,10 @@ orbe says what it simplified or did not check, where it matters, and never on ev
 - Cut output says how to get the rest.
 - `--json` carries the same facts as the text. More comes from the same flags, such as `--sources`, `--notes`, `--all` or `--edges`, never by default.
 - A flag asks for more of the same answer. A different question or a different reader gets its own command.
+
+## Images and the build sheet (Dec 16 2026)
+- `orbe sheet` writes one Markdown build sheet from the scene. It holds the parts list with buy links, a wiring table, a power summary, the bench checklist and a build-step skeleton. `--only parts|wiring|power|bench|steps` prints one section, and `--json` carries the same facts. The agent completes the steps that depend on the maker's setup, such as the flashing command.
+- The parts list takes a row for each value a part is bought by, the value of each param the part requires, such as a resistor's resistance. A buy link on such a row shows the part at one value, as an example. A supply feeds only the pins its source's `p` net reaches, through the supply's own passives.
 
 ## Catalog versions (Dec 16 2026)
 - A published version never changes. A rebuild starts the catalog again from main. Old versions retire, and an older orbe is told to update.
@@ -210,6 +215,7 @@ Type checking, linting and runtime diagnostics are separate.
 - `orbe press @tp 180 90` puts a finger down on a touch controller at a point in its coordinates, a later press moves it, and `orbe release @tp` lifts it. Each lands at least 10 ms after the controller's report before, so a script's touches sent at once read as the controller reports them, and the reply gives the time it landed in ms. A press with no point on a touch controller is `usage`, and a point on any other part is `not_settable`.
 - `orbe test` lands each `press`, `release` and `set` at the time its line runs, as a bench does. It declares those times to the session before it runs, at `open` and again after each `step --until`, so the engine cuts its steps there and the run equals one with those inputs scheduled. A session from `orbe open` and the page cannot know their next command, so they keep the engine's rule, and an input there can land up to one engine step late.
 - A serial byte reaches a session, `orbe test` and the serial trace when its stop bit ends, as on a bench. The end of each stop bit is a stop of its chip, so a step lands there, in a batch run and in a session alike. A byte that ends as the next start bit begins costs no step, and the last byte of a print costs one.
+- `orbe get @usb.i` reads a quantity of a part with no engine part of its own, such as a cable, from the one engine part inside it. A part with several inside, such as a battery, names the one to read, as `@bat.cell.i`.
 - `orbe search` with no words lists every part a scene can place, grouped by its first category, then the Blocks. A part that only exists inside a board is left out. With words, it lists the parts, then the Blocks, each under its heading. `--json` gives each hit's id, title and kind.
 - `orbe part` adds one line on how the part plugs into a breadboard, derived from its anchors and the hole pitch. A part whose legs cannot sit one to a hole says when two legs would share a strip and short. A board's card lists each inner `not_simulated` note by title, and `--notes` prints them whole. `--json` is the card without sources or file hashes, and `--sources` adds the sources.
 - `step` never cuts its events, and raw edges come with `--edges`. `get` of a screen prints a summary, `--out` writes it as PNG, `.screen` or `.rgb565`, and `--art` prints it as text. `snapshot --json` leaves bitmaps out. Warnings group by part and kind, in scene names and ms.

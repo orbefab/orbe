@@ -27,9 +27,12 @@
     "number": "GY-521",
     "datasheet": "PS-MPU-6000A-00 Rev 3.4"
   },
+  "buy": [
+    { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/mpu-6050-gy-521-3-axis-accel-gryo-sensor-module/", "checked": "2026-12-17" }
+  ],
   "uses": {
     "mpu6050": "0.1.0",
-    "pin-header-1x8": "0.1.0",
+    "pin-header-1x8": "0.1.1",
     "lp2985-sot23-5": "0.2.4",
     "resistor-0603": "0.2.0",
     "capacitor-0603": "0.2.0",

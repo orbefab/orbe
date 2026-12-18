@@ -8,6 +8,9 @@
     "avr-1.8.6 boards.txt": null,
   },
   "real": { "maker": "Microchip", "number": "ATmega328P-PU", "datasheet": "DS40002061B" },
+  "buy": [
+    { "seller": "LCSC", "url": "https://www.lcsc.com/product-detail/C33901.html", "checked": "2026-12-17" }
+  ],
   "pins": {
     "PC6": [1], "PD0": [2], "PD1": [3], "PD2": [4], "PD3": [5], "PD4": [6], "VCC": [7], "GND": [8, 22], "PB6": [9], "PB7": [10],
     "PD5": [11], "PD6": [12], "PD7": [13], "PB0": [14], "PB1": [15], "PB2": [16], "PB3": [17], "PB4": [18], "PB5": [19], "AVCC": [20],

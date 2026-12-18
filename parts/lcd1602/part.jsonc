@@ -25,10 +25,13 @@
     "number": "LCD-016N002B",
     "datasheet": "Vishay LCD-016N002B, Document Number 37295",
   },
+  "buy": [
+    { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/lcd1602-16x2-blue-lcd-display/", "checked": "2026-12-17" }
+  ],
   "uses": {
     "hd44780-1602": "0.1.2",
     "lcd1602-backlight": "0.1.2",
-    "pin-header-1x16": "0.1.0",
+    "pin-header-1x16": "0.1.1",
     "resistor-0603": "0.2.0",
   },
   "parts": {

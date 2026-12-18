@@ -1,5 +1,12 @@
 {
   "breadboard": "plugs into a breadboard: name one pin's hole with on, such as \"on\": { \"A2\": \"bb.c21\" }, and orbe seats the other leads",
+  "buy": [
+    {
+      "checked": "2026-12-17",
+      "seller": "ProtoSupplies",
+      "url": "https://protosupplies.com/product/nano-3-0-with-usb-cable/"
+    }
+  ],
   "categories": [
     "board",
     "microcontroller",
@@ -617,8 +624,8 @@
     "crystal-3215": "0.2.1",
     "diode-sod123": "0.2.2",
     "led-0603": "0.2.4",
-    "pin-header-1x15": "0.2.0",
-    "pin-header-2x3": "0.2.0",
+    "pin-header-1x15": "0.2.1",
+    "pin-header-2x3": "0.2.1",
     "resistor-0603": "0.2.0",
     "resonator-cstce": "0.2.2",
     "tactile-switch-smd": "0.2.1",

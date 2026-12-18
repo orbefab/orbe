@@ -1,5 +1,5 @@
 {
-  "format": 10, "part": "usb-b-socket", "version": "0.3.0", "title": "USB type-B socket", "license": "MIT OR Apache-2.0",
+  "format": 10, "part": "usb-b-socket", "version": "0.3.1", "title": "USB type-B socket", "license": "MIT OR Apache-2.0",
   "summary": "Right-angle USB 2.0 type-B receptacle. Leads 1 to 4 are VBUS, D-, D+ and GND. Leads 5 and 6 are the shell.",
   "tags": ["usb", "connector", "socket", "through-hole"],
   "docs": {
@@ -7,6 +7,9 @@
     "USB 2.0 specification": null,
   },
   "real": { "generic": true, "maker": "Amphenol", "number": "61729", "datasheet": "Amphenol 61729" },
+  "buy": [
+    { "seller": "LCSC", "url": "https://www.lcsc.com/product-detail/C598579.html", "checked": "2026-12-17" }
+  ],
   "pins": { "VBUS": [1], "DM": [2], "DP": [3], "GND": [4], "SHIELD": [5, 6] },
   // The mate frame sits at the centre of the mouth, its +Z out of it. The socket holds no supply:
   // a usb-cable-b mated into it brings the host's 5 V.

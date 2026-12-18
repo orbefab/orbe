@@ -14,6 +14,9 @@
     "number": "IRF9540NPbF",
     "datasheet": "Infineon IRF9540NPbF, Rev. 2.1, 2026-07-17"
   },
+  "buy": [
+    { "seller": "LCSC", "url": "https://www.lcsc.com/product-detail/C2575.html", "checked": "2026-12-17" }
+  ],
   "pins": { "gate": [1], "drain": [2, 4], "source": [3] },
   "model": {
     "kind": "pmos",

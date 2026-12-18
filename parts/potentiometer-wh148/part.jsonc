@@ -1,13 +1,16 @@
 {
   "format": 4,
   "part": "potentiometer-wh148",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "title": "Potentiometer, 16 mm rotary (WH148)",
   "summary": "Linear rotary potentiometer with a knob and three pins on 5 mm. Set its resistance, the value printed on the can (B10K is 10k).",
   "tags": ["potentiometer", "pot", "knob", "dial", "rotary", "variable resistor", "voltage divider", "input", "analog", "through-hole"],
   "license": "MIT OR Apache-2.0",
   "docs": { "WH148 rotary potentiometer": null },
   "real": { "generic": true, "maker": null, "number": "WH148", "datasheet": "WH148 rotary potentiometer" },
+  "buy": [
+    { "seller": "HandsOn Tech", "url": "https://handsontec.com/index.php/product/10k-single-turn-wh148-potentiometer/", "checked": "2026-12-17" }
+  ],
   "pins": { "a": [1], "wiper": [2], "b": [3] },
   "params": {
     "resistance": { "unit": "ohm", "required": true, "example": 10000, "min_exclusive": 0, "sets": "/resistance" },

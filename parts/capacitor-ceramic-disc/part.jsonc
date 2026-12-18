@@ -1,13 +1,16 @@
 {
   "format": 1,
   "part": "capacitor-ceramic-disc",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "title": "Capacitor, ceramic disc",
   "summary": "Small unpolarized ceramic disc capacitor with two leads on 5 mm, for decoupling, filtering and debouncing. Set its capacitance.",
   "tags": ["capacitor", "ceramic", "passive", "decoupling", "filter", "debounce", "through-hole"],
   "license": "MIT OR Apache-2.0",
   "docs": { "Vishay K-series ceramic disc": null },
   "real": { "generic": true, "maker": null, "number": null, "datasheet": "Vishay K-series ceramic disc" },
+  "buy": [
+    { "seller": "LCSC", "url": "https://www.lcsc.com/product-detail/C2167231.html", "checked": "2026-12-17" }
+  ],
   "pins": { "a": [1], "b": [2] },
   "params": {
     "capacitance": { "unit": "F", "required": true, "example": 1e-7, "min_exclusive": 0, "sets": "/capacitance" },

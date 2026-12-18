@@ -27,7 +27,7 @@
   ],
   "uses": {
     "nmos-bss138-sot23": "0.1.5",
-    "pin-header-1x6": "0.1.0",
+    "pin-header-1x6": "0.1.1",
     "resistor-0603": "0.2.0",
   },
   "parts": {
