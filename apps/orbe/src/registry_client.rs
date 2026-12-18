@@ -626,21 +626,31 @@ fn part_card(
     }
 }
 
-/// The `--json` card: what the text card says, with each value's `est.` as `"estimate": true`.
-/// Sources, file hashes and the inner notes' text come only with `--sources` and `--notes`.
-/// A breadboard's holes are ranges, as the text gives them, not one pin each.
-/// Drops every `source` in `value`, a rating's time constant's too.
-fn unsourced(value: &mut serde_json::Value) {
+/// Marks each object in `value` whose `source` is an estimate with `"estimate": true`, a
+/// rating's time constant and peak too, and drops every `source` unless `sources`.
+fn mark_estimates(value: &mut serde_json::Value, sources: bool) {
     match value {
         serde_json::Value::Object(map) => {
-            map.remove("source");
-            map.values_mut().for_each(unsourced);
+            if orbe_scene::is_estimate(map.get("source")) {
+                map.insert("estimate".into(), json!(true));
+            }
+            if !sources {
+                map.remove("source");
+            }
+            map.values_mut()
+                .for_each(|inner| mark_estimates(inner, sources));
         }
-        serde_json::Value::Array(list) => list.iter_mut().for_each(unsourced),
+        serde_json::Value::Array(list) => list
+            .iter_mut()
+            .for_each(|inner| mark_estimates(inner, sources)),
         _ => {}
     }
 }
 
+/// The `--json` card: what the text card says, with each value's `est.` as `"estimate": true`.
+/// Sources and the inner notes' text come only with `--sources` and `--notes`. File hashes
+/// never come, since the text card prints none. A breadboard's holes are ranges, as the text
+/// gives them, not one pin each.
 fn card_json(
     card: &Card,
     facts: &PartFacts,
@@ -652,12 +662,7 @@ fn card_json(
         list.iter()
             .map(|rating| {
                 let mut one = serde_json::to_value(rating).expect("a rating serializes");
-                if orbe_scene::is_estimate(rating.source.as_ref()) {
-                    one["estimate"] = json!(true);
-                }
-                if !more.sources {
-                    unsourced(&mut one);
-                }
+                mark_estimates(&mut one, more.sources);
                 one
             })
             .collect()
@@ -729,11 +734,9 @@ fn card_json(
     if let Some(line) = breadboard {
         data["breadboard"] = json!(line);
     }
-    if !more.sources {
-        let object = data.as_object_mut().expect("a card is an object");
-        object.remove("files");
-        object.remove("hash");
-    }
+    let object = data.as_object_mut().expect("a card is an object");
+    object.remove("files");
+    object.remove("hash");
     data
 }
 
@@ -3122,6 +3125,126 @@ fn write_cache(sha: &str, bytes: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::{BLOCKED, MISSING, curl_failed, resolve};
+
+    /// The note of each estimate in `value`, by the path to the value it marks.
+    fn estimates(value: &serde_json::Value, path: &str, out: &mut Vec<(String, String)>) {
+        match value {
+            serde_json::Value::Object(map) => {
+                if let Some(note) = map
+                    .get("source")
+                    .and_then(|source| source.get("estimate"))
+                    .and_then(|estimate| estimate["note"].as_str())
+                {
+                    out.push((path.to_string(), note.to_string()));
+                }
+                for (key, inner) in map {
+                    if key != "source" {
+                        estimates(inner, &format!("{path}.{key}"), out);
+                    }
+                }
+            }
+            serde_json::Value::Array(list) => {
+                for (index, inner) in list.iter().enumerate() {
+                    estimates(inner, &format!("{path}.{index}"), out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Every value a part file's `model` marks as an estimate reaches its card, and every
+    /// estimate the card shows carries `est.` on the text card, with `--sources` or without,
+    /// and `"estimate": true` in `--json`. An estimate outside `model` sits only where neither
+    /// the card nor the site's part page shows a value, a joint's travel or a value of a part
+    /// inside this one.
+    #[test]
+    fn every_estimate_in_every_part_is_marked_on_its_card() {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../parts");
+        let cards = orbe_scene::catalog_cards(&dir);
+        assert!(cards.len() > 100, "{} cards", cards.len());
+        let mut marked = 0;
+        for card in &cards {
+            let text = std::fs::read_to_string(dir.join(&card.name).join("part.jsonc")).unwrap();
+            let file = jsonc_parser::parse_to_serde_value::<serde_json::Value>(
+                &text,
+                &jsonc_parser::ParseOptions::default(),
+            )
+            .unwrap();
+            let mut in_file = Vec::new();
+            estimates(&file, "", &mut in_file);
+            let mut on_card = Vec::new();
+            estimates(
+                &serde_json::json!({ "values": card.values, "ratings": card.ratings }),
+                "",
+                &mut on_card,
+            );
+            // A model of identical bodies, such as a display's segments, shows their ratings
+            // once.
+            for (path, note) in &in_file {
+                if path.starts_with(".model.") {
+                    assert!(
+                        on_card.iter().any(|(_, shown)| shown == note),
+                        "{}: {path} is an estimate the card does not show",
+                        card.name
+                    );
+                } else {
+                    assert!(
+                        path.starts_with(".joints.") || path.starts_with(".parts."),
+                        "{}: {path} is an estimate the card does not show",
+                        card.name
+                    );
+                }
+            }
+            let facts = super::PartFacts {
+                reads: None,
+                values: Vec::new(),
+                child_ratings: Vec::new(),
+                child_notes: Vec::new(),
+            };
+            for more in [
+                crate::part::More::default(),
+                crate::part::More {
+                    sources: true,
+                    notes: false,
+                },
+            ] {
+                let shown = crate::part::text(card, None, "", &[], &[], more);
+                assert_eq!(
+                    shown.matches(" est.").count(),
+                    on_card.len(),
+                    "{}: the text marks each of {on_card:?}\n{shown}",
+                    card.name
+                );
+                let json = super::card_json(card, &facts, None, more).to_string();
+                assert_eq!(
+                    json.matches(r#""estimate":true"#).count(),
+                    on_card.len(),
+                    "{}: --json marks each of {on_card:?}\n{json}",
+                    card.name
+                );
+            }
+            let sourced = crate::part::text(
+                card,
+                None,
+                "",
+                &[],
+                &[],
+                crate::part::More {
+                    sources: true,
+                    notes: false,
+                },
+            );
+            for (path, note) in &on_card {
+                assert!(
+                    sourced.contains(&format!("estimate: {note}")),
+                    "{}: --sources gives no note for {path}\n{sourced}",
+                    card.name
+                );
+            }
+            marked += on_card.len();
+        }
+        assert!(marked > 100, "{marked} estimates");
+    }
 
     #[test]
     fn an_http_error_hints_at_its_likely_cause() {

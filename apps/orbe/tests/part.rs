@@ -433,6 +433,24 @@ fn search_finds_a_block_and_part_describes_it() {
         assert!(stdout.contains(&id), "{stdout}");
     }
 
+    // A temporary folder that takes no file still keeps the output under 8,000 characters.
+    let dir = tempfile::tempdir().unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_orbe"));
+    registry_env::apply(&mut command);
+    let output = command
+        .env("TMPDIR", dir.path().join("missing"))
+        .arg("blocks")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(0), "{stdout}");
+    assert!(stdout.chars().count() < 8_000, "{stdout}");
+    assert!(stdout.contains(" could not be written to "), "{stdout}");
+    assert!(
+        stdout.ends_with("set TMPDIR to a folder orbe can write to keep them\n"),
+        "{stdout}"
+    );
+
     let (code, stdout, stderr) = orbe(&["part", "nano-led-fade"]);
     assert_eq!(code, 0, "{stderr}");
     assert!(stdout.contains("LED fade on a Nano\n"), "{stdout}");
@@ -548,14 +566,12 @@ fn a_unique_id_segment_prints_that_part_and_several_list_like_an_unknown_id() {
     assert_eq!(data["name"], "diode-1n4007");
     assert_eq!(data["license"], "MIT OR Apache-2.0");
     assert!(data.get("hash").is_none(), "{stdout}");
+    // `--sources` adds the sources and nothing else, so no file hashes either way.
     let (code, stdout, stderr) = orbe(&["part", "1N4007", "--json", "--sources"]);
     assert_eq!(code, 0, "{stderr}");
-    assert!(
-        card_json(&stdout)["hash"]
-            .as_str()
-            .unwrap()
-            .starts_with("sha256:")
-    );
+    let sourced = card_json(&stdout);
+    assert!(sourced.get("hash").is_none(), "{stdout}");
+    assert!(sourced.get("files").is_none(), "{stdout}");
     assert!(
         data["ratings"]
             .as_array()
@@ -655,7 +671,7 @@ fn a_board_prints_ratings_from_its_chips() {
     assert_eq!(code, 0, "{stderr}");
     assert_eq!(
         ratings_of(&stdout),
-        "  current  30 mA, mean with a 1 ms time constant, peak 160 mA\n  power  75 mW, mean with a 10.2 ms time constant\n  reverse_voltage  5 V"
+        "  current  30 mA, mean with a 1 ms time constant, peak 160 mA\n  power  75 mW, mean with a 10.2 ms est. time constant\n  reverse_voltage  5 V"
     );
     assert!(
         stdout.contains("datasheet  Kingbright WP7113ID"),
@@ -713,17 +729,21 @@ fn a_board_prints_ratings_from_its_chips() {
     for id in ["led-5mm", "nano-board", "uno-board", "esp32s3-devkitc-1"] {
         let (code, stdout, stderr) = orbe(&["part", id, "--json", "--sources"]);
         assert_eq!(code, 0, "{id} {stderr}");
-        let data = card_json(&stdout);
+        let sourced = card_json(&stdout);
+        assert!(sourced.get("docs").is_some(), "{id}");
+        let (code, stdout, stderr) = orbe(&["part", id, "--json"]);
+        assert_eq!(code, 0, "{id} {stderr}");
+        let plain = card_json(&stdout);
+        // The two differ only in the sources.
+        let mut keys: Vec<&String> = sourced.as_object().unwrap().keys().collect();
+        let mut plain_keys: Vec<&String> = plain.as_object().unwrap().keys().collect();
+        keys.sort();
+        plain_keys.sort();
+        assert_eq!(keys, plain_keys, "{id}");
         assert!(
-            data["hash"].as_str().unwrap().starts_with("sha256:"),
+            sourced.get("hash").is_none() && sourced.get("files").is_none(),
             "{id}"
         );
-        assert!(data.get("docs").is_some(), "{id}");
-        let files = data["files"].as_array().unwrap();
-        assert!(!files.is_empty(), "{id}");
-        assert!(files.iter().all(|file| {
-            file["sha256"].as_str().unwrap().len() == 64 && file["bytes"].is_u64()
-        }));
     }
 }
 

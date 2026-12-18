@@ -85,7 +85,8 @@ pub fn quantity_example(unit: &str) -> &'static str {
 pub use summary::{
     BlockCard, Buy, Card, CardFile, CardValue, Choice, Doc, Folder, Holes, Literal, Missing,
     NotSimulated, Param, Pin, Rating, Real, Threshold, block_card, card, cards, catalog_cards,
-    folders_in, is_estimate, missing_fields, param_sentence, rating_note, si_amount, source_text,
+    folders_in, is_estimate, missing_fields, param_sentence, rating_note, rating_sources,
+    si_amount, source_text,
 };
 
 /// Findings the part-file reader reports for `parts/<id>/part.jsonc` in `files`. [`read`] uses

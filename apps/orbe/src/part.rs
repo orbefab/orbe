@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use orbe_scene::{
     BlockCard, Card, CardValue, NotSimulated, Rating, holes_text, is_estimate, param_sentence,
-    rating_note, si_amount, source_text, strip_text,
+    rating_note, rating_sources, si_amount, source_text, strip_text,
 };
 use orbe_session::BRIGHTNESS_WINDOW;
 
@@ -133,8 +133,8 @@ pub fn text(
     if !card.ratings.is_empty() {
         for rating in &card.ratings {
             lines.push(rating_line(rating, "  "));
-            if more.sources && rating.value.is_some() {
-                lines.push(format!("    {}", source_text(rating.source.as_ref())));
+            if more.sources {
+                push_rating_sources(&mut lines, rating, "    ");
             }
         }
     } else if !from_children.is_empty() {
@@ -143,7 +143,7 @@ pub fn text(
             for rating in ratings {
                 lines.push(rating_line(rating, "    "));
                 if more.sources {
-                    lines.push(format!("      {}", source_text(rating.source.as_ref())));
+                    push_rating_sources(&mut lines, rating, "      ");
                 }
             }
         }
@@ -382,6 +382,22 @@ fn rating_line(rating: &Rating, indent: &str) -> String {
     )
 }
 
+/// What a rating and each value of its basis rest on, one line each, such as
+/// `time constant: estimate: <note>`.
+fn push_rating_sources(lines: &mut Vec<String>, rating: &Rating, indent: &str) {
+    if rating.value.is_some() && rating.source.is_none() {
+        lines.push(format!("{indent}{}", source_text(None)));
+    }
+    for (name, source) in rating_sources(rating) {
+        let text = source_text(Some(source));
+        if name.is_empty() {
+            lines.push(format!("{indent}{text}"));
+        } else {
+            lines.push(format!("{indent}{name}: {text}"));
+        }
+    }
+}
+
 /// Whether the card shows a value or a rating whose source `--sources` would print.
 fn has_sources(card: &Card, from_children: &[(String, Vec<Rating>)]) -> bool {
     card.values.iter().any(|value| value.source.is_some())
@@ -389,7 +405,7 @@ fn has_sources(card: &Card, from_children: &[(String, Vec<Rating>)]) -> bool {
             .ratings
             .iter()
             .chain(from_children.iter().flat_map(|(_, ratings)| ratings))
-            .any(|rating| rating.value.is_some() && rating.source.is_some())
+            .any(|rating| !rating_sources(rating).is_empty())
 }
 
 fn gap_pins(gap: &NotSimulated) -> String {

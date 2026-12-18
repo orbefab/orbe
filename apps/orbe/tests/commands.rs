@@ -1135,7 +1135,7 @@ fn an_led_with_no_series_resistor_warns_and_holds_its_pin_low() {
     let card = runtime.orbe(dir, &["part", "led-5mm"]).ok().stdout;
     assert!(
         card.contains(
-            "ratings\n  current  30 mA, mean with a 1 ms time constant, peak 160 mA\n  power  75 mW, mean with a 10.2 ms time constant\n"
+            "ratings\n  current  30 mA, mean with a 1 ms time constant, peak 160 mA\n  power  75 mW, mean with a 10.2 ms est. time constant\n"
         ),
         "{card}"
     );
@@ -1183,7 +1183,7 @@ fn a_resistor_over_its_power_rating_warns() {
     runtime.orbe(dir, &["close"]).ok();
     let card = runtime.orbe(dir, &["part", "resistor-axial"]).ok().stdout;
     assert!(
-        card.contains("ratings\n  power  250 mW, mean with a 10.2 ms time constant\n"),
+        card.contains("ratings\n  power  250 mW, mean with a 10.2 ms est. time constant\n"),
         "{card}"
     );
 }

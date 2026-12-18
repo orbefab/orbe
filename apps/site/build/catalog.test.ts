@@ -1,6 +1,24 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import type { PartRecord } from "../src/records.ts";
+import { isEstimate, type PartRecord } from "../src/records.ts";
 import { type Catalog, modelValues, partCards } from "./catalog.ts";
+import { parseJsonc } from "./pictures.ts";
+
+const PARTS = resolve(dirname(fileURLToPath(import.meta.url)), "../../../parts");
+
+/** The path of each object under `node` whose `source` is an estimate. */
+function estimates(node: unknown, path: string, out: string[]): string[] {
+  if (Array.isArray(node)) {
+    node.forEach((child, index) => estimates(child, `${path}[${index}]`, out));
+  } else if (typeof node === "object" && node !== null) {
+    const source = (node as { source?: unknown }).source;
+    if (typeof source === "object" && source !== null && "estimate" in source) out.push(path);
+    for (const [key, child] of Object.entries(node)) if (key !== "source") estimates(child, path === "" ? key : `${path}.${key}`, out);
+  }
+  return out;
+}
 
 const sheet = { datasheet: { doc: "Sheet", at: "p3", basis: "typical" } };
 const guess = { estimate: { note: "the sheet gives none" } };
@@ -40,6 +58,23 @@ describe("modelValues", () => {
 
   it("reads no values from a part with no model", () => {
     expect(modelValues(undefined)).toEqual([]);
+  });
+
+  it("lists every estimate in every catalog part's model, so the page marks each", () => {
+    let found = 0;
+    for (const id of readdirSync(PARTS)) {
+      const file = parseJsonc(readFileSync(join(PARTS, id, "part.jsonc"), "utf8")) as { model?: unknown };
+      const listed = modelValues(file.model)
+        .filter((value) => isEstimate(value.source))
+        .map((value) => value.path);
+      expect(listed, id).toEqual(estimates(file.model, "", []));
+      for (const path of estimates(file, "", [])) {
+        // A joint's travel and a value of a part inside this one sit on no card.
+        expect(/^(model|joints|parts)\./.test(path), `${id} ${path}`).toBe(true);
+      }
+      found += listed.length;
+    }
+    expect(found).toBeGreaterThan(150);
   });
 });
 

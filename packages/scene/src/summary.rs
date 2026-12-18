@@ -732,7 +732,7 @@ pub fn rating_note(rating: &Rating) -> String {
 }
 
 /// `, peak`, `, mean with a 54.5 ms time constant`, or that and `, peak 5.5 A`, from a
-/// rating's `basis`.
+/// rating's `basis`. A time constant or a peak the sheet does not give carries ` est.`.
 fn basis_text(basis: &Value) -> String {
     if basis.as_str() == Some("peak") {
         return ", peak".into();
@@ -743,18 +743,51 @@ fn basis_text(basis: &Value) -> String {
         Some("mean") => "mean",
         _ => return String::new(),
     };
-    let Some(seconds) = sustained["tau"]["value"].as_f64() else {
+    let tau = &sustained["tau"];
+    let Some(seconds) = tau["value"].as_f64() else {
         return String::new();
+    };
+    let est = |value: &Value| {
+        if is_estimate(value.get("source")) {
+            " est."
+        } else {
+            ""
+        }
     };
     let peak = &sustained["peak"];
     let peak = match (peak["value"].as_f64(), peak["unit"].as_str()) {
-        (Some(value), Some(unit)) => format!(", peak {}", si_amount(value, unit)),
+        (Some(value), Some(unit)) => format!(", peak {}{}", si_amount(value, unit), est(peak)),
         _ => String::new(),
     };
     format!(
-        ", {average} with a {} time constant{peak}",
-        si_amount(seconds, "s")
+        ", {average} with a {}{} time constant{peak}",
+        si_amount(seconds, "s"),
+        est(tau)
     )
+}
+
+/// What a rating's own value and each value of its `basis` rest on, the rating's first, each
+/// with its name: `""` for the rating, then `time constant` and `peak` when its basis gives
+/// them. A value with no `source` is left out, so a rating with none gives nothing.
+pub fn rating_sources(rating: &Rating) -> Vec<(&'static str, &Value)> {
+    let mut found = Vec::new();
+    if rating.value.is_some()
+        && let Some(source) = &rating.source
+    {
+        found.push(("", source));
+    }
+    if let Some(sustained) = rating
+        .basis
+        .as_ref()
+        .and_then(|basis| basis.get("sustained"))
+    {
+        for (name, key) in [("time constant", "tau"), ("peak", "peak")] {
+            if let Some(source) = sustained.get(key).and_then(|value| value.get("source")) {
+                found.push((name, source));
+            }
+        }
+    }
+    found
 }
 
 /// How `orbe part` prints an example: a number in its SI prefix, a boolean, or a choice or file

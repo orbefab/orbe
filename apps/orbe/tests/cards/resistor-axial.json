@@ -62,6 +62,7 @@
         "sustained": {
           "average": "mean",
           "tau": {
+            "estimate": true,
             "unit": "s",
             "value": 0.0102
           }

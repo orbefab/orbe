@@ -241,6 +241,7 @@
         "sustained": {
           "average": "rms",
           "tau": {
+            "estimate": true,
             "unit": "s",
             "value": 0.0102
           }
@@ -255,6 +256,7 @@
         "sustained": {
           "average": "rms",
           "tau": {
+            "estimate": true,
             "unit": "s",
             "value": 0.0102
           }
