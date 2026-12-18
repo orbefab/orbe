@@ -9,7 +9,7 @@ The engine runs firmware built with any toolchain, and users bring whatever they
 - The CLI is `orbe`, and `install.sh` installs it. `orbe` is taken on npm, so a package there, if one ships, is scoped and still installs an `orbe` binary.
 - A background process per session holds the simulation, so short commands share state. Headless is the normal case for agents and CI. Headed opens the viewer on the same session, and the person can interact too.
 - The simulation pauses between commands by default, and plays, pauses or steps when told. A session stops at 2 hours of simulated time.
-- Files are the record. They hold the scene, part files, tests and the paths of firmware the user built. The live session is the agent's working loop.
+- Files are the record. They hold the project file, the scene, part files, tests and the paths of firmware the user built. The live session is the agent's working loop.
 - Scenes are data files. No Python scenes at first.
 - Tests are command files, `tests/*.test`, with `expect` lines.
 - Output is plain text, or JSON with `--json`. [Output](#output-dec-16-2026) says what each holds.
@@ -109,8 +109,8 @@ orbe runs on Linux x86_64 and arm64 and on macOS arm64. Windows is not supported
 - A part with children passes a param to a child with `{ "param": "<name>" }` on the child, as a prop passes through a component. The whole value passes, with no arithmetic for now.
 - A module's jumpers are part settings, set by default as the module ships. A pin wired against a fitted jumper gets the real pin fight and a warning.
 - Catalog parts name the real object in `real` (maker, part number, datasheet), and every model value cites its source. A value the sheet does not give is an estimate, and its source says what it rests on. The card face shows the values, with an "est." mark on each estimate. Each value's basis sits in a Sources section, collapsed by default on the site and printed by `orbe part <id> --sources`. Sources stay in the published files.
-- A part's files live in its folder. A file param's `default` names one, as a path relative to the part file.
-- A project reads only inside the scene's folder, the project root. An absolute path, a `..` that steps out and a link that leads out are refused, with a hint to copy the file in. A link that stays inside is followed. A Block reads its parts from the `parts/` beside `blocks/`, and each of those reads only inside that `parts/`. orbe opens each name in a path without following links, which needs a Unix system, so elsewhere a scene does not read these files from disk. The exact walk, the file limits and `orbe test`'s paths sit in comments beside the code and its tests.
+- A part's files live in its folder. A file param's `default` names one, as a path relative to the part file. A file every copy of a chip needs, such as a ROM, ships inside orbe with its licence, so projects never carry it and runs stay offline. A file only an example uses is not part of an installed part.
+- A project reads only inside its own folder, the project root, which orbe finds by looking upward for `orbe.jsonc`. With no `orbe.jsonc` above it, the scene's own folder is the root. An absolute path, a `..` that steps out and a link that leads out are refused, with a hint to copy the file in. A link that stays inside is followed. A Block reads its parts from the `parts/` beside `blocks/`, and each of those reads only inside that `parts/`. orbe opens each name in a path without following links, which needs a Unix system, so elsewhere a scene does not read these files from disk. The exact walk, the file limits and `orbe test`'s paths sit in comments beside the code and its tests.
 - A file param reads its file as text, UTF-8 into the model as a string, or as a blob, bytes handed to the engine beside the netlist with their sha256. `"as": "blob"` needs part format 2, so only a part that uses a blob declares it. A scene's format is its own, and scene format 2 adds `network`.
 - A part states its readings, such as a light state, a digit, a pitch or a colour. Each reading's thresholds and promise sit on the part's card, which `orbe part` prints, and its exact rule sits beside its code with its tests. A value reading prints as a value, such as `rgb(255,0,0)`, since a word that starts with `#` is a comment on a command line.
 - A key an older orbe refuses raises the part format, so that orbe says the part needs a newer orbe. It does not report a syntax or netlist error inside a catalog part. What each format adds is in [Part formats](registry.md#part-formats).
@@ -121,9 +121,11 @@ orbe runs on Linux x86_64 and arm64 and on macOS arm64. Windows is not supported
 
 ## Catalog and projects (Nov 4 2026)
 - The catalog is a registry of static files. It holds an index, one record per part or Block version, and each file by its hash. `orbe` reads it itself.
-- `orbe add <id>…` downloads the latest parts, and the parts they use, into the project's `parts/<id>/`. A part a board is built from is nested at `parts/<board>/parts/<dep>/`. `orbe add` installs the highest version. `id@version` is a usage error, and the hint is the bare id. A folder already at `parts/<id>/` for an id the command names is `part_exists`: the command writes nothing, and the hint says to remove it and run the same `orbe add`.
-- `orbe add`, `orbe search`, `orbe part` and `orbe blocks` fetch. `orbe check`, `orbe open`, `orbe test` and `orbe show` never do. A missing folder is `part_missing`, and the hint is the `orbe add` command that downloads it.
-- The copy is the project's. Editing it is the user's, and `orbe check`, `orbe open` and `orbe test` read `parts/<id>/` as it is. They do not compare it to the registry.
+- `orbe.jsonc` at the project root marks the project, and every command finds the root by it. It lists the catalogs the project uses and each part added, with its version and published hash. It does not record the Block a project started from. `orbe add` in a folder without one creates it there. A Block brings its own scene, so `orbe add <block>` installs into the folder it runs in, or `-C`'s, and starts an `orbe.jsonc` there, never writing into a project above it. A project nested in another that way is a project apart, for `orbe add`, `orbe outdated`, `orbe update` and `orbe close --all`. `orbe add` and `orbe update` write its part list, and `orbe outdated`, `orbe update` and `orbe part` read it. `orbe check`, `orbe lint`, `orbe open` and `orbe test` never read the list. Nothing refuses an edit through it. Several scenes or boards per project, toolchain settings and anything a run depends on stay out of it until a Block needs them.
+- `orbe add <id>…` downloads the newest parts, and the parts they use, into `parts/<id>/`. A part a board is built from is nested at `parts/<board>/parts/<dep>/`, and a board updates as one unit. `orbe add <id>@<version>` pins a part's version. A part already there at the same version is reported and nothing is written. A part already there at another version is `part_exists`. A name only a newer catalog holds gets "this needs a newer orbe". `--diff` shows the changes before anything is written.
+- `orbe outdated` lists each part with a newer version and each copy edited since it was published, and writes nothing. `orbe update [part]` replaces a copy with its newest version only when the copy still matches its published hash. With no part named, it replaces each such copy and names each edited copy it leaves. A part named whose copy was edited stops it, it shows what differs, and `--force` replaces it. `--diff` shows the changes first and needs no `--force`. A version only a newer orbe reads is named and never offered. `parts/<id>` and every path these commands read stay inside the project root, and a link that leads out is refused.
+- `orbe add`, `orbe search`, `orbe part`, `orbe blocks`, `orbe outdated` and `orbe update` fetch. `orbe check`, `orbe open`, `orbe test` and `orbe show` never do. A missing folder is `part_missing`, and the hint is the `orbe add` command that downloads it.
+- The copy is the project's. Editing it is allowed and never refused. `orbe check`, `orbe lint`, `orbe open` and `orbe test` read `parts/<id>/` as it is. `orbe part` says "edited since published", `orbe outdated` lists it, and `orbe update` shows the diff and needs `--force`. The normal way to change a part is `orbe part copy <id> <new-name>`, which makes a project-local part the scene names as `./<new-name>`.
 - The hash of a part's published files is the folder hash a registry record stores. The GLB is published. A fresh clone holds every part it downloaded and can check them offline.
 - Parts from other catalogs would be named `@<registry>/<id>`. `orbe` reads the official catalog only and refuses that form. Third-party catalogs, and hardening against a hostile one, wait until a second catalog exists. The project-folder confinement in [Parts](#parts-nov-4-2026) stays.
 - 3D models live in plain git, in the part's folder.
@@ -168,7 +170,7 @@ orbe runs on Linux x86_64 and arm64 and on macOS arm64. Windows is not supported
 - A net takes the name of its smallest label. A hole never names a net. The ground net is named `GND` when the scene's `nets` does not give that name to another net. Otherwise it keeps the name it already has, such as `nano__GND` when `nets` uses `GND` for another net, or the name the scene gave this net. A scene can name nets in `nets`, such as `"GND": "nano.GND"`.
 - Nested names flatten for the engine by joining with `__`, so `@nano.D13` is the net `nano__D13`. Names may not contain `__`.
 - A part with no position is placed by the viewer for drawing only. The viewer writes no file.
-- The ESP32-S3 takes one file param per flash image, `partitions` and `app`. Its ROM is a file in the chip part's folder, named by a file param's `default`.
+- Two scenes in one project keep separate sessions.
 
 ## Checking (Nov 4 2026)
 Type checking, linting and runtime diagnostics are separate.
@@ -246,12 +248,12 @@ A part's 3D model is `parts/<id>/model.py`. The script uses build123d and the he
 - Parts use generic names (e.g. `uno-board`, `led-5mm`), not brand or product names.
 - Everything is a part, and parts can nest.
 - ICs (e.g. the 328P) are black boxes: the smallest unit, never broken down further.
-- A board is a part built from other parts. To change one, you edit your project's copy of it (see "Catalog and projects").
+- A board is a part built from other parts. To change one, copy it with `orbe part copy`, as [Catalog and projects](#catalog-and-projects-nov-4-2026) says.
 
 ## Licensing (Oct 31 2026)
 - The code is under MIT OR Apache-2.0, at the user's option (Nov 2 2026).
 - Part files here (sim models, specs, 3D) use the same license as the code.
-- A third-party file a part carries, such as the ESP32-S3 ROM, keeps its own license. It ships with the upstream license files, unchanged, beside it.
+- A third-party file orbe or a part carries, such as a chip ROM, keeps its own licence. It ships with the upstream licence files, unchanged, beside it or in orbe's third-party notices.
 - A board's files transcribe connectivity, values by role and measured positions. They copy no drawing, text or logo.
 - Third-party CAD keeps its own license. A model with no license does not ship, and its part takes a model of our own.
 

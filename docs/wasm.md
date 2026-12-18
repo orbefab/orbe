@@ -10,7 +10,7 @@ The CLI and the Worker share one implementation of what a viewer sees. `orbe_ses
 scripts/wasm.sh [OUT_DIR]
 ```
 
-It builds the package into `OUT_DIR`, by default `.scratch/wasm/pkg` in the repo. The folder holds `orbe_wasm.js`, `orbe_wasm_bg.wasm`, `orbe_wasm.d.ts`, `orbe_wasm_bg.wasm.d.ts`, `worker.js`, `package.json`, `LICENSE-MIT`, `LICENSE-APACHE` and `THIRD_PARTY_LICENSES`. It needs bash 4.2 or later and rustup with the `wasm32-unknown-unknown` target, which `rust-toolchain.toml` lists.
+It builds the package into `OUT_DIR`, by default `.scratch/wasm/pkg` in the repo. The folder holds `orbe_wasm.js`, `orbe_wasm_bg.wasm`, `orbe_wasm.d.ts`, `orbe_wasm_bg.wasm.d.ts`, `worker.js`, `package.json`, `LICENSE-MIT`, `LICENSE-APACHE`, `THIRD_PARTY_LICENSES`, `esp32s3_rev0_rom.elf`, `LICENSE-esp32s3-rom` and `NOTICE-esp32s3-rom`. It needs bash 4.2 or later and rustup with the `wasm32-unknown-unknown` target, which `rust-toolchain.toml` lists.
 
 It also needs the `wasm-bindgen` CLI at the version `Cargo.lock` holds for the `wasm-bindgen` crate, 0.2.129 today. `Cargo.toml` pins the crate with `=`, so a `cargo update` cannot move it away from the CLI. The script uses `WASM_TOOLS_DIR/wasm-bindgen-<version>/bin/wasm-bindgen` when it is there, then a `wasm-bindgen` on `PATH` at that version, and ignores a `PATH` copy at another version with a line that says so. `WASM_TOOLS_DIR` defaults to `${XDG_CACHE_HOME:-$HOME/.cache}/orbe/wasm-tools`. The script installs nothing. Without the CLI it exits 2 and prints the command that installs it where the script looks:
 
@@ -22,7 +22,7 @@ That script downloads the prebuilt CLI. On Linux x86_64, the platform CI runs on
 
 Without the target it exits 2 and prints `rustup target add wasm32-unknown-unknown`.
 
-A wasm32 build of `orbe-scene` embeds no catalog and no Blocks, so the package holds none of `parts/` or `blocks/`. A page hands it the parts a Block runs, from a registry.
+A wasm32 build of `orbe-scene` embeds no catalog and no Blocks, so the package holds none of `parts/` or `blocks/`. A page hands it the parts a Block runs, from a registry. It embeds no chip ROM either. The package ships `esp32s3_rev0_rom.elf`, the ESP32-S3 ROM, beside `worker.js`, with its licence `LICENSE-esp32s3-rom` and notices `NOTICE-esp32s3-rom`, and the Worker reads it only for a Block whose parts need it, so a page that runs no ESP32-S3 never loads it.
 
 ### Reproducible
 
@@ -32,7 +32,7 @@ The build takes no extra rustflags. The script puts only the remap flags in `CAR
 
 ### `package.json`
 
-`package.json` names the package `orbe-wasm`. The version is `[workspace.package] version` in the root `Cargo.toml`. `private` is true, so nothing can publish the folder by accident, and `license` is `MIT OR Apache-2.0`. `type` is `module`. `main`, `module` and `exports["."]` point at `orbe_wasm.js` and its types. `exports` also maps `./orbe_wasm_bg.wasm` and `./worker.js`. `files` lists the nine files. `orbe.commit` is `git rev-parse HEAD` when the directory is that checkout, with `-dirty` when `git status --porcelain --untracked-files=normal` lists a change. `ORBE_COMMIT`, when set, is the stamp instead, and must be 40 lowercase hex digits with an optional `-dirty`. Outside a checkout with no `ORBE_COMMIT`, `orbe.commit` is null and the script prints one warning. A consumer that vendors the package should refuse a null commit.
+`package.json` names the package `orbe-wasm`. The version is `[workspace.package] version` in the root `Cargo.toml`. `private` is true, so nothing can publish the folder by accident, and `license` is `(MIT OR Apache-2.0) AND Apache-2.0`, the ROM being `Apache-2.0`. `type` is `module`. `main`, `module` and `exports["."]` point at `orbe_wasm.js` and its types. `exports` also maps `./orbe_wasm_bg.wasm` and `./worker.js`. `files` lists the twelve files. `orbe.commit` is `git rev-parse HEAD` when the directory is that checkout, with `-dirty` when `git status --porcelain --untracked-files=normal` lists a change. `ORBE_COMMIT`, when set, is the stamp instead, and must be 40 lowercase hex digits with an optional `-dirty`. Outside a checkout with no `ORBE_COMMIT`, `orbe.commit` is null and the script prints one warning. A consumer that vendors the package should refuse a null commit.
 
 ## Load it in a Worker
 
@@ -74,6 +74,8 @@ A bundler that copies `orbe_wasm.js` into one bundle must also emit `orbe_wasm_b
 | --- | --- |
 | `new Block()` | An empty set of files. |
 | `block.add(path, bytes)` | Adds one file, `string` and `Uint8Array`, in the layout above. |
+| `block.builtInsNeeded()` | The name of each file orbe carries that the Block's parts need and this module has not been handed, such as `esp32s3_rev0_rom.elf`. |
+| `giveBuiltIn(file, bytes)` | Hands the module that file, read from beside `worker.js`. It throws when the bytes are not that file. `Session.open` on a Block that needs a file it was not handed is refused with the missing blob. |
 | `Session.open(name, block)` | Opens the Block's `scene.jsonc` in a session named `name`. Its `scene` message and first `frame` wait in `messages()`. It takes the `Block`, which is freed. |
 | `session.command(text)` | Runs one viewer command, given as its JSON text. The `reply`, then the frames for what changed, wait in `messages()`. It posts more than one frame when new serial text is longer than 4096 bytes or more than 256 network lines are new. |
 | `session.tick(wallMs)` | One `play` tick, `wallMs` milliseconds of wall time after the last. A playing session advances by that much, up to 16 ms, plus up to 4 ms of time an earlier tick lost, as `orbe play` does in [the viewer](viewer.md), and the tick's frames carry `ratio`, `serial` when text arrived and `network` when the network did something. A tick posts more than one frame when new serial text is longer than 4096 bytes or more than 256 network lines are new. A paused session does not move. |

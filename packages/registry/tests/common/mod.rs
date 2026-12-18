@@ -26,6 +26,40 @@ pub fn record(output: &BTreeMap<String, Vec<u8>>, address: &str) -> Value {
     serde_json::from_slice(bytes).unwrap()
 }
 
+/// An ESP-IDF app and its partition table, from the scene crate's fixtures, as a part placed
+/// alone names them: the files a user builds for a chip's `app` and `partitions`.
+pub fn built() -> Vec<(PathBuf, Vec<u8>)> {
+    let firmware = repo().join("packages/scene/tests/fixtures/esp32s3-hello/firmware");
+    [
+        ("app.bin", "hello_world.bin"),
+        ("partitions.bin", "partition-table.bin"),
+    ]
+    .into_iter()
+    .map(|(name, file)| {
+        (
+            Path::new(orbe_registry::UNBUILT_DIR).join(name),
+            fs::read(firmware.join(file)).unwrap(),
+        )
+    })
+    .collect()
+}
+
+/// The newest version of `id` among the records in `output`.
+pub fn newest(output: &BTreeMap<String, Vec<u8>>, id: &str) -> String {
+    let prefix = format!("{id}@");
+    output
+        .keys()
+        .filter_map(|key| key.strip_prefix(&prefix)?.strip_suffix(".json"))
+        .max_by_key(|version| {
+            version
+                .split('.')
+                .map(|n| n.parse::<u64>().unwrap_or(0))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_else(|| panic!("no record of {id}"))
+        .to_string()
+}
+
 pub fn put(root: &Path, rel: &str, text: &str) {
     let path = root.join(rel);
     fs::create_dir_all(path.parent().unwrap()).unwrap();

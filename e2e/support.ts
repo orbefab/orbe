@@ -363,7 +363,7 @@ export function orbeJson(binary: string, args: string[], env: NodeJS.ProcessEnv 
   }
 }
 
-export function headedSession(): { ok: boolean; url: string | null; error: unknown; state?: string; runtime: string } {
+export function headedSession(): { ok: boolean; url: string | null; session: string | null; error: unknown; state?: string; runtime: string } {
   return JSON.parse(readFileSync(HEADED_SESSION, "utf8"));
 }
 

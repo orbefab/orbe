@@ -1049,6 +1049,7 @@ dependencies = [
  "libm",
  "orbe-engine",
  "orbe-model",
+ "orbe-scene",
  "robust",
  "rustix",
  "schemars",

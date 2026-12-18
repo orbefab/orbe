@@ -1,5 +1,6 @@
 //! A registry built from this commit, as a file URL. Tests set `ORBE_REGISTRY` to it so
-//! `orbe add`, `orbe part`, `orbe search` and `orbe blocks` never call orbefab.com.
+//! `orbe add`, `orbe part`, `orbe search`, `orbe blocks`, `orbe outdated` and `orbe update`
+//! never call orbefab.com.
 //! Not every test binary calls every helper.
 #![allow(dead_code)]
 
@@ -110,9 +111,12 @@ pub fn apply(command: &mut Command) {
 
 /// Sets `ORBE_REGISTRY` when `args` is a command that fetches.
 pub fn apply_if(command: &mut Command, args: &[&str]) {
-    let fetches = args
-        .iter()
-        .any(|arg| matches!(*arg, "add" | "part" | "search" | "blocks"));
+    let fetches = args.iter().any(|arg| {
+        matches!(
+            *arg,
+            "add" | "part" | "search" | "blocks" | "outdated" | "update"
+        )
+    });
     if fetches {
         apply(command);
     }

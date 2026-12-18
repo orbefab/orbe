@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-pub use installed::place_part;
+pub use installed::{UNBUILT_DIR, place_part, place_part_with};
 pub use item::{
     BlockItem, Dependency, File, Format, Head, Index, Item, Kind, PartItem, Row, file_url,
 };

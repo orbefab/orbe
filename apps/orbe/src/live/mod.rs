@@ -202,11 +202,23 @@ pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
             )
         })
         .and_then(|invocation| {
-            let client = Client::new(invocation.session.as_deref())?;
+            // `open` names its scene, or none for the project's own `scene.jsonc`.
+            let opening = (spec.name == "open").then(|| {
+                invocation
+                    .words
+                    .first()
+                    .map(String::as_str)
+                    .unwrap_or_default()
+            });
+            let client = Client::new(invocation.session.as_deref(), opening)?;
             if invocation.all {
                 return client.close_all().map(Answer::All);
             }
             let done = client.run(spec, &invocation.words, invocation.out.is_some())?;
+            let note = client.after(
+                spec.name,
+                matches!(&done, Done::Reply(reply) if reply.ok()) || done.exit() == 0,
+            );
             if let (Some(file), Done::Reply(reply)) = (&invocation.out, &done)
                 && reply.ok()
             {
@@ -220,15 +232,18 @@ pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
                     client.show_opened(),
                     invocation.browser,
                 )),
-                done => Ok(Answer::One(done, invocation.show)),
+                done => Ok(Answer::One(done, invocation.show, note)),
             }
         });
     match answer {
-        Ok(Answer::One(done, show)) => {
+        Ok(Answer::One(done, show, note)) => {
             if json {
                 print_json(&done.json_with(&show));
             } else {
                 println!("{}", done.text_with(&show));
+                if let Some(note) = note {
+                    println!("{note}");
+                }
             }
             ExitCode::from(done.exit())
         }
@@ -326,7 +341,9 @@ fn write_out(reply: &Reply, file: &Path) -> Result<String, String> {
 }
 
 enum Answer {
-    One(Done, Show),
+    /// The reply, and for `open` of a scene's own session beside another of the project's,
+    /// the line that names it.
+    One(Done, Show, Option<String>),
     /// `get --out`: the reply, and the file it wrote.
     Wrote(Done, String, Show),
     /// `open --headed`: `open`'s reply, `show`'s, and whether to open a browser.
@@ -342,7 +359,7 @@ struct Closed {
 
 /// `orbe show [--session <name>] [--json] [--no-browser]`.
 pub fn show(session: Option<&str>, json: bool, browser: bool) -> ExitCode {
-    let shown = Client::new(session).and_then(|client| client.show());
+    let shown = Client::new(session, None).and_then(|client| client.show());
     match shown {
         Ok(reply) => {
             if json {
@@ -591,18 +608,38 @@ enum Found {
     Stale,
 }
 
+/// The session of the scene `open` last opened in this project, the name `last` in the
+/// project's session folder holds, while its process runs.
+fn last_opened(place: &Place, project: &Name) -> Option<Name> {
+    let text = fs::read_to_string(place.state(project).join("last")).ok()?;
+    let name = Name::parse(text.trim()).ok()?;
+    place
+        .read_pid(&name)
+        .is_some_and(place::pid_alive)
+        .then_some(name)
+}
+
 /// One session, as this shell names it.
 struct Client {
     name: Name,
-    /// Named with `--session`, so a hint repeats it. `ORBE_SESSION` stays set by itself.
+    /// Named with `--session`, or a session of a scene's own, so a hint repeats it.
+    /// `ORBE_SESSION` stays set by itself.
     flagged: bool,
+    /// The project's own session, the one its `scene.jsonc` opens in, when nothing named
+    /// this one. `None` under `--session` or `ORBE_SESSION`.
+    project: Option<Name>,
     place: Place,
     socket: PathBuf,
     cwd: String,
 }
 
 impl Client {
-    fn new(flag: Option<&str>) -> Result<Client, Refusal> {
+    /// The session `--session` or `ORBE_SESSION` names. Else, for `open`, `opening` is the
+    /// scene it names, empty for none: the project's `scene.jsonc` opens in the project's
+    /// session, and any other scene in one of its own, so two scenes in one project keep
+    /// separate sessions. Any other command reaches the session of the scene `open` last
+    /// opened here while it runs, else the project's.
+    fn new(flag: Option<&str>, opening: Option<&str>) -> Result<Client, Refusal> {
         let shown = flag.unwrap_or_default();
         let cwd = std::env::current_dir()
             .and_then(|dir| dir.canonicalize())
@@ -628,20 +665,118 @@ impl Client {
                 )
             })?;
         let env = std::env::var("ORBE_SESSION").ok().filter(|n| !n.is_empty());
-        let name = match flag.or(env.as_deref()) {
-            Some(text) => Name::parse(text).map_err(|message| {
+        if let Some(text) = flag.or(env.as_deref()) {
+            let name = Name::parse(text).map_err(|message| {
                 refusal(
                     text,
                     Code::Usage,
                     message,
                     "name it with `--session <name>` or ORBE_SESSION",
                 )
-            })?,
-            None => Name::default_for(Path::new(&cwd)),
-        };
+            })?;
+            let place = Place::find()
+                .map_err(|(message, hint)| refusal(name.as_str(), Code::IoError, message, hint))?;
+            return Client::named(name, flag.is_some(), place, cwd);
+        }
+        let project = Name::default_for(Path::new(&cwd), None);
         let place = Place::find()
-            .map_err(|(message, hint)| refusal(name.as_str(), Code::IoError, message, hint))?;
-        Client::named(name, flag.is_some(), place, cwd)
+            .map_err(|(message, hint)| refusal(project.as_str(), Code::IoError, message, hint))?;
+        let name = match opening {
+            Some("") => project.clone(),
+            Some(scene) => Name::default_for(Path::new(&cwd), Some(Path::new(scene))),
+            None => last_opened(&place, &project).unwrap_or_else(|| project.clone()),
+        };
+        // A scene's own session is named in every hint, as `--session` is.
+        let own = name != project;
+        let mut client = Client::named(name, own, place, cwd)?;
+        client.project = Some(project);
+        Ok(client)
+    }
+
+    /// What a command that answered leaves for the next: `open` of a scene's own session
+    /// makes it the one later commands here reach, and `open` of the project's scene, or
+    /// `close` of the one they reached, makes it the project's again. When a scene's own
+    /// session opens beside the project's session, the line that says so.
+    fn after(&self, command: &str, ok: bool) -> Option<String> {
+        let project = self.project.as_ref()?;
+        if !ok {
+            return None;
+        }
+        let pointer = self.place.state(project).join("last");
+        let own = &self.name != project;
+        match command {
+            "open" => {
+                let pointed = if own {
+                    self.place
+                        .ensure(project)
+                        .ok()
+                        .and_then(|_| fs::write(&pointer, format!("{}\n", self.name)).ok())
+                        .is_some()
+                } else {
+                    let _ = fs::remove_file(&pointer);
+                    true
+                };
+                let beside = self.beside();
+                if !pointed || beside.is_empty() {
+                    return None;
+                }
+                let listed: Vec<String> = beside.iter().map(|name| format!("`{name}`")).collect();
+                let whose = if own {
+                    format!("this scene has its own session, `{}`", self.name)
+                } else {
+                    format!("this scene opens in the project's session, `{}`", self.name)
+                };
+                let other = match beside.as_slice() {
+                    [one] => format!("`--session {one}` reaches the other"),
+                    _ => "`--session <name>` reaches another".to_string(),
+                };
+                Some(format!(
+                    "{whose}, beside {}; commands here reach `{}` until another scene opens, and {other}",
+                    listed.join(" and "),
+                    self.name
+                ))
+            }
+            "close" => {
+                let _ = fs::remove_file(&pointer);
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// Every other session of this project that runs: the project's own and each scene's.
+    fn beside(&self) -> Vec<Name> {
+        let project = self.project_dir();
+        let Ok(names) = self.place.names() else {
+            return Vec::new();
+        };
+        names
+            .into_iter()
+            .filter(|name| name != &self.name)
+            .filter(|name| self.place.read_pid(name).is_some_and(place::pid_alive))
+            .filter(|name| self.in_project(name, &project) == Some(true))
+            .collect()
+    }
+
+    /// The project folder of the folder this command runs in, every link resolved.
+    fn project_dir(&self) -> PathBuf {
+        let project = place::project_folder(Path::new(&self.cwd));
+        project
+            .canonicalize()
+            .unwrap_or_else(|_| project.to_path_buf())
+    }
+
+    /// Whether the scene session `name` runs is in the project at `project`: the project
+    /// folder found above the scene is that one. A project nested in another, with its own
+    /// `orbe.jsonc`, is a project apart. `None` when the session names no scene.
+    fn in_project(&self, name: &Name, project: &Path) -> Option<bool> {
+        let scene = fs::read_to_string(self.place.scene(name)).ok()?;
+        let scene = Path::new(scene.trim_end_matches('\n'));
+        let folder = place::project_folder(scene.parent()?);
+        let folder = folder
+            .canonicalize()
+            .unwrap_or_else(|_| folder.to_path_buf());
+        Some(folder == project)
     }
 
     fn named(name: Name, flagged: bool, place: Place, cwd: String) -> Result<Client, Refusal> {
@@ -651,6 +786,7 @@ impl Client {
         Ok(Client {
             name,
             flagged,
+            project: None,
             place,
             socket,
             cwd,
@@ -1312,20 +1448,34 @@ impl Client {
         }
     }
 
-    /// The `orbe open` that starts this session from this folder, or, with no scene.jsonc here
-    /// or above, one with a path to fill in.
+    /// The `orbe open` that starts this session from this folder: the scene.jsonc of the
+    /// project `orbe.jsonc` marks, or with none, the nearest scene.jsonc here or above. With
+    /// none, one with a path to fill in.
     fn open_hint(&self, purpose: &str) -> String {
         let session = self.session_flag();
-        let found = Path::new(&self.cwd)
+        let cwd = Path::new(&self.cwd);
+        let scene_in = |dir: &Path| dir.join("scene.jsonc").is_file();
+        let root = cwd
             .ancestors()
-            .position(|dir| dir.join("scene.jsonc").is_file());
-        match found {
-            Some(0) => format!("run `orbe open{session}` {purpose}"),
-            Some(up) => format!(
+            .position(|dir| dir.join(orbe_scene::PROJECT_FILE).is_file());
+        let found = match root {
+            Some(up) => cwd
+                .ancestors()
+                .nth(up)
+                .filter(|dir| scene_in(dir))
+                .map(|_| up),
+            None => cwd.ancestors().position(scene_in),
+        };
+        match (found, root) {
+            (Some(0), _) => format!("run `orbe open{session}` {purpose}"),
+            (Some(up), _) => format!(
                 "run `orbe open {}scene.jsonc{session}` {purpose}",
                 "../".repeat(up)
             ),
-            None => format!(
+            (None, Some(_)) => format!(
+                "run `orbe open path/to/scene.jsonc{session}` {purpose}; the project's folder, the one with orbe.jsonc, holds no scene.jsonc"
+            ),
+            (None, None) => format!(
                 "run `orbe open path/to/scene.jsonc{session}` {purpose}; no scene.jsonc is in this folder or above"
             ),
         }
@@ -1342,14 +1492,9 @@ impl Client {
                 "",
             )
         })?;
-        let cwd = Path::new(&self.cwd);
-        let project = place::project_folder(cwd);
-        let project = project
-            .canonicalize()
-            .unwrap_or_else(|_| project.to_path_buf());
+        let project = self.project_dir();
         let (ours, others): (Vec<Name>, Vec<Name>) = names.into_iter().partition(|name| {
-            let elsewhere = fs::read_to_string(self.place.scene(name))
-                .is_ok_and(|scene| !Path::new(scene.trim_end_matches('\n')).starts_with(&project));
+            let elsewhere = self.in_project(name, &project) == Some(false);
             !elsewhere || !self.place.read_pid(name).is_some_and(place::pid_alive)
         });
         let closed = ours

@@ -26,29 +26,33 @@ impl Name {
         Ok(Name(text.to_string()))
     }
 
-    /// The project folder above `cwd` (the nearest one with scene.jsonc or parts/), else
-    /// the git worktree root, else `cwd`: its folder name and a short hash of its path.
-    pub fn default_for(cwd: &Path) -> Name {
+    /// The project folder [`project_folder`] finds above `cwd`: its folder name and a short
+    /// hash of its path. `scene` is the scene `open` names, as written from `cwd`. A scene that
+    /// is not the folder's own `scene.jsonc` gets a session of its own, so two scenes in one
+    /// project keep separate sessions: the folder's name, the scene's, and a short hash of
+    /// both paths.
+    pub fn default_for(cwd: &Path, scene: Option<&Path>) -> Name {
         let folder = project_folder(cwd);
-        let file = folder
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let stem: String = file
-            .trim_start_matches(|c: char| !c.is_ascii_alphanumeric())
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '_' {
-                    c
-                } else {
-                    '-'
-                }
-            })
-            .take(48)
-            .collect();
-        let hash = Sha256::digest(folder.as_os_str().as_encoded_bytes());
+        let mut stem = name_part(folder.file_name(), 48);
+        if stem.is_empty() {
+            stem = "orbe".into();
+        }
+        let mut hashed = folder.as_os_str().as_encoded_bytes().to_vec();
+        if let Some(scene) = scene.and_then(|scene| other_scene(folder, cwd, scene)) {
+            let named = match scene.file_stem() {
+                Some(own) if own != "scene" => Some(own),
+                _ => scene.parent().and_then(Path::file_name),
+            };
+            let named = name_part(named, 16);
+            stem = name_part(Some(std::ffi::OsStr::new(&stem)), 32);
+            if !named.is_empty() {
+                stem = format!("{stem}-{named}");
+            }
+            hashed.push(b'\n');
+            hashed.extend_from_slice(scene.as_os_str().as_encoded_bytes());
+        }
+        let hash = Sha256::digest(&hashed);
         let short: String = hash[..4].iter().map(|b| format!("{b:02x}")).collect();
-        let stem = if stem.is_empty() { "orbe" } else { &stem };
         Name(format!("{stem}-{short}"))
     }
 
@@ -63,11 +67,42 @@ impl fmt::Display for Name {
     }
 }
 
-/// The project folder above `cwd`: the nearest one with scene.jsonc or parts/, else the git
-/// worktree root, else `cwd`.
+/// A file or folder name as a session name's part: at most `most` letters, digits, `_` and
+/// `-`, with each other character a `-`, and no leading character that is not a letter or a
+/// digit.
+fn name_part(name: Option<&std::ffi::OsStr>, most: usize) -> String {
+    let name = name
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    name.trim_start_matches(|c: char| !c.is_ascii_alphanumeric())
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(most)
+        .collect()
+}
+
+/// `scene`, written from `cwd`, with every link resolved, when it is not `folder`'s own
+/// `scene.jsonc`. A scene that is not there yet is taken as written.
+fn other_scene(folder: &Path, cwd: &Path, scene: &Path) -> Option<PathBuf> {
+    let full = cwd.join(scene);
+    let full = full.canonicalize().unwrap_or(full);
+    let own = folder.join("scene.jsonc");
+    let own = own.canonicalize().unwrap_or(own);
+    (full != own).then_some(full)
+}
+
+/// The project folder above `cwd`: the nearest one with orbe.jsonc, else the nearest with
+/// scene.jsonc, else the git worktree root, else `cwd`.
 pub fn project_folder(cwd: &Path) -> &Path {
     let above = |marker: fn(&Path) -> bool| cwd.ancestors().find(|dir| marker(dir));
-    above(|dir| dir.join("scene.jsonc").is_file() || dir.join("parts").is_dir())
+    above(|dir| dir.join(orbe_scene::PROJECT_FILE).is_file())
+        .or_else(|| above(|dir| dir.join("scene.jsonc").is_file()))
         .or_else(|| above(|dir| dir.join(".git").exists()))
         .unwrap_or(cwd)
 }

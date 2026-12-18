@@ -17,7 +17,7 @@ A part is one real object in `parts/<id>/`. Agents read its card through `orbe p
 | `model.py` | The 3D model script, in build123d with the helpers in `packages/cad`. |
 | `<id>.glb`, `<id>.anchors.json`, `asset.json` | Written by `scripts/model.sh <id>`. A hand edit breaks the hashes in `asset.json`, which the tests compare. |
 
-Every other file in the folder is published, such as a ROM with its licence files. `model.py`, `asset.json` and build output are not.
+Every other file in the folder is published. A file every copy of a chip needs, such as a ROM, ships inside orbe instead, and a file only an example uses stays out. `model.py`, `asset.json` and build output are not published.
 
 The fields of `part.jsonc` hold these.
 

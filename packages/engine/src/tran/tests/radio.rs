@@ -50,7 +50,7 @@ pub(super) fn stock_wifi_with(
 /// The netlist document of [`stock_wifi`] and the blobs it names.
 fn stock_wifi_json(fixture: &str, network: &str, stop_ms: u64) -> (serde_json::Value, Blobs) {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let rom = std::fs::read(root.join("parts/esp32s3-qfn56/esp32s3_rev0_rom.elf")).unwrap();
+    let rom = std::fs::read(root.join("packages/scene/rom/esp32s3_rev0_rom.elf")).unwrap();
     let fixture = root.join("packages/scene/tests/fixtures").join(fixture);
     let partitions = std::fs::read(fixture.join("partitions.bin")).unwrap();
     let app = std::fs::read(fixture.join("app.bin")).unwrap();
@@ -1798,7 +1798,7 @@ fn the_stock_https_handshakes_run_the_same_however_the_run_splits() {
 /// GPIO12 (ADC2 CH1), run for `stop_ms`, with `network` after the parts.
 fn adc2wifi(network: &str, stop_ms: u64) -> Netlist {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let rom = std::fs::read(root.join("parts/esp32s3-qfn56/esp32s3_rev0_rom.elf")).unwrap();
+    let rom = std::fs::read(root.join("packages/scene/rom/esp32s3_rev0_rom.elf")).unwrap();
     let fixture = root.join("packages/scene/tests/fixtures/esp32s3-stock-adc2wifi");
     let partitions = std::fs::read(fixture.join("partitions.bin")).unwrap();
     let app = std::fs::read(fixture.join("app.bin")).unwrap();

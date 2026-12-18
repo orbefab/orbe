@@ -7,7 +7,7 @@ Length: 949552 bytes
 
 Taken from Espressif's esp-rom-elfs release 20241011, the file of that name
 inside esp-rom-elfs-20241011.tar.gz. The ELF is usable under the Apache
-License 2.0. LICENSE-rom is that licence, copied unchanged from
+License 2.0. LICENSE beside it is that licence, copied unchanged from
 https://github.com/espressif/esp-rom-elfs/blob/master/LICENSE
 which is the licence file of https://github.com/espressif/esp-rom-elfs
 (the README of that repository points at it).

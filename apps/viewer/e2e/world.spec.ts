@@ -50,7 +50,7 @@ test.describe("light divider", () => {
   let page: Page;
   let logs: string[] = [];
   let env: NodeJS.ProcessEnv = process.env;
-  let session = { ok: false, url: null as string | null, error: null as unknown, runtime: "" };
+  let session = { ok: false, url: null as string | null, session: null as string | null, error: null as unknown, runtime: "" };
   /** The value of every `set` the page sent, in order. */
   const sets: (number | string)[] = [];
 
@@ -242,7 +242,8 @@ test.describe("light divider", () => {
   });
 
   test("`orbe open` of a changed scene while paused at t = 0 reads again, and a probe whose part is gone is dropped for good", async () => {
-    // The divider at 10 lx, opened anew, so the session is paused at t = 0.
+    // The divider at 10 lx, opened anew, so the session is paused at t = 0. The copy is another
+    // scene, which would open in a session of its own, so `--session` names the page's.
     const folder = resolve(".scratch/world-reopen");
     mkdirSync(folder, { recursive: true });
     const from = resolve("packages/session/tests/light-divider");
@@ -250,7 +251,7 @@ test.describe("light divider", () => {
     const scene = readFileSync(resolve(from, "scene.jsonc"), "utf8");
     const atLight = (light: number, top = "rt") => scene.replace('"light": 300', `"light": ${light}`).replaceAll('"rt"', `"${top}"`).replaceAll('"rt.', `"${top}.`);
     writeFileSync(resolve(folder, "scene.jsonc"), atLight(10));
-    expect(orbe("open", resolve(folder, "scene.jsonc")).ok).toBe(true);
+    expect(orbe("open", "--session", session.session ?? "", resolve(folder, "scene.jsonc")).ok).toBe(true);
     // Once the page has the new scene, so its own save of the probes it keeps comes first.
     await page.waitForFunction((field) => document.querySelector(field)?.getAttribute("data-frame") === "10", FIELD, { timeout: 10_000 });
     // The Part card on @ldr, and probes on @ldr.a and on the top resistor.
@@ -270,7 +271,7 @@ test.describe("light divider", () => {
 
     // The same divider at 1000 lx, opened while paused at t = 0: no time moves and no probe changes.
     writeFileSync(resolve(folder, "scene.jsonc"), atLight(1000));
-    expect(orbe("open", resolve(folder, "scene.jsonc")).ok).toBe(true);
+    expect(orbe("open", "--session", session.session ?? "", resolve(folder, "scene.jsonc")).ok).toBe(true);
     const bright = (orbe("get", "@ldr").data?.value as { v?: number } | undefined)?.v;
     expect({ t: await page.locator('[data-testid="time"]').textContent(), changed: Math.abs((bright ?? 0) - (dim ?? 0)) > 0.5 }).toEqual({ t: "t = 0.000000 s", changed: true });
     await expect.poll(async () => reads(await partV.textContent(), bright), { timeout: 10_000 }).toBe(true);
@@ -279,7 +280,7 @@ test.describe("light divider", () => {
 
     // Then with its top resistor renamed: the probe on @rt goes, from the page and from storage.
     writeFileSync(resolve(folder, "scene.jsonc"), atLight(1000, "rtop"));
-    expect(orbe("open", resolve(folder, "scene.jsonc")).ok).toBe(true);
+    expect(orbe("open", "--session", session.session ?? "", resolve(folder, "scene.jsonc")).ok).toBe(true);
     await expect(page.locator('[data-probe="@rt"]')).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => window.localStorage.getItem("orbe-viewer-probes-cli"))).toBe(JSON.stringify([{ ref: "@ldr.a" }]));
     await shot(page, "world-reopen-at-zero");

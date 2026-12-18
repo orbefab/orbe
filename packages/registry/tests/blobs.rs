@@ -15,17 +15,17 @@ fn test_elf() -> PathBuf {
     repo().join("packages/scene/tests/fixtures/catalog-defaults/catalog/blob-chip/image.elf")
 }
 
-/// The mask ROM the catalog chip commits as the default of its `rom` param.
+/// The mask ROM orbe carries. A part may still name its own copy as a param's default.
 fn rom_elf() -> PathBuf {
-    repo().join("parts/esp32s3-qfn56/esp32s3_rev0_rom.elf")
+    repo().join("packages/scene/rom/esp32s3_rev0_rom.elf")
 }
 
-/// The app image the catalog chip commits as the example of its `app` param.
+/// An ESP-IDF app image.
 fn hello_app() -> PathBuf {
     repo().join("packages/scene/tests/fixtures/esp32s3-hello/firmware/hello_world.bin")
 }
 
-/// The partition table the catalog chip commits as the example of its `partitions` param.
+/// The partition table of [`hello_app`].
 fn hello_table() -> PathBuf {
     repo().join("packages/scene/tests/fixtures/esp32s3-hello/firmware/partition-table.bin")
 }
@@ -271,36 +271,26 @@ fn a_required_blob_param_is_read_at_its_example() {
     );
 }
 
-/// The catalog's ESP32-S3 chip, module and board build. The chip ships its `rom` and the `app`
-/// and `partitions` examples. The module and the board pass those params on, so they ship no
-/// image of their own.
+/// The catalog's ESP32-S3 chips, module and boards build with no ROM and no app image: orbe
+/// carries the ROM, and the `app` and `partitions` a scene sets are the files the user built.
 #[test]
-fn the_catalog_esp32s3_parts_build_with_the_rom_and_the_app_examples() {
+fn the_catalog_esp32s3_parts_build_with_no_rom_and_no_app() {
     let registry = build(&repo()).unwrap();
-    let chip = record(&registry.output, "esp32s3-qfn56@0.2.7");
-    let paths: Vec<&str> = chip["files"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|file| file["path"].as_str().unwrap())
-        .collect();
-    let rom = chip["files"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|file| file["path"] == "esp32s3_rev0_rom.elf")
-        .unwrap_or_else(|| panic!("no ROM in {chip:#}"));
-    assert_eq!(rom["bytes"], 949_552, "{rom}");
-    assert!(paths.contains(&"hello_world.bin"), "{paths:?}");
-    assert!(paths.contains(&"partition-table.bin"), "{paths:?}");
-    for (id, version) in [
-        ("esp32s3-wroom-1-n16r8", "0.2.8"),
-        ("esp32s3-devkitc-1", "0.3.4"),
+    for id in [
+        "esp32s3-qfn56",
+        "esp32s3r8-qfn56",
+        "esp32s3-wroom-1-n16r8",
+        "esp32s3-devkitc-1",
+        "jc3636k718",
     ] {
+        let version = common::newest(&registry.output, id);
         let item = record(&registry.output, &format!("{id}@{version}"));
         for file in item["files"].as_array().unwrap() {
             let path = file["path"].as_str().unwrap();
-            assert!(!path.ends_with(".bin"), "{id} ships {path}");
+            assert!(
+                !path.ends_with(".bin") && !path.ends_with(".elf") && !path.starts_with("LICENSE"),
+                "{id} ships {path}"
+            );
         }
     }
 }

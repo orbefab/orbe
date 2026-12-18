@@ -7,7 +7,10 @@
 //!
 //! A part has no scene of its own. The build places it alone and sets each required param to
 //! its example. A required param with none is a finding at the key of the param that declares
-//! it. An example that names a file names the copy already in the nested part folder.
+//! it, unless it takes a file: a file only an example uses is not part of the part, so such a
+//! param, a chip's firmware, names a file that is not there, and the chip is read as `orbe
+//! check` reads one whose firmware is not built yet. An example that names a file names the
+//! copy already in the nested part folder.
 //! When the part names no ground, and no part inside it does, the scene adds a voltage source
 //! and names one of its pins as ground. When a part in that tree names a ground, those grounds
 //! must agree. A Block's scene sets what it uses, so it is read as the Block wrote it.
@@ -82,7 +85,8 @@ pub(crate) fn refusal(
                 placed
                     .findings
                     .into_iter()
-                    .filter(|diagnostic| !example_covered(diagnostic, &covered)),
+                    .filter(|diagnostic| !example_covered(diagnostic, &covered))
+                    .filter(|diagnostic| !unbuilt(diagnostic)),
             ),
             Item::Block(id) => found.extend(name_block(id, placed.findings)),
         }
@@ -111,7 +115,7 @@ struct Gap {
 fn example_gaps(parts: &BTreeMap<String, Folder>, card: &Card) -> Vec<Gap> {
     card.params
         .iter()
-        .filter(|param| param.required && param.example.is_none())
+        .filter(|param| param.required && param.example.is_none() && param.file.is_none())
         .filter_map(|param| example_gap(parts, &card.name, &param.name))
         .collect()
 }
@@ -169,7 +173,17 @@ fn example_covered(diagnostic: &Diagnostic, names: &[String]) -> bool {
             .any(|name| diagnostic.message == format!("`r1` needs param `{name}`"))
 }
 
+/// The generated scene's `no file` finding for a required file param with no example, which
+/// [`scene_params`] points at a file that is not there.
+fn unbuilt(diagnostic: &Diagnostic) -> bool {
+    diagnostic.file == SCENE && diagnostic.code == Code::FirmwareMissing
+}
+
+/// The path the generated scene gives a required file param with no example. No file is there.
+pub const UNBUILT_DIR: &str = "unbuilt";
+
 /// The project with a scene that places the part and sets each required param to its example.
+/// A required file param with no example names a file under [`UNBUILT_DIR`], which is not there.
 /// The part's own files are `parts/<id>/`, and each part it uses is nested one folder further
 /// down. When the part and the parts inside it name no ground, the scene adds a voltage source.
 /// Each part's bytes are held once, however many copies nest it. The error says the copies
@@ -179,7 +193,21 @@ pub fn place_part(
     cards: &[Card],
     card: &Card,
 ) -> Result<Files, String> {
+    place_part_with(parts, cards, card, Vec::new())
+}
+
+/// [`place_part`], with `built` added to the project: files a test hands the part, such as an
+/// app at `unbuilt/app.bin` for a chip's `app`.
+pub fn place_part_with(
+    parts: &BTreeMap<String, Folder>,
+    cards: &[Card],
+    card: &Card,
+    built: Vec<(PathBuf, Vec<u8>)>,
+) -> Result<Files, String> {
     let mut files = Layout::new(parts, cards, [card.name.as_str()])?;
+    for (path, bytes) in built {
+        files.insert(path, bytes);
+    }
     let mut laid = Vec::new();
     layout_paths(parts, cards, &card.name, "", &mut laid);
     if let Some(clash) = crate::case_clash(laid.iter().map(String::as_str)) {
@@ -216,6 +244,10 @@ fn scene_params(parts: &BTreeMap<String, Folder>, card: &Card) -> Map<String, Va
     let mut params = Map::new();
     for param in card.params.iter().filter(|param| param.required) {
         let Some(example) = &param.example else {
+            if let Some(file) = &param.file {
+                let name = format!("{UNBUILT_DIR}/{}.{file}", param.name);
+                params.insert(param.name.clone(), Value::String(name));
+            }
             continue;
         };
         let value = match example {
@@ -510,40 +542,29 @@ mod tests {
     use super::{SCENE, place_part, within};
     use std::path::{Path, PathBuf};
 
-    /// The catalog's ESP32-S3 parts, read as the build reads them. The chip's `rom` default
-    /// is read from the part file. `app` and `partitions` are the examples in the chip's folder,
-    /// set from the scene.
+    /// The catalog's ESP32-S3 parts, read as the build reads them. They ship no ROM, which
+    /// orbe carries, and no app: `app` and `partitions` name files under `unbuilt/`, which are
+    /// not there, and that is the only finding.
     #[test]
-    fn the_esp32s3_parts_read_the_rom_and_the_app_and_partition_examples() {
+    fn the_esp32s3_parts_read_with_no_app() {
         let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let parts = crate::folders(&repo, "parts").unwrap();
         let cards = orbe_scene::cards(&parts).unwrap();
-        for (id, rom_file, rom_site, app) in [
-            (
-                "esp32s3-qfn56",
-                "parts/esp32s3-qfn56/part.jsonc",
-                "r1.rom",
-                "parts/esp32s3-qfn56",
-            ),
-            (
-                "esp32s3-wroom-1-n16r8",
-                "parts/esp32s3-wroom-1-n16r8/parts/esp32s3-qfn56/part.jsonc",
-                "r1.u1.rom",
-                "parts/esp32s3-wroom-1-n16r8/parts/esp32s3-qfn56",
-            ),
-            (
-                "esp32s3-devkitc-1",
-                "parts/esp32s3-devkitc-1/parts/esp32s3-wroom-1-n16r8/parts/esp32s3-qfn56/part.jsonc",
-                "r1.mod.u1.rom",
-                "parts/esp32s3-devkitc-1/parts/esp32s3-wroom-1-n16r8/parts/esp32s3-qfn56",
-            ),
+        for id in [
+            "esp32s3-qfn56",
+            "esp32s3-wroom-1-n16r8",
+            "esp32s3-devkitc-1",
         ] {
             let card = cards.iter().find(|card| card.name == id).unwrap();
             let placed = orbe_scene::read_paths(
                 &place_part(&parts, &cards, card).unwrap(),
                 Path::new(SCENE),
             );
-            assert_eq!(placed.findings, [], "{id}");
+            assert!(
+                placed.findings.iter().all(super::unbuilt),
+                "{id}: {:?}",
+                placed.findings
+            );
             let read: Vec<(String, String, String)> = placed
                 .file_paths
                 .iter()
@@ -551,19 +572,14 @@ mod tests {
                 .collect();
             let expect = [
                 (
-                    rom_file.to_string(),
-                    rom_site.to_string(),
-                    "esp32s3_rev0_rom.elf".to_string(),
-                ),
-                (
                     "scene.jsonc".to_string(),
                     "r1.app".to_string(),
-                    format!("{app}/hello_world.bin"),
+                    "unbuilt/app.bin".to_string(),
                 ),
                 (
                     "scene.jsonc".to_string(),
                     "r1.partitions".to_string(),
-                    format!("{app}/partition-table.bin"),
+                    "unbuilt/partitions.bin".to_string(),
                 ),
             ];
             assert_eq!(read, expect, "{id}");

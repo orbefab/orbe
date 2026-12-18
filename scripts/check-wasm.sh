@@ -65,14 +65,17 @@ if (manifest.private !== true) {
   console.error('package.json private is not true');
   process.exit(1);
 }
-if (manifest.license !== 'MIT OR Apache-2.0') {
+if (manifest.license !== '(MIT OR Apache-2.0) AND Apache-2.0') {
   console.error(`package.json license is ${manifest.license}`);
   process.exit(1);
 }
 const files = [
   'LICENSE-APACHE',
   'LICENSE-MIT',
+  'LICENSE-esp32s3-rom',
+  'NOTICE-esp32s3-rom',
   'THIRD_PARTY_LICENSES',
+  'esp32s3_rev0_rom.elf',
   'package.json',
   'orbe_wasm.d.ts',
   'orbe_wasm.js',
@@ -294,6 +297,8 @@ orbe_wasm_reject_host_paths "$scratch/pkg"
 orbe_wasm_check_manifest "$scratch/pkg" "$repo"
 for line in \
   'add(path: string, bytes: Uint8Array): void;' \
+  'builtInsNeeded(): string[];' \
+  'export function giveBuiltIn(file: string, bytes: Uint8Array): void;' \
   'static open(name: string, block: Block): Session;' \
   'command(text: string): void;' \
   'tick(wall_ms: number): void;' \

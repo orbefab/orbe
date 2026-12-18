@@ -28,12 +28,14 @@ macro_rules! eprintln {
 }
 
 mod count;
+mod diff;
 #[cfg(unix)]
 mod live;
 mod out;
 mod part;
 #[cfg(unix)]
 mod png;
+mod project_file;
 mod registry_client;
 mod sheet;
 mod skills;
@@ -119,24 +121,72 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Downloads a part or a Block from the registry and writes it into the project.
-    /// The project owns the copy. A part's dependencies are written inside its folder.
+    /// Downloads a part or a Block from the registry and writes it into the project, and
+    /// records each part in orbe.jsonc with its version and hash. The project owns the copy.
+    /// A part's dependencies are written inside its folder. A part already there at the
+    /// version asked for is reported, and nothing is written for it.
     #[command(display_order = 4)]
     Add {
-        /// Part ids, or one Block id. The latest version is installed.
+        /// Part ids, each with `@<version>` to pin one, such as `led-5mm@0.3.4`, or one Block
+        /// id. The newest version is installed when none is pinned.
         ids: Vec<String>,
-        /// The project folder, the one with scene.jsonc or parts/. The current folder by default.
+        /// The project folder. The nearest folder with orbe.jsonc at or above the current one,
+        /// else the current one, by default. orbe.jsonc is written there when it has none.
+        #[arg(short = 'C', value_name = "DIR", allow_hyphen_values = true)]
+        dir: Option<PathBuf>,
+        /// Print the files it would write, and write nothing.
+        #[arg(long)]
+        diff: bool,
+        /// Print one JSON envelope instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Lists each part in orbe.jsonc with a newer version in the registry, each copy edited
+    /// since it was published, and each folder that is gone. Writes nothing.
+    #[command(display_order = 8)]
+    Outdated {
+        /// The project folder. The nearest folder with orbe.jsonc by default.
         #[arg(short = 'C', value_name = "DIR", allow_hyphen_values = true)]
         dir: Option<PathBuf>,
         /// Print one JSON envelope instead of text.
         #[arg(long)]
         json: bool,
     },
-    /// Prints one part, or one Block, from the registry.
-    #[command(display_order = 5)]
+    /// Replaces each named part, or each part in orbe.jsonc with a newer version, with its
+    /// newest version. A board and the parts inside it update as one unit. A copy edited since
+    /// it was published stops the command, which prints what differs.
+    #[command(display_order = 9)]
+    Update {
+        /// Part ids. Every part orbe.jsonc lists when none is named. A folder that is gone is
+        /// written again only when named.
+        ids: Vec<String>,
+        /// The project folder. The nearest folder with orbe.jsonc by default.
+        #[arg(short = 'C', value_name = "DIR", allow_hyphen_values = true)]
+        dir: Option<PathBuf>,
+        /// Replace a copy edited since it was published, and lose those edits.
+        #[arg(long)]
+        force: bool,
+        /// Print what each replacement changes, and write nothing.
+        #[arg(long)]
+        diff: bool,
+        /// Print one JSON envelope instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Prints one part, or one Block. The project's own copy in parts/<id>/, or a part of the
+    /// project's own named as `./<folder>`, is read first, and the card says when that copy
+    /// was edited since it was published. Otherwise the registry's newest.
+    #[command(
+        display_order = 5,
+        args_conflicts_with_subcommands = true,
+        arg_required_else_help = true
+    )]
     Part {
-        /// An id, such as `led-5mm`, or a Block id, such as `nano-led-fade`. A whole word of exactly one id, such as `1n4007`, names it.
-        id: String,
+        #[command(subcommand)]
+        command: Option<PartCommand>,
+        /// An id, such as `led-5mm`, a Block id, such as `nano-led-fade`, or `./<folder>`. A
+        /// whole word of exactly one id, such as `1n4007`, names it.
+        id: Option<String>,
         /// Add what each value and rating rests on: the sheet, page and basis, or the estimate.
         #[arg(long)]
         sources: bool,
@@ -167,7 +217,7 @@ enum Command {
     },
     /// Runs each test file, a transcript of live commands, in a fresh session, and stops a file
     /// at its first failed line.
-    #[command(display_order = 20)]
+    #[command(display_order = 22)]
     Test {
         /// Test files, or project folders whose tests/*.test run. The current folder by default.
         paths: Vec<PathBuf>,
@@ -183,7 +233,7 @@ enum Command {
     },
     /// Opens a viewer on a running session: a page the session's process serves on 127.0.0.1,
     /// in the default browser. Prints the page's URL.
-    #[command(display_order = 19, after_help = SHOW_HELP)]
+    #[command(display_order = 21, after_help = SHOW_HELP)]
     Show {
         /// The session, instead of ORBE_SESSION or the project's default name.
         #[arg(long, value_name = "NAME")]
@@ -196,13 +246,13 @@ enum Command {
         json: bool,
     },
     /// Builds registries of parts and Blocks.
-    #[command(display_order = 22)]
+    #[command(display_order = 24)]
     Registry {
         #[command(subcommand)]
         command: RegistryCommand,
     },
     /// Prints the skills that tell an agent how to use orbe.
-    #[command(display_order = 21)]
+    #[command(display_order = 23)]
     Skills {
         #[command(subcommand)]
         command: SkillsCommand,
@@ -212,6 +262,22 @@ enum Command {
     Daemon {
         #[arg(long)]
         session: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum PartCommand {
+    /// Copies a part into `./<new-name>/`, a part of the project's own a scene names as
+    /// `"type": "./<new-name>"`, to change it there. The project's copy in parts/<id>/ is
+    /// copied when it has one, else the registry's newest.
+    Copy {
+        /// The part to copy, such as `led-5mm`.
+        id: String,
+        /// The new folder's name, such as `my-led`.
+        new_name: String,
+        /// Print one JSON envelope instead of text.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -254,7 +320,7 @@ enum SkillsCommand {
 fn cli() -> clap::Command {
     let live = orbe_session::COMMANDS
         .iter()
-        .zip(8..)
+        .zip(10..)
         .map(|(spec, order)| live_help(spec).display_order(order));
     Cli::command().subcommands(live)
 }
@@ -401,13 +467,45 @@ fn run() -> ExitCode {
             Command::Sheet { scene, only, json } => {
                 sheet::sheet(&scene_or_default(scene), only, json)
             }
-            Command::Add { ids, dir, json } => add(dir.as_deref(), ids, json),
+            Command::Add {
+                ids,
+                dir,
+                diff,
+                json,
+            } => finish(registry_client::add(dir.as_deref(), &ids, diff), json),
+            Command::Outdated { dir, json } => {
+                finish(registry_client::updates::outdated(dir.as_deref()), json)
+            }
+            Command::Update {
+                ids,
+                dir,
+                force,
+                diff,
+                json,
+            } => finish(
+                registry_client::updates::update(dir.as_deref(), &ids, force, diff),
+                json,
+            ),
             Command::Part {
-                id,
+                command: Some(PartCommand::Copy { id, new_name, json }),
+                ..
+            } => finish(registry_client::updates::copy(&id, &new_name), json),
+            Command::Part {
+                command: None,
+                id: Some(id),
                 sources,
                 notes,
                 json,
             } => show_part(&id, part::More { sources, notes }, json),
+            Command::Part { json, .. } => finish(
+                registry_client::Outcome::Fail(registry_client::Fail {
+                    code: "usage",
+                    message: "name a part or a Block".into(),
+                    hint: "orbe part led-5mm".into(),
+                    exit: USAGE,
+                }),
+                json,
+            ),
             Command::Search { words, json } => search_parts(&words, json),
             Command::Blocks { json } => list_blocks(json),
             Command::Test {
@@ -1845,10 +1943,6 @@ fn build_registry(src: &Path, out: &Path, json: bool) -> ExitCode {
         }
     }
     ExitCode::SUCCESS
-}
-
-fn add(dir: Option<&Path>, ids: Vec<String>, json: bool) -> ExitCode {
-    finish(registry_client::add(dir, &ids), json)
 }
 
 fn io_exit(message: &str, json: bool) -> ExitCode {
