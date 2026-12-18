@@ -107,7 +107,7 @@ pub(crate) fn update(junction: &Junction, probe: &Probe<'_>, prior: f64) -> (f64
 /// How far a linearised current is from the device equation, over Newton's tolerance on it.
 /// At most 1 passes. A ratio that is not finite is infinite.
 pub(crate) fn mismatch(linear: f64, actual: f64) -> f64 {
-    let tolerance = RELTOL * linear.abs().max(actual.abs()) + ABSTOL;
+    let tolerance = RELTOL() * linear.abs().max(actual.abs()) + ABSTOL();
     let mismatch = (linear - actual).abs() / tolerance;
     if mismatch.is_finite() {
         mismatch

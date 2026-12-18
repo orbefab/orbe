@@ -21,12 +21,18 @@ use crate::newton::{ABSTOL, Integration, RELTOL, VNTOL};
 /// The share of its range a store's state may be off by on one step. On a decay BDF2's error
 /// has one sign on every step, so the errors of the few hundred steps of a swing add up. At this
 /// share a 10 ns RC edge stays within 1e-5 of its swing.
-const SHARE: f64 = 1e-7;
+#[allow(non_snake_case)]
+fn SHARE() -> f64 {
+    1e-7 * crate::newton::tol_scale()
+}
 
 /// The charge a device's capacitance may be off by on one step, as SPICE's `chgtol`, up to
 /// [`DEVICE_SHARE`] of its range. A junction or a gate of a few picofarads that swings is then
 /// held to its charge and not to Newton's 1 nV.
-const CHGTOL: f64 = 2e-16;
+#[allow(non_snake_case)]
+fn CHGTOL() -> f64 {
+    2e-16 * crate::newton::tol_scale()
+}
 
 /// The share of its range a device's capacitance may be off by on one step, when its charge
 /// floor is more. A 1 fF gate driven through 1 Gohm swings 5 V, and its charge floor of 0.2 V a
@@ -115,13 +121,13 @@ impl Store {
     /// current plus its floor, and each end on a row to `RELTOL` of its voltage plus `VNTOL`.
     fn flow_resolved(&self, x: &Solution) -> f64 {
         match self.inductor {
-            false => RELTOL * x.get(self.branch).abs() + self.abstol,
+            false => RELTOL() * x.get(self.branch).abs() + self.abstol,
             true => self
                 .ends
                 .iter()
                 .map(|&end| match end {
                     Node::Ground => 0.0,
-                    Node::Row(_) => RELTOL * x.node(end).abs() + VNTOL,
+                    Node::Row(_) => RELTOL() * x.node(end).abs() + VNTOL(),
                 })
                 .sum(),
         }
@@ -158,15 +164,15 @@ impl Store {
                     true => (self.charge / self.size).min(DEVICE_SHARE * range),
                     false => 0.0,
                 };
-                (ends as f64 * VNTOL).max(charge)
+                (ends as f64 * VNTOL()).max(charge)
             }
-            true => ABSTOL,
+            true => ABSTOL(),
         }
     }
 
     /// `SHARE` of the range `lo` to `hi` plus the floor.
     fn tolerance(&self, (lo, hi): (f64, f64), answers: bool) -> f64 {
-        SHARE * (hi - lo) + self.floor(hi - lo, answers)
+        SHARE() * (hi - lo) + self.floor(hi - lo, answers)
     }
 
     /// Whether the slope at `held` left the one at `step` by more than Newton's tolerance on
@@ -202,8 +208,10 @@ impl Stores {
             }
             for cap in element::Device::charges(&part.model) {
                 let (size, abstol) = match parallel {
-                    None => (cap.farad, ABSTOL),
-                    Some(parallel) => (parallel.farad, ABSTOL * parallel.farad / parallel.largest),
+                    None => (cap.farad, ABSTOL()),
+                    Some(parallel) => {
+                        (parallel.farad, ABSTOL() * parallel.farad / parallel.largest)
+                    }
                 };
                 stores.push(Store {
                     ends: cap.ends.map(|end| end.node(layout, id)),
@@ -212,7 +220,7 @@ impl Stores {
                     inductor: false,
                     charge: match part.model {
                         Model::Capacitor(_) => 0.0,
-                        _ => CHGTOL,
+                        _ => CHGTOL(),
                     },
                     part: id.index(),
                     abstol,
@@ -228,7 +236,7 @@ impl Stores {
                     inductor: true,
                     charge: 0.0,
                     part: id.index(),
-                    abstol: ABSTOL,
+                    abstol: ABSTOL(),
                 });
             }
         }
@@ -580,9 +588,9 @@ mod tests {
                 branch: 1,
                 size: 1.0,
                 inductor: false,
-                charge: CHGTOL,
+                charge: CHGTOL(),
                 part: 0,
-                abstol: ABSTOL,
+                abstol: ABSTOL(),
             }],
         }
     }
@@ -629,7 +637,7 @@ mod tests {
             (&next, &[0.0; 2]),
             &wide,
         );
-        let estimated = got.ratio * SHARE * 2e9;
+        let estimated = got.ratio * SHARE() * 2e9;
         assert!(
             (estimated - wanted).abs() <= 1e-9 * wanted,
             "{estimated} vs {wanted}"
@@ -659,7 +667,7 @@ mod tests {
             &wide,
         );
         assert!(
-            (got.ratio * SHARE * 2e9 - 1.0).abs() < 1e-9,
+            (got.ratio * SHARE() * 2e9 - 1.0).abs() < 1e-9,
             "{}",
             got.ratio
         );
@@ -688,7 +696,7 @@ mod tests {
             .ratio
         };
         // Backward Euler's error is half of 5 against the tangent's 3, and the range is 0 to 5.
-        let tolerance = SHARE * 5.0 + VNTOL;
+        let tolerance = SHARE() * 5.0 + VNTOL();
         assert!((ratio([0.0, 0.0]) * tolerance - 1.0).abs() < 1e-12);
         assert!((ratio([1e-6, 0.0]) * (tolerance + 1e-6) - 1.0).abs() < 1e-12);
         assert_eq!(ratio([0.0, 1.0]), ratio([0.0, 0.0]));
@@ -705,24 +713,27 @@ mod tests {
             inductor: false,
             charge,
             part: 0,
-            abstol: ABSTOL,
+            abstol: ABSTOL(),
         };
         let near = |got: f64, want: f64| (got - want).abs() <= 1e-9 * want;
         // 1 pF that has not moved, or has rippled 0.1 mV: 3e-6 of it is under 1 nV an end.
-        assert_eq!(cap(1e-12, CHGTOL).floor(0.0, true), 2.0 * VNTOL);
-        assert_eq!(cap(1e-12, CHGTOL).floor(1e-4, true), 2.0 * VNTOL);
+        assert_eq!(cap(1e-12, CHGTOL()).floor(0.0, true), 2.0 * VNTOL());
+        assert_eq!(cap(1e-12, CHGTOL()).floor(1e-4, true), 2.0 * VNTOL());
         // 1 fF over 1.5 mV: 3e-6 of it, 4.5 nV, not 0.2 V.
-        assert!(near(cap(1e-15, CHGTOL).floor(1.5e-3, true), 4.5e-9));
+        assert!(near(cap(1e-15, CHGTOL()).floor(1.5e-3, true), 4.5e-9));
         // 1 fF over 5 V: 3e-6 of 5 V, not 0.2 V.
-        assert!(near(cap(1e-15, CHGTOL).floor(5.0, true), 1.5e-5));
+        assert!(near(cap(1e-15, CHGTOL()).floor(5.0, true), 1.5e-5));
         // 21 pF over 3.3 V: its charge, 9.5 uV, is under 3e-6 of 3.3 V.
-        assert!(near(cap(21e-12, CHGTOL).floor(3.3, true), CHGTOL / 21e-12));
-        assert_eq!(cap(1e-6, CHGTOL).floor(0.0, true), 2.0 * VNTOL);
-        assert_eq!(cap(1e-12, 0.0).floor(0.0, true), 2.0 * VNTOL);
-        assert_eq!(cap(1e-12, 0.0).floor(5.0, true), 2.0 * VNTOL);
+        assert!(near(
+            cap(21e-12, CHGTOL()).floor(3.3, true),
+            CHGTOL() / 21e-12
+        ));
+        assert_eq!(cap(1e-6, CHGTOL()).floor(0.0, true), 2.0 * VNTOL());
+        assert_eq!(cap(1e-12, 0.0).floor(0.0, true), 2.0 * VNTOL());
+        assert_eq!(cap(1e-12, 0.0).floor(5.0, true), 2.0 * VNTOL());
         // Outside an edge's answer every capacitance keeps 1 nV an end.
-        assert_eq!(cap(1e-15, CHGTOL).floor(5.0, false), 2.0 * VNTOL);
-        assert_eq!(cap(21e-12, CHGTOL).floor(3.3, false), 2.0 * VNTOL);
+        assert_eq!(cap(1e-15, CHGTOL()).floor(5.0, false), 2.0 * VNTOL());
+        assert_eq!(cap(21e-12, CHGTOL()).floor(3.3, false), 2.0 * VNTOL());
     }
 
     /// A device's capacitance whose slope a chip's or a core's edge moved, by enough to move
@@ -738,10 +749,15 @@ mod tests {
             inductor: false,
             charge,
             part: 0,
-            abstol: ABSTOL,
+            abstol: ABSTOL(),
         };
         let stores = Stores {
-            stores: vec![cap(1, CHGTOL), cap(2, CHGTOL), cap(3, 0.0), cap(4, CHGTOL)],
+            stores: vec![
+                cap(1, CHGTOL()),
+                cap(2, CHGTOL()),
+                cap(3, 0.0),
+                cap(4, CHGTOL()),
+            ],
         };
         // The fourth's 1 nA is over Newton's tolerance, and moves 1 pF 5 mV in 5 us.
         let step = Solution::from(vec![1.0, 0.0, 1e-6, 0.0, 0.0]);
@@ -767,7 +783,7 @@ mod tests {
     fn a_store_s_jump_and_bend_set_the_restart_step_and_its_drift_does_not() {
         let stores = one_cap();
         let ranges = Ranges::of(vec![(0.0, 1.0)]);
-        let tolerance = SHARE + VNTOL;
+        let tolerance = SHARE() + VNTOL();
         // On 1 F the slope is the current, row 1.
         let at = |slope: f64| Solution::from(vec![0.5, slope]);
         let first = |before: f64, step: f64, held: f64| {

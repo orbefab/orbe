@@ -327,7 +327,7 @@ impl Kind for AnalogTempSensor {
         let vo = probe.v(pin_vout) - probe.v(pin_gnd);
         let law = evaluate(self.quiescent_current.si.get(), vt, ro, i, vs);
         let finite = vo.is_finite() && law.vo.is_finite() && law.i_vs.is_finite();
-        let scale = RELTOL * vo.abs().max(law.vo.abs()) + VNTOL;
+        let scale = RELTOL() * vo.abs().max(law.vo.abs()) + VNTOL();
         let voltage = (vo - law.vo).abs() / scale;
         Update {
             limited: false,

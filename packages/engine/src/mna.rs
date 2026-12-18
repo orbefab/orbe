@@ -199,8 +199,8 @@ fn assemble(netlist: &Netlist, chips: Vec<PartId>) -> Layout {
         .map(
             |row| match (layout.is_charge_row(row), layout.is_node_row(row)) {
                 (true, _) => None,
-                (false, true) => Some(VNTOL),
-                (false, false) => Some(ABSTOL),
+                (false, true) => Some(VNTOL()),
+                (false, false) => Some(ABSTOL()),
             },
         )
         .collect();

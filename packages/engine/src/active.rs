@@ -1037,7 +1037,7 @@ pub(crate) fn draw_settled(
         return true;
     }
     if (new_v - old_v).abs()
-        > crate::newton::RELTOL * old_v.abs().max(new_v.abs()) + crate::newton::VNTOL
+        > crate::newton::RELTOL() * old_v.abs().max(new_v.abs()) + crate::newton::VNTOL()
     {
         return false;
     }

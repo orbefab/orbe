@@ -1249,7 +1249,7 @@ impl Kind for LinearRegulator {
         let vo = probe.v(pin_out) - probe.v(pin_gnd);
         let law = evaluate(self, i, vi);
         let finite = vo.is_finite() && law.vo.is_finite() && law.ig.is_finite();
-        let scale = RELTOL * vo.abs().max(law.vo.abs()) + VNTOL;
+        let scale = RELTOL() * vo.abs().max(law.vo.abs()) + VNTOL();
         let voltage = (vo - law.vo).abs() / scale;
         Update {
             limited: false,

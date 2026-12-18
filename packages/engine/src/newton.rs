@@ -12,9 +12,29 @@ use crate::element;
 use crate::mna::{GMIN, Layout, Probe, Solution, Solver, Stamp, System};
 use crate::watch::{Levels, Watch, Watches};
 
-pub(crate) const RELTOL: f64 = 1e-6;
-pub(crate) const VNTOL: f64 = 1e-9;
-pub(crate) const ABSTOL: f64 = 1e-12;
+/// Prototype knob: `ORBE_TOL_SCALE` multiplies RELTOL, VNTOL, ABSTOL and lte's SHARE and CHGTOL.
+#[allow(clippy::disallowed_methods)]
+pub(crate) fn tol_scale() -> f64 {
+    static SCALE: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *SCALE.get_or_init(|| {
+        std::env::var("ORBE_TOL_SCALE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1.0)
+    })
+}
+#[allow(non_snake_case)]
+pub(crate) fn RELTOL() -> f64 {
+    1e-6 * tol_scale()
+}
+#[allow(non_snake_case)]
+pub(crate) fn VNTOL() -> f64 {
+    1e-9 * tol_scale()
+}
+#[allow(non_snake_case)]
+pub(crate) fn ABSTOL() -> f64 {
+    1e-12 * tol_scale()
+}
 
 /// A netlist with its rows assigned and its chips' watches declared. Its schedules only grow,
 /// and only past the furthest time a step attempt has reached.
@@ -758,7 +778,7 @@ fn worst_row(layout: &Layout, old: &[f64], new: &Solution) -> (usize, f64) {
         let Some(floor) = floor else {
             continue;
         };
-        let tolerance = RELTOL * before.abs().max(after.abs()) + floor;
+        let tolerance = RELTOL() * before.abs().max(after.abs()) + floor;
         let ratio = (after - before).abs() / tolerance;
         if ratio > worst.1 {
             worst = (row, ratio);

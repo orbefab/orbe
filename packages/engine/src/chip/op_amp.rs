@@ -359,7 +359,7 @@ impl Kind for OpAmp {
         let vo = pin(OUT) - pin(GND);
         let law = output(self, u, s, probe.branch(1));
         let finite = vo.is_finite() && law.vo.is_finite();
-        let scale = RELTOL * vo.abs().max(law.vo.abs()) + VNTOL;
+        let scale = RELTOL() * vo.abs().max(law.vo.abs()) + VNTOL();
         Update {
             limited: false,
             mismatch: if finite {
