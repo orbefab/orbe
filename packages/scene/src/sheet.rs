@@ -11,6 +11,7 @@ use serde_json::Value;
 use crate::circuit::{self, Instance, Netlist};
 use crate::diagnostic::{Code, Diagnostic, Findings};
 use crate::files::Files;
+use crate::listed::WrittenValue;
 use crate::project::{self, Project};
 use crate::summary::Buy;
 use crate::syntax::{self, Node};
@@ -39,7 +40,8 @@ pub struct Sheet {
     pub unbuilt: Vec<Diagnostic>,
 }
 
-/// One part to buy.
+/// One part to buy, at one value. A part the scene writes at several values, such as
+/// resistors of several resistances, takes a row for each value.
 #[derive(Clone, Debug, Serialize)]
 pub struct SheetPart {
     /// The catalog id, or the path the scene names the part by.
@@ -48,9 +50,17 @@ pub struct SheetPart {
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// The values the part is bought by, as the scene writes them: each value of a param the
+    /// part requires, such as a resistance. Empty for a part with none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<WrittenValue>,
     /// The scene's names for it.
     pub refs: Vec<String>,
     pub buy: Vec<Buy>,
+    /// The links show the part at one value, as an example, so a maker orders the value in
+    /// `values` instead. True on a row with values and a link.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub buy_example: bool,
 }
 
 /// Where one scene part sits.
@@ -107,7 +117,7 @@ pub struct Supply {
     /// The most current it delivers, in amperes, when the part rates it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rated_amps: Option<f64>,
-    /// Each of its own pins off ground, with the other scene pins on that pin's net.
+    /// Each of its own pins its source feeds, with the other scene pins on that pin's net.
     pub feeds: Vec<Feed>,
     /// The ref a session reads its current at, such as `@usb.i`.
     pub current: String,
@@ -119,6 +129,9 @@ pub struct Feed {
     pub pin: String,
     pub net: String,
     pub pins: Vec<String>,
+    /// The socket the supply plugs into, when the pin feeds only pins inside that part.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub into: Option<String>,
 }
 
 /// What orbe did not simulate in one part the scene places.
@@ -127,6 +140,10 @@ pub struct BenchPart {
     pub part: String,
     /// The scene's names for it.
     pub refs: Vec<String>,
+    /// The scene's own `not_simulated` on these parts: orbe draws them and simulates none of
+    /// them, for this reason.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_simulated: Option<String>,
     /// The part's own notes, whole.
     pub notes: Vec<BenchNote>,
     /// The parts inside it that list notes of their own, each once. `orbe part <id> --notes`
@@ -194,6 +211,7 @@ pub fn sheet(files: &Files, scene: &Path) -> Result<Sheet, Vec<Diagnostic>> {
     let unbuilt = findings.into_diagnostics(&project.sources);
     let warnings = lints.into_diagnostics(&project.sources);
     let trees = trees(&project);
+    let values = crate::listed::bought_by(&project);
     let files = crate::listed::scene_parts(files, scene)
         .map(|parts| {
             parts
@@ -212,10 +230,10 @@ pub fn sheet(files: &Files, scene: &Path) -> Result<Sheet, Vec<Diagnostic>> {
         })
         .unwrap_or_default();
     Ok(Sheet {
-        parts: parts_list(&netlist, &trees),
+        parts: parts_list(&netlist, &trees, &values),
         placed: placed(&project, &netlist),
         wires: wires(&netlist, &trees),
-        supplies: supplies(&netlist),
+        supplies: supplies(&project, &netlist),
         ground: netlist.ground.clone(),
         bench: bench(&netlist, &trees),
         warnings,
@@ -261,22 +279,41 @@ fn buy_links(node: &Node) -> Vec<Buy> {
         .collect()
 }
 
-/// The scene's own parts, once per part, with every name the scene gives each.
-fn parts_list(netlist: &Netlist, trees: &BTreeMap<String, Node>) -> Vec<SheetPart> {
+/// The scene's own parts, once per part and value, with every name the scene gives each. The
+/// rows of one part stay together, in the order the scene first names each.
+fn parts_list(
+    netlist: &Netlist,
+    trees: &BTreeMap<String, Node>,
+    values: &BTreeMap<String, Vec<WrittenValue>>,
+) -> Vec<SheetPart> {
     let mut list: Vec<SheetPart> = Vec::new();
     for instance in &netlist.view.instances {
-        if let Some(row) = list.iter_mut().find(|row| row.part == instance.part) {
+        let written = values.get(&instance.name).cloned().unwrap_or_default();
+        if let Some(row) = list
+            .iter_mut()
+            .find(|row| row.part == instance.part && row.values == written)
+        {
             row.refs.push(instance.name.clone());
             continue;
         }
         let tree = trees.get(&instance.part);
-        list.push(SheetPart {
-            part: instance.part.clone(),
-            title: tree.and_then(|t| text(t, "title")),
-            version: tree.and_then(|t| text(t, "version")),
-            refs: vec![instance.name.clone()],
-            buy: tree.map(buy_links).unwrap_or_default(),
-        });
+        let buy = tree.map(buy_links).unwrap_or_default();
+        let at = list
+            .iter()
+            .rposition(|row| row.part == instance.part)
+            .map_or(list.len(), |last| last + 1);
+        list.insert(
+            at,
+            SheetPart {
+                part: instance.part.clone(),
+                title: tree.and_then(|t| text(t, "title")),
+                version: tree.and_then(|t| text(t, "version")),
+                buy_example: !written.is_empty() && !buy.is_empty(),
+                values: written,
+                refs: vec![instance.name.clone()],
+                buy,
+            },
+        );
     }
     list
 }
@@ -376,7 +413,7 @@ fn wires(netlist: &Netlist, trees: &BTreeMap<String, Node>) -> Vec<SheetWire> {
 
 /// Each scene part that supplies the build: one that holds a source and nothing but sources
 /// and passives.
-fn supplies(netlist: &Netlist) -> Vec<Supply> {
+fn supplies(project: &Project<'_>, netlist: &Netlist) -> Vec<Supply> {
     let engine: Value = serde_json::from_str(&netlist.json).unwrap_or(Value::Null);
     let engine_part = |name: &str| -> Option<&Value> {
         engine["parts"]
@@ -412,10 +449,49 @@ fn supplies(netlist: &Netlist) -> Vec<Supply> {
         let Some(own) = netlist.refs.parts.get(top) else {
             continue;
         };
+        // A source feeds its `p` net, and through the passives inside the supply, such as a
+        // battery's internal resistance, the nets they reach. Never its `n` net or ground.
+        let Some(p) = source.pins.get("p") else {
+            continue;
+        };
+        let stop: BTreeSet<&str> = [
+            Some(netlist.ground.as_str()),
+            source.pins.get("n").map(String::as_str),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let mut fed: BTreeSet<&str> = BTreeSet::new();
+        if !stop.contains(p.as_str()) {
+            fed.insert(p.as_str());
+        }
+        loop {
+            let before = fed.len();
+            for (_, part) in &inside {
+                if part.name == source.name || !part.pins.values().any(|n| fed.contains(n.as_str()))
+                {
+                    continue;
+                }
+                for net in part.pins.values() {
+                    if !stop.contains(net.as_str()) {
+                        fed.insert(net.as_str());
+                    }
+                }
+            }
+            if fed.len() == before {
+                break;
+            }
+        }
+        let mated = project
+            .scene
+            .mates
+            .iter()
+            .find(|mate| mate.name == *top)
+            .map(|mate| mate.target.text.clone());
         let mut feeds = Vec::new();
         for (pin, net) in &own.pins {
             let Some(net) = net else { continue };
-            if *net == netlist.ground {
+            if !fed.contains(net.as_str()) {
                 continue;
             }
             let mut pins: Vec<String> = Vec::new();
@@ -436,6 +512,8 @@ fn supplies(netlist: &Netlist) -> Vec<Supply> {
             feeds.push(Feed {
                 pin: format!("{top}.{pin}"),
                 net: net.clone(),
+                // The pins it feeds are inside the part it plugs into.
+                into: mated.clone().filter(|_| pins.is_empty()),
                 pins,
             });
         }
@@ -467,7 +545,8 @@ fn supplies(netlist: &Netlist) -> Vec<Supply> {
     found
 }
 
-/// What each part the scene places, and each part inside it, leaves out, once per part.
+/// What each part the scene places, and each part inside it, leaves out, once per part and
+/// per reason the scene gives for not simulating it.
 fn bench(netlist: &Netlist, trees: &BTreeMap<String, Node>) -> Vec<BenchPart> {
     let notes = |part: &str| -> Vec<BenchNote> {
         trees
@@ -493,7 +572,10 @@ fn bench(netlist: &Netlist, trees: &BTreeMap<String, Node>) -> Vec<BenchPart> {
     };
     let mut list: Vec<BenchPart> = Vec::new();
     for instance in &netlist.view.instances {
-        if let Some(row) = list.iter_mut().find(|row| row.part == instance.part) {
+        if let Some(row) = list
+            .iter_mut()
+            .find(|row| row.part == instance.part && row.not_simulated == instance.not_simulated)
+        {
             row.refs.push(instance.name.clone());
             continue;
         }
@@ -501,12 +583,13 @@ fn bench(netlist: &Netlist, trees: &BTreeMap<String, Node>) -> Vec<BenchPart> {
         let mut seen = BTreeSet::from([instance.part.clone()]);
         inner_notes(&instance.children, &notes, &mut seen, &mut inside);
         let own = notes(&instance.part);
-        if own.is_empty() && inside.is_empty() {
+        if own.is_empty() && inside.is_empty() && instance.not_simulated.is_none() {
             continue;
         }
         list.push(BenchPart {
             part: instance.part.clone(),
             refs: vec![instance.name.clone()],
+            not_simulated: instance.not_simulated.clone(),
             notes: own,
             inside,
         });

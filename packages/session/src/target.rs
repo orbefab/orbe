@@ -636,7 +636,7 @@ pub fn resolve(
                 }
             }
         }
-        let reported = one_engine(&path, part, Code::NoReading)
+        let reported = quantity_engine(map, &path, part)
             .map(|engine| reports(&engine))
             .unwrap_or_default();
         return Err(unknown(
@@ -857,7 +857,13 @@ fn offer(
             .map(|name| vec![name.to_string()])
             .unwrap_or_default(),
         Kind::Quantity => {
-            let Ok(engine) = one_engine(path, part, Code::NoReading) else {
+            // The engine part `resolve_kind` reads, so a cable offers the quantities of the
+            // one source inside it.
+            let engine = match map {
+                Some(map) => quantity_engine(map, path, part),
+                None => one_engine(path, part, Code::NoReading),
+            };
+            let Ok(engine) = engine else {
                 return Vec::new();
             };
             let reported = reports(&engine);

@@ -76,6 +76,7 @@ orbe says what it simplified or did not check, where it matters, and never on ev
 
 ## Images and the build sheet (Dec 16 2026)
 - `orbe sheet` writes one Markdown build sheet from the scene. It holds the parts list with buy links, a wiring table, a power summary, the bench checklist and a build-step skeleton. `--only parts|wiring|power|bench|steps` prints one section, and `--json` carries the same facts. The agent completes the steps that depend on the maker's setup, such as the flashing command.
+- The parts list takes a row for each value a part is bought by, the value of each param the part requires, such as a resistor's resistance. A buy link on such a row shows the part at one value, as an example. A supply feeds only the pins its source's `p` net reaches, through the supply's own passives.
 
 ## Catalog versions (Dec 16 2026)
 - A published version never changes. A rebuild starts the catalog again from main. Old versions retire, and an older orbe is told to update.

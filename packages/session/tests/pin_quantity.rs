@@ -355,3 +355,12 @@ fn a_quantity_on_a_cable_reads_the_one_source_inside_it() {
         Ok(target) => panic!("@bat.i resolved: {target:?}"),
     }
 }
+
+/// A typo on a cable names the quantities it reads through the source inside it.
+#[test]
+fn a_typo_on_a_cable_names_its_quantities() {
+    assert_eq!(
+        hint("nano-button-led", "@usb.foo"),
+        "pins: DM, DP, GND, ID, VBUS; parts: host; quantities: i, v, p"
+    );
+}

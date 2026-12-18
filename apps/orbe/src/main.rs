@@ -543,20 +543,21 @@ pub(crate) fn flag_words<'a>(name: &str, args: &'a [String]) -> impl Iterator<It
 }
 
 /// The flags that take the next word as their value, so that word is never the command name.
-const VALUED: [&str; 6] = [
+const VALUED: [&str; 7] = [
     "--session",
     "-C",
     "--timeout",
     "--until",
     "--step-timeout",
     "--out",
+    "--only",
 ];
 
 /// A flag before the command name, as in `orbe --json open`, moves next to that name.
 /// Only a word that starts with `-` is skipped on the way to the command, plus the word
-/// after `--session`, `-C`, `--timeout`, `--until` or `--step-timeout`. Any other word stays
-/// where it was,
-/// and clap reports it. A repeat of a flag a clap command takes once is left out.
+/// after `--session`, `-C`, `--timeout`, `--until`, `--step-timeout`, `--out` or `--only`. Any
+/// other word stays where it was, and clap reports it. A repeat of a flag a clap command takes
+/// once is left out.
 /// The flags land before a `--` on a clap command, and right after a live command's name, before
 /// any word it reads as text. `--help` and `--version`, and their short forms, stay in front.
 /// `None` when the words already start with the command, hold no command after those flags,

@@ -48,6 +48,39 @@ fn data(block: &str, extra: &[&str]) -> Value {
     value["data"].clone()
 }
 
+/// A Block named `name` with `scene` as its scene, beside a copy of this repo's catalog, as a
+/// Block in this repo reads it. It has no `build/`, so its firmware is not built.
+fn block_in_catalog(name: &str, scene: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    common::link_parts(dir.path());
+    let block = dir.path().join("blocks").join(name);
+    std::fs::create_dir_all(&block).unwrap();
+    std::fs::write(
+        block.join("block.jsonc"),
+        format!(
+            "{{ \"format\": 1, \"block\": \"{name}\", \"version\": \"0.1.0\", \"title\": \"A test\", \"summary\": \"A test.\", \"license\": \"MIT\" }}\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(block.join("scene.jsonc"), scene).unwrap();
+    dir
+}
+
+/// `orbe sheet --json` with `extra`, run in the Block `name` of `dir`.
+fn data_in(dir: &Path, name: &str, extra: &[&str]) -> Value {
+    let mut args = vec!["sheet", "--json"];
+    args.extend_from_slice(extra);
+    let run = orbe_with(&dir.join("blocks").join(name), &args, None);
+    assert_eq!(run.code, 0, "{name}: {}{}", run.stdout, run.stderr);
+    let value: Value = serde_json::from_str(&run.stdout).unwrap();
+    assert_eq!(value["ok"], true, "{name}: {value}");
+    value["data"].clone()
+}
+
+fn bme280_scene() -> String {
+    std::fs::read_to_string(common::repo().join(scene("devkitc-bme280"))).unwrap()
+}
+
 fn strs(value: &Value) -> Vec<&str> {
     value
         .as_array()
@@ -322,4 +355,206 @@ fn every_block_has_a_sheet() {
         "{}",
         run.stdout
     );
+}
+
+/// A source feeds its `p` net. A cable's data pins and a battery's negative feed nothing,
+/// even where they reach another part's pins.
+#[test]
+fn a_supply_feeds_only_the_net_its_source_feeds() {
+    // In the DevKitC-1's native USB socket, the cable's DM and DP reach GPIO19 and GPIO20.
+    let dir = block_in_catalog("j4usb", &bme280_scene().replace("board.j2", "board.j4"));
+    let data = data_in(dir.path(), "j4usb", &["--only", "power"]);
+    let feeds = data["power"]["supplies"][0]["feeds"].as_array().unwrap();
+    assert_eq!(feeds.len(), 1, "{feeds:?}");
+    assert_eq!(feeds[0]["pin"], "usb.VBUS");
+    assert_eq!(strs(&feeds[0]["pins"]), ["board.5V"]);
+
+    // Two batteries in series: the upper one's negative sits on the lower one's positive.
+    let scene = r#"{
+  "format": 1,
+  "parts": {
+    "bat1": { "type": "battery-9v" },
+    "bat2": { "type": "battery-9v" },
+    "r1": { "type": "resistor-axial", "resistance": "1k" },
+  },
+  "ground": "bat1.neg",
+  "wires": [["bat1.pos", "bat2.neg"], ["bat2.pos", "r1.a"], ["r1.b", "bat1.neg"]],
+}
+"#;
+    let dir = block_in_catalog("series", scene);
+    let data = data_in(dir.path(), "series", &["--only", "power"]);
+    let supplies = data["power"]["supplies"].as_array().unwrap();
+    let feeds = |name: &str| -> Vec<(String, Vec<String>)> {
+        let supply = supplies.iter().find(|s| s["ref"] == name).unwrap();
+        supply["feeds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| {
+                let pins = strs(&f["pins"]).iter().map(|p| p.to_string()).collect();
+                (f["pin"].as_str().unwrap().to_string(), pins)
+            })
+            .collect()
+    };
+    assert_eq!(
+        feeds("bat1"),
+        [("bat1.pos".to_string(), vec!["bat2.neg".to_string()])]
+    );
+    assert_eq!(
+        feeds("bat2"),
+        [("bat2.pos".to_string(), vec!["r1.a".to_string()])]
+    );
+}
+
+/// A part bought by a value, such as a resistor, takes a row for each value the scene writes,
+/// and its link shows one value as an example.
+#[test]
+fn a_part_with_values_takes_a_row_for_each_value() {
+    let comparator = data("nano-light-comparator", &["--only", "parts"]);
+    let rows: Vec<&Value> = comparator["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["part"] == "resistor-axial")
+        .collect();
+    let each: Vec<(Vec<&str>, f64)> = rows
+        .iter()
+        .map(|row| {
+            assert_eq!(row["buy_example"], true, "{row}");
+            assert_eq!(row["values"][0]["name"], "resistance", "{row}");
+            assert_eq!(row["values"][0]["unit"], "ohm", "{row}");
+            (
+                strs(&row["refs"]),
+                row["values"][0]["amount"].as_f64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        each,
+        [
+            (vec!["rbot"], 2200.0),
+            (vec!["rset"], 4700.0),
+            (vec!["rhys"], 68000.0),
+            (vec!["rled"], 220.0)
+        ]
+    );
+    let board = comparator["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["part"] == "nano-board")
+        .unwrap();
+    assert!(
+        board.get("values").is_none() && board.get("buy_example").is_none(),
+        "{board}"
+    );
+
+    let run = orbe(&["sheet", &scene("nano-light-comparator"), "--only", "parts"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let text = &run.stdout;
+    assert!(
+        text.contains("| Qty | Part | Value | In the scene | Buy |"),
+        "{text}"
+    );
+    assert!(
+        text.contains("| 1 | Resistor, 1/4 W axial (`resistor-axial`) | 2.2 kohm | `rbot` | [DigiKey](https://www.digikey.com/en/products/detail/yageo/CFR-25JB-52-220R/1295), an example value, checked 2026-11-08 |"),
+        "{text}"
+    );
+    assert!(
+        text.contains("| 1 | Trimmer potentiometer, 1/4 inch square (3362P) (`trimmer-3362p`) | 10 kohm | `trim` |"),
+        "{text}"
+    );
+    assert!(
+        text.contains("| 1 | Nano (CH340 clone) (`nano-board`) |  | `nano` |"),
+        "{text}"
+    );
+    assert!(
+        text.contains("as an example, so order the value in the row."),
+        "{text}"
+    );
+
+    // Two parts at one value share a row.
+    let battery = data("nano-9v-regulator", &["--only", "parts"]);
+    let rows: Vec<(Vec<&str>, f64)> = battery["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["part"].as_str().unwrap().starts_with("resistor-"))
+        .map(|p| (strs(&p["refs"]), p["values"][0]["amount"].as_f64().unwrap()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (vec!["r_led"], 470.0),
+            (vec!["r_top", "r_bot"], 10000.0),
+            (vec!["r_load"], 25.0)
+        ]
+    );
+}
+
+/// `--json` names the socket a cable plugs into, as the text does.
+#[test]
+fn json_names_the_socket_a_cable_feeds() {
+    let nano = data("nano-button-led", &["--only", "power"]);
+    let feed = &nano["power"]["supplies"][0]["feeds"][0];
+    assert_eq!(feed["pin"], "usb.VBUS");
+    assert_eq!(feed["into"], "nano.usb", "{feed}");
+    assert!(strs(&feed["pins"]).is_empty(), "{feed}");
+
+    // A feed that reaches a scene pin names that pin and no socket.
+    let devkitc = data("devkitc-bme280", &["--only", "power"]);
+    let feed = &devkitc["power"]["supplies"][0]["feeds"][0];
+    assert!(feed.get("into").is_none(), "{feed}");
+}
+
+#[test]
+fn only_may_come_before_the_command() {
+    let run = orbe(&["--only", "wiring", "sheet", &scene("devkitc-bme280")]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(run.stdout.starts_with("## Wiring\n"), "{}", run.stdout);
+}
+
+/// A part the scene keeps for drawing only goes on the bench list with the scene's reason.
+#[test]
+fn the_bench_lists_a_part_the_scene_does_not_simulate() {
+    let run = orbe(&["sheet", &scene("nano-button-led"), "--only", "bench"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.contains("### `header`, Pin header, 1 x 3, 2.54 mm\n\n- the whole part: The scene keeps it for drawing only, and orbe simulates none of it. Nothing in the circuit is wired to it.\n"),
+        "{}",
+        run.stdout
+    );
+    let data = data("nano-button-led", &["--only", "bench"]);
+    let header = data["bench"]["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["part"] == "pin-header-1x3")
+        .unwrap_or_else(|| panic!("{data}"));
+    assert_eq!(strs(&header["refs"]), ["header"]);
+    assert_eq!(
+        header["not_simulated"],
+        "Nothing in the circuit is wired to it."
+    );
+}
+
+/// The note on firmware not built yet goes only with a section whose text it changes.
+#[test]
+fn the_unbuilt_firmware_note_goes_only_with_the_bench() {
+    let dir = block_in_catalog("unbuilt", &bme280_scene());
+    let block = dir.path().join("blocks/unbuilt");
+    let note = "The firmware is not built yet";
+    for section in ["parts", "wiring", "power", "steps"] {
+        let run = orbe_with(&block, &["sheet", "--only", section], None);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert!(!run.stdout.contains(note), "{section}: {}", run.stdout);
+        let data = data_in(dir.path(), "unbuilt", &["--only", section]);
+        assert!(data.get("unbuilt").is_none(), "{section}: {data}");
+    }
+    let run = orbe_with(&block, &["sheet", "--only", "bench"], None);
+    assert!(run.stdout.starts_with(note), "{}", run.stdout);
+    let data = data_in(dir.path(), "unbuilt", &["--only", "bench"]);
+    assert_eq!(data["unbuilt"][0]["code"], "firmware_missing", "{data}");
+    let run = orbe_with(&block, &["sheet"], None);
+    assert!(run.stdout.contains(note), "{}", run.stdout);
 }

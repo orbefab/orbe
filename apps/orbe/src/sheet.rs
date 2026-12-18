@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use clap::ValueEnum;
-use orbe_scene::{Code, Diagnostic, Files, Place, Sheet};
+use orbe_scene::{Code, Diagnostic, Files, Place, Sheet, WrittenValue};
 use serde_json::{Value, json};
 
 /// A section of the sheet, in the order the whole sheet prints them.
@@ -30,6 +30,17 @@ const SECTIONS: [Section; 5] = [
 ];
 
 impl Section {
+    /// The section reads the warnings `orbe lint` gives the scene, which leave out those that
+    /// read the chips while the firmware is not built: the bench list, and the power section
+    /// of a scene with no supply of its own, which says whether lint warns of it.
+    fn reads_warnings(self, sheet: &Sheet) -> bool {
+        match self {
+            Section::Bench => true,
+            Section::Power => sheet.supplies.is_empty(),
+            Section::Parts | Section::Wiring | Section::Steps => false,
+        }
+    }
+
     fn key(self) -> &'static str {
         match self {
             Section::Parts => "parts",
@@ -50,10 +61,15 @@ pub(crate) fn sheet(scene: &Path, only: Option<Section>, json: bool) -> ExitCode
         Err(errors) => return crate::invalid(scene, errors, json),
     };
     let warnings = crate::placed(scene, sheet.warnings.clone());
-    let unbuilt = crate::built_hints(scene, sheet.unbuilt.clone());
     let sections: Vec<Section> = match only {
         Some(section) => vec![section],
         None => SECTIONS.to_vec(),
+    };
+    // The note on firmware not built yet goes only with a section it changes.
+    let unbuilt = if sections.iter().any(|s| s.reads_warnings(&sheet)) {
+        crate::built_hints(scene, sheet.unbuilt.clone())
+    } else {
+        Vec::new()
     };
     if json {
         let mut data = json!({ "scene": scene.display().to_string() });
@@ -168,30 +184,71 @@ fn section_text(text: &mut String, section: Section, sheet: &Sheet, warnings: &[
     }
 }
 
+/// A value a part is bought by, such as `2.2 kohm`. A part bought by several values names each.
+fn value_text(values: &[WrittenValue]) -> String {
+    let one = |value: &WrittenValue| -> String {
+        if let (Some(amount), Some(unit)) = (value.amount, value.unit.as_deref()) {
+            orbe_scene::si_amount(amount, unit)
+        } else if let Some(text) = &value.text {
+            text.clone()
+        } else if let Some(flag) = value.flag {
+            flag.to_string()
+        } else {
+            value.file.clone().unwrap_or_default()
+        }
+    };
+    match values {
+        [only] => cell(&one(only)),
+        many => many
+            .iter()
+            .map(|value| format!("{} {}", value.name, cell(&one(value))))
+            .collect::<Vec<_>>()
+            .join(", "),
+    }
+}
+
 fn parts_text(text: &mut String, sheet: &Sheet) {
     let _ = writeln!(text, "## Parts\n");
-    let _ = writeln!(text, "| Qty | Part | In the scene | Buy |");
-    let _ = writeln!(text, "| ---: | --- | --- | --- |");
+    let _ = writeln!(text, "| Qty | Part | Value | In the scene | Buy |");
+    let _ = writeln!(text, "| ---: | --- | --- | --- | --- |");
     let mut unlinked = 0;
+    let mut unlinked_ids: Vec<&str> = Vec::new();
     for part in &sheet.parts {
         let title = match &part.title {
             Some(title) => format!("{} (`{}`)", cell(title), part.part),
             None => format!("`{}`", part.part),
         };
+        let example = if part.buy_example {
+            ", an example value"
+        } else {
+            ""
+        };
         let buy = if part.buy.is_empty() {
-            unlinked += 1;
+            // A part at several values takes several rows and counts once.
+            if !unlinked_ids.contains(&part.part.as_str()) {
+                unlinked_ids.push(&part.part);
+                unlinked += 1;
+            }
             "no link yet".to_string()
         } else {
             part.buy
                 .iter()
-                .map(|b| format!("[{}]({}), checked {}", cell(&b.seller), b.url, b.checked))
+                .map(|b| {
+                    format!(
+                        "[{}]({}){example}, checked {}",
+                        cell(&b.seller),
+                        b.url,
+                        b.checked
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join("; ")
         };
         let _ = writeln!(
             text,
-            "| {} | {title} | {} | {buy} |",
+            "| {} | {title} | {} | {} | {buy} |",
             part.refs.len(),
+            value_text(&part.values),
             refs(&part.refs)
         );
     }
@@ -200,6 +257,12 @@ fn parts_text(text: &mut String, sheet: &Sheet) {
         text,
         "Each part inside a board or a module comes with it. A link was a seller's page on the day it was checked; check the stock and the part number before you order."
     );
+    if sheet.parts.iter().any(|part| part.buy_example) {
+        let _ = writeln!(
+            text,
+            "A part with a value takes a row for each value the scene writes. Its link shows the part at one value, as an example, so order the value in the row."
+        );
+    }
     if unlinked > 0 {
         let has = if unlinked == 1 {
             "part has"
@@ -269,19 +332,11 @@ fn power_text(text: &mut String, sheet: &Sheet, warnings: &[Diagnostic]) {
         let title = titles
             .get(supply.part.as_str())
             .map_or_else(|| supply.part.clone(), |t| cell(t));
-        let mated = sheet
-            .placed
-            .iter()
-            .find(|p| p.r#ref == supply.r#ref)
-            .and_then(|p| match &p.at {
-                Place::Mate { into } => Some(into),
-                _ => None,
-            });
         let feeds = supply
             .feeds
             .iter()
             .map(|feed| {
-                if let (true, Some(into)) = (feed.pins.is_empty(), mated) {
+                if let Some(into) = &feed.into {
                     // The pins it feeds are inside the board it plugs into.
                     format!("`{}` into `{into}`", feed.pin)
                 } else if feed.pins.is_empty() {
@@ -351,6 +406,13 @@ fn bench_text(text: &mut String, sheet: &Sheet, warnings: &[Diagnostic]) {
             .get(part.part.as_str())
             .map_or_else(String::new, |t| format!(", {}", cell(t)));
         let _ = writeln!(text, "### {}{title}\n", refs(&part.refs));
+        if let Some(why) = &part.not_simulated {
+            let _ = writeln!(
+                text,
+                "- the whole part: The scene keeps it for drawing only, and orbe simulates none of it. {}",
+                why.replace('\n', " ")
+            );
+        }
         for note in &part.notes {
             // A note that names its pins already needs no list after it.
             let pins = if note.pins.iter().all(|pin| note.what.contains(pin.as_str())) {
