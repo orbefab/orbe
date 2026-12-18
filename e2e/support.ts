@@ -347,7 +347,7 @@ export function waitGlow(page: Page, above: boolean, ref = "@led1"): Promise<unk
 export interface OrbeEnvelope {
   ok: boolean;
   state?: string;
-  t_ps?: number;
+  t_ms?: number;
   error?: { code?: string; message?: string; hint?: string };
   data?: { url?: string; value?: { i: number; on: boolean; [key: string]: unknown }; parts?: { id: string }[] };
 }

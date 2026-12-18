@@ -15,7 +15,9 @@ use super::{Key, Open, Outcome, fail, failed, key, level, read_probe, t};
 use crate::command::Step;
 use crate::condition::Condition;
 use crate::duration::Duration;
-use crate::reply::{Change, Check, Code, Data, Error, Got, LedRead, Level, Light, Met, Stepped};
+use crate::reply::{
+    Change, Check, Code, Data, EdgeCount, Error, Got, LedRead, Level, Light, Met, Stepped,
+};
 use crate::target::Ref;
 
 /// What `play` held, then what the step returned. A step that did not run has no list of
@@ -26,6 +28,8 @@ fn held_then(mut held: Stepped, data: Data) -> Data {
     };
     held.more += own.more;
     held.changes.append(&mut own.changes);
+    keep_edges(&mut held, own.edges, own.edges_more);
+    add_counts(&mut held.edge_counts, &own.edge_counts);
     held.leds = own.leds;
     held.met = own.met;
     held.check = own.check;
@@ -38,11 +42,38 @@ fn listable(d: &EngineDiagnostic) -> bool {
     d.at().is_some() && !matches!(d, EngineDiagnostic::RatingSupplyLow(_))
 }
 
+/// Adds `edges` to `stepped`'s, up to [`EDGES`], and counts the rest.
+fn keep_edges(stepped: &mut Stepped, mut edges: Vec<Change>, more: usize) {
+    let room = EDGES.saturating_sub(stepped.edges.len());
+    if edges.len() > room {
+        stepped.edges_more += edges.len() - room;
+        edges.truncate(room);
+    }
+    stepped.edges_more += more;
+    stepped.edges.append(&mut edges);
+}
+
+/// Adds `more` to `counts`, pin by pin.
+fn add_counts(counts: &mut Vec<EdgeCount>, more: &[EdgeCount]) {
+    for edge in more {
+        match counts.iter_mut().find(|c| c.pin == edge.pin) {
+            Some(count) => {
+                count.count += edge.count;
+                count.level = edge.level;
+            }
+            None => counts.push(edge.clone()),
+        }
+    }
+}
+
 /// `step` advances in slices this long, so `--until` and a caller see each one.
 /// LED samples and state holds run on [`light::SAMPLE_GRID`], independent of slice boundaries.
 const SLICE: Duration = Duration::from_ms(1);
-/// The most changes one `step` lists.
-pub const CHANGES: usize = 20;
+/// The most events one `step` lists: serial, LEDs, warnings and the network. A step never
+/// cuts them below this, which only keeps a reply inside what a session sends.
+pub const EVENTS: usize = 10_000;
+/// The most raw pin edges one `step` keeps for `--edges`. Every edge is counted.
+pub const EDGES: usize = 2_000;
 
 /// Where a running step stands after a slice, for a caller that shows frames or stops it.
 pub struct Progress<'a> {
@@ -345,7 +376,7 @@ impl Open {
                 ) else {
                     continue;
                 };
-                if stepped.changes.len() < CHANGES {
+                if stepped.changes.len() < EVENTS {
                     stepped.changes.push(Change::Diagnostic {
                         by_ps: d.at().map_or(probe.at().as_ps(), Time::as_ps),
                         diagnostic: self.diagnostic(d),
@@ -442,9 +473,26 @@ impl Open {
         drop(probe);
         let mut changes = Vec::new();
         let mut more = 0;
+        let mut edges = Vec::new();
+        let mut edges_more = 0;
+        let mut counts: Vec<EdgeCount> = Vec::new();
         let mut list = |found: Vec<Change>| {
             for change in found {
-                if changes.len() < CHANGES {
+                if let Change::Edge { pin, level, .. } = &change {
+                    add_counts(
+                        &mut counts,
+                        &[EdgeCount {
+                            pin: pin.clone(),
+                            count: 1,
+                            level: *level,
+                        }],
+                    );
+                    if edges.len() < EDGES {
+                        edges.push(change);
+                    } else {
+                        edges_more += 1;
+                    }
+                } else if changes.len() < EVENTS {
                     changes.push(change);
                 } else {
                     more += 1;
@@ -548,6 +596,9 @@ impl Open {
             met,
             changes,
             more,
+            edges,
+            edges_more,
+            edge_counts: counts,
             check,
             leds,
         });
@@ -589,19 +640,22 @@ impl Open {
         }
     }
 
-    /// Keeps what one `play` tick ran, after the changes already held, up to [`CHANGES`].
+    /// Keeps what one `play` tick ran, after the changes already held, up to [`EVENTS`]
+    /// events and [`EDGES`] edges.
     pub(super) fn hold(&mut self, mut stepped: Stepped) {
         let Some(held) = self.unlisted.as_mut() else {
             self.unlisted = Some(stepped);
             return;
         };
-        let room = CHANGES.saturating_sub(held.changes.len());
+        let room = EVENTS.saturating_sub(held.changes.len());
         if stepped.changes.len() > room {
             held.more += stepped.changes.len() - room;
             stepped.changes.truncate(room);
         }
         held.more += stepped.more;
         held.changes.append(&mut stepped.changes);
+        keep_edges(held, stepped.edges, stepped.edges_more);
+        add_counts(&mut held.edge_counts, &stepped.edge_counts);
         held.leds = stepped.leds;
     }
 
@@ -616,11 +670,18 @@ impl Open {
             self.tone.note_edges(edges, now.as_ps());
             let base = u64::from(self.edges);
             let listed = (u64::from(self.listed) - base) as usize;
+            // Two chips' pins on one net make the same edge on the same scene pin. It lists once.
+            let mut made: BTreeSet<(u64, &str, bool)> = BTreeSet::new();
             for edge in &edges[listed..] {
+                let pin = self.signal_pins[edge.signal].as_str();
+                let level = level(edge.level);
+                if !made.insert((edge.at.as_ps(), pin, level == Level::High)) {
+                    continue;
+                }
                 slice.changes.push(Change::Edge {
                     at_ps: edge.at.as_ps(),
-                    pin: self.signal_pins[edge.signal].clone(),
-                    level: level(edge.level),
+                    pin: pin.to_string(),
+                    level,
                 });
             }
             let read = if ended {

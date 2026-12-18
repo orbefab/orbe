@@ -100,10 +100,10 @@ fn each_led_in_the_chain_reads_its_own_latched_colour() {
         assert!(colors.latched_ps.is_some());
     }
     let json = run(&mut live, "get @led2.color").json();
-    let latched = json["data"]["value"]["latched_ps"].as_u64().unwrap();
+    let latched = json["data"]["value"]["latched_ms"].as_f64().unwrap();
     assert_eq!(
         json["data"]["value"],
-        json!({ "r": 17, "g": 1, "b": 33, "latched_ps": latched })
+        json!({ "r": 17, "g": 1, "b": 33, "latched_ms": latched })
     );
     assert_eq!(json["data"]["kind"], "color");
 }
@@ -313,8 +313,8 @@ fn power_loss_clears_latch_time_until_a_new_frame_latches() {
         "{}",
         powered.text()
     );
-    let first_latched = powered.json()["data"]["value"]["latched_ps"]
-        .as_u64()
+    let first_latched = powered.json()["data"]["value"]["latched_ms"]
+        .as_f64()
         .unwrap();
 
     // Open the supply switch: the rail drops and the pixel must read as never latched since then.
@@ -322,7 +322,7 @@ fn power_loss_clears_latch_time_until_a_new_frame_latches() {
     assert!(run(&mut live, "step 5ms").ok());
     let dropped = run(&mut live, "get @stick.px1.color");
     assert_eq!(dropped.text(), "stick.px1.color rgb(0,0,0) not latched yet");
-    assert_eq!(dropped.json()["data"]["value"]["latched_ps"], json!(null));
+    assert_eq!(dropped.json()["data"]["value"]["latched_ms"], json!(null));
 
     // Close the switch again without a new frame: still not latched yet.
     assert!(run(&mut live, "press @sw").ok());
@@ -332,7 +332,7 @@ fn power_loss_clears_latch_time_until_a_new_frame_latches() {
         repowered.text(),
         "stick.px1.color rgb(0,0,0) not latched yet"
     );
-    assert_eq!(repowered.json()["data"]["value"]["latched_ps"], json!(null));
+    assert_eq!(repowered.json()["data"]["value"]["latched_ms"], json!(null));
 
     // Reset the Nano so the sketch sends a fresh frame after power returned. After a reset from
     // the pin Optiboot flashes L and waits for its 1 s watchdog, so the sketch starts again
@@ -349,8 +349,8 @@ fn power_loss_clears_latch_time_until_a_new_frame_latches() {
         "{}",
         recovered.text()
     );
-    let second_latched = recovered.json()["data"]["value"]["latched_ps"]
-        .as_u64()
+    let second_latched = recovered.json()["data"]["value"]["latched_ms"]
+        .as_f64()
         .unwrap();
     assert!(
         second_latched > first_latched,
@@ -380,7 +380,7 @@ fn rainbow_on_nano_3v3_sags_resets_pixels_and_warns_regulator_current_limit() {
         "{snapshot_text}"
     );
     assert!(
-        snapshot_text.contains("#nano__usb_serial__rail.pin.out (nano.3V3)"),
+        snapshot_text.contains("nano.3V3 regulator output"),
         "{snapshot_text}"
     );
     assert!(

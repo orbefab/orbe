@@ -62,6 +62,20 @@ impl Report {
         self.scenes.last().map(String::as_str)
     }
 
+    /// Each warning the test's lines raised, in order, one line for a warning shared by
+    /// several copies of a part. A failed line's own reply already prints its warnings, so
+    /// they are left out.
+    pub fn warnings(&self) -> Vec<String> {
+        let failed = self.failure().map(|line| line.number);
+        let all: Vec<&crate::reply::Diagnostic> = self
+            .lines
+            .iter()
+            .filter(|line| Some(line.number) != failed)
+            .flat_map(|line| line.reply.warnings())
+            .collect();
+        crate::reply::grouped(&all).into_iter().flatten().collect()
+    }
+
     pub fn failure(&self) -> Option<&Line> {
         self.lines.last().filter(|line| !line.reply.ok())
     }
@@ -239,6 +253,8 @@ fn ahead(lines: &[Result<Option<Command>, String>], now_ps: u64) -> Vec<(Command
             )) => planned.push((command.clone(), Simulated::from_ps(at))),
             Ok(Some(
                 Command::Get(_)
+                | Command::GetPixels(_)
+                | Command::GetSerial
                 | Command::GetWorld(_)
                 | Command::GetNetwork { .. }
                 | Command::SetNetwork { .. }

@@ -194,7 +194,7 @@ TLS to the registry's host is the trust root, and the index is not signed. The i
 
 ### Part formats
 
-A `format` names the shape of a file. This orbe reads part formats 1 to 13 and scene formats 1 to 4. Within each list every number names the same shape, the one this page and [decisions.md](decisions.md) describe. Before a format named shape only, it rose with each new key, so files from then carry any of those numbers, and orbe reads them alike. A new part file says 13, and a new scene says 4.
+A `format` names the shape of a file. This orbe reads part formats 1 to 14 and scene formats 1 to 4. Within each list every number names the same shape, the one this page and [decisions.md](decisions.md) describe. Before a format named shape only, it rose with each new key, so files from then carry any of those numbers, and orbe reads them alike. A new part file says 14, and a new scene says 4.
 
 A format rises only when a file's shape changes in a way an older orbe cannot skip, such as a key whose type changes or an object built another way. A new engine kind, key or unit keeps the format. Publishing works out which orbe a record needs from the kinds, keys and units it uses, as [Versions](#versions) says.
 

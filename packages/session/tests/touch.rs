@@ -193,15 +193,15 @@ fn a_page_learns_which_controller_the_glass_takes_and_presses_it_by_point() {
     assert!(reply.ok(), "{}", reply.text());
     assert_eq!(
         message["reply"]["data"],
-        json!({ "ref": "@tp", "x": 180, "y": 90, "down": true, "landed_ps": 1 })
+        json!({ "ref": "@tp", "x": 180, "y": 90, "down": true, "landed_ms": 1e-9 })
     );
     let (reply, message) =
         viewer::answer(&mut live, r#"{"id": 6, "cmd": "release", "ref": "@tp"}"#);
     assert!(reply.ok(), "{}", reply.text());
     assert_eq!(message["reply"]["data"]["down"], false);
     assert_eq!(
-        message["reply"]["data"]["landed_ps"],
-        1 + TOUCH_REPORT.as_ps()
+        message["reply"]["data"]["landed_ms"],
+        orbe_session::ms_value(1 + TOUCH_REPORT.as_ps())
     );
 }
 
@@ -229,7 +229,10 @@ fn a_round_glass_shows_the_rows_get_prints_for_it() {
     let line = |text: &str| Command::parse(text, root).unwrap().unwrap();
     assert!(live.run(&line("open")).ok());
     assert!(live.run(&line("step 10ms")).ok());
-    let got = live.run(&line("get @lcd")).text();
+    let got = live.run(&line("get @lcd")).text_with(&orbe_session::Show {
+        edges: None,
+        art: true,
+    });
     let rows: Vec<&str> = got.lines().skip(1).collect();
     assert_eq!(rows.len(), 360);
     assert!(rows[0].ends_with(' ') && rows[180].contains('.'), "{got}");

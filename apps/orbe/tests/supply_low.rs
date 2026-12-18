@@ -729,7 +729,7 @@ fn atmega328p_operating_point_uses_reset_current() {
         .find(|d| d["code"] == "rating.supply_low")
         .unwrap();
     let snap_v = snap_diag["data"]["voltage"].as_f64().unwrap();
-    let snap_over = snap_diag["data"]["over_ps"].as_u64().unwrap();
+    let snap_over = live::ps(&snap_diag["data"]["over_ms"]);
     assert!((open_v - 3.566).abs() < 0.05, "open_v={open_v}");
     assert!((snap_v - 3.566).abs() < 0.05, "snap_v={snap_v}");
     assert!(
@@ -811,7 +811,7 @@ fn sk6812_warns_below_3v7_and_devkitc_accepts_only_its_onboard_led() {
     .unwrap();
     fs::write(
         devkit.path().join("tests/button.test"),
-        "open\nstep 20ms\nsnapshot\nexpect diagnostics contains \"#ext.pin.VCC\"\n",
+        "open\nstep 20ms\nsnapshot\nexpect diagnostics contains \"ext.VDD supply drops\"\n",
     )
     .unwrap();
     let run = orbe(devkit.path(), &["test", "-v"]);
@@ -968,7 +968,7 @@ fn supply_low_tracks_most_recent_held_level_exact_duration_and_step_snapshot_par
         assert_eq!(snaps.len(), expected.len());
         for (diag, (want_v, want_over)) in snaps.iter().zip(expected) {
             let v = diag["data"]["voltage"].as_f64().unwrap();
-            let over = diag["data"]["over_ps"].as_u64().unwrap();
+            let over = live::ps(&diag["data"]["over_ms"]);
             assert!((v - want_v).abs() < 1e-6, "got {v}, want {want_v}: {diag}");
             assert_eq!(over, want_over, "{diag}");
         }
@@ -1055,9 +1055,13 @@ fn supply_low_tracks_most_recent_held_level_exact_duration_and_step_snapshot_par
                 .iter()
                 .find(|c| c["diagnostic"]["code"] == "chip.supply_cycling")
                 .unwrap_or_else(|| panic!("{tag}: {last}"));
-            assert_eq!(cycling["diagnostic"]["t_ps"].as_u64(), Some(at), "{tag}");
             assert_eq!(
-                cycling["diagnostic"]["data"]["period_ps"].as_u64(),
+                Some(live::ps(&cycling["diagnostic"]["t_ms"])),
+                Some(at),
+                "{tag}"
+            );
+            assert_eq!(
+                Some(live::ps(&cycling["diagnostic"]["data"]["period_ms"])),
                 Some(period_ns * 1_000),
                 "{tag}"
             );
@@ -1075,7 +1079,7 @@ fn supply_low_tracks_most_recent_held_level_exact_duration_and_step_snapshot_par
         let snap_diag = supply_diag(replies.iter().find(|r| r["command"] == "snapshot").unwrap());
         assert_eq!(step_diag, snap_diag, "{tag}: step vs snapshot mismatch");
         assert_eq!(
-            snap_diag["data"]["over_ps"].as_u64(),
+            Some(live::ps(&snap_diag["data"]["over_ms"])),
             Some(want_over_ps),
             "{tag}: {snap_diag}"
         );
@@ -1114,9 +1118,12 @@ fn supply_low_tracks_most_recent_held_level_exact_duration_and_step_snapshot_par
             .filter(|r| r["command"] == "snapshot")
             .map(supply_diag)
             .collect();
-        assert_eq!(snaps[0]["data"]["over_ps"].as_u64(), Some(0));
-        assert_eq!(snaps[1]["data"]["over_ps"].as_u64(), Some(ps(4, 0)));
-        assert_eq!(snaps[2]["data"]["over_ps"].as_u64(), Some(ps(10, 0)));
+        assert_eq!(Some(live::ps(&snaps[0]["data"]["over_ms"])), Some(0));
+        assert_eq!(Some(live::ps(&snaps[1]["data"]["over_ms"])), Some(ps(4, 0)));
+        assert_eq!(
+            Some(live::ps(&snaps[2]["data"]["over_ms"])),
+            Some(ps(10, 0))
+        );
     }
 }
 
@@ -1278,12 +1285,18 @@ fn open_supply_low_episodes_report_on_step_and_pause() {
             steps[0], snaps[0],
             "5 ms mid-sag step should match snapshot"
         );
-        assert_eq!(steps[0][0]["data"]["over_ps"].as_u64(), Some(ps(3, 0)));
+        assert_eq!(
+            Some(live::ps(&steps[0][0]["data"]["over_ms"])),
+            Some(ps(3, 0))
+        );
         assert_eq!(
             steps[1], snaps[1],
             "10 ms recovery step should match snapshot"
         );
-        assert_eq!(steps[1][0]["data"]["over_ps"].as_u64(), Some(ps(6, 0)));
+        assert_eq!(
+            Some(live::ps(&steps[1][0]["data"]["over_ms"])),
+            Some(ps(6, 0))
+        );
     }
 
     // 3. Flat 2.0 V rail (`dc-2v`): `open` reports it once; later steps stay quiet while
@@ -1424,7 +1437,10 @@ fn open_supply_low_episodes_report_on_step_and_pause() {
     );
     assert_eq!(pause_mid.len(), 1);
     assert_eq!(pause_mid, snap_mid, "pause mid-sag should match snapshot");
-    assert_eq!(pause_mid[0]["data"]["over_ps"].as_u64(), Some(ps(15, 0)));
+    assert_eq!(
+        Some(live::ps(&pause_mid[0]["data"]["over_ms"])),
+        Some(ps(15, 0))
+    );
 
     // Pause after recovery spanning multiple ticks: one deduplicated entry matching snapshot.
     let (pause_stair, snap_stair) = run_play_pause(
@@ -1446,7 +1462,10 @@ fn open_supply_low_episodes_report_on_step_and_pause() {
         pause_stair, snap_stair,
         "pause after recovery should match snapshot"
     );
-    assert_eq!(pause_stair[0]["data"]["over_ps"].as_u64(), Some(ps(15, 0)));
+    assert_eq!(
+        Some(live::ps(&pause_stair[0]["data"]["over_ms"])),
+        Some(ps(15, 0))
+    );
 
     // Clean power-up spanning two ticks (tick 1 stops mid-staircase, tick 2 finishes at 5 V):
     // pause drops the transient open-episode warning and matches the clean snapshot.
@@ -1489,7 +1508,7 @@ fn supply_found(reply: &Value, field: &str) -> Vec<Value> {
 fn over_ps(found: &[Value]) -> Vec<u64> {
     found
         .iter()
-        .map(|d| d["data"]["over_ps"].as_u64().unwrap())
+        .map(|d| live::ps(&d["data"]["over_ms"]))
         .collect()
 }
 

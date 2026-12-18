@@ -5,9 +5,9 @@
 // specification's. S1 to S13 and CMOD1/S14 sense the panel's electrodes, which the simulation
 // replaces with the touches a session sends.
 {
-  "format": 7,
+  "format": 14,
   "part": "cst816s-qfn20",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "CST816S touch controller, QFN-20",
   "summary": "Hynitron CST816S capacitive touch controller in a 3 x 3 mm QFN-20, an I2C target at 0x15. IRQ pulses low on each touch; RST is active low.",
   "tags": ["touch", "touchscreen", "cst816", "cst816s", "i2c", "qfn"],
@@ -26,7 +26,7 @@
     "kind": "cst816",
     "pins": { "VCC": "VDDA", "GND": "GND", "SCL": "SCL", "SDA": "SDA", "INT": "IRQ", "RST": "RST" },
     "low_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "an open drain pulls SDA and IRQ to GND through its resistance alone" } } },
-    "low_resistance": { "value": 133.33333333333334, "unit": "ohm", "source": { "closed_form": { "note": "UM10204 Rev. 7.0 Table 9, VOL1 0.4 V at 3 mA for a Fast-mode device, so 0.4 V / 3 mA. The CST816S sheet gives no output levels" } } },
+    "low_resistance": { "value": 133.33333333333334, "unit": "ohm", "source": { "estimate": { "note": "UM10204 Rev. 7.0 Table 9, VOL1 0.4 V at 3 mA for a Fast-mode device, so 0.4 V / 3 mA. The CST816S sheet gives no output levels" } } },
     "input_threshold": {
       "low": { "value": 0.3, "unit": "1", "source": { "datasheet": { "doc": "NXP UM10204 Rev. 7.0", "at": "Table 9, VIL 0.3 VDD maximum; the CST816S sheet gives no input levels", "basis": "max" } } },
       "high": { "value": 0.7, "unit": "1", "source": { "datasheet": { "doc": "NXP UM10204 Rev. 7.0", "at": "Table 9, VIH 0.7 VDD minimum; the CST816S sheet gives no input levels", "basis": "min" } } },

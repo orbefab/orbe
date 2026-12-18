@@ -26,6 +26,11 @@ pub enum Command {
     /// A part's live param, such as `set @pot1.position 0.8`.
     SetParam(ParamSet),
     Get(Ref),
+    /// `get <ref> --out <file>` of a screen: `Get`, with each pixel, so the client can write
+    /// the image.
+    GetPixels(Ref),
+    /// `get serial`: the serial text the session keeps.
+    GetSerial,
     /// A world quantity the scene declares, such as `light`, read by `get light` or `get @world.light`.
     GetWorld(Quantity),
     /// `get network`, or a path below it such as `network.http.count`. `topic` is the topic
@@ -141,14 +146,14 @@ pub const COMMANDS: &[Spec] = &[
     },
     Spec {
         name: "get",
-        usage: "get <ref> | get <quantity> | get network[.<path>] | get network.mqtt <topic> | get network.mqtt.retained <topic>",
-        about: "Reads one part, pin or quantity now, or the network, such as `get network.http.last.body`. `network.mqtt <topic>` is the topic's last payload, and `network.mqtt.retained <topic>` is the one each new subscriber is given.",
+        usage: "get <ref> | get <quantity> | get serial | get network[.<path>] | get network.mqtt <topic> | get network.mqtt.retained <topic>",
+        about: "Reads one part, pin or quantity now, the serial text, or the network, such as `get network.http.last.body`. `network.mqtt <topic>` is the topic's last payload, and `network.mqtt.retained <topic>` is the one each new subscriber is given. A screen prints a summary. `--out <file>` writes it as PNG, `.screen` or `.rgb565` by the file's name, or writes the serial text, and `--art` prints a screen as text.",
         parse: |args, _| parse_get(args),
     },
     Spec {
         name: "step",
         usage: "step <duration> | step --until <condition> [--timeout <duration>]",
-        about: "Advances time and reports what changed. What `play` held is listed first, then what this step did.",
+        about: "Advances time and reports what changed: serial, LEDs, warnings and the network, and each pin's edge count. `--edges` lists the raw pin edges, and `--edges=nano.D13,nano.D9` those of the named pins. What `play` held is listed first, then what this step did.",
         parse: |args, _| parse_step(args).map(Command::Step),
     },
     Spec {
@@ -160,7 +165,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec {
         name: "pause",
         usage: "pause",
-        about: "Stops `play`, so time moves only in `step` again. It lists what changed while `play` ran, and says time is stopped even when nothing changed.",
+        about: "Stops `play`, so time moves only in `step` again. It lists what changed while `play` ran, as `step` does, `--edges` included, and says time is stopped even when nothing changed.",
         parse: |args, _| none(args, Command::Pause),
     },
     Spec {
@@ -230,6 +235,7 @@ fn parse_get(args: &[String]) -> Result<Command, String> {
             path: one.clone(),
             topic: None,
         }),
+        [one] if one == "serial" => Ok(Command::GetSerial),
         [one] => {
             if let Some(quantity) = Quantity::parse(one) {
                 return Ok(Command::GetWorld(quantity));

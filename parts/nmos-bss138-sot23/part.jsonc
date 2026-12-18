@@ -1,5 +1,5 @@
 {
-  "format": 7,
+  "format": 14,
   "part": "nmos-bss138-sot23",
   "version": "0.1.5",
   "title": "BSS138 N-channel MOSFET, SOT-23",
@@ -94,7 +94,7 @@
       "current": {
         "value": 0.22,
         "unit": "A",
-        "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "closed_form": { "note": "The 0.88 A pulsed drain current states no width, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } },
+        "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The 0.88 A pulsed drain current states no width, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } },
         "source": {
           "datasheet": {
             "doc": "onsemi BSS138/D, Rev. 7, April 2024",
@@ -106,7 +106,7 @@
       "power": {
         "value": 0.36,
         "unit": "W",
-        "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "closed_form": { "note": "The sheet gives no pulse width for the dissipation, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } },
+        "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse width for the dissipation, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } },
         "source": {
           "datasheet": {
             "doc": "onsemi BSS138/D, Rev. 7, April 2024",

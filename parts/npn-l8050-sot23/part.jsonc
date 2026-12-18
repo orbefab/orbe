@@ -1,5 +1,5 @@
 {
-  "format": 5,
+  "format": 14,
   "part": "npn-l8050-sot23",
   "version": "0.2.5",
   "title": "NPN transistor, L8050 (SOT-23)",
@@ -42,12 +42,12 @@
         }
       }
     },
-    "forward_emission": { "value": 1.0, "unit": "1", "source": { "closed_form": { "note": "ideal junction" } } },
-    "reverse_emission": { "value": 1.0, "unit": "1", "source": { "closed_form": { "note": "ideal junction" } } },
+    "forward_emission": { "value": 1.0, "unit": "1", "source": { "estimate": { "note": "ideal junction" } } },
+    "reverse_emission": { "value": 1.0, "unit": "1", "source": { "estimate": { "note": "ideal junction" } } },
     "early_voltage": {
       "value": 100.0,
       "unit": "V",
-      "source": { "closed_form": { "note": "the sheet prints no Early voltage or output conductance, so this is 100 V" } }
+      "source": { "estimate": { "note": "the sheet prints no Early voltage or output conductance, so this is 100 V" } }
     },
     "base_resistance": {
       "value": 4.337,
@@ -120,7 +120,7 @@
       "power": {
         "value": 0.225,
         "unit": "W",
-        "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "closed_form": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } },
+        "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } },
         "source": {
           "datasheet": {
             "doc": "Leshan Radio L8050QLT1G Rev.D Jun. 2023",

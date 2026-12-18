@@ -171,7 +171,7 @@ fn reversed_supply_past_vr_warns_on_3mm_and_5mm_leds_and_under_vr_stays_quiet() 
                     && d["message"]
                         .as_str()
                         .unwrap_or("")
-                        .contains("#d1.v reaches -6 V, outside its -5 V floor")),
+                        .contains("d1.v reaches -6 V, outside its -5 V floor")),
                 "{part} at {volts} V: expected rating.voltage, got {diags:?}"
             );
         } else {

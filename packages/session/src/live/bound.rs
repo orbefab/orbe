@@ -1081,6 +1081,25 @@ impl Open {
         }
     }
 
+    /// The glass `get <screen> --out` writes, the same picture `shows <file>.rgb565` reads.
+    pub(super) fn glass565(&self, r: &crate::target::Ref) -> Result<crate::reply::Glass565, Error> {
+        let (_, engines) = self.screen_target(r)?;
+        let glass = self.glass_of(&engines);
+        let mut hex = String::with_capacity(glass.rgba.len());
+        for px in glass.rgba.as_chunks::<4>().0 {
+            if px[3] == 0 {
+                hex.push_str("----");
+            } else {
+                hex.push_str(&format!("{:04x}", narrow([px[0], px[1], px[2]])));
+            }
+        }
+        Ok(crate::reply::Glass565 {
+            width: glass.width,
+            height: glass.height,
+            hex,
+        })
+    }
+
     /// What the screens `engines` show, side by side as [`screens`](Open::screens) stitches
     /// their rows.
     fn glass_of(&self, engines: &[String]) -> Pixels {

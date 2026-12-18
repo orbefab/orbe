@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use orbe_session::{Command, Files, Live};
+use orbe_session::{Command, Files, Live, Show};
 use serde_json::{Value, json};
 
 fn repo() -> PathBuf {
@@ -124,7 +124,18 @@ fn get(live: &mut Live, target: &str) -> Value {
 
 /// The rows of the glass as `orbe get @lcd.display.screen` prints them.
 fn screen(live: &mut Live) -> Vec<String> {
-    let data = get(live, "@lcd.display.screen");
+    let reply = live.run(
+        &Command::parse("get @lcd.display.screen", Path::new(""))
+            .unwrap()
+            .unwrap(),
+    );
+    assert!(reply.ok(), "{}", reply.text());
+    // `--art` carries the rows.
+    let data = reply.json_with(&Show {
+        edges: None,
+        art: true,
+    })["data"]
+        .clone();
     let rows = data["value"]["rows"]
         .as_array()
         .unwrap_or_else(|| panic!("{data}"));

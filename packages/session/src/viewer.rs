@@ -361,7 +361,7 @@ pub fn answer(live: &mut Live, text: &str) -> (Reply, Value) {
     let message = ReplyMessage {
         r#type: ReplyTag::Tag,
         id,
-        reply: reply.envelope(),
+        reply: reply.envelope(&crate::reply::Show::default()),
     };
     let message = serde_json::to_value(message).expect("a reply message serializes");
     (reply, message)

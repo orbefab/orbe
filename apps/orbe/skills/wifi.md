@@ -1,6 +1,6 @@
 # orbe: wifi
 
-An `esp32s3-devkitc-1` sketch joins Wi-Fi when the scene has `network`. Without it, the sketch's first Wi-Fi call stops the run with `error[chip.unsupported_setting]` and a hint to add one.
+An `esp32s3-devkitc-1` or `jc3636k718` sketch joins Wi-Fi when the scene has `network`. Without it, the sketch's first Wi-Fi call stops the run with `error[chip.unsupported_setting]` and a hint to add one.
 
 ## The scene
 
@@ -35,8 +35,31 @@ An `esp32s3-devkitc-1` sketch joins Wi-Fi when the scene has `network`. Without 
 - A route key is `METHOD /path`. `status` is 200 by default. The body is `body`, text, or `json`, any JSON value.
 - A plain host serves port 80 only. A `tls` host serves HTTPS on 443 only, with TLS 1.2, and resets port 80.
 - Use `.test` names. A `.local` name is refused, since mDNS is not served.
-- A `tls` host's certificate chains to the Orbe test CA. Copy `ORBE_TEST_CA` from the Block `devkitc-wifi-bmp280-poster`'s sketch and pass it to `setCACert`. Its private key is public, so trust it only in the simulation, never on a real machine or board.
-- `mqtt` runs an MQTT 3.1.1 broker on port 1883. `retained` seeds each topic's retained payload, which every new subscription is given, a resubscribe after a drop included. A publish without the retain flag, from orbe or a sketch, leaves the retained payload as it was, as on a real broker. Use the `esp-mqtt` client the core carries, `#include <mqtt_client.h>`. It needs no library.
+- A `tls` host's certificate chains to the Orbe test CA below. Pass it to `setCACert`. Its private key is public, so trust it only in the simulation, never on a real machine or board.
+- `mqtt` runs an MQTT 3.1.1 broker on port 1883. `retained` seeds each topic's retained payload, which every new subscription is given, a resubscribe after a drop included. A publish without the retain flag, from orbe or a sketch, leaves the retained payload as it was, as on a real broker. Use the `esp-mqtt` client the core carries, `#include <mqtt_client.h>`. It needs no library, and it connects in its own task, so `loop()` keeps running while the broker answers. A blocking client such as `PubSubClient` stalls the sketch in `connect()`.
+
+```cpp
+static const char ORBE_TEST_CA[] =
+  "-----BEGIN CERTIFICATE-----\n"
+  "MIIDGDCCAgCgAwIBAgIQSC1XDN6ZFIIKDEqP8hNu4TANBgkqhkiG9w0BAQsFADAm\n"
+  "MSQwIgYDVQQDDBtPcmJlIFRlc3QgQ0EgKERPIE5PVCBUUlVTVCkwHhcNMjAwMTAx\n"
+  "MDAwMDAwWhcNNDkxMjMxMjM1OTU5WjAmMSQwIgYDVQQDDBtPcmJlIFRlc3QgQ0Eg\n"
+  "KERPIE5PVCBUUlVTVCkwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQD4\n"
+  "FuCnfUxS2euCR1GT+nm8NPflUmtMD59n/9nyXkykMeotth87c0D2soMr+Ji5ZLW+\n"
+  "JrwKr+MauA29gdsiuCJo0U9AcBMA22icx8LGQucwQJkkF+xQN63wzkwqCBidNZ3E\n"
+  "x+dnYxlipw6gm/nLkp7QqtkkEFB7Gcb5l7ZlrzQ0YjzavaYR7Wu70gYQrscgcRWe\n"
+  "KsJjv+Y6CJTS4WScuFJCh0vF6C4ptI6h1/TiZC2OdjD5TV9ZyDCmYGlW8gM40bQX\n"
+  "FAfOohXpMtAzUxHkslVXyVk1iU83ZzlGc5ygFKSPiR/o2mMuXO6WeE+6DiSHClgG\n"
+  "jI28yaQtOYaE73KHJyWFAgMBAAGjQjBAMA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0P\n"
+  "AQH/BAQDAgEGMB0GA1UdDgQWBBSy78Rh/jyzXCaO9VXkPJUv8HE2LzANBgkqhkiG\n"
+  "9w0BAQsFAAOCAQEAPXYKBnFEM2hxIUw9M216wTyJuYvM9u/mbDcLvh4yrUfWLeJ9\n"
+  "IHpI3vlufRTJWt4O+eGr+jnnIAFO20nVZlm68yK3vOOOOVh9Oo4npuWAKWLnWgg4\n"
+  "ufhniT8CYDMMN1UdR5UmWaHzaBj3XQT3wNB04lL6K21Hi8ZdG6VtrLtpjNrFKHtD\n"
+  "yRFWKBBlIAwxxiVF8dAYzSp4wm/DLqRtWtNLl2GoKX48W2uTxmvTXk9pPRyAgORn\n"
+  "X7joemijqQCrntPt4q3hglYFqCQKC5fbQ7PYd9G61n46ucje4sMOlUoZyk1i4l6t\n"
+  "uNTOp7z24/VIpgFyugY0+uOP+ct9I7E1eVPY4w==\n"
+  "-----END CERTIFICATE-----\n";
+```
 
 ## While it runs
 

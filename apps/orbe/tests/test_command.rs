@@ -7,7 +7,7 @@ mod registry_env;
 
 use std::fs;
 
-use live::{common, failed, orbe, project, replies, replies_in};
+use live::{common, failed, orbe, project, ps, replies, replies_in};
 
 /// Every Block's tests pass where it sits in the repo, reading the `parts/` beside `blocks/`.
 fn block_passes(id: &str) {
@@ -128,7 +128,11 @@ fn a_reversed_adapter_on_nano_vin_warns_unless_a_series_diode_holds_it() {
         "{}",
         bare.stdout
     );
-    assert!(bare.stdout.contains("pin.in"), "{}", bare.stdout);
+    assert!(
+        bare.stdout.contains("] nano.VIN reaches"),
+        "{}",
+        bare.stdout
+    );
     assert!(bare.stdout.contains("-0.3"), "{}", bare.stdout);
 
     let protected = run_scene(
@@ -235,7 +239,7 @@ fn the_nano_3v3_pin_follows_the_ch340g_and_warns_past_its_rating() {
         heavy.stdout
     );
     assert!(
-        heavy.stdout.contains("usb_serial__rail"),
+        heavy.stdout.contains("nano.usb_serial.iout"),
         "{}",
         heavy.stdout
     );
@@ -330,7 +334,7 @@ fn labeled(stdout: &str, label: &str) -> f64 {
 fn tantalum_voltage_warnings(stdout: &str) -> Vec<&str> {
     stdout
         .lines()
-        .filter(|line| line.contains("warning[rating.voltage]") && line.contains("#c1"))
+        .filter(|line| line.contains("warning[rating.voltage] c1."))
         .collect()
 }
 
@@ -440,7 +444,7 @@ fn rating_changes(step: &serde_json::Value) -> Vec<(String, String, u64, serde_j
             (
                 d["code"].as_str().unwrap().to_string(),
                 d["refs"][0].as_str().unwrap().to_string(),
-                d["t_ps"].as_u64().unwrap(),
+                ps(&d["t_ms"]),
                 d["data"].clone(),
             )
         })
@@ -465,10 +469,10 @@ fn an_overload_that_starts_mid_run_is_over_now_before_its_window_warns() {
     let replies = replies_in(&pressed_overload(
         "open\nstep 100ms\nexpect no diagnostics\npress @btn1\nstep 2ms\nstep 5ms\n",
     ));
-    let pressed = replies[3]["data"]["landed_ps"].as_u64().unwrap();
+    let pressed = ps(&replies[3]["data"]["landed_ms"]);
     assert!((100 * MS..100 * MS + 1_000).contains(&pressed), "{pressed}");
     let [(code, part, t_ps, now)] = rating_changes(&replies[4]).try_into().unwrap();
-    assert_eq!((code.as_str(), part.as_str()), ("rating.power", "#r1.p"));
+    assert_eq!((code.as_str(), part.as_str()), ("rating.power", "r1.p"));
     assert_eq!(t_ps, pressed);
     assert_eq!(now["now"], true, "{now}");
     assert!(
@@ -478,11 +482,11 @@ fn an_overload_that_starts_mid_run_is_over_now_before_its_window_warns() {
     assert!(now["peak"].as_f64().unwrap() < 0.25, "{now}");
     // Listed at the step's first 1 ms slice, when the filter has risen 1 ms toward 0.989 W, so
     // `tau * ln((0.989 - 0.0924) / (0.989 - 0.25))` more holds it to the rating.
-    let held = now["held_ps"].as_u64().unwrap();
+    let held = ps(&now["held_ms"]);
     assert!(held.abs_diff(1_972_000_000) < 20_000_000, "{held}");
 
     let [(code, part, t_ps, window)] = rating_changes(&replies[5]).try_into().unwrap();
-    assert_eq!((code.as_str(), part.as_str()), ("rating.power", "#r1.p"));
+    assert_eq!((code.as_str(), part.as_str()), ("rating.power", "r1.p"));
     assert_eq!(window["now"], false, "{window}");
     assert!(
         (window["sample"].as_f64().unwrap() - 0.989).abs() < 1e-3,
@@ -530,11 +534,11 @@ fn the_first_target_reads_the_engine_values_while_pressed() {
     assert!(current > 0.005 && current < 0.02, "{current}");
     let glow = json[5]["data"]["value"]["brightness"].as_f64().unwrap();
     assert!(glow > 0.001, "{glow}");
-    assert_eq!(json[5]["data"]["value"]["over_ps"], 20_000_000_000u64);
+    assert_eq!(ps(&json[5]["data"]["value"]["over_ms"]), 20_000_000_000u64);
     assert_eq!(json[6]["data"]["kind"], "quantity");
     let amps = json[6]["data"]["value"].as_f64().unwrap();
     assert!(amps > 0.005 && amps < 0.02, "{amps}");
-    assert_eq!(json[6]["t_ps"], 100_000_000_000u64);
+    assert_eq!(ps(&json[6]["t_ms"]), 100_000_000_000u64);
 }
 
 const TRANSCRIPT: &str = "\
@@ -575,16 +579,8 @@ fn each_command_replies_in_text() {
             .iter()
             .any(|line| line.contains("brightness led1 off "))
     );
-    assert!(
-        block(1)
-            .iter()
-            .any(|line| line.contains("brightness nano.led_l off "))
-    );
-    assert!(
-        block(1)
-            .iter()
-            .any(|line| line.contains("brightness nano.led_pwr lit "))
-    );
+    // The board's LEDs did not change, so the step leaves them out.
+    assert!(!block(1).iter().any(|line| line.contains("nano.led_")));
     assert_eq!(block(2)[0], "4> expect @led1 off");
     assert!(
         block(2)[1].starts_with("  passed @led1 off (led1 off, i="),
@@ -602,21 +598,19 @@ fn each_command_replies_in_text() {
     let until = block(4);
     assert_eq!(until[0], "6> step --until @led1 lit --timeout 50ms");
     assert_eq!(until[1], "  t=104ms (from 100ms), @led1 lit by 104ms");
-    assert_eq!(until[2], "    100ms nano.D2 high");
     assert!(
-        until[3].starts_with("    100.") && until[3].ends_with("ms nano.D13 high"),
+        until[2].contains("by 103ms led1 dim") && until[2].contains(" mA"),
         "{}",
-        until[3]
+        until[2]
     );
     assert!(
-        until[4].contains("by 103ms led1 dim") && until[4].contains(" mA"),
+        until[4].contains("by 104ms led1 lit") && until[4].contains(" mA"),
         "{}",
         until[4]
     );
-    assert!(
-        until[6].contains("by 104ms led1 lit") && until[6].contains(" mA"),
-        "{}",
-        until[6]
+    assert_eq!(
+        until[5],
+        "    edges  nano.D2 1 (now high), nano.D13 1 (now high); `--edges` lists them"
     );
 
     assert_eq!(
@@ -639,9 +633,9 @@ fn each_command_replies_in_text() {
     assert_eq!(snapshot[1], "  t=104ms  scene=scene.jsonc");
     assert_eq!(
         snapshot[2],
-        "  nano  nano-board          5V=high  D13=high  D2=high  GND=0.0V"
+        "  nano  nano-board          5V=high  D13=high  D2=high  GND=0V"
     );
-    assert_eq!(snapshot[3], "  usb   usb-cable-mini-b    GND=0.0V");
+    assert_eq!(snapshot[3], "  usb   usb-cable-mini-b    GND=0V");
     assert!(
         snapshot[4].starts_with("  btn1  tactile-switch-6mm  i="),
         "{}",
@@ -678,10 +672,20 @@ fn each_command_replies_in_text() {
         [
             "11> step 50ms",
             "  t=154ms (from 104ms)",
-            "    104ms nano.D2 low"
+            "    by 123ms led1 dim, brightness=567.6 µA over 20ms"
         ]
     );
-    assert!(step[5].contains("by 126ms led1 off"), "{}", step[5]);
+    assert!(
+        step.iter().any(|line| line.contains("by 126ms led1 off")),
+        "{}",
+        step.join("\n")
+    );
+    assert!(
+        step.iter()
+            .any(|line| line.starts_with("    edges  nano.D2 1 (now low), nano.D13 1 (now low)")),
+        "{}",
+        step.join("\n")
+    );
     assert_eq!(
         block(10),
         [
@@ -723,7 +727,7 @@ fn each_command_replies_with_one_json_envelope() {
         unreachable!()
     };
     assert_eq!(
-        (open["t_ps"].as_u64(), open["state"].as_str()),
+        (Some(ps(&open["t_ms"])), open["state"].as_str()),
         (Some(0), Some("paused"))
     );
     assert_eq!(open["data"]["scene"], "scene.jsonc");
@@ -740,42 +744,39 @@ fn each_command_replies_with_one_json_envelope() {
     );
     assert_eq!(open["data"]["diagnostics"].as_array().unwrap().len(), 0);
 
-    assert_eq!(step["t_ps"], 100_000_000_000u64);
-    assert_eq!(step["data"]["from_ps"], 0);
-    assert!(step["data"]["met_at_ps"].is_null());
+    assert_eq!(ps(&step["t_ms"]), 100_000_000_000u64);
+    assert_eq!(ps(&step["data"]["from_ms"]), 0);
+    assert!(step["data"]["met_at_ms"].is_null());
     assert!(step["data"]["changes"].as_array().unwrap().is_empty());
     assert_eq!(step["data"]["more"], 0);
     let leds = step["data"]["leds"].as_array().unwrap();
-    assert_eq!(leds.len(), 3);
+    // The board's LEDs did not change, so the step leaves them out.
+    assert_eq!(leds.len(), 1);
     assert_eq!(leds[0]["ref"], "@led1");
     assert_eq!(leds[0]["state"], "off");
     assert!(leds[0]["brightness"].as_f64().unwrap() < 1e-6);
-    assert_eq!(leds[1]["ref"], "@nano.led_l");
-    assert_eq!(leds[1]["state"], "off");
-    assert_eq!(leds[2]["ref"], "@nano.led_pwr");
-    assert_eq!(leds[2]["state"], "lit");
-    assert!(leds[2]["brightness"].as_f64().unwrap() > 0.001);
     assert_eq!(expect["data"]["passed"], true);
     assert_eq!(expect["data"]["expected"], "@led1 off");
     assert_eq!(
         press["data"],
-        serde_json::json!({ "ref": "@btn1", "landed_ps": 100_000_000_000u64 })
+        serde_json::json!({ "ref": "@btn1", "landed_ms": 100.0 })
     );
 
-    assert_eq!(until["t_ps"], 104_000_000_000u64);
-    assert_eq!(until["data"]["from_ps"], 100_000_000_000u64);
-    assert_eq!(until["data"]["met_by_ps"], 104_000_000_000u64);
+    assert_eq!(ps(&until["t_ms"]), 104_000_000_000u64);
+    assert_eq!(ps(&until["data"]["from_ms"]), 100_000_000_000u64);
+    assert_eq!(ps(&until["data"]["met_by_ms"]), 104_000_000_000u64);
     assert_eq!(until["data"]["check"]["passed"], true);
-    let changes = until["data"]["changes"].as_array().unwrap();
+    let edges = until["data"]["edges"].as_array().unwrap();
     assert_eq!(
-        changes[0],
-        serde_json::json!({ "kind": "edge", "at_ps": 100_000_000_000u64, "ref": "@nano.D2", "level": "high" })
+        edges[0],
+        serde_json::json!({ "kind": "edge", "at_ms": 100.0, "ref": "@nano.D2", "level": "high" })
     );
-    assert_eq!(changes[1]["ref"], "@nano.D13");
-    assert_eq!(changes[2]["kind"], "led");
-    assert_eq!(changes[2]["ref"], "@led1");
-    assert_eq!(changes[2]["state"], "dim");
-    assert!(changes[2]["brightness"].as_f64().unwrap() > 0.0005);
+    assert_eq!(edges[1]["ref"], "@nano.D13");
+    let changes = until["data"]["changes"].as_array().unwrap();
+    assert_eq!(changes[0]["kind"], "led");
+    assert_eq!(changes[0]["ref"], "@led1");
+    assert_eq!(changes[0]["state"], "dim");
+    assert!(changes[0]["brightness"].as_f64().unwrap() > 0.0005);
 
     assert_eq!(high["data"]["actual"], "nano.D13 high");
     let actual = compare["data"]["actual"].as_str().unwrap();
@@ -793,18 +794,18 @@ fn each_command_replies_with_one_json_envelope() {
     assert_eq!(snapshot["data"]["serial"], "");
     assert_eq!(snapshot["data"]["diagnostics"].as_array().unwrap().len(), 0);
 
-    assert_eq!(release["data"]["landed_ps"], 104_000_000_000u64);
-    assert_eq!(step2["data"]["changes"][0]["level"], "low");
+    assert_eq!(ps(&release["data"]["landed_ms"]), 104_000_000_000u64);
+    assert_eq!(step2["data"]["edges"][0]["level"], "low");
     assert_eq!(
         clean["data"]["actual"],
         "no diagnostics; a chip warning can show up to 10ms late"
     );
     assert_eq!(
         close["data"],
-        serde_json::json!({ "closed": true, "at_ps": 154_000_000_000u64 })
+        serde_json::json!({ "closed": true, "at_ms": 154.0 })
     );
     assert_eq!(
-        (close["state"].as_str(), close["t_ps"].as_u64()),
+        (close["state"].as_str(), Some(ps(&close["t_ms"]))),
         (Some("closed"), Some(0))
     );
 }
@@ -812,8 +813,8 @@ fn each_command_replies_with_one_json_envelope() {
 #[test]
 fn step_until_a_condition_that_already_holds_takes_no_time() {
     let json = replies("open\nstep 10ms\nstep --until @led1 off\n");
-    assert_eq!(json[2]["t_ps"], 10_000_000_000u64);
-    assert_eq!(json[2]["data"]["met_at_ps"], 10_000_000_000u64);
+    assert_eq!(ps(&json[2]["t_ms"]), 10_000_000_000u64);
+    assert_eq!(ps(&json[2]["data"]["met_at_ms"]), 10_000_000_000u64);
 }
 
 #[test]
@@ -1159,7 +1160,7 @@ expect @ldr.v > 4.7V    # the dark: 1 Mohm, 4.715 V
             "quantity": "light",
             "value": 80.0,
             "unit": "lx",
-            "landed_ps": 1_000_000_000u64,
+            "landed_ms": 1.0,
             "dropped": 1,
         }),
         "a set at 1 ms lands then, and drops the scene's step at 20 ms"
@@ -1186,7 +1187,7 @@ expect @ldr.v > 4.7V    # the dark: 1 Mohm, 4.715 V
             "quantity": "light",
             "value": 50.0,
             "unit": "lx",
-            "landed_ps": 20_000_000_000u64,
+            "landed_ms": 20.0,
             "already": true,
         }),
         "50 lx is already in force after the scene's step at 20 ms"
@@ -1244,7 +1245,7 @@ expect @ldr.v > 0V
             "quantity": "light",
             "value": 80.0,
             "unit": "lx",
-            "landed_ps": 1,
+            "landed_ms": 1e-9,
             "dropped": 1,
         }),
         "the set lands at 1 ps, drops the 20 ms step, and carries no already flag"
@@ -1262,8 +1263,9 @@ expect @ldr.v > 0V
         run.stdout
     );
     assert!(
-        run.stdout
-            .contains("\n  set light to 80 lx at t=1ps; dropped 1 later scheduled step of light\n"),
+        run.stdout.contains(
+            "\n  set light to 80 lx at t=0.000000001ms; dropped 1 later scheduled step of light\n"
+        ),
         "{}",
         run.stdout
     );
@@ -1308,7 +1310,7 @@ get temperature
             "quantity": "light",
             "value": 1000.0,
             "unit": "lx",
-            "landed_ps": 1_000_000_000u64,
+            "landed_ms": 1.0,
             "dropped": 3,
         }),
         "{}",
@@ -1500,7 +1502,7 @@ fn a_bmp280_on_5v_still_reads_and_warns_it_is_past_the_sheet() {
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout
-            .contains("warning[rating.voltage] #mod__u.pin.VDD")
+            .contains("warning[rating.voltage] mod.VCC reaches")
             && run.stdout.contains("4.25 V rating"),
         "{}",
         run.stdout
@@ -1520,16 +1522,20 @@ fn a_bmp280_on_the_nano_s_5_v_i2c_lines_reads_and_warns_on_sda_and_scl() {
     );
     let run = orbe(dir.path(), &["test", "-v"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    for pin in ["SDI (mod.SDA)", "SCK (mod.SCL)"] {
-        assert!(
-            run.stdout.contains(&format!(
-                "warning[rating.voltage] #mod__u.pin.{pin} reaches"
-            )),
-            "{pin}: {}",
-            run.stdout
-        );
-    }
-    assert!(!run.stdout.contains("pin.VDD"), "{}", run.stdout);
+    assert_i2c_lines_warn(&run.stdout);
+    assert!(!run.stdout.contains("] mod.VCC"), "{}", run.stdout);
+}
+
+/// SDA and SCL past their rating, as one line for the two pins of the module.
+fn assert_i2c_lines_warn(stdout: &str) {
+    let line = stdout
+        .lines()
+        .find(|line| line.contains("warning[rating.voltage] mod.S"))
+        .unwrap_or_else(|| panic!("{stdout}"));
+    assert!(
+        line.contains("mod.SDA") && line.contains("mod.SCL") && line.contains("likewise"),
+        "{line}"
+    );
 }
 
 /// A GY-BMP280 on the Nano's 3V3 sharing A4/A5 with a 5 V `lcd1602-i2c` backpack.
@@ -1552,19 +1558,11 @@ fn a_bmp280_on_nano_3v3_sharing_i2c_with_5v_lcd_does_not_warn_on_vdd() {
     let vcc = labeled(&run.stdout, "mod.VCC");
     assert!((vcc - 3.295).abs() < 0.01, "mod.VCC {vcc}\n{}", run.stdout);
     assert!(
-        !run.stdout.contains("pin.VDD"),
+        !run.stdout.contains("] mod.VCC"),
         "false VDD/VDDIO over-voltage warning:\n{}",
         run.stdout
     );
-    for pin in ["SDI (mod.SDA)", "SCK (mod.SCL)"] {
-        assert!(
-            run.stdout.contains(&format!(
-                "warning[rating.voltage] #mod__u.pin.{pin} reaches"
-            )),
-            "{pin}: {}",
-            run.stdout
-        );
-    }
+    assert_i2c_lines_warn(&run.stdout);
 }
 
 /// An open VCC leaves the BMP280 off. The module's pull-ups then tie SDA and SCL to its dead
@@ -1650,8 +1648,7 @@ fn a_bmp280_back_powered_through_oled_pullups_warns_supply_low_and_powered_stays
     let run = orbe(back_powered.path(), &["test", "-v"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
-        run.stdout
-            .contains("warning[rating.supply_low] #mod__u.pin.VDD (mod.VCC)")
+        run.stdout.contains("warning[rating.supply_low] mod.VCC")
             && run.stdout.contains("below its 1.71 V minimum"),
         "{}",
         run.stdout
@@ -1691,7 +1688,8 @@ fn set_pressure_back_before_time_moves_keeps_the_value_in_force() {
     let run = orbe(dir.path(), &["test", "-v"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
-        run.stdout.contains("set pressure to 30000 Pa at t=1ps"),
+        run.stdout
+            .contains("set pressure to 30000 Pa at t=0.000000001ms"),
         "{}",
         run.stdout
     );

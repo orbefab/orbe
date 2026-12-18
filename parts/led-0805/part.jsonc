@@ -1,7 +1,7 @@
 // Every color uses the red WP7113ID fit, the engine's values from
 // packages/engine/tests/circuits/led-5v/netlist.json, as the engine's board example does for its L and ON LEDs.
 {
-  "format": 7, "part": "led-0805", "version": "0.2.3", "title": "LED, 0805 chip", "license": "MIT OR Apache-2.0",
+  "format": 14, "part": "led-0805", "version": "0.2.4", "title": "LED, 0805 chip", "license": "MIT OR Apache-2.0",
   "summary": "0805 chip LED, 2.0 x 1.25 mm. Lead 1 is the anode and lead 2 the cathode. Pick its color.",
   "tags": ["led", "light", "indicator", "smd"],
   "docs": {
@@ -46,7 +46,7 @@
     "kind": "led",
     "ratings": {
       "current": { "value": 0.03, "unit": "A", "basis": { "sustained": { "average": "mean", "tau": { "value": 0.001, "unit": "s", "source": { "closed_form": { "note": "The sheet's peak forward current, 185 mA at 1/10 duty and 0.1 ms pulses, settles at 185 mA x (1 - e^-0.1) / (1 - e^-1) on a 1 ms mean, under the 30 mA DC rating." } } }, "peak": { "value": 0.185, "unit": "A", "source": { "datasheet": { "doc": "Kingbright APT2012SURCK, Spec No DSAD0945, Rev V.21A", "at": "Absolute Maximum Ratings at Ta = 25 C, peak forward current, 1/10 duty and 0.1 ms pulse width", "basis": "absolute_max" } } } } }, "source": { "datasheet": { "doc": "Kingbright APT2012SURCK, Spec No DSAD0945, Rev V.21A", "at": "Absolute Maximum Ratings at Ta = 25 C, DC forward current", "basis": "absolute_max" } } },
-      "power": { "value": 0.075, "unit": "W", "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "closed_form": { "note": "The sheet gives no pulse rating for power, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "Kingbright APT2012SURCK, Spec No DSAD0945, Rev V.21A", "at": "Absolute Maximum Ratings at Ta = 25 C, power dissipation", "basis": "absolute_max" } } },
+      "power": { "value": 0.075, "unit": "W", "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating for power, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "Kingbright APT2012SURCK, Spec No DSAD0945, Rev V.21A", "at": "Absolute Maximum Ratings at Ta = 25 C, power dissipation", "basis": "absolute_max" } } },
       "reverse_voltage": { "value": 5.0, "unit": "V", "source": { "datasheet": { "doc": "Kingbright APT2012SURCK, Spec No DSAD0945, Rev V.21A", "at": "p2 ABSOLUTE MAXIMUM RATINGS at TA=25 C, Reverse Voltage VR = 5 V", "basis": "absolute_max" } } },
     },
   },

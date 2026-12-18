@@ -27,7 +27,7 @@ const SCENE_KEYS: &[&str] = &[
 /// format rises only for a change of shape an older orbe cannot skip, such as a key whose type
 /// changes. A new engine kind, key or unit keeps it, and publishing works out which orbe a
 /// record needs from what the file uses.
-pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
 /// Scene `format` values this binary reads, each the same shape, as with [`PART_FORMATS`].
 pub const SCENE_FORMATS: &[u32] = &[1, 2, 3, 4];
 

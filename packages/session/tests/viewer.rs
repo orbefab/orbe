@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use orbe_session::viewer::{self, CATCH_UP, Feed, OWED, TICK};
 use orbe_session::{
-    Code, Command, Data, Duration, Files, FrameState, Live, NetworkLines, Reading, Reply, State,
+    Code, Command, Data, Duration, Files, FrameState, Live, NetworkLines, Reading, Reply, Show,
+    State,
 };
 use serde_json::{Value, json};
 
@@ -422,10 +423,10 @@ fn pause_lists_what_play_ran_and_step_lists_only_its_own() {
     assert!(paused.ok(), "{}", paused.text());
     let text = paused.text();
     assert!(text.starts_with("t=80ms (from 0s)\n"), "{text}");
-    assert!(text.contains(" nano.D13 high"), "{text}");
+    assert!(text.contains("nano.D13 1 (now high)"), "{text}");
     assert!(text.contains(" led1 lit"), "{text}");
     assert_eq!(paused.json()["data"]["playing"], false);
-    assert_eq!(paused.json()["data"]["from_ps"], 0);
+    assert_eq!(paused.json()["data"]["from_ms"], 0.0);
     let stepped = live.run(&command("step 1ms"));
     assert!(stepped.ok(), "{}", stepped.text());
     let stepped_text = stepped.text();
@@ -468,47 +469,46 @@ fn play_until_lit(live: &mut Live) {
     assert!(live.run(&command("release @btn1")).ok());
 }
 
-fn change_lines(text: &str) -> Vec<&str> {
-    text.lines()
-        .filter(|line| {
-            line.starts_with("  ")
-                && !line.starts_with("  brightness ")
-                && !line.starts_with("  and ")
-        })
-        .collect()
-}
-
 fn assert_play_then_step(reply: &Reply) {
     let text = reply.text();
     assert!(text.starts_with("t=90ms (from 0s)\n"), "{text}");
-    let lines = change_lines(&text);
-    let at = |needle: &str| {
-        lines
-            .iter()
-            .position(|line| line.contains(needle))
-            .unwrap_or_else(|| panic!("{needle} missing:\n{text}"))
-    };
-    let high = at("nano.D2 high");
-    let lit = at("led1 lit");
-    let low = at("nano.D2 low");
+    assert!(text.contains("led1 lit"), "{text}");
     assert!(
-        high < lit && lit < low,
-        "play's changes, then the step's:\n{text}"
+        text.lines()
+            .any(|line| line.starts_with("  edges ") && line.contains("nano.D2 ")),
+        "{text}"
     );
-    let body = reply.json();
-    assert_eq!(body["data"]["from_ps"], 0);
+    // Edges list apart from the other changes, so their order shows in their times.
+    let body = reply.json_with(&Show {
+        edges: Some(Vec::new()),
+        art: false,
+    });
+    assert_eq!(body["data"]["from_ms"], 0.0);
     assert!(body["data"].get("playing").is_none(), "{body}");
-    let changes = body["data"]["changes"].as_array().unwrap();
-    let pos = |kind: &str, want: &dyn Fn(&Value) -> bool| {
-        changes
+    let edges = body["data"]["edges"].as_array().unwrap();
+    let edge = |level: &str| {
+        edges
             .iter()
-            .position(|change| change["kind"] == kind && want(change))
-            .unwrap_or_else(|| panic!("{kind} missing: {changes:?}"))
+            .find(|e| e["ref"] == "@nano.D2" && e["level"] == level)
+            .unwrap_or_else(|| panic!("D2 {level} missing: {edges:?}"))["at_ms"]
+            .as_f64()
+            .unwrap()
     };
-    let high = pos("edge", &|c| c["ref"] == "@nano.D2" && c["level"] == "high");
-    let lit = pos("led", &|c| c["ref"] == "@led1" && c["state"] == "lit");
-    let low = pos("edge", &|c| c["ref"] == "@nano.D2" && c["level"] == "low");
-    assert!(high < lit && lit < low, "{changes:?}");
+    let changes = body["data"]["changes"].as_array().unwrap();
+    let lit = changes
+        .iter()
+        .find(|c| c["kind"] == "led" && c["ref"] == "@led1" && c["state"] == "lit")
+        .unwrap_or_else(|| panic!("led1 lit missing: {changes:?}"))["by_ms"]
+        .as_f64()
+        .unwrap();
+    let (high, low) = (edge("high"), edge("low"));
+    assert!(high < lit && lit < low, "{high} {lit} {low}");
+    // A change's brightness is rounded to 4 significant digits, as `get` gives it.
+    for change in changes.iter().filter(|c| c["kind"] == "led") {
+        let brightness = change["brightness"].as_f64().unwrap();
+        let rounded: f64 = format!("{brightness:.3e}").parse().unwrap();
+        assert_eq!(brightness, rounded, "{change}");
+    }
 }
 
 #[test]

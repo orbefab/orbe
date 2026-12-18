@@ -25,7 +25,7 @@ The fields of `part.jsonc` hold these.
 - `part`, `version`, `title`, `summary`, `tags` and `license` make the catalog row. `real` names the maker, part number and datasheet, or `"generic": true` with a representative part.
 - `docs` maps each sheet's name, with its revision, to a URL or `null`. `buy` gives a seller, a URL and the date the link was checked.
 - `pins` maps each pin name to its lead numbers. The 3D model's anchors use the same numbers.
-- `model` is the engine `kind` and its values. Every `{ "value", "unit" }` carries a `source`, which is `"user"`, `{ "closed_form": { "note" } }` or `{ "datasheet": { "doc", "at", "basis" } }`.
+- `model` is the engine `kind` and its values. Every `{ "value", "unit" }` carries a `source`, which is `"user"`, `{ "datasheet": { "doc", "at", "basis" } }`, `{ "closed_form": { "note" } }` for arithmetic on sheet values, or `{ "estimate": { "note" } }` for a value the sheet does not give.
 - `ratings` sits inside `model`. `readings`, `view`, `joints` and `params` say what a session reads and draws.
 - `parts`, `wires`, `layout` and `uses` build a part from others, such as a board. `uses` names each child's version.
 - `not_simulated` lists `{ "what", "why" }`, and `pins` when the gap is on certain pins.
@@ -41,8 +41,8 @@ scripts/model.sh <id>                                             # after any ch
 scripts/queue.sh cargo nextest run -p orbe-scene -p orbe-registry # the reader, the cards, the models, the repo registry
 orbe test blocks/<block>                                          # each Block that places the part, from the repo root
 orbe registry build . <out>
-ORBE_REGISTRY=file://$PWD/<out>/{name}.json orbe part <id>        # the card; the path must be absolute
-scripts/registry.sh target/debug/orbe <out2>                      # a stored version changed without a new version
+ORBE_REGISTRY=file://$PWD/<out>/{name}.json orbe part <id> --sources  # the card with each basis; the path must be absolute
+scripts/registry.sh target/debug/orbe <out2>                      # a published part changed without a new version
 ```
 
 Find the Blocks with `grep -l '"<id>"' parts/*/part.jsonc blocks/*/scene.jsonc`, then the same for each board it finds.
@@ -57,7 +57,7 @@ A clean run does not prove these things.
 ## Values and ratings
 
 - Each value cites the document, its revision, and the table, figure or page in `at`. A fit names the points it went through. A closed form shows its arithmetic in `note`. A value cited without that is impossible to check.
-- A value the sheet does not give is an estimate. Its `source` says what it rests on.
+- A value the sheet does not give is an estimate. Its `source` says what it rests on, and the card marks it "est.".
 - A rating is the sheet's absolute maximum, because a warning tells the agent the real part could be damaged. When the sheet has none, the largest load it characterizes may stand in, with `"characterized": true`, and the warning then says so instead of calling it a rating. When the sheet gives neither, the rating is `null`, which means unrated. Never invent a round number, because the warning prints it as the sheet's limit.
 - Read the conditions on a limit. A supply minimum often holds only at a lower clock, and a power maximum only up to some temperature. Use the limit at the part's own clock and range, or say what is left out in `not_simulated`, since the warning fires against the one number you write.
 - A sustained rating's `tau` comes from this part's own sheet, such as its thermal time constant or a test pulse, and never from another part, because the filter stands for how fast this body heats. A rating with no `basis` takes its kind's, and for power that is a 10.2 ms mean made for a load a PWM pin switches. It fits a battery or a thermal sensor no better than a borrowed figure does.

@@ -387,9 +387,17 @@ pub struct Reads {
     pub bare: bool,
     /// Segments that resolve under the part. Hole pins are left out.
     pub segments: Vec<String>,
+    /// How many of `segments`, at its end, are pins.
+    pub pins: usize,
     /// One hole pin. The other holes read the same way. Absent when the part has no holes.
     pub hole: Option<String>,
+    /// The touch controllers inside the part, by their path below it, such as `tp`, which
+    /// `press` and `release` take a finger on.
+    pub touch: Vec<String>,
 }
+
+/// A part with more pins than this reads them as one pattern on its card.
+const PINS_LISTED: usize = 4;
 
 /// The placeholder a part card uses for the name a scene gives the part.
 const SCENE_NAME: &str = "<name>";
@@ -421,17 +429,32 @@ pub fn reads(map: &RefMap, path: &str, reports: &dyn Fn(&str) -> Vec<Quantity>) 
         }
     }
     let holes: BTreeSet<&str> = part.holes.iter().map(String::as_str).collect();
+    let rows = segments.len();
     for pin in part.pins.keys() {
         if !holes.contains(pin.as_str()) {
             segments.push(pin.clone());
         }
     }
     let (bare, state) = own_reading(map, path, part, reports);
+    let below = format!("{path}.");
+    let touch = std::iter::once((path, part))
+        .chain(
+            map.parts
+                .iter()
+                .filter(|(name, _)| name.starts_with(&below))
+                .map(|(name, part)| (name.as_str(), part)),
+        )
+        .filter(|(_, part)| touch_engine(part).is_some())
+        .map(|(name, _)| name.strip_prefix(&below).unwrap_or("").to_string())
+        .collect();
+    let pins = segments.len() - rows;
     Reads {
         state,
         bare,
         segments,
+        pins,
         hole: part.holes.first().cloned(),
+        touch,
     }
 }
 
@@ -503,19 +526,49 @@ pub fn read_line(reads: &Reads) -> String {
             None => shown.push(format!("`@{SCENE_NAME}`")),
         }
     }
-    for seg in &reads.segments {
+    // A board's many pins read one way, so they print as one pattern.
+    let listed = if reads.pins > PINS_LISTED {
+        reads.segments.len() - reads.pins
+    } else {
+        reads.segments.len()
+    };
+    for seg in &reads.segments[..listed] {
         shown.push(format!("`@{SCENE_NAME}.{seg}`"));
+    }
+    if listed < reads.segments.len() {
+        shown.push(format!("`@{SCENE_NAME}.<pin>` for each pin above"));
     }
     if let Some(pin) = &reads.hole {
         shown.push(format!("`@{SCENE_NAME}.{pin}` and its other holes"));
     }
-    if shown.is_empty() {
-        return String::new();
+    let touched: Vec<String> = reads
+        .touch
+        .iter()
+        .map(|below| {
+            if below.is_empty() {
+                format!("`@{SCENE_NAME} <x> <y>`")
+            } else {
+                format!("`@{SCENE_NAME}.{below} <x> <y>`")
+            }
+        })
+        .collect();
+    let mut line = String::new();
+    if !shown.is_empty() {
+        line = format!(
+            "read with `orbe get`, with {SCENE_NAME} the part's name in your scene: {}",
+            shown.join(", ")
+        );
     }
-    format!(
-        "read with `orbe get`, with {SCENE_NAME} the part's name in your scene: {}",
-        shown.join(", ")
-    )
+    if !touched.is_empty() {
+        if !line.is_empty() {
+            line.push('\n');
+        }
+        line.push_str(&format!(
+            "touch with `orbe press`, a point in the controller's own coordinates, and lift with `orbe release`: {}",
+            touched.join(", ")
+        ));
+    }
+    line
 }
 
 /// Quantities each engine part reports, from the model, keyed by the engine part's name.

@@ -33,6 +33,10 @@ pub struct Card {
     pub real: Real,
     pub pins: Vec<Pin>,
     pub params: Vec<Param>,
+    /// Each value of the part's engine model outside its ratings, such as `inductance`, with
+    /// its source. Empty on a card read from a registry record, which carries none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<CardValue>,
     pub ratings: Vec<Rating>,
     pub not_simulated: Vec<NotSimulated>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -204,6 +208,48 @@ pub struct Choice {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub tint: Option<String>,
+}
+
+/// One value of a part's engine model, by its dotted path in the model, such as
+/// `rail.dropout_voltage`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CardValue {
+    pub name: String,
+    pub value: f64,
+    pub unit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Value>,
+}
+
+/// Whether `source` is an estimate, a value the sheet does not give: `{ "estimate": ... }`.
+pub fn is_estimate(source: Option<&Value>) -> bool {
+    source.is_some_and(|source| source.get("estimate").is_some())
+}
+
+/// What a value or a rating rests on, in one line: `estimate: <note>`, `closed form: <note>`,
+/// `<doc>, <at>, <basis>` for a datasheet, or `set by the scene`.
+pub fn source_text(source: Option<&Value>) -> String {
+    let Some(source) = source else {
+        return "no source".into();
+    };
+    if source.as_str() == Some("user") {
+        return "set by the scene".into();
+    }
+    if let Some(note) = source["estimate"]["note"].as_str() {
+        return format!("estimate: {note}");
+    }
+    if let Some(note) = source["closed_form"]["note"].as_str() {
+        return format!("closed form: {note}");
+    }
+    let sheet = &source["datasheet"];
+    match (
+        sheet["doc"].as_str(),
+        sheet["at"].as_str(),
+        sheet["basis"].as_str(),
+    ) {
+        (Some(doc), Some(at), Some(basis)) => format!("{doc}, {at}, {basis}"),
+        _ => source.to_string(),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -546,6 +592,31 @@ pub fn missing_fields(cards: &[Card]) -> Missing {
 }
 
 pub fn si_amount(value: f64, unit: &str) -> String {
+    // A prefix on a compound unit, such as `nkg*m^2`, reads as a different unit.
+    if unit.contains(['*', '/', '^']) || unit == "1" {
+        let plain = if value == 0.0 || (1e-3..1e4).contains(&value.abs()) {
+            let digits = 3 - libm::log10(value.abs()).floor().max(-4.0) as i32;
+            let text = format!("{:.*}", digits.max(0) as usize, value);
+            if text.contains('.') {
+                text.trim_end_matches('0').trim_end_matches('.').to_string()
+            } else {
+                text
+            }
+        } else {
+            let text = format!("{value:.3e}");
+            let (mantissa, exponent) = text.split_once('e').expect("an exponent");
+            let mantissa = mantissa.trim_end_matches('0').trim_end_matches('.');
+            format!("{mantissa}e{exponent}")
+        };
+        return if unit == "1" {
+            plain
+        } else {
+            format!("{plain} {unit}")
+        };
+    }
+    if value == 0.0 {
+        return format!("0 {unit}");
+    }
     let (scale, prefix) = [
         (1e6, "M"),
         (1e3, "k"),
@@ -557,8 +628,15 @@ pub fn si_amount(value: f64, unit: &str) -> String {
     .into_iter()
     .find(|(scale, _)| value.abs() >= *scale)
     .unwrap_or((1e-12, "p"));
-    let scaled = format!("{:.6}", value / scale);
-    let scaled = scaled.trim_end_matches('0').trim_end_matches('.');
+    // Four significant digits, as a reply prints.
+    let scaled = value / scale;
+    let digits = (3 - libm::log10(scaled.abs()).floor() as i32).clamp(0, 6) as usize;
+    let scaled = format!("{scaled:.digits$}");
+    let scaled = if scaled.contains('.') {
+        scaled.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        &scaled
+    };
     format!("{scaled} {prefix}{unit}")
 }
 
@@ -654,7 +732,7 @@ pub fn rating_note(rating: &Rating) -> String {
 }
 
 /// `, peak`, `, mean with a 54.5 ms time constant`, or that and `, peak 5.5 A`, from a
-/// rating's `basis`.
+/// rating's `basis`. A time constant or a peak the sheet does not give carries ` est.`.
 fn basis_text(basis: &Value) -> String {
     if basis.as_str() == Some("peak") {
         return ", peak".into();
@@ -665,18 +743,51 @@ fn basis_text(basis: &Value) -> String {
         Some("mean") => "mean",
         _ => return String::new(),
     };
-    let Some(seconds) = sustained["tau"]["value"].as_f64() else {
+    let tau = &sustained["tau"];
+    let Some(seconds) = tau["value"].as_f64() else {
         return String::new();
+    };
+    let est = |value: &Value| {
+        if is_estimate(value.get("source")) {
+            " est."
+        } else {
+            ""
+        }
     };
     let peak = &sustained["peak"];
     let peak = match (peak["value"].as_f64(), peak["unit"].as_str()) {
-        (Some(value), Some(unit)) => format!(", peak {}", si_amount(value, unit)),
+        (Some(value), Some(unit)) => format!(", peak {}{}", si_amount(value, unit), est(peak)),
         _ => String::new(),
     };
     format!(
-        ", {average} with a {} time constant{peak}",
-        si_amount(seconds, "s")
+        ", {average} with a {}{} time constant{peak}",
+        si_amount(seconds, "s"),
+        est(tau)
     )
+}
+
+/// What a rating's own value and each value of its `basis` rest on, the rating's first, each
+/// with its name: `""` for the rating, then `time constant` and `peak` when its basis gives
+/// them. A value with no `source` is left out, so a rating with none gives nothing.
+pub fn rating_sources(rating: &Rating) -> Vec<(&'static str, &Value)> {
+    let mut found = Vec::new();
+    if rating.value.is_some()
+        && let Some(source) = &rating.source
+    {
+        found.push(("", source));
+    }
+    if let Some(sustained) = rating
+        .basis
+        .as_ref()
+        .and_then(|basis| basis.get("sustained"))
+    {
+        for (name, key) in [("time constant", "tau"), ("peak", "peak")] {
+            if let Some(source) = sustained.get(key).and_then(|value| value.get("source")) {
+                found.push((name, source));
+            }
+        }
+    }
+    found
 }
 
 /// How `orbe part` prints an example: a number in its SI prefix, a boolean, or a choice or file
@@ -725,6 +836,7 @@ fn build<'a>(
             .iter()
             .filter_map(|prop| param(tree, &prop.key, tree_of))
             .collect(),
+        values: model_values(tree),
         ratings,
         not_simulated: gaps(tree),
         docs: docs(tree),
@@ -1066,6 +1178,48 @@ fn shared_ratings<'a>(
     found.unwrap_or_default()
 }
 
+/// Each `{ "value", "unit", "source" }` in the part's `model` outside `ratings`, by its dotted
+/// path, in file order. A model of several bodies names each value after its body.
+fn model_values(tree: &Node) -> Vec<CardValue> {
+    fn walk(node: &Node, path: &str, out: &mut Vec<CardValue>) {
+        if let (Some(value), Some(unit), Some(source)) = (
+            node.get("value").and_then(Node::number),
+            node.get("unit").and_then(Node::str),
+            node.get("source"),
+        ) {
+            out.push(CardValue {
+                name: path.to_string(),
+                value,
+                unit: unit.to_string(),
+                source: Some(source.to_value()),
+            });
+            return;
+        }
+        if let Some(props) = node.props() {
+            for prop in props {
+                if matches!(prop.key.as_str(), "ratings" | "pins" | "source") {
+                    continue;
+                }
+                let inner = if path.is_empty() {
+                    prop.key.clone()
+                } else {
+                    format!("{path}.{}", prop.key)
+                };
+                walk(&prop.value, &inner, out);
+            }
+        } else if let Some(items) = node.items() {
+            for (index, item) in items.iter().enumerate() {
+                walk(item, &format!("{path}.{index}"), out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(model) = tree.get("model") {
+        walk(model, "", &mut out);
+    }
+    out
+}
+
 fn own_ratings(tree: &Node) -> Vec<Rating> {
     let Some(model) = tree.get("model") else {
         return Vec::new();
@@ -1350,6 +1504,18 @@ fn skip_false(value: &bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_amount_prints_four_significant_digits_and_no_prefix_on_a_compound_unit() {
+        assert_eq!(si_amount(1.111_111_1, "W"), "1.111 W");
+        assert_eq!(si_amount(0.0348, "A"), "34.8 mA");
+        assert_eq!(si_amount(7.692_307, "ohm"), "7.692 ohm");
+        assert_eq!(si_amount(1000.0, "ohm"), "1 kohm");
+        assert_eq!(si_amount(0.0, "A"), "0 A");
+        assert_eq!(si_amount(1.8e-7, "kg*m^2"), "1.8e-7 kg*m^2");
+        assert_eq!(si_amount(0.000_169_9, "N*m"), "1.699e-4 N*m");
+        assert_eq!(si_amount(0.007_723, "V*s/rad"), "0.007723 V*s/rad");
+    }
 
     #[test]
     fn a_file_spdx_line_overrides_the_part_license() {

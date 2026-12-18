@@ -4,7 +4,7 @@
 // 8. 19 and 20 are D1 and D2, which I2C joins as SDA, and 15 is D/C#, which I2C reads as SA0.
 // The model is the engine's sh1106 on I2C.
 {
-  "format": 13, "part": "sh1106-oled-132x64", "version": "0.1.0", "title": "OLED panel, 1.3 inch 128 x 64, SH1106", "license": "MIT OR Apache-2.0",
+  "format": 14, "part": "sh1106-oled-132x64", "version": "0.1.0", "title": "OLED panel, 1.3 inch 128 x 64, SH1106", "license": "MIT OR Apache-2.0",
   "summary": "1.3 inch 128 x 64 white OLED panel with an SH1106 controller on the glass and a 30-pin FPC, wired for I2C at address 0x3C. The glass shows RAM columns 2 to 129.",
   "tags": ["oled", "display", "screen", "sh1106", "128x64", "i2c", "1.3"],
   "docs": {
@@ -35,7 +35,7 @@
     "draw": {
       "sleep_current": { "value": 1e-6, "unit": "A", "source": { "datasheet": { "doc": "1.3 inch SH1106 OLED panel specification SAS1-09046-A", "at": "section 3.2, sleep mode current for VDD, IDD,SLEEP 1 uA typical", "basis": "typical" } } },
       "logic_current": { "value": 1.8e-4, "unit": "A", "source": { "datasheet": { "doc": "1.3 inch SH1106 OLED panel specification SAS1-09046-A", "at": "section 3.2, operating current for VDD, IDD 180 uA typical", "basis": "typical" } } },
-      "half_lit_current": { "value": 0.01482, "unit": "A", "source": { "closed_form": { "note": "the midpoint of the converter's 0.82 mA with no pixel lit and 28.82 mA with all lit, from all_lit_current's note and the wiki FAQ's 1.0 mA fully off less the 0.18 mA logic current" } } },
+      "half_lit_current": { "value": 0.01482, "unit": "A", "source": { "estimate": { "note": "the midpoint of the converter's 0.82 mA with no pixel lit and 28.82 mA with all lit, from all_lit_current's note and the wiki FAQ's 1.0 mA fully off less the 0.18 mA logic current" } } },
       "all_lit_current": { "value": 0.02882, "unit": "A", "source": { "closed_form": { "note": "Waveshare 1.3inch OLED (B) wiki, FAQ, the 1.3 inch module at 3.3 V draws about 29 mA fully on, less the 0.18 mA logic current" } } },
       "holds_above": { "value": 1.65, "unit": "V", "source": { "datasheet": { "doc": "Sino Wealth SH1106 V2.3", "at": "page 35, VDD1 operating voltage 1.65 V minimum (also the panel specification, section 3.2)", "basis": "min" } } },
     },

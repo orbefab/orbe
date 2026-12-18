@@ -207,7 +207,7 @@ fn set_get_and_device_response_for_leaf_multibody_and_composite() {
     );
     assert_eq!(
         motion_reply.json()["data"],
-        json!({ "ref": "@sensor.motion", "value": true, "landed_ps": 7_000_000_000u64 })
+        json!({ "ref": "@sensor.motion", "value": true, "landed_ms": 7.0 })
     );
     ok(&mut live, "step 1ms");
     assert_eq!(ok(&mut live, "get @sensor.motion"), "sensor.motion true");
@@ -223,10 +223,7 @@ fn set_get_and_device_response_for_leaf_multibody_and_composite() {
     ok(&mut live, "expect @sensor.OUT0 < 1V");
     ok(&mut live, "set @sensor.distance 4m");
     ok(&mut live, "step 1ms");
-    assert_eq!(
-        ok(&mut live, "get @sensor.distance"),
-        "sensor.distance 4.0 m"
-    );
+    assert_eq!(ok(&mut live, "get @sensor.distance"), "sensor.distance 4 m");
     ok(&mut live, "expect @sensor.OUT0 > 4V");
 
     // Multi-body part and composite wrapper respond identically.
@@ -235,10 +232,10 @@ fn set_get_and_device_response_for_leaf_multibody_and_composite() {
     ok(&mut live, "set @wrap.distance 200cm");
     ok(&mut live, "set @wrap.motion true");
     ok(&mut live, "step 1ms");
-    assert_eq!(ok(&mut live, "get @mb.distance"), "mb.distance 2.0 m");
+    assert_eq!(ok(&mut live, "get @mb.distance"), "mb.distance 2 m");
     assert_eq!(ok(&mut live, "get @mb.motion"), "mb.motion true");
     ok(&mut live, "expect @mb.OUT0 > 4V");
-    assert_eq!(ok(&mut live, "get @wrap.distance"), "wrap.distance 2.0 m");
+    assert_eq!(ok(&mut live, "get @wrap.distance"), "wrap.distance 2 m");
     assert_eq!(ok(&mut live, "get @wrap.motion"), "wrap.motion true");
     ok(&mut live, "expect @wrap.OUT0 > 4V");
 }
@@ -361,31 +358,47 @@ expect @sensor.OUT0 < 1V
     );
 }
 
+/// A project with the joystick's axis pot as its own part in format 7.
+fn format_7_pot() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let parts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../parts/joystick-ky023-pot");
+    let text = std::fs::read_to_string(parts.join("part.jsonc"))
+        .unwrap()
+        .replacen("\"format\": 14,", "\"format\": 7,", 1);
+    std::fs::create_dir_all(dir.path().join("pot")).unwrap();
+    std::fs::write(dir.path().join("pot/part.jsonc"), text).unwrap();
+    std::fs::write(
+        dir.path().join("scene.jsonc"),
+        r#"{ "format": 4, "parts": { "joy": { "type": "./pot" } }, "nets": { "GND": "joy.a" }, "ground": "joy.a" }"#,
+    )
+    .unwrap();
+    dir
+}
+
 #[test]
 fn centi_prefix_reads_the_same_whatever_format_the_part_says() {
-    let block = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blocks/nano-joystick");
-    let scene = block.join("scene.jsonc");
+    let project = format_7_pot();
+    let root = project.path();
+    let scene = root.join("scene.jsonc");
 
-    // nano-joystick's parts say an older format than the sensor's. `90c` reads as 0.9 on
-    // both, through `set`, viewer `set` and a `.test`.
+    // `90c` reads as 0.9 on a part that says format 7, through `set`, viewer `set` and a
+    // `.test`, as it does on the sensor's.
     let mut live = Live::new("joystick-centi", Files::disk());
     let open = live.run(&Command::Open(scene.clone()));
     assert!(open.ok(), "{}", open.text());
-    assert_eq!(
-        ok(&mut live, "set @joy.x.position 90c"),
-        "set joy.x.position to 0.9 at t=1ps; reads show it after t=1ps"
-    );
+    let set = ok(&mut live, "set @joy.position 90c");
+    assert!(set.starts_with("set joy.position to 0.9 at "), "{set}");
     let (v_reply, _) = viewer::answer(
         &mut live,
-        r#"{"id": 1, "cmd": "set", "ref": "@joy.x.position", "value": "90c"}"#,
+        r#"{"id": 1, "cmd": "set", "ref": "@joy.position", "value": "90c"}"#,
     );
     assert!(v_reply.ok(), "{}", v_reply.text());
 
     let report = orbe_session::test::run(
         Files::disk(),
-        &block.join("tests/centi.test"),
-        "open scene.jsonc\nset @joy.x.position 90c\nset @joy.x.position 0.9\n",
-        &block,
+        &root.join("tests/centi.test"),
+        "open scene.jsonc\nset @joy.position 90c\nset @joy.position 0.9\n",
+        root,
     );
     assert!(
         report.failure().is_none(),
@@ -396,7 +409,7 @@ fn centi_prefix_reads_the_same_whatever_format_the_part_says() {
     let mut sensor = opened();
     assert_eq!(
         ok(&mut sensor, "set @sensor.distance 150cm"),
-        "set sensor.distance to 1.5 m at t=1ps; reads show it after t=1ps"
+        "set sensor.distance to 1.5 m at t=0.000000001ms; reads show it after t=0.000000001ms"
     );
     let (v_ok, _) = viewer::answer(
         &mut sensor,

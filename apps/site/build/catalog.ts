@@ -5,14 +5,18 @@ import { join } from "node:path";
 import { compareVersions } from "@orbe/viewer/registry";
 import { at } from "../src/paths.ts";
 import { si } from "../src/format.ts";
+import { parseJsonc } from "./pictures.ts";
 import {
   type BlockRecord,
   dependencyId,
   type IndexRow,
+  type InnerNotes,
   type Item,
   type ItemRecord,
+  type PartCard,
   type PartRecord,
   type PartText,
+  type PartValue,
   type ScenePart,
   type Site,
   type SiteData,
@@ -75,7 +79,58 @@ export function siteData(
   for (const { record } of catalog.blocks) {
     for (const file of record.files) if (isText(file.path)) texts[file.sha256] = decoder.decode(catalog.bytes(file.sha256));
   }
-  return { site, parts: catalog.parts, blocks: catalog.blocks, texts, scenes, shown, described, pictures };
+  return { site, parts: catalog.parts, blocks: catalog.blocks, texts, scenes, shown, described, cards: partCards(catalog), pictures };
+}
+
+/** Each `{ value, unit }` in a part file's `model`, in file order. A value under `ratings` the
+ * record lists, the model's own or each body's when the model has no `kind`, is marked `rated`. */
+export function modelValues(model: unknown): PartValue[] {
+  const values: PartValue[] = [];
+  const kinded = typeof model === "object" && model !== null && "kind" in model;
+  const walk = (node: unknown, path: string) => {
+    if (Array.isArray(node)) {
+      node.forEach((child, index) => walk(child, `${path}[${index}]`));
+      return;
+    }
+    if (typeof node !== "object" || node === null) return;
+    const written = node as { value?: unknown; unit?: unknown; source?: PartValue["source"] };
+    if (typeof written.value === "number" && typeof written.unit === "string") {
+      const at = path.split(".").indexOf("ratings");
+      const rated = at === 0 || (at === 1 && !kinded);
+      values.push({ path, value: written.value, unit: written.unit, source: written.source, ...(rated ? { rated: true } : {}) });
+    }
+    for (const [key, child] of Object.entries(node)) {
+      if (key !== "value" && key !== "unit" && key !== "source") walk(child, path === "" ? key : `${path}.${key}`);
+    }
+  };
+  walk(model, "");
+  return values;
+}
+
+/** Each part's model values and the notes of each part inside it, by part id. */
+export function partCards(catalog: Catalog): Record<string, PartCard> {
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const cards: Record<string, PartCard> = {};
+  for (const { record } of catalog.parts) {
+    const file = record.files.find((entry) => entry.path === "part.jsonc");
+    const part = file === undefined ? {} : (parseJsonc(decoder.decode(catalog.bytes(file.sha256))) as { model?: unknown });
+    const inner: InnerNotes[] = [];
+    const seen = new Set([record.name]);
+    const visit = (dependencies: readonly string[]) => {
+      for (const dependency of dependencies) {
+        const id = dependencyId(dependency);
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const child = catalog.record(id, dependency.slice(id.length + 1));
+        if (child?.type !== "part") continue;
+        if (child.notSimulated.length > 0) inner.push({ id, title: child.title, notes: child.notSimulated.map((note) => note.what) });
+        visit(child.registryDependencies);
+      }
+    };
+    visit(record.registryDependencies);
+    cards[record.name] = { values: modelValues(part.model), inner };
+  }
+  return cards;
 }
 
 /** What `orbe part` prints for a part's params and ratings: orbe-wasm's `partText` on the

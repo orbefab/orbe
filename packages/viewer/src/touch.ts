@@ -79,8 +79,9 @@ export class TouchPacer {
       this.wanted = this.before;
       return;
     }
-    const landed = (reply.data as { landed_ps?: unknown } | undefined)?.landed_ps;
-    if (typeof landed === "number") this.landedPs = landed;
+    // A reply gives times in ms, and frames in picoseconds.
+    const landed = (reply.data as { landed_ms?: unknown } | undefined)?.landed_ms;
+    if (typeof landed === "number") this.landedPs = Math.round(landed * 1e9);
   }
 }
 

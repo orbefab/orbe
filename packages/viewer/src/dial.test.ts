@@ -4,8 +4,8 @@ import type { LiveParam, Reply } from "./protocol";
 
 const deg = (d: number) => (d * Math.PI) / 180;
 const DETENTS: LiveParam = { ref: "@knob.detents", unit: "1", step: 1, start: 0 };
-const ok: Reply = { ok: true, session: "s", state: "paused", t_ps: 0 };
-const refused: Reply = { ok: false, error: { code: "value", message: "no", hint: "" }, session: "s", state: "paused", t_ps: 0 };
+const ok: Reply = { ok: true, session: "s", state: "paused", t_ms: 0 };
+const refused: Reply = { ok: false, error: { code: "value", message: "no", hint: "" }, session: "s", state: "paused", t_ms: 0 };
 
 describe("DragAngle", () => {
   test("adds each move's short way round, across the ±180° seam and past whole turns", () => {

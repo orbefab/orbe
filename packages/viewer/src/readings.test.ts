@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import type { FrameMessage, Ref, Reply, SceneMessage } from "./protocol";
 import { findPins, fmt, frameReadings, type Got, gotField, gotOf, gotRows, keepProbes, keepRead, PIN_ROWS, pinProbe, pinsOf, pinsToOffer, probeValue, rangeText, readProbes, repinProbe, Traces, TRACE_READS, unstack } from "./readings";
 
-const reply = (data: unknown): Reply => ({ ok: true, data, session: "s", state: "paused", t_ps: 0 });
+const reply = (data: unknown): Reply => ({ ok: true, data, session: "s", state: "paused", t_ms: 0 });
 
 test("values read in engineering form, as the CLI's readings do", () => {
   expect(fmt(0.00678, "A")).toBe("6.780 mA");
@@ -23,7 +23,7 @@ test("a pin reads its voltage, a part its current, and a refusal or a part with 
   const knob = gotOf(reply({ kind: "part", value: { state: "on" } }));
   expect(probeValue(knob)).toBeNull();
   expect(gotRows(knob)[0]?.missing).toBe(true);
-  const refused = gotOf({ ok: false, error: { code: "unknown_ref", message: "no @nope", hint: "" }, session: "s", state: "paused", t_ps: 0 });
+  const refused = gotOf({ ok: false, error: { code: "unknown_ref", message: "no @nope", hint: "" }, session: "s", state: "paused", t_ms: 0 });
   expect({ field: gotField(refused, "v"), rows: gotRows(refused) }).toEqual({ field: null, rows: [{ label: "missing", text: "no @nope", missing: true }] });
 });
 
@@ -47,7 +47,7 @@ test("a probe on a part with no single reading offers the part's pins, and one t
     instances: [{ name: "trim", part: "trimmer", children: [] }, { name: "rled", part: "resistor", children: [] }],
     parts: { trimmer: { leads: { a: [1], wiper: [2], b: [3] }, labels: {} }, resistor: { leads: { a: [1], b: [2] }, labels: {} } },
   } as unknown as SceneMessage;
-  const none = gotOf({ ok: false, error: { code: "no_reading", message: "`trim` has no reading of its own", hint: "" }, session: "s", state: "paused", t_ps: 0 });
+  const none = gotOf({ ok: false, error: { code: "no_reading", message: "`trim` has no reading of its own", hint: "" }, session: "s", state: "paused", t_ms: 0 });
   expect(pinsToOffer(scene, "@trim", none)).toEqual(["a", "b", "wiper"]);
   expect(pinsToOffer(scene, "@trim", undefined)).toEqual([]);
   expect(pinsToOffer(scene, "@trim.wiper", none)).toEqual([]);
@@ -137,7 +137,7 @@ test("a board with 42 pins lists them all, a filter finds one, and a probe on th
   expect(findPins(pins, "gpio4")).toEqual({ shown: ["GPIO4", "GPIO40", "GPIO41", "GPIO42", "GPIO45", "GPIO46"], more: 0 });
   expect(findPins(pins, "  RX ")).toEqual({ shown: ["RX"], more: 0 });
   expect(findPins(pins, "nope")).toEqual({ shown: [], more: 0 });
-  const none = gotOf({ ok: false, error: { code: "no_reading", message: "`board` has no reading of its own", hint: "" }, session: "s", state: "paused", t_ps: 0 });
+  const none = gotOf({ ok: false, error: { code: "no_reading", message: "`board` has no reading of its own", hint: "" }, session: "s", state: "paused", t_ms: 0 });
   expect(pinsToOffer(scene, "@board", none)).toHaveLength(42);
 });
 

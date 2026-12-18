@@ -61,7 +61,7 @@ fn the_schemas_refuse_what_the_contract_forbids_and_allow_new_fields() {
     let registry = build(&repo()).unwrap();
     let items = validator(&registry.output, ITEM_SCHEMA);
     let index = validator(&registry.output, INDEX_SCHEMA);
-    let led = record(&registry.output, "led-5mm@0.3.3");
+    let led = record(&registry.output, "led-5mm@0.3.4");
     let block = record(&registry.output, "nano-button-led@0.4.3");
     let row: Value = serde_json::from_slice::<Value>(&registry.output["index.json"]).unwrap();
 
@@ -293,6 +293,8 @@ const HIDDEN: &[&str] = &[
     "atmega328p-tqfp32",
     "battery-9v-cell",
     "battery-aa-4x-cell",
+    "bme280",
+    "bmp280",
     "capacitor-0603",
     "capacitor-electrolytic-smd",
     "capacitor-tantalum-3216",
@@ -310,6 +312,7 @@ const HIDDEN: &[&str] = &[
     "esp32s3-wroom-1-n16r8",
     "esp32s3r8-qfn56",
     "eta6003q3q",
+    "hd44780-1602",
     "inductor-0805",
     "joystick-ky023-pot",
     "joystick-ky023-switch",
@@ -333,6 +336,7 @@ const HIDDEN: &[&str] = &[
     "sgm2212-sot223",
     "sh1106-oled-132x64",
     "sscm110100",
+    "ssd1306-oled-128x64",
     "st77916-round-lcd-360",
     "st7789-tft",
     "sk68xxmini-hs",
@@ -387,7 +391,9 @@ fn a_part_left_out_of_search_is_false_on_its_index_row_and_absent_from_its_recor
 fn a_part_record_maps_to_orbe_part_json_both_ways() {
     let registry = build(&repo()).unwrap();
     for card in orbe_scene::catalog_cards(&repo().join("parts")) {
-        let cli = serde_json::to_value(&card).unwrap();
+        let mut cli = serde_json::to_value(&card).unwrap();
+        // A card's model values come from its part file, which the record holds whole.
+        cli.as_object_mut().unwrap().remove("values");
         let record = record(&registry.output, &format!("{}@{}", card.name, card.version));
         assert_eq!(card_to_record(&cli), record, "{} card to record", card.name);
         let mut without_used_by = cli.clone();

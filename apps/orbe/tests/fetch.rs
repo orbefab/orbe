@@ -414,7 +414,7 @@ fn a_part_install_follows_an_at_redirect_and_writes_the_copy() {
     env.push(("XDG_CACHE_HOME", cache_home.as_str()));
     let (code, stdout, stderr) = run_env(dir.path(), &["add", "led-5mm"], &server.template(), &env);
     assert_eq!(code, 0, "{stdout}{stderr}");
-    assert_eq!(stdout, "wrote parts/led-5mm 0.3.3\n");
+    assert_eq!(stdout, "wrote parts/led-5mm 0.3.4\n");
     assert!(dir.path().join("parts/led-5mm/part.jsonc").is_file());
     assert_eq!(
         server.redirect_count(),
@@ -565,7 +565,7 @@ fn a_part_named_for_a_newer_orbe_is_not_written() {
 #[test]
 fn a_part_in_a_newer_format_is_not_written() {
     let (_kept, reg) = cloned_registry();
-    raise_part_format(&reg, "resistor-axial", 14);
+    raise_part_format(&reg, "resistor-axial", 15);
     let dir = tempfile::tempdir().unwrap();
     let (code, stdout, stderr) = run(dir.path(), &["add", "resistor-axial"], &file_template(&reg));
     assert_eq!(code, 1, "{stdout}{stderr}");
@@ -573,7 +573,7 @@ fn a_part_in_a_newer_format_is_not_written() {
     assert!(stderr.starts_with("error[part_format]:"), "{stderr}");
     assert!(
         stderr.contains(
-            "resistor-axial: format 14 is newer than this binary reads; this project needs a newer orbe. nothing was written\n"
+            "resistor-axial: format 15 is newer than this binary reads; this project needs a newer orbe. nothing was written\n"
         ),
         "{stderr}"
     );
@@ -608,7 +608,7 @@ fn a_part_whose_record_lists_no_part_file_is_not_written() {
 #[test]
 fn a_block_whose_part_needs_a_newer_orbe_is_not_written() {
     let (_kept, reg) = cloned_registry();
-    raise_part_format(&reg, "trimmer-3362p", 14);
+    raise_part_format(&reg, "trimmer-3362p", 15);
     let dir = tempfile::tempdir().unwrap();
     let (code, stdout, stderr) = run(
         dir.path(),
@@ -619,7 +619,7 @@ fn a_block_whose_part_needs_a_newer_orbe_is_not_written() {
     assert!(stdout.is_empty(), "{stdout}");
     assert!(stderr.starts_with("error[part_format]:"), "{stderr}");
     assert!(
-        stderr.contains("trimmer-3362p: format 14 is newer than this binary reads"),
+        stderr.contains("trimmer-3362p: format 15 is newer than this binary reads"),
         "{stderr}"
     );
     assert!(stderr.contains("nothing was written"), "{stderr}");

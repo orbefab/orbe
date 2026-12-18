@@ -390,7 +390,7 @@ mod tests {
             .expect("the repo")
     }
 
-    /// The catalog part `id` at format 14 with `fields`.
+    /// The catalog part `id` with its `format` line replaced by `fields`.
     fn with_fields(id: &str, fields: &str) -> (PathBuf, Arc<[u8]>) {
         let path = repo().join("parts").join(id).join("part.jsonc");
         let text = std::fs::read_to_string(&path).expect("the catalog part");
