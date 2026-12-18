@@ -166,7 +166,7 @@ fn formats_doc_is_the_generated_one() {
         + head.len();
     let end = start
         + doc[start..]
-            .find("\n## ")
+            .find("\n\n## ")
             .expect("a section follows Part formats")
         + 1;
     let want = orbe_scene::formats_doc();

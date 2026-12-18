@@ -73,6 +73,8 @@ orbe says what it simplified or did not check, where it matters, and never on ev
 - Before 1.0.0, a 0.x release promises no compatibility. The catalog is rebuilt when a release needs it.
 - At 1.0.0 the catalog is rebuilt once more.
 - From 1.0.0 on, the catalog keeps every published version within a major version of orbe. It is rebuilt only at a new major version.
+- No check runs an old orbe against the catalog, and nothing replays old Block versions. [Registry](#registry-nov-8-2026) says what a site deploy stores.
+- A Block's `firmware/NOTICE` cites the current address and repository.
 
 ## Platforms (Dec 16 2026)
 orbe runs on Linux x86_64 and arm64 and on macOS arm64. Windows is not supported yet. [Releases](#releases-dec-16-2026) says how macOS is checked at each tag.
@@ -86,7 +88,7 @@ orbe runs on Linux x86_64 and arm64 and on macOS arm64. Windows is not supported
 
 ## Parts (Nov 4 2026)
 - A part is one real physical object, defined in one file, `part.jsonc`. Every field is optional except `format`. A part may have an engine model, children (`parts`, `wires`, `layout`), both or neither.
-- [Part formats](registry.md#part-formats) says what a part `format` covers and what each number adds.
+- `format` names the shape of the file and changes only when that shape changes. Publishing works out from the model kinds a part uses which orbe it needs, and the record names it. An older orbe picks the newest version it can read, or says to update orbe. [Part formats](registry.md#part-formats) lists the shapes, generated from the code.
 - A part with no model that only joins the wires that reach its pins, such as a pin header, says so with `"joins_only": true`. `orbe lint` then asks it for no model.
 - `registry.jsonc`'s `unlisted` names the parts `orbe search` and the site's parts list leave out. A part file's `listed` field is ignored, so hiding a part changes neither its record nor its format.
 - A scene is not a part. We ship parts only.
@@ -96,11 +98,10 @@ orbe runs on Linux x86_64 and arm64 and on macOS arm64. Windows is not supported
 - Catalog parts name the real object in `real` (maker, part number, datasheet), and every model value cites its source. A value the sheet does not give is an estimate, and its source says what it rests on.
 - A part's files live in its folder. A file param's `default` names one, as a path relative to the part file.
 - A project reads only inside the scene's folder, the project root. An absolute path, a `..` that steps out and a link that leads out are refused, with a hint to copy the file in. A link that stays inside is followed. A Block reads its parts from the `parts/` beside `blocks/`, and each of those reads only inside that `parts/`. orbe opens each name in a path without following links, which needs a Unix system, so elsewhere a scene does not read these files from disk. The exact walk, the file limits and `orbe test`'s paths sit in comments beside the code and its tests.
-- A file param reads its file as text, UTF-8 into the model as a string, or as a blob, bytes handed to the engine beside the netlist with their sha256. `"as": "blob"` needs part format 2, so only a part that uses a blob declares it. A scene's format is its own, and scene format 2 adds `network`.
+- A file param reads its file as text, UTF-8 into the model as a string, or as a blob, bytes handed to the engine beside the netlist with their sha256.
 - A part states its readings, such as a light state, a digit, a pitch or a colour. Each reading's thresholds and promise sit on the part's card, which `orbe part` prints, and its exact rule sits beside its code with its tests. A value reading prints as a value, such as `rgb(255,0,0)`, since a word that starts with `#` is a comment on a command line.
-- A key an older orbe refuses raises the part format, so that orbe says the part needs a newer orbe. It does not report a syntax or netlist error inside a catalog part. What each format adds is in [Part formats](registry.md#part-formats).
 - `joints` say what moves, such as a button's plunger, and `controls.press` names the joint it drives. Joints between two parts come later.
-- A param with `"live": true` changes while a session runs, as a person turns a potentiometer's knob. The part file says so, not the session. A live param is a number or a bool. A live number has both bounds, or none and a `step`, as an encoder's detent count. It sets a field the engine changes in place, such as a potentiometer's `/position`. A joint that turns `by` a param follows it. [Part formats](registry.md#part-formats) says which format adds each case.
+- A param with `"live": true` changes while a session runs, as a person turns a potentiometer's knob. The part file says so, not the session. A live param is a number or a bool. A live number has both bounds, or none and a `step`, as an encoder's detent count. It sets a field the engine changes in place, such as a potentiometer's `/position`. A joint that turns `by` a param follows it.
 - Versions are three numbers. A patch or minor version of a part can't change a passing test.
 - Parts that share an engine model, such as two packages of one chip, each hold a copy of its values. A check keeps the copies equal.
 
@@ -133,7 +134,7 @@ orbe runs on Linux x86_64 and arm64 and on macOS arm64. Windows is not supported
 - `registry.jsonc` names the registry, such as `@orbefab`, and its homepage, and the index carries both, so an index says which registry it is wherever it is mirrored or merged.
 - Item types are `part` and `block`.
 - Every record sits at `<id>@<version>` and never changes once served, and its files sit at `files/<sha256>`. Hash dedupe is the only optimisation. A record has no `usedBy`, since that grows with the registry.
-- Publishing keeps each tag's records. See [Registry versions (Nov 22 2026)](#registry-versions-nov-22-2026).
+- Every published record is stored. A site deploy adds only the new release's records and never rebuilds an old tag. [Catalog versions](#catalog-versions-dec-16-2026) says how long a version stays.
 - The index and every record carry `"format": 1`. Clients ignore fields they do not know, and removing or changing a field raises the format, so the schemas allow fields they do not name.
 - A field with no value is left out, never `null`.
 - A dependency is `[@<registry>/]<id>@<version>`, though the build writes only bare ones today, so a parser written now reads cross-registry dependencies later.
@@ -141,11 +142,8 @@ orbe runs on Linux x86_64 and arm64 and on macOS arm64. Windows is not supported
 - Records stay camel case, and `orbe part --json` stays snake case. [registry.md](registry.md) gives the exact mapping and a test converts every catalog part both ways.
 - A project holds one folder per part id it adds, `parts/<id>/`, and nests the parts that part is built from inside it. `orbe add` downloads the latest version from `@orbefab` at `https://orbefab.com/orbe/r/{name}.json`. [registry.md](registry.md) is the client contract.
 
-## Registry versions (Nov 22 2026)
-- [Versions](registry.md#versions) says which tag's bytes stay served, how a row's `orbe` is chosen, and that a published version does not change. The publish step works out what a part needs, so nobody raises a parent's format by hand.
-
 ## Scenes (Nov 4 2026)
-- A scene is its own kind of file, usually `scene.jsonc`. Its keys are `format`, `$schema`, `parts`, `wires`, `layout`, `ground`, `nets`, `sim`, `world` and `network`. Scene format 2 is format 1 plus `network`, so a scene without it stays format 1. Scene format 3 adds nothing a scene can use, since orbe 0.6.0 reads it and refuses `mate`. Scene format 4 is format 3 plus `mate` in `layout`, so orbe 0.6.0 refuses a scene that mates by its format and asks for a newer orbe. It has no `pins` or `params`, and no file can use a scene as a part.
+- A scene is its own kind of file, usually `scene.jsonc`. Its keys are `format`, `$schema`, `parts`, `wires`, `layout`, `ground`, `nets`, `sim`, `world` and `network`. It has no `pins` or `params`, and no file can use a scene as a part.
 - Scenes and part files are JSONC: JSON plus `//` comments and trailing commas, nothing more. A file may carry a `$schema` key, which `orbe` ignores. No schema file is generated.
 - An instance has a `type` (a catalog id, or a `./` path to a part of your own), its params, and an optional `not_simulated` reason.
 - `wires` lists pin pairs, such as `["nano.D2", "btn1.a"]`, and `orbe` works out the nets. Every wire has a kind. `jumper` is the default and is drawn. `trace` (copper on a board) and `contact` (two pins touching, such as a leg in a breadboard hole) are not drawn. Drawing traces comes later.
@@ -159,7 +157,7 @@ orbe runs on Linux x86_64 and arm64 and on macOS arm64. Windows is not supported
 Type checking, linting and runtime diagnostics are separate.
 - `orbe check` type-checks: do the files describe a valid circuit? Every finding is an error. `orbe open` runs it first.
 - `orbe lint` runs `orbe check`, then lint rules that never block, such as a part with no position or an unconnected pin. It includes the engine's static checks, such as a floating net.
-- A part lists the pins its design leaves open in `open`, such as `"open": ["AREF"]` on a board. `net.floating` is left out for the net of one of those pins while no scene wire reaches it and every other pin on the net, other than a hole, belongs to that part or a part inside it. A hole that only seats that pin, with nothing else in its strip, does not reach the net. A scene wire, another part's pin, or a wire to a hole on the net still warns. `open` does not change the model, so it raises no part format, though a binary that does not know the key refuses the part file.
+- A part lists the pins its design leaves open in `open`, such as `"open": ["AREF"]` on a board. `net.floating` is left out for the net of one of those pins while no scene wire reaches it and every other pin on the net, other than a hole, belongs to that part or a part inside it. A hole that only seats that pin, with nothing else in its strip, does not reach the net. A scene wire, another part's pin, or a wire to a hole on the net still warns.
 - A part that holds both a source and a chip, such as a board, runs with nothing wired to it, so lint does not call it unconnected. The rule reads the engine model kinds, not part names.
 - Runtime diagnostics come only from `run`, `step` and `test`.
 - `orbe open` shows type errors and the engine's static warnings.
@@ -173,10 +171,9 @@ Type checking, linting and runtime diagnostics are separate.
 - Jumpers stay `wires`, as `["bb.c1", "bb.c25"]`, drawn from hole to hole. A jumper may end on a pin off the board.
 
 ## Connectors (Dec 3 2026)
-- A connector part declares its connector in `mate`, as `"mate": { "kind": "usb-mini-b", "as": "socket", "at": [x, y, z], "rotate": [rx, ry, rz] }`. `kind` names the connector, `as` is `plug` or `socket`, and `at` and `rotate` give the mate frame in the part's frame, zero when left out. The frame's origin sits on the mating face and its +Z points the way the other half comes in. A socket may name its usual plug with `"plug": "<part id>"`, which only hints use. `mate` needs part format 10, since orbe 0.6.0 reads part format 9 and refuses `mate`.
-- A scene mates a part with `"usb": { "mate": "nano.usb" }`. orbe places the mated part so the origins meet, the Z axes face each other and the Y axes agree. Each pin then joins the target's pin of the same name, as a `contact` wire does. The target may sit at its `at` or on a breadboard, and the mated part follows it. `mate` needs scene format 4.
+- A connector part declares its connector in `mate`, as `"mate": { "kind": "usb-mini-b", "as": "socket", "at": [x, y, z], "rotate": [rx, ry, rz] }`. `kind` names the connector, `as` is `plug` or `socket`, and `at` and `rotate` give the mate frame in the part's frame, zero when left out. The frame's origin sits on the mating face and its +Z points the way the other half comes in. A socket may name its usual plug with `"plug": "<part id>"`, which only hints use.
+- A scene mates a part with `"usb": { "mate": "nano.usb" }`. orbe places the mated part so the origins meet, the Z axes face each other and the Y axes agree. Each pin then joins the target's pin of the same name, as a `contact` wire does. The target may sit at its `at` or on a breadboard, and the mated part follows it.
 - `orbe check` refuses a mate whose kinds differ, two plugs or two sockets, a second plug in one socket, a part with `at`, `rotate` or `on` beside `mate`, a part or a target with no `mate`, a target whose scene part has no position or is itself mated, and a pair that shares no pin name. Only a scene mates. A part's own children are placed with `at` and `rotate`.
-- A board copy whose socket predates `mate` holds its own supply. A cable mated into it would add a second one, so the refusal names the copy's version and how to replace it, as ``` `nano.usb` is usb-mini-b 0.2.2 with no `mate`; it supplies its own 5 V ``` with the hint ``` remove `usb`, or update the board: rm -r parts/nano-board && orbe add nano-board ```.
 - A mated part has a position for lint, and its body inside the target's scene part is no overlap.
 - A board's USB socket holds no supply. USB power is a cable part mated into it, which holds the host port as an ideal 5 V source rated as USB rates a port. Each cable's card says what it leaves out.
 - A board with no cable has no supply unless the scene wires one, so `orbe check` warns `scene.no_supply` and the hint offers the cable.
@@ -207,9 +204,10 @@ Type checking, linting and runtime diagnostics are separate.
 
 ## Releases (Dec 16 2026)
 - A release comes when a planned milestone is done, not on a schedule.
-- A release is a patch only when every path that changed since the last tag ships nothing a user runs or reads, such as docs, CI config other than the release build, the site and tests, and a minor otherwise. `scripts/next-version.sh` prints the next version by that rule, and its header lists those paths. A path nobody listed makes a minor. Neither a list of the paths that can change behaviour nor equal run results can show that nothing changed, since a list misses a reader and a new feature needs no run to change. The releaser can take a minor as a patch by hand when no format changed, every run gives the same result, and each change is a fix, as the release skill says. The release takes that version, and the registry names it on a part whose format no tag reads, so the catalog never asks for a patch that will not ship. A new format always makes a minor and rules out a patch by hand.
+- A release that adds a part, a Block, a format or a feature is a minor. A fixes-only release between milestones is a patch. `scripts/next-version.sh` lists what changed since the last tag, and the maintainer picks the number from that list before the version bump.
 - A by-hand check runs only when the code it covers changed. `scripts/release-checks.sh` prints which ones. CI on main covers every other check.
 - The Mac check is the release workflow's macOS build, which runs `scripts/check-release.sh` and the Block tests on a hosted macOS runner at each tag, and the macOS archive's checksum and attestation.
+- Card pictures are drawn from main before the tag, so nothing about the pictures follows a tag.
 
 ## Later
 Joints between two parts, importing outside CAD, PCB routing and drawing traces, per-instance placement overrides, an `orbe lsp` for editors, and more boards, chosen from usage data. Several scenes or boards in one project. Catalogs from others, named `@name/part`. Adding a Block's parts into an existing project. A scaffold for a maker's own part. Importing projects from other tools. Part spread and temperature. Each waits until a real build needs it.
