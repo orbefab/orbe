@@ -27,6 +27,18 @@ https://github.com/adafruit/Adafruit_BusIO/archive/refs/tags/1.17.0.tar.gz.
 The wire1 sketch uses Adafruit SSD1306 2.5.17, Adafruit GFX Library 2.0.0 and Adafruit BusIO
 1.17.4 under those same licenses.
 
+The oledframes app also links Adafruit SH110X 2.1.15, under the BSD 3-clause license whose notice
+is in blocks/devkitc-oled-sh1106/firmware/LICENSE-sh110x, Adafruit GFX Library 1.13.0 and Adafruit
+BusIO 1.17.4, under the licenses above, whose notices are in that folder's LICENSE-gfx and
+LICENSE-busio. It is built as that Block's NOTICE gives, with those three archives unpacked into
+the libraries folder. Their sources are the archives
+https://github.com/adafruit/Adafruit_SH110X/archive/refs/tags/2.1.15.tar.gz with SHA-256
+1afefec847303f2a0038feda9b9afcfabb3c0f06a6341df020736a7364f2bda8,
+https://github.com/adafruit/Adafruit-GFX-Library/archive/refs/tags/1.13.0.tar.gz with SHA-256
+8ab038fb445d99f320feb9d463c7afe4cd91475fd8ea9c4047be444aacbb3b29 and
+https://github.com/adafruit/Adafruit_BusIO/archive/refs/tags/1.17.4.tar.gz with SHA-256
+59efa3acd5466e381c1b0313d5f0e824832db1bb24e4e328667e12b7d235d56d.
+
 The esp32servo app also links ESP32Servo 6.0.0, Copyright (c) 2017 John K. Bennett and its
 contributors, installed with `arduino-cli lib install`. It is free software under the GNU Lesser
 General Public License, version 2.1 or any later version (LGPL-2.1-or-later). Its text is in
@@ -51,7 +63,9 @@ map is the same program with different path strings.
 
 The app and the partition table are kept in the scene fixture named below, as app.bin and
 partitions.bin. The partition table is the core's default 4MB table, the same bytes for every
-sketch. The bootloader and the merged image are not kept. The chip starts where the bootloader
+sketch. The bootloader and the merged image are not kept. The shiftmatrix and oledframes apps and
+their partition tables are kept in a hard-case pack case instead, named below, in its blobs
+folder, each file named by its SHA-256. The chip starts where the bootloader
 leaves the app.
 
 Each fixture's partitions.bin is the same file: 3072 bytes,
@@ -161,3 +175,7 @@ log          packages/scene/tests/fixtures/esp32s3-stock-log
              app 273488 161ac75045995bbc6dacc21e8552127057497197c9a80e8c6ff3714401ea9d58
 esp32servo   packages/scene/tests/fixtures/esp32s3-stock-esp32servo
              app 288832 f630e4d1554cdd18f43bf623aec7f68b7e09a7e7847af57d7a21112abe80c657
+shiftmatrix  packages/engine/tests/pack/s3-max7219-shifter
+             app 301904 cc4208548c8a0928bf531fb5307cdf25ad48a65476ebb574940ca3743a590f9d
+oledframes   packages/engine/tests/pack/s3-sh1106-redraw
+             app 338304 0335ed3c545bfb653fef8bd1d6183cc524b1f21859ac856ff64962c0d529b876
