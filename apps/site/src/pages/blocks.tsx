@@ -70,37 +70,46 @@ function fileHref(href: string, files: readonly FileEntry[]): string | undefined
 function Readme({ paragraphs, files }: { paragraphs: BlockView["readme"]; files: readonly FileEntry[] }) {
   return (
     <div className="grid max-w-3xl gap-4 leading-relaxed" data-testid="readme">
-      {paragraphs.map((paragraph) => (
-        <p key={paragraph.map((run) => run.text).join("")}>
-          {paragraph.map((run, index): ReactNode => {
-            if (run.kind === "code")
-              return (
-                <code className="font-mono" key={index}>
-                  {run.text}
-                </code>
-              );
-            if (run.kind === "link") {
-              const coded = run.text.startsWith("`") && run.text.endsWith("`");
-              const text = coded ? run.text.slice(1, -1) : run.text;
-              const href = fileHref(run.href, files);
-              if (href === undefined)
-                return coded ? (
+      {paragraphs.map((paragraph) => {
+        const [first] = paragraph;
+        if (first?.kind === "fence")
+          return (
+            <pre className="min-w-0 overflow-x-auto border border-border bg-muted p-4 font-mono text-sm" key={first.text}>
+              {first.text}
+            </pre>
+          );
+        return (
+          <p key={paragraph.map((run) => run.text).join("")}>
+            {paragraph.map((run, index): ReactNode => {
+              if (run.kind === "code")
+                return (
                   <code className="font-mono" key={index}>
-                    {text}
+                    {run.text}
                   </code>
-                ) : (
-                  text
                 );
-              return (
-                <a className="underline hover:text-brand" href={href} key={index}>
-                  {coded ? <code className="font-mono">{text}</code> : text}
-                </a>
-              );
-            }
-            return run.text;
-          })}
-        </p>
-      ))}
+              if (run.kind === "link") {
+                const coded = run.text.startsWith("`") && run.text.endsWith("`");
+                const text = coded ? run.text.slice(1, -1) : run.text;
+                const href = fileHref(run.href, files);
+                if (href === undefined)
+                  return coded ? (
+                    <code className="font-mono" key={index}>
+                      {text}
+                    </code>
+                  ) : (
+                    text
+                  );
+                return (
+                  <a className="underline hover:text-brand" href={href} key={index}>
+                    {coded ? <code className="font-mono">{text}</code> : text}
+                  </a>
+                );
+              }
+              return run.text;
+            })}
+          </p>
+        );
+      })}
     </div>
   );
 }

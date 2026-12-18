@@ -1067,11 +1067,22 @@ test.describe("nano-button-led", () => {
   });
 });
 
-function expectedReadmeParagraphs(id: string): string[] {
+const FENCE = /^```[^\n]*\n([\s\S]*?)\n```[ \t]*$/gm;
+
+function readmeOf(id: string): string {
   const file = servedRecord(id).files.find((entry) => entry.path === "README.md");
   if (file === undefined) throw new Error(`${id} has no README.md in the registry`);
-  const markdown = readFileSync(join(registryDir(), "files", file.sha256), "utf8");
-  return markdown
+  return readFileSync(join(registryDir(), "files", file.sha256), "utf8");
+}
+
+/** The README's fenced code blocks, each as the page shows it in its own box. */
+function expectedReadmeFences(id: string): string[] {
+  return [...readmeOf(id).matchAll(FENCE)].map((match) => match[1] ?? "").filter((text) => !text.includes("orbe add"));
+}
+
+function expectedReadmeParagraphs(id: string): string[] {
+  return readmeOf(id)
+    .replace(FENCE, "\n\n")
     .replace(/^# [^\n]*\n*/, "")
     .split(/\n\s*\n/)
     .map((paragraph) => paragraph.trim())
@@ -1103,6 +1114,7 @@ test("every Block page shows its README, its summary, the hold control only when
     const expected = expectedReadmeParagraphs(id);
     expect(expected.length, path).toBeGreaterThan(0);
     expect(paragraphs, path).toEqual(expected);
+    expect(await page.getByTestId("readme").locator("pre").allInnerTexts(), path).toEqual(expectedReadmeFences(id));
     expect(
       !body.includes("Install it into a project") &&
         !readme.includes("LGPL AVR") &&
