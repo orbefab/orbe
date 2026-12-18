@@ -8,11 +8,8 @@
 // The electrical values are Table 5-4 at 3.3 V and 25 C, the field table in
 // docs/engine/netlist.md. There is no efuse field. The draw is Tables 5-7, 5-9
 // and 5-10, measured at 3.3 V and 25 C (Section 5.6.1).
-// The ROM ELF is Apache-2.0. LICENSE-rom is Espressif's licence, unchanged, and
-// NOTICE quotes the ROM's third-party notices. hello_world.bin and
-// partition-table.bin are an ESP-IDF app and its partition table. NOTICE-hello
-// quotes their notices, and the LICENSE files beside them are those texts.
-// The part's other files stay MIT OR Apache-2.0.
+// The chip boots from the mask ROM, which orbe carries, so this folder holds no copy.
+// A scene sets `app` and `partitions` to the files the user built.
 {
   "format": 14,
   "part": "esp32s3r8-qfn56",
@@ -20,7 +17,7 @@
   "title": "ESP32-S3R8, QFN-56, 8 MB PSRAM",
   "summary": "Espressif ESP32-S3R8: an ESP32-S3 dual-core LX7 with Wi-Fi, Bluetooth LE and 8 MB of octal PSRAM in a 7 x 7 mm QFN-56. GPIO33 to GPIO37 belong to the PSRAM.",
   "tags": ["microcontroller", "esp32-s3", "esp32-s3r8", "psram", "qfn"],
-  "license": "(MIT OR Apache-2.0) AND Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND LicenseRef-Cadence-Xtensa AND LicenseRef-newlib AND LicenseRef-GCC-Runtime-Library-Exception",
+  "license": "MIT OR Apache-2.0",
   "docs": {
     "ESP32-S3 Series Datasheet v2.2": "https://www.espressif.com/sites/default/files/documentation/esp32-s3_datasheet_en.pdf"
   },
@@ -45,9 +42,8 @@
     "GND": [57]
   },
   "params": {
-    "app": { "file": "bin", "as": "blob", "required": true, "example": "hello_world.bin", "sets": "/firmware/flash/1" },
-    "partitions": { "file": "bin", "as": "blob", "required": true, "example": "partition-table.bin", "sets": "/firmware/flash/0" },
-    "rom": { "file": "elf", "as": "blob", "default": "esp32s3_rev0_rom.elf", "sets": "/rom" }
+    "app": { "file": "bin", "as": "blob", "required": true, "sets": "/firmware/flash/1" },
+    "partitions": { "file": "bin", "as": "blob", "required": true, "sets": "/firmware/flash/0" }
   },
   "model": {
     "kind": "esp32s3",

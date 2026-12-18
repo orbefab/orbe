@@ -129,7 +129,7 @@ fn esp32s3_blobs() -> Blobs {
             blobs.add(fs::read(&path).unwrap().into());
         }
     }
-    let rom = repo("parts/esp32s3-qfn56/esp32s3_rev0_rom.elf");
+    let rom = repo("packages/scene/rom/esp32s3_rev0_rom.elf");
     blobs.add(fs::read(rom).unwrap().into());
     blobs
 }

@@ -13,6 +13,9 @@ schema = ["dep:schemars"]
 # Opens every format and engine kind that has not launched. `src/preview.rs` says what it opens.
 # Nothing turns it on but `--features`, and a release build refuses a binary built with it.
 preview = []
+# Holds each file orbe carries for a chip, such as the ESP32-S3's ROM, in the binary. The browser
+# build leaves it off and is handed each file it needs. `src/built_in.rs` says how.
+rom = []
 
 [dependencies]
 jsonc-parser.workspace = true
@@ -32,6 +35,7 @@ rustix.workspace = true
 
 [dev-dependencies]
 orbe-engine = { workspace = true, features = ["test-live"] }
+orbe-scene = { path = ".", features = ["rom"] }
 sha2.workspace = true
 tempfile.workspace = true
 

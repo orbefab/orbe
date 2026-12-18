@@ -26,6 +26,13 @@ fn every_part_under_parts_loads_in_a_format_this_binary_reads() {
         serde_json::to_string_pretty(&probe_ground()).unwrap(),
     )
     .unwrap();
+    // A required file param with no example is a file the user builds, such as a chip's app.
+    // The probe hands it the files `common::built` names.
+    for (path, bytes) in common::built() {
+        let at = dir.path().join(path);
+        fs::create_dir_all(at.parent().unwrap()).unwrap();
+        fs::write(at, bytes).unwrap();
+    }
     let cards = catalog_cards(&root.join("parts"));
     let mut loaded = 0usize;
     let mut failures = Vec::new();
@@ -172,6 +179,10 @@ fn instance(root: &Path, probe: &Path, card: &orbe_scene::Card) -> Map<String, V
     object.insert("type".into(), Value::String(card.name.clone()));
     for param in card.params.iter().filter(|param| param.required) {
         let Some(example) = &param.example else {
+            if let Some(file) = &param.file {
+                let name = format!("{}/{}.{file}", orbe_registry::UNBUILT_DIR, param.name);
+                object.insert(param.name.clone(), Value::String(name));
+            }
             continue;
         };
         let value = match example {

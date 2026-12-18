@@ -340,18 +340,31 @@ pub enum Reached {
 }
 
 /// Follows `path`, a test path named on the command line made absolute. Its project is the
-/// nearest folder on the path that [`orbe_scene::is_project`] finds is one, the path itself
-/// when it is a folder, each followed as the system follows it, as `orbe check` follows the
-/// folder of the scene it is named. So a path that is a link to a project, or passes through
-/// one, runs that project, and a link of the user's own above a project works. Below that
-/// folder the path is followed only inside it, and a link that leads out is refused the same
-/// way, whatever it leads to or whether anything is there.
+/// nearest folder on the path that holds `orbe.jsonc`, or with none, the nearest that holds
+/// `scene.jsonc`, the path itself when it is a folder, each followed as the system follows
+/// it, as `orbe check` follows the folder of the scene it is named. So a path that is a link
+/// to a project, or passes through one, runs that project, and a link of the user's own above
+/// a project works. Below that folder the path is followed only inside it, and a link that
+/// leads out is refused the same way, whatever it leads to or whether anything is there.
 pub fn reach(path: &Path) -> Reached {
     let files = Files::disk();
-    let Some(home) = on_path(path).into_iter().rev().find(|dir| {
-        std::fs::metadata(dir).is_ok_and(|meta| meta.is_dir())
-            && orbe_scene::is_project(&files, dir)
-    }) else {
+    let folders: Vec<PathBuf> = on_path(path)
+        .into_iter()
+        .filter(|dir| std::fs::metadata(dir).is_ok_and(|meta| meta.is_dir()))
+        .collect();
+    let holding = |name: &str| {
+        folders
+            .iter()
+            .rev()
+            .find(|dir| {
+                matches!(
+                    files.reach_inside(&dir.join(name), dir),
+                    Ok(Some((orbe_scene::Kind::File, _)))
+                )
+            })
+            .cloned()
+    };
+    let Some(home) = holding(orbe_scene::PROJECT_FILE).or_else(|| holding("scene.jsonc")) else {
         return Reached::NoProject;
     };
     let Ok(project) = home.canonicalize() else {
@@ -416,7 +429,7 @@ pub fn in_no_project(named: &Path, path: &Path) -> (String, String) {
     (
         format!("{} is in no orbe project", named.display()),
         format!(
-            "its path is {}; no folder on it holds scene.jsonc or parts/; put it in the project's tests/ folder, beside scene.jsonc",
+            "its path is {}; no folder on it holds orbe.jsonc or scene.jsonc; put it in the project's tests/ folder, beside orbe.jsonc or scene.jsonc",
             path.display()
         ),
     )
@@ -452,7 +465,7 @@ pub fn locate(
         return Err((
             format!("{} is not in its project's tests/ folder", named.display()),
             format!(
-                "its path is {}; its project is {}, the nearest folder above it with scene.jsonc or parts/; put the file in {}/",
+                "its path is {}; its project is {}, the nearest folder above it with orbe.jsonc, or else scene.jsonc; put the file in {}/",
                 file.display(),
                 named_root.display(),
                 root.join("tests").display()

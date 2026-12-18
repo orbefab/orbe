@@ -33,7 +33,9 @@ use orbe_scene::{
 use serde_json::{Value, json};
 
 use crate::count::{self, Cmd};
-use crate::part;
+use crate::{diff, part, project_file};
+
+pub mod updates;
 
 use orbe_session::{EXIT_FAILED as FAILED, EXIT_IO as IO, EXIT_USAGE as USAGE};
 const NETWORK: &str = "check the network and run the command again";
@@ -101,22 +103,28 @@ struct Forest {
     nodes: BTreeMap<String, BTreeMap<String, Node>>,
 }
 
-pub fn add(dir: Option<&Path>, ids: &[String]) -> Outcome {
-    let Ok(ids) = check_ids(ids) else {
-        return Outcome::Fail(ids_err(ids));
+/// `orbe add`. With `diff`, it prints what it would write and writes nothing.
+pub fn add(dir: Option<&Path>, ids: &[String], diff: bool) -> Outcome {
+    let specs = match check_ids(ids) {
+        Ok(specs) => specs,
+        Err(fail) => return Outcome::Fail(fail),
     };
-    if let Some(fail) = not_a_project(dir, &ids) {
-        return Outcome::Fail(fail);
+    if let Some(dir) = dir
+        && !dir.is_dir()
+    {
+        return Outcome::Fail(fail(
+            "not_a_project",
+            format!("`{}` is not a folder", dir.display()),
+            "",
+            FAILED,
+        ));
     }
     count::command(Cmd::Add);
-    let named = dir.unwrap_or(Path::new("."));
-    // The folder the user named, with a symlink followed and `..` resolved. A link inside
-    // that folder is still refused. Hints keep the path the user typed.
-    let root = match named.canonicalize() {
-        Ok(path) => path,
-        Err(error) => return Outcome::Fail(io_at(named, error)),
+    let opened = match open_project(dir) {
+        Ok(opened) => opened,
+        Err(fail) => return Outcome::Fail(fail),
     };
-    if let Err(fail) = clear_staging(&root) {
+    if let Err(fail) = clear_staging(&opened.root) {
         return Outcome::Fail(fail);
     }
     let mut client = Client::new();
@@ -124,13 +132,56 @@ pub fn add(dir: Option<&Path>, ids: &[String]) -> Outcome {
         Ok(index) => index,
         Err(fail) => return Outcome::Fail(fail),
     };
-    match install(&mut client, &Catalog::new(&index), &root, dir, &ids) {
+    let catalog = Catalog::new(&index);
+    match install(&mut client, &catalog, &opened, &specs, diff) {
         Ok(done) => Outcome::Done(done),
         Err(fail) => Outcome::Fail(fail),
     }
 }
 
+/// A project's folder and its `orbe.jsonc`, as a command that writes into it found them.
+pub(crate) struct Opened {
+    /// The project's folder, with every link resolved: the nearest folder at or above where
+    /// the command ran, or `-C`, that holds `orbe.jsonc`, else that folder itself.
+    pub(crate) root: PathBuf,
+    /// `root` as a command run from here names it, `None` when it is the current folder. A
+    /// folder `-C` named keeps the user's spelling.
+    pub(crate) at: Option<PathBuf>,
+    /// `None` when the folder holds no `orbe.jsonc` yet.
+    pub(crate) project: Option<project_file::Project>,
+}
+
+/// Finds the project a command writes into from `dir`, `-C`'s folder, or the current one.
+pub(crate) fn open_project(dir: Option<&Path>) -> Result<Opened, Fail> {
+    let named = dir.unwrap_or(Path::new("."));
+    // The folder the user named, with a symlink followed and `..` resolved. A link inside
+    // that folder is still refused. Hints keep the path the user typed.
+    let start = named.canonicalize().map_err(|error| io_at(named, error))?;
+    let root = project_file::root_above(&start).unwrap_or_else(|| start.clone());
+    let at = if root == start {
+        dir.map(Path::to_path_buf)
+    } else {
+        let cwd = orbe_session::test::cwd().map_err(|error| io_at(Path::new("."), error))?;
+        let shown = orbe_session::test::shown(&root, &cwd);
+        (!shown.as_os_str().is_empty()).then_some(shown)
+    };
+    let project = project_file::read(&root).map_err(|message| {
+        fail(
+            "project_file",
+            message,
+            format!("fix {} by hand, or remove it", project_file::NAME),
+            FAILED,
+        )
+    })?;
+    Ok(Opened { root, at, project })
+}
+
 pub fn show_part(id: &str, more: part::More) -> Outcome {
+    match updates::local_card(id, more) {
+        Ok(Some(done)) => return Outcome::Done(done),
+        Ok(None) => {}
+        Err(fail) => return Outcome::Fail(fail),
+    }
     if let Some(fail) = one_id(id, "part") {
         return Outcome::Fail(fail);
     }
@@ -185,11 +236,10 @@ pub fn blocks() -> Outcome {
     })
 }
 
-fn ids_err(ids: &[String]) -> Fail {
-    check_ids(ids).expect_err("the caller already found an error")
-}
+/// A part or Block id `orbe add` names, and the version `<id>@<version>` pins.
+pub(crate) type Spec = (String, Option<Version>);
 
-fn check_ids(ids: &[String]) -> Result<Vec<String>, Fail> {
+fn check_ids(ids: &[String]) -> Result<Vec<Spec>, Fail> {
     if ids.is_empty() {
         return Err(fail(
             "usage",
@@ -201,38 +251,49 @@ fn check_ids(ids: &[String]) -> Result<Vec<String>, Fail> {
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
     for raw in ids {
-        let id = parse_add_arg(raw)?;
-        if !seen.insert(id.clone()) {
-            return Err(fail("usage", format!("`{id}` is named twice"), "", USAGE));
+        let spec = parse_add_arg(raw)?;
+        if !seen.insert(spec.0.clone()) {
+            return Err(fail(
+                "usage",
+                format!("`{}` is named twice", spec.0),
+                "",
+                USAGE,
+            ));
         }
-        out.push(id);
+        out.push(spec);
     }
     Ok(out)
 }
 
-/// A bare id. `@scope/id` and `id@version` are usage errors: this orbe reads `@orbefab` only,
-/// and it installs the latest version.
-fn parse_add_arg(raw: &str) -> Result<String, Fail> {
+/// An id, or `<id>@<version>`, which pins a part's version. `@scope/id` is a usage error: this
+/// orbe reads `@orbefab` only.
+fn parse_add_arg(raw: &str) -> Result<Spec, Fail> {
     if let Some(id) = orbe_scene::registry_ref(raw) {
         return Err(registry_arg(id, "add"));
     }
-    if let Some((id, _)) = raw.split_once('@') {
+    let (id, version) = match raw.split_once('@') {
+        Some((id, version)) => {
+            let Some(version) = Version::parse(version) else {
+                return Err(fail(
+                    "usage",
+                    format!("`{raw}` names the version `{version}`, which is not three numbers"),
+                    format!("such as `{id}@0.3.4`, or `{id}` for the newest"),
+                    USAGE,
+                ));
+            };
+            (id, Some(version))
+        }
+        None => (raw, None),
+    };
+    if !is_id(id) {
         return Err(fail(
             "usage",
-            format!("`{raw}` names a version, and `orbe add` installs the latest"),
-            id,
-            USAGE,
-        ));
-    }
-    if !is_id(raw) {
-        return Err(fail(
-            "usage",
-            format!("`{raw}` is not a part id"),
+            format!("`{id}` is not a part id"),
             "an id is kebab case, such as `led-5mm`",
             USAGE,
         ));
     }
-    Ok(raw.to_string())
+    Ok((id.to_string(), version))
 }
 
 /// `@<registry>/<id>` on the command line: this orbe reads `@orbefab` only, by bare id. The
@@ -262,78 +323,19 @@ fn one_id(raw: &str, command: &str) -> Option<Fail> {
     None
 }
 
-/// With no `-C`, a folder inside another project must itself be one. A folder with no project
-/// above it is where a new project starts. A folder `-C` names is trusted, and has to be a folder.
-fn not_a_project(dir: Option<&Path>, ids: &[String]) -> Option<Fail> {
-    if let Some(dir) = dir {
-        return (!dir.is_dir()).then(|| {
-            fail(
-                "not_a_project",
-                format!("`{}` is not a folder", dir.display()),
-                "",
-                FAILED,
-            )
-        });
-    }
-    if is_project(Path::new(".")) {
-        return None;
-    }
-    let above = project_above(Path::new("."))?;
-    let hint = format!("run `{}`", command(Some(&above), ids));
-    Some(fail(
-        "not_a_project",
-        "the current folder is not an orbe project. it has no scene.jsonc and no parts folder"
-            .into(),
-        hint,
-        FAILED,
-    ))
-}
-
-fn is_project(dir: &Path) -> bool {
-    orbe_scene::is_project(&orbe_scene::Files::disk(), dir)
-}
-
-fn project_above(root: &Path) -> Option<PathBuf> {
-    let mut dir = root.to_path_buf();
-    loop {
-        dir = up(&dir);
-        if is_project(&dir) {
-            return Some(dir);
-        }
-        dir.canonicalize().ok()?.parent()?;
-    }
-}
-
-fn up(dir: &Path) -> PathBuf {
-    if dir == Path::new(".") {
-        return PathBuf::from("..");
-    }
-    match dir.components().next_back() {
-        Some(Component::Normal(_)) => match dir.parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
-            _ => PathBuf::from("."),
-        },
-        _ => dir.join(".."),
-    }
-}
-
 fn install(
     client: &mut Client,
     catalog: &Catalog,
-    root: &Path,
-    dir: Option<&Path>,
-    ids: &[String],
+    opened: &Opened,
+    specs: &[Spec],
+    diff: bool,
 ) -> Result<Done, Fail> {
-    let rows = &catalog.best;
+    let root = opened.root.as_path();
+    let dir = opened.at.as_deref();
+    let ids: Vec<String> = specs.iter().map(|(id, _)| id.clone()).collect();
     let mut chosen = Vec::new();
-    for id in ids {
-        let Some(row) = rows.get(id).copied() else {
-            if let Some(fail) = needs_newer(catalog.index, id, ". nothing was written") {
-                return Err(fail);
-            }
-            return Err(unknown(id, rows, false));
-        };
-        chosen.push(row);
+    for (id, version) in specs {
+        chosen.push(catalog.chosen(id, *version)?);
     }
     let blocks: Vec<&&Row> = chosen
         .iter()
@@ -353,60 +355,248 @@ fn install(
         ));
     }
     if chosen.len() == 1 && chosen[0].kind == Kind::Block {
-        return install_block(client, catalog, root, dir, chosen[0]);
+        if specs[0].1.is_some() {
+            return Err(fail(
+                "usage",
+                format!(
+                    "`{}` is a Block, and `orbe add` installs a Block at its newest version",
+                    chosen[0].name
+                ),
+                command(dir, std::slice::from_ref(&chosen[0].name)),
+                USAGE,
+            ));
+        }
+        return install_block(client, catalog, opened, chosen[0], diff);
     }
-    let existing = existing_parts(root, ids);
-    if !existing.is_empty() {
-        return Err(part_exists(dir, ids, &existing));
+    // A part already there at the version asked for is reported, and nothing is written for
+    // it. One there at another version stops the command.
+    let mut there = Vec::new();
+    let mut other = Vec::new();
+    let mut wanted = Vec::new();
+    for (row, (id, pinned)) in chosen.iter().zip(specs) {
+        match already(root, id) {
+            None => wanted.push((id.clone(), *pinned)),
+            Some(line) => match installed_version(root, id, opened.project.as_ref()) {
+                Some(have) if have == row.version => there.push(format!(
+                    "parts/{id} is already {id} {have}, {}",
+                    if pinned.is_some() {
+                        "the version asked for"
+                    } else {
+                        "the newest"
+                    }
+                )),
+                _ => other.push(line),
+            },
+        }
     }
-    let records = client.row_blobs(&chosen);
+    if !other.is_empty() {
+        let pinned = specs.iter().any(|(_, version)| version.is_some());
+        let mut failed = part_exists(dir, &ids, &other);
+        if !pinned {
+            failed.hint = format!(
+                "{}, or run `orbe update` for its newest version",
+                failed.hint
+            );
+        }
+        return Err(failed);
+    }
+    if wanted.is_empty() {
+        let mut lines = there.clone();
+        lines.push("nothing was written".into());
+        return Ok(Done {
+            text: ended(lines),
+            json: json!({ "ok": true, "data": { "wrote": [], "already": there } }),
+        });
+    }
+    let wanted_rows: Vec<&Row> = chosen
+        .iter()
+        .zip(specs)
+        .filter(|(_, (id, _))| wanted.iter().any(|(want, _)| want == id))
+        .map(|(row, _)| *row)
+        .collect();
+    let records = client.row_blobs(&wanted_rows);
     client.prefetch(&records);
-    client.prefetch_level(catalog, &chosen);
+    client.prefetch_level(catalog, &wanted_rows);
     let mut forest = Forest {
         nodes: BTreeMap::new(),
     };
     let mut versions = BTreeMap::new();
-    for id in ids {
+    for (id, pinned) in &wanted {
         let mut room = orbe_scene::MOST_INSIDE + 1;
         let version = fetch_part(
             client,
             catalog,
             id,
-            None,
+            *pinned,
             &mut Vec::new(),
             &mut room,
             &mut forest,
         )?;
         versions.insert(id.clone(), version);
     }
+    let write_ids: Vec<String> = wanted.iter().map(|(id, _)| id.clone()).collect();
     refuse_unreadable(&forest)?;
     refuse_large(&client.index_url, &forest, &versions, Size::default())?;
-    refuse_nesting(&client.index_url, root, &forest, &versions, &[], ids)?;
-    place_all(root, dir, ids, &versions, &forest)?;
-    let wrote: Vec<Value> = ids
+    refuse_nesting(&client.index_url, root, &forest, &versions, &[], &write_ids)?;
+    let hashes = copy_hashes(&write_ids, &versions, &forest)?;
+    if diff {
+        let mut lines = there.clone();
+        for id in &write_ids {
+            let files = layout(id, &versions[id], &forest)?;
+            lines.push(format!("parts/{id}: new, {} {}", id, versions[id]));
+            lines.extend(new_files(&format!("parts/{id}/"), &files));
+        }
+        lines.push(record_line(opened, &versions));
+        lines.push(format!(
+            "nothing was written; run `{}` to write it",
+            add_again(dir, specs)
+        ));
+        return Ok(Done {
+            text: ended(lines),
+            json: json!({ "ok": true, "data": { "wrote": [], "would_write": write_ids, "already": there } }),
+        });
+    }
+    place_all(root, dir, &write_ids, &versions, &forest)?;
+    let wrote_file = record(opened, &versions, &hashes)?;
+    let wrote: Vec<Value> = write_ids
         .iter()
         .map(|id| json!({ "id": id, "version": versions[id], "path": format!("parts/{id}") }))
         .collect();
-    let mut lines = Vec::new();
-    for id in ids {
+    let mut lines = there.clone();
+    for (id, pinned) in &wanted {
         lines.push(format!("wrote parts/{id} {}", versions[id]));
-        if let Some(note) = newer_note(catalog.index, id, &versions[id]) {
+        if pinned.is_none()
+            && let Some(note) = newer_note(catalog.index, id, &versions[id])
+        {
             lines.push(note);
         }
     }
+    lines.push(wrote_file);
     Ok(Done {
         text: ended(lines),
-        json: json!({ "ok": true, "data": { "wrote": wrote } }),
+        json: json!({ "ok": true, "data": { "wrote": wrote, "already": there, "project_file": project_file::NAME } }),
     })
+}
+
+/// The version of the copy at `parts/<id>/`: the one `orbe.jsonc` records, else its own
+/// `part.jsonc`'s.
+fn installed_version(
+    root: &Path,
+    id: &str,
+    project: Option<&project_file::Project>,
+) -> Option<String> {
+    project
+        .and_then(|project| project.parts.get(id))
+        .map(|entry| entry.version.clone())
+        .or_else(|| read_version(&root.join("parts").join(id)))
+}
+
+/// The `orbe add` that writes `specs`, each as it was named.
+fn add_again(dir: Option<&Path>, specs: &[Spec]) -> String {
+    let named: Vec<String> = specs
+        .iter()
+        .map(|(id, version)| match version {
+            Some(version) => format!("{id}@{version}"),
+            None => id.clone(),
+        })
+        .collect();
+    command(dir, &named)
+}
+
+/// One line per file a write adds below `prefix`.
+fn new_files(prefix: &str, files: &[(String, Bytes)]) -> Vec<String> {
+    files
+        .iter()
+        .map(|(rel, bytes)| format!("  new {prefix}{rel}, {}", diff::size(bytes.len())))
+        .collect()
+}
+
+/// The hash each part's copy will have, from the files [`layout`] places, nested copies
+/// included.
+fn copy_hashes(
+    ids: &[String],
+    versions: &BTreeMap<String, String>,
+    forest: &Forest,
+) -> Result<BTreeMap<String, String>, Fail> {
+    let mut out = BTreeMap::new();
+    for id in ids {
+        let files = layout(id, &versions[id], forest)?;
+        let hash =
+            orbe_scene::hash_files(files.iter().map(|(rel, bytes)| (rel.as_str(), &bytes[..])));
+        out.insert(id.clone(), hash);
+    }
+    Ok(out)
+}
+
+/// What `--diff` says a write does to `orbe.jsonc`.
+fn record_line(opened: &Opened, versions: &BTreeMap<String, String>) -> String {
+    let parts: Vec<String> = versions
+        .iter()
+        .map(|(id, version)| format!("{id} {version}"))
+        .collect();
+    let verb = if opened.project.is_some() {
+        "would record"
+    } else {
+        "would write orbe.jsonc, recording"
+    };
+    format!("{} {}", verb_at(opened, verb), name_list(&parts))
+}
+
+fn verb_at(opened: &Opened, verb: &str) -> String {
+    match &opened.at {
+        Some(at) if opened.project.is_some() => {
+            format!("{verb} in {}", at.join(project_file::NAME).display())
+        }
+        _ => verb.to_string(),
+    }
+}
+
+/// Records each part written, at its version and hash, in `orbe.jsonc`, written in the
+/// project's folder when it holds none yet. The line says so.
+pub(crate) fn record(
+    opened: &Opened,
+    versions: &BTreeMap<String, String>,
+    hashes: &BTreeMap<String, String>,
+) -> Result<String, Fail> {
+    let mut project = opened.project.clone().unwrap_or_default();
+    for (id, version) in versions {
+        let Some(hash) = hashes.get(id) else {
+            continue;
+        };
+        project.parts.insert(
+            id.clone(),
+            project_file::Entry {
+                version: version.clone(),
+                hash: hash.clone(),
+            },
+        );
+    }
+    let shown = match &opened.at {
+        Some(at) => at.join(project_file::NAME).display().to_string(),
+        None => project_file::NAME.to_string(),
+    };
+    project_file::write(&opened.root, &project).map_err(|error| {
+        fail(
+            "io_error",
+            format!(
+                "the parts were written, and {shown} was not: {error}. it does not list them, so `orbe outdated` and `orbe update` skip them"
+            ),
+            "",
+            IO,
+        )
+    })?;
+    Ok(format!("wrote {shown}"))
 }
 
 fn install_block(
     client: &mut Client,
     catalog: &Catalog,
-    root: &Path,
-    dir: Option<&Path>,
+    opened: &Opened,
     row: &Row,
+    diff: bool,
 ) -> Result<Done, Fail> {
+    let root = opened.root.as_path();
+    let dir = opened.at.as_deref();
     let mut records = Vec::new();
     if let Some(blob) = client.blob_for_row(row) {
         records.push(blob);
@@ -520,6 +710,38 @@ fn install_block(
     );
     refuse_large(&client.index_url, &forest, &placed, block_size)?;
     refuse_nesting(&client.index_url, root, &forest, &placed, &owned, &[])?;
+    let hashes = copy_hashes(&part_ids, &versions, &forest)?;
+    if diff {
+        let mut lines = Vec::new();
+        for (rel, bytes) in &owned {
+            if kept.contains(rel) {
+                lines.push(format!(
+                    "{} is already there with the Block's bytes",
+                    shown(dir, rel)
+                ));
+            } else {
+                lines.push(format!(
+                    "new {}, {}",
+                    shown(dir, rel),
+                    diff::size(bytes.len())
+                ));
+            }
+        }
+        for id in &part_ids {
+            let files = layout(id, &versions[id], &forest)?;
+            lines.push(format!("parts/{id}: new, {} {}", id, versions[id]));
+            lines.extend(new_files(&format!("parts/{id}/"), &files));
+        }
+        lines.push(record_line(opened, &placed));
+        lines.push(format!(
+            "nothing was written; run `{}` to write it",
+            command(dir, std::slice::from_ref(&block.head.name))
+        ));
+        return Ok(Done {
+            text: ended(lines),
+            json: json!({ "ok": true, "data": { "block": block.head.name, "wrote": [], "would_write": part_ids } }),
+        });
+    }
     place_all(root, dir, &part_ids, &versions, &forest)?;
     let wrote_files = match write_block_files(root, &owned, &kept) {
         Ok(wrote) => wrote,
@@ -555,6 +777,7 @@ fn install_block(
         lines.push(format!("wrote parts/{id} {version}"));
         wrote.push(json!({ "id": id, "version": version, "path": format!("parts/{id}") }));
     }
+    lines.push(record(opened, &placed, &hashes)?);
     let next = next_command(dir);
     lines.push(format!("installed the Block `{}`. {next}", block.head.name));
     Ok(Done {
@@ -767,6 +990,16 @@ struct PartFacts {
 /// `child_notes` come from those same cards: each direct dependency's own ratings and each
 /// inner part's own notes, not a field of the record.
 fn part_reads(client: &mut Client, catalog: &Catalog, id: &str) -> Result<PartFacts, Fail> {
+    let folders = part_folders(client, catalog, id)?;
+    facts_from(id, &folders, "registry")
+}
+
+/// `id`'s folder and the folder of every part inside it, fetched from the registry.
+fn part_folders(
+    client: &mut Client,
+    catalog: &Catalog,
+    id: &str,
+) -> Result<BTreeMap<String, orbe_scene::Folder>, Fail> {
     let did_not_read = |detail: &str| {
         fail(
             "registry",
@@ -819,7 +1052,19 @@ fn part_reads(client: &mut Client, catalog: &Catalog, id: &str) -> Result<PartFa
             .collect();
         folders.insert(next, folder);
     }
-    let cards = orbe_scene::cards(&folders).map_err(|detail| did_not_read(&detail))?;
+    Ok(folders)
+}
+
+/// The facts of `id`'s card from its folder and those of the parts inside it. `code` names a
+/// part that does not read, such as `registry` for one fetched.
+fn facts_from(
+    id: &str,
+    folders: &BTreeMap<String, orbe_scene::Folder>,
+    code: &'static str,
+) -> Result<PartFacts, Fail> {
+    let did_not_read =
+        |detail: &str| fail(code, format!("`{id}` did not read: {detail}"), "", FAILED);
+    let cards = orbe_scene::cards(folders).map_err(|detail| did_not_read(&detail))?;
     let Some(card) = cards.iter().find(|card| card.name == id) else {
         return Ok(PartFacts {
             reads: None,
@@ -829,22 +1074,27 @@ fn part_reads(client: &mut Client, catalog: &Catalog, id: &str) -> Result<PartFa
         });
     };
     let child_ratings = ratings_from_children(card, &cards);
-    let child_notes = notes_from_children(card, &folders, &cards);
-    let files = orbe_registry::place_part(&folders, &cards, card)
+    let child_notes = notes_from_children(card, folders, &cards);
+    let files = orbe_registry::place_part(folders, &cards, card)
         .map_err(|problem| did_not_read(&problem))?;
-    let net = orbe_scene::read(&files, Path::new("scene.jsonc")).map_err(|found| {
-        let text = found
-            .iter()
-            .map(|d| d.to_string())
-            .collect::<Vec<_>>()
-            .join("\n");
-        fail(
-            "registry",
-            format!("`{id}` did not read:\n{text}"),
-            "",
-            FAILED,
-        )
-    })?;
+    // A chip's firmware is a file the user builds, so a part placed alone reads without it.
+    let net = match orbe_scene::read_unbuilt(&files, Path::new("scene.jsonc")) {
+        Ok(Ok(net)) => net,
+        Ok(Err(unbuilt)) => unbuilt.netlist,
+        Err(found) => {
+            let text = found
+                .iter()
+                .map(|d| d.to_string())
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Err(fail(
+                code,
+                format!("`{id}` did not read:\n{text}"),
+                "",
+                FAILED,
+            ));
+        }
+    };
     let reports = orbe_session::model_reports(&net.json, &net.blobs);
     let reads = orbe_session::reads(&net.refs, "r1", &|engine| {
         reports.get(engine).cloned().unwrap_or_default()
@@ -1320,6 +1570,41 @@ impl<'a> Catalog<'a> {
             }
         }
         Catalog { index, best, rows }
+    }
+
+    /// The row `orbe add` writes for `id`: the one at `version` when it pins one, else the
+    /// newest this orbe reads.
+    fn chosen(&self, id: &str, version: Option<Version>) -> Result<&'a Row, Fail> {
+        let Some(version) = version else {
+            return match self.best.get(id) {
+                Some(row) => Ok(row),
+                None => Err(needs_newer(self.index, id, ". nothing was written")
+                    .unwrap_or_else(|| unknown(id, &self.best, false))),
+            };
+        };
+        let text = version.to_string();
+        let Some(versions) = self.rows.get(id) else {
+            return Err(unknown(id, &self.best, false));
+        };
+        let Some(row) = versions.get(text.as_str()).copied() else {
+            let mut have: Vec<&str> = versions.keys().copied().collect();
+            have.sort_by_key(|version| Version::parse(version));
+            return Err(fail(
+                "unknown_version",
+                format!("the registry has no `{id}` {text}. nothing was written"),
+                format!("its versions: {}", have.join(", ")),
+                FAILED,
+            ));
+        };
+        if !readable(row) {
+            return Err(fail(
+                "part_format",
+                format!("`{id}` {text} needs a newer orbe. nothing was written"),
+                UPDATE,
+                FAILED,
+            ));
+        }
+        Ok(row)
     }
 
     /// The row of `id` at `version`.

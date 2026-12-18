@@ -22,7 +22,7 @@ The common 4-pin 1.3 inch SH1106 OLED module takes the stock Adafruit SH110X lib
 curl -fsSL https://orbefab.com/orbe/install.sh | sh
 ```
 
-It installs `orbe` with the 3D viewer into `~/.local/bin`, on Linux x86_64 and arm64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12 and later) and macOS arm64. `orbe add`, `orbe search` and `orbe part` need curl.
+It installs `orbe` with the 3D viewer into `~/.local/bin`, on Linux x86_64 and arm64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12 and later) and macOS arm64. `orbe add`, `orbe search`, `orbe part`, `orbe outdated` and `orbe update` need curl.
 
 orbe counts installs anonymously, with no ID and no IP, on the requests it already makes to the registry. `DO_NOT_TRACK=1` or `ORBE_NO_COUNT=1` turns it off, and [Privacy](https://orbefab.com/orbe/#privacy) lists every value it sends.
 
@@ -38,7 +38,7 @@ orbe play
 orbe close
 ```
 
-`orbe search <words>` finds parts, and `orbe part <id>` prints one.
+`orbe search <words>` finds parts, and `orbe part <id>` prints one. `orbe add` records each part in `orbe.jsonc`, with its version and hash. `orbe outdated` lists newer versions and copies you edited, `orbe update` replaces the copies you did not edit, and `orbe part copy <id> <new-name>` makes a part of your own to change.
 
 ## Give it to your agent
 

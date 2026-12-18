@@ -2986,3 +2986,55 @@ fn a_step_until_over_the_wall_time_budget_reports_unmet_and_continues() {
         .orbe(dir.path(), &[&["close"][..], &session].concat())
         .ok();
 }
+
+/// Two scenes in one project keep separate sessions. The project's `scene.jsonc` opens in the
+/// project's session, another scene in one of its own, and a command with no `--session`
+/// reaches the one opened last while it runs. Each closes by its own name.
+#[test]
+fn two_scenes_in_one_project_keep_separate_sessions() {
+    let dir = project("open\n");
+    fs::copy(dir.path().join("scene.jsonc"), dir.path().join("dim.jsonc")).unwrap();
+    let runtime = Runtime::new();
+    runtime.orbe(dir.path(), &["open", "scene.jsonc"]).ok();
+    let opened = runtime.orbe(dir.path(), &["open", "dim.jsonc"]).ok();
+    let names: Vec<&str> = opened.stdout.split('`').skip(1).step_by(2).collect();
+    let (own, project) = (names[0], names[1]);
+    assert!(
+        opened.stdout.lines().nth(1).unwrap().starts_with(&format!(
+            "this scene has its own session, `{own}`, beside `{project}`; commands here reach `{own}`"
+        )),
+        "{}",
+        opened.stdout
+    );
+    assert!(own.contains("-dim-"), "{own}");
+    assert_eq!(runtime.daemons().len(), 2);
+
+    runtime.orbe(dir.path(), &["step", "10ms"]).ok();
+    let last = runtime
+        .orbe(dir.path(), &["snapshot", "--json"])
+        .ok()
+        .json();
+    assert_eq!(
+        (&last["session"], &last["t_ms"]),
+        (&own.into(), &10.0.into())
+    );
+    let first = runtime
+        .orbe(dir.path(), &["snapshot", "--json", "--session", project])
+        .ok()
+        .json();
+    assert_eq!(first["t_ms"], 0.0);
+
+    // Opening the project's scene again makes its session the one commands reach.
+    runtime.orbe(dir.path(), &["open"]).ok();
+    let now = runtime
+        .orbe(dir.path(), &["snapshot", "--json"])
+        .ok()
+        .json();
+    assert_eq!(now["session"], project);
+
+    runtime.orbe(dir.path(), &["close", "--session", own]).ok();
+    runtime
+        .orbe(dir.path(), &["close", "--session", project])
+        .ok();
+    wait_until("both processes end", || runtime.daemons().is_empty());
+}
