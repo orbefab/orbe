@@ -40,12 +40,15 @@ function maxDate(dates: readonly (string | undefined)[]): string | undefined {
 
 /** Last release-tag date (UTC YYYY-MM-DD) each published Block or listed part's directory tree
  * changed, across release tags v0.2.0 and later. A Block or part no tag holds yet ships in the next
- * release, so it takes the date of the commit the site is built from. Works in shallow checkouts
- * that fetched tags. */
+ * release, so it takes the date of the commit the site is built from, and with no tags at all every
+ * page does. Works in shallow checkouts; one that fetched no tags dates every page by the commit.
+ * Outside a git checkout there are no dates. */
 export function releaseLastmod(repo: string, catalog: SitemapCatalog): Record<string, string> {
-  const git = (args: readonly string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" });
+  const git = (args: readonly string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   let tagLines: string[];
+  let head: string;
   try {
+    head = new Date(Number(git(["log", "-1", "--format=%ct", "HEAD"]).trim()) * 1000).toISOString().slice(0, 10);
     tagLines = git(["for-each-ref", "--format=%(refname:short) %(creatordate:unix)", "refs/tags/v*"])
       .trim()
       .split("\n")
@@ -79,8 +82,6 @@ export function releaseLastmod(repo: string, catalog: SitemapCatalog): Record<st
     }
   }
 
-  if (tags.length === 0) return {};
-  const head = new Date(Number(git(["log", "-1", "--format=%ct", "HEAD"]).trim()) * 1000).toISOString().slice(0, 10);
   const lastmod: Record<string, string> = {};
   const blockDates: (string | undefined)[] = [];
   for (const { record } of catalog.blocks) {
@@ -161,8 +162,9 @@ async function assemble(install: boolean): Promise<SiteData> {
     writeFileSync(join(PUBLIC, "parts", id, "view.json"), view.scene);
     if (view.shown !== undefined) shown[id] = view.shown;
   }
-  // A listed part's or a Block's picture, drawn ahead of time by scripts/pictures.ts. One with
-  // none shows its card without one, and check-site.sh fails until it has one.
+  // A listed part's or a Block's picture, drawn ahead of time by apps/site/scripts/pictures.ts.
+  // One with none shows its card without one. The release draws the missing ones, and the Site
+  // workflow's pictures check fails until every one has one.
   const pictures = {
     parts: listedParts(catalog).filter((id) => existsSync(pictureFile(id))),
     blocks: listedBlocks(catalog).filter((id) => existsSync(pictureFile(blockPicture(id)))),

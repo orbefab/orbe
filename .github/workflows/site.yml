@@ -8,7 +8,8 @@
 # The catalog job downloads the registry the site stores, the catalog.tar.gz of the newest
 # published release, with no npm package and no cargo build. A deploy never rebuilds it, so a
 # published record never changes. Until a published release has a catalog.tar.gz, it warns and
-# nothing is deployed. The build job runs the workspace's npm packages, so it never sees a
+# nothing is deployed, and only a manual run builds the site. Any other failure to read the
+# release fails the job. The build job runs the workspace's npm packages, so it never sees a
 # secret. It builds the site once on that catalog, checks the install lines and the card
 # pictures on that build, and uploads it. Between a release's pictures and its publishing the
 # pictures check fails, so the site keeps the last deploy until the release is published. The
@@ -71,12 +72,23 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          tag=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
-          if [[ -z $tag ]] || ! gh release download "$tag" --pattern catalog.tar.gz --dir "$RUNNER_TEMP"; then
+          # Only no published release, or a release with no catalog.tar.gz, skips the deploy.
+          # Any other failure to read the release or download its catalog fails the job.
+          if ! release=$(gh release view --json tagName,assets 2>"$RUNNER_TEMP/release.err"); then
+            if ! grep -qx 'release not found' "$RUNNER_TEMP/release.err"; then
+              cat "$RUNNER_TEMP/release.err" >&2
+              exit 1
+            fi
+            release='{}'
+          fi
+          tag=$(jq -r '.tagName // ""' <<<"$release")
+          has=$(jq -r '[.assets[]?.name] | index("catalog.tar.gz") != null' <<<"$release")
+          if [[ -z $tag || $has != true ]]; then
             echo "::warning title=Site::no published release has a catalog.tar.gz, so nothing is deployed"
             echo "found=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          gh release download "$tag" --pattern catalog.tar.gz --dir "$RUNNER_TEMP"
           mkdir "$RUNNER_TEMP/catalog"
           tar -xzf "$RUNNER_TEMP/catalog.tar.gz" -C "$RUNNER_TEMP/catalog" --no-same-owner --no-same-permissions
           if [[ ! -f $RUNNER_TEMP/catalog/index.json ]]; then
@@ -101,9 +113,11 @@ jobs:
           if-no-files-found: error
           include-hidden-files: true
 
+  # A push with no stored catalog has nothing to deploy, so it builds nothing. A manual run
+  # still builds, to check the build.
   build:
     needs: catalog
-    if: github.event_name == 'workflow_dispatch' || vars.SITE_DEPLOY == '1'
+    if: github.event_name == 'workflow_dispatch' || (vars.SITE_DEPLOY == '1' && needs.catalog.outputs.found == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -112,10 +126,12 @@ jobs:
       COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
       ORBE_BLOBS: ${{ github.workspace }}/.scratch/blobs
     steps:
+      # The sitemap dates each page by the release tags that hold it.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-tags: true
 
       - name: Read the runtime archive pin
         id: pins
@@ -149,8 +165,8 @@ jobs:
           name: catalog
           path: ${{ runner.temp }}/catalog
 
-      # With no stored catalog the build renders the working tree as the next release, so a
-      # manual run still checks the build. Nothing is deployed then.
+      # With no stored catalog the build renders the working tree at this commit's orbe
+      # version, so a manual run still checks the build. Nothing is deployed then.
       - name: Build the site
         env:
           ORBE_SITE_INSTALL: ${{ vars.ORBE_SITE_INSTALL }}
