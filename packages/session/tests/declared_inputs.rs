@@ -97,7 +97,7 @@ fn a_live_session_lands_the_same_inputs_after_the_attempt_that_passed_them() {
     ] {
         assert!(printed(&lines, landed), "{landed}\n{}", lines.join("\n"));
     }
-    assert!(printed(&lines, "ldr.i = 15.0 mA"), "{}", lines.join("\n"));
+    assert!(printed(&lines, "ldr.i = 15 mA"), "{}", lines.join("\n"));
 }
 
 /// The button test's press at 250 ms: the pin the button pulls low falls at 250 ms, and the LED
@@ -106,7 +106,7 @@ fn a_live_session_lands_the_same_inputs_after_the_attempt_that_passed_them() {
 fn the_devkitc_press_lands_at_250_ms() {
     for steps in ["step 250ms", "step 249700us\nstep 300us"] {
         let script = format!(
-            "open\n{steps}\npress @btn1\nstep 80ms\nexpect @board.led rgb(0,40,0)\nexpect no diagnostics\n"
+            "open\n{steps}\npress @btn1\nstep --until @board.GPIO4 low --timeout 1ms\nstep 80ms\nexpect @board.led rgb(0,40,0)\nexpect no diagnostics\n"
         );
         let lines = tested(&devkitc(), &script);
         assert!(
@@ -115,7 +115,7 @@ fn the_devkitc_press_lands_at_250_ms() {
             lines.join("\n")
         );
         assert!(
-            printed(&lines, "\n  250ms board.GPIO4 low"),
+            printed(&lines, "@board.GPIO4 low at 250ms"),
             "{}",
             lines.join("\n")
         );

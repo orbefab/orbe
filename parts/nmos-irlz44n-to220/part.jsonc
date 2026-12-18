@@ -1,5 +1,5 @@
 {
-  "format": 7,
+  "format": 14,
   "part": "nmos-irlz44n-to220",
   "version": "0.1.1",
   "title": "N-channel MOSFET, IRLZ44N (TO-220)",
@@ -19,8 +19,8 @@
     "drain_source_capacitance": { "value": 2.5e-10, "unit": "F", "source": { "datasheet": { "doc": "Infineon IRLZ44NPbF, PD - 94831, 11/11/03", "at": "Electrical Characteristics, Coss typical minus Crss typical, 400 pF minus 150 pF, VGS = 0 V, VDS = 25 V, f = 1.0 MHz", "basis": "typical" } } },
     "body_diode_forward_voltage": { "value": 0.86, "unit": "V", "source": { "datasheet": { "doc": "Infineon IRLZ44NPbF, PD - 94831, 11/11/03", "at": "Fig. 7, Typical Source-Drain Diode Forward Voltage, TJ = 25 C, VGS = 0 V, ISD = 10 A, the lowest current plotted (Source-Drain Ratings VSD lists only 1.3 V maximum at IS = 25 A)", "basis": "typical" } } },
     "ratings": {
-      "current": { "value": 47.0, "unit": "A", "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "closed_form": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "Infineon IRLZ44NPbF, PD - 94831, 11/11/03", "at": "Absolute Maximum Ratings, continuous drain current ID, VGS at 10 V, TC = 25 C", "basis": "absolute_max" } } },
-      "power": { "value": 2.419, "unit": "W", "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "closed_form": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "closed_form": { "note": "with no heat sink: (TJ maximum 175 C minus TA 25 C) over RthJA 62 C/W, from the Absolute Maximum Ratings and Thermal Resistance tables of IRLZ44NPbF. The 110 W PD rating needs the case held at 25 C" } } },
+      "current": { "value": 47.0, "unit": "A", "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "Infineon IRLZ44NPbF, PD - 94831, 11/11/03", "at": "Absolute Maximum Ratings, continuous drain current ID, VGS at 10 V, TC = 25 C", "basis": "absolute_max" } } },
+      "power": { "value": 2.419, "unit": "W", "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "closed_form": { "note": "with no heat sink: (TJ maximum 175 C minus TA 25 C) over RthJA 62 C/W, from the Absolute Maximum Ratings and Thermal Resistance tables of IRLZ44NPbF. The 110 W PD rating needs the case held at 25 C" } } },
     },
   },
   "not_simulated": [

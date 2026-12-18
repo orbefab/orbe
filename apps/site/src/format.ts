@@ -18,6 +18,20 @@ export function si(value: number, unit = "1"): string {
   return `${scaled} ${prefix}${unit === "ohm" ? "Ω" : unit}`;
 }
 
+/** Units `si` sets a prefix on. Any other unit, such as `degC`, `ps` or `1/V`, prints its number
+ * as written. */
+const PREFIXED = new Set(["A", "V", "ohm", "s", "F", "W", "Hz", "H", "m"]);
+
+/** A part file's value in its unit: with an SI prefix where the unit takes one, else as written
+ * to six figures. A value below 1 p of its unit, such as a diode's saturation current, keeps its
+ * exponent, since a prefix would round it to 0. */
+export function quantity(value: number, unit: string): string {
+  const small = value !== 0 && Math.abs(value) < 1e-12;
+  if (!small && (unit === "1" || PREFIXED.has(unit))) return si(value, unit);
+  const written = String(Number(value.toPrecision(6)));
+  return unit === "1" ? written : `${written} ${unit === "ohm" ? "Ω" : unit}`;
+}
+
 /** A rating's name in words: `pin_current` is "Pin current". */
 export function ratingName(name: string): string {
   const words = name.replaceAll("_", " ").toLowerCase();

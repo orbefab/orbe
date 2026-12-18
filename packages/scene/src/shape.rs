@@ -397,7 +397,7 @@ impl Shape {
             Shape::Word(words) => quoted(words),
             Shape::List(_) => "a list".into(),
             Shape::Map(_) | Shape::Obj(..) => "an object".into(),
-            Shape::Source => "a source: \"user\", { \"closed_form\": { \"note\" } }, or { \"datasheet\": { \"doc\", \"at\", \"basis\" } }".into(),
+            Shape::Source => "a source: \"user\", { \"closed_form\": { \"note\" } }, { \"estimate\": { \"note\" } }, or { \"datasheet\": { \"doc\", \"at\", \"basis\" } }".into(),
         }
     }
 }

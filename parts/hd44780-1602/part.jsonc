@@ -3,9 +3,9 @@
 // order of Vishay LCD-016N002B p. 2. A and K are the backlight's, which the module wires to its
 // own LED part; the model only watches them, to know whether the backlight is lit.
 {
-  "format": 7,
+  "format": 14,
   "part": "hd44780-1602",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "Character LCD panel, 16 x 2, HD44780, parallel",
   "summary": "Blue 16 x 2 character LCD with an HD44780U controller on its own 4-bit or 8-bit parallel bus: the panel inside the lcd1602 module.",
   "tags": ["lcd", "1602", "16x2", "hd44780", "parallel", "display", "screen"],
@@ -74,7 +74,7 @@
     "backlight_voltage": {
       "value": 3.510092158853156,
       "unit": "V",
-      "source": { "closed_form": { "note": "A to K across the lcd1602-backlight fit at 2 mA, the current that part reads lit" } },
+      "source": { "estimate": { "note": "A to K across the lcd1602-backlight fit at 2 mA, the current that part reads lit" } },
     },
     "operating_voltage": {
       "value": 4.7,

@@ -8,9 +8,9 @@
 // brings its own series resistor. V0 is the far end of the controller's bias ladder, which
 // holds an open V0 at VDD, so the glass stays blank until V0 is brought down toward VSS.
 {
-  "format": 6,
+  "format": 14,
   "part": "lcd1602",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "LCD display module, 16 x 2 blue, HD44780, parallel",
   "summary": "Blue 16 x 2 HD44780U character LCD (4- or 8-bit parallel, 16-pin header); LiquidCrystal drives it. Glass reads blank when V0 is within 3 V of VDD.",
   "tags": ["lcd", "1602", "16x2", "hd44780", "parallel", "liquidcrystal", "display", "screen", "character-lcd"],
@@ -26,8 +26,8 @@
     "datasheet": "Vishay LCD-016N002B, Document Number 37295",
   },
   "uses": {
-    "hd44780-1602": "0.1.1",
-    "lcd1602-backlight": "0.1.1",
+    "hd44780-1602": "0.1.2",
+    "lcd1602-backlight": "0.1.2",
     "pin-header-1x16": "0.1.0",
     "resistor-0603": "0.2.0",
   },
@@ -40,7 +40,7 @@
       "resistance": {
         "value": 10000,
         "unit": "ohm",
-        "source": { "closed_form": { "note": "stands in for the bias ladder from VDD to V0, the five equal resistors of Hitachi HD44780U Figure 21 (p. 37), whose value neither sheet gives" } },
+        "source": { "estimate": { "note": "stands in for the bias ladder from VDD to V0, the five equal resistors of Hitachi HD44780U Figure 21 (p. 37), whose value neither sheet gives" } },
       },
     },
   },

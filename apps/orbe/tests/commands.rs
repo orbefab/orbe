@@ -463,7 +463,7 @@ fn the_session_name_comes_from_the_project_folder() {
 
 #[test]
 fn check_reports_part_missing_and_not_simulated_and_ignores_an_edited_part() {
-    let project = worked_example();
+    let project = wired_example();
     let dir = project.path();
     let runtime = Runtime::new();
 
@@ -696,7 +696,7 @@ fn a_flag_before_open_prints_one_json_envelope() {
     assert_eq!(reply["ok"], true, "{reply}");
     assert_eq!(reply["data"]["scene"], "scene.jsonc", "{reply}");
     assert_eq!(reply["state"], "paused", "{reply}");
-    assert_eq!(reply["t_ps"], 0, "{reply}");
+    assert_eq!(ps(&reply["t_ms"]), 0, "{reply}");
     runtime.orbe(dir, &["close", "--all"]).ok();
 }
 
@@ -812,13 +812,11 @@ fn a_bouncing_switch_lands_after_the_previous_window() {
         fs::write(dir.join("scene.jsonc"), &scene).unwrap();
         apply_diff(dir, "scene.jsonc", &diff.replace("2ms", window));
         orbe(&["open"]);
-        let mut now = orbe(&["step", "100ms"])["t_ps"].as_u64().unwrap();
+        let mut now = ps(&orbe(&["step", "100ms"])["t_ms"]);
         for inputs in [&["press"][..], &["release", "press"], &["release"]] {
             let mut last: Option<u64> = None;
             for input in inputs {
-                let landed = orbe(&[input, "@btn1"])["data"]["landed_ps"]
-                    .as_u64()
-                    .unwrap();
+                let landed = ps(&orbe(&[input, "@btn1"])["data"]["landed_ms"]);
                 match last {
                     None => assert!(landed >= now, "{window}: {input} lands at {landed}"),
                     Some(before) => assert!(
@@ -835,7 +833,7 @@ fn a_bouncing_switch_lands_after_the_previous_window() {
                 _ => ("low", "off"),
             };
             orbe(&["expect", "@nano.D2", pin]);
-            now = orbe(&["step", "20ms"])["t_ps"].as_u64().unwrap();
+            now = ps(&orbe(&["step", "20ms"])["t_ms"]);
             orbe(&["expect", "@led1", led]);
         }
         orbe(&["close"]);
@@ -857,10 +855,11 @@ fn a_command_sent_while_a_step_runs_waits_for_it() {
         "snapshot waits while the step runs"
     );
     harness::kill("-INT", stepping.id());
-    let reached = Run::new(stepping.wait_with_output().unwrap()).json()["t_ps"].clone();
+    let reached = ps(&Run::new(stepping.wait_with_output().unwrap()).json()["t_ms"]);
     let read = Run::new(reading.wait_with_output().unwrap()).ok().json();
     assert_eq!(
-        read["t_ps"], reached,
+        ps(&read["t_ms"]),
+        reached,
         "snapshot reads where the step stopped"
     );
     runtime.orbe(dir, &["close"]).ok();
@@ -915,7 +914,7 @@ fn a_failed_expect_names_the_line_and_the_actual_state() {
 
 #[test]
 fn a_load_over_the_usb_supply_warns_and_a_wire_across_it_is_a_short() {
-    let project = worked_example();
+    let project = wired_example();
     let dir = project.path();
     let scene = fs::read_to_string(dir.join("scene.jsonc")).unwrap();
     let cathode = "[\"led1.cathode\", \"nano.GND\"],";
@@ -947,20 +946,14 @@ fn a_load_over_the_usb_supply_warns_and_a_wire_across_it_is_a_short() {
     // time constant beside its 5.5 A surge peak, so it is not over now and warns once its filter
     // crosses, `55 ms * ln(1.82 / 1.32)`, about 18 ms, after open.
     let open = orbe(&["open", "--json"]).ok().json();
-    let supply = found(&open, "#usb__host.i (usb.host) ").unwrap_or_else(|| panic!("{open}"));
-    assert!(
-        found(&open, "#nano__diode.i (nano.diode) ").is_none(),
-        "{open}"
-    );
+    let supply = found(&open, "usb.host.i ").unwrap_or_else(|| panic!("{open}"));
+    assert!(found(&open, "nano.diode.i ").is_none(), "{open}");
     orbe(&["step", "17ms"]).ok();
     let early = orbe(&["snapshot", "--json"]).ok().json();
-    assert!(
-        found(&early, "#nano__diode.i (nano.diode) ").is_none(),
-        "{early}"
-    );
+    assert!(found(&early, "nano.diode.i ").is_none(), "{early}");
     orbe(&["step", "2ms"]).ok();
     let held = orbe(&["snapshot", "--json"]).ok().json();
-    let diode = found(&held, "#nano__diode.i (nano.diode) ").unwrap_or_else(|| panic!("{held}"));
+    let diode = found(&held, "nano.diode.i ").unwrap_or_else(|| panic!("{held}"));
     orbe(&["close"]).ok();
     assert_eq!(supply["data"]["now"], false, "{supply}");
     assert!(supply["data"]["peak"].as_f64().unwrap() > 1.5, "{supply}");
@@ -986,7 +979,7 @@ fn a_load_over_the_usb_supply_warns_and_a_wire_across_it_is_a_short() {
 
 #[test]
 fn a_button_with_no_pull_down_warns_that_its_input_floats() {
-    let project = worked_example();
+    let project = wired_example();
     let dir = project.path();
     let scene = fs::read_to_string(dir.join("scene.jsonc")).unwrap();
     let bare: String = scene
@@ -1002,8 +995,7 @@ fn a_button_with_no_pull_down_warns_that_its_input_floats() {
     // The sketch reads `D2` 66 ms after power-on.
     let step = orbe(&["step", "86ms"]).ok();
     orbe(&["close"]).ok();
-    let said =
-        "warning[chip.floating_input] #nano__mcu.pin.PD2 (nano.D2) floats on #net.nano__D2 at ";
+    let said = "warning[chip.floating_input] nano.D2 floats at ";
     assert!(step.stdout.contains(said), "{}", step.stdout);
     assert!(
         step.stdout
@@ -1025,7 +1017,7 @@ fn a_button_with_no_pull_down_warns_that_its_input_floats() {
 
 #[test]
 fn an_led_with_no_series_resistor_warns_and_holds_its_pin_low() {
-    let project = worked_example();
+    let project = wired_example();
     let dir = project.path();
     let scene = fs::read_to_string(dir.join("scene.jsonc")).unwrap();
     let cathode = "[\"led1.cathode\", \"nano.GND\"],";
@@ -1087,9 +1079,9 @@ fn an_led_with_no_series_resistor_warns_and_holds_its_pin_low() {
     assert_eq!(
         found,
         [
-            owned("rating.current", "#led1.i", false),
-            owned("rating.current", "#nano__mcu.pin.PB5", true),
-            owned("rating.power", "#led1.p", true),
+            owned("rating.current", "led1.i", false),
+            owned("rating.current", "nano.D13", true),
+            owned("rating.power", "led1.p", true),
         ],
         "{step}"
     );
@@ -1101,8 +1093,8 @@ fn an_led_with_no_series_resistor_warns_and_holds_its_pin_low() {
     assert_eq!(
         found,
         [
-            owned("rating.current", "#nano__mcu.pin.PB5", false),
-            owned("rating.power", "#led1.p", false),
+            owned("rating.current", "nano.D13", false),
+            owned("rating.power", "led1.p", false),
         ],
         "{held}"
     );
@@ -1127,15 +1119,15 @@ fn an_led_with_no_series_resistor_warns_and_holds_its_pin_low() {
     let parts: Vec<&str> = actual.split("; ").collect();
     assert_eq!(parts.len(), 3, "{actual}");
     assert!(
-        parts[0].starts_with("warning[rating.current] #led1.i"),
+        parts[0].starts_with("warning[rating.current] led1.i"),
         "{actual}"
     );
     assert!(
-        parts[1].starts_with("warning[rating.current] #nano__mcu.pin.PB5 (nano.D13)"),
+        parts[1].starts_with("warning[rating.current] nano.D13 "),
         "{actual}"
     );
     assert!(
-        parts[2].starts_with("warning[rating.power] #led1.p"),
+        parts[2].starts_with("warning[rating.power] led1.p"),
         "{actual}"
     );
     orbe(&["close"]).ok();
@@ -1143,7 +1135,7 @@ fn an_led_with_no_series_resistor_warns_and_holds_its_pin_low() {
     let card = runtime.orbe(dir, &["part", "led-5mm"]).ok().stdout;
     assert!(
         card.contains(
-            "ratings\n  current  30 mA, mean with a 1 ms time constant, peak 160 mA\n  power  75 mW, mean with a 10.2 ms time constant\n"
+            "ratings\n  current  30 mA, mean with a 1 ms time constant, peak 160 mA\n  power  75 mW, mean with a 10.2 ms est. time constant\n"
         ),
         "{card}"
     );
@@ -1179,19 +1171,19 @@ fn a_resistor_over_its_power_rating_warns() {
     // 10 ohm on 5V is about 2.16 W from the first step, over the 0.25 W rating now. Held, the
     // mean with a 10.2 ms time constant crosses 0.25 W after `tau * ln(2.16 / 1.91)`, 1.26 ms.
     assert_eq!(power["code"], "rating.power");
-    assert_eq!(power["refs"][0], "#r9.p");
+    assert_eq!(power["refs"][0], "r9.p");
     let data = &power["data"];
     assert_eq!(data["now"], true, "{power}");
     assert!(
         (data["sample"].as_f64().unwrap() - 2.159).abs() < 1e-3,
         "{power}"
     );
-    let held = data["held_ps"].as_f64().unwrap();
-    assert!((held / 1.256e9 - 1.0).abs() < 0.02, "{power}");
+    let held = data["held_ms"].as_f64().unwrap();
+    assert!((held / 1.256 - 1.0).abs() < 0.02, "{power}");
     runtime.orbe(dir, &["close"]).ok();
     let card = runtime.orbe(dir, &["part", "resistor-axial"]).ok().stdout;
     assert!(
-        card.contains("ratings\n  power  250 mW, mean with a 10.2 ms time constant\n"),
+        card.contains("ratings\n  power  250 mW, mean with a 10.2 ms est. time constant\n"),
         "{card}"
     );
 }
@@ -1269,7 +1261,8 @@ fn orbe_test_leaves_an_open_session_alone_and_none_to_close() {
         .ok()
         .json();
     assert_eq!(
-        kept["t_ps"], 7_000_000_000u64,
+        ps(&kept["t_ms"]),
+        7_000_000_000u64,
         "the open session is left at 7ms"
     );
     runtime.orbe(dir, &[&["close"][..], &live].concat()).ok();
@@ -1307,7 +1300,7 @@ fn expect_no_diagnostics_names_how_late_a_chip_warning_can_show() {
 
 #[test]
 fn expect_no_diagnostics_failure_prints_each_diagnostic_text() {
-    let project = worked_example();
+    let project = wired_example();
     let dir = project.path();
     let scene = fs::read_to_string(dir.join("scene.jsonc")).unwrap();
     // Drop the pull-down on D2 so the sketch's digitalRead(2) triggers chip.floating_input.
@@ -1333,8 +1326,7 @@ fn expect_no_diagnostics_failure_prints_each_diagnostic_text() {
         printed.contains("actual:   warning[chip.floating_input]"),
         "{printed}"
     );
-    assert!(printed.contains("(nano.D2)"), "{printed}");
-    assert!(printed.contains("#net.nano__D2"), "{printed}");
+    assert!(printed.contains("nano.D2 floats at "), "{printed}");
 }
 
 /// The worked example with every lint rule broken once: D13 straight to the LED, a part of its
@@ -1343,7 +1335,7 @@ fn expect_no_diagnostics_failure_prints_each_diagnostic_text() {
 /// names no other, and `orbe open` shows only `net.floating`.
 #[test]
 fn the_warnings_table_lists_the_codes_lint_prints_and_open_shows_only_the_engines() {
-    let project = worked_example();
+    let project = wired_example();
     let dir = project.path();
     add_parts(dir, &["breadboard-400"]);
     let scene = fs::read_to_string(dir.join("scene.jsonc")).unwrap();
@@ -1444,3 +1436,42 @@ fn orbe_part_prints_the_holes_pins_and_readings() {
         "{trimmer}"
     );
 }
+
+/// A time in a reply, given in ms, back in ps.
+fn ps(ms: &Value) -> u64 {
+    (ms.as_f64().unwrap_or_else(|| panic!("no time: {ms}")) * 1e9).round() as u64
+}
+
+/// The core skill's worked example with each part wired to the Nano directly, so a test
+/// can take one part or wire out by its line.
+fn wired_example() -> tempfile::TempDir {
+    let project = worked_example();
+    fs::write(project.path().join("scene.jsonc"), WIRED).unwrap();
+    project
+}
+
+const WIRED: &str = r#"{
+  "format": 4,
+  "parts": {
+    "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" }, // USB power, its plug in the Nano's socket
+    "btn1": { "type": "tactile-switch-6mm" },
+    "r2": { "type": "resistor-axial", "resistance": "10k" }, // pull-down, so D2 reads low while open
+    "r1": { "type": "resistor-axial", "resistance": "220" }, // in series, so led1 stays under its rating
+    "led1": { "type": "led-5mm" },
+  },
+  "wires": [
+    ["nano.D2", "btn1.a"],
+    ["btn1.b", "nano.5V"],
+    ["nano.D2", "r2.a"],
+    ["r2.b", "nano.GND"],
+    ["nano.D13", "r1.a"],
+    ["r1.b", "led1.anode"],
+    ["led1.cathode", "nano.GND"],
+  ],
+  "layout": {
+    "nano": { "at": [0, 0, 0] },
+    "usb": { "mate": "nano.usb" },
+  },
+}
+"#;

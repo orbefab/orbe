@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use orbe_session::{Command, Files, Live};
+use orbe_session::{Command, Data, Files, Got, Live, Reading};
 use serde_json::{Value, json};
 
 const DC_SOURCE_PART: &str = r#"{
@@ -97,15 +97,22 @@ fn bench_scene(supply_v: f64, temp_c: f64, load_ohm: Option<&str>) -> Value {
     })
 }
 
+/// The reply's own number, before the four significant digits the output keeps.
+fn pin_v(live: &mut Live, line: &str) -> f64 {
+    match run(live, line).data {
+        Data::Got(Got {
+            value: Reading::Pin { v, .. } | Reading::Quantity { value: v, .. },
+            ..
+        }) => v,
+        other => panic!("{line}: {other:?}"),
+    }
+}
+
 fn run_bench(supply_v: f64, temp_c: f64, load_ohm: Option<&str>) -> (f64, f64, Vec<Value>) {
     let mut live = open_scene(bench_scene(supply_v, temp_c, load_ohm));
     run(&mut live, "step 5ms");
-    let vout = run(&mut live, "get @tmp.VOUT").json()["data"]["value"]["v"]
-        .as_f64()
-        .unwrap();
-    let iin = run(&mut live, "get @tmp.iin").json()["data"]["value"]
-        .as_f64()
-        .unwrap();
+    let vout = pin_v(&mut live, "get @tmp.VOUT");
+    let iin = pin_v(&mut live, "get @tmp.iin");
     let snap = run(&mut live, "snapshot").json();
     let diags = snap["data"]["diagnostics"].as_array().unwrap().clone();
     (vout, iin, diags)
@@ -134,9 +141,7 @@ fn tmp36_output_resistance_uses_high_temp_row_above_105c() {
     // Live temperature step across 105 C moves output resistance from 60 ohm to 250 ohm.
     let mut live = open_scene(bench_scene(5.0, 25.0, Some("10k")));
     run(&mut live, "step 5ms");
-    let v_25 = run(&mut live, "get @tmp.VOUT").json()["data"]["value"]["v"]
-        .as_f64()
-        .unwrap();
+    let v_25 = pin_v(&mut live, "get @tmp.VOUT");
     let expected_25 = 0.75 * 10_000.0 / 10_060.0;
     assert!(
         (v_25 - expected_25).abs() < 1e-4,
@@ -144,9 +149,7 @@ fn tmp36_output_resistance_uses_high_temp_row_above_105c() {
     );
     run(&mut live, "set temperature 120");
     run(&mut live, "step 5ms");
-    let v_120 = run(&mut live, "get @tmp.VOUT").json()["data"]["value"]["v"]
-        .as_f64()
-        .unwrap();
+    let v_120 = pin_v(&mut live, "get @tmp.VOUT");
     assert!(
         (v_120 - expected_120).abs() < 1e-4,
         "live 120 C got {v_120} V, want {expected_120} V"
@@ -182,7 +185,7 @@ fn tmp36_supply_range_warns_operating_above_5v5_abs_max_above_7v_and_no_invented
     assert!((vout - 1.2).abs() < 5e-3, "clamped vout={vout}");
     assert_eq!(diags.len(), 1, "expected 1 warning at 1.2 V, got {diags:?}");
     assert_eq!(diags[0]["code"], "rating.supply_low");
-    assert_eq!(diags[0]["refs"], json!(["#tmp.pin.vs"]));
+    assert_eq!(diags[0]["refs"], json!(["tmp.VS"]));
     assert!(
         diags[0]["message"]
             .as_str()

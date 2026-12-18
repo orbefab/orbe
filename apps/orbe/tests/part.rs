@@ -20,6 +20,18 @@ fn orbe(args: &[&str]) -> (i32, String, String) {
     (output.status.code().unwrap(), stdout, stderr)
 }
 
+/// Output past 8,000 characters prints its start and the file that holds it all. This is the
+/// whole of it, and the file is removed.
+fn whole(stdout: String) -> String {
+    let Some((_, path)) = stdout.rsplit_once(" are in ") else {
+        return stdout;
+    };
+    let path = path.trim_end();
+    let text = fs::read_to_string(path).unwrap();
+    fs::remove_file(path).unwrap();
+    text
+}
+
 fn card_json(stdout: &str) -> Value {
     let envelope: Value = serde_json::from_str(stdout).unwrap();
     assert_eq!(envelope["ok"], true, "{stdout}");
@@ -337,20 +349,24 @@ fn part_says_how_it_plugs_into_a_breadboard() {
         text("tactile-switch-6mm")
     );
 
+    // `--json` carries the line the text prints.
     let (code, stdout, stderr) = orbe(&["part", "led-5mm", "--json"]);
     assert_eq!(code, 0, "{stderr}");
-    assert!(!stdout.contains("plugs into a breadboard"), "{stdout}");
+    assert!(
+        card_json(&stdout)["breadboard"]
+            .as_str()
+            .unwrap()
+            .starts_with("plugs into a breadboard: "),
+        "{stdout}"
+    );
 }
 
 #[test]
 fn search_prints_title_matches_before_the_rest() {
     let (code, stdout, stderr) = orbe(&["search", "led"]);
     assert_eq!(code, 0, "{stderr}");
-    let names: Vec<&str> = stdout
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(|line| line.split_whitespace().next().unwrap())
-        .collect();
+    let names = names_of(&stdout);
+    assert!(stdout.starts_with("parts\n"), "{stdout}");
     assert_eq!(names[0], "led-3mm");
     assert!(!names.contains(&"led-0603"), "{stdout}");
     assert!(!names.contains(&"led-0805"), "{stdout}");
@@ -364,11 +380,7 @@ fn search_prints_title_matches_before_the_rest() {
 
     let (code, stdout, stderr) = orbe(&["search", "blue", "led"]);
     assert_eq!(code, 0, "{stderr}");
-    let blue: Vec<&str> = stdout
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(|line| line.split_whitespace().next().unwrap())
-        .collect();
+    let blue = names_of(&stdout);
     assert_eq!(
         blue,
         [
@@ -405,18 +417,39 @@ fn search_prints_title_matches_before_the_rest() {
 fn search_finds_a_block_and_part_describes_it() {
     let (code, stdout, stderr) = orbe(&["search", "fade"]);
     assert_eq!(code, 0, "{stderr}");
-    assert_eq!(stdout, "nano-led-fade  LED fade on a Nano\n");
+    assert_eq!(stdout, "blocks\n  nano-led-fade  LED fade on a Nano\n");
     let (code, stdout, _) = orbe(&["search", "fade", "--json"]);
     assert_eq!(code, 0);
     let envelope: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(envelope["data"]["parts"].as_array().unwrap().len(), 0);
     assert_eq!(envelope["data"]["blocks"][0]["id"], "nano-led-fade");
 
+    // The list passes 8,000 characters, so it prints its start and the file that holds it.
     let (code, stdout, stderr) = orbe(&["blocks"]);
     assert_eq!(code, 0, "{stderr}");
+    assert!(stdout.contains(" are in "), "{stdout}");
+    let stdout = whole(stdout);
     for id in common::block_ids() {
         assert!(stdout.contains(&id), "{stdout}");
     }
+
+    // A temporary folder that takes no file still keeps the output under 8,000 characters.
+    let dir = tempfile::tempdir().unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_orbe"));
+    registry_env::apply(&mut command);
+    let output = command
+        .env("TMPDIR", dir.path().join("missing"))
+        .arg("blocks")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(0), "{stdout}");
+    assert!(stdout.chars().count() < 8_000, "{stdout}");
+    assert!(stdout.contains(" could not be written to "), "{stdout}");
+    assert!(
+        stdout.ends_with("set TMPDIR to a folder orbe can write to keep them\n"),
+        "{stdout}"
+    );
 
     let (code, stdout, stderr) = orbe(&["part", "nano-led-fade"]);
     assert_eq!(code, 0, "{stderr}");
@@ -442,10 +475,11 @@ fn search_finds_a_block_and_part_describes_it() {
     assert!(stderr.contains("did you mean `nano-led-fade`"), "{stderr}");
 }
 
+/// The ids `orbe search` lists, under its `parts` and `blocks` headings.
 fn names_of(stdout: &str) -> Vec<&str> {
     stdout
         .lines()
-        .filter(|line| !line.is_empty())
+        .filter(|line| line.starts_with("  "))
         .map(|line| line.split_whitespace().next().unwrap())
         .collect()
 }
@@ -531,7 +565,13 @@ fn a_unique_id_segment_prints_that_part_and_several_list_like_an_unknown_id() {
     let data = card_json(&stdout);
     assert_eq!(data["name"], "diode-1n4007");
     assert_eq!(data["license"], "MIT OR Apache-2.0");
-    assert!(data["hash"].as_str().unwrap().starts_with("sha256:"));
+    assert!(data.get("hash").is_none(), "{stdout}");
+    // `--sources` adds the sources and nothing else, so no file hashes either way.
+    let (code, stdout, stderr) = orbe(&["part", "1N4007", "--json", "--sources"]);
+    assert_eq!(code, 0, "{stderr}");
+    let sourced = card_json(&stdout);
+    assert!(sourced.get("hash").is_none(), "{stdout}");
+    assert!(sourced.get("files").is_none(), "{stdout}");
     assert!(
         data["ratings"]
             .as_array()
@@ -631,7 +671,7 @@ fn a_board_prints_ratings_from_its_chips() {
     assert_eq!(code, 0, "{stderr}");
     assert_eq!(
         ratings_of(&stdout),
-        "  current  30 mA, mean with a 1 ms time constant, peak 160 mA\n  power  75 mW, mean with a 10.2 ms time constant\n  reverse_voltage  5 V"
+        "  current  30 mA, mean with a 1 ms time constant, peak 160 mA\n  power  75 mW, mean with a 10.2 ms est. time constant\n  reverse_voltage  5 V"
     );
     assert!(
         stdout.contains("datasheet  Kingbright WP7113ID"),
@@ -654,7 +694,7 @@ fn a_board_prints_ratings_from_its_chips() {
         "{ratings}"
     );
     assert!(
-        ratings.contains("  ch340g\n    rail.current  34.8 mA, peak"),
+        ratings.contains("  ch340g\n    rail.current  34.8 mA est., peak"),
         "{ratings}"
     );
     assert_eq!(ratings.matches("led-0603").count(), 1, "{ratings}");
@@ -687,19 +727,23 @@ fn a_board_prints_ratings_from_its_chips() {
     assert!(!ratings.contains("capacitor-0603"), "{ratings}");
 
     for id in ["led-5mm", "nano-board", "uno-board", "esp32s3-devkitc-1"] {
+        let (code, stdout, stderr) = orbe(&["part", id, "--json", "--sources"]);
+        assert_eq!(code, 0, "{id} {stderr}");
+        let sourced = card_json(&stdout);
+        assert!(sourced.get("docs").is_some(), "{id}");
         let (code, stdout, stderr) = orbe(&["part", id, "--json"]);
         assert_eq!(code, 0, "{id} {stderr}");
-        let data = card_json(&stdout);
+        let plain = card_json(&stdout);
+        // The two differ only in the sources.
+        let mut keys: Vec<&String> = sourced.as_object().unwrap().keys().collect();
+        let mut plain_keys: Vec<&String> = plain.as_object().unwrap().keys().collect();
+        keys.sort();
+        plain_keys.sort();
+        assert_eq!(keys, plain_keys, "{id}");
         assert!(
-            data["hash"].as_str().unwrap().starts_with("sha256:"),
+            sourced.get("hash").is_none() && sourced.get("files").is_none(),
             "{id}"
         );
-        assert!(data.get("docs").is_some(), "{id}");
-        let files = data["files"].as_array().unwrap();
-        assert!(!files.is_empty(), "{id}");
-        assert!(files.iter().all(|file| {
-            file["sha256"].as_str().unwrap().len() == 64 && file["bytes"].is_u64()
-        }));
     }
 }
 
@@ -717,6 +761,17 @@ fn not_simulated_of(text: &str) -> &str {
 #[test]
 fn a_module_prints_what_its_parts_do_not_simulate() {
     let (code, stdout, stderr) = orbe(&["part", "relay-module-1ch"]);
+    assert_eq!(code, 0, "{stderr}");
+    let titles = not_simulated_of(&stdout);
+    assert!(
+        titles.contains("\n  q  npn-l8050-sot23\n    beta roll-off\n    switching times\n"),
+        "{titles}"
+    );
+    assert!(
+        titles.ends_with("\n  `--notes` prints the inner notes whole"),
+        "{titles}"
+    );
+    let (code, stdout, stderr) = orbe(&["part", "relay-module-1ch", "--notes"]);
     assert_eq!(code, 0, "{stderr}");
     let gaps = not_simulated_of(&stdout);
     assert!(
@@ -764,7 +819,7 @@ fn a_module_prints_what_its_parts_do_not_simulate() {
     assert!(!gaps.contains("npn-l8050-sot23"), "{gaps}");
 
     // The board's 5V note does not stand for the USB bridge's own draw on that rail.
-    let (code, stdout, stderr) = orbe(&["part", "nano-board"]);
+    let (code, stdout, stderr) = orbe(&["part", "nano-board", "--notes"]);
     assert_eq!(code, 0, "{stderr}");
     let gaps = not_simulated_of(&stdout);
     assert!(gaps.contains("\n  usb_serial  ch340g\n"), "{gaps}");
@@ -785,7 +840,7 @@ fn a_module_prints_what_its_parts_do_not_simulate() {
 /// A child note on a pin the card's own notes also name still prints when its words differ.
 #[test]
 fn a_module_prints_a_child_note_on_a_pin_its_own_notes_name() {
-    let (code, stdout, stderr) = orbe(&["part", "lcd1602"]);
+    let (code, stdout, stderr) = orbe(&["part", "lcd1602", "--notes"]);
     assert_eq!(code, 0, "{stderr}");
     let gaps = not_simulated_of(&stdout);
     assert!(
@@ -803,8 +858,9 @@ fn a_module_prints_a_child_note_on_a_pin_its_own_notes_name() {
 /// A part inside a part inside the board lists its notes under its ref path, each part id once.
 #[test]
 fn a_board_prints_what_the_chip_inside_its_module_does_not_simulate() {
-    let (code, stdout, stderr) = orbe(&["part", "esp32s3-devkitc-1"]);
+    let (code, stdout, stderr) = orbe(&["part", "esp32s3-devkitc-1", "--notes"]);
     assert_eq!(code, 0, "{stderr}");
+    let stdout = whole(stdout);
     let gaps = not_simulated_of(&stdout);
     assert!(
         gaps.contains("\n  mod.u1  esp32s3-qfn56\n    clamp diodes: "),
@@ -1086,9 +1142,10 @@ fn search_ranks_an_exact_id_then_whole_words_then_the_rest() {
 
     assert_eq!(ids(&search_parts("led-5mm"))[0], "led-5mm");
     assert_eq!(ids(&search_parts("LED-5MM"))[0], "led-5mm");
+    // The bare panel is hidden, since only a module places it.
     assert_eq!(
-        &ids(&search_parts("ssd1306 oled 128x64"))[..2],
-        ["ssd1306-oled-128x64", "oled-ssd1306-128x64"]
+        ids(&search_parts("ssd1306 oled 128x64")),
+        ["oled-ssd1306-128x64"]
     );
     assert_eq!(
         &ids(&search_parts("max7219 matrix 8x8"))[..2],
@@ -1232,7 +1289,7 @@ fn catalog_tags_make_each_part_findable() {
         ("comparator", "lm358-dip8"),
         ("photocell", "ldr-5mm"),
         ("barometer", "gy-bmp280"),
-        ("altimeter", "bmp280"),
+        ("altimeter", "gy-bmp280"),
         ("thermometer", "dht22"),
         ("thermometer", "gy-bmp280"),
         ("hygrometer", "dht22"),

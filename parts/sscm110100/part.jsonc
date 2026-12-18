@@ -9,9 +9,9 @@
 // The low time and the detent time are a hand's pace, read on a Guition JC3636K718's knob, not
 // sheet values.
 {
-  "format": 9,
+  "format": 14,
   "part": "sscm110100",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Two-way detector switch, Alps SSCM110100 (knob contacts)",
   "summary": "Alps SSCM110100 two-way detector switch as a knob's detent contacts: each detent closes B (clockwise) or A (counter-clockwise) to C for low_time. Set @<id>.detents to turn it.",
   "tags": ["switch", "detector", "knob", "detent", "alps", "sscm", "internal"],
@@ -37,12 +37,12 @@
     "low_time": {
       "value": 80000000000,
       "unit": "ps",
-      "source": { "closed_form": { "note": "Not verified as a typical figure. Two captures of a JC3636K718's knob saw each low last 29.4 ms to 331.7 ms with a hand's pace; 80 ms sits inside both lines' ranges" } },
+      "source": { "estimate": { "note": "Not verified as a typical figure. Two captures of a JC3636K718's knob saw each low last 29.4 ms to 331.7 ms with a hand's pace; 80 ms sits inside both lines' ranges" } },
     },
     "detent_time": {
       "value": 130000000000,
       "unit": "ps",
-      "source": { "closed_form": { "note": "Not verified as a typical figure. 80 ms low plus 50 ms open; the same captures saw 41.7 ms to 9185.6 ms open between detents" } },
+      "source": { "estimate": { "note": "Not verified as a typical figure. 80 ms low plus 50 ms open; the same captures saw 41.7 ms to 9185.6 ms open between detents" } },
     },
     "on_resistance": {
       "value": 2.0,

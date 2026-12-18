@@ -174,7 +174,8 @@ export type Reply = {
   readonly data?: unknown;
   readonly session: string;
   readonly state: State;
-  readonly t_ps: number;
+  /** The session's time, in ms. */
+  readonly t_ms: number;
 } & ({ readonly ok: true } | { readonly error: ReplyError; readonly ok: false });
 
 /** A refused command's error, as the CLI prints it: `error[<code>]: <message>`, then the hint. */

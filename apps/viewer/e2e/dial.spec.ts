@@ -153,13 +153,13 @@ test.describe("dial", () => {
   const serial = async () => (await page.locator('[data-testid="serial"]').textContent()) ?? "";
   const detents = () => orbe("get", "@knob.detents").data?.value;
 
-  const paused = () => listed(orbe("pause"));
+  const paused = () => listed(orbe("pause", "--edges"));
 
   /** Steps `steps` times 300 ms, two detents at most each, and adds up what each step lists. */
   function stepped(steps: number) {
     const sum = { ok: true, clockwise: 0, counter: 0, printed: [] as (string | undefined)[] };
     for (let k = 0; k < steps; k += 1) {
-      const each = listed(orbe("step", "300ms"));
+      const each = listed(orbe("step", "300ms", "--edges"));
       sum.ok &&= each.ok;
       sum.clockwise += each.clockwise;
       sum.counter += each.counter;
@@ -183,15 +183,17 @@ test.describe("dial", () => {
     await page.mouse.up();
   }
 
-  /** The detents a reply of `orbe pause` or `orbe step` lists on each knob contact, as the falling
-   * edges of its line, and the values the sketch printed. A reply lists at most 20 changes and
-   * counts the rest in `more`, so a listing must be short enough to hold them all. */
+  /** The detents a reply of `orbe pause --edges` or `orbe step --edges` lists on each knob
+   * contact, as the falling edges of its line, and the values the sketch printed. A reply counts
+   * the changes and edges it left out in `more` and `edges_more`, so both must be 0. */
   function listed(reply: OrbeEnvelope) {
-    const data = reply.data as { changes?: { kind: string; ref?: string; level?: string; text?: string }[]; more?: number } | undefined;
+    type Change = { kind: string; ref?: string; level?: string; text?: string };
+    const data = reply.data as { changes?: Change[]; edges?: Change[]; more?: number; edges_more?: number } | undefined;
     const changes = data?.changes ?? [];
-    const lows = (ref: string) => changes.filter((c) => c.kind === "edge" && c.ref === ref && c.level === "low").length;
+    const edges = data?.edges ?? [];
+    const lows = (ref: string) => edges.filter((c) => c.ref === ref && c.level === "low").length;
     return {
-      ok: reply.ok && data?.more === 0,
+      ok: reply.ok && data?.more === 0 && data?.edges_more === 0,
       clockwise: lows("@knob.GPIO1"),
       counter: lows("@knob.GPIO2"),
       printed: changes.filter((c) => c.kind === "serial").map((c) => c.text?.trim()),

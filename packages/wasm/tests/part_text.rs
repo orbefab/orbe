@@ -62,6 +62,11 @@ fn a_rating_says_how_the_sheet_means_it() {
         led["ratings"][0],
         ", mean with a 1 ms time constant, peak 160 mA"
     );
+    // The sheet gives no pulse rating for power, so its time constant is an estimate.
+    assert_eq!(
+        led["ratings"][1],
+        ", mean with a 10.2 ms est. time constant"
+    );
     assert_eq!(
         lines("thermistor-ntc-10k")["ratings"][0],
         ", mean with a 15 s time constant (characterized load)"

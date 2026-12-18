@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blockLicenseSummary, ratingName, si } from "./format";
+import { blockLicenseSummary, quantity, ratingName, si } from "./format";
 
 describe("si", () => {
   it("prints zero in the unit itself", () => {
@@ -8,6 +8,22 @@ describe("si", () => {
     expect(si(0, "A")).toBe("0 A");
     expect(si(220, "ohm")).toBe("220 Ω");
     expect(si(0.03, "A")).toBe("30 mA");
+  });
+});
+
+describe("quantity", () => {
+  it("sets a prefix on an SI unit and writes any other unit as it is", () => {
+    expect(quantity(0.001, "V")).toBe("1 mV");
+    expect(quantity(0.6060606060606061, "ohm")).toBe("606.060606 mΩ");
+    expect(quantity(0.00165, "1")).toBe("0.00165");
+    expect(quantity(0.5, "degC")).toBe("0.5 degC");
+    expect(quantity(1.8e-7, "kg*m^2")).toBe("1.8e-7 kg*m^2");
+    expect(quantity(0.007722772277, "V*s/rad")).toBe("0.00772277 V*s/rad");
+  });
+
+  it("keeps the exponent of a value below 1 p of its unit", () => {
+    expect(quantity(1.234e-18, "A")).toBe("1.234e-18 A");
+    expect(quantity(1e-12, "A")).toBe("1 pA");
   });
 });
 

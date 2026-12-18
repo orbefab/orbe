@@ -83,7 +83,7 @@ fn an_unpowered_nano_runs_to_its_end_with_the_warning() {
         .collect();
     let step = replies[1];
     assert_eq!(step["ok"], true, "{step}");
-    assert_eq!(step["t_ps"], 10_000_000_000u64, "{step}");
+    assert_eq!(step["t_ms"], 10.0, "{step}");
 
     let open = replies[0];
     let found = open["data"]["diagnostics"].as_array().unwrap();
@@ -92,10 +92,10 @@ fn an_unpowered_nano_runs_to_its_end_with_the_warning() {
         .map(|d| (d["code"].as_str().unwrap(), d["severity"].as_str().unwrap()))
         .collect();
     assert_eq!(codes, [("scene.no_supply", "warning")], "{open}");
-    assert_eq!(found[0]["refs"], serde_json::json!(["#nano__mcu"]));
+    assert_eq!(found[0]["refs"], serde_json::json!(["nano.mcu"]));
     assert_eq!(
         found[0]["message"],
-        "#nano__mcu (nano.mcu) has no supply: no source reaches its VCC or AVCC, so it stays off and its firmware will not run"
+        "nano.mcu has no supply: no source reaches its VCC or AVCC, so it stays off and its firmware will not run"
     );
 }
 
@@ -310,7 +310,7 @@ expect no diagnostics
         .filter(|d| d["code"] == "scene.no_supply")
         .collect();
     assert_eq!(no_supply.len(), 1, "{open}");
-    assert_eq!(no_supply[0]["refs"], json!(["#u2"]), "{open}");
+    assert_eq!(no_supply[0]["refs"], json!(["u2"]), "{open}");
     assert!(
         !no_supply[0]["message"].as_str().unwrap().contains("u1"),
         "{open}"
@@ -328,7 +328,7 @@ expect no diagnostics
 
     let end_snap = replies[29];
     assert!(
-        end_snap["t_ps"].as_u64().unwrap() > 1_000_000_000_000,
+        end_snap["t_ms"].as_f64().unwrap() > 1000.0,
         "run should exceed 1 s: {end_snap}"
     );
     let end_lines: Vec<&str> = end_snap["data"]["serial"]
@@ -358,7 +358,7 @@ expect no diagnostics
         let entry = &res.json()["data"]["tests"][0];
         assert_eq!(entry["error"]["code"], "until_timeout", "{pin}: {entry}");
         assert_eq!(
-            entry["replies"][1]["reply"]["t_ps"], 1_100_000_000_000u64,
+            entry["replies"][1]["reply"]["t_ms"], 1100.0,
             "{pin} timed out early: {entry}"
         );
     }

@@ -36,8 +36,19 @@ fn every_listed_ref_resolves_through_get() {
                 card.name
             );
         }
-        let refs = refs_in(&line);
-        assert_eq!(refs, read_refs(&listed), "{}", card.name);
+        // A board's many pins print as one pattern, and `get` reads each of them.
+        let refs = read_refs(&listed);
+        let mut shown = refs.clone();
+        if listed.pins > 4 {
+            let start = usize::from(listed.bare) + listed.segments.len() - listed.pins;
+            shown.splice(start..start + listed.pins, ["@<name>.<pin>".to_string()]);
+        }
+        assert_eq!(
+            refs_in(line.lines().next().unwrap_or("")),
+            shown,
+            "{}",
+            card.name
+        );
         let mut live = Live::new("t", files);
         let opened = live.run(&Command::Open(Path::new("scene.jsonc").to_path_buf()));
         assert!(opened.ok(), "{}: {}", card.name, opened.text());

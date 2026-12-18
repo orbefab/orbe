@@ -19,11 +19,12 @@ A test is `tests/<name>.test`. Each line is a live command without `orbe`. `#` s
 - `@relay closed`, `@relay open`, a relay contact.
 - `@disp.digit 8` on a 7-segment display, or `blank` when none of a to g glows. A dim segment counts, and the decimal point stays out. A new digit reads within 1 ms. Another pattern names the glowing segments.
 - `@led1 rgb(255,0,0)`, an addressable LED's latched colour. `#` starts a comment, so a colour is never hex. In a shell, `orbe expect @led1 'rgb(255,0,0)'`.
-- `@oled.display.screen lit` or `off`, or `@oled.display.screen shows tests/hello.screen`, which compares each row with that file. `orbe get @oled` prints the rows to save, `#` lit and `.` dark.
+- `@oled.display.screen lit` or `off`, or `@oled.display.screen shows tests/hello.screen`, which compares each row with that file. `orbe get @oled --out tests/hello.screen` saves the rows, `#` lit and `.` dark.
 - `@lcd.display.screen pixel 30 30 rgb(255,0,0)`, the colour of the glass pixel at column 30 and row 30, counted from 0 at the top left as the page shows it.
-- `@lcd.display.screen shows tests/hello.rgb565` compares each glass pixel with that file, two bytes a pixel in RGB565 with the high byte first, rows top to bottom, and no bytes for a pixel off a round glass.
+- `@lcd.display.screen shows tests/hello.rgb565` compares each glass pixel with that file, two bytes a pixel in RGB565 with the high byte first, rows top to bottom, and no bytes for a pixel off a round glass. `orbe get @lcd --out tests/hello.rgb565` saves it.
 - `@lcd.text contains "Hello"`, `@lcd.text line 0 "Hello"`, `@lcd.text blank`, or `@lcd.backlight lit`. `orbe get @lcd` prints the visible lines.
 - `@matrix lit`, `@matrix off` or `@matrix shows tests/matrix.screen` on an LED matrix. `orbe get @matrix` prints its bitmap.
+- `orbe get` of a screen prints a summary. `--out <file>.png` writes a picture to look at, and `--art` prints the rows as text.
 - `@led1.i > 5mA`, `@nano.D2 < 1V`, `@bz.hz > 400Hz`, `@servo.angle > 60deg` or `@motor.rpm > 3000rpm`, with `<`, `<=`, `>` or `>=`. In a shell, `orbe expect @led1.i '>' 5mA`. A test line takes the same quoting.
 - `serial contains "text"`, the serial kept since `open`, the last 64 KiB. `snapshot` shows the last 10 lines.
 - `@board.wifi connected`, `network contains "sntp board"` and the other Wi-Fi conditions. Load `orbe skills get wifi`.
@@ -31,7 +32,7 @@ A test is `tests/<name>.test`. Each line is a live command without `orbe`. `#` s
 
 ## Time
 
-- `orbe step <duration>` takes `ps`, `ns`, `us`, `ms` or `s`. It lists up to 20 pin edges, LED changes and diagnostics, then `and N more`, then every LED's `brightness`.
+- `orbe step <duration>` takes `ps`, `ns`, `us`, `ms` or `s`. It lists every LED change, serial line and warning, with times in ms, then how many edges each pin made, then each LED's `brightness`, a board's own LEDs only when they changed. `--edges` lists the edges, and `--edges=nano.D13,nano.D2` only those pins'. `orbe pause` lists what `play` ran the same way. A reply past 8,000 characters goes to a file, and the reply prints its path.
 - An input lands at the session's time or later, and the reply gives that time. A live session can land it up to one engine step late. In `orbe test`, each `press`, `release` and `set` lands at the time its line runs, unless it follows a `step --until`.
 - A world `set` drops that quantity's later scheduled steps, even when its value is already in force. The reply then says `already` and how many steps it dropped.
 - `step --until` reads the condition now and takes no time when it holds. A pin condition stops 1 ps after the edge. `@led lit` and `@led off` follow a 20 ms average, so a timing-sensitive test waits on the driving pin instead. Other conditions are read every 1 ms, so the reply says `by 104ms`.
@@ -49,7 +50,7 @@ A switch with `bounce` set bounces inside that window after each `press` and `re
 
 ```console
 $ orbe open
-opened scene.jsonc at t=0: nano, usb, btn1, r2, r1, led1 (6 scene parts, expanding to 23 engine parts, 36 nets)
+opened scene.jsonc at t=0: bb, nano, usb, btn1, r2, r1, led1 (7 scene parts, expanding to 23 engine parts, 36 nets)
 ...
 $ orbe step 100ms
 ...
@@ -78,7 +79,7 @@ The session name comes from the project folder, the nearest one up with `scene.j
 
 A command sent while a `step` runs waits for it. Ctrl-C during a long `step` stops it, and the session stays paused where it got.
 
-With `--json`, a command prints `{"ok": true, "data": {...}}` or `{"ok": false, "error": {"code", "message", "hint"}}`. A live command adds `session`, `t_ps` in picoseconds, and `state`, which is `paused`, `playing`, `stopped`, `faulted` or `closed`. A failed `check` or `open` lists each finding in `data.diagnostics`.
+With `--json`, a command prints `{"ok": true, "data": {...}}` or `{"ok": false, "error": {"code", "message", "hint"}}`. A live command adds `session`, `t_ms`, the session's time in ms, and `state`, which is `paused`, `playing`, `stopped`, `faulted` or `closed`. A failed `check` or `open` lists each finding in `data.diagnostics`.
 
 A flag such as `--json` counts wherever the command reads no text. A word where it reads text is that text, even one that starts with `-`. That is the one word right after `contains`, an LCD line's text, an MQTT topic and payload a command needs, and a `set` value. So `orbe expect serial contains --json` looks for `--json`, `orbe expect serial contains -- --json` looks for `--` and prints JSON, and `orbe expect serial contains contains --json` looks for `contains` and prints JSON. `orbe get network.mqtt` reads the whole broker without a topic, so a flag after it is a flag. Put a topic that starts with `-` after `--`. A lone `--` anywhere else ends the flags, `step`'s `--until` and `--timeout` too. Flags before the command's first word always stay flags.
 
@@ -112,4 +113,4 @@ orbe expect @led1 lit
 | `faulted` | The engine stopped the session. Fix what the message names and run `orbe open`. |
 | `session_crashed` | The session's process died, with exit code 4. Run `orbe open` again. The message names its `.crashed` log when it left one. |
 | `version_mismatch` | Another orbe version started this session. Run `orbe close`. |
-| `not_settable`, `wrong_setting` | `press` and `release` work only on a switch, and `set` only on a world quantity or a live param. The hint names the live ones. |
+| `not_settable`, `wrong_setting` | `press` and `release` work only on a switch or a touch controller, and `set` only on a world quantity or a live param. The hint names the live ones. |

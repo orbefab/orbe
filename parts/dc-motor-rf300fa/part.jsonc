@@ -4,11 +4,11 @@
 // current, and its torque per ampere is 13% above the sheet's.
 // The sheet gives no inductance, no rotor inertia and no iron loss, so those three are estimates.
 {
-  "format": 12,
+  "format": 14,
   "part": "dc-motor-rf300fa",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "DC motor, Mabuchi RF-300FA-12350",
-  "summary": "24 mm brushed DC motor, 1.5 to 6 V, on full physics. Unloaded it runs 7200 rpm at 6 V. Switched on there, it peaks at 0.76 A. Reads rpm.",
+  "summary": "24 mm brushed DC motor, 1.5 to 6 V. Unloaded it runs 7200 rpm at 6 V. Switched on there, it peaks at 0.76 A. Reads rpm.",
   "tags": ["motor", "dc-motor", "brushed", "rf-300", "mabuchi", "actuator", "pwm", "rpm"],
   "license": "MIT OR Apache-2.0",
   "docs": {
@@ -29,14 +29,14 @@
     "inductance": {
       "value": 0.001,
       "unit": "H",
-      "source": { "closed_form": { "note": "An estimate, not on the sheet: L / R = 0.13 ms, typical of a small three-pole iron-core motor. A measurement would replace it." } },
+      "source": { "estimate": { "note": "L / R = 0.13 ms, typical of a small three-pole iron-core motor. A measurement would replace it." } },
     },
     // verify: the sheet gives no loss figure. 1 kohm across 1 mH puts the loss corner at 160 kHz,
     // above PWM and commutation and near the ring a switch's few hundred pF makes with 1 mH.
     "loss_resistance": {
       "value": 1000.0,
       "unit": "ohm",
-      "source": { "closed_form": { "note": "An estimate, not on the sheet: a real armature's iron and eddy losses damp its winding above some tens of kHz. 1 kohm across 1 mH sets the corner at 1000 / (2 * pi * 0.001) = 160 kHz, so it leaves PWM and commutation alone and damps the 250 kHz ring with a MOSFET's 400 pF within a cycle. An impedance measurement would replace it." } },
+      "source": { "estimate": { "note": "A real armature's iron and eddy losses damp its winding above some tens of kHz. 1 kohm across 1 mH sets the corner at 1000 / (2 * pi * 0.001) = 160 kHz, so it leaves PWM and commutation alone and damps the 250 kHz ring with a MOSFET's 400 pF within a cycle. An impedance measurement would replace it." } },
     },
     // One constant is both the back-EMF per rad/s and the torque per ampere, as in any motor.
     // It comes from the speeds, which the rpm reading shows, so the torque axis carries the miss.
@@ -50,7 +50,7 @@
     "inertia": {
       "value": 1.8e-7,
       "unit": "kg*m^2",
-      "source": { "closed_form": { "note": "An estimate, not on the sheet: a 5 g armature of 8.5 mm radius in the 24.4 mm can, 0.5 * 0.005 * 0.0085^2 = 1.8e-7 kg*m^2. A run-down measurement would replace it." } },
+      "source": { "estimate": { "note": "A 5 g armature of 8.5 mm radius in the 24.4 mm can, 0.5 * 0.005 * 0.0085^2 = 1.8e-7 kg*m^2. A run-down measurement would replace it." } },
     },
     "friction_torque": {
       "value": 0.0001699,

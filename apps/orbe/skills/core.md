@@ -8,10 +8,12 @@ orbe simulates a circuit and the firmware on its microcontroller. This text is f
 - If orbe cannot simulate or check what was asked, stop and say what is not simulated and why. A test that checks only text the firmware prints about itself does not prove the circuit works. Expect a pin, an LED or another output.
 - Keep one session. `orbe open` again reloads the scene and firmware, restarts at t = 0 and keeps the address. It starts a fresh chip with EEPROM erased to 0xFF, while a reset or power cut inside the session keeps EEPROM. Never `orbe close` and reopen to refresh or to restart. The address holds a local key, so give it only to this machine's user.
 - Quote only numbers orbe printed. Never invent a count, a current or a reading.
+- Never design a damage case, a part past its absolute maximum, unasked. When the scene holds one, say so first, with the fix.
+- Never change the circuit or the firmware to make orbe faster.
 
 ## Commands and the check loop
 
-`orbe search <words>` and `orbe part <id>` find a part, and `orbe add <id>…` installs it. `orbe add <block>` in an empty folder writes a Block's scene, firmware and a test that already work. Start from one only when it is close and the user did not ask to build from parts, and say which Block you changed. `orbe open` starts a session at t = 0, paused. Drive it with `step`, `press`, `release`, `set`, `get`, `expect` and `snapshot`. Save repeatable checks as `tests/<name>.test`.
+`orbe add <id>…` installs a part. `orbe add <block>` in an empty folder writes a Block's scene, firmware and a test that already work. Start from one only when it is close and the user did not ask to build from parts, and say which Block you changed. `orbe open` starts a session at t = 0, paused. Drive it with `step`, `press`, `release`, `set`, `get`, `expect` and `snapshot`. Save repeatable checks as `tests/<name>.test`.
 
 | Change | Check with | What a clean check does not establish |
 | --- | --- | --- |
@@ -24,12 +26,13 @@ Before hand-back, run `orbe play` and paste the address if a page is open, else 
 
 ## Worked example
 
-A button on D2 lights an LED on D13 of a Nano. A board's sockets hold no supply, so a USB cable mated into its socket powers it, as `usb` does here. The folder holds `scene.jsonc`, the sketch from `orbe skills get arduino`, `build/button.ino.hex` and `tests/button.test`.
+A button on D2 lights an LED on D13 of a Nano on a breadboard. A board's sockets hold no supply, so a USB cable mated into its socket powers it, as `usb` does here. The folder holds `scene.jsonc`, the sketch from `orbe skills get arduino`, `build/button.ino.hex` and `tests/button.test`.
 
 ```jsonc scene.jsonc
 {
   "format": 4,
   "parts": {
+    "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
     "usb": { "type": "usb-cable-mini-b" }, // USB power, its plug in the Nano's socket
     "btn1": { "type": "tactile-switch-6mm" },
@@ -37,19 +40,23 @@ A button on D2 lights an LED on D13 of a Nano. A board's sockets hold no supply,
     "r1": { "type": "resistor-axial", "resistance": "220" }, // in series, so led1 stays under its rating
     "led1": { "type": "led-5mm" },
   },
-  "wires": [
-    ["nano.D2", "btn1.a"],
-    ["btn1.b", "nano.5V"],
-    ["nano.D2", "r2.a"],
-    ["r2.b", "nano.GND"],
-    ["nano.D13", "r1.a"],
-    ["r1.b", "led1.anode"],
-    ["led1.cathode", "nano.GND"],
-  ],
   "layout": {
-    "nano": { "at": [0, 0, 0] },
+    "bb": { "at": [0, 0, 0] },
+    "nano": { "on": { "D13": "bb.d1" } },
     "usb": { "mate": "nano.usb" },
+    "btn1": { "on": { "a": "bb.f22" }, "rotate": [0, 0, 90] },
+    "r2": { "on": { "a": "bb.b22" }, "rotate": [0, 0, -90] },
+    "r1": { "on": { "a": "bb.d25" } },
+    "led1": { "on": { "anode": "bb.c29" } },
   },
+  "wires": [
+    ["bb.a12", "bb.W11"], // 5V to the + rail
+    ["bb.a14", "bb.X14"], // GND to the - rail
+    ["bb.a20", "bb.W20"],
+    ["bb.j11", "bb.j22"],
+    ["bb.c1", "bb.c25"],
+    ["bb.a30", "bb.X29"],
+  ],
 }
 ```
 
@@ -69,20 +76,20 @@ expect no diagnostics
 
 ```console
 $ orbe check scene.jsonc
-scene.jsonc:4:23: error[part_missing]: part `nano-board` is not in parts/
-  hint: run `orbe add led-5mm nano-board resistor-axial tactile-switch-6mm usb-cable-mini-b`
+scene.jsonc:4:21: error[part_missing]: part `breadboard-400` is not in parts/
 ...
-$ orbe add led-5mm nano-board resistor-axial tactile-switch-6mm usb-cable-mini-b
+  hint: run `orbe add breadboard-400 led-5mm nano-board resistor-axial tactile-switch-6mm usb-cable-mini-b`
 ...
-wrote parts/led-5mm 0.3.3
+$ orbe add breadboard-400 led-5mm nano-board resistor-axial tactile-switch-6mm usb-cable-mini-b
+...
+wrote parts/led-5mm 0.3.4
 ...
 $ orbe check scene.jsonc
-scene.jsonc: ok, 6 scene parts, expanding to 23 engine parts, 36 nets, ground GND
+scene.jsonc: ok, 7 scene parts, expanding to 23 engine parts, 36 nets, ground GND
 $ orbe lint scene.jsonc
-...
-1 warning in scene.jsonc
+scene.jsonc: no warnings
 $ orbe open
-opened scene.jsonc at t=0: nano, usb, btn1, r2, r1, led1 (6 scene parts, expanding to 23 engine parts, 36 nets)
+opened scene.jsonc at t=0: bb, nano, usb, btn1, r2, r1, led1 (7 scene parts, expanding to 23 engine parts, 36 nets)
 $ orbe step 100ms
 t=100ms (from 0s)
 ...
@@ -91,14 +98,14 @@ pressed btn1 at t=100ms; reads show it after t=100ms
 $ orbe step --until @led1 lit --timeout 50ms
 t=104ms (from 100ms), @led1 lit by 104ms
 ...
+  edges  nano.D2 1 (now high), nano.D13 1 (now high); `--edges` lists them
+...
 $ orbe test
 PASS tests/button.test (scene.jsonc)
 1 passed, 0 failed
 $ orbe close
 closed at t=104ms
 ```
-
-The warning is `scene.unplaced`, since this example places only the board and its cable.
 
 A ref starts with `@`. `@led1` is a part (`lit`, `dim` or `off`, plus `i`, `v` and `p`). `@led1.i` is one quantity of a part, the `<ref>.<quantity>` form. `@nano.D13` is a pin (`high` or `low` only when a chip pin is on that net, plus the voltage). A ref can name a part inside a part, as `@nano.mcu.PB5`, a pin of the chip that `orbe part nano-board` lists as `mcu`. Quote `<` and `>` in a shell, as `orbe expect @led1.i '>' 5mA`. Time moves only in `step` or `play`. A read is from just before that time, so step after an input. `step --until` waits 10s unless you pass `--timeout`.
 
@@ -122,11 +129,10 @@ An error prints `error[<code>]: <message>` and usually a `hint:`. Do what the hi
 
 ## Load more when you need it
 
-Load a topic only when you need it.
-
 | Load | When you need |
 | --- | --- |
 | `orbe skills get arduino` | Nano or Uno firmware, or its chip's warnings |
 | `orbe skills get esp32` | ESP32-S3 firmware for an `esp32s3-devkitc-1` or a `jc3636k718`, or the chip's warnings |
 | `orbe skills get scenes` | A scene key, `world`, layout and seating, the copy in `parts/`, a rating, or what is not simulated |
 | `orbe skills get testing` | A test file, when a step or a set lands, a session, the page, or a session error |
+| `orbe skills get wifi` | A board on Wi-Fi, the scene's `network`, its servers and what they saw |

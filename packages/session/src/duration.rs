@@ -88,3 +88,52 @@ impl fmt::Display for Duration {
         write!(f, "{whole}.{}{unit}", digits.trim_end_matches('0'))
     }
 }
+
+/// A time of the session, exact, in ms below 1 s and in s from there: `100ms`, `0.02ms`,
+/// `1.5s`. A step takes it back as written.
+pub fn ms_text(ps: u64) -> String {
+    let (unit, exponent) = if ps >= 1_000_000_000_000 || ps == 0 {
+        ("s", 12)
+    } else {
+        ("ms", 9)
+    };
+    format!("{}{unit}", decimal(ps, exponent))
+}
+
+/// A time of the session in ms, as `--json` gives it: the exact decimal read as a number.
+pub fn ms_value(ps: u64) -> f64 {
+    decimal(ps, 9).parse().expect("a decimal reads as a number")
+}
+
+/// `ps` over `10^exponent`, exact, with no trailing zeros.
+fn decimal(ps: u64, exponent: u32) -> String {
+    let scale = 10u64.pow(exponent);
+    let (whole, rest) = (ps / scale, ps % scale);
+    if rest == 0 {
+        return whole.to_string();
+    }
+    let digits = format!("{rest:0width$}", width = exponent as usize);
+    format!("{whole}.{}", digits.trim_end_matches('0'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Duration, ms_text, ms_value};
+
+    #[test]
+    fn a_time_prints_in_ms_or_s_and_reads_back_as_a_step() {
+        for (ps, text) in [
+            (0, "0s"),
+            (20_000_000, "0.02ms"),
+            (100_060_000_000, "100.06ms"),
+            (1_500_000_000_000, "1.5s"),
+            (76_086_875_000, "76.086875ms"),
+            (1, "0.000000001ms"),
+        ] {
+            assert_eq!(ms_text(ps), text);
+            assert_eq!(Duration::parse(text).map(Duration::as_ps), Ok(ps));
+        }
+        assert_eq!(ms_value(76_086_875_000), 76.086875);
+        assert_eq!(ms_value(2_000_000_000_000), 2000.0);
+    }
+}

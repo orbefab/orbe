@@ -102,10 +102,18 @@ pub fn failed(test: &str) -> (Value, Value) {
 }
 
 pub fn change<'a>(reply: &'a Value, kind: &str, reference: &str) -> &'a Value {
-    reply["data"]["changes"]
+    let list = if kind == "edge" { "edges" } else { "changes" };
+    reply["data"][list]
         .as_array()
         .unwrap()
         .iter()
         .find(|c| c["kind"] == kind && c["ref"] == reference)
         .unwrap_or_else(|| panic!("no {kind} change on {reference}: {reply}"))
+}
+
+/// A time in a reply, given in ms, back in ps.
+#[allow(dead_code)]
+pub fn ps(ms: &Value) -> u64 {
+    let ms = ms.as_f64().unwrap_or_else(|| panic!("no time: {ms}"));
+    (ms * 1e9).round() as u64
 }
