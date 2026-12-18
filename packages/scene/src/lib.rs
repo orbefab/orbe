@@ -53,7 +53,9 @@ pub use diagnostic::{Code, Diagnostic, Lint};
 pub use files::{Files, Kind, MOST_COMMAND_BYTES, MOST_FILE_BYTES, as_command, read_file};
 pub use holes::{holes_text, strip_text};
 pub use listed::{ScenePart, WrittenValue, scene_parts};
-pub use model::{PART_FORMATS, REGISTRY_ONLY, SCENE_FORMATS, STOP_PS, is_id, registry_ref};
+pub use model::{
+    PART_FORMATS, REGISTRY_ONLY, SCENE_FORMATS, STOP_PS, formats_doc, is_id, registry_ref,
+};
 pub use name::did_you_mean;
 pub use nesting::{
     DEEPEST, MOST_INSIDE, MOST_PLACED, nesting_problem, scene_too_many, too_deep, too_many,
@@ -77,13 +79,12 @@ pub use sheet::{
 pub use syntax::read_value;
 /// The SI value of `text` in `unit`, using the grammar a scene param uses: `220`, `10k`,
 /// `10kohm`, `4.7 kΩ`, `3.3V`. `unit` is the part file's unit, such as `V`, `ohm` or `1`.
-/// `format` is the declaring part's `format`, which gates newer prefixes such as `c` (centi,
-/// format 8). A non-zero number an f64 cannot hold, such as `1e-400` or `1e400`, is an error.
-pub fn parse_quantity(text: &str, unit: &str, format: u32) -> Result<f64, String> {
+/// A non-zero number an f64 cannot hold, such as `1e-400` or `1e400`, is an error.
+pub fn parse_quantity(text: &str, unit: &str) -> Result<f64, String> {
     let Some(unit) = units::Unit::parse(unit) else {
         return Err(format!("`{unit}` is not a unit"));
     };
-    units::parse(text, unit, 0, format)
+    units::parse(text, unit, 0)
 }
 
 /// An example of [`parse_quantity`]'s grammar for `unit`, for an error message.
@@ -137,10 +138,6 @@ pub fn scene_file_findings(rel: &str, bytes: &[u8]) -> Vec<Diagnostic> {
 pub fn block_part_findings(block: &str, folder: &str, text: &str) -> Vec<Diagnostic> {
     project::block_part_diagnostics(block, folder, &files::strip_bom(text.to_string()))
 }
-
-/// The scene format whose layout mounts one part on another. A Block ships a folder of its own
-/// part, such as a printed case, only with a scene at this format or newer.
-pub const MOUNT_SCENE_FORMAT: u32 = mechanics::SCENE_FORMAT;
 
 /// Findings the scene reader reports for `blocks/<id>/scene.jsonc` in `files`. [`read`] uses
 /// that reader on a scene. Empty when the file is missing or not UTF-8.

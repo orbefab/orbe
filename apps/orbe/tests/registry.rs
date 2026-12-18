@@ -152,21 +152,6 @@ fn a_missing_manifest_or_source_folder_names_what_is_missing() {
 fn a_part_check_would_refuse_is_not_published() {
     let parts = [
         (
-            "blob-chip",
-            r#"{
-  "format": 1,
-  "part": "blob-chip",
-  "version": "0.1.0",
-  "title": "Blob",
-  "license": "MIT",
-  "pins": { "a": [1], "b": [2] },
-  "params": { "image": { "file": "bin", "as": "blob", "default": "image.bin", "sets": "/note" } },
-  "model": { "kind": "resistor" }
-}
-"#,
-            "blob",
-        ),
-        (
             "odd-key",
             r#"{
   "format": 1,

@@ -5,7 +5,6 @@
 //! Each pin then joins the pin of the same name on the other part, as a `contact` wire would.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use serde_json::Value;
 
@@ -13,9 +12,8 @@ use super::frame::{Frame, Matrix};
 use super::view::{Placement, placement};
 use super::{Circuit, ROOT};
 use crate::diagnostic::Code;
-use crate::model::{Body, Mate, MateAs, MateDecl, Part, is_id};
+use crate::model::{Body, Mate, MateAs, MateDecl};
 use crate::name::did_you_mean;
-use crate::project::{Store, add_writing, chmod_path, quote_path};
 use crate::source::FileId;
 
 /// A half turn about Y: Z and X reverse, Y stays. One mate frame faces the other through it.
@@ -211,8 +209,15 @@ impl Circuit<'_> {
             return None;
         };
         let Some(other) = &target_part.mate else {
-            let (message, hint) = self.no_mate(name, target_text, target_part, top, trees);
-            self.out.push(Code::Layout, span, message, hint);
+            self.out.push(
+                Code::Layout,
+                span,
+                format!(
+                    "`{target_text}` is a {} with no `mate`, so nothing mates it",
+                    target_part.label
+                ),
+                format!("remove `{name}`, or give `{target_text}`'s part file a `mate`"),
+            );
             return None;
         };
         if own.kind != other.kind || own.as_ == other.as_ {
@@ -306,63 +311,6 @@ impl Circuit<'_> {
             contacts,
         })
     }
-
-    /// A target with no `mate`. A catalog copy from before its connector declared one is
-    /// named with its version, and the hint says how to replace it.
-    fn no_mate(
-        &self,
-        name: &str,
-        target: &str,
-        part: &Part,
-        top: usize,
-        trees: &mut BTreeMap<FileId, Value>,
-    ) -> (String, String) {
-        let project = self.project;
-        let tree = self.tree(trees, part.file);
-        let what = match tree["version"].as_str() {
-            Some(version) => format!("{} {version}", part.label),
-            None => part.label.clone(),
-        };
-        let mut message = format!("`{target}` is {what} with no `mate`");
-        if let Some(supply) = own_supply(part, &tree) {
-            message.push_str(&format!("; it supplies its own {supply}"));
-        }
-        let owner = self.part(top).unwrap_or(part);
-        let whom = if std::ptr::eq(owner, part) {
-            "it"
-        } else {
-            "the board"
-        };
-        let hint = match add_writing(&project.add, std::slice::from_ref(&owner.label)) {
-            Some(add) if project.store == Store::Copies && is_id(&owner.label) => {
-                let folder = chmod_path(
-                    project.hint_at.as_deref(),
-                    &Path::new("parts").join(&owner.label),
-                );
-                format!(
-                    "remove `{name}`, or update {whom}: rm -r {} && {add}",
-                    quote_path(&folder)
-                )
-            }
-            _ => format!("remove `{name}`, or give `{target}`'s part file a `mate`"),
-        };
-        (message, hint)
-    }
-}
-
-/// The voltage a part's own `voltage_source` holds, such as `5 V`.
-fn own_supply(part: &Part, tree: &Value) -> Option<String> {
-    let body = part.bodies.iter().find(|b| b.kind == "voltage_source")?;
-    let model = match &body.name {
-        Some(name) => &tree["model"][name.as_str()],
-        None => &tree["model"],
-    };
-    let voltage = &model["voltage"];
-    Some(format!(
-        "{} {}",
-        voltage["value"].as_f64()?,
-        voltage["unit"].as_str()?
-    ))
 }
 
 fn mismatch(name: &str, own: &MateDecl, target: &str, other: &MateDecl) -> (String, String) {

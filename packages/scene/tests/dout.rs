@@ -1,7 +1,7 @@
-//! A `ws2812`'s `DOUT` is part format 3. The catalog's SK68XXMINI-HS wires it, so two of them in
-//! a row pass the bits on. An older part whose `DOUT` pin shares the name stays off the chain,
-//! as it did before the engine had the pin, and an older part that maps `DOUT` or reads
-//! `"of": "rgb"` is told to move to format 3.
+//! A `ws2812` passes its bits on through `DOUT` when its model has a `dout`. The catalog's
+//! SK68XXMINI-HS wires it, so two of them in a row pass the bits on. A part with no `dout`,
+//! as 0.1.1 was, keeps a pin of that name off the chain, and one that maps `DOUT` with no `dout`
+//! is told to add it.
 
 mod common;
 
@@ -74,11 +74,9 @@ fn chain<'v>(netlist: &'v Value, name: &str) -> &'v Value {
 /// The part file in format `format` with its `draw`, `min_supply` and `ratings` taken out, as
 /// format 3 wrote it.
 fn before_draw(text: String, format: u32) -> String {
-    // The file's own format, and an estimate as the closed form only format 14 tells apart.
     let at = text.find("\"format\": ").unwrap() + "\"format\": ".len();
     let end = at + text[at..].find(',').unwrap();
-    let mut text = format!("{}{format}{}", &text[..at], &text[end..])
-        .replace("\"estimate\":", "\"closed_form\":");
+    let mut text = format!("{}{format}{}", &text[..at], &text[end..]);
     let start = text.find("    \"draw\": {").unwrap();
     let end = text.find("    \"dout\": {").unwrap();
     text.replace_range(start..end, "");
@@ -120,9 +118,9 @@ fn the_catalog_part_passes_its_bits_on_through_dout() {
 }
 
 #[test]
-fn a_part_before_format_3_keeps_its_dout_pin_off_the_chain() {
+fn a_part_with_no_dout_keeps_its_dout_pin_off_the_chain() {
     let scene = SCENE.replace("    [\"led1.DOUT\", \"led2.DIN\"],\n", "");
-    for format in [1, 2] {
+    for format in [1, 2, 7] {
         let project = project_with(|text| before_dout(text, format), &scene);
         let netlist = read(project.path()).unwrap_or_else(|e| panic!("format {format}: {e:#?}"));
         let led1 = chain(&netlist, "led1");
@@ -132,8 +130,13 @@ fn a_part_before_format_3_keeps_its_dout_pin_off_the_chain() {
 }
 
 #[test]
-fn a_part_before_format_3_that_maps_dout_is_told_to_move_to_format_3() {
-    let project = project(|text| before_draw(text, 2));
+fn a_part_that_maps_dout_with_no_dout_is_told_to_add_it() {
+    let project = project(|text| {
+        before_dout(text, 7).replace(
+            "\"DIN\": \"DIN\" }",
+            "\"DIN\": \"DIN\", \"DOUT\": \"DOUT\" }",
+        )
+    });
     let found = read(project.path()).unwrap_err();
     let found: Vec<(Code, &str, &str)> = found
         .iter()
@@ -141,18 +144,11 @@ fn a_part_before_format_3_that_maps_dout_is_told_to_move_to_format_3() {
         .collect();
     assert_eq!(
         found,
-        [
-            (
-                Code::UnknownPin,
-                "the engine's `ws2812` takes `DOUT` only in part format 3; this file is format 2",
-                "set \"format\": 3 in this part file"
-            ),
-            (
-                Code::Syntax,
-                "reading `color` takes \"of\": \"rgb\" only in part format 3; this file is format 2",
-                "set \"format\": 3 in this part file"
-            ),
-        ]
+        [(
+            Code::UnknownPin,
+            "the engine's `ws2812` takes `DOUT` only with a `dout`",
+            "add the model's `dout`, or remove `DOUT`"
+        )]
     );
 }
 

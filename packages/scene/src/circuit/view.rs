@@ -297,7 +297,7 @@ impl Circuit<'_> {
         let decl = self.part(inst)?.param(key)?;
         Some(match &decl.kind {
             ParamKind::Number { unit, range } => {
-                si(&number(*unit, *range, decl.format, &arg.node).ok()?)?.into()
+                si(&number(*unit, *range, &arg.node).ok()?)?.into()
             }
             ParamKind::Bool => Value::Bool(arg.node.bool()?),
             ParamKind::Choice(_) => Value::String(arg.node.str()?.to_string()),

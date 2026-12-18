@@ -358,15 +358,13 @@ expect @sensor.OUT0 < 1V
     );
 }
 
-/// A project with the joystick's axis pot as its own part in format 7, before format 8 read
-/// a prefix on a unit of 1.
+/// A project with the joystick's axis pot as its own part in format 7.
 fn format_7_pot() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let parts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../parts/joystick-ky023-pot");
     let text = std::fs::read_to_string(parts.join("part.jsonc"))
         .unwrap()
-        .replacen("\"format\": 14,", "\"format\": 7,", 1)
-        .replace("\"estimate\":", "\"closed_form\":");
+        .replacen("\"format\": 14,", "\"format\": 7,", 1);
     std::fs::create_dir_all(dir.path().join("pot")).unwrap();
     std::fs::write(dir.path().join("pot/part.jsonc"), text).unwrap();
     std::fs::write(
@@ -378,77 +376,36 @@ fn format_7_pot() -> tempfile::TempDir {
 }
 
 #[test]
-fn centi_prefix_is_refused_before_format_8_and_accepted_on_format_8() {
+fn centi_prefix_reads_the_same_whatever_format_the_part_says() {
     let project = format_7_pot();
     let root = project.path();
     let scene = root.join("scene.jsonc");
 
-    // `orbe set @joy.position 90c` on a part before format 8 is refused, while a plain number
-    // still works.
+    // `90c` reads as 0.9 on a part that says format 7, through `set`, viewer `set` and a
+    // `.test`, as it does on the sensor's.
     let mut live = Live::new("joystick-centi", Files::disk());
     let open = live.run(&Command::Open(scene.clone()));
     assert!(open.ok(), "{}", open.text());
-
-    let refused = live.run(&command("set @joy.position 90c"));
-    let err = refused.error.as_ref().unwrap_or_else(|| {
-        panic!(
-            "expected `90c` on a format 7 pot to fail: {}",
-            refused.text()
-        )
-    });
-    assert_eq!(err.code, Code::Usage);
-    assert!(
-        err.message.contains("`c` is not a prefix or unit of 1"),
-        "{}",
-        err.message
-    );
-
-    // Viewer `set` with `"90c"` is refused the same way.
-    let (v_reply, v_msg) = viewer::answer(
+    let set = ok(&mut live, "set @joy.position 90c");
+    assert!(set.starts_with("set joy.position to 0.9 at "), "{set}");
+    let (v_reply, _) = viewer::answer(
         &mut live,
         r#"{"id": 1, "cmd": "set", "ref": "@joy.position", "value": "90c"}"#,
     );
-    assert!(
-        !v_reply.ok(),
-        "viewer set `90c` on a format 7 pot must fail"
-    );
-    assert_eq!(v_msg["reply"]["error"]["code"], "usage");
-    assert!(
-        v_msg["reply"]["error"]["message"]
-            .as_str()
-            .unwrap_or("")
-            .contains("`c` is not a prefix or unit of 1"),
-        "{v_msg}"
-    );
+    assert!(v_reply.ok(), "{}", v_reply.text());
 
-    // A plain value still succeeds.
-    assert!(live.run(&command("set @joy.position 0.9")).ok());
-
-    // `.test` runner refuses `set @joy.position 90c` too.
     let report = orbe_session::test::run(
         Files::disk(),
         &root.join("tests/centi.test"),
-        "open scene.jsonc\nset @joy.position 90c\n",
+        "open scene.jsonc\nset @joy.position 90c\nset @joy.position 0.9\n",
         root,
     );
-    let failure = report
-        .failure()
-        .expect("expected `.test` to refuse `90c` on a format 7 pot");
-    let test_err = failure
-        .reply
-        .error
-        .as_ref()
-        .expect("failed `.test` line carries an error");
-    assert_eq!(test_err.code, Code::Usage);
     assert!(
-        test_err
-            .message
-            .contains("`c` is not a prefix or unit of 1"),
-        "{}",
-        failure.reply.text()
+        report.failure().is_none(),
+        "{:?}",
+        report.failure().map(|f| &f.text)
     );
 
-    // Format-8 sensor still accepts `cm` via `set`, viewer `set`, and `.test`.
     let mut sensor = opened();
     assert_eq!(
         ok(&mut sensor, "set @sensor.distance 150cm"),

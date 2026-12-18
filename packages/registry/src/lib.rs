@@ -27,7 +27,7 @@ pub use installed::{UNBUILT_DIR, place_part, place_part_with};
 pub use item::{
     BlockItem, Dependency, File, Format, Head, Index, Item, Kind, PartItem, Row, file_url,
 };
-pub use publish::{Release, publish, read_built, unbumped};
+pub use publish::{publish, read_built, read_output, unbumped};
 
 /// The contract's version, which every index and record carries.
 pub const FORMAT: u32 = 1;
@@ -114,7 +114,7 @@ pub struct Registry {
     pub report: Report,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Report {
     pub parts: usize,
     pub blocks: usize,
@@ -140,13 +140,13 @@ impl Report {
 }
 
 /// What the items lack, counted. A part or a Block shows a missing field as absent.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Gaps {
     pub parts: Missing,
     pub blocks: BlockGaps,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct BlockGaps {
     pub blocks: usize,
     pub description: usize,
@@ -999,15 +999,6 @@ pub(crate) fn declared(text: &str) -> Option<Value> {
     jsonc_parser::parse_to_serde_value(text, &jsonc_parser::ParseOptions::default())
         .ok()
         .flatten()
-}
-
-/// The `format` a part file or a scene declares, `None` when it declares none or does not
-/// parse.
-pub(crate) fn declared_format(text: &str) -> Option<u32> {
-    declared(text)?
-        .get("format")
-        .and_then(Value::as_u64)
-        .and_then(|n| u32::try_from(n).ok())
 }
 
 /// Why the file at `path`, with `bytes`, is not text a registry serves. Every file but an

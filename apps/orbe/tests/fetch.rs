@@ -135,6 +135,7 @@ impl Server {
             Mode::Status(code) => code.to_string(),
             Mode::RedirectAt => "redirect".to_string(),
             Mode::Observe => "observe".to_string(),
+            Mode::Gzip => "gzip".to_string(),
         };
         let child = Command::new("python3")
             .arg(&script)
@@ -228,9 +229,13 @@ enum Mode {
     RedirectAt,
     /// Serve the registry. Each path is logged, and overlapping requests are counted.
     Observe,
+    /// Serve the registry gzipped to a request that asks for gzip. Each path is logged with the
+    /// request's `Accept-Encoding`.
+    Gzip,
 }
 
 const SERVE_PY: &str = r#"
+import gzip
 import os
 import socketserver
 import ssl
@@ -264,6 +269,9 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if mode == "observe":
             self.observe(path)
+            return
+        if mode == "gzip":
+            self.gzipped(path)
             return
         if mode != "redirect":
             self.send_response(int(mode))
@@ -336,6 +344,27 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             with lock:
                 inflight -= 1
+
+    def gzipped(self, path):
+        accept = self.headers.get("Accept-Encoding", "")
+        with open(count_file, "a", encoding="utf-8") as handle:
+            handle.write(path + " " + accept + "\n")
+        rel = unquote(path).lstrip("/")
+        try:
+            with open(os.path.join(root, rel), "rb") as handle:
+                body = handle.read()
+        except OSError:
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self.send_response(200)
+        if "gzip" in accept:
+            body = gzip.compress(body, mtime=0)
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def serve_file(self, path):
         decoded = unquote(path)
@@ -505,8 +534,131 @@ fn orbe_part_on_a_part_for_a_newer_orbe_says_it_needs_one() {
     );
 }
 
+/// An orbe version newer than this one.
+fn newer_orbe() -> String {
+    let (major, rest) = env!("CARGO_PKG_VERSION").split_once('.').unwrap();
+    let (minor, patch) = rest.split_once('.').unwrap();
+    format!("{major}.{minor}.{}", patch.parse::<u64>().unwrap() + 1)
+}
+
+/// A copy of the built index in which each row `pick` takes names a newer orbe. Only the index
+/// is copied, so a command that fetches a record fails.
+fn index_for_newer(pick: impl Fn(&Value) -> bool) -> tempfile::TempDir {
+    let src = registry_env::dir();
+    let dir = tempfile::tempdir().unwrap();
+    let mut index: Value =
+        serde_json::from_slice(&fs::read(src.join("index.json")).unwrap()).unwrap();
+    let newer = newer_orbe();
+    for row in index["items"].as_array_mut().unwrap() {
+        if pick(row) {
+            row["orbe"] = json!(newer);
+        }
+    }
+    fs::write(
+        dir.path().join("index.json"),
+        serde_json::to_vec_pretty(&index).unwrap(),
+    )
+    .unwrap();
+    dir
+}
+
+const UPDATE_HINT: &str = "  hint: curl -fsSL https://orbefab.com/orbe/install.sh | sh\n";
+
+/// A catalog only a newer orbe reads is not an empty one. Each listing says how many items need
+/// a newer orbe and how to get it, and `orbe part` on a segment of such an id says the same.
 #[test]
-fn a_format_5_part_named_for_a_newer_orbe_is_not_written() {
+fn listings_of_a_catalog_only_a_newer_orbe_reads_say_to_update() {
+    let dir = index_for_newer(|_| true);
+    let registry = file_template(dir.path());
+    let project = tempfile::tempdir().unwrap();
+    let ok = |args: &[&str]| {
+        let (code, stdout, stderr) = run(project.path(), args, &registry);
+        assert_eq!(code, 0, "{args:?}: {stdout}{stderr}");
+        assert!(stderr.is_empty(), "{args:?}: {stderr}");
+        stdout
+    };
+
+    let text = ok(&["search"]);
+    assert_eq!(text.lines().count(), 2, "{text}");
+    assert!(
+        text.contains(" parts and Blocks need a newer orbe\n"),
+        "{text}"
+    );
+    assert!(text.ends_with(UPDATE_HINT), "{text}");
+    assert!(!text.contains("blocks\n"), "{text}");
+
+    let text = ok(&["search", "led"]);
+    assert!(!text.contains("no parts match"), "{text}");
+    assert!(
+        text.contains(" parts and Blocks that match need a newer orbe\n"),
+        "{text}"
+    );
+    assert!(text.ends_with(UPDATE_HINT), "{text}");
+
+    let text = ok(&["blocks"]);
+    assert!(text.contains(" Blocks need a newer orbe\n"), "{text}");
+    assert!(text.ends_with(UPDATE_HINT), "{text}");
+
+    for args in [
+        &["search", "--json"][..],
+        &["search", "--json", "led"],
+        &["blocks", "--json"],
+    ] {
+        let json: Value = serde_json::from_str(&ok(args)).unwrap();
+        let newer = &json["data"]["needs_newer_orbe"];
+        assert!(newer["count"].as_u64().unwrap() > 0, "{args:?}: {json}");
+        assert_eq!(
+            newer["hint"], "curl -fsSL https://orbefab.com/orbe/install.sh | sh",
+            "{args:?}: {json}"
+        );
+    }
+
+    let (code, stdout, stderr) = run(project.path(), &["part", "5mm"], &registry);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(stderr.starts_with("error[part_format]:"), "{stderr}");
+    assert!(stderr.contains("need"), "{stderr}");
+    assert!(stderr.contains("a newer orbe"), "{stderr}");
+    assert!(stderr.ends_with(UPDATE_HINT), "{stderr}");
+}
+
+/// A listing keeps every item this orbe reads and counts the ones it leaves out.
+#[test]
+fn a_listing_keeps_what_this_orbe_reads_and_counts_the_rest() {
+    let dir = index_for_newer(|row| row["name"] == "led-5mm");
+    let registry = file_template(dir.path());
+    let project = tempfile::tempdir().unwrap();
+    let (code, stdout, stderr) = run(project.path(), &["search", "led"], &registry);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stdout.contains("  led-3mm  "), "{stdout}");
+    assert!(!stdout.contains("  led-5mm  "), "{stdout}");
+    assert!(
+        stdout.contains("\n1 more part or Block that matches needs a newer orbe\n"),
+        "{stdout}"
+    );
+    assert!(stdout.ends_with(UPDATE_HINT), "{stdout}");
+
+    let (code, stdout, stderr) = run(project.path(), &["search", "--json"], &registry);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    let json: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(json["data"]["needs_newer_orbe"]["count"], 1, "{json}");
+    assert!(
+        json["data"]["groups"].as_array().unwrap().len() > 1,
+        "{json}"
+    );
+
+    // Blocks all read, so the Block list says nothing more.
+    let (code, stdout, stderr) = run(project.path(), &["blocks", "--json"], &registry);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    let json: Value = serde_json::from_str(&stdout).unwrap();
+    assert!(json["data"].get("needs_newer_orbe").is_none(), "{json}");
+    assert!(
+        !json["data"]["blocks"].as_array().unwrap().is_empty(),
+        "{json}"
+    );
+}
+
+#[test]
+fn a_part_named_for_a_newer_orbe_is_not_written() {
     let (major, rest) = env!("CARGO_PKG_VERSION").split_once('.').unwrap();
     let (minor, patch) = rest.split_once('.').unwrap();
     let newer = format!("{major}.{minor}.{}", patch.parse::<u64>().unwrap() + 1);
@@ -825,6 +977,27 @@ fn a_part_can_hold_two_versions_of_one_grandchild() {
         ),
         "9.0.0"
     );
+}
+
+/// `orbe search` asks for the index compressed, as the site serves it, and reads it decoded.
+#[test]
+fn search_asks_for_the_index_compressed_and_reads_it() {
+    let server = Server::bind(registry_env::dir().to_path_buf(), Mode::Gzip);
+    let trust = server.trust();
+    let env: Vec<(&str, &str)> = trust
+        .iter()
+        .map(|(key, value)| (*key, value.as_str()))
+        .collect();
+    let dir = tempfile::tempdir().unwrap();
+    let (code, stdout, stderr) = run_env(dir.path(), &["search", "led"], &server.template(), &env);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stdout.contains("led-5mm"), "{stdout}");
+    let paths = server.paths();
+    let index = paths
+        .iter()
+        .find(|line| line.starts_with("/index.json "))
+        .unwrap_or_else(|| panic!("no index request: {paths:?}"));
+    assert!(index.contains("gzip"), "{index}");
 }
 
 #[test]
@@ -1551,8 +1724,8 @@ fn is_empty(dir: &Path) -> bool {
 
 /// A Block writes only the files a Block ships. Each of these reaches an editor, an agent or
 /// CI from a project folder, so the record is refused and nothing is written. A folder of a
-/// Block's own part ships only with a scene format this orbe does not read yet, so it is
-/// refused the same way, in any case.
+/// Block's own part ships only with the preview gate open, so this orbe refuses it the same
+/// way, in any case.
 #[test]
 fn a_block_that_lists_a_file_a_block_does_not_ship_writes_nothing() {
     for rel in [

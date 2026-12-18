@@ -2,7 +2,8 @@
 // draws one per listed part from its 3D model, and one per Block from its scene as the Block
 // runs, into apps/site/pictures, and manifest.json there keys each picture to what it was drawn
 // from. The build copies the pictures it finds, and the check fails while a listed part or a
-// Block has no picture or its key differs from the registry the site is built from.
+// Block has no picture or its key differs from the registry the site is built from. A release
+// draws them on main before its tag, so between releases a card may show no picture.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";

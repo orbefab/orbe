@@ -142,10 +142,6 @@ pub(crate) struct Project<'f> {
     pub(crate) parts: Vec<Part>,
     /// The part each instance's `type` names, by its owner and its index in `parts`.
     pub(crate) types: BTreeMap<(Owner, usize), usize>,
-    /// `orbe add`, run from where the scene was named, as hints print it.
-    pub(crate) add: String,
-    /// The project folder as the user named it, when that is not the current folder.
-    pub(crate) hint_at: Option<PathBuf>,
 }
 
 impl Project<'_> {
@@ -316,8 +312,6 @@ pub(crate) fn load<'f>(
         scene,
         parts: loader.parts,
         types: loader.types,
-        add: loader.add,
-        hint_at: loader.hint_at,
     })
 }
 

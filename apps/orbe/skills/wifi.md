@@ -4,7 +4,7 @@ An `esp32s3-devkitc-1` or `jc3636k718` sketch joins Wi-Fi when the scene has `ne
 
 ## The scene
 
-`network` needs `"format": 2` or later at the top of the scene.
+`network` sits at the top of the scene, beside `parts`.
 
 ```jsonc
 "network": {

@@ -1,6 +1,6 @@
 // A servo turns an arm on its horn, and a link sits on the arm's tip, turned 45 degrees back.
 {
-  "format": 5,
+  "format": 4,
   "parts": {
     "servo": { "type": "test-servo" },
     "arm": { "type": "test-arm" },

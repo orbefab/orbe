@@ -1,169 +1,136 @@
-//! The registry a release serves: every part and Block from each release, oldest first.
-//! A record at `id@version` is the one from the oldest release that contains it. A later
-//! release does not replace those bytes. Each index row names the lowest orbe that reads the
-//! record and every record it depends on, all the way down, and takes `listed` from the
-//! newest release that contains that name. A part's own is the lowest orbe whose part formats
-//! include its format. A format no release reads names `next`, the version the next release
-//! takes, which `scripts/next-version.sh` prints.
+//! The registry a release serves: every record the site already stores, plus the items of the
+//! release's own tree that it does not store yet. A stored record at `id@version` never changes,
+//! and its index row keeps the `orbe` it was published with. A new row names the release that
+//! publishes it, or the newest `orbe` a record it depends on names if that is newer. Each row
+//! takes `listed` from the tree when the tree has that name.
+//!
+//! A new record never names an older orbe than it needs, since no orbe older than the release
+//! has seen it. An orbe one release behind is then told to update for every part and Block the
+//! newer release first publishes, even one it could read.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use orbe_scene::{Missing, Version};
+use orbe_scene::Version;
 
 use crate::item::{Index, Item, Kind};
-use crate::{
-    BlockGaps, Error, Gaps, INDEX, INDEX_SCHEMA, ITEM_SCHEMA, Notice, Registry, Report, json,
-    read_item, validate_index,
-};
+use crate::validate_index;
+use crate::{Error, INDEX, INDEX_SCHEMA, ITEM_SCHEMA, Registry, Report, json, read_item};
 
-/// One release tag: the orbe version it shipped, the part formats that orbe reads, and the
-/// registry `orbe registry build` writes from that tag's `parts/`, `blocks/` and `registry.jsonc`.
-pub struct Release {
-    /// `0.2.0`, with no leading `v`.
-    pub version: String,
-    /// `PART_FORMATS` from that tag's `packages/scene/src/model.rs`.
-    pub formats: Vec<u32>,
-    pub registry: Registry,
-}
-
-/// The files the site serves for `releases`. The oldest release keeps a version's record.
-/// `next` is the version the next release takes, which a format no release reads names.
-pub fn publish(releases: &[Release], next: &str) -> Result<BTreeMap<String, Vec<u8>>, Error> {
-    if releases.is_empty() {
-        return Err(Error::Invalid(
-            "no release tag to publish. The registry is built from tags v0.2.0 and later".into(),
-        ));
-    }
-    for version in releases
+/// The files the site serves once release `version` publishes `tree` onto `stored`, the
+/// registry the site stores from earlier releases. `None` starts the catalog again from `tree`.
+pub fn publish(
+    stored: Option<&Registry>,
+    tree: &Registry,
+    version: &str,
+) -> Result<BTreeMap<String, Vec<u8>>, Error> {
+    let Some(release) = Version::parse(version) else {
+        return Err(Error::Invalid(format!(
+            "`{version}` is not an orbe version. A release is three numbers, such as 0.13.0"
+        )));
+    };
+    let tree_index = index_of(tree)?;
+    let listed: BTreeMap<String, bool> = tree_index
+        .items
         .iter()
-        .map(|release| release.version.as_str())
-        .chain([next])
-    {
-        if Version::parse(version).is_none() {
-            return Err(Error::Invalid(format!(
-                "`{version}` is not an orbe version. A release is three numbers, such as 0.2.0"
-            )));
-        }
-    }
-    let mut order: Vec<usize> = (0..releases.len()).collect();
-    order.sort_by_key(|&index| Version::parse(&releases[index].version));
-    let mut format_orbe: BTreeMap<u32, String> = BTreeMap::new();
-    let mut listed_by_name: BTreeMap<String, bool> = BTreeMap::new();
-    for &index in &order {
-        let release = &releases[index];
-        for format in &release.formats {
-            format_orbe
-                .entry(*format)
-                .or_insert_with(|| release.version.clone());
-        }
-        for row in index_of(&release.registry)?.items {
-            listed_by_name.insert(row.name, row.listed);
-        }
-    }
-    let newest = &releases[*order.last().expect("releases is not empty")];
+        .map(|row| (row.name.clone(), row.listed))
+        .collect();
 
     let mut output = BTreeMap::new();
     let mut rows = Vec::new();
-    let mut owns = Vec::new();
-    let mut deps = Vec::new();
-    let mut seen = BTreeSet::new();
-    for &index in &order {
-        let release = &releases[index];
-        for kind in [Kind::Part, Kind::Block] {
-            for item in &release.registry.items {
-                if item.kind() != kind {
-                    continue;
-                }
-                let key = (item.head().name.clone(), item.head().version.clone());
-                if !seen.insert(key) {
-                    continue;
-                }
-                let record_name = format!("{}.json", item.address());
-                let Some(record) = release.registry.output.get(&record_name).cloned() else {
-                    return Err(Error::Invalid(format!(
-                        "{} has no record for {}",
-                        release.version,
-                        item.address()
-                    )));
-                };
-                for file in &item.head().files {
-                    let Some(bytes) = release.registry.output.get(&file.url) else {
-                        return Err(Error::Invalid(format!(
-                            "{} is missing {}",
-                            item.address(),
-                            file.url
-                        )));
-                    };
-                    output
-                        .entry(file.url.clone())
-                        .or_insert_with(|| bytes.clone());
-                }
-                let listed = listed_by_name
-                    .get(&item.head().name)
-                    .copied()
-                    .unwrap_or(true);
-                rows.push(item.row(&record, listed));
-                owns.push(own_orbe(
-                    item,
-                    &release.registry,
-                    &release.version,
-                    next,
-                    &format_orbe,
-                ));
-                deps.push(
-                    item.head()
-                        .registry_dependencies
-                        .iter()
-                        .filter(|dep| dep.registry.is_none())
-                        .map(|dep| (dep.id.clone(), dep.version.to_string()))
-                        .collect::<Vec<_>>(),
-                );
-                output.insert(record_name, record);
+    // The `orbe` of each row, by name and version, once it is known.
+    let mut orbe: BTreeMap<(String, String), Version> = BTreeMap::new();
+    if let Some(stored) = stored {
+        output.extend(
+            stored
+                .output
+                .iter()
+                .map(|(path, bytes)| (path.clone(), bytes.clone())),
+        );
+        for mut row in index_of(stored)?.items {
+            let at = (row.name.clone(), row.version.clone());
+            let Some(needs) = row.orbe.as_deref().and_then(Version::parse) else {
+                return Err(Error::Invalid(format!(
+                    "the stored row for {}@{} names no orbe",
+                    row.name, row.version
+                )));
+            };
+            if let Some(&now) = listed.get(&row.name) {
+                row.listed = now;
             }
+            orbe.insert(at, needs);
+            rows.push(row);
         }
     }
-    let at: BTreeMap<(String, String), usize> = rows
-        .iter()
-        .enumerate()
-        .map(|(i, row)| ((row.name.clone(), row.version.clone()), i))
-        .collect();
-    for (i, row) in rows.iter_mut().enumerate() {
-        let mut stack = vec![i];
-        let mut reached = BTreeSet::from([i]);
-        let mut best = owns[i].own;
-        while let Some(next) = stack.pop() {
-            for dep in &deps[next] {
-                let Some(&child) = at.get(dep) else {
-                    continue;
-                };
-                if !reached.insert(child) {
-                    continue;
-                }
-                if let Some(version) = owns[child].own
-                    && best.is_none_or(|have| version > have)
-                {
-                    best = Some(version);
-                }
-                stack.push(child);
+
+    let mut fresh: Vec<&Item> = Vec::new();
+    for kind in [Kind::Part, Kind::Block] {
+        for item in tree.items.iter().filter(|item| item.kind() == kind) {
+            if orbe.contains_key(&key(item)) {
+                continue;
             }
+            let record_name = format!("{}.json", item.address());
+            let Some(record) = tree.output.get(&record_name) else {
+                return Err(Error::Invalid(format!(
+                    "the tree has no record for {}",
+                    item.address()
+                )));
+            };
+            for file in &item.head().files {
+                let Some(bytes) = tree.output.get(&file.url) else {
+                    return Err(Error::Invalid(format!(
+                        "{} is missing {}",
+                        item.address(),
+                        file.url
+                    )));
+                };
+                output
+                    .entry(file.url.clone())
+                    .or_insert_with(|| bytes.clone());
+            }
+            output.insert(record_name, record.clone());
+            rows.push(item.row(
+                record,
+                listed.get(&item.head().name).copied().unwrap_or(true),
+            ));
+            fresh.push(item);
         }
-        row.orbe = Some(best.unwrap_or(owns[i].fallback).to_string());
+    }
+    // A new record needs the release, or what a stored record it depends on needs if that is
+    // newer. A stored row already names what its own dependencies need, and a new record a new
+    // one depends on needs the release.
+    let mut needs: BTreeMap<(String, String), Version> = BTreeMap::new();
+    for item in &fresh {
+        let best = item
+            .head()
+            .registry_dependencies
+            .iter()
+            .filter(|dep| dep.registry.is_none())
+            .filter_map(|dep| orbe.get(&(dep.id.clone(), dep.version.to_string())))
+            .fold(release, |best, &dep| best.max(dep));
+        needs.insert(key(item), best);
+    }
+    for row in &mut rows {
+        if let Some(version) = needs.get(&(row.name.clone(), row.version.clone())) {
+            row.orbe = Some(version.to_string());
+        }
     }
     rows.sort_by(|a, b| {
         a.name
             .cmp(&b.name)
             .then_with(|| Version::parse(&a.version).cmp(&Version::parse(&b.version)))
     });
-    copy_schema(&mut output, &newest.registry, ITEM_SCHEMA);
-    copy_schema(&mut output, &newest.registry, INDEX_SCHEMA);
-    let meta = index_of(&newest.registry)?;
+    for name in [ITEM_SCHEMA, INDEX_SCHEMA] {
+        if let Some(bytes) = tree.output.get(name) {
+            output.insert(name.to_string(), bytes.clone());
+        }
+    }
     let index = Index {
-        schema: meta.schema,
-        format: meta.format,
-        name: meta.name,
-        homepage: meta.homepage,
+        schema: tree_index.schema,
+        format: tree_index.format,
+        name: tree_index.name,
+        homepage: tree_index.homepage,
         items: rows,
     };
     validate_index(&index).map_err(Error::Invalid)?;
@@ -171,25 +138,16 @@ pub fn publish(releases: &[Release], next: &str) -> Result<BTreeMap<String, Vec<
     Ok(output)
 }
 
-/// One line for each item in `tree` that a release already published at the same version with
-/// other files or other dependencies. The site keeps serving the bytes of the oldest release
-/// that holds a version, so a changed item reaches nobody until its version is raised.
-pub fn unbumped(releases: &[Release], tree: &Registry) -> Vec<String> {
-    let mut order: Vec<&Release> = releases.iter().collect();
-    order.sort_by_key(|release| Version::parse(&release.version));
-    let mut served: BTreeMap<(String, String), (&str, &Item)> = BTreeMap::new();
-    for release in order {
-        for item in &release.registry.items {
-            let key = (item.head().name.clone(), item.head().version.clone());
-            served
-                .entry(key)
-                .or_insert((release.version.as_str(), item));
-        }
-    }
+/// One line for each item in `tree` that `stored` already holds at the same version with other
+/// files or other dependencies. The site keeps serving the stored bytes at that version, so a
+/// changed item reaches nobody until its version is raised.
+pub fn unbumped(stored: &Registry, tree: &Registry) -> Vec<String> {
+    let served: BTreeMap<(String, String), &Item> =
+        stored.items.iter().map(|item| (key(item), item)).collect();
     let mut lines = Vec::new();
     for item in &tree.items {
         let head = item.head();
-        let Some((tag, published)) = served.get(&(head.name.clone(), head.version.clone())) else {
+        let Some(published) = served.get(&key(item)) else {
             continue;
         };
         let was = published.head();
@@ -208,7 +166,7 @@ pub fn unbumped(releases: &[Release], tree: &Registry) -> Vec<String> {
             Kind::Block => ("blocks", "block.jsonc"),
         };
         lines.push(format!(
-            "`{}` {} has other {} than v{tag} published at that version, and the site keeps serving v{tag}'s. raise the version in {folder}/{}/{file}",
+            "`{}` {} has other {} than the published record at that version, and the site keeps serving the published one. raise the version in {folder}/{}/{file}",
             head.name,
             head.version,
             changed.join(" and "),
@@ -218,76 +176,30 @@ pub fn unbumped(releases: &[Release], tree: &Registry) -> Vec<String> {
     lines
 }
 
-fn copy_schema(output: &mut BTreeMap<String, Vec<u8>>, registry: &Registry, name: &str) {
-    if let Some(bytes) = registry.output.get(name) {
-        output.insert(name.to_string(), bytes.clone());
-    }
+fn key(item: &Item) -> (String, String) {
+    (item.head().name.clone(), item.head().version.clone())
 }
 
 fn index_of(registry: &Registry) -> Result<Index, Error> {
     let Some(bytes) = registry.output.get(&format!("{INDEX}.json")) else {
-        return Err(Error::Invalid(
-            "a release registry has no index.json".into(),
-        ));
+        return Err(Error::Invalid("a registry has no index.json".into()));
     };
     serde_json::from_slice(bytes)
-        .map_err(|error| Error::Invalid(format!("a release index does not parse: {error}")))
+        .map_err(|error| Error::Invalid(format!("a registry's index does not parse: {error}")))
 }
 
-/// The orbe an item needs by itself. A part needs the lowest orbe that reads its format. A
-/// Block needs only what its parts need, and falls back to the release that published it when
-/// it depends on no part in this registry. A Block whose scene is past format 1, or that ships
-/// a folder of its own part, needs the release that published it too, since an older orbe
-/// refuses that scene or that folder. A part with no readable format needs the release that
-/// published it.
-struct Own {
-    own: Option<Version>,
-    fallback: Version,
-}
-
-fn own_orbe(
-    item: &Item,
-    registry: &Registry,
-    publishing: &str,
-    unread: &str,
-    format_orbe: &BTreeMap<u32, String>,
-) -> Own {
-    let fallback = Version::parse(publishing).expect("publish checked each release version");
-    if item.kind() == Kind::Block {
-        let own = needs_publishing_release(
-            file_format(registry, item, "scene.jsonc"),
-            item.head().files.iter().map(|file| file.path.as_str()),
-        )
-        .then_some(fallback);
-        return Own { own, fallback };
-    }
-    let own = match file_format(registry, item, "part.jsonc") {
-        Some(format) => {
-            let text = format_orbe.get(&format).map_or(unread, String::as_str);
-            Version::parse(text).unwrap_or(fallback)
-        }
-        None => fallback,
-    };
-    Own {
-        own: Some(own),
-        fallback,
-    }
-}
-
-/// Whether a Block whose scene declares `scene_format` and lists `paths` needs the release
-/// that published it: its scene is past format 1, or it ships a file outside
-/// [`crate::BLOCK_FILES`], such as a folder of its own part.
-fn needs_publishing_release<'p>(
-    scene_format: Option<u32>,
-    mut paths: impl Iterator<Item = &'p str>,
-) -> bool {
-    scene_format.is_some_and(|format| format > 1) || paths.any(|path| !crate::is_block_file(path))
-}
-
-/// A registry `orbe registry build` wrote into `dir`.
+/// A registry `orbe registry build` or [`publish`] wrote into `dir`.
 pub fn read_built(dir: &Path) -> Result<Registry, Error> {
     let mut output = BTreeMap::new();
     read_tree(dir, dir, &mut output)?;
+    if output.is_empty() {
+        return Err(Error::Invalid(format!("{} holds no record", dir.display())));
+    }
+    read_output(output)
+}
+
+/// A registry from its files by path, as [`publish`] returns them.
+pub fn read_output(output: BTreeMap<String, Vec<u8>>) -> Result<Registry, Error> {
     let mut items = Vec::new();
     for (path, bytes) in &output {
         if path.contains('/') || !path.ends_with(".json") || !path.contains('@') {
@@ -297,35 +209,12 @@ pub fn read_built(dir: &Path) -> Result<Registry, Error> {
         items.push(item);
     }
     if items.is_empty() {
-        return Err(Error::Invalid(format!("{} holds no record", dir.display())));
+        return Err(Error::Invalid("a registry holds no record".into()));
     }
     Ok(Registry {
         items,
         output,
-        report: Report {
-            parts: 0,
-            blocks: 0,
-            listed: 0,
-            stored: 0,
-            files: 0,
-            bytes: 0,
-            missing: Gaps {
-                parts: Missing {
-                    parts: 0,
-                    description: 0,
-                    categories: 0,
-                    docs: 0,
-                    datasheet_url: 0,
-                    buy: 0,
-                },
-                blocks: BlockGaps {
-                    blocks: 0,
-                    description: 0,
-                    categories: 0,
-                },
-            },
-            notices: Vec::<Notice>::new(),
-        },
+        report: Report::default(),
     })
 }
 
@@ -349,28 +238,4 @@ fn read_tree(root: &Path, dir: &Path, output: &mut BTreeMap<String, Vec<u8>>) ->
         output.insert(key, bytes);
     }
     Ok(())
-}
-
-fn file_format(registry: &Registry, item: &Item, path: &str) -> Option<u32> {
-    let file = item.head().files.iter().find(|file| file.path == path)?;
-    let bytes = registry.output.get(&file.url)?;
-    crate::declared_format(std::str::from_utf8(bytes).ok()?)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::needs_publishing_release;
-
-    /// An older orbe refuses a Block's own part folder, so such a Block's floor is the release
-    /// that published it, whatever its scene's format.
-    #[test]
-    fn a_block_with_its_own_part_folder_needs_the_release_that_published_it() {
-        let shipped = ["block.jsonc", "scene.jsonc", "README.md", "build/a.ino.hex"];
-        assert!(!needs_publishing_release(Some(1), shipped.into_iter()));
-        assert!(needs_publishing_release(Some(2), shipped.into_iter()));
-        for own in ["case/part.jsonc", "case/case.glb"] {
-            let paths = shipped.into_iter().chain([own]);
-            assert!(needs_publishing_release(Some(1), paths), "{own}");
-        }
-    }
 }

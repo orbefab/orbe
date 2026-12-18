@@ -894,7 +894,7 @@ fn a_block_with_its_own_part_folder_does_not_build_before_its_scene_format() {
         (
             5,
             "case",
-            r#"{ "format": 15, "part": "case", "version": "0.1.0", "title": "Case", "license": "MIT", "fit": "mesh" }"#,
+            r#"{ "format": 13, "part": "case", "version": "0.1.0", "title": "Case", "license": "MIT", "fit": "mesh" }"#,
         ),
         (1, "case", "{}"),
         (1, "PARTS", "{}"),

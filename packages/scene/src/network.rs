@@ -143,16 +143,7 @@ fn bssid(name: &str) -> String {
 }
 
 /// `"network": { "time": "...", "aps": { "home": { "ssid": "orbe-lab" } }, "hosts": {...}, "mqtt": {...} }`.
-pub(crate) fn decode(node: &Node, format: u32, out: &mut Findings) -> Option<Network> {
-    if format < 2 {
-        out.push(
-            Code::Network,
-            node.span,
-            "`network` needs scene format 2; this scene is format 1",
-            "set \"format\": 2 at the top of the scene".into(),
-        );
-        return None;
-    }
+pub(crate) fn decode(node: &Node, out: &mut Findings) -> Option<Network> {
     let Some(props) = node.props() else {
         schema(
             out,

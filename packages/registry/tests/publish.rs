@@ -1,337 +1,268 @@
-//! A registry built from release tags keeps an older record and names the lowest orbe.
+//! A release publishes its tree onto the records the site stores. A stored record keeps its
+//! bytes and its `orbe`, and a new one needs the release, or what a record it uses needs if
+//! that is newer.
 
 mod common;
 
+use std::collections::BTreeMap;
+use std::path::Path;
+
 use common::{put, record};
-use orbe_registry::{Release, build, publish, unbumped};
+use orbe_registry::{Registry, build, publish, read_output, unbumped};
+use serde_json::Value;
 
-/// The version the next release takes, which `scripts/next-version.sh` prints.
-const NEXT: &str = "0.3.0";
-
-const GLOW: &str = r#"{
-  "format": 4,
-  "part": "glow",
+/// A part that uses only keys, kinds and units `lamp` uses, with another param name.
+const TWIN: &str = r#"{
+  "format": 1,
+  "part": "twin",
   "version": "1.0.0",
-  "title": "Glow",
+  "title": "Twin",
   "license": "MIT",
   "pins": { "a": [1], "b": [2] },
-  "params": { "resistance": { "unit": "ohm", "default": "220", "min_exclusive": 0, "sets": "/resistance" } },
+  "params": { "r": { "unit": "ohm", "default": "470", "min_exclusive": 0, "sets": "/resistance" } },
   "model": { "kind": "resistor", "ratings": { "power": null } }
 }
 "#;
 
-fn source(part: &str, version: &str, title: &str, body: &str) -> tempfile::TempDir {
+/// A part with a model kind of its own.
+const GLOW: &str = r#"{
+  "format": 1,
+  "part": "glow",
+  "version": "1.0.0",
+  "title": "Glow",
+  "license": "MIT",
+  "pins": { "pos": [1], "neg": [2] },
+  "params": { "voltage": { "unit": "V", "default": "5", "sets": "/voltage" } },
+  "model": { "kind": "voltage_source", "pins": { "p": "pos", "n": "neg" } }
+}
+"#;
+
+fn source(manifest: &str, files: &[(&str, &str)]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    put(
-        dir.path(),
-        "registry.jsonc",
-        r#"{ "format": 1, "name": "@acme" }"#,
-    );
-    let mut text = body.replace("\"part\": \"lamp\"", &format!("\"part\": \"{part}\""));
-    text = text.replace(
-        "\"version\": \"1.2.0\"",
-        &format!("\"version\": \"{version}\""),
-    );
-    text = text.replace("\"title\": \"Lamp\"", &format!("\"title\": \"{title}\""));
-    put(dir.path(), &format!("parts/{part}/part.jsonc"), &text);
+    put(dir.path(), "registry.jsonc", manifest);
+    for (path, text) in files {
+        put(dir.path(), path, text);
+    }
     dir
 }
 
+fn built(dir: &Path) -> Registry {
+    build(dir).unwrap()
+}
+
+/// What the site stores after the first release, `0.13.0`, publishes `third_party()`.
+fn first() -> Registry {
+    let src = common::third_party();
+    read_output(publish(None, &built(src.path()), "0.13.0").unwrap()).unwrap()
+}
+
+fn rows(output: &BTreeMap<String, Vec<u8>>) -> Vec<Value> {
+    let index: Value = serde_json::from_slice(&output["index.json"]).unwrap();
+    index["items"].as_array().unwrap().clone()
+}
+
+fn row(output: &BTreeMap<String, Vec<u8>>, name: &str, version: &str) -> Value {
+    rows(output)
+        .into_iter()
+        .find(|row| row["name"] == name && row["version"] == version)
+        .unwrap_or_else(|| panic!("no row {name}@{version}"))
+}
+
+/// Makes the stored `lamp` row name `orbe`, newer than the release, as a hand fix to the store
+/// might.
+fn lamp_needs(stored: &mut Registry, orbe: &str) {
+    let mut index: Value = serde_json::from_slice(&stored.output["index.json"]).unwrap();
+    for row in index["items"].as_array_mut().unwrap() {
+        if row["name"] == "lamp" {
+            row["orbe"] = orbe.into();
+        }
+    }
+    stored
+        .output
+        .insert("index.json".into(), serde_json::to_vec(&index).unwrap());
+}
+
 #[test]
-fn an_older_release_keeps_its_record_and_a_row_names_the_lowest_orbe() {
-    let first = source("lamp", "1.0.0", "First", common::LAMP);
-    let second_src = tempfile::tempdir().unwrap();
+fn a_fresh_catalog_names_the_release_on_every_row() {
+    let stored = first();
+    for row in rows(&stored.output) {
+        assert_eq!(row["orbe"], "0.13.0", "{row}");
+    }
+    assert!(stored.output.contains_key("item.schema.json"));
+    assert!(stored.output.contains_key("index.schema.json"));
+}
+
+#[test]
+fn a_stored_record_keeps_its_bytes_and_its_orbe() {
+    let stored = first();
+    let kept = stored.output["lamp@1.2.0.json"].clone();
+    // The record is written another way now, as when the renderer changes.
+    let src = common::third_party();
+    let mut tree = built(src.path());
+    tree.output
+        .insert("lamp@1.2.0.json".into(), b"{ \"changed\": true }".to_vec());
+    let merged = publish(Some(&stored), &tree, "0.14.0").unwrap();
+    assert_eq!(merged["lamp@1.2.0.json"], kept);
+    assert_eq!(row(&merged, "lamp", "1.2.0")["orbe"], "0.13.0");
+    assert_eq!(row(&merged, "lamp-demo", "0.1.0")["orbe"], "0.13.0");
+}
+
+#[test]
+fn a_new_or_raised_record_needs_the_release() {
+    let stored = first();
+    let src = common::third_party();
     put(
-        second_src.path(),
-        "registry.jsonc",
-        r#"{ "format": 1, "name": "@acme" }"#,
+        src.path(),
+        "parts/lamp/part.jsonc",
+        &common::LAMP
+            .replace("\"version\": \"1.2.0\"", "\"version\": \"1.3.0\"")
+            .replace("\"title\": \"Lamp\"", "\"title\": \"Brighter lamp\""),
     );
-    let changed = common::LAMP
-        .replace("\"version\": \"1.2.0\"", "\"version\": \"1.0.0\"")
-        .replace("\"title\": \"Lamp\"", "\"title\": \"Replaced\"");
-    put(second_src.path(), "parts/lamp/part.jsonc", &changed);
-    put(second_src.path(), "parts/glow/part.jsonc", GLOW);
-    let older = build(first.path()).unwrap();
-    let newer = build(second_src.path()).unwrap();
-    let kept = older.output["lamp@1.0.0.json"].clone();
-    let merged = publish(
-        &[
-            Release {
-                version: "0.2.0".into(),
-                formats: vec![1, 2, 3],
-                registry: older,
-            },
-            Release {
-                version: "0.2.1".into(),
-                formats: vec![1, 2, 3, 4],
-                registry: newer,
-            },
-        ],
-        NEXT,
-    )
-    .unwrap();
-    assert_eq!(merged["lamp@1.0.0.json"], kept);
-    let index: serde_json::Value = serde_json::from_slice(&merged["index.json"]).unwrap();
-    let row = |name: &str| {
-        index["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["name"] == name)
-            .unwrap()
-            .clone()
-    };
-    assert_eq!(row("lamp")["orbe"], "0.2.0");
-    assert_eq!(row("lamp")["version"], "1.0.0");
-    assert_eq!(row("glow")["orbe"], "0.2.1");
+    put(src.path(), "parts/glow/part.jsonc", GLOW);
+    let merged = publish(Some(&stored), &built(src.path()), "0.14.0").unwrap();
+    assert_eq!(row(&merged, "lamp", "1.3.0")["orbe"], "0.14.0");
+    assert_eq!(row(&merged, "glow", "1.0.0")["orbe"], "0.14.0");
     assert_eq!(record(&merged, "glow@1.0.0")["title"], "Glow");
-    assert!(merged.contains_key("item.schema.json"));
-    assert!(merged.contains_key("index.schema.json"));
+    assert_eq!(record(&merged, "lamp@1.3.0")["title"], "Brighter lamp");
+    // The version the release raised from stays served as published.
+    assert_eq!(row(&merged, "lamp", "1.2.0")["orbe"], "0.13.0");
+    assert_eq!(record(&merged, "lamp@1.2.0")["title"], "Lamp");
 }
 
+/// A new record needs the release even when an older orbe reads every key, kind and unit it
+/// uses. Publishing does not guess from what a record holds.
 #[test]
-fn a_format_no_release_reads_names_the_next_release() {
-    let body = common::LAMP.replace("\"format\": 1", "\"format\": 5");
-    let src = source("lamp", "1.2.0", "Lamp", &body);
-    put(
-        src.path(),
-        "blocks/lamp-demo/block.jsonc",
-        r#"{ "format": 1, "block": "lamp-demo", "version": "0.1.0", "title": "A lamp", "board": "lamp", "license": "MIT" }"#,
-    );
-    put(
-        src.path(),
-        "blocks/lamp-demo/scene.jsonc",
-        r#"{ "format": 1, "parts": { "l1": { "type": "lamp" } }, "ground": "l1.a" }"#,
-    );
-    let registry = build(src.path()).unwrap();
-    let merged = publish(
-        &[Release {
-            version: "0.2.1".into(),
-            formats: vec![1, 2, 3, 4],
-            registry,
-        }],
-        NEXT,
-    )
-    .unwrap();
-    let index: serde_json::Value = serde_json::from_slice(&merged["index.json"]).unwrap();
-    let row = |name: &str| {
-        index["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["name"] == name)
-            .unwrap()
-            .clone()
-    };
-    assert_eq!(row("lamp")["orbe"], NEXT);
-    assert_eq!(row("lamp-demo")["orbe"], NEXT);
-}
-
-/// An older orbe refuses a scene in format 2, so a Block with one needs the release that
-/// published it, though its part is older.
-#[test]
-fn a_block_with_a_newer_scene_format_needs_the_release_that_published_it() {
-    let older = build(source("lamp", "1.2.0", "Lamp", common::LAMP).path()).unwrap();
-    let src = source("lamp", "1.2.0", "Lamp", common::LAMP);
-    put(
-        src.path(),
-        "blocks/lamp-demo/block.jsonc",
-        r#"{ "format": 1, "block": "lamp-demo", "version": "0.1.0", "title": "A lamp", "board": "lamp", "license": "MIT" }"#,
-    );
-    put(
-        src.path(),
-        "blocks/lamp-demo/scene.jsonc",
-        r#"{ "format": 2, "parts": { "l1": { "type": "lamp" } }, "ground": "l1.a" }"#,
-    );
-    let newer = build(src.path()).unwrap();
-    let merged = publish(
+fn a_record_an_older_orbe_could_read_still_needs_the_release() {
+    let stored = first();
+    let src = source(
+        common::MANIFEST,
         &[
-            Release {
-                version: "0.2.0".into(),
-                formats: vec![1, 2, 3],
-                registry: older,
-            },
-            Release {
-                version: "0.2.1".into(),
-                formats: vec![1, 2, 3, 4],
-                registry: newer,
-            },
+            ("parts/twin/part.jsonc", TWIN),
+            (
+                "parts/lamp-copy/part.jsonc",
+                &common::LAMP.replace("\"part\": \"lamp\"", "\"part\": \"lamp-copy\""),
+            ),
         ],
-        NEXT,
-    )
-    .unwrap();
-    let index: serde_json::Value = serde_json::from_slice(&merged["index.json"]).unwrap();
-    let row = |name: &str| {
-        index["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["name"] == name)
-            .unwrap()
-            .clone()
-    };
-    assert_eq!(row("lamp")["orbe"], "0.2.0");
-    assert_eq!(row("lamp-demo")["orbe"], "0.2.1");
-}
-
-#[test]
-fn a_release_with_no_tag_is_refused() {
-    let error = publish(&[], NEXT).unwrap_err().to_string();
-    assert!(error.contains("v0.2.0"), "{error}");
-}
-
-#[test]
-fn a_later_release_unlisting_a_part_unlists_its_older_rows() {
-    let first = tempfile::tempdir().unwrap();
-    put(
-        first.path(),
-        "registry.jsonc",
-        r#"{ "format": 1, "name": "@acme" }"#,
     );
-    let part = |name: &str, version: &str| {
-        common::LAMP
-            .replace("\"part\": \"lamp\"", &format!("\"part\": \"{name}\""))
-            .replace(
-                "\"version\": \"1.2.0\"",
-                &format!("\"version\": \"{version}\""),
-            )
-    };
-    put(
-        first.path(),
-        "parts/lamp/part.jsonc",
-        &part("lamp", "1.0.0"),
-    );
-    put(
-        first.path(),
-        "parts/chip/part.jsonc",
-        &part("chip", "1.0.0"),
-    );
-    put(
-        first.path(),
-        "parts/diode/part.jsonc",
-        &part("diode", "1.0.0"),
-    );
-
-    let second = tempfile::tempdir().unwrap();
-    put(
-        second.path(),
-        "registry.jsonc",
-        r#"{ "format": 1, "name": "@acme", "unlisted": ["chip", "diode"] }"#,
-    );
-    put(
-        second.path(),
-        "parts/lamp/part.jsonc",
-        &part("lamp", "1.0.0"),
-    );
-    // chip keeps its 1.0.0 record from the older release.
-    put(
-        second.path(),
-        "parts/chip/part.jsonc",
-        &part("chip", "1.0.0"),
-    );
-    // diode ships a newer version alongside its older 1.0.0 row.
-    put(
-        second.path(),
-        "parts/diode/part.jsonc",
-        &part("diode", "1.1.0"),
-    );
-
-    let older = build(first.path()).unwrap();
-    let newer = build(second.path()).unwrap();
-    let kept_chip = older.output["chip@1.0.0.json"].clone();
-    let merged = publish(
-        &[
-            Release {
-                version: "0.2.0".into(),
-                formats: vec![1, 2, 3],
-                registry: older,
-            },
-            Release {
-                version: "0.2.1".into(),
-                formats: vec![1, 2, 3],
-                registry: newer,
-            },
-        ],
-        NEXT,
-    )
-    .unwrap();
-
-    assert_eq!(merged["chip@1.0.0.json"], kept_chip);
-    let index: serde_json::Value = serde_json::from_slice(&merged["index.json"]).unwrap();
-    let rows = index["items"].as_array().unwrap();
-    let row = |name: &str, version: &str| {
-        rows.iter()
-            .find(|row| row["name"] == name && row["version"] == version)
-            .unwrap()
-    };
-    assert!(row("lamp", "1.0.0").get("listed").is_none());
-    assert_eq!(row("chip", "1.0.0")["listed"], serde_json::json!(false));
-    assert_eq!(row("diode", "1.0.0")["listed"], serde_json::json!(false));
-    assert_eq!(row("diode", "1.1.0")["listed"], serde_json::json!(false));
+    let merged = publish(Some(&stored), &built(src.path()), "0.14.0").unwrap();
+    assert_eq!(row(&merged, "twin", "1.0.0")["orbe"], "0.14.0");
+    assert_eq!(row(&merged, "lamp-copy", "1.2.0")["orbe"], "0.14.0");
+    // An item the tree no longer has stays served.
+    assert_eq!(row(&merged, "lamp", "1.2.0")["orbe"], "0.13.0");
+    assert!(merged.contains_key("lamp-demo@0.1.0.json"));
 }
 
 #[test]
 fn a_part_needs_the_orbe_every_part_inside_it_needs() {
-    let first = tempfile::tempdir().unwrap();
-    put(first.path(), "registry.jsonc", common::MANIFEST);
-    put(first.path(), "parts/lamp/part.jsonc", common::LAMP);
-    let second = tempfile::tempdir().unwrap();
-    put(second.path(), "registry.jsonc", common::MANIFEST);
-    put(second.path(), "parts/glow/part.jsonc", GLOW);
+    let mut stored = first();
+    lamp_needs(&mut stored, "0.20.0");
     // Both sort before glow, so the release lists each before the part it is built from.
-    put(
-        second.path(),
-        "parts/a-pair/part.jsonc",
-        r#"{ "format": 1, "part": "a-pair", "version": "0.1.0", "title": "A pair", "license": "MIT", "uses": { "glow": "1.0.0" }, "parts": { "g": { "type": "glow" } } }"#,
-    );
-    put(
-        second.path(),
-        "parts/a-box/part.jsonc",
-        r#"{ "format": 1, "part": "a-box", "version": "0.1.0", "title": "A box", "license": "MIT", "uses": { "a-pair": "0.1.0" }, "parts": { "inner": { "type": "a-pair" } } }"#,
-    );
-    let merged = publish(
+    let src = source(
+        common::MANIFEST,
         &[
-            Release {
-                version: "0.2.0".into(),
-                formats: vec![1, 2, 3],
-                registry: build(first.path()).unwrap(),
-            },
-            Release {
-                version: "0.2.1".into(),
-                formats: vec![1, 2, 3, 4],
-                registry: build(second.path()).unwrap(),
-            },
+            ("parts/lamp/part.jsonc", common::LAMP),
+            ("parts/glow/part.jsonc", GLOW),
+            (
+                "parts/a-pair/part.jsonc",
+                r#"{ "format": 1, "part": "a-pair", "version": "0.1.0", "title": "A pair", "license": "MIT", "uses": { "glow": "1.0.0" }, "parts": { "g": { "type": "glow" } } }"#,
+            ),
+            (
+                "parts/a-box/part.jsonc",
+                r#"{ "format": 1, "part": "a-box", "version": "0.1.0", "title": "A box", "license": "MIT", "uses": { "a-pair": "0.1.0" }, "parts": { "inner": { "type": "a-pair" } } }"#,
+            ),
+            (
+                "parts/a-lamp/part.jsonc",
+                r#"{ "format": 1, "part": "a-lamp", "version": "0.1.0", "title": "A lamp", "license": "MIT", "uses": { "lamp": "1.2.0" }, "parts": { "inner": { "type": "lamp" } } }"#,
+            ),
         ],
-        NEXT,
-    )
-    .unwrap();
-    let index: serde_json::Value = serde_json::from_slice(&merged["index.json"]).unwrap();
-    let orbe = |name: &str| {
-        index["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["name"] == name)
-            .unwrap()["orbe"]
-            .clone()
-    };
-    assert_eq!(orbe("lamp"), "0.2.0");
-    assert_eq!(orbe("glow"), "0.2.1");
-    assert_eq!(orbe("a-pair"), "0.2.1");
-    assert_eq!(orbe("a-box"), "0.2.1");
+    );
+    let merged = publish(Some(&stored), &built(src.path()), "0.14.0").unwrap();
+    assert_eq!(row(&merged, "glow", "1.0.0")["orbe"], "0.14.0");
+    assert_eq!(row(&merged, "a-pair", "0.1.0")["orbe"], "0.14.0");
+    assert_eq!(row(&merged, "a-box", "0.1.0")["orbe"], "0.14.0");
+    assert_eq!(row(&merged, "a-lamp", "0.1.0")["orbe"], "0.20.0");
+    assert_eq!(row(&merged, "lamp", "1.2.0")["orbe"], "0.20.0");
+}
+
+/// A Block needs at least what each part it uses needs.
+#[test]
+fn a_block_needs_the_orbe_its_parts_need() {
+    let stored = first();
+    let src = common::third_party();
+    put(
+        src.path(),
+        "parts/lamp/part.jsonc",
+        &common::LAMP.replace("\"version\": \"1.2.0\"", "\"version\": \"1.3.0\""),
+    );
+    put(
+        src.path(),
+        "blocks/lamp-demo/block.jsonc",
+        r#"{ "format": 1, "block": "lamp-demo", "version": "0.2.0", "title": "A lamp", "board": "lamp", "license": "MIT" }"#,
+    );
+    let merged = publish(Some(&stored), &built(src.path()), "0.14.0").unwrap();
+    assert_eq!(row(&merged, "lamp-demo", "0.2.0")["orbe"], "0.14.0");
+    assert_eq!(row(&merged, "lamp-demo", "0.1.0")["orbe"], "0.13.0");
+
+    // A stored part that names a newer orbe raises the Block past the release.
+    let mut stored = stored;
+    lamp_needs(&mut stored, "0.20.0");
+    let src = common::third_party();
+    put(
+        src.path(),
+        "blocks/lamp-demo/block.jsonc",
+        r#"{ "format": 1, "block": "lamp-demo", "version": "0.2.0", "title": "A lamp", "board": "lamp", "license": "MIT" }"#,
+    );
+    let merged = publish(Some(&stored), &built(src.path()), "0.14.0").unwrap();
+    assert_eq!(row(&merged, "lamp-demo", "0.2.0")["orbe"], "0.20.0");
+}
+
+/// The tree a store came from, published onto that store, adds no file and changes no row.
+#[test]
+fn an_unchanged_tree_adds_nothing() {
+    let stored = first();
+    let src = common::third_party();
+    let merged = publish(Some(&stored), &built(src.path()), "0.14.0").unwrap();
+    assert_eq!(
+        merged.keys().collect::<Vec<_>>(),
+        stored.output.keys().collect::<Vec<_>>()
+    );
+    for (path, bytes) in &stored.output {
+        if path != "index.json" {
+            assert_eq!(&merged[path], bytes, "{path}");
+        }
+    }
+    assert_eq!(rows(&merged), rows(&stored.output));
 }
 
 #[test]
-fn a_changed_item_at_a_published_version_is_named() {
-    let published = common::third_party();
-    let release = Release {
-        version: "0.2.0".into(),
-        formats: vec![1, 2, 3],
-        registry: build(published.path()).unwrap(),
-    };
+fn a_row_takes_listed_from_the_tree() {
+    let stored = first();
+    let src = common::third_party();
+    put(
+        src.path(),
+        "registry.jsonc",
+        r#"{ "format": 1, "name": "@acme", "unlisted": ["lamp"] }"#,
+    );
+    let merged = publish(Some(&stored), &built(src.path()), "0.14.0").unwrap();
+    assert_eq!(row(&merged, "lamp", "1.2.0")["listed"], Value::Bool(false));
+    assert!(row(&merged, "lamp-demo", "0.1.0").get("listed").is_none());
+}
 
+#[test]
+fn a_release_that_is_not_three_numbers_is_refused() {
+    let src = common::third_party();
+    let error = publish(None, &built(src.path()), "next").unwrap_err();
+    assert!(
+        error.to_string().contains("`next` is not an orbe version"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_changed_item_at_a_stored_version_is_named() {
+    let stored = first();
     let same = common::third_party();
-    assert!(unbumped(std::slice::from_ref(&release), &build(same.path()).unwrap()).is_empty());
+    assert!(unbumped(&stored, &built(same.path())).is_empty());
 
     let edited = common::third_party();
     put(
@@ -339,13 +270,10 @@ fn a_changed_item_at_a_published_version_is_named() {
         "parts/lamp/part.jsonc",
         &common::LAMP.replace("\"title\": \"Lamp\"", "\"title\": \"Brighter lamp\""),
     );
-    let lines = unbumped(
-        std::slice::from_ref(&release),
-        &build(edited.path()).unwrap(),
-    );
+    let lines = unbumped(&stored, &built(edited.path()));
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(
-        lines[0].starts_with("`lamp` 1.2.0 has other files than v0.2.0"),
+        lines[0].starts_with("`lamp` 1.2.0 has other files than the published record"),
         "{lines:?}"
     );
     assert!(
@@ -362,13 +290,10 @@ fn a_changed_item_at_a_published_version_is_named() {
             .replace("\"version\": \"1.2.0\"", "\"version\": \"1.3.0\"")
             .replace("\"title\": \"Lamp\"", "\"title\": \"Brighter lamp\""),
     );
-    let lines = unbumped(
-        std::slice::from_ref(&release),
-        &build(raised.path()).unwrap(),
-    );
+    let lines = unbumped(&stored, &built(raised.path()));
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(
-        lines[0].starts_with("`lamp-demo` 0.1.0 has other dependencies than v0.2.0"),
+        lines[0].starts_with("`lamp-demo` 0.1.0 has other dependencies than the published record"),
         "{lines:?}"
     );
     assert!(
@@ -377,15 +302,14 @@ fn a_changed_item_at_a_published_version_is_named() {
     );
 }
 
-/// A release whose record carries a control character in its text, or a Block that lists a
-/// file a Block does not ship, such as a folder of its own part before a release reads one, is
-/// not merged, so the site never serves it.
+/// A record that carries a control character in its text, or a Block that lists a file a Block
+/// does not ship, such as a folder of its own part, does not read, so the site never serves it.
 #[cfg(not(feature = "preview"))]
 #[test]
 fn a_built_record_a_client_would_refuse_is_not_published() {
     use orbe_registry::{Error, read_built};
 
-    type Edit = fn(&mut serde_json::Value);
+    type Edit = fn(&mut Value);
     let cases: [(&str, Edit, &str); 3] = [
         (
             "lamp@1.2.0",
@@ -418,8 +342,7 @@ fn a_built_record_a_client_would_refuse_is_not_published() {
         let out = src.path().join("out");
         build(src.path()).unwrap().write(&out).unwrap();
         let path = out.join(format!("{address}.json"));
-        let mut record: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let mut record: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         edit(&mut record);
         std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
         let message = match read_built(&out) {

@@ -3,7 +3,7 @@
 GNU Lesser General Public License, version 2.1 or any later version, whose text is in
 LICENSE-runtime. Its source is the archive at
 
-https://orbefab.com/embedded/sources/avr-1.8.6.tar.bz2
+https://orbefab.com/orbe/sources/avr-1.8.6.tar.bz2
 
 with SHA-256 ff1d17274b5a952f172074bd36c3924336baefded0232e10982f8999c2f7c3b6, served with this
 image. It is the archive Arduino publishes at

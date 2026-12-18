@@ -21,11 +21,11 @@ Every other file in the folder is published. A file every copy of a chip needs, 
 
 The fields of `part.jsonc` hold these.
 
-- `format` is the oldest part format that reads every key in the file. A key that needs a newer one makes the reader say `set "format": N in this part file`.
+- `format` names the shape of the file. It changes only when that shape changes. A new part or a new version needs the orbe of the release that publishes it, so an older orbe keeps the version it has or is told to update.
 - `part`, `version`, `title`, `summary`, `tags` and `license` make the catalog row. `real` names the maker, part number and datasheet, or `"generic": true` with a representative part.
 - `docs` maps each sheet's name, with its revision, to a URL or `null`. `buy` gives a seller, a URL and the date the link was checked.
 - `pins` maps each pin name to its lead numbers. The 3D model's anchors use the same numbers.
-- `model` is the engine `kind` and its values. Every `{ "value", "unit" }` carries a `source`, which is `"user"`, `{ "datasheet": { "doc", "at", "basis" } }`, `{ "closed_form": { "note" } }` for arithmetic on sheet values, or `{ "estimate": { "note" } }` for a value the sheet does not give. `estimate` needs part format 14.
+- `model` is the engine `kind` and its values. Every `{ "value", "unit" }` carries a `source`, which is `"user"`, `{ "datasheet": { "doc", "at", "basis" } }`, `{ "closed_form": { "note" } }` for arithmetic on sheet values, or `{ "estimate": { "note" } }` for a value the sheet does not give.
 - `ratings` sits inside `model`. `readings`, `view`, `joints` and `params` say what a session reads and draws.
 - `parts`, `wires`, `layout` and `uses` build a part from others, such as a board. `uses` names each child's version.
 - `not_simulated` lists `{ "what", "why" }`, and `pins` when the gap is on certain pins.
@@ -52,7 +52,7 @@ A clean run does not prove these things.
 - No check compares a value with its sheet. Open each cited page and compare each number.
 - A Block test checks a few points. A fit can pass at 10 and 40 °C and still be far off at the ends of the sheet's range. Compare the curve with the sheet's table across the whole range.
 - The asset step checks seating, leads and node names. A body with pin 1 at the wrong corner, or the wrong size, passes.
-- `scripts/registry.sh` compares with release tags only. A version raised since the last tag takes further edits without another raise.
+- `scripts/registry.sh` compares with the catalog of the newest published release only. A version raised since that release takes further edits without another raise.
 
 ## Values and ratings
 
@@ -74,12 +74,11 @@ Inside a board or module is detail with no bar. Its header pins, connectors and 
 - Each `not_simulated` note is one short sentence, at most 160 characters, about what the real part does that the simulation leaves out or stands in for, because `orbe part` prints each one whole. Where a value came from belongs in its `source`, not here.
 - JSONC comments are published with the file, so keep them to what a reader of the part needs.
 
-## Versions, formats and listing
+## Versions and listing
 
-- Once a release has published a version, any change to the folder takes a new version, because the catalog serves those bytes until it is next rebuilt. So does every part whose `uses` names it, and every Block whose scene places it or a board that holds it. `orbe registry build` fails when a `uses` names a version the tree lacks. `scripts/registry.sh` prints `` `<id>` <version> has other files than v<tag> published at that version `` (or `other dependencies` for a parent or a Block), names the file to raise, and exits 1.
-- Raise `format` only for a key an older orbe cannot read. A part's format sets the oldest orbe that installs that version, so a needless raise keeps users of an older orbe on the version before.
+- Once a release has published a version, any change to the folder takes a new version, because the catalog serves those bytes until it is next rebuilt. So does every part whose `uses` names it, and every Block whose scene places it or a board that holds it. `orbe registry build` fails when a `uses` names a version the tree lacks. The publish check names the file to raise and refuses a published version with other files or other dependencies.
 - A part people pick goes in `PART_SECTION_BY_ID` in `apps/site/src/sections.ts`. `pnpm --filter @orbe/site test` fails on a listed part with no section. A part that only sits inside a board, such as an SMD chip or a 0603 resistor, goes in `unlisted` in `registry.jsonc` instead, so search does not offer a part nobody places alone. Hiding or showing a part needs no new version.
-- Leave `apps/site/pictures` alone. Its keys follow the catalog the release tags publish, and the [release skill](../release/SKILL.md) draws the pictures after the tag.
+- Leave `apps/site/pictures` alone. The release draws them from main before the tag.
 
 ## The 3D model
 

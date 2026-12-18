@@ -1,36 +1,30 @@
 #!/usr/bin/env bash
-# Prints the version the next release takes, after the newest tag vX.Y.Z.
+# Lists what changed since the newest tag vX.Y.Z, so the maintainer can pick the next version.
+# It names no version. docs/decisions.md#releases-dec-16-2026 says which number a release takes.
 #
-# usage: scripts/next-version.sh [--runs] [--since <tag>] [<rev>]
+# usage: scripts/next-version.sh [--since <tag>] [<rev>]
 #
-# The release is a patch, X.Y.(Z+1), only when every path that changed since that tag is on the
-# list below, of paths that ship nothing a user runs or reads. Otherwise it is a minor,
-# X.(Y+1).0. A path nobody listed makes a minor too. Stdout is the version alone. Stderr names
-# what changed, grouped by part, Block, crate or app, so the releaser can read each change and
-# take a patch by hand, as the release skill says.
+# It prints, each when something is in it:
+#
+#   - the parts and the Blocks added, changed and removed,
+#   - the other things that ship, each crate, app or path with its count of changed files,
+#   - a count of the paths that ship nothing a user runs or reads (the list below),
+#   - each format line that changed: `pub const PART_FORMATS` and `pub const SCENE_FORMATS` in
+#     packages/scene/src/model.rs, `pub const VERSIONS` in packages/engine/src/netlist.rs,
+#     `pub const FORMAT_VERSION` in packages/engine/src/run_folder/mod.rs and `pub const FORMAT`
+#     in packages/registry/src/lib.rs.
+#
+# A path ships nothing when it is one of these.
 #
 #   1. docs/, .agents/ and .claude/.
 #   2. .github/, but for .github/workflows/release.yml, which builds the release archives.
-#   3. apps/site/. The site deploys from main on every push, not with a release.
+#   3. apps/site/. The site deploys from main, not with a release.
 #   4. Outside any src/ folder, Markdown, but for apps/orbe/skills/, which orbe compiles in, and
 #      skills/, parts/ and blocks/, which ship.
 #   5. Outside any src/ folder, tests: an e2e/ folder, scripts/*.test.sh, and anything in a
 #      crate's own tests/ folder, which only a test build reads.
 #   6. A by-hand release check's harness, as scripts/release-checks.sh names them, and this
 #      script and that one.
-#
-# A format version that changed is named first. These are the lines `pub const PART_FORMATS`
-# and `pub const SCENE_FORMATS` in packages/scene/src/model.rs, `pub const VERSIONS` in
-# packages/engine/src/netlist.rs, `pub const FORMAT_VERSION` in
-# packages/engine/src/run_folder/mod.rs and `pub const FORMAT` in packages/registry/src/lib.rs.
-# The registry names this version on a part in a format no tag reads, so that release can never
-# take a patch.
-#
-# --runs, with a minor and no format change, also compares every line of scripts/run-hashes.sh
-# at the tag and at <rev>, through scripts/main-baseline.sh, which caches them per commit. A run
-# that differs, or that only one commit has, is named, and then the release cannot take a patch.
-# Equal runs show only that what the runs cover held. A new feature needs no run to change. A
-# commit main-baseline.sh has not cached takes about ten minutes under the shared check lock.
 #
 # <rev> is the commit to compare, such as origin/main. Without it the script reads the working
 # tree, untracked files included. --since <tag> compares against that tag instead of the newest.
@@ -39,19 +33,14 @@ cd "$(dirname "$0")/.."
 export LC_ALL=C
 
 usage() {
-  echo "usage: scripts/next-version.sh [--runs] [--since <tag>] [<rev>]" >&2
+  echo "usage: scripts/next-version.sh [--since <tag>] [<rev>]" >&2
   exit 2
 }
 
-runs=0
 since=""
 rev=""
 while [[ $# -gt 0 ]]; do
   case $1 in
-    --runs)
-      runs=1
-      shift
-      ;;
     --since)
       [[ $# -ge 2 ]] || usage
       since=$2
@@ -80,17 +69,6 @@ if [[ -n $rev ]] && ! git rev-parse -q --verify "${rev}^{commit}" >/dev/null; th
   echo "scripts/next-version.sh: $rev is not a commit here. Run git fetch and re-run." >&2
   exit 1
 fi
-if ((runs)) && [[ -z $rev ]]; then
-  echo "scripts/next-version.sh: --runs needs a commit, such as origin/main" >&2
-  exit 2
-fi
-IFS=. read -r major minor patch <<<"${since#v}"
-patch_version="$major.$minor.$((patch + 1))"
-minor_version="$major.$((minor + 1)).0"
-
-say() {
-  echo "next-version: $*" >&2
-}
 
 # ships_nothing <path>: whether the path is on the list in the header.
 ships_nothing() {
@@ -107,13 +85,13 @@ ships_nothing() {
   return 1
 }
 
-# what <path>: the part, Block, crate or app a path belongs to, or the path itself.
+# what <path>: the crate or app a path belongs to, or the path itself.
 what() {
   case $1 in
     packages/cores/*/* | packages/socs/*/* | packages/engine/device-check/*)
       echo "$1" | cut -d/ -f1-3
       ;;
-    parts/*/* | blocks/*/* | packages/*/* | apps/*/*) echo "$1" | cut -d/ -f1-2 ;;
+    packages/*/* | apps/*/*) echo "$1" | cut -d/ -f1-2 ;;
     *) echo "$1" ;;
   esac
 }
@@ -127,6 +105,15 @@ show() {
   fi
 }
 
+# has <commit or empty> <path>: whether the file is at that commit, or in the working tree.
+has() {
+  if [[ -n $1 ]]; then
+    git cat-file -e "$1:$2" 2>/dev/null
+  else
+    [[ -f $2 ]]
+  fi
+}
+
 formats() {
   show "$1" packages/scene/src/model.rs | grep -E '^pub const (PART|SCENE)_FORMATS:' || true
   show "$1" packages/engine/src/netlist.rs | grep -E '^pub const VERSIONS:' || true
@@ -134,37 +121,79 @@ formats() {
   show "$1" packages/registry/src/lib.rs | grep -E '^pub const FORMAT:' || true
 }
 
+# list <title> <name>...: one line naming each, when there is any.
+list() {
+  local title=$1
+  shift
+  (($# > 0)) || return 0
+  printf '%s (%d): %s\n' "$title" "$#" "$(printf '%s\n' "$@" | sort | paste -sd' ')"
+}
+
 mapfile -t changed < <(
   git diff --name-only --no-renames "$since" ${rev:+"$rev"} --
   [[ -n $rev ]] || git ls-files --others --exclude-standard
 )
+
+declare -A items=()
 groups=()
+quiet=0
 for path in "${changed[@]}"; do
-  ships_nothing "$path" || groups+=("$(what "$path")")
+  case $path in
+    parts/*/* | blocks/*/*)
+      items[$(echo "$path" | cut -d/ -f1-2)]=1
+      ;;
+    *)
+      if ships_nothing "$path"; then
+        quiet=$((quiet + 1))
+      else
+        groups+=("$(what "$path")")
+      fi
+      ;;
+  esac
 done
-if ((${#groups[@]} == 0)); then
-  say "$patch_version is a patch: ${#changed[@]} paths changed since $since, and each ships nothing"
-  echo "$patch_version"
+
+echo "Since $since, in ${rev:-the working tree}:"
+if ((${#changed[@]} == 0)); then
+  echo "Nothing changed."
   exit 0
 fi
-
-say "$minor_version is a minor, since these changed since $since:"
-printf '%s\n' "${groups[@]}" | sort | uniq -c | sort -k1,1nr -k2 |
-  awk '{ printf "next-version:   %s (%d %s)\n", $2, $1, $1 == 1 ? "file" : "files" }' |
-  awk 'NR <= 30 { print } NR > 30 { more++ } END { if (more) printf "next-version:   and %d more\n", more }' >&2
-
-if ! diff -u --label "$since" --label "${rev:-the working tree}" <(formats "$since") <(formats "$rev") >&2; then
-  say "a format version changed (the lines above), so this release cannot take a patch"
-elif ((runs)); then
-  old=$(scripts/main-baseline.sh "$since")
-  new=$(scripts/main-baseline.sh "$rev")
-  if cmp -s "$old/run-hashes" "$new/run-hashes"; then
-    say "every run gives the same result at $since and $rev. That shows only that what the runs cover held."
-  else
-    diff -u "$old/run-hashes" "$new/run-hashes" | head -n 40 >&2 || true
-    say "a run result changed (the lines above), so this release cannot take a patch"
+for kind in parts blocks; do
+  file=part.jsonc
+  label=Parts
+  if [[ $kind == blocks ]]; then
+    file=block.jsonc
+    label=Blocks
   fi
-else
-  say "a patch by hand needs --runs first, as the release skill says"
+  added=() edited=() removed=()
+  for item in "${!items[@]}"; do
+    [[ $item == "$kind"/* ]] || continue
+    name=${item#*/}
+    if ! has "$since" "$item/$file"; then
+      if has "$rev" "$item/$file"; then
+        added+=("$name")
+      fi
+    elif ! has "$rev" "$item/$file"; then
+      removed+=("$name")
+    else
+      edited+=("$name")
+    fi
+  done
+  list "$label added" "${added[@]}"
+  list "$label changed" "${edited[@]}"
+  list "$label removed" "${removed[@]}"
+done
+if ((${#groups[@]} > 0)); then
+  echo "Other changes that ship:"
+  printf '%s\n' "${groups[@]}" | sort | uniq -c | sort -k1,1nr -k2 |
+    awk '{ printf "  %s (%d %s)\n", $2, $1, $1 == 1 ? "file" : "files" }' |
+    awk 'NR <= 30 { print } NR > 30 { more++ } END { if (more) printf "  and %d more\n", more }'
 fi
-echo "$minor_version"
+if ((quiet > 0)); then
+  echo "Paths that ship nothing: $quiet"
+fi
+was=$(formats "$since")
+now=$(formats "$rev")
+if [[ $was != "$now" ]]; then
+  echo "Formats changed:"
+  diff <(printf '%s\n' "$was") <(printf '%s\n' "$now") | sed -n 's/^< /  was /p; s/^> /  now /p' || true
+fi

@@ -1,13 +1,7 @@
-scene.param parts/dial.jsonc:9:119 | param `resistance` takes "live" only in part format 4; this file is format 1 | set "format": 4 in this part file
 scene.param parts/dial.jsonc:9:127 | param `resistance`: the engine changes only `/position` of a `potentiometer` while a session runs | point `sets` at "/position", or remove "live": true
-scene.param parts/dial.jsonc:10:89 | param `position` takes "live" only in part format 4; this file is format 1 | set "format": 4 in this part file
-scene.param parts/dial.jsonc:10:97 | param `position`: a live param needs `min_exclusive` and `max_exclusive`, the range `set` and a page's slider take | add both bounds, or remove "live": true
+scene.param parts/dial.jsonc:10:97 | param `position`: a live param needs both a lower bound (`min` or `min_exclusive`) and an upper bound (`max` or `max_exclusive`), the range `set` and a page's slider take, or a `step` and neither bound, which a page steps with - and + | add both bounds, give it a `step` and no bounds, or remove "live": true
 scene.param parts/dial.jsonc:15:85 | joint `knob` turns, so its `range` is in deg | write the range in degrees, as "unit": "deg"
-scene.param parts/dial.jsonc:15:93 | joint `knob` takes "by" only in part format 4; this file is format 1 | set "format": 4 in this part file
-scene.param parts/dial.jsonc:15:99 | joint `knob` follows param `position`, which is not a number with `min_exclusive` and `max_exclusive` | give `position` both bounds, or remove `by`
-scene.param parts/dial.jsonc:16:91 | joint `lever` takes "by" only in part format 4; this file is format 1 | set "format": 4 in this part file
-scene.param parts/dial.jsonc:16:97 | joint `lever` follows param `style`, which is not a number with `min_exclusive` and `max_exclusive` | give `style` both bounds, or remove `by`
-scene.param parts/dial.jsonc:17:89 | joint `cap` takes "by" only in part format 4; this file is format 1 | set "format": 4 in this part file
+scene.param parts/dial.jsonc:15:99 | joint `knob` follows param `position`, which is not a bounded number | give `position` both bounds, or remove `by`
+scene.param parts/dial.jsonc:16:97 | joint `lever` follows param `style`, which is not a bounded number | give `style` both bounds, or remove `by`
 scene.unknown_ref parts/dial.jsonc:17:95 | this part has no param named `angle` | its params are resistance, position and style
-scene.param parts/trim.jsonc:9:118 | param `resistance` takes "live" only in part format 4; this file is format 1 | set "format": 4 in this part file
 scene.param parts/trim.jsonc:9:126 | param `resistance`: the engine changes no field of a `resistor` while a session runs | remove "live": true

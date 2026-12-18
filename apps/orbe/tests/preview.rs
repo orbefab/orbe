@@ -46,7 +46,7 @@ fn project(files: &[(&str, &[u8])]) -> TempDir {
 
 /// A Nano lights an LED while a button is held, and the LED sits on a printed case's mount.
 const MOUNTED: &str = r#"{
-  "format": 5,
+  "format": 4,
   "parts": {
     "case": { "type": "./case" },
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
@@ -80,7 +80,7 @@ const MOUNTED: &str = r#"{
 fn case(z: u32) -> String {
     format!(
         r#"{{
-  "format": 15, "part": "case", "version": "0.1.0", "title": "Case", "license": "MIT",
+  "format": 13, "part": "case", "version": "0.1.0", "title": "Case", "license": "MIT",
   "fit": "mesh",
   "mounts": {{ "top": {{ "at": [25, 5, {z}], "hole": 3.0 }} }},
 }}"#
@@ -139,13 +139,13 @@ fn the_fit_check_finds_a_part_mounted_into_the_case_s_solid() {
 fn the_default_build_refuses_a_scene_that_mounts() {
     let check = orbe(mounted(20).path(), &["check"]);
     assert_eq!(check.code, 1, "{}", check.stdout);
-    assert!(
-        check
-            .stdout
-            .contains("format 5 is newer than this binary reads"),
-        "{}",
-        check.stdout
-    );
+    for refusal in [
+        "error[scene.syntax]: a part has no key `fit`",
+        "error[scene.syntax]: a part has no key `mounts`",
+        "error[scene.layout]: a placement has no key `mount`",
+    ] {
+        assert!(check.stdout.contains(refusal), "{}", check.stdout);
+    }
 }
 
 /// An ATmega328P at 5 V fills an SH1106 panel on a 3.3 V rail over I2C, as the engine's

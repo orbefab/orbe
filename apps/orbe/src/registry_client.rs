@@ -236,9 +236,21 @@ pub fn blocks() -> Outcome {
         .map(|row| (row.name.clone(), row.title.clone(), row.description.clone()))
         .collect();
     let json_rows: Vec<Value> = listed.iter().map(|row| row_json(row)).collect();
+    let unreadable = Unreadable::new(
+        catalog
+            .newer
+            .values()
+            .filter(|row| row.kind == Kind::Block)
+            .count(),
+        ("Block", "Blocks"),
+        !listed.is_empty(),
+    );
+    let text = unreadable.text(part::blocks_text(&text_rows));
+    let mut data = json!({ "blocks": json_rows });
+    unreadable.add_json(&mut data);
     Outcome::Done(Done {
-        text: part::blocks_text(&text_rows),
-        json: json!({ "ok": true, "data": { "blocks": json_rows } }),
+        text,
+        json: json!({ "ok": true, "data": data }),
     })
 }
 
@@ -833,6 +845,12 @@ fn part_card(
         let matches = segments(id, &names);
         if matches.len() == 1 {
             *rows.get(&matches[0]).expect("the match is a row")
+        } else if let Some(fail) = matches
+            .is_empty()
+            .then(|| needs_newer_segment(catalog, id))
+            .flatten()
+        {
+            return Err(fail);
         } else {
             return Err(unknown(id, rows, true));
         }
@@ -1291,6 +1309,11 @@ fn search_index(catalog: &Catalog, words: &[String]) -> Result<Done, Fail> {
                 Kind::Block => blocks.push((row.name.clone(), row.title.clone())),
             }
         }
+        let unreadable = Unreadable::new(
+            catalog.newer.values().filter(|row| row.listed).count(),
+            ("part or Block", "parts and Blocks"),
+            !parts.is_empty() || !blocks.is_empty(),
+        );
         let groups = part::catalog_groups(&parts, &blocks);
         let json_groups: Vec<Value> = groups
             .iter()
@@ -1301,9 +1324,12 @@ fn search_index(catalog: &Catalog, words: &[String]) -> Result<Done, Fail> {
                 })
             })
             .collect();
+        let text = unreadable.text(part::catalog_text(&groups));
+        let mut data = json!({ "groups": json_groups });
+        unreadable.add_json(&mut data);
         return Ok(Done {
-            text: part::catalog_text(&groups),
-            json: json!({ "ok": true, "data": { "groups": json_groups } }),
+            text,
+            json: json!({ "ok": true, "data": data }),
         });
     }
     let lowered: Vec<String> = words.iter().map(|word| word.to_lowercase()).collect();
@@ -1343,15 +1369,24 @@ fn search_index(catalog: &Catalog, words: &[String]) -> Result<Done, Fail> {
             },
         })
     };
+    let unreadable = Unreadable::new(
+        catalog
+            .newer
+            .values()
+            .filter(|row| rank_row(row, &lowered, &joined).is_some())
+            .count(),
+        ("part or Block that matches", "parts and Blocks that match"),
+        !ranked.is_empty(),
+    );
+    let text = unreadable.text(part::search_text(&pairs(&parts), &pairs(&blocks), words));
+    let mut data = json!({
+        "parts": parts.iter().map(hit).collect::<Vec<_>>(),
+        "blocks": blocks.iter().map(hit).collect::<Vec<_>>(),
+    });
+    unreadable.add_json(&mut data);
     Ok(Done {
-        text: part::search_text(&pairs(&parts), &pairs(&blocks), words),
-        json: json!({
-            "ok": true,
-            "data": {
-                "parts": parts.iter().map(hit).collect::<Vec<_>>(),
-                "blocks": blocks.iter().map(hit).collect::<Vec<_>>(),
-            }
-        }),
+        text,
+        json: json!({ "ok": true, "data": data }),
     })
 }
 
@@ -1570,6 +1605,8 @@ struct Catalog<'a> {
     index: &'a Index,
     /// The newest version of each item this orbe can read.
     best: BTreeMap<String, &'a Row>,
+    /// The newest version of each item every version of which needs a newer orbe.
+    newer: BTreeMap<&'a str, &'a Row>,
     /// Every row, by id and version.
     rows: BTreeMap<&'a str, BTreeMap<&'a str, &'a Row>>,
 }
@@ -1592,7 +1629,22 @@ impl<'a> Catalog<'a> {
                 best.insert(row.name.clone(), row);
             }
         }
-        Catalog { index, best, rows }
+        let newer = rows
+            .iter()
+            .filter(|(name, _)| !best.contains_key(**name))
+            .filter_map(|(name, versions)| {
+                let newest = versions
+                    .values()
+                    .max_by_key(|row| Version::parse(&row.version))?;
+                Some((*name, *newest))
+            })
+            .collect();
+        Catalog {
+            index,
+            best,
+            newer,
+            rows,
+        }
     }
 
     /// The row `orbe add` writes for `id`: the one at `version` when it pins one, else the
@@ -1667,6 +1719,73 @@ fn needs_newer(index: &Index, id: &str, ending: &str) -> Option<Fail> {
         UPDATE,
         FAILED,
     ))
+}
+
+/// The items a listing leaves out because each needs a newer orbe, said in text and JSON. `what`
+/// names one and several, such as ("Block", "Blocks"), and `more` says they are beside the ones
+/// listed.
+struct Unreadable {
+    count: usize,
+    what: (&'static str, &'static str),
+    more: bool,
+}
+
+impl Unreadable {
+    fn new(count: usize, what: (&'static str, &'static str), more: bool) -> Unreadable {
+        Unreadable { count, what, more }
+    }
+
+    /// `listed`, the listing's own text, then the line on what it leaves out. A listing with
+    /// nothing in it says only that line.
+    fn text(&self, listed: String) -> String {
+        if self.count == 0 {
+            return listed;
+        }
+        let mut text = if self.more { listed } else { String::new() };
+        let more = if self.more { " more" } else { "" };
+        let (what, verb) = if self.count == 1 {
+            (self.what.0, "needs")
+        } else {
+            (self.what.1, "need")
+        };
+        text.push_str(&format!(
+            "{}{more} {what} {verb} a newer orbe\n  hint: {UPDATE}\n",
+            self.count
+        ));
+        text
+    }
+
+    fn add_json(&self, data: &mut Value) {
+        if self.count == 0 {
+            return;
+        }
+        data["needs_newer_orbe"] = json!({ "count": self.count, "hint": UPDATE });
+    }
+}
+
+/// The id or ids among the items only a newer orbe reads that `word` names a segment of, as
+/// `orbe part` finds a part by a segment of its id.
+fn needs_newer_segment(catalog: &Catalog, word: &str) -> Option<Fail> {
+    let names: Vec<String> = catalog
+        .newer
+        .values()
+        .filter(|row| row.listed)
+        .map(|row| row.name.clone())
+        .collect();
+    match segments(word, &names).as_slice() {
+        [] => None,
+        [one] => needs_newer(catalog.index, one, ""),
+        many => Some(fail(
+            "part_format",
+            format!(
+                "`{word}` matches {} parts and Blocks that need a newer orbe: {}",
+                many.len(),
+                many.join(", ")
+            ),
+            UPDATE,
+            FAILED,
+        )),
+    }
 }
 
 fn fetch_part(
@@ -3125,6 +3244,9 @@ fn curl(
         "--silent",
         "--show-error",
         "--fail",
+        // Asks for gzip or another encoding curl reads, and hands back the bytes decoded, so
+        // `size` bounds what orbe reads.
+        "--compressed",
         "--proto",
         "=https",
         "--connect-timeout",

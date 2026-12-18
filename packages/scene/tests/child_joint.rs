@@ -132,25 +132,6 @@ fn a_joint_follows_a_childs_param_with_its_bounds_and_names_the_childs_node() {
 }
 
 #[test]
-fn a_childs_param_or_node_in_a_joint_takes_part_format_8() {
-    let found = messages(&stick(7, TILT));
-    assert!(
-        found.contains(
-            &"joint `tilt_x` names a child's param only in part format 8; this file is format 7"
-                .to_string()
-        ),
-        "{found:#?}"
-    );
-    assert!(
-        found.contains(
-            &"joint `tilt_x` names a child's node only in part format 8; this file is format 7"
-                .to_string()
-        ),
-        "{found:#?}"
-    );
-}
-
-#[test]
 fn a_joint_follows_only_a_bounded_param_of_a_child_the_part_holds() {
     let joints = r#"{
       "a": { "node": "lid/cap", "turn": [0, 1, 0], "range": { "value": 46, "unit": "deg", "source": "user" }, "by": "y.position" },
@@ -229,15 +210,5 @@ fn a_joint_with_ends_does_not_follow_a_param_the_part_hands_to_a_child() {
     }"#;
     let found = messages(&stick(11, joints));
     let want = "joint `tilt` follows param `x`, which is not a bounded number";
-    assert!(found.iter().any(|m| m == want), "{want}\n{found:#?}");
-}
-
-#[test]
-fn a_continuous_joint_follows_a_param_the_part_hands_to_a_child_from_part_format_11() {
-    let joints = r#"{
-      "spin": { "node": "sw/cap", "turn": [0, 0, 1], "range": { "value": 18, "unit": "deg", "source": "user" }, "by": "x", "continuous": true }
-    }"#;
-    let found = messages(&stick(10, joints));
-    let want = "joint `spin` follows `x`, a param this part hands to a child, only in part format 11; this file is format 10";
     assert!(found.iter().any(|m| m == want), "{want}\n{found:#?}");
 }

@@ -1,1 +1,0 @@
-scene.param parts/blob-chip.jsonc:4:47 | takes "as": "blob" only in part format 2 | set "format": 2 in this part file

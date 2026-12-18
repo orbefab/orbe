@@ -21,7 +21,7 @@ pub enum Code {
     Param,
     /// A `world` quantity the table lacks, a value outside its range, or a step out of order.
     World,
-    /// A `network` value outside its rule, a second access point, or `network` in format 1.
+    /// A `network` value outside its rule, or a second access point.
     Network,
     Layout,
     Wires,

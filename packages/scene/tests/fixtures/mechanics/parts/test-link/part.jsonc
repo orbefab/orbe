@@ -1,5 +1,5 @@
 // A printed link, 40 mm long, laid out as the arm is.
 {
-  "format": 15, "part": "test-link", "version": "0.1.0", "title": "Test link", "license": "MIT OR Apache-2.0",
+  "format": 13, "part": "test-link", "version": "0.1.0", "title": "Test link", "license": "MIT OR Apache-2.0",
   "mounts": { "tip": { "at": [0, 40, 3] } },
 }

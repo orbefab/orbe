@@ -467,7 +467,7 @@ fn moved(frame: Frame, joint: &Joint, value: f64) -> Frame {
     }
 }
 
-// These tests read part format 15 or scene format 5, which only the preview gate opens.
+// These tests read the mechanics keys, which only the preview gate opens.
 #[cfg(all(test, feature = "preview"))]
 mod tests {
     use std::path::Path;
@@ -852,15 +852,7 @@ mod tests {
     }
 
     #[test]
-    fn mount_needs_scene_format_5_and_a_mount_or_joint() {
-        let scene = CHAIN.replace(r#""format": 5"#, r#""format": 4"#);
-        assert_eq!(
-            refused(&files(&scene)),
-            [
-                layout_refusal("`mount` needs scene format 5; this scene is format 4"),
-                layout_refusal("`mount` needs scene format 5; this scene is format 4"),
-            ]
-        );
+    fn mount_needs_a_mount_or_joint() {
         let scene = chain(r#"{ "mount": "servo" }"#, r#"{ "at": [0, 0, 0] }"#);
         assert_eq!(
             refused(&files(&scene)),
@@ -1047,10 +1039,8 @@ mod tests {
     }
 
     #[test]
-    fn a_part_named_by_path_below_format_15_reads_no_model() {
-        let older = CASE
-            .replace(r#""format": 15"#, r#""format": 14"#)
-            .replace(r#""fit": "mesh","#, "");
+    fn a_part_named_by_path_with_no_mounts_keepouts_or_fit_reads_no_model() {
+        let older = CASE.replace(r#""fit": "mesh","#, "");
         let (body, data, _) = case_read(&case_files(&older));
         assert!(body.is_none());
         assert_eq!(data.model, None);
