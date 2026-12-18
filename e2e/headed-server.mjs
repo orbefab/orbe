@@ -43,6 +43,7 @@ writeFileSync(
   JSON.stringify({
     ok: Boolean(opened.ok),
     url: opened.data?.url ?? null,
+    session: opened.session ?? null,
     error: opened.error ?? null,
     state: opened.state ?? null,
     runtime,

@@ -257,26 +257,31 @@ fn help_is_not_a_usage_envelope() {
 }
 
 #[test]
-fn add_help_names_the_latest_version() {
+fn add_help_names_the_newest_version_and_a_pin() {
     let (output, stdout) = orbe(&["add", "--help"]);
     assert_eq!(output.status.code(), Some(0), "{stdout}");
-    assert!(stdout.contains("latest"), "{stdout}");
-    assert!(!stdout.contains("id@<version>"), "{stdout}");
+    assert!(stdout.contains("newest version"), "{stdout}");
+    assert!(stdout.contains("`@<version>` to pin one"), "{stdout}");
+    assert!(stdout.contains("--diff"), "{stdout}");
 }
 
 #[test]
-fn a_version_on_the_command_line_is_a_usage_error() {
+fn a_version_that_is_not_three_numbers_is_a_usage_error() {
     let dir = tempfile::tempdir().unwrap();
     let (output, stdout, stderr) = orbe_in(dir.path(), &["add", "led-5mm@1"]);
     assert_eq!(output.status.code(), Some(2), "{stdout}{stderr}");
     assert!(stdout.is_empty(), "{stdout}");
     assert_eq!(
         stderr,
-        "error[usage]: `led-5mm@1` names a version, and `orbe add` installs the latest\n  hint: led-5mm\n"
+        "error[usage]: `led-5mm@1` names the version `1`, which is not three numbers\n  hint: such as `led-5mm@0.3.4`, or `led-5mm` for the newest\n"
     );
     let (output, stdout, stderr) = orbe_in(dir.path(), &["add", "led-5mm@0.1.1"]);
-    assert_eq!(output.status.code(), Some(2), "{stdout}{stderr}");
-    assert!(stderr.contains("hint: led-5mm\n"), "{stderr}");
+    assert_eq!(output.status.code(), Some(1), "{stdout}{stderr}");
+    assert!(
+        stderr.starts_with("error[unknown_version]: the registry has no `led-5mm` 0.1.1. nothing was written\n  hint: its versions: "),
+        "{stderr}"
+    );
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
 #[test]
@@ -475,24 +480,30 @@ fn adding_parts_for_the_first_target() {
         "{stdout}"
     );
 
+    // A part already there at the version asked for is reported, and nothing is written.
     let led = dir.path().join("parts/led-5mm/part.jsonc");
     let led_bytes = fs::read(&led).unwrap();
+    let recorded = fs::read(dir.path().join("orbe.jsonc")).unwrap();
     let (output, stdout, stderr) = orbe_in(dir.path(), &args);
-    assert_eq!(output.status.code(), Some(1), "{stdout}{stderr}");
-    assert!(stderr.contains("error[part_exists]"), "{stderr}");
-    assert!(stderr.contains("is already led-5mm "), "{stderr}");
-    assert!(stdout.is_empty(), "{stdout}");
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    assert!(
+        stdout.contains("parts/led-5mm is already led-5mm "),
+        "{stdout}"
+    );
+    assert!(stdout.ends_with("nothing was written\n"), "{stdout}");
     assert_eq!(fs::read(&led).unwrap(), led_bytes);
+    assert_eq!(fs::read(dir.path().join("orbe.jsonc")).unwrap(), recorded);
 
     let mut json_args = vec!["add", "--json"];
     json_args.extend(args.iter().copied().skip(1));
     let (output, stdout, stderr) = orbe_in(dir.path(), &json_args);
-    assert_eq!(output.status.code(), Some(1), "{stdout} {stderr}");
+    assert_eq!(output.status.code(), Some(0), "{stdout} {stderr}");
     assert!(stderr.is_empty(), "{stderr}");
     assert_eq!(stdout.lines().count(), 1, "{stdout}");
     let reply: Value = serde_json::from_str(stdout.trim()).unwrap();
-    assert_eq!(reply["ok"], false);
-    assert_eq!(reply["error"]["code"], "part_exists");
+    assert_eq!(reply["ok"], true);
+    assert_eq!(reply["data"]["wrote"], serde_json::json!([]));
+    assert_eq!(reply["data"]["already"].as_array().unwrap().len(), 5);
     assert_eq!(fs::read(&led).unwrap(), led_bytes);
 
     let text = fs::read_to_string(&led).unwrap();
@@ -593,7 +604,7 @@ fn add_usage_is_exit_2_and_json_stays_on_stdout() {
     assert!(stderr.contains("error[usage]"), "{stderr}");
     let (output, _, stderr) = orbe_in(dir.path(), &["add", "led-5mm@1"]);
     assert_eq!(output.status.code(), Some(2), "{stderr}");
-    assert!(stderr.contains("names a version"), "{stderr}");
+    assert!(stderr.contains("names the version `1`"), "{stderr}");
     let (output, stdout, stderr) = orbe_in(dir.path(), &["add", "--json"]);
     assert_eq!(output.status.code(), Some(2), "{stdout} {stderr}");
     assert!(stderr.is_empty(), "{stderr}");
@@ -652,21 +663,31 @@ fn a_scene_id_the_registry_lacks_is_named_in_the_add_command() {
 }
 
 #[test]
-fn add_refuses_a_folder_that_is_not_a_project() {
+fn add_writes_into_the_project_above_or_starts_one_here() {
     let (_workspace, proj) = first_target();
     let build = proj.join("build");
+    // No orbe.jsonc above: `orbe add` starts a project in the folder it runs in.
     let (output, stdout, stderr) = orbe_in(&build, &["add", "led-5mm"]);
-    assert_eq!(output.status.code(), Some(1), "{stdout}{stderr}");
-    assert!(stdout.is_empty(), "{stdout}");
-    assert_eq!(
-        stderr,
-        "error[not_a_project]: the current folder is not an orbe project. it has no scene.jsonc and no parts folder\n  hint: run `orbe add -C .. led-5mm`\n"
-    );
-    assert_eq!(fs::read_dir(&build).unwrap().count(), 1);
-    let (output, stdout, _) = run_printed(&build, "orbe add -C .. led-5mm");
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    assert_eq!(stdout, "wrote parts/led-5mm 0.3.4\nwrote orbe.jsonc\n");
+    assert!(build.join("parts/led-5mm/part.jsonc").is_file());
+    assert!(build.join("orbe.jsonc").is_file());
+    fs::remove_dir_all(build.join("parts")).unwrap();
+    fs::remove_file(build.join("orbe.jsonc")).unwrap();
+    // With orbe.jsonc in the project, a command below it writes there.
+    let (output, stdout, _) = orbe_in(&proj, &["add", "resistor-axial"]);
     assert_eq!(output.status.code(), Some(0), "{stdout}");
+    let (output, stdout, stderr) = orbe_in(&build, &["add", "led-5mm"]);
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    assert_eq!(stdout, "wrote parts/led-5mm 0.3.4\nwrote ../orbe.jsonc\n");
     assert!(proj.join("parts/led-5mm/part.jsonc").is_file());
     assert!(!build.join("parts").exists());
+    let recorded = fs::read_to_string(proj.join("orbe.jsonc")).unwrap();
+    assert!(
+        recorded.contains("\"led-5mm\": { \"version\": \"0.3.4\", \"hash\": \"sha256:"),
+        "{recorded}"
+    );
+    assert!(recorded.contains("\"resistor-axial\""), "{recorded}");
 
     let empty = tempfile::tempdir().unwrap();
     let (output, stdout, stderr) = orbe_in(empty.path(), &["add", "no-such-part"]);
@@ -679,16 +700,9 @@ fn add_refuses_a_folder_that_is_not_a_project() {
     assert_eq!(fs::read_dir(empty.path()).unwrap().count(), 0);
     let build_typo = build.join("deeper");
     fs::create_dir(&build_typo).unwrap();
-    let (output, stdout, stderr) = orbe_in(&build_typo, &["add", "nano-button-lde"]);
-    assert_eq!(output.status.code(), Some(1), "{stdout}{stderr}");
-    assert!(stderr.contains("error[not_a_project]"), "{stderr}");
-    assert!(
-        stderr.contains("orbe add -C ../.. nano-button-lde"),
-        "{stderr}"
-    );
     let (output, stdout, stderr) = orbe_in(&build_typo, &["add", "nano-buton-led"]);
     assert_eq!(output.status.code(), Some(1), "{stdout}{stderr}");
-    assert!(stderr.contains("error[not_a_project]"), "{stderr}");
+    assert!(stderr.contains("error[unknown_part]"), "{stderr}");
     assert_eq!(fs::read_dir(&build_typo).unwrap().count(), 0);
 
     let lonely = tempfile::tempdir().unwrap();
@@ -898,6 +912,6 @@ fn a_user_folder_at_the_old_add_trash_is_left_in_place() {
     .unwrap();
     let (output, stdout, stderr) = orbe_in(project.path(), &["add", "led-5mm"]);
     assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
-    assert_eq!(stdout, "wrote parts/led-5mm 0.3.4\n");
+    assert_eq!(stdout, "wrote parts/led-5mm 0.3.4\nwrote orbe.jsonc\n");
     assert_eq!(fs::read(&note).unwrap(), b"KEEP-ME\n");
 }

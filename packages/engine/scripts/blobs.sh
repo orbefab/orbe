@@ -31,7 +31,7 @@ induction_sha=2b57dca7fa2c3bd0e942060b546028d961bfb698fb12ed8b2947b13f88d170c8
 
 cache=${ORBE_BLOBS:-${XDG_CACHE_HOME:-$HOME/.cache}/orbe/blobs}
 root=$(cd "$(dirname "$0")/../../.." && pwd)
-committed=$root/parts/esp32s3-qfn56/esp32s3_rev0_rom.elf
+committed=$root/packages/scene/rom/esp32s3_rev0_rom.elf
 from=
 induction=
 case ${1:-} in

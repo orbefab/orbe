@@ -18,7 +18,7 @@ fn a_test_file_outside_its_projects_tests_folder_is_refused() {
     assert_eq!(
         run.stderr,
         format!(
-            "error[usage]: smoke.test is not in its project's tests/ folder\n  hint: its path is {}; its project is ., the nearest folder above it with scene.jsonc or parts/; put the file in tests/\n",
+            "error[usage]: smoke.test is not in its project's tests/ folder\n  hint: its path is {}; its project is ., the nearest folder above it with orbe.jsonc, or else scene.jsonc; put the file in tests/\n",
             dir.path()
                 .canonicalize()
                 .unwrap()
@@ -51,7 +51,7 @@ fn a_test_belongs_to_the_nearest_project_above_it() {
     assert_eq!(
         run.stderr,
         format!(
-            "error[usage]: tests/proj/smoke.test is not in its project's tests/ folder\n  hint: its path is {}; its project is tests/proj, the nearest folder above it with scene.jsonc or parts/; put the file in tests/proj/tests/\n",
+            "error[usage]: tests/proj/smoke.test is not in its project's tests/ folder\n  hint: its path is {}; its project is tests/proj, the nearest folder above it with orbe.jsonc, or else scene.jsonc; put the file in tests/proj/tests/\n",
             inner.canonicalize().unwrap().join("smoke.test").display()
         )
     );
@@ -130,8 +130,8 @@ fn project_at(at: &std::path::Path) {
     live::common::copy_dir(dir.path(), at);
 }
 
-/// A test's project is the nearest folder on the named path that holds `scene.jsonc` or
-/// `parts/`, each followed as the system follows it, the way `orbe check` follows the folder
+/// A test's project is the nearest folder on the named path that holds `orbe.jsonc`, else
+/// the nearest that holds `scene.jsonc`, each followed as the system follows it, the way `orbe check` follows the folder
 /// of the scene it is named. So a project behind a link of the user's own, such as a home
 /// folder on another disk, a release a workspace links, a checkout opened through a link or a
 /// folder of the system's that is a link, runs by any path to it, whatever else the folders

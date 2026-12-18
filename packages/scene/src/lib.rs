@@ -1,8 +1,9 @@
 //! Reads a `scene.jsonc` and the part files it uses into the engine's netlist v1, or into
 //! the findings that stop it.
 //!
-//! A scene's folder is its project root. An id such as `led-5mm` reads `parts/led-5mm/` there,
-//! as the project left it. A child reads `<that part's folder>/parts/<id>/`. In a Block, a
+//! A project's root is the nearest folder above the scene that holds `orbe.jsonc`, or the
+//! scene's own folder when none does. An id such as `led-5mm` reads `parts/led-5mm/` there, as
+//! the project left it. A child reads `<that part's folder>/parts/<id>/`. In a Block, a
 //! folder that holds `block.jsonc`, an id reads the `parts/` beside `blocks/`, or the part
 //! folders handed in with the files. A `./` or `../` path reads a part of the user's own,
 //! relative to the file that names it.
@@ -10,6 +11,7 @@
 //! [`Files`] says where those files are read from.
 
 mod breadboard;
+mod built_in;
 mod buy;
 mod catalog;
 mod circuit;
@@ -38,6 +40,9 @@ mod units;
 use std::path::Path;
 
 pub use breadboard::{PlugPart, breadboard_line};
+pub use built_in::{
+    BUILT_IN, BuiltIn, give as give_built_in, has as has_built_in, needed as built_ins_needed,
+};
 pub use catalog::Version;
 pub use circuit::{
     Amount, EnginePart, FilePath, Instance, Layout, LayoutJoint, LayoutKeepout, LayoutMount,
@@ -63,7 +68,8 @@ pub use outline::{
 pub use params::on_step;
 pub use preview::OPEN as PREVIEW;
 pub use project::{
-    BLOCK, REGISTRY, hash_files, hex, is_project, is_registry_name, nesting, part_file, shell_word,
+    BLOCK, PROJECT_FILE, REGISTRY, hash_files, hex, is_registry_name, nesting, part_file,
+    project_root, scene_root, shell_word,
 };
 pub use published::is_published;
 pub use sheet::{

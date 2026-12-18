@@ -463,7 +463,7 @@ fn a_deleted_copy_is_only_part_missing() {
     assert_eq!(
         found[0].hint,
         format!(
-            "run `orbe add -C {} led-5mm`. a scene finds parts/ only in its own folder",
+            "run `orbe add -C {} led-5mm`. a scene finds parts/ only in its project's folder",
             project.path().display()
         )
     );

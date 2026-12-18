@@ -414,7 +414,7 @@ fn a_part_install_follows_an_at_redirect_and_writes_the_copy() {
     env.push(("XDG_CACHE_HOME", cache_home.as_str()));
     let (code, stdout, stderr) = run_env(dir.path(), &["add", "led-5mm"], &server.template(), &env);
     assert_eq!(code, 0, "{stdout}{stderr}");
-    assert_eq!(stdout, "wrote parts/led-5mm 0.3.4\n");
+    assert_eq!(stdout, "wrote parts/led-5mm 0.3.4\nwrote orbe.jsonc\n");
     assert!(dir.path().join("parts/led-5mm/part.jsonc").is_file());
     assert_eq!(
         server.redirect_count(),
@@ -1050,10 +1050,26 @@ fn fetched_files_match_the_registry_and_a_cached_copy_is_reused() {
     assert!(again[0].ends_with("/index.json"), "{again:?}");
     assert_parts_match(second.path(), registry);
 
-    let part_sha = file_sha(registry, "nano-board", "part.jsonc");
+    // `orbe part` reads the project's own copy, and fetches nothing.
     server.clear_paths();
     let (code, stdout, stderr) = run_env(
         second.path(),
+        &["part", "nano-board"],
+        &server.template(),
+        &env,
+    );
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(
+        stdout.starts_with("parts/nano-board: as published\n"),
+        "{stdout}"
+    );
+    assert_eq!(server.paths(), Vec::<String>::new());
+
+    let part_sha = file_sha(registry, "nano-board", "part.jsonc");
+    server.clear_paths();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let (code, stdout, stderr) = run_env(
+        elsewhere.path(),
         &["part", "nano-board"],
         &server.template(),
         &env,

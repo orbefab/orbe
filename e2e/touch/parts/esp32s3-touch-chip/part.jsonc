@@ -5,7 +5,6 @@
   "format": 2,
   "pins": { "VCC": [1], "GND": [2], "GPIO7": [3], "GPIO8": [4], "GPIO9": [5], "GPIO10": [6] },
   "params": {
-    "rom": { "file": "elf", "as": "blob", "default": "rom.elf", "sets": "/rom" },
     "partition_table": { "file": "bin", "as": "blob", "required": true, "sets": "/firmware/flash/0" },
     "app": { "file": "bin", "as": "blob", "required": true, "sets": "/firmware/flash/1" }
   },

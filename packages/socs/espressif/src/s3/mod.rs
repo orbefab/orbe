@@ -1796,7 +1796,7 @@ mod tests {
     fn an_empty_segment_at_the_end_of_sram_boots() {
         let rom = std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../parts/esp32s3-qfn56/esp32s3_rev0_rom.elf"
+            "/../../../packages/scene/rom/esp32s3_rev0_rom.elf"
         ))
         .unwrap();
         let mut flash = vec![0xff; 0x2000];

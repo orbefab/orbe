@@ -1,6 +1,8 @@
 // Runs each Block of a registry build in the package's worker.js, in a node worker thread, as a
-// page runs it: loaded and checked by the viewer's registry client, opened, played, pressed. Then
-// it times one simulated second of nano-button-led in a worker thread, ticking as fast as it can.
+// page runs it: loaded and checked by the viewer's registry client, opened, played, pressed. An
+// ESP32-S3 Block opens with the ROM the package ships beside worker.js, and closes with a reason
+// where the package lacks it. Then it times one simulated second of nano-button-led in a worker
+// thread, ticking as fast as it can.
 // Usage: node packages/wasm/tests/worker.mjs PKG_DIR REGISTRY_DIR
 import { copyFile, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -184,6 +186,45 @@ async function unloaded() {
 }
 
 /** Wall milliseconds for one simulated second of `id`, ticked as fast as the thread runs. */
+/** An ESP32-S3 Block reads the ROM beside worker.js, and a package without it says so. */
+async function esp32s3() {
+  const id = "devkitc-button-led";
+  const block = await loadBlock(index, id, readBytes);
+  const session = open(block);
+  try {
+    await session.until((m) => m.type === "scene", 30_000, "scene");
+    const first = await session.until((m) => m.type === "frame", 10_000, "first frame");
+    check(`${id}: opens with the ROM beside worker.js, the first frame t = 0, paused`, first.t_ps === 0 && first.state === "paused", first);
+    const played = await session.send({ cmd: "play" });
+    const later = await session.until((m) => m.type === "frame" && m.t_ps >= 10e9, 30_000, "frame at 10 ms");
+    check(`${id}: plays past 10 ms`, played.ok && played.state === "playing", later);
+  } catch (error) {
+    check(`${id}: ${error.message}`, false, session.seen.slice(-3));
+  } finally {
+    await session.close();
+  }
+
+  const dir = await mkdtemp(join(tmpdir(), "orbe-worker-"));
+  try {
+    for (const name of ["worker.js", "orbe_wasm.js", "orbe_wasm_bg.wasm"]) await copyFile(new URL(name, pkg), join(dir, name));
+    const bare = open(block, pathToFileURL(`${dir}/`));
+    try {
+      const closed = await bare.until((m) => m.type === "closed", 30_000, "closed");
+      check(
+        `${id}: a package without the ROM closes the Block and names the file`,
+        closed.reason.startsWith("the simulator did not find esp32s3_rev0_rom.elf beside it: "),
+        closed
+      );
+    } catch (error) {
+      check(`${id} with no ROM: ${error.message}`, false, bare.seen);
+    } finally {
+      await bare.close();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 async function speed(id) {
   const block = await loadBlock(index, id, readBytes);
   const code = `
@@ -289,6 +330,7 @@ await buttonLed("uno-button-led", "uno", "@uno.led_l");
 await fade();
 await refused();
 await unloaded();
+await esp32s3();
 await lightInWorker();
 await lightOnMainThread();
 await speed("nano-button-led");

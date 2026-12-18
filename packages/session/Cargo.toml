@@ -22,6 +22,7 @@ serde_json.workspace = true
 
 [dev-dependencies]
 orbe-engine = { workspace = true, features = ["test-live"] }
+orbe-scene = { workspace = true, features = ["rom"] }
 schemars.workspace = true
 tempfile.workspace = true
 

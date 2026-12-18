@@ -1,6 +1,6 @@
 ---
 name: orbe
-description: Simulates a maker project, its circuit and its microcontroller firmware, with the orbe CLI, before you buy or build. Use to build, run and test a hardware project without the hardware, or when a project has a scene.jsonc or tests/*.test files.
+description: Simulates a maker project, its circuit and its microcontroller firmware, with the orbe CLI, before you buy or build. Use to build, run and test a hardware project without the hardware, or when a project has an orbe.jsonc, a scene.jsonc or tests/*.test files.
 ---
 
 # orbe

@@ -378,19 +378,31 @@ fn a_block_installs_alone() {
         "{}",
         mixed.stderr
     );
-    let versioned = orbe(project.path(), &["add", "nano-button-led@0.1.3"]);
+    let text =
+        fs::read_to_string(common::repo().join("blocks/nano-button-led/block.jsonc")).unwrap();
+    let version = text
+        .split("\"version\": \"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap();
+    let pinned = format!("nano-button-led@{version}");
+    let versioned = orbe(project.path(), &["add", &pinned]);
     assert_eq!(
         versioned.code, 2,
         "{}{}",
         versioned.stdout, versioned.stderr
     );
     assert!(
-        versioned.stderr.contains("names a version"),
+        versioned
+            .stderr
+            .contains("is a Block, and `orbe add` installs a Block at its newest version"),
         "{}",
         versioned.stderr
     );
     assert!(
-        versioned.stderr.contains("hint: nano-button-led\n"),
+        versioned
+            .stderr
+            .contains("hint: orbe add nano-button-led\n"),
         "{}",
         versioned.stderr
     );

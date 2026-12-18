@@ -1537,6 +1537,17 @@ impl<'p> Circuit<'p> {
                     let mac = crate::params::mac_text(crate::params::derived_mac(&path));
                     object.insert("mac".into(), Value::String(mac));
                 }
+                // A file orbe carries, such as the ROM, where the part sets none. Without its
+                // bytes the engine names the missing blob.
+                if let Some(entry) = crate::built_in::for_chip(&body.kind, &object) {
+                    if let Some(bytes) = crate::built_in::bytes(entry) {
+                        self.blobs.add(bytes);
+                    }
+                    object.insert(
+                        entry.field.into(),
+                        serde_json::json!({ "sha256": entry.sha256, "bytes": entry.bytes }),
+                    );
+                }
                 let mut object = Value::Object(object);
                 whole_numbers(&mut object);
                 drop_sources(&mut object);

@@ -2986,3 +2986,129 @@ fn a_step_until_over_the_wall_time_budget_reports_unmet_and_continues() {
         .orbe(dir.path(), &[&["close"][..], &session].concat())
         .ok();
 }
+
+/// Two scenes in one project keep separate sessions. The project's `scene.jsonc` opens in the
+/// project's session, another scene in one of its own, and a command with no `--session`
+/// reaches the one opened last while it runs. Each closes by its own name.
+#[test]
+fn two_scenes_in_one_project_keep_separate_sessions() {
+    let dir = project("open\n");
+    fs::copy(dir.path().join("scene.jsonc"), dir.path().join("dim.jsonc")).unwrap();
+    let runtime = Runtime::new();
+    runtime.orbe(dir.path(), &["open", "scene.jsonc"]).ok();
+    let opened = runtime.orbe(dir.path(), &["open", "dim.jsonc"]).ok();
+    let names: Vec<&str> = opened.stdout.split('`').skip(1).step_by(2).collect();
+    let (own, project) = (names[0], names[1]);
+    assert!(
+        opened.stdout.lines().nth(1).unwrap().starts_with(&format!(
+            "this scene has its own session, `{own}`, beside `{project}`; commands here reach `{own}`"
+        )),
+        "{}",
+        opened.stdout
+    );
+    assert!(own.contains("-dim-"), "{own}");
+    assert_eq!(runtime.daemons().len(), 2);
+
+    runtime.orbe(dir.path(), &["step", "10ms"]).ok();
+    let last = runtime
+        .orbe(dir.path(), &["snapshot", "--json"])
+        .ok()
+        .json();
+    assert_eq!(
+        (&last["session"], &last["t_ms"]),
+        (&own.into(), &10.0.into())
+    );
+    let first = runtime
+        .orbe(dir.path(), &["snapshot", "--json", "--session", project])
+        .ok()
+        .json();
+    assert_eq!(first["t_ms"], 0.0);
+
+    // Opening the project's scene again makes its session the one commands reach.
+    runtime.orbe(dir.path(), &["open"]).ok();
+    let now = runtime
+        .orbe(dir.path(), &["snapshot", "--json"])
+        .ok()
+        .json();
+    assert_eq!(now["session"], project);
+
+    runtime.orbe(dir.path(), &["close", "--session", own]).ok();
+    runtime
+        .orbe(dir.path(), &["close", "--session", project])
+        .ok();
+    wait_until("both processes end", || runtime.daemons().is_empty());
+}
+
+/// A project nested in another, with an `orbe.jsonc` of its own, is a project apart:
+/// `close --all` in the outer one leaves the inner one's session open and names it.
+#[test]
+fn close_all_leaves_a_nested_projects_session_open() {
+    let outer = project("open\n");
+    let inner = project("open\n");
+    let child = outer.path().join("child");
+    common::copy_dir(inner.path(), &child);
+    for dir in [outer.path(), child.as_path()] {
+        fs::write(dir.join("orbe.jsonc"), "{ \"format\": 1 }\n").unwrap();
+    }
+    let runtime = Runtime::new();
+    runtime.orbe(outer.path(), &["open"]).ok();
+    runtime.orbe(&child, &["open"]).ok();
+    let run = runtime.orbe(outer.path(), &["close", "--all"]).ok();
+    let lines: Vec<&str> = run.stdout.lines().collect();
+    assert_eq!(lines.len(), 2, "{}", run.stdout);
+    assert!(
+        lines[1].starts_with("still open in other projects: child-"),
+        "{}",
+        run.stdout
+    );
+    runtime.orbe(&child, &["snapshot"]).ok();
+    runtime.orbe(&child, &["close"]).ok();
+    wait_until("both processes end", || runtime.daemons().is_empty());
+}
+
+/// Each scene that opens beside another session of its project names the others, whichever
+/// scene opened first.
+#[test]
+fn a_scene_that_opens_beside_others_names_them() {
+    let dir = project("open\n");
+    for name in ["a.jsonc", "b.jsonc"] {
+        fs::copy(dir.path().join("scene.jsonc"), dir.path().join(name)).unwrap();
+    }
+    let runtime = Runtime::new();
+    let first = runtime.orbe(dir.path(), &["open", "a.jsonc"]).ok();
+    assert_eq!(first.stdout.lines().count(), 1, "{}", first.stdout);
+    let a = runtime
+        .orbe(dir.path(), &["snapshot", "--json"])
+        .ok()
+        .json()["session"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let second = runtime.orbe(dir.path(), &["open", "b.jsonc"]).ok();
+    let note = second.stdout.lines().nth(1).unwrap_or_default().to_string();
+    let b = note.split('`').nth(1).unwrap().to_string();
+    assert_eq!(
+        note,
+        format!(
+            "this scene has its own session, `{b}`, beside `{a}`; commands here reach `{b}` until another scene opens, and `--session {a}` reaches the other"
+        )
+    );
+
+    let third = runtime.orbe(dir.path(), &["open"]).ok();
+    let note = third.stdout.lines().nth(1).unwrap_or_default().to_string();
+    let project = note.split('`').nth(1).unwrap().to_string();
+    let mut beside = [a.clone(), b.clone()];
+    beside.sort();
+    assert_eq!(
+        note,
+        format!(
+            "this scene opens in the project's session, `{project}`, beside `{}` and `{}`; commands here reach `{project}` until another scene opens, and `--session <name>` reaches another",
+            beside[0], beside[1]
+        )
+    );
+    for name in [&a, &b, &project] {
+        runtime.orbe(dir.path(), &["close", "--session", name]).ok();
+    }
+    wait_until("every process ends", || runtime.daemons().is_empty());
+}

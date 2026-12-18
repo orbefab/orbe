@@ -34,6 +34,31 @@ impl Block {
             None => self.own.push((path.to_string(), bytes)),
         }
     }
+
+    /// The name of each file orbe carries that this Block's parts need and the Worker has not
+    /// yet handed to `giveBuiltIn`, such as `esp32s3_rev0_rom.elf`. The package ships each one
+    /// beside `worker.js`.
+    #[wasm_bindgen(js_name = builtInsNeeded)]
+    pub fn built_ins_needed(&self) -> Vec<String> {
+        let texts = self
+            .own
+            .iter()
+            .chain(&self.parts)
+            .filter(|(path, _)| path == "part.jsonc" || path.ends_with("/part.jsonc"))
+            .filter_map(|(_, bytes)| std::str::from_utf8(bytes).ok());
+        orbe_scene::built_ins_needed(texts)
+            .into_iter()
+            .filter(|file| !orbe_scene::has_built_in(file))
+            .map(str::to_string)
+            .collect()
+    }
+}
+
+/// Hands this module a file orbe carries, by the name `Block.builtInsNeeded` gave. Throws when
+/// the bytes are not that file.
+#[wasm_bindgen(js_name = giveBuiltIn)]
+pub fn give_built_in(file: &str, bytes: &[u8]) -> Result<(), JsError> {
+    orbe_scene::give_built_in(file, bytes).map_err(|text| JsError::new(&text))
 }
 
 /// A Block's live session, and the messages it has for its viewer.

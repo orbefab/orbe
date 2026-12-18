@@ -1,5 +1,6 @@
-//! Finding and reading every part file a scene uses. A project reads `parts/<id>/` for an id
-//! the scene names. A child is read from `<that part's folder>/parts/<id>/` when that file is
+//! Finding and reading every part file a scene uses. The project root is the nearest folder
+//! above the scene that holds `orbe.jsonc`, or the scene's own folder when none does. A project
+//! reads `parts/<id>/` in its root for an id the scene names. A child is read from `<that part's folder>/parts/<id>/` when that file is
 //! there, and otherwise from the project's `parts/<id>/`. A Block, a folder that holds
 //! `block.jsonc`, reads every id from the part folders handed in with the files, or from the
 //! `parts/` beside `blocks/` when it sits in a registry's folder.
@@ -96,11 +97,27 @@ fn block_parts(files: &Files, root: &Path) -> Option<PathBuf> {
     (source && !matches!(files.reach_inside(&parts, registry), Ok(None))).then_some(parts)
 }
 
-/// Whether `dir` is a project, one that holds `scene.jsonc` or a `parts/` folder, each found
-/// inside `dir`, so one that is a link out of it does not count, whatever it leads to.
-pub fn is_project(files: &Files, dir: &Path) -> bool {
-    files.kind_inside(&dir.join("scene.jsonc"), dir) == Some(Kind::File)
-        || files.kind_inside(&dir.join("parts"), dir) == Some(Kind::Dir)
+/// The file that marks a project's root. `orbe add` writes it in the folder it runs in when
+/// no folder above holds one.
+pub const PROJECT_FILE: &str = "orbe.jsonc";
+
+/// The project root above `dir`: the nearest folder, `dir` first, that holds `orbe.jsonc`.
+/// `None` when no folder above holds one. The folders above a project are trusted as named,
+/// as [`Files`] says, so the lookup follows them as the system does.
+pub fn project_root(files: &Files, dir: &Path) -> Option<PathBuf> {
+    dir.ancestors()
+        .find(|above| files.is_file(&above.join(PROJECT_FILE)))
+        .map(Path::to_path_buf)
+}
+
+/// The project root of a scene in the folder `dir`: `dir` for a Block, a folder that holds
+/// `block.jsonc`, which is its own project. Otherwise the nearest folder above that holds
+/// `orbe.jsonc`, or `dir` itself when none does.
+pub fn scene_root(files: &Files, dir: &Path) -> PathBuf {
+    if files.is_file(&dir.join(BLOCK)) {
+        return dir.to_path_buf();
+    }
+    project_root(files, dir).unwrap_or_else(|| dir.to_path_buf())
 }
 
 /// The file `rel` of part `id` as the project in `root` reads it. A project reads
@@ -345,7 +362,7 @@ impl<'a> Loader<'a> {
         let hint_at = hint_dir(scene_path);
         let add = add_command(hint_at.as_deref());
         let scene_path = in_real_folder(files, scene_path);
-        let root = scene_path.parent().unwrap_or(Path::new(".")).to_path_buf();
+        let root = scene_root(files, scene_path.parent().unwrap_or(Path::new(".")));
         Loader {
             files,
             store: Store::of(files, &root),
@@ -1083,11 +1100,11 @@ fn gap_text(
 }
 
 /// `run \`orbe add …\``. When that command names another folder, say why: a scene
-/// reads `parts/` only from its own folder.
+/// reads `parts/` only from its project's folder.
 fn run_hint(command: &str) -> String {
     let run = format!("run `{command}`");
     if command.contains(" -C ") {
-        format!("{run}. a scene finds parts/ only in its own folder")
+        format!("{run}. a scene finds parts/ only in its project's folder")
     } else {
         run
     }

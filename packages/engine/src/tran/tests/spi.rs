@@ -718,7 +718,7 @@ fn the_s3_reads_the_bytes_the_target_answers_into_spi_w0() {
 #[test]
 fn stock_arduino_hspi_reads_distinct_targets_on_spi2_and_spi3() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let rom = std::fs::read(root.join("parts/esp32s3-qfn56/esp32s3_rev0_rom.elf")).unwrap();
+    let rom = std::fs::read(root.join("packages/scene/rom/esp32s3_rev0_rom.elf")).unwrap();
     let fixture = root.join("packages/scene/tests/fixtures/esp32s3-stock-hspi");
     let partitions = std::fs::read(fixture.join("partitions.bin")).unwrap();
     let app = std::fs::read(fixture.join("app.bin")).unwrap();

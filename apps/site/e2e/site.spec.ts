@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -774,8 +775,12 @@ test("a released part's ratings link its own datasheet", async ({ page, host }) 
 
 /** What `orbe part <id>` prints for each param, and after each rating's value, from the registry
  * the site serves, with no backticks. */
+// `orbe part` reads a `parts/` copy beside it first, and the repo's own would be read in REPO,
+// so it runs where there is none and prints the registry's card, as the site does.
+const AWAY = mkdtempSync(join(tmpdir(), "orbe-site-part-"));
+
 function partLines(id: string): { params: [string, string][]; notes: [string, string][] } {
-  const text = execFileSync(process.env.ORBE ?? "", ["part", id], { cwd: REPO, encoding: "utf8" }).replaceAll("`", "");
+  const text = execFileSync(process.env.ORBE ?? "", ["part", id], { cwd: AWAY, encoding: "utf8" }).replaceAll("`", "");
   const block = (head: string) => text.split(`\n${head}\n`)[1]?.split("\n\n")[0]?.split("\n") ?? [];
   const params = block("params")
     .filter((line) => line !== "  none")

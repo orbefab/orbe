@@ -23,6 +23,7 @@ unicode-general-category.workspace = true
 
 [dev-dependencies]
 jsonschema.workspace = true
+orbe-scene = { workspace = true, features = ["schema", "rom"] }
 orbe-session.workspace = true
 tempfile.workspace = true
 
