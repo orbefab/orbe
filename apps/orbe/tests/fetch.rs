@@ -534,6 +534,129 @@ fn orbe_part_on_a_part_for_a_newer_orbe_says_it_needs_one() {
     );
 }
 
+/// An orbe version newer than this one.
+fn newer_orbe() -> String {
+    let (major, rest) = env!("CARGO_PKG_VERSION").split_once('.').unwrap();
+    let (minor, patch) = rest.split_once('.').unwrap();
+    format!("{major}.{minor}.{}", patch.parse::<u64>().unwrap() + 1)
+}
+
+/// A copy of the built index in which each row `pick` takes names a newer orbe. Only the index
+/// is copied, so a command that fetches a record fails.
+fn index_for_newer(pick: impl Fn(&Value) -> bool) -> tempfile::TempDir {
+    let src = registry_env::dir();
+    let dir = tempfile::tempdir().unwrap();
+    let mut index: Value =
+        serde_json::from_slice(&fs::read(src.join("index.json")).unwrap()).unwrap();
+    let newer = newer_orbe();
+    for row in index["items"].as_array_mut().unwrap() {
+        if pick(row) {
+            row["orbe"] = json!(newer);
+        }
+    }
+    fs::write(
+        dir.path().join("index.json"),
+        serde_json::to_vec_pretty(&index).unwrap(),
+    )
+    .unwrap();
+    dir
+}
+
+const UPDATE_HINT: &str = "  hint: curl -fsSL https://orbefab.com/orbe/install.sh | sh\n";
+
+/// A catalog only a newer orbe reads is not an empty one. Each listing says how many items need
+/// a newer orbe and how to get it, and `orbe part` on a segment of such an id says the same.
+#[test]
+fn listings_of_a_catalog_only_a_newer_orbe_reads_say_to_update() {
+    let dir = index_for_newer(|_| true);
+    let registry = file_template(dir.path());
+    let project = tempfile::tempdir().unwrap();
+    let ok = |args: &[&str]| {
+        let (code, stdout, stderr) = run(project.path(), args, &registry);
+        assert_eq!(code, 0, "{args:?}: {stdout}{stderr}");
+        assert!(stderr.is_empty(), "{args:?}: {stderr}");
+        stdout
+    };
+
+    let text = ok(&["search"]);
+    assert_eq!(text.lines().count(), 2, "{text}");
+    assert!(
+        text.contains(" parts and Blocks need a newer orbe\n"),
+        "{text}"
+    );
+    assert!(text.ends_with(UPDATE_HINT), "{text}");
+    assert!(!text.contains("blocks\n"), "{text}");
+
+    let text = ok(&["search", "led"]);
+    assert!(!text.contains("no parts match"), "{text}");
+    assert!(
+        text.contains(" parts and Blocks that match need a newer orbe\n"),
+        "{text}"
+    );
+    assert!(text.ends_with(UPDATE_HINT), "{text}");
+
+    let text = ok(&["blocks"]);
+    assert!(text.contains(" Blocks need a newer orbe\n"), "{text}");
+    assert!(text.ends_with(UPDATE_HINT), "{text}");
+
+    for args in [
+        &["search", "--json"][..],
+        &["search", "--json", "led"],
+        &["blocks", "--json"],
+    ] {
+        let json: Value = serde_json::from_str(&ok(args)).unwrap();
+        let newer = &json["data"]["needs_newer_orbe"];
+        assert!(newer["count"].as_u64().unwrap() > 0, "{args:?}: {json}");
+        assert_eq!(
+            newer["hint"], "curl -fsSL https://orbefab.com/orbe/install.sh | sh",
+            "{args:?}: {json}"
+        );
+    }
+
+    let (code, stdout, stderr) = run(project.path(), &["part", "5mm"], &registry);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(stderr.starts_with("error[part_format]:"), "{stderr}");
+    assert!(stderr.contains("need"), "{stderr}");
+    assert!(stderr.contains("a newer orbe"), "{stderr}");
+    assert!(stderr.ends_with(UPDATE_HINT), "{stderr}");
+}
+
+/// A listing keeps every item this orbe reads and counts the ones it leaves out.
+#[test]
+fn a_listing_keeps_what_this_orbe_reads_and_counts_the_rest() {
+    let dir = index_for_newer(|row| row["name"] == "led-5mm");
+    let registry = file_template(dir.path());
+    let project = tempfile::tempdir().unwrap();
+    let (code, stdout, stderr) = run(project.path(), &["search", "led"], &registry);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stdout.contains("  led-3mm  "), "{stdout}");
+    assert!(!stdout.contains("  led-5mm  "), "{stdout}");
+    assert!(
+        stdout.contains("\n1 more part or Block that matches needs a newer orbe\n"),
+        "{stdout}"
+    );
+    assert!(stdout.ends_with(UPDATE_HINT), "{stdout}");
+
+    let (code, stdout, stderr) = run(project.path(), &["search", "--json"], &registry);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    let json: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(json["data"]["needs_newer_orbe"]["count"], 1, "{json}");
+    assert!(
+        json["data"]["groups"].as_array().unwrap().len() > 1,
+        "{json}"
+    );
+
+    // Blocks all read, so the Block list says nothing more.
+    let (code, stdout, stderr) = run(project.path(), &["blocks", "--json"], &registry);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    let json: Value = serde_json::from_str(&stdout).unwrap();
+    assert!(json["data"].get("needs_newer_orbe").is_none(), "{json}");
+    assert!(
+        !json["data"]["blocks"].as_array().unwrap().is_empty(),
+        "{json}"
+    );
+}
+
 #[test]
 fn a_part_named_for_a_newer_orbe_is_not_written() {
     let (major, rest) = env!("CARGO_PKG_VERSION").split_once('.').unwrap();
