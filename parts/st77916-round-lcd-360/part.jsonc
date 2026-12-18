@@ -38,9 +38,9 @@
       "RST": "RESET", "TE": "TE", "BLK": "LEDK",
     },
     "output": {
-      "high_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "a linear stage from VCI, its drop folded into its resistance" } } },
+      "high_drop": { "value": 0.0, "unit": "V", "source": { "estimate": { "note": "No ST77916 sheet was in hand. A linear stage from VCI, its drop folded into its resistance; only TE drives, and it stays low" } } },
       "high_resistance": { "value": 25.0, "unit": "ohm", "source": { "estimate": { "note": "No ST77916 sheet was in hand. 25 ohm is the value of the engine's ST77916 examples; only TE drives, and it stays low" } } },
-      "low_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "a linear stage into GND, its drop folded into its resistance" } } },
+      "low_drop": { "value": 0.0, "unit": "V", "source": { "estimate": { "note": "No ST77916 sheet was in hand. A linear stage into GND, its drop folded into its resistance; only TE drives, and it stays low" } } },
       "low_resistance": { "value": 25.0, "unit": "ohm", "source": { "estimate": { "note": "No ST77916 sheet was in hand. 25 ohm is the value of the engine's ST77916 examples; only TE drives, and it stays low" } } },
     },
     "input_threshold": {
