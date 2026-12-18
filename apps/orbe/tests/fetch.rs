@@ -135,6 +135,7 @@ impl Server {
             Mode::Status(code) => code.to_string(),
             Mode::RedirectAt => "redirect".to_string(),
             Mode::Observe => "observe".to_string(),
+            Mode::Gzip => "gzip".to_string(),
         };
         let child = Command::new("python3")
             .arg(&script)
@@ -228,9 +229,13 @@ enum Mode {
     RedirectAt,
     /// Serve the registry. Each path is logged, and overlapping requests are counted.
     Observe,
+    /// Serve the registry gzipped to a request that asks for gzip. Each path is logged with the
+    /// request's `Accept-Encoding`.
+    Gzip,
 }
 
 const SERVE_PY: &str = r#"
+import gzip
 import os
 import socketserver
 import ssl
@@ -264,6 +269,9 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if mode == "observe":
             self.observe(path)
+            return
+        if mode == "gzip":
+            self.gzipped(path)
             return
         if mode != "redirect":
             self.send_response(int(mode))
@@ -336,6 +344,27 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             with lock:
                 inflight -= 1
+
+    def gzipped(self, path):
+        accept = self.headers.get("Accept-Encoding", "")
+        with open(count_file, "a", encoding="utf-8") as handle:
+            handle.write(path + " " + accept + "\n")
+        rel = unquote(path).lstrip("/")
+        try:
+            with open(os.path.join(root, rel), "rb") as handle:
+                body = handle.read()
+        except OSError:
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self.send_response(200)
+        if "gzip" in accept:
+            body = gzip.compress(body, mtime=0)
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def serve_file(self, path):
         decoded = unquote(path)
@@ -506,7 +535,7 @@ fn orbe_part_on_a_part_for_a_newer_orbe_says_it_needs_one() {
 }
 
 #[test]
-fn a_format_5_part_named_for_a_newer_orbe_is_not_written() {
+fn a_part_named_for_a_newer_orbe_is_not_written() {
     let (major, rest) = env!("CARGO_PKG_VERSION").split_once('.').unwrap();
     let (minor, patch) = rest.split_once('.').unwrap();
     let newer = format!("{major}.{minor}.{}", patch.parse::<u64>().unwrap() + 1);
@@ -825,6 +854,27 @@ fn a_part_can_hold_two_versions_of_one_grandchild() {
         ),
         "9.0.0"
     );
+}
+
+/// `orbe search` asks for the index compressed, as the site serves it, and reads it decoded.
+#[test]
+fn search_asks_for_the_index_compressed_and_reads_it() {
+    let server = Server::bind(registry_env::dir().to_path_buf(), Mode::Gzip);
+    let trust = server.trust();
+    let env: Vec<(&str, &str)> = trust
+        .iter()
+        .map(|(key, value)| (*key, value.as_str()))
+        .collect();
+    let dir = tempfile::tempdir().unwrap();
+    let (code, stdout, stderr) = run_env(dir.path(), &["search", "led"], &server.template(), &env);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stdout.contains("led-5mm"), "{stdout}");
+    let paths = server.paths();
+    let index = paths
+        .iter()
+        .find(|line| line.starts_with("/index.json "))
+        .unwrap_or_else(|| panic!("no index request: {paths:?}"));
+    assert!(index.contains("gzip"), "{index}");
 }
 
 #[test]

@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Builds the site into apps/site/dist from this commit. scripts/registry.sh writes the registry
-# from release tags v0.2.0 and later, scripts/wasm.sh builds orbe-wasm, and the AVR runtime's
-# source archive comes from the blob cache. All three go to .scratch/site, and `vite build` in
-# apps/site renders every page from them. Needs what scripts/wasm.sh needs, Node 24, pnpm and
+# the next release would serve, this commit's parts and Blocks on the records the site stores,
+# scripts/wasm.sh builds orbe-wasm, and the AVR runtime's source archive comes from the blob
+# cache. All three go to .scratch/site, and `vite build` in apps/site renders every page from
+# them. ORBE_SITE_CATALOG names a registry folder to render instead, as the Site workflow does
+# with the catalog it deploys. Needs what scripts/wasm.sh needs, Node 24, pnpm and
 # cargo. It installs nothing. ORBE_SITE_INSTALL=1 shows install lines, once the repo and the
 # binaries are public, and copies scripts/install.sh to /orbe/install.sh. The footer links the
 # repo either way. The build writes apps/site/.wrangler/deploy/config.json, which points
@@ -59,7 +61,15 @@ target=$(cargo metadata --format-version 1 --no-deps |
 rm -rf "$scratch/registry" "$scratch/sources"
 mkdir -p "$scratch/sources"
 cp "$blob" "$scratch/sources/${runtime_url##*/}"
-scripts/registry.sh "$target/debug/orbe" "$scratch/registry"
+if [[ -n ${ORBE_SITE_CATALOG:-} ]]; then
+  if [[ ! -f $ORBE_SITE_CATALOG/index.json ]]; then
+    echo "scripts/site.sh: ORBE_SITE_CATALOG=$ORBE_SITE_CATALOG holds no index.json" >&2
+    exit 1
+  fi
+  cp -R "$ORBE_SITE_CATALOG" "$scratch/registry"
+else
+  scripts/registry.sh "$target/debug/orbe" "$scratch/registry"
+fi
 scripts/wasm.sh "$scratch/wasm"
 pnpm --filter @orbe/site build
 pointer=apps/site/.wrangler/deploy/config.json

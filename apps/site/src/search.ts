@@ -1,5 +1,5 @@
-// `orbe search`'s rule, from `search` in packages/scene/src/summary.rs. scripts/check-site.sh
-// compares the two on the same queries.
+// `orbe search`'s rule, from `search_index` in apps/orbe/src/registry_client.rs. The site's
+// Playwright suite, which scripts/check-site.sh runs, compares the two on the same queries.
 
 /** The fields `orbe search` reads of a part. */
 export interface Searchable {

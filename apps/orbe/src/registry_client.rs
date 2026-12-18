@@ -2648,6 +2648,9 @@ fn fetch_https(url: &str, size: u64, parallel: usize) -> Result<Got, Fail> {
         "--silent",
         "--show-error",
         "--fail",
+        // Asks for gzip or another encoding curl reads, and hands back the bytes decoded, so
+        // `size` bounds what orbe reads.
+        "--compressed",
         "--location",
         "--proto",
         "=https",

@@ -3,9 +3,8 @@
 // about a second in. They are kept in apps/site/pictures with manifest.json, which keys each
 // picture to what it was drawn from (build/pictures.ts says how).
 //
-// Run it after scripts/site.sh, whenever a release tag adds a part or a Block, changes a part's
-// model, or changes a Block's scene, its firmware or a part it runs, which is when
-// `scripts/check-site.sh` says a picture is missing or stale:
+// The release runs it on main before the tag, after scripts/site.sh, so the pictures match the
+// registry that release serves. `check` says when a picture is missing or stale:
 //
 //   scripts/site.sh
 //   pnpm --filter @orbe/site pictures            # draws each missing or stale picture
@@ -17,7 +16,8 @@
 // Block page plays, at real speed or slower, and its picture is the first frame at or past its
 // moment. A Block that has not reached it within BLOCK_LIMIT_MS of wall time fails the run. On an
 // unchanged catalog it draws nothing and changes no file.
-// `check` changes nothing and exits 1 while a picture is missing or stale; check-site.sh runs it.
+// `check` changes nothing and exits 1 while a picture is missing or stale. The release runs it
+// before the tag, and the Site workflow runs it on the catalog it deploys.
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readCatalog } from "../build/catalog.ts";
