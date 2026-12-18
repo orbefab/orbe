@@ -103,7 +103,7 @@ orbe runs on Linux x86_64 and arm64 and on macOS arm64. Windows is not supported
 
 ## Parts (Nov 4 2026)
 - A part is one real physical object, defined in one file, `part.jsonc`. Every field is optional except `format`. A part may have an engine model, children (`parts`, `wires`, `layout`), both or neither.
-- `format` names the shape of the file and changes only when that shape changes. Publishing works out from the keys, kinds, units and format a part uses which orbe it needs, and the record's index row names it. An older orbe picks the newest version it can read, or says to update orbe. [Part formats](registry.md#part-formats) lists the shapes, generated from the code.
+- `format` names the shape of the file and changes only when that shape changes. A new part, or a new version of one, needs the orbe of the release that publishes it, and the record's index row names it. A published record keeps the orbe it was published with. So a record never names an older orbe than it needs, and an orbe one release behind is told to update for each part and Block the newer release first publishes, even one it could read. An older orbe picks the newest version it can read, or says to update orbe. [Part formats](registry.md#part-formats) lists the shapes, generated from the code.
 - A part with no model that only joins the wires that reach its pins, such as a pin header, says so with `"joins_only": true`. `orbe lint` then asks it for no model.
 - `registry.jsonc`'s `unlisted` names the parts `orbe search` and the site's parts list leave out. A part file's `listed` field is ignored, so hiding a part changes neither its record nor its format.
 - A scene is not a part. We ship parts only.

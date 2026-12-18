@@ -465,9 +465,10 @@ pub struct Row {
     #[schemars(pattern(pattern::SHA256))]
     pub sha256: String,
     pub bytes: u64,
-    /// The lowest orbe that reads this record, such as `0.2.0`. Absent when the registry was
-    /// built from a working tree: every orbe may try the record, and the part reader still
-    /// refuses a format it does not know. A registry built from release tags sets it.
+    /// The orbe this record needs, such as `0.2.0`: the release that published it, or a newer
+    /// one a record it depends on needs. Absent when the registry was built from a working
+    /// tree: every orbe may try the record, and the part reader still refuses a format it does
+    /// not know. A release sets it when it publishes its catalog.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     #[schemars(with = "String", pattern(pattern::VERSION))]
     pub orbe: Option<String>,

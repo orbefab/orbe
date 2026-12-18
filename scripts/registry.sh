@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds the registry the next release serves: the working tree's parts and Blocks published
 # onto the registry the site stores. A stored record at id@version keeps its bytes and its
-# `orbe`. A new record's `orbe` is worked out from the kinds, keys, units and format it uses,
-# as docs/registry.md#versions says. The run fails when the working tree changes a part or
+# `orbe`. A new record needs the release, or the newer `orbe` of a record it depends on, as
+# docs/registry.md#versions says. The run fails when the working tree changes a part or
 # Block at a version the site stores, since the site keeps serving the stored bytes.
 #
 # The stored registry is the catalog.tar.gz of the newest published release, fetched from

@@ -126,7 +126,7 @@ gh release download vX.Y.Z --dir .scratch/release-mac \
 gh attestation verify .scratch/release-mac/orbe-X.Y.Z-aarch64-apple-darwin.tar.gz --repo orbefab/orbe
 ```
 
-10. Write the draft notes for someone installing this release, check each line against the code or a skill, and leave unwired work out. Keep the release a draft, with the title `orbe X.Y.Z`.
+10. Write the draft notes for someone installing this release, check each line against the code or a skill, and leave unwired work out. Each part and Block version this release first publishes needs this orbe, so say that an older orbe is told to update for those. Keep the release a draft, with the title `orbe X.Y.Z`.
 
 ```sh
 gh release edit vX.Y.Z --draft=true --title "orbe X.Y.Z" --notes-file RELEASE_NOTES.md

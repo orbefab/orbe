@@ -25,8 +25,8 @@ const SCENE_KEYS: &[&str] = &[
 /// value here names the same one. Before a format named shape only, a format rose with each new
 /// key, so files from then carry any of these numbers, and this binary reads them alike. A
 /// format rises only for a change of shape an older orbe cannot skip, such as a key whose type
-/// changes. A new engine kind, key or unit keeps it, and publishing works out which orbe a
-/// record needs from what the file uses.
+/// changes. A new engine kind, key or unit keeps it, and a record needs the orbe of the release
+/// that publishes it.
 pub const PART_FORMATS: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
 /// Scene `format` values this binary reads, each the same shape, as with [`PART_FORMATS`].
 pub const SCENE_FORMATS: &[u32] = &[1, 2, 3, 4];
@@ -48,7 +48,7 @@ Before a format named shape only, it rose with each new key, so files from then 
 A new part file says {part}, and a new scene says {scene}.\n\n\
 A format rises only when a file's shape changes in a way an older orbe cannot skip, such as a key whose type changes or an object built another way. \
 A new engine kind, key or unit keeps the format. \
-Publishing works out which orbe a record needs from the kinds, keys and units it uses, as [Versions](#versions) says.\n"
+A record needs the orbe of the release that publishes it, as [Versions](#versions) says.\n"
     )
 }
 
