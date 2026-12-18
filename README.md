@@ -8,7 +8,7 @@ It runs the Arduino Nano, the Arduino Uno, the ESP32-S3 DevKitC-1 and the Guitio
 
 The ESP32-S3 joins Wi-Fi on a network the scene describes: an access point, DHCP, DNS, SNTP time, HTTP and HTTPS servers, and an MQTT broker. `orbe add devkitc-wifi-mqtt-relay` switches a relay from MQTT, and `orbe skills get wifi` says how.
 
-A DC motor runs on full physics, with its winding, back-EMF, inertia and friction. `orbe add nano-dc-motor-mosfet` sets a motor's speed by PWM through a MOSFET, and reads its inrush, its flyback and its rpm.
+A DC motor's winding, back-EMF, inertia and friction are solved with the circuit. `orbe add nano-dc-motor-mosfet` sets a motor's speed by PWM through a MOSFET, and reads its inrush, its flyback and its rpm.
 
 A 1.3 inch ST7789 colour TFT takes the stock Adafruit ST7789 library on hardware SPI. `orbe add nano-lcd-st7789` draws coloured squares and a word on it from a Nano, and `orbe add devkitc-lcd-st7789` does the same from a DevKitC-1.
 
@@ -23,6 +23,8 @@ curl -fsSL https://orbefab.com/orbe/install.sh | sh
 ```
 
 It installs `orbe` with the 3D viewer into `~/.local/bin`, on Linux x86_64 and arm64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12 and later) and macOS arm64. `orbe add`, `orbe search` and `orbe part` need curl.
+
+orbe counts installs anonymously, with no ID and no IP, on the requests it already makes to the registry. `DO_NOT_TRACK=1` or `ORBE_NO_COUNT=1` turns it off, and [Privacy](https://orbefab.com/orbe/#privacy) lists every value it sends.
 
 ## Try it
 

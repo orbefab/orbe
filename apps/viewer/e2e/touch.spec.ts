@@ -82,9 +82,9 @@ test.describe("touch", () => {
         if (message.cmd === "press" || message.cmd === "release") sent.push(message);
       });
       socket.on("framereceived", ({ payload }) => {
-        const message = JSON.parse(String(payload)) as { type?: string; id?: number; reply?: { data?: { landed_ps?: number } } };
-        const at = message.reply?.data?.landed_ps;
-        if (message.type === "reply" && typeof message.id === "number" && typeof at === "number") landed.set(message.id, at);
+        const message = JSON.parse(String(payload)) as { type?: string; id?: number; reply?: { data?: { landed_ms?: number } } };
+        const at = message.reply?.data?.landed_ms;
+        if (message.type === "reply" && typeof message.id === "number" && typeof at === "number") landed.set(message.id, Math.round(at * 1e9));
       });
     });
   });

@@ -1,4 +1,5 @@
 {
+  "breadboard": "plugs into a breadboard: name one pin's hole with on, such as \"on\": { \"A2\": \"bb.c21\" }, and orbe seats the other leads",
   "categories": [
     "board",
     "microcontroller",
@@ -7,6 +8,354 @@
     "usb",
     "arduino",
     "nano"
+  ],
+  "child_notes": [
+    {
+      "id": "ams1117-sot223",
+      "not_simulated": [
+        {
+          "what": "dropout shape"
+        },
+        {
+          "what": "ground current shape"
+        },
+        {
+          "what": "thermal shutdown and the input diode"
+        }
+      ],
+      "refs": [
+        "regulator"
+      ]
+    },
+    {
+      "id": "atmega328p-tqfp32",
+      "not_simulated": [
+        {
+          "what": "output saturation"
+        },
+        {
+          "what": "clamp diodes"
+        },
+        {
+          "what": "supply current"
+        },
+        {
+          "what": "clock and fuses"
+        },
+        {
+          "what": "brown-out level"
+        },
+        {
+          "what": "EEPROM contents"
+        },
+        {
+          "what": "temperature sensor"
+        }
+      ],
+      "refs": [
+        "mcu"
+      ]
+    },
+    {
+      "id": "ch340g",
+      "not_simulated": [
+        {
+          "pins": [
+            "RXD",
+            "UDP",
+            "UDM",
+            "XI",
+            "XO",
+            "CTS",
+            "DSR",
+            "RI",
+            "DCD",
+            "RTS",
+            "R232"
+          ],
+          "what": "USB to serial"
+        },
+        {
+          "pins": [
+            "VCC"
+          ],
+          "what": "supply current"
+        },
+        {
+          "pins": [
+            "V3"
+          ],
+          "what": "USB suspend"
+        }
+      ],
+      "refs": [
+        "usb_serial"
+      ]
+    },
+    {
+      "id": "crystal-3215",
+      "not_simulated": [
+        {
+          "pins": [
+            "1",
+            "2"
+          ],
+          "what": "crystal"
+        }
+      ],
+      "refs": [
+        "crystal"
+      ]
+    },
+    {
+      "id": "diode-sod123",
+      "not_simulated": [
+        {
+          "what": "spread between parts"
+        },
+        {
+          "what": "reverse breakdown"
+        },
+        {
+          "what": "reverse leakage"
+        },
+        {
+          "what": "junction capacitance"
+        },
+        {
+          "what": "temperature"
+        },
+        {
+          "what": "power rating"
+        }
+      ],
+      "refs": [
+        "diode"
+      ]
+    },
+    {
+      "id": "led-0603",
+      "not_simulated": [
+        {
+          "what": "yellow and green"
+        },
+        {
+          "what": "light"
+        }
+      ],
+      "refs": [
+        "led_l",
+        "led_pwr"
+      ]
+    },
+    {
+      "id": "resonator-cstce",
+      "not_simulated": [
+        {
+          "what": "oscillation"
+        }
+      ],
+      "refs": [
+        "resonator"
+      ]
+    },
+    {
+      "id": "usb-mini-b",
+      "not_simulated": [
+        {
+          "pins": [
+            "DM",
+            "DP",
+            "ID"
+          ],
+          "what": "USB data"
+        }
+      ],
+      "refs": [
+        "usb"
+      ]
+    }
+  ],
+  "child_ratings": [
+    {
+      "id": "ams1117-sot223",
+      "ratings": [
+        {
+          "basis": "peak",
+          "name": "current",
+          "unit": "A",
+          "value": 1.0
+        },
+        {
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "tau": {
+                "estimate": true,
+                "unit": "s",
+                "value": 0.0102
+              }
+            }
+          },
+          "name": "power",
+          "unit": "W",
+          "value": 1.1111111111111112
+        },
+        {
+          "name": "input_voltage",
+          "unit": "V",
+          "value": 15.0
+        }
+      ]
+    },
+    {
+      "id": "atmega328p-tqfp32",
+      "ratings": [
+        {
+          "basis": {
+            "sustained": {
+              "average": "rms",
+              "tau": {
+                "estimate": true,
+                "unit": "s",
+                "value": 0.0102
+              }
+            }
+          },
+          "name": "pin_current",
+          "unit": "A",
+          "value": 0.04
+        },
+        {
+          "basis": {
+            "sustained": {
+              "average": "rms",
+              "tau": {
+                "estimate": true,
+                "unit": "s",
+                "value": 0.0102
+              }
+            }
+          },
+          "name": "supply_current",
+          "unit": "A",
+          "value": 0.2
+        },
+        {
+          "name": "rail_margin",
+          "unit": "V",
+          "value": 0.5
+        },
+        {
+          "name": "reset_voltage",
+          "unit": "V",
+          "value": 13.0
+        },
+        {
+          "name": "supply_voltage",
+          "unit": "V",
+          "value": 6.0
+        },
+        {
+          "name": "supply_min",
+          "unit": "V",
+          "value": 1.8
+        }
+      ]
+    },
+    {
+      "id": "capacitor-tantalum-3216",
+      "ratings": [
+        {
+          "name": "reverse_voltage",
+          "unit": "V",
+          "value": 2.4
+        }
+      ]
+    },
+    {
+      "id": "ch340g",
+      "ratings": [
+        {
+          "basis": "peak",
+          "estimate": true,
+          "name": "rail.current",
+          "unit": "A",
+          "value": 0.0348
+        },
+        {
+          "name": "rail.input_voltage",
+          "unit": "V",
+          "value": 5.3
+        }
+      ]
+    },
+    {
+      "id": "diode-sod123",
+      "ratings": [
+        {
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "peak": {
+                "unit": "A",
+                "value": 5.5
+              },
+              "tau": {
+                "unit": "s",
+                "value": 0.055
+              }
+            }
+          },
+          "name": "current",
+          "unit": "A",
+          "value": 0.5
+        }
+      ]
+    },
+    {
+      "id": "led-0603",
+      "ratings": [
+        {
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "peak": {
+                "unit": "A",
+                "value": 0.185
+              },
+              "tau": {
+                "unit": "s",
+                "value": 0.001
+              }
+            }
+          },
+          "name": "current",
+          "unit": "A",
+          "value": 0.03
+        },
+        {
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "tau": {
+                "estimate": true,
+                "unit": "s",
+                "value": 0.0102
+              }
+            }
+          },
+          "name": "power",
+          "unit": "W",
+          "value": 0.075
+        },
+        {
+          "name": "reverse_voltage",
+          "unit": "V",
+          "value": 5.0
+        }
+      ]
+    }
   ],
   "description": "Nano clone: ATmega328P at 16 MHz. Its CH340G holds D0 high through 1k and feeds 3V3, 30 mA max. D13 drives led_l, so its pull-up reads low. sw_reset grounds RESET.",
   "docs": [
@@ -28,16 +377,6 @@
     {
       "name": "WCH CH340 datasheet, version 3D",
       "url": "https://www.wch-ic.com/download/file?id=79"
-    }
-  ],
-  "files": [
-    {
-      "license": "MIT OR Apache-2.0",
-      "path": "nano-board.glb"
-    },
-    {
-      "license": "MIT OR Apache-2.0",
-      "path": "part.jsonc"
     }
   ],
   "license": "MIT OR Apache-2.0",
@@ -270,19 +609,19 @@
   },
   "title": "Nano (CH340 clone)",
   "uses": {
-    "ams1117-sot223": "0.2.3",
-    "atmega328p-tqfp32": "0.2.5",
+    "ams1117-sot223": "0.2.4",
+    "atmega328p-tqfp32": "0.2.6",
     "capacitor-0603": "0.2.0",
     "capacitor-tantalum-3216": "0.2.3",
-    "ch340g": "0.2.4",
+    "ch340g": "0.2.5",
     "crystal-3215": "0.2.1",
     "diode-sod123": "0.2.2",
-    "led-0603": "0.2.3",
+    "led-0603": "0.2.4",
     "pin-header-1x15": "0.2.0",
     "pin-header-2x3": "0.2.0",
     "resistor-0603": "0.2.0",
-    "resonator-cstce": "0.2.1",
-    "tactile-switch-smd": "0.2.0",
+    "resonator-cstce": "0.2.2",
+    "tactile-switch-smd": "0.2.1",
     "usb-mini-b": "0.3.0"
   },
   "version": "0.3.3"

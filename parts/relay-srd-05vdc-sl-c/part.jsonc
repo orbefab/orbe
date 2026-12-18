@@ -2,9 +2,9 @@
 // The contact follows the coil current. At DC that current is the coil voltage over 70 ohm,
 // so the thresholds are the sheet's must-operate and must-release voltages.
 {
-  "format": 5,
+  "format": 14,
   "part": "relay-srd-05vdc-sl-c",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "title": "Relay, Songle SRD-05VDC-SL-C",
   "summary": "Songle SRD-05VDC-SL-C, a 5 V SPDT relay with a 70 ohm coil. Its form C contacts are rated 7 A at 28 V DC.",
   "tags": ["relay", "songle", "coil", "spdt", "5v"],
@@ -49,7 +49,7 @@
       "value": 0.07,
       "unit": "H",
       "source": {
-        "closed_form": {
+        "estimate": {
           "note": "The sheet gives no inductance. 70 mH reaches the must-operate current in 1.4 ms at 5 V, inside the 10 ms operate-time maximum, and falls from the nominal current to the must-release current in 2.3 ms, inside the 5 ms release-time maximum. The armature's travel is not a separate delay."
         }
       }
@@ -105,7 +105,7 @@
               "value": 0.0102,
               "unit": "s",
               "source": {
-                "closed_form": {
+                "estimate": {
                   "note": "The sheet gives no pulse rating for the coil, so this is the 10.2 ms default, five periods of a 490 Hz PWM."
                 }
               }
@@ -128,7 +128,7 @@
               "value": 0.0102,
               "unit": "s",
               "source": {
-                "closed_form": {
+                "estimate": {
                   "note": "The sheet gives no pulse rating for the coil, so this is the 10.2 ms default, five periods of a 490 Hz PWM."
                 }
               }

@@ -11,7 +11,8 @@
 //! The copy written into the project is the copy orbe reads. The part reader runs on each
 //! fetched part before anything is written, and a part this binary cannot read is not written.
 //! Nothing here compares a written copy with the registry again. `check`, `open`, `test` and
-//! `show` do not use this module.
+//! `show` do not use this module. A request to the official registry carries the facts
+//! [`count`] adds.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
@@ -31,6 +32,7 @@ use orbe_scene::{
 };
 use serde_json::{Value, json};
 
+use crate::count::{self, Cmd};
 use crate::part;
 
 use orbe_session::{EXIT_FAILED as FAILED, EXIT_IO as IO, EXIT_USAGE as USAGE};
@@ -43,7 +45,7 @@ const TEMPLATE: &str = "https://orbefab.com/orbe/r/{name}.json";
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// The most bytes one command fetches or reads from the cache. [`budget`] says why.
 const BUDGET: u64 = budget::MOST_BYTES;
-const REDIRECTS: &str = "3";
+const REDIRECTS: usize = 3;
 /// What `orbe add` prints when a fetched part is newer than this binary reads.
 const UPDATE: &str = "curl -fsSL https://orbefab.com/orbe/install.sh | sh";
 /// How many registry URLs are fetched at once. An `https` URL is fetched by running `curl`.
@@ -106,6 +108,7 @@ pub fn add(dir: Option<&Path>, ids: &[String]) -> Outcome {
     if let Some(fail) = not_a_project(dir, &ids) {
         return Outcome::Fail(fail);
     }
+    count::command(Cmd::Add);
     let named = dir.unwrap_or(Path::new("."));
     // The folder the user named, with a symlink followed and `..` resolved. A link inside
     // that folder is still refused. Hints keep the path the user typed.
@@ -127,22 +130,24 @@ pub fn add(dir: Option<&Path>, ids: &[String]) -> Outcome {
     }
 }
 
-pub fn show_part(id: &str) -> Outcome {
+pub fn show_part(id: &str, more: part::More) -> Outcome {
     if let Some(fail) = one_id(id, "part") {
         return Outcome::Fail(fail);
     }
+    count::command(Cmd::Part);
     let mut client = Client::new();
     let index = match client.index() {
         Ok(index) => index,
         Err(fail) => return Outcome::Fail(fail),
     };
-    match part_card(&mut client, &Catalog::new(&index), id) {
+    match part_card(&mut client, &Catalog::new(&index), id, more) {
         Ok(done) => Outcome::Done(done),
         Err(fail) => Outcome::Fail(fail),
     }
 }
 
 pub fn search(words: &[String]) -> Outcome {
+    count::command(Cmd::Search);
     let mut client = Client::new();
     let index = match client.index() {
         Ok(index) => index,
@@ -155,6 +160,7 @@ pub fn search(words: &[String]) -> Outcome {
 }
 
 pub fn blocks() -> Outcome {
+    count::command(Cmd::Blocks);
     let mut client = Client::new();
     let index = match client.index() {
         Ok(index) => index,
@@ -565,7 +571,12 @@ fn install_block(
     })
 }
 
-fn part_card(client: &mut Client, catalog: &Catalog, id: &str) -> Result<Done, Fail> {
+fn part_card(
+    client: &mut Client,
+    catalog: &Catalog,
+    id: &str,
+    more: part::More,
+) -> Result<Done, Fail> {
     let rows = &catalog.best;
     let row = if let Some(row) = rows.get(id) {
         *row
@@ -584,15 +595,16 @@ fn part_card(client: &mut Client, catalog: &Catalog, id: &str) -> Result<Done, F
     match item {
         Item::Part(part) => {
             require_same(&url, &part.head.name, &part.head.version, row)?;
-            let card = card_of(*part)?;
+            let mut card = card_of(*part)?;
             let breadboard = breadboard(client, catalog, &card)?;
             let facts = part_reads(client, catalog, &card.name)?;
+            card.values = facts.values.clone();
             let read = facts
                 .reads
                 .as_ref()
                 .map(orbe_session::read_line)
                 .unwrap_or_default();
-            let mut data = serde_json::to_value(&card).expect("a card serializes");
+            let mut data = card_json(&card, &facts, breadboard.as_deref(), more);
             if let Some(reads) = facts.reads.as_ref() {
                 attach_reads(&mut data, reads);
             }
@@ -603,6 +615,7 @@ fn part_card(client: &mut Client, catalog: &Catalog, id: &str) -> Result<Done, F
                     &read,
                     &facts.child_ratings,
                     &facts.child_notes,
+                    more,
                 ),
                 json: json!({ "ok": true, "data": data }),
             })
@@ -619,10 +632,126 @@ fn part_card(client: &mut Client, catalog: &Catalog, id: &str) -> Result<Done, F
     }
 }
 
+/// Marks each object in `value` whose `source` is an estimate with `"estimate": true`, a
+/// rating's time constant and peak too, and drops every `source` unless `sources`.
+fn mark_estimates(value: &mut serde_json::Value, sources: bool) {
+    match value {
+        serde_json::Value::Object(map) => {
+            if orbe_scene::is_estimate(map.get("source")) {
+                map.insert("estimate".into(), json!(true));
+            }
+            if !sources {
+                map.remove("source");
+            }
+            map.values_mut()
+                .for_each(|inner| mark_estimates(inner, sources));
+        }
+        serde_json::Value::Array(list) => list
+            .iter_mut()
+            .for_each(|inner| mark_estimates(inner, sources)),
+        _ => {}
+    }
+}
+
+/// The `--json` card: what the text card says, with each value's `est.` as `"estimate": true`.
+/// Sources and the inner notes' text come only with `--sources` and `--notes`. File hashes
+/// never come, since the text card prints none. A breadboard's holes are ranges, as the text
+/// gives them, not one pin each.
+fn card_json(
+    card: &Card,
+    facts: &PartFacts,
+    breadboard: Option<&str>,
+    more: part::More,
+) -> serde_json::Value {
+    let mut data = serde_json::to_value(card).expect("a card serializes");
+    let rated = |list: &[Rating]| -> serde_json::Value {
+        list.iter()
+            .map(|rating| {
+                let mut one = serde_json::to_value(rating).expect("a rating serializes");
+                mark_estimates(&mut one, more.sources);
+                one
+            })
+            .collect()
+    };
+    data["ratings"] = rated(&card.ratings);
+    if !card.values.is_empty() {
+        data["values"] = card
+            .values
+            .iter()
+            .map(|value| {
+                let mut one = json!({
+                    "name": value.name,
+                    "value": value.value,
+                    "unit": value.unit,
+                });
+                if orbe_scene::is_estimate(value.source.as_ref()) {
+                    one["estimate"] = json!(true);
+                }
+                if more.sources {
+                    one["source"] = json!(value.source);
+                }
+                one
+            })
+            .collect();
+    }
+    if !facts.child_ratings.is_empty() && card.ratings.is_empty() {
+        data["child_ratings"] = facts
+            .child_ratings
+            .iter()
+            .map(|(id, ratings)| json!({ "id": id, "ratings": rated(ratings) }))
+            .collect();
+    }
+    if !facts.child_notes.is_empty() {
+        data["child_notes"] = facts
+            .child_notes
+            .iter()
+            .map(|child| {
+                let notes: Vec<serde_json::Value> = child
+                    .notes
+                    .iter()
+                    .map(|gap| {
+                        let mut one = serde_json::to_value(gap).expect("a note serializes");
+                        if !more.notes {
+                            one.as_object_mut().expect("an object").remove("why");
+                        }
+                        one
+                    })
+                    .collect();
+                json!({ "refs": child.refs, "id": child.id, "not_simulated": notes })
+            })
+            .collect();
+    }
+    if let Some(holes) = &card.holes {
+        let hole = |name: &str| holes.strips.iter().flatten().any(|h| h == name);
+        let pins: Vec<&orbe_scene::Pin> = card.pins.iter().filter(|pin| !hole(&pin.name)).collect();
+        data["pins"] = serde_json::to_value(pins).expect("pins serialize");
+        data["holes"] = json!({
+            "depth": holes.depth,
+            "holes": orbe_scene::holes_text(
+                card.pins.iter().map(|p| p.name.as_str()).filter(|n| hole(n))
+            ),
+            "strips": holes
+                .strips
+                .iter()
+                .map(|strip| orbe_scene::strip_text(strip, ""))
+                .collect::<Vec<_>>(),
+        });
+    }
+    if let Some(line) = breadboard {
+        data["breadboard"] = json!(line);
+    }
+    let object = data.as_object_mut().expect("a card is an object");
+    object.remove("files");
+    object.remove("hash");
+    data
+}
+
 /// The read line, the ratings of this part's direct dependencies, and the notes of the parts
 /// inside it.
 struct PartFacts {
     reads: Option<orbe_session::Reads>,
+    /// The part's own engine values, from its `part.jsonc`.
+    values: Vec<orbe_scene::CardValue>,
     /// One entry per direct dependency that states a rating with a number. A part id used
     /// many times is one entry. A rating with no number is left off, and so is a child that
     /// then has none. `orbe part` on that child still prints an unrated line.
@@ -694,6 +823,7 @@ fn part_reads(client: &mut Client, catalog: &Catalog, id: &str) -> Result<PartFa
     let Some(card) = cards.iter().find(|card| card.name == id) else {
         return Ok(PartFacts {
             reads: None,
+            values: Vec::new(),
             child_ratings: Vec::new(),
             child_notes: Vec::new(),
         });
@@ -721,6 +851,7 @@ fn part_reads(client: &mut Client, catalog: &Catalog, id: &str) -> Result<PartFa
     });
     Ok(PartFacts {
         reads: Some(reads),
+        values: card.values.clone(),
         child_ratings,
         child_notes,
     })
@@ -923,22 +1054,29 @@ fn search_index(catalog: &Catalog, words: &[String]) -> Result<Done, Fail> {
         .filter(|(_, row)| row.kind == Kind::Block)
         .map(|(_, row)| *row)
         .collect();
-    let mut shown: Vec<(String, String)> = parts
-        .iter()
-        .map(|row| (row.name.clone(), row.title.clone()))
-        .collect();
-    shown.extend(
-        blocks
-            .iter()
-            .map(|row| (row.name.clone(), row.title.clone())),
-    );
+    let pairs = |rows: &[&Row]| -> Vec<(String, String)> {
+        rows.iter()
+            .map(|row| (row.name.clone(), row.title.clone()))
+            .collect()
+    };
+    // Each hit's id, title and kind. `orbe part <id>` gives the rest.
+    let hit = |row: &&Row| {
+        json!({
+            "id": row.name,
+            "title": row.title,
+            "kind": match row.kind {
+                Kind::Part => "part",
+                Kind::Block => "block",
+            },
+        })
+    };
     Ok(Done {
-        text: part::search_text(&shown, words),
+        text: part::search_text(&pairs(&parts), &pairs(&blocks), words),
         json: json!({
             "ok": true,
             "data": {
-                "parts": parts.iter().map(|row| row_json(row)).collect::<Vec<_>>(),
-                "blocks": blocks.iter().map(|row| row_json(row)).collect::<Vec<_>>(),
+                "parts": parts.iter().map(hit).collect::<Vec<_>>(),
+                "blocks": blocks.iter().map(hit).collect::<Vec<_>>(),
             }
         }),
     })
@@ -1093,7 +1231,7 @@ fn unknown(id: &str, rows: &BTreeMap<String, &Row>, list: bool) -> Fail {
         closest(id, &names).into_iter().collect()
     };
     let hint = if near.is_empty() {
-        "the registry has no Block or part with that id".to_string()
+        "the registry has no Block or part with that id; `orbe search <word>` finds one by a word of its title".to_string()
     } else {
         let listed = near
             .iter()
@@ -1371,6 +1509,7 @@ fn card_of(part: orbe_registry::PartItem) -> Result<Card, Fail> {
         real,
         pins,
         params,
+        values: Vec::new(),
         ratings,
         not_simulated,
         docs,
@@ -2636,7 +2775,37 @@ fn link_below_index(path: &Path) -> Option<PathBuf> {
 fn fetch_https(url: &str, size: u64, parallel: usize) -> Result<Got, Fail> {
     // A record URL contains `@`. Asking for `%40` skips the redirect a host inserts
     // before it serves the same file.
-    let request = url.replace('@', "%40");
+    let mut request = url.replace('@', "%40");
+    for hop in 0..=REDIRECTS {
+        // curl sends every `--header` on to each host a redirect names. So a request that
+        // carries the count's headers follows no redirect itself, and orbe follows it one step
+        // at a time. A step that leaves the official registry carries none of them.
+        let facts = count::headers(&request);
+        let follow = facts.is_empty().then_some(REDIRECTS - hop);
+        match curl(url, &request, size, parallel, &facts, follow)? {
+            Reply::Got(got) => return Ok(got),
+            Reply::Moved(next) => request = next,
+        }
+    }
+    Err(too_many_redirects(url))
+}
+
+enum Reply {
+    Got(Got),
+    /// A redirect to this URL, which curl did not follow.
+    Moved(String),
+}
+
+/// One curl run for `request`, with `url` named in a failure. With `follow`, curl follows up to
+/// that many redirects. Without it, a redirect comes back as [`Reply::Moved`].
+fn curl(
+    url: &str,
+    request: &str,
+    size: u64,
+    parallel: usize,
+    headers: &[String],
+    follow: Option<usize>,
+) -> Result<Reply, Fail> {
     let agent = format!("orbe/{}", env!("CARGO_PKG_VERSION"));
     // A test server holds a wave until every request in it arrives. A release build sends no
     // header a catalog host has no use for.
@@ -2648,13 +2817,8 @@ fn fetch_https(url: &str, size: u64, parallel: usize) -> Result<Got, Fail> {
         "--silent",
         "--show-error",
         "--fail",
-        "--location",
         "--proto",
         "=https",
-        "--proto-redir",
-        "=https",
-        "--max-redirs",
-        REDIRECTS,
         "--connect-timeout",
         "10",
         "--max-time",
@@ -2664,13 +2828,26 @@ fn fetch_https(url: &str, size: u64, parallel: usize) -> Result<Got, Fail> {
         "--user-agent",
         &agent,
         "--write-out",
-        "%{stderr}%{url_effective}",
+        "%{stderr}%{url_effective}\nmoved %{response_code} %{redirect_url}\n",
     ]);
+    if let Some(most) = follow {
+        let most = most.to_string();
+        command.args([
+            "--location",
+            "--proto-redir",
+            "=https",
+            "--max-redirs",
+            &most,
+        ]);
+    }
     if name_wave {
         command.args(["--header", header.as_str()]);
     }
+    for fact in headers {
+        command.args(["--header", fact.as_str()]);
+    }
     let mut child = match command
-        .arg(&request)
+        .arg(request)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -2725,10 +2902,34 @@ fn fetch_https(url: &str, size: u64, parallel: usize) -> Result<Got, Fail> {
     if !status.success() {
         return Err(curl_failed(url, &err_text));
     }
-    Ok(Got {
+    if follow.is_none()
+        && let Some(next) = moved_to(&err_text)
+    {
+        return Ok(Reply::Moved(next));
+    }
+    Ok(Reply::Got(Got {
         url: effective_url(&err_text).unwrap_or_else(|| url.to_string()),
         bytes: body,
-    })
+    }))
+}
+
+/// The URL a redirect curl did not follow names, from the `moved` line curl writes last.
+fn moved_to(stderr: &str) -> Option<String> {
+    let line = stderr
+        .lines()
+        .rev()
+        .find_map(|line| line.strip_prefix("moved "))?;
+    let (code, next) = line.trim().split_once(' ')?;
+    let code: u16 = code.parse().ok()?;
+    ((300..400).contains(&code) && !next.is_empty()).then(|| next.to_string())
+}
+
+fn too_many_redirects(url: &str) -> Fail {
+    registry(
+        url,
+        &format!("followed more than {REDIRECTS} redirects"),
+        "",
+    )
 }
 
 #[derive(Clone)]
@@ -2768,11 +2969,7 @@ fn curl_failed(url: &str, stderr: &str) -> Fail {
         return registry(url, &format!("returned HTTP {code}"), hint);
     }
     if stderr.contains("redirects followed") {
-        return registry(
-            url,
-            &format!("followed more than {REDIRECTS} redirects"),
-            "",
-        );
+        return too_many_redirects(url);
     }
     registry(url, "could not be reached", NETWORK)
 }
@@ -2992,6 +3189,126 @@ fn write_cache(sha: &str, bytes: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::{BLOCKED, MISSING, curl_failed, resolve};
+
+    /// The note of each estimate in `value`, by the path to the value it marks.
+    fn estimates(value: &serde_json::Value, path: &str, out: &mut Vec<(String, String)>) {
+        match value {
+            serde_json::Value::Object(map) => {
+                if let Some(note) = map
+                    .get("source")
+                    .and_then(|source| source.get("estimate"))
+                    .and_then(|estimate| estimate["note"].as_str())
+                {
+                    out.push((path.to_string(), note.to_string()));
+                }
+                for (key, inner) in map {
+                    if key != "source" {
+                        estimates(inner, &format!("{path}.{key}"), out);
+                    }
+                }
+            }
+            serde_json::Value::Array(list) => {
+                for (index, inner) in list.iter().enumerate() {
+                    estimates(inner, &format!("{path}.{index}"), out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Every value a part file's `model` marks as an estimate reaches its card, and every
+    /// estimate the card shows carries `est.` on the text card, with `--sources` or without,
+    /// and `"estimate": true` in `--json`. An estimate outside `model` sits only where neither
+    /// the card nor the site's part page shows a value, a joint's travel or a value of a part
+    /// inside this one.
+    #[test]
+    fn every_estimate_in_every_part_is_marked_on_its_card() {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../parts");
+        let cards = orbe_scene::catalog_cards(&dir);
+        assert!(cards.len() > 100, "{} cards", cards.len());
+        let mut marked = 0;
+        for card in &cards {
+            let text = std::fs::read_to_string(dir.join(&card.name).join("part.jsonc")).unwrap();
+            let file = jsonc_parser::parse_to_serde_value::<serde_json::Value>(
+                &text,
+                &jsonc_parser::ParseOptions::default(),
+            )
+            .unwrap();
+            let mut in_file = Vec::new();
+            estimates(&file, "", &mut in_file);
+            let mut on_card = Vec::new();
+            estimates(
+                &serde_json::json!({ "values": card.values, "ratings": card.ratings }),
+                "",
+                &mut on_card,
+            );
+            // A model of identical bodies, such as a display's segments, shows their ratings
+            // once.
+            for (path, note) in &in_file {
+                if path.starts_with(".model.") {
+                    assert!(
+                        on_card.iter().any(|(_, shown)| shown == note),
+                        "{}: {path} is an estimate the card does not show",
+                        card.name
+                    );
+                } else {
+                    assert!(
+                        path.starts_with(".joints.") || path.starts_with(".parts."),
+                        "{}: {path} is an estimate the card does not show",
+                        card.name
+                    );
+                }
+            }
+            let facts = super::PartFacts {
+                reads: None,
+                values: Vec::new(),
+                child_ratings: Vec::new(),
+                child_notes: Vec::new(),
+            };
+            for more in [
+                crate::part::More::default(),
+                crate::part::More {
+                    sources: true,
+                    notes: false,
+                },
+            ] {
+                let shown = crate::part::text(card, None, "", &[], &[], more);
+                assert_eq!(
+                    shown.matches(" est.").count(),
+                    on_card.len(),
+                    "{}: the text marks each of {on_card:?}\n{shown}",
+                    card.name
+                );
+                let json = super::card_json(card, &facts, None, more).to_string();
+                assert_eq!(
+                    json.matches(r#""estimate":true"#).count(),
+                    on_card.len(),
+                    "{}: --json marks each of {on_card:?}\n{json}",
+                    card.name
+                );
+            }
+            let sourced = crate::part::text(
+                card,
+                None,
+                "",
+                &[],
+                &[],
+                crate::part::More {
+                    sources: true,
+                    notes: false,
+                },
+            );
+            for (path, note) in &on_card {
+                assert!(
+                    sourced.contains(&format!("estimate: {note}")),
+                    "{}: --sources gives no note for {path}\n{sourced}",
+                    card.name
+                );
+            }
+            marked += on_card.len();
+        }
+        assert!(marked > 100, "{marked} estimates");
+    }
 
     #[test]
     fn an_http_error_hints_at_its_likely_cause() {

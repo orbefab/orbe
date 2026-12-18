@@ -80,7 +80,7 @@ const MOUNTED: &str = r#"{
 fn case(z: u32) -> String {
     format!(
         r#"{{
-  "format": 14, "part": "case", "version": "0.1.0", "title": "Case", "license": "MIT",
+  "format": 15, "part": "case", "version": "0.1.0", "title": "Case", "license": "MIT",
   "fit": "mesh",
   "mounts": {{ "top": {{ "at": [25, 5, {z}], "hole": 3.0 }} }},
 }}"#

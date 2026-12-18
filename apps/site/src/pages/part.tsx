@@ -2,9 +2,21 @@ import type { ReactNode } from "react";
 import { PartModel } from "../components/part-model";
 import { glanceLine, type PartUse } from "../circuit";
 import type { Linked } from "../data";
-import { ratingName, si } from "../format";
+import { quantity, ratingName, si } from "../format";
 import { at } from "../paths";
-import { dependencyId, type Item, type PartRecord, type PartText, type Pin, type Rating } from "../records";
+import {
+  dependencyId,
+  type InnerNotes,
+  isEstimate,
+  type Item,
+  type PartCard,
+  type PartRecord,
+  type PartText,
+  type PartValue,
+  type Pin,
+  type Rating,
+  type Source,
+} from "../records";
 import { Files, LicenseBox } from "./files";
 import { CliComing, Install, Section, Table } from "./layout";
 
@@ -17,6 +29,8 @@ export interface PartView {
   readonly shown?: string;
   /** Its params and ratings in the words `orbe part` prints. */
   readonly described: PartText;
+  /** Its model values and the notes of each part inside it. */
+  readonly card: PartCard;
 }
 
 /** Text with each `quoted` run set as code. */
@@ -29,6 +43,137 @@ function Coded({ text }: { text: string }) {
     ) : (
       run
     ),
+  );
+}
+
+/** The mark after a value the sheet does not give. */
+function Estimate() {
+  return (
+    <>
+      {" "}
+      <abbr className="font-mono text-muted-foreground text-xs" data-testid="estimate" title="estimate: the sheet does not give this value">
+        est.
+      </abbr>
+    </>
+  );
+}
+
+/** Where one value comes from, in words. */
+function SourceText({ source, docs }: { source: Source | undefined; docs: PartRecord["docs"] }) {
+  if (source === undefined) return <span className="text-muted-foreground">No source given</span>;
+  if (source === "user") return <span>Set by the scene</span>;
+  if ("datasheet" in source) {
+    const { doc, at: where, basis } = source.datasheet;
+    const url = docs?.find((entry) => entry.name === doc)?.url;
+    return (
+      <span>
+        {url === undefined ? (
+          doc
+        ) : (
+          <a className="underline hover:text-brand" href={url} rel="noopener" target="_blank">
+            {doc}
+          </a>
+        )}
+        <span className="ml-2 font-mono text-muted-foreground text-xs">{basis.replaceAll("_", " ")}</span>
+        <span className="mt-1 block text-muted-foreground">{where}</span>
+      </span>
+    );
+  }
+  const [label, note] = "estimate" in source ? ["Estimate", source.estimate.note] : ["Closed form", source.closed_form.note];
+  return (
+    <span>
+      <span className="font-mono text-muted-foreground text-xs">{label}</span>
+      <span className="mt-1 block text-muted-foreground">{note}</span>
+    </span>
+  );
+}
+
+function ValueCell({ value }: { value: PartValue }) {
+  return (
+    <span className="whitespace-nowrap font-mono">
+      {quantity(value.value, value.unit)}
+      {isEstimate(value.source) ? <Estimate /> : null}
+    </span>
+  );
+}
+
+/** Each model value outside the ratings, the card's face. */
+function Values({ values }: { values: readonly PartValue[] }) {
+  const shown = values.filter((value) => value.rated === undefined);
+  if (shown.length === 0) return null;
+  return (
+    <Section title="Values">
+      <Table
+        head={["Name", "Value"]}
+        rows={shown.map((value) => [
+          <span className="font-mono" key="path">
+            {value.path}
+          </span>,
+          <ValueCell key="value" value={value} />,
+        ])}
+      />
+    </Section>
+  );
+}
+
+/** Each value's source, ratings included, closed until opened. A part whose ratings come from
+ * the parts inside it lists those ratings by name. */
+function Sources({ record, values }: { record: PartRecord; values: readonly PartValue[] }) {
+  const listed: PartValue[] = [...values];
+  if (!values.some((value) => value.rated)) {
+    for (const rating of record.ratings) {
+      if (rating.value === null) continue;
+      listed.push({ path: `ratings.${rating.name}`, value: rating.value, unit: rating.unit ?? "1", source: rating.source, rated: true });
+    }
+  }
+  if (listed.length === 0) return null;
+  const estimates = listed.filter((value) => isEstimate(value.source)).length;
+  return (
+    <Section title="Sources">
+      <details data-testid="sources">
+        <summary className="cursor-pointer">
+          Where each of {listed.length} values comes from{estimates === 0 ? "" : `, ${estimates} of them estimates`}
+        </summary>
+        <div className="mt-4">
+          <Table
+            head={["Name", "Value", "Source"]}
+            rows={listed.map((value) => [
+              <span className="font-mono" key="path">
+                {value.path}
+              </span>,
+              <ValueCell key="value" value={value} />,
+              <SourceText docs={record.docs} key="source" source={value.source} />,
+            ])}
+          />
+        </div>
+      </details>
+    </Section>
+  );
+}
+
+/** The title of each note of each part inside this one, closed until opened. */
+function InnerNoteList({ inner }: { inner: readonly InnerNotes[] }) {
+  const count = inner.reduce((sum, child) => sum + child.notes.length, 0);
+  return (
+    <details data-testid="inner-notes">
+      <summary className="cursor-pointer font-medium">
+        {count} {count === 1 ? "note" : "notes"} on the parts inside
+      </summary>
+      <ul className="mt-3 grid gap-3">
+        {inner.map((child) => (
+          <li key={child.id}>
+            <a className="underline hover:text-brand" href={at.part(child.id)}>
+              {child.title}
+            </a>
+            <ul className="mt-1 grid gap-1 text-muted-foreground">
+              {child.notes.map((what) => (
+                <li key={what}>{what}</li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
@@ -270,6 +415,8 @@ export function PartPage({ part }: { part: PartView }) {
         </Section>
       )}
 
+      <Values values={part.card.values} />
+
       {record.ratings.length === 0 ? null : (
         <Section title="Ratings">
           <Table
@@ -279,7 +426,10 @@ export function PartPage({ part }: { part: PartView }) {
               const cells = [
                 <span key="name">{ratingName(rating.name)}</span>,
                 <span key="value">
-                  <span className="whitespace-nowrap font-mono">{rating.value === null ? "unrated" : si(rating.value, rating.unit)}</span>
+                  <span className="whitespace-nowrap font-mono">
+                    {rating.value === null ? "unrated" : si(rating.value, rating.unit)}
+                    {isEstimate(rating.source) ? <Estimate /> : null}
+                  </span>
                   <Coded text={part.described.ratings[index] ?? ""} />
                 </span>,
               ];
@@ -297,18 +447,27 @@ export function PartPage({ part }: { part: PartView }) {
         </Section>
       )}
 
-      {record.notSimulated.length === 0 ? null : (
+      <Sources record={record} values={part.card.values} />
+
+      {record.notSimulated.length === 0 && part.card.inner.length === 0 ? null : (
         <Section title="Not simulated">
-          <ul className="grid gap-3">
-            {record.notSimulated.map((entry) => (
-              <li key={entry.what}>
-                <details>
-                  <summary className="cursor-pointer font-medium">{entry.what}</summary>
-                  <p className="mt-1 text-muted-foreground">{entry.why}</p>
-                </details>
-              </li>
-            ))}
-          </ul>
+          {record.notSimulated.length === 0 ? null : (
+            <ul className="grid gap-3">
+              {record.notSimulated.map((entry) => (
+                <li key={entry.what}>
+                  <details>
+                    <summary className="cursor-pointer font-medium">{entry.what}</summary>
+                    <p className="mt-1 text-muted-foreground">{entry.why}</p>
+                  </details>
+                </li>
+              ))}
+            </ul>
+          )}
+          {part.card.inner.length === 0 ? null : (
+            <div className={record.notSimulated.length === 0 ? undefined : "mt-3"}>
+              <InnerNoteList inner={part.card.inner} />
+            </div>
+          )}
         </Section>
       )}
 

@@ -26,10 +26,13 @@ macro_rules! eprintln {
     ($($arg:tt)*) => { $crate::out::stderr(&format!("{}\n", format_args!($($arg)*))) };
 }
 
+mod count;
 #[cfg(unix)]
 mod live;
 mod out;
 mod part;
+#[cfg(unix)]
+mod png;
 mod registry_client;
 mod skills;
 mod stall;
@@ -85,12 +88,18 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Prints each net and the pins on it. A net with no DC path to ground is floating, except
-    /// a board net lint leaves quiet, and a pin on no net is not connected.
+    /// Prints each net with its scene pins, and a breadboard strip as a range. A net with no DC
+    /// path to ground is floating, except a board net lint leaves quiet, and a pin on no net is
+    /// not connected. `orbe nets <net>` prints one net, named or by a pin on it.
     #[command(display_order = 3)]
     Nets {
-        /// The scene file, such as scene.jsonc. scene.jsonc when omitted.
-        scene: Option<PathBuf>,
+        /// The scene file, such as scene.jsonc, and a net or a pin on it, such as `nano.D13`.
+        /// scene.jsonc when no scene is named.
+        #[arg(num_args = 0..=2)]
+        words: Vec<String>,
+        /// Add the pins inside boards and modules, and the nets only they share.
+        #[arg(long)]
+        all: bool,
         /// Print one JSON envelope instead of text.
         #[arg(long)]
         json: bool,
@@ -113,6 +122,12 @@ enum Command {
     Part {
         /// An id, such as `led-5mm`, or a Block id, such as `nano-led-fade`. A whole word of exactly one id, such as `1n4007`, names it.
         id: String,
+        /// Add what each value and rating rests on: the sheet, page and basis, or the estimate.
+        #[arg(long)]
+        sources: bool,
+        /// Print each note of the parts inside a board whole, not only its title.
+        #[arg(long)]
+        notes: bool,
         /// Print one JSON envelope instead of text.
         #[arg(long)]
         json: bool,
@@ -294,6 +309,31 @@ fn live_help(spec: &orbe_session::Spec) -> clap::Command {
 use orbe_session::{EXIT_FAILED as FAILED, EXIT_IO as IO, EXIT_USAGE as USAGE};
 
 fn main() -> ExitCode {
+    let code = run();
+    out::flush();
+    code
+}
+
+/// Holds the text a command prints, so a long one goes to a file. `skills get` prints whole,
+/// and so does the session's own process, which prints nothing a person reads.
+fn hold_output(args: &[OsString]) {
+    let words: Vec<&str> = args.iter().skip(1).filter_map(|a| a.to_str()).collect();
+    let command = words
+        .iter()
+        .find(|w| !w.starts_with('-'))
+        .copied()
+        .unwrap_or("orbe");
+    let skill = command == "skills" && words.contains(&"get");
+    // `test` prints each file's result as it ends, so it is not held.
+    if !skill
+        && !["daemon", "test"].contains(&command)
+        && command.chars().all(|c| c.is_ascii_lowercase())
+    {
+        out::hold(command);
+    }
+}
+
+fn run() -> ExitCode {
     install_panic_hook();
     let mut args: Vec<OsString> = std::env::args_os().collect();
     if args.iter().skip(1).any(|arg| arg.to_str().is_none()) {
@@ -304,6 +344,7 @@ fn main() -> ExitCode {
         args.truncate(1);
         args.extend(words);
     }
+    hold_output(&args);
     if args.get(1).is_some_and(|a| a == "help") {
         let words = args.len();
         args.retain(|a| a != "--help" && a != "-h");
@@ -338,9 +379,17 @@ fn main() -> ExitCode {
         Ok(cli) => match cli.command {
             Command::Check { scene, json } => check(&scene_or_default(scene), json),
             Command::Lint { scene, json } => lint(&scene_or_default(scene), json),
-            Command::Nets { scene, json } => nets(&scene_or_default(scene), json),
+            Command::Nets { words, all, json } => {
+                let (scene, net) = scene_and_net(words);
+                nets(&scene_or_default(scene), net.as_deref(), all, json)
+            }
             Command::Add { ids, dir, json } => add(dir.as_deref(), ids, json),
-            Command::Part { id, json } => show_part(&id, json),
+            Command::Part {
+                id,
+                sources,
+                notes,
+                json,
+            } => show_part(&id, part::More { sources, notes }, json),
             Command::Search { words, json } => search_parts(&words, json),
             Command::Blocks { json } => list_blocks(json),
             Command::Test {
@@ -407,7 +456,9 @@ pub(crate) fn live_words(name: &str, args: &[String]) -> Vec<Word> {
             Word::Operand => operands.push(arg),
             Word::End => ended = true,
             Word::Flag
-                if (arg == "--session" || name == "step" && arg == "--timeout")
+                if (arg == "--session"
+                    || name == "step" && arg == "--timeout"
+                    || name == "get" && arg == "--out")
                     && args.next().is_some() =>
             {
                 words.push(Word::Value);
@@ -433,7 +484,13 @@ pub(crate) fn split_live<'a>(name: &str, args: &'a [String]) -> (Vec<String>, Fl
         "--json" | "--session" => true,
         "--all" => name == "close",
         "--headed" | "--no-browser" => name == "open",
-        _ => flag.starts_with("--session="),
+        "--edges" => name == "step" || name == "pause",
+        "--art" | "--out" => name == "get",
+        _ => {
+            flag.starts_with("--session=")
+                || (name == "step" || name == "pause") && flag.starts_with("--edges=")
+                || name == "get" && flag.starts_with("--out=")
+        }
     };
     let (mut words, mut flags, mut last) = (Vec::new(), Vec::new(), Vec::new());
     let mut args = args.iter().zip(live_words(name, args)).peekable();
@@ -468,7 +525,14 @@ pub(crate) fn flag_words<'a>(name: &str, args: &'a [String]) -> impl Iterator<It
 }
 
 /// The flags that take the next word as their value, so that word is never the command name.
-const VALUED: [&str; 5] = ["--session", "-C", "--timeout", "--until", "--step-timeout"];
+const VALUED: [&str; 6] = [
+    "--session",
+    "-C",
+    "--timeout",
+    "--until",
+    "--step-timeout",
+    "--out",
+];
 
 /// A flag before the command name, as in `orbe --json open`, moves next to that name.
 /// Only a word that starts with `-` is skipped on the way to the command, plus the word
@@ -877,6 +941,7 @@ fn watch_test_steps(
                     stalled.what
                 );
             }
+            out::flush();
             std::process::exit(i32::from(FAILED));
         },
     )
@@ -1009,10 +1074,10 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
                 {
                     next_progress = update.elapsed + progress_every;
                     eprintln!(
-                        "{}:{}: still running at t={} after {} s",
+                        "{}:{}: still running at {} after {} s",
                         file.display(),
                         update.line,
-                        orbe_session::Duration::from_ps(update.t_ps),
+                        orbe_session::ms_text(update.t_ps),
                         update.elapsed.as_secs(),
                     );
                 }
@@ -1067,8 +1132,15 @@ fn print_report(report: &Report, verbose: bool) {
         }
         return;
     }
+    let warnings = report.warnings();
     let Some(failure) = report.failure() else {
-        println!("PASS {file}{scene}");
+        match warnings.len() {
+            0 => println!("PASS {file}{scene}"),
+            n => println!(
+                "PASS {file}{scene}, {}; `--verbose` prints them",
+                counted(n, "warning")
+            ),
+        }
         return;
     };
     let status = if report.timed_out() {
@@ -1083,6 +1155,12 @@ fn print_report(report: &Report, verbose: bool) {
     if !verbose {
         for text in failure.reply.text().lines() {
             println!("  {text}");
+        }
+        if !warnings.is_empty() {
+            println!("  warnings before it");
+            for warning in &warnings {
+                println!("    {warning}");
+            }
         }
     }
 }
@@ -1101,6 +1179,10 @@ fn report_json(report: &Report, verbose: bool) -> Value {
     if let Some(refused) = &report.refused {
         entry["error"] = refused.json()["error"].clone();
     }
+    let warnings = report.warnings();
+    if !warnings.is_empty() {
+        entry["warnings"] = json!(warnings);
+    }
     if let Some(failure) = report.failure() {
         let reply = &failure.reply;
         let envelope = reply.json();
@@ -1116,10 +1198,15 @@ fn report_json(report: &Report, verbose: bool) -> Value {
         }
     }
     if verbose {
+        // The full record, so each step lists every edge it ran.
+        let every_edge = orbe_session::Show {
+            edges: Some(Vec::new()),
+            art: false,
+        };
         entry["replies"] = report
             .lines
             .iter()
-            .map(|l| json!({ "line": l.number, "command": l.text, "reply": l.reply.json() }))
+            .map(|l| json!({ "line": l.number, "command": l.text, "reply": l.reply.json_with(&every_edge) }))
             .collect();
     }
     entry
@@ -1158,9 +1245,18 @@ fn print_skill(command: SkillsCommand) -> ExitCode {
                 }
                 return ExitCode::from(USAGE);
             };
-            let text = skill.text();
+            // The version heads the text, so an agent that kept a skill can tell which orbe
+            // it came from.
+            let text = format!(
+                "<!-- orbe {VERSION}, skill {} -->\n{}",
+                skill.name,
+                skill.text()
+            );
             if json {
-                print_json(&json!({ "ok": true, "data": { "name": skill.name, "text": text } }));
+                print_json(&json!({
+                    "ok": true,
+                    "data": { "name": skill.name, "version": VERSION, "text": text },
+                }));
             } else {
                 print!("{text}");
             }
@@ -1195,7 +1291,7 @@ fn check(scene: &Path, json: bool) -> ExitCode {
             },
         }));
     } else {
-        for warning in &warnings {
+        for warning in once(&warnings) {
             println!("{warning}");
         }
         println!(
@@ -1209,7 +1305,65 @@ fn check(scene: &Path, json: bool) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn nets(scene: &Path, json: bool) -> ExitCode {
+/// `orbe nets`' words: a word that ends in `.jsonc` or names a file is the scene, and the
+/// other is a net.
+fn scene_and_net(words: Vec<String>) -> (Option<PathBuf>, Option<String>) {
+    let (mut scene, mut net) = (None, None);
+    for word in words {
+        if scene.is_none() && (word.ends_with(".jsonc") || Path::new(&word).is_file()) {
+            scene = Some(PathBuf::from(word));
+        } else {
+            net = Some(word);
+        }
+    }
+    (scene, net)
+}
+
+/// Whether `pin`, such as `nano.mcu.PB5`, sits on a part inside a board or a module.
+fn inside(pin: &str) -> bool {
+    pin.matches('.').count() > 1
+}
+
+/// A net's pins, with each part's breadboard holes as ranges, such as `bb.a1 to bb.e1`.
+fn pins_text(pins: &[String], holes: &BTreeSet<String>) -> Vec<String> {
+    let mut shown = Vec::new();
+    let mut by_board: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for pin in pins {
+        if holes.contains(pin)
+            && let Some((board, hole)) = pin.rsplit_once('.')
+        {
+            by_board.entry(board).or_default().push(hole.to_string());
+        } else {
+            shown.push(pin.clone());
+        }
+    }
+    let mut ranges = Vec::new();
+    for (board, mut list) in by_board {
+        let split = |name: &str| {
+            let at = name
+                .find(|c: char| c.is_ascii_digit())
+                .unwrap_or(name.len());
+            let (row, column) = name.split_at(at);
+            (row.to_string(), column.parse::<u32>().unwrap_or(0))
+        };
+        list.sort_by_key(|name| split(name));
+        let by_row = orbe_scene::strip_text(&list, &format!("{board}."));
+        list.sort_by_key(|name| {
+            let (row, column) = split(name);
+            (column, row)
+        });
+        let by_column = orbe_scene::strip_text(&list, &format!("{board}."));
+        ranges.push(if by_row.len() <= by_column.len() {
+            by_row
+        } else {
+            by_column
+        });
+    }
+    ranges.extend(shown);
+    ranges
+}
+
+fn nets(scene: &Path, only: Option<&str>, all: bool, json: bool) -> ExitCode {
     if let Some(exit) = no_scene(scene, json) {
         return exit;
     }
@@ -1237,15 +1391,62 @@ fn nets(scene: &Path, json: bool) -> ExitCode {
             }
         }
     }
+    let only = match only {
+        None => None,
+        Some(word) => {
+            let word = word.trim_start_matches('@');
+            let found = netlist.nets.iter().find(|name| *name == word).or_else(|| {
+                pins_of
+                    .iter()
+                    .find(|(_, pins)| pins.iter().any(|pin| pin == word))
+                    .map(|(name, _)| name)
+            });
+            match found {
+                Some(name) => Some(name.clone()),
+                None => {
+                    let message = format!(
+                        "no net or pin on a net named `{word}` in {}",
+                        scene.display()
+                    );
+                    let hint = "`orbe nets` lists each net with its pins";
+                    if json {
+                        print_json(&json!({
+                            "ok": false,
+                            "error": { "code": "unknown_ref", "message": message, "hint": hint },
+                        }));
+                    } else {
+                        eprintln!("error[unknown_ref]: {message}\n  hint: {hint}");
+                    }
+                    return ExitCode::from(FAILED);
+                }
+            }
+        }
+    };
+    // One net prints whole, the pins inside boards too.
+    let all = all || only.is_some();
+    let mut hidden = 0;
     let rows: Vec<_> = netlist
         .nets
         .iter()
-        .map(|name| {
-            let pins = pins_of.remove(name).unwrap_or_default();
+        .filter(|name| only.as_ref().is_none_or(|one| one == *name))
+        .filter_map(|name| {
+            let mut pins = pins_of.remove(name).unwrap_or_default();
+            if !all {
+                pins.retain(|pin| !inside(pin));
+                if pins.is_empty() {
+                    hidden += 1;
+                    return None;
+                }
+            }
             let floating = floating_nets.contains(name);
-            (name.clone(), pins, floating)
+            Some((name.clone(), pins_text(&pins, &holes), floating))
         })
         .collect();
+    if only.is_some() {
+        unconnected.clear();
+    } else if !all {
+        unconnected.retain(|pin| !inside(pin));
+    }
     if json {
         let mut envelope = json!({
             "ok": unbuilt.is_none(),
@@ -1260,13 +1461,16 @@ fn nets(scene: &Path, json: bool) -> ExitCode {
                 "unconnected": unconnected,
             },
         });
+        if hidden > 0 {
+            envelope["data"]["inside_boards"] = json!(hidden);
+        }
         if let Some(errors) = &unbuilt {
             envelope["error"] = unbuilt_error(scene, errors);
             envelope["data"]["diagnostics"] = errors.iter().map(diagnostic_json).collect();
         }
         print_json(&envelope);
     } else {
-        for error in unbuilt.iter().flatten() {
+        for error in once(unbuilt.iter().flatten()) {
             println!("{error}");
         }
         for (name, pins, floating) in &rows {
@@ -1275,6 +1479,12 @@ fn nets(scene: &Path, json: bool) -> ExitCode {
         }
         if !unconnected.is_empty() {
             println!("not connected: {}", unconnected.join(" "));
+        }
+        if hidden > 0 {
+            println!(
+                "and {} only pins inside boards share; `--all` lists them",
+                counted(hidden, "net")
+            );
         }
         if unbuilt.is_some() {
             println!("the nets hold no floating mark until the firmware is built");
@@ -1287,7 +1497,6 @@ fn nets(scene: &Path, json: bool) -> ExitCode {
     }
 }
 
-/// The envelope's error for a scene whose only errors are firmware not built yet.
 fn unbuilt_error(scene: &Path, errors: &[Diagnostic]) -> Value {
     json!({
         "code": scene_code(errors).as_str(),
@@ -1364,7 +1573,7 @@ fn lint(scene: &Path, json: bool) -> ExitCode {
     } else if warnings.is_empty() {
         println!("{}: no warnings", scene.display());
     } else {
-        for warning in &warnings {
+        for warning in once(&warnings) {
             println!("{warning}");
         }
         println!(
@@ -1397,7 +1606,7 @@ fn lint_unbuilt(scene: &Path, unbuilt: orbe_scene::Unbuilt, json: bool) -> ExitC
             },
         }));
     } else {
-        for found in errors.iter().chain(&warnings) {
+        for found in once(errors.iter().chain(&warnings)) {
             println!("{found}");
         }
         let (last, rest) = waiting
@@ -1466,6 +1675,12 @@ fn placed(scene: &Path, found: Vec<Diagnostic>) -> Vec<Diagnostic> {
         .collect()
 }
 
+/// Each finding as it prints, with a hint several share said once, after the last of them.
+fn once<'a>(found: impl IntoIterator<Item = &'a Diagnostic>) -> Vec<String> {
+    let rendered: Vec<String> = found.into_iter().map(Diagnostic::to_string).collect();
+    orbe_session::hinted_once(&rendered)
+}
+
 fn counted(n: usize, noun: &str) -> String {
     format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
 }
@@ -1495,7 +1710,7 @@ fn scene_refused(errors: &[Diagnostic], json: bool) -> ExitCode {
             "data": { "diagnostics": found }
         }));
     } else {
-        for error in errors {
+        for error in once(errors) {
             println!("{error}");
         }
     }
@@ -1512,7 +1727,7 @@ fn invalid(scene: &Path, errors: Vec<Diagnostic>, json: bool) -> ExitCode {
             &json!({ "ok": false, "error": { "code": code.as_str(), "message": count }, "data": { "diagnostics": found } }),
         );
     } else {
-        for error in &errors {
+        for error in once(&errors) {
             println!("{error}");
         }
         println!("{count}");
@@ -1520,8 +1735,8 @@ fn invalid(scene: &Path, errors: Vec<Diagnostic>, json: bool) -> ExitCode {
     ExitCode::from(FAILED)
 }
 
-fn show_part(id: &str, json: bool) -> ExitCode {
-    finish(registry_client::show_part(id), json)
+fn show_part(id: &str, more: part::More, json: bool) -> ExitCode {
+    finish(registry_client::show_part(id, more), json)
 }
 
 fn search_parts(words: &[String], json: bool) -> ExitCode {

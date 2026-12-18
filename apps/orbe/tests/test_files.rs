@@ -7,7 +7,7 @@ mod registry_env;
 
 use std::fs;
 
-use live::{failed, orbe, project, replies};
+use live::{failed, orbe, project, ps, replies};
 
 #[test]
 fn a_test_file_outside_its_projects_tests_folder_is_refused() {
@@ -429,7 +429,7 @@ fn a_failed_open_leaves_the_running_session() {
     let reopen = &json[2];
     assert_eq!(reopen["error"]["code"], "io_error");
     assert_eq!(
-        (reopen["t_ps"].as_u64(), reopen["state"].as_str()),
+        (Some(ps(&reopen["t_ms"])), reopen["state"].as_str()),
         (Some(20_000_000_000), Some("paused")),
         "{reopen}"
     );
@@ -447,7 +447,7 @@ fn a_failed_open_leaves_the_running_session() {
     .unwrap();
     let run = orbe(dir.path(), &["test", "--json", "-v"]);
     let reply = &run.json()["data"]["tests"][1]["replies"][2]["reply"];
-    assert_eq!(reply["t_ps"], 20_000_000_000u64, "{reply}");
+    assert_eq!(ps(&reply["t_ms"]), 20_000_000_000u64, "{reply}");
 }
 
 #[test]
@@ -492,7 +492,7 @@ fn a_step_past_the_stop_is_refused_before_it_runs() {
         "an until that holds takes no time: {}",
         held[2]
     );
-    assert_eq!(held[2]["t_ps"], 1_000_000_000_000u64);
+    assert_eq!(ps(&held[2]["t_ms"]), 1_000_000_000_000u64);
 
     let (error, _) = failed("open\nstep 18446744s\n");
     assert_eq!(error["code"], "past_stop");
@@ -887,7 +887,7 @@ fn a_long_test_prints_progress_lines_whose_time_moves_unless_json() {
         .filter(|line| line.starts_with("tests/a.test:2: "))
         .map(|line| {
             let after_t = line
-                .split_once(": still running at t=")
+                .split_once(": still running at ")
                 .and_then(|(_, rest)| rest.split_once(" after "))
                 .filter(|(_, wall)| wall.ends_with(" s"))
                 .map(|(reached, _)| reached)

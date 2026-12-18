@@ -73,7 +73,7 @@ fn readings(dir: &TempDir) -> Vec<(u64, String)> {
         .filter(|reply| reply["data"]["kind"] == "shown")
         .map(|reply| {
             (
-                reply["t_ps"].as_u64().unwrap() / 1_000_000_000,
+                reply["t_ms"].as_f64().unwrap() as u64,
                 reply["data"]["value"]["shown"]
                     .as_str()
                     .unwrap()

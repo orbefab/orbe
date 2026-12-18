@@ -222,12 +222,12 @@ test.describe("live param controls", () => {
             push({
               type: "reply",
               id: msg.id,
-              reply: { ok: true, session: "live-controls", state: "paused", t_ps: 0, data: { ref: msg.ref, value: accepted, landed_ps: 0 } },
+              reply: { ok: true, session: "live-controls", state: "paused", t_ms: 0, data: { ref: msg.ref, value: accepted, landed_ms: 0 } },
             });
             pushFrame();
             return;
           }
-          push({ type: "reply", id: msg.id, reply: { ok: true, session: "live-controls", state: "paused", t_ps: 0 } });
+          push({ type: "reply", id: msg.id, reply: { ok: true, session: "live-controls", state: "paused", t_ms: 0 } });
           pushFrame();
         });
         push({

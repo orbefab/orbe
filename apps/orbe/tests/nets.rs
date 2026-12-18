@@ -59,7 +59,7 @@ fn nets_names_each_net_a_floating_one_and_a_pin_on_none() {
         run.stdout,
         "\
 GND: r.a
-r__b: bb.a1 bb.b1 bb.c1 bb.d1 bb.e1 r.b
+r__b: bb.a1 to bb.e1 r.b
 spare__a (floating): spare.a
 spare__b (floating): spare.b
 not connected: hdr.1 hdr.2 hdr.3 hdr.4 hdr.5 hdr.6
@@ -81,7 +81,7 @@ not connected: hdr.1 hdr.2 hdr.3 hdr.4 hdr.5 hdr.6
                     { "name": "GND", "pins": ["r.a"], "floating": false },
                     {
                         "name": "r__b",
-                        "pins": ["bb.a1", "bb.b1", "bb.c1", "bb.d1", "bb.e1", "r.b"],
+                        "pins": ["bb.a1 to bb.e1", "r.b"],
                         "floating": false
                     },
                     { "name": "spare__a", "pins": ["spare.a"], "floating": true },
@@ -115,6 +115,19 @@ fn a_bare_nano_does_not_mark_its_internal_nets_floating() {
     )
     .unwrap();
     let run = orbe(dir.path(), &["nets"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        !run.stdout.contains("nano__usb_serial__DTR"),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout
+            .contains(" nets only pins inside boards share; `--all` lists them\n"),
+        "{}",
+        run.stdout
+    );
+    let run = orbe(dir.path(), &["nets", "--all"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     for name in ["nano__usb_serial__DTR", "nano__AREF"] {
         let line = run

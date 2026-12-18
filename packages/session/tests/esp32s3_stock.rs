@@ -205,7 +205,10 @@ fn a_stock_rgb_led_write_through_a_10_ohm_pull_down_warns_and_latches_nothing() 
     );
     assert!(warning.contains("board.GPIO38"), "{warning}");
     assert!(warning.contains("RMT"), "{warning}");
-    assert!(warning.contains("#board__led.pin.DIN"), "{warning}");
+    // The LED's DIN sits inside the board, so the warning names the board pin on its net,
+    // once, since that pin and its net share the name.
+    assert!(warning.contains("but board.GPIO38 sees"), "{warning}");
+    assert!(!warning.contains("on board.GPIO38"), "{warning}");
     assert!(
         warning.contains("sees its high at 1.25 V, at or under the 2.31 V it reads as high"),
         "{warning}"
@@ -278,7 +281,7 @@ fn only_supply_low(live: &mut Live, project: &Path) {
     assert!(!found.is_empty(), "{text}");
     for line in found {
         assert!(
-            line.starts_with("warning[rating.supply_low] #stick__px"),
+            line.starts_with("warning[rating.supply_low] stick."),
             "{text}"
         );
     }
@@ -299,7 +302,7 @@ fn stick_frames_from_5v(fixture: &str) {
         ],
     );
     assert!(warning.contains("board.GPIO4"), "{warning}");
-    assert!(warning.contains("#stick__px1.pin.DIN"), "{warning}");
+    assert!(warning.contains("stick.DIN"), "{warning}");
     assert!(
         warning.contains("sees its high at 3.3 V, at or under the 3.5 V it reads as high"),
         "{warning}"
@@ -408,7 +411,7 @@ fn an_unpowered_stick_on_s3_warns_its_rating_and_latches_nothing() {
                 "step 1ms",
             ],
         );
-        assert!(warning.contains("#stick__px1.pin.DIN"), "{why}: {warning}");
+        assert!(warning.contains("stick.DIN"), "{why}: {warning}");
         assert!(
             warning.contains("its input rating takes"),
             "{why}: {warning}"
@@ -561,7 +564,7 @@ fn a_stock_wire_write_and_read_run_past_the_fifo() {
         .collect();
     assert_eq!(found.len(), 1, "{text}");
     assert!(
-        found[0].starts_with("warning[chip.protocol] #oled__display")
+        found[0].starts_with("warning[chip.protocol] oled.display")
             && found[0].contains("rule read"),
         "{text}"
     );
@@ -880,7 +883,7 @@ fn open_scene(fixture: &str, scene: &str) -> (tempfile::TempDir, Live) {
                 .contains(&diagnostic.code.as_str())
                 && diagnostic.json["refs"][0]
                     .as_str()
-                    .is_some_and(|pin| pin.starts_with("#stick__px"))),
+                    .is_some_and(|pin| pin.starts_with("stick."))),
         "{diagnostics:?}"
     );
     (project, live)
@@ -965,7 +968,7 @@ fn a_stock_neopixel_through_a_capacitor_stops_with_link_unsupported() {
     for text in [&step_text, &snap_text] {
         assert!(text.contains("board.GPIO4"), "{text}");
         assert!(text.contains("RMT"), "{text}");
-        assert!(text.contains("#c1.pin."), "{text}");
+        assert!(text.contains("c1."), "{text}");
         assert!(
             text.contains(
                 "the data line may carry only resistors between the pin and the pixel's data input"
@@ -1104,7 +1107,7 @@ fn a_stock_spi_into_hc595_stops_with_link_unsupported() {
             "{text}"
         );
         assert!(
-            text.contains("#sr.pin.SRCLK") || text.contains("#sr.pin.SER"),
+            text.contains("sr.SRCLK") || text.contains("sr.SER"),
             "{text}"
         );
         assert!(

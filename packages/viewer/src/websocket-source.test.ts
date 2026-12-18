@@ -37,7 +37,7 @@ const frame = (seq: number): FrameMessage => ({
   pixel_rgb: [],
   diagnostics: 0,
 });
-const reply: Reply = { ok: true, session: "s", t_ps: 0, state: "paused", data: { ref: "@btn1", landed_ps: 0 } };
+const reply: Reply = { ok: true, session: "s", t_ms: 0, state: "paused", data: { ref: "@btn1", landed_ms: 0 } };
 
 describe("sessionUrl", () => {
   test("takes the token from the fragment", () => {

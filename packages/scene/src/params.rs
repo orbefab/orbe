@@ -351,7 +351,7 @@ fn value_object(unit: Unit, range: Range, node: &Node) -> Result<Value, (Code, S
             .unwrap_or_else(|| source.what().to_string());
         return Err(fail(
             format!("source `{shown}` is not a source"),
-            "source is \"user\", { \"closed_form\": { \"note\" } }, or { \"datasheet\": { \"doc\", \"at\", \"basis\" } }",
+            "source is \"user\", { \"closed_form\": { \"note\" } }, { \"estimate\": { \"note\" } }, or { \"datasheet\": { \"doc\", \"at\", \"basis\" } }",
         ));
     }
     let Some(number) = value_node.number() else {
@@ -499,7 +499,7 @@ pub(crate) fn source_ok(node: &Node) -> bool {
         return false;
     }
     match props[0].key.as_str() {
-        "closed_form" => props[0].value.props().is_some_and(|fields| {
+        "closed_form" | "estimate" => props[0].value.props().is_some_and(|fields| {
             fields.len() == 1 && fields[0].key == "note" && fields[0].value.str().is_some()
         }),
         "datasheet" => props[0].value.props().is_some_and(|fields| {

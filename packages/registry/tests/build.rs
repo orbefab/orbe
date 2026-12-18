@@ -158,8 +158,8 @@ fn a_block_depends_on_every_part_it_runs_at_the_versions_in_the_same_build() {
         "nano-board@0.3.3",
         "usb-cable-mini-b@0.1.0",
         "tactile-switch-6mm@0.2.2",
-        "resistor-axial@0.2.2",
-        "led-5mm@0.3.3",
+        "resistor-axial@0.2.3",
+        "led-5mm@0.3.4",
     ] {
         assert!(deps.contains(&direct), "{direct} in {deps:?}");
     }
@@ -894,7 +894,7 @@ fn a_block_with_its_own_part_folder_does_not_build_before_its_scene_format() {
         (
             5,
             "case",
-            r#"{ "format": 14, "part": "case", "version": "0.1.0", "title": "Case", "license": "MIT", "fit": "mesh" }"#,
+            r#"{ "format": 15, "part": "case", "version": "0.1.0", "title": "Case", "license": "MIT", "fit": "mesh" }"#,
         ),
         (1, "case", "{}"),
         (1, "PARTS", "{}"),

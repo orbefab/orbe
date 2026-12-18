@@ -22,7 +22,13 @@ fn in_format(id: &str, from: u32, to: u32) -> String {
     let end = at + text[at..].find(',').expect("a comma after the format");
     let format: u32 = text[at..end].parse().unwrap();
     assert!(format >= from, "{id} is format {format}, before {from}");
-    format!("{}{to}{}", &text[..at], &text[end..])
+    let text = format!("{}{to}{}", &text[..at], &text[end..]);
+    // An estimate has the shape of a closed form, and only format 14 reads it.
+    if to < 14 {
+        text.replace("\"estimate\":", "\"closed_form\":")
+    } else {
+        text
+    }
 }
 
 #[test]

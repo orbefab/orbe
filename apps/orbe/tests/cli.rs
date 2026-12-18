@@ -674,7 +674,7 @@ fn add_refuses_a_folder_that_is_not_a_project() {
     assert!(stdout.is_empty(), "{stdout}");
     assert_eq!(
         stderr,
-        "error[unknown_part]: no Block or part named `no-such-part`\n  hint: the registry has no Block or part with that id\n"
+        "error[unknown_part]: no Block or part named `no-such-part`\n  hint: the registry has no Block or part with that id; `orbe search <word>` finds one by a word of its title\n"
     );
     assert_eq!(fs::read_dir(empty.path()).unwrap().count(), 0);
     let build_typo = build.join("deeper");
@@ -702,7 +702,7 @@ fn add_refuses_a_folder_that_is_not_a_project() {
 
     let (output, stdout, stderr) = orbe_in(lonely.path(), &["add", "led-5mm"]);
     assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
-    assert!(stdout.contains("wrote parts/led-5mm 0.3.3\n"), "{stdout}");
+    assert!(stdout.contains("wrote parts/led-5mm 0.3.4\n"), "{stdout}");
     assert!(lonely.path().join("parts/led-5mm/part.jsonc").is_file());
     assert!(!lonely.path().join("scene.jsonc").exists());
 
@@ -813,9 +813,11 @@ fn a_file_named_parts_is_named_and_gets_no_command() {
     let (output, stdout, _) = orbe_in(project.path(), &["check", "scene.jsonc"]);
     assert_eq!(output.status.code(), Some(1), "{stdout}");
     assert!(
-        stdout.contains("error[part_missing]: part `nano-board` cannot be read, because `parts` is a file, not a folder\n  hint: move `parts` out of the way, since part folders go in a folder named `parts`. then check again for the command that adds them\n"),
+        stdout.contains("error[part_missing]: part `nano-board` cannot be read, because `parts` is a file, not a folder\n"),
         "{stdout}"
     );
+    let hint = "  hint: move `parts` out of the way, since part folders go in a folder named `parts`. then check again for the command that adds them\n";
+    assert_eq!(stdout.matches(hint).count(), 1, "{stdout}");
     assert!(!stdout.contains("orbe add"), "{stdout}");
 }
 
@@ -896,6 +898,6 @@ fn a_user_folder_at_the_old_add_trash_is_left_in_place() {
     .unwrap();
     let (output, stdout, stderr) = orbe_in(project.path(), &["add", "led-5mm"]);
     assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
-    assert_eq!(stdout, "wrote parts/led-5mm 0.3.3\n");
+    assert_eq!(stdout, "wrote parts/led-5mm 0.3.4\n");
     assert_eq!(fs::read(&note).unwrap(), b"KEEP-ME\n");
 }

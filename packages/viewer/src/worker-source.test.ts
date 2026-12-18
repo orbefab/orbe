@@ -41,7 +41,7 @@ const scene = {
   },
 } as unknown as SceneMessage;
 const frame: FrameMessage = { type: "frame", seq: 0, t_ps: 0, state: "paused", pins: [], led_a: [], switches: [], pixel_rgb: [], diagnostics: 0 };
-const reply: Reply = { ok: true, session: "nano-button-led", t_ps: 0, state: "playing" };
+const reply: Reply = { ok: true, session: "nano-button-led", t_ms: 0, state: "playing" };
 const settle = () => new Promise((done) => setTimeout(done, 0));
 
 describe("workerSource", () => {

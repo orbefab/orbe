@@ -3,9 +3,9 @@
 // 1 = Red anode (R), 2 = Common cathode (COM, longest), 3 = Blue anode (B), 4 = Green anode (G).
 // Read each colour die in a session as @<id>.red, @<id>.green and @<id>.blue.
 {
-  "format": 7,
+  "format": 14,
   "part": "led-5mm-rgb-cc",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "5 mm RGB LED, common cathode",
   "summary": "5 mm 4-pin white diffused common-cathode RGB LED on 2.54 mm pitch (R, COM, B, G from flat). Read colours as @<id>.red, @<id>.green, @<id>.blue.",
   "tags": ["led", "rgb", "rgb-led", "4-pin", "color", "colour", "tri-color", "common-cathode", "common cathode", "pwm", "light", "indicator", "through-hole"],
@@ -106,7 +106,7 @@
                 "value": 0.0102,
                 "unit": "s",
                 "source": {
-                  "closed_form": {
+                  "estimate": {
                     "note": "The sheet gives no pulse rating for power, so this is the 10.2 ms default, five periods of a 490 Hz PWM.",
                   },
                 },
@@ -217,7 +217,7 @@
                 "value": 0.0102,
                 "unit": "s",
                 "source": {
-                  "closed_form": {
+                  "estimate": {
                     "note": "The sheet gives no pulse rating for power, so this is the 10.2 ms default, five periods of a 490 Hz PWM.",
                   },
                 },
@@ -328,7 +328,7 @@
                 "value": 0.0102,
                 "unit": "s",
                 "source": {
-                  "closed_form": {
+                  "estimate": {
                     "note": "The sheet gives no pulse rating for power, so this is the 10.2 ms default, five periods of a 490 Hz PWM.",
                   },
                 },

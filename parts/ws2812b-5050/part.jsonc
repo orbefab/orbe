@@ -1,9 +1,9 @@
 // Worldsemi WS2812B-V5 (V1.0, 2019-02-19) addressable 5050 RGB LED, one pixel.
 // Unlisted SMD leaf part used by neopixel-ring-16.
 {
-  "format": 7,
+  "format": 14,
   "part": "ws2812b-5050",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "title": "WS2812B-V5 addressable RGB LED, 5050",
   "summary": "Worldsemi WS2812B-V5 addressable RGB LED in a 5.0 x 5.0 mm 5050 package. Draws 0.6 mA idle and 12 mA per channel (36.6 mA at full white), latches 24-bit GRB colour on DIN and passes the rest to DOUT.",
   "tags": ["led", "rgb", "addressable", "ws2812", "ws2812b", "5050", "smd"],
@@ -93,10 +93,10 @@
     },
     "dout": {
       "output": {
-        "high_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "The sheet gives no DOUT output voltage. DOUT drives the next pixel's DIN (II = +/-1 uA max on p3), so high sits at VDD." } } },
-        "high_resistance": { "value": 100.0, "unit": "ohm", "source": { "closed_form": { "note": "The sheet gives no DOUT drive strength; 100 ohm keeps a shorted DOUT near 50 mA at 5 V without changing logic levels into DIN." } } },
-        "low_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "The sheet gives no DOUT output voltage; low sits at VSS." } } },
-        "low_resistance": { "value": 100.0, "unit": "ohm", "source": { "closed_form": { "note": "The sheet gives no DOUT drive strength; 100 ohm keeps a shorted DOUT near 50 mA at 5 V." } } },
+        "high_drop": { "value": 0.0, "unit": "V", "source": { "estimate": { "note": "The sheet gives no DOUT output voltage. DOUT drives the next pixel's DIN (II = +/-1 uA max on p3), so high sits at VDD." } } },
+        "high_resistance": { "value": 100.0, "unit": "ohm", "source": { "estimate": { "note": "The sheet gives no DOUT drive strength; 100 ohm keeps a shorted DOUT near 50 mA at 5 V without changing logic levels into DIN." } } },
+        "low_drop": { "value": 0.0, "unit": "V", "source": { "estimate": { "note": "The sheet gives no DOUT output voltage; low sits at VSS." } } },
+        "low_resistance": { "value": 100.0, "unit": "ohm", "source": { "estimate": { "note": "The sheet gives no DOUT drive strength; 100 ohm keeps a shorted DOUT near 50 mA at 5 V." } } },
       },
       "delay": {
         "value": 300000,

@@ -4,9 +4,9 @@
 // A changes first. `detents` is the shaft's place in detents from where it started, and the
 // shaft slews there one detent each `detent_time`.
 {
-  "format": 8,
+  "format": 14,
   "part": "ec11-encoder",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "EC11 rotary encoder contacts and shaft, 30 detents (internal)",
   "summary": "Unlisted contacts and shaft of an Alps EC11E15244G1-type encoder inside the KY-040 module. Set `detents` to turn the shaft; A and B close to C in 2-bit Gray code.",
   "tags": ["encoder", "rotary", "quadrature", "ec11", "internal"],
@@ -43,12 +43,12 @@
     "detent_time": {
       "value": 20000000000,
       "unit": "ps",
-      "source": { "closed_form": { "note": "How fast a hand turns the shaft, not a sheet value: 20 ms a detent is 30 detents in 0.6 s, a brisk turn." } },
+      "source": { "estimate": { "note": "How fast a hand turns the shaft, not a sheet value: 20 ms a detent is 30 detents in 0.6 s, a brisk turn." } },
     },
     "on_resistance": {
       "value": 0.2,
       "unit": "ohm",
-      "source": { "closed_form": { "note": "Alps gives no contact resistance for the encoder contacts. This takes the 200 mohm end-of-life maximum its product page gives the push switch, far below any pull-up." } },
+      "source": { "estimate": { "note": "Alps gives no contact resistance for the encoder contacts. This takes the 200 mohm end-of-life maximum its product page gives the push switch, far below any pull-up." } },
     },
     "ratings": {
       "current": {

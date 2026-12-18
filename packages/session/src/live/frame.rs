@@ -13,7 +13,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::{Live, Open, Progress, read_probe};
-use crate::reply::{Code, Diagnostic, Error, Level};
+use crate::reply::{Code, Error, Level};
 use crate::target::{
     QUANTITIES, angle_reading, one_engine, rgb_reading, screen_reading, touch_engine,
 };
@@ -728,7 +728,7 @@ impl Open {
             fault: self
                 .engine
                 .fault()
-                .map(|fault| Diagnostic::new(fault).text()),
+                .map(|fault| self.diagnostic(fault).text()),
         })
     }
 }

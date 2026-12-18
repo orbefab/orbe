@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use orbe_session::{Command, Files, Live};
+use orbe_session::{Command, Files, Live, Show};
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -78,6 +78,11 @@ fn drive_scene(wires: &str) -> Live {
 
 const DIVIDER: &str = r#"["nano.D8", "r1.a"], ["r1.b", "bz.+"], ["bz.-", "nano.GND"]"#;
 const DRIVE: &str = r#"["nano.D8", "bz.+"], ["bz.-", "nano.GND"]"#;
+
+/// A time a reply gives in ms, in picoseconds.
+fn ps(ms: &serde_json::Value) -> u64 {
+    (ms.as_f64().unwrap() * 1e9).round() as u64
+}
 
 fn run(live: &mut Live, line: &str) -> orbe_session::Reply {
     live.run(&Command::parse(line, Path::new(".")).unwrap().unwrap())
@@ -387,8 +392,12 @@ fn ten_kilohertz_reads_and_a_tone_above_hearing_or_analog_write_on_d8_reads_0() 
     phase(&mut live, "ultra");
     settle(&mut live);
     let playing = run(&mut live, "step 5ms").json();
-    let edges = playing["data"]["changes"].as_array().unwrap().len()
-        + playing["data"]["more"].as_u64().unwrap() as usize;
+    let edges: u64 = playing["data"]["edge_counts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|pin| pin["count"].as_u64().unwrap())
+        .sum();
     assert!(edges > 200, "D8 is not playing above 20 kHz: {playing}");
     let ultra = sweep(&mut live, "step 5ms", 8);
     assert!(ultra.iter().all(|hz| *hz == 0.0), "{ultra:?}");
@@ -625,7 +634,7 @@ fn drive_over_ps(live: &mut Live) -> u64 {
         .unwrap()
         .iter()
         .filter(|d| d["code"] == "rating.voltage")
-        .map(|d| d["data"]["over_ps"].as_u64().unwrap())
+        .map(|d| ps(&d["data"]["over_ms"]))
         .collect();
     assert_eq!(found.len(), 1, "{json}");
     found[0]
@@ -908,14 +917,14 @@ fn play(image: Vec<u8>, n: usize, step_ps: u64, read: bool) -> Played {
     let mut reads = Vec::new();
     let mut end = u64::MAX;
     loop {
-        let json = run(&mut live, &step).json();
+        let json = run(&mut live, &step).json_with(&Show {
+            edges: Some(Vec::new()),
+            art: false,
+        });
         let data = &json["data"];
-        assert_eq!(data["more"], 0, "a step left out edges: {data}");
-        for change in data["changes"].as_array().unwrap() {
-            if change["kind"] != "edge" {
-                continue;
-            }
-            let at = change["at_ps"].as_u64().unwrap();
+        assert_eq!(data["edges_more"], 0, "a step left out edges: {data}");
+        for change in data["edges"].as_array().unwrap() {
+            let at = ps(&change["at_ms"]);
             let high = change["level"] == "high";
             let pin = change["ref"].as_str().unwrap();
             match pin
@@ -927,7 +936,7 @@ fn play(image: Vec<u8>, n: usize, step_ps: u64, read: bool) -> Played {
                 _ => {}
             }
         }
-        let now = data["from_ps"].as_u64().unwrap() + step_ps;
+        let now = ps(&data["from_ms"]) + step_ps;
         if read {
             reads.push((now, hz(&mut live)));
         }
