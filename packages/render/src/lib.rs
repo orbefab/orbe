@@ -549,4 +549,100 @@ mod tests {
         assert_eq!(tops[1].1.max.y, 20.0);
         assert!(drawn.framed().iter().all(|b| b.max.y <= 20.0));
     }
+
+    /// A small scene that reaches each step of a picture: a lit LED that blooms, a pixel that
+    /// glows its own colour, a screen, a metal part, a see-through printed case, a wire with
+    /// its housings, the floor, shadows and the labels' glyphs.
+    fn still_life() -> draw::Drawn {
+        let mut drawn = boxed();
+        let mut board = cube(v3(-25.0, 5.0, -15.0), v3(25.0, 7.0, 15.0), 0, false);
+        board.mat = draw::Material::plastic([0.02, 0.2, 0.05], 0.6);
+        let mut led = cube(v3(-15.0, 7.0, -4.0), v3(-9.0, 14.0, 2.0), 0, false);
+        led.mat.base = [1.0, 0.1, 0.05];
+        led.mat.emissive = [3.0, 0.3, 0.1];
+        led.mat.bloom = draw::Bloom::Threshold;
+        let mut pixel = cube(v3(-5.0, 7.0, -4.0), v3(0.0, 10.0, 1.0), 0, false);
+        pixel.mat.emissive = [0.1, 0.4, 1.0];
+        pixel.mat.bloom = draw::Bloom::Pixel([0.1, 0.4, 1.0]);
+        let mut metal = cube(v3(5.0, 7.0, 5.0), v3(20.0, 9.0, 12.0), 0, false);
+        metal.mat.metallic = 1.0;
+        metal.mat.roughness = 0.3;
+        metal.mat.base = [0.8, 0.8, 0.85];
+        let mut screen = cube(v3(5.0, 7.0, -12.0), v3(20.0, 8.0, 0.0), 0, false);
+        let lo = screen
+            .pos
+            .iter()
+            .fold([f32::MAX; 2], |m, p| [m[0].min(p[0]), m[1].min(p[2])]);
+        screen.uv = screen
+            .pos
+            .iter()
+            .map(|p| [(p[0] - lo[0]) / 15.0, (p[2] - lo[1]) / 12.0])
+            .collect();
+        let image = draw::Image {
+            w: 2,
+            h: 2,
+            px: vec![
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 1.0, 1.0],
+            ],
+        };
+        screen.mat.screen = Some((Arc::new(image), 1.0));
+        let points = [
+            v3(-20.0, 9.0, 10.0),
+            v3(-10.0, 30.0, 25.0),
+            v3(10.0, 12.0, 30.0),
+        ];
+        let wire = draw::Material::plastic([0.4, 0.05, 0.6], 0.38);
+        let housing = draw::Material::plastic([0.01; 3], 0.55);
+        drawn.meshes[0] = board;
+        let mut case = cube(v3(28.0, 0.0, -15.0), v3(48.0, 20.0, 15.0), 1, true);
+        case.mat.opacity = 0.3;
+        drawn.meshes[1] = case;
+        drawn.meshes.extend([
+            led,
+            pixel,
+            metal,
+            screen,
+            wire::tube(&points, wire),
+            wire::housing(points[0], v3(0.0, -1.0, 0.0), housing.clone()),
+            wire::housing(points[2], v3(0.0, -1.0, 0.0), housing),
+        ]);
+        let mut all = Box3::EMPTY;
+        for b in drawn.framed() {
+            all.union(&b);
+        }
+        drawn.boxes = vec![all];
+        drawn.wire_boxes = vec![{
+            let mut b = Box3::EMPTY;
+            points.iter().for_each(|p| b.add(*p));
+            b
+        }];
+        drawn
+    }
+
+    /// The picture of [`still_life`] is the same bytes on every target. `ORBE_BLESS=1` writes
+    /// it again. `packages/render/scripts/wasi-check.sh` runs this test on wasm32 too, so a
+    /// pass there and here means both targets draw the same bytes.
+    #[test]
+    fn the_still_life_is_the_same_bytes_on_every_target() {
+        let options = Options {
+            width: 240,
+            height: 180,
+            threads: 1,
+            ..Options::default()
+        };
+        let (png, _) = paint(&mut still_life(), None, &BTreeMap::new(), &options);
+        let golden = include_bytes!("../tests/golden/still-life.png");
+        if std::env::var_os("ORBE_BLESS").is_some() {
+            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/still-life.png");
+            std::fs::write(path, &png).unwrap();
+            return;
+        }
+        assert!(
+            png == golden,
+            "the still life differs from tests/golden/still-life.png"
+        );
+    }
 }
