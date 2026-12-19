@@ -54,6 +54,7 @@
     { "what": "below 4.5 V", "why": "A real 74AHCT125 is characterized from 4.5 V only, and the simulated one keeps its 5 V levels and delays down to 2 V, where it stops driving." },
     { "what": "output curve", "why": "A real 74AHCT125 output saturates at high current, and the simulated output stays a fixed resistance, so a shorted pin reads more current than a real one." },
     { "what": "timing spread", "why": "A real 74AHCT125's delays move with supply, load and temperature, and the simulated one uses fixed typical delays at 15 pF." },
+    { "what": "short pulses", "why": "A real 74AHCT125 passes an input pulse shorter than its delay, and the simulated one drops any input pulse under 3.8 ns." },
     { "what": "slow inputs", "why": "A real 74AHCT125 can oscillate on an input edge slower than 20 ns/V, and the simulated one switches cleanly on any edge." },
     { "what": "clamp diodes", "why": "A real 74AHCT125 clamps a pin below GND or an output above VCC, and the simulated one has none, so such a pin draws no clamp current." }
   ]
