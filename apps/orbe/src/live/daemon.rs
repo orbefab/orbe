@@ -350,8 +350,8 @@ impl Held {
         };
         let frame = messages.next().unwrap_or(Value::Null);
         let models = self.live.models();
-        let pins = match (ask.labels, &self.scene) {
-            (RenderLabels::Pins, Some((_, real))) => wire_pins(real),
+        let pins = match ask.labels {
+            RenderLabels::Pins => self.live.wire_pins(),
             _ => BTreeMap::new(),
         };
         let options = orbe_render::Options {
@@ -972,19 +972,6 @@ fn test_stop(text: Option<&str>) -> Result<Option<(orbe_session::Duration, Strin
         })?;
         Ok(Some((stop, "ORBE_TEST_STOP".into())))
     }
-}
-
-/// The pins each wire end of the scene at `scene` reaches, by the end's name, from its build
-/// sheet. Empty when the sheet does not build.
-fn wire_pins(scene: &Path) -> BTreeMap<String, Vec<String>> {
-    let mut out = BTreeMap::new();
-    if let Ok(sheet) = orbe_scene::sheet(&Files::disk(), scene) {
-        for wire in sheet.wires {
-            out.insert(wire.from, wire.from_pins);
-            out.insert(wire.to, wire.to_pins);
-        }
-    }
-    out
 }
 
 /// The threads a picture draws on. The picture is the same on any number.

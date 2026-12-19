@@ -378,6 +378,15 @@ impl Live {
             .map(|open| crate::viewer::models_of(&open.view))
             .unwrap_or_default()
     }
+
+    /// The scene pins each wire end of the open scene reaches, by the end's name with no `@`,
+    /// as the build sheet lists them, from the build `open` read. Empty when no scene is open.
+    pub fn wire_pins(&self) -> BTreeMap<String, Vec<String>> {
+        self.open
+            .as_ref()
+            .map(|open| open.wire_pins.clone())
+            .unwrap_or_default()
+    }
 }
 
 impl Progress<'_> {
