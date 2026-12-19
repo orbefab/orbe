@@ -644,6 +644,8 @@ pub(crate) fn decode_part(
     out: &mut Findings,
     add: &str,
 ) -> Option<Part> {
+    let renamed = published_accept(root);
+    let root = renamed.as_ref().unwrap_or(root);
     let Some(props) = root.props() else {
         schema(out, root, "an object");
         return None;
@@ -2364,6 +2366,47 @@ fn decode_not_simulated(node: &Node, out: &mut Findings) -> Vec<(String, Vec<Str
         ));
     }
     entries
+}
+
+/// A part's `accept` as orbe 0.13.0 published it: the key `accepted_warnings`, and in each
+/// entry `code` for `warning`. A published card keeps its bytes, so the reader takes that
+/// spelling with the meaning it had, the same `accept`. The tree with both renamed, or `None`
+/// when the part does not write the old key or also writes `accept`.
+pub(crate) fn published_accept(root: &Node) -> Option<Node> {
+    let props = root.props()?;
+    if root.get("accept").is_some() || root.get("accepted_warnings").is_none() {
+        return None;
+    }
+    let props = props
+        .iter()
+        .map(|prop| {
+            if prop.key != "accepted_warnings" {
+                return prop.clone();
+            }
+            let mut value = prop.value.clone();
+            if let Json::Arr(items) = &mut value.json {
+                for item in items {
+                    let has_warning = item.get("warning").is_some();
+                    if let Json::Obj(fields) = &mut item.json
+                        && !has_warning
+                    {
+                        for field in fields.iter_mut().filter(|field| field.key == "code") {
+                            field.key = "warning".into();
+                        }
+                    }
+                }
+            }
+            Prop {
+                key: "accept".into(),
+                key_span: prop.key_span,
+                value,
+            }
+        })
+        .collect();
+    Some(Node {
+        span: root.span,
+        json: Json::Obj(props),
+    })
 }
 
 /// Warnings accepted by design on child pins of a composite part. No wildcards.
