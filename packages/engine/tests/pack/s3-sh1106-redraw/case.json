@@ -1,0 +1,15 @@
+{
+  "covers": "An ESP32-S3-DevKitC-1 redraws a 1.3 inch SH1106 OLED module over I2C four times in a row, each frame different from the last. Every frame is a full transfer on the bus at 400 kHz, the case a screen that animates hits, where the devkitc-oled-sh1106 Block draws once.",
+  "source": {
+    "kind": "real_build",
+    "says": "The devkitc-oled-sh1106 Block's scene, as it was on main when the case was added, running the sketch packages/engine/tests/firmware/esp32s3/arduino/stock/oledframes in place of the Block's, with the run cut to 330 ms, just after the sketch prints frames 4."
+  },
+  "warnings": [
+    {
+      "code": "rating.supply_low",
+      "refs": [
+        "#board__led.pin.VCC"
+      ]
+    }
+  ]
+}
