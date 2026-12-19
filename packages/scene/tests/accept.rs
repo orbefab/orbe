@@ -184,7 +184,10 @@ fn catalog_with_published_devkitc() -> Vec<(String, Vec<u8>)> {
 #[test]
 fn the_published_devkitc_card_with_accepted_warnings_still_accepts_its_led() {
     let text = String::from_utf8(published_devkitc()).unwrap();
-    assert!(text.contains(r#""accepted_warnings": ["#), "the fixture is the old card");
+    assert!(
+        text.contains(r#""accepted_warnings": ["#),
+        "the fixture is the old card"
+    );
     let mut folder = BTreeMap::new();
     folder.insert("part.jsonc".to_string(), text.into_bytes());
     let alone = orbe_scene::part_findings("esp32s3-devkitc-1", &folder);
