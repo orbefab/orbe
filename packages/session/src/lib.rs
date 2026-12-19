@@ -13,6 +13,7 @@ mod target;
 pub mod test;
 #[cfg(test)]
 mod typescript;
+pub mod verdict;
 pub mod viewer;
 
 /// A command failed.
@@ -35,6 +36,7 @@ pub use live::{
     Progress, SERIAL_LINES, SPEED_SHOWN_AFTER, STEP_BUDGET, Sample, StepTimeoutHint,
     TEST_STEP_BUDGET, TOUCH_REPORT, below_real_time, real_time_text, speed_note, test_step_budget,
 };
+pub use orbe_engine::diagnostic::Group;
 pub use orbe_scene::Files;
 pub use reply::{
     Change, Check, Code, Colors, Data, Diagnostic, Error, Finding, Glass565, Got, LedRead, Level,

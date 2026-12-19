@@ -556,10 +556,15 @@ fn a_folder_named_like_a_test_file_is_skipped_and_the_run_summarizes() {
     fs::write(dir.path().join("tests/z.test"), "open\nexpect @led1 off\n").unwrap();
     let run = orbe(dir.path(), &["test"]);
     assert_eq!(
-        (run.code, run.stdout.as_str(), run.stderr.as_str()),
+        (
+            run.code,
+            unhashed(&run.stdout).as_str(),
+            run.stderr.as_str()
+        ),
         (
             0,
-            "PASS tests/a.test (scene.jsonc)\nPASS tests/z.test (scene.jsonc)\n2 passed, 0 failed\n",
+            "PASS tests/a.test (scene.jsonc)\nPASS tests/z.test (scene.jsonc)\n2 passed, 0 failed\n\
+             Build scene.jsonc: clean\n  exercise     no test drove btn1.\n  orbe ...\n",
             ""
         )
     );
@@ -593,10 +598,15 @@ fn a_utf8_byte_order_mark_on_a_scene_or_a_test_is_accepted() {
     );
     let run = orbe(dir.path(), &["test"]);
     assert_eq!(
-        (run.code, run.stdout.as_str(), run.stderr.as_str()),
+        (
+            run.code,
+            unhashed(&run.stdout).as_str(),
+            run.stderr.as_str()
+        ),
         (
             0,
-            "PASS tests/a.test (scene.jsonc)\n1 passed, 0 failed\n",
+            "PASS tests/a.test (scene.jsonc)\n1 passed, 0 failed\n\
+             Build scene.jsonc: clean\n  exercise     no test drove btn1.\n  orbe ...\n",
             ""
         )
     );
@@ -613,10 +623,11 @@ fn a_test_with_no_expect_line_fails() {
     let run = orbe(dir.path(), &["test"]);
     assert_eq!(run.code, 2, "{}", run.stdout);
     assert_eq!(
-        run.stdout,
+        unhashed(&run.stdout),
         "FAIL tests/a.test (scene.jsonc)\n  error[usage]: tests/a.test has no `expect` line, so it checks nothing\n    hint: add an `expect` line, such as `expect @led1 off` or `expect no diagnostics`\n\
          FAIL tests/b.test (scene.jsonc)\n  error[usage]: tests/b.test has no `expect` line, so it checks nothing\n    hint: add an `expect` line, such as `expect @led1 off` or `expect no diagnostics`\n\
-         0 passed, 2 failed\n"
+         0 passed, 2 failed\n\
+         Build scene.jsonc: 2 failed tests\n  exercise     no test drove btn1, and no `expect` read led1.\n  orbe ...\n"
     );
     let run = orbe(dir.path(), &["test", "--json"]);
     assert_eq!(run.code, 2, "{}", run.stdout);
@@ -767,7 +778,7 @@ fn a_slow_test_step_hits_step_timeout_and_the_remaining_tests_still_run() {
         run.stdout
     );
     assert!(
-        run.stdout.ends_with("1 passed, 0 failed, 1 timed out\n"),
+        run.stdout.contains("1 passed, 0 failed, 1 timed out\n"),
         "{}",
         run.stdout
     );
@@ -1032,8 +1043,9 @@ fn a_test_below_real_time_says_its_speed_on_stderr() {
     let slow = orbe_with_env(dir.path(), &["test"], &[("ORBE_TEST_SLICE_WALL", "60ms")]);
     assert_eq!(slow.code, 0, "{}{}", slow.stdout, slow.stderr);
     assert_eq!(
-        slow.stdout,
-        "PASS tests/a.test (scene.jsonc)\n1 passed, 0 failed\n"
+        unhashed(&slow.stdout),
+        "PASS tests/a.test (scene.jsonc)\n1 passed, 0 failed\n\
+         Build scene.jsonc: clean\n  exercise     no test drove btn1, and no `expect` read led1.\n  orbe ...\n"
     );
     let line = slow
         .stderr
@@ -1046,6 +1058,7 @@ fn a_test_below_real_time_says_its_speed_on_stderr() {
     );
     let fast = orbe_with_env(dir.path(), &["test"], &[]);
     assert_eq!(fast.code, 0, "{}{}", fast.stdout, fast.stderr);
+    assert_eq!(fast.stdout, slow.stdout);
     assert!(!fast.stderr.contains("real time"), "{}", fast.stderr);
     let json = orbe_with_env(
         dir.path(),
@@ -1144,4 +1157,15 @@ fn an_uno_with_d6_held_high_from_power_on_runs_its_test() {
         "{}",
         run.stdout
     );
+}
+
+/// `stdout` with the version and hashes at the end of the verdict cut to `orbe ...`, since a
+/// hash moves with every byte of the scene and its parts.
+fn unhashed(stdout: &str) -> String {
+    match stdout.rfind("\n  orbe ") {
+        Some(at) if stdout[at + 1..].lines().count() == 1 => {
+            format!("{}\n  orbe ...\n", &stdout[..at])
+        }
+        _ => stdout.to_string(),
+    }
 }

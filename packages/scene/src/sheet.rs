@@ -38,6 +38,9 @@ pub struct Sheet {
     /// The `firmware_missing` errors of a scene whose firmware is not built yet. The rest of
     /// the sheet still reads.
     pub unbuilt: Vec<Diagnostic>,
+    /// The scene has a `network`, so a board joins one. The image flashed then carries the
+    /// maker's Wi-Fi settings, not the scene's.
+    pub network: bool,
 }
 
 /// One part to buy, at one value. A part the scene writes at several values, such as
@@ -239,6 +242,7 @@ pub fn sheet(files: &Files, scene: &Path) -> Result<Sheet, Vec<Diagnostic>> {
         warnings,
         files,
         unbuilt,
+        network: netlist.refs.network.is_some(),
     })
 }
 
@@ -287,11 +291,17 @@ fn parts_list(
     values: &BTreeMap<String, Vec<WrittenValue>>,
 ) -> Vec<SheetPart> {
     let mut list: Vec<SheetPart> = Vec::new();
+    // Two parts at the same values share a row, in whatever order the scene writes them.
+    let sorted = |values: &[WrittenValue]| {
+        let mut values = values.to_vec();
+        values.sort_by(|a, b| a.name.cmp(&b.name));
+        values
+    };
     for instance in &netlist.view.instances {
         let written = values.get(&instance.name).cloned().unwrap_or_default();
         if let Some(row) = list
             .iter_mut()
-            .find(|row| row.part == instance.part && row.values == written)
+            .find(|row| row.part == instance.part && sorted(&row.values) == sorted(&written))
         {
             row.refs.push(instance.name.clone());
             continue;
@@ -517,10 +527,20 @@ fn supplies(project: &Project<'_>, netlist: &Netlist) -> Vec<Supply> {
                 pins,
             });
         }
-        let current = if inside.len() == 1 {
-            format!("@{top}.i")
-        } else {
-            format!("@{source_path}.i")
+        // A part whose model holds several entries reads one by its entry name.
+        let entries = netlist
+            .refs
+            .parts
+            .get(*source_path)
+            .map_or(0, |p| p.engine.len());
+        let entry = source
+            .name
+            .strip_prefix(&format!("{}__", source_path.replace('.', "__")))
+            .filter(|_| entries > 1);
+        let current = match entry {
+            _ if inside.len() == 1 => format!("@{top}.i"),
+            Some(entry) => format!("@{source_path}.{entry}.i"),
+            None => format!("@{source_path}.i"),
         };
         let part = netlist
             .view

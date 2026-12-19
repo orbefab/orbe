@@ -40,6 +40,7 @@ mod registry_client;
 mod sheet;
 mod skills;
 mod stall;
+mod verdict;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -1164,7 +1165,7 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
         // Each step's simulated and wall time, summed, for the file's speed.
         let (mut step_from, mut step_wall) = (0, std::time::Duration::ZERO);
         let (mut sim_ps, mut wall) = (0, std::time::Duration::ZERO);
-        let report = test::run_with(
+        let mut report = test::run_with(
             Files::disk(),
             file,
             &text,
@@ -1209,6 +1210,15 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
                 }
             },
         );
+        // A test's reply names the command a shell runs, as a live session's does.
+        if let Some(error) = report
+            .lines
+            .last_mut()
+            .and_then(|line| line.reply.error.as_mut())
+            .filter(|error| error.code == orbe_session::Code::Stopped)
+        {
+            error.hint = error.hint.replacen("`snapshot`", "`orbe snapshot`", 1);
+        }
         if !json {
             print_report(&report, verbose);
             // Wall time is not a result, so it goes to stderr.
@@ -1224,22 +1234,36 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
     }
     let exit = reports.iter().map(Report::exit).max().unwrap_or(0);
     let timed_out = reports.iter().filter(|r| r.timed_out()).count();
-    let failed = reports.iter().filter(|r| !r.passed()).count() - timed_out;
-    let passed = reports.len() - failed - timed_out;
+    let stopped = reports.iter().filter(|r| r.stopped()).count();
+    let failed = reports.iter().filter(|r| !r.passed()).count() - timed_out - stopped;
+    let passed = reports.len() - failed - timed_out - stopped;
+    let verdicts = verdict::verdicts(&reports);
     if json {
         print_json(&json!({
-            "ok": failed + timed_out == 0,
+            "ok": failed + timed_out + stopped == 0,
             "data": {
                 "passed": passed,
                 "failed": failed,
+                "stopped": stopped,
                 "timed_out": timed_out,
                 "tests": reports.iter().map(|r| report_json(r, verbose)).collect::<Vec<_>>(),
+                "verdicts": verdicts.iter().map(|v| v.record.clone()).collect::<Vec<_>>(),
             },
         }));
-    } else if timed_out > 0 {
-        println!("{passed} passed, {failed} failed, {timed_out} timed out");
     } else {
-        println!("{passed} passed, {failed} failed");
+        let mut summary = format!("{passed} passed, {failed} failed");
+        if stopped > 0 {
+            summary.push_str(&format!(", {stopped} stopped"));
+        }
+        if timed_out > 0 {
+            summary.push_str(&format!(", {timed_out} timed out"));
+        }
+        println!("{summary}");
+        for verdict in &verdicts {
+            for line in &verdict.lines {
+                println!("{line}");
+            }
+        }
     }
     ExitCode::from(exit)
 }
@@ -1267,18 +1291,25 @@ fn print_report(report: &Report, verbose: bool) {
         return;
     }
     let warnings = report.warnings();
+    let problems = report.problems();
     let Some(failure) = report.failure() else {
-        match warnings.len() {
-            0 => println!("PASS {file}{scene}"),
-            n => println!(
-                "PASS {file}{scene}, {}; `--verbose` prints them",
-                counted(n, "warning")
-            ),
+        if problems.is_empty() {
+            println!("PASS {file}{scene}");
+        } else {
+            println!("FAIL {file}{scene}: a build problem nothing accepted or expected");
+            for problem in &problems {
+                println!("  {}", problem.text());
+            }
+            println!(
+                "  hint: fix the circuit or the firmware; accept a warning in the scene only when it is a choice the maker made, or expect it with `expect warning <code> @<pin>` in a test that provokes it"
+            );
         }
         return;
     };
     let status = if report.timed_out() {
         "TIMEOUT"
+    } else if report.stopped() {
+        "STOPPED (orbe cannot run this)"
     } else {
         "FAIL"
     };
@@ -1310,8 +1341,15 @@ fn report_json(report: &Report, verbose: bool) -> Value {
     if report.scenes.len() > 1 {
         entry["scenes"] = json!(report.scenes);
     }
+    if report.stopped() {
+        entry["stopped"] = json!(true);
+    }
     if let Some(refused) = &report.refused {
         entry["error"] = refused.json()["error"].clone();
+    }
+    let problems = report.problems();
+    if !problems.is_empty() {
+        entry["problems"] = json!(problems.iter().map(|d| &d.json).collect::<Vec<_>>());
     }
     let warnings = report.warnings();
     if !warnings.is_empty() {
@@ -1411,9 +1449,27 @@ fn check(scene: &Path, json: bool) -> ExitCode {
         Ok(netlist) => netlist,
         Err(errors) => return invalid(scene, errors, json),
     };
-    // A warning, such as `scene.no_supply`, never fails the check.
+    // A warning, such as `scene.no_supply`, never fails the check. One an `accept` entry
+    // covers prints marked `accepted`.
+    let accepted: Vec<bool> = netlist
+        .warnings
+        .iter()
+        .map(|w| netlist.accept_of(w).is_some())
+        .collect();
     let warnings = placed(scene, netlist.warnings.clone());
+    let count = check_count(&netlist);
     if json {
+        let diagnostics: Vec<Value> = warnings
+            .iter()
+            .zip(&accepted)
+            .map(|(w, &accepted)| {
+                let mut d = diagnostic_json(w);
+                if accepted {
+                    d["accepted"] = json!(true);
+                }
+                d
+            })
+            .collect();
         print_json(&json!({
             "ok": true,
             "data": {
@@ -1421,12 +1477,28 @@ fn check(scene: &Path, json: bool) -> ExitCode {
                 "parts": netlist.parts,
                 "nets": netlist.nets.len(),
                 "ground": netlist.ground,
-                "diagnostics": warnings.iter().map(diagnostic_json).collect::<Vec<_>>(),
+                "diagnostics": diagnostics,
+                "problems": count.problems,
+                "orbe_limits": count.limits,
+                "accepted": count.accepted,
+                "summary": count.text(),
             },
         }));
     } else {
-        for warning in once(&warnings) {
+        let open: Vec<&Diagnostic> = warnings
+            .iter()
+            .zip(&accepted)
+            .filter(|(_, accepted)| !**accepted)
+            .map(|(w, _)| w)
+            .collect();
+        for warning in once(open) {
             println!("{warning}");
+        }
+        for (w, _) in warnings.iter().zip(&accepted).filter(|(_, a)| **a) {
+            println!(
+                "{}:{}:{}: accepted warning[{}]: {}",
+                w.file, w.line, w.column, w.code, w.message
+            );
         }
         println!(
             "{}: ok, {}, {} nets, ground {}",
@@ -1435,8 +1507,54 @@ fn check(scene: &Path, json: bool) -> ExitCode {
             netlist.nets.len(),
             netlist.ground
         );
+        println!("{}", count.text());
     }
     ExitCode::SUCCESS
+}
+
+/// `orbe check`'s one-line count: the build problems and orbe limits a scene shows before it
+/// runs that nothing accepts, and the warnings the scene accepts. `orbe test` judges the rest.
+struct CheckCount {
+    problems: usize,
+    limits: usize,
+    accepted: usize,
+}
+
+impl CheckCount {
+    fn text(&self) -> String {
+        let mut counts = vec![match self.problems {
+            0 => "no build problem before a run".to_string(),
+            n => counted(n, "build problem"),
+        }];
+        if self.limits > 0 {
+            counts.push(counted(self.limits, "orbe limit"));
+        }
+        if self.accepted > 0 {
+            counts.push(format!("{} accepted in the scene", self.accepted));
+        }
+        format!("{}; `orbe test` judges the run", counts.join(", "))
+    }
+}
+
+fn check_count(netlist: &orbe_scene::Netlist) -> CheckCount {
+    use orbe_session::Group;
+    let open = |group: Group| {
+        netlist
+            .warnings
+            .iter()
+            .filter(|w| Group::of(w.code.as_str()) == Some(group) && netlist.accept_of(w).is_none())
+            .count()
+    };
+    CheckCount {
+        problems: open(Group::BuildProblem),
+        limits: open(Group::OrbeLimit),
+        accepted: netlist
+            .refs
+            .accepts
+            .iter()
+            .filter(|a| a.part.is_none())
+            .count(),
+    }
 }
 
 /// `orbe nets`' words: a word that ends in `.jsonc` or names a file is the scene, and the

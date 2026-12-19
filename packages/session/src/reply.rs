@@ -160,6 +160,9 @@ pub enum Code {
     ExpectFailed,
     UntilTimeout,
     Faulted,
+    /// The run reached something orbe does not run, such as an instruction it does not decode.
+    /// The engine stopped, and the build may be right.
+    Stopped,
     /// The engine's `Rejected`.
     Ended,
     NotSettable,
@@ -214,6 +217,7 @@ impl Code {
             Code::ExpectFailed => "expect_failed",
             Code::UntilTimeout => "until_timeout",
             Code::Faulted => "faulted",
+            Code::Stopped => "stopped",
             Code::Ended => "ended",
             Code::NotSettable => "not_settable",
             Code::WrongSetting => "wrong_setting",
@@ -245,6 +249,9 @@ pub enum Data {
     Invalid(Vec<Finding>),
     Closed {
         at_ps: u64,
+        /// What the session saw, counted as the build verdict counts it, such as
+        /// `1 problem, 1 accepted`.
+        saw: String,
     },
     /// `play` or `pause`: whether time runs now. `pause` also carries what `play` held, when
     /// anything was. `from_ps` on that list is where the held stretch started.
@@ -374,6 +381,10 @@ impl fmt::Display for Finding {
 pub struct Diagnostic {
     pub code: String,
     pub json: Value,
+    /// The engine refs it came from, which tell apart two warnings the scene names alike, such
+    /// as two chips' supply pins on one board pin. Never printed.
+    #[serde(skip)]
+    pub source: String,
 }
 
 impl Diagnostic {
@@ -403,15 +414,59 @@ impl Diagnostic {
                 .into();
         }
         in_ms(&mut json);
-        Diagnostic { code, json }
+        let source = diagnostic
+            .refs()
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(" ");
+        Diagnostic { code, json, source }
     }
 
-    pub(crate) fn text(&self) -> String {
+    pub fn text(&self) -> String {
         let severity = self.json["severity"].as_str().unwrap_or("warning");
         let message = self.json["message"].as_str().unwrap_or_default();
-        format!("{severity}[{}] {message}", self.code)
+        let accepted = if self.accepted().is_some() {
+            "accepted "
+        } else {
+            ""
+        };
+        format!("{accepted}{severity}[{}] {message}", self.code)
             .trim_end()
             .to_string()
+    }
+
+    /// The code's group, which says how a test and the build verdict judge it.
+    pub fn group(&self) -> Option<orbe_engine::diagnostic::Group> {
+        orbe_engine::diagnostic::Group::of(&self.code)
+    }
+
+    /// A sustained rating over now whose filter has not crossed: notice of a warning that
+    /// comes if the reading holds, not a warning yet.
+    pub fn notice(&self) -> bool {
+        self.json["data"]["now"] == true
+    }
+
+    /// Who accepted it and why, as `{"by": "part" | "scene", "name", "why"}`, with the part's
+    /// id for a part's own. `None` when nothing did.
+    pub fn accepted(&self) -> Option<&Value> {
+        self.json.get("accepted").filter(|value| value.is_object())
+    }
+
+    /// The scene accepted it, as a build choice, which keeps a verdict from reading clean. A
+    /// part's accept of its own design does not.
+    pub fn accepted_by_scene(&self) -> bool {
+        self.accepted().is_some_and(|by| by["by"] == "scene")
+    }
+
+    /// A test's `expect warning` line asked for it.
+    pub fn expected(&self) -> bool {
+        self.json["expected"] == true
+    }
+
+    /// Its message, with no code.
+    pub fn message(&self) -> &str {
+        self.json["message"].as_str().unwrap_or_default()
     }
 
     /// Found while time ran, as opposed to a static warning `open` reports, which has no time.
@@ -420,9 +475,15 @@ impl Diagnostic {
     }
 
     /// The message with `name`, the first ref's scene name, taken out, so the same warning on
-    /// several copies of a part reads the same.
+    /// several copies of a part reads the same. An accepted warning never reads the same as one
+    /// nothing accepted.
     fn shape(&self) -> (String, Option<String>) {
         let message = untimed(self.json["message"].as_str().unwrap_or_default());
+        let message = if self.accepted().is_some() {
+            format!("\u{3}{message}")
+        } else {
+            message
+        };
         let message = message.as_str();
         let first = self.json["refs"][0]
             .as_str()
@@ -1773,7 +1834,9 @@ impl Data {
                     "column": d.column, "message": d.message, "hint": d.hint,
                 })).collect::<Vec<_>>(),
             }),
-            Data::Closed { at_ps } => json!({ "closed": true, "at_ms": ms(at_ps) }),
+            Data::Closed { at_ps, saw } => {
+                json!({ "closed": true, "at_ms": ms(at_ps), "saw": saw })
+            }
             Data::Paced { playing, played } => {
                 let mut value = played
                     .as_ref()
@@ -1919,8 +1982,8 @@ impl Data {
                     let _ = write!(out, "\n  {line}");
                 }
             }
-            Data::Closed { at_ps } => {
-                let _ = write!(out, "closed at t={}", t(*at_ps));
+            Data::Closed { at_ps, saw } => {
+                let _ = write!(out, "closed at t={}; this session saw {saw}", t(*at_ps));
             }
             Data::Paced {
                 played: Some(stepped),
@@ -2338,6 +2401,39 @@ mod tests {
         }
         assert_eq!(amperes(0.011292504388060703), 0.01129);
         assert_eq!(amperes(5e-10), 0.0);
+    }
+
+    /// A board's accepted warning and the same warning on a part the maker wired print apart,
+    /// so the maker's never reads as accepted.
+    #[test]
+    fn an_accepted_warning_never_groups_with_one_nothing_accepted() {
+        use super::{Diagnostic, grouped};
+        let warning = |name: &str, accepted: bool| {
+            let mut json = serde_json::json!({
+                "severity": "warning",
+                "message": format!("{name} supply drops to 3.3 V, below its 3.7 V minimum"),
+                "refs": [name],
+            });
+            if accepted {
+                json["accepted"] =
+                    serde_json::json!({ "by": "part", "name": "board.led.VDD", "why": "x" });
+            }
+            Diagnostic {
+                code: "rating.supply_low".into(),
+                json,
+                source: String::new(),
+            }
+        };
+        let board = warning("board.3V3", true);
+        let stick = warning("stick.5V", false);
+        let shown = grouped(&[&board, &stick]);
+        assert_eq!(
+            shown,
+            [
+                Some("accepted warning[rating.supply_low] board.3V3 supply drops to 3.3 V, below its 3.7 V minimum".to_string()),
+                Some("warning[rating.supply_low] stick.5V supply drops to 3.3 V, below its 3.7 V minimum".to_string()),
+            ]
+        );
     }
 
     #[test]

@@ -89,6 +89,20 @@ The lines `network contains` searches are `board joined home`, `board left home 
 
 A join takes about 1 s of simulated time, and an HTTPS request about 1 s more.
 
+## The tested image and the flashed one
+
+The scene's network is not the maker's, so keep two headers beside the sketch. `network_test.h` holds the scene's SSID, password and hosts. `network_maker.h` holds the maker's, and `.gitignore` lists it.
+
+```cpp
+#ifdef ORBE_FLASH
+#include "network_maker.h"
+#else
+#include "network_test.h"
+#endif
+```
+
+Test the image built without the flag. Build the one to flash with `--build-property "compiler.cpp.extra_flags=-DORBE_FLASH"` added to the `arduino-cli compile` line, into another `--output-dir`. The two differ only in those settings, and the bench list of `orbe sheet` says so.
+
 ## Blocks
 
 - `orbe add devkitc-wifi-ntp-clock` sets its clock over SNTP and shows the time on an OLED.

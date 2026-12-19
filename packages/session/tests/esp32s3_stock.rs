@@ -64,7 +64,11 @@ fn open(name: &str) -> (tempfile::TempDir, Live) {
     let Data::Opened { diagnostics, .. } = run(&mut live, project.path(), "open") else {
         panic!("open opened nothing");
     };
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    // The board's card accepts its own LED's supply minimum, which shows marked.
+    assert!(
+        diagnostics.iter().all(|d| d.accepted().is_some()),
+        "{diagnostics:?}"
+    );
     (project, live)
 }
 
@@ -879,11 +883,11 @@ fn open_scene(fixture: &str, scene: &str) -> (tempfile::TempDir, Live) {
     assert!(
         diagnostics
             .iter()
-            .all(|diagnostic| ["rating.supply_low", "rating.voltage"]
-                .contains(&diagnostic.code.as_str())
-                && diagnostic.json["refs"][0]
-                    .as_str()
-                    .is_some_and(|pin| pin.starts_with("stick."))),
+            .all(|diagnostic| diagnostic.accepted().is_some()
+                || ["rating.supply_low", "rating.voltage"].contains(&diagnostic.code.as_str())
+                    && diagnostic.json["refs"][0]
+                        .as_str()
+                        .is_some_and(|pin| pin.starts_with("stick."))),
         "{diagnostics:?}"
     );
     (project, live)
@@ -1697,12 +1701,10 @@ fn a_stock_cdc_sketch_reads_console_bytes_on_both_cores() {
             .diagnostics()
             .into_iter()
             .filter(|d| {
-                let refs = d.refs();
-                !(refs.len() == 1
-                    && netlist
-                        .refs
-                        .quiet_warnings
-                        .contains(&(d.code().to_string(), refs[0].to_string())))
+                let refs: Vec<String> = d.refs().iter().map(ToString::to_string).collect();
+                !netlist.refs.accepts.iter().any(|accept| {
+                    accept.warning == d.code() && refs.iter().any(|r| accept.refs.contains(r))
+                })
             })
             .collect();
         assert!(
@@ -1856,10 +1858,11 @@ fn a_part_holding_scl_low_past_timeout_fails_bmp280_begin_without_faulting() {
     let scene_path = block_dir.join("scene.jsonc");
     let scene = fs::read_to_string(&scene_path)
         .unwrap()
-        .replace(
-            r#""mod": { "type": "gy-bmp280" },"#,
-            r#""mod": { "type": "gy-bmp280" },
-    "sw": { "type": "tactile-switch-6mm" },"#,
+        .replacen(
+            r#""mod": {"#,
+            r#""sw": { "type": "tactile-switch-6mm" },
+    "mod": {"#,
+            1,
         )
         .replace(
             r#"["bb.j11", "bb.j27"], // GPIO8 (SDA) to SDA"#,
@@ -2733,7 +2736,10 @@ fn devkitc_sw_reset_restarts_firmware_holds_in_reset_and_follows_en_rc_delay() {
     let Data::Opened { diagnostics, .. } = run(&mut live, path, "open") else {
         panic!("open opened nothing");
     };
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert!(
+        diagnostics.iter().all(|d| d.accepted().is_some()),
+        "{diagnostics:?}"
+    );
 
     // Initial boot: setup() drives the onboard RGB LED red and prints "red".
     run(&mut live, path, "step 400ms");

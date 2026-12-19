@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 use std::path::Path;
 
-use orbe_engine::diagnostic::Diagnostic as EngineDiagnostic;
+use orbe_engine::diagnostic::{Diagnostic as EngineDiagnostic, Group};
 use orbe_engine::logic::Level as EngineLevel;
 use orbe_engine::name::{Name, Quantity, Ref as EngineRef};
 
@@ -26,7 +26,7 @@ use orbe_engine::{
     SupplyMark, WorldChange,
 };
 use orbe_model::{Time, Value as FieldValue};
-use orbe_scene::{Files, MapParam, RefMap, View};
+use orbe_scene::{Files, MapAccept, MapParam, RefMap, View};
 
 use crate::command::{Command, ParamSet, Step, Touch, WorldSet};
 use crate::condition::Unit;
@@ -143,6 +143,9 @@ struct Open {
     /// Each screen channel's last glass, by what it was drawn from, so a sample draws a glass
     /// only when that moves.
     glass: frame::Drawn,
+    /// The warnings the reader gave before the run that a test judges, such as
+    /// `scene.shorted`, from [`read_warnings`].
+    judged: Vec<Diagnostic>,
 }
 
 /// Each touch controller's finger, by engine part.
@@ -218,10 +221,17 @@ impl Live {
     ) -> Reply {
         let result = match (command, &mut self.open) {
             (Command::Open(scene), _) => self.open(scene),
-            (Command::Close, Some(open)) => {
-                let at_ps = open.engine.now().as_ps();
+            (Command::Close, Some(_)) => {
+                let at_ps = self
+                    .open
+                    .as_ref()
+                    .map_or(0, |open| open.engine.now().as_ps());
+                let saw = self
+                    .seen(&[])
+                    .map(|seen| crate::verdict::counts(&seen.warnings))
+                    .unwrap_or_default();
                 self.open = None;
-                Ok(Data::Closed { at_ps })
+                Ok(Data::Closed { at_ps, saw })
             }
             (_, None) => Err(failed(
                 Error::new(Code::NoSession, "no session is open", "run `open` first"),
@@ -286,6 +296,53 @@ impl Live {
     /// address, with the session's time and state.
     pub fn report(&self, data: Data) -> Reply {
         self.reply(data, None)
+    }
+
+    /// What the open scene showed so far, for the build verdict, with each warning an
+    /// `expect warning` line asked for marked `expected`. `expected` holds each such line's
+    /// code and name. `None` when no scene is open.
+    pub fn seen(&self, expected: &[(String, String)]) -> Option<crate::verdict::Seen> {
+        let open = self.open.as_ref()?;
+        let found = match read_probe(&open.engine, &open.refs) {
+            Ok(probe) => open.findings(&probe),
+            Err(_) => {
+                let mut found = open.engine.diagnostics();
+                found.extend(open.engine.fault().cloned());
+                found
+            }
+        };
+        let warnings = open
+            .shown(&found)
+            .into_iter()
+            .filter(|d| !d.notice())
+            .map(|mut d| {
+                if expected
+                    .iter()
+                    .any(|(code, name)| d.code == *code && bound::on_name(&d, name))
+                {
+                    d.json["expected"] = true.into();
+                }
+                d
+            })
+            .collect();
+        Some(crate::verdict::Seen {
+            scene: open.scene.clone(),
+            warnings,
+            accepts: open
+                .refs
+                .accepts
+                .iter()
+                .map(|accept| crate::verdict::Accept {
+                    warning: accept.warning.clone(),
+                    name: accept.name.clone(),
+                    why: accept.why.clone(),
+                    part: accept.part.clone(),
+                    up_to: accept.up_to.as_ref().map(|(_, text)| text.clone()),
+                })
+                .collect(),
+            inputs: open.inputs(),
+            outputs: open.outputs(),
+        })
     }
 
     /// Whether time runs between commands, since a `play`.
@@ -385,7 +442,8 @@ impl Live {
                 .json
                 .replacen(&at(orbe_scene::STOP_PS), &at(stop), 1);
         }
-        let open = Open::new(
+        let judged = read_warnings(&netlist);
+        let mut open = Open::new(
             &netlist.json,
             &netlist.blobs,
             netlist.refs,
@@ -393,6 +451,7 @@ impl Live {
             shown.clone(),
             self.files.clone(),
         )?;
+        open.judged = judged;
         let data = Data::Opened {
             scene: shown,
             parts: open.refs.top.clone(),
@@ -539,16 +598,35 @@ fn read_probe<'e>(engine: &'e Session, refs: &RefMap) -> Result<Probe<'e>, Error
 /// The reply to `fault`, the one that ended the run or one a probe met.
 fn faulted(fault: Option<&EngineDiagnostic>, refs: &RefMap) -> Error {
     let code = fault.map_or("unknown", |d| d.code());
-    let hint = if fault.is_some_and(|d| radio_without_network(refs, d)) {
+    let radio = fault.is_some_and(|d| radio_without_network(refs, d));
+    let hint = if radio {
         "the sketch started the radio and the scene has no `network`; add `network` to scene.jsonc with \"format\": 2, as `orbe skills get wifi` shows"
     } else {
         "run `snapshot` to see the diagnostics, fix the scene or firmware, then `open` again"
     };
+    if !radio && fault.map(EngineDiagnostic::group) == Some(Group::OrbeLimit) {
+        return Error::new(
+            Code::Stopped,
+            format!("the simulation stopped at {code}, which orbe cannot run"),
+            "run `snapshot` to see what orbe does not run; the build may still be right, so check that part on the bench",
+        );
+    }
     Error::new(
         Code::Faulted,
         format!("the simulation faulted with {code}"),
         hint,
     )
+}
+
+/// Whether the scene part `top` holds a chip that runs firmware, as a board does.
+fn board(refs: &RefMap, top: &str) -> bool {
+    refs.parts.iter().any(|(path, part)| {
+        (path == top || path.starts_with(&format!("{top}.")))
+            && part
+                .engine
+                .iter()
+                .any(|e| matches!(e.kind.as_str(), "atmega328p" | "esp32s3"))
+    })
 }
 
 /// Whether `d` is a sketch starting the Wi-Fi radio in a scene with no `network`.
@@ -738,6 +816,7 @@ impl Open {
             network,
             network_names,
             glass: frame::Drawn::default(),
+            judged: Vec::new(),
         };
         open.fingers = open
             .refs
@@ -834,6 +913,52 @@ impl Open {
         })
     }
 
+    /// Each switch and touch controller among the scene's own parts, each live param, and
+    /// each world quantity the scene declares, by the name a test drives it with.
+    fn inputs(&self) -> Vec<String> {
+        let mut inputs = Vec::new();
+        for top in &self.refs.top {
+            let part = &self.refs.parts[top];
+            if part.engine.iter().any(|e| {
+                e.kind == "switch" || crate::target::TOUCH_KINDS.contains(&e.kind.as_str())
+            }) && part.engine.len() == 1
+            {
+                inputs.push(top.clone());
+            }
+        }
+        for (path, part) in &self.refs.parts {
+            if board(&self.refs, path.split('.').next().unwrap_or(path)) {
+                continue;
+            }
+            for (name, param) in &part.params {
+                if param.live {
+                    inputs.push(format!("{path}.{name}"));
+                }
+            }
+        }
+        for (quantity, _) in self.engine.world().declared() {
+            inputs.push(format!("world.{}", quantity.name()));
+        }
+        inputs
+    }
+
+    /// Each of the scene's own parts that states a reading, in it or a part inside it, other
+    /// than a board, whose readings the parts on it show.
+    fn outputs(&self) -> Vec<String> {
+        self.refs
+            .top
+            .iter()
+            .filter(|top| !board(&self.refs, top))
+            .filter(|top| {
+                self.refs.parts.iter().any(|(path, part)| {
+                    (path == *top || path.starts_with(&format!("{top}.")))
+                        && !part.readings.is_empty()
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
     /// The engine's diagnostics, the fault, and each rating through the probe. A rating the
     /// engine found on an accepted step is the probe's copy, so the time it is still over runs
     /// to now, not to the last accepted step. A rating over now is the probe's too.
@@ -849,27 +974,23 @@ impl Open {
         });
         found.extend(over);
         found.extend(self.engine.fault().cloned());
-        found.retain(|diagnostic| match diagnostic {
-            EngineDiagnostic::NetFloating {
-                net: EngineRef::Net(name),
-            } => !self.refs.quiet_floating.contains(name.as_str()),
-            other => {
-                let refs = other.refs();
-                !(refs.len() == 1
-                    && self
-                        .refs
-                        .quiet_warnings
-                        .contains(&(other.code().to_string(), refs[0].to_string())))
-            }
-        });
         orbe_engine::run_folder::sort_diagnostics(&mut found);
         found
     }
 
+    /// What the session saw through `probe`, as `open`, `snapshot`, `expect warning` and the
+    /// build verdict all read it: [`Self::shown`] of its findings.
     fn diagnostics(&self, probe: &Probe) -> Vec<Diagnostic> {
-        self.findings(probe)
+        self.shown(&self.findings(probe))
+    }
+
+    /// `found` in scene names, then each warning the reader gave before the run that a test
+    /// judges, such as `scene.shorted`.
+    fn shown(&self, found: &[EngineDiagnostic]) -> Vec<Diagnostic> {
+        found
             .iter()
             .map(|d| self.diagnostic(d))
+            .chain(self.judged.iter().cloned())
             .collect()
     }
 
@@ -879,6 +1000,9 @@ impl Open {
     fn diagnostic(&self, d: &EngineDiagnostic) -> Diagnostic {
         let names = &self.pin_names;
         let mut diagnostic = Diagnostic::named(d, &|r| scene_name(names, r));
+        if let Some(accept) = self.accept_of(d) {
+            diagnostic.json["accepted"] = accepted_by(accept);
+        }
         if radio_without_network(&self.refs, d)
             && let Some(message) = diagnostic.json["message"].as_str()
         {
@@ -890,6 +1014,22 @@ impl Open {
                 .into();
         }
         diagnostic
+    }
+
+    /// The `accept` entry that covers `d`: one with its code that names what `d` is about, its
+    /// pin, part, net or quantity, and whose `up_to`, when it has one, bounds its reading. A
+    /// network warning that names no station's chip is the scene's network's, so any entry with
+    /// its code covers it. A notice of a warning to come is covered as the warning would be.
+    fn accept_of(&self, d: &EngineDiagnostic) -> Option<&MapAccept> {
+        let subjects: Vec<String> = d.subjects().iter().map(ToString::to_string).collect();
+        let network = d.code().starts_with("network.") && d.refs().is_empty();
+        self.refs.accepts.iter().find(|accept| {
+            accept.warning == d.code()
+                && (network || subjects.iter().any(|r| accept.refs.contains(r)))
+                && accept.up_to.as_ref().is_none_or(|(most, _)| {
+                    d.bounded().is_some_and(|reading| reading.abs() <= *most)
+                })
+        })
     }
 
     fn declare(&mut self, planned: &[(Command, Duration)]) {
@@ -1929,6 +2069,63 @@ impl Open {
 
 /// An engine ref by its scene name: a pin as [`pin_names`] names it, or as its scene part's
 /// path and the pin, a net by its scene name, and a quantity after its part's path.
+/// Who accepted a warning and why, as a diagnostic's `accepted` holds it.
+fn accepted_by(accept: &MapAccept) -> serde_json::Value {
+    let mut by = serde_json::json!({
+        "by": if accept.part.is_some() { "part" } else { "scene" },
+        "name": accept.name,
+        "why": accept.why,
+    });
+    if let Some(part) = &accept.part {
+        by["part"] = part.clone().into();
+    }
+    by
+}
+
+/// The warnings the reader gives before a run that a test judges, a build problem or an orbe
+/// limit such as `scene.shorted` or `scene.no_model`, as a session shows a warning, each marked
+/// `accepted` when an `accept` entry covers it. `scene.no_supply` is left out, since the engine
+/// raises it too.
+fn read_warnings(netlist: &orbe_scene::Netlist) -> Vec<Diagnostic> {
+    use orbe_engine::diagnostic::Group;
+    netlist
+        .warnings
+        .iter()
+        .filter(|w| {
+            let code = w.code.as_str();
+            code != "scene.no_supply"
+                && matches!(
+                    Group::of(code),
+                    Some(Group::BuildProblem | Group::OrbeLimit)
+                )
+        })
+        .map(|w| {
+            let mut refs: Vec<String> = w
+                .refs
+                .iter()
+                .map(|r| r.trim_start_matches('#').replace("__", "."))
+                .collect();
+            refs.dedup();
+            let mut json = serde_json::json!({
+                "code": w.code.as_str(),
+                "severity": "warning",
+                "message": w.message,
+                "refs": refs,
+                "t_ms": null,
+                "data": {},
+            });
+            if let Some(accept) = netlist.accept_of(w) {
+                json["accepted"] = accepted_by(accept);
+            }
+            Diagnostic {
+                code: w.code.as_str().to_string(),
+                json,
+                source: w.refs.join(" "),
+            }
+        })
+        .collect()
+}
+
 fn scene_name(names: &BTreeMap<String, String>, r: &EngineRef) -> String {
     if let Some(scene) = names.get(&r.to_string()) {
         return scene.clone();
@@ -1951,8 +2148,9 @@ fn scene_name(names: &BTreeMap<String, String>, r: &EngineRef) -> String {
 }
 
 /// Each pin of an engine part, as its ref text, with its scene part's pins on its net, such as
-/// `nano.5V, nano.D10` for a pin inside a board when the scene wires D10 to 5V, or `led1.A`.
-/// A pin with no such pin on its net is left out. Each engine part, as its ref text, with its
+/// `nano.5V, nano.D10` for a pin inside a board when the scene wires D10 to 5V, or `led1.A`,
+/// or else the pins of the part inside on its net, such as `nano.usb_serial.V3`. A pin with no
+/// such pin on its net is left out. Each engine part, as its ref text, with its
 /// scene path, such as `uno.usb`.
 fn pin_names(refs: &RefMap) -> BTreeMap<String, String> {
     let mut names = BTreeMap::new();
@@ -1966,18 +2164,28 @@ fn pin_names(refs: &RefMap) -> BTreeMap<String, String> {
                 let (Ok(part), Ok(pin)) = (Name::new(&engine.name), Name::new(pin)) else {
                     continue;
                 };
-                // A part of the scene names its own pin. A part inside a board takes the
-                // board's pins on its net.
-                let own = path == top && refs.parts[top].pins.contains_key(pin.as_str());
-                let on_net: Vec<String> = if own {
-                    vec![format!("{top}.{}", pin.as_str())]
-                } else {
-                    refs.parts[top]
+                // A part of the scene names its own pin of that name on that net. A part inside
+                // a board takes the board's pins on its net, or else its own part pins there, as
+                // `accept` names them.
+                let own = path == top
+                    && refs.parts[top].pins.get(pin.as_str()) == Some(&Some(net.clone()));
+                let pins_on = |at: &str| -> Vec<String> {
+                    refs.parts[at]
                         .pins
                         .iter()
                         .filter(|(_, n)| n.as_deref() == Some(net.as_str()))
-                        .map(|(p, _)| format!("{top}.{p}"))
+                        .map(|(p, _)| format!("{at}.{p}"))
                         .collect()
+                };
+                let on_net: Vec<String> = if own {
+                    vec![format!("{top}.{}", pin.as_str())]
+                } else {
+                    let board = pins_on(top);
+                    if board.is_empty() {
+                        pins_on(path)
+                    } else {
+                        board
+                    }
                 };
                 if !on_net.is_empty() {
                     names.insert(EngineRef::Pin(part, pin).to_string(), on_net.join(", "));
@@ -2055,6 +2263,201 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+
+    /// Each file of each catalog part, by its path under `parts/`, for a memory catalog.
+    fn catalog(root: &Path) -> Vec<(String, Vec<u8>)> {
+        let mut parts = Vec::new();
+        for entry in std::fs::read_dir(root.join("parts")).unwrap() {
+            let entry = entry.unwrap();
+            if !entry.path().join("part.jsonc").is_file() {
+                continue;
+            }
+            let id = entry.file_name().into_string().unwrap();
+            for file in std::fs::read_dir(entry.path()).unwrap() {
+                let file = file.unwrap();
+                if file.path().is_file() {
+                    let name = file.file_name().into_string().unwrap();
+                    parts.push((format!("{id}/{name}"), std::fs::read(file.path()).unwrap()));
+                }
+            }
+        }
+        parts
+    }
+
+    /// A value for `param`, a required param: the first choice, a build of the Blocks for a
+    /// firmware file, or a number inside its range.
+    fn required_value(param: &orbe_scene::Param) -> String {
+        if let Some(choices) = &param.choices {
+            return serde_json::to_string(&choices[0].name).unwrap();
+        }
+        match (param.file.as_deref(), param.name.as_str()) {
+            (Some("hex"), _) => return "\"build/button.ino.hex\"".into(),
+            (Some(_), "partitions") => return "\"build/button.ino.partitions.bin\"".into(),
+            (Some(_), _) => return "\"build/button.ino.bin\"".into(),
+            (None, _) => {}
+        }
+        if param.is_bool {
+            return "false".into();
+        }
+        let number = |bound: &Option<orbe_scene::Literal>| match bound {
+            Some(orbe_scene::Literal::Number(raw)) => Some(raw.parse::<f64>().unwrap()),
+            _ => None,
+        };
+        let lo = number(&param.min).or_else(|| number(&param.above));
+        let hi = number(&param.max).or_else(|| number(&param.below));
+        let value = match (lo, hi) {
+            (Some(lo), Some(hi)) => (lo + hi) / 2.0,
+            (Some(lo), None) => lo + 1.0,
+            (None, Some(hi)) => hi - 1.0,
+            (None, None) => 1.0,
+        };
+        serde_json::to_string(&value.to_string()).unwrap()
+    }
+
+    /// A Block whose scene places every catalog part as `u<i>`, each with its required params
+    /// and the `accept` entries `accepts` holds for it, as `(code, pin)`.
+    fn every_part(accepts: &BTreeMap<String, BTreeSet<(String, String)>>) -> Files {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let cards = orbe_scene::catalog_cards(&root.join("parts"));
+        let mut parts = String::new();
+        for (i, card) in cards.iter().enumerate() {
+            let name = format!("u{i}");
+            let mut fields = format!("\"type\": \"{}\"", card.name);
+            for param in card.params.iter().filter(|param| param.required) {
+                fields.push_str(&format!(", \"{}\": {}", param.name, required_value(param)));
+            }
+            if let Some(entries) = accepts.get(&name) {
+                let entries: Vec<String> = entries
+                    .iter()
+                    .map(|(code, pin)| {
+                        format!("{{ \"warning\": \"{code}\", \"pin\": \"{pin}\", \"why\": \"x\" }}")
+                    })
+                    .collect();
+                fields.push_str(&format!(", \"accept\": [{}]", entries.join(", ")));
+            }
+            parts.push_str(&format!("\"{name}\": {{ {fields} }}, "));
+        }
+        let ground = cards
+            .iter()
+            .position(|card| card.pins.iter().any(|pin| pin.name == "GND"))
+            .expect("a catalog part has a GND pin");
+        let scene =
+            format!("{{ \"format\": 4, \"parts\": {{ {parts} }}, \"ground\": \"u{ground}.GND\" }}");
+        let build = |block: &str, file: &str| {
+            (
+                format!("build/{file}"),
+                std::fs::read(root.join("blocks").join(block).join("build").join(file)).unwrap(),
+            )
+        };
+        Files::memory([
+            (
+                "block.jsonc".to_string(),
+                std::fs::read(root.join("blocks/nano-button-led/block.jsonc")).unwrap(),
+            ),
+            ("scene.jsonc".to_string(), scene.into_bytes()),
+            build("nano-button-led", "button.ino.hex"),
+            build("devkitc-button-led", "button.ino.bin"),
+            build("devkitc-button-led", "button.ino.partitions.bin"),
+        ])
+        .with_catalog(catalog(&root))
+    }
+
+    /// Every warning a rating of a catalog part can raise is about a ref its code can be about,
+    /// and the name the warning prints it by, written as an `accept` on its part, covers it. So a
+    /// new rating, or a part that rates a new pin or quantity, that no `accept` could name fails
+    /// here.
+    #[test]
+    fn every_rating_of_every_catalog_part_can_be_accepted_by_the_name_it_prints() {
+        let scene = Path::new("scene.jsonc");
+        let files = every_part(&BTreeMap::new());
+        let netlist = orbe_scene::read(&files, scene).unwrap_or_else(|f| panic!("{f:#?}"));
+        let parse = || {
+            orbe_engine::netlist::parse_with(netlist.json.as_bytes(), &netlist.blobs)
+                .expect("the reader's netlist parses")
+        };
+        let rated = orbe_engine::rated(parse()).unwrap_or_else(|d| panic!("{d:?}"));
+        let names = pin_names(&netlist.refs);
+        let quantities: BTreeSet<(&str, String)> = rated
+            .iter()
+            .filter(|(_, r)| matches!(r, EngineRef::Quantity(..)))
+            .map(|(code, r)| (*code, r.to_string()))
+            .collect();
+        let read: BTreeSet<(&str, String)> = orbe_engine::rated_quantities(&parse())
+            .iter()
+            .map(|(code, r)| (*code, r.to_string()))
+            .collect();
+        assert_eq!(
+            quantities, read,
+            "the reader sees the quantities a session rates"
+        );
+        for code in ["rating.current", "rating.voltage"] {
+            for pin in [true, false] {
+                assert!(
+                    rated
+                        .iter()
+                        .any(|(c, r)| *c == code && matches!(r, EngineRef::Pin(..)) == pin),
+                    "the catalog rates {code} on a {}",
+                    if pin { "pin" } else { "quantity" }
+                );
+            }
+        }
+        let mut accepts: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
+        let mut wanted = Vec::new();
+        for (code, r) in &rated {
+            if orbe_engine::diagnostic::Subject::of(code).is_empty() {
+                continue;
+            }
+            assert!(
+                orbe_engine::diagnostic::Subject::names(code, r),
+                "`{code}` on {r} is about a kind of ref no `accept` names"
+            );
+            let shown = scene_name(&names, r);
+            let mut first = shown.split(", ").next().unwrap().to_string();
+            // A warning about a part of the scene itself is named by any pin of it that reaches
+            // the part.
+            if !first.contains('.') {
+                let part = &netlist.refs.parts[&first];
+                let EngineRef::Part(name) = r else {
+                    panic!("{r} prints as the part {first}");
+                };
+                let engine: BTreeSet<&String> = part
+                    .engine
+                    .iter()
+                    .filter(|e| e.name == name.as_str())
+                    .flat_map(|e| e.pins.values())
+                    .collect();
+                let pin = part
+                    .pins
+                    .iter()
+                    .find(|(_, net)| net.as_ref().is_some_and(|net| engine.contains(net)))
+                    .map(|(pin, _)| pin)
+                    .expect("a rated part has a simulated pin");
+                first = format!("{first}.{pin}");
+            }
+            let (part, pin) = first.split_once('.').expect("a rating is inside a part");
+            accepts
+                .entry(part.to_string())
+                .or_default()
+                .insert((code.to_string(), pin.to_string()));
+            wanted.push((code.to_string(), r.to_string(), first));
+        }
+        assert!(wanted.len() > 100, "{}", wanted.len());
+        let netlist = orbe_scene::read(&every_part(&accepts), scene).unwrap_or_else(|f| {
+            panic!("an `accept` on the name a warning prints is refused: {f:#?}")
+        });
+        for (code, r, name) in wanted {
+            assert!(
+                netlist
+                    .refs
+                    .accepts
+                    .iter()
+                    .any(|accept| accept.warning == code
+                        && accept.name == name
+                        && accept.refs.contains(&r)),
+                "`{code}` on {r}, printed as {name}, is not covered by an `accept` of {name}"
+            );
+        }
+    }
 
     fn stopping_at_50ms() -> Live {
         let scene = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

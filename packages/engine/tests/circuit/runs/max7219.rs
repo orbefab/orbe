@@ -5,7 +5,7 @@
 use orbe_engine::Session;
 use orbe_engine::blob::Blobs;
 use orbe_engine::device::max7219::dot_brightness;
-use orbe_engine::diagnostic::{Diagnostic, ProtocolRule};
+use orbe_engine::diagnostic::Diagnostic;
 use orbe_engine::display::{art, lit_count};
 use orbe_engine::name::Name;
 use orbe_model::Time;
@@ -461,22 +461,18 @@ fn exact_vih_3v5_and_vil_0v8_work_while_3v3_logic_warns_input_level() {
     assert!(diags_exact.is_empty(), "{diags_exact:?}");
 
     // 3.3 V logic (ESP32-S3 driving a 5 V MAX7219) sits in (0.8 V, 3.5 V), leaves matrix dark,
-    // and warns chip.protocol rule input_level.
+    // and warns chip.input_level.
     let (lit_3v3, diags_3v3) = run_levels(0.0, 3.30);
     assert_eq!(lit_3v3, 0);
     assert!(
-        diags_3v3.iter().any(|d| matches!(
-            d,
-            Diagnostic::ChipProtocol {
-                rule: ProtocolRule::InputLevel,
-                ..
-            }
-        )),
-        "expected chip.protocol input_level warning at 3.3 V: {diags_3v3:?}"
+        diags_3v3
+            .iter()
+            .any(|d| matches!(d, Diagnostic::ChipInputLevel { .. })),
+        "expected chip.input_level warning at 3.3 V: {diags_3v3:?}"
     );
 
     // A normal RC edge (10 kohm + 20 pF, ~200 ns across 0.8 V..3.5 V, like a BSS138 level
-    // shifter) does not false-alarm on input_level.
+    // shifter) does not false-alarm on chip.input_level.
     let mut rc_wave = SpiWave::new();
     for word in [0x0C01, 0x0B07, 0x0A0F, 0x01FF] {
         rc_wave.send(&[word], true);

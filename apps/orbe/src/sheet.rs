@@ -73,6 +73,9 @@ pub(crate) fn sheet(scene: &Path, only: Option<Section>, json: bool) -> ExitCode
     };
     if json {
         let mut data = json!({ "scene": scene.display().to_string() });
+        if only.is_none() {
+            data["verdict"] = crate::verdict::last(scene).into();
+        }
         for section in &sections {
             data[section.key()] = section_json(*section, &sheet, &warnings);
         }
@@ -85,11 +88,12 @@ pub(crate) fn sheet(scene: &Path, only: Option<Section>, json: bool) -> ExitCode
     let mut text = String::new();
     if only.is_none() {
         let _ = writeln!(text, "# Build sheet: {}\n", name(scene));
-        let _ = writeln!(
-            text,
-            "From {}, as orbe reads it. Run `orbe test` before you buy or build.\n",
-            scene.display()
-        );
+        let _ = writeln!(text, "From {}, as orbe reads it.\n", scene.display());
+        let _ = writeln!(text, "```text");
+        for line in crate::verdict::last(scene) {
+            let _ = writeln!(text, "{line}");
+        }
+        let _ = writeln!(text, "```\n");
     }
     if !unbuilt.is_empty() {
         let _ = writeln!(
@@ -390,6 +394,12 @@ fn bench_text(text: &mut String, sheet: &Sheet, warnings: &[Diagnostic]) {
         }
         text.push('\n');
     }
+    if sheet.network {
+        let _ = writeln!(
+            text,
+            "The image you flash differs from the one tested in its Wi-Fi settings. Check that the board joins the maker's network.\n"
+        );
+    }
     if sheet.bench.is_empty() {
         let _ = writeln!(
             text,
@@ -514,6 +524,7 @@ fn section_json(section: Section, sheet: &Sheet, warnings: &[Diagnostic]) -> Val
         Section::Bench => json!({
             "warnings": warnings.iter().map(crate::diagnostic_json).collect::<Vec<_>>(),
             "parts": sheet.bench,
+            "flashed_differs": sheet.network,
         }),
         Section::Steps => json!({ "files": sheet.files, "steps": steps(sheet) }),
     }

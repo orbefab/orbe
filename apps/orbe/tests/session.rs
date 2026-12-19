@@ -52,6 +52,9 @@ fn verbose_replies(stdout: &str) -> Vec<String> {
     for line in stdout.lines() {
         if line.starts_with("blocks/nano-button-led/tests/live.test:") {
             replies.push(String::new());
+        } else if !line.starts_with("  ") && !replies.is_empty() {
+            // The PASS line, the summary and the build verdict follow the last reply.
+            break;
         } else if let (Some(reply), Some(text)) = (replies.last_mut(), line.strip_prefix("  ")) {
             reply.push_str(text);
             reply.push('\n');
@@ -2045,7 +2048,11 @@ fn close_all_closes_this_projects_sessions_and_names_the_others() {
     let run = runtime.orbe(mine.path(), &["close", "--all"]).ok();
     let lines: Vec<&str> = run.stdout.lines().collect();
     assert_eq!(lines.len(), 3, "{}", run.stdout);
-    assert!(lines.contains(&"mine2: closed at t=0s"), "{}", run.stdout);
+    assert!(
+        lines.contains(&"mine2: closed at t=0s; this session saw no warnings"),
+        "{}",
+        run.stdout
+    );
     assert_eq!(
         lines[2],
         "still open in other projects: theirs; close one with `orbe close --session theirs`"
@@ -2164,7 +2171,10 @@ fn a_session_at_its_stop_answers_reads_and_refuses_inputs_with_ended() {
     let run = runtime
         .orbe(dir.path(), &[&["close"][..], &session].concat())
         .ok();
-    assert_eq!(run.stdout, "closed at t=50ms\n");
+    assert_eq!(
+        run.stdout,
+        "closed at t=50ms; this session saw no warnings\n"
+    );
 }
 
 #[test]
@@ -2203,9 +2213,9 @@ fn close_all_ends_every_session_and_removes_stale_sockets() {
     let run = runtime.orbe(dir.path(), &["close", "--all"]).ok();
     let name = default.strip_suffix("/sock").unwrap();
     let mut lines: Vec<String> = vec![
-        "a: closed at t=0s".into(),
+        "a: closed at t=0s; this session saw no warnings".into(),
         "dead: removed the socket of a process that ended without closing".into(),
-        format!("{name}: closed at t=0s"),
+        format!("{name}: closed at t=0s; this session saw no warnings"),
     ];
     lines.sort();
     assert_eq!(run.stdout, format!("{}\n", lines.join("\n")));

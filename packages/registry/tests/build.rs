@@ -121,7 +121,7 @@ fn every_url_holds_the_bytes_its_hash_names() {
             "{url}: the folder hash is over the files it lists"
         );
     }
-    let block = record(&registry.output, "nano-button-led@0.4.3");
+    let block = record(&registry.output, "nano-button-led@0.4.4");
     assert_eq!(
         block["license"],
         "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND BSD-3-Clause AND GPL-3.0-or-later WITH GCC-exception-3.1"
@@ -147,7 +147,7 @@ fn the_repo_names_the_official_registry() {
 #[test]
 fn a_block_depends_on_every_part_it_runs_at_the_versions_in_the_same_build() {
     let registry = build(&repo()).unwrap();
-    let block = record(&registry.output, "nano-button-led@0.4.3");
+    let block = record(&registry.output, "nano-button-led@0.4.4");
     let deps: Vec<&str> = block["registryDependencies"]
         .as_array()
         .unwrap()
@@ -155,7 +155,7 @@ fn a_block_depends_on_every_part_it_runs_at_the_versions_in_the_same_build() {
         .map(|dep| dep.as_str().unwrap())
         .collect();
     for direct in [
-        "nano-board@0.3.3",
+        "nano-board@0.3.4",
         "usb-cable-mini-b@0.1.1",
         "tactile-switch-6mm@0.2.2",
         "resistor-axial@0.2.3",
@@ -163,12 +163,12 @@ fn a_block_depends_on_every_part_it_runs_at_the_versions_in_the_same_build() {
     ] {
         assert!(deps.contains(&direct), "{direct} in {deps:?}");
     }
-    let board = record(&registry.output, "nano-board@0.3.3");
+    let board = record(&registry.output, "nano-board@0.3.4");
     for through_the_board in board["registryDependencies"].as_array().unwrap() {
         assert!(deps.contains(&through_the_board.as_str().unwrap()));
     }
     assert_eq!(block["board"], "nano-board");
-    assert_eq!(block["version"], "0.4.3");
+    assert_eq!(block["version"], "0.4.4");
 }
 
 #[test]
@@ -386,6 +386,7 @@ fn a_block_whose_parts_are_not_in_the_registry_does_not_build() {
             column: 43,
             message: "this orbe reads the @orbefab registry only".into(),
             hint: "name the part by its id, as \"type\": \"lamp\"".into(),
+            refs: Vec::new(),
         }]
     );
 }
@@ -440,6 +441,7 @@ fn a_part_that_uses_another_registry_does_not_build() {
             column: 107,
             message: "this orbe reads the @orbefab registry only".into(),
             hint: "name the part by its id, as \"uses\": { \"lamp\": \"1.2.0\" }".into(),
+            refs: Vec::new(),
         }]
     );
 }
@@ -723,6 +725,7 @@ fn a_required_param_with_no_example_is_refused_at_that_param() {
             column,
             message: "required param `resistance` has no `example`".into(),
             hint: "add \"example\" with a value a scene could set".into(),
+            refs: Vec::new(),
         }]
     );
 }
