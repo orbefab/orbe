@@ -265,3 +265,38 @@ fn future_version_wins_over_trailing_bytes() {
     assert_eq!(err.len(), 1);
     assert_eq!(err[0].code(), "netlist.version");
 }
+
+/// A net `open` lists gets no `net.floating`, another floating net still does, and a name
+/// `open` gives that is not a net is `netlist.unknown_net`.
+#[test]
+fn open_nets_do_not_float() {
+    let text = |open: &str| {
+        format!(
+            r#"{{
+          "version": 1,
+          "seed": 0,
+          "analysis": {{ "op": {{}} }},
+          "ground": "gnd",
+          "nets": ["gnd", "a", "b", "c"],
+          "open": {open},
+          "parts": [
+            {{ "name": "r1", "kind": "resistor", "pins": {{ "a": "a", "b": "b" }},
+              "resistance": {{ "value": 1000.0, "unit": "ohm" }}, "ratings": {{ "power": null }} }},
+            {{ "name": "r2", "kind": "resistor", "pins": {{ "a": "c", "b": "gnd" }},
+              "resistance": {{ "value": 1000.0, "unit": "ohm" }}, "ratings": {{ "power": null }} }}
+          ]
+        }}"#
+        )
+    };
+    let floating = |open: &str| -> Vec<String> {
+        let netlist = netlist::parse(text(open).as_bytes()).unwrap();
+        orbe_engine::floating_nets(&netlist)
+            .iter()
+            .map(|d| d.refs()[0].to_string())
+            .collect()
+    };
+    assert_eq!(floating("[]"), ["#net.a", "#net.b"]);
+    assert_eq!(floating(r#"["a"]"#), ["#net.b"]);
+    let refused = netlist::parse(text(r#"["nowhere"]"#).as_bytes()).unwrap_err();
+    assert_eq!(refused[0].code(), "netlist.unknown_net");
+}

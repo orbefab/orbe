@@ -409,7 +409,8 @@ struct Checked {
 }
 
 /// `orbe check` passes on the project, and its counts. A warning, such as `scene.no_supply` on a
-/// bare chip with no source, prints above the `ok` line and does not fail it.
+/// bare chip with no source, prints above the `ok` line and does not fail it. The count of build
+/// problems follows it.
 fn check_clean(project: &Path) -> Checked {
     let output = Command::new(env!("CARGO_BIN_EXE_orbe"))
         .args(["check", "scene.jsonc"])
@@ -434,7 +435,10 @@ fn check_clean(project: &Path) -> Checked {
     let nets = data["nets"].as_u64().unwrap();
     let ground = data["ground"].as_str().unwrap().to_string();
     assert_eq!(data["scene"], "scene.jsonc");
-    let line = stdout.trim().lines().last().unwrap_or_default();
+    let mut lines = stdout.trim().lines().rev();
+    let count = lines.next().unwrap_or_default();
+    assert!(count.ends_with("; `orbe test` judges the run"), "{stdout}");
+    let line = lines.next().unwrap_or_default();
     assert!(
         line.starts_with("scene.jsonc: ok, ")
             && line.contains("scene part")

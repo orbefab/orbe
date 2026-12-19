@@ -125,7 +125,12 @@ pub(super) enum Bound {
         want: bool,
     },
     SerialContains(String),
-    DiagnosticContains(String),
+    SerialLacks(String),
+    /// `warning <code> @<name>`: a warning with that code on `name` or on a part inside it.
+    Warning {
+        code: String,
+        name: String,
+    },
     NoDiagnostics,
     /// `@disp.digit 8`.
     Digit {
@@ -146,6 +151,7 @@ pub(super) enum Bound {
         want: String,
     },
     NetworkContains(String),
+    NetworkLacks(String),
     HttpCount(Op, u64),
     HttpBodyContains(String),
     Mqtt {
@@ -180,6 +186,11 @@ impl Open {
                     .map_err(|failed| failed.error)?;
                 Bound::NetworkContains(text.as_str().to_string())
             }
+            Condition::NetworkLacks(text) => {
+                self.get_network("network", None)
+                    .map_err(|failed| failed.error)?;
+                Bound::NetworkLacks(text.as_str().to_string())
+            }
             Condition::HttpCount(op, count) => {
                 self.get_network("network.http.count", None)
                     .map_err(|failed| failed.error)?;
@@ -203,8 +214,18 @@ impl Open {
                     contains: *contains,
                 }
             }
-            Condition::DiagnosticContains(text) => {
-                Bound::DiagnosticContains(text.as_str().to_string())
+            Condition::Warning(code, r) => {
+                if !self.refs.parts.contains_key(r.top()) {
+                    return Err(Error::new(
+                        Code::UnknownRef,
+                        format!("{r}: the scene has no part `{}`", r.top()),
+                        "name a pin, a part or a quantity of the scene, such as `warning rating.voltage @lcd.VCC`",
+                    ));
+                }
+                Bound::Warning {
+                    code: code.clone(),
+                    name: r.path(),
+                }
             }
             Condition::Digit(r, want) => match self.resolve(r)? {
                 Target::Digit { path } => {
@@ -223,6 +244,7 @@ impl Open {
                 }
             },
             Condition::SerialContains(text) => Bound::SerialContains(text.as_str().to_string()),
+            Condition::SerialLacks(text) => Bound::SerialLacks(text.as_str().to_string()),
             Condition::Shows(r, file) if file.ends_with(".rgb565") => {
                 let (label, engines) = self.screen_target(r)?;
                 let pixels = self.colour_picture(file)?;
@@ -877,6 +899,7 @@ impl Open {
                 }
                 (found, actual)
             }
+            Bound::SerialLacks(text) => (!self.serial.contains(text), self.serial.actual()),
             Bound::Digit { path, want } => {
                 let shown = self.shown_digit(path)?;
                 (shown == *want, format!("{path}.digit is {shown}"))
@@ -908,6 +931,10 @@ impl Open {
                 )
             }
             Bound::NetworkContains(text) => self.network_contains(text),
+            Bound::NetworkLacks(text) => {
+                let (found, actual) = self.network_contains(text);
+                (!found, actual)
+            }
             Bound::HttpCount(op, count) => {
                 let n = self.engine.http_count();
                 (
@@ -940,21 +967,27 @@ impl Open {
                 ),
                 None => (false, format!("nothing published on {topic:?} yet")),
             },
-            Bound::DiagnosticContains(text) => {
-                let found: Vec<String> = self
+            Bound::Warning { code, name } => {
+                let found: Vec<Diagnostic> = self
                     .diagnostics(&read_probe(&self.engine, &self.refs)?)
                     .into_iter()
-                    .filter(Diagnostic::runtime)
-                    .map(|d| d.text())
+                    .filter(|d| d.code == *code && !d.notice())
                     .collect();
-                let matched = found.iter().any(|line| line.contains(text));
-                let actual = if found.is_empty() {
+                let on: Vec<&Diagnostic> = found.iter().filter(|d| on_name(d, name)).collect();
+                let matched = !on.is_empty();
+                let actual = if matched {
+                    on.iter().map(|d| d.text()).collect::<Vec<_>>().join("; ")
+                } else if found.is_empty() {
                     format!(
-                        "no diagnostics; a chip warning can show up to {} late",
+                        "no {code} warning; a chip warning can show up to {} late",
                         t(self.max_step_ps)
                     )
                 } else {
-                    found.join("; ")
+                    found
+                        .iter()
+                        .map(Diagnostic::text)
+                        .collect::<Vec<_>>()
+                        .join("; ")
                 };
                 (matched, actual)
             }
@@ -962,7 +995,7 @@ impl Open {
                 let found: Vec<String> = self
                     .diagnostics(&read_probe(&self.engine, &self.refs)?)
                     .into_iter()
-                    .filter(Diagnostic::runtime)
+                    .filter(|d| d.runtime() && d.accepted().is_none())
                     .map(|d| d.text())
                     .collect();
                 (
@@ -1225,4 +1258,23 @@ fn no_color(r: &crate::target::Ref) -> Error {
         format!("{r} has no colour"),
         "an addressable LED, a part with a reading of rgb, has a colour, such as `@pixel rgb(255,0,0)`",
     )
+}
+
+/// Whether `d` names `name` or a part inside it, by the scene names its refs show, such as
+/// `lcd.VCC` or `bat.cell.i`. A pin inside a board shows as each board pin on its net.
+pub(crate) fn on_name(d: &Diagnostic, name: &str) -> bool {
+    // A network warning that names no station's chip is the scene's network's, so any name
+    // the test gives finds it.
+    let refs = d.json["refs"].as_array();
+    if d.code.starts_with("network.") && refs.is_none_or(Vec::is_empty) {
+        return true;
+    }
+    let under = format!("{name}.");
+    d.json["refs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .flat_map(|shown| shown.split(", "))
+        .any(|shown| shown == name || shown.starts_with(&under))
 }

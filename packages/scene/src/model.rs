@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
+use orbe_engine::diagnostic::{Group, Subject};
 use orbe_engine::netlist::{MIN_GAP_PS, engine_kinds};
 use orbe_engine::world::Quantity;
 
@@ -94,6 +95,10 @@ pub(crate) struct Instance {
     pub(crate) ty: Option<(TypeRef, Span)>,
     pub(crate) params: Vec<Prop>,
     pub(crate) not_simulated: Option<String>,
+    /// Each warning the scene accepts on this part, as a build choice.
+    pub(crate) accept: Vec<Accept>,
+    /// Where `accept` is, when the instance has one.
+    pub(crate) accept_span: Option<Span>,
 }
 
 /// The param a child's value passes down, when it is `{ "param": "<name>" }`.
@@ -261,11 +266,16 @@ pub(crate) struct Holes {
     pub(crate) strips: Vec<Vec<String>>,
 }
 
-/// A warning accepted by design on one pin of a composite part's child.
+/// One warning accepted on one pin, part or quantity, with a reason: on a composite part, a
+/// warning about its own design on a child's pin; on a scene's part, a build choice.
 #[derive(Clone, Debug)]
-pub(crate) struct AcceptedWarning {
-    pub(crate) code: String,
+pub(crate) struct Accept {
+    pub(crate) warning: String,
+    /// The pin, part or quantity, from the part that holds the entry.
     pub(crate) pin: Ref,
+    pub(crate) why: String,
+    /// `up_to` in SI, with its text: a reading past it is not accepted.
+    pub(crate) up_to: Option<(f64, String)>,
     pub(crate) span: Span,
 }
 
@@ -292,7 +302,7 @@ pub(crate) struct Part {
     /// Each `not_simulated` entry's reason with the pins it lists.
     pub(crate) not_simulated: Vec<(String, Vec<String>)>,
     /// Warnings accepted by design on one pin of a child part.
-    pub(crate) accepted_warnings: Vec<AcceptedWarning>,
+    pub(crate) accept: Vec<Accept>,
     /// Each joint that follows a child's param.
     pub(crate) child_joints: Vec<ChildJoint>,
     pub(crate) joins_only: bool,
@@ -650,7 +660,7 @@ pub(crate) fn decode_part(
         bodies: Vec::new(),
         params: Vec::new(),
         not_simulated: Vec::new(),
-        accepted_warnings: Vec::new(),
+        accept: Vec::new(),
         child_joints: Vec::new(),
         joins_only: false,
         open: Vec::new(),
@@ -693,7 +703,7 @@ pub(crate) fn decode_part(
                 decode_names(value, "reading", out);
             }
             "not_simulated" => part.not_simulated = decode_not_simulated(value, out),
-            "accepted_warnings" => part.accepted_warnings = decode_accepted_warnings(value, out),
+            "accept" => part.accept = decode_accept(value, false, out),
             "buy" => crate::buy::check(value, out),
             "joins_only" => part.joins_only = matches!(value.json, Json::Bool(true)),
             "open" => {
@@ -760,16 +770,30 @@ pub(crate) fn decode_part(
             }
         }
     }
-    if let Some(node) = root.get("accepted_warnings")
+    if let Some(node) = root.get("accept")
         && part.comp.parts.is_empty()
-        && !part.accepted_warnings.is_empty()
+        && !part.accept.is_empty()
     {
         out.push(
             Code::Syntax,
             node.span,
-            "`accepted_warnings` is only for a composite part with `parts`",
-            "remove `accepted_warnings` from a leaf part".into(),
+            "`accept` is only for a composite part with `parts`",
+            "remove `accept` from a leaf part; a scene accepts a build choice on the part it places".into(),
         );
+    }
+    for child in &part.comp.parts {
+        if let Some(span) = child.accept_span {
+            out.push(
+                Code::Syntax,
+                span,
+                format!(
+                    "`{}` carries `accept`, which only a scene's part may",
+                    child.name
+                ),
+                "a part accepts a warning about its own design in its own top-level `accept`"
+                    .into(),
+            );
+        }
     }
     if let Some(node) = root.get("open") {
         for name in &part.open {
@@ -855,6 +879,8 @@ fn decode_instances(node: &Node, out: &mut Findings) -> Vec<Instance> {
             ty: None,
             params: Vec::new(),
             not_simulated: None,
+            accept: Vec::new(),
+            accept_span: None,
         };
         for field in fields {
             match field.key.as_str() {
@@ -873,6 +899,11 @@ fn decode_instances(node: &Node, out: &mut Findings) -> Vec<Instance> {
                         "a string saying why the part is left out",
                     ),
                 },
+                "accept" => {
+                    shape::check(&field.value, &shape::ACCEPTS, Some("accept"), out);
+                    instance.accept = decode_accept(&field.value, true, out);
+                    instance.accept_span = Some(field.key_span);
+                }
                 _ => instance.params.push(field.clone()),
             }
         }
@@ -2336,7 +2367,19 @@ fn decode_not_simulated(node: &Node, out: &mut Findings) -> Vec<(String, Vec<Str
 }
 
 /// Warnings accepted by design on child pins of a composite part. No wildcards.
-fn decode_accepted_warnings(node: &Node, out: &mut Findings) -> Vec<AcceptedWarning> {
+/// The warnings a code may bound with `up_to`, each with the unit its bound is in.
+const UP_TO: &[(&str, &str)] = &[
+    ("rating.voltage", "V"),
+    ("rating.current", "A"),
+    ("regulator.current_limit", "A"),
+    ("rating.power", "W"),
+];
+
+/// `accept` entries. On a part (`scene` false), each names a child's pin, such as `led.VDD`.
+/// On a scene's part, each names one of its pins, a child part or a quantity, such as `VCC`,
+/// `u` or `backlight.i`. Each names one warning code a run can raise, not an orbe limit, and
+/// a reason.
+fn decode_accept(node: &Node, scene: bool, out: &mut Findings) -> Vec<Accept> {
     let Some(items) = node.items() else {
         return Vec::new();
     };
@@ -2344,26 +2387,26 @@ fn decode_accepted_warnings(node: &Node, out: &mut Findings) -> Vec<AcceptedWarn
         out.push(
             Code::Syntax,
             node.span,
-            "`accepted_warnings` is empty",
-            "leave `accepted_warnings` out, or name a warning this board accepts".into(),
+            "`accept` is empty",
+            "leave `accept` out, or name a warning it accepts".into(),
         );
         return Vec::new();
     }
     let mut entries = Vec::new();
     for item in items {
         let Some(_) = item.props() else { continue };
-        for req in ["code", "pin", "why"] {
+        for req in ["warning", "pin", "why"] {
             if item.get(req).is_none() {
                 out.push(
                     Code::Syntax,
                     item.span,
-                    format!("an accepted_warnings entry has no `{req}`"),
-                    "each entry needs `code`, `pin` and `why`".into(),
+                    format!("an accept entry has no `{req}`"),
+                    "each entry needs `warning`, `pin` and `why`".into(),
                 );
             }
         }
         let (Some(code_node), Some(pin_node), Some(why_node)) =
-            (item.get("code"), item.get("pin"), item.get("why"))
+            (item.get("warning"), item.get("pin"), item.get("why"))
         else {
             continue;
         };
@@ -2381,12 +2424,52 @@ fn decode_accepted_warnings(node: &Node, out: &mut Findings) -> Vec<AcceptedWarn
             );
             continue;
         }
+        match Group::of(code) {
+            Some(_) if !Subject::of(code).is_empty() => {}
+            Some(Group::OrbeLimit) => {
+                out.push(
+                    Code::Syntax,
+                    code_node.span,
+                    format!("`{code}` is an orbe limit, which nothing can accept"),
+                    "orbe does not model or run this; the verdict lists it as not fully checked"
+                        .into(),
+                );
+                continue;
+            }
+            Some(_) => {
+                out.push(
+                    Code::Syntax,
+                    code_node.span,
+                    format!("`{code}` is not a warning a run raises, so it cannot be accepted"),
+                    "accept a build problem or a margin warning a run raises, such as \"rating.voltage\"".into(),
+                );
+                continue;
+            }
+            None => {
+                let codes: Vec<&str> = orbe_engine::diagnostic::GROUPS
+                    .iter()
+                    .filter(|(c, _)| !Subject::of(c).is_empty())
+                    .map(|(c, _)| *c)
+                    .collect();
+                let hint = format!(
+                    "{}name a warning code a run raises, such as \"rating.voltage\"",
+                    did_you_mean(code, codes.iter().copied(), "")
+                );
+                out.push(
+                    Code::Syntax,
+                    code_node.span,
+                    format!("`{code}` is not a warning code"),
+                    hint,
+                );
+                continue;
+            }
+        }
         if why.trim().is_empty() {
             out.push(
                 Code::Syntax,
                 why_node.span,
                 "`why` is empty",
-                "state the board-design reason for accepting this warning".into(),
+                "say why this warning is accepted".into(),
             );
             continue;
         }
@@ -2394,15 +2477,15 @@ fn decode_accepted_warnings(node: &Node, out: &mut Findings) -> Vec<AcceptedWarn
             out.push(
                 Code::Syntax,
                 pin_node.span,
-                format!("`{pin_str}` uses a wildcard; name one child pin"),
-                "name one child pin, such as \"led.VDD\"".into(),
+                format!("`{pin_str}` uses a wildcard; name one pin"),
+                "name one pin, such as \"led.VDD\"".into(),
             );
             continue;
         }
         let Some(pin) = decode_ref(pin_node, out) else {
             continue;
         };
-        if pin.segs.len() < 2 {
+        if !scene && pin.segs.len() < 2 {
             out.push(
                 Code::Syntax,
                 pin_node.span,
@@ -2411,9 +2494,43 @@ fn decode_accepted_warnings(node: &Node, out: &mut Findings) -> Vec<AcceptedWarn
             );
             continue;
         }
-        entries.push(AcceptedWarning {
-            code: code.to_string(),
+        let up_to = match item.get("up_to") {
+            None => None,
+            Some(bound) => {
+                let Some(unit) = UP_TO.iter().find(|(c, _)| *c == code).map(|(_, u)| *u) else {
+                    out.push(
+                        Code::Syntax,
+                        bound.span,
+                        format!("`{code}` takes no `up_to`"),
+                        "`up_to` bounds rating.voltage, rating.current, rating.power and regulator.current_limit".into(),
+                    );
+                    continue;
+                };
+                let text = bound.str().unwrap_or_default();
+                match crate::parse_quantity(text, unit) {
+                    Ok(value) if value.is_finite() && value > 0.0 => {
+                        Some((value, text.to_string()))
+                    }
+                    _ => {
+                        out.push(
+                            Code::Syntax,
+                            bound.span,
+                            format!("`up_to` is `{text}`, not a positive amount in {unit}"),
+                            format!(
+                                "write the largest reading it accepts, such as \"{}\"",
+                                crate::quantity_example(unit)
+                            ),
+                        );
+                        continue;
+                    }
+                }
+            }
+        };
+        entries.push(Accept {
+            warning: code.to_string(),
             pin,
+            why: why.to_string(),
+            up_to,
             span: pin_node.span,
         });
     }
@@ -2425,7 +2542,7 @@ fn decode_accepted_warnings(node: &Node, out: &mut Findings) -> Vec<AcceptedWarn
 fn decode_params(node: &Node, part: &Part, out: &mut Findings) -> Vec<ParamDecl> {
     let mut params = Vec::new();
     for prop in node.props().unwrap_or_default() {
-        if prop.key == "type" || prop.key == "not_simulated" {
+        if prop.key == "type" || prop.key == "not_simulated" || prop.key == "accept" {
             out.push(
                 Code::Param,
                 prop.key_span,

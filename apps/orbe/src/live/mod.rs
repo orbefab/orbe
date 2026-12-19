@@ -1178,6 +1178,13 @@ impl Client {
                 Code::Cancelled if error.message.starts_with("the session was closed at ") => {
                     error.hint = self.open_hint("to start it again");
                 }
+                Code::Stopped => {
+                    error.hint = error.hint.replacen(
+                        "`snapshot`",
+                        &format!("`orbe snapshot{}`", self.session_flag()),
+                        1,
+                    );
+                }
                 Code::Faulted if error.hint.starts_with("run `snapshot`") => {
                     error.hint = format!(
                         "run `orbe snapshot{}` to see the diagnostics, fix the scene or firmware, then {}",

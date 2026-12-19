@@ -192,7 +192,7 @@ fn the_arduino_compile_command_writes_the_firmware_the_scene_names() {
         .ok();
     let run = runtime.orbe(dir, &["test"]).ok();
     assert!(
-        run.stdout.ends_with("1 passed, 0 failed\n"),
+        run.stdout.contains("1 passed, 0 failed\n"),
         "{}",
         run.stdout
     );
@@ -258,7 +258,7 @@ fn the_block_compile_commands_write_the_hex_the_scene_names() {
     let run = runtime.orbe(dir, &["test"]).ok();
     assert!(
         run.stdout.contains("PASS tests/fade.test (scene.jsonc)\n")
-            && run.stdout.ends_with("1 passed, 0 failed\n"),
+            && run.stdout.contains("1 passed, 0 failed\n"),
         "{}",
         run.stdout
     );
@@ -1040,7 +1040,11 @@ fn an_led_with_no_series_resistor_warns_and_holds_its_pin_low() {
     let caught = "warning[scene.led_no_resistor]: nothing limits the current through `led1`";
     assert!(lint.contains(caught), "{lint}");
     let open = orbe(&["open"]).ok().stdout;
-    assert!(!open.contains("scene.led_no_resistor"), "{open}");
+    // `open` lists it with the warnings a run raises, since a test judges it.
+    assert!(
+        open.contains("warning[scene.led_no_resistor] nothing limits the current through `led1`"),
+        "{open}"
+    );
     orbe(&["step", "100ms"]).ok();
     orbe(&["press", "@btn1"]).ok();
     // Each rating warning a step lists, as `(code, ref, over now)`.
@@ -1245,7 +1249,7 @@ fn orbe_test_leaves_an_open_session_alone_and_none_to_close() {
     );
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
-        run.stdout.ends_with("1 passed, 0 failed\n"),
+        run.stdout.contains("1 passed, 0 failed\n"),
         "{}",
         run.stdout
     );
@@ -1334,9 +1338,10 @@ fn expect_no_diagnostics_failure_prints_each_diagnostic_text() {
 /// The worked example with every lint rule broken once: D13 straight to the LED, a part of its
 /// own with no model, a turn past 180 degrees, and the resistor left over plugged into one strip of
 /// a breadboard. Each code `orbe lint` prints is in the scenes skill's warnings table, the table
-/// names no other, and `orbe open` shows only `net.floating`.
+/// names no other, and `orbe open` shows `net.floating` and the reader's warnings a test judges,
+/// never a layout lint.
 #[test]
-fn the_warnings_table_lists_the_codes_lint_prints_and_open_shows_only_the_engines() {
+fn the_warnings_table_lists_the_codes_lint_prints_and_open_shows_the_judged_ones() {
     let project = wired_example();
     let dir = project.path();
     add_parts(dir, &["breadboard-400"]);
@@ -1387,7 +1392,15 @@ fn the_warnings_table_lists_the_codes_lint_prints_and_open_shows_only_the_engine
     let shown: BTreeSet<String> = open.lines().filter_map(code).collect();
     assert_eq!(
         shown,
-        BTreeSet::from(["net.floating".to_string()]),
+        BTreeSet::from(
+            [
+                "net.floating",
+                "scene.led_no_resistor",
+                "scene.no_model",
+                "scene.shorted"
+            ]
+            .map(String::from)
+        ),
         "{open}"
     );
 }

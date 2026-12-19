@@ -678,6 +678,35 @@ fn judge_drive(drive: &mut CoilDrive, at: Time, first: Time, over_ps: Option<u64
     }
 }
 
+/// Each warning a rating of `netlist` can raise, by its code and the ref it would be about, as a
+/// session opened on it watches them: one per rated quantity, pin, supply or part, whether or
+/// not a run raises it. Nothing is solved, so a netlist with no operating point lists them too.
+/// `Err` when the engine cannot build its chips.
+pub fn rated(netlist: Netlist) -> Result<Vec<(&'static str, Ref)>, Diagnostic> {
+    let columns = Columns::new(&netlist);
+    let circuit = crate::newton::Circuit::with_actives(netlist, Vec::new())?;
+    Ok(Ratings::new(
+        &circuit.netlist,
+        &circuit.actives,
+        circuit.gate_states(),
+        &columns,
+        Timing::Run,
+    )
+    .subjects())
+}
+
+/// Each quantity of `netlist`'s parts a rating watches, with the code of the warning it raises,
+/// such as `rating.voltage` on a potentiometer's `v` or `rating.current` on an LED's `i`: the
+/// quantities [`rated`] lists, with no chip built.
+pub fn rated_quantities(netlist: &Netlist) -> Vec<(&'static str, Ref)> {
+    let columns = Columns::new(netlist);
+    Ratings::new(netlist, &[], &[], &columns, Timing::Point)
+        .subjects()
+        .into_iter()
+        .filter(|(_, r)| matches!(r, Ref::Quantity(..)))
+        .collect()
+}
+
 impl Ratings {
     /// `gates` is, by active slot, the index of its supply gate's state in a row's chip states.
     pub(crate) fn new(
@@ -1389,6 +1418,18 @@ impl Ratings {
         ]
     }
 
+    /// Each warning a rating here can raise, by its code and the ref it would be about, whether
+    /// or not a run raises it.
+    pub(crate) fn subjects(&self) -> Vec<(&'static str, Ref)> {
+        let mut subjects: Vec<(&'static str, Ref)> = self
+            .families()
+            .into_iter()
+            .flat_map(|family| family.subjects())
+            .collect();
+        subjects.extend(self.temperatures.iter().map(|watch| watch.subject()));
+        subjects
+    }
+
     /// One `rating.*` diagnostic per quantity that went over, plus one `regulator.current_limit`
     /// per regulator held at its current limit and one `mosfet.body_diode` per reverse-biased
     /// MOSFET, through the last sample.
@@ -1702,6 +1743,9 @@ trait Rated {
     /// it so. It reads `row` through the same method [`Self::sample`] reads it with, and
     /// changes nothing.
     fn quiet(&self, step: &mut Step, row: &[Finite]) -> bool;
+
+    /// The code of the warning it raises, and the ref that warning is about.
+    fn subject(&self) -> (&'static str, Ref);
 }
 
 /// Every rated thing of one kind.
@@ -1709,6 +1753,7 @@ trait Family {
     fn sample(&mut self, step: &mut Step, row: &[Finite]);
     fn sample_restart(&mut self, step: &mut Step, row: &[Finite]);
     fn quiet(&self, step: &mut Step, row: &[Finite]) -> bool;
+    fn subjects(&self) -> Vec<(&'static str, Ref)>;
     #[cfg(test)]
     fn len(&self) -> usize;
 }
@@ -1728,6 +1773,10 @@ impl<T: Rated> Family for Vec<T> {
 
     fn quiet(&self, step: &mut Step, row: &[Finite]) -> bool {
         self.iter().all(|rated| rated.quiet(step, row))
+    }
+
+    fn subjects(&self) -> Vec<(&'static str, Ref)> {
+        self.iter().map(Rated::subject).collect()
     }
 
     #[cfg(test)]
@@ -1791,6 +1840,14 @@ impl Watch {
 }
 
 impl Rated for Watch {
+    fn subject(&self) -> (&'static str, Ref) {
+        let code = match self.kind {
+            RatingKind::Current => "rating.current",
+            RatingKind::Power => "rating.power",
+        };
+        (code, self.quantity.clone())
+    }
+
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
         let was = self.over;
         let WatchReading {
@@ -1891,6 +1948,10 @@ impl Rated for Watch {
 }
 
 impl Rated for Window {
+    fn subject(&self) -> (&'static str, Ref) {
+        ("rating.voltage", self.pin.clone())
+    }
+
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
         let was = self.over;
         let reading = self.read(row);
@@ -1969,6 +2030,10 @@ impl Rated for Window {
 }
 
 impl Rated for SupplyWatch {
+    fn subject(&self) -> (&'static str, Ref) {
+        ("rating.supply_low", self.pin.clone())
+    }
+
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
         let (v, band) = self.read(row);
         match band {
@@ -2042,6 +2107,10 @@ impl RegulatorLimit {
 }
 
 impl Rated for RegulatorLimit {
+    fn subject(&self) -> (&'static str, Ref) {
+        ("regulator.current_limit", self.pin.clone())
+    }
+
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
         let at = step.at;
         let clamp = self.read(row);
@@ -2222,6 +2291,10 @@ impl CoilDrive {
 }
 
 impl Rated for CoilDrive {
+    fn subject(&self) -> (&'static str, Ref) {
+        ("rating.voltage", self.quantity.clone())
+    }
+
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
         let at = step.at;
         let volts = row[self.column].get().abs();
@@ -2307,6 +2380,10 @@ impl SupplyCeiling {
 }
 
 impl Rated for SupplyCeiling {
+    fn subject(&self) -> (&'static str, Ref) {
+        ("rating.voltage", self.pin.clone())
+    }
+
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
         let was = self.over;
         let (v, over) = self.read(row);
@@ -2417,6 +2494,10 @@ impl BodyDiode {
 }
 
 impl Rated for BodyDiode {
+    fn subject(&self) -> (&'static str, Ref) {
+        ("mosfet.body_diode", self.part.clone())
+    }
+
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
         let (v, over) = self.read(row);
         if step.timing == Timing::Point {

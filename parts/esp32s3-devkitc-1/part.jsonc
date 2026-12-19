@@ -35,7 +35,7 @@
 {
   "format": 7,
   "part": "esp32s3-devkitc-1",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "title": "ESP32-S3-DevKitC-1 v1.1",
   "summary": "ESP32-S3-DevKitC-1 v1.1, N16R8 module. RGB LED on GPIO38, not LED_BUILTIN's GPIO48. CP2102N on GPIO43/GPIO44. sw_boot grounds GPIO0. USB Serial/JTAG only with a cable in j4.",
   "tags": ["board", "microcontroller", "esp32-s3", "usb", "esp32", "esp32s3", "devkit"],
@@ -283,9 +283,9 @@
     "GPIO38": "j3.10", "GPIO37": "j3.11", "GPIO36": "j3.12", "GPIO35": "j3.13", "GPIO0": "j3.14",
     "GPIO45": "j3.15", "GPIO48": "j3.16", "GPIO47": "j3.17", "GPIO21": "j3.18", "GPIO20": "j3.19", "GPIO19": "j3.20"
   },
-  "accepted_warnings": [
+  "accept": [
     {
-      "code": "rating.supply_low",
+      "warning": "rating.supply_low",
       "pin": "led.VDD",
       "why": "The ESP32-S3-DevKitC-1 schematic feeds the onboard SK68XXMINI-HS from the 3.3 V SGM2212 regulator, below the LED datasheet's 3.7 V VDD minimum."
     }

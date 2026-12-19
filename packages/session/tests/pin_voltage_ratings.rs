@@ -53,12 +53,17 @@ fn run_cmd(live: &mut Live, project: &Path, line: &str) -> (Value, String) {
     (reply.json(), reply.text())
 }
 
+/// The snapshot's warnings, but each one a part's own `accept` covers, such as the DevKitC-1's
+/// LED below its supply minimum, and the snapshot's text.
 fn diagnostics_of(live: &mut Live, project: &Path) -> (Vec<Value>, String) {
     let (snap, text) = run_cmd(live, project, "snapshot");
     let diags = snap["data"]["diagnostics"]
         .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|d| !d["accepted"].is_object())
         .cloned()
-        .unwrap_or_default();
+        .collect();
     (diags, text)
 }
 

@@ -99,14 +99,44 @@ fn each_condition_form_parses() {
         Condition::parse(&words("no diagnostics")).unwrap(),
         Condition::NoDiagnostics
     );
+    let refused = Condition::parse(&[
+        "diagnostics".into(),
+        "contains".into(),
+        "config_in_normal".into(),
+    ])
+    .unwrap_err();
+    assert!(
+        refused.contains("warning rating.voltage @lcd.VCC"),
+        "{refused}"
+    );
+    assert_eq!(
+        Condition::parse(&words("warning rating.voltage @lcd.VCC")).unwrap(),
+        Condition::Warning("rating.voltage".into(), Ref::parse("@lcd.VCC").unwrap())
+    );
+    assert!(
+        Condition::parse(&words("warning rating.voltag @lcd.VCC"))
+            .unwrap_err()
+            .contains("not a warning code")
+    );
     assert_eq!(
         Condition::parse(&[
-            "diagnostics".into(),
+            "serial".into(),
+            "not".into(),
             "contains".into(),
-            "config_in_normal".into()
+            "boot".into()
         ])
         .unwrap(),
-        Condition::DiagnosticContains(Needle::parse("config_in_normal").unwrap())
+        Condition::SerialLacks(Needle::parse("boot").unwrap())
+    );
+    assert_eq!(
+        Condition::parse(&[
+            "network".into(),
+            "not".into(),
+            "contains".into(),
+            "dns".into()
+        ])
+        .unwrap(),
+        Condition::NetworkLacks(Needle::parse("dns").unwrap())
     );
 }
 

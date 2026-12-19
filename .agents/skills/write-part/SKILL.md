@@ -62,7 +62,7 @@ A clean run does not prove these things.
 - Read the conditions on a limit. A supply minimum often holds only at a lower clock, and a power maximum only up to some temperature. Use the limit at the part's own clock and range, or say what is left out in `not_simulated`, since the warning fires against the one number you write.
 - A sustained rating's `tau` comes from this part's own sheet, such as its thermal time constant or a test pulse, and never from another part, because the filter stands for how fast this body heats. A rating with no `basis` takes its kind's, and for power that is a 10.2 ms mean made for a load a PWM pin switches. It fits a battery or a thermal sensor no better than a borrowed figure does.
 - Parts that share an engine model, such as two packages of one chip, each hold a copy of its values. Change them together, because a test fails when the copies differ.
-- A part accepts only a warning about its own internal design that no wiring can change, and its card shows it. A module whose vendor rates a supply its inner chip's sheet forbids states the vendor rating on its card and accepts nothing.
+- A part accepts, with `accept`, only a warning about its own internal design that no wiring can change, and its card shows it. The build verdict shows it as one marked line and still reads clean. A module whose vendor rates a supply its inner chip's sheet forbids states the vendor rating on its card and accepts nothing.
 
 ## A simpler part inside a board
 

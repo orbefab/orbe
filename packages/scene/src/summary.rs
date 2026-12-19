@@ -1332,13 +1332,9 @@ fn gaps(tree: &Node) -> Vec<NotSimulated> {
             })
         })
         .collect();
-    for item in tree
-        .get("accepted_warnings")
-        .and_then(Node::items)
-        .unwrap_or_default()
-    {
+    for item in tree.get("accept").and_then(Node::items).unwrap_or_default() {
         if let (Some(code), Some(pin), Some(why)) = (
-            item.get("code").and_then(Node::str),
+            item.get("warning").and_then(Node::str),
             item.get("pin").and_then(Node::str),
             item.get("why").and_then(Node::str),
         ) {

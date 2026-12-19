@@ -42,7 +42,7 @@ Build an image with the script or toolchain its board family's doc in `docs/engi
 
 ## Tests
 
-The test drives the circuit and asserts what a user would see, because a test that reads only what the sketch prints passes on a broken circuit. Assert readings such as `@led1 lit`, `@nano.D13 high`, `@servo.angle > 60deg`, `@oled.display.screen shows tests/hello.screen` or a sensor reading. It ends with `expect no diagnostics`, so a new warning from a part or chip fails the Block. When a warning is intended, assert it with `expect diagnostics contains` and say why in a comment, as `blocks/devkitc-gy-bmp280/tests/bmp280.test` does. Bound the reading a damage warning fires on, as `blocks/nano-lcd-st7789/tests/hello.test` does, so a worse one still fails.
+The test drives the circuit and asserts what a user would see, because a test that reads only what the sketch prints passes on a broken circuit. Assert readings such as `@led1 lit`, `@nano.D13 high`, `@servo.angle > 60deg`, `@oled.display.screen shows tests/hello.screen` or a sensor reading. A Block's build verdict, which `orbe test` prints last, holds no problem. A test that provokes a warning on purpose names it with `expect warning <code> @<pin>` and says why in a comment, as `blocks/nano-lcd-st7789/tests/hello.test` does. Bound the reading a damage warning fires on there, so a worse one still fails. A build choice the Block keeps is accepted on its scene part with the reason, as `blocks/devkitc-gy-bmp280/scene.jsonc` does. `expect no diagnostics` is optional. A Block that carries a margin warning says in a scene comment why the fix is large.
 
 A Block finishes its own tests inside the step limits on the CI runner, or it does not ship. A slow Block gets a lighter test, not heavy code.
 
@@ -58,7 +58,7 @@ From the repo root, with `<id>` the Block:
 scripts/queue.sh cargo nextest run -p orbe-scene --test blocks   # layout, card, image paths, NOTICE, licences
 scripts/queue.sh cargo build -p orbe --locked
 orbe=$PWD/target/debug/orbe repo=$PWD
-$orbe test -v blocks/<id>                                        # ends `1 passed, 0 failed`
+$orbe test -v blocks/<id>                                        # `1 passed, 0 failed`, then the build verdict
 $orbe lint blocks/<id>/scene.jsonc                               # ends `no warnings`
 rm -rf .scratch/registry && $orbe registry build . .scratch/registry
 cd "$(mktemp -d)"                                                # outside the repo, or add finds the repo

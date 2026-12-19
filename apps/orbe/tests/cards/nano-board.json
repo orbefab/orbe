@@ -188,7 +188,16 @@
       "id": "ams1117-sot223",
       "ratings": [
         {
-          "basis": "peak",
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "tau": {
+                "unit": "s",
+                "value": 0.03
+              }
+            }
+          },
+          "characterized": true,
           "name": "current",
           "unit": "A",
           "value": 1.0
@@ -283,13 +292,6 @@
     {
       "id": "ch340g",
       "ratings": [
-        {
-          "basis": "peak",
-          "estimate": true,
-          "name": "rail.current",
-          "unit": "A",
-          "value": 0.0348
-        },
         {
           "name": "rail.input_voltage",
           "unit": "V",
@@ -616,11 +618,11 @@
   },
   "title": "Nano (CH340 clone)",
   "uses": {
-    "ams1117-sot223": "0.2.4",
+    "ams1117-sot223": "0.2.5",
     "atmega328p-tqfp32": "0.2.6",
     "capacitor-0603": "0.2.0",
     "capacitor-tantalum-3216": "0.2.3",
-    "ch340g": "0.2.5",
+    "ch340g": "0.2.6",
     "crystal-3215": "0.2.1",
     "diode-sod123": "0.2.2",
     "led-0603": "0.2.4",
@@ -631,5 +633,5 @@
     "tactile-switch-smd": "0.2.1",
     "usb-mini-b": "0.3.0"
   },
-  "version": "0.3.3"
+  "version": "0.3.4"
 }
