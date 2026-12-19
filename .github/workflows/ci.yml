@@ -12,7 +12,9 @@
 # The speed check, `block speed`, builds release orbe and runs
 # `scripts/block-timing.sh --check`, which holds each Block to its floor in
 # scripts/block-speed-floors and keeps its table as the block-speed artifact. A
-# new Block with no floor yet passes, and the summary says so. The site
+# new Block with no floor yet passes, and the summary names it. A Block with a
+# floor in the parent commit's floors file and none now fails, since the
+# checkout keeps that parent, which on a pull request is the base branch. The site
 # build and wrangler suite run on main and nightly, and on a pull request when
 # scripts/ci-scope.sh prints site=true. A pull request that changes only
 # contributor skills, docs (outside the two docs/engine/ files read by Rust
@@ -384,6 +386,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The parent's floors file shows a floor line this change removed.
+          fetch-depth: 2
 
       - name: Setup
         uses: ./.github/actions/setup
@@ -398,10 +403,19 @@ jobs:
         env:
           DO_NOT_TRACK: "1"
         run: |
+          base=
+          if git show HEAD^1:scripts/block-speed-floors >"$RUNNER_TEMP/base-floors" 2>/dev/null; then
+            base=$RUNNER_TEMP/base-floors
+          fi
           set +e
-          ORBE=target/release/orbe scripts/block-timing.sh --check --out block-speed.tsv
+          ORBE=target/release/orbe BASE_FLOORS=$base scripts/block-timing.sh --check --out block-speed.tsv
           code=$?
           set -e
+          [[ -f block-speed.tsv ]] || exit "$code"
+          # The Blocks whose note is $1, as one list.
+          named() { awk -F'\t' -v note="$1" '$9 == note { printf "%s%s", sep, $1; sep = ", " }' block-speed.tsv; }
+          unfloored=$(named "no floor yet")
+          removed=$(named "floor removed")
           {
             echo "### Block speed"
             echo
@@ -410,9 +424,13 @@ jobs:
             grep -v '^#' block-speed.tsv | head -1 | tr '\t' '|' | sed 's/^/|/; s/$/|/'
             echo "|---|---:|---|---:|---:|---:|---:|---|---|"
             grep -v '^#' block-speed.tsv | tail -n +2 | tr '\t' '|' | sed 's/^/|/; s/$/|/'
-            if grep -q $'\tno floor\t' block-speed.tsv; then
+            if [[ -n $unfloored ]]; then
               echo
-              echo "A Block with no floor yet passes. It gets one from the \`block timing\` workflow's runs on main after it merges, then a change to scripts/block-speed-floors."
+              echo "No floor yet for $unfloored. Each passes here until its floor is set from the \`block timing\` workflow's runs on main after it merges, as scripts/block-speed-floors says. A release refuses a Block with none."
+            fi
+            if [[ -n $removed ]]; then
+              echo
+              echo "Floor removed for $removed. The parent commit's scripts/block-speed-floors has a line for each, so put it back."
             fi
           } >>"$GITHUB_STEP_SUMMARY"
           exit "$code"

@@ -2,9 +2,12 @@
 # `orbe step 100ms` in a row, as scripts/block-timing.sh times it with release orbe on GitHub's
 # ubuntu-24.04 runner. Each floor is the lower of two runs' medians of 3, 2026-12-18 on an Intel
 # Xeon 6975P-C and 2026-12-19 on an AMD EPYC 9V74, rounded to 0.001.
-# The CI job `block speed` fails a Block whose median is more than 25% below its floor. A Block
-# ran up to 21.5% slower on one of those CPUs than on the other, so the margin covers a runner
-# of either kind.
+# A new Block's floor is set the same way after it merges, from the `block timing` workflow's
+# runs on main on two days or more, `gh workflow run block-timing.yml -R orbefab/orbe --ref main`.
+# Until then CI passes it as `no floor`, and scripts/release-checks.sh refuses a release.
+# The CI job `block speed` fails a Block whose median is more than 25% below its floor, and one
+# whose line a change removes. A Block ran up to 21.5% slower on one of those CPUs than on the
+# other, so the margin covers a runner of either kind.
 # Real time is the comfort bar. A Block whose floor reads under 1.00x, below 0.995, shows that
 # speed on its card.
 devkitc-bme280 1.122

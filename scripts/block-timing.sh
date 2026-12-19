@@ -20,10 +20,13 @@
 # one row per Block: the runs, whether its tests passed, the median of each time, the floor, the
 # result, and a note. The result is `ok`, `slow`, `failed`, or `no floor` for a Block with no
 # floor yet, such as a new one. A new Block gets its floor from the block timing workflow's runs
-# on main after it merges. It exits 1 when a Block's tests fail, its `open` or a `step` errors,
-# or its median stays more than 25% below its floor. It times every Block before it exits, and
-# a failed row's note holds the error. It exits 2, before it times anything, when, with no
-# Blocks named, a floor names no Block. FLOORS names another floors file.
+# on main after it merges, and a release refuses a Block with none. It exits 1 when a Block's
+# tests fail, its `open` or a `step` errors, its median stays more than 25% below its floor, or
+# it lost its floor. It times every Block before it exits, and a failed row's note holds the
+# error. It exits 2, before it times anything, when a floor is not a positive number such as
+# 0.93, or, with no Blocks named, a floor names no Block. FLOORS names another floors file.
+# BASE_FLOORS names the floors file of the commit a change starts from, such as main's. A Block
+# with a floor there and none in FLOORS lost its floor.
 #
 # ORBE is the orbe binary to time. When it is unset, the script builds release orbe. Timing
 # on a shared machine needs it alone, so run it locally through `scripts/queue.sh --quiet`.
@@ -55,7 +58,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     -h | --help)
-      sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     -*)
@@ -75,13 +78,22 @@ if ((named == 0)); then
   done
 fi
 
-declare -A floor=()
+declare -A floor=() had=()
 if ((check)); then
   floors=${FLOORS:-scripts/block-speed-floors}
   while read -r id value _; do
     [[ -z $id || $id == \#* ]] && continue
+    if ! [[ $value =~ ^[0-9]*\.?[0-9]+$ ]] || ! awk -v f="$value" 'BEGIN { exit !(f > 0) }'; then
+      echo "block-timing: $floors gives $id the floor '$value', which is not a positive number such as 0.93" >&2
+      exit 2
+    fi
     floor[$id]=$value
   done <"$floors"
+  if [[ -n ${BASE_FLOORS:-} ]]; then
+    while read -r id _; do
+      [[ -z $id || $id == \#* ]] || had[$id]=1
+    done <"$BASE_FLOORS"
+  fi
   if ((named == 0)); then
     for id in "${!floor[@]}"; do
       if [[ ! -d blocks/$id ]]; then
@@ -214,6 +226,9 @@ for id in "${blocks[@]}"; do
   fi
   if [[ $all_tests != passed || -n $note ]]; then
     result=failed
+  elif [[ $bar == - && -n ${had[$id]:-} ]]; then
+    result=failed
+    note="floor removed"
   elif [[ $bar == - ]]; then
     result="no floor"
     note="no floor yet"
@@ -223,12 +238,14 @@ for id in "${blocks[@]}"; do
   else
     result=slow
   fi
-  if [[ -n $note && $result == failed ]]; then
+  if [[ $note == "floor removed" ]]; then
+    failed+=("$id has a floor in $BASE_FLOORS and none in $floors. Put its line back.")
+  elif [[ -n $note && $result == failed ]]; then
     failed+=("$id failed at $note")
   elif [[ $result == failed || $result == slow ]]; then
     failed+=("$id $result, ${mid}x against a floor of $bar")
   fi
-  if [[ $mid != - ]] && awk -v s="$mid" 'BEGIN { exit !(s < 1) }'; then
+  if [[ $mid != - ]] && awk -v s="$mid" 'BEGIN { exit !(s < 0.995) }'; then
     under+=("$id ${mid}x")
   fi
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "${#test_list[@]}" "$all_tests" \
@@ -240,7 +257,7 @@ if ((check)); then
     echo "block-timing: below real time, $(printf '%s, ' "${under[@]}" | sed 's/, $//')" >&2
   fi
   if ((${#unfloored[@]})); then
-    echo "block-timing: no floor yet for $(printf '%s, ' "${unfloored[@]}" | sed 's/, $//'). A new Block passes until its floor is set from the block timing workflow's runs on main after it merges." >&2
+    echo "block-timing: no floor yet for $(printf '%s, ' "${unfloored[@]}" | sed 's/, $//'). A new Block passes until its floor is set from the block timing workflow's runs on main after it merges, as scripts/block-speed-floors says, and a release refuses a Block with none." >&2
   fi
   if ((${#failed[@]})); then
     for line in "${failed[@]}"; do
