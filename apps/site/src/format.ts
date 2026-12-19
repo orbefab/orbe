@@ -45,7 +45,18 @@ export function realTimeText(speed: number): string {
     places += 1;
     scale /= 10;
   }
-  return `plays at ${speed.toFixed(places)}x real time`;
+  return `plays at ${fixedEven(speed, places)}x real time`;
+}
+
+/** A positive number to `places` decimals, as Rust's `{:.N}` writes it. `toFixed` rounds an exact
+ * tie up, and Rust rounds it to the even digit, so `0.125` is `0.12` here and in `orbe`. */
+function fixedEven(value: number, places: number): string {
+  // toFixed is exact to 100 places, and a tie ends one place past `places` with a 5.
+  const exact = value.toFixed(100).replace(/0+$/, "");
+  const fraction = exact.slice(exact.indexOf(".") + 1);
+  if (fraction.length !== places + 1 || !fraction.endsWith("5")) return value.toFixed(places);
+  const down = exact.slice(0, -1);
+  return Number(down.at(-1)) % 2 === 0 ? down : value.toFixed(places);
 }
 
 /** A rating's name in words: `pin_current` is "Pin current". */
