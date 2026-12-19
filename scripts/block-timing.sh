@@ -196,7 +196,8 @@ fi
 
 if [[ $mode == check ]]; then
   if [[ -z $floor_ruler ]]; then
-    echo "block-timing: $floors has no ruler line, so each speed is compared as measured here" >&2
+    echo "block-timing: $floors has no ruler line, 'ruler $RULER_VERSION <score>', to scale a speed to its floors. Set the floors with --floors from timing runs, as that file's header says." >&2
+    exit 2
   fi
   if [[ -n ${BASE_FLOORS:-} ]]; then
     while read -r id _; do
@@ -389,7 +390,7 @@ time_block() {
 }
 
 # A speed scaled to the floors' ruler.
-scale() { awk -v s="$1" -v f="${floor_ruler:-$ruler_score}" -v r="$ruler_score" 'BEGIN { printf "%.3f", s * f / r }'; }
+scale() { awk -v s="$1" -v f="$floor_ruler" -v r="$ruler_score" 'BEGIN { printf "%.3f", s * f / r }'; }
 # Whether a scaled speed is at least KEEP of the Block's floor.
 keeps() { awk -v s="$1" -v f="$2" -v k="$KEEP" 'BEGIN { exit !(s + 1e-9 >= f * k) }'; }
 

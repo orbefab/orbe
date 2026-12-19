@@ -4,10 +4,10 @@
 # steps and the later ones one. A miss runs once more and the quicker run decides, failed tests
 # fail, an `open` or `step` that errors fails its Block and the next Block still runs, a Block
 # with no floor passes as new, a Block that lost its floor fails, and a floor that names no Block
-# or is not a positive number, a ruler line for another ruler, or a ruler that fails stops it. A
-# slower machine passes and a slower engine fails. --floors scales each table to the slowest
-# ruler. It times a stand-in orbe whose steps sleep, in a small folder of two Blocks, and the
-# same stand-in as the ruler.
+# or is not a positive number, a missing ruler line or one for another ruler, or a ruler that
+# fails stops it. A slower machine passes and a slower engine fails. --floors scales each table
+# to the slowest ruler. It times a stand-in orbe whose steps sleep, in a small folder of two
+# Blocks, and the same stand-in as the ruler.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -168,6 +168,9 @@ for bad in 'b' 'b 0,9' 'b fast' 'b 0' 'b -1' 'b 1.' "ruler 0.0.1 100" "ruler $ve
   [[ ! -s $work/opened ]] || fail "the floor line '$bad' timed something"
 done
 [[ $(timing "# floors\nruler $version 100\na 50\nb .5\n" '' '') == 0 ]] || fail "the floor .5 failed: $(cat "$work/log")"
+[[ $(timing '# floors\na 50\nb 50\n' '' '') == 2 ]] || fail "floors with no ruler line passed"
+grep -q 'has no ruler line' "$work/log" || fail "the missing ruler line was not named: $(cat "$work/log")"
+[[ ! -s $work/opened ]] || fail "floors with no ruler line timed something"
 
 [[ $(timing "$floors" '' '' 'nano-button-led open\n') == 2 ]] || fail "a ruler that fails passed"
 grep -q 'the ruler, orbe .* playing nano-button-led, failed at open' "$work/log" ||
