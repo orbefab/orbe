@@ -7,11 +7,12 @@ use std::process::ExitCode;
 
 use crate::blob::{Blobs, Sha256};
 use crate::diagnostic::{Diagnostic, Severity};
+use crate::profile::{self, Profile};
 use crate::run_folder::Results;
 use crate::timestamp::Timestamp;
 use serde::Serialize;
 
-use crate::run_with;
+use crate::{RunStats, run_with};
 
 /// The blobs a run offers the netlist `json` read from `netlist`. For each blob it names, the
 /// first file under that hash, in the `blobs` folder beside the netlist when there is one and
@@ -91,6 +92,17 @@ pub struct RunReport<'a> {
     pub warnings: usize,
     /// Same list, same order, as diagnostics.json.
     pub diagnostics: &'a [Diagnostic],
+    /// With `--profile`, what the run cost and where its time went. Never in the run folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<Profiled>,
+}
+
+/// What `orbe-run run --profile` adds to the report: the run's counts, exact on every host,
+/// and its wall time split by what it was doing, which only this host gives.
+#[derive(Serialize)]
+pub struct Profiled {
+    pub counts: RunStats,
+    pub time: Profile,
 }
 
 impl<'a> RunReport<'a> {
@@ -100,6 +112,16 @@ impl<'a> RunReport<'a> {
             errors: results.count(Severity::Error),
             warnings: results.count(Severity::Warning),
             diagnostics: results.diagnostics(),
+            profile: None,
+        }
+    }
+
+    /// The report with `profiled` added.
+    #[must_use]
+    pub fn with_profile(self, profiled: Profiled) -> RunReport<'a> {
+        RunReport {
+            profile: Some(profiled),
+            ..self
         }
     }
 
@@ -143,6 +165,23 @@ pub fn run_file(netlist: &Path, out: &Path, dirs: &[PathBuf]) -> Result<Results,
     let input = fs::read(netlist).map_err(|e| io_failure(netlist, e))?;
     let blobs = blobs(&input, netlist, dirs).map_err(|(path, e)| io_failure(&path, e))?;
     write_run(run_with(&input, &blobs, Timestamp::now()), out)
+}
+
+/// [`run_file`], profiled with `clock`, which counts nanoseconds. The profile covers reading
+/// the netlist and the run, and not writing the folder. The folder is the same bytes.
+pub fn run_file_profiled(
+    netlist: &Path,
+    out: &Path,
+    dirs: &[PathBuf],
+    clock: fn() -> u64,
+) -> Result<(Results, Profiled), Failure> {
+    let input = fs::read(netlist).map_err(|e| io_failure(netlist, e))?;
+    let blobs = blobs(&input, netlist, dirs).map_err(|(path, e)| io_failure(&path, e))?;
+    profile::start(clock);
+    let done = run_with(&input, &blobs, Timestamp::now());
+    let time = profile::finish().unwrap_or_default();
+    let counts = done.stats.clone();
+    Ok((write_run(done, out)?, Profiled { counts, time }))
 }
 
 fn write_run(done: crate::Completed, out: &Path) -> Result<Results, Failure> {

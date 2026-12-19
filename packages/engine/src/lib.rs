@@ -35,6 +35,7 @@ mod op;
 mod output_stage;
 pub mod passive;
 pub mod near;
+pub mod profile;
 mod ratings;
 #[cfg(feature = "runner")]
 pub mod runner;
@@ -79,7 +80,7 @@ pub use topology::{Unsupplied, floating_nets, unsupplied_chips};
 /// counted apart, in `row_probes` and `row_iterations`, and so is a row solved to find where a
 /// rating turned, in `rating_probes` and `rating_iterations`. `iterations`, the kinds of solve and
 /// the two lists of parts are read from the run when it ends.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct RunStats {
     pub landings: u64,
     pub stops: u64,
@@ -157,6 +158,8 @@ pub struct RunStats {
 pub struct Completed {
     pub results: Results,
     pub folder: RunFolder,
+    /// What the run's steps and solves cost. A rejected netlist ran none.
+    pub stats: RunStats,
 }
 
 /// netlist.json bytes to a run folder, as `orbe-run run` writes it. Never fails. A rejected
@@ -167,15 +170,19 @@ pub fn run(input: &[u8], created_at: Timestamp) -> Completed {
 
 /// [`run`], finding each blob the netlist names in `blobs`.
 pub fn run_with(input: &[u8], blobs: &Blobs, created_at: Timestamp) -> Completed {
-    let (netlist, results) = match netlist::parse_with(input, blobs) {
+    let (netlist, results, stats) = match netlist::parse_with(input, blobs) {
         Ok(n) => {
-            let r = simulate(&n);
-            (Some(n), r)
+            let (r, stats) = simulate_stats(&n);
+            (Some(n), r, stats)
         }
-        Err(d) => (None, Results::rejected(d)),
+        Err(d) => (None, Results::rejected(d), RunStats::default()),
     };
     let folder = run_folder::render(input, netlist.as_ref(), &results, created_at);
-    Completed { results, folder }
+    Completed {
+        results,
+        folder,
+        stats,
+    }
 }
 
 /// Simulate a validated netlist. A transient writes its rows on the grid it sets.

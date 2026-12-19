@@ -524,6 +524,19 @@ pub(crate) fn newton(
     start: Iterate,
     budget: u32,
 ) -> Result<Converged, Failure> {
+    crate::profile::timed(crate::profile::Part::Solve, || {
+        solve(circuit, solver, conditions, start, budget)
+    })
+}
+
+/// [`newton`], untimed.
+fn solve(
+    circuit: &Circuit,
+    solver: &mut Solver,
+    conditions: &Conditions,
+    start: Iterate,
+    budget: u32,
+) -> Result<Converged, Failure> {
     let layout = &circuit.layout;
     let mut iterate = start;
     let mut offender = None;
