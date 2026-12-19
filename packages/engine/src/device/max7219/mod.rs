@@ -106,8 +106,8 @@ pub(crate) fn chip(part: PartId, dev: &Max7219) -> Chip {
         terms: vec![(Node::from(pins[pin]), 1.0), (Node::from(pins[GND]), -1.0)],
         offset: volts,
     };
-    let high = dev.input_threshold.high.si.get();
-    let low = dev.input_threshold.low.si.get();
+    let high = dev.input_threshold.rise();
+    let low = dev.input_threshold.fall();
     let rise_v = high - BOUND_INSIDE_V.min(0.25 * high);
     let fall_v = low.min(rise_v);
     let watch = |pin: usize| Watch {
@@ -168,6 +168,17 @@ fn device(dev: &Max7219) -> model::Max7219 {
         fields.push(("holds_above_mv", whole(&draw.holds_above, 1e3)));
     }
     model::Max7219::new(&Fields::new(&fields)).expect("parse bounds max7219 params")
+}
+
+/// Each logic input the band check reads: the pins the chip reads against `input_threshold`.
+pub(crate) fn input_bands(dev: &Max7219) -> Vec<crate::inputs::Band> {
+    crate::inputs::Band::of(
+        [DIN, CLK, LOAD].map(|pin| (Max7219::PINS[pin], dev.pins[pin])),
+        dev.pins[VCC],
+        dev.pins[GND],
+        &dev.input_threshold,
+        true,
+    )
 }
 
 /// Voltage ratings on all pins (MAX7219 p. 2 Absolute Maximum Ratings) and supply current rating.

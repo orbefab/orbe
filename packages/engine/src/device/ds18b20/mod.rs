@@ -58,8 +58,8 @@ pub(crate) fn chip(part: PartId, dev: &Ds18b20) -> Chip {
         terms: vec![(Node::from(pins[pin]), 1.0), (Node::from(pins[GND]), -1.0)],
         offset: volts,
     };
-    let high = dev.input_threshold.high.si.get();
-    let low = dev.input_threshold.low.si.get();
+    let high = dev.input_threshold.rise();
+    let low = dev.input_threshold.fall();
     let rise_v = high - BOUND_INSIDE_V.min(0.25 * high);
     let fall_v = low.min(rise_v);
     let watches = vec![
@@ -106,6 +106,17 @@ pub(crate) fn chip(part: PartId, dev: &Ds18b20) -> Chip {
             0,
         ))),
     }
+}
+
+/// Each logic input the band check reads: the pins the chip reads against `input_threshold`.
+pub(crate) fn input_bands(dev: &Ds18b20) -> Vec<crate::inputs::Band> {
+    crate::inputs::Band::of(
+        [DQ].map(|pin| (Ds18b20::PINS[pin], dev.pins[pin])),
+        dev.pins[VDD],
+        dev.pins[GND],
+        &dev.input_threshold,
+        true,
+    )
 }
 
 /// The part's ratings on `VDD` and `DQ` over `GND` (Maxim DS18B20 Rev 042208, p. 19):

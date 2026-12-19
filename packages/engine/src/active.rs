@@ -184,10 +184,14 @@ pub(crate) struct Takes {
 pub(crate) struct InputLevels {
     pub(crate) vcc: NetId,
     pub(crate) gnd: NetId,
-    /// The highest fraction it reads as low: its VIL.
+    /// The highest fraction it reads as low: its typical falling switch point, or its VIL.
     pub(crate) low: f64,
-    /// The fraction it reads as high above: its VIH.
+    /// The fraction it reads as high above: its typical rising switch point, or its VIH.
     pub(crate) high: f64,
+    /// The guaranteed `VIL` and `VIH`, as fractions, when `low` and `high` are where a typical
+    /// part switches inside them. A level the line settles to between the two warns
+    /// `chip.input_level` as a margin case, and the record still lands.
+    pub(crate) band: Option<(f64, f64)>,
     /// Volt past `VCC` above and past `GND` below that the input's absolute maximum rating
     /// takes. `None` when the part rates no input voltage.
     pub(crate) rail_margin: Option<f64>,

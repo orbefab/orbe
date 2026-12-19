@@ -444,12 +444,16 @@ fn esp32s3_pin_and_supply_voltage_windows_warn_past_datasheet_limits() {
     assert_eq!(windows(&found)[0].high, Some(3.6));
 }
 
-/// The catalog ESP32-S3's `model`, without the `source` each value carries.
+/// The catalog ESP32-S3's `model`, without the `source` each value carries, or the typical
+/// supply minimum beside its rating, which is card data the scene reader drops.
 fn esp32s3_model() -> serde_json::Value {
     fn strip(value: &mut serde_json::Value) {
         match value {
             serde_json::Value::Object(map) => {
                 map.remove("source");
+                if map.contains_key("value") {
+                    map.remove("typical");
+                }
                 map.values_mut().for_each(strip);
             }
             serde_json::Value::Array(items) => items.iter_mut().for_each(strip),

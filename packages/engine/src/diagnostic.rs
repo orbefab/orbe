@@ -169,6 +169,7 @@ impl Subject {
             "rating.current" | "rating.voltage" => &[Subject::Pin, Subject::Quantity],
             "chip.link_levels"
             | "chip.floating_input"
+            | "chip.input_level"
             | "rating.supply_low"
             | "regulator.current_limit" => &[Subject::Pin],
             "rating.power" => &[Subject::Quantity],
@@ -176,7 +177,6 @@ impl Subject {
             | "chip.unsettled"
             | "chip.supply_cycling"
             | "chip.protocol"
-            | "chip.input_level"
             | "chip.link_miswired"
             | "chip.halted"
             | "chip.watchdog"
@@ -263,6 +263,9 @@ pub enum ValueRule {
     /// A round glass has a width and a height that differ. The circle is about the glass centre,
     /// so the two sides are equal.
     Square,
+    /// A threshold's typical switch point is outside its guaranteed limits, or its typical
+    /// `fall` is above its typical `rise`, or only one of `low` and `high` gives a typical.
+    Typical,
 }
 
 impl ValueRule {
@@ -290,6 +293,7 @@ impl ValueRule {
             ValueRule::Detents => "detents",
             ValueRule::NoHost => "no_host",
             ValueRule::Square => "square",
+            ValueRule::Typical => "typical",
         }
     }
 }
@@ -1256,16 +1260,25 @@ pub enum Diagnostic {
         at: Time,
         rule: ProtocolRule,
     },
-    /// A chip's driven logic input stayed between its `VIL` and `VIH` thresholds longer than a
-    /// normal edge transition while powered, where the datasheet does not guarantee the logic
-    /// level.
+    /// A chip's driven logic input held a level between its guaranteed `VIL` and `VIH` while
+    /// powered, where the sheet does not guarantee which level it reads. It is a margin case:
+    /// the part runs as a typical part, which reads high above its typical rising switch point
+    /// and low at or below its typical falling one, both on its card.
     ///
-    /// Refs are the chip. `t_ps` is the sample that finds the input held there.
+    /// Refs are the pin. A level is held once it stays inside the band, within 1% of the chip's
+    /// supply, for at least 100 ns. It counts when an edge of at least 10% of the supply ends it
+    /// within 100 ns, as a driver's edge does, or when it holds within 0.1% of the supply for
+    /// 10 ms. So an edge passing through the band, or a slow one such as a reset's RC on a soft
+    /// power-up, does not count. `t_ps` is the last sample at the held level, or the sample
+    /// 10 ms into the hold. An
+    /// input that records reach, such as a bus run as records, warns at the record whose level
+    /// sits in the band, by the level the line settles to.
     ///
-    /// Today a `max7219` reports it, for `DIN`, `CLK` or `LOAD` between its 0.8 V `VIL` and
-    /// 3.5 V `VIH` for 500 ns, such as 3.3 V logic driving a 5 V MAX7219 without a level shifter.
-    /// An undriven high-Z pin during an MCU's boot is not flagged. Once per chip.
-    ChipInputLevel { part: Ref, at: Time },
+    /// `data` holds `volts`, the held level over the chip's ground, `low` and `high`, the
+    /// guaranteed `VIL` and `VIH` there in volts, `fall` and `rise`, the typical part's switch
+    /// points in volts, and `reads`, the level the typical part reads, `high`, `low`, or
+    /// `unchanged` between its two switch points. Once per pin.
+    ChipInputLevel(Box<InputLevel>),
     /// A chip whose CS and SCLK sit on `sender`'s nets dropped an SPI transaction whose data
     /// lanes are not on its own data pins, first at `at`.
     ///
@@ -2744,6 +2757,37 @@ pub enum LinkKind {
 }
 
 /// A record level [`Diagnostic::ChipLinkLevels`] found an input would not read.
+/// A logic input held between its guaranteed `VIL` and `VIH`, as `chip.input_level` reports it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InputLevel {
+    pub pin: Ref,
+    pub at: Time,
+    /// Volt over the chip's ground.
+    pub volts: f64,
+    /// The guaranteed `VIL`, in volts there.
+    pub low: f64,
+    /// The guaranteed `VIH`, in volts there.
+    pub high: f64,
+    /// Where the typical part reads low, at or below, in volts there.
+    pub fall: f64,
+    /// Where the typical part reads high, above, in volts there.
+    pub rise: f64,
+}
+
+impl InputLevel {
+    /// What the typical part reads at `volts`: `high` past `rise`, `low` at or below `fall`,
+    /// and between them `unchanged`, the level it read before.
+    pub fn reads(&self) -> &'static str {
+        if self.volts > self.rise {
+            "high"
+        } else if self.volts <= self.fall {
+            "low"
+        } else {
+            "unchanged"
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinkLevels {
     pub pin: Ref,
@@ -2959,7 +3003,7 @@ impl Diagnostic {
             Diagnostic::ChipUnsettled { .. } => "chip.unsettled",
             Diagnostic::ChipSupplyCycling { .. } => "chip.supply_cycling",
             Diagnostic::ChipProtocol { .. } => "chip.protocol",
-            Diagnostic::ChipInputLevel { .. } => "chip.input_level",
+            Diagnostic::ChipInputLevel(_) => "chip.input_level",
             Diagnostic::ChipLinkMiswired { .. } => "chip.link_miswired",
             Diagnostic::ChipLinkUnsupported { .. } => "chip.link_unsupported",
             Diagnostic::ChipLinkLevels(_) => "chip.link_levels",
@@ -3006,7 +3050,7 @@ impl Diagnostic {
             Diagnostic::NetFloating { .. }
             | Diagnostic::NoSupply { .. }
             | Diagnostic::ChipProtocol { .. }
-            | Diagnostic::ChipInputLevel { .. }
+            | Diagnostic::ChipInputLevel(_)
             | Diagnostic::ChipLinkMiswired { .. }
             | Diagnostic::ChipLinkLevels(_)
             | Diagnostic::ChipFloatingInput { .. }
@@ -3079,7 +3123,6 @@ impl Diagnostic {
             | Diagnostic::ChipUnsettled { at, .. }
             | Diagnostic::ChipSupplyCycling { at, .. }
             | Diagnostic::ChipProtocol { at, .. }
-            | Diagnostic::ChipInputLevel { at, .. }
             | Diagnostic::ChipLinkMiswired { at, .. }
             | Diagnostic::ChipLinkUnsupported { at, .. }
             | Diagnostic::ChipFloatingInput { at, .. }
@@ -3101,6 +3144,7 @@ impl Diagnostic {
             | Diagnostic::TraceRowInterpolated { at, .. } => Some(*at),
             Diagnostic::TraceTooLarge { at, .. } => *at,
             Diagnostic::ChipLinkLevels(levels) => Some(levels.at),
+            Diagnostic::ChipInputLevel(level) => Some(level.at),
             Diagnostic::RatingCurrent(excursion) | Diagnostic::RatingPower(excursion) => {
                 Some(excursion.first)
             }
@@ -3169,8 +3213,8 @@ impl Diagnostic {
             Diagnostic::ChipSupplyCycling { part, net, .. } => {
                 vec![part.clone(), net.clone()]
             }
+            Diagnostic::ChipInputLevel(level) => vec![level.pin.clone()],
             Diagnostic::ChipProtocol { part, .. }
-            | Diagnostic::ChipInputLevel { part, .. }
             | Diagnostic::ChipLinkMiswired { part, .. }
             | Diagnostic::ChipUnsupportedInstruction { part, .. }
             | Diagnostic::ChipUnmappedFetch { part, .. }
@@ -3412,6 +3456,9 @@ impl Diagnostic {
                     }
                     ValueRule::Square => format!(
                         "{part} {field} is {value}; a round glass is a circle about its centre, so its width and height are equal"
+                    ),
+                    ValueRule::Typical => format!(
+                        "{part} {field} is {value}; a typical switch point sits between low and high, with fall at most rise, and low and high each give one"
                     ),
                 }
             }
@@ -3890,11 +3937,20 @@ impl Diagnostic {
                     time(at.as_ps())
                 )
             }
-            Diagnostic::ChipInputLevel { part, at } => {
-                let part = namer(part);
+            Diagnostic::ChipInputLevel(level) => {
+                let pin = namer(&level.pin);
+                let reads = match level.reads() {
+                    "unchanged" => "as the level it read before".to_string(),
+                    level => format!("as {level}"),
+                };
                 format!(
-                    "{part} had a logic input held between VIL and VIH at {}, where the logic level is not guaranteed, the first time",
-                    time(at.as_ps()),
+                    "{pin} held {} V at {}, between its guaranteed low of {} V and high of {} V, outside the guarantee. orbe runs a typical part, which reads it {reads}, switching near {} V rising and {} V falling",
+                    significant(level.volts),
+                    time(level.at.as_ps()),
+                    significant(level.low),
+                    significant(level.high),
+                    significant(level.rise),
+                    significant(level.fall),
                 )
             }
             Diagnostic::ChipProtocol {
@@ -4736,7 +4792,14 @@ impl Diagnostic {
                 serde_json::json!({ "period_ps": period_ps })
             }
             Diagnostic::ChipProtocol { rule, .. } => serde_json::json!({ "rule": rule }),
-            Diagnostic::ChipInputLevel { .. } => serde_json::json!({}),
+            Diagnostic::ChipInputLevel(level) => serde_json::json!({
+                "fall": significant(level.fall),
+                "high": significant(level.high),
+                "low": significant(level.low),
+                "reads": level.reads(),
+                "rise": significant(level.rise),
+                "volts": significant(level.volts),
+            }),
             Diagnostic::ChipLinkMiswired { sender, .. } => {
                 serde_json::json!({ "sender": sender.as_str() })
             }

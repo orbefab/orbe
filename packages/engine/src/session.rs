@@ -852,6 +852,15 @@ impl Session {
         found
     }
 
+    /// Each held reading within the near band of a part's limit through the last accepted step,
+    /// by subject then limit: a rating, a supply minimum or a logic input's guaranteed level.
+    pub fn near(&self) -> Vec<crate::near::Near> {
+        let mut near = self.ratings.near();
+        near.extend(self.inputs.near());
+        crate::near::sort(&mut near);
+        near
+    }
+
     /// Each `rating.*` warning through `probe`, and each sustained rating over now there, as
     /// one whose `held_ps` is set. Between accepted steps the probe is a sample, solved with
     /// the drive the cores now hold, and it is not kept. At an accepted step the warnings are
@@ -1484,6 +1493,7 @@ impl Session {
     /// the TWI phases when a chip has a TWI, and the records when a chip can send records of its
     /// own.
     pub(crate) fn outcome(self, diagnostics: &mut Vec<Diagnostic>) -> Outcome {
+        let near = self.near();
         let (State::Ended { at, row, end }, Some(record)) = (self.state, self.record) else {
             unreachable!("a recorded run finishes once it has ended");
         };
@@ -1497,6 +1507,9 @@ impl Session {
         diagnostics.extend(self.actives.warnings(&self.circuit, at));
         let (mut observations, mut trace) =
             record.finish(&self.circuit.netlist, at, &row, diagnostics);
+        if let Observations::Transient { near: seen, .. } = &mut observations {
+            *seen = near;
+        }
         let usarts = self.actives.usarts();
         if !usarts.is_empty() {
             trace.attach_serial(Delivered::new(usarts.to_vec(), self.serial));
@@ -1888,8 +1901,6 @@ impl Session {
                 &mut rows,
             );
         });
-        self.stats.rating_probes += rows.probes;
-        self.stats.rating_iterations += rows.iterations;
         self.inputs.sample(
             landing.at,
             &landing.row,
@@ -1897,7 +1908,10 @@ impl Session {
             &self.circuit.actives,
             self.actives.cores(),
             |k, output| self.actives.read(k, output),
+            &mut rows,
         );
+        self.stats.rating_probes += rows.probes;
+        self.stats.rating_iterations += rows.iterations;
         // A refused step ends on the accepted row, so it is not counted. The count is before
         // the restart solve, so a failed restart still includes the landing it ends on.
         let left = accepted.restart_row.as_ref().unwrap_or(&accepted.row);

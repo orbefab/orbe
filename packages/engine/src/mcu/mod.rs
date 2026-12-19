@@ -303,8 +303,8 @@ impl Pads<'_> {
             offset: self.off,
         };
         Watch {
-            rise: against(threshold.high.si.get()),
-            fall: against(threshold.low.si.get()),
+            rise: against(threshold.rise()),
+            fall: against(threshold.fall()),
             gate: Some(powered),
         }
     }

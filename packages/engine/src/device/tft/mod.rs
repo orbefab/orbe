@@ -72,7 +72,7 @@ pub(crate) fn chip<C: model::Sheet>(part: PartId, panel: &St7789) -> Chip {
         offset: 0.0,
     };
     let threshold = &panel.input_threshold;
-    let (low, high) = (threshold.low.si.get(), threshold.high.si.get());
+    let (low, high) = (threshold.fall(), threshold.rise());
     let watch = |pin: usize| Watch {
         rise: against(pin, high),
         fall: against(pin, low),
@@ -111,6 +111,7 @@ pub(crate) fn chip<C: model::Sheet>(part: PartId, panel: &St7789) -> Chip {
                 gnd: pins[GND],
                 low,
                 high,
+                band: threshold.guaranteed(),
                 rail_margin: panel
                     .ratings
                     .as_ref()
@@ -153,6 +154,17 @@ fn port(pins: &[NetId; 8]) -> Port {
         miso: false,
     };
     (spi::Engine::new(bus), duty::Pin)
+}
+
+/// Each logic input the band check reads: the pins the chip reads against `input_threshold`.
+pub(crate) fn input_bands(dev: &St7789) -> Vec<crate::inputs::Band> {
+    crate::inputs::Band::of(
+        [CS, SCLK, DIN, DC, RST].map(|pin| (St7789::PINS[pin], dev.pins[pin])),
+        dev.pins[VCC],
+        dev.pins[GND],
+        &dev.input_threshold,
+        false,
+    )
 }
 
 /// The part's voltage ratings on `VCC` and its logic inputs, `None` when it has no `ratings`

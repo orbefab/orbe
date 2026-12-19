@@ -10,8 +10,8 @@
 //! ```
 //!
 //! `observations.json` holds what the run reached: `{}` when nothing solved,
-//! `{"op"}` for an operating point, and `{"end_ps", "op", "switches", "logic"?, "displays"?}`
-//! for a transient that solved t = 0, whether or not it reached its stop.
+//! `{"op"}` for an operating point, and `{"end_ps", "op", "switches", "logic"?, "displays"?,
+//! "leds"?, "near"}` for a transient that solved t = 0, whether or not it reached its stop.
 
 use orbe_model::Time;
 
@@ -116,6 +116,8 @@ pub enum Observations {
         displays: Option<BTreeMap<String, Observed>>,
         /// Each LED chain's colours at `end`, by name. `None` without a chain.
         leds: Option<BTreeMap<String, crate::leds::Chain>>,
+        /// Each held reading near its limit through `end`, by subject then limit.
+        near: Vec<crate::near::Near>,
     },
 }
 
@@ -149,7 +151,7 @@ impl Observations {
     }
 }
 
-/// `{}`, `{"op"}`, or `{"end_ps", "op", "switches", "logic"?, "displays"?, "leds"?}`.
+/// `{}`, `{"op"}`, or `{"end_ps", "op", "switches", "logic"?, "displays"?, "leds"?, "near"}`.
 impl Serialize for Observations {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
@@ -166,8 +168,9 @@ impl Serialize for Observations {
                 logic,
                 displays,
                 leds,
+                near,
             } => {
-                let entries = 3
+                let entries = 4
                     + usize::from(logic.is_some())
                     + usize::from(displays.is_some())
                     + usize::from(leds.is_some());
@@ -184,6 +187,7 @@ impl Serialize for Observations {
                 if let Some(leds) = leds {
                     map.serialize_entry("leds", leds)?;
                 }
+                map.serialize_entry("near", near)?;
                 map.end()
             }
         }
@@ -427,10 +431,11 @@ mod tests {
             logic: None,
             displays: None,
             leds: None,
+            near: Vec::new(),
         };
         assert_eq!(
             serde_json::to_string(&observations).unwrap(),
-            r##"{"end_ps":7,"op":{"#net.a":1.0},"switches":{"#sw1":[]}}"##
+            r##"{"end_ps":7,"op":{"#net.a":1.0},"switches":{"#sw1":[]},"near":[]}"##
         );
         assert_eq!(serde_json::to_string(&Observations::Nothing).unwrap(), "{}");
     }

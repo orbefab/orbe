@@ -90,8 +90,8 @@ pub(crate) fn chip(part: PartId, dev: &Ahct125) -> Chip {
         terms: vec![(Node::from(pins[pin]), 1.0), (Node::from(pins[GND]), -1.0)],
         offset: volts,
     };
-    let high = dev.input_threshold.high.si.get();
-    let low = dev.input_threshold.low.si.get();
+    let high = dev.input_threshold.rise();
+    let low = dev.input_threshold.fall();
     let rise_v = high - BOUND_INSIDE_V.min(0.25 * high);
     let fall_v = low.min(rise_v);
     let mut watches: Vec<Watch> = WATCHED
@@ -141,6 +141,17 @@ fn device(dev: &Ahct125) -> model::Ahct125 {
         ("disable_ps", ps(&dev.disable_delay)),
     ];
     model::Ahct125::new(&Fields::new(&fields)).expect("parse bounds ahct125 params")
+}
+
+/// Each logic input the band check reads: the pins the chip reads against `input_threshold`.
+pub(crate) fn input_bands(dev: &Ahct125) -> Vec<crate::inputs::Band> {
+    crate::inputs::Band::of(
+        WATCHED.map(|pin| (Ahct125::PINS[pin], dev.pins[pin])),
+        dev.pins[VCC],
+        dev.pins[GND],
+        &dev.input_threshold,
+        true,
+    )
 }
 
 /// The part's current ratings on `Y1` to `Y4`, `VCC` and `GND`, the voltage window on every pin,

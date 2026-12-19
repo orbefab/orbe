@@ -75,8 +75,8 @@ pub(crate) fn chip(part: PartId, dev: &Dht22) -> Chip {
         }],
         watches: vec![
             Watch {
-                rise: against(dev.input_threshold.high.si.get()),
-                fall: against(dev.input_threshold.low.si.get()),
+                rise: against(dev.input_threshold.rise()),
+                fall: against(dev.input_threshold.fall()),
                 gate: None,
             },
             Watch {
@@ -99,6 +99,17 @@ pub(crate) fn chip(part: PartId, dev: &Dht22) -> Chip {
             0,
         ))),
     }
+}
+
+/// Each logic input the band check reads: the pins the chip reads against `input_threshold`.
+pub(crate) fn input_bands(dev: &Dht22) -> Vec<crate::inputs::Band> {
+    crate::inputs::Band::of(
+        [DATA].map(|pin| (Dht22::PINS[pin], dev.pins[pin])),
+        dev.pins[VCC],
+        dev.pins[GND],
+        &dev.input_threshold,
+        false,
+    )
 }
 
 /// The part's minimum operating supply voltage on `VCC` over `GND`, `None` when unrated.

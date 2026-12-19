@@ -112,8 +112,8 @@ pub(crate) fn chip(part: PartId, dev: &Mpu6050) -> Chip {
         offset: 0.0,
     };
     let watch = |pin: usize| Watch {
-        rise: against(pin, dev.input_threshold.high.si.get()),
-        fall: against(pin, dev.input_threshold.low.si.get()),
+        rise: against(pin, dev.input_threshold.rise()),
+        fall: against(pin, dev.input_threshold.fall()),
         gate: None,
     };
     let mut signals = [
@@ -214,6 +214,17 @@ pub struct Mpu6050Ratings {
     pub supply_max: Option<Value>,
     /// The operating temperature range the world's temperature is checked against.
     pub temperature: Option<TemperatureRange>,
+}
+
+/// Each logic input the band check reads: the pins the chip reads against `input_threshold`.
+pub(crate) fn input_bands(dev: &Mpu6050) -> Vec<crate::inputs::Band> {
+    crate::inputs::Band::of(
+        [SCL, SDA, AD0].map(|pin| (Mpu6050::PINS[pin], dev.pins[pin])),
+        dev.pins[VLOGIC],
+        dev.pins[GND],
+        &dev.input_threshold,
+        false,
+    )
 }
 
 /// `VDD` uses `supply_voltage` over `GND`. `VLOGIC`, `SCL`, `SDA` and `AD0` use `pin_margin`

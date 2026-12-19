@@ -111,8 +111,8 @@ pub(crate) fn chip(part: PartId, dev: &Hd44780) -> Chip {
         offset: 0.0,
     };
     let watch = |pin: usize| Watch {
-        rise: against(pin, dev.input_threshold.high.si.get()),
-        fall: against(pin, dev.input_threshold.low.si.get()),
+        rise: against(pin, dev.input_threshold.rise()),
+        fall: against(pin, dev.input_threshold.fall()),
         gate: None,
     };
     let across = |plus: usize, minus: usize, volts: f64| {
@@ -172,6 +172,17 @@ fn device(draw: &LcdDraw) -> model::Hd44780 {
         ("holds_above_mv", whole(&draw.holds_above, 1e3)),
     ];
     model::Hd44780::new(&Fields::new(&fields)).expect("parse bounds the draw")
+}
+
+/// Each logic input the band check reads: the pins the chip reads against `input_threshold`.
+pub(crate) fn input_bands(dev: &Hd44780) -> Vec<crate::inputs::Band> {
+    crate::inputs::Band::of(
+        BUS_PINS.map(|pin| (Hd44780::PINS[pin], dev.pins[pin])),
+        dev.pins[VDD],
+        dev.pins[VSS],
+        &dev.input_threshold,
+        false,
+    )
 }
 
 /// The part's voltage ratings on `VDD` and its logic pins, `None` when it has no `ratings`

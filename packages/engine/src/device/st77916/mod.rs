@@ -79,8 +79,8 @@ pub(crate) fn chip(part: PartId, panel: &St77916) -> Chip {
         part: Some(part),
         outputs: vec![output],
         watches: vec![Watch {
-            rise: against(threshold.high.si.get()),
-            fall: against(threshold.low.si.get()),
+            rise: against(threshold.rise()),
+            fall: against(threshold.fall()),
             gate: None,
         }],
         signals: vec![(St77916::PINS[RST], model::WATCH_RST)],
@@ -103,8 +103,9 @@ pub(crate) fn chip(part: PartId, panel: &St77916) -> Chip {
             levels: Some(InputLevels {
                 vcc: pins[VCC],
                 gnd: pins[GND],
-                low: threshold.low.si.get(),
-                high: threshold.high.si.get(),
+                low: threshold.fall(),
+                high: threshold.rise(),
+                band: threshold.guaranteed(),
                 rail_margin: None,
                 floor: Floor::Rated,
             }),
@@ -124,6 +125,17 @@ fn port(pins: &[NetId; 11]) -> Port {
         miso: true,
     };
     (spi::Engine::new(bus), duty::Pin)
+}
+
+/// Each logic input the band check reads: the pins the chip reads against `input_threshold`.
+pub(crate) fn input_bands(dev: &St77916) -> Vec<crate::inputs::Band> {
+    crate::inputs::Band::of(
+        [RST].map(|pin| (St77916::PINS[pin], dev.pins[pin])),
+        dev.pins[VCC],
+        dev.pins[GND],
+        &dev.input_threshold,
+        false,
+    )
 }
 
 /// The part's minimum operating supply voltage on `VCC` over `GND`, `None` when unrated.

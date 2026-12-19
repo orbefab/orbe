@@ -110,8 +110,8 @@ pub(crate) fn chip(part: PartId, dev: &Hc595) -> Chip {
         offset: 0.0,
     };
     let watch = |pin| Watch {
-        rise: against(pin, dev.input_threshold.high.si.get()),
-        fall: against(pin, dev.input_threshold.low.si.get()),
+        rise: against(pin, dev.input_threshold.rise()),
+        fall: against(pin, dev.input_threshold.fall()),
         gate: None,
     };
     let watched = [SER, SRCLK, RCLK, SRCLR, OE];
@@ -151,6 +151,17 @@ pub(crate) fn chip(part: PartId, dev: &Hc595) -> Chip {
             model::OUTPUTS,
         ))),
     }
+}
+
+/// Each logic input the band check reads: the pins the chip reads against `input_threshold`.
+pub(crate) fn input_bands(dev: &Hc595) -> Vec<crate::inputs::Band> {
+    crate::inputs::Band::of(
+        [SER, SRCLK, RCLK, SRCLR, OE].map(|pin| (Hc595::PINS[pin], dev.pins[pin])),
+        dev.pins[VCC],
+        dev.pins[GND],
+        &dev.input_threshold,
+        false,
+    )
 }
 
 /// The part's ratings on `QA`–`QH`, `QHp`, `VCC` and `GND`, and the voltage window on

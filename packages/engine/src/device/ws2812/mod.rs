@@ -84,8 +84,8 @@ pub(crate) fn chip(part: PartId, chain: &Ws2812) -> Chip {
     let delay = chain.dout.as_ref().map_or(0, |dout| dout.delay.value);
     let dout = chain.dout.as_ref().map(|_| pins[DOUT]);
     let mut watches = vec![Watch {
-        rise: against(threshold.high.si.get()),
-        fall: against(threshold.low.si.get()),
+        rise: against(threshold.rise()),
+        fall: against(threshold.fall()),
         gate: None,
     }];
     if let Some(min_supply) = &chain.min_supply {
@@ -122,8 +122,9 @@ pub(crate) fn chip(part: PartId, chain: &Ws2812) -> Chip {
             levels: Some(InputLevels {
                 vcc: pins[VCC],
                 gnd: pins[GND],
-                low: threshold.low.si.get(),
-                high: threshold.high.si.get(),
+                low: threshold.fall(),
+                high: threshold.rise(),
+                band: threshold.guaranteed(),
                 rail_margin: chain
                     .ratings
                     .as_ref()
@@ -208,6 +209,17 @@ fn sized<const N: usize>(
         port = port.with_supply(model::WATCH_SUPPLY);
     }
     Box::new(Native::new(device, port, outputs))
+}
+
+/// Each logic input the band check reads: the pins the chip reads against `input_threshold`.
+pub(crate) fn input_bands(dev: &Ws2812) -> Vec<crate::inputs::Band> {
+    crate::inputs::Band::of(
+        [DIN].map(|pin| (Ws2812::PINS[pin], dev.pins[pin])),
+        dev.pins[VCC],
+        dev.pins[GND],
+        &dev.input_threshold,
+        false,
+    )
 }
 
 /// The part's voltage ratings on `VCC` and `DIN`, `None` when it has no `ratings` object.

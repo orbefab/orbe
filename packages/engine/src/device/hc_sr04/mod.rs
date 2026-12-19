@@ -79,8 +79,8 @@ pub(crate) fn chip(part: PartId, dev: &HcSr04) -> Chip {
         terms: vec![(Node::from(pins[pin]), 1.0), (Node::from(pins[GND]), -1.0)],
         offset: volts,
     };
-    let high = dev.input_threshold.high.si.get();
-    let low = dev.input_threshold.low.si.get();
+    let high = dev.input_threshold.rise();
+    let low = dev.input_threshold.fall();
     let rise_v = high - BOUND_INSIDE_V.min(0.25 * high);
     let fall_v = low.min(rise_v);
     let watches = vec![Watch {
@@ -103,6 +103,17 @@ pub(crate) fn chip(part: PartId, dev: &HcSr04) -> Chip {
         takes: Takes::default(),
         core: Core::Device(Box::new(Native::new(device, Quiet, 1))),
     }
+}
+
+/// Each logic input the band check reads: the pins the chip reads against `input_threshold`.
+pub(crate) fn input_bands(dev: &HcSr04) -> Vec<crate::inputs::Band> {
+    crate::inputs::Band::of(
+        [TRIG].map(|pin| (HcSr04::PINS[pin], dev.pins[pin])),
+        dev.pins[VCC],
+        dev.pins[GND],
+        &dev.input_threshold,
+        true,
+    )
 }
 
 /// The part's operating supply ratings on `VCC` over `GND` (Cytron V1.0, §4.0 p. 6:

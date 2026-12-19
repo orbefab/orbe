@@ -1,11 +1,11 @@
 use orbe_model::{Drive, Time};
 
 use crate::active;
-use crate::device::max7219;
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Diagnostic, InputLevel};
 use crate::finite::Finite;
 use crate::name::{Name, Ref};
-use crate::netlist::{Chip, Contact, Model, NetId, Netlist, PartId};
+use crate::near::{Approach, Limit, Near};
+use crate::netlist::{Chip, Contact, Model, NetId, Netlist, PartId, Threshold};
 use crate::observe::Columns;
 use crate::passive::Switch;
 use crate::topology::{find, unite};
@@ -13,8 +13,84 @@ use crate::topology::{find, unite};
 /// Margin inside `VIL`/`VIH` so exact boundary voltages count as valid low/high, not indeterminate.
 const BAND_MARGIN_V: f64 = 1e-6;
 
-/// The digital inputs a firmware reads while nothing drives them, and driven `max7219` logic
-/// inputs held in the indeterminate band between `VIL` and `VIH`.
+/// How long a driven logic input stays inside its guaranteed band, within [`BAND_HOLD_SHARE`]
+/// of its supply, before it warns `chip.input_level`: 100 ns. An edge crosses the band in a few
+/// nanoseconds, and a bus whose pull-up takes longer is outside its own sheet. A level a
+/// firmware holds for a bit at any clock it can reach lasts longer.
+pub(crate) const BAND_HOLD_PS: u64 = 100_000;
+
+/// The share of its supply a held level stays within.
+const BAND_HOLD_SHARE: f64 = 0.01;
+
+/// A held level counts when an edge of at least this share of the supply ends it within
+/// [`BAND_HOLD_PS`].
+const BAND_EDGE_SHARE: f64 = 0.1;
+
+/// A held level counts once it holds this long, 10 ms, within [`BAND_LONG_SHARE`] of its
+/// supply, whatever ends it. A reset's RC creeps further than that, unless its time constant
+/// is longer than about 2 s.
+const BAND_LONG_PS: u64 = 10_000_000_000;
+
+/// The share of its supply a level held for [`BAND_LONG_PS`] stays within.
+const BAND_LONG_SHARE: f64 = 0.001;
+
+/// The supply a band check starts at on a chip that rates no minimum.
+const BAND_FLOOR_V: f64 = 1.0;
+
+/// One logic input whose threshold gives where a typical part switches, so its guaranteed
+/// `VIL` to `VIH` is checked.
+#[derive(Clone, Debug)]
+pub(crate) struct Band {
+    pub(crate) pin: &'static str,
+    pub(crate) net: NetId,
+    pub(crate) vcc: NetId,
+    pub(crate) gnd: NetId,
+    /// The guaranteed `VIL` and `VIH`, then the typical falling and rising switch points, as
+    /// fractions of the supply or, when `volts`, in volts over ground.
+    pub(crate) low: f64,
+    pub(crate) high: f64,
+    pub(crate) fall: f64,
+    pub(crate) rise: f64,
+    pub(crate) volts: bool,
+}
+
+impl Band {
+    /// A band for each of `pins`, empty when `threshold` gives no typical switch point, as on a
+    /// card whose limits are the typical points themselves.
+    pub(crate) fn of<const N: usize>(
+        pins: [(&'static str, NetId); N],
+        vcc: NetId,
+        gnd: NetId,
+        threshold: &Threshold,
+        volts: bool,
+    ) -> Vec<Band> {
+        let Some((low, high)) = threshold.guaranteed() else {
+            return Vec::new();
+        };
+        pins.into_iter()
+            .map(|(pin, net)| Band {
+                pin,
+                net,
+                vcc,
+                gnd,
+                low,
+                high,
+                fall: threshold.fall(),
+                rise: threshold.rise(),
+                volts,
+            })
+            .collect()
+    }
+
+    /// `[low, high, fall, rise]` in volts over ground at `supply`.
+    fn volts_at(&self, supply: f64) -> [f64; 4] {
+        let scale = if self.volts { 1.0 } else { supply };
+        [self.low, self.high, self.fall, self.rise].map(|x| x * scale)
+    }
+}
+
+/// The digital inputs a firmware reads while nothing drives them, and driven logic inputs held
+/// in the band between their guaranteed `VIL` and `VIH`.
 ///
 /// A chip's port pin leaks to its supply and its ground, so its net always has a DC path to
 /// ground and `net.floating` never names it. With that leakage left out, the level of an input
@@ -25,8 +101,8 @@ const BAND_MARGIN_V: f64 = 1e-6;
 #[derive(Clone)]
 pub(crate) struct Inputs {
     candidates: Vec<Candidate>,
-    /// `max7219` logic inputs monitored for driven voltages held in `(VIL, VIH)`.
-    bands: Vec<InputBand>,
+    /// Logic inputs monitored for driven voltages held in `(VIL, VIH)`.
+    bands: Vec<Watched>,
     /// The static graph's union-find: every part's DC paths, but an active chip's, which its
     /// drives stand in for, a capacitor's, and a switch's, which its contact stands in for.
     joined: Vec<usize>,
@@ -35,18 +111,38 @@ pub(crate) struct Inputs {
     found: Vec<Diagnostic>,
 }
 
-/// A `max7219`'s `[DIN, CLK, LOAD]` inputs checked for driven voltages sitting between `VIL` and
-/// `VIH` longer than a normal edge transition while the chip is powered.
+/// A level a logic input holds inside its band.
+#[derive(Clone, Copy)]
+struct Held {
+    /// The level, over the chip's ground.
+    anchor: f64,
+    /// When the pin came to it, and its last sample there.
+    since: Time,
+    last: Time,
+    /// Whether every sample since stayed within [`BAND_LONG_SHARE`] of the supply.
+    still: bool,
+    /// Whether something drove the pin's net when it came to the level. A pin a port leaves
+    /// off, such as an MCU's during its reset, sits where leakage leaves it, and the edge that
+    /// ends that hold is the port turning on.
+    driven: bool,
+}
+
+/// A logic input's band check and its closest held approach to `VIL` or `VIH` from outside.
 #[derive(Clone)]
-struct InputBand {
-    part: Ref,
+struct Watched {
+    pin: Ref,
+    band: Band,
     vcc: usize,
     gnd: usize,
-    pins: [(NetId, usize); 3],
-    vil: f64,
-    vih: f64,
-    since: [Option<Time>; 3],
+    col: usize,
+    /// The supply the check runs at and above: the chip's rated minimum on `vcc`, or
+    /// [`BAND_FLOOR_V`].
+    floor: f64,
+    /// The level the pin holds inside the band, while it holds it.
+    held: Option<Held>,
     warned: bool,
+    high: Approach,
+    low: Approach,
 }
 
 /// An output of an active chip whose net holds another part's pin and reaches ground only
@@ -63,7 +159,7 @@ impl Inputs {
     pub(crate) fn new(netlist: &Netlist, actives: &[active::Chip], columns: &Columns) -> Inputs {
         let mut joined: Vec<usize> = (0..netlist.nets().len()).collect();
         let mut switches = Vec::new();
-        let mut bands = Vec::new();
+        let mut bands_out = Vec::new();
         let is_active = |id: PartId| actives.iter().any(|chip| chip.part == Some(id));
         for (id, part) in netlist.parts() {
             let pins = part.model.pins();
@@ -76,21 +172,8 @@ impl Inputs {
                 Model::Switch(Switch { pins, .. }) => switches.push((id, *pins)),
                 Model::Capacitor(_) => {}
                 Model::Chip(chip) => match chip {
-                    Chip::Max7219(dev) => {
-                        bands.push(InputBand {
-                            part: Ref::Part(part.name.clone()),
-                            vcc: columns.net(dev.pins[0]),
-                            gnd: columns.net(dev.pins[1]),
-                            pins: [
-                                (dev.pins[2], columns.net(dev.pins[2])),
-                                (dev.pins[3], columns.net(dev.pins[3])),
-                                (dev.pins[4], columns.net(dev.pins[4])),
-                            ],
-                            vil: dev.input_threshold.low.si.get(),
-                            vih: dev.input_threshold.high.si.get(),
-                            since: [None; 3],
-                            warned: false,
-                        });
+                    Chip::Max7219(_) => {
+                        debug_assert!(is_active(id));
                     }
                     Chip::Atmega328p(_)
                     | Chip::SpiReplay(_)
@@ -135,6 +218,38 @@ impl Inputs {
                 }
             }
         }
+        for (_, part) in netlist.parts() {
+            let Model::Chip(chip) = &part.model else {
+                continue;
+            };
+            let bands = crate::chip::input_bands(chip);
+            if bands.is_empty() {
+                continue;
+            }
+            let mins = crate::chip::pin_ratings(chip)
+                .map(|rated| rated.supply_mins)
+                .unwrap_or_default();
+            for band in bands {
+                let floor = mins
+                    .iter()
+                    .filter(|min| min.net == band.vcc && min.gnd == band.gnd)
+                    .map(|min| min.min)
+                    .fold(BAND_FLOOR_V, f64::max);
+                bands_out.push(Watched {
+                    pin: Ref::Pin(part.name.clone(), Name::new(band.pin).expect("a pin name")),
+                    vcc: columns.net(band.vcc),
+                    gnd: columns.net(band.gnd),
+                    col: columns.net(band.net),
+                    floor,
+                    band,
+                    held: None,
+                    warned: false,
+                    high: Approach::default(),
+                    low: Approach::default(),
+                });
+            }
+        }
+        let bands = bands_out;
         let ground = find(&mut joined, 0);
         let mut candidates = Vec::new();
         for (active, chip) in actives.iter().enumerate() {
@@ -217,11 +332,17 @@ impl Inputs {
     /// does not pull down, its firmware has read it in that stretch by then, and its net reaches
     /// ground through neither a closed switch nor another output's drive or pull-down.
     ///
-    /// Also checks each powered `max7219`'s driven logic inputs (`DIN`, `CLK`, `LOAD`): if a
-    /// driven input stays strictly inside `(VIL, VIH)` for at least
-    /// [`max7219::model::INDETERMINATE_HOLD_PS`], warns `chip.input_level` once.
-    /// High-Z undriven pins (such as MCU GPIOs during power-on boot before `setup()` sets
-    /// `pinMode(OUTPUT)`) have no DC path in `joined` and do not trigger this warning.
+    /// Also checks each powered chip's driven logic inputs with a guaranteed band: an input
+    /// that holds a level strictly inside `(VIL, VIH)`, within [`BAND_HOLD_SHARE`] of its
+    /// supply, for at least [`BAND_HOLD_PS`], warns `chip.input_level` once per pin, when an
+    /// edge of at least [`BAND_EDGE_SHARE`] of the supply ends the hold within
+    /// [`BAND_HOLD_PS`], or the hold lasts [`BAND_LONG_PS`] within [`BAND_LONG_SHARE`]. `rows`
+    /// gives the step's rows, which say whether a level one sample sees held there before it,
+    /// and whether the edge that ended one was fast. A chip is powered at its rated minimum
+    /// supply. A level counts only when something drove the pin's net as it came to it, so a
+    /// port left off, such as an MCU's during its reset, does not warn. A driven input outside
+    /// the band feeds its near mark.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn sample(
         &mut self,
         at: Time,
@@ -230,6 +351,7 @@ impl Inputs {
         actives: &[active::Chip],
         cores: &[active::Core],
         read: impl Fn(usize, usize) -> Option<Time>,
+        rows: &mut dyn crate::ratings::locate::StepRows,
     ) {
         let mut joined: Option<Vec<usize>> = None;
         let mut k = 0;
@@ -262,51 +384,146 @@ impl Inputs {
             });
         }
         for idx in 0..self.bands.len() {
-            if self.bands[idx].warned {
+            let watched = &self.bands[idx];
+            let v_gnd = row[watched.gnd].get();
+            let supply = row[watched.vcc].get() - v_gnd;
+            if supply < watched.floor - BAND_MARGIN_V {
+                let watched = &mut self.bands[idx];
+                watched.held = None;
+                watched.high.break_span();
+                watched.low.break_span();
                 continue;
             }
-            let v_gnd = row[self.bands[idx].gnd].get();
-            let v_vcc = row[self.bands[idx].vcc].get() - v_gnd;
-            if v_vcc < max7219::model::RETENTION_VCC_V - BAND_MARGIN_V {
-                self.bands[idx].since = [None; 3];
-                continue;
+            let [low, high, fall, rise] = watched.band.volts_at(supply);
+            let v = row[watched.col].get() - v_gnd;
+            let inside = v > low + BAND_MARGIN_V && v < high - BAND_MARGIN_V;
+            let flat = BAND_HOLD_SHARE * supply;
+            let net = watched.band.net.index();
+            // A level held inside the band ends here. It counts when a fast edge ends it, a
+            // move of at least [`BAND_EDGE_SHARE`] of the supply within [`BAND_HOLD_PS`], as a
+            // driver makes. A slow edge, such as a reset's RC on a soft power-up, creeps away.
+            let mut found: Option<(f64, Time)> = None;
+            if let Some(Held {
+                anchor,
+                since,
+                last,
+                driven,
+                ..
+            }) = self.bands[idx].held
+                && (v - anchor).abs() > flat
+            {
+                let held = driven && last.as_ps().saturating_sub(since.as_ps()) >= BAND_HOLD_PS;
+                let jump = (v - anchor).abs() >= BAND_EDGE_SHARE * supply;
+                let mut fast = || {
+                    let back = Time::from_ps(at.as_ps().saturating_sub(BAND_HOLD_PS));
+                    back <= rows.start()
+                        || rows.row(back).is_some_and(|earlier| {
+                            let watched = &self.bands[idx];
+                            let earlier_v = earlier[watched.col].get() - earlier[watched.gnd].get();
+                            (earlier_v - anchor).abs() <= flat
+                        })
+                };
+                if held && jump && !self.bands[idx].warned && fast() {
+                    found = Some((anchor, last));
+                }
+                self.bands[idx].held = None;
             }
-            let lo = self.bands[idx].vil + BAND_MARGIN_V;
-            let hi = self.bands[idx].vih - BAND_MARGIN_V;
-            if lo >= hi {
-                self.bands[idx].since = [None; 3];
-                continue;
-            }
-            for pin_idx in 0..3 {
-                let (net, col) = self.bands[idx].pins[pin_idx];
-                let v = row[col].get() - v_gnd;
-                if v > lo && v < hi {
+            if inside && !self.bands[idx].warned {
+                let watched = &mut self.bands[idx];
+                watched.high.break_span();
+                watched.low.break_span();
+                match &mut watched.held {
+                    Some(held) => {
+                        held.last = at;
+                        held.still &= (v - held.anchor).abs() <= BAND_LONG_SHARE * supply;
+                        if found.is_none()
+                            && held.still
+                            && held.driven
+                            && at.as_ps().saturating_sub(held.since.as_ps()) >= BAND_LONG_PS
+                        {
+                            found = Some((held.anchor, at));
+                        }
+                    }
+                    None => {
+                        // A level a driver sets for one long step, such as a clock's high
+                        // half, has one sample. The row a hold earlier inside the step says
+                        // whether it held there.
+                        let back = Time::from_ps(at.as_ps().saturating_sub(BAND_HOLD_PS));
+                        let (col, gnd) = (watched.col, watched.gnd);
+                        let held_back = back > rows.start()
+                            && rows.row(back).is_some_and(|earlier| {
+                                let earlier_v = earlier[col].get() - earlier[gnd].get();
+                                (earlier_v - v).abs() <= flat
+                            });
+                        let since = if held_back { back } else { at };
+                        let joined = joined
+                            .get_or_insert_with(|| self.build_joined(at, netlist, actives, cores));
+                        let driven = find(joined, net) == find(joined, 0);
+                        self.bands[idx].held = Some(Held {
+                            anchor: v,
+                            since,
+                            last: at,
+                            still: true,
+                            driven,
+                        });
+                    }
+                }
+            } else if !inside {
+                let margin = if v >= high { v - high } else { low - v };
+                // Only a level something drives can be near. A pin a port leaves off sits
+                // where leakage leaves it.
+                let driven = margin > crate::near::NEAR_SHARE * supply || {
                     let joined = joined
                         .get_or_insert_with(|| self.build_joined(at, netlist, actives, cores));
-                    if find(joined, net.index()) == find(joined, 0) {
-                        let since = *self.bands[idx].since[pin_idx].get_or_insert(at);
-                        if at.as_ps().saturating_sub(since.as_ps())
-                            >= max7219::model::INDETERMINATE_HOLD_PS
-                        {
-                            self.bands[idx].warned = true;
-                            self.found.push(Diagnostic::ChipInputLevel {
-                                part: self.bands[idx].part.clone(),
-                                at,
-                            });
-                            break;
-                        }
-                    } else {
-                        self.bands[idx].since[pin_idx] = None;
-                    }
+                    find(joined, net) == find(joined, 0)
+                };
+                let watched = &mut self.bands[idx];
+                if !driven {
+                    watched.high.break_span();
+                    watched.low.break_span();
+                } else if v >= high {
+                    watched.high.sample(at, v, high, margin, supply);
+                    watched.low.break_span();
                 } else {
-                    self.bands[idx].since[pin_idx] = None;
+                    watched.low.sample(at, v, low, margin, supply);
+                    watched.high.break_span();
                 }
+            }
+            if let Some((volts, when)) = found {
+                let watched = &mut self.bands[idx];
+                watched.warned = true;
+                watched.held = None;
+                self.found
+                    .push(Diagnostic::ChipInputLevel(Box::new(InputLevel {
+                        pin: watched.pin.clone(),
+                        at: when,
+                        volts,
+                        low,
+                        high,
+                        fall,
+                        rise,
+                    })));
             }
         }
     }
 
-    /// One `chip.floating_input` per floating pin and one `chip.input_level` per
-    /// `max7219` with a driven indeterminate input, through the last sample.
+    /// Each driven logic input that held within the near band of its guaranteed `VIL` or `VIH`
+    /// from outside it, through the last sample.
+    pub(crate) fn near(&self) -> Vec<Near> {
+        self.bands
+            .iter()
+            .flat_map(|watched| {
+                [
+                    watched.high.near(Limit::LogicHigh, &watched.pin),
+                    watched.low.near(Limit::LogicLow, &watched.pin),
+                ]
+            })
+            .flatten()
+            .collect()
+    }
+
+    /// One `chip.floating_input` per floating pin and one `chip.input_level` per logic input
+    /// held in its guaranteed band, through the last sample.
     pub(crate) fn findings(&self) -> &[Diagnostic] {
         &self.found
     }
