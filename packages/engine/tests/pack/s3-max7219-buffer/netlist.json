@@ -1,0 +1,1432 @@
+{
+  "analysis": {
+    "transient": {
+      "grid_ps": 1000000000,
+      "max_step_ps": 10000000000,
+      "stop_ps": 10000000000
+    }
+  },
+  "ground": "GND",
+  "nets": [
+    "GND",
+    "board__3V3",
+    "board__5V",
+    "board__GPIO0",
+    "board__GPIO1",
+    "board__GPIO10",
+    "board__GPIO11",
+    "board__GPIO12",
+    "board__GPIO13",
+    "board__GPIO14",
+    "board__GPIO15",
+    "board__GPIO16",
+    "board__GPIO17",
+    "board__GPIO18",
+    "board__GPIO19",
+    "board__GPIO2",
+    "board__GPIO20",
+    "board__GPIO21",
+    "board__GPIO3",
+    "board__GPIO38",
+    "board__GPIO39",
+    "board__GPIO4",
+    "board__GPIO40",
+    "board__GPIO41",
+    "board__GPIO42",
+    "board__GPIO43",
+    "board__GPIO44",
+    "board__GPIO45",
+    "board__GPIO46",
+    "board__GPIO47",
+    "board__GPIO48",
+    "board__GPIO5",
+    "board__GPIO6",
+    "board__GPIO7",
+    "board__GPIO8",
+    "board__GPIO9",
+    "board__RST",
+    "board__bridge__DTR",
+    "board__bridge__RTS",
+    "board__led__DOUT",
+    "board__mod__u1__GPIO26",
+    "board__mod__u1__GPIO27",
+    "board__mod__u1__GPIO28",
+    "board__mod__u1__GPIO29",
+    "board__mod__u1__GPIO30",
+    "board__mod__u1__GPIO31",
+    "board__mod__u1__GPIO32",
+    "buf__Y4",
+    "matrix__CLK",
+    "matrix__CS",
+    "matrix__DIN",
+    "matrix__DOUT",
+    "matrix__m0__DOUT",
+    "matrix__m0__ISET",
+    "matrix__m1__DOUT",
+    "matrix__m1__ISET",
+    "matrix__m2__DOUT",
+    "matrix__m2__ISET",
+    "matrix__m3__ISET"
+  ],
+  "parts": [
+    {
+      "draw": {
+        "cpu": {
+          "mhz_160": {
+            "idle": {
+              "unit": "A",
+              "value": 0.0276
+            },
+            "one_core": {
+              "unit": "A",
+              "value": 0.0399
+            },
+            "two_cores": {
+              "unit": "A",
+              "value": 0.0496
+            }
+          },
+          "mhz_240": {
+            "idle": {
+              "unit": "A",
+              "value": 0.0329
+            },
+            "one_core": {
+              "unit": "A",
+              "value": 0.0512
+            },
+            "two_cores": {
+              "unit": "A",
+              "value": 0.0662
+            }
+          },
+          "mhz_40": {
+            "idle": {
+              "unit": "A",
+              "value": 0.0132
+            },
+            "one_core": {
+              "unit": "A",
+              "value": 0.0162
+            },
+            "two_cores": {
+              "unit": "A",
+              "value": 0.0187
+            }
+          },
+          "mhz_80": {
+            "idle": {
+              "unit": "A",
+              "value": 0.022
+            },
+            "one_core": {
+              "unit": "A",
+              "value": 0.0284
+            },
+            "two_cores": {
+              "unit": "A",
+              "value": 0.0331
+            }
+          }
+        },
+        "light_sleep": {
+          "unit": "A",
+          "value": 0.00024
+        },
+        "off": {
+          "unit": "A",
+          "value": 1e-06
+        },
+        "wifi_rx": {
+          "unit": "A",
+          "value": 0.088
+        },
+        "wifi_tx": {
+          "dsss": {
+            "unit": "A",
+            "value": 0.34
+          },
+          "ht": {
+            "unit": "A",
+            "value": 0.283
+          },
+          "ofdm": {
+            "unit": "A",
+            "value": 0.291
+          }
+        }
+      },
+      "firmware": {
+        "flash": [
+          {
+            "bytes": 3072,
+            "offset": 32768,
+            "sha256": "148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1"
+          },
+          {
+            "bytes": 301904,
+            "offset": 65536,
+            "sha256": "cc4208548c8a0928bf531fb5307cdf25ad48a65476ebb574940ca3743a590f9d"
+          }
+        ]
+      },
+      "input_threshold": {
+        "high": {
+          "unit": "1",
+          "value": 0.75
+        },
+        "low": {
+          "unit": "1",
+          "value": 0.25
+        }
+      },
+      "kind": "esp32s3",
+      "leakage_resistance": {
+        "unit": "ohm",
+        "value": 66000000
+      },
+      "mac": "9a:d8:d2:af:8d:66",
+      "name": "board__mod__u1",
+      "output": {
+        "high_drop": {
+          "unit": "V",
+          "value": 0
+        },
+        "high_resistance": {
+          "unit": "ohm",
+          "value": 16.5
+        },
+        "low_drop": {
+          "unit": "V",
+          "value": 0
+        },
+        "low_resistance": {
+          "unit": "ohm",
+          "value": 17.68
+        }
+      },
+      "pins": {
+        "CHIP_PU": "board__RST",
+        "GND": "GND",
+        "GPIO0": "board__GPIO0",
+        "GPIO1": "board__GPIO1",
+        "GPIO10": "board__GPIO10",
+        "GPIO11": "board__GPIO11",
+        "GPIO12": "board__GPIO12",
+        "GPIO13": "board__GPIO13",
+        "GPIO14": "board__GPIO14",
+        "GPIO15": "board__GPIO15",
+        "GPIO16": "board__GPIO16",
+        "GPIO17": "board__GPIO17",
+        "GPIO18": "board__GPIO18",
+        "GPIO19": "board__GPIO19",
+        "GPIO2": "board__GPIO2",
+        "GPIO20": "board__GPIO20",
+        "GPIO21": "board__GPIO21",
+        "GPIO26": "board__mod__u1__GPIO26",
+        "GPIO27": "board__mod__u1__GPIO27",
+        "GPIO28": "board__mod__u1__GPIO28",
+        "GPIO29": "board__mod__u1__GPIO29",
+        "GPIO3": "board__GPIO3",
+        "GPIO30": "board__mod__u1__GPIO30",
+        "GPIO31": "board__mod__u1__GPIO31",
+        "GPIO32": "board__mod__u1__GPIO32",
+        "GPIO38": "board__GPIO38",
+        "GPIO39": "board__GPIO39",
+        "GPIO4": "board__GPIO4",
+        "GPIO40": "board__GPIO40",
+        "GPIO41": "board__GPIO41",
+        "GPIO42": "board__GPIO42",
+        "GPIO43": "board__GPIO43",
+        "GPIO44": "board__GPIO44",
+        "GPIO45": "board__GPIO45",
+        "GPIO46": "board__GPIO46",
+        "GPIO47": "board__GPIO47",
+        "GPIO48": "board__GPIO48",
+        "GPIO5": "board__GPIO5",
+        "GPIO6": "board__GPIO6",
+        "GPIO7": "board__GPIO7",
+        "GPIO8": "board__GPIO8",
+        "GPIO9": "board__GPIO9",
+        "VCC": "board__3V3"
+      },
+      "pull_down_resistance": {
+        "unit": "ohm",
+        "value": 45000
+      },
+      "pull_up_resistance": {
+        "unit": "ohm",
+        "value": 45000
+      },
+      "ratings": {
+        "pin_current": {
+          "basis": {
+            "sustained": {
+              "average": "rms",
+              "tau": {
+                "unit": "s",
+                "value": 0.0102
+              }
+            }
+          },
+          "characterized": true,
+          "unit": "A",
+          "value": 0.04
+        },
+        "rail_margin": {
+          "unit": "V",
+          "value": 0.3
+        },
+        "supply_current": {
+          "basis": {
+            "sustained": {
+              "average": "rms",
+              "tau": {
+                "unit": "s",
+                "value": 0.0102
+              }
+            }
+          },
+          "unit": "A",
+          "value": 1.5
+        },
+        "supply_min": {
+          "unit": "V",
+          "value": 3
+        },
+        "supply_voltage": {
+          "unit": "V",
+          "value": 3.6
+        }
+      },
+      "rom": {
+        "bytes": 949552,
+        "sha256": "c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd"
+      },
+      "usb_host": false
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-08
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "board__mod__c2",
+      "pins": {
+        "a": "board__3V3",
+        "b": "GND"
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-06
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "board__mod__c3",
+      "pins": {
+        "a": "board__3V3",
+        "b": "GND"
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-05
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "board__mod__c6",
+      "pins": {
+        "a": "board__3V3",
+        "b": "GND"
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-06
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "board__mod__c7",
+      "pins": {
+        "a": "board__3V3",
+        "b": "GND"
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-07
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "board__mod__c8",
+      "pins": {
+        "a": "board__3V3",
+        "b": "GND"
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-07
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "board__mod__c9",
+      "pins": {
+        "a": "board__3V3",
+        "b": "GND"
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-07
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "board__mod__c10",
+      "pins": {
+        "a": "board__3V3",
+        "b": "GND"
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-07
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "board__mod__c15",
+      "pins": {
+        "a": "board__3V3",
+        "b": "GND"
+      }
+    },
+    {
+      "current_limit": {
+        "unit": "A",
+        "value": 1.1
+      },
+      "dropout_resistance": {
+        "unit": "ohm",
+        "value": 0.48571428571428577
+      },
+      "dropout_voltage": {
+        "unit": "V",
+        "value": 0.0014285714285714245
+      },
+      "ground_current_ratio": {
+        "unit": "1",
+        "value": 0.0015875
+      },
+      "kind": "linear_regulator",
+      "line_regulation": {
+        "unit": "1",
+        "value": 1.2738853503184712e-05
+      },
+      "name": "board__ldo",
+      "output_resistance": {
+        "unit": "ohm",
+        "value": 0.0025
+      },
+      "output_voltage": {
+        "unit": "V",
+        "value": 3.3
+      },
+      "pins": {
+        "gnd": "GND",
+        "in": "board__5V",
+        "out": "board__3V3"
+      },
+      "quiescent_current": {
+        "unit": "A",
+        "value": 8e-05
+      },
+      "ratings": {
+        "current": {
+          "basis": "peak",
+          "unit": "A",
+          "value": 0.8
+        },
+        "input_voltage": {
+          "unit": "V",
+          "value": 22
+        },
+        "power": {
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "tau": {
+                "unit": "s",
+                "value": 0.0102
+              }
+            }
+          },
+          "unit": "W",
+          "value": 0.8547008547008547
+        }
+      }
+    },
+    {
+      "kind": "voltage_source",
+      "name": "board__bridge__host_tx",
+      "pins": {
+        "n": "GND",
+        "p": "board__GPIO44"
+      },
+      "series_resistance": {
+        "unit": "ohm",
+        "value": 100
+      },
+      "voltage": {
+        "events": [],
+        "kind": "serial",
+        "mark": {
+          "unit": "V",
+          "value": 3.3
+        },
+        "space": {
+          "unit": "V",
+          "value": 0
+        }
+      }
+    },
+    {
+      "kind": "voltage_source",
+      "name": "board__bridge__host_dtr",
+      "pins": {
+        "n": "GND",
+        "p": "board__bridge__DTR"
+      },
+      "series_resistance": {
+        "unit": "ohm",
+        "value": 100
+      },
+      "voltage": {
+        "events": [],
+        "initial": {
+          "unit": "V",
+          "value": 3.3
+        },
+        "kind": "steps"
+      }
+    },
+    {
+      "kind": "voltage_source",
+      "name": "board__bridge__host_rts",
+      "pins": {
+        "n": "GND",
+        "p": "board__bridge__RTS"
+      },
+      "series_resistance": {
+        "unit": "ohm",
+        "value": 100
+      },
+      "voltage": {
+        "events": [],
+        "initial": {
+          "unit": "V",
+          "value": 3.3
+        },
+        "kind": "steps"
+      }
+    },
+    {
+      "dout": {
+        "delay": {
+          "unit": "ps",
+          "value": 500000
+        },
+        "output": {
+          "high_drop": {
+            "unit": "V",
+            "value": 0
+          },
+          "high_resistance": {
+            "unit": "ohm",
+            "value": 100
+          },
+          "low_drop": {
+            "unit": "V",
+            "value": 0
+          },
+          "low_resistance": {
+            "unit": "ohm",
+            "value": 100
+          }
+        }
+      },
+      "draw": {
+        "channel_current": {
+          "unit": "A",
+          "value": 0.012
+        },
+        "holds_above": {
+          "unit": "V",
+          "value": 3.7
+        },
+        "idle_current": {
+          "unit": "A",
+          "value": 0.001
+        }
+      },
+      "input_threshold": {
+        "high": {
+          "unit": "1",
+          "value": 0.7
+        },
+        "low": {
+          "unit": "1",
+          "value": 0.3
+        }
+      },
+      "kind": "ws2812",
+      "leds": 1,
+      "min_supply": {
+        "unit": "V",
+        "value": 3
+      },
+      "name": "board__led",
+      "pins": {
+        "DIN": "board__GPIO38",
+        "DOUT": "board__led__DOUT",
+        "GND": "GND",
+        "VCC": "board__3V3"
+      },
+      "ratings": {
+        "rail_margin": {
+          "unit": "V",
+          "value": 0.5
+        },
+        "supply_min": {
+          "unit": "V",
+          "value": 3.7
+        },
+        "supply_voltage": {
+          "unit": "V",
+          "value": 5.5
+        }
+      }
+    },
+    {
+      "bounce": null,
+      "events": [],
+      "initial": "open",
+      "kind": "switch",
+      "name": "board__sw_boot",
+      "off_resistance": {
+        "unit": "ohm",
+        "value": 100000000
+      },
+      "on_resistance": {
+        "unit": "ohm",
+        "value": 0.5
+      },
+      "pins": {
+        "a": "board__GPIO0",
+        "b": "GND"
+      }
+    },
+    {
+      "bounce": null,
+      "events": [],
+      "initial": "open",
+      "kind": "switch",
+      "name": "board__sw_reset",
+      "off_resistance": {
+        "unit": "ohm",
+        "value": 100000000
+      },
+      "on_resistance": {
+        "unit": "ohm",
+        "value": 0.5
+      },
+      "pins": {
+        "a": "board__RST",
+        "b": "GND"
+      }
+    },
+    {
+      "kind": "resistor",
+      "name": "board__r_en",
+      "pins": {
+        "a": "board__3V3",
+        "b": "board__RST"
+      },
+      "ratings": {
+        "power": null
+      },
+      "resistance": {
+        "unit": "ohm",
+        "value": 10000
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-05
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "board__c1",
+      "pins": {
+        "a": "board__3V3",
+        "b": "GND"
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-07
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "board__c2",
+      "pins": {
+        "a": "board__3V3",
+        "b": "GND"
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-05
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "board__c3",
+      "pins": {
+        "a": "board__5V",
+        "b": "GND"
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-06
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "board__c6",
+      "pins": {
+        "a": "board__RST",
+        "b": "GND"
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-05
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "board__c7",
+      "pins": {
+        "a": "board__5V",
+        "b": "GND"
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-07
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "board__c8",
+      "pins": {
+        "a": "board__5V",
+        "b": "GND"
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-07
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "board__c9",
+      "pins": {
+        "a": "board__3V3",
+        "b": "GND"
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-05
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "board__c10",
+      "pins": {
+        "a": "board__3V3",
+        "b": "GND"
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-05
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "board__c11",
+      "pins": {
+        "a": "board__3V3",
+        "b": "GND"
+      }
+    },
+    {
+      "kind": "voltage_source",
+      "name": "usb__host",
+      "pins": {
+        "n": "GND",
+        "p": "board__5V"
+      },
+      "ratings": {
+        "current": {
+          "basis": "peak",
+          "unit": "A",
+          "value": 0.5
+        }
+      },
+      "voltage": {
+        "unit": "V",
+        "value": 5
+      }
+    },
+    {
+      "dout": {
+        "high_drop": {
+          "unit": "V",
+          "value": 0
+        },
+        "high_resistance": {
+          "unit": "ohm",
+          "value": 1000
+        },
+        "low_drop": {
+          "unit": "V",
+          "value": 0
+        },
+        "low_resistance": {
+          "unit": "ohm",
+          "value": 250
+        }
+      },
+      "draw": {
+        "holds_above": {
+          "unit": "V",
+          "value": 4
+        },
+        "logic_current": {
+          "unit": "A",
+          "value": 0.008
+        },
+        "shutdown_current": {
+          "unit": "A",
+          "value": 0.00015
+        }
+      },
+      "input_threshold": {
+        "high": {
+          "unit": "V",
+          "value": 3.5
+        },
+        "low": {
+          "unit": "V",
+          "value": 0.8
+        }
+      },
+      "kind": "max7219",
+      "led_forward_voltage": {
+        "unit": "V",
+        "value": 1.85
+      },
+      "name": "matrix__m0",
+      "pins": {
+        "CLK": "matrix__CLK",
+        "DIN": "matrix__DIN",
+        "DOUT": "matrix__m0__DOUT",
+        "GND": "GND",
+        "ISET": "matrix__m0__ISET",
+        "LOAD": "matrix__CS",
+        "VCC": "board__5V"
+      },
+      "ratings": {
+        "input_voltage": {
+          "unit": "V",
+          "value": 6
+        },
+        "rail_margin": {
+          "unit": "V",
+          "value": 0.3
+        },
+        "supply_current": {
+          "basis": "peak",
+          "unit": "A",
+          "value": 0.5
+        },
+        "supply_min": {
+          "unit": "V",
+          "value": 4
+        },
+        "supply_voltage": {
+          "unit": "V",
+          "value": 6
+        }
+      }
+    },
+    {
+      "dout": {
+        "high_drop": {
+          "unit": "V",
+          "value": 0
+        },
+        "high_resistance": {
+          "unit": "ohm",
+          "value": 1000
+        },
+        "low_drop": {
+          "unit": "V",
+          "value": 0
+        },
+        "low_resistance": {
+          "unit": "ohm",
+          "value": 250
+        }
+      },
+      "draw": {
+        "holds_above": {
+          "unit": "V",
+          "value": 4
+        },
+        "logic_current": {
+          "unit": "A",
+          "value": 0.008
+        },
+        "shutdown_current": {
+          "unit": "A",
+          "value": 0.00015
+        }
+      },
+      "input_threshold": {
+        "high": {
+          "unit": "V",
+          "value": 3.5
+        },
+        "low": {
+          "unit": "V",
+          "value": 0.8
+        }
+      },
+      "kind": "max7219",
+      "led_forward_voltage": {
+        "unit": "V",
+        "value": 1.85
+      },
+      "name": "matrix__m1",
+      "pins": {
+        "CLK": "matrix__CLK",
+        "DIN": "matrix__m0__DOUT",
+        "DOUT": "matrix__m1__DOUT",
+        "GND": "GND",
+        "ISET": "matrix__m1__ISET",
+        "LOAD": "matrix__CS",
+        "VCC": "board__5V"
+      },
+      "ratings": {
+        "input_voltage": {
+          "unit": "V",
+          "value": 6
+        },
+        "rail_margin": {
+          "unit": "V",
+          "value": 0.3
+        },
+        "supply_current": {
+          "basis": "peak",
+          "unit": "A",
+          "value": 0.5
+        },
+        "supply_min": {
+          "unit": "V",
+          "value": 4
+        },
+        "supply_voltage": {
+          "unit": "V",
+          "value": 6
+        }
+      }
+    },
+    {
+      "dout": {
+        "high_drop": {
+          "unit": "V",
+          "value": 0
+        },
+        "high_resistance": {
+          "unit": "ohm",
+          "value": 1000
+        },
+        "low_drop": {
+          "unit": "V",
+          "value": 0
+        },
+        "low_resistance": {
+          "unit": "ohm",
+          "value": 250
+        }
+      },
+      "draw": {
+        "holds_above": {
+          "unit": "V",
+          "value": 4
+        },
+        "logic_current": {
+          "unit": "A",
+          "value": 0.008
+        },
+        "shutdown_current": {
+          "unit": "A",
+          "value": 0.00015
+        }
+      },
+      "input_threshold": {
+        "high": {
+          "unit": "V",
+          "value": 3.5
+        },
+        "low": {
+          "unit": "V",
+          "value": 0.8
+        }
+      },
+      "kind": "max7219",
+      "led_forward_voltage": {
+        "unit": "V",
+        "value": 1.85
+      },
+      "name": "matrix__m2",
+      "pins": {
+        "CLK": "matrix__CLK",
+        "DIN": "matrix__m1__DOUT",
+        "DOUT": "matrix__m2__DOUT",
+        "GND": "GND",
+        "ISET": "matrix__m2__ISET",
+        "LOAD": "matrix__CS",
+        "VCC": "board__5V"
+      },
+      "ratings": {
+        "input_voltage": {
+          "unit": "V",
+          "value": 6
+        },
+        "rail_margin": {
+          "unit": "V",
+          "value": 0.3
+        },
+        "supply_current": {
+          "basis": "peak",
+          "unit": "A",
+          "value": 0.5
+        },
+        "supply_min": {
+          "unit": "V",
+          "value": 4
+        },
+        "supply_voltage": {
+          "unit": "V",
+          "value": 6
+        }
+      }
+    },
+    {
+      "dout": {
+        "high_drop": {
+          "unit": "V",
+          "value": 0
+        },
+        "high_resistance": {
+          "unit": "ohm",
+          "value": 1000
+        },
+        "low_drop": {
+          "unit": "V",
+          "value": 0
+        },
+        "low_resistance": {
+          "unit": "ohm",
+          "value": 250
+        }
+      },
+      "draw": {
+        "holds_above": {
+          "unit": "V",
+          "value": 4
+        },
+        "logic_current": {
+          "unit": "A",
+          "value": 0.008
+        },
+        "shutdown_current": {
+          "unit": "A",
+          "value": 0.00015
+        }
+      },
+      "input_threshold": {
+        "high": {
+          "unit": "V",
+          "value": 3.5
+        },
+        "low": {
+          "unit": "V",
+          "value": 0.8
+        }
+      },
+      "kind": "max7219",
+      "led_forward_voltage": {
+        "unit": "V",
+        "value": 1.85
+      },
+      "name": "matrix__m3",
+      "pins": {
+        "CLK": "matrix__CLK",
+        "DIN": "matrix__m2__DOUT",
+        "DOUT": "matrix__DOUT",
+        "GND": "GND",
+        "ISET": "matrix__m3__ISET",
+        "LOAD": "matrix__CS",
+        "VCC": "board__5V"
+      },
+      "ratings": {
+        "input_voltage": {
+          "unit": "V",
+          "value": 6
+        },
+        "rail_margin": {
+          "unit": "V",
+          "value": 0.3
+        },
+        "supply_current": {
+          "basis": "peak",
+          "unit": "A",
+          "value": 0.5
+        },
+        "supply_min": {
+          "unit": "V",
+          "value": 4
+        },
+        "supply_voltage": {
+          "unit": "V",
+          "value": 6
+        }
+      }
+    },
+    {
+      "kind": "resistor",
+      "name": "matrix__rset0",
+      "pins": {
+        "a": "board__5V",
+        "b": "matrix__m0__ISET"
+      },
+      "ratings": {
+        "power": null
+      },
+      "resistance": {
+        "unit": "ohm",
+        "value": 10000
+      }
+    },
+    {
+      "kind": "resistor",
+      "name": "matrix__rset1",
+      "pins": {
+        "a": "board__5V",
+        "b": "matrix__m1__ISET"
+      },
+      "ratings": {
+        "power": null
+      },
+      "resistance": {
+        "unit": "ohm",
+        "value": 10000
+      }
+    },
+    {
+      "kind": "resistor",
+      "name": "matrix__rset2",
+      "pins": {
+        "a": "board__5V",
+        "b": "matrix__m2__ISET"
+      },
+      "ratings": {
+        "power": null
+      },
+      "resistance": {
+        "unit": "ohm",
+        "value": 10000
+      }
+    },
+    {
+      "kind": "resistor",
+      "name": "matrix__rset3",
+      "pins": {
+        "a": "board__5V",
+        "b": "matrix__m3__ISET"
+      },
+      "ratings": {
+        "power": null
+      },
+      "resistance": {
+        "unit": "ohm",
+        "value": 10000
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-05
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "matrix__c_bulk0",
+      "pins": {
+        "a": "board__5V",
+        "b": "GND"
+      },
+      "ratings": {
+        "reverse_voltage": {
+          "unit": "V",
+          "value": 2.4
+        }
+      },
+      "series_resistance": {
+        "unit": "ohm",
+        "value": 3
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-05
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "matrix__c_bulk1",
+      "pins": {
+        "a": "board__5V",
+        "b": "GND"
+      },
+      "ratings": {
+        "reverse_voltage": {
+          "unit": "V",
+          "value": 2.4
+        }
+      },
+      "series_resistance": {
+        "unit": "ohm",
+        "value": 3
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-05
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "matrix__c_bulk2",
+      "pins": {
+        "a": "board__5V",
+        "b": "GND"
+      },
+      "ratings": {
+        "reverse_voltage": {
+          "unit": "V",
+          "value": 2.4
+        }
+      },
+      "series_resistance": {
+        "unit": "ohm",
+        "value": 3
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-05
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "matrix__c_bulk3",
+      "pins": {
+        "a": "board__5V",
+        "b": "GND"
+      },
+      "ratings": {
+        "reverse_voltage": {
+          "unit": "V",
+          "value": 2.4
+        }
+      },
+      "series_resistance": {
+        "unit": "ohm",
+        "value": 3
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-07
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "matrix__c_dec0",
+      "pins": {
+        "a": "board__5V",
+        "b": "GND"
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-07
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "matrix__c_dec1",
+      "pins": {
+        "a": "board__5V",
+        "b": "GND"
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-07
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "matrix__c_dec2",
+      "pins": {
+        "a": "board__5V",
+        "b": "GND"
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-07
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "matrix__c_dec3",
+      "pins": {
+        "a": "board__5V",
+        "b": "GND"
+      }
+    },
+    {
+      "delay": {
+        "unit": "ps",
+        "value": 3800
+      },
+      "disable_delay": {
+        "unit": "ps",
+        "value": 4600
+      },
+      "enable_delay": {
+        "unit": "ps",
+        "value": 3600
+      },
+      "input_threshold": {
+        "high": {
+          "unit": "V",
+          "value": 2.0
+        },
+        "low": {
+          "unit": "V",
+          "value": 0.8
+        }
+      },
+      "kind": "ahct125",
+      "name": "buf",
+      "output": {
+        "high_drop": {
+          "unit": "V",
+          "value": 0.0
+        },
+        "high_resistance": {
+          "unit": "ohm",
+          "value": 70.0
+        },
+        "low_drop": {
+          "unit": "V",
+          "value": 0.0
+        },
+        "low_resistance": {
+          "unit": "ohm",
+          "value": 45.0
+        }
+      },
+      "pins": {
+        "A1": "board__GPIO11",
+        "A2": "board__GPIO12",
+        "A3": "board__GPIO10",
+        "A4": "GND",
+        "GND": "GND",
+        "OE1": "GND",
+        "OE2": "GND",
+        "OE3": "GND",
+        "OE4": "GND",
+        "VCC": "board__5V",
+        "Y1": "matrix__DIN",
+        "Y2": "matrix__CLK",
+        "Y3": "matrix__CS",
+        "Y4": "buf__Y4"
+      },
+      "ratings": {
+        "input_voltage": {
+          "unit": "V",
+          "value": 7.0
+        },
+        "pin_current": {
+          "unit": "A",
+          "value": 0.025
+        },
+        "rail_margin": {
+          "unit": "V",
+          "value": 0.5
+        },
+        "supply_current": {
+          "unit": "A",
+          "value": 0.05
+        },
+        "supply_max": {
+          "unit": "V",
+          "value": 5.5
+        },
+        "supply_min": {
+          "unit": "V",
+          "value": 4.5
+        },
+        "supply_voltage": {
+          "unit": "V",
+          "value": 7.0
+        }
+      }
+    }
+  ],
+  "seed": 0,
+  "version": 1
+}

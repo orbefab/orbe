@@ -100,6 +100,7 @@ cases!(
     pwm_miller_60v_inductive,
     relay_coil_other_loop,
     relay_coil_shared_supply,
+    s3_max7219_buffer,
     s3_max7219_shifter,
     s3_sh1106_redraw,
     supply_peak_rated,
