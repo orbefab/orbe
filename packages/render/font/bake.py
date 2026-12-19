@@ -1,6 +1,6 @@
 """Bake font.bin, the label glyphs orbe render draws, from DejaVu Sans Mono Bold.
 
-uv run --no-project --with pillow==9.5.0 packages/render/font/bake.py FONT.ttf
+uv run --no-project --python 3.11 --with pillow==9.5.0 packages/render/font/bake.py FONT.ttf
 
 FONT.ttf is DejaVuSansMono-Bold.ttf of DejaVu 2.37, whose SHA-256 the script checks. Each
 glyph of ASCII 32 to 126 is drawn at 14 px from the top left of a 9 by 17 cell and written as
