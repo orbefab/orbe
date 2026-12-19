@@ -43,7 +43,7 @@ rm -rf .scratch/site apps/site/dist
 df -h /
 ```
 
-3. Confirm that the `CI` workflow on `main` is green on the commit to be tagged. `CI` on `main` covers every check in `scripts/check.sh full` but the replay test, whose capture host refuses CI runners. Its `block speed` job holds every Block to its speed floor. After steps 5 and 6 merge, confirm `CI` on `main` is green on that commit too before tagging.
+3. Confirm that the `CI` workflow on `main` is green on the commit to be tagged. `CI` on `main` covers every check in `scripts/check.sh full` but the replay test, whose capture host refuses CI runners. Its `block speed` job holds every Block to its speed floor. After step 6 merges, confirm `CI` on `main` is green on that commit too before tagging.
 
 ```sh
 git fetch origin
@@ -63,17 +63,13 @@ scripts/queue.sh cargo nextest run -p orbe-net --test induction
 scripts/diff-esp32s3.sh
 ```
 
-5. Draw the card pictures from main and merge them before the tag, so the pictures match the catalog this release serves. `scripts/site.sh` builds the working tree at this commit's orbe version, on the catalog of the newest published release.
+5. Look at the card pictures the tag will draw. The Release workflow draws them from the tag with `orbe render --cards`, and the site shows them once it deploys that release. No check judges how a picture looks, so draw them from main and open a few, and each part or Block changed since the last release. Fix a wrong picture on main before the tag.
 
 ```sh
-git switch -c pictures-X.Y.Z origin/main
-scripts/site.sh
-pnpm --filter @orbe/site pictures
-node apps/site/scripts/pictures.ts check
-git status --short apps/site/pictures
+scripts/queue.sh cargo build -p orbe --locked --release
+rm -rf .scratch/cards
+target/release/orbe render --cards . --out .scratch/cards
 ```
-
-When it drew new pictures, look at a few, commit `apps/site/pictures`, open the pull request and merge it once CI passes. When `git status` lists nothing, there is no pull request. From this merge until publishing, a push to main does not deploy, since the Site workflow checks the pictures against the published catalog and that check fails, so the site keeps the last release.
 
 6. Bump the workspace version with `scripts/bump-version.sh`, and merge that pull request before the tag. The script updates `Cargo.toml`, `docs/engine/run-folder.md` and `Cargo.lock`, and fails if `Cargo.lock` changes anything other than workspace crate `version` lines.
 
@@ -83,7 +79,7 @@ scripts/bump-version.sh X.Y.Z
 
 ## Tag
 
-7. Tag the current `origin/main` and push the tag, then wait until the Release workflow passes. It builds Linux x86_64, Linux arm64 and macOS arm64, installs each archive on its own runner and runs every Block's tests with it, builds `catalog.tar.gz`, the tag's parts and Blocks published onto the catalog of the newest published release, then puts the archives and the catalog in a draft. It does not publish.
+7. Tag the current `origin/main` and push the tag, then wait until the Release workflow passes. It builds Linux x86_64, Linux arm64 and macOS arm64, installs each archive on its own runner and runs every Block's tests with it, builds `catalog.tar.gz`, the tag's parts and Blocks published onto the catalog of the newest published release, draws the card pictures into `pictures.tar.gz`, then puts the archives, the catalog and the pictures in a draft. It does not publish.
 
 Its `Part models` job runs the `packages/cad` tests and rebuilds every part model, and a failed test or build fails the run and holds the draft. Its last step compares the rebuilt models with the commit and reports a change as a warning without failing the run, since a model can build to other GLB bytes on another CPU. When that step reports a change, read the diff in its log. A GLB hash that moved at the same size can come from the runner's CPU, which the log names. Any other change means a committed model is stale. The tag already holds those files, so rebuild that part with `scripts/model.sh <id>` on main for the next release.
 
@@ -128,7 +124,7 @@ gh release edit vX.Y.Z --draft=true --title "orbe X.Y.Z" --notes-file RELEASE_NO
 
 Ask the maintainer before you publish.
 
-11. Publish the release, then deploy the site. The Site workflow deploys the `catalog.tar.gz` of the newest published release, so the live catalog serves the new tag. Watch the Site workflow until it passes.
+11. Publish the release, then deploy the site. The Site workflow deploys the `catalog.tar.gz` and `pictures.tar.gz` of the newest published release, so the live catalog and its pictures serve the new tag. Watch the Site workflow until it passes.
 
 ```sh
 gh release edit vX.Y.Z --draft=false --latest

@@ -8,8 +8,9 @@
 # Playwright drives that build once, on `vite preview`, for the checks that need the install
 # line. Then it runs the build as it deploys, whose own files must show no install line.
 # The footer links the repo either way. The build must serve the AVR runtime source every
-# Block's NOTICE names. The card pictures are checked at a release and before a deploy, not
-# here. Playwright then drives that build in headless Chromium: a short `@vite-smoke` subset on
+# Block's NOTICE names. A release draws the card pictures, so the builds here show the two in
+# apps/site/e2e/pictures, unless ORBE_SITE_PICTURES names another folder. Playwright then
+# drives that build in headless Chromium: a short `@vite-smoke` subset on
 # `vite preview` (home, one part page, one Block page) and the full site suite on
 # `wrangler dev --local`.
 #
@@ -94,6 +95,7 @@ scripts/need-node-deps.sh scripts/check-site.sh
 # shellcheck source=scripts/check-lock.sh
 source scripts/check-lock.sh
 check_lock "scripts/check-site.sh" "scripts/check-site.sh $*"
+export ORBE_SITE_PICTURES=${ORBE_SITE_PICTURES:-apps/site/e2e/pictures}
 fail() {
   echo "check-site: $1" >&2
   exit 1

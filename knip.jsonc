@@ -26,8 +26,7 @@
       "project": ["e2e/**/*.{ts,mjs}", "packages/wasm/**/*.{js,mjs}"]
     },
     "apps/site": {
-      // The pictures script runs scripts/pictures.ts. It loads picture-page.tsx from an HTML string.
-      "entry": ["scripts/picture-page.tsx", "e2e/**/*.spec.ts"],
+      "entry": ["e2e/**/*.spec.ts"],
       "paths": {
         "@/*": ["../../packages/brand/website/src/*"]
       },

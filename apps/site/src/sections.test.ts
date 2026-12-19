@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compareVersions } from "@orbe/viewer/registry";
 import { describe, expect, it } from "vitest";
-import { parseJsonc } from "../build/pictures.ts";
+import { parseJsonc } from "../build/jsonc.ts";
 import { groupParts, PART_SECTION_BY_ID, PART_SECTIONS, sectionOfPart, validatePartSections } from "./sections";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");

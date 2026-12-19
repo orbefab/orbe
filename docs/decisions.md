@@ -248,7 +248,7 @@ Type checking, linting and runtime diagnostics are separate.
 - A release that adds a part, a Block, a format or a feature is a minor. A fixes-only release between milestones is a patch. `scripts/next-version.sh` lists what changed since the last tag, and the maintainer picks the number from that list before the version bump.
 - A by-hand check runs only when the code it covers changed. `scripts/release-checks.sh` prints which ones. CI on main covers every other check.
 - The Mac check is the release workflow's macOS build, which runs `scripts/check-release.sh` and the Block tests on a hosted macOS runner at each tag, and the macOS archive's checksum and attestation.
-- Card pictures are drawn from main before the tag, so nothing about the pictures follows a tag.
+- The release workflow draws the card pictures from the tag with `orbe render`, and the draft carries them beside the catalog, so the site shows the pictures of the catalog it serves.
 
 ## Later
 Joints between two parts, importing outside CAD, PCB routing and drawing traces, per-instance placement overrides, an `orbe lsp` for editors, and more boards, chosen from usage data. Several scenes or boards in one project. Catalogs from others, named `@name/part`. Adding a Block's parts into an existing project. A scaffold for a maker's own part. Importing projects from other tools. Part spread and temperature. Each waits until a real build needs it.

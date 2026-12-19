@@ -12,7 +12,7 @@ import { discoveryEntries, llmsFullTxt, llmsTxt, type SitemapCatalog, sitemapPat
 import { at, ORIGIN } from "../src/paths.ts";
 import type { SiteData } from "../src/records.ts";
 import { blockScenes, blockSpeeds, type Catalog, partTexts, partViews, readCatalog, siteData } from "./catalog.ts";
-import { blockPicture, listedBlocks, listedParts, pictureFile } from "./pictures.ts";
+import { listedBlocks, listedParts, pictureFile, picturesDir } from "./pictures.ts";
 
 const REPO = resolve(import.meta.dirname, "../../..");
 const INPUT = join(REPO, ".scratch/site");
@@ -162,17 +162,20 @@ async function assemble(install: boolean): Promise<SiteData> {
     writeFileSync(join(PUBLIC, "parts", id, "view.json"), view.scene);
     if (view.shown !== undefined) shown[id] = view.shown;
   }
-  // A listed part's or a Block's picture, drawn ahead of time by apps/site/scripts/pictures.ts.
-  // One with none shows its card without one. The release draws the missing ones, and the Site
-  // workflow's pictures check fails until every one has one.
+  // A listed part's or a Block's picture, from the pictures.tar.gz of the release whose catalog
+  // this is, in the folder ORBE_SITE_PICTURES names. One with none shows its card without one.
+  const dir = picturesDir();
   const pictures = {
-    parts: listedParts(catalog).filter((id) => existsSync(pictureFile(id))),
-    blocks: listedBlocks(catalog).filter((id) => existsSync(pictureFile(blockPicture(id)))),
+    parts: dir === null ? [] : listedParts(catalog).filter((id) => existsSync(pictureFile(dir, "parts", id))),
+    blocks: dir === null ? [] : listedBlocks(catalog).filter((id) => existsSync(pictureFile(dir, "blocks", id))),
   };
-  for (const id of pictures.parts) cpSync(pictureFile(id), join(PUBLIC, "parts", id, "picture.webp"));
+  for (const id of pictures.parts) {
+    mkdirSync(join(PUBLIC, "parts", id), { recursive: true });
+    cpSync(pictureFile(dir ?? "", "parts", id), join(PUBLIC, "parts", id, "picture.webp"));
+  }
   for (const id of pictures.blocks) {
     mkdirSync(join(PUBLIC, "blocks", id), { recursive: true });
-    cpSync(pictureFile(blockPicture(id)), join(PUBLIC, "blocks", id, "picture.webp"));
+    cpSync(pictureFile(dir ?? "", "blocks", id), join(PUBLIC, "blocks", id, "picture.webp"));
   }
   if (install) cpSync(join(REPO, "scripts/install.sh"), join(PUBLIC, "install.sh"));
   cpSync(join(REPO, "apps/site/_headers"), join(PUBLIC, "_headers"));
