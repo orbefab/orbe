@@ -7,12 +7,13 @@ centred on the origin, the notch at -X. Seen from the top, lead 1 is the
 toward +X and 8 to 14 back along +Y (`cad.ic.dip`). Each leg is anchored at
 its tip.
 
-SCLS264R names the N package (table 4-1) but prints no outline for it, so
-the body is TI's 300-mil N body as `hc595-dip16` draws it, 19.31 mm by
-6.35 mm, which TI's N outline gives for both 14 and 16 leads (`# verify`).
-The body's thickness and the standoff are estimates (`# verify`). Rows are
-7.62 mm apart on a 2.54 mm pitch, and the legs run 3.3 mm below the seating
-plane.
+From TI's N (R-PDIP-T**) outline, drawing 4040049/E, on page 36 of
+SCLS264R: for 14 leads the body is 18.92 to 19.69 long and 6.10 to 6.60
+wide, 5.08 above the seating plane at most, standoff 0.51 at least, rows
+7.62 to 8.26 apart, pitch 2.54, leads 3.18 below the seating plane at
+least. The body is the middle of each range, 19.31 by 6.35, and the
+standoff is the 0.51 minimum. The body's thickness is not drawn
+(`# verify`), and 3.3 keeps its top under the 5.08 maximum.
 """
 
 import sys
@@ -22,9 +23,9 @@ import build123d as bd
 
 from cad import glb, ic
 
-DIP_BODY = (19.31, 6.35, 3.3)  # long, wide, thick  # verify, long and thick
-DIP_STANDOFF = 0.381  # verify
-DIP_BELOW = 3.3
+DIP_BODY = (19.31, 6.35, 3.3)  # long, wide, thick  # verify, thick
+DIP_STANDOFF = 0.51
+DIP_BELOW = 3.3  # drawing minimum 3.18
 
 
 def _parts():
