@@ -530,9 +530,7 @@ impl Circuit<'_> {
                         (None, _) => format!("#{flat}.{last}"),
                     };
                     let watched = rated.is_none_or(|rated| {
-                        rated
-                            .get(&r)
-                            .is_some_and(|codes| codes.iter().any(|c| *c == code))
+                        rated.get(&r).is_some_and(|codes| codes.contains(&code))
                     });
                     if watched {
                         entries.extend(name);
