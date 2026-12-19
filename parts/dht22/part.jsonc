@@ -5,7 +5,7 @@
 {
   "format": 7,
   "part": "dht22",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "title": "DHT22 (AM2302) temperature and humidity sensor",
   "summary": "Temperature and humidity sensor, -40 to 80 °C, each to 0.1, on one data line at most every 2 s. Each read returns the values measured at the read before.",
   "tags": ["dht22", "am2302", "temperature", "thermometer", "humidity", "hygrometer", "sensor", "one-wire", "single-wire", "digital", "through-hole"],
@@ -25,11 +25,11 @@
       "kind": "dht22",
       "low_resistance": { "value": 37.5, "unit": "ohm", "source": { "closed_form": { "note": "table 4: low output voltage at most 300 mV, and output current 8 mA typical when on. 300 mV / 8 mA. The sheet gives no typical low voltage, so the open drain is its worst case" } } },
       "input_threshold": {
-        "low": { "value": 0.3, "unit": "1", "source": { "datasheet": { "doc": "Aosong AM2302 product manual v1.1", "at": "table 4, low input voltage, falling, at most 30 % of VDD", "basis": "max" } } },
-        "high": { "value": 0.7, "unit": "1", "source": { "datasheet": { "doc": "Aosong AM2302 product manual v1.1", "at": "table 4, high input voltage, rising, at least 70 % of VDD", "basis": "min" } } },
+        "low": { "value": 0.3, "unit": "1", "source": { "datasheet": { "doc": "Aosong AM2302 product manual v1.1", "at": "table 4, low input voltage, falling, at most 30 % of VDD", "basis": "max" } }, "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.3 of the supply and high of 0.7 of the supply, rising and falling alike." } } } },
+        "high": { "value": 0.7, "unit": "1", "source": { "datasheet": { "doc": "Aosong AM2302 product manual v1.1", "at": "table 4, high input voltage, rising, at least 70 % of VDD", "basis": "min" } }, "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.3 of the supply and high of 0.7 of the supply, rising and falling alike." } } } },
       },
       "ratings": {
-        "supply_min": { "value": 3.3, "unit": "V", "source": { "datasheet": { "doc": "Aosong AM2302 product manual v1.1", "at": "operating supply voltage VDD 3.3 V to 5.5 V", "basis": "min" } } },
+        "supply_min": { "value": 3.3, "unit": "V", "source": { "datasheet": { "doc": "Aosong AM2302 product manual v1.1", "at": "operating supply voltage VDD 3.3 V to 5.5 V", "basis": "min" } }, "typical": { "value": 3.3, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } } },
         "temperature": {
           "min": { "value": -40.0, "unit": "degC", "source": { "datasheet": { "doc": "Aosong AM2302 Technical Manual", "at": "page 2, table 3, temperature measuring range -40 to 80 °C, and note 1, the working scope is limited to -40 to 80 °C", "basis": "min" } } },
           "max": { "value": 80.0, "unit": "degC", "source": { "datasheet": { "doc": "Aosong AM2302 Technical Manual", "at": "page 2, table 3, temperature measuring range -40 to 80 °C, and note 1, the working scope is limited to -40 to 80 °C", "basis": "max" } } },

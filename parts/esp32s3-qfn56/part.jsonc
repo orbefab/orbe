@@ -11,7 +11,7 @@
 {
   "format": 14,
   "part": "esp32s3-qfn56",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "title": "ESP32-S3, QFN-56",
   "summary": "Espressif ESP32-S3, a dual-core Xtensa LX7 microcontroller with Wi-Fi and Bluetooth LE, in a 7 x 7 mm QFN-56.",
   "tags": ["microcontroller", "esp32-s3", "qfn"],
@@ -56,8 +56,8 @@
     "pull_down_resistance": { "value": 45000.0, "unit": "ohm", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-4, RPD, DC Characteristics (3.3 V, 25 C)", "basis": "typical" } } },
     "leakage_resistance": { "value": 66000000.0, "unit": "ohm", "source": { "closed_form": { "note": "Table 5-4: IIH and IIL at most 50 nA, so 3.3 V / 50 nA" } } },
     "input_threshold": {
-      "low": { "value": 0.25, "unit": "1", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-4, VIL at most 0.25 x VDD", "basis": "max" } } },
-      "high": { "value": 0.75, "unit": "1", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-4, VIH at least 0.75 x VDD", "basis": "min" } } }
+      "low": { "value": 0.25, "unit": "1", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-4, VIL at most 0.25 x VDD", "basis": "max" } }, "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.25 of the supply and high of 0.75 of the supply, rising and falling alike." } } } },
+      "high": { "value": 0.75, "unit": "1", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-4, VIH at least 0.75 x VDD", "basis": "min" } }, "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.25 of the supply and high of 0.75 of the supply, rising and falling alike." } } } }
     },
     "draw": {
       "off": { "value": 1e-6, "unit": "A", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-10, Current Consumption in Low-Power Modes, p. 68: Power off, CHIP_PU set to low level and the chip shut down, 1 uA", "basis": "typical" } } },
@@ -96,7 +96,7 @@
       "supply_current": { "value": 1.5, "unit": "A", "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-1, Absolute Maximum Ratings, p. 64: Cumulative IO output current, 1500 mA; VCC and GND carry it here with the chip's own draw", "basis": "absolute_max" } } },
       "rail_margin": { "value": 0.3, "unit": "V", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-4, DC Characteristics (3.3 V, 25 C), p. 65: VIH max VDD + 0.3 V and VIL min -0.3 V (footnote 1: VDD is the power pin of a respective power domain, VDD3P3_RTC, VDD3P3_CPU or VDD_SPI, joined into VCC here); Table 5-1 also gives -0.3 V min on input power pins", "basis": "absolute_max" } } },
       "supply_voltage": { "value": 3.6, "unit": "V", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-1, Absolute Maximum Ratings, p. 64: Input power pins, Allowed input voltage, -0.3 V to 3.6 V", "basis": "absolute_max" } } },
-      "supply_min": { "value": 3.0, "unit": "V", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-2, Recommended Operating Conditions, p. 64: VDD3P3, VDD3P3_RTC, VDD3P3_CPU, VDDA minimum 3.0 V", "basis": "min" } } }
+      "supply_min": { "value": 3.0, "unit": "V", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-2, Recommended Operating Conditions, p. 64: VDD3P3, VDD3P3_RTC, VDD3P3_CPU, VDDA minimum 3.0 V", "basis": "min" } }, "typical": { "value": 3.0, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } } }
     }
   },
   "not_simulated": [

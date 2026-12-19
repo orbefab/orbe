@@ -8,7 +8,7 @@
 {
   "format": 7,
   "part": "max7219-8x8",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "MAX7219 8 x 8 red LED matrix tile",
   "summary": "MAX7219 serially interfaced LED display driver paired with a 32 x 32 mm 8 x 8 red dot matrix (1088AS / BL-M12A881D-11 footprint). Internal leaf part for MAX7219 matrix modules.",
   "tags": ["max7219", "led", "matrix", "dot", "8x8", "display", "screen", "spi", "1088as"],
@@ -35,8 +35,8 @@
   "model": {
     "kind": "max7219",
     "input_threshold": {
-      "low": { "value": 0.8, "unit": "V", "source": { "datasheet": { "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)", "at": "Electrical Characteristics, p. 3, Logic Low Input Voltage VIL 0.8 V max", "basis": "max" } } },
-      "high": { "value": 3.5, "unit": "V", "source": { "datasheet": { "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)", "at": "Electrical Characteristics, p. 3, Logic High Input Voltage VIH 3.5 V min", "basis": "min" } } },
+      "low": { "value": 0.8, "unit": "V", "source": { "datasheet": { "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)", "at": "Electrical Characteristics, p. 3, Logic Low Input Voltage VIL 0.8 V max", "basis": "max" } }, "typical": { "value": 1.65, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical switch point. This is the 2.15 V midpoint of its guaranteed 0.8 V low and 3.5 V high, split by the 1 V typical input hysteresis of DIN, CLK and LOAD on p. 3 of the Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03), so it rises at 2.65 V and falls at 1.65 V." } } } },
+      "high": { "value": 3.5, "unit": "V", "source": { "datasheet": { "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)", "at": "Electrical Characteristics, p. 3, Logic High Input Voltage VIH 3.5 V min", "basis": "min" } }, "typical": { "value": 2.65, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical switch point. This is the 2.15 V midpoint of its guaranteed 0.8 V low and 3.5 V high, split by the 1 V typical input hysteresis of DIN, CLK and LOAD on p. 3 of the Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03), so it rises at 2.65 V and falls at 1.65 V." } } } },
     },
     "dout": {
       "high_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "CMOS push-pull DOUT high stage modelled as resistance from V+" } } },
@@ -57,7 +57,7 @@
     "ratings": {
       "rail_margin": { "value": 0.3, "unit": "V", "source": { "datasheet": { "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)", "at": "Absolute Maximum Ratings, p. 2, Voltage with respect to GND: -0.3 V min on all pins, V+ + 0.3 V max on All Other Pins (DOUT, ISET)", "basis": "absolute_max" } } },
       "supply_voltage": { "value": 6.0, "unit": "V", "source": { "datasheet": { "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)", "at": "Absolute Maximum Ratings, p. 2, V+ -0.3 V to 6 V", "basis": "absolute_max" } } },
-      "supply_min": { "value": 4.0, "unit": "V", "source": { "datasheet": { "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)", "at": "Electrical Characteristics, p. 2, Operating Supply Voltage V+ 4.0 V min to 5.5 V max", "basis": "min" } } },
+      "supply_min": { "value": 4.0, "unit": "V", "source": { "datasheet": { "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)", "at": "Electrical Characteristics, p. 2, Operating Supply Voltage V+ 4.0 V min to 5.5 V max", "basis": "min" } }, "typical": { "value": 4.0, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } } },
       "input_voltage": { "value": 6.0, "unit": "V", "source": { "datasheet": { "doc": "Maxim MAX7219/MAX7221 datasheet (19-4452; Rev 4; 7/03)", "at": "Absolute Maximum Ratings, p. 2, DIN, CLK, LOAD, CS -0.3 V to 6 V", "basis": "absolute_max" } } },
       "supply_current": {
         "value": 0.5,
@@ -74,6 +74,10 @@
   "view": {
     "screen": [{ "node": "glass", "by": "screen" }],
   },
+  "margin": [
+    { "warning": "chip.input_level", "fix": "Drive DIN, CLK and LOAD through a 74AHCT125 on the matrix's 5 V supply, which reads a 3.3 V high as high.", "size": "small", "part": "ahct125-dip14", "first_sign": "Stray, missing or shifted dots that come and go, more often with long wires or a hot or cold room." },
+    { "warning": "rating.supply_low", "fix": "Power V+ from the 5 V supply.", "size": "free", "first_sign": "A dim, blank or garbled matrix, or one that goes blank while many dots light." },
+  ],
   "not_simulated": [
     {
       "what": "multiplex scan ripple and segment slew",

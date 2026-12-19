@@ -5,7 +5,7 @@
 {
   "format": 8,
   "part": "mpu6050",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "MPU-6050 six-axis accelerometer and gyroscope",
   "summary": "InvenSense MPU-6050 accelerometer, gyroscope and thermometer in a 4 x 4 mm QFN-24. It powers up asleep. It talks I2C: AD0 low is 0x68, AD0 high is 0x69.",
   "tags": ["mpu6050", "mpu-6050", "imu", "accelerometer", "gyroscope", "gyro", "motion", "tilt", "temperature", "sensor", "i2c", "qfn"],
@@ -79,7 +79,8 @@
             "at": "section 6.4 (p. 15), MPU-6050 VIL at most 0.3 * VLOGIC",
             "basis": "max"
           }
-        }
+        },
+        "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.3 of the supply and high of 0.7 of the supply, rising and falling alike." } } },
       },
       "high": {
         "value": 0.7,
@@ -90,7 +91,8 @@
             "at": "section 6.4 (p. 15), MPU-6050 VIH at least 0.7 * VLOGIC",
             "basis": "min"
           }
-        }
+        },
+        "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.3 of the supply and high of 0.7 of the supply, rising and falling alike." } } },
       }
     },
     "ratings": {
@@ -125,7 +127,8 @@
             "at": "section 6.3 (p. 14), VDD operating voltages 2.375 V to 3.46 V",
             "basis": "min"
           }
-        }
+        },
+        "typical": { "value": 2.375, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } },
       },
       "supply_max": {
         "value": 3.46,

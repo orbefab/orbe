@@ -3,7 +3,7 @@
 {
   "format": 14,
   "part": "ws2812b-5050",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "title": "WS2812B-V5 addressable RGB LED, 5050",
   "summary": "Worldsemi WS2812B-V5 addressable RGB LED in a 5.0 x 5.0 mm 5050 package. Draws 0.6 mA idle and 12 mA per channel (36.6 mA at full white), latches 24-bit GRB colour on DIN and passes the rest to DOUT.",
   "tags": ["led", "rgb", "addressable", "ws2812", "ws2812b", "5050", "smd"],
@@ -32,6 +32,7 @@
             "basis": "max",
           },
         },
+        "typical": { "value": 0.34, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.14 of the supply and high of 0.54 of the supply, rising and falling alike." } } },
       },
       "high": {
         "value": 0.54,
@@ -43,6 +44,7 @@
             "basis": "min",
           },
         },
+        "typical": { "value": 0.34, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.14 of the supply and high of 0.54 of the supply, rising and falling alike." } } },
       },
     },
     "draw": {
@@ -143,6 +145,7 @@
             "basis": "min",
           },
         },
+        "typical": { "value": 3.7, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } },
       },
     },
   },

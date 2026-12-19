@@ -7,7 +7,7 @@
 {
   "format": 8,
   "part": "hc-sr501",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "HC-SR501 PIR motion sensor module",
   "summary": "PIR motion sensor module, 4.5 to 20 V. OUT goes to 3.3 V on motion, holds for the delay, then blocks 2.5 s. Warms up 60 s after power-up.",
   "tags": ["hc-sr501", "pir", "motion", "presence", "infrared", "passive-infrared", "biss0001", "sensor", "module", "digital"],
@@ -38,7 +38,7 @@
     "retrigger": true,
     "motion": { "value": 0, "unit": "1", "source": "user" },
     "ratings": {
-      "supply_min": { "value": 4.5, "unit": "V", "source": { "datasheet": { "doc": "HC-SR501 PIR Motion Detector product description", "at": "page 1, Features, wide operating voltage range DC4.5V-20V; page 3, working voltage range DC 4.5-20V", "basis": "min" } } },
+      "supply_min": { "value": 4.5, "unit": "V", "source": { "datasheet": { "doc": "HC-SR501 PIR Motion Detector product description", "at": "page 1, Features, wide operating voltage range DC4.5V-20V; page 3, working voltage range DC 4.5-20V", "basis": "min" } }, "typical": { "value": 4.5, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } } },
       "supply_max": { "value": 20.0, "unit": "V", "source": { "datasheet": { "doc": "HC-SR501 PIR Motion Detector product description", "at": "page 1, Features, wide operating voltage range DC4.5V-20V; page 3, working voltage range DC 4.5-20V", "basis": "max" } } },
     },
   },

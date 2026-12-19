@@ -1,7 +1,7 @@
 {
   "format": 14,
   "part": "sk68xxmini-hs",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "title": "SK68XXMINI-HS addressable RGB LED",
   "summary": "SK68XXMINI-HS addressable RGB LED in a 3.7 x 3.5 mm package. It takes a 24-bit colour on DIN and passes the rest of the chain on to DOUT.",
   "tags": ["led", "rgb", "addressable", "ws2812"],
@@ -23,7 +23,8 @@
             "at": "Section 10, VIL 0.3 VDD maximum, test condition VDD = 5.0 V",
             "basis": "max"
           }
-        }
+        },
+        "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.3 of the supply and high of 0.7 of the supply, rising and falling alike." } } },
       },
       "high": {
         "value": 0.7,
@@ -34,7 +35,8 @@
             "at": "Section 10, VIH 0.7 VDD minimum, test condition VDD = 5.0 V",
             "basis": "min"
           }
-        }
+        },
+        "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.3 of the supply and high of 0.7 of the supply, rising and falling alike." } } },
       }
     },
     "draw": {
@@ -132,7 +134,8 @@
             "at": "Section 8, Recommended Operating Conditions: Power supply voltage VDD, +3.7 V to +5.5 V",
             "basis": "min"
           }
-        }
+        },
+        "typical": { "value": 3.7, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } },
       }
     }
   },

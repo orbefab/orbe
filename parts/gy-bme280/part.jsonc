@@ -11,7 +11,7 @@
 {
   "format": 13,
   "part": "gy-bme280",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "GY-BME280-3.3 humidity, pressure and temperature module",
   "summary": "BME280 humidity, pressure and temperature breakout for 3.3 V, with I2C pull-ups and a 6-pin header but no regulator or level shifter. It answers at I2C address 0x76.",
   "tags": ["bme280", "gy-bme280", "humidity", "hygrometer", "temperature", "thermometer", "pressure", "barometer", "altimeter", "weather", "sensor", "i2c", "breakout", "module"],
@@ -31,7 +31,7 @@
     { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/gy-bme280-pressure-humidity-temperature-sensor-module/", "checked": "2026-12-15" }
   ],
   "uses": {
-    "bme280": "0.1.0",
+    "bme280": "0.1.1",
     "pin-header-1x6": "0.1.1",
     "resistor-0603": "0.2.0",
     "capacitor-0603": "0.2.0"

@@ -1,6 +1,6 @@
 // The model is atmega328p-tqfp32's, the engine's ATmega328P values. A test keeps the two equal.
 {
-  "format": 14, "part": "atmega328p-dip28", "version": "0.2.6", "title": "ATmega328P, PDIP-28", "license": "MIT OR Apache-2.0",
+  "format": 14, "part": "atmega328p-dip28", "version": "0.2.7", "title": "ATmega328P, PDIP-28", "license": "MIT OR Apache-2.0",
   "summary": "ATmega328P-PU in a 300 mil PDIP-28: an 8-bit AVR microcontroller with 32 KB of flash. The notch marks the lead-1 end.",
   "tags": ["microcontroller", "avr", "dip"],
   "docs": {
@@ -67,7 +67,7 @@
       "rail_margin": { "value": 0.5, "unit": "V", "source": { "datasheet": { "doc": "DS40002061B", "at": "§29.1 Absolute Maximum Ratings, page 308: Voltage on any Pin except RESET with respect to Ground, -0.5 V to VCC + 0.5 V", "basis": "absolute_max" } } },
       "reset_voltage": { "value": 13.0, "unit": "V", "source": { "datasheet": { "doc": "DS40002061B", "at": "§29.1 Absolute Maximum Ratings, page 308: Voltage on RESET with respect to Ground, -0.5 V to +13.0 V", "basis": "absolute_max" } } },
       "supply_voltage": { "value": 6.0, "unit": "V", "source": { "datasheet": { "doc": "DS40002061B", "at": "§29.1 Absolute Maximum Ratings, page 308: Maximum Operating Voltage, 6.0 V", "basis": "absolute_max" } } },
-      "supply_min": { "value": 1.8, "unit": "V", "source": { "datasheet": { "doc": "DS40002061B", "at": "§29.2 DC Characteristics, page 308: VCC operating voltage 1.8 V to 5.5 V", "basis": "min" } } },
+      "supply_min": { "value": 1.8, "unit": "V", "source": { "datasheet": { "doc": "DS40002061B", "at": "§29.2 DC Characteristics, page 308: VCC operating voltage 1.8 V to 5.5 V", "basis": "min" } }, "typical": { "value": 1.8, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } } },
     },
   },
   "not_simulated": [
