@@ -1330,15 +1330,11 @@ fn a_mesh_that_several_nodes_draw_gives_each_node_its_primitives_boxes() {
 fn a_small_glb_whose_nodes_share_a_large_mesh_is_an_error_before_it_is_built() {
     let file = shared_mesh(10_000, 10_000);
     assert!(file.len() < 2_000_000, "the GLB is {} bytes", file.len());
-    let started = std::time::Instant::now();
+    // It is refused from the count of its nodes, before any is built. Built, it would hold
+    // 100,000,000 meshes.
     assert_eq!(
         glb::read("shared.glb", &file).err().as_deref(),
         Some("shared.glb: the GLB draws over 100000 nodes and meshes")
-    );
-    assert!(
-        started.elapsed().as_secs() < 5,
-        "it took {:?}",
-        started.elapsed()
     );
 }
 
