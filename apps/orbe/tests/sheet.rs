@@ -492,6 +492,91 @@ fn a_part_with_values_takes_a_row_for_each_value() {
     );
 }
 
+/// Two parts at the same values share a row, whatever order the scene writes the values in.
+#[test]
+fn values_written_in_another_order_share_a_row() {
+    let scene = r#"{
+  "format": 1,
+  "parts": {
+    "bat": { "type": "battery-9v" },
+    "r1": { "type": "resistor-axial", "resistance": "1k" },
+    "l1": { "type": "inductor-0805", "inductance": "10u", "series_resistance": "1" },
+    "l2": { "type": "inductor-0805", "series_resistance": "1", "inductance": "10u" },
+  },
+  "ground": "bat.neg",
+  "wires": [["bat.pos", "r1.a"], ["r1.b", "l1.1"], ["l1.2", "l2.1"], ["l2.2", "bat.neg"]],
+}
+"#;
+    let dir = block_in_catalog("order", scene);
+    let data = data_in(dir.path(), "order", &["--only", "parts"]);
+    let rows: Vec<Vec<&str>> = data["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["part"] == "inductor-0805")
+        .map(|p| strs(&p["refs"]))
+        .collect();
+    assert_eq!(rows, [vec!["l1", "l2"]]);
+}
+
+/// A project's own supply whose model holds its source beside a resistor names its source's
+/// current by the model entry, which a session reads.
+#[test]
+fn a_supply_with_several_model_entries_names_a_current_a_session_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    common::link_parts(dir.path());
+    let part = dir.path().join("shunted");
+    std::fs::create_dir_all(&part).unwrap();
+    std::fs::write(
+        part.join("part.jsonc"),
+        r#"{
+  "format": 4,
+  "part": "shunted",
+  "version": "0.0.1",
+  "title": "Bench supply with a shunt",
+  "summary": "A 5 V source behind a 1 ohm shunt.",
+  "license": "MIT OR Apache-2.0",
+  "pins": { "pos": [1], "neg": [2], "sense": [3] },
+  "model": {
+    "supply": { "kind": "voltage_source", "voltage": { "value": 5, "unit": "V", "source": "user" }, "ratings": { "current": null }, "pins": { "p": "sense", "n": "neg" } },
+    "shunt": { "kind": "resistor", "resistance": { "value": 1, "unit": "ohm", "source": "user" }, "ratings": { "power": null }, "pins": { "a": "sense", "b": "pos" } }
+  }
+}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("scene.jsonc"),
+        r#"{
+  "format": 1,
+  "parts": {
+    "bench1": { "type": "./shunted" },
+    "r1": { "type": "resistor-axial", "resistance": "1k" },
+  },
+  "ground": "bench1.neg",
+  "wires": [["bench1.pos", "r1.a"], ["r1.b", "bench1.neg"]],
+}
+"#,
+    )
+    .unwrap();
+    let run = orbe_with(dir.path(), &["sheet", "--only", "power", "--json"], None);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let value: Value = serde_json::from_str(&run.stdout).unwrap();
+    let current = value["data"]["power"]["supplies"][0]["current"]
+        .as_str()
+        .unwrap();
+    assert_eq!(current, "@bench1.supply.i");
+
+    let tests = dir.path().join("tests");
+    std::fs::create_dir_all(&tests).unwrap();
+    std::fs::write(
+        tests.join("supply.test"),
+        format!("open\nstep 1ms\nget {current}\nexpect {current} < -4mA\n"),
+    )
+    .unwrap();
+    let run = orbe_with(dir.path(), &["test"], None);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+}
+
 /// `--json` names the socket a cable plugs into, as the text does.
 #[test]
 fn json_names_the_socket_a_cable_feeds() {

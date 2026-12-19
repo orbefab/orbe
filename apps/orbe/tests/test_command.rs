@@ -14,7 +14,7 @@ fn block_passes(id: &str) {
     let block = format!("blocks/{id}");
     let run = orbe(&common::repo(), &["test", &block]);
     assert!(
-        run.stdout.ends_with("1 passed, 0 failed\n"),
+        run.stdout.contains("1 passed, 0 failed\n"),
         "{id}: {}{}",
         run.stdout,
         run.stderr
@@ -119,7 +119,7 @@ fn a_reversed_adapter_on_nano_vin_warns_unless_a_series_diode_holds_it() {
             "",
             r#"["jack.center", "nano.GND"], ["jack.sleeve", "nano.VIN"]"#,
         ),
-        "open\nstep 20ms\nsnapshot\nget @nano.VIN\nexpect @nano.VIN < 0V\n",
+        "open\nstep 20ms\nsnapshot\nget @nano.VIN\nexpect @nano.VIN < 0V\nexpect warning rating.voltage @nano.VIN\n",
     );
     assert_eq!(bare.code, 0, "{}{}", bare.stdout, bare.stderr);
     assert!(bare.stdout.contains("nano.VIN -9"), "{}", bare.stdout);
@@ -220,7 +220,8 @@ fn the_nano_3v3_pin_follows_the_ch340g_and_warns_past_its_rating() {
 
     let heavy = run_scene(
         "10",
-        "open\nstep 10ms\nget @nano.3V3\nexpect @nano.3V3 < 5V\n",
+        "open\nstep 10ms\nget @nano.3V3\nexpect @nano.3V3 < 5V\n\
+         expect warning rating.current @nano\nexpect warning regulator.current_limit @nano.3V3\n",
     );
     assert_eq!(heavy.code, 0, "{}{}", heavy.stdout, heavy.stderr);
     assert!(
@@ -245,8 +246,12 @@ fn the_nano_3v3_pin_follows_the_ch340g_and_warns_past_its_rating() {
     );
 
     // Power-on charging of the Nano's 3V3 decoupling cap (c_usb_a = 100 nF) from 0 V takes ~11 us
-    // at 30 mA and must not raise regulator.current_limit.
-    let power_on = project("open\nstep 10ms\nget @nano.3V3\nsnapshot\nexpect @nano.3V3 > 3.2V\n");
+    // at 30 mA and must not raise regulator.current_limit. The CH340G's output passes its own
+    // rating for those few microseconds.
+    let power_on = project(
+        "open\nstep 10ms\nget @nano.3V3\nsnapshot\nexpect @nano.3V3 > 3.2V\n\
+         expect warning rating.current @nano.usb_serial\n",
+    );
     fs::write(power_on.path().join("scene.jsonc"), scene("3300")).unwrap();
     let nano_part = power_on.path().join("parts/nano-board/part.jsonc");
     let nano_text = fs::read_to_string(&nano_part).unwrap();
@@ -270,7 +275,11 @@ fn the_nano_3v3_pin_follows_the_ch340g_and_warns_past_its_rating() {
 
     // Charging a 10 uF bypass capacitor on the Nano's 5V rail from 0 V through the onboard
     // AMS1117 (powered from VIN = 9 V) takes ~17 us and stays free of regulator.current_limit.
-    let vin_startup = project("open\nstep 10ms\nget @nano.5V\nsnapshot\nexpect @nano.5V high\n");
+    // The regulator's output passes its own 1 A rating for those microseconds.
+    let vin_startup = project(
+        "open\nstep 10ms\nget @nano.5V\nsnapshot\nexpect @nano.5V high\n\
+         expect warning rating.current @nano.regulator\n",
+    );
     fs::write(
         vin_startup.path().join("scene.jsonc"),
         r#"{
@@ -302,7 +311,9 @@ fn the_nano_3v3_pin_follows_the_ch340g_and_warns_past_its_rating() {
     );
 
     // With no USB cable, nothing powers the board.
-    let dead = project("open\nstep 10ms\nget @nano.3V3\nexpect @nano.3V3 < 1V\n");
+    let dead = project(
+        "open\nstep 10ms\nget @nano.3V3\nexpect @nano.3V3 < 1V\nexpect warning scene.no_supply @nano\n",
+    );
     let unplugged = scene("3300")
         .replace("    \"usb\": { \"type\": \"usb-cable-mini-b\" },\n", "")
         .replace(", \"usb\": { \"mate\": \"nano.usb\" }", "");
@@ -357,8 +368,10 @@ fn a_tantalum_on_nano_vin_stays_quiet_near_zero_and_warns_when_reversed() {
 }}"#
         )
     };
-    let run_scene = |text: &str| {
-        let dir = project("open\nstep 20ms\nget @nano.VIN\nget @c1.v\nexpect @nano.5V high\n");
+    let run_scene = |text: &str, expected: &str| {
+        let dir = project(&format!(
+            "open\nstep 20ms\nget @nano.VIN\nget @c1.v\nexpect @nano.5V high\n{expected}"
+        ));
         fs::write(dir.path().join("scene.jsonc"), text).unwrap();
         orbe(dir.path(), &["test", "-v"])
     };
@@ -378,24 +391,30 @@ fn a_tantalum_on_nano_vin_stays_quiet_near_zero_and_warns_when_reversed() {
         );
     };
 
-    let usb = run_scene(&scene(
+    let usb = run_scene(
+        &scene("", r#"["c1.pos", "nano.VIN"], ["c1.neg", "nano.GND"]"#),
         "",
-        r#"["c1.pos", "nano.VIN"], ["c1.neg", "nano.GND"]"#,
-    ));
+    );
     assert_eq!(usb.code, 0, "{}{}", usb.stdout, usb.stderr);
     quiet("USB only", &usb);
 
-    let held = run_scene(&scene(
-        r#", "jack": { "type": "barrel-jack-dc21", "voltage": 9 }, "d1": { "type": "diode-1n4007" }"#,
-        r#"["jack.center", "nano.GND"], ["jack.sleeve", "d1.anode"], ["d1.cathode", "nano.VIN"], ["c1.pos", "nano.VIN"], ["c1.neg", "nano.GND"]"#,
-    ));
+    let held = run_scene(
+        &scene(
+            r#", "jack": { "type": "barrel-jack-dc21", "voltage": 9 }, "d1": { "type": "diode-1n4007" }"#,
+            r#"["jack.center", "nano.GND"], ["jack.sleeve", "d1.anode"], ["d1.cathode", "nano.VIN"], ["c1.pos", "nano.VIN"], ["c1.neg", "nano.GND"]"#,
+        ),
+        "",
+    );
     assert_eq!(held.code, 0, "{}{}", held.stdout, held.stderr);
     quiet("reversed 9 V behind 1N4007", &held);
 
-    let reversed = run_scene(&scene(
-        r#", "jack": { "type": "barrel-jack-dc21", "voltage": 3 }"#,
-        r#"["jack.center", "nano.GND"], ["jack.sleeve", "nano.VIN"], ["c1.pos", "nano.VIN"], ["c1.neg", "nano.GND"]"#,
-    ));
+    let reversed = run_scene(
+        &scene(
+            r#", "jack": { "type": "barrel-jack-dc21", "voltage": 3 }"#,
+            r#"["jack.center", "nano.GND"], ["jack.sleeve", "nano.VIN"], ["c1.pos", "nano.VIN"], ["c1.neg", "nano.GND"]"#,
+        ),
+        "expect warning rating.voltage @c1.pos\nexpect warning rating.voltage @nano.VIN\n",
+    );
     assert_eq!(reversed.code, 0, "{}{}", reversed.stdout, reversed.stderr);
     let vin = labeled(&reversed.stdout, "nano.VIN");
     let cap = labeled(&reversed.stdout, "c1.v");
@@ -693,10 +712,26 @@ fn each_command_replies_in_text() {
             "  passed no diagnostics (no diagnostics; a chip warning can show up to 10ms late)"
         ]
     );
-    assert_eq!(block(11)[..2], ["13> close", "  closed at t=154ms"]);
     assert_eq!(
-        run.stdout.lines().rev().take(2).collect::<Vec<_>>(),
-        ["1 passed, 0 failed", "PASS tests/a.test (scene.jsonc)"]
+        block(11)[..2],
+        [
+            "13> close",
+            "  closed at t=154ms; this session saw no warnings"
+        ]
+    );
+    let summary: Vec<&str> = run
+        .stdout
+        .lines()
+        .skip_while(|line| !line.starts_with("PASS "))
+        .take(3)
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            "PASS tests/a.test (scene.jsonc)",
+            "1 passed, 0 failed",
+            "Build scene.jsonc: clean"
+        ]
     );
 }
 
@@ -802,7 +837,7 @@ fn each_command_replies_with_one_json_envelope() {
     );
     assert_eq!(
         close["data"],
-        serde_json::json!({ "closed": true, "at_ms": 154.0 })
+        serde_json::json!({ "closed": true, "at_ms": 154.0, "saw": "no warnings" })
     );
     assert_eq!(
         (close["state"].as_str(), Some(ps(&close["t_ms"]))),
@@ -1048,12 +1083,16 @@ fn test_paths_name_files_or_project_folders() {
         "{}",
         run.stdout
     );
-    assert!(run.stdout.ends_with("1 passed, 1 failed\n"));
+    assert!(run.stdout.contains("1 passed, 1 failed\n"));
 
     let run = orbe(dir.path(), &["test", "tests/a.test"]);
-    assert_eq!(
-        (run.code, run.stdout.as_str()),
-        (0, "PASS tests/a.test (scene.jsonc)\n1 passed, 0 failed\n")
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert!(
+        run.stdout.starts_with(
+            "PASS tests/a.test (scene.jsonc)\n1 passed, 0 failed\nBuild scene.jsonc: clean\n"
+        ),
+        "{}",
+        run.stdout
     );
 
     let run = orbe(dir.path(), &["test", "nowhere"]);
@@ -1485,14 +1524,15 @@ const BMP_READS: &str = "open\nstep 1ms\nset temperature 20\nset pressure 101325
 step --until serial contains \" Pa\" --timeout 2s\n\
 expect serial contains \"Temperature = 20.00\"\n\
 expect serial contains \"Pressure = 101325.02\"\n\
-expect diagnostics contains \"warning[chip.protocol]\"\n\
-expect diagnostics contains \"config_in_normal\"\nsnapshot\n";
+expect warning chip.protocol @mod.u\nsnapshot\n";
 
 /// Powering the 3.3 V module from the Nano's 5V pin is past Table 3. The sensor still reads,
 /// and the run warns on VDD past 4.25 V.
 #[test]
 fn a_bmp280_on_5v_still_reads_and_warns_it_is_past_the_sheet() {
-    let dir = project(BMP_READS);
+    let dir = project(&format!(
+        "{BMP_READS}expect warning rating.voltage @mod.VCC\n"
+    ));
     bmp_scene(
         dir.path(),
         "",
@@ -1514,7 +1554,7 @@ fn a_bmp280_on_5v_still_reads_and_warns_it_is_past_the_sheet() {
 /// run warns on both pins.
 #[test]
 fn a_bmp280_on_the_nano_s_5_v_i2c_lines_reads_and_warns_on_sda_and_scl() {
-    let dir = project(BMP_READS);
+    let dir = project(&format!("{BMP_READS}{I2C_LINES_WARN}"));
     bmp_scene(
         dir.path(),
         "",
@@ -1525,6 +1565,10 @@ fn a_bmp280_on_the_nano_s_5_v_i2c_lines_reads_and_warns_on_sda_and_scl() {
     assert_i2c_lines_warn(&run.stdout);
     assert!(!run.stdout.contains("] mod.VCC"), "{}", run.stdout);
 }
+
+/// The test lines that ask for the warnings on SDA and SCL.
+const I2C_LINES_WARN: &str =
+    "expect warning rating.voltage @mod.SDA\nexpect warning rating.voltage @mod.SCL\n";
 
 /// SDA and SCL past their rating, as one line for the two pins of the module.
 fn assert_i2c_lines_warn(stdout: &str) {
@@ -1546,7 +1590,7 @@ fn assert_i2c_lines_warn(stdout: &str) {
 #[test]
 fn a_bmp280_on_nano_3v3_sharing_i2c_with_5v_lcd_does_not_warn_on_vdd() {
     let dir = project(&format!(
-        "{BMP_READS}get @mod.VCC\nexpect @mod.VCC > 3.25V\nexpect @mod.VCC < 3.35V\n"
+        "{BMP_READS}get @mod.VCC\nexpect @mod.VCC > 3.25V\nexpect @mod.VCC < 3.35V\n{I2C_LINES_WARN}"
     ));
     bmp_scene(
         dir.path(),
@@ -1570,9 +1614,9 @@ fn a_bmp280_on_nano_3v3_sharing_i2c_with_5v_lcd_does_not_warn_on_vdd() {
 /// Wire waits on it. The sketch prints its banner and never a reading.
 #[test]
 fn an_unpowered_bmp280_holds_the_bus_and_the_sketch_never_reads() {
-    let dir = project(
-        "open\nstep 500ms\nexpect serial contains \"BMP280 test\"\nexpect @mod.VCC < 1.71V\nexpect @mod.SCL < 2V\nsnapshot\n",
-    );
+    let dir = project(&format!(
+        "open\nstep 500ms\nexpect serial contains \"BMP280 test\"\nexpect @mod.VCC < 1.71V\nexpect @mod.SCL < 2V\nsnapshot\n{I2C_LINES_WARN}"
+    ));
     bmp_scene(
         dir.path(),
         "",
@@ -1643,7 +1687,9 @@ fn a_bmp280_back_powered_through_oled_pullups_warns_supply_low_and_powered_stays
 
     let back_powered = setup(
         false,
-        "open\nstep 1500ms\nexpect diagnostics contains \"rating.supply_low\"\nsnapshot\n",
+        &format!(
+            "open\nstep 1500ms\nexpect warning rating.supply_low @mod\nsnapshot\n{I2C_LINES_WARN}"
+        ),
     );
     let run = orbe(back_powered.path(), &["test", "-v"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
@@ -1656,11 +1702,16 @@ fn a_bmp280_back_powered_through_oled_pullups_warns_supply_low_and_powered_stays
 
     let powered = setup(
         true,
-        "open\nstep --until serial contains \" Pa\" --timeout 3s\nexpect serial contains \"Temperature = 25.00\"\nsnapshot\n",
+        "open\nstep --until serial contains \" Pa\" --timeout 3s\nexpect serial contains \"Temperature = 25.00\"\nsnapshot\n\
+         expect warning chip.protocol @mod.u\n",
     );
     let run = orbe(powered.path(), &["test", "-v"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    assert!(!run.stdout.contains("rating.supply_low"), "{}", run.stdout);
+    assert!(
+        !run.stdout.contains("rating.supply_low] mod"),
+        "{}",
+        run.stdout
+    );
 }
 
 /// `set pressure 30000` then `set pressure 101325` before time moves drops the pending step.

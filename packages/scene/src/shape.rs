@@ -239,14 +239,18 @@ const NOT_SIMULATED: Shape = Shape::Obj(
     ],
 );
 
-const ACCEPTED_WARNING: Shape = Shape::Obj(
-    "an accepted_warnings entry",
+const ACCEPT: Shape = Shape::Obj(
+    "an accept entry",
     &[
-        ("code", Shape::Str),
+        ("warning", Shape::Str),
         ("pin", Shape::Str),
         ("why", Shape::Str),
+        ("up_to", Shape::Str),
     ],
 );
+
+/// `accept` on a part or on a scene's part.
+pub(crate) const ACCEPTS: Shape = Shape::List(&ACCEPT);
 
 const BUY: Shape = Shape::Obj(
     "a buy entry",
@@ -306,7 +310,7 @@ pub(crate) const PART: &[(&str, Shape)] = &[
     ("facts", Shape::Map(&VALUE)),
     ("view", VIEW),
     ("not_simulated", Shape::List(&NOT_SIMULATED)),
-    ("accepted_warnings", Shape::List(&ACCEPTED_WARNING)),
+    ("accept", ACCEPTS),
     ("buy", Shape::List(&BUY)),
     ("joins_only", Shape::Bool),
     ("open", Shape::List(&Shape::Str)),

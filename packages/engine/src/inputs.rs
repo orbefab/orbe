@@ -2,7 +2,7 @@ use orbe_model::{Drive, Time};
 
 use crate::active;
 use crate::device::max7219;
-use crate::diagnostic::{Diagnostic, ProtocolRule};
+use crate::diagnostic::Diagnostic;
 use crate::finite::Finite;
 use crate::name::{Name, Ref};
 use crate::netlist::{Chip, Contact, Model, NetId, Netlist, PartId};
@@ -218,7 +218,7 @@ impl Inputs {
     ///
     /// Also checks each powered `max7219`'s driven logic inputs (`DIN`, `CLK`, `LOAD`): if a
     /// driven input stays strictly inside `(VIL, VIH)` for at least
-    /// [`max7219::model::INDETERMINATE_HOLD_PS`], warns `chip.protocol` rule `input_level` once.
+    /// [`max7219::model::INDETERMINATE_HOLD_PS`], warns `chip.input_level` once.
     /// High-Z undriven pins (such as MCU GPIOs during power-on boot before `setup()` sets
     /// `pinMode(OUTPUT)`) have no DC path in `joined` and do not trigger this warning.
     pub(crate) fn sample(
@@ -288,10 +288,9 @@ impl Inputs {
                             >= max7219::model::INDETERMINATE_HOLD_PS
                         {
                             self.bands[idx].warned = true;
-                            self.found.push(Diagnostic::ChipProtocol {
+                            self.found.push(Diagnostic::ChipInputLevel {
                                 part: self.bands[idx].part.clone(),
                                 at,
-                                rule: ProtocolRule::InputLevel,
                             });
                             break;
                         }
@@ -305,7 +304,7 @@ impl Inputs {
         }
     }
 
-    /// One `chip.floating_input` per floating pin and one `chip.protocol` (`input_level`) per
+    /// One `chip.floating_input` per floating pin and one `chip.input_level` per
     /// `max7219` with a driven indeterminate input, through the last sample.
     pub(crate) fn findings(&self) -> &[Diagnostic] {
         &self.found

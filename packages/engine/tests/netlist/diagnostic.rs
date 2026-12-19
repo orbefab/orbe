@@ -158,6 +158,10 @@ fn samples() -> Vec<Diagnostic> {
             at: Time::from_ps(4_000),
             rule: ProtocolRule::PixelFormat,
         },
+        Diagnostic::ChipInputLevel {
+            part: part("m1"),
+            at: Time::from_ps(4_500),
+        },
         Diagnostic::ChipLinkMiswired {
             part: part("lcd1"),
             at: Time::from_ps(6_000),
@@ -450,6 +454,24 @@ fn is_code(code: &str) -> bool {
     tails >= 1
 }
 
+/// Every engine code has a group, and the table names no engine code twice. The scene's lint
+/// codes follow the engine's.
+#[test]
+fn every_code_has_one_group() {
+    let found: Vec<Diagnostic> = samples().into_iter().chain(other_samples()).collect();
+    for diagnostic in &found {
+        let rows = orbe_engine::diagnostic::GROUPS
+            .iter()
+            .filter(|(code, _)| *code == diagnostic.code())
+            .count();
+        assert_eq!(rows, 1, "{} needs one row in GROUPS", diagnostic.code());
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for (code, _) in orbe_engine::diagnostic::GROUPS {
+        assert!(seen.insert(code), "{code} has two rows in GROUPS");
+    }
+}
+
 #[test]
 fn codes_are_unique_and_match_the_grammar() {
     let found = samples();
@@ -568,10 +590,17 @@ fn diagnostics_doc(opening: &str) -> String {
             format!("`data` holds {}.", listed(&keys))
         };
         page.push_str(&format!(
-            "\n## {}\n\nSeverity `{severity}`. {data}\n\n{}\n",
+            "\n## {}\n\nSeverity `{severity}`. Group `{}`. {data}\n\n{}\n",
             sample.code(),
+            sample.group().as_str(),
             markdown(&doc)
         ));
+    }
+    page.push_str(
+        "\n## Each code's group\n\nThe scene reader's lint codes come last. [Groups](#groups) says what each group means.\n\n| Code | Group |\n| --- | --- |\n",
+    );
+    for (code, group) in orbe_engine::diagnostic::GROUPS {
+        page.push_str(&format!("| `{code}` | `{}` |\n", group.as_str()));
     }
     page
 }
@@ -610,6 +639,8 @@ fn refs_and_time_follow_the_variant() {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(3_000)));
         } else if code == "chip.protocol" {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(4_000)));
+        } else if code == "chip.input_level" {
+            assert_eq!(diagnostic.at(), Some(Time::from_ps(4_500)));
         } else if code == "chip.link_miswired" {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(6_000)));
         } else if code == "chip.link_unsupported" {

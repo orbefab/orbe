@@ -70,8 +70,6 @@ struct Scope<'c, 'p> {
     placed: Vec<Placed<'p>>,
     scene: Node,
     engine: &'c Netlist,
-    /// Nets left out of `net.floating`. See [`Circuit::quiet_floating`].
-    quiet: BTreeSet<String>,
     /// A part drawn in a board's hole while it is not seated: the board, the hole, the pin,
     /// and how to join that pin without claiming a hole something already holds.
     hovering: BTreeMap<String, (String, String, String, Join)>,
@@ -130,7 +128,6 @@ impl Circuit<'_> {
     pub(super) fn lint(
         &mut self,
         nets: &BTreeMap<usize, String>,
-        netlist: &super::Netlist,
         engine: &Netlist,
         out: &mut Findings,
     ) {
@@ -230,7 +227,6 @@ impl Circuit<'_> {
             placed,
             scene: tree,
             engine,
-            quiet: netlist.refs.quiet_floating.clone(),
             hovering,
             without_firmware: &self.without_firmware,
         };
@@ -244,7 +240,8 @@ impl Circuit<'_> {
         }
     }
 
-    /// Net names `net.floating` leaves out. A part lists those pins in `open`. The net of one
+    /// Net names `net.floating` leaves out, which the netlist's `open` lists. A part lists
+    /// those pins in `open`. The net of one
     /// stays out while no scene wire reaches it and every other pin on it, other than a hole,
     /// belongs to that part or a part inside it. A hole that only seats that pin, with nothing
     /// else in its strip, does not reach the net. A scene wire, another part's pin, or a wire
@@ -1183,9 +1180,6 @@ fn floating(s: &Scope, out: &mut Findings) {
             continue;
         };
         let net = net.as_str();
-        if s.quiet.contains(net) {
-            continue;
-        }
         let root = s.net_root(net).expect("the reader named every net");
         let first = (0..s.circuit.pins.len())
             .find(|&k| s.root[k] == root && !s.circuit.pins[k].hole)

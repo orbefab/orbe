@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 use std::path::Path;
 
-use orbe_engine::diagnostic::Diagnostic as EngineDiagnostic;
+use orbe_engine::diagnostic::{Diagnostic as EngineDiagnostic, Group};
 use orbe_engine::logic::Level as EngineLevel;
 use orbe_engine::name::{Name, Quantity, Ref as EngineRef};
 
@@ -26,7 +26,7 @@ use orbe_engine::{
     SupplyMark, WorldChange,
 };
 use orbe_model::{Time, Value as FieldValue};
-use orbe_scene::{Files, MapParam, RefMap, View};
+use orbe_scene::{Files, MapAccept, MapParam, RefMap, View};
 
 use crate::command::{Command, ParamSet, Step, Touch, WorldSet};
 use crate::condition::Unit;
@@ -215,10 +215,17 @@ impl Live {
     ) -> Reply {
         let result = match (command, &mut self.open) {
             (Command::Open(scene), _) => self.open(scene),
-            (Command::Close, Some(open)) => {
-                let at_ps = open.engine.now().as_ps();
+            (Command::Close, Some(_)) => {
+                let at_ps = self
+                    .open
+                    .as_ref()
+                    .map_or(0, |open| open.engine.now().as_ps());
+                let saw = self
+                    .seen(&[])
+                    .map(|seen| crate::verdict::counts(&seen.warnings))
+                    .unwrap_or_default();
                 self.open = None;
-                Ok(Data::Closed { at_ps })
+                Ok(Data::Closed { at_ps, saw })
             }
             (_, None) => Err(failed(
                 Error::new(Code::NoSession, "no session is open", "run `open` first"),
@@ -283,6 +290,53 @@ impl Live {
     /// address, with the session's time and state.
     pub fn report(&self, data: Data) -> Reply {
         self.reply(data, None)
+    }
+
+    /// What the open scene showed so far, for the build verdict, with each warning an
+    /// `expect warning` line asked for marked `expected`. `expected` holds each such line's
+    /// code and name. `None` when no scene is open.
+    pub fn seen(&self, expected: &[(String, String)]) -> Option<crate::verdict::Seen> {
+        let open = self.open.as_ref()?;
+        let found = match read_probe(&open.engine, &open.refs) {
+            Ok(probe) => open.findings(&probe),
+            Err(_) => {
+                let mut found = open.engine.diagnostics();
+                found.extend(open.engine.fault().cloned());
+                found
+            }
+        };
+        let warnings = found
+            .iter()
+            .map(|d| open.diagnostic(d))
+            .filter(|d| !d.notice())
+            .map(|mut d| {
+                if expected
+                    .iter()
+                    .any(|(code, name)| d.code == *code && bound::on_name(&d, name))
+                {
+                    d.json["expected"] = true.into();
+                }
+                d
+            })
+            .collect();
+        Some(crate::verdict::Seen {
+            scene: open.scene.clone(),
+            warnings,
+            accepts: open
+                .refs
+                .accepts
+                .iter()
+                .map(|accept| crate::verdict::Accept {
+                    warning: accept.warning.clone(),
+                    name: accept.name.clone(),
+                    why: accept.why.clone(),
+                    part: accept.part.clone(),
+                    up_to: accept.up_to.as_ref().map(|(_, text)| text.clone()),
+                })
+                .collect(),
+            inputs: open.inputs(),
+            outputs: open.outputs(),
+        })
     }
 
     /// Whether time runs between commands, since a `play`.
@@ -535,16 +589,35 @@ fn read_probe<'e>(engine: &'e Session, refs: &RefMap) -> Result<Probe<'e>, Error
 /// The reply to `fault`, the one that ended the run or one a probe met.
 fn faulted(fault: Option<&EngineDiagnostic>, refs: &RefMap) -> Error {
     let code = fault.map_or("unknown", |d| d.code());
-    let hint = if fault.is_some_and(|d| radio_without_network(refs, d)) {
+    let radio = fault.is_some_and(|d| radio_without_network(refs, d));
+    let hint = if radio {
         "the sketch started the radio and the scene has no `network`; add `network` to scene.jsonc with \"format\": 2, as `orbe skills get wifi` shows"
     } else {
         "run `snapshot` to see the diagnostics, fix the scene or firmware, then `open` again"
     };
+    if !radio && fault.map(EngineDiagnostic::group) == Some(Group::OrbeLimit) {
+        return Error::new(
+            Code::Stopped,
+            format!("the simulation stopped at {code}, which orbe cannot run"),
+            "run `snapshot` to see what orbe does not run; the build may still be right, so check that part on the bench",
+        );
+    }
     Error::new(
         Code::Faulted,
         format!("the simulation faulted with {code}"),
         hint,
     )
+}
+
+/// Whether the scene part `top` holds a chip that runs firmware, as a board does.
+fn board(refs: &RefMap, top: &str) -> bool {
+    refs.parts.iter().any(|(path, part)| {
+        (path == top || path.starts_with(&format!("{top}.")))
+            && part
+                .engine
+                .iter()
+                .any(|e| matches!(e.kind.as_str(), "atmega328p" | "esp32s3"))
+    })
 }
 
 /// Whether `d` is a sketch starting the Wi-Fi radio in a scene with no `network`.
@@ -830,6 +903,52 @@ impl Open {
         })
     }
 
+    /// Each switch and touch controller among the scene's own parts, each live param, and
+    /// each world quantity the scene declares, by the name a test drives it with.
+    fn inputs(&self) -> Vec<String> {
+        let mut inputs = Vec::new();
+        for top in &self.refs.top {
+            let part = &self.refs.parts[top];
+            if part.engine.iter().any(|e| {
+                e.kind == "switch" || crate::target::TOUCH_KINDS.contains(&e.kind.as_str())
+            }) && part.engine.len() == 1
+            {
+                inputs.push(top.clone());
+            }
+        }
+        for (path, part) in &self.refs.parts {
+            if board(&self.refs, path.split('.').next().unwrap_or(path)) {
+                continue;
+            }
+            for (name, param) in &part.params {
+                if param.live {
+                    inputs.push(format!("{path}.{name}"));
+                }
+            }
+        }
+        for (quantity, _) in self.engine.world().declared() {
+            inputs.push(format!("world.{}", quantity.name()));
+        }
+        inputs
+    }
+
+    /// Each of the scene's own parts that states a reading, in it or a part inside it, other
+    /// than a board, whose readings the parts on it show.
+    fn outputs(&self) -> Vec<String> {
+        self.refs
+            .top
+            .iter()
+            .filter(|top| !board(&self.refs, top))
+            .filter(|top| {
+                self.refs.parts.iter().any(|(path, part)| {
+                    (path == *top || path.starts_with(&format!("{top}.")))
+                        && !part.readings.is_empty()
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
     /// The engine's diagnostics, the fault, and each rating through the probe. A rating the
     /// engine found on an accepted step is the probe's copy, so the time it is still over runs
     /// to now, not to the last accepted step. A rating over now is the probe's too.
@@ -845,19 +964,6 @@ impl Open {
         });
         found.extend(over);
         found.extend(self.engine.fault().cloned());
-        found.retain(|diagnostic| match diagnostic {
-            EngineDiagnostic::NetFloating {
-                net: EngineRef::Net(name),
-            } => !self.refs.quiet_floating.contains(name.as_str()),
-            other => {
-                let refs = other.refs();
-                !(refs.len() == 1
-                    && self
-                        .refs
-                        .quiet_warnings
-                        .contains(&(other.code().to_string(), refs[0].to_string())))
-            }
-        });
         orbe_engine::run_folder::sort_diagnostics(&mut found);
         found
     }
@@ -875,6 +981,17 @@ impl Open {
     fn diagnostic(&self, d: &EngineDiagnostic) -> Diagnostic {
         let names = &self.pin_names;
         let mut diagnostic = Diagnostic::named(d, &|r| scene_name(names, r));
+        if let Some(accept) = self.accept_of(d, &diagnostic) {
+            let mut by = serde_json::json!({
+                "by": if accept.part.is_some() { "part" } else { "scene" },
+                "name": accept.name,
+                "why": accept.why,
+            });
+            if let Some(part) = &accept.part {
+                by["part"] = part.clone().into();
+            }
+            diagnostic.json["accepted"] = by;
+        }
         if radio_without_network(&self.refs, d)
             && let Some(message) = diagnostic.json["message"].as_str()
         {
@@ -886,6 +1003,22 @@ impl Open {
                 .into();
         }
         diagnostic
+    }
+
+    /// The `accept` entry that covers `d`: one with its code and one of its refs, whose
+    /// `up_to`, when it has one, bounds the peak. A notice of a warning to come is covered
+    /// as the warning would be.
+    fn accept_of(&self, d: &EngineDiagnostic, named: &Diagnostic) -> Option<&MapAccept> {
+        let refs: Vec<String> = d.refs().iter().map(ToString::to_string).collect();
+        self.refs.accepts.iter().find(|accept| {
+            accept.warning == d.code()
+                && refs.iter().any(|r| accept.refs.contains(r))
+                && accept.up_to.as_ref().is_none_or(|(most, _)| {
+                    named.json["data"]["peak"]
+                        .as_f64()
+                        .is_some_and(|peak| peak.abs() <= *most)
+                })
+        })
     }
 
     fn declare(&mut self, planned: &[(Command, Duration)]) {

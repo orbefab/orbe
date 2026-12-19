@@ -11,6 +11,7 @@ use crate::command::{Command, Step};
 use crate::duration::Duration as Simulated;
 use crate::live::{Live, StepTimeoutHint, TEST_STEP_BUDGET};
 use crate::reply::{Code, Data, Error, Reply};
+use crate::verdict::{Exercised, Seen};
 
 /// Progress of a running `step` line inside a test file.
 #[derive(Clone, Copy, Debug)]
@@ -50,11 +51,53 @@ pub struct Report {
     pub lines: Vec<Line>,
     /// Why the file as a whole did not run, such as a file with no commands.
     pub refused: Option<Reply>,
+    /// What each scene it opened showed, read as it closed or as the test ended.
+    pub seen: Vec<Seen>,
+    /// What its lines drove and read.
+    pub exercised: Exercised,
 }
 
 impl Report {
+    /// No line failed, and no scene showed a build problem that nothing accepted or expected.
     pub fn passed(&self) -> bool {
-        self.refused.is_none() && self.failure().is_none()
+        self.refused.is_none() && self.failure().is_none() && self.problems().is_empty()
+    }
+
+    /// Each build problem its scenes showed that no `accept` covers and no `expect warning`
+    /// line asked for, one per code and name. A failed line's own reply already prints its
+    /// fault, so a fault is left out.
+    pub fn problems(&self) -> Vec<&crate::reply::Diagnostic> {
+        let fault = self.failure().is_some_and(|line| {
+            line.reply
+                .error
+                .as_ref()
+                .is_some_and(|e| e.code == Code::Faulted || e.code == Code::Stopped)
+        });
+        let mut shown: Vec<(&str, String)> = Vec::new();
+        let mut out = Vec::new();
+        for d in self.seen.iter().flat_map(|seen| &seen.warnings) {
+            if crate::verdict::kind(d) != crate::verdict::Kind::Problem
+                || (fault && d.json["severity"] == "error")
+            {
+                continue;
+            }
+            let key = (d.code.as_str(), d.json["refs"].to_string());
+            if !shown.contains(&key) {
+                shown.push(key);
+                out.push(d);
+            }
+        }
+        out
+    }
+
+    /// The run ended at something orbe does not run, so it says nothing of the build past it.
+    pub fn stopped(&self) -> bool {
+        self.failure().is_some_and(|line| {
+            line.reply
+                .error
+                .as_ref()
+                .is_some_and(|error| error.code == Code::Stopped)
+        })
     }
 
     /// The scene the test last opened, when it opened one.
@@ -94,10 +137,15 @@ impl Report {
     /// `orbe check`'s exit codes: 0 when it passed, 1 for a failed check or any other refusal
     /// at run time, 2 for a malformed line or file, 3 for an io error.
     pub fn exit(&self) -> u8 {
-        self.refused
+        match self
+            .refused
             .as_ref()
             .or_else(|| self.failure().map(|line| &line.reply))
-            .map_or(0, Reply::exit)
+        {
+            Some(reply) => reply.exit(),
+            None if self.problems().is_empty() => 0,
+            None => crate::EXIT_FAILED,
+        }
     }
 }
 
@@ -122,6 +170,9 @@ pub fn run_with(
     let mut scenes = Vec::new();
     let mut lines = Vec::new();
     let mut checked = false;
+    let mut seen = Vec::new();
+    let mut exercised = Exercised::default();
+    let mut expected: Vec<(String, String)> = Vec::new();
     let parsed: Vec<_> = text
         .lines()
         .map(|line| Command::parse(line, root).and_then(|c| own_scene(&files, c, root)))
@@ -140,6 +191,11 @@ pub fn run_with(
                 if matches!(command, Command::Expect(_)) {
                     checked = true;
                 }
+                if matches!(command, Command::Open(_) | Command::Close) {
+                    seen.extend(live.seen(&expected));
+                    expected.clear();
+                }
+                exercise(&mut exercised, &command);
                 let stepping = matches!(command, Command::Step(_));
                 let before_ps = lines.last().map_or(0, |line: &Line| line.reply.t_ps);
                 if stepping {
@@ -187,6 +243,12 @@ pub fn run_with(
             scenes.push(scene.clone());
         }
         let ok = reply.ok();
+        if ok
+            && let Ok(Some(Command::Expect(crate::condition::Condition::Warning(code, r)))) =
+                &parsed[index]
+        {
+            expected.push((code.clone(), r.path()));
+        }
         let fixes_time = matches!(
             parsed[index],
             Ok(Some(Command::Open(_) | Command::Step(Step::Until { .. })))
@@ -203,6 +265,7 @@ pub fn run_with(
             break;
         }
     }
+    seen.extend(live.seen(&expected));
     let refused = if lines.is_empty() {
         Some(live.refuse(Error::new(
             Code::Usage,
@@ -226,6 +289,34 @@ pub fn run_with(
         scenes,
         lines,
         refused,
+        seen,
+        exercised,
+    }
+}
+
+/// Notes what `command` drives or reads, by scene name.
+fn exercise(exercised: &mut Exercised, command: &Command) {
+    let read =
+        |condition: &crate::condition::Condition| condition.target().map(|r| r.top().to_string());
+    match command {
+        Command::Press(r) | Command::Release(r) => {
+            exercised.driven.insert(r.top().to_string());
+        }
+        Command::Touch(touch) => {
+            exercised.driven.insert(touch.target.top().to_string());
+        }
+        Command::SetParam(set) => {
+            exercised.driven.insert(set.target.path());
+        }
+        Command::Set(set) => {
+            exercised
+                .driven
+                .insert(format!("world.{}", set.quantity.name()));
+        }
+        Command::Expect(condition) | Command::Step(Step::Until { condition, .. }) => {
+            exercised.read.extend(read(condition));
+        }
+        _ => {}
     }
 }
 

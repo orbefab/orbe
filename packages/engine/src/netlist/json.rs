@@ -55,6 +55,9 @@ struct WireNetlist {
     /// Optional: a netlist without it builds no air.
     #[serde(default)]
     network: Option<super::network::WireNetwork>,
+    /// Optional: nets a part's design leaves open, which `net.floating` leaves out.
+    #[serde(default)]
+    open: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -279,6 +282,20 @@ fn resolve(wire: WireNetlist, blobs: &Blobs) -> Result<Netlist, Vec<Diagnostic>>
         .collect();
 
     let analysis = resolve_analysis(&wire.analysis, &mut out);
+    let mut open = BTreeSet::new();
+    for name in &wire.open {
+        match net_ids.get(name) {
+            Some(&id) => {
+                open.insert(id);
+            }
+            None => out.push(Diagnostic::NetlistUnknownNet {
+                pin: Ref::Net(
+                    Name::new(name).unwrap_or_else(|_| Name::new("open").expect("a valid name")),
+                ),
+                net: name.clone(),
+            }),
+        }
+    }
     let world = crate::world::json::resolve_world(wire.world, &mut out);
     let shared = Shared {
         seed: wire.seed,
@@ -304,6 +321,7 @@ fn resolve(wire: WireNetlist, blobs: &Blobs) -> Result<Netlist, Vec<Diagnostic>>
         seed: wire.seed,
         analysis: analysis.expect("an analysis without diagnostics resolved"),
         nets,
+        open,
         parts,
         world,
         link: wire

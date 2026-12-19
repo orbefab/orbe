@@ -58,7 +58,7 @@ pub const RETENTION_VCC_V: f64 = 2.0;
 pub const RELEASE_VCC_V: f64 = 1.8;
 
 /// How long a logic input must sit between `VIL` and `VIH` while powered before warning
-/// `chip.protocol` rule `input_level`: 500 ns is well past normal CMOS and BSS138 level-shifter
+/// `chip.input_level`: 500 ns is well past normal CMOS and BSS138 level-shifter
 /// edge transitions while catching 3.3 V logic pulses and held indeterminate inputs.
 pub const INDETERMINATE_HOLD_PS: u64 = 500_000;
 

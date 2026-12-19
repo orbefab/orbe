@@ -213,7 +213,7 @@ fn filled() -> TempDir {
     let full = format!("{}\n", "#".repeat(128)).repeat(64);
     // The sketch starts 66 ms after power-on and sends its last page before 130 ms.
     let test = "open\nstep 130ms\nexpect @oled.screen shows tests/full.screen\n\
-                expect no diagnostics\nclose\n";
+                expect no diagnostics\nexpect warning net.floating @mcu\nclose\n";
     project(&[
         ("scene.jsonc", FILLED.as_bytes()),
         ("supply/part.jsonc", SUPPLY.as_bytes()),

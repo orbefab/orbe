@@ -71,7 +71,9 @@ fn check_and_lint_warn_and_pass() {
 /// `net.floating`.
 #[test]
 fn an_unpowered_nano_runs_to_its_end_with_the_warning() {
-    let dir = unpowered("open\nstep 10ms\nexpect @led1 off\nexpect no diagnostics\n");
+    let dir = unpowered(
+        "open\nstep 10ms\nexpect @led1 off\nexpect no diagnostics\nexpect warning scene.no_supply @nano\n",
+    );
     let run = orbe(dir.path(), &["test", "--json", "-v"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     let test = &run.json()["data"]["tests"][0];
@@ -248,6 +250,9 @@ expect @u2.VCC < 0.01V
 expect @u2.AVCC < 0.01V
 expect @u2.PC6 < 0.01V
 expect no diagnostics
+expect warning scene.no_supply @u2
+expect warning net.floating @u1
+expect warning net.floating @u2
 ";
 
     let dir = two_chip_project(false, main_test);
@@ -383,6 +388,8 @@ get @r_led.a
 get @led_bat.anode
 expect @led_bat lit
 expect no diagnostics
+expect warning net.floating @u1
+expect warning net.floating @u2
 ";
     let powered = two_chip_project(true, powered_test);
 

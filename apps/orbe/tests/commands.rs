@@ -192,7 +192,7 @@ fn the_arduino_compile_command_writes_the_firmware_the_scene_names() {
         .ok();
     let run = runtime.orbe(dir, &["test"]).ok();
     assert!(
-        run.stdout.ends_with("1 passed, 0 failed\n"),
+        run.stdout.contains("1 passed, 0 failed\n"),
         "{}",
         run.stdout
     );
@@ -258,7 +258,7 @@ fn the_block_compile_commands_write_the_hex_the_scene_names() {
     let run = runtime.orbe(dir, &["test"]).ok();
     assert!(
         run.stdout.contains("PASS tests/fade.test (scene.jsonc)\n")
-            && run.stdout.ends_with("1 passed, 0 failed\n"),
+            && run.stdout.contains("1 passed, 0 failed\n"),
         "{}",
         run.stdout
     );
@@ -1245,7 +1245,7 @@ fn orbe_test_leaves_an_open_session_alone_and_none_to_close() {
     );
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
-        run.stdout.ends_with("1 passed, 0 failed\n"),
+        run.stdout.contains("1 passed, 0 failed\n"),
         "{}",
         run.stdout
     );

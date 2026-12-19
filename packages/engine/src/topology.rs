@@ -8,7 +8,7 @@ use crate::mna::{Layout, Node};
 use crate::name::Ref;
 
 /// A `net.floating` warning for each net with no DC path to ground, found from the netlist
-/// alone, before any solve.
+/// alone, before any solve. A net the netlist's `open` lists is left out.
 pub fn floating_nets(netlist: &Netlist) -> Vec<Diagnostic> {
     let count = netlist.nets().len();
     let mut parent: Vec<usize> = (0..count).collect();
@@ -21,7 +21,7 @@ pub fn floating_nets(netlist: &Netlist) -> Vec<Diagnostic> {
     let ground = find(&mut parent, 0);
     let mut out = Vec::new();
     for (id, name) in netlist.nets() {
-        if find(&mut parent, id.index()) != ground {
+        if find(&mut parent, id.index()) != ground && !netlist.is_open(id) {
             out.push(Diagnostic::NetFloating {
                 net: Ref::Net(name.clone()),
             });

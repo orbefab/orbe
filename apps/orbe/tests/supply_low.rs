@@ -1,6 +1,6 @@
 //! End-to-end `orbe` CLI tests for `rating.supply_low`: normal power cycles vs sags,
 //! clock-dependent ATmega328P minimum, ATmega328P reset current at t=0, SK6812 3.7 V minimum,
-//! and composite part `accepted_warnings`.
+//! and a composite part's `accept`.
 
 mod live;
 #[path = "registry_env.rs"]
@@ -482,7 +482,7 @@ fn sags_incomplete_turn_on_and_ending_in_low_band_warn() {
         .unwrap();
         fs::write(
             dir.path().join("tests/run.test"),
-            "open\nstep 30ms\nsnapshot\nexpect diagnostics contains \"rating.supply_low\"\n",
+            "open\nstep 30ms\nsnapshot\nexpect warning rating.supply_low @u\n",
         )
         .unwrap();
         let run = orbe(dir.path(), &["test", "-v"]);
@@ -529,7 +529,7 @@ fn sags_incomplete_turn_on_and_ending_in_low_band_warn() {
         .unwrap();
         fs::write(
             dir.path().join("tests/run.test"),
-            "open\nstep 10ms\nsnapshot\nexpect diagnostics contains \"rating.supply_low\"\n",
+            "open\nstep 10ms\nsnapshot\nexpect warning rating.supply_low @u\n",
         )
         .unwrap();
         let run = orbe(dir.path(), &["test", "-v"]);
@@ -562,7 +562,7 @@ fn sags_incomplete_turn_on_and_ending_in_low_band_warn() {
         .unwrap();
         fs::write(
             dir.path().join("tests/run.test"),
-            "open\nstep 10ms\nsnapshot\nexpect diagnostics contains \"rating.supply_low\"\n",
+            "open\nstep 10ms\nsnapshot\nexpect warning rating.supply_low @u\n",
         )
         .unwrap();
         let run = orbe(dir.path(), &["test", "-v"]);
@@ -586,11 +586,16 @@ fn atmega328p_minimum_follows_clock_frequency_and_stock_boards_stay_silent() {
             "wires": [["psu.pos", "u.VCC"], ["psu.pos", "u.AVCC"], ["psu.neg", "u.GND"]],
             "ground": "u.GND"
         }),
-        "open\nstep 2ms\nsnapshot\nexpect diagnostics contains \"below its 3.78 V minimum at 16 MHz\"\n",
+        "open\nstep 2ms\nsnapshot\nexpect warning rating.supply_low @u\nexpect warning net.floating @u\n",
         true,
     );
     let run = orbe(avr_3v3.path(), &["test", "-v"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.contains("below its 3.78 V minimum at 16 MHz"),
+        "{}",
+        run.stdout
+    );
 
     // Bare ATmega328P at 3.78 V stays silent on rating.supply_low.
     let avr_3v78 = setup_project(
@@ -603,7 +608,7 @@ fn atmega328p_minimum_follows_clock_frequency_and_stock_boards_stay_silent() {
             "wires": [["psu.pos", "u.VCC"], ["psu.pos", "u.AVCC"], ["psu.neg", "u.GND"]],
             "ground": "u.GND"
         }),
-        "open\nstep 2ms\nsnapshot\nexpect @u.VCC > 3.7V\n",
+        "open\nstep 2ms\nsnapshot\nexpect @u.VCC > 3.7V\nexpect warning net.floating @u\n",
         true,
     );
     let run = orbe(avr_3v78.path(), &["test", "-v"]);
@@ -621,11 +626,16 @@ fn atmega328p_minimum_follows_clock_frequency_and_stock_boards_stay_silent() {
             "wires": [["psu.neg", "nano.GND"], ["psu.pos", "nano.5V"]],
             "ground": "nano.GND"
         }),
-        "open\nstep 2ms\nsnapshot\nexpect diagnostics contains \"below its 3.78 V minimum at 16 MHz\"\n",
+        "open\nstep 2ms\nsnapshot\nexpect warning rating.supply_low @nano\n",
         true,
     );
     let run = orbe(nano_3v3.path(), &["test", "-v"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.contains("below its 3.78 V minimum at 16 MHz"),
+        "{}",
+        run.stdout
+    );
     assert!(
         run.stdout.contains("warning[rating.supply_low]"),
         "{}",
@@ -677,11 +687,12 @@ fn atmega328p_operating_point_uses_reset_current() {
             ],
             "ground": "u.GND"
         }),
-        "open\nget @u.VCC\nexpect @u.VCC > 3.5V\nexpect @u.VCC < 3.65V\nstep 1us\nget @u.VCC\nexpect @u.VCC > 3.5V\nsnapshot\nstep 200ms\nget @u.VCC\nexpect @u.VCC > 3.5V\nsnapshot\nexpect diagnostics contains \"drops to 3.57 V\"\n",
+        "open\nget @u.VCC\nexpect @u.VCC > 3.5V\nexpect @u.VCC < 3.65V\nstep 1us\nget @u.VCC\nexpect @u.VCC > 3.5V\nsnapshot\nstep 200ms\nget @u.VCC\nexpect @u.VCC > 3.5V\nsnapshot\nexpect warning rating.supply_low @u\nexpect warning net.floating @u\n",
         true,
     );
     let run = orbe(dir.path(), &["test", "-v"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(run.stdout.contains("drops to 3.57 V"), "{}", run.stdout);
     let v0 = pin_volts(&run.stdout, "u.VCC");
     assert!((v0 - 3.566).abs() < 0.05, "t=0 u.VCC={v0}\n{}", run.stdout);
     let supply_warnings: Vec<_> = run
@@ -755,11 +766,16 @@ fn sk6812_warns_below_3v7_and_devkitc_accepts_only_its_onboard_led() {
             "wires": [["psu.pos", "led.VDD"], ["psu.neg", "led.GND"], ["led.DIN", "led.GND"]],
             "ground": "led.GND"
         }),
-        "open\nstep 20ms\nexpect diagnostics contains \"below its 3.7 V minimum\"\n",
+        "open\nstep 20ms\nexpect warning rating.supply_low @led\n",
         false,
     );
     let run = orbe(sk_3v5.path(), &["test", "-v"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.contains("below its 3.7 V minimum"),
+        "{}",
+        run.stdout
+    );
 
     let sk_3v7 = setup_project(
         json!({
@@ -811,11 +827,16 @@ fn sk6812_warns_below_3v7_and_devkitc_accepts_only_its_onboard_led() {
     .unwrap();
     fs::write(
         devkit.path().join("tests/button.test"),
-        "open\nstep 20ms\nsnapshot\nexpect diagnostics contains \"ext.VDD supply drops\"\n",
+        "open\nstep 20ms\nsnapshot\nexpect warning rating.supply_low @ext\n",
     )
     .unwrap();
     let run = orbe(devkit.path(), &["test", "-v"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.contains("ext.VDD supply drops"),
+        "{}",
+        run.stdout
+    );
     assert!(
         run.stdout.contains("below its 3.7 V minimum"),
         "{}",
@@ -890,11 +911,12 @@ fn supply_low_tracks_most_recent_held_level_exact_duration_and_step_snapshot_par
         .unwrap();
         fs::write(
             dir.path().join("tests/run.test"),
-            "open\nstep 5ms\nget @u.VDD\nsnapshot\nstep 45ms\nget @u.VDD\nsnapshot\nstep 250ms\nget @u.VDD\nsnapshot\nexpect diagnostics contains \"drops to 1.03 V\"\n",
+            "open\nstep 5ms\nget @u.VDD\nsnapshot\nstep 45ms\nget @u.VDD\nsnapshot\nstep 250ms\nget @u.VDD\nsnapshot\nexpect warning rating.supply_low @u\n",
         )
         .unwrap();
         let run = orbe(dir.path(), &["test", "-v", "--json"]);
         assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert!(run.stdout.contains("drops to 1.03 V"), "{}", run.stdout);
         let doc: Value = serde_json::from_str(&run.stdout).unwrap();
         let replies = doc["data"]["tests"][0]["replies"].as_array().unwrap();
         let mut snaps = replies.iter().filter(|r| r["command"] == "snapshot");
@@ -947,11 +969,12 @@ fn supply_low_tracks_most_recent_held_level_exact_duration_and_step_snapshot_par
         .unwrap();
         fs::write(
             dir.path().join("tests/run.test"),
-            "open\nstep 7ms\nsnapshot\nstep 5ms\nsnapshot\nstep 5ms\nsnapshot\nstep 5ms\nsnapshot\nexpect diagnostics contains \"drops to 2 V\"\n",
+            "open\nstep 7ms\nsnapshot\nstep 5ms\nsnapshot\nstep 5ms\nsnapshot\nstep 5ms\nsnapshot\nexpect warning rating.supply_low @u\n",
         )
         .unwrap();
         let run = orbe(dir.path(), &["test", "-v", "--json"]);
         assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert!(run.stdout.contains("drops to 2 V"), "{}", run.stdout);
         let doc: Value = serde_json::from_str(&run.stdout).unwrap();
         let replies = doc["data"]["tests"][0]["replies"].as_array().unwrap();
         let snaps: Vec<_> = replies
@@ -1036,7 +1059,7 @@ fn supply_low_tracks_most_recent_held_level_exact_duration_and_step_snapshot_par
         fs::write(
             dir.path().join("tests/run.test"),
             format!(
-                "open\nstep 500us\n{second}\nsnapshot\nexpect diagnostics contains \"rating.supply_low\"\n{tail}"
+                "open\nstep 500us\n{second}\nsnapshot\nexpect warning rating.supply_low @u\n{tail}"
             ),
         )
         .unwrap();
@@ -1106,11 +1129,12 @@ fn supply_low_tracks_most_recent_held_level_exact_duration_and_step_snapshot_par
         .unwrap();
         fs::write(
             dir.path().join("tests/run.test"),
-            "open\nsnapshot\nstep 4ms\nsnapshot\nstep 6ms\nsnapshot\nexpect diagnostics contains \"for 10ms\"\n",
+            "open\nsnapshot\nstep 4ms\nsnapshot\nstep 6ms\nsnapshot\nexpect warning rating.supply_low @u\n",
         )
         .unwrap();
         let run = orbe(dir.path(), &["test", "-v", "--json"]);
         assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert!(run.stdout.contains("for 10ms"), "{}", run.stdout);
         let doc: Value = serde_json::from_str(&run.stdout).unwrap();
         let replies = doc["data"]["tests"][0]["replies"].as_array().unwrap();
         let snaps: Vec<_> = replies
@@ -1196,11 +1220,12 @@ fn open_supply_low_episodes_report_on_step_and_pause() {
         .unwrap();
         fs::write(
             dir.path().join("tests/run.test"),
-            "open\nstep 7ms\nsnapshot\nstep 5ms\nsnapshot\nstep 5ms\nsnapshot\nstep 5ms\nsnapshot\nstep 5ms\nsnapshot\nexpect diagnostics contains \"drops to 2 V\"\n",
+            "open\nstep 7ms\nsnapshot\nstep 5ms\nsnapshot\nstep 5ms\nsnapshot\nstep 5ms\nsnapshot\nstep 5ms\nsnapshot\nexpect warning rating.supply_low @u\n",
         )
         .unwrap();
         let run = orbe(dir.path(), &["test", "-v", "--json"]);
         assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert!(run.stdout.contains("drops to 2 V"), "{}", run.stdout);
         let doc: Value = serde_json::from_str(&run.stdout).unwrap();
         let replies = doc["data"]["tests"][0]["replies"].as_array().unwrap();
         let steps: Vec<_> = replies
@@ -1264,11 +1289,12 @@ fn open_supply_low_episodes_report_on_step_and_pause() {
         .unwrap();
         fs::write(
             dir.path().join("tests/run.test"),
-            "open\nstep 5ms\nsnapshot\nstep 5ms\nsnapshot\nexpect diagnostics contains \"for 6ms\"\n",
+            "open\nstep 5ms\nsnapshot\nstep 5ms\nsnapshot\nexpect warning rating.supply_low @u\n",
         )
         .unwrap();
         let run = orbe(dir.path(), &["test", "-v", "--json"]);
         assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert!(run.stdout.contains("for 6ms"), "{}", run.stdout);
         let doc: Value = serde_json::from_str(&run.stdout).unwrap();
         let replies = doc["data"]["tests"][0]["replies"].as_array().unwrap();
         let steps: Vec<_> = replies
@@ -1317,11 +1343,12 @@ fn open_supply_low_episodes_report_on_step_and_pause() {
         .unwrap();
         fs::write(
             dir.path().join("tests/run.test"),
-            "open\nstep 4ms\nsnapshot\nstep 6ms\nsnapshot\nexpect diagnostics contains \"for 10ms\"\n",
+            "open\nstep 4ms\nsnapshot\nstep 6ms\nsnapshot\nexpect warning rating.supply_low @u\n",
         )
         .unwrap();
         let run = orbe(dir.path(), &["test", "-v", "--json"]);
         assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert!(run.stdout.contains("for 10ms"), "{}", run.stdout);
         let doc: Value = serde_json::from_str(&run.stdout).unwrap();
         let replies = doc["data"]["tests"][0]["replies"].as_array().unwrap();
         assert_eq!(supply_in_diags(&replies[0]["reply"]).len(), 1);

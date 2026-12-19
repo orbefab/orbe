@@ -21,6 +21,128 @@ pub enum Severity {
     Warning,
 }
 
+/// Who can act on a finding, which decides how a test and a build verdict judge it. Every code
+/// has one group, in [`GROUPS`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Group {
+    /// The scene or the firmware can fix it. It fails a test unless the scene accepts it or the
+    /// test expects it.
+    BuildProblem,
+    /// A reading outside the part's guaranteed range and inside its absolute maximum. It passes,
+    /// and the verdict lists it to check on the bench.
+    Margin,
+    /// Something orbe does not model or support. It never fails a test, and the verdict reads
+    /// not fully checked. A run it ends reads `STOPPED (orbe cannot run this)`.
+    OrbeLimit,
+    /// The solver could not go on. It stops the run, and the test fails.
+    Solver,
+    /// The netlist is not one this engine runs, so the run never starts.
+    Input,
+    /// A layout rule only `orbe lint` reports. No verdict reads it.
+    Lint,
+}
+
+impl Group {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Group::BuildProblem => "build_problem",
+            Group::Margin => "margin",
+            Group::OrbeLimit => "orbe_limit",
+            Group::Solver => "solver",
+            Group::Input => "input",
+            Group::Lint => "lint",
+        }
+    }
+
+    /// The group of `code`, an engine code or one of the scene's lint codes. `None` for a code
+    /// no table here names.
+    pub fn of(code: &str) -> Option<Group> {
+        GROUPS
+            .iter()
+            .find(|(c, _)| *c == code)
+            .map(|(_, group)| *group)
+    }
+}
+
+/// Each code with its group: the engine's codes, then the scene's lint codes, which the scene
+/// reader reports and which share this list. A test holds every engine code to a row.
+pub const GROUPS: &[(&str, Group)] = &[
+    ("netlist.syntax", Group::Input),
+    ("netlist.version", Group::Input),
+    ("netlist.name", Group::Input),
+    ("netlist.duplicate", Group::Input),
+    ("netlist.unknown_net", Group::Input),
+    ("netlist.pins", Group::Input),
+    ("netlist.unit", Group::Input),
+    ("netlist.value", Group::Input),
+    ("netlist.firmware", Group::Input),
+    ("netlist.blob", Group::Input),
+    ("netlist.same_net", Group::Input),
+    ("netlist.ground", Group::Input),
+    ("netlist.analysis", Group::Input),
+    ("netlist.schedule", Group::Input),
+    ("netlist.world", Group::Input),
+    ("netlist.waveform", Group::Input),
+    ("net.floating", Group::BuildProblem),
+    ("scene.no_supply", Group::BuildProblem),
+    ("net.short", Group::BuildProblem),
+    ("solver.singular", Group::Solver),
+    ("solver.nonfinite", Group::Solver),
+    ("solver.too_large", Group::Solver),
+    ("solver.step_limit", Group::Solver),
+    ("solver.step_work", Group::Solver),
+    ("solver.convergence", Group::Solver),
+    ("chip.unsettled", Group::BuildProblem),
+    ("chip.supply_cycling", Group::BuildProblem),
+    ("chip.protocol", Group::BuildProblem),
+    ("chip.input_level", Group::Margin),
+    ("chip.link_miswired", Group::BuildProblem),
+    ("chip.link_unsupported", Group::OrbeLimit),
+    ("chip.link_levels", Group::BuildProblem),
+    ("chip.floating_input", Group::BuildProblem),
+    ("chip.unsupported_instruction", Group::OrbeLimit),
+    ("chip.unmapped_fetch", Group::OrbeLimit),
+    ("chip.halted", Group::BuildProblem),
+    ("chip.unsupported_setting", Group::OrbeLimit),
+    ("chip.watchdog", Group::BuildProblem),
+    ("chip.efuse_program", Group::OrbeLimit),
+    ("chip.flash_command", Group::OrbeLimit),
+    ("chip.unsupported_clock", Group::OrbeLimit),
+    ("chip.restart", Group::BuildProblem),
+    ("chip.stack_overflow", Group::BuildProblem),
+    ("chip.fault_restart", Group::BuildProblem),
+    ("chip.power_on_restart", Group::BuildProblem),
+    ("chip.unmapped_load", Group::OrbeLimit),
+    ("chip.psram_past_end", Group::OrbeLimit),
+    ("chip.unmodeled_register", Group::OrbeLimit),
+    ("trace.too_large", Group::OrbeLimit),
+    ("trace.row_interpolated", Group::OrbeLimit),
+    ("rating.current", Group::BuildProblem),
+    ("rating.power", Group::BuildProblem),
+    ("rating.voltage", Group::BuildProblem),
+    ("rating.supply_low", Group::Margin),
+    ("regulator.current_limit", Group::BuildProblem),
+    ("rating.temperature", Group::BuildProblem),
+    ("mosfet.body_diode", Group::OrbeLimit),
+    ("network.http", Group::BuildProblem),
+    ("network.tls", Group::BuildProblem),
+    ("network.dns", Group::BuildProblem),
+    ("network.join", Group::BuildProblem),
+    ("network.unreachable", Group::BuildProblem),
+    ("scene.shorted", Group::BuildProblem),
+    ("scene.led_no_resistor", Group::BuildProblem),
+    ("scene.no_model", Group::OrbeLimit),
+    ("scene.unplaced", Group::Lint),
+    ("scene.unconnected", Group::Lint),
+    ("scene.covered_hole", Group::Lint),
+    ("scene.overlap", Group::Lint),
+    ("scene.keepout", Group::Lint),
+    ("scene.fit", Group::Lint),
+    ("scene.fit_unchecked", Group::Lint),
+    ("scene.moving_wire", Group::Lint),
+];
+
 /// Which numeric rule a netlist value broke. It serializes as its snake_case name alone, so
 /// [`ValueRule::Range`] is `"range"` whatever its bounds.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -331,9 +453,6 @@ pub enum ProtocolRule {
     /// An HD44780 command or data write arrived after its internal reset's busy time and before
     /// its power-on reset wait elapsed (15 ms after VCC reaches 4.5 V), and ran.
     InitWait,
-    /// A digital input sat between its guaranteed `VIL` and `VIH` thresholds longer than a normal
-    /// edge transition, where the datasheet does not guarantee the logic level.
-    InputLevel,
     /// An HD44780 `E` rose sooner after the last rise than the enable cycle time, tcycE.
     EnableCycle,
     /// An HD44780 `E` pulse was shorter than the enable pulse width, PWEH.
@@ -388,7 +507,7 @@ pub enum ProtocolRule {
 }
 
 impl ProtocolRule {
-    pub(crate) const ALL: [ProtocolRule; 34] = [
+    pub(crate) const ALL: [ProtocolRule; 33] = [
         ProtocolRule::Command,
         ProtocolRule::PixelFormat,
         ProtocolRule::SdaWhileSclHigh,
@@ -404,7 +523,6 @@ impl ProtocolRule {
         ProtocolRule::BusWidth,
         ProtocolRule::Font,
         ProtocolRule::InitWait,
-        ProtocolRule::InputLevel,
         ProtocolRule::EnableCycle,
         ProtocolRule::EnableWidth,
         ProtocolRule::Setup,
@@ -448,7 +566,6 @@ impl ProtocolRule {
             "bus_width" => Some(ProtocolRule::BusWidth),
             "font" => Some(ProtocolRule::Font),
             "init_wait" => Some(ProtocolRule::InitWait),
-            "input_level" => Some(ProtocolRule::InputLevel),
             "enable_cycle" => Some(ProtocolRule::EnableCycle),
             "enable_width" => Some(ProtocolRule::EnableWidth),
             "setup" => Some(ProtocolRule::Setup),
@@ -1062,13 +1179,22 @@ pub enum Diagnostic {
     /// | `init_busy` | An `hd44780_i2c` or `hd44780` received a command or data write inside its HD44780U internal reset's busy time, 10 ms after `VCC` reaches 4.5 V (ADE-207-272 p. 23), or the whole 40 ms wait after `VCC` reaches 2.7 V below it (Figs. 23–24). The controller drops the write, and the message says so. Its time is the first such `E` falling edge. |
     /// | `init_wait` | An `hd44780_i2c` or `hd44780` received a command or data write after its internal reset's busy time and before its power-on reset wait elapsed, 15 ms after `VCC` reaches 4.5 V (Figs. 23–24). The controller runs the write, and the message says it ran early. Its time is the first such `E` falling edge. |
     /// | `low_supply` | An `hd44780` started a bus cycle, an `E` rise, with `V(VDD) - V(VSS)` under its `operating_voltage`, the module's minimum operating supply, and at or above the controller's 2.7 V. The cycle still runs as the controller runs at that supply. Its time is the first such rise. |
-    /// | `input_level` | A `max7219` driven logic input (`DIN`, `CLK`, or `LOAD`) stayed between its `VIL` (0.8 V) and `VIH` (3.5 V) thresholds longer than a normal edge transition (500 ns) while powered, where the datasheet does not guarantee the logic level (for example, 3.3 V logic driving a 5 V MAX7219 without a level shifter). Undriven high-Z pins during MCU boot are not flagged. |
     /// | `trigger_width` | An `hc_sr04` saw a `TRIG` high pulse shorter than its 10 us minimum and ignored it. |
     ChipProtocol {
         part: Ref,
         at: Time,
         rule: ProtocolRule,
     },
+    /// A chip's driven logic input stayed between its `VIL` and `VIH` thresholds longer than a
+    /// normal edge transition while powered, where the datasheet does not guarantee the logic
+    /// level.
+    ///
+    /// Refs are the chip. `t_ps` is the sample that finds the input held there.
+    ///
+    /// Today a `max7219` reports it, for `DIN`, `CLK` or `LOAD` between its 0.8 V `VIL` and
+    /// 3.5 V `VIH` for 500 ns, such as 3.3 V logic driving a 5 V MAX7219 without a level shifter.
+    /// An undriven high-Z pin during an MCU's boot is not flagged. Once per chip.
+    ChipInputLevel { part: Ref, at: Time },
     /// A chip whose CS and SCLK sit on `sender`'s nets dropped an SPI transaction whose data
     /// lanes are not on its own data pins, first at `at`.
     ///
@@ -2752,6 +2878,7 @@ impl Diagnostic {
             Diagnostic::ChipUnsettled { .. } => "chip.unsettled",
             Diagnostic::ChipSupplyCycling { .. } => "chip.supply_cycling",
             Diagnostic::ChipProtocol { .. } => "chip.protocol",
+            Diagnostic::ChipInputLevel { .. } => "chip.input_level",
             Diagnostic::ChipLinkMiswired { .. } => "chip.link_miswired",
             Diagnostic::ChipLinkUnsupported { .. } => "chip.link_unsupported",
             Diagnostic::ChipLinkLevels(_) => "chip.link_levels",
@@ -2788,11 +2915,17 @@ impl Diagnostic {
         }
     }
 
+    /// The code's group, from [`GROUPS`].
+    pub fn group(&self) -> Group {
+        Group::of(self.code()).expect("GROUPS names every engine code")
+    }
+
     pub fn severity(&self) -> Severity {
         match self {
             Diagnostic::NetFloating { .. }
             | Diagnostic::NoSupply { .. }
             | Diagnostic::ChipProtocol { .. }
+            | Diagnostic::ChipInputLevel { .. }
             | Diagnostic::ChipLinkMiswired { .. }
             | Diagnostic::ChipLinkLevels(_)
             | Diagnostic::ChipFloatingInput { .. }
@@ -2865,6 +2998,7 @@ impl Diagnostic {
             | Diagnostic::ChipUnsettled { at, .. }
             | Diagnostic::ChipSupplyCycling { at, .. }
             | Diagnostic::ChipProtocol { at, .. }
+            | Diagnostic::ChipInputLevel { at, .. }
             | Diagnostic::ChipLinkMiswired { at, .. }
             | Diagnostic::ChipLinkUnsupported { at, .. }
             | Diagnostic::ChipFloatingInput { at, .. }
@@ -2955,6 +3089,7 @@ impl Diagnostic {
                 vec![part.clone(), net.clone()]
             }
             Diagnostic::ChipProtocol { part, .. }
+            | Diagnostic::ChipInputLevel { part, .. }
             | Diagnostic::ChipLinkMiswired { part, .. }
             | Diagnostic::ChipUnsupportedInstruction { part, .. }
             | Diagnostic::ChipUnmappedFetch { part, .. }
@@ -3648,16 +3783,11 @@ impl Diagnostic {
                     time(at.as_ps())
                 )
             }
-            Diagnostic::ChipProtocol {
-                part,
-                at,
-                rule: ProtocolRule::InputLevel,
-            } => {
+            Diagnostic::ChipInputLevel { part, at } => {
                 let part = namer(part);
                 format!(
-                    "{part} had a logic input held between VIL and VIH at {}, where the logic level is not guaranteed, breaking rule {}, the first time",
+                    "{part} had a logic input held between VIL and VIH at {}, where the logic level is not guaranteed, the first time",
                     time(at.as_ps()),
-                    rule_text(&ProtocolRule::InputLevel)
                 )
             }
             Diagnostic::ChipProtocol {
@@ -4499,6 +4629,7 @@ impl Diagnostic {
                 serde_json::json!({ "period_ps": period_ps })
             }
             Diagnostic::ChipProtocol { rule, .. } => serde_json::json!({ "rule": rule }),
+            Diagnostic::ChipInputLevel { .. } => serde_json::json!({}),
             Diagnostic::ChipLinkMiswired { sender, .. } => {
                 serde_json::json!({ "sender": sender.as_str() })
             }

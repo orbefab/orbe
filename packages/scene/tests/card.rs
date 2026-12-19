@@ -637,7 +637,7 @@ fn keypad_shows_pins_and_ratings() {
     );
 }
 
-// `why` on a `not_simulated` entry and on an `accepted_warnings` entry.
+// `why` on a `not_simulated` entry and on an `accept` entry.
 // The catalog prints both under "not simulated".
 const NOTE_MAX: usize = 160;
 // A Block README body, with its title line and fenced code left out.
@@ -701,7 +701,7 @@ fn warning_lengths(path: &Path) -> Vec<(String, String, usize)> {
     let JsonValue::Object(part) = parsed else {
         panic!("{} is not an object", path.display());
     };
-    let Some(entries) = part.get_array("accepted_warnings") else {
+    let Some(entries) = part.get_array("accept") else {
         return Vec::new();
     };
     let mut warnings = Vec::new();
@@ -713,9 +713,9 @@ fn warning_lengths(path: &Path) -> Vec<(String, String, usize)> {
             continue;
         };
         let code = entry
-            .get_string("code")
+            .get_string("warning")
             .map(|text| text.to_string())
-            .unwrap_or_else(|| "missing code".to_string());
+            .unwrap_or_else(|| "missing warning".to_string());
         let pin = entry
             .get_string("pin")
             .map(|text| text.to_string())
@@ -755,7 +755,7 @@ fn part_notes_and_block_readmes_stay_short() {
         }
     }
     assert!(notes > 0, "no not_simulated notes");
-    assert!(warnings > 0, "no accepted_warnings reasons");
+    assert!(warnings > 0, "no accept reasons");
 
     let mut readmes = 0usize;
     let mut blocks: Vec<_> = fs::read_dir(blocks_dir())

@@ -3,7 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::Circuit;
+use super::{Circuit, ROOT};
+
+/// The quantities an `accept` entry may name after a part, such as `backlight.i`.
+const QUANTITIES: &[&str] = &["i", "ib", "ic", "id", "iin", "iout", "v", "p"];
 use crate::diagnostic::Findings;
 use crate::model::ParamKind;
 use crate::syntax;
@@ -14,18 +17,28 @@ pub struct RefMap {
     pub parts: BTreeMap<String, MapPart>,
     /// The scene's own instances, in the scene's order.
     pub top: Vec<String>,
-    /// Nets `net.floating` leaves out of lint and of a live session. The engine still reports
-    /// them. A part lists those pins in `open`, and the net stays out while no scene wire
-    /// reaches it and every other pin on it, other than a hole, belongs to that part or a part
-    /// inside it. A hole that only seats that pin, with nothing else in its strip, does not
-    /// reach the net. A scene wire, another part's pin, or a wire to a hole on the net still
-    /// warns.
-    pub quiet_floating: BTreeSet<String>,
-    /// `(code, engine_pin_ref)` pairs a composite part accepts by design through
-    /// `accepted_warnings`, such as `("rating.supply_low", "#board__led.pin.VCC")`.
-    pub quiet_warnings: BTreeSet<(String, String)>,
+    /// Each warning a composite part accepts about its own design, then each the scene
+    /// accepts as a build choice, in the order they are written.
+    pub accepts: Vec<MapAccept>,
     /// The scene's `network`, when it has one.
     pub network: Option<crate::network::NetworkMap>,
+}
+
+/// A warning a part accepts about its own design, or the scene accepts on one of its parts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapAccept {
+    pub warning: String,
+    /// The id or path of the part whose file holds it, for a part's own. `None` for the
+    /// scene's.
+    pub part: Option<String>,
+    /// What it names, by its path from the scene, such as `board.led.VDD` or `lcd.VCC`.
+    pub name: String,
+    /// The engine refs it covers, such as `#board__led.pin.VDD` for a pin, `#mod__u` for a
+    /// part or `#lcd__backlight.i` for a quantity.
+    pub refs: BTreeSet<String>,
+    pub why: String,
+    /// The largest reading it accepts, in SI, with its text as written.
+    pub up_to: Option<(f64, String)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -341,117 +354,193 @@ impl Circuit<'_> {
         map
     }
 
-    /// Resolves every composite part's `accepted_warnings` entries to exact
-    /// `(code, "#<engine_part>.pin.<engine_pin>")` pairs. Invalid child parts or pins are
-    /// reported as findings so `orbe check` refuses them.
-    pub(super) fn quiet_warnings(&mut self) -> BTreeSet<(String, String)> {
-        let mut quiet = BTreeSet::new();
+    /// Resolves every `accept` entry to the engine refs it covers: each composite part's own,
+    /// then each the scene writes on its parts. A child, pin or quantity the part lacks is a
+    /// finding, so `orbe check` refuses it.
+    pub(super) fn accepts(&mut self) -> Vec<MapAccept> {
+        let mut found = Vec::new();
         for inst in 1..self.insts.len() {
             if self.insts[inst].dropped.is_some() {
                 continue;
             }
-            let accepted = match self.part(inst) {
-                Some(part) if !part.accepted_warnings.is_empty() => part.accepted_warnings.clone(),
+            let entries = match self.part(inst) {
+                Some(part) if !part.accept.is_empty() => part.accept.clone(),
                 _ => continue,
             };
-            for entry in accepted {
-                let mut cur = inst;
-                let mut ok = true;
-                for seg in &entry.pin.segs[..entry.pin.segs.len() - 1] {
-                    if let Some(&child) = self.insts[cur].children.get(seg) {
-                        cur = child;
-                    } else {
-                        self.out.push(
-                            crate::diagnostic::Code::UnknownRef,
-                            entry.span,
-                            format!(
-                                "`accepted_warnings` names `{}`, but `{}` has no child `{seg}`",
-                                entry.pin.text,
-                                self.insts[cur].dotted()
-                            ),
-                            "name a child part declared in `parts`".into(),
-                        );
-                        ok = false;
-                        break;
-                    }
-                }
-                if !ok || self.insts[cur].dropped.is_some() {
-                    continue;
-                }
-                let pin_name = entry.pin.segs.last().expect("at least 2 segments");
-                let mut engine_pins = Vec::new();
-                self.collect_engine_pins(
-                    cur,
-                    pin_name,
-                    entry.span,
-                    &entry.pin.text,
-                    &mut engine_pins,
-                );
-                for pin_ref in engine_pins {
-                    quiet.insert((entry.code.clone(), pin_ref));
+            let label = self.part(inst).map(|part| part.label.clone());
+            for entry in entries {
+                if let Some(refs) = self.accepted_refs(inst, &entry, false) {
+                    found.push(self.map_accept(inst, &entry, refs, label.clone()));
                 }
             }
         }
-        quiet
+        let scene: Vec<(String, Vec<crate::model::Accept>)> = self
+            .project
+            .scene
+            .comp
+            .parts
+            .iter()
+            .filter(|instance| !instance.accept.is_empty())
+            .map(|instance| (instance.name.clone(), instance.accept.clone()))
+            .collect();
+        for (name, entries) in scene {
+            let Some(&inst) = self.insts[ROOT].children.get(&name) else {
+                continue;
+            };
+            if self.insts[inst].dropped.is_some() {
+                continue;
+            }
+            for entry in entries {
+                if let Some(refs) = self.accepted_refs(inst, &entry, true) {
+                    found.push(self.map_accept(inst, &entry, refs, None));
+                }
+            }
+        }
+        found
     }
 
-    fn collect_engine_pins(
+    fn map_accept(
+        &self,
+        inst: usize,
+        entry: &crate::model::Accept,
+        refs: BTreeSet<String>,
+        part: Option<String>,
+    ) -> MapAccept {
+        MapAccept {
+            warning: entry.warning.clone(),
+            part,
+            name: format!("{}.{}", self.insts[inst].dotted(), entry.pin.text),
+            refs,
+            why: entry.why.clone(),
+            up_to: entry.up_to.clone(),
+        }
+    }
+
+    /// The engine refs `entry` on `inst` covers: a pin's engine pins, a child part's engine
+    /// parts, or a quantity of the part its path ends on. A part's own entry names a child's
+    /// pin. `None`, with a finding, when the path names nothing.
+    fn accepted_refs(
         &mut self,
         inst: usize,
-        pin_name: &str,
-        span: crate::source::Span,
-        full_text: &str,
-        out: &mut Vec<String>,
-    ) {
-        let Some(file) = self.part(inst) else {
-            return;
-        };
-        let Some(pin) = file.pin(pin_name) else {
-            let pins = file.pin_list();
+        entry: &crate::model::Accept,
+        scene: bool,
+    ) -> Option<BTreeSet<String>> {
+        let segs = &entry.pin.segs;
+        let mut cur = inst;
+        for seg in &segs[..segs.len() - 1] {
+            match self.insts[cur].children.get(seg) {
+                Some(&child) => cur = child,
+                None => {
+                    self.out.push(
+                        crate::diagnostic::Code::UnknownRef,
+                        entry.span,
+                        format!(
+                            "`accept` names `{}`, but `{}` has no child `{seg}`",
+                            entry.pin.text,
+                            self.insts[cur].dotted()
+                        ),
+                        "name a child part declared in `parts`".into(),
+                    );
+                    return None;
+                }
+            }
+        }
+        if self.insts[cur].dropped.is_some() {
+            return None;
+        }
+        let last = segs.last().expect("a ref has a segment");
+        let has_pin = self.part(cur).is_some_and(|file| file.pin(last).is_some());
+        if !has_pin && scene {
+            if let Some(&child) = self.insts[cur].children.get(last) {
+                let mut refs = BTreeSet::new();
+                self.engine_parts_under(child, &mut refs);
+                return Some(refs);
+            }
+            if QUANTITIES.contains(&last.as_str()) {
+                let mut refs = BTreeSet::new();
+                refs.insert(format!("#{}.{last}", self.insts[cur].flat()));
+                return Some(refs);
+            }
+        }
+        let Some(&key) = self.keys.get(&(cur, last.clone())).filter(|_| has_pin) else {
+            let pins = self
+                .part(cur)
+                .map(|file| file.pin_list())
+                .unwrap_or_default();
             self.out.push(
                 crate::diagnostic::Code::UnknownPin,
-                span,
-                format!("`accepted_warnings` names `{full_text}`, which has no pin `{pin_name}`"),
+                entry.span,
+                format!(
+                    "`accept` names `{}`, which has no pin `{last}`",
+                    entry.pin.text
+                ),
                 format!("its pins: {pins}"),
             );
-            return;
+            return None;
         };
-        if !file.bodies.is_empty() {
-            let flat = self.insts[inst].flat();
-            for body in &file.bodies {
-                let part_name = match &body.name {
-                    Some(name) => format!("{flat}__{name}"),
-                    None => flat.clone(),
-                };
-                for (engine_pin, part_pin) in &body.pins {
-                    if part_pin == pin_name {
-                        out.push(format!("#{part_name}.pin.{engine_pin}"));
-                    }
-                }
-            }
+        // A pin covers each engine pin on its net inside the part it names: the scene's part
+        // for a scene's entry, so a module's `VCC` covers its chip's supply pin, and the
+        // child for a part's own, so a board's entry covers that child alone.
+        let root = self.find(key);
+        let scope = if scene { inst } else { cur };
+        let mut refs = BTreeSet::new();
+        self.engine_pins_on(scope, root, &mut refs);
+        Some(refs)
+    }
+
+    /// `#<engine part>.pin.<pin>` for each engine pin on the net `root` that `inst` or a part
+    /// inside it writes.
+    fn engine_pins_on(&mut self, inst: usize, root: usize, out: &mut BTreeSet<String>) {
+        if self.insts[inst].dropped.is_some() {
             return;
         }
-        if let crate::model::PinDef::Label(refs) = &pin.def {
-            let refs = refs.clone();
-            for r in refs {
-                if r.segs.len() < 2 {
-                    continue;
-                }
-                let mut cur = inst;
-                let mut found = true;
-                for seg in &r.segs[..r.segs.len() - 1] {
-                    if let Some(&child) = self.insts[cur].children.get(seg) {
-                        cur = child;
-                    } else {
-                        found = false;
-                        break;
-                    }
-                }
-                if found && self.insts[cur].dropped.is_none() {
-                    let sub_pin = r.segs.last().expect("at least 2 segments");
-                    self.collect_engine_pins(cur, sub_pin, span, full_text, out);
-                }
+        let flat = self.insts[inst].flat();
+        // Each engine pin of each body, as (engine part, engine pin, the part's pin).
+        let pins: Vec<(String, String, String)> = self
+            .part(inst)
+            .map(|file| {
+                file.bodies
+                    .iter()
+                    .flat_map(|body| {
+                        let part_name = match &body.name {
+                            Some(name) => format!("{flat}__{name}"),
+                            None => flat.clone(),
+                        };
+                        body.pins.iter().map(move |(engine, part)| {
+                            (part_name.clone(), engine.to_string(), part.clone())
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        for (part_name, engine_pin, part_pin) in pins {
+            let Some(&key) = self.keys.get(&(inst, part_pin)) else {
+                continue;
+            };
+            if self.find(key) == root {
+                out.insert(format!("#{part_name}.pin.{engine_pin}"));
             }
+        }
+        let children: Vec<usize> = self.insts[inst].children.values().copied().collect();
+        for child in children {
+            self.engine_pins_on(child, root, out);
+        }
+    }
+
+    /// `#<engine part>` for each engine part `inst` or a part inside it writes.
+    fn engine_parts_under(&self, inst: usize, out: &mut BTreeSet<String>) {
+        if let Some(file) = self.part(inst) {
+            let flat = self.insts[inst].flat();
+            for body in &file.bodies {
+                match &body.name {
+                    Some(name) => out.insert(format!("#{flat}__{name}")),
+                    None => out.insert(format!("#{flat}")),
+                };
+            }
+        }
+        let children: Vec<usize> = self.insts[inst].children.values().copied().collect();
+        for child in children {
+            self.engine_parts_under(child, out);
         }
     }
 
