@@ -61,6 +61,8 @@ pub(crate) fn sheet(scene: &Path, only: Option<Section>, json: bool) -> ExitCode
         Err(errors) => return crate::invalid(scene, errors, json),
     };
     let warnings = crate::placed(scene, sheet.warnings.clone());
+    // The margin warnings and near readings the last fresh `orbe test` saw.
+    let record = crate::verdict::last_record(scene).unwrap_or_default();
     let sections: Vec<Section> = match only {
         Some(section) => vec![section],
         None => SECTIONS.to_vec(),
@@ -77,7 +79,7 @@ pub(crate) fn sheet(scene: &Path, only: Option<Section>, json: bool) -> ExitCode
             data["verdict"] = crate::verdict::last(scene).into();
         }
         for section in &sections {
-            data[section.key()] = section_json(*section, &sheet, &warnings);
+            data[section.key()] = section_json(*section, &sheet, &warnings, &record);
         }
         if !unbuilt.is_empty() {
             data["unbuilt"] = unbuilt.iter().map(crate::diagnostic_json).collect();
@@ -109,7 +111,7 @@ pub(crate) fn sheet(scene: &Path, only: Option<Section>, json: bool) -> ExitCode
         if index > 0 {
             text.push('\n');
         }
-        section_text(&mut text, *section, &sheet, &warnings);
+        section_text(&mut text, *section, &sheet, &warnings, &record);
     }
     print!("{text}");
     ExitCode::SUCCESS
@@ -178,12 +180,18 @@ fn pins_text(pins: &[String]) -> String {
     }
 }
 
-fn section_text(text: &mut String, section: Section, sheet: &Sheet, warnings: &[Diagnostic]) {
+fn section_text(
+    text: &mut String,
+    section: Section,
+    sheet: &Sheet,
+    warnings: &[Diagnostic],
+    record: &Value,
+) {
     match section {
         Section::Parts => parts_text(text, sheet),
         Section::Wiring => wiring_text(text, sheet),
         Section::Power => power_text(text, sheet, warnings),
-        Section::Bench => bench_text(text, sheet, warnings),
+        Section::Bench => bench_text(text, sheet, warnings, record),
         Section::Steps => steps_text(text, sheet),
     }
 }
@@ -381,8 +389,82 @@ fn power_text(text: &mut String, sheet: &Sheet, warnings: &[Diagnostic]) {
     );
 }
 
-fn bench_text(text: &mut String, sheet: &Sheet, warnings: &[Diagnostic]) {
+/// The record's list under `key`, `bench` or `near`, empty when there is none.
+fn listed<'a>(record: &'a Value, key: &str) -> &'a [Value] {
+    record[key].as_array().map_or(&[], Vec::as_slice)
+}
+
+/// The margin warnings and near readings of the last test run, each with its fix, its odds and
+/// its first sign, then each fix part the build places.
+fn tested_text(text: &mut String, sheet: &Sheet, record: &Value) {
+    let bench = listed(record, "bench");
+    let near = listed(record, "near");
+    if !bench.is_empty() || !near.is_empty() {
+        let _ = writeln!(
+            text,
+            "The last `orbe test` ran these outside the part's guarantee, or close to a limit. The real part may differ:\n"
+        );
+    }
+    for warning in bench {
+        let margin = &warning["margin"];
+        let _ = writeln!(
+            text,
+            "- warning[{}] {}",
+            warning["code"].as_str().unwrap_or_default(),
+            warning["message"].as_str().unwrap_or_default()
+        );
+        if margin.is_object() {
+            let _ = writeln!(text, "  - Fix: {}", orbe_session::fix_text(margin));
+            let _ = writeln!(
+                text,
+                "  - Odds: {}.",
+                margin["odds"]
+                    .as_str()
+                    .unwrap_or(orbe_session::NO_ODDS)
+                    .trim_end_matches('.')
+            );
+            let _ = writeln!(
+                text,
+                "  - First sign: {}",
+                margin["first_sign"].as_str().unwrap_or_default()
+            );
+        }
+    }
+    for read in near {
+        let _ = writeln!(
+            text,
+            "- near {}",
+            read["message"].as_str().unwrap_or_default()
+        );
+        let _ = writeln!(
+            text,
+            "  - Fix: {}",
+            read["fix"].as_str().unwrap_or_default()
+        );
+    }
+    if !bench.is_empty() || !near.is_empty() {
+        text.push('\n');
+    }
+    if !sheet.keeps.is_empty() {
+        let _ = writeln!(text, "These parts keep the build in spec:\n");
+        for keeps in &sheet.keeps {
+            let _ = writeln!(
+                text,
+                "- {} ({}) keeps {} in spec. {} The shortcut leaves it out, and orbe then warns `{}`.",
+                refs(&keeps.refs),
+                keeps.part,
+                refs(&keeps.keeps),
+                keeps.fix,
+                keeps.warning
+            );
+        }
+        text.push('\n');
+    }
+}
+
+fn bench_text(text: &mut String, sheet: &Sheet, warnings: &[Diagnostic], record: &Value) {
     let _ = writeln!(text, "## Check these on the bench\n");
+    tested_text(text, sheet, record);
     let titles = titles(sheet);
     if !warnings.is_empty() {
         let _ = writeln!(
@@ -516,7 +598,7 @@ fn steps_text(text: &mut String, sheet: &Sheet) {
     }
 }
 
-fn section_json(section: Section, sheet: &Sheet, warnings: &[Diagnostic]) -> Value {
+fn section_json(section: Section, sheet: &Sheet, warnings: &[Diagnostic], record: &Value) -> Value {
     match section {
         Section::Parts => json!(sheet.parts),
         Section::Wiring => json!({ "placed": sheet.placed, "wires": sheet.wires }),
@@ -525,6 +607,9 @@ fn section_json(section: Section, sheet: &Sheet, warnings: &[Diagnostic]) -> Val
             "warnings": warnings.iter().map(crate::diagnostic_json).collect::<Vec<_>>(),
             "parts": sheet.bench,
             "flashed_differs": sheet.network,
+            "margin": listed(record, "bench"),
+            "near": listed(record, "near"),
+            "keeps": sheet.keeps,
         }),
         Section::Steps => json!({ "files": sheet.files, "steps": steps(sheet) }),
     }

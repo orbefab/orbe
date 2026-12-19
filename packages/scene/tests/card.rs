@@ -782,3 +782,75 @@ fn part_notes_and_block_readmes_stay_short() {
         long.join("\n")
     );
 }
+
+/// Whether a card value object rests on the sheet's typical figure, `basis: "typical"`.
+fn basis_is_typical(limit: &jsonc_parser::JsonObject) -> bool {
+    limit
+        .get_object("source")
+        .and_then(|source| source.get_object("datasheet"))
+        .and_then(|sheet| sheet.get_string("basis"))
+        .is_some_and(|basis| basis == "typical")
+}
+
+/// Each limit a margin warning reads, `input_threshold.low` and `.high` and
+/// `ratings.supply_min`, that gives no typical value beside it, by its dotted path.
+fn margin_limits_without_typical(value: JsonValue, at: &str, missing: &mut Vec<String>) {
+    let JsonValue::Object(object) = value else {
+        if let JsonValue::Array(items) = value {
+            for (index, item) in items.take_inner().into_iter().enumerate() {
+                margin_limits_without_typical(item, &format!("{at}.{index}"), missing);
+            }
+        }
+        return;
+    };
+    for (key, inner) in object.take_inner() {
+        let path = if at.is_empty() {
+            key.to_string()
+        } else {
+            format!("{at}.{key}")
+        };
+        let limits: Vec<(String, &jsonc_parser::JsonObject)> = match (&*key, &inner) {
+            ("input_threshold", JsonValue::Object(threshold)) => ["low", "high"]
+                .into_iter()
+                .filter_map(|side| Some((format!("{path}.{side}"), threshold.get_object(side)?)))
+                .collect(),
+            ("supply_min", JsonValue::Object(limit)) => vec![(path.clone(), limit)],
+            _ => Vec::new(),
+        };
+        for (name, limit) in limits {
+            if limit.get("value").is_some()
+                && limit.get_object("typical").is_none()
+                && !basis_is_typical(limit)
+            {
+                missing.push(name);
+            }
+        }
+        margin_limits_without_typical(inner, &path, missing);
+    }
+}
+
+#[test]
+fn every_limit_a_margin_warning_reads_gives_its_typical_value() {
+    let mut missing = Vec::new();
+    let mut ids: Vec<String> = fs::read_dir(parts_dir())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|id| parts_dir().join(id).join("part.jsonc").is_file())
+        .collect();
+    ids.sort();
+    for id in ids {
+        let path = parts_dir().join(&id).join("part.jsonc");
+        let text = fs::read_to_string(&path).unwrap();
+        let parsed = parse_to_value(&text, &ParseOptions::default())
+            .unwrap()
+            .unwrap();
+        let mut found = Vec::new();
+        margin_limits_without_typical(parsed, "", &mut found);
+        missing.extend(found.into_iter().map(|name| format!("{id} {name}")));
+    }
+    assert!(
+        missing.is_empty(),
+        "each guaranteed limit a margin warning reads states the typical value orbe runs \
+         beside it, as write-part says: {missing:#?}"
+    );
+}

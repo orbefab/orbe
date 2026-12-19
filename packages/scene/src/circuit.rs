@@ -2266,15 +2266,38 @@ fn reads(value: &Value, out: &mut BTreeSet<Quantity>) {
 }
 
 /// A part file says where each model value came from, and the netlist does not carry it: each
-/// object with a `value` and a `unit` loses its `source`.
+/// object with a `value` and a `unit` loses its `source`. A limit's `typical` goes too, but on
+/// a threshold's `low` and `high`, where the engine switches at it.
 fn drop_sources(value: &mut Value) {
+    drop_sources_under(value, None);
+}
+
+fn drop_sources_under(value: &mut Value, key: Option<&str>) {
     match value {
-        Value::Array(items) => items.iter_mut().for_each(drop_sources),
+        Value::Array(items) => items
+            .iter_mut()
+            .for_each(|item| drop_sources_under(item, None)),
         Value::Object(map) => {
             if map.contains_key("value") && map.contains_key("unit") {
                 map.remove("source");
             }
-            map.values_mut().for_each(drop_sources);
+            for (inner, value) in map.iter_mut() {
+                if key.is_some_and(|key| key.ends_with("_threshold"))
+                    && matches!(inner.as_str(), "low" | "high")
+                {
+                    if let Some(typical) = value.get_mut("typical") {
+                        drop_sources_under(typical, None);
+                    }
+                    if let Value::Object(limit) = value {
+                        limit.remove("source");
+                    }
+                    continue;
+                }
+                drop_sources_under(value, Some(inner));
+            }
+            if map.contains_key("value") && map.contains_key("unit") {
+                map.remove("typical");
+            }
         }
         _ => {}
     }

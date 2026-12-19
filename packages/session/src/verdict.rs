@@ -22,6 +22,9 @@ pub struct Seen {
     pub inputs: Vec<String>,
     /// Each scene part outside a board that states a reading, such as `led1`.
     pub outputs: Vec<String>,
+    /// Each held reading that came close to a part's limit.
+    #[serde(default)]
+    pub near: Vec<crate::reply::NearRead>,
 }
 
 /// One `accept` entry of the scene or of a part in it.
@@ -112,10 +115,13 @@ impl Exercised {
 pub fn counts(warnings: &[Diagnostic]) -> String {
     let mut seen: Vec<(Kind, String)> = Vec::new();
     for d in warnings {
-        let key = (
-            kind(d),
-            format!("{}{} {}", d.code, d.json["refs"], d.source),
-        );
+        // A margin warning is about the scene pin, so chips that share one count once.
+        let source = if d.group() == Some(Group::Margin) {
+            ""
+        } else {
+            d.source.as_str()
+        };
+        let key = (kind(d), format!("{}{} {source}", d.code, d.json["refs"]));
         if !seen.contains(&key) {
             seen.push(key);
         }

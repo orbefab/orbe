@@ -290,6 +290,12 @@
     },
     {
       "name": "supply_min",
+      "typical": {
+        "estimate": true,
+        "name": "typical",
+        "unit": "V",
+        "value": 1.8
+      },
       "unit": "V",
       "value": 1.8
     }
@@ -373,5 +379,5 @@
       "value": 0.002
     }
   ],
-  "version": "0.2.6"
+  "version": "0.2.7"
 }

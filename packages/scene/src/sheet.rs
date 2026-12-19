@@ -41,6 +41,25 @@ pub struct Sheet {
     /// The scene has a `network`, so a board joins one. The image flashed then carries the
     /// maker's Wi-Fi settings, not the scene's.
     pub network: bool,
+    /// Each fix part a card's `margin` names that the build places, the part that keeps
+    /// another in spec.
+    pub keeps: Vec<Keeps>,
+}
+
+/// A fix part the build places, and the parts whose card names it as the fix for a margin
+/// warning.
+#[derive(Clone, Debug, Serialize)]
+pub struct Keeps {
+    /// The fix part's catalog id, such as `ahct125-dip14`.
+    pub part: String,
+    /// The scene parts that are or hold it.
+    pub refs: Vec<String>,
+    /// The scene parts whose card names it, that are or hold that card's part.
+    pub keeps: Vec<String>,
+    /// The warning it keeps away, such as `chip.input_level`.
+    pub warning: String,
+    /// The card's fix, in a sentence.
+    pub fix: String,
 }
 
 /// One part to buy, at one value. A part the scene writes at several values, such as
@@ -243,7 +262,51 @@ pub fn sheet(files: &Files, scene: &Path) -> Result<Sheet, Vec<Diagnostic>> {
         files,
         unbuilt,
         network: netlist.refs.network.is_some(),
+        keeps: keeps(&netlist),
     })
+}
+
+/// Each fix part a card's `margin` names that some scene part is or holds, by fix part and
+/// warning, in the order the cards name them.
+fn keeps(netlist: &crate::Netlist) -> Vec<Keeps> {
+    let top = |path: &str| path.split('.').next().unwrap_or(path).to_string();
+    let mut found: Vec<Keeps> = Vec::new();
+    for (path, mapped) in &netlist.refs.parts {
+        for margin in &mapped.margin {
+            let Some(fix) = &margin.part else {
+                continue;
+            };
+            let mut refs: Vec<String> = netlist
+                .refs
+                .parts
+                .iter()
+                .filter(|(_, other)| other.ty == *fix)
+                .map(|(other, _)| top(other))
+                .collect();
+            refs.dedup();
+            if refs.is_empty() {
+                continue;
+            }
+            match found
+                .iter_mut()
+                .find(|k| k.part == *fix && k.warning == margin.warning)
+            {
+                Some(entry) => {
+                    if !entry.keeps.contains(&top(path)) {
+                        entry.keeps.push(top(path));
+                    }
+                }
+                None => found.push(Keeps {
+                    part: fix.clone(),
+                    refs,
+                    keeps: vec![top(path)],
+                    warning: margin.warning.clone(),
+                    fix: margin.fix.clone(),
+                }),
+            }
+        }
+    }
+    found
 }
 
 /// Each part file's tree, by the label a scene or a part names it by.

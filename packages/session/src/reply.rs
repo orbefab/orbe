@@ -431,9 +431,22 @@ impl Diagnostic {
         } else {
             ""
         };
-        format!("{accepted}{severity}[{}] {message}", self.code)
+        let mut text = format!("{accepted}{severity}[{}] {message}", self.code)
             .trim_end()
-            .to_string()
+            .to_string();
+        if let Some(margin) = self.margin() {
+            text.push_str(&format!("\n    fix: {}", fix_text(margin)));
+            if let Some(odds) = margin["odds"].as_str() {
+                text.push_str(&format!("\n    odds: {odds}"));
+            }
+        }
+        text
+    }
+
+    /// What a maker does about a margin warning, `{fix, size, part, odds, first_sign}`, as
+    /// [`margin_json`] gives it. `None` for a warning in another group.
+    pub fn margin(&self) -> Option<&Value> {
+        self.json.get("margin").filter(|value| value.is_object())
     }
 
     /// The code's group, which says how a test and the build verdict judge it.
@@ -579,6 +592,126 @@ pub fn hinted_once(found: &[String]) -> Vec<String> {
             _ => text.clone(),
         })
         .collect()
+}
+
+/// A held reading close to a part's limit, the engine's `near` mark, in scene names and ms:
+/// `{code, limit, ref, reading, value, unit, share, t_ms, message}`, with `fix` and `inside`
+/// beside it. `inside` is true for a reading on a part inside a board, which the build sheet
+/// leaves off its bench list.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NearRead {
+    pub json: Value,
+}
+
+impl NearRead {
+    /// `near` with its refs named by `namer`. `inside` says whether `near`'s part sits inside
+    /// a board, and `card` gives the card's `margin` entry for the code, when it has one.
+    pub fn named(
+        near: &orbe_engine::near::Near,
+        namer: &dyn Fn(&orbe_engine::name::Ref) -> String,
+        inside: bool,
+        card: Option<&orbe_scene::Margin>,
+    ) -> NearRead {
+        let mut json = near.json_in(namer);
+        json["message"] = near.message_in(namer).into();
+        json["inside"] = inside.into();
+        let code = json["code"].as_str().unwrap_or_default().to_string();
+        json["fix"] = match margin_json(&code, card) {
+            Some(margin) => fix_text(&margin).into(),
+            None => near_fix(&code).into(),
+        };
+        in_ms(&mut json);
+        NearRead { json }
+    }
+
+    /// Which warning the limit raises, such as `rating.supply_low`.
+    pub fn code(&self) -> &str {
+        self.json["code"].as_str().unwrap_or_default()
+    }
+
+    /// What it is about, in scene names, such as `matrix.VCC`.
+    pub fn at(&self) -> &str {
+        self.json["ref"].as_str().unwrap_or_default()
+    }
+
+    /// Whether it is about a part inside a board.
+    pub fn inside(&self) -> bool {
+        self.json["inside"] == true
+    }
+
+    /// `near matrix.VCC held 4.2 V, ...`.
+    pub fn text(&self) -> String {
+        format!("near {}", self.json["message"].as_str().unwrap_or_default())
+    }
+
+    /// The fix, in a sentence.
+    pub fn fix(&self) -> &str {
+        self.json["fix"].as_str().unwrap_or_default()
+    }
+}
+
+/// The fix for a reading near a limit no margin warning reads.
+fn near_fix(code: &str) -> &'static str {
+    match code {
+        "rating.current" | "rating.power" => {
+            "Lower the load, or use a part rated for more, so the reading stays clear of its rating."
+        }
+        "rating.voltage" => "Keep the pin's voltage further inside the part's rails.",
+        _ => "Keep the reading further from its limit.",
+    }
+}
+
+/// What orbe says about a margin warning whose part's card gives no `margin` entry for it.
+/// Each holds for any part the code fires on, so it names no part of its own.
+const MARGIN_DEFAULTS: &[(&str, &str, &str)] = &[
+    (
+        "chip.input_level",
+        "Drive the pin at a level the part's sheet guarantees, below its low or above its high, such as through a buffer or level shifter on the part's own supply.",
+        "Missed or wrong data on that pin, which may come and go with temperature, supply or wire length.",
+    ),
+    (
+        "rating.supply_low",
+        "Power the part from a supply at or above the minimum its sheet gives.",
+        "Resets, garbled readings or a part that stops answering, often only while the supply sags under load.",
+    ),
+];
+
+/// What the warning says when no source gives odds.
+pub const NO_ODDS: &str = "orbe has no data on how often this fails";
+
+/// The margin text for a warning with `code`: the card's `margin` entry for it, or orbe's own
+/// for the code. `None` for a code outside the margin group.
+pub fn margin_json(code: &str, card: Option<&orbe_scene::Margin>) -> Option<Value> {
+    if orbe_engine::diagnostic::Group::of(code) != Some(orbe_engine::diagnostic::Group::Margin) {
+        return None;
+    }
+    if let Some(card) = card {
+        let mut value = json!({
+            "fix": card.fix,
+            "size": card.size,
+            "odds": card.odds.as_deref().unwrap_or(NO_ODDS),
+            "first_sign": card.first_sign,
+        });
+        if let Some(part) = &card.part {
+            value["part"] = part.clone().into();
+        }
+        if let Some(source) = &card.source {
+            value["source"] = source.clone();
+        }
+        return Some(value);
+    }
+    let (_, fix, first_sign) = MARGIN_DEFAULTS.iter().find(|(c, ..)| *c == code)?;
+    Some(json!({ "fix": fix, "odds": NO_ODDS, "first_sign": first_sign }))
+}
+
+/// The fix as a line says it, with its size when the card gives one, such as
+/// `(small) Buffer DIN through ahct125-dip14.`
+pub fn fix_text(margin: &Value) -> String {
+    let fix = margin["fix"].as_str().unwrap_or_default();
+    match margin["size"].as_str() {
+        Some(size) => format!("({size}) {fix}"),
+        None => fix.to_string(),
+    }
 }
 
 /// Diagnostics with the same warning on several copies of a part, such as `matrix.m0` to
@@ -1001,6 +1134,8 @@ pub struct Stepped {
     /// Each simulated LED at the end of the step, apart from `changes`, so a fade that stays
     /// in one state still shows its brightness.
     pub leds: Vec<LedRead>,
+    /// Each held reading that came close to a limit and no earlier reply listed.
+    pub near: Vec<NearRead>,
 }
 
 impl Stepped {
@@ -1058,6 +1193,14 @@ impl Stepped {
                 "over_ms": ms(led.over_ps),
             })).collect::<Vec<_>>(),
         });
+        if !self.near.is_empty() {
+            value["near"] = self
+                .near
+                .iter()
+                .map(|n| n.json.clone())
+                .collect::<Vec<_>>()
+                .into();
+        }
         if show.edges.is_some() {
             value["edges"] = self
                 .listed(show)
@@ -1147,6 +1290,10 @@ impl Stepped {
         }
         if self.more > 0 {
             let _ = write!(out, "\n  and {} more", self.more);
+        }
+        // A board's own reading is not the maker's to check, so the text leaves it to `--json`.
+        for near in self.near.iter().filter(|n| !n.inside()) {
+            let _ = write!(out, "\n  {}", near.text());
         }
         if show.edges.is_some() {
             for edge in self.listed(show) {
