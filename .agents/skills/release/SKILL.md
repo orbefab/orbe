@@ -126,6 +126,8 @@ Ask the maintainer before you publish.
 
 11. Publish the release, then deploy the site. The Site workflow deploys the `catalog.tar.gz` and `pictures.tar.gz` of the newest published release, so the live catalog and its pictures serve the new tag. Watch the Site workflow until it passes.
 
+The Site workflow fails and deploys nothing while the newest published release has no `pictures.tar.gz`, as every release from before the Release workflow drew the pictures has. So the pictures the Release workflow draws take effect at the first release that ships the archive, and until it is published a push to main does not deploy and the site keeps its last deploy, pictures and all. Merge the change that moved the pictures there just before that release's tag.
+
 ```sh
 gh release edit vX.Y.Z --draft=false --latest
 gh workflow run site.yml --ref main -f deploy=true
