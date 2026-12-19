@@ -14,6 +14,16 @@ const TURN_TOLERANCE: f64 = 1e-6;
 /// model nests three.
 const MOST_LEVELS: usize = 256;
 
+/// The most nodes a model may draw, counting the one three.js adds for each primitive of a mesh
+/// with several, so a small GLB whose nodes share a mesh cannot grow without bound. A catalog
+/// model draws at most 58.
+const MOST_NODES: usize = 100_000;
+
+/// The most positions a model's meshes with no bounds may hold, counted each time one is read,
+/// so a small GLB whose primitives share a long run of positions cannot keep the reader busy. A
+/// catalog model gives every mesh its bounds and reads none.
+const MOST_POSITIONS: usize = 10_000_000;
+
 /// The bytes one position takes, three 32-bit floats.
 const POSITION_BYTES: usize = 12;
 
@@ -113,12 +123,18 @@ fn size(value: &Value, default: usize) -> Result<usize, &'static str> {
     }
 }
 
+/// Whether JavaScript's `\s` matches `c`. It differs from `char::is_whitespace` in two
+/// characters, U+0085, which it leaves out, and U+FEFF, which it takes.
+fn js_space(c: char) -> bool {
+    c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace())
+}
+
 /// The name three.js's `PropertyBinding.sanitizeNodeName` makes of `name`. Each white space
 /// becomes `_`, and `[`, `]`, `.`, `:` and `/` go.
 fn sanitized(name: &str) -> String {
     name.chars()
         .filter(|c| !matches!(c, '[' | ']' | '.' | ':' | '/'))
-        .map(|c| if c.is_whitespace() { '_' } else { c })
+        .map(|c| if js_space(c) { '_' } else { c })
         .collect()
 }
 
@@ -171,8 +187,8 @@ fn local(node: &Value) -> M4 {
 }
 
 /// The box around a primitive's positions, from its accessor's `min` and `max`, as GLTFLoader
-/// sets it, else from the positions themselves.
-fn mesh_box(json: &Value, bin: &[u8], primitive: &Value) -> Result<Aabb, String> {
+/// sets it, else from the positions themselves, which `read` counts.
+fn mesh_box(json: &Value, bin: &[u8], primitive: &Value, read: &mut usize) -> Result<Aabb, String> {
     let accessor = &json["accessors"]
         [index(&primitive["attributes"]["POSITION"]).ok_or("a mesh has no POSITION")?];
     let normalized = accessor["normalized"].as_bool() == Some(true);
@@ -225,6 +241,12 @@ fn mesh_box(json: &Value, bin: &[u8], primitive: &Value) -> Result<Aabb, String>
         .and_then(|last| last.checked_add(POSITION_BYTES))
         .ok_or(POSITIONS_PAST_DATA)?;
     let positions = bin.get(start..end).ok_or(POSITIONS_PAST_DATA)?;
+    *read = read.saturating_add(count);
+    if *read > MOST_POSITIONS {
+        return Err(format!(
+            "the GLB's meshes with no bounds hold over {MOST_POSITIONS} positions"
+        ));
+    }
     for position in positions.chunks(stride) {
         let mut point = [0.0; 3];
         for (slot, word) in point.iter_mut().zip(position.as_chunks::<4>().0) {
@@ -336,6 +358,19 @@ fn read_glb(bytes: &[u8]) -> Result<Model, String> {
             .collect();
         stack.extend(children.iter().rev().map(|&child| (child, level + 1)));
     }
+    // Count what the model draws before building any of it.
+    let mut drawn = order.len();
+    for &at in &order {
+        let primitives = index(&written[at]["mesh"])
+            .and_then(|m| json["meshes"][m]["primitives"].as_array())
+            .map_or(0, Vec::len);
+        if primitives > 1 {
+            drawn = drawn.saturating_add(primitives);
+        }
+        if drawn > MOST_NODES {
+            return Err(format!("the GLB draws over {MOST_NODES} nodes and meshes"));
+        }
+    }
     let mut node_names = vec![String::new(); written.len()];
     for &at in &order {
         if let Some(name) = written[at]["name"].as_str().filter(|n| !n.is_empty()) {
@@ -350,7 +385,9 @@ fn read_glb(bytes: &[u8]) -> Result<Model, String> {
         }
     }
     let mut nodes: Vec<Node> = Vec::with_capacity(written.len());
-    let mut mesh_names = std::collections::BTreeMap::<u64, Vec<String>>::new();
+    // Each mesh's primitive names and boxes, made once however many nodes draw it.
+    let mut meshes = std::collections::BTreeMap::<u64, (Vec<String>, Vec<Aabb>)>::new();
+    let mut read = 0;
     // Per node, the meshes three draws as its children when its mesh has several primitives.
     let mut extra: Vec<Vec<(String, Aabb)>> = vec![Vec::new(); written.len()];
     for (at, node) in written.iter().enumerate() {
@@ -372,16 +409,20 @@ fn read_glb(bytes: &[u8]) -> Result<Model, String> {
         };
         let mesh_def = index(&written[at]["mesh"]).map_or(&Value::Null, |m| &json["meshes"][m]);
         let primitives: &[Value] = mesh_def["primitives"].as_array().map_or(&[], Vec::as_slice);
-        let given = mesh_names.entry(mesh).or_insert_with(|| {
-            let base = mesh_def["name"]
-                .as_str()
-                .map_or_else(|| format!("mesh_{mesh}"), String::from);
-            primitives.iter().map(|_| names.unique(&base)).collect()
-        });
-        let boxes = primitives
-            .iter()
-            .map(|primitive| mesh_box(&json, bin, primitive))
-            .collect::<Result<Vec<_>, _>>()?;
+        let (given, boxes) = match meshes.entry(mesh) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                let base = mesh_def["name"]
+                    .as_str()
+                    .map_or_else(|| format!("mesh_{mesh}"), String::from);
+                let given = primitives.iter().map(|_| names.unique(&base)).collect();
+                let boxes = primitives
+                    .iter()
+                    .map(|primitive| mesh_box(&json, bin, primitive, &mut read))
+                    .collect::<Result<Vec<_>, _>>()?;
+                entry.insert((given, boxes))
+            }
+        };
         let (count, used) = uses.get_mut(&mesh).expect("each mesh is counted");
         let suffix = if *count > 1 {
             *used += 1;
@@ -394,11 +435,11 @@ fn read_glb(bytes: &[u8]) -> Result<Model, String> {
             if nodes[at].name.is_empty() {
                 nodes[at].name = format!("{}{suffix}", given[0]);
             }
-            nodes[at].meshes = boxes;
+            nodes[at].meshes.clone_from(boxes);
         } else {
             // The node is a group of one mesh per primitive.
-            for (k, mesh_box) in boxes.into_iter().enumerate() {
-                extra[at].push((format!("{}{suffix}", given[k]), mesh_box));
+            for (name, &mesh_box) in given.iter().zip(boxes.iter()) {
+                extra[at].push((format!("{name}{suffix}"), mesh_box));
             }
         }
     }

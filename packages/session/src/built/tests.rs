@@ -1114,10 +1114,17 @@ fn a_glb_root_must_carry_only_the_turn() {
 
 #[test]
 fn a_glb_s_nodes_take_the_names_three_gives_them() {
-    let shapes: [Shape; 3] = [
+    let shapes: [Shape; 7] = [
         ("a.b c", [0.0; 3], [1.0; 3]),
         ("lens", [0.0; 3], [1.0; 3]),
         ("lens", [0.0; 3], [1.0; 3]),
+        // JavaScript's white space leaves out U+0085 and takes U+FEFF.
+        ("a\u{85}b", [0.0; 3], [1.0; 3]),
+        ("a\u{feff}b", [0.0; 3], [1.0; 3]),
+        // three.js names these `constructor_NaN` and `toString_NaN`, since it looks a name up
+        // with `in`, which finds them on every object. The build keeps the GLB's name.
+        ("constructor", [0.0; 3], [1.0; 3]),
+        ("toString", [0.0; 3], [1.0; 3]),
     ];
     let model = glb::read("names.glb", &glb_of(&shapes, false)).expect("it reads");
     let names: Vec<&str> = model
@@ -1125,7 +1132,18 @@ fn a_glb_s_nodes_take_the_names_three_gives_them() {
         .iter()
         .map(|&k| model.nodes[k].name.as_str())
         .collect();
-    assert_eq!(names, ["ab_c", "lens", "lens_1"]);
+    assert_eq!(
+        names,
+        [
+            "ab_c",
+            "lens",
+            "lens_1",
+            "a\u{85}b",
+            "a_b",
+            "constructor",
+            "toString"
+        ]
+    );
 }
 
 #[test]
@@ -1253,6 +1271,99 @@ fn a_glb_nested_deeper_than_the_viewer_walks_is_an_error() {
         Some("deep.glb: the GLB nests its nodes over 256 levels deep")
     );
     assert!(chain(100_000).is_err());
+}
+
+/// A GLB whose root has `nodes` children that each draw mesh 0, which has `primitives`
+/// primitives. Primitive `k` spans from 0 to `k + 1` m on each axis.
+fn shared_mesh(nodes: usize, primitives: usize) -> Vec<u8> {
+    let json = json!({
+        "asset": { "version": "2.0" },
+        "scenes": [{ "nodes": [0] }],
+        "nodes": std::iter::once(json!({
+            "rotation": [-FRAC_1_SQRT_2, 0.0, 0.0, FRAC_1_SQRT_2],
+            "children": (1..=nodes).collect::<Vec<_>>(),
+        }))
+        .chain((0..nodes).map(|_| json!({ "mesh": 0 })))
+        .collect::<Vec<_>>(),
+        "meshes": [{
+            "primitives": (0..primitives)
+                .map(|k| json!({ "attributes": { "POSITION": k } }))
+                .collect::<Vec<_>>(),
+        }],
+        "accessors": (0..primitives)
+            .map(|k| {
+                let size = (k + 1) as f64;
+                json!({
+                    "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                    "min": [0.0, 0.0, 0.0], "max": [size, size, size],
+                })
+            })
+            .collect::<Vec<_>>(),
+        "bufferViews": [{ "buffer": 0, "byteLength": 36 }],
+        "buffers": [{ "byteLength": 36 }],
+    });
+    glb_from(&json, &[0; 36])
+}
+
+#[test]
+fn a_mesh_that_several_nodes_draw_gives_each_node_its_primitives_boxes() {
+    let model = glb::read("shared.glb", &shared_mesh(3, 2)).expect("it reads");
+    for &at in &model.body {
+        let sizes: Vec<f64> = model.nodes[at]
+            .children
+            .iter()
+            .map(|&k| {
+                let [mesh] = &model.nodes[k].meshes[..] else {
+                    panic!("one box")
+                };
+                mesh.max[0]
+            })
+            .collect();
+        assert_eq!(sizes, [1.0, 2.0]);
+    }
+    let mut boxes = Vec::new();
+    model.boxes(&M4::IDENTITY, &mut boxes);
+    assert_eq!(boxes.len(), 6);
+}
+
+#[test]
+fn a_small_glb_whose_nodes_share_a_large_mesh_is_an_error_before_it_is_built() {
+    let file = shared_mesh(10_000, 10_000);
+    assert!(file.len() < 2_000_000, "the GLB is {} bytes", file.len());
+    let started = std::time::Instant::now();
+    assert_eq!(
+        glb::read("shared.glb", &file).err().as_deref(),
+        Some("shared.glb: the GLB draws over 100000 nodes and meshes")
+    );
+    assert!(
+        started.elapsed().as_secs() < 5,
+        "it took {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn primitives_that_share_a_long_run_of_positions_with_no_bounds_are_an_error() {
+    let count = 20_000;
+    let json = json!({
+        "asset": { "version": "2.0" },
+        "scenes": [{ "nodes": [0] }],
+        "nodes": [
+            { "rotation": [-FRAC_1_SQRT_2, 0.0, 0.0, FRAC_1_SQRT_2], "children": [1] },
+            { "name": "body", "mesh": 0 },
+        ],
+        "meshes": [{ "primitives": vec![json!({ "attributes": { "POSITION": 0 } }); 1_000] }],
+        "accessors": [{ "bufferView": 0, "componentType": 5126, "count": count, "type": "VEC3" }],
+        "bufferViews": [{ "buffer": 0, "byteLength": count * 12 }],
+        "buffers": [{ "byteLength": count * 12 }],
+    });
+    // The reader stops once it has read 10,000,000 of the 20,000,000 positions.
+    assert_eq!(
+        glb::read("long.glb", &glb_from(&json, &vec![0; count * 12]))
+            .err()
+            .as_deref(),
+        Some("long.glb: the GLB's meshes with no bounds hold over 10000000 positions")
+    );
 }
 
 /// The next number of a small fixed sequence, so a test's bytes are the same on each run.
