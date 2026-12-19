@@ -14,8 +14,8 @@ use serde::Serialize;
 /// What a stretch of a run was doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Part {
-    /// Newton's solves: a step's tries, a restart's solves, and the rows a step or a rating
-    /// probes.
+    /// Newton's solves, the stamping of each system included: a step's tries, a restart's
+    /// solves, and the rows a step or a rating probes.
     Solve,
     /// An active chip's core, run to its next stop.
     Chip,
@@ -23,13 +23,13 @@ pub(crate) enum Part {
     Device,
     /// The network a chip's radio joins, run to its next stop.
     Network,
-    /// The ratings' checks of each landing and of the run's end.
+    /// The ratings' checks of each landing.
     Ratings,
 }
 
 /// The wall time of a run, split by what it was doing, in nanoseconds, with how many times each
-/// part ran. `other_ns` is the time no part claimed, such as planning steps, stamping and
-/// writing rows.
+/// part ran. `other_ns` is the time no part claimed, such as planning steps, writing rows, a
+/// restart's rating sample and the ratings' checks at the run's end.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Profile {
     pub total_ns: u64,

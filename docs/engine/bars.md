@@ -4,10 +4,10 @@
 
 | Number | Value |
 | --- | --- |
-| Reading bar | 1% of a held reading of 10 mV or 10 µA or more. A reading under that may move by 0.1 mV or 1 µA. |
+| Reading bar | 1% of a held reading of 10 mV or 10 µA or more. A reading under that may move by 0.1 mV or 1 µA. A motor's speed may move by 0.07%, and a decimal value inside a warning by 0.4%. |
 | ADC bar | None. A net an ADC reads keeps its value to the microvolt. |
 | Warning-time tolerance | 9 ns |
-| Near band | 10% of a part's limit. A 0 V limit or a logic threshold takes 10% of the part's supply. |
+| Near band | 10% of a part's limit. A 0 V limit or a logic threshold takes 10% of the part's supply, and a pin's window 10% of its rail margin. |
 
 ## The sweep
 
@@ -21,7 +21,7 @@ The engine at v0.13.0 ran with its solver's tolerances scaled by 10, 100 and 100
 
 No step changed a verdict, so 1000 is the loosest step with none. Every number above at that step, and at the steps before it, moved no verdict. Each bar below is the worst of them, rounded down.
 
-The worst held readings came from the pack. At 100 the drain of `motor-pwm-490` read 3.008 V for 2.965 V, and at 1000 a gate source's current in `h-three-phase-resistive` read 1.24 µA for 4 nA. On the Blocks the worst was the motor current of `nano-dc-motor-mosfet`, 0.44% at 1000. That motor's speed moved by at most 0.071%, and a decimal value inside a warning, such as its peak, by at most 0.41%. The worst warning start was `rating.current` on the flyback diode of `pwm-miller-60v-inductive`. The worst time of any kind was the relay contact edge of `nano-relay-led`, which moved by up to 4 µs at 1000.
+The worst held readings came from the pack. At 100 the drain of `motor-pwm-490` read 3.008 V for 2.965 V, and at 1000 a gate source's current in `h-three-phase-resistive` read -1.24 µA for 4 nA. On the Blocks the worst was the motor current of `nano-dc-motor-mosfet`, 0.44% at 1000. That motor's speed moved by at most 0.074%, and a decimal value inside a warning, such as its peak, by at most 0.41%. The worst warning start was `rating.current` on the flyback diode of `pwm-miller-60v-inductive`. The worst time of any kind was the relay contact edge of `nano-relay-led`, which moved by up to 4 µs at 1000.
 
 ## Held readings
 
@@ -31,13 +31,15 @@ A held reading is read where it is steady, at a trace row where it moves by less
 
 ## The reading bar
 
-A held reading of 10 mV or 10 µA or more stays within 1% of its value. One under that stays within 0.1 mV or 1 µA of it. The worst at any step was 1.48% and 0.11 mV and 1.25 µA. A motor's speed and a decimal value inside a warning stay within 1% of their value too.
+A held reading of 10 mV or 10 µA or more stays within 1% of its value. One under that stays within 0.1 mV or 1 µA of it. The worst at any step was 1.48% and 0.13 mV and 1.25 µA.
+
+A motor's speed stays within 0.07% of its value, and a decimal value inside a warning, such as its peak, within 0.4%. Each is its own worst rounded down, 0.074% and 0.41%. The 1% bar would be too loose for them. The test of `nano-dc-motor-mosfet` brackets its motor's settled speed with 0.9% to spare.
 
 ## The ADC bar
 
 A net an ADC reads keeps its value to the microvolt. At every step the five ADC Blocks' nets moved by at most 9e-16 V, one rounding step at 5 V, and no printed value changed. Those nets are linear dividers and sources, which the solver solves exactly at any tolerance.
 
-No bar above that holds. The ATmega328P model converts `floor(Vin × 1024 / Vref)` in whole microvolts. `nano-joystick` at rest reads 2.380533 V of a 4.761066 V `AVCC`, exactly on the edge between codes 511 and 512, and its test expects `x=512`. A move of 1 µV down prints 511. `nano-thermistor` sits 0.005 LSB, 23 µV, from its next code.
+No bar above that holds. The ATmega328P model converts `floor(Vin × 1024 / Vref)` in whole microvolts. `nano-joystick` at rest reads 2.380532 V of a 4.761064 V `AVCC`, exactly on the edge between codes 511 and 512, and its test expects `x=512`. A move of 1 µV down prints 511. `nano-thermistor` sits 0.005 LSB, 23 µV, from its next code.
 
 ## The warning-time tolerance
 
@@ -56,6 +58,6 @@ The near sweep recorded every rating's closest held approach in each Block's fir
 | All ratings | 1 | 1 | 6 | 52 |
 | On the Blocks | 1 | 1 | 6 | 49 |
 
-Two more were past their limit, the warnings `nano-lcd-st7789` expects. 40 of the 52 are inside a board. A Nano's or an Uno's USB rail sits 9.9% under its 5.3 V limit 28 times, and a DevKitC's module supply sits 10% over its 3.0 V minimum 12 times. 7 are inside a module, such as the joystick's pots at 4.6% under their 5 V limit and the MPU-6050's supply 4.6% under its maximum. 5 are on the scene's own parts. The motor of `nano-dc-motor-mosfet` runs 0.01% under its 6 V limit. The ultrasonic sensor's and the PIR's supplies sit 5.5% and 5.8% over their 4.5 V minimum, and the two DS18B20s' supplies 10% over their 3.0 V minimum.
+Two more were past their limit, the warnings `nano-lcd-st7789` expects. 40 of the 52 are inside a board. A Nano's or an Uno's USB rail sits under its 5.3 V limit 28 times, 9.9% under on 26 runs and 5.7% under on `nano-9v-regulator` and `uno-button-led`, and a DevKitC's module supply sits 10% over its 3.0 V minimum 12 times. 7 are inside a module, such as the joystick's pots at 4.6% under their 5 V limit and the MPU-6050's supply 4.6% under its maximum. 5 are on the scene's own parts. The motor of `nano-dc-motor-mosfet` runs 0.01% under its 6 V limit. The ultrasonic sensor's and the PIR's supplies sit 5.5% and 5.8% over their 4.5 V minimum, and the two DS18B20s' supplies 10% over their 3.0 V minimum. A reading inside a board counts here, but it goes on the build sheet's bench list only when the maker's wiring drives it there.
 
-Of 489 pins on a part with logic thresholds and on a net another part reaches, from 100 ms on, none held within 2% of the supply from a threshold. Five held within 10%. The four column pins of `nano-keypad` read 2.61 V of 4.76 V against a 2.48 V `VIH`, 2.9% of the supply. `nano-aa-pack` reads its pack on `A0` 9.7% of the supply from a threshold. 25 more read half their supply, between the thresholds. 20 are the two ends of each DevKitC's on-board LED line, which no Block's firmware drives. 2 are `knob-dial`'s touch lines, and 3 are ADC inputs at mid-scale, where the pin is read as analog.
+Of 489 pins on a part with logic thresholds and on a net another part reaches, from 100 ms on, none held within 2% of the supply from a threshold. Five held within 10%. The four column pins of `nano-keypad` read 2.61 V of 4.76 V against a 2.48 V `VIH`, 2.9% of the supply. `nano-aa-pack` reads its pack on `A0` 9.7% of the supply from a threshold. 32 more sit between the thresholds, and 25 of them read half their supply. 18 are the two ends of the on-board LED line on the 9 DevKitC Blocks whose firmware leaves it undriven. 4 are the two ends of `knob-dial`'s two touch lines, and 3 are ADC inputs at mid-scale, where the pin is read as analog. The other 7 are analog pins, the `ISET` pins of five MAX7219s, the contrast pin `V0` of `nano-lcd1602` and `GPIO6` of `knob-dial`, which reads its supply through a divider.

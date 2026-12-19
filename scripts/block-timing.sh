@@ -60,7 +60,13 @@ if [[ -z ${ORBE:-} ]]; then
   ORBE=$target/release/orbe
 fi
 
-now() { date +%s%N; }
+# Bash 5's clock, in microseconds, read without a process, so it costs a run no time. GNU and
+# BSD date differ on nanoseconds.
+if [[ -z ${EPOCHREALTIME:-} ]]; then
+  echo "block-timing: needs bash 5 or newer" >&2
+  exit 2
+fi
+now() { echo "${EPOCHREALTIME//[!0-9]/}000"; }
 secs() { awk -v n="$1" 'BEGIN { printf "%.3f", n / 1e9 }'; }
 
 {
