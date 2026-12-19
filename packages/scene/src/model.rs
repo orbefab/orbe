@@ -2371,10 +2371,24 @@ fn decode_not_simulated(node: &Node, out: &mut Findings) -> Vec<(String, Vec<Str
 /// A part's `accept` as orbe 0.13.0 published it: the key `accepted_warnings`, and in each
 /// entry `code` for `warning`. A published card keeps its bytes, so the reader takes that
 /// spelling with the meaning it had, the same `accept`. The tree with both renamed, or `None`
-/// when the part does not write the old key or also writes `accept`.
+/// when the part does not write the old key, also writes `accept`, or writes the old key in a
+/// shape 0.13.0 refused. Only a list of entries that each hold exactly `code`, `pin` and `why`
+/// is renamed, so the old key never takes an option added after it, such as `up_to`. Any other
+/// shape stays as written, and the reader refuses the old key with its hint.
 pub(crate) fn published_accept(root: &Node) -> Option<Node> {
     let props = root.props()?;
-    if root.get("accept").is_some() || root.get("accepted_warnings").is_none() {
+    if root.get("accept").is_some() {
+        return None;
+    }
+    let items = root.get("accepted_warnings")?.items()?;
+    let published = |item: &Node| {
+        item.props().is_some_and(|fields| {
+            let mut keys: Vec<&str> = fields.iter().map(|field| field.key.as_str()).collect();
+            keys.sort_unstable();
+            keys == ["code", "pin", "why"]
+        })
+    };
+    if items.is_empty() || !items.iter().all(published) {
         return None;
     }
     let props = props
@@ -2386,10 +2400,7 @@ pub(crate) fn published_accept(root: &Node) -> Option<Node> {
             let mut value = prop.value.clone();
             if let Json::Arr(items) = &mut value.json {
                 for item in items {
-                    let has_warning = item.get("warning").is_some();
-                    if let Json::Obj(fields) = &mut item.json
-                        && !has_warning
-                    {
+                    if let Json::Obj(fields) = &mut item.json {
                         for field in fields.iter_mut().filter(|field| field.key == "code") {
                             field.key = "warning".into();
                         }

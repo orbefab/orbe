@@ -5,7 +5,8 @@
 # The CI job `block speed` fails a Block whose median is more than 25% below its floor. A Block
 # ran up to 21.5% slower on one of those CPUs than on the other, so the margin covers a runner
 # of either kind.
-# Real time is the comfort bar. A Block whose floor is under 1 shows that speed on its card.
+# Real time is the comfort bar. A Block whose floor reads under 1.00x, below 0.995, shows that
+# speed on its card.
 devkitc-bme280 1.122
 devkitc-button-led 6.553
 devkitc-ds18b20 0.930

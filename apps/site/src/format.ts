@@ -32,10 +32,20 @@ export function quantity(value: number, unit: string): string {
   return unit === "1" ? written : `${written} ${unit === "ohm" ? "Ω" : unit}`;
 }
 
-/** A Block's speed below real time as its card says it, to two significant digits: `0.0512` is
- * "plays at 0.051x real time". */
+/** A speed below this reads as under `1.00x`, so it is below real time. `orbe` prints the speed
+ * of a run under the same cutoff. */
+export const BELOW_REAL_TIME = 0.995;
+
+/** A Block's speed below real time as its card says it, to two significant digits and as `orbe`
+ * prints it: `0.0512` is "plays at 0.051x real time" and `0.4` is "plays at 0.40x real time". */
 export function realTimeText(speed: number): string {
-  return `plays at ${Number(speed.toPrecision(2))}x real time`;
+  let places = 2;
+  let scale = 0.1;
+  while (speed < scale && places < 6) {
+    places += 1;
+    scale /= 10;
+  }
+  return `plays at ${speed.toFixed(places)}x real time`;
 }
 
 /** A rating's name in words: `pin_current` is "Pin current". */
