@@ -281,6 +281,7 @@ The local page and the site share one viewer, `packages/viewer`: three.js with R
 - Locally it's a browser tab that the session process serves, with the page built into the CLI. Nothing else installs.
 - On the site the same viewer runs the session in a Web Worker, compiled to WebAssembly.
 - The viewer's world is Y-up in mm. Parts are authored in their own frame, mm with +Z up, and one mapping converts between the two.
+- The scene build runs once, in Rust (Dec 18 2026). The session works out where each part draws, its colours, what lights and turns it and each jumper's route, and sends that in the `scene` message. The viewer only draws it and poses each frame, so every page draws the same scene.
 - The viewer sends the CLI's own commands: `press`, `release`, `set`, `play` and `pause`, which change the session, and `get` and `snapshot`, which only read it. It can't restart a session, and it writes no file.
 
 ## No 2D views (Nov 2 2026)

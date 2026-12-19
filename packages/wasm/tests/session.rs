@@ -261,6 +261,21 @@ fn a_part_draws_on_its_own_with_its_children_and_no_channel() {
 
     let led = orbe_session::viewer::part_scene("led-5mm", catalog("")).unwrap();
     assert_eq!(led["instances"][0]["params"], serde_json::json!({}));
+    // The board and each of its children draw, each built once here.
+    assert_eq!(scene["built"]["instances"].as_array().unwrap().len(), 29);
+    assert!(scene["built"].get("errors").is_none(), "{}", scene["built"]);
+}
+
+#[test]
+fn a_part_on_its_own_takes_the_example_of_each_param_it_requires() {
+    let scene = orbe_session::viewer::part_scene("resistor-axial", catalog("")).unwrap();
+    assert_eq!(
+        scene["instances"][0]["params"],
+        serde_json::json!({ "resistance": 220.0 })
+    );
+    let built = &scene["built"];
+    assert!(built.get("errors").is_none(), "{built}");
+    assert_eq!(built["instances"][0]["colours"][0]["colour"], "#d12b2b");
 }
 
 #[test]

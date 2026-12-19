@@ -3,6 +3,8 @@
 //! field names are those of `packages/viewer/src/protocol.ts`.
 
 use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -29,6 +31,20 @@ pub struct View {
     pub parts: BTreeMap<String, PartData>,
     pub wires: Vec<Wire>,
     pub not_simulated: Vec<PinWhy>,
+    /// Each part model's bytes, by the URL `PartData::model` gives, for the scene build. A model
+    /// whose file could not be read is absent.
+    #[serde(skip)]
+    pub models: BTreeMap<String, Model>,
+}
+
+/// The bytes of one GLB.
+#[derive(Clone)]
+pub struct Model(pub Arc<[u8]>);
+
+impl fmt::Debug for Model {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Model({} bytes)", self.0.len())
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -175,12 +191,17 @@ impl Circuit<'_> {
             .collect();
         let parents = self.parents();
         let mut parts = BTreeMap::new();
+        let mut models = BTreeMap::new();
         for inst in 1..self.insts.len() {
             if let Some(index) = self.insts[inst].part {
                 let part = &self.project.parts[index];
-                parts
-                    .entry(part.label.clone())
-                    .or_insert_with(|| self.part_data(index, &trees));
+                parts.entry(part.label.clone()).or_insert_with(|| {
+                    let (data, bytes) = self.part_data(index, &trees);
+                    if let (Some(url), Some(bytes)) = (&data.model, bytes) {
+                        models.insert(url.clone(), Model(bytes.into()));
+                    }
+                    data
+                });
             }
         }
         let mut wires = written_wires(&trees[&self.project.scene.file], "");
@@ -230,6 +251,7 @@ impl Circuit<'_> {
                 .into_iter()
                 .map(|(r#ref, why)| PinWhy { r#ref, why })
                 .collect(),
+            models,
         }
     }
 
@@ -305,8 +327,13 @@ impl Circuit<'_> {
         })
     }
 
-    /// `index` is the part's in the project, and `trees` holds every file the reader read.
-    fn part_data(&self, index: usize, trees: &BTreeMap<FileId, Value>) -> PartData {
+    /// `index` is the part's in the project, and `trees` holds every file the reader read. With
+    /// the data come the bytes of its model, when it has one and the file reads.
+    fn part_data(
+        &self,
+        index: usize,
+        trees: &BTreeMap<FileId, Value>,
+    ) -> (PartData, Option<Vec<u8>>) {
         let part = &self.project.parts[index];
         let tree = &trees[&part.file];
         // A child's own params, by its name in this part's `parts`.
@@ -315,7 +342,8 @@ impl Circuit<'_> {
             let child = *self.project.types.get(&(Owner::Part(index), at))?;
             Some(&trees[&self.project.parts[child].file]["params"])
         };
-        let model = self.model_url(part);
+        let (model, bytes) = self.model_of(part).unzip();
+        let bytes = bytes.flatten();
         let anchors = self.anchors_of(part);
         let mut leads = BTreeMap::new();
         let mut labels = BTreeMap::new();
@@ -353,7 +381,7 @@ impl Circuit<'_> {
                 (!tints.is_empty()).then(|| (param.clone(), tints))
             })
             .collect();
-        PartData {
+        let data = PartData {
             model,
             anchors,
             leads,
@@ -386,12 +414,14 @@ impl Circuit<'_> {
                 .map(|h| h.strips.clone())
                 .unwrap_or_default(),
             fit: part.mech.fit.map(|_| "mesh"),
-        }
+        };
+        (data, bytes)
     }
 
-    /// The GLB a viewer fetches. A file inside the project is its path from the project root.
-    /// A Block's part, and a part handed in with the files, is `/parts/<id>/<id>.glb`.
-    fn model_url(&self, part: &crate::model::Part) -> Option<String> {
+    /// The GLB a viewer fetches, with its bytes when they read. A file inside the project is its
+    /// path from the project root. A Block's part, and a part handed in with the files, is
+    /// `/parts/<id>/<id>.glb`.
+    fn model_of(&self, part: &crate::model::Part) -> Option<(String, Option<Vec<u8>>)> {
         let root = self.project.sources.root();
         let (id, beside) = part.model_id();
         let rel = format!("{id}.glb");
@@ -399,16 +429,18 @@ impl Circuit<'_> {
         if let Some(folder) = file.parent() {
             let glb = folder.join(&rel);
             if self.project.files.kind_inside(&glb, root) == Some(crate::files::Kind::File) {
-                return Some(format!("/{}", display(root, &glb)));
+                let bytes = self.project.files.read_inside(&glb, root).ok().flatten();
+                return Some((format!("/{}", display(root, &glb)), bytes));
             }
         }
         if beside {
             return None;
         }
         let (files, store) = (self.project.files, self.project.store);
-        store
-            .has(files, root, id, &rel)
-            .then(|| format!("/parts/{id}/{rel}"))
+        store.has(files, root, id, &rel).then(|| {
+            let bytes = store.read(files, root, id, &rel);
+            (format!("/parts/{id}/{rel}"), bytes)
+        })
     }
 
     /// `<id>.anchors.json` beside the part file, or the same file of a part handed in.

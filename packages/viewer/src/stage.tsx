@@ -14,9 +14,8 @@ import {
   type WebGLRenderer,
 } from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { union } from "./camera-frame";
+import { type Box, union } from "./camera-frame";
 import type { StageTheme } from "./stage-theme";
-import type { Box } from "./wire-geometry";
 
 const MAT_CELL_MM = 10;
 const KEY_LIGHT = 1.9;

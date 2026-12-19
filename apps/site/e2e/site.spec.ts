@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
 import type { BrowserContext, Page } from "@playwright/test";
 import type { SceneMessage } from "@orbe/viewer";
-import { buildScene, fromGltf } from "@orbe/viewer/build";
+import { drawScene, fromGltf } from "@orbe/viewer/draw";
 import { type Group, Mesh } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import {
@@ -372,7 +372,7 @@ const BROWSER_PART_IDS = [
 test.describe.configure({ mode: "parallel" });
 
 // Every part's page, view.json and referenced GLB are checked in Node through the viewer's own
-// GLTFLoader, fromGltf and buildScene, without booting a WebGL page per part.
+// GLTFLoader, fromGltf and drawScene, without booting a WebGL page per part.
 test("every part's page, view.json and GLB build with no viewer error", async ({ host }) => {
   expect(PART_IDS.length).toBeGreaterThan(0);
   const loader = new GLTFLoader();
@@ -408,7 +408,7 @@ test("every part's page, view.json and GLB build with no viewer error", async ({
         models.set(part.model, fromGltf(gltf, part.model));
       }
 
-      const built = buildScene(scene, models);
+      const built = drawScene(scene, models);
       expect(built.errors, `${id} ${JSON.stringify(built.errors)}`).toEqual([]);
       expect(consoleErrors, `${id} ${JSON.stringify(consoleErrors)}`).toEqual([]);
       const ref = `@${id.replaceAll("-", "_")}`;

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { cameraPosition, frameView, union } from "./camera-frame";
-import type { Box } from "./wire-geometry";
+import type { Box } from "./camera-frame";
 
 const VIEW = { width: 800, height: 600 };
 

@@ -18,7 +18,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { Box3, Color, type Object3D, Vector3 } from "three";
-import { type BuiltScene, drawnBoxes, tagOf } from "./build";
+import { type DrawnScene, drawnBoxes, tagOf } from "./draw";
 import type { CameraMode } from "./camera-frame";
 import { CameraRig, createCameraPad, createFramingStore } from "./camera-rig";
 import { Card, NetworkBody, PartBody, Placeholder, ProbesBody, SerialBody, useProbeRead, WarningsBody } from "./cards";
@@ -250,7 +250,7 @@ function StageBackdrop({ color }: { color: string }) {
 }
 
 /** The part a ref belongs to: the deepest instance whose ref it starts with. */
-function partObject(built: BuiltScene, ref: Ref): Object3D | null {
+function partObject(built: DrawnScene, ref: Ref): Object3D | null {
   let best: Object3D | null = null;
   let length = 0;
   built.root.traverse((object) => {
@@ -272,7 +272,7 @@ const LABEL_TOP = -4;
 /** Moves each probe's marker to where it was pinned, or to its part's middle, each frame. A
  * marker past the edge stays on the edge, and its label turns to the side with room. A label
  * that would cover another moves down below it. */
-function ProbeMarks({ probes, built, marks }: { probes: readonly Probe[]; built: BuiltScene | null; marks: Map<Ref, HTMLElement> }) {
+function ProbeMarks({ probes, built, marks }: { probes: readonly Probe[]; built: DrawnScene | null; marks: Map<Ref, HTMLElement> }) {
   const places = useMemo(
     () =>
       probes.map((probe) => {
@@ -618,7 +618,7 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
   const [hint, setHint] = useState<string | null>(null);
   const [scene, setScene] = useState<SceneMessage | null>(null);
   const [live, setLive] = useState(false);
-  const [built, setBuilt] = useState<BuiltScene | null>(null);
+  const [built, setBuilt] = useState<DrawnScene | null>(null);
   const [mode, setMode] = useState<CameraMode>("tilted");
   const [seeThrough, setSeeThrough] = useState(true);
   const frame = useRef<FrameMessage | null>(null);
@@ -657,7 +657,7 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
   const [networked, setNetworked] = useState(false);
 
   const onBuilt = useCallback(
-    (next: BuiltScene) => {
+    (next: DrawnScene) => {
       setPartErrors(next.errors);
       setBuilt(next);
       framing.set(drawnBoxes(next));

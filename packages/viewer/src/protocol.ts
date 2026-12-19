@@ -1,6 +1,141 @@
 // Generated from the viewer messages in packages/session. Edit those, then run scripts/bless.sh.
-import type { View } from "./view";
+import type { Vec3, View } from "./view";
 export type * from "./view";
+
+/** An axis-aligned box. */
+export interface Bounds {
+  readonly max: Vec3;
+  readonly min: Vec3;
+}
+
+/** The scene as a viewer draws it. */
+export interface Built {
+  /** In the viewer's world, one box per top-level instance that draws anything, then one per
+   * wire, for the camera, the lights and the floor. */
+  readonly boxes: readonly Bounds[];
+  /** One line per instance or wire that could not be drawn as the scene says, each starting with
+   * its ref. The rest of the scene still draws. */
+  readonly errors?: readonly string[];
+  /** Each instance at every depth, each before its own children, in the order the scene and each
+   * part list them. */
+  readonly instances: readonly BuiltInstance[];
+  /** Each node that slides while a switch is closed, such as a button's plunger. */
+  readonly slides: readonly BuiltSlide[];
+  /** Each node a param or a servo's horn turns, in the order a frame turns them, so two turns of
+   * one node compose. */
+  readonly turns: readonly BuiltTurn[];
+  /** What the viewer drew another way than the part data asks, such as a resistance no colour
+   * code shows, one line each. */
+  readonly warnings?: readonly string[];
+  /** Each jumper the viewer draws. */
+  readonly wires: readonly BuiltWire[];
+}
+
+/** A colour on every mesh under a node, as CSS text such as `#d12b2b`. */
+export interface BuiltColour {
+  readonly colour: string;
+  readonly node: string;
+}
+
+/** A node that glows, and what lights it. */
+export interface BuiltGlow {
+  readonly by: GlowDrive;
+  readonly node: string;
+}
+
+/** One instance, as its group, which holds its model's body and its children's groups. */
+export interface BuiltInstance {
+  /** Colours set on nodes, such as a choice's tint or a resistor's bands, in order. */
+  readonly colours?: readonly BuiltColour[];
+  /** Why its model draws as the GLB has it, with nothing below applied. */
+  readonly error?: string;
+  /** Each node that glows with an LED's light. */
+  readonly glows?: readonly BuiltGlow[];
+  /** The nodes each lead's hover names. */
+  readonly leads?: readonly BuiltLead[];
+  /** The group's transform in the frame of what it hangs under, a 4x4 matrix in column order, as
+   * three's `Matrix4.elements`. */
+  readonly matrix: readonly number[];
+  /** What its group hangs under. Absent at the top of the scene. */
+  readonly on?: Hang;
+  /** A key of the scene message's `parts`, whose `model` the body draws. */
+  readonly part: string;
+  /** Its path of role names from the scene, joined by dots, such as `nano.r_tx`. Its ref is `@`
+   * and this. */
+  readonly path: string;
+  /** The part has a press control. */
+  readonly pressable: boolean;
+  /** A printed part checked by its mesh, such as a case, which draws see-through. */
+  readonly printed?: boolean;
+  /** Each node that shows a screen's glass. */
+  readonly screens?: readonly BuiltScreen[];
+  /** Why the part is not simulated, for hover. */
+  readonly why?: string;
+}
+
+/** The ref a lead's nodes show on hover. */
+export interface BuiltLead {
+  readonly nodes: readonly string[];
+  readonly ref: Ref;
+  /** Why its net is not simulated. */
+  readonly why?: string;
+}
+
+/** A node that shows the glass of the screen on its `channels.screens` channel. */
+export interface BuiltScreen {
+  readonly channel: number;
+  readonly node: string;
+  /** The touch controller a finger on the glass presses. */
+  readonly touch?: Ref;
+}
+
+/** A node that moves by `delta` from where the model draws it while its switch is closed. */
+export interface BuiltSlide {
+  /** Its switch, per `channels.switches`. */
+  readonly channel: number;
+  /** In the frame of the node's parent. */
+  readonly delta: Vec3;
+  /** The index in `instances` of the instance whose body holds the node. */
+  readonly instance: number;
+  readonly node: string;
+}
+
+/** A node that turns with a param or a servo's horn. */
+export interface BuiltTurn {
+  /** The turn axis in the frame of the node's parent, a unit vector. */
+  readonly axis: Vec3;
+  /** The param's index in a frame's `params`, or the servo's in `horn_deg`. -1 when neither runs
+   * it. */
+  readonly channel: number;
+  /** Radians the node turns for one step of its param, when a drag turns it a step at a time, as
+   * a knob's ring. The param is the scene message's `params` at `channel`. */
+  readonly dial?: number;
+  /** The value comes from a frame's `horn_deg`, in degrees, rather than its `params`. */
+  readonly horn: boolean;
+  /** The index in `instances` of the instance whose body holds the node, the owner or one of its
+   * children. */
+  readonly instance: number;
+  readonly node: string;
+  /** The index in `instances` of the instance whose part has the joint. */
+  readonly owner: number;
+  /** The turn in radians from where the model draws the node is `per` times the value plus
+   * `zero`. */
+  readonly per: number;
+  /** The value that poses the node when no frame says more, the instance's own, or 90 for a
+   * horn. */
+  readonly value: number;
+  readonly zero: number;
+}
+
+/** A jumper, its route in the viewer's world. */
+export interface BuiltWire {
+  /** CSS text, the wire's own or the next of the palette. */
+  readonly colour: string;
+  /** Each lead's tip the wire plugs onto. */
+  readonly ends: readonly WireEnd[];
+  /** The tube's points, from the housing at one end to the housing at the other. */
+  readonly points: readonly Vec3[];
+}
 
 /** The refs each frame array follows, in order. */
 export interface Channels {
@@ -111,6 +246,21 @@ export type FrameState = "paused" | "playing" | "stopped" | "faulted" | "steppin
 /** Everything a session's WebSocket sends. */
 export type FromSession = ToViewer | ReplyMessage;
 
+/** What lights a glow, an LED's current on its `channels.leds` channel, with `full` the current
+ * that is intensity 1, or an addressable LED's colour on its `channels.pixels` channel. */
+export type GlowDrive =
+  | { readonly channel: number; readonly full: number; readonly kind: "current" }
+  | { readonly channel: number; readonly kind: "pixel" };
+
+/** Where an instance's group hangs. */
+export interface Hang {
+  /** The index in `instances` of the instance it hangs under. */
+  readonly instance: number;
+  /** A node of that instance's body, the node of the joint it sits on. Absent when it hangs on
+   * the group itself. */
+  readonly node?: string;
+}
+
 /** A part's live param, as a page shows it: a slider or toggle, and the joint the param poses. */
 export interface LiveParam {
   /** The value stays above this, the param's `min_exclusive`. */
@@ -203,6 +353,8 @@ export type Scale =
 
 /** The scene a session opened, sent once per `open`, with the refs each frame array follows. */
 export type SceneMessage = View & {
+  /** The scene as the viewer draws it, built from the view below and the parts' models. */
+  readonly built: Built;
   readonly channels: Channels;
   /** Each live param of the scene's parts, such as a potentiometer's position, which each
    * frame's `params` follows. A page shows a slider for each and poses any joint `by` it. Absent
@@ -257,6 +409,12 @@ export type State =
 
 /** Everything a viewer gets from its session's source. */
 export type ToViewer = SceneMessage | FrameMessage | ClosedMessage;
+
+/** A lead's tip and the unit direction the lead points, out of its part. */
+export interface WireEnd {
+  readonly at: Vec3;
+  readonly axis: Vec3;
+}
 
 /** A world quantity's name: `temperature`, `humidity`, `light` or `pressure`. */
 export type WorldName = "temperature" | "humidity" | "light" | "pressure";

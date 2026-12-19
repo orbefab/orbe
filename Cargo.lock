@@ -1072,6 +1072,7 @@ dependencies = [
 name = "orbe-session"
 version = "0.13.0"
 dependencies = [
+ "libm",
  "orbe-engine",
  "orbe-model",
  "orbe-net",
