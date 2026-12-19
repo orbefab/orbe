@@ -20,10 +20,11 @@
 #      skills/, parts/ and blocks/, which ship.
 #   5. Outside any src/ folder, tests no check runs: an e2e/ folder, scripts/*.test.sh, and Rust
 #      in a crate's own tests/ folder, which only a test build compiles.
-#   6. Another check's harness:
+#   6. The speed tools, which CI runs or a contributor runs as a report: scripts/block-timing.sh,
+#      scripts/block-speed-floors, scripts/check-speed.sh, scripts/run-hashes.sh and
+#      packages/wasm/tests/.
+#   7. Another check's harness:
 #
-#   speed         scripts/check-speed.sh and scripts/run-hashes.sh --time. Its harness is those
-#                 two, scripts/block-speed-floors and packages/wasm/tests/.
 #   esp32s3-diff  scripts/diff-esp32s3.sh. Its harness is that and scripts/diff_esp32s3.py.
 #   replay        the WPA2-PSK replay test, `cargo nextest run -p orbe-net --test induction`. Its
 #                 harness is packages/net/tests/.
@@ -69,9 +70,8 @@ if [[ -n $rev ]] && ! git rev-parse -q --verify "${rev}^{commit}" >/dev/null; th
   exit 1
 fi
 
-checks=(speed esp32s3-diff replay)
+checks=(esp32s3-diff replay)
 declare -A harness=(
-  [speed]='^(scripts/(check-speed\.sh|run-hashes\.sh|block-speed-floors)$|packages/wasm/tests/)'
   [esp32s3-diff]='^scripts/(diff-esp32s3\.sh|diff_esp32s3\.py)$'
   [replay]='^packages/net/tests/'
 )
@@ -83,6 +83,8 @@ feeds_none() {
     docs/* | .agents/* | .claude/* | .github/* | apps/site/*) return 0 ;;
     */src/*) return 1 ;;
     *.md | e2e/* | */e2e/* | scripts/*.test.sh) return 0 ;;
+    scripts/block-timing.sh | scripts/block-speed-floors | scripts/check-speed.sh) return 0 ;;
+    scripts/run-hashes.sh | packages/wasm/tests/*) return 0 ;;
     apps/*/tests/*.rs | packages/*/tests/*.rs) return 0 ;;
   esac
   return 1

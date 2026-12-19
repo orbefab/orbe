@@ -58,6 +58,8 @@ orbe says what it simplified or did not check, where it matters, and never on ev
 
 ## Speed (Dec 16 2026)
 - A Block finishes its own tests inside the step limits, 30 s for a live step and 120 s in a test, on the CI runner, or it does not ship.
+- Real time on the CI runner is the comfort bar. A Block below it still ships, and its card shows its measured speed as a plain fact, such as "plays at 0.84x real time", never as a slow label. A `step`, a `play` and an `orbe test` run that fall below it print their speed, in a Block or not. It is a speed bug to fix.
+- No Block has a speed exemption. Each Block keeps a regression floor, its session's speed measured on the CI runner, and a drop past it fails.
 - Slow never changes a result at a given simulated time. A run the machine starved never ends as an orbe bug before it has worked as long as it would on an idle machine, and it says it was starved. `play` runs in slow motion, and the viewer shows the speed. `orbe test` reports a wall-time timeout as a timeout, not as a failed check.
 - Too slow is a reason to look for an allowed simplification, never to break [Accuracy](#accuracy-dec-16-2026). The agent never changes the maker's circuit or firmware to make orbe faster.
 - A slow Block gets a lighter test, not heavy code. Its test still checks what a maker would see, and its sketch stays the maker's starting point.

@@ -23,8 +23,8 @@
 #      skills/, parts/ and blocks/, which ship.
 #   5. Outside any src/ folder, tests: an e2e/ folder, scripts/*.test.sh, and anything in a
 #      crate's own tests/ folder, which only a test build reads.
-#   6. A by-hand release check's harness, as scripts/release-checks.sh names them, and this
-#      script and that one.
+#   6. A by-hand release check's harness, as scripts/release-checks.sh names them, the speed
+#      tools it lists, and this script and that one.
 #
 # <rev> is the commit to compare, such as origin/main. Without it the script reads the working
 # tree, untracked files included. --since <tag> compares against that tag instead of the newest.
@@ -76,6 +76,7 @@ ships_nothing() {
     .github/workflows/release.yml | apps/orbe/skills/* | skills/* | parts/* | blocks/*) return 1 ;;
     docs/* | .agents/* | .claude/* | .github/* | apps/site/*) return 0 ;;
     scripts/check-speed.sh | scripts/run-hashes.sh | scripts/block-speed-floors) return 0 ;;
+    scripts/block-timing.sh) return 0 ;;
     scripts/diff-esp32s3.sh | scripts/diff_esp32s3.py | scripts/check-release.sh) return 0 ;;
     scripts/next-version.sh | scripts/release-checks.sh) return 0 ;;
     packages/wasm/tests/* | packages/net/tests/*) return 0 ;;

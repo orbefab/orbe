@@ -28,7 +28,7 @@ lines() {
 }
 
 # check <want> <path>...: from the tag, writes each path, commits, and checks the yes or no of
-# speed, esp32s3-diff and replay, in that order.
+# esp32s3-diff and replay, in that order.
 check() {
   local want=$1 path got rev
   shift
@@ -44,8 +44,8 @@ check() {
   [[ $got == "$want" ]] || fail "$* gave $got, not $want"
 }
 
-all="yes yes yes"
-none="no no no"
+all="yes yes"
+none="no no"
 
 # Docs, contributor skills, CI config other than the release build, the site, and tests no
 # check runs feed none of them.
@@ -54,6 +54,10 @@ check "$none" docs/a.md README.md packages/engine/README.md .agents/skills/x/SKI
   apps/site/src/page.ts apps/site/pictures/a.webp
 check "$none" packages/engine/tests/solve.rs apps/orbe/tests/cli.rs apps/viewer/e2e/a.spec.ts \
   e2e/engines.spec.ts scripts/site-assemble.test.sh
+
+# CI's Block timing and the speed reports feed neither.
+check "$none" scripts/block-timing.sh scripts/block-speed-floors scripts/check-speed.sh \
+  scripts/run-hashes.sh packages/wasm/tests/speed.mjs
 
 # Build inputs, the catalog, fixtures, shared crates and the runner call for every check.
 for path in .cargo/config.toml Cargo.toml Cargo.lock rust-toolchain.toml pnpm-lock.yaml \
@@ -73,23 +77,19 @@ for path in .cargo/config.toml Cargo.toml Cargo.lock rust-toolchain.toml pnpm-lo
 done
 
 # A check's harness calls for it, and is on every other check's list.
-check "yes no no" scripts/check-speed.sh
-check "yes no no" scripts/run-hashes.sh
-check "yes no no" scripts/block-speed-floors
-check "yes no no" packages/wasm/tests/speed.mjs
-check "no yes no" scripts/diff-esp32s3.sh
-check "no yes no" scripts/diff_esp32s3.py
-check "no no yes" packages/net/tests/induction.rs
-check "no no yes" packages/net/tests/http.rs
+check "yes no" scripts/diff-esp32s3.sh
+check "yes no" scripts/diff_esp32s3.py
+check "no yes" packages/net/tests/induction.rs
+check "no yes" packages/net/tests/http.rs
 
 # One path a check reads among docs still calls for it.
 check "$all" docs/a.md packages/engine/src/solve.rs
 
 # The line names the first three paths and counts the rest.
 check "$all" docs/a.md packages/a.rs packages/b.rs packages/c.rs packages/d.rs
-line=$(cd "$repo" && scripts/release-checks.sh HEAD | grep '^speed')
-[[ $line == "speed         yes  packages/a.rs packages/b.rs packages/c.rs and 1 more" ]] ||
-  fail "the speed line said: $line"
+line=$(cd "$repo" && scripts/release-checks.sh HEAD | grep '^replay')
+[[ $line == "replay        yes  packages/a.rs packages/b.rs packages/c.rs and 1 more" ]] ||
+  fail "the replay line said: $line"
 
 # Without a commit it reads the working tree, untracked files included.
 git -C "$repo" reset -q --hard "$c0"

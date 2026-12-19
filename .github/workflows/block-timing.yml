@@ -2,7 +2,8 @@
 # release binary, and logs the runner's CPU. It runs only when started by hand, so a run on
 # each of several days shows how much the runner's speed moves. scripts/block-timing.sh does
 # the timing and says what each column holds. The table is in the step summary and in the
-# block-timing artifact.
+# block-timing artifact. Its runs set the floors in scripts/block-speed-floors, which CI's
+# `block speed` job holds each Block to.
 #
 #   gh workflow run block-timing.yml -R orbefab/orbe --ref <branch> [-f runs=3]
 name: block timing

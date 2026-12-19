@@ -30,10 +30,10 @@
 # each circuit. The number is the median wall time of five runs of that
 # netlist. It also runs every Block's 2 s netlist three times and prints a
 # table of simulated seconds per wall second. The median is the middle run.
-# Each Block has a floor in scripts/block-speed-floors, the same unit, and the
-# script exits 1 when a median is more than 20% below its floor. A median
-# exactly 20% below still passes. Those extra runs and the floor check happen
-# only with --time, so a hash run without it stays one run per Block.
+# The table is a report to compare two builds on one machine. CI's
+# `block speed` job holds each Block to its floor, from its session
+# (scripts/block-timing.sh). Those extra runs happen only with --time, so a
+# hash run without it stays one run per Block.
 # Leave --time off when you diff two manifests. The timing waits until the
 # 1-minute load is at most 2, and exits 2 if it is still above 2 after 10 minutes.
 #
@@ -163,10 +163,6 @@ if [[ $time_flag -eq 1 ]] && ! date +%s%N >/dev/null 2>&1; then
   echo "run-hashes: date cannot print nanoseconds, so --time cannot time a run." >&2
   exit 1
 fi
-if [[ $time_flag -eq 1 && ! -f scripts/block-speed-floors ]]; then
-  echo "run-hashes: scripts/block-speed-floors is missing, so --time cannot check Block floors." >&2
-  exit 1
-fi
 
 lock_label="scripts/run-hashes.sh"
 if [[ $time_flag -eq 1 ]]; then
@@ -293,86 +289,27 @@ if [[ $time_flag -eq 1 ]]; then
   LC_ALL=C sort -o "$times" "$times"
   cat "$times"
   echo "run-hashes: load after $(awk '{print $1}' /proc/loadavg)" >&2
-  python3 - scripts/block-speed-floors "$block_samples" <<'PY'
+  python3 - "$block_samples" <<'PY'
 import sys
 from pathlib import Path
 
-floors_path, samples_path = sys.argv[1], sys.argv[2]
 sim_s = 2.0
-keep = 0.8
-
-floors = {}
-for raw_line in Path(floors_path).read_text(encoding="utf-8").splitlines():
-    line = raw_line.split("#", 1)[0].strip()
-    if not line:
-        continue
-    parts = line.split()
-    if len(parts) != 2:
-        sys.stderr.write(f"run-hashes: bad floor line: {line}\n")
-        sys.exit(1)
-    name, text = parts
-    try:
-        floor = float(text)
-    except ValueError:
-        sys.stderr.write(f"run-hashes: floor for {name} is not a number\n")
-        sys.exit(1)
-    if name in floors or not floor > 0:
-        sys.stderr.write(f"run-hashes: floor for {name} must be positive and unique\n")
-        sys.exit(1)
-    floors[name] = floor
 
 samples = {}
-for raw_line in Path(samples_path).read_text(encoding="utf-8").splitlines():
+for raw_line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
     if not raw_line.strip():
         continue
     name, *ns_text = raw_line.split()
-    if len(ns_text) < 3:
-        sys.stderr.write(f"run-hashes: {name} has fewer than 3 timings\n")
-        sys.exit(1)
-    if name in samples:
-        sys.stderr.write(f"run-hashes: {name} was timed twice\n")
-        sys.exit(1)
-    samples[name] = [int(text) for text in ns_text]
+    samples[name] = sorted(int(text) for text in ns_text)
 
-missing = sorted(set(samples) - set(floors))
-extra = sorted(set(floors) - set(samples))
-if missing or extra:
-    if missing:
-        sys.stderr.write("run-hashes: no floor for " + ", ".join(missing) + "\n")
-    if extra:
-        sys.stderr.write("run-hashes: floor names unknown Block " + ", ".join(extra) + "\n")
-    sys.exit(1)
 
 def rate(ns):
-    return float(f"{sim_s * 1e9 / ns:.3f}")
+    return sim_s * 1e9 / ns
 
-rows = []
-failed = []
-for name in sorted(samples):
-    ns = sorted(samples[name])
-    slow = rate(ns[-1])
-    fast = rate(ns[0])
-    mid = rate(ns[len(ns) // 2])
-    floor = floors[name]
-    limit = floor * keep
-    # The printed rate is already rounded to 0.001. The tiny slack keeps a
-    # median that lands on the 80% line from failing on binary rounding.
-    ok = mid + 1e-9 >= limit
-    if not ok:
-        failed.append(name)
-    rows.append((ok, name, mid, floor, slow, fast, limit))
 
-width = max(len(name) for _, name, *_ in rows)
-print(f"{'':4} {'block':<{width}}  {'sim/wall':>8}  {'floor':>8}  spread")
-for ok, name, mid, floor, slow, fast, limit in rows:
-    status = "ok  " if ok else "FAIL"
-    print(f"{status} {name:<{width}}  {mid:8.3f}  {floor:8.3f}  {slow:.3f} to {fast:.3f}")
-sys.stdout.flush()
-if failed:
-    sys.stderr.write(
-        f"run-hashes: {len(failed)} of {len(rows)} Blocks are more than 20% below their floor\n"
-    )
-    sys.exit(1)
-print(f"run-hashes: all {len(rows)} Blocks are at or above 80% of their floor")
+width = max(len(name) for name in samples)
+print(f"{'block':<{width}}  {'sim/wall':>8}  spread")
+for name, ns in sorted(samples.items()):
+    print(f"{name:<{width}}  {rate(ns[len(ns) // 2]):8.3f}  {rate(ns[-1]):.3f} to {rate(ns[0]):.3f}")
 PY
 fi

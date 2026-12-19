@@ -16,7 +16,6 @@ The by-hand checks follow what changed, not the kind of release. `scripts/releas
 
 | Line | Check |
 | --- | --- |
-| `speed` | the speed checks in step 3 |
 | `esp32s3-diff` | the ESP32-S3 differential check in step 4 |
 | `replay` | the WPA2-PSK replay test in step 3 |
 
@@ -44,7 +43,7 @@ rm -rf .scratch/site apps/site/dist
 df -h /
 ```
 
-3. Confirm that the `CI` workflow on `main` is green on the commit to be tagged. `CI` on `main` covers every check in `scripts/check.sh full` but the speed check, which needs a quiet machine, and the replay test, whose capture host refuses CI runners. After steps 5 and 6 merge, confirm `CI` on `main` is green on that commit too before tagging.
+3. Confirm that the `CI` workflow on `main` is green on the commit to be tagged. `CI` on `main` covers every check in `scripts/check.sh full` but the replay test, whose capture host refuses CI runners. Its `block speed` job holds every Block to its speed floor. After steps 5 and 6 merge, confirm `CI` on `main` is green on that commit too before tagging.
 
 ```sh
 git fetch origin
@@ -56,13 +55,6 @@ When `replay` is `yes`, run the WPA2-PSK replay test.
 ```sh
 packages/engine/scripts/blobs.sh --induction >/dev/null
 scripts/queue.sh cargo nextest run -p orbe-net --test induction
-```
-
-When `speed` is `yes`, run the speed checks alone on a quiet machine. `scripts/check-speed.sh` times the browser. `scripts/run-hashes.sh --time` checks every Block against the floor in `scripts/block-speed-floors`. If `scripts/check-speed.sh` misses and the load average it prints at the start is above about 4, run it again once the machine is quiet.
-
-```sh
-scripts/check-speed.sh
-scripts/run-hashes.sh --time
 ```
 
 4. When `esp32s3-diff` is `yes`, run the ESP32-S3 differential check on Linux.

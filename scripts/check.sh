@@ -3,7 +3,8 @@
 # and what it needs. The header of .github/workflows/ci.yml says what CI runs, and when.
 # `lint` runs shellcheck on every shell script git tracks or would add, `scripts/main-baseline.test.sh`,
 # `scripts/check-lock.test.sh`, `scripts/site-assemble.test.sh`, `scripts/next-version.test.sh`,
-# `scripts/release-checks.test.sh`, `scripts/site-wrangler.sh check`, `scripts/check-toolchains.sh`,
+# `scripts/release-checks.test.sh`, `scripts/block-timing.test.sh`, `scripts/site-wrangler.sh check`,
+# `scripts/check-toolchains.sh`,
 # ruff and vulture on every such Python file, knip, `scripts/core-deps.sh`, cargo-machete,
 # rustfmt, clippy, clippy again with the preview gate open (`--features orbe/preview`), a check
 # that no Cargo.toml turns that gate on, and clippy on orbe-model, orbe-scene, orbe-session and
@@ -11,7 +12,7 @@
 # `fast` runs `lint`, then `rust`, except when `scripts/ci-scope.sh --worktree origin/main`
 # prints `engine=false` (including uncommitted and untracked edits), in which case it skips
 # Rust lint and tests and runs shellcheck, the main-baseline, check-lock, site-assemble,
-# next-version and release-checks tests,
+# next-version, release-checks and block-timing tests,
 # the wrangler lock check, the toolchain check, ruff, vulture and knip only.
 # `ORBE_CHECK_ALL=1` forces everything.
 # `rust` is the Rust tests through cargo-nextest, except the engine tests marked `full tier`, then
@@ -26,9 +27,9 @@
 # `diff-esp32s3.sh` stays separate as a by-hand pre-release differential check against Espressif's
 # QEMU on Linux; it does not run in PR CI or nightly.
 # `engine-circuits` and `engine-wasm` are the steps of `full` beyond `fast` and
-# `web`, except `scripts/check-speed.sh`. `full` runs those steps in the order below, then the
-# speed check on the package `engine-wasm` built, then `web`. The wasm package check and the
-# speed check run once, not again in `web`.
+# `web`. `full` runs those steps in the order below, then `web`. The wasm package check runs
+# once, not again in `web`. CI's `block speed` job times every Block, and
+# `scripts/check-speed.sh` stays a report run by hand.
 # `lint` needs uv, shellcheck, Node 24, pnpm, the repo's Node dependencies, and
 # cargo-machete 0.10.1. uvx fetches ruff 0.17.4 and vulture 2.16. `fast`, `rust`,
 # `full` and `engine-circuits` need cargo-nextest too.
@@ -42,8 +43,7 @@
 # the wasm32-wasip1 target and that wasm-bindgen CLI.
 # Outside CI, each tier runs as a build job of the shared per-user check lock
 # (`scripts/check-lock.sh`), with 4 cargo jobs and 4 nextest threads unless `CARGO_BUILD_JOBS` or
-# `NEXTEST_TEST_THREADS` is set. `full` takes a build job for the steps before the speed check and
-# another for `web`, and the speed check runs alone as a quiet job between them.
+# `NEXTEST_TEST_THREADS` is set.
 # Run a single cargo or nextest command outside these tiers through `scripts/queue.sh`, which
 # takes the same lock.
 set -euo pipefail
@@ -85,6 +85,7 @@ lint_tracked() {
   scripts/site-assemble.test.sh
   scripts/next-version.test.sh
   scripts/release-checks.test.sh
+  scripts/block-timing.test.sh
   scripts/site-wrangler.sh check
   scripts/check-toolchains.sh
   # A download cut short through `curl | sh` must run nothing, so the installer does all its
@@ -247,27 +248,18 @@ engine_python() {
   )
 }
 
-# Each step takes its own class, since the speed check runs alone as a quiet job and could not
-# start inside the build job of the steps around it.
 full() {
   local wasm=.scratch/wasm/full
   (
     trap 'rm -rf "$wasm"' EXIT
-    (
-      take_lock
-      # The WPA2-PSK replay test in orbe-net reads a capture the repo does not commit.
-      packages/engine/scripts/blobs.sh --induction >/dev/null
-      fast_all
-      engine_ignored
-      engine_python
-      engine_wasm "$wasm"
-    )
-    scripts/check-speed.sh "$wasm/pkg" "$wasm/registry"
+    # The WPA2-PSK replay test in orbe-net reads a capture the repo does not commit.
+    packages/engine/scripts/blobs.sh --induction >/dev/null
+    fast_all
+    engine_ignored
+    engine_python
+    engine_wasm "$wasm"
   )
-  (
-    take_lock
-    web
-  )
+  web
 }
 
 viewer() {
@@ -322,9 +314,7 @@ source scripts/check-lock.sh
 take_lock() {
   check_lock "scripts/check.sh" "scripts/check.sh $cmd${partition:+ --partition $partition}" build
 }
-if [[ $cmd != full ]]; then
-  take_lock
-fi
+take_lock
 
 case "$cmd" in
   lint) lint ;;
