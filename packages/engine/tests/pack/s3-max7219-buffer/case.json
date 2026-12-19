@@ -1,0 +1,15 @@
+{
+  "covers": "An ESP32-S3-DevKitC-1 drives a 4-in-1 MAX7219 LED matrix module at 5 V through a 74AHCT125 buffer on the module's 5 V, by software SPI on GPIO11, GPIO12 and GPIO10. The buffer's TTL inputs read the 3.3 V pins, and its outputs swing the MAX7219's inputs to 5 V, inside their 3.5 V high, a few ns after each edge. Every output enable sits on ground. Each chip's rows differ, so a word that lands on the wrong chip of the chain shows on the glass.",
+  "source": {
+    "kind": "written",
+    "says": "The wiring of s3-max7219-shifter, with its BSS138 level shifter swapped for one 74AHCT125 at 5 V, the in-spec fix for 3.3 V logic into a MAX7219 that the ESP-IDF MAX7219 driver docs and Adafruit's 74AHCT125 page name. Same sketch, packages/engine/tests/firmware/esp32s3/arduino/stock/shiftmatrix, and the same 10 ms run."
+  },
+  "warnings": [
+    {
+      "code": "rating.supply_low",
+      "refs": [
+        "#board__led.pin.VCC"
+      ]
+    }
+  ]
+}
