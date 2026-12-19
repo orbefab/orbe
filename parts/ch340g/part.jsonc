@@ -1,5 +1,5 @@
 {
-  "format": 14, "part": "ch340g", "version": "0.2.5", "listed": false, "title": "CH340G USB to serial, SOIC-16", "license": "MIT OR Apache-2.0",
+  "format": 14, "part": "ch340g", "version": "0.2.6", "listed": false, "title": "CH340G USB to serial, SOIC-16", "license": "MIT OR Apache-2.0",
   "summary": "WCH CH340G USB-to-serial bridge in SOIC-16. V3 holds about 3.3 V while VCC is up. The dot marks lead 1.",
   "tags": ["usb", "uart", "bridge", "soic"],
   "docs": {
@@ -48,7 +48,9 @@
       "quiescent_current": { "value": 0, "unit": "A", "source": { "closed_form": { "note": "The supply and core resistors already draw the sheet's typical 12 mA working current from VCC, so this regulator adds none." } } },
       "ground_current_ratio": { "value": 0, "unit": "1", "source": { "estimate": { "note": "The supply and core resistors already draw the sheet's typical 12 mA working current from VCC, so this regulator adds none." } } },
       "ratings": {
-        "current": { "value": 0.0348, "unit": "A", "basis": "peak", "source": { "estimate": { "note": "The sheet states no V3 output current. DigiKey, Non-compliant use of the CH340 V3 pin, 2025, reckons about 20 to 30 mA external load and measured about 28 mA still near 3.3 V with VCC at 5 V on a CH340C, which that note treats like the CH340G. Adding the 4.8 mA internal 3.3 V domain load (40% of 12 mA ICC at 5 V, WCH CH340 v1D section 6.2) gives 30 mA + 4.8 mA = 34.8 mA total pass current." } } },
+        // The sheet rates no current out of V3: 6.1 lists no V3 current, and 5.1 gives V3 only a
+        // 0.1 uF decoupling capacitor at 5 V. `current_limit` still clamps the pass current.
+        "current": null,
         "power": null,
         "input_voltage": { "value": 5.3, "unit": "V", "source": { "datasheet": { "doc": "WCH CH340 datasheet, version 3D", "at": "Section 6.2, VCC maximum when V3 is not connected to VCC. The table's maximum of the 5 V operating range, not an absolute maximum the sheet does not state.", "basis": "max" } } },
       },

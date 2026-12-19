@@ -221,11 +221,12 @@ fn the_nano_3v3_pin_follows_the_ch340g_and_warns_past_its_rating() {
     let heavy = run_scene(
         "10",
         "open\nstep 10ms\nget @nano.3V3\nexpect @nano.3V3 < 5V\n\
-         expect warning rating.current @nano\nexpect warning regulator.current_limit @nano.3V3\n",
+         expect warning regulator.current_limit @nano.3V3\n",
     );
     assert_eq!(heavy.code, 0, "{}{}", heavy.stdout, heavy.stderr);
+    // The CH340G's sheet rates no current out of V3, so its clamp is the only warning.
     assert!(
-        heavy.stdout.contains("warning[rating.current]"),
+        !heavy.stdout.contains("warning[rating.current]"),
         "{}",
         heavy.stdout
     );
@@ -239,18 +240,11 @@ fn the_nano_3v3_pin_follows_the_ch340g_and_warns_past_its_rating() {
         "{}",
         heavy.stdout
     );
-    assert!(
-        heavy.stdout.contains("nano.usb_serial.iout"),
-        "{}",
-        heavy.stdout
-    );
 
     // Power-on charging of the Nano's 3V3 decoupling cap (c_usb_a = 100 nF) from 0 V takes ~11 us
-    // at 30 mA and must not raise regulator.current_limit. The CH340G's output passes its own
-    // rating for those few microseconds.
+    // at 30 mA and raises no warning, as the CH340G sheet's 0.1 uF on V3 does at every power-on.
     let power_on = project(
-        "open\nstep 10ms\nget @nano.3V3\nsnapshot\nexpect @nano.3V3 > 3.2V\n\
-         expect warning rating.current @nano.usb_serial\n",
+        "open\nstep 10ms\nget @nano.3V3\nsnapshot\nexpect @nano.3V3 > 3.2V\nexpect no diagnostics\n",
     );
     fs::write(power_on.path().join("scene.jsonc"), scene("3300")).unwrap();
     let nano_part = power_on.path().join("parts/nano-board/part.jsonc");
@@ -274,11 +268,10 @@ fn the_nano_3v3_pin_follows_the_ch340g_and_warns_past_its_rating() {
     );
 
     // Charging a 10 uF bypass capacitor on the Nano's 5V rail from 0 V through the onboard
-    // AMS1117 (powered from VIN = 9 V) takes ~17 us and stays free of regulator.current_limit.
-    // The regulator's output passes its own 1 A rating for those microseconds.
+    // AMS1117 (powered from VIN = 9 V) takes ~17 us and raises no warning. Its current limit
+    // passes 1 A for those microseconds, far under the 1 A it carries over the sheet's 30 ms.
     let vin_startup = project(
-        "open\nstep 10ms\nget @nano.5V\nsnapshot\nexpect @nano.5V high\n\
-         expect warning rating.current @nano.regulator\n",
+        "open\nstep 10ms\nget @nano.5V\nsnapshot\nexpect @nano.5V high\nexpect no diagnostics\n",
     );
     fs::write(
         vin_startup.path().join("scene.jsonc"),
