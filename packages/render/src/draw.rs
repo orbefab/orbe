@@ -197,7 +197,7 @@ impl<'a> Body<'a> {
         let mut looks = BTreeMap::new();
         for (at, node) in model.tree.nodes.iter().enumerate() {
             for (k, &(mesh, prim)) in node.primitives.iter().enumerate() {
-                let finish = model.meshes[mesh][prim]
+                let finish = model.meshes[&(mesh, prim)]
                     .material
                     .and_then(|m| model.finishes.get(m))
                     .copied()
@@ -467,7 +467,7 @@ pub(crate) fn draw(
                 let Some(look) = body.looks.get(&(at, k)) else {
                     continue;
                 };
-                let prim = &body.model.meshes[mesh][prim];
+                let prim = &body.model.meshes[&(mesh, prim)];
                 let m = group.mul(&body.frames[at]);
                 let nm = m.normal_matrix();
                 let pos: Vec<[f32; 3]> =
