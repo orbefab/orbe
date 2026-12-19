@@ -1873,19 +1873,21 @@ impl Session {
         // accepted chip states. A rating that turned inside the step finds where in rows solved
         // there.
         let mut rows = SpanRows::new(&span);
-        self.ratings.sample_temperatures(
-            landing.at,
-            &landing.row,
-            self.circuit.netlist.world(),
-            Some(&mut rows),
-        );
-        self.ratings.sample_in(
-            landing.at,
-            &landing.row,
-            self.actives.cores(),
-            &accepted.chips,
-            &mut rows,
-        );
+        crate::profile::timed(crate::profile::Part::Ratings, || {
+            self.ratings.sample_temperatures(
+                landing.at,
+                &landing.row,
+                self.circuit.netlist.world(),
+                Some(&mut rows),
+            );
+            self.ratings.sample_in(
+                landing.at,
+                &landing.row,
+                self.actives.cores(),
+                &accepted.chips,
+                &mut rows,
+            );
+        });
         self.stats.rating_probes += rows.probes;
         self.stats.rating_iterations += rows.iterations;
         self.inputs.sample(

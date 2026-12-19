@@ -375,3 +375,76 @@ fn the_binary_exits_two_on_usage_and_three_on_a_missing_netlist() {
     assert_eq!(doc["status"], "io_error", "{doc}");
     assert!(!out.exists(), "{} was written", out.display());
 }
+
+/// Each file of a run folder's `traces`, by name.
+fn traces(out: &Path) -> Vec<(std::ffi::OsString, Vec<u8>)> {
+    let mut files: Vec<_> = fs::read_dir(out.join("traces"))
+        .unwrap()
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            (
+                path.file_name().unwrap().to_owned(),
+                fs::read(&path).unwrap(),
+            )
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// A counting clock, so the test reads no wall time: each read is 1000 ns after the last.
+fn ticks() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NOW: AtomicU64 = AtomicU64::new(0);
+    NOW.fetch_add(1000, Ordering::Relaxed)
+}
+
+/// `--profile` adds the run's counts and its time split to the report, and writes the same run
+/// folder. The chip's runs, the solves and the ratings' checks each took time, and the parts
+/// add up to the whole.
+#[ignore = "full tier"]
+#[test]
+fn a_profiled_run_writes_the_same_folder() {
+    let netlist = named_example("atmega-blink");
+    let (_plain_scratch, plain) = scratch("plain");
+    let (_profiled_scratch, profiled) = scratch("profiled");
+    let (code, _) = run_netlist(&netlist, &plain, &[]);
+    assert_eq!(code, 0);
+    let (results, profile) =
+        orbe_engine::runner::run_file_profiled(&netlist, &profiled, &[], ticks)
+            .unwrap_or_else(|failure| panic!("{}", failure.message));
+    for name in ["netlist.json", "diagnostics.json", "observations.json"] {
+        assert_eq!(
+            fs::read(plain.join(name)).unwrap(),
+            fs::read(profiled.join(name)).unwrap(),
+            "{name}"
+        );
+    }
+    assert_eq!(traces(&plain), traces(&profiled));
+    let report = orbe_engine::runner::RunReport::new(&profiled, &results).with_profile(profile);
+    let doc = serde_json::to_value(&report).unwrap();
+    let counts = &doc["profile"]["counts"];
+    assert!(counts["landings"].as_u64().unwrap() > 0, "{counts}");
+    assert!(counts["iterations"].as_u64().unwrap() > 0, "{counts}");
+    let time = &doc["profile"]["time"];
+    for (ns, runs) in [
+        ("solve_ns", "solves"),
+        ("chip_ns", "chip_runs"),
+        ("ratings_ns", "ratings_checks"),
+    ] {
+        assert!(time[ns].as_u64().unwrap() > 0, "{ns}: {time}");
+        assert!(time[runs].as_u64().unwrap() > 0, "{runs}: {time}");
+    }
+    let parts: u64 = [
+        "solve_ns",
+        "chip_ns",
+        "device_ns",
+        "network_ns",
+        "ratings_ns",
+        "other_ns",
+    ]
+    .iter()
+    .map(|ns| time[*ns].as_u64().unwrap())
+    .sum();
+    assert_eq!(parts, time["total_ns"].as_u64().unwrap(), "{time}");
+}

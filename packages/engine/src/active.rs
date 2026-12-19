@@ -290,10 +290,11 @@ impl Clone for Core {
 
 impl Core {
     fn run_until(&mut self, env: Env<'_>, limit: Time) -> Option<Stop> {
+        use crate::profile::{Part, timed};
         match *self {
-            Core::Device(ref mut core) => core.run_until(env, limit),
-            Core::Mcu(ref mut mcu) => mcu.run_until(limit),
-            Core::Net(ref mut net) => net.run_until(limit),
+            Core::Device(ref mut core) => timed(Part::Device, || core.run_until(env, limit)),
+            Core::Mcu(ref mut mcu) => timed(Part::Chip, || mcu.run_until(limit)),
+            Core::Net(ref mut net) => timed(Part::Network, || net.run_until(limit)),
             #[cfg(test)]
             Core::Script(ref mut core) => core.run_until(limit),
         }
