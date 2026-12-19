@@ -4,6 +4,7 @@
 //! backpack has no `model.rs` of its own: its device sits beside the HD44780U controller it
 //! shares with `hd44780`, in `hd44780/backpack.rs`, which `hd44780/model.rs` includes.
 
+pub(crate) mod ahct125;
 pub(crate) mod bmp280;
 pub(crate) mod cst816;
 pub(crate) mod detent_knob;
@@ -27,6 +28,7 @@ pub(crate) mod test_live;
 pub mod tft;
 pub(crate) mod ws2812;
 
+pub use ahct125::Ahct125;
 pub use bmp280::Bmp280;
 pub use cst816::Cst816;
 pub use detent_knob::DetentKnob;

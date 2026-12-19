@@ -110,6 +110,7 @@ impl Inputs {
                     | Chip::Bme280(_)
                     | Chip::Mpu6050(_)
                     | Chip::Hc595(_)
+                    | Chip::Ahct125(_)
                     | Chip::HcSr04(_)
                     | Chip::Ws2812(_)
                     | Chip::PulsesReplay(_)

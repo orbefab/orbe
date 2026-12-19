@@ -1,5 +1,6 @@
 mod common;
 
+mod ahct125;
 mod analog_temp_sensor;
 mod atmega328p;
 mod cst816;
