@@ -44,8 +44,14 @@ jobs:
       - name: Time every Block
         env:
           RUNS: ${{ inputs.runs }}
+        # A Block that fails still leaves every other Block's rows, so the summary and the
+        # artifact keep them, and the step then fails.
         run: |
+          set +e
           ORBE=target/release/orbe scripts/block-timing.sh --runs "$RUNS" --out block-timing.tsv
+          code=$?
+          set -e
+          [[ -f block-timing.tsv ]] || exit "$code"
           {
             echo "### Block timing"
             echo
@@ -55,9 +61,12 @@ jobs:
             echo "|---|---:|---|---:|---:|---:|"
             grep -v '^#' block-timing.tsv | tail -n +2 | tr '\t' '|' | sed 's/^/|/; s/$/|/'
           } >>"$GITHUB_STEP_SUMMARY"
+          exit "$code"
 
       - name: Keep the table
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: block-timing
           path: block-timing.tsv
+          if-no-files-found: ignore
