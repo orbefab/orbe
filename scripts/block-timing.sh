@@ -17,10 +17,13 @@
 # --check holds each Block to its floor in scripts/block-speed-floors, which CI's `block speed`
 # job does on GitHub's runner. It times each Block once. A Block whose session runs more than
 # 25% below its floor runs twice more, and the median of its three runs decides. Its table has
-# one row per Block: the runs, whether its tests passed, the median of each time, the floor, and
-# `ok`, `slow` or `failed`. It exits 1 when a Block's tests fail or its median stays more than
-# 25% below its floor, and 2 when a Block it times has no floor, or, with no Blocks named, when
-# a floor names no Block. FLOORS names another floors file.
+# one row per Block: the runs, whether its tests passed, the median of each time, the floor, the
+# result, and a note. The result is `ok`, `slow`, `failed`, or `no floor` for a Block with no
+# floor yet, such as a new one. A new Block gets its floor from the block timing workflow's runs
+# on main after it merges. It exits 1 when a Block's tests fail, its `open` or a `step` errors,
+# or its median stays more than 25% below its floor. It times every Block before it exits, and
+# a failed row's note holds the error. It exits 2, before it times anything, when, with no
+# Blocks named, a floor names no Block. FLOORS names another floors file.
 #
 # ORBE is the orbe binary to time. When it is unset, the script builds release orbe. Timing
 # on a shared machine needs it alone, so run it locally through `scripts/queue.sh --quiet`.
@@ -52,7 +55,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     -h | --help)
-      sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     -*)
@@ -79,14 +82,6 @@ if ((check)); then
     [[ -z $id || $id == \#* ]] && continue
     floor[$id]=$value
   done <"$floors"
-  missing=()
-  for id in "${blocks[@]}"; do
-    [[ -n ${floor[$id]:-} ]] || missing+=("$id")
-  done
-  if ((${#missing[@]})); then
-    echo "block-timing: $floors has no floor for ${missing[*]}" >&2
-    exit 2
-  fi
   if ((named == 0)); then
     for id in "${!floor[@]}"; do
       if [[ ! -d blocks/$id ]]; then
@@ -123,18 +118,25 @@ median() { printf '%s\n' "$@" | sort -g | sed -n "$((($# + 1) / 2))p"; }
   echo "# kernel $(uname -sr)"
   echo "# orbe $("$ORBE" --version)"
   if ((check)); then
-    printf 'block\truns\ttests\ttest_s\tsession_s\tsession_speed\tfloor\tresult\n'
+    printf 'block\truns\ttests\ttest_s\tsession_s\tsession_speed\tfloor\tresult\tnote\n'
   else
     printf 'block\trun\ttests\ttest_s\tsession_s\tsession_speed\n'
   fi
 } >"$out"
 
 session=timing-$$
-trap '"$ORBE" close --session "$session" >/dev/null 2>&1 || true' EXIT
+said=$(mktemp)
+trap '"$ORBE" close --session "$session" >/dev/null 2>&1 || true; rm -f "$said"' EXIT
 
-# Times one run of a Block into tests, test_s, session_s and speed.
+# The first line a failed command printed, as one table cell.
+first_line() { awk 'NF { gsub(/[\t|]/, " "); print substr($0, 1, 200); exit }' "$said"; }
+
+# Times one run of a Block into tests, test_s, session_s and speed. When its `open` or a `step`
+# fails, it sets error to the command and its first line, prints all it said, and leaves
+# session_s and speed `-`.
 time_block() {
-  local id=$1 start test_ns session_ns
+  local id=$1 start test_ns session_ns command
+  error=
   start=$(now)
   if "$ORBE" test "blocks/$id" >/dev/null 2>&1; then
     tests=passed
@@ -142,14 +144,29 @@ time_block() {
     tests=failed
   fi
   test_ns=$(($(now) - start))
-  "$ORBE" open --session "$session" "blocks/$id/scene.jsonc" >/dev/null
-  start=$(now)
-  for _ in $(seq 20); do
-    "$ORBE" step 100ms --session "$session" >/dev/null 2>&1
-  done
-  session_ns=$(($(now) - start))
-  "$ORBE" close --session "$session" >/dev/null
   test_s=$(secs "$test_ns")
+  session_s=- speed=-
+  # Each command writes to a file and not a pipe, so the timing costs no extra process.
+  if "$ORBE" open --session "$session" "blocks/$id/scene.jsonc" >"$said" 2>&1; then
+    start=$(now)
+    for _ in $(seq 20); do
+      if ! "$ORBE" step 100ms --session "$session" >"$said" 2>&1; then
+        command=step
+        break
+      fi
+    done
+    session_ns=$(($(now) - start))
+  else
+    command=open
+  fi
+  "$ORBE" close --session "$session" >/dev/null 2>&1 || true
+  if [[ -n ${command:-} ]]; then
+    error="$command: $(first_line)"
+    [[ $error != "$command: " ]] || error="$command failed and printed nothing"
+    echo "block-timing: $id failed at $command:" >&2
+    sed 's/^/  /' "$said" >&2
+    return
+  fi
   session_s=$(secs "$session_ns")
   speed=$(awk -v n="$session_ns" 'BEGIN { printf "%.3f", 2e9 / n }')
   echo "block-timing: $id tests $tests in $test_s s, 2 s session in $session_s s, ${speed}x" >&2
@@ -160,45 +177,70 @@ keeps() { awk -v s="$1" -v f="$2" -v k="$KEEP" 'BEGIN { exit !(s + 1e-9 >= f * k
 
 failed=()
 under=()
+unfloored=()
 for id in "${blocks[@]}"; do
   if ((check == 0)); then
     for ((run = 1; run <= runs; run++)); do
       time_block "$id"
+      [[ -z $error ]] || failed+=("$id run $run failed at $error")
       printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$run" "$tests" "$test_s" "$session_s" \
         "$speed" >>"$out"
     done
     continue
   fi
+  bar=${floor[$id]:--}
   time_block "$id"
-  all_tests=$tests
-  test_list=("$test_s") session_list=("$session_s") speed_list=("$speed")
-  if ! keeps "$speed" "${floor[$id]}"; then
-    for _ in 2 3; do
-      time_block "$id"
-      [[ $tests == passed ]] || all_tests=failed
-      test_list+=("$test_s") session_list+=("$session_s") speed_list+=("$speed")
-    done
+  all_tests=$tests note=$error
+  test_list=("$test_s") session_list=() speed_list=()
+  if [[ -z $error ]]; then
+    session_list+=("$session_s") speed_list+=("$speed")
+    if [[ $bar != - ]] && ! keeps "$speed" "$bar"; then
+      for _ in 2 3; do
+        time_block "$id"
+        [[ $tests == passed ]] || all_tests=failed
+        test_list+=("$test_s")
+        if [[ -n $error ]]; then
+          note=$error
+          break
+        fi
+        session_list+=("$session_s") speed_list+=("$speed")
+      done
+    fi
   fi
-  mid=$(median "${speed_list[@]}")
-  if [[ $all_tests != passed ]]; then
+  if ((${#speed_list[@]})); then
+    mid=$(median "${speed_list[@]}") mid_session=$(median "${session_list[@]}")
+  else
+    mid=- mid_session=-
+  fi
+  if [[ $all_tests != passed || -n $note ]]; then
     result=failed
-  elif keeps "$mid" "${floor[$id]}"; then
+  elif [[ $bar == - ]]; then
+    result="no floor"
+    note="no floor yet"
+    unfloored+=("$id")
+  elif keeps "$mid" "$bar"; then
     result=ok
   else
     result=slow
   fi
-  [[ $result == ok ]] || failed+=("$id $result, ${mid}x against a floor of ${floor[$id]}")
-  if awk -v s="$mid" 'BEGIN { exit !(s < 1) }'; then
+  if [[ -n $note && $result == failed ]]; then
+    failed+=("$id failed at $note")
+  elif [[ $result == failed || $result == slow ]]; then
+    failed+=("$id $result, ${mid}x against a floor of $bar")
+  fi
+  if [[ $mid != - ]] && awk -v s="$mid" 'BEGIN { exit !(s < 1) }'; then
     under+=("$id ${mid}x")
   fi
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "${#speed_list[@]}" "$all_tests" \
-    "$(median "${test_list[@]}")" "$(median "${session_list[@]}")" "$mid" "${floor[$id]}" \
-    "$result" >>"$out"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "${#test_list[@]}" "$all_tests" \
+    "$(median "${test_list[@]}")" "$mid_session" "$mid" "$bar" "$result" "${note:--}" >>"$out"
 done
 
 if ((check)); then
   if ((${#under[@]})); then
     echo "block-timing: below real time, $(printf '%s, ' "${under[@]}" | sed 's/, $//')" >&2
+  fi
+  if ((${#unfloored[@]})); then
+    echo "block-timing: no floor yet for $(printf '%s, ' "${unfloored[@]}" | sed 's/, $//'). A new Block passes until its floor is set from the block timing workflow's runs on main after it merges." >&2
   fi
   if ((${#failed[@]})); then
     for line in "${failed[@]}"; do
@@ -207,5 +249,10 @@ if ((check)); then
     echo "block-timing: ${#failed[@]} of ${#blocks[@]} Blocks failed. A Block is slow when its median is more than 25% below its floor." >&2
     exit 1
   fi
-  echo "block-timing: all ${#blocks[@]} Blocks passed their tests and kept 75% of their floor" >&2
+  echo "block-timing: all ${#blocks[@]} Blocks passed their tests, and each with a floor kept 75% of it" >&2
+elif ((${#failed[@]})); then
+  for line in "${failed[@]}"; do
+    echo "block-timing: $line" >&2
+  done
+  exit 1
 fi

@@ -11,7 +11,8 @@
 # nightly, and on a pull request when scripts/ci-scope.sh prints engine=true.
 # The speed check, `block speed`, builds release orbe and runs
 # `scripts/block-timing.sh --check`, which holds each Block to its floor in
-# scripts/block-speed-floors and keeps its table as the block-speed artifact. The site
+# scripts/block-speed-floors and keeps its table as the block-speed artifact. A
+# new Block with no floor yet passes, and the summary says so. The site
 # build and wrangler suite run on main and nightly, and on a pull request when
 # scripts/ci-scope.sh prints site=true. A pull request that changes only
 # contributor skills, docs (outside the two docs/engine/ files read by Rust
@@ -407,8 +408,12 @@ jobs:
             grep '^#' block-speed.tsv | sed 's/^# /- /'
             echo
             grep -v '^#' block-speed.tsv | head -1 | tr '\t' '|' | sed 's/^/|/; s/$/|/'
-            echo "|---|---:|---|---:|---:|---:|---:|---|"
+            echo "|---|---:|---|---:|---:|---:|---:|---|---|"
             grep -v '^#' block-speed.tsv | tail -n +2 | tr '\t' '|' | sed 's/^/|/; s/$/|/'
+            if grep -q $'\tno floor\t' block-speed.tsv; then
+              echo
+              echo "A Block with no floor yet passes. It gets one from the \`block timing\` workflow's runs on main after it merges, then a change to scripts/block-speed-floors."
+            fi
           } >>"$GITHUB_STEP_SUMMARY"
           exit "$code"
 
