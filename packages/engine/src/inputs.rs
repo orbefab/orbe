@@ -414,13 +414,24 @@ impl Inputs {
             {
                 let held = driven && last.as_ps().saturating_sub(since.as_ps()) >= BAND_HOLD_PS;
                 let jump = (v - anchor).abs() >= BAND_EDGE_SHARE * supply;
+                // The edge is fast when the level still held 100 ns before this sample, or had
+                // already moved by the edge's share 100 ns into the step, as a port's edge does
+                // where the step starts.
                 let mut fast = || {
+                    let (col, gnd) = (self.bands[idx].col, self.bands[idx].gnd);
+                    let level = |row: &[Finite]| row[col].get() - row[gnd].get();
                     let back = Time::from_ps(at.as_ps().saturating_sub(BAND_HOLD_PS));
-                    back <= rows.start()
-                        || rows.row(back).is_some_and(|earlier| {
-                            let watched = &self.bands[idx];
-                            let earlier_v = earlier[watched.col].get() - earlier[watched.gnd].get();
-                            (earlier_v - anchor).abs() <= flat
+                    if back <= rows.start()
+                        || rows
+                            .row(back)
+                            .is_some_and(|earlier| (level(earlier) - anchor).abs() <= flat)
+                    {
+                        return true;
+                    }
+                    let early = Time::from_ps(rows.start().as_ps() + BAND_HOLD_PS);
+                    early < at
+                        && rows.row(early).is_some_and(|row| {
+                            (level(row) - anchor).abs() >= BAND_EDGE_SHARE * supply
                         })
                 };
                 if held && jump && !self.bands[idx].warned && fast() {
@@ -458,7 +469,8 @@ impl Inputs {
                         let since = if held_back { back } else { at };
                         let joined = joined
                             .get_or_insert_with(|| self.build_joined(at, netlist, actives, cores));
-                        let driven = find(joined, net) == find(joined, 0);
+                        let driven =
+                            find(joined, net) == find(joined, 0) && !port_off(net, actives, cores);
                         self.bands[idx].held = Some(Held {
                             anchor: v,
                             since,
@@ -475,7 +487,7 @@ impl Inputs {
                 let driven = margin > crate::near::NEAR_SHARE * supply || {
                     let joined = joined
                         .get_or_insert_with(|| self.build_joined(at, netlist, actives, cores));
-                    find(joined, net) == find(joined, 0)
+                    find(joined, net) == find(joined, 0) && !port_off(net, actives, cores)
                 };
                 let watched = &mut self.bands[idx];
                 if !driven {
@@ -527,4 +539,23 @@ impl Inputs {
     pub(crate) fn findings(&self) -> &[Diagnostic] {
         &self.found
     }
+}
+
+/// Whether `net` holds an active chip's port and every port on it is off, with no pull-down
+/// on: the pin sits where the ports' leakage and the passives leave it, as an MCU's does
+/// during its reset.
+fn port_off(net: usize, actives: &[active::Chip], cores: &[active::Core]) -> bool {
+    let mut any = false;
+    for (chip, core) in actives.iter().zip(cores) {
+        for (n, (out, &drive)) in chip.outputs.iter().zip(core.drive()).enumerate() {
+            if out.pin.index() != net {
+                continue;
+            }
+            any = true;
+            if drive != Drive::Off || (out.pull_down.is_some() && core.pulls_down(n)) {
+                return false;
+            }
+        }
+    }
+    any
 }

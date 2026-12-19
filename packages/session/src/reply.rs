@@ -656,7 +656,9 @@ fn near_fix(code: &str) -> &'static str {
         "rating.current" | "rating.power" => {
             "Lower the load, or use a part rated for more, so the reading stays clear of its rating."
         }
-        "rating.voltage" => "Keep the pin's voltage further inside the part's rails.",
+        "rating.voltage" => {
+            "Keep the voltage further inside the part's rated range, with another supply or a part rated for more."
+        }
         _ => "Keep the reading further from its limit.",
     }
 }
