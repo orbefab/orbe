@@ -1166,6 +1166,20 @@ test("a card on the Blocks page shows its Block's picture once one is drawn, and
   await context.close();
 });
 
+// The repo's speed floors are CI's measure of each Block's session, so a card shows a Block's speed
+// only when its floor is under real time.
+test("a Block below real time shows its speed on its card and its page, and a Block at real time shows none", async ({ browser, host }) => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto(`${host.base}/orbe/blocks/`);
+  const slow = page.locator('[data-block="nano-max7219-scroll"] [data-speed]');
+  await expect(slow).toHaveText(/^plays at 0\.\d+x real time$/);
+  await expect(page.locator('[data-block="nano-led-fade"] [data-speed]')).toHaveCount(0);
+  await page.goto(`${host.base}/orbe/blocks/nano-max7219-scroll/`);
+  await expect(page.locator("[data-speed]")).toHaveText(/^plays at 0\.\d+x real time$/);
+  await context.close();
+});
+
 test("a part that only sits inside a board names that board and is noindex when unlisted", async ({ browser, host }) => {
   const context = await browser.newContext();
   const page = await context.newPage();

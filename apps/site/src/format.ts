@@ -32,6 +32,12 @@ export function quantity(value: number, unit: string): string {
   return unit === "1" ? written : `${written} ${unit === "ohm" ? "Ω" : unit}`;
 }
 
+/** A Block's speed below real time as its card says it, to two significant digits: `0.0512` is
+ * "plays at 0.051x real time". */
+export function realTimeText(speed: number): string {
+  return `plays at ${Number(speed.toPrecision(2))}x real time`;
+}
+
 /** A rating's name in words: `pin_current` is "Pin current". */
 export function ratingName(name: string): string {
   const words = name.replaceAll("_", " ").toLowerCase();
