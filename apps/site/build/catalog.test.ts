@@ -125,10 +125,10 @@ describe("partCards", () => {
 });
 
 describe("blockSpeeds", () => {
-  const floors = "# a comment\nfast 2.5\nslow 0.051\n\nedge 1.000\nnear 0.996\nunder 0.994\n";
+  const floors = "# a comment\nruler 0.13.0 0.5\nfast 2.5\nslow 0.051\n\nedge 1.000\nnear 0.996\nunder 0.994\n";
 
   it("keeps the Blocks under real time with their floor", () => {
-    expect(blockSpeeds(floors, ["fast", "slow", "edge", "near", "under", "gone"])).toEqual({
+    expect(blockSpeeds(floors, ["fast", "slow", "edge", "near", "under", "gone", "ruler"])).toEqual({
       slow: 0.051,
       under: 0.994,
     });

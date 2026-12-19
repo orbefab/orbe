@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
-# Proves scripts/block-timing.sh --check holds each Block to its floor. A miss runs twice more and
-# the median decides, failed tests fail, an `open` or `step` that errors fails its Block and the
-# next Block still runs, a Block with no floor passes as new, a Block that lost its floor fails,
-# and a floor that names no Block or is not a positive number stops it. It times a stand-in orbe whose steps sleep, in a small folder of two Blocks.
+# Proves scripts/block-timing.sh --check holds each Block to its floor, scaled by the ruler. A
+# Block's quickest time decides, so a stall in one time is left out. The first time plays twenty
+# steps and the later ones one. A miss runs once more and the quicker run decides, failed tests
+# fail, an `open` or `step` that errors fails its Block and the next Block still runs, a Block
+# with no floor passes as new, a Block that lost its floor fails, and a floor that names no Block
+# or is not a positive number, a ruler line for another ruler, or a ruler that fails stops it. A
+# slower machine passes and a slower engine fails. --floors scales each table to the slowest
+# ruler. It times a stand-in orbe whose steps sleep, in a small folder of two Blocks, and the
+# same stand-in as the ruler.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -11,24 +16,32 @@ trap 'rm -rf "$work"' EXIT
 repo=$work/repo
 mkdir -p "$repo/scripts" "$repo/blocks/a" "$repo/blocks/b"
 cp scripts/block-timing.sh "$repo/scripts/"
+version=$(sed -n 's/^RULER_VERSION=//p' scripts/block-timing.sh)
+mkdir -p "$work/ruler/blocks/nano-button-led" "$work/ruler/blocks/devkitc-button-led"
 
 fail() {
   echo "scripts/block-timing.test.sh: $*" >&2
   exit 1
 }
 
-# The stand-in orbe. `delays` holds `<block> <seconds>...`, how long each step of that Block's
-# first, second and third session sleeps. `broken` names Blocks whose tests fail. `errors` holds
-# `<block> <command>` for each Block whose `open` or `step` errors.
+# The stand-in orbe. `delays` holds `<block> <seconds>...`, how long each 100 ms of that Block's
+# session sleeps in its first, second and later runs, a run being one `orbe test`. A Block with no
+# line sleeps 0, and the ruler's Blocks, which have no tests, sleep their first. `stalls` holds
+# `<block> <open> <seconds>`, a sleep added to each step after that Block's open of that count.
+# `broken` names Blocks whose tests fail. `errors` holds `<block> <command>` for each Block whose
+# `open` or `step` errors. `steps` logs each step as `<block> <length>`.
 cat >"$work/orbe" <<'EOF'
 #!/usr/bin/env bash
 state=${0%/*}
 case $1 in
   --version) echo "orbe 0.0.0" ;;
-  test) ! grep -qx "${2#blocks/}" "$state/broken" ;;
+  test)
+    echo "${2#blocks/}" >>"$state/tested"
+    ! grep -qx "${2#blocks/}" "$state/broken"
+    ;;
   open)
-    id=${4#blocks/}
-    id=${id%/scene.jsonc}
+    id=${4%/scene.jsonc}
+    id=${id##*/}
     if grep -qx "$id open" "$state/errors"; then
       echo "scene.jsonc:1:1: error[scene.syntax]: a scene has no key 'bad'"
       exit 1
@@ -42,96 +55,160 @@ case $1 in
       echo "error: the session stopped" >&2
       exit 1
     fi
-    run=$(grep -cx "$id" "$state/opened")
-    sleep "$(awk -v id="$id" -v run="$run" '$1 == id { print $(run + 1) }' "$state/delays")"
+    echo "$id $2" >>"$state/steps"
+    run=$(grep -cx "$id" "$state/tested")
+    opens=$(grep -cx "$id" "$state/opened")
+    awk -v id="$id" -v run="$run" -v opens="$opens" -v len="$2" '
+      FILENAME ~ /delays$/ && $1 == id { delay = run + 1 <= NF ? $(run + 1) : $NF; if (!run) delay = $2 }
+      FILENAME ~ /stalls$/ && $1 == id && $2 == opens { stall = $3 }
+      END { printf "%.4f\n", delay * (len == "2s" ? 20 : 1) + stall }' "$state/delays" "$state/stalls" |
+      xargs sleep
     ;;
   close) rm -f "$state/open" ;;
 esac
 EOF
 chmod +x "$work/orbe"
 
-# timing <floors> <delays> <broken> [<errors>] [<base floors>]: runs the check, prints its exit
-# code, and keeps its table in $work/table. With <base floors> it sets BASE_FLOORS to them.
+# timing <floors> <delays> <broken> [<errors>] [<base floors>] [<stalls>]: runs the check, prints
+# its exit code, and keeps its table in $work/table. With <base floors> it sets BASE_FLOORS.
 timing() {
   printf '%b' "$1" >"$work/floors"
   printf '%b' "$2" >"$work/delays"
   printf '%b' "$3" >"$work/broken"
   printf '%b' "${4:-}" >"$work/errors"
   printf '%b' "${5:-}" >"$work/base"
+  printf '%b' "${6:-}" >"$work/stalls"
   : >"$work/opened"
+  : >"$work/tested"
+  : >"$work/steps"
   local code=0
-  ORBE=$work/orbe FLOORS=$work/floors BASE_FLOORS=${5:+$work/base} \
-    "$repo/scripts/block-timing.sh" --check --out "$work/table" 2>"$work/log" || code=$?
+  ORBE=$work/orbe RULER_ORBE=$work/orbe RULER_TREE=$work/ruler FLOORS=$work/floors \
+    BASE_FLOORS=${5:+$work/base} "$repo/scripts/block-timing.sh" --check --out "$work/table" \
+    2>"$work/log" || code=$?
   echo "$code"
 }
 
-# row <block>: the Block's runs, tests and result. note <block>: its note.
-row() { awk -F'\t' -v id="$1" '$1 == id { print $2, $3, $8 }' "$work/table"; }
-note() { awk -F'\t' -v id="$1" '$1 == id { print $9 }' "$work/table"; }
+# row <block>: the Block's runs, tests and result. note <block>: its note. cell <block> <n>: its
+# nth column.
+row() { awk -F'\t' -v id="$1" '$1 == id { print $2, $3, $9 }' "$work/table"; }
+note() { awk -F'\t' -v id="$1" '$1 == id { print $10 }' "$work/table"; }
+cell() { awk -F'\t' -v id="$1" -v n="$2" '$1 == id { print $n }' "$work/table"; }
 
-# A step that does not sleep plays at about 4x, the stand-in's own start taking the time, and
-# one of 100 ms at under 1x, against a floor of 2.
-floors='# floors\na 2\nb 2\n'
+# With no delay the stand-in's own start takes the time, for the ruler and the Blocks alike, so
+# a Block plays at about the ruler's speed, and its scaled speed is near the floors' ruler of 100,
+# far above a floor of 50. A Block whose 100 ms sleep 10 ms plays at about 10x, which scales to
+# a few x, far below.
+floors="# floors\nruler $version 100\na 50\nb 50\n"
 
-[[ $(timing "$floors" 'a 0\nb 0\n' '') == 0 ]] || fail "two fast Blocks failed: $(cat "$work/log")"
+[[ $(timing "$floors" '' '') == 0 ]] || fail "two fast Blocks failed: $(cat "$work/log")"
 [[ $(row a) == "1 passed ok" && $(row b) == "1 passed ok" ]] || fail "a fast Block ran again: $(cat "$work/table")"
 grep -q '^# cpu ' "$work/table" || fail "the table does not name the CPU"
+grep -q "^# ruler $version [0-9.]*$" "$work/table" || fail "the table does not give the ruler's score"
 grep -q 'below real time' "$work/log" && fail "a Block faster than real time was called below it"
+[[ $(awk '$1 == "a"' "$work/steps" | head -21 | uniq -c | awk '{ print $1, $3 }' | paste -sd' ' -) == "20 100ms 1 2s" ]] ||
+  fail "the first time did not play twenty steps and the next one: $(awk '$1 == "a"' "$work/steps" | uniq -c)"
+(($(grep -cx a "$work/opened") >= 3)) || fail "a fast Block was timed fewer than 3 times"
+(($(grep -cx a "$work/opened") <= 30)) || fail "a fast Block was timed more than 30 times"
+{ grep -q 'nano-button-led' "$work/opened" && grep -q 'devkitc-button-led' "$work/opened"; } ||
+  fail "the ruler did not play its two Blocks: $(sort -u "$work/opened")"
 
-[[ $(timing "$floors" 'a 0\nb 0.1 0 0\n' '') == 0 ]] || fail "a miss its reruns made up failed: $(cat "$work/log")"
-[[ $(row b) == "3 passed ok" ]] || fail "a miss did not run three times: $(row b)"
+[[ $(timing "$floors" '' '' '' '' 'b 2 0.5\n') == 0 ]] || fail "a stall in one time failed: $(cat "$work/log")"
+[[ $(row b) == "1 passed ok" ]] || fail "a stall in one time ran again: $(row b)"
+awk -v s="$(cell b 5)" 'BEGIN { exit !(s < 0.4) }' || fail "the stalled time decided: $(cell b 5) s"
 
-[[ $(timing "$floors" 'a 0\nb 0.1 0.1 0\n' '') == 1 ]] || fail "a Block slow in two of three runs passed"
-[[ $(row b) == "3 passed slow" ]] || fail "a slow Block reads $(row b)"
+[[ $(timing "$floors" 'b 0.01 0\n' '') == 0 ]] || fail "a miss its rerun made up failed: $(cat "$work/log")"
+[[ $(row b) == "2 passed ok" ]] || fail "a miss did not run twice: $(row b)"
+
+[[ $(timing "$floors" 'b 0.01 0.01\n' '') == 1 ]] || fail "a Block slow in both runs passed"
+[[ $(row b) == "2 passed slow" ]] || fail "a slow Block reads $(row b)"
 grep -q 'b slow' "$work/log" || fail "the log does not name the slow Block: $(cat "$work/log")"
 
-[[ $(timing "$floors" 'a 0\nb 0\n' 'a\n') == 1 ]] || fail "failed tests passed"
+[[ $(timing "$floors" '' 'a\n') == 1 ]] || fail "failed tests passed"
 [[ $(row a) == "1 failed failed" ]] || fail "a Block whose tests failed reads $(row a)"
 
-[[ $(timing '# floors\na 2\n' 'a 0\nb 0\n' '') == 0 ]] || fail "a new Block with no floor failed: $(cat "$work/log")"
+nob="# floors\nruler $version 100\na 50\n"
+[[ $(timing "$nob" '' '') == 0 ]] || fail "a new Block with no floor failed: $(cat "$work/log")"
 [[ $(row b) == "1 passed no floor" && $(note b) == "no floor yet" ]] || fail "a new Block reads $(row b) $(note b)"
 grep -q 'no floor yet for b\.' "$work/log" || fail "the log does not name the new Block: $(cat "$work/log")"
-[[ $(timing '# floors\na 2\n' 'a 0\nb 0\n' 'b\n') == 1 ]] || fail "a new Block's failed tests passed"
+[[ $(timing "$nob" '' 'b\n') == 1 ]] || fail "a new Block's failed tests passed"
 [[ $(row b) == "1 failed failed" ]] || fail "a new Block whose tests failed reads $(row b)"
 
 # A Block with a floor in the base's file and none in this one lost it, and fails. A Block new
 # since the base still passes.
-[[ $(timing '# floors\na 2\n' 'a 0\nb 0\n' '' '' '# floors\na 2\nb 2\n') == 1 ]] ||
-  fail "a Block that lost its floor passed: $(cat "$work/log")"
+[[ $(timing "$nob" '' '' '' "$floors") == 1 ]] || fail "a Block that lost its floor passed: $(cat "$work/log")"
 [[ $(row b) == "1 passed failed" && $(note b) == "floor removed" ]] ||
   fail "a Block that lost its floor reads $(row b) $(note b)"
 [[ $(row a) == "1 passed ok" ]] || fail "the other Block reads $(row a)"
 grep -q "b has a floor in $work/base and none in $work/floors" "$work/log" ||
   fail "the log does not name the lost floor: $(cat "$work/log")"
-[[ $(timing '# floors\na 2\n' 'a 0\nb 0\n' '' '' '# floors\na 2\n') == 0 ]] ||
-  fail "a new Block failed against a base without it: $(cat "$work/log")"
+[[ $(timing "$nob" '' '' '' "$nob") == 0 ]] || fail "a new Block failed against a base without it: $(cat "$work/log")"
 [[ $(row b) == "1 passed no floor" ]] || fail "a new Block against a base reads $(row b)"
 
-[[ $(timing "$floors" 'a 0\nb 0\n' '' 'a open\n') == 1 ]] || fail "an open that errors passed"
+[[ $(timing "$floors" '' '' 'a open\n') == 1 ]] || fail "an open that errors passed"
 [[ $(row a) == "1 passed failed" ]] || fail "a Block whose open errors reads $(row a)"
 [[ $(note a) == "open: scene.jsonc:1:1: error[scene.syntax]: a scene has no key 'bad'" ]] ||
   fail "a failed open's note reads $(note a)"
 [[ $(row b) == "1 passed ok" ]] || fail "the Block after a failed open was not timed: $(cat "$work/table")"
 grep -q 'a failed at open' "$work/log" || fail "the log does not name the failed open: $(cat "$work/log")"
 
-[[ $(timing "$floors" 'a 0\nb 0\n' '' 'a step\n') == 1 ]] || fail "a step that errors passed"
+[[ $(timing "$floors" '' '' 'a step\n') == 1 ]] || fail "a step that errors passed"
 [[ $(row a) == "1 passed failed" && $(note a) == "step: error: the session stopped" ]] ||
   fail "a Block whose step errors reads $(row a) $(note a)"
 [[ $(row b) == "1 passed ok" ]] || fail "the Block after a failed step was not timed: $(cat "$work/table")"
 grep -q 'a failed at step: error: the session stopped' "$work/log" ||
   fail "the log does not name the failed step: $(cat "$work/log")"
 
-[[ $(timing "${floors}c 5\n" 'a 0\nb 0\n' '') == 2 ]] || fail "a floor that names no Block passed"
+[[ $(timing "${floors}c 5\n" '' '') == 2 ]] || fail "a floor that names no Block passed"
 
-# A floor that is empty, not a number or not above 0 stops it before it times anything.
-for bad in 'b' 'b 0,9' 'b fast' 'b 0' 'b -1' 'b 1.'; do
-  [[ $(timing "# floors\na 2\n$bad\n" 'a 0\nb 0\n' '') == 2 ]] || fail "the floor line '$bad' passed"
-  grep -q "gives b the floor" "$work/log" || fail "the floor line '$bad' was not named: $(cat "$work/log")"
-  [[ ! -s $work/opened ]] || fail "the floor line '$bad' timed a Block"
+# A floor that is empty, not a number or not above 0, or a ruler line for another ruler or with
+# no score, stops it before it times anything, the ruler included.
+for bad in 'b' 'b 0,9' 'b fast' 'b 0' 'b -1' 'b 1.' "ruler 0.0.1 100" "ruler $version" "ruler $version 0"; do
+  [[ $(timing "# floors\nruler $version 100\na 50\n$bad\n" '' '') == 2 ]] || fail "the floor line '$bad' passed"
+  grep -qE "gives b the floor|has the ruler line" "$work/log" || fail "the floor line '$bad' was not named: $(cat "$work/log")"
+  [[ ! -s $work/opened ]] || fail "the floor line '$bad' timed something"
 done
-[[ $(timing '# floors\na 2\nb .5\n' 'a 0\nb 0\n' '') == 0 ]] || fail "the floor .5 failed: $(cat "$work/log")"
+[[ $(timing "# floors\nruler $version 100\na 50\nb .5\n" '' '') == 0 ]] || fail "the floor .5 failed: $(cat "$work/log")"
 
-[[ $(timing '# floors\na 0.1\nb 2\n' 'a 0.1\nb 0\n' '') == 0 ]] || fail "a Block above a low floor failed"
-grep -q 'below real time, a 0\.' "$work/log" || fail "a Block below real time was not named: $(cat "$work/log")"
+[[ $(timing "$floors" '' '' 'nano-button-led open\n') == 2 ]] || fail "a ruler that fails passed"
+grep -q 'the ruler, orbe .* playing nano-button-led, failed at open' "$work/log" ||
+  fail "the log does not name the ruler's failure: $(cat "$work/log")"
+[[ ! -s $work/tested ]] || fail "a Block was timed after the ruler failed"
+
+# A machine half as fast as the floors' plays the ruler and the Block at half speed, and passes.
+# An engine half as fast plays the Block alone at half speed, and fails.
+scaled="# floors\nruler $version 20\na 20\nb 20\n"
+ruler='nano-button-led 0.005\ndevkitc-button-led 0.005\n'
+[[ $(timing "$scaled" "${ruler//0.005/0.01}a 0.01\nb 0.01\n" '') == 0 ]] ||
+  fail "a machine half as fast failed: $(cat "$work/log") $(cat "$work/table")"
+[[ $(timing "$scaled" "${ruler}a 0.005\nb 0.01 0.01\n" '') == 1 ]] || fail "an engine half as fast passed"
+[[ $(row a) == "1 passed ok" && $(row b) == "2 passed slow" ]] ||
+  fail "a Block at the ruler's pace and one at half read $(row a), $(row b)"
+
+[[ $(timing '# floors\na 0.1\nb 50\n'"ruler $version 100\n" 'a 0.11\n' '') == 0 ]] ||
+  fail "a Block above a low floor failed: $(cat "$work/log")"
+grep -q 'below real time here, a 0\.' "$work/log" || fail "a Block below real time was not named: $(cat "$work/log")"
+
+# --floors takes each table's median run, scales it to the lowest ruler, keeps the lowest, and
+# keeps the floors file's header.
+table() {
+  printf '# cpu %s\n# ruler %s %s\nblock\trun\ttests\ttest_s\tsession_s\tsession_speed\n' "$1" "$version" "$2"
+  printf '%b' "$3"
+}
+table fast 20 'a\t1\tpassed\t0.1\t0.1\t40\na\t2\tpassed\t0.1\t0.1\t44\na\t3\tpassed\t0.1\t0.1\t30\nb\t1\tpassed\t0.1\t4\t0.5\n' >"$work/t1"
+table slow 10 'a\t1\tpassed\t0.1\t0.1\t22\nb\t1\tpassed\t0.1\t4\t0.2\nb\t2\tfailed\t0.1\t-\t-\n' >"$work/t2"
+printf '# The header.\n# Its second line.\nruler 0.0.1 5\na 1\nb 1\n\n# Not the header.\n' >"$work/floors"
+FLOORS=$work/floors "$repo/scripts/block-timing.sh" --floors "$work/t1" "$work/t2" >"$work/set" 2>"$work/log" ||
+  fail "--floors failed: $(cat "$work/log")"
+want=$(printf '# The header.\n# Its second line.\nruler %s 10.000\na 20.000\nb 0.200\n' "$version")
+[[ $(cat "$work/set") == "$want" ]] || fail "--floors printed $(cat "$work/set")"
+printf '# floors\nruler %s 5\na 1\nc 1\n' "$version" >"$work/floors"
+code=0
+FLOORS=$work/floors "$repo/scripts/block-timing.sh" --floors "$work/t1" >"$work/set" 2>"$work/log" || code=$?
+[[ $code == 1 && ! -s $work/set ]] || fail "--floors left out a Block with a floor: $code $(cat "$work/set")"
+grep -q 'no table has a speed for c' "$work/log" || fail "--floors did not name the lost Block: $(cat "$work/log")"
+grep -v '^# ruler' "$work/t1" >"$work/t3"
+code=0
+FLOORS=$work/floors "$repo/scripts/block-timing.sh" --floors "$work/t3" >"$work/set" 2>"$work/log" || code=$?
+[[ $code == 2 ]] || fail "--floors took a table with no ruler: $code"
 
 echo "scripts/block-timing.test.sh: ok"

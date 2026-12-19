@@ -11,7 +11,8 @@
 # nightly, and on a pull request when scripts/ci-scope.sh prints engine=true.
 # The speed check, `block speed`, builds release orbe and runs
 # `scripts/block-timing.sh --check`, which holds each Block to its floor in
-# scripts/block-speed-floors and keeps its table as the block-speed artifact. A
+# scripts/block-speed-floors, scaled by a ruler it downloads from orbe's 0.13.0
+# release, and keeps its table as the block-speed artifact. A
 # new Block with no floor yet passes, and the summary names it. A Block with a
 # floor in the parent commit's floors file and none now fails, since the
 # checkout keeps that parent, which on a pull request is the base branch. The site
@@ -413,7 +414,7 @@ jobs:
           set -e
           [[ -f block-speed.tsv ]] || exit "$code"
           # The Blocks whose note is $1, as one list.
-          named() { awk -F'\t' -v note="$1" '$9 == note { printf "%s%s", sep, $1; sep = ", " }' block-speed.tsv; }
+          named() { awk -F'\t' -v note="$1" '$10 == note { printf "%s%s", sep, $1; sep = ", " }' block-speed.tsv; }
           unfloored=$(named "no floor yet")
           removed=$(named "floor removed")
           {
@@ -422,7 +423,7 @@ jobs:
             grep '^#' block-speed.tsv | sed 's/^# /- /'
             echo
             grep -v '^#' block-speed.tsv | head -1 | tr '\t' '|' | sed 's/^/|/; s/$/|/'
-            echo "|---|---:|---|---:|---:|---:|---:|---|---|"
+            echo "|---|---:|---|---:|---:|---:|---:|---:|---|---|"
             grep -v '^#' block-speed.tsv | tail -n +2 | tr '\t' '|' | sed 's/^/|/; s/$/|/'
             if [[ -n $unfloored ]]; then
               echo
