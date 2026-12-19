@@ -1792,14 +1792,14 @@ impl Watch {
 
 impl Rated for Watch {
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
-        if step.timing == Timing::Run {
+        if step.timing == Timing::Run && crate::near::on() {
             let r = self.read(step, row).reading;
             let kind = match self.kind {
                 RatingKind::Current => "current",
                 RatingKind::Power => "power",
             };
             crate::near::record(
-                &format!("{kind} {}", self.quantity),
+                &format!("{kind} {} {}", self.quantity, self.limit_rounded),
                 step.at.as_ps(),
                 r,
                 self.limit_rounded - r,
@@ -1909,7 +1909,7 @@ impl Rated for Window {
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
         let was = self.over;
         let reading = self.read(row);
-        if step.timing == Timing::Run {
+        if step.timing == Timing::Run && crate::near::on() {
             let supply = row[self.vcc].get() - row[self.gnd].get();
             if let Some(low) = reading.low {
                 crate::near::record(
@@ -2009,7 +2009,7 @@ impl Rated for Window {
 impl Rated for SupplyWatch {
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
         let (v, band) = self.read(row);
-        if step.timing == Timing::Run && band == SupplyBand::On {
+        if step.timing == Timing::Run && band == SupplyBand::On && crate::near::on() {
             crate::near::record(
                 &format!("supply_min {}", self.pin),
                 step.at.as_ps(),
@@ -2358,7 +2358,7 @@ impl Rated for SupplyCeiling {
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
         let was = self.over;
         let (v, over) = self.read(row);
-        if step.timing == Timing::Run {
+        if step.timing == Timing::Run && crate::near::on() {
             crate::near::record(
                 &format!("supply_max {}", self.pin),
                 step.at.as_ps(),

@@ -24,6 +24,12 @@ struct Track {
     held_ps: u64,
 }
 
+/// Whether `ORBE_NEAR_OUT` is set, so a run that does not ask pays nothing.
+pub(crate) fn on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("ORBE_NEAR_OUT").is_some())
+}
+
 thread_local! {
     static TRACKS: RefCell<BTreeMap<String, Track>> = RefCell::new(BTreeMap::new());
 }
