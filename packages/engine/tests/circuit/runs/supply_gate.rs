@@ -51,17 +51,18 @@ fn capacitor(name: &str, net: &str, farad: f64, initial: Option<f64>) -> serde_j
 #[derive(Clone, Copy, Debug)]
 enum Kind {
     Hc595,
+    Ahct125,
     Max7219,
     Ws2812,
 }
 
 impl Kind {
-    const ALL: [Kind; 3] = [Kind::Hc595, Kind::Max7219, Kind::Ws2812];
+    const ALL: [Kind; 4] = [Kind::Hc595, Kind::Ahct125, Kind::Max7219, Kind::Ws2812];
 
     /// The supply it powers up at, and the one it powers down below.
     fn band(self) -> (f64, f64) {
         match self {
-            Kind::Hc595 | Kind::Max7219 => (2.0, 1.8),
+            Kind::Hc595 | Kind::Ahct125 | Kind::Max7219 => (2.0, 1.8),
             Kind::Ws2812 => (3.0, 2.7),
         }
     }
@@ -84,6 +85,26 @@ impl Kind {
                     "ratings": {
                         "pin_current": null, "supply_current": null,
                         "input_margin": null, "output_margin": null,
+                    },
+                })],
+            ),
+            Kind::Ahct125 => (
+                Vec::new(),
+                vec![serde_json::json!({
+                    "name": "u1", "kind": "ahct125",
+                    "pins": {
+                        "OE1": "gnd", "A1": "gnd", "Y1": "q", "OE2": "five", "A2": "gnd", "Y2": "gnd",
+                        "GND": "gnd", "Y3": "gnd", "A3": "gnd", "OE3": "five", "Y4": "gnd", "A4": "gnd",
+                        "OE4": "five", "VCC": "vcc",
+                    },
+                    "output": stage(70.0, 45.0),
+                    "input_threshold": { "low": val(0.8, "V"), "high": val(2.0, "V") },
+                    "delay": { "value": 3_800, "unit": "ps" },
+                    "enable_delay": { "value": 3_600, "unit": "ps" },
+                    "disable_delay": { "value": 4_600, "unit": "ps" },
+                    "ratings": {
+                        "pin_current": null, "supply_current": null, "rail_margin": null,
+                        "supply_voltage": null, "input_voltage": null,
                     },
                 })],
             ),

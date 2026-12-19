@@ -99,6 +99,7 @@ pub fn runs_a_core(netlist: &Netlist) -> bool {
             | Chip::Mpu6050(_)
             | Chip::PulsesReplay(_)
             | Chip::Hc595(_)
+            | Chip::Ahct125(_)
             | Chip::HcSr04(_)
             | Chip::Max7219(_)
             | Chip::Sg90(_)

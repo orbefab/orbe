@@ -1,5 +1,6 @@
 mod common;
 
+mod ahct125;
 mod analog_serial;
 mod atmega328p;
 mod atmega_gaps;

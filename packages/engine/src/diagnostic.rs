@@ -1293,9 +1293,10 @@ pub enum Diagnostic {
     /// line, an LED fed through a resistor whose net holds nothing else, back to the sender's own
     /// supply or ground, reads nothing and is fine too. Any other element on it, such as a
     /// capacitor, a transistor, a level shifter, another chip input that reads pin edges, such as a
-    /// 74HC595 or a MAX7219, or another GPIO pin, stops the run at the first record. MISO on a
-    /// transaction that reads is driven by the target, so its net may hold only the two pins and
-    /// pulls to a fixed rail. `Duty` records also drive pin edges and do not raise this diagnostic.
+    /// 74HC595, a 74AHCT125 or a MAX7219, or another GPIO pin, stops the run at the first record.
+    /// MISO on a transaction that reads is driven by the target, so its net may hold only the two
+    /// pins and pulls to a fixed rail. `Duty` records also drive pin edges and do not raise this
+    /// diagnostic.
     ChipLinkUnsupported {
         pin: Ref,
         other: Ref,
@@ -2438,6 +2439,14 @@ pub enum Diagnostic {
     /// window draws no clamp current. Section 6.1 of SCLS041J limits that current, IIK on an input
     /// and IOK on an output, to ±20 mA.
     ///
+    /// An `ahct125` checks every pin but `GND`. The floor is `ratings.rail_margin` below the
+    /// chip's ground. `VCC`'s ceiling is `ratings.supply_voltage`, each `An` and `OEn`'s is
+    /// `ratings.input_voltage` over ground whatever `VCC` is, so a 5 V input on an unpowered part
+    /// is inside, and each `Yn`'s is `ratings.rail_margin` above `VCC`. A pin exactly on the edge
+    /// is inside, and the part keeps buffering. The model has no clamp diode, so a pin outside the
+    /// window draws no clamp current. Section 5.1 of SCLS264R limits that current, IIK below
+    /// ground on an input and IOK on an output, to 20 mA.
+    ///
     /// A `linear_regulator`'s `ratings.input_voltage` is the ceiling on `#<part>.pin.in` over its
     /// `gnd`, and an op-amp's `ratings.supply_voltage` the ceiling on `#<part>.pin.vcc`, as
     /// [netlist.md](netlist.md) says. An LM7805 on 40 V is outside its 35 V ceiling.
@@ -2502,7 +2511,8 @@ pub enum Diagnostic {
     /// as `#<part>.pin.VDD` against `ratings.supply_max`, and checks `VDD` and `DQ` against the
     /// window from `ratings.pin_margin` below `GND` to `ratings.supply_voltage` above it. An
     /// `hc_sr501` checks `VCC` over `GND` against `ratings.supply_max` the same way, as
-    /// `#<part>.pin.VCC`.
+    /// `#<part>.pin.VCC`. An `ahct125` checks `VCC` over `GND` against `ratings.supply_max` the
+    /// same way, as `#<part>.pin.VCC`, up to `ratings.supply_voltage`.
     RatingVoltage(VoltageExcursion),
     /// A chip's supply pin dropped between unpowered and its datasheet minimum.
     ///

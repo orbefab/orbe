@@ -515,6 +515,7 @@ fn chip_pin_names(chip: &Chip) -> &[&'static str] {
         Chip::Bmp280(_) | Chip::Bme280(_) => &Bmp280::PINS,
         Chip::Mpu6050(_) => &Mpu6050::PINS,
         Chip::Hc595(_) => &Hc595::PINS,
+        Chip::Ahct125(_) => &crate::device::Ahct125::PINS,
         Chip::HcSr04(_) => &HcSr04::PINS,
         Chip::Max7219(_) => &Max7219::PINS,
         Chip::Esp32s3(mcu) => &mcu.names,
@@ -545,6 +546,7 @@ fn chip_pins(chip: &Chip) -> &[NetId] {
         Chip::Bmp280(part) | Chip::Bme280(part) => &part.pins,
         Chip::Mpu6050(part) => &part.pins,
         Chip::Hc595(part) => &part.pins,
+        Chip::Ahct125(part) => &part.pins,
         Chip::HcSr04(part) => &part.pins,
         Chip::Max7219(part) => &part.pins,
         Chip::Ws2812(part) => &part.pins,
@@ -704,6 +706,9 @@ define_kinds! {
         Hc595, "hc595",
             crate::device::hc595::WireHc595, crate::device::hc595::resolve_hc595,
             &crate::device::Hc595::PINS;
+        Ahct125, "ahct125",
+            crate::device::ahct125::WireAhct125, crate::device::ahct125::resolve_ahct125,
+            &crate::device::Ahct125::PINS;
         Max7219, "max7219",
             crate::device::max7219::WireMax7219, crate::device::max7219::resolve_max7219,
             &crate::device::Max7219::PINS;

@@ -354,6 +354,7 @@ impl Model {
             | Chip::Bme280(_)
             | Chip::Mpu6050(_)
             | Chip::Hc595(_)
+            | Chip::Ahct125(_)
             | Chip::HcSr04(_)
             | Chip::Max7219(_)
             | Chip::Ws2812(_)
@@ -384,6 +385,7 @@ impl Model {
             }
             Chip::Mpu6050(dev) => Some((&crate::device::mpu6050::ROW, no_events, &dev.inputs)),
             Chip::Hc595(_) => Some((&crate::device::hc595::ROW, no_events, no_inputs)),
+            Chip::Ahct125(_) => Some((&crate::device::ahct125::ROW, no_events, no_inputs)),
             Chip::HcSr04(dev) => Some((&crate::device::hc_sr04::ROW, no_events, &dev.inputs)),
             Chip::Max7219(_) => Some((&crate::device::max7219::ROW, no_events, no_inputs)),
             Chip::Ws2812(_) => Some((&crate::device::ws2812::ROW, no_events, no_inputs)),
@@ -440,6 +442,7 @@ impl Model {
             | Chip::Bme280(_)
             | Chip::Mpu6050(_)
             | Chip::Hc595(_)
+            | Chip::Ahct125(_)
             | Chip::HcSr04(_)
             | Chip::Max7219(_)
             | Chip::Ws2812(_)
@@ -485,6 +488,7 @@ impl Model {
             | Chip::Bmp280(_)
             | Chip::Bme280(_)
             | Chip::Hc595(_)
+            | Chip::Ahct125(_)
             | Chip::Max7219(_)
             | Chip::Ws2812(_)
             | Chip::PulsesReplay(_)
@@ -697,6 +701,7 @@ pub enum Chip {
     Bme280(Box<Bmp280>),
     Mpu6050(Box<Mpu6050>),
     Hc595(Box<crate::device::Hc595>),
+    Ahct125(Box<crate::device::Ahct125>),
     HcSr04(Box<HcSr04>),
     Max7219(Box<Max7219>),
     Ws2812(Box<Ws2812>),

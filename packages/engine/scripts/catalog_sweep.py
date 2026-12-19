@@ -54,6 +54,7 @@ EXCLUSIONS = {
     "ec11-encoder": "quadrature encoder contacts stepping on a live input, which a SPICE deck cannot",
     "sscm110100": "detent knob contacts stepping on a live input, which a SPICE deck cannot",
     "hc-sr501": "digital PIR module behavioral model, not an analog SPICE device",
+    "ahct125-dip14": "digital buffer behavioral model, not an analog SPICE device",
     "hc595-dip16": "digital shift-register behavioral model, not an analog SPICE device",
     "hc-sr04": "digital ultrasonic rangefinder behavioral model, not an analog SPICE device",
     "hd44780-1602": "digital LCD controller behavioral model, not an analog SPICE device",

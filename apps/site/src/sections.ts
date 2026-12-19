@@ -77,6 +77,7 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "resistor-sqp15": "Resistors, capacitors, passives and knobs",
   "trimmer-3362p": "Resistors, capacitors, passives and knobs",
 
+  "ahct125-dip14": "Diodes, transistors, regulators and chips",
   "bss138-level-shifter": "Diodes, transistors, regulators and chips",
   "diode-1n4007": "Diodes, transistors, regulators and chips",
   "hc595-dip16": "Diodes, transistors, regulators and chips",
