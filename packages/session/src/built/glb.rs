@@ -41,6 +41,9 @@ pub(crate) struct Node {
     pub(crate) children: Vec<usize>,
     /// The box around each mesh the node draws, in its own frame.
     pub(crate) meshes: Vec<Aabb>,
+    /// Each mesh the node draws, as the GLB's mesh index and the primitive's index in it, one
+    /// per box in `meshes`.
+    pub(crate) primitives: Vec<(usize, usize)>,
 }
 
 /// A part's model.
@@ -100,6 +103,14 @@ impl Model {
             walk(self, at, body, out);
         }
     }
+}
+
+/// A mesh index the GLB wrote, which [`read`] has found in its `meshes`.
+/// A mesh three draws as a node's child: its name, its box, and its mesh and primitive.
+type Extra = (String, Aabb, (usize, usize));
+
+fn mesh_index(mesh: u64) -> usize {
+    usize::try_from(mesh).unwrap_or(usize::MAX)
 }
 
 fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
@@ -389,7 +400,7 @@ fn read_glb(bytes: &[u8]) -> Result<Model, String> {
     let mut meshes = std::collections::BTreeMap::<u64, (Vec<String>, Vec<Aabb>)>::new();
     let mut read = 0;
     // Per node, the meshes three draws as its children when its mesh has several primitives.
-    let mut extra: Vec<Vec<(String, Aabb)>> = vec![Vec::new(); written.len()];
+    let mut extra: Vec<Vec<Extra>> = vec![Vec::new(); written.len()];
     for (at, node) in written.iter().enumerate() {
         nodes.push(Node {
             name: node_names[at].clone(),
@@ -401,6 +412,7 @@ fn read_glb(bytes: &[u8]) -> Result<Model, String> {
                 .filter_map(index)
                 .collect(),
             meshes: Vec::new(),
+            primitives: Vec::new(),
         });
     }
     for &at in &order {
@@ -436,23 +448,25 @@ fn read_glb(bytes: &[u8]) -> Result<Model, String> {
                 nodes[at].name = format!("{}{suffix}", given[0]);
             }
             nodes[at].meshes.clone_from(boxes);
+            nodes[at].primitives = vec![(mesh_index(mesh), 0)];
         } else {
             // The node is a group of one mesh per primitive.
-            for (name, &mesh_box) in given.iter().zip(boxes.iter()) {
-                extra[at].push((format!("{name}{suffix}"), mesh_box));
+            for (k, (name, &mesh_box)) in given.iter().zip(boxes.iter()).enumerate() {
+                extra[at].push((format!("{name}{suffix}"), mesh_box, (mesh_index(mesh), k)));
             }
         }
     }
     for (at, meshes) in extra.into_iter().enumerate() {
         // Three adds a group's meshes before the node's children.
         let mut children = Vec::new();
-        for (name, mesh_box) in meshes {
+        for (name, mesh_box, primitive) in meshes {
             children.push(nodes.len());
             nodes.push(Node {
                 name,
                 local: M4::IDENTITY,
                 children: Vec::new(),
                 meshes: vec![mesh_box],
+                primitives: vec![primitive],
             });
         }
         children.append(&mut nodes[at].children);

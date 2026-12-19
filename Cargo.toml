@@ -5,6 +5,7 @@ members = [
   "packages/scene",
   "packages/registry",
   "packages/session",
+  "packages/render",
   "packages/wasm",
   "packages/engine",
   "packages/engine/device-check",
@@ -28,6 +29,8 @@ license = "MIT OR Apache-2.0"
 orbe-scene = { path = "packages/scene" }
 orbe-registry = { path = "packages/registry" }
 orbe-session = { path = "packages/session" }
+# Only `orbe` itself. The site's WASM never holds the renderer.
+orbe-render = { path = "packages/render" }
 orbe-engine = { path = "packages/engine" }
 orbe-model = { path = "packages/model" }
 orbe-mcu = { path = "packages/mcu" }
@@ -64,6 +67,8 @@ sha2 = "0.10"
 x25519-dalek = { version = "2.0.1", default-features = false }
 # Exact, because a new libm can move the last bits of a run.
 libm = "=0.2.16"
+# Exact, because a new deflate can change a picture's bytes.
+miniz_oxide = { version = "=0.8.9", default-features = false, features = ["with-alloc"] }
 strsim = "0.11"
 # Exact signs of orientation tests, by Shewchuk's adaptive arithmetic, for a printed case's mesh.
 robust = "1.2"
@@ -100,6 +105,13 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.orbe-espressif]
+opt-level = 3
+
+# The pictures `orbe render` draws, and the tests that compare them.
+[profile.dev.package.orbe-render]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
 opt-level = 3
 
 [profile.dev.package.orbe-crypto]

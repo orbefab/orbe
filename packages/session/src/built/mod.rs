@@ -210,6 +210,8 @@ pub(crate) struct BuiltWire {
     pub(crate) ends: [WireEnd; 2],
     /// CSS text, the wire's own or the next of the palette.
     pub(crate) colour: String,
+    /// The scene's names for its two ends, such as `bb.a12`, in the order of `ends`.
+    pub(crate) between: [String; 2],
 }
 
 /// A lead's tip and the unit direction the lead points, out of its part.
@@ -1080,6 +1082,7 @@ impl<'v> Builder<'v> {
                         points,
                         ends,
                         colour,
+                        between: wire.ends.clone(),
                     });
                 }
                 Err(why) => self
@@ -1153,4 +1156,44 @@ impl<'v> Builder<'v> {
             axis: frame.direction(three("axis")),
         })
     }
+}
+
+/// A part's model as a viewer draws it: its nodes as three.js names and nests them, with the
+/// mesh each draws, for a drawing that finds the nodes the built scene names.
+#[derive(Clone, Debug)]
+pub struct ModelTree {
+    pub nodes: Vec<TreeNode>,
+    /// The nodes the body draws, the root's children. The body is the model scaled from m to
+    /// mm, and the root's own turn is dropped.
+    pub body: Vec<usize>,
+}
+
+/// One node of a [`ModelTree`].
+#[derive(Clone, Debug)]
+pub struct TreeNode {
+    /// Its name as three.js gives it.
+    pub name: String,
+    /// Its transform in its parent node's frame, column-major as three's `Matrix4.elements`.
+    pub local: [f64; 16],
+    pub children: Vec<usize>,
+    /// Each mesh it draws, as the GLB's mesh index and the primitive's index in that mesh.
+    pub primitives: Vec<(usize, usize)>,
+}
+
+/// Reads `bytes` as a part's model, as the scene build reads it, or says why it cannot.
+pub fn model_tree(bytes: &[u8]) -> Result<ModelTree, String> {
+    let model = glb::read("model", bytes)?;
+    Ok(ModelTree {
+        nodes: model
+            .nodes
+            .into_iter()
+            .map(|node| TreeNode {
+                name: node.name,
+                local: node.local.0,
+                children: node.children,
+                primitives: node.primitives,
+            })
+            .collect(),
+        body: model.body,
+    })
 }

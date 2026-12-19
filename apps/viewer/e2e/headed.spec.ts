@@ -259,6 +259,82 @@ test.describe("live session", () => {
     expect(await page.evaluate(() => !("orbeFixture" in window))).toBe(true);
   });
 
+  test("`orbe render` stands where the page's camera stands and draws what the page draws", async () => {
+    await stageTheme(page, "dark");
+    await viewSettled(page);
+    // The camera eases to its first frame, so wait until two looks a frame apart agree.
+    let before = await cameraOf(page);
+    for (let look = 0; look < 100; look += 1) {
+      await twoFrames(page);
+      const now = await cameraOf(page);
+      if (moved(before, now) < 1e-6) break;
+      before = now;
+    }
+    const size = await page.evaluate(() => {
+      const { size } = window.orbeViewer.get();
+      return { width: Math.round(size.width), height: Math.round(size.height) };
+    });
+    const out = join(REPO, ".scratch/headed/render.png");
+    const rendered = orbe("render", "--size", `${size.width}x${size.height}`, "--labels", "none", "--out", out);
+    expect(rendered.ok, JSON.stringify(rendered.error)).toBe(true);
+    const camera = (rendered.data as { camera: Camera }).camera;
+    expect(moved(camera, before)).toBeLessThan(0.01);
+    // Each pixel's largest channel difference, over the canvas the page draws.
+    const png = readFileSync(out).toString("base64");
+    const compared = await page.evaluate(
+      (png) =>
+        new Promise<{ mean: number; far: number; pixels: number }>((resolve, reject) => {
+          const state = window.orbeViewer.get();
+          const stop = state.internal.subscribe(
+            {
+              current: () => {
+                stop();
+                const gl = state.gl.getContext();
+                const canvas = state.gl.domElement;
+                const drawn = new Uint8Array(canvas.width * canvas.height * 4);
+                gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+                gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, drawn);
+                const image = new Image();
+                image.onerror = () => reject(new Error("the picture did not load"));
+                image.onload = () => {
+                  const flat = document.createElement("canvas");
+                  [flat.width, flat.height] = [canvas.width, canvas.height];
+                  const context = flat.getContext("2d")!;
+                  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+                  const picture = context.getImageData(0, 0, canvas.width, canvas.height).data;
+                  let sum = 0;
+                  let far = 0;
+                  for (let y = 0; y < canvas.height; y += 1) {
+                    for (let x = 0; x < canvas.width; x += 1) {
+                      // readPixels counts rows from the bottom.
+                      const a = ((canvas.height - 1 - y) * canvas.width + x) * 4;
+                      const b = (y * canvas.width + x) * 4;
+                      let most = 0;
+                      for (let channel = 0; channel < 3; channel += 1) most = Math.max(most, Math.abs(drawn[a + channel]! - picture[b + channel]!));
+                      sum += most;
+                      if (most > 48) far += 1;
+                    }
+                  }
+                  const pixels = canvas.width * canvas.height;
+                  resolve({ mean: sum / pixels, far: far / pixels, pixels });
+                };
+                image.src = `data:image/png;base64,${png}`;
+              },
+            },
+            2,
+            { getState: window.orbeViewer.get },
+          );
+          setTimeout(() => reject(new Error("the page drew no frame")), 10_000);
+        }),
+      png,
+    );
+    // Measured on SwiftShader: a mean of 1.8 levels, and 0.8% of pixels more than 48 apart,
+    // along edges the two anti-alias apart.
+    expect(compared.mean, JSON.stringify(compared)).toBeLessThan(4);
+    expect(compared.far, JSON.stringify(compared)).toBeLessThan(0.02);
+    await shot(page, "headed-render-compare");
+  });
+
   test("play runs the session: `orbe get` sees it playing past t = 0", async () => {
     await page.click('[data-testid="play"]');
     await waitState(page, "playing");

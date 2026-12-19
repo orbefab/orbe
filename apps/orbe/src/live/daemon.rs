@@ -35,6 +35,7 @@ use super::page::Page;
 use super::place::{Name, Place};
 use super::viewer::{self, Models, Out, Viewer};
 use super::{Ask, Request, read_line};
+use crate::render::{Render, RenderLabels, RenderPieces, RenderView};
 use crate::stall::{Look, Seams, Watch, Why};
 
 /// The process ends after this long with no command while it is not playing, page or not.
@@ -222,6 +223,10 @@ impl Held {
                 ..
             }) => return self.show(page.as_deref()),
             Ok(Request {
+                ask: Ask::Render(render),
+                ..
+            }) => return self.render(render),
+            Ok(Request {
                 cwd,
                 ask: Ask::Run(Ok(command)),
                 stop,
@@ -332,6 +337,79 @@ impl Held {
             _ => {}
         }
         reply
+    }
+
+    /// `render`: a picture of the layout as the session shows it now, written where the client
+    /// asked.
+    fn render(&mut self, ask: &Render) -> Reply {
+        let mut messages = Feed::default().join(&self.live).into_iter();
+        let Some(scene) = messages.next() else {
+            return self
+                .live
+                .refuse(Error::new(Code::NoSession, "no scene is open", ""));
+        };
+        let frame = messages.next().unwrap_or(Value::Null);
+        let models = self.live.models();
+        let pins = match (ask.labels, &self.scene) {
+            (RenderLabels::Pins, Some((_, real))) => wire_pins(real),
+            _ => BTreeMap::new(),
+        };
+        let options = orbe_render::Options {
+            view: match ask.view {
+                RenderView::Iso => orbe_render::View::Iso,
+                RenderView::Top => orbe_render::View::Top,
+                RenderView::Front => orbe_render::View::Front,
+            },
+            focus: ask.focus.clone(),
+            labels: match ask.labels {
+                RenderLabels::Parts => orbe_render::Labels::Parts,
+                RenderLabels::Holes => orbe_render::Labels::Holes,
+                RenderLabels::Pins => orbe_render::Labels::Pins,
+                RenderLabels::None => orbe_render::Labels::None,
+            },
+            pieces: match ask.pieces {
+                RenderPieces::See => orbe_render::Pieces::See,
+                RenderPieces::Solid => orbe_render::Pieces::Solid,
+                RenderPieces::Hide => orbe_render::Pieces::Hide,
+                RenderPieces::Cut => orbe_render::Pieces::Cut,
+            },
+            width: ask.width,
+            height: ask.height,
+            card: ask.card,
+            threads: render_threads(),
+        };
+        let input = orbe_render::Input {
+            scene: &scene,
+            frame: &frame,
+            models: &models,
+            pins: &pins,
+        };
+        let picture = match orbe_render::render(&input, &options) {
+            Ok(picture) => picture,
+            Err(message) => {
+                let code = if ask.focus.is_some() && message.starts_with("no part") {
+                    Code::UnknownRef
+                } else {
+                    Code::Usage
+                };
+                return self.live.refuse(Error::new(code, message, ""));
+            }
+        };
+        if let Err(error) = std::fs::write(&ask.out, &picture.png) {
+            return self.live.refuse(Error::new(
+                Code::IoError,
+                format!("cannot write `{}`: {error}", ask.shown),
+                "",
+            ));
+        }
+        self.live.report(Data::Rendered {
+            file: ask.shown.clone(),
+            width: picture.width,
+            height: picture.height,
+            view: picture.camera["view"].as_str().unwrap_or("").to_string(),
+            camera: picture.camera,
+            notes: picture.notes,
+        })
     }
 
     /// Starts the listener on the first call, and gives the page's URL.
@@ -894,6 +972,24 @@ fn test_stop(text: Option<&str>) -> Result<Option<(orbe_session::Duration, Strin
         })?;
         Ok(Some((stop, "ORBE_TEST_STOP".into())))
     }
+}
+
+/// The pins each wire end of the scene at `scene` reaches, by the end's name, from its build
+/// sheet. Empty when the sheet does not build.
+fn wire_pins(scene: &Path) -> BTreeMap<String, Vec<String>> {
+    let mut out = BTreeMap::new();
+    if let Ok(sheet) = orbe_scene::sheet(&Files::disk(), scene) {
+        for wire in sheet.wires {
+            out.insert(wire.from, wire.from_pins);
+            out.insert(wire.to, wire.to_pins);
+        }
+    }
+    out
+}
+
+/// The threads a picture draws on. The picture is the same on any number.
+pub(crate) fn render_threads() -> usize {
+    thread::available_parallelism().map_or(1, |n| n.get().min(8))
 }
 
 /// `to` from the folder `from`, both real paths, such as `../scene.jsonc`.

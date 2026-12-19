@@ -369,6 +369,15 @@ impl Live {
     pub fn sample(&self) -> Option<Sample> {
         self.open.as_ref().and_then(Open::sample)
     }
+
+    /// Each part model's bytes the open scene draws, by the URL its part data's `model` gives,
+    /// as the `scene` message's build read them. Empty when no scene is open.
+    pub fn models(&self) -> BTreeMap<String, Arc<[u8]>> {
+        self.open
+            .as_ref()
+            .map(|open| crate::viewer::models_of(&open.view))
+            .unwrap_or_default()
+    }
 }
 
 impl Progress<'_> {

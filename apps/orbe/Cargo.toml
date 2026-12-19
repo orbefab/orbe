@@ -19,6 +19,7 @@ orbe-registry.workspace = true
 # The binary carries the files a chip needs, such as the ESP32-S3 ROM.
 orbe-scene = { workspace = true, features = ["rom"] }
 orbe-session.workspace = true
+orbe-render.workspace = true
 clap.workspace = true
 jsonc-parser = { workspace = true, features = ["serde"] }
 serde.workspace = true

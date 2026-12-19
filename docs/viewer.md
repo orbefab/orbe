@@ -100,7 +100,7 @@ Lengths, positions and directions in the messages are in the part frame: mm, +Z 
 
 ## How it draws a scene
 
-- The scene build runs once, in Rust, in `packages/session/src/built`, and the `scene` message carries it, so the CLI's tab, the site and the site's pictures draw the same scene. `drawScene` in `packages/viewer/src/draw.ts` only turns it into three.js objects, and a frame poses them.
+- The scene build runs once, in Rust, in `packages/session/src/built`, and the `scene` message carries it, so the CLI's tab, the site, the site's pictures and `orbe render` draw the same scene. `drawScene` in `packages/viewer/src/draw.ts` only turns it into three.js objects, and a frame poses them.
 - Every instance is a group named by its ref, such as `@nano.j2`, placed by its parent's layout in the parent's part frame. A part with children draws its own GLB, if it has one, and then each child's.
 - One turn at the root, `TO_THREE` in `draw.ts`, maps the part frame into the viewer's world, which is mm with +Y up. Part (x, y, z) lands at world (x, z, -y).
 - The tilted camera starts 40 degrees off straight down and 35 degrees toward the front left, with a 30 degree field of view. A connector's opening faces -X in the part frame, so it faces the camera. The view frames the whole scene. The top view frames a scene whose span is under 16 mm as 16 mm, so a small scene stays readable. The first scene and each switch between the views frame it. A later scene, such as one an `orbe open` sends again, keeps the camera where the person left it, unless a side of the box around everything drawn moved more than 2 mm, such as when a part is added. The camera sits outside the part of the page that waits for a new model to load, so it keeps its place across that wait too.

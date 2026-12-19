@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Fails when a crate depends on one its layer must not reach: a packages/cores
 # crate on a packages/socs crate, packages/mcu on anything but packages/model,
-# or a packages/socs crate on packages/engine.
+# a packages/socs crate on packages/engine, or any crate but apps/orbe on
+# packages/render. It also fails when `cargo tree -p orbe-wasm` holds the
+# renderer, which the site's WASM must never carry.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -22,6 +24,7 @@ RULES = [
     ("packages/cores/", lambda dep: dep is not None and dep.startswith("packages/socs/")),
     ("packages/mcu", lambda dep: dep != "packages/model"),
     ("packages/socs/", lambda dep: dep is not None and dep.startswith("packages/engine")),
+    ("packages/", lambda dep: dep == "packages/render"),
 ]
 
 meta = json.loads(
@@ -56,6 +59,13 @@ for pkg in meta["packages"]:
                 file=sys.stderr,
             )
             failed = True
+tree = subprocess.check_output(
+    ["cargo", "tree", "-p", "orbe-wasm", "--locked", "--target", "all", "-e", "all", "--prefix", "none"],
+    text=True,
+)
+if any(line.split(" ")[0] == "orbe-render" for line in tree.splitlines()):
+    print("scripts/core-deps.sh: cargo tree -p orbe-wasm holds orbe-render", file=sys.stderr)
+    failed = True
 if failed:
     sys.exit(1)
 PY
