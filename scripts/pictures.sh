@@ -8,8 +8,9 @@
 #
 # Usage: scripts/pictures.sh <orbe> <pictures.tar.gz>
 #
-# Needs cwebp (`apt install webp`), or CWEBP naming it. The tar holds no time, owner or order of
-# its own. The PNGs are the same bytes on every run, and so are the WebP files of one cwebp.
+# Needs cwebp (`apt install webp`), or CWEBP naming it. The tar holds no time, owner, mode or
+# order of its own, so no clock or umask reaches it. The PNGs are the same bytes on every run,
+# and so are the WebP files of one cwebp.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -38,7 +39,7 @@ for png in "$work"/png/parts/*.png "$work"/png/blocks/*.png; do
   count=$((count + 1))
 done
 mkdir -p "$(dirname "$out")"
-tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$work/webp" -cf - . |
+tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX -C "$work/webp" -cf - . |
   gzip -n >"$out"
 png_bytes=$(du -cb "$work"/png/*/*.png | tail -1 | cut -f1)
 webp_bytes=$(du -cb "$work"/webp/*/*.webp | tail -1 | cut -f1)
