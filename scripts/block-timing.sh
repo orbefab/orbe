@@ -301,7 +301,7 @@ first_line() { awk 'NF { gsub(/[\t|]/, " "); print substr($0, 1, 200); exit }' "
 
 # play <orbe> <scene> <session>: times the scene's first 2 s, as the header says, into times and
 # quick_ns, the quickest. When its `open` or a `step` fails, it sets error to the command and its
-# first line, prints all it said, and leaves quick_ns empty.
+# first line, leaves all it said in $said, and leaves quick_ns empty.
 play() {
   local orbe=$1 scene=$2 name=$3 start took total=0 one=0 command='' i
   times=0 quick_ns='' error=''
@@ -333,7 +333,6 @@ play() {
     quick_ns=
     error="$command: $(first_line)"
     [[ $error != "$command: " ]] || error="$command failed and printed nothing"
-    sed 's/^/  /' "$said" >&2
   fi
 }
 
@@ -345,6 +344,7 @@ measure_ruler() {
     play "$RULER_ORBE" "$RULER_TREE/blocks/$id/scene.jsonc" "$session-ruler"
     if [[ -n $error ]]; then
       echo "block-timing: the ruler, orbe $RULER_VERSION playing $id, failed at $error" >&2
+      sed 's/^/  /' "$said" >&2
       exit 2
     fi
     speed=$(speed_of "$quick_ns")
@@ -383,7 +383,8 @@ time_block() {
   test_s=$(secs $(($(now) - start)))
   play "$ORBE" "blocks/$id/scene.jsonc" "$session"
   if [[ -n $error ]]; then
-    echo "block-timing: $id failed at $error" >&2
+    echo "block-timing: $id failed at ${error%%:*}:" >&2
+    sed 's/^/  /' "$said" >&2
     return
   fi
   echo "block-timing: $id tests $tests in $test_s s, quickest 2 s of $times in $(secs "$quick_ns") s, $(speed_of "$quick_ns")x" >&2
