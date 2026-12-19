@@ -286,6 +286,7 @@ mod tests {
             Live::ExpectFailed,
             Live::UntilTimeout,
             Live::Faulted,
+            Live::Stopped,
             Live::Ended,
             Live::NotSettable,
             Live::WrongSetting,

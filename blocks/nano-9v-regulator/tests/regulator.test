@@ -25,5 +25,4 @@ expect serial contains "bat=8.3"
 release @btn1
 step 100ms
 expect @bat.pos > 8.85V
-expect diagnostics contains "warning[rating.current]"
-expect diagnostics contains "beyond the 50 mA load its sheet characterizes"
+expect warning rating.current @bat.cell.i

@@ -7,7 +7,7 @@ Load this to write a scene, lay it out on a breadboard, keep parts in `parts/`, 
 A scene is JSONC, which is JSON plus `//` comments and trailing commas.
 
 - `format` is `4`. A scene that says `1`, `2` or `3` reads the same way.
-- `parts` names each instance. `type` is a part id or a `./` path to a part folder of your own. Other keys are that part's params. `"not_simulated": "<why>"` keeps a part for drawing only, and a wire to it is `error[not_simulated]`.
+- `parts` names each instance. `type` is a part id or a `./` path to a part folder of your own. Other keys are that part's params. `"not_simulated": "<why>"` keeps a part for drawing only, and a wire to it is `error[not_simulated]`. `accept` lists the warnings on it the maker chose, as `orbe skills get testing` says.
 - `wires` pairs pins, as `["nano.D2", "btn1.a"]`. Wired pins join into nets.
 - `nets` (optional) names a net by one of its pins, as `"GND": "nano.GND"`. The ground net is `GND` unless `nets` gives that name to another net. Every other net takes its smallest pin that is not a breadboard hole, with `.` written `__`.
 - `layout` (optional) seats, places and mates parts, as below.
@@ -31,7 +31,7 @@ A param is a number with an optional prefix and a unit, such as `"10k"`, `"100n"
 
 ## Parts and Blocks
 
-`orbe add <id>…` writes the newest version of each part into `parts/<id>/`, with the parts it uses inside it, and records its version and hash in `orbe.jsonc`, the file that marks the project's folder. `orbe add <id>@<version>` pins a version, and `--diff` prints what it would write. `check`, `open` and `test` read each copy as it is and never use the network. A part of your own is a folder named as `"type": "./my-part"`. `orbe part copy <id> <new-name>` makes one from a part, which is how to change a part.
+`orbe add <id>…` writes the newest version of each part into `parts/<id>/`, with the parts it uses inside it, and records its version and hash in `orbe.jsonc`, the file that marks the project's folder. `orbe add <id>@<version>` pins a version, and `--diff` prints what it would write. `check`, `open` and `test` read each copy as it is and never use the network. The build verdict names each copy edited since it was published. A part of your own is a folder named as `"type": "./my-part"`. `orbe part copy <id> <new-name>` makes one from a part, which is how to change a part.
 
 `orbe outdated` lists each part with a newer version and each copy edited since it was published. `orbe update` replaces each copy that has a newer version and no edits, and names each edited copy it leaves. `orbe update <id>` on an edited copy stops and prints the diff, and `--force` replaces it. `orbe part <id>` reads the project's copy first and says when it was edited.
 
@@ -96,13 +96,14 @@ $ orbe add breadboard-400
 ...
 $ orbe check breadboard.jsonc
 breadboard.jsonc: ok, 7 scene parts, expanding to 23 engine parts, 36 nets, ground GND
+...
 ```
 
 ## Ratings
 
 `orbe part <id>` prints each rating and whether it is a peak or a filtered mean or RMS, and `orbe part <id> --sources` adds what each rests on. A peak warns on any sample over it. A sustained rating warns when its RMS or mean filter passes it. A load switched on far over a sustained rating is listed at once as over now, with how long it may hold. Over now uses a 2 ms average, so a PWM load under the rating on average stays quiet. `--json` marks it `data.now`. A lasting warning ends with how long it lasted. `expect no diagnostics` fails on any of them.
 
-An LED wired to a pin with no series resistor draws far past its rating and pulls the pin's level down. `orbe lint` warns `scene.led_no_resistor` first.
+An LED wired to a pin with no series resistor draws far past its rating and pulls the pin's level down. `orbe check` warns `scene.led_no_resistor` first, and a test fails on it.
 
 A USB cable's host supply is rated 500 mA peak, and a load past that warns on the cable's host source. `orbe get @usb.i` reads the current the cable gives, which is negative while it supplies. A wire from 5V to GND is `net.short`.
 
@@ -112,7 +113,7 @@ An LED's `brightness` is its average current over the last 20 ms, or since t = 0
 
 ## Warnings
 
-`orbe lint` prints each `warning[<code>]` with a `hint:`. Warnings never fail it. `orbe check` and `orbe lint` also print `scene.no_supply` when a chip that runs firmware has no supply. The chip stays off, as on the bench. `orbe open` shows only `net.floating` and `scene.no_supply`.
+`orbe lint` prints each `warning[<code>]` with a `hint:`. Warnings never fail it. `orbe check` and `orbe lint` also print `scene.no_supply` when a chip that runs firmware has no supply. The chip stays off, as on the bench. They print `scene.shorted` and `scene.led_no_resistor`, which fail a test as build problems, and `scene.no_model`, an orbe limit. `orbe open` and `orbe snapshot` list these three with `net.floating` and `scene.no_supply`, and `expect warning` finds them.
 
 | Code | What it means, and what to do |
 | --- | --- |

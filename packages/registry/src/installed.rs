@@ -133,6 +133,7 @@ fn example_gap(parts: &BTreeMap<String, Folder>, root: &str, param: &str) -> Opt
             column,
             message: format!("required param `{name}` has no `example`"),
             hint: "add \"example\" with a value a scene could set".into(),
+            refs: Vec::new(),
         },
     })
 }

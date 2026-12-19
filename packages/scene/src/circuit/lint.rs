@@ -22,20 +22,27 @@ use crate::name::and_list;
 use crate::source::{FileId, Span};
 use crate::syntax::{self, Node};
 
-const RULES: [fn(&Scope, &mut Findings); 8] = [
+const RULES: [fn(&Scope, &mut Findings); 6] = [
     unplaced,
-    shorted,
     covered_hole,
     overlap,
     mesh_fit,
     moving_wire,
     unconnected,
-    no_model,
 ];
 
 /// The rules that read the chips' models, run after [`RULES`]. A chip left out for its missing
 /// firmware leaves its nets with no load and its pins driving nothing, so these wait for it.
-const CHIP_RULES: [fn(&Scope, &mut Findings); 2] = [floating, led_no_resistor];
+const CHIP_RULES: [fn(&Scope, &mut Findings); 1] = [floating];
+
+/// The rules whose warnings a test judges, a build problem or an orbe limit, which every read
+/// of a scene runs, so `orbe check` and `orbe test` see them as `orbe lint` does. They read no
+/// layout.
+const JUDGED_RULES: [fn(&Scope, &mut Findings); 2] = [shorted, no_model];
+
+/// [`JUDGED_RULES`] that read the chips' models, which wait for a missing firmware as
+/// [`CHIP_RULES`] do.
+const JUDGED_CHIP_RULES: [fn(&Scope, &mut Findings); 1] = [led_no_resistor];
 
 /// The codes of the rules a lint skips while a chip's firmware is missing, as it names them.
 /// These are [`CHIP_RULES`]' codes, and `scene.no_supply`, which a scene with any error skips.
@@ -70,8 +77,6 @@ struct Scope<'c, 'p> {
     placed: Vec<Placed<'p>>,
     scene: Node,
     engine: &'c Netlist,
-    /// Nets left out of `net.floating`. See [`Circuit::quiet_floating`].
-    quiet: BTreeSet<String>,
     /// A part drawn in a board's hole while it is not seated: the board, the hole, the pin,
     /// and how to join that pin without claiming a hole something already holds.
     hovering: BTreeMap<String, (String, String, String, Join)>,
@@ -126,13 +131,16 @@ impl Scope<'_, '_> {
     }
 }
 
-impl Circuit<'_> {
-    pub(super) fn lint(
+impl<'p> Circuit<'p> {
+    /// Each pin's net as its root pin, the nets a scene wire, the scene's ground or a seated or
+    /// mated contact reaches, and the scene's own instances with their ids and parts.
+    #[allow(clippy::type_complexity)]
+    fn lint_base(
         &mut self,
-        nets: &BTreeMap<usize, String>,
-        netlist: &super::Netlist,
-        engine: &Netlist,
-        out: &mut Findings,
+    ) -> (
+        Vec<usize>,
+        BTreeSet<usize>,
+        Vec<(&'p Instance, usize, &'p Part)>,
     ) {
         let root: Vec<usize> = (0..self.pins.len()).map(|k| self.find(k)).collect();
         let project = self.project;
@@ -185,6 +193,51 @@ impl Circuit<'_> {
                 )
             })
             .collect();
+        (root, wired, tops)
+    }
+
+    /// [`JUDGED_RULES`], and [`JUDGED_CHIP_RULES`] unless a chip waits for its firmware.
+    pub(super) fn judged_lint(
+        &mut self,
+        nets: &BTreeMap<usize, String>,
+        engine: &Netlist,
+        out: &mut Findings,
+    ) {
+        let (root, wired, tops) = self.lint_base();
+        let scope = Scope {
+            circuit: &*self,
+            root,
+            nets,
+            wired,
+            tops,
+            placed: Vec::new(),
+            scene: Node {
+                span: Span::start_of(self.project.scene.file),
+                json: syntax::Json::Null,
+            },
+            engine,
+            hovering: BTreeMap::new(),
+            without_firmware: &self.without_firmware,
+        };
+        for rule in JUDGED_RULES {
+            rule(&scope, out);
+        }
+        if scope.without_firmware.is_empty() {
+            for rule in JUDGED_CHIP_RULES {
+                rule(&scope, out);
+            }
+        }
+    }
+
+    pub(super) fn lint(
+        &mut self,
+        nets: &BTreeMap<usize, String>,
+        engine: &Netlist,
+        out: &mut Findings,
+    ) {
+        let (root, wired, tops) = self.lint_base();
+        let project = self.project;
+        let scene = &project.scene;
         let tree = syntax::parse(&project.sources, scene.file, &mut Findings::default())
             .expect("the scene parsed when it checked");
         let hovering = self.hovering(&root);
@@ -230,7 +283,6 @@ impl Circuit<'_> {
             placed,
             scene: tree,
             engine,
-            quiet: netlist.refs.quiet_floating.clone(),
             hovering,
             without_firmware: &self.without_firmware,
         };
@@ -244,7 +296,8 @@ impl Circuit<'_> {
         }
     }
 
-    /// Net names `net.floating` leaves out. A part lists those pins in `open`. The net of one
+    /// Net names `net.floating` leaves out, which the netlist's `open` lists. A part lists
+    /// those pins in `open`. The net of one
     /// stays out while no scene wire reaches it and every other pin on it, other than a hole,
     /// belongs to that part or a part inside it. A hole that only seats that pin, with nothing
     /// else in its strip, does not reach the net. A scene wire, another part's pin, or a wire
@@ -422,7 +475,13 @@ fn shorted(s: &Scope, out: &mut Findings) {
                 |h| crate::holes::strip_text(h, &format!("{board}.")),
             );
             let shown: Vec<String> = pins.iter().map(|p| format!("`{p}`")).collect();
-            out.push(
+            // A part with nothing simulated inside, such as a pin header, is named by itself.
+            let mut refs = BTreeSet::new();
+            s.circuit.engine_parts_under(id, &mut refs);
+            if refs.is_empty() {
+                refs.insert(format!("#{}", s.circuit.insts[id].flat()));
+            }
+            out.push_about(
                 Code::Lint(Lint::Shorted),
                 instance.name_span,
                 format!(
@@ -430,6 +489,7 @@ fn shorted(s: &Scope, out: &mut Findings) {
                     and_list(&shown.iter().map(String::as_str).collect::<Vec<_>>())
                 ),
                 seated.parted.clone().unwrap_or_default(),
+                refs.into_iter().collect(),
             );
         }
     }
@@ -1165,7 +1225,7 @@ fn no_model(s: &Scope, out: &mut Findings) {
             ),
             (true, _) => format!("use a part with a model if `{name}` should act in the circuit"),
         };
-        out.push(
+        out.push_about(
             Code::Lint(Lint::NoModel),
             instance.name_span,
             format!(
@@ -1173,6 +1233,7 @@ fn no_model(s: &Scope, out: &mut Findings) {
                 part.label
             ),
             hint,
+            vec![format!("#{}", s.circuit.insts[id].flat())],
         );
     }
 }
@@ -1183,9 +1244,6 @@ fn floating(s: &Scope, out: &mut Findings) {
             continue;
         };
         let net = net.as_str();
-        if s.quiet.contains(net) {
-            continue;
-        }
         let root = s.net_root(net).expect("the reader named every net");
         let first = (0..s.circuit.pins.len())
             .find(|&k| s.root[k] == root && !s.circuit.pins[k].hole)
@@ -1494,7 +1552,7 @@ fn led_no_resistor(s: &Scope, out: &mut Findings) {
         let name = led.name.as_str();
         let top = s.top_named(name);
         let shown = name.replace("__", ".");
-        out.push(
+        out.push_about(
             Code::Lint(Lint::LedNoResistor),
             top.name_span,
             format!(
@@ -1504,6 +1562,7 @@ fn led_no_resistor(s: &Scope, out: &mut Findings) {
             format!(
                 "put a resistor in series with `{shown}`, such as 220 ohm between a 5 V pin and the LED"
             ),
+            vec![format!("#{name}")],
         );
     }
 }

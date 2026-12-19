@@ -633,7 +633,8 @@ fn the_first_target_walk_from_the_folder_above() {
     assert_eq!(output.status.code(), Some(0), "{stdout}");
     assert_eq!(
         stdout,
-        "proj/scene.jsonc: ok, 6 scene parts, expanding to 23 engine parts, 36 nets, ground GND\n"
+        "proj/scene.jsonc: ok, 6 scene parts, expanding to 23 engine parts, 36 nets, ground GND\n\
+         no build problem before a run; `orbe test` judges the run\n"
     );
     assert!(proj.join("parts/led-5mm/part.jsonc").is_file());
 }
@@ -752,7 +753,8 @@ fn a_scene_not_named_scene_jsonc_gets_a_hint_that_runs() {
     assert_eq!(output.status.code(), Some(0), "{stdout}");
     assert_eq!(
         stdout,
-        "blinky.jsonc: ok, 6 scene parts, expanding to 23 engine parts, 36 nets, ground GND\n"
+        "blinky.jsonc: ok, 6 scene parts, expanding to 23 engine parts, 36 nets, ground GND\n\
+         no build problem before a run; `orbe test` judges the run\n"
     );
 }
 

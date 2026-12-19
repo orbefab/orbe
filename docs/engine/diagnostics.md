@@ -15,11 +15,30 @@ A diagnostic is one JSON object. The fields are written in this order.
 
 The run sorts diagnostics by `t_ps`, then `code`, then `refs`, then the JSON bytes of the whole object. A `null` time sorts before a number, so every input finding precedes a solver finding.
 
-A session's `diagnostics()` returns the warnings found so far, and once the session ends they are that list's. While it runs, a `Pulses` record still in flight is not yet counted, as the rustdoc of `Session::diagnostics` in [session.rs](../../packages/engine/src/session.rs) says. The folder's warnings are `net.floating`, `scene.no_supply`, `trace.row_interpolated`, `rating.current`, `rating.power`, `rating.voltage`, `rating.supply_low`, `rating.temperature`, `regulator.current_limit`, `mosfet.body_diode`, `chip.protocol`, `chip.link_miswired`, `chip.link_levels`, `chip.floating_input`, `chip.unmodeled_register`, `chip.restart`, `network.http`, `network.tls`, `network.dns` and `network.join`. `diagnostics()` returns all but `trace.row_interpolated`. It leaves out `trace.row_interpolated`, because that warning names a grid row whose probe failed twice, and only a recorded trace defines those rows. An open session has no grid. The accepted steps do not depend on the grid, and neither do the warnings `diagnostics()` returns. Every other code on this page is an error. The error that ends a run is `fault` on the session, and `diagnostics()` does not return it. [rating.current](#ratingcurrent) says when the samples are taken.
+A session's `diagnostics()` returns the warnings found so far, and once the session ends they are that list's. While it runs, a `Pulses` record still in flight is not yet counted, as the rustdoc of `Session::diagnostics` in [session.rs](../../packages/engine/src/session.rs) says. The folder's warnings are `net.floating`, `scene.no_supply`, `trace.row_interpolated`, `rating.current`, `rating.power`, `rating.voltage`, `rating.supply_low`, `rating.temperature`, `regulator.current_limit`, `mosfet.body_diode`, `chip.protocol`, `chip.input_level`, `chip.link_miswired`, `chip.link_levels`, `chip.floating_input`, `chip.unmodeled_register`, `chip.restart`, `network.http`, `network.tls`, `network.dns` and `network.join`. `diagnostics()` returns all but `trace.row_interpolated`. It leaves out `trace.row_interpolated`, because that warning names a grid row whose probe failed twice, and only a recorded trace defines those rows. An open session has no grid. The accepted steps do not depend on the grid, and neither do the warnings `diagnostics()` returns. Every other code on this page is an error. The error that ends a run is `fault` on the session, and `diagnostics()` does not return it. [rating.current](#ratingcurrent) says when the samples are taken.
 
 A run whose diagnostics are all warnings still writes the operating point. A run with an error writes the observations it reached, as [run-folder.md](run-folder.md#observationsjson) says. That is `{}` when nothing solved, as at t = 0. A transient keeps its grid rows before the error, and its last accepted step is the last row. Its observations end there. A warning found before that error is kept, including a rating sampled on any accepted step before it.
 
 Stdout of `orbe-run run` lists the same objects in the same order.
+
+## Groups
+
+Each code has a group. It says who can act on the finding, and so how a test and the build verdict judge it, as [Verdicts](../decisions.md#verdicts-dec-16-2026) says.
+
+| Group | What it is | In a test |
+| --- | --- | --- |
+| `build_problem` | The scene or the firmware can fix it, such as no supply, a short, a floating input, a protocol error, a miswired link or damage. | Fails the test unless the scene accepts it or the test expects it with `expect warning`. |
+| `margin` | A reading outside the part's guaranteed range and inside its absolute maximum. | Passes. The verdict lists it to check on the bench. |
+| `orbe_limit` | Something orbe does not model or support, such as a register, an instruction, a setting or a clock. | Never fails, and the verdict reads not fully checked. A run it ends reads `STOPPED (orbe cannot run this)` and exits 1. Nothing can accept it. |
+| `solver` | The solver could not go on. | Stops the run, and the test fails. |
+| `input` | The netlist is not one this engine runs. | The run never starts. |
+| `lint` | A layout rule of the scene reader's that only `orbe lint` reports. | No verdict reads it. |
+
+The table at the end of the page gives every code's group, the scene reader's lint codes included. The reader's `scene.shorted` and `scene.led_no_resistor` are build problems and `scene.no_model` an orbe limit, so `orbe check` and every test report them as well as `orbe lint`.
+
+An `accept` entry covers a warning by what the warning is about, its first ref of a kind its code can be about. `rating.current` and `rating.voltage` are about a pin on a chip and about `i` or `v` on a two-terminal part. `rating.supply_low`, `regulator.current_limit`, `chip.floating_input` and `chip.link_levels` are about a pin, `rating.power` about a quantity, and `net.floating` about a net. Every other build problem and margin code is about a part, and a network warning that names no station is about the scene's network. `Subject::of` in [diagnostic.rs](../../packages/engine/src/diagnostic.rs) holds the list. Each rating names the code and ref it raises, and `orbe_engine::rated` lists them for a netlist. A test places every catalog part and accepts each rating by the name its warning prints. `net.short` refuses the netlist before a run, so nothing accepts it. `up_to` bounds a rating's peak, or the current a regulator gives at its limit.
+
+## Codes
 
 Each code below states its severity, the `data` keys it writes, its refs and its time, and what it means. The page is generated from the doc comment of each `Diagnostic` variant in [diagnostic.rs](../../packages/engine/src/diagnostic.rs), so a change to a code changes its comment. The message text lives in `diagnostic.rs` alone.
 
@@ -27,7 +46,7 @@ Each code below states its severity, the `data` keys it writes, its refs and its
 
 ## netlist.syntax
 
-Severity `error`. `data` holds `column`, `detail`, `line` and `path`.
+Severity `error`. Group `input`. `data` holds `column`, `detail`, `line` and `path`.
 
 JSON is malformed or does not match the v0 schema.
 
@@ -37,7 +56,7 @@ No refs. `t_ps` is `null`.
 
 ## netlist.version
 
-Severity `error`. `data` holds `found` and `supported`.
+Severity `error`. Group `input`. `data` holds `found` and `supported`.
 
 `version` is not one this engine reads. `supported` is every version it reads.
 
@@ -47,7 +66,7 @@ No refs. `t_ps` is `null`.
 
 ## netlist.name
 
-Severity `error`. `data` holds `name`, `path` and `problem`.
+Severity `error`. Group `input`. `data` holds `name`, `path` and `problem`.
 
 A name breaks the grammar, or a part is named `net`.
 
@@ -59,7 +78,7 @@ No refs. `t_ps` is `null`.
 
 ## netlist.duplicate
 
-Severity `error`. `data` is `{}`.
+Severity `error`. Group `input`. `data` is `{}`.
 
 Two parts, or two nets, share a name.
 
@@ -67,7 +86,7 @@ The `refs` array holds one ref, `#<part>` or `#net.<name>`. `t_ps` is `null`.
 
 ## netlist.unknown_net
 
-Severity `error`. `data` holds `net`.
+Severity `error`. Group `input`. `data` holds `net`.
 
 A pin names a net that is not in `nets`.
 
@@ -77,7 +96,7 @@ Refs is the pin, for example `#r2.pin.b`. `t_ps` is `null`.
 
 ## netlist.pins
 
-Severity `error`. `data` holds `missing` and `unexpected`.
+Severity `error`. Group `input`. `data` holds `missing` and `unexpected`.
 
 A part's pin keys differ from its kind's pin set.
 
@@ -87,7 +106,7 @@ Refs is the part. `t_ps` is `null`.
 
 ## netlist.unit
 
-Severity `error`. `data` holds `expected`, `field` and `found`.
+Severity `error`. Group `input`. `data` holds `expected`, `field` and `found`.
 
 A value's `unit` is not the unit its field is measured in.
 
@@ -97,7 +116,7 @@ Resistance must be `ohm`. Voltage must be `V`. Current must be `A`. A source wav
 
 ## netlist.value
 
-Severity `error`. `data` holds `field`, `rule` and `value`.
+Severity `error`. Group `input`. `data` holds `field`, `rule` and `value`.
 
 A value is outside its field's domain.
 
@@ -107,7 +126,7 @@ Refs is the part. `t_ps` is `null`.
 
 ## netlist.firmware
 
-Severity `error`. `data` holds `field`, `line` and `rule`.
+Severity `error`. Group `input`. `data` holds `field`, `line` and `rule`.
 
 A part's `firmware` is not a program for its flash. `line` is 1-based, `None` when no one line is at fault.
 
@@ -141,7 +160,7 @@ Parse stops at the first fault, so a part has at most one. [netlist.md](netlist.
 
 ## netlist.blob
 
-Severity `error`. `data` holds `bytes`, `found`, `role`, `rule` and `sha256`.
+Severity `error`. Group `input`. `data` holds `bytes`, `found`, `role`, `rule` and `sha256`.
 
 A blob the part names in its `role` field is missing, or is not the blob it names. `bytes` is the netlist's length, and `found` the blob's when one was filed.
 
@@ -157,7 +176,7 @@ A blob the part names is missing or is not the blob it names, as [netlist.md](ne
 
 ## netlist.same_net
 
-Severity `error`. `data` holds `expected` and `found`.
+Severity `error`. Group `input`. `data` holds `expected` and `found`.
 
 `pin` is on net `found`, and its kind ties it to `with`, on net `expected`.
 
@@ -167,7 +186,7 @@ Refs are two pins of one part, in order: the pin at fault, then the pin its kind
 
 ## netlist.ground
 
-Severity `error`. `data` holds `net`.
+Severity `error`. Group `input`. `data` holds `net`.
 
 `ground` names a net that is not in `nets`.
 
@@ -175,7 +194,7 @@ No refs. `t_ps` is `null`.
 
 ## netlist.analysis
 
-Severity `error`. `data` holds `field`, `rule` and `value`.
+Severity `error`. Group `input`. `data` holds `field`, `rule` and `value`.
 
 A transient analysis field breaks a rule.
 
@@ -193,7 +212,7 @@ One analysis can break more than one rule.
 
 ## netlist.schedule
 
-Severity `error`. `data` holds `event` and `rule`.
+Severity `error`. Group `input`. `data` holds `event` and `rule`.
 
 `field[event]` breaks a schedule rule. `field` is `events`, `voltage.events`, `current.events`, or `position.events`. `end_ps` is the previous event's end. Only an `overlap` message reads either one. `data` does not hold them.
 
@@ -213,7 +232,7 @@ A source level that is too close says `#v1 voltage.events[1] is less than 2000 p
 
 ## netlist.world
 
-Severity `error`. `data` holds `field`, `name` and `rule`.
+Severity `error`. Group `input`. `data` holds `field`, `name` and `rule`.
 
 A world quantity's name breaks a rule. `part` is the part whose field reads it, or `None` for a name in `world`.
 
@@ -230,7 +249,7 @@ A world quantity's schedule follows [netlist.schedule](#netlistschedule), with r
 
 ## netlist.waveform
 
-Severity `error`. `data` holds `field`, `rule` and `value`.
+Severity `error`. Group `input`. `data` holds `field`, `rule` and `value`.
 
 A source waveform's time field breaks a rule. `field` is owned when it names one event.
 
@@ -242,7 +261,7 @@ Refs is the source. `t_ps` is `null`.
 
 ## net.floating
 
-Severity `warning`. `data` is `{}`.
+Severity `warning`. Group `build_problem`. `data` is `{}`.
 
 The net has no DC path to ground. Its voltage is held only by gmin.
 
@@ -256,7 +275,7 @@ A resistor from `vin` to `lonely`, with a voltage source from `vin` to `gnd`, pu
 
 ## scene.no_supply
 
-Severity `warning`. `data` holds `pins`.
+Severity `warning`. Group `build_problem`. `data` holds `pins`.
 
 A chip that runs firmware whose supply pins reach no voltage or current source, so it stays off for the whole run. `pins` are its supply pins, as its kind names them.
 
@@ -268,7 +287,7 @@ A chip that runs firmware, an ATmega328P or an ESP32-S3, gets it when no voltage
 
 ## net.short
 
-Severity `error`. `data` is `{}`.
+Severity `error`. Group `build_problem`. `data` is `{}`.
 
 A voltage source's `p` and `n` are both on `net`, so the circuit shorts it.
 
@@ -278,7 +297,7 @@ Parse checks it, so the netlist is refused and nothing solves. An ideal source a
 
 ## solver.singular
 
-Severity `error`. `data` is `{}`.
+Severity `error`. Group `solver`. `data` is `{}`.
 
 The MNA matrix is singular at `unknown`.
 
@@ -288,7 +307,7 @@ A voltage source whose two pins are on one net never gets here. Parse refuses it
 
 ## solver.nonfinite
 
-Severity `error`. `data` is `{}`.
+Severity `error`. Group `solver`. `data` is `{}`.
 
 A solution component or an observed quantity is not finite.
 
@@ -298,7 +317,7 @@ A stamped value, a factor or a solution component that is not finite names that 
 
 ## solver.too_large
 
-Severity `error`. `data` holds `limit` and `unknowns`.
+Severity `error`. Group `solver`. `data` holds `limit` and `unknowns`.
 
 The dense system has more unknowns than it will allocate.
 
@@ -308,7 +327,7 @@ No refs. `t_ps` is 0 for the operating point.
 
 ## solver.step_limit
 
-Severity `error`. `data` holds `limit`.
+Severity `error`. Group `solver`. `data` holds `limit`.
 
 The run accepted `limit` steps and had not reached its stop.
 
@@ -320,7 +339,7 @@ A grid that fits in the trace can still ask for more steps than the limit. Edges
 
 ## solver.step_work
 
-Severity `error`. `data` holds `limit`.
+Severity `error`. Group `solver`. `data` holds `limit`.
 
 The linear solves toward the step after `at`, the last accepted step, took more than `limit` multiply-adds.
 
@@ -330,7 +349,7 @@ The limit is 1073741824 multiply-adds, 2^30, about a second of solving on one co
 
 ## chip.unsettled
 
-Severity `error`. `data` holds `rounds`.
+Severity `error`. Group `build_problem`. `data` holds `rounds`.
 
 The chips kept changing state for `rounds` solves at one time. `chips` changed in the last.
 
@@ -340,7 +359,7 @@ Refs are the chips whose state changed on the last solve, in part order. `t_ps` 
 
 ## chip.supply_cycling
 
-Severity `error`. `data` holds `period_ps`.
+Severity `error`. Group `build_problem`. `data` holds `period_ps`.
 
 `part`'s supply gate closed sixteen cycles in a row, each shorter than 10 us. `period_ps` is the last of those cycles. `net` is that supply. It ends the run.
 
@@ -350,7 +369,7 @@ Refs are the chip, then its supply net. `t_ps` is the accepted step that closes 
 
 ## chip.protocol
 
-Severity `warning`. `data` holds `rule`.
+Severity `warning`. Group `build_problem`. `data` holds `rule`.
 
 A chip saw `rule` broken, first at `at`.
 
@@ -392,12 +411,21 @@ A chip that takes `Spi` records drops one that breaks its protocol, and the run 
 | `init_busy` | An `hd44780_i2c` or `hd44780` received a command or data write inside its HD44780U internal reset's busy time, 10 ms after `VCC` reaches 4.5 V (ADE-207-272 p. 23), or the whole 40 ms wait after `VCC` reaches 2.7 V below it (Figs. 23–24). The controller drops the write, and the message says so. Its time is the first such `E` falling edge. |
 | `init_wait` | An `hd44780_i2c` or `hd44780` received a command or data write after its internal reset's busy time and before its power-on reset wait elapsed, 15 ms after `VCC` reaches 4.5 V (Figs. 23–24). The controller runs the write, and the message says it ran early. Its time is the first such `E` falling edge. |
 | `low_supply` | An `hd44780` started a bus cycle, an `E` rise, with `V(VDD) - V(VSS)` under its `operating_voltage`, the module's minimum operating supply, and at or above the controller's 2.7 V. The cycle still runs as the controller runs at that supply. Its time is the first such rise. |
-| `input_level` | A `max7219` driven logic input (`DIN`, `CLK`, or `LOAD`) stayed between its `VIL` (0.8 V) and `VIH` (3.5 V) thresholds longer than a normal edge transition (500 ns) while powered, where the datasheet does not guarantee the logic level (for example, 3.3 V logic driving a 5 V MAX7219 without a level shifter). Undriven high-Z pins during MCU boot are not flagged. |
 | `trigger_width` | An `hc_sr04` saw a `TRIG` high pulse shorter than its 10 us minimum and ignored it. |
+
+## chip.input_level
+
+Severity `warning`. Group `margin`. `data` is `{}`.
+
+A chip's driven logic input stayed between its `VIL` and `VIH` thresholds longer than a normal edge transition while powered, where the datasheet does not guarantee the logic level.
+
+Refs are the chip. `t_ps` is the sample that finds the input held there.
+
+Today a `max7219` reports it, for `DIN`, `CLK` or `LOAD` between its 0.8 V `VIL` and 3.5 V `VIH` for 500 ns, such as 3.3 V logic driving a 5 V MAX7219 without a level shifter. An undriven high-Z pin during an MCU's boot is not flagged. Once per chip.
 
 ## chip.link_miswired
 
-Severity `warning`. `data` holds `sender`.
+Severity `warning`. Group `build_problem`. `data` holds `sender`.
 
 A chip whose CS and SCLK sit on `sender`'s nets dropped an SPI transaction whose data lanes are not on its own data pins, first at `at`.
 
@@ -407,7 +435,7 @@ Refs are the chip that dropped a transaction. `t_ps` is the end of the first tra
 
 ## chip.link_unsupported
 
-Severity `error`. `data` holds `kind` and `peripheral`.
+Severity `error`. Group `orbe_limit`. `data` holds `kind` and `peripheral`.
 
 A chip's `peripheral` sent a `kind` record on `pin`, whose net also reaches `other`, which does not take that record kind on that pin. It ends the run.
 
@@ -417,7 +445,7 @@ Refs are the sender's pin, then the pin on the record's line that does not take 
 
 ## chip.link_levels
 
-Severity `warning`. `data` holds `kind`, `level`, `limit`, `limit_volts`, `peripheral` and `volts`.
+Severity `warning`. Group `build_problem`. `data` holds `kind`, `level`, `limit`, `limit_volts`, `peripheral` and `volts`.
 
 A chip's `peripheral` sent a `kind` record on `pin`, but the level it reaches `other` with on `net`, through the resistors on the line, breaks that input's `limit`. An input that would not read the level as sent, past its VIH or VIL, does not take the record, as the part ignores data it cannot read. One past its rating still takes it while it is powered. The run goes on. Once per net and level, at the first such record.
 
@@ -433,7 +461,7 @@ A `Duty` record drives the pin's edges too, so its line holds anything, but it i
 
 ## chip.floating_input
 
-Severity `warning`. `data` is `{}`.
+Severity `warning`. Group `build_problem`. `data` is `{}`.
 
 `pin` floats at `at`: it is an input with its pull-up off, no DC path joins `net` to a supply or to ground but the chip's own leakage, and its firmware has taken in its level since it last became such an input, alone or with the rest of its port. Once per pin.
 
@@ -451,7 +479,7 @@ A static check cannot tell this: a sketch sets `INPUT` or `INPUT_PULLUP` as it r
 
 ## chip.unsupported_instruction
 
-Severity `error`. `data` holds `op`, `pc`, `reason` and `symbol`.
+Severity `error`. Group `orbe_limit`. `data` holds `op`, `pc`, `reason` and `symbol`.
 
 A chip's core reached `op` at `pc`, which the model does not run there. `reason` says what is missing. It ends the run.
 
@@ -468,7 +496,7 @@ On an `atmega328p`, `op` is `unknown` (a flash word that decodes to no instructi
 
 ## chip.unmapped_fetch
 
-Severity `error`. `data` holds `pc` and `symbol`.
+Severity `error`. Group `orbe_limit`. `data` holds `pc` and `symbol`.
 
 A chip's core fetched code at `pc`, where the model maps no memory. It ends the run.
 
@@ -478,7 +506,7 @@ Refs are the chip. `t_ps` is the time of the fetch. It ends the run.
 
 ## chip.halted
 
-Severity `error`. `data` holds `pc` and `symbol`.
+Severity `error`. Group `build_problem`. `data` holds `pc` and `symbol`.
 
 A chip's core reached a jump to itself at `pc` that nothing can take it out of: every enabled interrupt at or below the core's level, no source on the NMI, and no watchdog running. It ends the run.
 
@@ -488,7 +516,7 @@ Refs are the chip. `t_ps` is the time the core reached the jump. With both cores
 
 ## chip.unsupported_setting
 
-Severity `error`. `data` holds `pc`, `peripheral`, `setting` and `symbol`.
+Severity `error`. Group `orbe_limit`. `data` holds `pc`, `peripheral`, `setting` and `symbol`.
 
 A chip's firmware started a `peripheral` transfer from the store at `pc` with `setting`, or set `setting` on `peripheral` there, which the model does not run. It ends the run.
 
@@ -567,7 +595,7 @@ An `atmega328p` ends the run on these, each a firmware store unless it says othe
 
 ## chip.watchdog
 
-Severity `error`. `data` holds `reset`, `stage` and `watchdog`.
+Severity `error`. Group `build_problem`. `data` holds `reset`, `stage` and `watchdog`.
 
 A stage of a chip's watchdog ran out and reset `reset`, the CPU, the system or the RTC domain. It ends the run.
 
@@ -577,7 +605,7 @@ Refs are the chip. `t_ps` is the time the watchdog's stage ran out. It ends the 
 
 ## chip.efuse_program
 
-Severity `error`. `data` holds `pc` and `symbol`.
+Severity `error`. Group `orbe_limit`. `data` holds `pc` and `symbol`.
 
 A chip's firmware started an eFuse program command from the store at `pc`, which would burn eFuses. It ends the run.
 
@@ -587,7 +615,7 @@ Refs are the chip. `t_ps` is the time of the store. It ends the run.
 
 ## chip.flash_command
 
-Severity `error`. `data` holds `command`, `pc`, `reason` and `symbol`.
+Severity `error`. Group `orbe_limit`. `data` holds `command`, `pc`, `reason` and `symbol`.
 
 A chip's firmware sent its flash `command` from the store at `pc`, which the model refuses for `reason`. `command` is `None` when no one command byte went. It ends the run.
 
@@ -612,7 +640,7 @@ The flash reads, programs, erases, and reports its ID and status, as [esp32s3.md
 
 ## chip.unsupported_clock
 
-Severity `error`. `data` holds `pc` and `symbol`.
+Severity `error`. Group `orbe_limit`. `data` holds `pc` and `symbol`.
 
 A chip's firmware picked a CPU clock the model does not run from the store at `pc`. It ends the run.
 
@@ -622,7 +650,7 @@ Refs are the chip. `t_ps` is the time of the store. It ends the run.
 
 ## chip.restart
 
-Severity `warning`. `data` holds `pc` and `symbol`.
+Severity `warning`. Group `build_problem`. `data` holds `pc` and `symbol`.
 
 A chip's firmware reset the chip from the store at `pc`. The model does not run the boot ROM, so the chip stays in reset to the end of the run.
 
@@ -632,7 +660,7 @@ Refs are the chip. `t_ps` is the time of the store.
 
 ## chip.stack_overflow
 
-Severity `warning`. `data` holds `pc`, `sp` and `symbol`.
+Severity `warning`. Group `build_problem`. `data` holds `pc`, `sp` and `symbol`.
 
 A push or a frame store from `pc` found the stack pointer at `sp`, under the chip's RAM. The firmware's stack ran out of RAM and its pushes overwrite the registers below it. The run goes on, as the chip does.
 
@@ -642,7 +670,7 @@ Refs are the chip. `t_ps` is the time of the push or store.
 
 ## chip.fault_restart
 
-Severity `error`. `data` holds `pc`, `reason` and `symbol`.
+Severity `error`. Group `build_problem`. `data` holds `pc`, `reason` and `symbol`.
 
 A chip's firmware reset the chip from the store at `pc` after recording `reason`, or no reason the model can read. It ends the run.
 
@@ -661,7 +689,7 @@ Two resets that are no fault on the board end the run here as `unreadable`: a ba
 
 ## chip.power_on_restart
 
-Severity `error`. `data` is `{}`.
+Severity `error`. Group `build_problem`. `data` is `{}`.
 
 A chip's supply returned after power loss, and power-on restart is not simulated yet. It ends the run.
 
@@ -671,7 +699,7 @@ When an `esp32s3` part's `V(VCC) - V(GND)` falls to or below 2.44 V (ESP-IDF v5.
 
 ## chip.unmapped_load
 
-Severity `error`. `data` holds `address`, `pc` and `symbol`.
+Severity `error`. Group `orbe_limit`. `data` holds `address`, `pc` and `symbol`.
 
 A chip's core loaded from `address` from `pc`, in a cache window where the MMU maps no flash. It ends the run.
 
@@ -681,7 +709,7 @@ Refs are the chip. `t_ps` is the time of the load. It ends the run.
 
 ## chip.psram_past_end
 
-Severity `error`. `data` holds `address`, `pc`, `symbol` and `write`.
+Severity `error`. Group `orbe_limit`. `data` holds `address`, `pc`, `symbol` and `write`.
 
 A chip's core loaded from or stored to `address` from `pc`, in an MMU slot mapped past the end of the 8 MB PSRAM. It ends the run.
 
@@ -691,7 +719,7 @@ Refs are the chip. `t_ps` is the time of the load or store. It ends the run.
 
 ## chip.unmodeled_register
 
-Severity `warning`. `data` holds `address`, `kept`, `pc`, `register`, `symbol` and `write`.
+Severity `warning`. Group `orbe_limit`. `data` holds `address`, `kept`, `pc`, `register`, `symbol` and `write`.
 
 A chip's firmware read or wrote `register` at `address`, which the model keeps no state for, first at `at` from `pc`, with a write when `write` is set. A read gives 0 and a write is dropped.
 
@@ -706,7 +734,7 @@ An `atmega328p` keeps every register, so each of its notes has `kept` true and `
 
 ## trace.too_large
 
-Severity `error`. `data` holds `columns`, `limit` and `rows`.
+Severity `error`. Group `orbe_limit`. `data` holds `columns`, `limit` and `rows`.
 
 The grid gives more rows than the trace holds, found before the first solve, when `at` is `None`. The test-only step-rows mode can also fill the trace and refuse the next step. Then `at` is that step, and the rows already written stay.
 
@@ -718,7 +746,7 @@ The run checks the count before it solves anything, so a refused run writes `{}`
 
 ## trace.row_interpolated
 
-Severity `warning`. `data` holds `from_ps` and `to_ps`.
+Severity `warning`. Group `orbe_limit`. `data` holds `from_ps` and `to_ps`.
 
 The row at `at` did not solve, twice, so it is the line between the accepted steps at `from` and `to`.
 
@@ -728,7 +756,7 @@ No refs. `t_ps` is the row's time.
 
 ## solver.convergence
 
-Severity `error`. `data` holds `gmin`, `iterations` and `source_scale`.
+Severity `error`. Group `solver`. `data` holds `gmin`, `iterations` and `source_scale`.
 
 Newton found no operating point.
 
@@ -759,7 +787,7 @@ A probe locating a chip event re-solves a step that already converged, so it is 
 
 ## rating.current
 
-Severity `warning`. `data` holds `average`, `held_ps`, `limit`, `now`, `over_ps`, `peak`, `peak_ps`, `sample` and `tau_ps`.
+Severity `warning`. Group `build_problem`. `data` holds `average`, `held_ps`, `limit`, `now`, `over_ps`, `peak`, `peak_ps`, `sample` and `tau_ps`.
 
 A rated current went over its limit.
 
@@ -827,7 +855,7 @@ The filter crosses 2.98 ms after the press. The step at 53 ms reads:
 
 ## rating.power
 
-Severity `warning`. `data` holds `average`, `held_ps`, `limit`, `now`, `over_ps`, `peak`, `peak_ps`, `sample` and `tau_ps`.
+Severity `warning`. Group `build_problem`. `data` holds `average`, `held_ps`, `limit`, `now`, `over_ps`, `peak`, `peak_ps`, `sample` and `tau_ps`.
 
 A rated power went over its limit.
 
@@ -841,7 +869,7 @@ The 9 V LED example is a steady overload. It reports `#led1.p` over its 0.075 W 
 
 ## rating.voltage
 
-Severity `warning`. `data` holds `high`, `low`, `over_ps`, `peak` and `peak_ps`.
+Severity `warning`. Group `build_problem`. `data` holds `high`, `low`, `over_ps`, `peak` and `peak_ps`.
 
 A chip pin's voltage left its rated window.
 
@@ -897,7 +925,7 @@ An `analog_temp_sensor` checks `vs` over `gnd` using the same code. When `rating
 
 ## rating.supply_low
 
-Severity `warning`. `data` holds `limit`, `over_ps`, `peak_ps` and `voltage`.
+Severity `warning`. Group `margin`. `data` holds `limit`, `over_ps`, `peak_ps` and `voltage`.
 
 A chip's supply pin dropped between unpowered and its datasheet minimum.
 
@@ -911,7 +939,7 @@ A supply voltage at or below 0.1 V over the chip's ground is treated as unpowere
 
 ## regulator.current_limit
 
-Severity `warning`. `data` holds `current`, `limit`, `over_ps`, `peak_ps`, `target` and `voltage`.
+Severity `warning`. Group `build_problem`. `data` holds `current`, `limit`, `over_ps`, `peak_ps`, `target` and `voltage`.
 
 A linear regulator was held at its current limit and its output sagged.
 
@@ -923,7 +951,7 @@ A regulator is clamped on a sample when its unregulated target `vo_min` is posit
 
 ## rating.temperature
 
-Severity `warning`. `data` holds `high`, `low`, `over_ps`, `peak` and `peak_ps`.
+Severity `warning`. Group `build_problem`. `data` holds `high`, `low`, `over_ps`, `peak` and `peak_ps`.
 
 The world's temperature left a part's operating temperature range.
 
@@ -943,7 +971,7 @@ A `dht22`, a `bmp280` and a `bme280` carry the range, as [netlist.md](netlist.md
 
 ## mosfet.body_diode
 
-Severity `warning`. `data` holds `channel`, `forward_voltage`, `over_ps`, `peak` and `peak_ps`.
+Severity `warning`. Group `orbe_limit`. `data` holds `channel`, `forward_voltage`, `over_ps`, `peak` and `peak_ps`.
 
 A MOSFET was reverse-biased past its body diode's forward voltage, which the model omits.
 
@@ -955,7 +983,7 @@ The Level-1 `nmos` and `pmos` models omit the intrinsic body diode, so an off MO
 
 ## network.http
 
-Severity `warning`. `data` holds `host`, `method`, `path`, `rule` and `status`.
+Severity `warning`. Group `build_problem`. `data` holds `host`, `method`, `path`, `rule` and `status`.
 
 An HTTP request got 404 or 405, which no route matched, or 400, 408, 417 or 501, which the router refused before a route could answer. Once per method, host and path.
 
@@ -967,7 +995,7 @@ A request the router answers with 404 or 405 breaks `unmatched_route`. A request
 
 ## network.tls
 
-Severity `warning`. `data` holds `host` and `rule`.
+Severity `warning`. Group `build_problem`. `data` holds `host` and `rule`.
 
 A station sent a TLS alert. Once per host.
 
@@ -979,7 +1007,7 @@ A TLS alert the station sends on the router's HTTPS port breaks the rule. One ho
 
 ## network.dns
 
-Severity `warning`. `data` holds `name`, `part` and `rule`.
+Severity `warning`. Group `build_problem`. `data` holds `name`, `part` and `rule`.
 
 A station looked up a name the network's DNS does not answer and got NXDOMAIN. Once per name. `part` is the chip whose MAC the station is, when one chip has it.
 
@@ -991,7 +1019,7 @@ A lookup the router answers with NXDOMAIN breaks the rule. The router answers th
 
 ## network.join
 
-Severity `warning`. `data` holds `part` and `rule`.
+Severity `warning`. Group `build_problem`. `data` holds `part` and `rule`.
 
 A station or the access point gave up the WPA2 handshake with reason 15, because no answer of the station's carried a MIC under the network's passphrase. Once per station.
 
@@ -1003,7 +1031,7 @@ The rule is broken when a station leaves, or the access point drops it, with rea
 
 ## network.unreachable
 
-Severity `warning`. `data` holds `ip`, `part` and `rule`.
+Severity `warning`. Group `build_problem`. `data` holds `ip`, `part` and `rule`.
 
 A station sent to an address no host on the network answers, which the router drops, since it forwards nothing. Once per address. `part` is the chip whose MAC the station is, when one chip has it.
 
@@ -1012,3 +1040,83 @@ Refs hold the chip whose station sent, when one chip has that station's MAC, and
 `data` holds `ip`, `part` and `rule`. `rule` is `unreachable`. `part` is the ref, or `null`.
 
 An `unreachable` row breaks the rule. It is an IPv4 packet for an address other than the router's, or an ARP request for one, which no host answers since the router is the only one. Multicast, broadcast and a packet from 0.0.0.0 do not. One address warns once, at that first row's time, whichever station sends. A second address warns on its own.
+
+## Each code's group
+
+The scene reader's lint codes come last. [Groups](#groups) says what each group means.
+
+| Code | Group |
+| --- | --- |
+| `netlist.syntax` | `input` |
+| `netlist.version` | `input` |
+| `netlist.name` | `input` |
+| `netlist.duplicate` | `input` |
+| `netlist.unknown_net` | `input` |
+| `netlist.pins` | `input` |
+| `netlist.unit` | `input` |
+| `netlist.value` | `input` |
+| `netlist.firmware` | `input` |
+| `netlist.blob` | `input` |
+| `netlist.same_net` | `input` |
+| `netlist.ground` | `input` |
+| `netlist.analysis` | `input` |
+| `netlist.schedule` | `input` |
+| `netlist.world` | `input` |
+| `netlist.waveform` | `input` |
+| `net.floating` | `build_problem` |
+| `scene.no_supply` | `build_problem` |
+| `net.short` | `build_problem` |
+| `solver.singular` | `solver` |
+| `solver.nonfinite` | `solver` |
+| `solver.too_large` | `solver` |
+| `solver.step_limit` | `solver` |
+| `solver.step_work` | `solver` |
+| `solver.convergence` | `solver` |
+| `chip.unsettled` | `build_problem` |
+| `chip.supply_cycling` | `build_problem` |
+| `chip.protocol` | `build_problem` |
+| `chip.input_level` | `margin` |
+| `chip.link_miswired` | `build_problem` |
+| `chip.link_unsupported` | `orbe_limit` |
+| `chip.link_levels` | `build_problem` |
+| `chip.floating_input` | `build_problem` |
+| `chip.unsupported_instruction` | `orbe_limit` |
+| `chip.unmapped_fetch` | `orbe_limit` |
+| `chip.halted` | `build_problem` |
+| `chip.unsupported_setting` | `orbe_limit` |
+| `chip.watchdog` | `build_problem` |
+| `chip.efuse_program` | `orbe_limit` |
+| `chip.flash_command` | `orbe_limit` |
+| `chip.unsupported_clock` | `orbe_limit` |
+| `chip.restart` | `build_problem` |
+| `chip.stack_overflow` | `build_problem` |
+| `chip.fault_restart` | `build_problem` |
+| `chip.power_on_restart` | `build_problem` |
+| `chip.unmapped_load` | `orbe_limit` |
+| `chip.psram_past_end` | `orbe_limit` |
+| `chip.unmodeled_register` | `orbe_limit` |
+| `trace.too_large` | `orbe_limit` |
+| `trace.row_interpolated` | `orbe_limit` |
+| `rating.current` | `build_problem` |
+| `rating.power` | `build_problem` |
+| `rating.voltage` | `build_problem` |
+| `rating.supply_low` | `margin` |
+| `regulator.current_limit` | `build_problem` |
+| `rating.temperature` | `build_problem` |
+| `mosfet.body_diode` | `orbe_limit` |
+| `network.http` | `build_problem` |
+| `network.tls` | `build_problem` |
+| `network.dns` | `build_problem` |
+| `network.join` | `build_problem` |
+| `network.unreachable` | `build_problem` |
+| `scene.shorted` | `build_problem` |
+| `scene.led_no_resistor` | `build_problem` |
+| `scene.no_model` | `orbe_limit` |
+| `scene.unplaced` | `lint` |
+| `scene.unconnected` | `lint` |
+| `scene.covered_hole` | `lint` |
+| `scene.overlap` | `lint` |
+| `scene.keepout` | `lint` |
+| `scene.fit` | `lint` |
+| `scene.fit_unchecked` | `lint` |
+| `scene.moving_wire` | `lint` |

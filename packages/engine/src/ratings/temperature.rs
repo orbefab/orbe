@@ -66,6 +66,11 @@ pub(super) fn watches(netlist: &Netlist, columns: &Columns) -> Vec<TemperatureWa
 }
 
 impl TemperatureWatch {
+    /// The code of the warning it raises, and the part that warning is about.
+    pub(super) fn subject(&self) -> (&'static str, Ref) {
+        ("rating.temperature", self.part.clone())
+    }
+
     /// How far `level` sits outside the range, once each side is rounded to 3 significant
     /// digits as the message prints it. `None` inside, ends included.
     fn outside(&self, level: f64) -> Option<f64> {

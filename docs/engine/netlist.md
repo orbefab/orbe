@@ -61,6 +61,8 @@ Values are SI numbers. `unit` must already be the field's unit. Integer values a
 
 `network` is optional. It sets the access point and the subnet radio chips reach, as [Network](#network) says.
 
+`open` is optional. It lists nets a part's design leaves open, such as a board's unused `AREF`, and `net.floating` leaves each of them out. A name absent from `nets` is `netlist.unknown_net`. The scene reader writes it from each part's `open` pins.
+
 The engine stores ground first and sorts the other nets by name. It sorts parts by name. Reordering `nets` or `parts` in the JSON does not change observations or diagnostics.
 
 ## Transient analysis

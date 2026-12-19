@@ -33,7 +33,8 @@ fn project(scene: &str) -> tempfile::TempDir {
 /// `D13`, whose L LED draws about 3 mA through 1 kohm, so its high is 4.66 V where `DIN`'s is
 /// 4.74 V. It once read the same on both, as the level check left the LED out. The module's
 /// panel and backlight draw more than the Nano's `3V3` can give, so the rail sags to about
-/// 2.9 V and the input rating with it.
+/// 2.9 V and the input rating with it. `CS`, `DC` and `RST` sit on plain pins and pass the
+/// rating too.
 #[test]
 fn a_3v3_panel_on_a_5v_nano_draws_its_frame_and_warns_on_din_and_clk() {
     let block = common::repo().join("blocks/nano-lcd-st7789");
@@ -41,22 +42,18 @@ fn a_3v3_panel_on_a_5v_nano_draws_its_frame_and_warns_on_din_and_clk() {
     let five_volt = r#"["bb.b12", "bb.g20""#;
     assert!(scene.contains(five_volt), "the Block wires 5V to VCC");
     let dir = project(&scene.replace(five_volt, r#"["bb.b2", "bb.g20""#));
-    let over = |pin: &str, volts: &str| {
-        format!(
-            "expect diagnostics contains \"{pin} sees its high at {volts} V, over the 3.23 V\"\n"
-        )
-    };
-    let test = [
-        "open\nstep 1500ms\nexpect @lcd.display.screen shows tests/hello.screen\n".to_string(),
-        over("but lcd.DIN", "4.74"),
-        over("but lcd.CLK", "4.66"),
-        "expect diagnostics contains \"warning[regulator.current_limit] nano.3V3\"\n".to_string(),
-    ]
-    .concat();
+    let test = "open\nstep 1500ms\nexpect @lcd.display.screen shows tests/hello.screen\n\
+expect warning chip.link_levels @lcd.DIN\nexpect warning chip.link_levels @lcd.CLK\n\
+expect warning regulator.current_limit @nano.3V3\n\
+expect warning chip.link_levels @lcd.CS\nexpect warning rating.voltage @lcd\n";
     fs::write(dir.path().join("tests/hello.test"), test).unwrap();
 
     let run = orbe(dir.path(), &["test", "-v"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    for (pin, volts) in [("lcd.DIN", "4.74"), ("lcd.CLK", "4.66")] {
+        let over = format!("but {pin} sees its high at {volts} V, over the 3.23 V");
+        assert!(run.stdout.contains(&over), "{over}\n{}", run.stdout);
+    }
 }
 
 /// The panel on a 3.3 V regulator from the Nano's `5V`, wired as its sheet asks of a 5 V host.

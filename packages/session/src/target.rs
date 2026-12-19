@@ -32,6 +32,19 @@ impl Ref {
         }
         Ok(Ref { part, below })
     }
+
+    /// The scene part it starts at, such as `led1` for `@led1.i`.
+    pub fn top(&self) -> &str {
+        &self.part
+    }
+
+    /// The dotted name with no `@`, such as `led1.i`.
+    pub fn path(&self) -> String {
+        std::iter::once(self.part.as_str())
+            .chain(self.below.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join(".")
+    }
 }
 
 impl TryFrom<String> for Ref {
@@ -615,6 +628,9 @@ pub fn resolve(
             path = format!("{path}.{seg}");
             continue;
         }
+        if let Some(hit) = model_entry(map, &path, part, seg, rest, reports) {
+            return hit;
+        }
         if part.pins.contains_key(seg) {
             if last {
                 return Ok(Target::Pin {
@@ -646,6 +662,39 @@ pub fn resolve(
         ));
     }
     Ok(Target::Part(path))
+}
+
+/// A quantity of one entry of a part whose `model` holds several, such as `@bench.supply.i`
+/// for its `supply` entry. `None` when `seg` names no such entry or `rest` is not one
+/// quantity.
+fn model_entry(
+    map: &RefMap,
+    path: &str,
+    part: &MapPart,
+    seg: &str,
+    rest: &[String],
+    reports: &dyn Fn(&str) -> Vec<Quantity>,
+) -> Option<Result<Target, Error>> {
+    let [name] = rest else { return None };
+    let engine = format!("{}__{seg}", path.replace('.', "__"));
+    if part.engine.len() < 2 || !part.engine.iter().any(|e| e.name == engine) {
+        return None;
+    }
+    let quantity = QUANTITIES.iter().copied().find(|q| q.as_str() == name)?;
+    let entry = format!("{path}.{seg}");
+    let reported = reports(&engine);
+    if !reported.contains(&quantity) {
+        return Some(Err(Error::new(
+            Code::NoReading,
+            format!("the engine reports no `{entry}.{name}`"),
+            missing_quantity_hint(Some(map), &entry, part, &reported, reports),
+        )));
+    }
+    Some(Ok(Target::Quantity {
+        path: entry,
+        engine,
+        quantity,
+    }))
 }
 
 /// A [`Place::Ahead`] row, before a child of the same name.

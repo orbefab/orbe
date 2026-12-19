@@ -68,6 +68,8 @@ pub struct Netlist {
     seed: u64,
     analysis: Analysis,
     nets: Vec<Name>,
+    /// Nets a part's design leaves open, which `net.floating` leaves out.
+    open: std::collections::BTreeSet<NetId>,
     parts: Vec<Part>,
     world: World,
     /// The access point and subnet the air reaches, when the netlist has one.
@@ -84,6 +86,11 @@ impl Netlist {
 
     pub fn seed(&self) -> u64 {
         self.seed
+    }
+
+    /// Whether a part's design leaves `net` open, so `net.floating` leaves it out.
+    pub fn is_open(&self, net: NetId) -> bool {
+        self.open.contains(&net)
     }
 
     pub fn analysis(&self) -> &Analysis {

@@ -704,11 +704,11 @@ fn a_board_prints_ratings_from_its_chips() {
         "{ratings}"
     );
     assert!(
-        ratings.contains("  ams1117-sot223\n    current  1 A, peak"),
+        ratings.contains("  ams1117-sot223\n    current  1 A, mean with a 30 ms time constant (characterized load)"),
         "{ratings}"
     );
     assert!(
-        ratings.contains("  ch340g\n    rail.current  34.8 mA est., peak"),
+        ratings.contains("  ch340g\n    rail.input_voltage  5.3 V"),
         "{ratings}"
     );
     assert_eq!(ratings.matches("led-0603").count(), 1, "{ratings}");
@@ -724,7 +724,7 @@ fn a_board_prints_ratings_from_its_chips() {
         "{ratings}"
     );
     assert!(
-        ratings.contains("  ams1117-sot223\n    current  1 A, peak"),
+        ratings.contains("  ams1117-sot223\n    current  1 A, mean with a 30 ms time constant (characterized load)"),
         "{ratings}"
     );
     assert!(!ratings.contains("capacitor-0603"), "{ratings}");

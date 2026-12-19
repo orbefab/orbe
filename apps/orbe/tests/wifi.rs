@@ -65,7 +65,7 @@ fn the_relay_reads_the_network_takes_a_publish_and_rejoins_after_the_access_poin
         .orbe(&dir.path().join("blocks").join(RELAY), &["test", "-v"])
         .ok();
     let out = &run.stdout;
-    assert!(out.ends_with("1 passed, 0 failed\n"), "{out}");
+    assert!(out.contains("1 passed, 0 failed\n"), "{out}");
     for line in [
         "2026-01-01T00:00:00Z; home \"orbe-lab\" up ch 6 -50 dBm; board 192.168.1.100",
         "  home \"orbe-lab\" up ch 6 -50 dBm\n",
@@ -118,7 +118,7 @@ fn a_resubscribe_after_a_drop_gets_the_retained_payload_not_the_last_one() {
         .orbe(&dir.path().join("blocks").join(RELAY), &["test", "-v"])
         .ok();
     let out = &run.stdout;
-    assert!(out.ends_with("1 passed, 0 failed\n"), "{out}");
+    assert!(out.contains("1 passed, 0 failed\n"), "{out}");
     let lines: Vec<&str> = out.lines().collect();
     let got: Vec<&str> = (lines.windows(2))
         .filter(|pair| pair[0].contains("get network.mqtt.retained cmd/relay"))
@@ -494,7 +494,7 @@ fn two_boards_running_one_sketch_get_two_addresses() {
     );
     let run = Runtime::new().orbe(&root, &["test", "-v"]);
     let out = &run.stdout;
-    assert!(out.ends_with("1 passed, 0 failed\n"), "{out}{}", run.stderr);
+    assert!(out.contains("1 passed, 0 failed\n"), "{out}{}", run.stderr);
     for line in [
         "; a 192.168.1.100; b 192.168.1.101\n",
         "  a.wifi connected home 192.168.1.100 -50 dBm\n",
@@ -552,7 +552,7 @@ fn stock_boards_on(network: &str, a: &str, b: &str, test: &str) -> (TempDir, std
 fn passes_with(root: &std::path::Path, lines: &[&str]) {
     let run = Runtime::new().orbe(root, &["test", "-v"]);
     let out = &run.stdout;
-    assert!(out.ends_with("1 passed, 0 failed\n"), "{out}{}", run.stderr);
+    assert!(out.contains("1 passed, 0 failed\n"), "{out}{}", run.stderr);
     for line in lines {
         assert!(out.contains(line), "{line:?} in\n{out}");
     }

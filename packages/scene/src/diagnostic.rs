@@ -139,6 +139,9 @@ pub struct Diagnostic {
     pub column: usize,
     pub message: String,
     pub hint: String,
+    /// The engine refs a warning an `accept` entry may cover is about, such as `#led1`. Empty
+    /// for any other finding.
+    pub refs: Vec<String>,
 }
 
 impl fmt::Display for Diagnostic {
@@ -164,6 +167,7 @@ pub(crate) struct Finding {
     span: Span,
     message: String,
     hint: String,
+    refs: Vec<String>,
 }
 
 #[derive(Default)]
@@ -182,11 +186,25 @@ impl Findings {
         message: impl Into<String>,
         hint: String,
     ) {
+        self.push_about(code, span, message, hint, Vec::new());
+    }
+
+    /// [`Findings::push`] for a warning about `refs`, the engine refs an `accept` entry names
+    /// to cover it.
+    pub(crate) fn push_about(
+        &mut self,
+        code: Code,
+        span: Span,
+        message: impl Into<String>,
+        hint: String,
+        refs: Vec<String>,
+    ) {
         self.0.push(Finding {
             code,
             span,
             message: message.into(),
             hint,
+            refs,
         });
     }
 
@@ -243,6 +261,7 @@ impl Findings {
                 column,
                 message: f.message,
                 hint: f.hint,
+                refs: f.refs,
             })
             .collect();
         out.sort_by(|a, b| {

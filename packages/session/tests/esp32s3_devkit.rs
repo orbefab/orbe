@@ -91,7 +91,11 @@ fn the_devkit_plays_and_its_console_starts_with_the_hello_line() {
     let Data::Opened { diagnostics, .. } = run(&mut live, project.path(), "open") else {
         panic!("open opened nothing");
     };
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    // The board's card accepts its own LED's supply minimum, which shows marked.
+    assert!(
+        diagnostics.iter().all(|d| d.accepted().is_some()),
+        "{diagnostics:?}"
+    );
     run(&mut live, project.path(), "play");
     let mut serial = String::new();
     for _ in 0..2_000 {

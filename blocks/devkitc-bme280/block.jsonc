@@ -2,7 +2,7 @@
 {
   "format": 1,
   "block": "devkitc-bme280",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Temperature, humidity and pressure on a DevKitC-1",
   "summary": "An ESP32-S3-DevKitC-1 reads a GY-BME280-3.3 module over I2C at address 0x76, with VCC on 3V3 and Wire's default pins, GPIO8 (SDA) and GPIO9 (SCL). Adafruit BME280's stock example prints temperature, pressure, altitude and humidity every second.",
   "board": "esp32s3-devkitc-1",
