@@ -426,7 +426,7 @@ pub fn cards(parts: &BTreeMap<String, Folder>) -> Result<Vec<Card>, String> {
                 "`{id}` part.jsonc names `{named}`, and `part` is the folder's name"
             ));
         }
-        trees.insert(id, tree);
+        trees.insert(id, crate::model::published_accept(&tree).unwrap_or(tree));
     }
     let mut used_by: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for (id, tree) in &trees {

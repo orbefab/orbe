@@ -158,6 +158,95 @@ fn the_devkitc_board_accepts_its_own_led() {
     assert!(accept.why.contains("SGM2212"), "{}", accept.why);
 }
 
+/// `esp32s3-devkitc-1` 0.3.4 as orbe 0.13.0 published it, which writes `accept` as
+/// `accepted_warnings` with `code` for `warning`. A published card keeps its bytes.
+fn published_devkitc() -> Vec<u8> {
+    fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/published-0.13.0/esp32s3-devkitc-1/part.jsonc"),
+    )
+    .unwrap()
+}
+
+/// The repo's parts with the published DevKitC-1 card in place of its own.
+fn catalog_with_published_devkitc() -> Vec<(String, Vec<u8>)> {
+    let mut parts = catalog(&repo());
+    let card = parts
+        .iter_mut()
+        .find(|(path, _)| path == "esp32s3-devkitc-1/part.jsonc")
+        .expect("the repo has the DevKitC-1");
+    card.1 = published_devkitc();
+    parts
+}
+
+/// The DevKitC-1 card 0.13.0 published still reads, and its accept of its own LED applies as
+/// it did then.
+#[test]
+fn the_published_devkitc_card_with_accepted_warnings_still_accepts_its_led() {
+    let text = String::from_utf8(published_devkitc()).unwrap();
+    assert!(text.contains(r#""accepted_warnings": ["#), "the fixture is the old card");
+    let mut folder = BTreeMap::new();
+    folder.insert("part.jsonc".to_string(), text.into_bytes());
+    let alone = orbe_scene::part_findings("esp32s3-devkitc-1", &folder);
+    assert!(alone.is_empty(), "{alone:#?}");
+
+    let block = repo().join("blocks/devkitc-button-led");
+    let files = Files::memory([
+        ("block.jsonc", fs::read(block.join("block.jsonc")).unwrap()),
+        ("scene.jsonc", fs::read(block.join("scene.jsonc")).unwrap()),
+    ])
+    .with_catalog(catalog_with_published_devkitc());
+    let netlist = match orbe_scene::read_unbuilt(&files, Path::new("scene.jsonc")) {
+        Ok(Ok(netlist)) => netlist,
+        Ok(Err(unbuilt)) => unbuilt.netlist,
+        Err(errors) => panic!("the Block does not read: {errors:#?}"),
+    };
+    let accepts: Vec<&MapAccept> = netlist.refs.accepts.iter().collect();
+    assert_eq!(accepts.len(), 1, "{accepts:#?}");
+    let accept = accepts[0];
+    assert_eq!(accept.warning, "rating.supply_low");
+    assert_eq!(accept.part.as_deref(), Some("esp32s3-devkitc-1"));
+    assert_eq!(accept.name, "board.led.VDD");
+    assert_eq!(
+        accept.refs.iter().collect::<Vec<_>>(),
+        ["#board__led.pin.VCC"]
+    );
+    assert!(accept.why.contains("SGM2212"), "{}", accept.why);
+
+    let mut folders: BTreeMap<String, BTreeMap<String, Vec<u8>>> = BTreeMap::new();
+    for (path, bytes) in catalog_with_published_devkitc() {
+        let (id, name) = path.split_once('/').unwrap();
+        folders
+            .entry(id.to_string())
+            .or_default()
+            .insert(name.to_string(), bytes);
+    }
+    let cards = orbe_scene::cards(&folders).expect("the parts read as cards");
+    let card = cards
+        .iter()
+        .find(|card| card.name == "esp32s3-devkitc-1")
+        .unwrap();
+    let json = serde_json::to_string(card).unwrap();
+    assert!(
+        json.contains("accepted rating.supply_low on led.VDD"),
+        "the card shows the accept: {json}"
+    );
+}
+
+/// The repo writes `accept`. Only a card a release already published keeps the old key.
+#[test]
+fn no_repo_part_writes_the_old_accept_key() {
+    for (path, bytes) in catalog(&repo()) {
+        if path.ends_with("/part.jsonc") {
+            let text = String::from_utf8(bytes).unwrap();
+            assert!(
+                !text.contains("accepted_warnings"),
+                "parts/{path} writes `accepted_warnings`; write `accept` with `warning`"
+            );
+        }
+    }
+}
+
 /// A scene's part accepts a warning on one of its pins, a child part or a quantity, with an
 /// optional bound.
 #[test]
