@@ -166,6 +166,8 @@ pub(crate) struct SpiTarget {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Takes {
     pub(crate) spi: Option<SpiTarget>,
+    /// Prototype: the nets and package pin indices of its I2C target's SCL and SDA.
+    pub(crate) i2c: Option<I2cTake>,
     pub(crate) duty: Option<NetId>,
     /// Package pin index of the `Duty` input on a netlist part (`BLK`).
     pub(crate) duty_pin: Option<usize>,
@@ -176,6 +178,14 @@ pub(crate) struct Takes {
     /// when the sender's levels, through the resistors on the line, meet these. `None` on a
     /// test-only chip, which takes whatever level it is sent.
     pub(crate) levels: Option<InputLevels>,
+}
+
+/// Prototype: an I2C target's SCL and SDA nets, and their package pin indices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct I2cTake {
+    pub(crate) scl: NetId,
+    pub(crate) sda: NetId,
+    pub(crate) pins: [usize; 2],
 }
 
 /// The levels a record-taking input reads, as fractions of its own supply over its ground, and
@@ -2466,6 +2476,16 @@ impl Actives {
                     && spi.reads() > 0
                 {
                     answers.open(slot, ahead.delivered.sender, record.seq, spi.reads());
+                }
+                if let RecordKind::I2c { i2c, .. } = &record.kind
+                    && i2c.reads()
+                {
+                    // Prototype: byte 0 is the targets' wired-AND answer; bytes 1..5 carry
+                    // SDA's rise in ps, which the targets do not drive.
+                    let rise = u32::try_from(checked.i2c_sda_rise_ps).unwrap_or(u32::MAX);
+                    let mut miso = vec![0xff];
+                    miso.extend_from_slice(&rise.to_le_bytes());
+                    answers.open_with(slot, ahead.delivered.sender, record.seq, miso);
                 }
                 for (list, chip) in incoming.iter_mut().zip(&circuit.actives) {
                     if !checked.takes(chip.part) {

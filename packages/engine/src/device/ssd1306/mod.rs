@@ -121,7 +121,14 @@ pub(crate) fn chip(part: PartId, dev: &Ssd1306, variant: Variant) -> Chip {
         sends: false,
         supply: None,
         draw: dev.draw.as_ref().map(|_| (pins[VDD], pins[VSS])),
-        takes: crate::active::Takes::default(),
+        takes: crate::active::Takes {
+            i2c: Some(crate::active::I2cTake {
+                scl: pins[SCL],
+                sda: pins[SDA],
+                pins: [SCL, SDA],
+            }),
+            ..Default::default()
+        },
         core: match variant {
             Variant::Ssd1306 => {
                 let oled: model::Ssd1306 = device(dev.draw.as_ref());

@@ -17,9 +17,54 @@ pub struct Sent {
 /// again.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SentKind {
-    Spi { spi: Spi, pins: SpiPins },
-    Pulses { pulses: Pulses, output: usize },
-    Duty { duty: Option<Duty>, output: usize },
+    Spi {
+        spi: Spi,
+        pins: SpiPins,
+    },
+    Pulses {
+        pulses: Pulses,
+        output: usize,
+    },
+    Duty {
+        duty: Option<Duty>,
+        output: usize,
+    },
+    /// Prototype: an I2C master's bus events up to one point where the targets act, on its SCL
+    /// and SDA outputs.
+    I2c {
+        i2c: I2cSent,
+        scl: usize,
+        sda: usize,
+    },
+}
+
+/// Prototype: what an I2C master put on the bus, as byte-level events, ending at the instant
+/// the pin-level targets would act on the last one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct I2cSent {
+    pub ops: Vec<I2cOp>,
+    /// Picoseconds SCL stays low and high in a bit, for the edge check.
+    pub low_ps: u64,
+    pub high_ps: u64,
+}
+
+impl I2cSent {
+    /// Whether the master reads an answer at the record's end: the ACK of a written byte, or a
+    /// read byte. One answer byte, all ones where no target drives.
+    pub fn reads(&self) -> bool {
+        matches!(self.ops.last(), Some(I2cOp::Write(_) | I2cOp::Read))
+    }
+}
+
+/// One I2C bus event. `Write` ends at the byte's eighth SCL rise, `Read` at the SCL fall that
+/// starts the byte, `MasterAck` at the ACK's SCL rise and `Stop` at SDA's rise.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum I2cOp {
+    Start,
+    Write(u8),
+    Read,
+    MasterAck(bool),
+    Stop,
 }
 
 /// The outputs of an SPI host's CS, SCLK and data pins. `None` for a signal on a pad that is

@@ -97,6 +97,7 @@ pub(crate) fn chip<C: model::Sheet>(part: PartId, panel: &St7789) -> Chip {
         supply: None,
         draw: None,
         takes: Takes {
+            i2c: None,
             spi: Some(SpiTarget {
                 cs: pins[CS],
                 sclk: pins[SCLK],

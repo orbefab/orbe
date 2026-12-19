@@ -57,6 +57,12 @@ pub enum RecordKind {
         duty: Option<Duty>,
         net: NetId,
     },
+    /// Prototype: an I2C master's byte-level bus events on its SCL and SDA nets.
+    I2c {
+        i2c: orbe_mcu::I2cSent,
+        scl: NetId,
+        sda: NetId,
+    },
 }
 
 /// The nets of an SPI host's CS, SCLK and data pins. A receiver takes the transaction when its
@@ -117,6 +123,16 @@ impl Answers {
             sender,
             seq,
             miso: vec![0xff; reads],
+        });
+    }
+
+    /// Prototype: an answer that starts as `miso`, whose byte 0 the targets drive.
+    pub(crate) fn open_with(&mut self, slot: usize, sender: u16, seq: u64, miso: Vec<u8>) {
+        self.0.push(Answer {
+            slot,
+            sender,
+            seq,
+            miso,
         });
     }
 
@@ -205,6 +221,20 @@ impl Link {
                     duty.hz
                 ),
                 RecordKind::Duty { duty: None, .. } => writeln!(text, "duty,,released,,,"),
+                RecordKind::I2c { i2c, .. } => {
+                    let ops: Vec<String> = i2c
+                        .ops
+                        .iter()
+                        .map(|op| match op {
+                            orbe_mcu::I2cOp::Start => "S".to_string(),
+                            orbe_mcu::I2cOp::Write(b) => format!("W{b:02x}"),
+                            orbe_mcu::I2cOp::Read => "R".to_string(),
+                            orbe_mcu::I2cOp::MasterAck(more) => format!("M{}", u8::from(*more)),
+                            orbe_mcu::I2cOp::Stop => "P".to_string(),
+                        })
+                        .collect();
+                    writeln!(text, "i2c,,{},,,", ops.join(" "))
+                }
             }
             .expect("a String takes every write");
         }

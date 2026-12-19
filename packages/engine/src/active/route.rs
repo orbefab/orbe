@@ -137,6 +137,8 @@ pub(crate) struct Checked {
     /// The takers that would not read a level as sent, and the SPI targets framed by their
     /// own `CS` that it does not select. They do not take the record.
     pub(crate) refused: Vec<PartId>,
+    /// Prototype: an I2C record's SDA rise to 0.7 of its supply, in ps.
+    pub(crate) i2c_sda_rise_ps: u64,
 }
 
 impl Checked {
@@ -172,6 +174,8 @@ pub(crate) struct Routing {
     spi_targets: Vec<(PartId, [usize; 6])>,
     /// Netlist parts that take `Pulses` records, with their `Pulses` input package pin index.
     pulses_targets: Vec<(PartId, usize)>,
+    /// Prototype: netlist parts that take I2C records, with their SCL and SDA package pins.
+    i2c_targets: Vec<(PartId, [usize; 2])>,
     /// What each netlist part that takes records reads on its record inputs.
     levels: Vec<(PartId, Taker)>,
     /// Netlist parts that take `Duty` records, with their `Duty` input package pin index.
@@ -198,6 +202,7 @@ impl Routing {
         let (line_of, lines) = lines(&circuit.netlist, &fixed_rails);
         let mut spi_targets = Vec::new();
         let mut pulses_targets = Vec::new();
+        let mut i2c_targets = Vec::new();
         let mut levels = Vec::new();
         let mut duty_targets = Vec::new();
         let mut outputs = Vec::new();
@@ -212,6 +217,9 @@ impl Routing {
             }
             if let Some(pin) = chip.takes.pulses_pin {
                 pulses_targets.push((part, pin));
+            }
+            if let Some(take) = chip.takes.i2c {
+                i2c_targets.push((part, take.pins));
             }
             if let Some(input) = chip.takes.levels {
                 let reads_at = match input.floor {
@@ -236,6 +244,7 @@ impl Routing {
             lines,
             spi_targets,
             pulses_targets,
+            i2c_targets,
             levels,
             duty_targets,
             outputs,
@@ -278,6 +287,12 @@ impl Routing {
                 let nets = &self.lines[self.line(*net)][..];
                 self.check_levels(netlist, &sent, nets, landed, &mut checked);
             }
+            return checked;
+        }
+        if let RecordKind::I2c { i2c, scl, sda } = &record.kind {
+            let (fault, rise) = self.check_i2c(netlist, sender, record, i2c, *scl, *sda, at);
+            checked.fault = fault;
+            checked.i2c_sda_rise_ps = rise;
             return checked;
         }
         checked.fault = self.check_lines(netlist, sender, record, at, landed, &mut checked);
@@ -371,7 +386,7 @@ impl Routing {
     ) -> Option<Diagnostic> {
         let clock_hz = match &record.kind {
             RecordKind::Spi { spi, .. } => Some(spi.clock_hz),
-            RecordKind::Pulses { .. } | RecordKind::Duty { .. } => None,
+            RecordKind::Pulses { .. } | RecordKind::Duty { .. } | RecordKind::I2c { .. } => None,
         };
         let mut lane = |pin: &'static str, net: NetId, line: Line, through: bool| {
             self.check_line(
@@ -394,6 +409,7 @@ impl Routing {
         };
         match &record.kind {
             RecordKind::Duty { .. } => unreachable!("a duty record's line is not restricted"),
+            RecordKind::I2c { .. } => unreachable!("an I2C record's lines are checked apart"),
             RecordKind::Pulses { net, .. } => lane(record.pin, *net, Line::Pulses, true),
             RecordKind::Spi { spi, nets, pins } => {
                 let read = if spi.miso == Miso::None { 1 } else { 2 };
@@ -440,6 +456,10 @@ impl Routing {
     ) -> Option<Cow<'a, Record>> {
         let same = |a: NetId, b: NetId| a == b || self.line(a) == self.line(b);
         match &record.kind {
+            RecordKind::I2c { scl, sda, .. } => {
+                let take = takes.i2c?;
+                (same(take.scl, *scl) && same(take.sda, *sda)).then_some(Cow::Borrowed(record))
+            }
             RecordKind::Duty { net, .. } => {
                 let own = takes.duty.filter(|&own| same(own, *net))?;
                 if own == *net {
@@ -502,6 +522,94 @@ impl Routing {
                 Some(Cow::Owned(seen))
             }
         }
+    }
+
+    /// Prototype: the first pin on an I2C record's SCL or SDA line that is neither the sender's
+    /// pin on that net, an I2C target's SCL or SDA pin, nor a resistor. Also checks, once per
+    /// run on stderr, that the pull-ups bring each line to 0.7 of its supply (1.2 RC) within a
+    /// quarter of SCL's shorter level, with 10 pF a pin and 25 pF of wiring a line.
+    #[allow(clippy::too_many_arguments)]
+    fn check_i2c(
+        &self,
+        netlist: &Netlist,
+        sender: PartId,
+        record: &Record,
+        i2c: &orbe_mcu::I2cSent,
+        scl: NetId,
+        sda: NetId,
+        at: Time,
+    ) -> (Option<Diagnostic>, u64) {
+        let mut worst = 0.0f64;
+        let mut sda_rise = 0u64;
+        let mut detail = String::new();
+        for own in [scl, sda] {
+            let nets = &self.lines[self.line(own)][..];
+            let mut pins = 0usize;
+            let mut siemens = 0.0f64;
+            for &net in nets {
+                for &(other_part, other_pin) in &self.net_pins[net.index()] {
+                    let part = netlist.part(other_part);
+                    if other_part == sender && net == own {
+                        pins += 1;
+                        continue;
+                    }
+                    if self
+                        .i2c_targets
+                        .iter()
+                        .any(|&(target, p)| target == other_part && p.contains(&other_pin))
+                    {
+                        pins += 1;
+                        continue;
+                    }
+                    if let Model::Resistor(resistor) = &part.model {
+                        if net == own && self.is_pull_resistor(netlist, other_part, net) {
+                            siemens += 1.0 / resistor.resistance.read(Side::Before, at);
+                        }
+                        continue;
+                    }
+                    return (
+                        Some(Diagnostic::ChipLinkUnsupported {
+                            pin: Ref::Pin(
+                                netlist.part(sender).name.clone(),
+                                Name::new(record.pin).expect("a part pin name is a valid Name"),
+                            ),
+                            other: pin_ref(netlist, other_part, other_pin),
+                            at,
+                            peripheral: record.peripheral,
+                            kind: LinkKind::I2c,
+                        }),
+                        0,
+                    );
+                }
+            }
+            let farads = 10e-12 * pins as f64 + 25e-12;
+            let rise_ps = if siemens > 0.0 {
+                1.2 * farads / siemens * 1e12
+            } else {
+                f64::INFINITY
+            };
+            if own == sda && rise_ps.is_finite() {
+                sda_rise = rise_ps.round() as u64;
+            }
+            let quarter = i2c.low_ps.min(i2c.high_ps) as f64 / 4.0;
+            let share = rise_ps / quarter;
+            worst = worst.max(share);
+            detail.push_str(&format!(
+                " {}: R={:.0} ohm C={:.0} pF rise={:.0} ns quarter={:.0} ns share={:.3};",
+                netlist.net_name(own).as_str(),
+                1.0 / siemens,
+                farads * 1e12,
+                rise_ps / 1e3,
+                quarter / 1e3,
+                share
+            ));
+        }
+        static ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !ONCE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            let verdict = if worst <= 1.0 { "safe" } else { "UNSAFE" };
+            eprintln!("i2c-records: {verdict} worst={worst:.3}{detail}");
+        }
+        (None, sda_rise)
     }
 
     /// Whether a netlist part that takes records reads them at levels its line is held to.

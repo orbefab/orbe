@@ -114,7 +114,14 @@ pub(crate) fn chip(part: PartId, dev: &Hd44780I2c) -> Chip {
         sends: false,
         supply: None,
         draw: dev.draw.as_ref().map(|_| (pins[VCC], pins[GND])),
-        takes: crate::active::Takes::default(),
+        takes: crate::active::Takes {
+            i2c: Some(crate::active::I2cTake {
+                scl: pins[SCL],
+                sda: pins[SDA],
+                pins: [SCL, SDA],
+            }),
+            ..Default::default()
+        },
         core: Core::Device(Box::new(Native::new(
             device(dev.backlight_jumper, dev.draw.as_ref()),
             Engine::new(bus),

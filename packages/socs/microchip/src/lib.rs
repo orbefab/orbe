@@ -56,7 +56,7 @@ pub use cpu::{Channel, Cpu, Parity, ResetKind, SerialFrame, SpiClock, SupplyChan
 pub use fuses::FuseBytes;
 pub use gaps::{Noted, Refusal, Refused, StackOverflow, Unmodeled};
 pub use hex::{FLASH_BYTES, HexFault, HexRule, parse_hex};
-pub use periph::twi::{I2cNote, I2cStamp};
+pub use periph::twi::{I2cNote, I2cOut, I2cStamp};
 pub use periph::usart::Sent;
 pub use timeline::{Halt, SPI_IDLE_MS, SpiBurst, Timeline};
 

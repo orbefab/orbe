@@ -126,7 +126,14 @@ pub(crate) fn chip(part: PartId, dev: &Bmp280, variant: Variant) -> Chip {
         sends: false,
         supply: None,
         draw: Some((pins[VDD], pins[GND])),
-        takes: crate::active::Takes::default(),
+        takes: crate::active::Takes {
+            i2c: Some(crate::active::I2cTake {
+                scl: pins[SCK],
+                sda: pins[SDI],
+                pins: [SCK, SDI],
+            }),
+            ..Default::default()
+        },
         core: match variant {
             Variant::Bmp280 => Core::Device(Box::new(Native::new(
                 model::Bmp280::new(&Fields::NONE).expect("a bmp280 takes no params"),

@@ -115,7 +115,14 @@ pub(crate) fn chip(part: PartId, dev: &Cst816) -> Chip {
         sends: false,
         supply: None,
         draw: None,
-        takes: crate::active::Takes::default(),
+        takes: crate::active::Takes {
+            i2c: Some(crate::active::I2cTake {
+                scl: pins[SCL],
+                sda: pins[SDA],
+                pins: [SCL, SDA],
+            }),
+            ..Default::default()
+        },
         core: Core::Device(Box::new(Native::new(
             model::Cst816::new(&Fields::NONE).expect("a cst816 takes no params"),
             Engine::new(BUS),

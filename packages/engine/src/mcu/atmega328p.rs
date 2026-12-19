@@ -174,8 +174,9 @@ pub(crate) fn chip(part: PartId, mcu: &Atmega328p) -> Chip {
         samples,
         bridge,
     );
-    // It sends only once `hold_spi` arms its SPI master.
-    chip.sends = false;
+    // It sends only once `hold_spi` arms its SPI master, or, in the I2C records prototype, its
+    // TWI's records.
+    chip.sends = std::env::var_os("ORBE_I2C_RECORDS").is_some_and(|v| v == "1");
     let conductance = |current: Option<&Value>| current.map(|c| c.si.get() / ACTIVE_AT);
     let running = conductance(mcu.active_current.as_ref());
     let held = conductance(mcu.reset_current.as_ref()).or(running);

@@ -32,6 +32,25 @@
 
 use std::collections::VecDeque;
 
+use orbe_mcu::I2cOp;
+
+/// Prototype: whether the TWI runs as byte-level records instead of pin edges.
+fn records_mode() -> bool {
+    std::env::var_os("ORBE_I2C_RECORDS").is_some_and(|v| v == "1")
+}
+
+/// Prototype: one record of bus events ending at oscillator cycle `end`, where the targets act
+/// on its last op.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct I2cOut {
+    pub end: u64,
+    pub ops: Vec<I2cOp>,
+    pub reads: bool,
+    /// Oscillator cycles of SCL low and high in a bit.
+    pub low: u64,
+    pub high: u64,
+}
+
 use crate::Level;
 use crate::chip::{OcPin, TwiCfg};
 use crate::mux::PinMux;
@@ -221,6 +240,26 @@ pub(crate) struct Twi {
     vec: u8,
     out: VecDeque<I2cStamp>,
     twamr: u8,
+    /// Prototype: the bus runs as records, and no pad moves.
+    records: bool,
+    /// Boxed, so the TWI stays within the size the device enum allows.
+    rec: Box<RecState>,
+}
+
+/// Prototype: the TWI's state in records mode.
+#[derive(Debug, Clone, Default)]
+struct RecState {
+    pending_start: bool,
+    outbox: VecDeque<I2cOut>,
+    awaiting: bool,
+    answer: u8,
+    /// Whether the targets hold SDA low, as records mode tracks it.
+    target_sda_low: bool,
+    /// SDA's rise to its input threshold through the pull-ups, in oscillator cycles.
+    sda_rise: u64,
+    /// The end of the record that reads, in CPU cycles, until its answer comes.
+    asked_at: u64,
+    asked_read: bool,
 }
 
 impl Twi {
@@ -256,6 +295,97 @@ impl Twi {
             vec: cfg.vec,
             out: VecDeque::new(),
             twamr: 0,
+            records: records_mode(),
+            rec: Box::new(RecState {
+                answer: 0xff,
+                ..RecState::default()
+            }),
+        }
+    }
+
+    /// The oscillator cycle of the first record not taken.
+    pub(crate) fn record_due(&self) -> Option<u64> {
+        self.rec.outbox.front().map(|out| out.end)
+    }
+
+    /// Takes the records that end at or before oscillator cycle `through`.
+    pub(crate) fn take_records(&mut self, through: u64) -> Vec<I2cOut> {
+        let n = self
+            .rec
+            .outbox
+            .iter()
+            .take_while(|out| out.end <= through)
+            .count();
+        self.rec.outbox.drain(..n).collect()
+    }
+
+    pub(crate) fn answered(&mut self, byte: u8, sda_rise: u64, ctx: &Ctx<'_>) {
+        debug_assert!(self.rec.awaiting, "an answer for a record that reads");
+        self.rec.awaiting = false;
+        self.rec.answer = byte;
+        self.rec.sda_rise = sda_rise;
+        // A read byte's first bit: the targets drive it from the SCL fall the record ended at.
+        if self.rec.asked_read {
+            self.target_sda(byte & 0x80 == 0, self.rec.asked_at, ctx);
+        }
+    }
+
+    /// Records mode: the targets set SDA low or let it go at CPU cycle `at`. An edge this
+    /// master reads after the phase that ended stamps the next phase's start, as `on_edge` does:
+    /// a rise once the pull-ups bring SDA to its threshold.
+    fn target_sda(&mut self, low: bool, at: u64, ctx: &Ctx<'_>) {
+        let before = !(self.sda_low || self.rec.target_sda_low);
+        self.rec.target_sda_low = low;
+        let after = !(self.sda_low || self.rec.target_sda_low);
+        if before == after {
+            return;
+        }
+        let read = ctx.oscillator_cycles(at) + if after { self.rec.sda_rise } else { 0 };
+        let mine = self.owns || !matches!(self.step, None | Some(Step::Busy));
+        let past = self
+            .ended
+            .is_none_or(|end| read > ctx.oscillator_cycles(end));
+        if mine && past {
+            self.first = Some(self.first.map_or(read, |first| first.min(read)));
+        }
+    }
+
+    fn emit(&mut self, op: I2cOp, at: u64, ctx: &Ctx<'_>) {
+        let mut ops = Vec::with_capacity(2);
+        if std::mem::take(&mut self.rec.pending_start) {
+            ops.push(I2cOp::Start);
+        }
+        ops.push(op);
+        let reads = matches!(op, I2cOp::Write(_) | I2cOp::Read);
+        if reads {
+            self.rec.awaiting = true;
+            self.rec.asked_at = at;
+            self.rec.asked_read = matches!(op, I2cOp::Read);
+        }
+        let (short, long, _) = lengths(self.period());
+        let osc = |cycles: u64| ctx.oscillator_cycles(at + cycles) - ctx.oscillator_cycles(at);
+        self.rec.outbox.push_back(I2cOut {
+            end: ctx.oscillator_cycles(at),
+            ops,
+            reads,
+            low: osc(long),
+            high: osc(short),
+        });
+    }
+
+    /// The level `line` reads in records mode: this master's own drive, and on SDA the
+    /// targets' answer where they drive it.
+    fn virtual_level(&self, line: Line, byte: Option<Byte>) -> bool {
+        match line {
+            Line::Scl => !self.scl_low,
+            Line::Sda => {
+                let target = match byte.map(|b| (b.kind, b.bit)) {
+                    Some((Kind::Address | Kind::Write, 8)) => self.rec.answer & 1 != 0,
+                    Some((Kind::Read, bit)) if bit < 8 => self.rec.answer >> (7 - bit) & 1 != 0,
+                    _ => true,
+                };
+                !self.sda_low && target
+            }
         }
     }
 
@@ -605,7 +735,11 @@ impl Twi {
     pub(crate) fn ack(&mut self, _vector: u8) {}
 
     pub(crate) fn next_event(&self) -> u64 {
-        if self.running() { self.due } else { u64::MAX }
+        if self.running() && !self.rec.awaiting {
+            self.due
+        } else {
+            u64::MAX
+        }
     }
 
     pub(crate) fn fire(&mut self, at: u64, mux: &mut PinMux, ctx: &mut Ctx<'_>) {
@@ -619,7 +753,7 @@ impl Twi {
     }
 
     pub(crate) fn on_pad(&mut self, pin: u8, level: Level, at: u64) -> Touch {
-        if !self.enabled() {
+        if !self.enabled() || self.records {
             return Touch::default();
         }
         let line = if u32::from(pin) == self.scl.port.pin_id(self.scl.bit) {
@@ -734,6 +868,9 @@ impl Twi {
             Step::Busy => {}
             Step::StartSda { repeated } => {
                 self.drive(Some(true), None, mux, ctx, at);
+                if self.records {
+                    self.rec.pending_start = true;
+                }
                 self.at(Step::StartScl { repeated }, at + short);
             }
             Step::StartScl { repeated } => {
@@ -761,10 +898,23 @@ impl Twi {
             }
             Step::Release(byte) => {
                 self.drive(None, Some(false), mux, ctx, at);
+                if self.records {
+                    match (byte.kind, byte.bit) {
+                        (Kind::Address | Kind::Write, 7) => {
+                            self.emit(I2cOp::Write(byte.out), at, ctx)
+                        }
+                        (Kind::Read, 8) => self.emit(I2cOp::MasterAck(self.sda_low), at, ctx),
+                        _ => {}
+                    }
+                }
                 self.when(Step::Sample(byte), Line::Scl, true, 0);
             }
             Step::Sample(mut byte) => {
-                let high = self.sda_high;
+                let high = if self.records {
+                    self.virtual_level(Line::Sda, Some(byte))
+                } else {
+                    self.sda_high
+                };
                 let sent = match byte.kind {
                     Kind::Read => byte.bit == 8,
                     Kind::Address | Kind::Write => byte.bit < 8,
@@ -790,6 +940,20 @@ impl Twi {
             }
             Step::Fall(byte) => {
                 self.drive(None, Some(true), mux, ctx, at);
+                if self.records {
+                    // The targets drive SDA from this SCL fall: an ACK after a byte's last bit,
+                    // a read byte's next bit, and let it go after an ACK or a read byte.
+                    match (byte.kind, byte.bit) {
+                        (Kind::Address | Kind::Write, 7) => {
+                            self.target_sda(self.rec.answer & 1 == 0, at, ctx);
+                        }
+                        (Kind::Read, bit) if bit < 7 => {
+                            self.target_sda(self.rec.answer >> (6 - bit) & 1 == 0, at, ctx);
+                        }
+                        (Kind::Read, 7) => self.target_sda(false, at, ctx),
+                        _ => {}
+                    }
+                }
                 if byte.bit < 8 {
                     self.at(
                         Step::Data(Byte {
@@ -800,6 +964,16 @@ impl Twi {
                     );
                 } else {
                     self.end_byte(byte, at, ctx);
+                    let read_next = match byte.kind {
+                        Kind::Address => byte.out & 1 == 1 && byte.ack,
+                        Kind::Read => byte.ack,
+                        Kind::Write => false,
+                    };
+                    if self.records && read_next {
+                        self.emit(I2cOp::Read, at, ctx);
+                    } else if self.records && byte.kind != Kind::Read {
+                        self.target_sda(false, at, ctx);
+                    }
                 }
             }
             Step::StopSda { then_start } => {
@@ -812,6 +986,9 @@ impl Twi {
             }
             Step::StopRise { then_start } => {
                 self.drive(Some(false), None, mux, ctx, at);
+                if self.records {
+                    self.emit(I2cOp::Stop, at, ctx);
+                }
                 self.when(Step::StopEnd { then_start }, Line::Sda, true, 0);
             }
             Step::StopEnd { then_start } => {
@@ -823,6 +1000,24 @@ impl Twi {
                     self.at(Step::StartSda { repeated: false }, at + long);
                 } else {
                     self.step = None;
+                }
+            }
+        }
+        // Records mode: a line this master waits on reads at once what it and the targets
+        // put on it, as a line with no capacitance does.
+        if self.records
+            && let (Some(next), Some(sense)) = (self.step, self.sense)
+        {
+            let byte = match next {
+                Step::Sample(b) => Some(b),
+                _ => None,
+            };
+            if self.virtual_level(sense.line, byte) == sense.high {
+                self.sense = None;
+                if sense.delay == 0 {
+                    self.act(next, at, mux, ctx);
+                } else {
+                    self.due = at + sense.delay;
                 }
             }
         }
@@ -905,6 +1100,17 @@ impl Twi {
         ctx: &mut Ctx<'_>,
         at: u64,
     ) {
+        if self.records {
+            // The line's level, with the targets' hold on SDA: releasing SDA under a target
+            // that holds it low is no edge.
+            let sda_line = |low: bool| !(low || self.rec.target_sda_low);
+            let changed = sda.is_some_and(|low| sda_line(low) != sda_line(self.sda_low))
+                || scl.is_some_and(|low| low != self.scl_low);
+            let mine = self.owns || !matches!(self.step, None | Some(Step::Busy));
+            if changed && mine && self.ended.is_none_or(|end| at > end) {
+                self.first.get_or_insert(ctx.oscillator_cycles(at));
+            }
+        }
         if let Some(low) = sda {
             self.sda_low = low;
         }
@@ -917,7 +1123,11 @@ impl Twi {
     fn apply_pads(&mut self, mux: &mut PinMux, ctx: &mut Ctx<'_>, at: u64) {
         let (sda, scl) = ((1u8 << self.sda.bit), (1u8 << self.scl.bit));
         let (mask, low) = if self.enabled() {
-            let low = if self.sda_low { sda } else { 0 } | if self.scl_low { scl } else { 0 };
+            let low = if self.records {
+                0
+            } else {
+                (if self.sda_low { sda } else { 0 }) | (if self.scl_low { scl } else { 0 })
+            };
             (sda | scl, low)
         } else {
             self.sda_low = false;

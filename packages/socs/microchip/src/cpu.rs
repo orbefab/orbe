@@ -1388,6 +1388,21 @@ impl Cpu {
         self.bus.take_i2c(u64::MAX)
     }
 
+    /// Prototype: the oscillator cycle of the TWI's first record not taken.
+    pub fn i2c_record_due(&self) -> Option<u64> {
+        self.bus.i2c_record_due()
+    }
+
+    /// Prototype: the TWI's records that end at or before oscillator cycle `through`.
+    pub fn take_i2c_records(&mut self, through: u64) -> Vec<crate::periph::twi::I2cOut> {
+        self.bus.take_i2c_records(through)
+    }
+
+    /// Prototype: the targets' answer to the TWI's record that reads.
+    pub fn i2c_answered(&mut self, byte: u8, sda_rise: u64) {
+        self.bus.i2c_answered(byte, sda_rise);
+    }
+
     /// The next TWI phase that ended at or before oscillator cycle `through`. An in-run reset
     /// keeps the phases that ended and drops the one on the bus. A power-on reset keeps none.
     pub fn take_i2c_through(&mut self, through: u64) -> Option<crate::I2cStamp> {

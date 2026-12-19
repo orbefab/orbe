@@ -2534,6 +2534,8 @@ pub enum LinkKind {
     Spi,
     Pulses,
     Duty,
+    /// Prototype.
+    I2c,
 }
 
 /// A record level [`Diagnostic::ChipLinkLevels`] found an input would not read.
@@ -3874,6 +3876,10 @@ impl Diagnostic {
                         "{pin} sent a duty record from {peripheral} at {}, but its net reaches {other}, which does not take duty records there",
                         time(at.as_ps())
                     ),
+                    LinkKind::I2c => format!(
+                        "{pin} sent an I2C record from {peripheral} at {}, but its net reaches {other}, which does not take I2C records there",
+                        time(at.as_ps())
+                    ),
                 }
             }
             Diagnostic::ChipLinkLevels(levels) => {
@@ -3896,10 +3902,11 @@ impl Diagnostic {
                     LinkKind::Spi => "an SPI record",
                     LinkKind::Pulses => "a pulse record",
                     LinkKind::Duty => "a duty record",
+                    LinkKind::I2c => "an I2C record",
                 };
                 let data = match kind {
                     LinkKind::Duty => "the duty",
-                    LinkKind::Spi | LinkKind::Pulses => "the data",
+                    LinkKind::Spi | LinkKind::Pulses | LinkKind::I2c => "the data",
                 };
                 let level = match level {
                     LinkLevel::High => "high",

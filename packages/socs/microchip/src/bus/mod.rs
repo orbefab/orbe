@@ -836,6 +836,39 @@ impl Bus {
         }
     }
 
+    /// Prototype: the oscillator cycle of the TWI's first record not taken.
+    pub(crate) fn i2c_record_due(&self) -> Option<u64> {
+        let slot = self.index.twi?;
+        match self.devices.get(usize::from(slot)) {
+            Some(Device::Twi(twi)) => twi.record_due(),
+            _ => None,
+        }
+    }
+
+    /// Prototype: the TWI's records that end at or before oscillator cycle `through`.
+    pub(crate) fn take_i2c_records(&mut self, through: u64) -> Vec<crate::periph::twi::I2cOut> {
+        self.twi_mut()
+            .map(|twi| twi.take_records(through))
+            .unwrap_or_default()
+    }
+
+    /// Prototype: the targets' answer to the TWI's record that reads.
+    pub(crate) fn i2c_answered(&mut self, byte: u8, sda_rise: u64) {
+        if let Some(slot) = self.index.twi {
+            let Bus {
+                devices,
+                host,
+                epochs,
+                ..
+            } = self;
+            let ctx = host.ctx(epochs);
+            if let Some(Device::Twi(twi)) = devices.get_mut(usize::from(slot)) {
+                twi.answered(byte, sda_rise, &ctx);
+            }
+        }
+        self.note_schedule();
+    }
+
     fn twi_mut(&mut self) -> Option<&mut crate::periph::twi::Twi> {
         let slot = self.index.twi?;
         match self.devices.get_mut(usize::from(slot)) {

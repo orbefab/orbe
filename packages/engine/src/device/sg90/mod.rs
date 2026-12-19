@@ -56,6 +56,7 @@ pub(crate) fn chip(part: PartId, dev: &Sg90) -> Chip {
         supply: None,
         draw: Some((pins[VCC], pins[GND])),
         takes: Takes {
+            i2c: None,
             spi: None,
             duty: None,
             duty_pin: None,

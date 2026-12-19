@@ -1281,7 +1281,17 @@ impl Esp32s3 {
             .radio()
             .and_then(wifi::Radio::end)
             .filter(|&end| end <= self.now());
-        let record = [transfer, duty, train, frame].into_iter().flatten().min();
+        let i2c_record = self
+            .soc
+            .i2c
+            .iter()
+            .filter_map(i2c::I2c::unreported_end)
+            .filter(|&end| end <= self.now())
+            .min();
+        let record = [transfer, duty, train, frame, i2c_record]
+            .into_iter()
+            .flatten()
+            .min();
         let serial = [
             self.soc.uart.sent_after(self.reported_serial),
             self.soc.usb.sent_after(self.reported_serial),
@@ -1364,6 +1374,11 @@ impl Esp32s3 {
                             self.reported[port] += 1;
                         }
                     }
+                    for port in 0..2 {
+                        for _ in 0..self.soc.i2c[port].report(at) {
+                            self.awaiting_miso.push_back(10 + port as u8);
+                        }
+                    }
                     let unreported = &self.duties[self.reported_duties..];
                     self.reported_duties += unreported.iter().take_while(|d| d.at == at).count();
                     let unreported = &self.trains[self.reported_trains..];
@@ -1400,7 +1415,26 @@ impl Esp32s3 {
             .awaiting_miso
             .pop_front()
             .expect("a reading SPI transfer awaits MISO");
+        if port >= 10 {
+            self.soc.i2c[usize::from(port - 10)].answered(miso[0]);
+            return;
+        }
         self.soc.spi[usize::from(port)].answered(miso);
+    }
+
+    /// Prototype: the I2C records whose ends were reported, I2C0 first, each with its port's
+    /// SCL and SDA pads.
+    pub(crate) fn take_i2c(&mut self) -> Vec<(Option<u8>, Option<u8>, i2c::Out)> {
+        let mut all = Vec::new();
+        for port in 0..2 {
+            let (scl, sda) = self.soc.i2c[port].signals();
+            let scl = self.soc.gpio.routed(scl);
+            let sda = self.soc.gpio.routed(sda);
+            for out in self.soc.i2c[port].take_records() {
+                all.push((scl, sda, out));
+            }
+        }
+        all
     }
 
     /// The SPI2 and SPI3 transfers whose ends were reported, SPI2 first then SPI3, each in the

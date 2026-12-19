@@ -378,6 +378,39 @@ impl Mcu for Bridge {
         if let Some(burst) = self.timeline.take_burst() {
             sent(self.record(burst));
         }
+        let scl = port_index(Pad::Port(Port::C, 5));
+        let sda = port_index(Pad::Port(Port::C, 4));
+        for out in self.timeline.take_i2c_records() {
+            let at = self.time(out.end);
+            let ps = |cycles: u64| {
+                u64::try_from(u128::from(cycles) * 1_000_000_000_000 / u128::from(self.clock_hz))
+                    .expect("a bit length fits")
+            };
+            sent(Sent {
+                start: at,
+                end: at,
+                peripheral: "TWI",
+                pin: NAMES[scl],
+                kind: SentKind::I2c {
+                    i2c: orbe_mcu::I2cSent {
+                        ops: out.ops,
+                        low_ps: ps(out.low),
+                        high_ps: ps(out.high),
+                    },
+                    scl,
+                    sda,
+                },
+            });
+        }
+    }
+
+    /// Prototype: the targets' answer to the I2C record that reads.
+    fn answered(&mut self, _at: Time, miso: &[u8]) {
+        let rise_ps = miso.get(1..5).map_or(0, |b| {
+            u64::from(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        });
+        let rise = (rise_ps as f64 * self.clock_hz as f64 / 1e12).round() as u64;
+        self.timeline.i2c_answered(miso[0], rise);
     }
 
     /// The instruction or setting the chip refused, from the stop that gave it. The checks

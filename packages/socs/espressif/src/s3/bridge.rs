@@ -900,6 +900,30 @@ impl Mcu for Bridge {
         for transfer in transfers {
             sent(self.spi(transfer));
         }
+        for (scl, sda, out) in self.chip.take_i2c() {
+            let (Some(scl), Some(sda)) = (
+                scl.and_then(|pad| self.output(pad)),
+                sda.and_then(|pad| self.output(pad)),
+            ) else {
+                continue;
+            };
+            let at = self.tick_time(out.end);
+            sent(Sent {
+                start: at,
+                end: at,
+                peripheral: "I2C",
+                pin: pin(self.gpios[scl]).unwrap_or("I2C"),
+                kind: SentKind::I2c {
+                    i2c: mcu::I2cSent {
+                        ops: out.ops,
+                        low_ps: time(Tick(out.low)).as_ps(),
+                        high_ps: time(Tick(out.high)).as_ps(),
+                    },
+                    scl,
+                    sda,
+                },
+            });
+        }
         let duties: Vec<Duty> = self.chip.take_duties().collect();
         for duty in duties {
             sent(self.duty(duty));

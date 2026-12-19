@@ -91,6 +91,7 @@ pub(crate) fn chip(part: PartId, panel: &St77916) -> Chip {
         supply: None,
         draw: None,
         takes: Takes {
+            i2c: None,
             spi: Some(SpiTarget {
                 cs: pins[CS],
                 sclk: pins[SCLK],

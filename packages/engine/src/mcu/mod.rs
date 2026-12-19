@@ -218,6 +218,11 @@ fn record(nets: &[NetId], output_pins: &[&'static str], sent: Sent, seq: u64) ->
                 duty,
                 net: nets[output],
             },
+            SentKind::I2c { i2c, scl, sda } => RecordKind::I2c {
+                i2c,
+                scl: nets[scl],
+                sda: nets[sda],
+            },
         },
     }
 }
