@@ -191,18 +191,18 @@ ruler='nano-button-led 0.005\ndevkitc-button-led 0.005\n'
   fail "a Block above a low floor failed: $(cat "$work/log")"
 grep -q 'below real time here, a 0\.' "$work/log" || fail "a Block below real time was not named: $(cat "$work/log")"
 
-# --floors takes each table's median run, scales it to the lowest ruler, keeps the lowest, and
-# keeps the floors file's header.
+# --floors takes each table's median run, scales it to the lowest ruler, keeps the lowest, keeps
+# the floors file's header, and names each table's CPU in place of the old tables'.
 table() {
   printf '# cpu %s\n# ruler %s %s\nblock\trun\ttests\ttest_s\tsession_s\tsession_speed\n' "$1" "$version" "$2"
   printf '%b' "$3"
 }
 table fast 20 'a\t1\tpassed\t0.1\t0.1\t40\na\t2\tpassed\t0.1\t0.1\t44\na\t3\tpassed\t0.1\t0.1\t30\nb\t1\tpassed\t0.1\t4\t0.5\n' >"$work/t1"
 table slow 10 'a\t1\tpassed\t0.1\t0.1\t22\nb\t1\tpassed\t0.1\t4\t0.2\nb\t2\tfailed\t0.1\t-\t-\n' >"$work/t2"
-printf '# The header.\n# Its second line.\nruler 0.0.1 5\na 1\nb 1\n\n# Not the header.\n' >"$work/floors"
+printf '# The header.\n# From a table of old, ruler 5.\n# Its second line.\nruler 0.0.1 5\na 1\nb 1\n\n# Not the header.\n' >"$work/floors"
 FLOORS=$work/floors "$repo/scripts/block-timing.sh" --floors "$work/t1" "$work/t2" >"$work/set" 2>"$work/log" ||
   fail "--floors failed: $(cat "$work/log")"
-want=$(printf '# The header.\n# Its second line.\nruler %s 10.000\na 20.000\nb 0.200\n' "$version")
+want=$(printf '# The header.\n# Its second line.\n# From a table of fast, ruler 20.\n# From a table of slow, ruler 10.\nruler %s 10.000\na 20.000\nb 0.200\n' "$version")
 [[ $(cat "$work/set") == "$want" ]] || fail "--floors printed $(cat "$work/set")"
 printf '# floors\nruler %s 5\na 1\nc 1\n' "$version" >"$work/floors"
 code=0

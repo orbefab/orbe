@@ -51,8 +51,9 @@
 # workflow's. Each Block's floor is the median of its runs in each table, scaled to the lowest
 # ruler score among the tables, and the lowest of those, rounded to 0.001. Its ruler line holds
 # that lowest score, so a floor reads as the speed on the slowest machine measured. It keeps the
-# comment lines at the top of FLOORS. It exits 1, printing nothing, when a Block with a floor
-# there has no speed in any table.
+# comment lines at the top of FLOORS but the `# From a table of` lines, and writes one such line
+# for each table, with its CPU and ruler score. It exits 1, printing nothing, when a Block with a
+# floor there has no speed in any table.
 #
 # ORBE is the orbe binary to time. When it is unset, the script builds release orbe. Timing on a
 # shared machine needs it alone, so run it locally through `scripts/queue.sh --quiet`.
@@ -188,7 +189,11 @@ if [[ $mode == floors ]]; then
     echo "block-timing: no table has a speed for $(printf '%s\n' "${lost[@]}" | sort | paste -sd' ' -), which has a floor in $floors" >&2
     exit 1
   fi
-  awk '/^#/ { print; next } { exit }' "$floors"
+  awk '/^# From a table of / { next } /^#/ { print; next } { exit }' "$floors"
+  for table in "${tables[@]}"; do
+    awk '/^# cpu / { sub(/^# cpu /, ""); cpu = $0 } /^# ruler / { score = $4 }
+      END { printf "# From a table of %s, ruler %s.\n", cpu == "" ? "an unnamed CPU" : cpu, score }' "$table"
+  done
   echo "ruler $RULER_VERSION $(awk '$1 == "ruler" { print $2 }' <<<"$set_floors")"
   grep -v '^ruler ' <<<"$set_floors" | sort
   exit 0

@@ -4,19 +4,20 @@
 # line gives orbe 0.13.0's score on the slowest runner measured. Each speed is scaled to it, so a
 # floor reads as the Block's speed on that runner, and CI scales each speed it measures the same
 # way before it compares.
-# `scripts/block-timing.sh --floors <table> ...` writes this file from the tables of timing runs
-# and keeps this header. A floor is the lowest of the tables' scaled medians, rounded to 0.001.
-# These floors come from the `block speed` job's two tables of 2026-12-19, CI run 50547004902,
-# on an AMD EPYC 7763 and an Intel Xeon 6975P-C, timing an engine whose results match main's.
+# `scripts/block-timing.sh --floors <table> ...` writes this file from the tables of timing runs.
+# It keeps this header and names each table's CPU in a `# From a table of` line. A floor is the
+# lowest of the tables' scaled medians, rounded to 0.001.
 # Set the floors again from the `block timing` workflow's runs on main on two days or more,
 # `gh workflow run block-timing.yml -R orbefab/orbe --ref main`, and best on each runner CPU seen.
 # A new Block gets its floor that way after it merges. Until then CI passes it as `no floor`, and
 # scripts/release-checks.sh refuses a release.
 # The CI job `block speed` fails a Block whose scaled speed is more than 25% below its floor, and
-# one whose line a change removes. A Block's scaled speeds on those two CPUs differ by up to 21%,
-# and by 5% at the median, so the margin covers a runner of either kind.
+# one whose line a change removes. On the runner CPUs timed so far, a Block's scaled speed moves
+# from one CPU to another by about 5% at the median and 21% at most, so the margin covers each.
 # Real time is the comfort bar. A Block whose floor reads under 1.00x, below 0.995, shows that
 # speed on its card.
+# From a table of AMD EPYC 7763 64-Core Processor, ruler 13.998.
+# From a table of Intel(R) Xeon(R) 6975P-C, ruler 22.344.
 ruler 0.13.0 13.998
 devkitc-bme280 0.813
 devkitc-button-led 5.205
