@@ -1,0 +1,60 @@
+// TI SN74AHCT125, PDIP-14. Four buffers, each with its own active-low output enable.
+// A1, Y1 and OE1 are the sheet's 1A, 1Y and 1OE, and so on for gates 2 to 4.
+{
+  "format": 14,
+  "part": "ahct125-dip14",
+  "version": "0.1.0",
+  "title": "74AHCT125 quad buffer, 5 V with TTL inputs (DIP-14)",
+  "summary": "Quad buffer with TTL inputs for a 5 V supply. It lifts 3.3 V logic to 5 V in about 4 ns. Each output drives while its OE is low.",
+  "tags": ["74ahct125", "ahct125", "buffer", "level-shifter", "3v3-to-5v", "ttl", "3-state", "through-hole", "dip"],
+  "license": "MIT OR Apache-2.0",
+  "docs": {
+    "TI SNx4AHCT125 datasheet, SCLS264R": "https://www.ti.com/lit/ds/symlink/sn74ahct125.pdf"
+  },
+  "real": { "maker": "Texas Instruments", "number": "SN74AHCT125N", "datasheet": "TI SNx4AHCT125 datasheet, SCLS264R" },
+  "buy": [
+    { "seller": "Adafruit", "url": "https://www.adafruit.com/product/1787", "checked": "2026-12-18" }
+  ],
+  "pins": {
+    "OE1": [1], "A1": [2], "Y1": [3], "OE2": [4], "A2": [5], "Y2": [6], "GND": [7],
+    "Y3": [8], "A3": [9], "OE3": [10], "Y4": [11], "A4": [12], "OE4": [13], "VCC": [14]
+  },
+  "model": {
+    "kind": "ahct125",
+    "output": {
+      "high_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "The stage is a resistance from the rail. SCLS264R section 5.4, VOH at least 3.94 V at IOH = -8 mA, VCC = 4.5 V, TA = 25 C. The sheet gives no typical at that current" } } },
+      "high_resistance": { "value": 70.0, "unit": "ohm", "source": { "closed_form": { "note": "(4.5 V - 3.94 V) / 8 mA, from the 25 C VOH limit above" } } },
+      "low_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "The stage is a resistance from the rail. SCLS264R section 5.4, VOL at most 0.36 V at IOL = 8 mA, VCC = 4.5 V, TA = 25 C. The sheet gives no typical at that current" } } },
+      "low_resistance": { "value": 45.0, "unit": "ohm", "source": { "closed_form": { "note": "0.36 V / 8 mA, from the 25 C VOL limit above" } } }
+    },
+    "input_threshold": {
+      "low": { "value": 0.8, "unit": "V", "source": { "datasheet": { "doc": "TI SNx4AHCT125 datasheet, SCLS264R", "at": "section 5.2 Recommended Operating Conditions, VIL max 0.8 V", "basis": "max" } } },
+      "high": { "value": 2.0, "unit": "V", "source": { "datasheet": { "doc": "TI SNx4AHCT125 datasheet, SCLS264R", "at": "section 5.2 Recommended Operating Conditions, VIH min 2 V", "basis": "min" } } }
+    },
+    "delay": { "value": 3800, "unit": "ps", "source": { "datasheet": { "doc": "TI SNx4AHCT125 datasheet, SCLS264R", "at": "section 5.5 Switching Characteristics, tPLH and tPHL from A to Y, 3.8 ns typical at CL = 15 pF, VCC = 5 V, TA = 25 C", "basis": "typical" } } },
+    "enable_delay": { "value": 3600, "unit": "ps", "source": { "datasheet": { "doc": "TI SNx4AHCT125 datasheet, SCLS264R", "at": "section 5.5 Switching Characteristics, tPZH and tPZL from OE to Y, 3.6 ns typical at CL = 15 pF, VCC = 5 V, TA = 25 C", "basis": "typical" } } },
+    "disable_delay": { "value": 4600, "unit": "ps", "source": { "datasheet": { "doc": "TI SNx4AHCT125 datasheet, SCLS264R", "at": "section 5.5 Switching Characteristics, tPHZ and tPLZ from OE to Y, 4.6 ns typical at CL = 15 pF, VCC = 5 V, TA = 25 C", "basis": "typical" } } },
+    "ratings": {
+      "pin_current": { "value": 0.025, "unit": "A", "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "TI SNx4AHCT125 datasheet, SCLS264R", "at": "section 5.1 Absolute Maximum Ratings, IO continuous output current, ±25 mA", "basis": "absolute_max" } } },
+      "supply_current": { "value": 0.05, "unit": "A", "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "TI SNx4AHCT125 datasheet, SCLS264R", "at": "section 5.1 Absolute Maximum Ratings, continuous current through VCC or GND, ±50 mA", "basis": "absolute_max" } } },
+      "rail_margin": { "value": 0.5, "unit": "V", "source": { "datasheet": { "doc": "TI SNx4AHCT125 datasheet, SCLS264R", "at": "section 5.1 Absolute Maximum Ratings, VCC, VI and VO from -0.5 V, and VO up to VCC + 0.5 V", "basis": "absolute_max" } } },
+      "supply_voltage": { "value": 7.0, "unit": "V", "source": { "datasheet": { "doc": "TI SNx4AHCT125 datasheet, SCLS264R", "at": "section 5.1 Absolute Maximum Ratings, VCC up to 7 V", "basis": "absolute_max" } } },
+      "input_voltage": { "value": 7.0, "unit": "V", "source": { "datasheet": { "doc": "TI SNx4AHCT125 datasheet, SCLS264R", "at": "section 5.1 Absolute Maximum Ratings, VI up to 7 V, whatever VCC is", "basis": "absolute_max" } } },
+      "supply_min": { "value": 4.5, "unit": "V", "source": { "datasheet": { "doc": "TI SNx4AHCT125 datasheet, SCLS264R", "at": "section 5.2 Recommended Operating Conditions, VCC 4.5 V to 5.5 V", "basis": "min" } } },
+      "supply_max": { "value": 5.5, "unit": "V", "source": { "datasheet": { "doc": "TI SNx4AHCT125 datasheet, SCLS264R", "at": "section 5.2 Recommended Operating Conditions, VCC 4.5 V to 5.5 V", "basis": "max" } } }
+    },
+    "pins": {
+      "OE1": "OE1", "A1": "A1", "Y1": "Y1", "OE2": "OE2", "A2": "A2", "Y2": "Y2", "GND": "GND",
+      "Y3": "Y3", "A3": "A3", "OE3": "OE3", "Y4": "Y4", "A4": "A4", "OE4": "OE4", "VCC": "VCC"
+    }
+  },
+  "not_simulated": [
+    { "what": "input switch point", "why": "A real 74AHCT125 input switches at one level between 0.8 V and 2 V, and the simulated one holds its level until an input crosses the far end." },
+    { "what": "supply current", "why": "A real 74AHCT125 draws up to 1.5 mA more for each input held at 3.4 V, and the simulated one draws only what its outputs source." },
+    { "what": "below 4.5 V", "why": "A real 74AHCT125 is characterized from 4.5 V only, and the simulated one keeps its 5 V levels and delays down to 2 V, where it stops driving." },
+    { "what": "output curve", "why": "A real 74AHCT125 output saturates at high current, and the simulated output stays a fixed resistance, so a shorted pin reads more current than a real one." },
+    { "what": "timing spread", "why": "A real 74AHCT125's delays move with supply, load and temperature, and the simulated one uses fixed typical delays at 15 pF." },
+    { "what": "slow inputs", "why": "A real 74AHCT125 can oscillate on an input edge slower than 20 ns/V, and the simulated one switches cleanly on any edge." },
+    { "what": "clamp diodes", "why": "A real 74AHCT125 clamps a pin below GND or an output above VCC, and the simulated one has none, so such a pin draws no clamp current." }
+  ]
+}

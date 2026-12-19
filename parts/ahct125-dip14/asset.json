@@ -1,0 +1,44 @@
+{
+  "part": "ahct125-dip14",
+  "source": {
+    "script": "model.py",
+    "sha256": "85289281bceb154f7e821a807ff4f1f8c8dcc1b312aac15b43c2ed5f71272907",
+    "bytes": 1464
+  },
+  "files": {
+    "ahct125-dip14.glb": {
+      "sha256": "a3b7df1a818bf36fbd60dd86bb7828a2dcc89138053a0534ac843afa498d1536",
+      "bytes": 18852
+    },
+    "ahct125-dip14.anchors.json": {
+      "sha256": "da0c41feb5af98c6c068116ab12f4b41edf8635545e59b8f05053b1199ca484f",
+      "bytes": 1683
+    }
+  },
+  "box": {
+    "min": [-9.655, -3.935, -3.3],
+    "max": [9.655, 3.935, 3.681]
+  },
+  "kept_nodes": ["lead-1", "lead-10", "lead-11", "lead-12", "lead-13", "lead-14", "lead-2", "lead-3", "lead-4", "lead-5", "lead-6", "lead-7", "lead-8", "lead-9"],
+  "draw_calls": 15,
+  "checks": {
+    "frame": {
+      "root_rotation": [-0.707107, 0, 0, 0.707107]
+    },
+    "anchors": {
+      "anchors": 14,
+      "largest_miss_mm": 0
+    },
+    "seating": {
+      "lowest_node": "body",
+      "z_mm": 0.381
+    },
+    "names": {
+      "nodes": []
+    },
+    "merge": {
+      "primitives_in": 15,
+      "primitives_out": 15
+    }
+  }
+}

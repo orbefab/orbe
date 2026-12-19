@@ -1205,12 +1205,12 @@ fn search_ranks_an_exact_id_then_whole_words_then_the_rest() {
 }
 
 /// A word that is only the start of a longer word, such as "shift" in "shifter", ranks after a
-/// whole-word match even when its id comes first.
+/// whole-word match even when its id comes first, as `ahct125-dip14`'s does.
 #[test]
 fn search_ranks_a_whole_word_before_a_longer_word_it_begins() {
     assert_eq!(
-        &ids(&search_parts("shift"))[..2],
-        ["hc595-dip16", "bss138-level-shifter"]
+        &ids(&search_parts("shift"))[..3],
+        ["hc595-dip16", "ahct125-dip14", "bss138-level-shifter"]
     );
     assert_eq!(
         &ids(&search_parts("pot"))[..2],
