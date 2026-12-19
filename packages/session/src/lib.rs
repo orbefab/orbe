@@ -32,8 +32,8 @@ pub use duration::{Duration, ms_text, ms_value};
 pub use layout::{LayoutAtError, layout_at};
 pub use live::{
     BRIGHTNESS_WINDOW, Channels, EDGES, EVENTS, FrameState, Glass, Live, NetworkLines, Pace,
-    Progress, SERIAL_LINES, STEP_BUDGET, Sample, StepTimeoutHint, TEST_STEP_BUDGET, TOUCH_REPORT,
-    test_step_budget,
+    Progress, SERIAL_LINES, SPEED_SHOWN_AFTER, STEP_BUDGET, Sample, StepTimeoutHint,
+    TEST_STEP_BUDGET, TOUCH_REPORT, below_real_time, real_time_text, speed_note, test_step_budget,
 };
 pub use orbe_scene::Files;
 pub use reply::{

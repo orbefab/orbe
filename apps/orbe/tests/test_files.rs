@@ -1023,6 +1023,38 @@ fn a_starved_test_step_is_not_called_stuck_or_slow() {
     );
 }
 
+/// A test file whose steps run below real time for a second or more says its speed on stderr,
+/// since wall time is not a result, and its report on stdout stays the same. A fast one says
+/// nothing.
+#[test]
+fn a_test_below_real_time_says_its_speed_on_stderr() {
+    let dir = project("open\nstep 20ms\nexpect no diagnostics\n");
+    let slow = orbe_with_env(dir.path(), &["test"], &[("ORBE_TEST_SLICE_WALL", "60ms")]);
+    assert_eq!(slow.code, 0, "{}{}", slow.stdout, slow.stderr);
+    assert_eq!(
+        slow.stdout,
+        "PASS tests/a.test (scene.jsonc)\n1 passed, 0 failed\n"
+    );
+    let line = slow
+        .stderr
+        .lines()
+        .find(|line| line.starts_with("tests/a.test: ran at "))
+        .unwrap_or_else(|| panic!("{}", slow.stderr));
+    assert!(
+        line.starts_with("tests/a.test: ran at 0.0") && line.ends_with("x real time"),
+        "{line}"
+    );
+    let fast = orbe_with_env(dir.path(), &["test"], &[]);
+    assert_eq!(fast.code, 0, "{}{}", fast.stdout, fast.stderr);
+    assert!(!fast.stderr.contains("real time"), "{}", fast.stderr);
+    let json = orbe_with_env(
+        dir.path(),
+        &["test", "--json"],
+        &[("ORBE_TEST_SLICE_WALL", "60ms")],
+    );
+    assert!(!json.stderr.contains("real time"), "{}", json.stderr);
+}
+
 /// A slow slice the machine starved past the step's limit is left to finish, and the step then
 /// stops at its own limit, as one that finishes its slices does.
 #[cfg(target_os = "linux")]

@@ -710,12 +710,42 @@ fn a_slow_scene_that_finishes_its_slices_plays_and_steps() {
     slow_session(&runtime, dir.path(), "slow", "100ms", "500ms");
     let step = runtime.orbe(dir.path(), &["step", "16ms", "--session", "slow"]);
     assert_eq!(step.code, 0, "{}{}", step.stdout, step.stderr);
+    // Each says its speed below real time on stderr, and nothing of it on stdout.
+    assert!(
+        step.stderr.starts_with("ran at 0.0") && step.stderr.ends_with("x real time\n"),
+        "{}",
+        step.stderr
+    );
+    assert!(!step.stdout.contains("real time"), "{}", step.stdout);
     runtime
         .orbe(dir.path(), &["play", "--session", "slow"])
         .ok();
     std::thread::sleep(Duration::from_millis(2_500));
     let pause = runtime.orbe(dir.path(), &["pause", "--session", "slow"]);
     assert_eq!(pause.code, 0, "{}{}", pause.stdout, pause.stderr);
+    assert!(
+        pause.stderr.starts_with("played at 0.0") && pause.stderr.ends_with("x real time\n"),
+        "{}",
+        pause.stderr
+    );
+    assert!(!pause.stdout.contains("real time"), "{}", pause.stdout);
+    let json = runtime.orbe(dir.path(), &["step", "16ms", "--session", "slow", "--json"]);
+    assert_eq!(json.code, 0, "{}{}", json.stdout, json.stderr);
+    assert!(!json.stderr.contains("real time"), "{}", json.stderr);
+    assert!(!json.stdout.contains("pace"), "{}", json.stdout);
+}
+
+/// A step that keeps up with real time, or ends inside a second, says no speed.
+#[test]
+fn a_step_at_real_time_says_no_speed() {
+    let dir = project("open\n");
+    let runtime = Runtime::new();
+    runtime
+        .orbe(dir.path(), &["open", "--session", "fast"])
+        .ok();
+    let step = runtime.orbe(dir.path(), &["step", "10ms", "--session", "fast"]);
+    assert_eq!(step.code, 0, "{}{}", step.stdout, step.stderr);
+    assert!(step.stderr.is_empty(), "{}", step.stderr);
 }
 
 /// A slice that works 3 s of wall time against a 1 s watch, on a machine that gives the process

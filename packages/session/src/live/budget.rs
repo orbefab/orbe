@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use crate::command::{Command, Step};
 use crate::duration::Duration as SimDuration;
 use crate::live::{Live, Progress};
-use crate::reply::{Code, Reply};
+use crate::reply::{Code, Data, Reply};
 
 /// Wall-time budget for one `step` in a live session, well under the 2-minute command limit
 /// agent harnesses commonly use, so a slow scene stops paused and reports cleanly instead of
@@ -201,6 +201,43 @@ fn format_pace(elapsed: Duration, sim_ps: u64) -> String {
     }
 }
 
+/// The least wall time a run takes before it shows its speed. A shorter run keeps no one
+/// waiting, and its speed is mostly the time each command takes to start.
+pub const SPEED_SHOWN_AFTER: Duration = Duration::from_secs(1);
+
+/// Simulated time over wall time for a run of `sim_ps` that took `wall`, when it took at least
+/// [`SPEED_SHOWN_AFTER`] and ran below real time, the comfort bar. A speed that shows as 1.00x
+/// is real time.
+pub fn below_real_time(sim_ps: u64, wall: Duration) -> Option<f64> {
+    if wall < SPEED_SHOWN_AFTER || sim_ps == 0 {
+        return None;
+    }
+    let speed = sim_ps as f64 / 1e12 / wall.as_secs_f64();
+    (speed < 0.995).then_some(speed)
+}
+
+/// A speed below real time as `0.054x real time`, to two significant digits.
+pub fn real_time_text(speed: f64) -> String {
+    let mut places = 2;
+    let mut scale = 0.1;
+    while speed < scale && places < 6 {
+        places += 1;
+        scale /= 10.0;
+    }
+    format!("{speed:.places$}x real time")
+}
+
+/// The line a CLI prints on stderr for a reply whose run was below real time, such as
+/// `ran at 0.054x real time`, or `played at` for what `play` ran up to a `pause`.
+pub fn speed_note(reply: &Reply) -> Option<String> {
+    let speed = reply.pace?;
+    let verb = match reply.data {
+        Data::Paced { .. } => "played",
+        _ => "ran",
+    };
+    Some(format!("{verb} at {}", real_time_text(speed)))
+}
+
 /// Rounds a speed ratio to a whole number (at 10x and up, or exact whole numbers) or one decimal.
 fn format_factor(ratio: f64) -> String {
     let tenths = (ratio * 10.0).round() as u64;
@@ -299,6 +336,60 @@ mod tests {
     }
 
     #[test]
+    fn a_run_shows_its_speed_only_below_real_time_and_past_a_second() {
+        let second = 1_000_000_000_000;
+        assert_eq!(
+            below_real_time(second / 2, Duration::from_secs(1)),
+            Some(0.5)
+        );
+        assert_eq!(below_real_time(second, Duration::from_secs(1)), None);
+        assert_eq!(below_real_time(second * 2, Duration::from_secs(1)), None);
+        assert_eq!(
+            below_real_time(second / 100, Duration::from_millis(999)),
+            None
+        );
+        assert_eq!(below_real_time(0, Duration::from_secs(5)), None);
+        assert_eq!(
+            below_real_time(second * 99, Duration::from_secs(100)),
+            Some(0.99)
+        );
+        assert_eq!(
+            below_real_time(second * 996, Duration::from_secs(1000)),
+            None
+        );
+    }
+
+    #[test]
+    fn speed_reads_to_two_significant_digits() {
+        assert_eq!(real_time_text(0.84), "0.84x real time");
+        assert_eq!(real_time_text(0.4), "0.40x real time");
+        assert_eq!(real_time_text(0.0539), "0.054x real time");
+        assert_eq!(real_time_text(0.139), "0.14x real time");
+        assert_eq!(real_time_text(0.00123), "0.0012x real time");
+    }
+
+    #[test]
+    fn a_step_ran_and_play_played() {
+        let mut reply = Reply {
+            session: "a".into(),
+            t_ps: 0,
+            state: State::Paused,
+            data: Data::None,
+            error: None,
+            previous_crash: None,
+            pace: None,
+        };
+        assert_eq!(speed_note(&reply), None);
+        reply.pace = Some(0.054);
+        assert_eq!(speed_note(&reply).unwrap(), "ran at 0.054x real time");
+        reply.data = Data::Paced {
+            playing: false,
+            played: None,
+        };
+        assert_eq!(speed_note(&reply).unwrap(), "played at 0.054x real time");
+    }
+
+    #[test]
     fn default_budgets_are_30s_for_sessions_and_120s_for_tests() {
         assert_eq!(STEP_BUDGET, Duration::from_secs(30));
         assert_eq!(TEST_STEP_BUDGET, Duration::from_secs(120));
@@ -313,6 +404,7 @@ mod tests {
             data: Data::None,
             error: Some(Error::new(Code::Cancelled, "cancelled", "")),
             previous_crash: None,
+            pace: None,
         };
         let step = Step::For(SimDuration::from_ms(3_000));
         say_step_timeout(
@@ -342,6 +434,7 @@ mod tests {
             data: Data::None,
             error: Some(Error::new(Code::UntilTimeout, "not met", hint)),
             previous_crash: None,
+            pace: None,
         };
         for (hint, left) in [
             (

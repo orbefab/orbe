@@ -50,7 +50,10 @@ mod serial;
 mod step;
 mod tone;
 
-pub use budget::{STEP_BUDGET, StepTimeoutHint, TEST_STEP_BUDGET, test_step_budget};
+pub use budget::{
+    SPEED_SHOWN_AFTER, STEP_BUDGET, StepTimeoutHint, TEST_STEP_BUDGET, below_real_time,
+    real_time_text, speed_note, test_step_budget,
+};
 pub use light::BRIGHTNESS_WINDOW;
 
 #[cfg(test)]
@@ -361,6 +364,7 @@ impl Live {
             data,
             error,
             previous_crash: None,
+            pace: None,
         }
     }
 
