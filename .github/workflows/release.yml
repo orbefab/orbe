@@ -16,7 +16,8 @@
 # The pictures job draws the site's card pictures from the tag's tree with
 # scripts/pictures.sh, which runs `orbe render --cards`, and packs them as pictures.tar.gz. The
 # draft carries it beside catalog.tar.gz, and the Site workflow shows the pictures of the
-# release whose catalog it deploys.
+# release whose catalog it deploys. A tag from before scripts/pictures.sh draws none, and its
+# draft goes without the archive.
 #
 # Each target installs its archive with scripts/install.sh --tarball, then runs every
 # Block's tests with that installed binary, so each release passes them on Linux x86_64,
@@ -293,6 +294,8 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+    outputs:
+      drawn: ${{ steps.script.outputs.drawn }}
     env:
       CARGO_INCREMENTAL: "0"
       NO_COLOR: "1"
@@ -303,7 +306,20 @@ jobs:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.sha }}
           persist-credentials: false
 
+      # A tag from before the Release workflow drew the pictures has no scripts/pictures.sh.
+      # Its job draws nothing, and its draft goes without pictures.tar.gz.
+      - name: Find the pictures script
+        id: script
+        run: |
+          if [ -f scripts/pictures.sh ]; then
+            echo "drawn=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=Card pictures::this tag has no scripts/pictures.sh, so no pictures are drawn and the draft carries no pictures.tar.gz"
+            echo "drawn=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Install Rust
+        if: steps.script.outputs.drawn == 'true'
         run: |
           curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
@@ -312,6 +328,7 @@ jobs:
           cargo --version
 
       - name: Install cwebp
+        if: steps.script.outputs.drawn == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends webp
@@ -319,12 +336,14 @@ jobs:
 
       # Each listed part on its own and each Block at its moment, as WebP.
       - name: Draw the card pictures
+        if: steps.script.outputs.drawn == 'true'
         run: |
           set -eu
           cargo build -p orbe --locked --release
           scripts/pictures.sh target/release/orbe .scratch/release/pictures.tar.gz
 
       - name: Upload the pictures
+        if: steps.script.outputs.drawn == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pictures
@@ -350,6 +369,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          PICTURES: ${{ needs.pictures.outputs.drawn }}
         run: |
           set -eu
           case "$TAG" in
@@ -360,7 +380,11 @@ jobs:
               ;;
           esac
           version=${TAG#v}
-          for extra in catalog.tar.gz pictures.tar.gz; do
+          need="catalog.tar.gz"
+          if [ "$PICTURES" = "true" ]; then
+            need="$need pictures.tar.gz"
+          fi
+          for extra in $need; do
             if [ ! -f "dist/$extra" ]; then
               echo "missing dist/$extra"
               exit 1
