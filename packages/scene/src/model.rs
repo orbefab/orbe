@@ -2425,7 +2425,7 @@ fn decode_accept(node: &Node, scene: bool, out: &mut Findings) -> Vec<Accept> {
             continue;
         }
         match Group::of(code) {
-            Some(_) if Subject::of(code).is_some() => {}
+            Some(_) if !Subject::of(code).is_empty() => {}
             Some(Group::OrbeLimit) => {
                 out.push(
                     Code::Syntax,
@@ -2448,7 +2448,7 @@ fn decode_accept(node: &Node, scene: bool, out: &mut Findings) -> Vec<Accept> {
             None => {
                 let codes: Vec<&str> = orbe_engine::diagnostic::GROUPS
                     .iter()
-                    .filter(|(c, _)| Subject::of(c).is_some())
+                    .filter(|(c, _)| !Subject::of(c).is_empty())
                     .map(|(c, _)| *c)
                     .collect();
                 let hint = format!(

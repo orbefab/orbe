@@ -55,6 +55,7 @@ use crate::tran::Rows;
 
 pub use crate::ratings::SupplyMark;
 pub use crate::serial::SerialByte;
+pub use ratings::{rated, rated_quantities};
 pub use session::{
     Applied, DeviceEvent, Display, EdgeCursor, Input, Leds, MqttPublishReject, NetworkReject,
     NetworkRow, Planned, Probe, Refused, Rejected, Serial, SerialCursor, Session, Setting, Status,

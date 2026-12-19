@@ -475,8 +475,12 @@ fn shorted(s: &Scope, out: &mut Findings) {
                 |h| crate::holes::strip_text(h, &format!("{board}.")),
             );
             let shown: Vec<String> = pins.iter().map(|p| format!("`{p}`")).collect();
+            // A part with nothing simulated inside, such as a pin header, is named by itself.
             let mut refs = BTreeSet::new();
             s.circuit.engine_parts_under(id, &mut refs);
+            if refs.is_empty() {
+                refs.insert(format!("#{}", s.circuit.insts[id].flat()));
+            }
             out.push_about(
                 Code::Lint(Lint::Shorted),
                 instance.name_span,
@@ -1221,7 +1225,7 @@ fn no_model(s: &Scope, out: &mut Findings) {
             ),
             (true, _) => format!("use a part with a model if `{name}` should act in the circuit"),
         };
-        out.push(
+        out.push_about(
             Code::Lint(Lint::NoModel),
             instance.name_span,
             format!(
@@ -1229,6 +1233,7 @@ fn no_model(s: &Scope, out: &mut Findings) {
                 part.label
             ),
             hint,
+            vec![format!("#{}", s.circuit.insts[id].flat())],
         );
     }
 }

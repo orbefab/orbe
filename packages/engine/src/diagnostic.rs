@@ -144,7 +144,7 @@ pub const GROUPS: &[(&str, Group)] = &[
 ];
 
 /// What an `accept` entry names to cover a warning: the ref the warning is about, which is its
-/// first ref of that kind.
+/// first ref of a kind its code can be about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Subject {
     /// A pin, such as `rating.voltage` on `#u1.pin.VCC`.
@@ -158,18 +158,20 @@ pub enum Subject {
 }
 
 impl Subject {
-    /// The subject of `code`, for each warning an `accept` may name: a build problem or a
-    /// margin warning a run raises. `None` for any other code, such as an orbe limit or
+    /// What a warning of `code` can be about, for each warning an `accept` may name: a build
+    /// problem or a margin warning a run raises. A rating is about what the part rates: a
+    /// chip's `rating.current` and `rating.voltage` are about a pin, and a two-terminal part's
+    /// are about its `i` and `v`. Empty for any other code, such as an orbe limit or
     /// `net.short`, an error that refuses the netlist before anything runs.
-    pub fn of(code: &str) -> Option<Subject> {
-        Some(match code {
-            "net.floating" => Subject::Net,
+    pub fn of(code: &str) -> &'static [Subject] {
+        match code {
+            "net.floating" => &[Subject::Net],
+            "rating.current" | "rating.voltage" => &[Subject::Pin, Subject::Quantity],
             "chip.link_levels"
             | "chip.floating_input"
-            | "rating.voltage"
             | "rating.supply_low"
-            | "regulator.current_limit" => Subject::Pin,
-            "rating.current" | "rating.power" => Subject::Quantity,
+            | "regulator.current_limit" => &[Subject::Pin],
+            "rating.power" => &[Subject::Quantity],
             "scene.no_supply"
             | "chip.unsettled"
             | "chip.supply_cycling"
@@ -189,19 +191,26 @@ impl Subject {
             | "network.join"
             | "network.unreachable"
             | "scene.shorted"
-            | "scene.led_no_resistor" => Subject::Part,
-            _ => return None,
-        })
+            | "scene.led_no_resistor" => &[Subject::Part],
+            _ => &[],
+        }
     }
 
-    fn holds(self, r: &Ref) -> bool {
-        matches!(
-            (self, r),
-            (Subject::Pin, Ref::Pin(..))
-                | (Subject::Part, Ref::Part(_))
-                | (Subject::Net, Ref::Net(_))
-                | (Subject::Quantity, Ref::Quantity(..))
-        )
+    /// What `r` is, as an `accept` entry names it. `None` for a ref no entry names, such as a
+    /// logic signal or a world quantity.
+    pub fn of_ref(r: &Ref) -> Option<Subject> {
+        match r {
+            Ref::Pin(..) => Some(Subject::Pin),
+            Ref::Part(_) => Some(Subject::Part),
+            Ref::Net(_) => Some(Subject::Net),
+            Ref::Quantity(..) => Some(Subject::Quantity),
+            Ref::Logic(..) | Ref::World(_) => None,
+        }
+    }
+
+    /// Whether a warning of `code` about `r` is one an `accept` entry can name.
+    pub fn names(code: &str, r: &Ref) -> bool {
+        Subject::of_ref(r).is_some_and(|subject| Subject::of(code).contains(&subject))
     }
 }
 
@@ -3189,13 +3198,12 @@ impl Diagnostic {
     }
 
     /// The refs an `accept` entry of its code must name one of to cover it: every chip of
-    /// `chip.unsettled`, or else its first ref of its code's [`Subject`]. Empty for a code no
-    /// entry may name, and for a network warning with no station's chip.
+    /// `chip.unsettled`, or else its first ref of a kind its code can be about, as
+    /// [`Subject::of`] lists them. Empty for a code no entry may name, and for a network warning
+    /// with no station's chip.
     pub fn subjects(&self) -> Vec<Ref> {
-        let Some(subject) = Subject::of(self.code()) else {
-            return Vec::new();
-        };
-        let mut refs = self.refs().into_iter().filter(|r| subject.holds(r));
+        let code = self.code();
+        let mut refs = self.refs().into_iter().filter(|r| Subject::names(code, r));
         match self {
             Diagnostic::ChipUnsettled { .. } => refs.collect(),
             _ => refs.next().into_iter().collect(),

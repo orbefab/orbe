@@ -305,10 +305,17 @@ fn a_pin_accept_never_reaches_a_pin_the_scene_wires_to_it() {
     assert_eq!(refs_of(&dir), ["#nano__mcu.pin.PD2"]);
 }
 
-/// A quantity of one entry of a multi-entry model, by the entry's name or by the quantity
-/// alone, covers that entry's quantity.
+/// A quantity a rating watches is named after its part, or after the entry of its model that
+/// rates it. One nothing rates is refused, since no warning can ever be about it.
 #[test]
-fn a_quantity_accept_names_an_entry_of_a_model() {
+fn a_quantity_accept_names_what_a_rating_watches() {
+    let dir = nano_scene(
+        "nano.VIN",
+        r#"[{ "warning": "rating.current", "pin": "regulator.iout", "why": "x" }]"#,
+        "",
+        "",
+    );
+    assert_eq!(refs_of(&dir), ["#nano__regulator.iout"]);
     for pin in ["usb_serial.rail.iout", "usb_serial.iout"] {
         let dir = nano_scene(
             "nano.VIN",
@@ -316,12 +323,69 @@ fn a_quantity_accept_names_an_entry_of_a_model() {
             "",
             "",
         );
-        let refs = refs_of(&dir);
+        let messages = refused_in(&dir);
         assert!(
-            refs.contains(&"#nano__usb_serial__rail.iout".to_string()),
-            "{pin}: {refs:#?}"
+            messages
+                .iter()
+                .any(|m| m.contains("nothing in it rates `iout`")),
+            "{pin}: {messages:#?}"
         );
     }
+}
+
+/// A quantity several entries of a model rate, such as each channel's `i` of an RGB LED, is
+/// named by its entry. The quantity alone is refused, so one channel's accept never covers
+/// another's.
+#[test]
+fn a_quantity_several_entries_rate_is_named_by_its_entry() {
+    let rgb = |pin: &str| {
+        format!(
+            r#""rgb": {{ "type": "led-5mm-rgb-cc", "accept": [{{ "warning": "rating.current", "pin": "{pin}", "why": "x" }}] }},"#
+        )
+    };
+    let dir = nano_scene("nano.VIN", "", &rgb("red.i"), "");
+    let netlist = read_in(&dir).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let refs: Vec<&String> = netlist.refs.accepts[0].refs.iter().collect();
+    assert_eq!(refs, ["#rgb__red.i"]);
+    let dir = nano_scene("nano.VIN", "", &rgb("i"), "");
+    let messages = refused_in(&dir);
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("`i`, which 3 entries of `rgb`'s model rate")),
+        "{messages:#?}"
+    );
+    let Err(errors) = read_in(&dir) else {
+        panic!("a bare `i` was not refused");
+    };
+    assert!(
+        errors.iter().any(|e| e.hint.contains("`red.i`")),
+        "{errors:#?}"
+    );
+}
+
+/// `rating.current` and `rating.voltage` are about a chip's pin or a two-terminal part's
+/// quantity, so an entry names either: a 20 ohm load on D13 warns on the chip's pin, and an
+/// LED held at -7 V warns on its `v`.
+#[test]
+fn a_rating_is_named_by_the_pin_or_the_quantity_it_warns_on() {
+    let dir = nano_scene(
+        "nano.VIN",
+        r#"[{ "warning": "rating.current", "pin": "D13", "why": "x" }]"#,
+        "",
+        "",
+    );
+    // The board's own LED resistor sits on D13 too.
+    assert_eq!(refs_of(&dir), ["#nano__mcu.pin.PB5", "#nano__r_l.pin.a"]);
+    let dir = nano_scene(
+        "nano.VIN",
+        "",
+        r#""led2": { "type": "led-5mm", "accept": [{ "warning": "rating.voltage", "pin": "v", "why": "x" }] },"#,
+        "",
+    );
+    let netlist = read_in(&dir).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let refs: Vec<&String> = netlist.refs.accepts[0].refs.iter().collect();
+    assert_eq!(refs, ["#led2.v"]);
 }
 
 /// `net.floating` names the pin's net, and a part's warning names the part behind a pin of
@@ -366,8 +430,12 @@ fn an_accept_that_can_never_match_is_refused() {
             "is about a pin",
         ),
         (
-            r#"{ "warning": "rating.current", "pin": "5V", "why": "x" }"#,
+            r#"{ "warning": "rating.power", "pin": "5V", "why": "x" }"#,
             "is about a quantity",
+        ),
+        (
+            r#"{ "warning": "rating.current", "pin": "usb_serial", "why": "x" }"#,
+            "is about a pin or a quantity",
         ),
         (
             r#"{ "warning": "chip.protocol", "pin": "usb_serial.iout", "why": "x" }"#,
@@ -386,4 +454,104 @@ fn an_accept_that_can_never_match_is_refused() {
             "{entry}: {messages:#?}"
         );
     }
+}
+
+/// A Nano on a breadboard with a 3-pin header plugged in along one strip, `accept` on the
+/// header, and the strip wired to ground.
+fn header_on_one_strip(accept: &str) -> tempfile::TempDir {
+    let dir = common::project("nano-button");
+    let accept = match accept {
+        "" => String::new(),
+        entries => format!(r#", "accept": {entries}"#),
+    };
+    fs::write(
+        dir.path().join("scene.jsonc"),
+        format!(
+            r#"{{
+  "format": 4,
+  "parts": {{
+    "bb": {{ "type": "breadboard-400" }},
+    "nano": {{ "type": "nano-board", "firmware": "build/button.ino.hex" }},
+    "usb": {{ "type": "usb-cable-mini-b" }},
+    "hdr": {{ "type": "pin-header-1x3"{accept} }}
+  }},
+  "layout": {{
+    "bb": {{ "at": [0, 0, 0] }},
+    "nano": {{ "on": {{ "D13": "bb.d1" }} }},
+    "usb": {{ "mate": "nano.usb" }},
+    "hdr": {{ "on": {{ "1": "bb.a18" }}, "rotate": [0, 0, 90] }}
+  }},
+  "nets": {{ "GND": "nano.GND" }},
+  "wires": [["bb.a14", "bb.X14"], ["bb.d18", "bb.X17"]]
+}}"#
+        ),
+    )
+    .unwrap();
+    dir
+}
+
+/// `scene.shorted` on a part with nothing simulated inside, such as a pin header along one
+/// strip, is about the part itself, so an entry on one of its pins covers it.
+#[test]
+fn a_shorted_part_with_nothing_simulated_is_named_by_itself() {
+    let dir = header_on_one_strip("");
+    let netlist = read_in(&dir).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let shorted = netlist
+        .warnings
+        .iter()
+        .find(|w| w.code.as_str() == "scene.shorted")
+        .expect("the strip shorts the header");
+    assert_eq!(shorted.refs, ["#hdr"]);
+
+    let dir = header_on_one_strip(
+        r#"[{ "warning": "scene.shorted", "pin": "1", "why": "It only joins wires." }]"#,
+    );
+    let netlist = read_in(&dir).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let refs: Vec<&String> = netlist.refs.accepts[0].refs.iter().collect();
+    assert_eq!(refs, ["#hdr"]);
+    let shorted = netlist
+        .warnings
+        .iter()
+        .find(|w| w.code.as_str() == "scene.shorted")
+        .expect("the strip shorts the header");
+    assert!(netlist.accept_of(shorted).is_some(), "{shorted:#?}");
+}
+
+/// Each part with no model is its own `scene.no_model` warning, about that part, so the
+/// verdict keeps one entry for each.
+#[test]
+fn each_part_with_no_model_is_its_own_warning() {
+    let dir = common::project("nano-button");
+    let header = fs::read_to_string(repo().join("parts/pin-header-1x3/part.jsonc")).unwrap();
+    for id in ["w1", "w2"] {
+        let part = header
+            .replace("\"pin-header-1x3\"", &format!("\"{id}\""))
+            .replace("  \"joins_only\": true,\n", "");
+        assert!(!part.contains("joins_only"));
+        fs::create_dir_all(dir.path().join(id)).unwrap();
+        fs::write(dir.path().join(id).join("part.jsonc"), part).unwrap();
+    }
+    fs::write(
+        dir.path().join("scene.jsonc"),
+        r#"{
+  "format": 4,
+  "parts": {
+    "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
+    "p1": { "type": "./w1" },
+    "p2": { "type": "./w2" }
+  },
+  "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
+  "wires": [["p1.1", "nano.D3"], ["p2.1", "nano.D4"]]
+}"#,
+    )
+    .unwrap();
+    let netlist = read_in(&dir).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let refs: Vec<&Vec<String>> = netlist
+        .warnings
+        .iter()
+        .filter(|w| w.code.as_str() == "scene.no_model")
+        .map(|w| &w.refs)
+        .collect();
+    assert_eq!(refs, [&vec!["#p1".to_string()], &vec!["#p2".to_string()]]);
 }

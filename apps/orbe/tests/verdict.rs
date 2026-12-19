@@ -205,7 +205,9 @@ fn check_refuses_an_accept_that_can_never_match() {
     assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
     let all = format!("{}{}", run.stdout, run.stderr);
     assert!(
-        all.contains("`rating.voltage` is about a pin, and `accept` names `usb_serial`, a part"),
+        all.contains(
+            "`rating.voltage` is about a pin or a quantity, and `accept` names `usb_serial`, a part"
+        ),
         "{all}"
     );
     assert!(
@@ -338,4 +340,73 @@ fn a_stopped_run_hints_the_whole_snapshot_command() {
         run.stdout,
         run.stderr
     );
+}
+
+/// A chip's pin current warns on the pin and a two-terminal part's voltage on its `v`, and an
+/// accept names each by what the warning prints after the part's name: 20 ohm on D13, and an
+/// LED held at -7 V.
+#[test]
+fn a_rating_is_accepted_by_the_pin_or_quantity_it_prints() {
+    let dir = nano_project(
+        r#"[{ "warning": "rating.current", "pin": "D13", "why": "A short test load." }]"#,
+        "nano.VIN",
+        r#""r20": { "type": "resistor-axial", "resistance": "20" },"#,
+        r#", ["nano.D2", "nano.5V"], ["nano.D13", "r20.a"], ["r20.b", "nano.GND"]"#,
+        "open\nstep 100ms\nexpect @nano.5V high\n",
+    );
+    let run = orbe(dir.path(), &["test"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    // An accept no warning matched would read "raised by no test".
+    assert!(
+        run.stdout
+            .contains("accepted     rating.current on nano.D13 in the scene. A short test load.\n"),
+        "{}",
+        run.stdout
+    );
+    assert!(problems(&run.stdout).is_empty(), "{}", run.stdout);
+
+    let dir = nano_project(
+        "",
+        "r3.a",
+        r#""r3": { "type": "resistor-axial", "resistance": "1k" }, "led2": { "type": "led-5mm", "accept": [{ "warning": "rating.voltage", "pin": "v", "why": "A reverse test." }] },"#,
+        r#", ["r3.b", "led2.cathode"], ["led2.anode", "nano.GND"]"#,
+        SETTLE,
+    );
+    let run = orbe(dir.path(), &["test"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout
+            .contains("accepted     rating.voltage on led2.v in the scene. A reverse test.\n"),
+        "{}",
+        run.stdout
+    );
+    assert!(problems(&run.stdout).is_empty(), "{}", run.stdout);
+}
+
+/// Each part with no model keeps its own line in the verdict.
+#[test]
+fn two_parts_with_no_model_are_two_lines() {
+    let dir = nano_project(
+        "",
+        "nano.VIN",
+        r#""p1": { "type": "./w1" }, "p2": { "type": "./w2" },"#,
+        r#", ["p1.1", "nano.D3"], ["p2.1", "nano.D4"]"#,
+        SETTLE,
+    );
+    let header = fs::read_to_string(dir.path().join("parts/pin-header-1x3/part.jsonc")).unwrap();
+    for id in ["w1", "w2"] {
+        let part = header
+            .replace("\"pin-header-1x3\"", &format!("\"{id}\""))
+            .replace("  \"joins_only\": true,\n", "");
+        fs::create_dir_all(dir.path().join(id)).unwrap();
+        fs::write(dir.path().join(id).join("part.jsonc"), part).unwrap();
+    }
+    let not_checked = |out: &str| {
+        out.lines()
+            .filter(|line| line.contains("not checked  warning[scene.no_model]"))
+            .count()
+    };
+    let run = orbe(dir.path(), &["test"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(not_checked(&run.stdout), 2, "{}", run.stdout);
 }

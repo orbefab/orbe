@@ -1608,15 +1608,15 @@ impl<'p> Circuit<'p> {
         let clean = self.out.is_empty();
         let mut left_out: BTreeMap<usize, Reported> = BTreeMap::new();
         let mut read_alone = false;
-        let text = loop {
+        let (text, engine) = loop {
             let kept: Vec<usize> = (0..parts.len())
                 .filter(|i| !left_out.contains_key(i))
                 .collect();
             let fields: Vec<&Value> = kept.iter().map(|&i| &parts[i].fields).collect();
             let text = head.text(&fields, true);
-            let Err(diagnostics) = orbe_engine::netlist::parse_with(text.as_bytes(), &self.blobs)
-            else {
-                break text;
+            let diagnostics = match orbe_engine::netlist::parse_with(text.as_bytes(), &self.blobs) {
+                Ok(engine) => break (text, Some(engine)),
+                Err(diagnostics) => diagnostics,
             };
             // Kept only while no part is refused, so it is not held while each part is read
             // again on its own.
@@ -1676,10 +1676,18 @@ impl<'p> Circuit<'p> {
                 self.engine_finding(diagnostic, &value, origin.map(|i| &parts[i]), quiet);
             }
             if let (false, Some(text)) = (refused, text) {
-                break text;
+                break (text, None);
             }
         };
-        let accepts = self.accepts(nets);
+        // A netlist the engine refused has findings already, and no ratings to read.
+        let rated = engine.map(|engine| {
+            let mut rated = map::Rated::new();
+            for (code, quantity) in orbe_engine::rated_quantities(&engine) {
+                rated.entry(quantity.to_string()).or_default().push(code);
+            }
+            rated
+        });
+        let accepts = self.accepts(nets, rated.as_ref());
         let only_firmware = self.past_firmware && self.out.only(Code::FirmwareMissing);
         if (!self.out.is_empty() && !only_firmware) || ground.is_none() {
             return None;
