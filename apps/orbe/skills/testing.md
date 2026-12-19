@@ -35,7 +35,7 @@ A test is `tests/<name>.test`. Each line is a live command without `orbe`. `#` s
 `orbe test` judges each warning a test saw by its group.
 
 - A build problem, such as a floating input, a protocol error or a part past its rating, fails the test unless the scene accepts it or the test expects it.
-- A margin warning passes, to check on the bench.
+- A margin warning, outside the part's guarantee, passes. The part runs as a typical one, and the warning prints the fix and the odds.
 - An orbe limit, something orbe does not run, passes as not fully checked. A run one ends prints `STOPPED (orbe cannot run this)` and exits 1.
 - A solver error ends the run and fails it.
 
@@ -44,6 +44,8 @@ A test that provokes a warning on purpose asks for it with `expect warning <code
 A choice the maker made is accepted on the scene's part, as `"accept": [{ "warning": "rating.voltage", "pin": "VCC", "why": "<the maker's reason>", "up_to": "5.25V" }]`. `pin` is what the warning prints after the part's name, such as `D13` or `red.i`. It never covers a pin the scene wires to it. A reading past `up_to` is a problem again. An accepted warning prints marked `accepted` and passes `expect no diagnostics`.
 
 `orbe test` ends with one verdict per scene. `clean` means no failed test, problem, scene accept, expected or margin warning, orbe limit or edited catalog part. A board's own accept, which its card shows, stays clean. An `exercise` line names the inputs no test drove and the parts no `expect` read. The last line names the orbe version and hashes of the scene, parts and firmware. `orbe sheet` opens with the last verdict. `orbe check` and `orbe close` print a one-line count.
+
+A reading held within 10% of the limit of a part you place prints `near` in `step` and the verdict, and stays clean. `orbe sheet` lists it and each margin warning with the fix.
 
 ## Time
 
@@ -96,7 +98,7 @@ A command sent while a `step` runs waits for it. Ctrl-C during a long `step` sto
 
 With `--json`, a command prints `{"ok": true, "data": {...}}` or `{"ok": false, "error": {"code", "message", "hint"}}`. A live command adds `session`, `t_ms`, the session's time in ms, and `state`, which is `paused`, `playing`, `stopped`, `faulted` or `closed`. A failed `check` or `open` lists each finding in `data.diagnostics`.
 
-A flag such as `--json` counts wherever the command reads no text. A word where it reads text is that text, even one that starts with `-`. That is the one word right after `contains`, an LCD line's text, an MQTT topic and payload a command needs, and a `set` value. So `orbe expect serial contains --json` looks for `--json`, `orbe expect serial contains -- --json` looks for `--` and prints JSON, and `orbe expect serial contains contains --json` looks for `contains` and prints JSON. `orbe get network.mqtt` reads the whole broker without a topic, so a flag after it is a flag. Put a topic that starts with `-` after `--`. A lone `--` anywhere else ends the flags, `step`'s `--until` and `--timeout` too. Flags before the command's first word always stay flags.
+A flag such as `--json` counts wherever the command reads no text. A word where it reads text is that text, even one that starts with `-`. That is the one word right after `contains`, an LCD line's text, an MQTT topic and payload a command needs, and a `set` value. `orbe get network.mqtt` reads the whole broker without a topic, so a flag after it is a flag. Put a topic that starts with `-` after `--`. A lone `--` anywhere else ends the flags, `step`'s `--until` and `--timeout` too. Flags before the command's first word always stay flags.
 
 ## The page
 
@@ -108,7 +110,7 @@ Only this machine can open the page. From another, run `ssh -L <port>:127.0.0.1:
 
 `orbe play` runs time at real speed and uses the CPU. `orbe pause`, or the next `orbe step`, lists what changed while playing, including what the user did on the page.
 
-The page's glow is the mean current since the last frame, so a PWM-dimmed LED glows at its average. With no `layout`, the page puts the parts in a row.
+The page's glow is the mean current since the last frame, so a PWM-dimmed LED glows at its average.
 
 `set` turns a knob or another live param while the session runs, and the next `step` solves with it. This wiper feeds A0, and D13 lights over half scale.
 

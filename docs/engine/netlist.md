@@ -65,6 +65,10 @@ Values are SI numbers. `unit` must already be the field's unit. Integer values a
 
 The engine stores ground first and sorts the other nets by name. It sorts parts by name. Reordering `nets` or `parts` in the JSON does not change observations or diagnostics.
 
+### Typical switch points
+
+A chip's `input_threshold.low` and `input_threshold.high` are its guaranteed `VIL` and `VIH`, each in the unit its kind takes. Each may carry `typical`, a `{ "value", "unit" }` in the same unit, the switch point of a typical part: `low.typical` where a falling level reads low, and `high.typical` where a rising one reads high. Both or neither are given, and `low` ≤ `low.typical` ≤ `high.typical` ≤ `high`. Anything else is `netlist.value` with rule `typical` on the field. With them, the chip switches at the typical points, and a driven input held between `low` and `high` warns [`chip.input_level`](diagnostics.md#chipinput_level) once per pin. Without them it switches at `low` and `high` and checks no band. A card whose thresholds are already typical, such as the ATmega328P's, gives none.
+
 ## Transient analysis
 
 `packages/engine/tests/circuits/rc-switch/netlist.json` charges a 1 uF capacitor through a switch and 10 kohm, with a 10 kohm bleeder, then lets it discharge.

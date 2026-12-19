@@ -224,7 +224,19 @@ A netlist with a `ws2812` adds `leds` after `displays`. It maps each chain's nam
 }
 ```
 
-`observations.json` holds what the run reached. A rejected netlist, an operating point that failed, and a transient that failed at t = 0 write `{}`. A transient that fails after t = 0 writes `end_ps`, `op`, `switches`, `logic`, `displays` and `leds` up to the time it reached, the same keys a run that reaches `stop_ps` writes.
+A transient ends with `near`, every held reading close to a part's limit, sorted by ref and then by limit. A reading is held while it stays within 0.5% of its size, or of its limit's scale when that is larger, for at least 1 ms, and near when its margin to the limit is within 10% of that scale, as [bars.md](bars.md#the-near-band) sets it. Only the safe side counts, since a reading past its limit warns instead. Each entry is the reading's closest held approach:
+
+| Key | Meaning |
+| --- | --- |
+| `code` | The warning the limit raises, such as `rating.supply_low` or `chip.input_level`. |
+| `limit` | `current`, `power`, `voltage_high`, `voltage_low`, `supply_min`, `logic_high` or `logic_low`. |
+| `ref` | The pin, part or quantity, such as `#u1.pin.VCC`. |
+| `reading` and `value` | The held reading and the limit, in `unit`. A logic limit is the guaranteed `VIH` or `VIL` in volts. |
+| `unit` | `A`, `W` or `V`. |
+| `share` | The margin as a share of the scale: the limit, a supply minimum or maximum, the rail margin for a pin's window, or the part's supply for a logic threshold. |
+| `t_ps` | Where that hold began. |
+
+`observations.json` holds what the run reached. A rejected netlist, an operating point that failed, and a transient that failed at t = 0 write `{}`. A transient that fails after t = 0 writes `end_ps`, `op`, `switches`, `logic`, `displays`, `leds` and `near` up to the time it reached, the same keys a run that reaches `stop_ps` writes.
 
 ## traces
 
@@ -600,6 +612,8 @@ A **verdict** is what the run decides. A verdict that differs is a change, and t
 A **time** is when something happened. That is a signal's edge, a switch's edge, a row's `t_ps` and any other `_ps` column or field, and a diagnostic's `t_ps`. The report gives the most each one moved. A time that moves counts as a change, unless `--time-ps <ps>` allows that much.
 
 A **reading** is a number the run measures. That is each column of `analog.f64`, at every row and at its envelope's minimum and maximum between rows, `op` when the run has no trace, and each decimal or `_ps` value in a diagnostic's `data`. The report lists the readings that moved, worst first, with how far, where, and that as a share of the column's span over the base run. A column whose span is under a millionth of the widest span in its unit, such as the femtovolts an ideal rail wanders, takes that millionth as its span, as the engine's own model tests do. A `data` value's share is of its own size. A reading fails the comparison only when `--bar <share>` is given and it moves by more.
+
+A **near flip** is a reading that turns near or stops being near, by each `near` entry's `code`, `limit` and `ref` in `observations.json`. The report lists every flip on a `near` line. A flip is no verdict change, since a near reading is bench advice and the run stays clean. A run folder written before `near` reads as having none.
 
 `manifest.json` and `netlist.json` are not compared. The report notes when the two runs read different netlists. Two runs of one netlist on one build report no change. `--limit <n>` sets how many times and readings each run lists, 5 by default, and `--warnings` lists each second run's warnings by kind, part and pin, with how many and when the first came.
 
