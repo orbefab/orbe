@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Proves scripts/release-checks.sh skips a check only when every changed path is on its list of
 # paths that feed none of it. Each path a check reads, a path nobody listed and a check's own
-# harness call for it. It runs the script in a small repo.
+# harness call for it, and a Block with no speed floor stops the release. It runs the script in
+# a small repo.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -16,6 +17,8 @@ fail() {
 
 mkdir -p "$repo/scripts"
 cp scripts/release-checks.sh "$repo/scripts/"
+# The one Block the checks below add has a floor.
+echo "nano-button-led 1.5" >"$repo/scripts/block-speed-floors"
 git -C "$repo" init -q
 git -C "$repo" add -A
 git -C "$repo" -c user.name=t -c user.email=t@t commit -q -m base
@@ -115,5 +118,36 @@ set +e
 code=$?
 set -e
 [[ $code -eq 1 ]] || fail "an unknown --since tag exited $code, not 1"
+
+# A Block with no floor, or a floor line with no value, stops the release and is named, at a
+# commit and in the working tree. The check lines still print.
+floorless() {
+  local code=0
+  (cd "$repo" && scripts/release-checks.sh ${1:+"$1"}) >"$work/out" 2>"$work/err" || code=$?
+  [[ $code -eq 1 ]] || fail "a Block with no floor exited $code, not 1"
+  grep -q 'no speed floor for new-block in scripts/block-speed-floors' "$work/err" ||
+    fail "the refusal does not name the Block: $(cat "$work/err")"
+  grep -q 'block-timing.yml' "$work/err" || fail "the refusal does not say how to get a floor: $(cat "$work/err")"
+  grep -q '^replay' "$work/out" || fail "the check lines did not print: $(cat "$work/out")"
+}
+git -C "$repo" reset -q --hard "$c0"
+mkdir -p "$repo/blocks/new-block"
+echo changed >"$repo/blocks/new-block/scene.jsonc"
+git -C "$repo" add -A
+git -C "$repo" -c user.name=t -c user.email=t@t commit -q -m new-block
+floorless "$(git -C "$repo" rev-parse HEAD)"
+printf 'nano-button-led 1.5\nnew-block\n' >"$repo/scripts/block-speed-floors"
+git -C "$repo" -c user.name=t -c user.email=t@t commit -q -am "a line with no value"
+floorless "$(git -C "$repo" rev-parse HEAD)"
+floorless
+printf 'nano-button-led 1.5\nnew-block 0.8\n' >"$repo/scripts/block-speed-floors"
+(cd "$repo" && scripts/release-checks.sh >/dev/null) || fail "a working tree where each Block has a floor failed"
+git -C "$repo" -c user.name=t -c user.email=t@t commit -q -am "its floor"
+(cd "$repo" && scripts/release-checks.sh HEAD >/dev/null) || fail "a commit where each Block has a floor failed"
+git -C "$repo" reset -q --hard "$c0"
+mkdir -p "$repo/blocks/new-block"
+echo new >"$repo/blocks/new-block/scene.jsonc"
+floorless
+git -C "$repo" clean -q -fd
 
 echo "scripts/release-checks.test.sh: ok"
