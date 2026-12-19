@@ -11,6 +11,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::Files;
+use crate::built::Built;
 use crate::command::{Command, spec};
 use crate::live::{
     Channels, FrameState, Glass, Live, LiveParam, NetworkLines, Pace, Sample, WorldQuantity,
@@ -84,6 +85,8 @@ pub(crate) struct SceneMessage<'a> {
     /// Absent when the scene has none.
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     params: &'a [LiveParam],
+    /// The scene as the viewer draws it, built from the view below and the parts' models.
+    built: Built,
     #[serde(flatten)]
     #[cfg_attr(test, schemars(skip))]
     view: &'a View,
@@ -103,6 +106,7 @@ pub(crate) fn scene_message(
         channels,
         world,
         params,
+        built: crate::built::build(view, channels, params),
         view,
     };
     serde_json::to_value(message).expect("a scene message serializes")
@@ -378,11 +382,31 @@ pub fn closed(reason: &str) -> Value {
 
 /// The `scene` message of the catalog part `id` drawn on its own, as a part's page shows it,
 /// with no session behind it: the part is the one instance, named `id` with each `-` written
-/// `_`, and no channel follows it. `parts` holds each catalog part's files by `<id>/<path>`, the part's and every part it is
-/// built from. A part that is missing or does not parse is the error, as text.
+/// `_`, and no channel follows it. Each param the part requires and gives no default takes its
+/// `example`, so a resistor draws its bands. `parts` holds each catalog part's files by
+/// `<id>/<path>`, the part's and every part it is built from. A part that is missing or does
+/// not parse is the error, as text.
 pub fn part_scene(id: &str, parts: Vec<(String, Vec<u8>)>) -> Result<Value, String> {
     let block = json!({ "format": 1, "block": id, "version": "0.0.0", "title": id, "board": id, "license": "MIT" });
-    let scene = json!({ "format": 1, "parts": { id.replace('-', "_"): { "type": id } } });
+    let mut entry = serde_json::Map::new();
+    entry.insert("type".into(), id.into());
+    let file = format!("{id}/part.jsonc");
+    let written = parts
+        .iter()
+        .find(|(path, _)| *path == file)
+        .and_then(|(_, bytes)| std::str::from_utf8(bytes).ok())
+        .and_then(|text| orbe_scene::read_value(text).ok());
+    if let Some(part) = written {
+        for (name, param) in part["params"].as_object().into_iter().flatten() {
+            let example = param.get("example").filter(|_| {
+                param["required"].as_bool() == Some(true) && param.get("default").is_none()
+            });
+            if let Some(example) = example {
+                entry.insert(name.clone(), example.clone());
+            }
+        }
+    }
+    let scene = json!({ "format": 1, "parts": { id.replace('-', "_"): entry } });
     let files = Files::memory([
         (orbe_scene::BLOCK, block.to_string().into_bytes()),
         ("scene.jsonc", scene.to_string().into_bytes()),

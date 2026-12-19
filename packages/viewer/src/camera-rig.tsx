@@ -6,6 +6,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { type ComponentRef, useEffect, useRef, useSyncExternalStore } from "react";
 import { type Camera, MOUSE, OrthographicCamera as OrthoImpl, PerspectiveCamera as PerspImpl, Quaternion, Spherical, TOUCH, Vector3 } from "three";
 import {
+  type Box,
   CAMERA_FOV_DEG,
   type CameraMode,
   cameraPosition,
@@ -16,7 +17,6 @@ import {
   union,
 } from "./camera-frame";
 import { bestFit, easeFit, type Fit, NO_FIT, type Rect, viewOffset } from "./view-fit";
-import type { Box } from "./wire-geometry";
 
 /** The controls drei's OrbitControls makes: three-stdlib's class, not three's own. They differ:
  * this one keeps its turn and pan to itself, so the pad moves the camera on its own. */

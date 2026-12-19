@@ -45,9 +45,9 @@ pub use built_in::{
 };
 pub use catalog::Version;
 pub use circuit::{
-    Amount, EnginePart, FilePath, Instance, Layout, LayoutJoint, LayoutKeepout, LayoutMount,
-    LayoutPart, MadeUp, MapParam, MapPart, MountedOn, Netlist, PartData, PinWhy, Placement, Pose,
-    Reading, RefMap, View, Wire,
+    Amount, Controls, EnginePart, FilePath, Full, Instance, Joint, JointBy, Layout, LayoutJoint,
+    LayoutKeepout, LayoutMount, LayoutPart, MadeUp, MapParam, MapPart, Model, MountedOn, Netlist,
+    PartData, PinWhy, Placement, Pose, Press, Reading, Readings, RefMap, View, Wire,
 };
 pub use diagnostic::{Code, Diagnostic, Lint};
 pub use files::{Files, Kind, MOST_COMMAND_BYTES, MOST_FILE_BYTES, as_command, read_file};

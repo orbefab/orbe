@@ -2,7 +2,12 @@
 // Where the cameras sit to frame a box, in the viewer's world: mm, +Y up.
 
 import type { Vec3 } from "./protocol";
-import type { Box } from "./wire-geometry";
+
+/** An axis-aligned box in the viewer's world. */
+export interface Box {
+  readonly min: Vec3;
+  readonly max: Vec3;
+}
 
 export const CAMERA_FOV_DEG = 30;
 export const MIN_DISTANCE_MM = 28;

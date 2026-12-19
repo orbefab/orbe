@@ -439,7 +439,7 @@ fn shorted(s: &Scope, out: &mut Findings) {
 /// footprint, so touching or grazing edges do not warn.
 const HOLE_TOL_MM: f64 = 0.5;
 /// Height a jumper housing stands above the board (`HOUSING_MM - INSERT_MM` in
-/// `packages/viewer/src/wire-geometry.ts`). A body raised past this on long leads (an LED at
+/// `packages/session/src/built/wire.rs`). A body raised past this on long leads (an LED at
 /// 19.4 mm, an LDR at 23.9 mm) leaves room underneath and does not cover the hole.
 const HOLE_HEADROOM_MM: f64 = 11.5;
 /// Two bodies overlap when they intersect by more than this on all three axes, so parts sitting

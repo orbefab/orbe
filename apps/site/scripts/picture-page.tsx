@@ -7,7 +7,7 @@
 // it on the first frame at or past `atMs` of simulated time, and draws the scene as that frame
 // shows it.
 import { type FrameMessage, loadBlock, type Ref, type Reply, type SceneMessage, type ScreenImage, workerSource } from "@orbe/viewer";
-import { buildScene, type DrawnWire, fromGltf } from "@orbe/viewer/build";
+import { type DrawnWire, drawScene, fromGltf } from "@orbe/viewer/draw";
 import { cameraPosition } from "@orbe/viewer/camera-frame";
 import { poseFrame } from "@orbe/viewer/pose";
 import { applyRoom, roomTexture, StageLights, StageRoom } from "@orbe/viewer/stage";
@@ -64,7 +64,7 @@ function model(url: string): Promise<Group | Error> {
 async function build(scene: SceneMessage) {
   const urls = [...new Set(Object.values(scene.parts).flatMap((part) => (part.model === null ? [] : [part.model])))];
   const loaded = new Map(await Promise.all(urls.map(async (each) => [each, await model(each)] as const)));
-  const built = buildScene(scene, loaded);
+  const built = drawScene(scene, loaded);
   if (built.errors.length > 0) throw new Error(built.errors.join("\n"));
   return built;
 }

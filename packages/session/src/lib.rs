@@ -2,6 +2,7 @@
 //! session. `orbe test` runs it in-process, and a per-session background process runs it for
 //! the live commands.
 
+mod built;
 mod command;
 mod condition;
 mod digit;

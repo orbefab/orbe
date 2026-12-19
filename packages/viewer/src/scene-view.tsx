@@ -22,7 +22,7 @@ import {
 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { OrbitControlsImpl } from "./camera-rig";
-import { type BuiltScene, buildScene, type DialBinding, disposeBuilt, fromGltf, hitOn, showPrinted, type Tag, tagOf } from "./build";
+import { type DialBinding, type DrawnScene, disposeDrawn, drawScene, fromGltf, hitOn, showPrinted, type Tag, tagOf } from "./draw";
 import { DialPacer, DragAngle, stepsOf } from "./dial";
 import { bloomsOf, litOnly } from "./glow";
 import { PixelBloomEffect, type Shining } from "./pixel-bloom";
@@ -53,7 +53,7 @@ const BLOOM_LAYER = 11;
 const PIXEL_BLOOM_LAYER = 12;
 
 /** Each mesh the scene glows, with its glow material and the layer its bloom reads. */
-function glowMeshes(built: BuiltScene): { mesh: Mesh; material: MeshStandardMaterial; layer: number }[] {
+function glowMeshes(built: DrawnScene): { mesh: Mesh; material: MeshStandardMaterial; layer: number }[] {
   const layers = new Map<MeshStandardMaterial, number>(
     built.glows.map((glow) => [glow.material, glow.by.kind === "pixel" ? PIXEL_BLOOM_LAYER : BLOOM_LAYER])
   );
@@ -322,7 +322,7 @@ export function SceneView({
   screens: RefObject<(ScreenImage | undefined)[]>;
   send: (command: Command) => Promise<Reply | null>;
   hover: HoverStore;
-  onBuilt: (built: BuiltScene) => void;
+  onBuilt: (built: DrawnScene) => void;
   /** Background, floor fill and grid line, from the page theme. */
   colours: StageTheme;
   /** The part outlined as selected. */
@@ -351,11 +351,11 @@ export function SceneView({
         }
       })
     );
-    return buildScene(scene, models);
+    return drawScene(scene, models);
   }, [gltfs, scene, urls]);
   // Before the frame that first draws it, so the camera frames that frame.
   useLayoutEffect(() => onBuilt(built), [built, onBuilt]);
-  useEffect(() => () => disposeBuilt(built), [built]);
+  useEffect(() => () => disposeDrawn(built), [built]);
   useLayoutEffect(() => showPrinted(built.printed, seeThrough), [built, seeThrough]);
 
   const gl = useThree((state) => state.gl);
