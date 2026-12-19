@@ -321,10 +321,13 @@ impl Rng {
 }
 
 /// A session advanced in seeded calls, with `A1` and `OE1` set at call ends so the run rewinds
-/// to each, reads at its end what a batch run of the netlist with each setting appended holds,
-/// warnings included, bit for bit. Some settings land inside a delay still pending.
+/// to each, reads at every grid row it passes what a batch run of the netlist with each setting
+/// appended holds there, and the batch's warnings, bit for bit. Some settings land inside a delay
+/// still pending. A setting rewinds the run only to its own time, so a row read before it is
+/// final.
 #[test]
 fn a_split_run_with_inputs_reads_the_batch_of_its_landings() {
+    let grid = US;
     for seed in [1, 7, 42, 2026] {
         let mut rig = Rig::new(val(0.0, "V"));
         rig.stop_ps = 200 * US;
@@ -334,13 +337,37 @@ fn a_split_run_with_inputs_reads_the_batch_of_its_landings() {
         let mut session = Session::open_json(json.as_bytes(), &Blobs::new()).unwrap();
         let mut rng = Rng(seed);
         let sources = [Name::new("a1").unwrap(), Name::new("oe1").unwrap()];
+        let mut read: Vec<(Time, Vec<(Ref, u64)>)> = Vec::new();
+        let row = |session: &Session| {
+            let probe = session.probe().unwrap();
+            let columns = probe
+                .refs()
+                .iter()
+                .zip(probe.values())
+                .map(|(column, value)| (column.clone(), value.get().to_bits()))
+                .collect();
+            (probe.at(), columns)
+        };
+        read.push(row(&session));
         loop {
             let stride = match rng.below(4) {
                 0 => 1 + rng.below(DELAY),
                 1 => 1 + rng.below(10 * NS),
                 _ => 1 + rng.below(20 * US),
             };
-            let status = session.advance_to(Time::from_ps(session.now().as_ps() + stride));
+            let target = session.now().as_ps() + stride;
+            let mut status = Status::Running;
+            let mut next = (session.now().as_ps() / grid + 1) * grid;
+            while next < target && status == Status::Running {
+                status = session.advance_to(Time::from_ps(next));
+                if session.now().as_ps() == next {
+                    read.push(row(&session));
+                }
+                next += grid;
+            }
+            if status == Status::Running {
+                status = session.advance_to(Time::from_ps(target));
+            }
             if status != Status::Running {
                 break;
             }
@@ -369,8 +396,14 @@ fn a_split_run_with_inputs_reads_the_batch_of_its_landings() {
                 Err(Rejected::NoChange) => {}
                 Err(other) => panic!("seed {seed}: {other:?}"),
             }
+            if session.now().as_ps().is_multiple_of(grid) {
+                read.push(row(&session));
+            }
         }
         assert_eq!(session.status(), Status::Stopped, "seed {seed}");
+        if read.last().map(|(at, _)| *at) != Some(session.now()) {
+            read.push(row(&session));
+        }
         let results = orbe_engine::simulate(&landed);
         let batch: Vec<_> = results
             .diagnostics()
@@ -382,15 +415,21 @@ fn a_split_run_with_inputs_reads_the_batch_of_its_landings() {
             .collect();
         assert_eq!(session.diagnostics(), batch, "seed {seed}: warnings");
         let trace = results.trace().unwrap();
-        let last = trace.time().len() - 1;
-        let probe = session.probe().unwrap();
-        assert_eq!(probe.at(), trace.time()[last], "seed {seed}");
-        for (j, column) in trace.columns().iter().enumerate() {
-            assert_eq!(
-                probe.get(column).unwrap().get().to_bits(),
-                trace.column(j)[last].to_bits(),
-                "seed {seed}: {column}"
-            );
+        let rows: Vec<u64> = read.iter().map(|(at, _)| at.as_ps()).collect();
+        let want: Vec<u64> = (0..trace.rows() as u64).map(|k| k * grid).collect();
+        assert_eq!(rows, want, "seed {seed}: rows read");
+        for (at, columns) in &read {
+            let k = trace.time().iter().position(|t| t == at).unwrap();
+            assert_eq!(columns.len(), trace.columns().len(), "seed {seed}");
+            for (column, bits) in columns {
+                let j = trace.columns().iter().position(|c| c == column).unwrap();
+                assert_eq!(
+                    *bits,
+                    trace.column(j)[k].to_bits(),
+                    "seed {seed}: {column} at {} ps",
+                    at.as_ps()
+                );
+            }
         }
     }
 }
