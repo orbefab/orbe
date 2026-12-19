@@ -21,6 +21,7 @@ pub(crate) mod replay;
 pub(crate) mod route;
 #[cfg(test)]
 pub(crate) mod script;
+pub(crate) mod shift;
 pub(crate) mod spi;
 #[cfg(test)]
 pub(crate) mod spi_pins;
@@ -159,6 +160,19 @@ pub(crate) struct SpiTarget {
     /// Package pin indices of `CS`, `SCLK`, and `D0` to `D3` on a netlist part. `None` on a
     /// test-only chip with no netlist part.
     pub(crate) pins: Option<[usize; 6]>,
+    /// Prototype (`ORBE_SHIFT_RECORDS`). `false` for a shift register that shifts on every
+    /// `SCLK` edge whatever its `CS` reads, as a MAX7219 or a 74HC595 does: it takes every
+    /// record on its `SCLK` line, and its `CS` pin is the latch.
+    pub(crate) framed: bool,
+    /// Prototype. How many shift registers sit between the record's data line and this
+    /// target's `D0`, each one's serial out on the next one's `D0`. 0 for the head.
+    pub(crate) chain: u8,
+}
+
+/// Prototype switch for shift-register records: `ORBE_SHIFT_RECORDS=1`.
+pub(crate) fn shift_records() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("ORBE_SHIFT_RECORDS").is_ok_and(|v| v == "1"))
 }
 
 /// The record pins of a chip: its SPI target's, and the pin that takes `Duty` records. A chip

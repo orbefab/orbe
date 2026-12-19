@@ -142,6 +142,9 @@ struct DrawSpec {
 pub struct Max7219 {
     /// 16-bit serial shift register; bit 15 is `D15` (oldest), bit 0 is `D0` (newest).
     shift: u16,
+    /// Prototype. The chain's shift registers from the head to this one, newest bit at bit 0,
+    /// for a part that takes records: its own register is the top 16 bits it keeps.
+    hist: u128,
     /// Digit 0..7 registers (addresses 0x1..=0x8).
     digits: [u8; 8],
     /// Register 0x9: bit `d` selects Code B decode for digit `d`.
@@ -235,6 +238,7 @@ pub fn table11_iseg(rset_ohm: f64, vled_v: f64) -> f64 {
 impl Max7219 {
     fn reset_registers(&mut self) {
         self.shift = 0;
+        self.hist = 0;
         self.digits = [0; 8];
         self.decode_mode = 0;
         self.intensity = 0;
@@ -358,6 +362,32 @@ impl Max7219 {
         }
     }
 
+    /// Prototype. Shifts a record's bits in, most significant bit of each byte first, as the
+    /// clock edges would, for a part `chain` places behind the head. Each part of a chain shifts
+    /// on the same clock, so the chain is one register 16 bits a part long, and this part's
+    /// register is the 16 bits `16 * chain` behind the newest. `DOUT` shows `D15` after the
+    /// last clock fall, `tDO` later.
+    pub fn take_bits(&mut self, at: Time, data: &[u8], chain: u8) {
+        if !self.powered {
+            return;
+        }
+        let width = 16 * (u32::from(chain) + 1);
+        let mask = if width >= 128 { u128::MAX } else { (1u128 << width) - 1 };
+        // The part's own register stands for its window of the chain.
+        let shift = 16 * u32::from(chain);
+        self.hist = (self.hist & !(0xFFFF_u128 << shift)) | (u128::from(self.shift) << shift);
+        for &byte in data {
+            for bit in (0..8).rev() {
+                self.hist = ((self.hist << 1) | u128::from((byte >> bit) & 1)) & mask;
+            }
+        }
+        self.shift = (self.hist >> shift) as u16;
+        let next = (self.shift >> 15) & 1 != 0;
+        if next != self.dout || self.dout_due.is_some() {
+            self.dout_due = Some((Self::later(at, T_DO_PS), next));
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn digits(&self) -> [u8; 8] {
         self.digits
@@ -410,6 +440,7 @@ impl Device for Max7219 {
         };
         Ok(Max7219 {
             shift: 0,
+            hist: 0,
             digits: [0; 8],
             decode_mode: 0,
             intensity: 0,
@@ -503,6 +534,9 @@ impl Device for Max7219 {
         // rise together, the shifted bit is included in the latched 16-bit word.
         if rise(WATCH_CLK) {
             self.shift = (self.shift << 1) | u16::from(now[WATCH_DIN]);
+            // Prototype: a bit on the pins moves the chain's bits too. A part behind the head
+            // cannot see the bit that entered the head, so its upstream bits go stale.
+            self.hist = (self.hist << 1) | u128::from(now[WATCH_DIN]);
         }
         if fall(WATCH_CLK) {
             let next = (self.shift >> 15) & 1 != 0;

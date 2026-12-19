@@ -223,6 +223,121 @@ pub(crate) fn hold_spi(netlist: &Netlist, actives: &mut [Chip]) {
         host.mcu.hold_spi(&cs, tied);
         chip.sends = true;
     }
+    if crate::active::shift_records() {
+        for k in 0..actives.len() {
+            let Some((clock, data)) = bang_bus(netlist, &lines, actives, k) else {
+                continue;
+            };
+            let chip = &mut actives[k];
+            let Core::Mcu(super::Mcu::Atmega328p(host)) = &mut chip.core else {
+                unreachable!("only an ATmega328P has a record bus");
+            };
+            if std::env::var_os("ORBE_SHIFT_DEBUG").is_some() {
+                eprintln!("orbe-proto: bit-banged records on outputs {clock} and {data}");
+            }
+            host.mcu.hold_bang(clock, data);
+            chip.sends = true;
+        }
+    }
+}
+
+/// Prototype. The clock and data outputs of `actives[k]`'s bit-banged bus, when a port pin's
+/// line holds the `SCLK` of every shift register that takes records there, another port pin's
+/// line the head's `D0`, and each line nothing but those pins, resistors and LED loads within
+/// their ratings, as [`record_bus`] asks of a hardware bus.
+fn bang_bus(
+    netlist: &Netlist,
+    lines: &NetLines,
+    actives: &[Chip],
+    k: usize,
+) -> Option<(usize, usize)> {
+    let chip = &actives[k];
+    let Core::Mcu(super::Mcu::Atmega328p(_)) = &chip.core else {
+        return None;
+    };
+    let part = chip.part?;
+    let net = |output: usize| chip.outputs[output].pin;
+    let targets: Vec<&Chip> = actives
+        .iter()
+        .enumerate()
+        .filter(|&(j, other)| j != k && (other.takes.spi).is_some_and(|t| !t.framed))
+        .map(|(_, other)| other)
+        .collect();
+    let head = targets.iter().find(|t| t.takes.spi.is_some_and(|t| t.chain == 0))?;
+    let bus = head.takes.spi?;
+    let wired = netlist.part(head.part?).model.pins();
+    let d0 = wired[bus.pins?[2]];
+    let find = |line_net: NetId| {
+        (0..PORT_PINS.len()).find(|&output| lines.same(net(output), line_net))
+    };
+    let clock = find(bus.sclk)?;
+    let data = find(d0)?;
+    if clock == data {
+        return None;
+    }
+    let on = |net: NetId| -> Vec<(PartId, usize)> {
+        let line = lines.line(net);
+        netlist
+            .parts()
+            .flat_map(|(id, part)| {
+                let pins = part.model.pins();
+                (0..pins.len())
+                    .filter(move |&pin| line.contains(&pins[pin]))
+                    .map(move |pin| (id, pin))
+            })
+            .collect()
+    };
+    let target_pin = |lane: usize, (id, pin): (PartId, usize)| {
+        targets.iter().any(|target| {
+            target.part == Some(id)
+                && target.takes.spi.and_then(|t| t.pins).map(|p| p[lane]) == Some(pin)
+        })
+    };
+    let resistor = |(id, _): (PartId, usize)| matches!(netlist.part(id).model, Model::Resistor(_));
+    let loads = led_loads(netlist);
+    let lights = |net: NetId, output: usize, (id, _): (PartId, usize)| {
+        let output = &chip.outputs[output];
+        (loads.iter()).any(|load| load.led == id && load.on(net, [output.vcc, output.gnd]))
+    };
+    let only = |output: usize, lane: usize| {
+        let net = net(output);
+        on(net).into_iter().all(|pin| {
+            pin == (part, PORT_PINS[output])
+                || target_pin(lane, pin)
+                || resistor(pin)
+                || lights(net, output, pin)
+        })
+    };
+    if !only(clock, 1) || !only(data, 2) {
+        return None;
+    }
+    let Model::Chip(crate::netlist::Chip::Atmega328p(model)) = &netlist.part(part).model else {
+        return None;
+    };
+    let ratings = model.ratings.as_ref();
+    let volts = ratings.and_then(|r| r.supply_voltage.as_ref().map(|v| v.si.get()));
+    let pin_current = ratings.and_then(|r| r.pin_current.as_ref().map(|r| r.si.get()));
+    let rated = |output: usize| {
+        within_ratings(
+            netlist,
+            lines,
+            &loads,
+            &chip.outputs[output],
+            volts,
+            pin_current,
+        )
+    };
+    if !rated(clock) || !rated(data) {
+        return None;
+    }
+    // Every target's clock is on the same line.
+    if !targets
+        .iter()
+        .all(|t| t.takes.spi.is_some_and(|b| lines.same(b.sclk, net(clock))))
+    {
+        return None;
+    }
+    Some((clock, data))
 }
 
 /// The active slots of each ATmega328P that sends SPI records with its `SCK` or `MOSI` on
@@ -328,7 +443,7 @@ fn record_bus(
         let bus = target.takes.spi?;
         if let (Some(id), Some(pins)) = (target.part, bus.pins) {
             let wired = netlist.part(id).model.pins();
-            if !lines.same(wired[pins[2]], net(mosi))
+            if (bus.chain == 0 && !lines.same(wired[pins[2]], net(mosi)))
                 || pins[3..].iter().any(|&d| lines.same(wired[d], net(miso)))
             {
                 return None;

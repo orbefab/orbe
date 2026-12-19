@@ -101,6 +101,8 @@ pub(crate) fn chip<C: model::Sheet>(part: PartId, panel: &St7789) -> Chip {
                 cs: pins[CS],
                 sclk: pins[SCLK],
                 pins: Some([CS, SCLK, DIN, DIN, DIN, DIN]),
+                framed: true,
+                chain: 0,
             }),
             duty: Some(pins[BL]),
             duty_pin: Some(BL),

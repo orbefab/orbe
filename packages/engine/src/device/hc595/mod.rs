@@ -144,12 +144,50 @@ pub(crate) fn chip(part: PartId, dev: &Hc595) -> Chip {
         sends: false,
         supply: None,
         draw: None,
-        takes: crate::active::Takes::default(),
-        core: Core::Device(Box::new(Native::new(
-            model::Hc595::new(&orbe_model::Fields::NONE).expect("an hc595 takes no params"),
-            Quiet,
-            model::OUTPUTS,
-        ))),
+        takes: if crate::active::shift_records() {
+            crate::active::Takes {
+                spi: Some(crate::active::SpiTarget {
+                    cs: pins[RCLK],
+                    sclk: pins[SRCLK],
+                    pins: Some([RCLK, SRCLK, SER, SER, SER, SER]),
+                    framed: false,
+                    chain: 0,
+                }),
+                levels: Some(crate::active::InputLevels {
+                    vcc: pins[VCC],
+                    gnd: pins[GND],
+                    low: dev.input_threshold.low.si.get(),
+                    high: dev.input_threshold.high.si.get(),
+                    rail_margin: dev.ratings.input_margin.as_ref().map(|m| m.si.get()),
+                    floor: crate::active::Floor::Watch(model::WATCH_SUPPLY),
+                }),
+                ..crate::active::Takes::default()
+            }
+        } else {
+            crate::active::Takes::default()
+        },
+        core: if crate::active::shift_records() {
+            Core::Device(Box::new(Native::new(
+                model::Hc595::new(&orbe_model::Fields::NONE).expect("an hc595 takes no params"),
+                crate::active::shift::Shift {
+                    data: pins[SER],
+                    chain: 0,
+                },
+                model::OUTPUTS,
+            )))
+        } else {
+            Core::Device(Box::new(Native::new(
+                model::Hc595::new(&orbe_model::Fields::NONE).expect("an hc595 takes no params"),
+                Quiet,
+                model::OUTPUTS,
+            )))
+        },
+    }
+}
+
+impl crate::active::shift::ShiftTarget for model::Hc595 {
+    fn take_bits(&mut self, _cx: &mut orbe_model::Cx, at: orbe_model::Time, data: &[u8], _chain: u8) {
+        model::Hc595::take_bits(self, at, data);
     }
 }
 

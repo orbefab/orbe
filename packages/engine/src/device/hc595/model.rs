@@ -72,6 +72,10 @@ pub struct Hc595 {
     /// Clears registers and output enable 1 ps after `WATCH_SUPPLY` falls when `input()`
     /// runs without an immediate `supply_released()` call.
     reset_due: Option<Time>,
+    /// Prototype. `QHp` as it showed before a record's bits, until `qh_due`, when it follows the
+    /// shift register again.
+    qh_out: Option<bool>,
+    qh_due: Option<Time>,
 }
 
 impl State for Hc595 {}
@@ -93,7 +97,30 @@ impl Hc595 {
             clear_due: None,
             oe_due: None,
             reset_due: None,
+            qh_out: None,
+            qh_due: None,
         }
+    }
+
+    /// Prototype. Shifts a record's bits in, most significant bit of each byte first, as the
+    /// `SRCLK` edges would. `QHp` follows `tpd` later. A part with `SRCLR` low or unpowered
+    /// takes nothing.
+    pub fn take_bits(&mut self, at: Time, data: &[u8]) {
+        let Some(prev) = self.prev else {
+            return;
+        };
+        if !prev[WATCH_SRCLR] {
+            return;
+        }
+        if self.qh_out.is_none() {
+            self.qh_out = Some(self.shift & (1 << QH) != 0);
+        }
+        for &byte in data {
+            for bit in (0..8).rev() {
+                self.shift = (self.shift << 1) | ((byte >> bit) & 1);
+            }
+        }
+        self.qh_due = Some(Self::later(at, SHIFT_PS));
     }
 
     fn due(&self) -> Option<Time> {
@@ -112,6 +139,9 @@ impl Hc595 {
             keep(time);
         }
         if let Some((time, _)) = self.oe_due {
+            keep(time);
+        }
+        if let Some(time) = self.qh_due {
             keep(time);
         }
         due
@@ -147,6 +177,11 @@ impl Device for Hc595 {
         {
             self.shift = (self.shift << 1) | u8::from(bit);
             self.shift_due = None;
+            self.qh_out = None;
+        }
+        if self.qh_due == Some(at) {
+            self.qh_out = None;
+            self.qh_due = None;
         }
         if let Some((time, bits)) = self.latch_due
             && time == at
@@ -178,7 +213,7 @@ impl Device for Hc595 {
                 };
             }
         }
-        drives[QHP] = if self.shift & (1 << QH) == 0 {
+        drives[QHP] = if !self.qh_out.unwrap_or(self.shift & (1 << QH) != 0) {
             Drive::Low
         } else {
             Drive::High

@@ -191,6 +191,13 @@ impl Bridge {
         self.timeline.hold_spi(&pins, tied);
     }
 
+    /// Prototype. Holds the port pins of outputs `clock` and `data` while the firmware toggles
+    /// them, and sends the bits each clock rise takes as records, as for a host that knows every
+    /// part on them is a shift register that takes records.
+    pub fn hold_bang(&mut self, clock: usize, data: usize) {
+        self.timeline.hold_bang(DIE[clock], DIE[data]);
+    }
+
     /// Puts every SPI master byte from the next one on its edges while `on`, as for a host that
     /// waits for a level on `SCK` or `MOSI`.
     pub fn spi_edges(&mut self, on: bool) {
@@ -209,11 +216,16 @@ impl Bridge {
                 .expect("a port pin selects")
         });
         let [sclk, mosi, miso] = Self::spi_outputs();
+        let output = |pin: u32| DIE.iter().position(|&p| p == pin).expect("a port pin");
+        let (sclk, mosi, miso, peripheral) = match burst.bang {
+            Some((clock, data)) => (output(clock), output(data), None, "GPIO"),
+            None => (sclk, mosi, Some(miso), "SPI"),
+        };
         let clock_hz = self.clock_hz * 8 / burst.byte_cycles.max(1);
         Sent {
             start: self.time(burst.start),
             end: self.time(burst.end),
-            peripheral: "SPI",
+            peripheral,
             pin: NAMES[cs.unwrap_or(sclk)],
             kind: SentKind::Spi {
                 spi: Spi {
@@ -231,7 +243,7 @@ impl Bridge {
                 pins: SpiPins {
                     cs,
                     sclk: Some(sclk),
-                    data: [Some(mosi), Some(miso), None, None],
+                    data: [Some(mosi), miso, None, None],
                 },
             },
         }
@@ -376,6 +388,9 @@ impl Mcu for Bridge {
     /// The SPI burst that ended at the last stop, as one record.
     fn take_sent(&mut self, mut sent: impl FnMut(Sent)) {
         if let Some(burst) = self.timeline.take_burst() {
+            sent(self.record(burst));
+        }
+        if let Some(burst) = self.timeline.take_bang_burst() {
             sent(self.record(burst));
         }
     }

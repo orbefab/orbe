@@ -55,6 +55,31 @@ pub struct SpiBurst {
     pub byte_cycles: u64,
     /// `CS` is no longer low from `end`. A burst no pin selected is never released.
     pub released: bool,
+    /// Prototype. The clock and data pins of a bit-banged burst, `None` for the SPI master's.
+    pub bang: Option<(u32, u32)>,
+}
+
+/// Prototype. A bit-banged bus whose clock and data pins the host holds at their last level
+/// while the core toggles them between high and low. Each clock rise takes the data pin's level
+/// as a bit, and the whole bytes up to a drive change on any other pin go as one burst.
+#[derive(Clone, Debug)]
+struct Bang {
+    pins: [u32; 2],
+    /// The core's levels on the clock and the data pin, as far as gathered.
+    level: [bool; 2],
+    /// The core's levels after the last report collected.
+    tail: [bool; 2],
+    /// Reports past what was gathered: cycle, clock or data, level, and whether the host took it
+    /// as a drive change.
+    queue: VecDeque<(u64, usize, bool, bool)>,
+    /// The bits of the burst under way, oldest first, and the cycle of its first clock rise.
+    bits: Vec<bool>,
+    start: u64,
+    last_rise: Option<u64>,
+    /// The shortest cycles between two clock rises in the burst.
+    period: u64,
+    /// The burst the last halt ended, until the host takes it.
+    ended: Option<SpiBurst>,
 }
 
 #[derive(Debug)]
@@ -87,6 +112,8 @@ pub struct Timeline {
     ended: Option<SpiBurst>,
     /// The bus has a target whose `CS` is tied, so a held byte no `CS` pin selected reaches it.
     tied: bool,
+    /// Prototype. The bit-banged bus the host holds.
+    bang: Option<Box<Bang>>,
 }
 
 clone_fields!(Timeline {
@@ -102,7 +129,8 @@ clone_fields!(Timeline {
     spi,
     burst,
     ended,
-    tied
+    tied,
+    bang
 });
 
 impl Timeline {
@@ -129,7 +157,29 @@ impl Timeline {
             burst: None,
             ended: None,
             tied: false,
+            bang: None,
         }
+    }
+
+    /// Prototype. Holds `clock` and `data` at their last levels while the core toggles them
+    /// between high and low, and sends what they carry as bursts, as [`Bang`] says.
+    pub fn hold_bang(&mut self, clock: u32, data: u32) {
+        self.bang = Some(Box::new(Bang {
+            pins: [clock, data],
+            level: [false; 2],
+            tail: [false; 2],
+            queue: VecDeque::new(),
+            bits: Vec::new(),
+            start: 0,
+            last_rise: None,
+            period: u64::MAX,
+            ended: None,
+        }));
+    }
+
+    /// Prototype. The bit-banged burst the last halt ended, once.
+    pub fn take_bang_burst(&mut self) -> Option<SpiBurst> {
+        self.bang.as_mut()?.ended.take()
     }
 
     /// Runs from where it reached and stops at the first oscillator cycle in `(reached, limit]`
@@ -310,6 +360,7 @@ impl Timeline {
             self.drives[pin as usize] = drive;
         }
         let idle = self.idle_end() == Some(at);
+        let had_due = due > 0;
         if (due > 0 || idle)
             && let Some(mut burst) = self.burst.take()
         {
@@ -319,6 +370,50 @@ impl Timeline {
                 .is_some_and(|cs| self.drives[cs as usize] != PinDrive::Low);
             self.ended = Some(burst);
         }
+        if let Some(bang) = &mut self.bang {
+            bang.ended = None;
+            if had_due && bang.bits.len() >= 8 {
+                let whole = bang.bits.len() / 8 * 8;
+                if whole != bang.bits.len() && std::env::var_os("ORBE_SHIFT_DEBUG").is_some() {
+                    eprintln!(
+                        "orbe-proto: a bit-banged burst ends with {} bits over a byte",
+                        bang.bits.len() - whole
+                    );
+                }
+                let data: Vec<u8> = bang.bits[..whole]
+                    .chunks(8)
+                    .map(|bits| bits.iter().fold(0u8, |byte, &bit| (byte << 1) | u8::from(bit)))
+                    .collect();
+                bang.bits.drain(..whole);
+                let period = if bang.period == u64::MAX { 16 } else { bang.period };
+                bang.ended = Some(SpiBurst {
+                    cs: None,
+                    data,
+                    start: bang.start,
+                    end: at,
+                    byte_cycles: period * 8,
+                    released: false,
+                    bang: Some((bang.pins[0], bang.pins[1])),
+                });
+                bang.period = u64::MAX;
+                bang.last_rise = None;
+                // The data pin shows where the core left it, as a pin with no clock edge.
+                let data_pin = bang.pins[1] as usize;
+                if matches!(self.drives[data_pin], PinDrive::High | PinDrive::Low) {
+                    self.drives[data_pin] = if bang.level[1] {
+                        PinDrive::High
+                    } else {
+                        PinDrive::Low
+                    };
+                }
+                let clock_pin = bang.pins[0] as usize;
+                let held = self.drives[clock_pin] == PinDrive::High;
+                if held != bang.level[0] && std::env::var_os("ORBE_SHIFT_DEBUG").is_some() {
+                    eprintln!("orbe-proto: a bit-banged clock idles away from its held level");
+                }
+            }
+        }
+        let bang_record = self.bang.as_ref().is_some_and(|bang| bang.ended.is_some());
         let due = self.holds.partition_point(|&(when, _)| when <= at);
         if let Some(&(_, held)) = self.holds[..due].last() {
             self.held = held;
@@ -330,13 +425,32 @@ impl Timeline {
             at,
             sample: self.sample == Some(at),
             refused: self.refused,
-            record: self.ended.is_some(),
+            record: self.ended.is_some() || bang_record,
         }
     }
 
     /// Adds each held byte whose `SPIF` is at or before `through` to the burst on its `CS`. A
     /// byte no `CS` selected reaches only a target whose `CS` is tied, and no target without one.
     fn gather(&mut self, through: u64) {
+        if let Some(bang) = &mut self.bang {
+            while let Some(&(at, which, level, real)) =
+                bang.queue.front().filter(|&&(at, ..)| at <= through)
+            {
+                bang.queue.pop_front();
+                let rise = which == 0 && level && !bang.level[0];
+                bang.level[which] = level;
+                if rise && !real {
+                    if bang.bits.is_empty() {
+                        bang.start = at;
+                    }
+                    if let Some(last) = bang.last_rise {
+                        bang.period = bang.period.min(at - last);
+                    }
+                    bang.last_rise = Some(at);
+                    bang.bits.push(bang.level[1]);
+                }
+            }
+        }
         while let Some(byte) = self.spi.front().filter(|byte| byte.end <= through) {
             let byte = *byte;
             self.spi.pop_front();
@@ -362,6 +476,7 @@ impl Timeline {
                         end: byte.end,
                         byte_cycles: cycles,
                         released: false,
+                        bang: None,
                     });
                 }
             }
@@ -417,6 +532,29 @@ impl Timeline {
         while let Some(report) = self.cpu.take_pin() {
             let at = self.cpu.oscillator_cycle_of(report.cycle).max(floor);
             assert!(at > self.reached, "a report after the cycle a host reached");
+            if let Some(bang) = &mut self.bang
+                && let Some(which) = bang.pins.iter().position(|&pin| pin == report.pin)
+            {
+                let host = self
+                    .pending
+                    .iter()
+                    .rev()
+                    .find(|&&(_, pin, _)| pin == report.pin)
+                    .map_or(self.drives[report.pin as usize], |&(_, _, drive)| drive);
+                let level = matches!(report.drive, PinDrive::High);
+                let level_drive = matches!(report.drive, PinDrive::High | PinDrive::Low);
+                let host_level = matches!(host, PinDrive::High | PinDrive::Low);
+                let captured = level_drive && host_level;
+                if captured {
+                    if bang.tail[which] != level {
+                        bang.tail[which] = level;
+                        bang.queue.push_back((at, which, level, false));
+                    }
+                    continue;
+                }
+                bang.tail[which] = level;
+                bang.queue.push_back((at, which, level, true));
+            }
             let last = self
                 .pending
                 .iter()

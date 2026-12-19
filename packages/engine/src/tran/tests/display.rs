@@ -183,6 +183,8 @@ fn bus(netlist: &Netlist) -> SpiTarget {
         cs: net(netlist, "cs"),
         sclk: net(netlist, "sclk"),
         pins: None,
+        framed: true,
+        chain: 0,
     }
 }
 

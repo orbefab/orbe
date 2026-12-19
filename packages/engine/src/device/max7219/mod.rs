@@ -70,7 +70,40 @@ impl<D: Device> Port<D> for Quiet {
     fn input(&mut self, _dev: &mut Hosting<D>, _env: Env<'_>, _at: Time, _levels: &[bool]) {}
 }
 
+impl crate::active::shift::ShiftTarget for model::Max7219 {
+    fn take_bits(&mut self, _cx: &mut orbe_model::Cx, at: Time, data: &[u8], chain: u8) {
+        model::Max7219::take_bits(self, at, data, chain);
+    }
+}
+
+/// Prototype. How many MAX7219s sit before `part` in a chain, each one's `DOUT` on the next
+/// one's `DIN`, or `None` past 7.
+pub(crate) fn chain_depth(netlist: &crate::netlist::Netlist, part: PartId) -> Option<u8> {
+    let parts: Vec<(PartId, [NetId; 7])> = netlist
+        .parts()
+        .filter_map(|(id, p)| match &p.model {
+            crate::netlist::Model::Chip(crate::netlist::Chip::Max7219(dev)) => Some((id, dev.pins)),
+            _ => None,
+        })
+        .collect();
+    let mut depth = 0u8;
+    let mut at = parts.iter().find(|(id, _)| *id == part)?.1;
+    while let Some((_, before)) = parts.iter().find(|(_, pins)| pins[DOUT] == at[DIN]) {
+        depth += 1;
+        if depth > 7 {
+            return None;
+        }
+        at = *before;
+    }
+    Some(depth)
+}
+
 pub(crate) fn chip(part: PartId, dev: &Max7219) -> Chip {
+    chip_in(part, dev, None)
+}
+
+/// The chip, taking SPI records when `chain` is its place in a chain and the prototype is on.
+pub(crate) fn chip_in(part: PartId, dev: &Max7219, chain: Option<u8>) -> Chip {
     let pins = dev.pins;
     let stage = |drop: &Value, resistance: &Value| Stage {
         drop: drop.si.get(),
@@ -142,6 +175,45 @@ pub(crate) fn chip(part: PartId, dev: &Max7219) -> Chip {
             offset: 0.0,
         },
     ];
+    let shift = chain.filter(|_| crate::active::shift_records());
+    let takes = match shift {
+        None => crate::active::Takes::default(),
+        Some(chain) => crate::active::Takes {
+            spi: Some(crate::active::SpiTarget {
+                cs: pins[LOAD],
+                sclk: pins[CLK],
+                pins: Some([LOAD, CLK, DIN, DIN, DIN, DIN]),
+                framed: false,
+                chain,
+            }),
+            levels: Some(crate::active::InputLevels {
+                vcc: pins[VCC],
+                gnd: pins[GND],
+                // Prototype: the sheet's VIL and VIH are volts over GND, which the levels take
+                // as shares of a 5 V supply.
+                low: low / 5.0,
+                high: high / 5.0,
+                rail_margin: dev
+                    .ratings
+                    .as_ref()
+                    .and_then(|r| r.rail_margin.as_ref())
+                    .map(|m| m.si.get()),
+                floor: crate::active::Floor::Watch(model::WATCH_SUPPLY),
+            }),
+            ..crate::active::Takes::default()
+        },
+    };
+    let core = match shift {
+        None => Core::Device(Box::new(Native::new(device(dev), Quiet, model::OUTPUTS))),
+        Some(chain) => Core::Device(Box::new(Native::new(
+            device(dev),
+            crate::active::shift::Shift {
+                data: pins[DIN],
+                chain,
+            },
+            model::OUTPUTS,
+        ))),
+    };
     Chip {
         part: Some(part),
         outputs: vec![dout_output, iset_output],
@@ -153,8 +225,8 @@ pub(crate) fn chip(part: PartId, dev: &Max7219) -> Chip {
         sends: false,
         supply: None,
         draw: dev.draw.as_ref().map(|_| (pins[VCC], pins[GND])),
-        takes: crate::active::Takes::default(),
-        core: Core::Device(Box::new(Native::new(device(dev), Quiet, model::OUTPUTS))),
+        takes,
+        core,
     }
 }
 

@@ -170,6 +170,8 @@ pub(crate) struct Routing {
     lines: Vec<Vec<NetId>>,
     /// Netlist parts that take `Spi` records, with package pin indices `[CS, SCLK, D0..D3]`.
     spi_targets: Vec<(PartId, [usize; 6])>,
+    /// Prototype. The SPI targets that shift whatever their `CS` reads.
+    unframed: Vec<PartId>,
     /// Netlist parts that take `Pulses` records, with their `Pulses` input package pin index.
     pulses_targets: Vec<(PartId, usize)>,
     /// What each netlist part that takes records reads on its record inputs.
@@ -197,6 +199,7 @@ impl Routing {
         }
         let (line_of, lines) = lines(&circuit.netlist, &fixed_rails);
         let mut spi_targets = Vec::new();
+        let mut unframed = Vec::new();
         let mut pulses_targets = Vec::new();
         let mut levels = Vec::new();
         let mut duty_targets = Vec::new();
@@ -209,6 +212,9 @@ impl Routing {
                 && let Some(pins) = target.pins
             {
                 spi_targets.push((part, pins));
+                if !target.framed {
+                    unframed.push(part);
+                }
             }
             if let Some(pin) = chip.takes.pulses_pin {
                 pulses_targets.push((part, pin));
@@ -235,6 +241,7 @@ impl Routing {
             line_of,
             lines,
             spi_targets,
+            unframed,
             pulses_targets,
             levels,
             duty_targets,
@@ -315,6 +322,7 @@ impl Routing {
             let cs = wired[target[0]];
             if self.line(wired[target[1]]) != self.line(sclk)
                 || nets.cs.is_some_and(|own| self.line(own) == self.line(cs))
+                || self.unframed.contains(&part)
             {
                 continue;
             }

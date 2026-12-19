@@ -95,6 +95,8 @@ pub(crate) fn chip(part: PartId, panel: &St77916) -> Chip {
                 cs: pins[CS],
                 sclk: pins[SCLK],
                 pins: Some([CS, SCLK, D0, D0 + 1, D0 + 2, D0 + 3]),
+                framed: true,
+                chain: 0,
             }),
             duty: Some(pins[BLK]),
             duty_pin: Some(BLK),
