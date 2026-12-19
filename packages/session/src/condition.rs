@@ -31,8 +31,10 @@ pub enum Condition {
     Digit(Ref, String),
     /// `serial contains "pressed"`.
     SerialContains(Needle),
-    /// `diagnostics contains "config_in_normal"`.
-    DiagnosticContains(Needle),
+    /// `serial not contains "error"`: no serial text so far contains it.
+    SerialLacks(Needle),
+    /// `warning rating.voltage @lcd.VCC`: that code fired on that pin, part or quantity.
+    Warning(String, Ref),
     /// `no diagnostics`.
     NoDiagnostics,
     /// `@board.wifi connected`, or `disconnected`.
@@ -41,6 +43,8 @@ pub enum Condition {
     WifiIp(Ref, String),
     /// `network contains "board joined home"`: a line of the network's log contains it.
     NetworkContains(Needle),
+    /// `network not contains "published"`: no line of the network's log contains it.
+    NetworkLacks(Needle),
     /// `network.http.count >= 2`.
     HttpCount(Op, u64),
     /// `network.http.last.body contains "temp"`.
@@ -325,16 +329,59 @@ fn digit_word(word: &str) -> bool {
 }
 
 impl Condition {
+    /// The ref it reads, when it reads one.
+    pub fn target(&self) -> Option<&Ref> {
+        match self {
+            Condition::State(r, _)
+            | Condition::Compare(r, ..)
+            | Condition::Color(r, _)
+            | Condition::Shows(r, _)
+            | Condition::Pixel(r, ..)
+            | Condition::TextContains(r, _)
+            | Condition::TextLine(r, ..)
+            | Condition::TextBlank(r)
+            | Condition::Digit(r, _)
+            | Condition::Wifi(r, _)
+            | Condition::WifiIp(r, _)
+            | Condition::Warning(_, r) => Some(r),
+            Condition::SerialContains(_)
+            | Condition::SerialLacks(_)
+            | Condition::NoDiagnostics
+            | Condition::NetworkContains(_)
+            | Condition::NetworkLacks(_)
+            | Condition::HttpCount(..)
+            | Condition::HttpBodyContains(_)
+            | Condition::Mqtt { .. } => None,
+        }
+    }
+
     /// Parses the words after `expect` or `step --until`.
     pub fn parse(words: &[String]) -> Result<Condition, String> {
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         match words.as_slice() {
             ["no", "diagnostics"] => Ok(Condition::NoDiagnostics),
-            ["diagnostics", "contains", text] => {
-                Ok(Condition::DiagnosticContains(Needle::parse(text)?))
+            ["diagnostics", "contains", ..] => Err(
+                "a warning is matched by its code and pin, not its text, such as `warning rating.voltage @lcd.VCC`".to_string(),
+            ),
+            ["warning", code, r] if r.starts_with('@') => {
+                if orbe_engine::diagnostic::Group::of(code).is_none() {
+                    return Err(format!(
+                        "`{code}` is not a warning code; a warning prints its code in brackets, such as `warning[rating.voltage]`"
+                    ));
+                }
+                Ok(Condition::Warning((*code).to_string(), Ref::parse(r)?))
             }
+            ["warning", ..] => Err(
+                "`warning` needs a code and a pin, part or quantity, such as `warning rating.voltage @lcd.VCC`".to_string(),
+            ),
             ["serial", "contains", text] => Ok(Condition::SerialContains(Needle::parse(text)?)),
+            ["serial", "not", "contains", text] => {
+                Ok(Condition::SerialLacks(Needle::parse(text)?))
+            }
             ["network", "contains", text] => Ok(Condition::NetworkContains(Needle::parse(text)?)),
+            ["network", "not", "contains", text] => {
+                Ok(Condition::NetworkLacks(Needle::parse(text)?))
+            }
             ["network.http.count", op, count] => {
                 let op = Op::parse(op)
                     .ok_or_else(|| format!("`{op}` is not a comparison; use <, <=, > or >="))?;
@@ -435,7 +482,7 @@ impl Condition {
             )),
             [] => Err("a condition is missing".to_string()),
             _ => Err(format!(
-                "`{}` is not a condition; write `@led1 lit`, `@led1.brightness > 2mA`, `@pixel rgb(255,0,0)`, `serial contains \"text\"` or `no diagnostics`",
+                "`{}` is not a condition; write `@led1 lit`, `@led1.brightness > 2mA`, `@pixel rgb(255,0,0)`, `serial contains \"text\"`, `warning rating.voltage @lcd.VCC` or `no diagnostics`",
                 words.join(" ")
             )),
         }
@@ -457,15 +504,19 @@ impl fmt::Display for Condition {
             Condition::TextBlank(r) => write!(f, "{r} blank"),
             Condition::Digit(r, digit) => write!(f, "{r} {digit}"),
             Condition::SerialContains(text) => write!(f, "serial contains {:?}", text.as_str()),
-            Condition::DiagnosticContains(text) => {
-                write!(f, "diagnostics contains {:?}", text.as_str())
+            Condition::SerialLacks(text) => {
+                write!(f, "serial not contains {:?}", text.as_str())
             }
+            Condition::Warning(code, r) => write!(f, "warning {code} {r}"),
             Condition::NoDiagnostics => f.write_str("no diagnostics"),
             Condition::Wifi(r, true) => write!(f, "{r} connected"),
             Condition::Wifi(r, false) => write!(f, "{r} disconnected"),
             Condition::WifiIp(r, ip) => write!(f, "{r} {ip}"),
             Condition::NetworkContains(text) => {
                 write!(f, "network contains {:?}", text.as_str())
+            }
+            Condition::NetworkLacks(text) => {
+                write!(f, "network not contains {:?}", text.as_str())
             }
             Condition::HttpCount(op, count) => {
                 write!(f, "network.http.count {} {count}", op.as_str())

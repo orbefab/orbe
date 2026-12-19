@@ -14,7 +14,16 @@
       "partitions": "build/bmp280.ino.partitions.bin",
     },
     "usb": { "type": "usb-cable-micro-b" }, // a USB cable from the host, its micro-B plug in `board.j2`
-    "mod": { "type": "gy-bmp280" },
+    "mod": {
+      "type": "gy-bmp280",
+      "accept": [
+        {
+          "warning": "chip.protocol",
+          "pin": "u",
+          "why": "The stock Adafruit_BMP280 example calls setSampling() after begin() has already started normal mode, so the BMP280 ignores that config write. The sketch keeps the example as it ships."
+        }
+      ]
+    },
   },
   "layout": {
     "bb": { "at": [0, 0, 0] },

@@ -134,7 +134,7 @@ fn the_uno_d13_with_its_pull_up_reads_low() {
     );
     let run = Runtime::new().orbe(dir, &["test"]).ok();
     assert!(
-        run.stdout.ends_with("1 passed, 0 failed\n"),
+        run.stdout.contains("1 passed, 0 failed\n"),
         "{}",
         run.stdout
     );

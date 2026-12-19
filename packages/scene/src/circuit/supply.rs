@@ -162,13 +162,14 @@ impl Circuit<'_> {
                 .find(|instance| instance.name == top_name)
                 .map(|instance| instance.name_span)
                 .expect("a chip sits in a scene part");
-            warnings.push(
+            warnings.push_about(
                 Code::NoSupply,
                 span,
                 format!(
                     "`{shown}` has no supply: no source reaches its {pins}, so it stays off and its firmware will not run"
                 ),
                 hint,
+                vec![format!("#{flat}")],
             );
         }
     }

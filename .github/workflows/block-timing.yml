@@ -1,0 +1,62 @@
+# Times every Block's tests and 2 s of its session on GitHub's ubuntu-24.04 runner, with the
+# release binary, and logs the runner's CPU. It runs only when started by hand, so a run on
+# each of several days shows how much the runner's speed moves. scripts/block-timing.sh does
+# the timing and says what each column holds. The table is in the step summary and in the
+# block-timing artifact.
+#
+#   gh workflow run block-timing.yml -R orbefab/orbe --ref <branch> [-f runs=3]
+name: block timing
+
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: Runs of each Block.
+        default: "3"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  NO_COLOR: "1"
+  DO_NOT_TRACK: "1"
+
+jobs:
+  time:
+    name: time every Block
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup
+        uses: ./.github/actions/setup
+        with:
+          rust: true
+          cache-save: "false"
+
+      - name: Build release orbe
+        run: cargo build -p orbe --release --locked
+
+      - name: Time every Block
+        env:
+          RUNS: ${{ inputs.runs }}
+        run: |
+          ORBE=target/release/orbe scripts/block-timing.sh --runs "$RUNS" --out block-timing.tsv
+          {
+            echo "### Block timing"
+            echo
+            grep '^#' block-timing.tsv | sed 's/^# /- /'
+            echo
+            grep -v '^#' block-timing.tsv | head -1 | tr '\t' '|' | sed 's/^/|/; s/$/|/'
+            echo "|---|---:|---|---:|---:|---:|"
+            grep -v '^#' block-timing.tsv | tail -n +2 | tr '\t' '|' | sed 's/^/|/; s/$/|/'
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the table
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: block-timing
+          path: block-timing.tsv

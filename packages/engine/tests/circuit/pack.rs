@@ -6,8 +6,9 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
+use orbe_engine::blob::Blobs;
 use orbe_engine::diagnostic::Severity;
-use orbe_engine::netlist::{self, Analysis};
+use orbe_engine::netlist::{self, Analysis, Netlist};
 use serde_json::{Value, json};
 
 /// The kinds of source a case may name.
@@ -20,6 +21,42 @@ fn pack() -> PathBuf {
 fn case(name: &str) -> Value {
     let path = pack().join(name).join("case.json");
     serde_json::from_slice(&fs::read(&path).unwrap()).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+/// The ESP32-S3 ROM the catalog commits, which a case that boots an app names beside it.
+const ROM: &str = "packages/scene/rom/esp32s3_rev0_rom.elf";
+
+/// A case's netlist, parsed with the blobs it names: each from the case's `blobs` folder, which
+/// `orbe-run run` reads beside the netlist, or the ROM. Each file in `blobs` is named by its
+/// SHA-256 and named by the netlist.
+fn parse(name: &str) -> Netlist {
+    let dir = pack().join(name);
+    let json = fs::read(dir.join("netlist.json")).unwrap();
+    let named = netlist::blob_names(&json);
+    let mut blobs = Blobs::new();
+    let folder = dir.join("blobs");
+    if folder.is_dir() {
+        for entry in fs::read_dir(&folder).unwrap() {
+            let entry = entry.unwrap();
+            let file = entry.file_name().into_string().unwrap();
+            let sha256 = blobs.add(fs::read(entry.path()).unwrap().into());
+            assert_eq!(
+                sha256.to_string(),
+                file,
+                "{name}: blobs/{file} is not its SHA-256"
+            );
+            assert!(
+                named.contains(&sha256),
+                "{name}: the netlist names no blob {file}"
+            );
+        }
+    }
+    let root = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+    let rom: std::sync::Arc<[u8]> = fs::read(root.join(ROM)).unwrap().into();
+    if named.contains(&Blobs::new().add(rom.clone())) {
+        blobs.add(rom);
+    }
+    netlist::parse_with(&json, &blobs).unwrap_or_else(|e| panic!("{name}: {e:?}"))
 }
 
 fn text<'a>(value: &'a Value, key: &str, name: &str) -> &'a str {
@@ -63,12 +100,15 @@ cases!(
     pwm_miller_60v_inductive,
     relay_coil_other_loop,
     relay_coil_shared_supply,
+    s3_max7219_shifter,
+    s3_sh1106_redraw,
     supply_peak_rated,
     supply_steps,
 );
 
 /// Every folder holds a transient netlist and a `case.json` that names its source, says what
-/// the case covers and lists the warnings it raises, and has a test above.
+/// the case covers and lists the warnings it raises, and has a test above. A netlist that names
+/// blobs has a `blobs` folder beside it.
 #[test]
 fn every_case_names_its_source() {
     let mut found = BTreeSet::new();
@@ -82,13 +122,12 @@ fn every_case_names_its_source() {
             .unwrap()
             .map(|f| f.unwrap().file_name().into_string().unwrap())
             .collect();
-        assert_eq!(
-            files,
-            BTreeSet::from(["case.json".to_owned(), "netlist.json".to_owned()]),
-            "{name}"
-        );
-        let bytes = fs::read(entry.path().join("netlist.json")).unwrap();
-        let netlist = netlist::parse(&bytes).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let mut want = BTreeSet::from(["case.json".to_owned(), "netlist.json".to_owned()]);
+        if entry.path().join("blobs").is_dir() {
+            want.insert("blobs".to_owned());
+        }
+        assert_eq!(files, want, "{name}");
+        let netlist = parse(&name);
         assert!(
             matches!(netlist.analysis(), Analysis::Transient(_)),
             "{name} is not a transient"
@@ -111,8 +150,7 @@ fn every_case_names_its_source() {
 /// The case runs to its end on full physics and raises the warnings its `case.json` lists, by
 /// kind, part and pin, in order. `ORBE_BLESS=1` writes what it raised into `case.json`.
 fn runs_as_recorded(name: &str) {
-    let bytes = fs::read(pack().join(name).join("netlist.json")).unwrap();
-    let netlist = netlist::parse(&bytes).unwrap();
+    let netlist = parse(name);
     let Analysis::Transient(transient) = netlist.analysis() else {
         panic!("{name} is not a transient");
     };

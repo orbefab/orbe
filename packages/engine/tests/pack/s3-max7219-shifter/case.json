@@ -1,0 +1,15 @@
+{
+  "covers": "An ESP32-S3-DevKitC-1 drives a 4-in-1 MAX7219 LED matrix module at 5 V through a BSS138 level shifter, by software SPI on GPIO11, GPIO12 and GPIO10. The sketch sets the scan limit, leaves shutdown and draws four rows on each of the four chips. Every data, clock and load edge crosses the shifter, whose 5 V side rises through its 10 kohm pull-up, and each chip's rows differ, so a word that lands on the wrong chip of the chain shows on the glass.",
+  "source": {
+    "kind": "real_build",
+    "says": "A build tried in orbe, a DevKitC-1 showing text on a 4-in-1 MAX7219 module through a BSS138 level shifter, since the 3.3 V pins alone sit under the MAX7219's 3.5 V input high. Its scene's wiring, with its Wi-Fi and text cut to one drawing by the sketch packages/engine/tests/firmware/esp32s3/arduino/stock/shiftmatrix, and the run cut to 10 ms, just after the sketch prints drawn."
+  },
+  "warnings": [
+    {
+      "code": "rating.supply_low",
+      "refs": [
+        "#board__led.pin.VCC"
+      ]
+    }
+  ]
+}

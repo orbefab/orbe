@@ -33,7 +33,7 @@ mod view;
 
 pub(crate) use layout::LayoutFail;
 pub use layout::{Layout, LayoutJoint, LayoutKeepout, LayoutMount, LayoutPart};
-pub use map::{Amount, EnginePart, MapParam, MapPart, Reading, RefMap};
+pub use map::{Amount, EnginePart, MapAccept, MapParam, MapPart, Reading, RefMap};
 pub use mount::Pose;
 pub use view::{
     Controls, Full, Instance, Joint, JointBy, Model, MountedOn, PartData, PinWhy, Placement, Press,
@@ -165,6 +165,10 @@ struct Circuit<'p> {
     past_firmware: bool,
     /// The engine parts left out because their firmware is missing, by flat name.
     without_firmware: BTreeSet<String>,
+    /// Each pin's net as the parts' own labels and wires join it, by its root pin, before a
+    /// plug, a mate, a mount or a scene wire joins it to anything else. An `accept` entry on a
+    /// pin covers that net, never what the scene wires to it.
+    joined_inside: Vec<usize>,
 }
 
 /// What [`Circuit::args`] gives an instance, field by field of [`Inst`].
@@ -272,6 +276,9 @@ pub struct Netlist {
     pub made_up: Vec<MadeUp>,
     /// Each leg the scene seats in a board's hole, for the build sheet.
     pub(crate) seats: Vec<Seat>,
+    /// Each file the reader read, the scene first, by its path from the project folder,
+    /// with its text.
+    pub sources: Vec<(String, String)>,
 }
 
 /// One leg in one hole of a board, such as a breadboard's.
@@ -295,8 +302,18 @@ pub struct MadeUp {
 }
 
 impl Netlist {
-    /// Nets `net.floating` warns about: no DC path to ground, except a board net lint leaves
-    /// quiet, such as an open AREF with nothing wired to it.
+    /// The `accept` entry that covers `warning`, one the reader gives before a run: an entry
+    /// with its code that names one of the refs it is about.
+    pub fn accept_of(&self, warning: &crate::Diagnostic) -> Option<&map::MapAccept> {
+        self.refs.accepts.iter().find(|accept| {
+            accept.warning == warning.code.as_str()
+                && warning.refs.iter().any(|r| accept.refs.contains(r))
+        })
+    }
+
+    /// Nets `net.floating` warns about: no DC path to ground, except a net a part's design
+    /// leaves open, such as an open AREF with nothing wired to it, which the netlist's `open`
+    /// lists.
     pub fn floating(&self) -> BTreeSet<String> {
         let engine = orbe_engine::netlist::parse_with(self.json.as_bytes(), &self.blobs)
             .expect("a netlist the reader wrote parses");
@@ -305,10 +322,7 @@ impl Netlist {
             .filter_map(|found| match found {
                 orbe_engine::diagnostic::Diagnostic::NetFloating {
                     net: orbe_engine::name::Ref::Net(name),
-                } => {
-                    let name = name.as_str().to_string();
-                    (!self.refs.quiet_floating.contains(&name)).then_some(name)
-                }
+                } => Some(name.as_str().to_string()),
                 _ => None,
             })
             .collect()
@@ -356,8 +370,9 @@ pub(crate) fn compile(
         if supply {
             circuit.check_supply(&nets, &engine, warnings);
         }
+        circuit.judged_lint(&nets, &engine, warnings);
         if let Some(lint) = lint {
-            circuit.lint(&nets, &netlist, &engine, lint);
+            circuit.lint(&nets, &engine, lint);
         }
     }
     Some(netlist)
@@ -506,6 +521,7 @@ impl<'p> Circuit<'p> {
             blobs: Blobs::new(),
             past_firmware: false,
             without_firmware: BTreeSet::new(),
+            joined_inside: Vec::new(),
         }
     }
 
@@ -909,6 +925,7 @@ impl<'p> Circuit<'p> {
                 }
             }
         }
+        self.joined_inside = (0..self.pins.len()).map(|key| self.find(key)).collect();
     }
 
     /// The holes of the strip `key` sits in, when `key` is a hole of a board.
@@ -1578,6 +1595,10 @@ impl<'p> Circuit<'p> {
             "ground": ground_name,
             "nets": names,
         });
+        let open = self.quiet_floating(nets);
+        if !open.is_empty() {
+            head["open"] = json!(open);
+        }
         if let Some(world) = world(scene, parts.iter().map(|part| &part.fields)) {
             head["world"] = world;
         }
@@ -1590,15 +1611,15 @@ impl<'p> Circuit<'p> {
         let clean = self.out.is_empty();
         let mut left_out: BTreeMap<usize, Reported> = BTreeMap::new();
         let mut read_alone = false;
-        let text = loop {
+        let (text, engine) = loop {
             let kept: Vec<usize> = (0..parts.len())
                 .filter(|i| !left_out.contains_key(i))
                 .collect();
             let fields: Vec<&Value> = kept.iter().map(|&i| &parts[i].fields).collect();
             let text = head.text(&fields, true);
-            let Err(diagnostics) = orbe_engine::netlist::parse_with(text.as_bytes(), &self.blobs)
-            else {
-                break text;
+            let diagnostics = match orbe_engine::netlist::parse_with(text.as_bytes(), &self.blobs) {
+                Ok(engine) => break (text, Some(engine)),
+                Err(diagnostics) => diagnostics,
             };
             // Kept only while no part is refused, so it is not held while each part is read
             // again on its own.
@@ -1658,10 +1679,18 @@ impl<'p> Circuit<'p> {
                 self.engine_finding(diagnostic, &value, origin.map(|i| &parts[i]), quiet);
             }
             if let (false, Some(text)) = (refused, text) {
-                break text;
+                break (text, None);
             }
         };
-        let quiet_warnings = self.quiet_warnings();
+        // A netlist the engine refused has findings already, and no ratings to read.
+        let rated = engine.map(|engine| {
+            let mut rated = map::Rated::new();
+            for (code, quantity) in orbe_engine::rated_quantities(&engine) {
+                rated.entry(quantity.to_string()).or_default().push(code);
+            }
+            rated
+        });
+        let accepts = self.accepts(nets, rated.as_ref());
         let only_firmware = self.past_firmware && self.out.only(Code::FirmwareMissing);
         if (!self.out.is_empty() && !only_firmware) || ground.is_none() {
             return None;
@@ -1681,8 +1710,7 @@ impl<'p> Circuit<'p> {
             })
             .collect();
         let mut refs = self.map(nets);
-        refs.quiet_floating = self.quiet_floating(nets);
-        refs.quiet_warnings = quiet_warnings;
+        refs.accepts = accepts;
         refs.network = scene.network.as_ref().map(crate::network::Network::map);
         Some(Netlist {
             json: text,
@@ -1695,6 +1723,13 @@ impl<'p> Circuit<'p> {
             warnings: Vec::new(),
             made_up,
             seats,
+            sources: self
+                .project
+                .sources
+                .files()
+                .iter()
+                .map(|file| (file.display.clone(), file.text.clone()))
+                .collect(),
         })
     }
 
