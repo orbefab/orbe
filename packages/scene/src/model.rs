@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
-use orbe_engine::diagnostic::Group;
+use orbe_engine::diagnostic::{Group, Subject};
 use orbe_engine::netlist::{MIN_GAP_PS, engine_kinds};
 use orbe_engine::world::Quantity;
 
@@ -2424,11 +2424,8 @@ fn decode_accept(node: &Node, scene: bool, out: &mut Findings) -> Vec<Accept> {
             );
             continue;
         }
-        let accepted = |group| matches!(group, Group::BuildProblem | Group::Margin);
         match Group::of(code) {
-            Some(group)
-                if accepted(group)
-                    && (!code.starts_with("scene.") || code == "scene.no_supply") => {}
+            Some(_) if Subject::of(code).is_some() => {}
             Some(Group::OrbeLimit) => {
                 out.push(
                     Code::Syntax,
@@ -2451,9 +2448,7 @@ fn decode_accept(node: &Node, scene: bool, out: &mut Findings) -> Vec<Accept> {
             None => {
                 let codes: Vec<&str> = orbe_engine::diagnostic::GROUPS
                     .iter()
-                    .filter(|(c, g)| {
-                        accepted(*g) && (!c.starts_with("scene.") || *c == "scene.no_supply")
-                    })
+                    .filter(|(c, _)| Subject::of(c).is_some())
                     .map(|(c, _)| *c)
                     .collect();
                 let hint = format!(

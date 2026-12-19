@@ -140,6 +140,9 @@ struct Open {
     /// Each screen channel's last glass, by what it was drawn from, so a sample draws a glass
     /// only when that moves.
     glass: frame::Drawn,
+    /// The warnings the reader gave before the run that a test judges, such as
+    /// `scene.shorted`, from [`read_warnings`].
+    judged: Vec<Diagnostic>,
 }
 
 /// Each touch controller's finger, by engine part.
@@ -308,6 +311,7 @@ impl Live {
         let warnings = found
             .iter()
             .map(|d| open.diagnostic(d))
+            .chain(open.judged.iter().cloned())
             .filter(|d| !d.notice())
             .map(|mut d| {
                 if expected
@@ -435,7 +439,8 @@ impl Live {
                 .json
                 .replacen(&at(orbe_scene::STOP_PS), &at(stop), 1);
         }
-        let open = Open::new(
+        let judged = read_warnings(&netlist);
+        let mut open = Open::new(
             &netlist.json,
             &netlist.blobs,
             netlist.refs,
@@ -443,6 +448,7 @@ impl Live {
             shown.clone(),
             self.files.clone(),
         )?;
+        open.judged = judged;
         let data = Data::Opened {
             scene: shown,
             parts: open.refs.top.clone(),
@@ -807,6 +813,7 @@ impl Open {
             network,
             network_names,
             glass: frame::Drawn::default(),
+            judged: Vec::new(),
         };
         open.fingers = open
             .refs
@@ -981,16 +988,8 @@ impl Open {
     fn diagnostic(&self, d: &EngineDiagnostic) -> Diagnostic {
         let names = &self.pin_names;
         let mut diagnostic = Diagnostic::named(d, &|r| scene_name(names, r));
-        if let Some(accept) = self.accept_of(d, &diagnostic) {
-            let mut by = serde_json::json!({
-                "by": if accept.part.is_some() { "part" } else { "scene" },
-                "name": accept.name,
-                "why": accept.why,
-            });
-            if let Some(part) = &accept.part {
-                by["part"] = part.clone().into();
-            }
-            diagnostic.json["accepted"] = by;
+        if let Some(accept) = self.accept_of(d) {
+            diagnostic.json["accepted"] = accepted_by(accept);
         }
         if radio_without_network(&self.refs, d)
             && let Some(message) = diagnostic.json["message"].as_str()
@@ -1005,18 +1004,18 @@ impl Open {
         diagnostic
     }
 
-    /// The `accept` entry that covers `d`: one with its code and one of its refs, whose
-    /// `up_to`, when it has one, bounds the peak. A notice of a warning to come is covered
-    /// as the warning would be.
-    fn accept_of(&self, d: &EngineDiagnostic, named: &Diagnostic) -> Option<&MapAccept> {
-        let refs: Vec<String> = d.refs().iter().map(ToString::to_string).collect();
+    /// The `accept` entry that covers `d`: one with its code that names what `d` is about, its
+    /// pin, part, net or quantity, and whose `up_to`, when it has one, bounds its reading. A
+    /// network warning that names no station's chip is the scene's network's, so any entry with
+    /// its code covers it. A notice of a warning to come is covered as the warning would be.
+    fn accept_of(&self, d: &EngineDiagnostic) -> Option<&MapAccept> {
+        let subjects: Vec<String> = d.subjects().iter().map(ToString::to_string).collect();
+        let network = d.code().starts_with("network.") && d.refs().is_empty();
         self.refs.accepts.iter().find(|accept| {
             accept.warning == d.code()
-                && refs.iter().any(|r| accept.refs.contains(r))
+                && (network || subjects.iter().any(|r| accept.refs.contains(r)))
                 && accept.up_to.as_ref().is_none_or(|(most, _)| {
-                    named.json["data"]["peak"]
-                        .as_f64()
-                        .is_some_and(|peak| peak.abs() <= *most)
+                    d.bounded().is_some_and(|reading| reading.abs() <= *most)
                 })
         })
     }
@@ -2058,6 +2057,63 @@ impl Open {
 
 /// An engine ref by its scene name: a pin as [`pin_names`] names it, or as its scene part's
 /// path and the pin, a net by its scene name, and a quantity after its part's path.
+/// Who accepted a warning and why, as a diagnostic's `accepted` holds it.
+fn accepted_by(accept: &MapAccept) -> serde_json::Value {
+    let mut by = serde_json::json!({
+        "by": if accept.part.is_some() { "part" } else { "scene" },
+        "name": accept.name,
+        "why": accept.why,
+    });
+    if let Some(part) = &accept.part {
+        by["part"] = part.clone().into();
+    }
+    by
+}
+
+/// The warnings the reader gives before a run that a test judges, a build problem or an orbe
+/// limit such as `scene.shorted` or `scene.no_model`, as a session shows a warning, each marked
+/// `accepted` when an `accept` entry covers it. `scene.no_supply` is left out, since the engine
+/// raises it too.
+fn read_warnings(netlist: &orbe_scene::Netlist) -> Vec<Diagnostic> {
+    use orbe_engine::diagnostic::Group;
+    netlist
+        .warnings
+        .iter()
+        .filter(|w| {
+            let code = w.code.as_str();
+            code != "scene.no_supply"
+                && matches!(
+                    Group::of(code),
+                    Some(Group::BuildProblem | Group::OrbeLimit)
+                )
+        })
+        .map(|w| {
+            let mut refs: Vec<String> = w
+                .refs
+                .iter()
+                .map(|r| r.trim_start_matches('#').replace("__", "."))
+                .collect();
+            refs.dedup();
+            let mut json = serde_json::json!({
+                "code": w.code.as_str(),
+                "severity": "warning",
+                "message": w.message,
+                "refs": refs,
+                "t_ms": null,
+                "data": {},
+            });
+            if let Some(accept) = netlist.accept_of(w) {
+                json["accepted"] = accepted_by(accept);
+            }
+            Diagnostic {
+                code: w.code.as_str().to_string(),
+                json,
+                source: w.refs.join(" "),
+            }
+        })
+        .collect()
+}
+
 fn scene_name(names: &BTreeMap<String, String>, r: &EngineRef) -> String {
     if let Some(scene) = names.get(&r.to_string()) {
         return scene.clone();

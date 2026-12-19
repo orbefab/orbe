@@ -34,7 +34,9 @@ Each code has a group. It says who can act on the finding, and so how a test and
 | `input` | The netlist is not one this engine runs. | The run never starts. |
 | `lint` | A layout rule of the scene reader's that only `orbe lint` reports. | No verdict reads it. |
 
-The table at the end of the page gives every code's group, the scene reader's lint codes included.
+The table at the end of the page gives every code's group, the scene reader's lint codes included. The reader's `scene.shorted` and `scene.led_no_resistor` are build problems and `scene.no_model` an orbe limit, so `orbe check` and every test report them as well as `orbe lint`.
+
+An `accept` entry covers a warning by what the warning is about, its first ref of one kind. That is a pin for `rating.voltage`, `rating.supply_low`, `regulator.current_limit`, `chip.floating_input` and `chip.link_levels`, a quantity for `rating.current` and `rating.power`, and a net for `net.floating`. Every other build problem and margin code is about a part, and a network warning that names no station is about the scene's network. `Subject::of` in [diagnostic.rs](../../packages/engine/src/diagnostic.rs) holds the list. `net.short` refuses the netlist before a run, so nothing accepts it. `up_to` bounds a rating's peak, or the current a regulator gives at its limit.
 
 ## Codes
 

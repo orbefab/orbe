@@ -472,6 +472,30 @@ fn every_code_has_one_group() {
     }
 }
 
+/// Each warning an `accept` may name has a subject, and every sample of it carries a ref of
+/// that kind, so an entry that names one covers it. A network warning may name no station.
+#[test]
+fn every_acceptable_code_names_its_subject() {
+    use orbe_engine::diagnostic::{GROUPS, Group, Subject};
+    for (code, group) in GROUPS {
+        let acceptable =
+            matches!(group, Group::BuildProblem | Group::Margin) && *code != "net.short";
+        assert_eq!(Subject::of(code).is_some(), acceptable, "{code}");
+    }
+    let found: Vec<Diagnostic> = samples().into_iter().chain(other_samples()).collect();
+    for diagnostic in &found {
+        if Subject::of(diagnostic.code()).is_none() || diagnostic.code().starts_with("network.") {
+            continue;
+        }
+        assert!(
+            !diagnostic.subjects().is_empty(),
+            "{} carries no ref of its subject: {:?}",
+            diagnostic.code(),
+            diagnostic.refs()
+        );
+    }
+}
+
 #[test]
 fn codes_are_unique_and_match_the_grammar() {
     let found = samples();

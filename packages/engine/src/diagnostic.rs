@@ -143,6 +143,68 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("scene.moving_wire", Group::Lint),
 ];
 
+/// What an `accept` entry names to cover a warning: the ref the warning is about, which is its
+/// first ref of that kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Subject {
+    /// A pin, such as `rating.voltage` on `#u1.pin.VCC`.
+    Pin,
+    /// A part, such as `chip.protocol` on `#u1`.
+    Part,
+    /// A net, such as `net.floating` on `#net.A6`.
+    Net,
+    /// A quantity, such as `rating.current` on `#led1.i`.
+    Quantity,
+}
+
+impl Subject {
+    /// The subject of `code`, for each warning an `accept` may name: a build problem or a
+    /// margin warning a run raises. `None` for any other code, such as an orbe limit or
+    /// `net.short`, an error that refuses the netlist before anything runs.
+    pub fn of(code: &str) -> Option<Subject> {
+        Some(match code {
+            "net.floating" => Subject::Net,
+            "chip.link_levels"
+            | "chip.floating_input"
+            | "rating.voltage"
+            | "rating.supply_low"
+            | "regulator.current_limit" => Subject::Pin,
+            "rating.current" | "rating.power" => Subject::Quantity,
+            "scene.no_supply"
+            | "chip.unsettled"
+            | "chip.supply_cycling"
+            | "chip.protocol"
+            | "chip.input_level"
+            | "chip.link_miswired"
+            | "chip.halted"
+            | "chip.watchdog"
+            | "chip.restart"
+            | "chip.stack_overflow"
+            | "chip.fault_restart"
+            | "chip.power_on_restart"
+            | "rating.temperature"
+            | "network.http"
+            | "network.tls"
+            | "network.dns"
+            | "network.join"
+            | "network.unreachable"
+            | "scene.shorted"
+            | "scene.led_no_resistor" => Subject::Part,
+            _ => return None,
+        })
+    }
+
+    fn holds(self, r: &Ref) -> bool {
+        matches!(
+            (self, r),
+            (Subject::Pin, Ref::Pin(..))
+                | (Subject::Part, Ref::Part(_))
+                | (Subject::Net, Ref::Net(_))
+                | (Subject::Quantity, Ref::Quantity(..))
+        )
+    }
+}
+
 /// Which numeric rule a netlist value broke. It serializes as its snake_case name alone, so
 /// [`ValueRule::Range`] is `"range"` whatever its bounds.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -3123,6 +3185,33 @@ impl Diagnostic {
             Diagnostic::NetworkDns { part, .. }
             | Diagnostic::NetworkJoin { part, .. }
             | Diagnostic::NetworkUnreachable { part, .. } => part.iter().cloned().collect(),
+        }
+    }
+
+    /// The refs an `accept` entry of its code must name one of to cover it: every chip of
+    /// `chip.unsettled`, or else its first ref of its code's [`Subject`]. Empty for a code no
+    /// entry may name, and for a network warning with no station's chip.
+    pub fn subjects(&self) -> Vec<Ref> {
+        let Some(subject) = Subject::of(self.code()) else {
+            return Vec::new();
+        };
+        let mut refs = self.refs().into_iter().filter(|r| subject.holds(r));
+        match self {
+            Diagnostic::ChipUnsettled { .. } => refs.collect(),
+            _ => refs.next().into_iter().collect(),
+        }
+    }
+
+    /// The reading an `accept` entry's `up_to` bounds: the peak of a rating past its limit, or
+    /// the current a regulator held at its limit gives. `None` for any other code.
+    pub fn bounded(&self) -> Option<f64> {
+        match self {
+            Diagnostic::RatingCurrent(excursion) | Diagnostic::RatingPower(excursion) => {
+                Some(excursion.peak)
+            }
+            Diagnostic::RatingVoltage(excursion) => Some(excursion.peak),
+            Diagnostic::RegulatorCurrentLimit(excursion) => Some(excursion.current),
+            _ => None,
         }
     }
 

@@ -1263,6 +1263,12 @@ fn no_color(r: &crate::target::Ref) -> Error {
 /// Whether `d` names `name` or a part inside it, by the scene names its refs show, such as
 /// `lcd.VCC` or `bat.cell.i`. A pin inside a board shows as each board pin on its net.
 pub(crate) fn on_name(d: &Diagnostic, name: &str) -> bool {
+    // A network warning that names no station's chip is the scene's network's, so any name
+    // the test gives finds it.
+    let refs = d.json["refs"].as_array();
+    if d.code.starts_with("network.") && refs.is_none_or(Vec::is_empty) {
+        return true;
+    }
     let under = format!("{name}.");
     d.json["refs"]
         .as_array()

@@ -73,7 +73,7 @@ impl Report {
                 .as_ref()
                 .is_some_and(|e| e.code == Code::Faulted || e.code == Code::Stopped)
         });
-        let mut shown: Vec<(&str, String)> = Vec::new();
+        let mut shown: Vec<(&str, String, &str)> = Vec::new();
         let mut out = Vec::new();
         for d in self.seen.iter().flat_map(|seen| &seen.warnings) {
             if crate::verdict::kind(d) != crate::verdict::Kind::Problem
@@ -81,7 +81,11 @@ impl Report {
             {
                 continue;
             }
-            let key = (d.code.as_str(), d.json["refs"].to_string());
+            let key = (
+                d.code.as_str(),
+                d.json["refs"].to_string(),
+                d.source.as_str(),
+            );
             if !shown.contains(&key) {
                 shown.push(key);
                 out.push(d);

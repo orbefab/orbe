@@ -225,3 +225,165 @@ fn a_scene_accept_is_refused_when_it_names_nothing_it_can_accept() {
         "{messages:#?}"
     );
 }
+
+#[path = "common/mod.rs"]
+mod common;
+
+/// A Nano with a USB cable and a 7 V barrel jack, with `extra` parts, the jack's center on
+/// `feed`, `accept` on the Nano and `wires` added.
+fn nano_scene(feed: &str, accept: &str, extra: &str, wires: &str) -> tempfile::TempDir {
+    let dir = common::project("nano-button");
+    let accept = match accept {
+        "" => String::new(),
+        entries => format!(r#", "accept": {entries}"#),
+    };
+    fs::write(
+        dir.path().join("scene.jsonc"),
+        format!(
+            r#"{{
+  "format": 4,
+  "parts": {{
+    "nano": {{ "type": "nano-board", "firmware": "build/button.ino.hex"{accept} }},
+    "usb": {{ "type": "usb-cable-mini-b" }},
+    "jack": {{ "type": "barrel-jack-dc21", "voltage": 7 }},
+    {extra}
+  }},
+  "layout": {{ "nano": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "nano.usb" }} }},
+  "wires": [["jack.center", "{feed}"], ["jack.sleeve", "nano.GND"]{wires}]
+}}"#
+        ),
+    )
+    .unwrap();
+    dir
+}
+
+fn read_in(dir: &tempfile::TempDir) -> Result<orbe_scene::Netlist, Vec<Diagnostic>> {
+    orbe_scene::read(&Files::disk(), &dir.path().join("scene.jsonc"))
+}
+
+fn refs_of(dir: &tempfile::TempDir) -> Vec<String> {
+    let netlist = read_in(dir).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    assert_eq!(netlist.refs.accepts.len(), 1, "{:#?}", netlist.refs.accepts);
+    netlist.refs.accepts[0].refs.iter().cloned().collect()
+}
+
+fn refused_in(dir: &tempfile::TempDir) -> Vec<String> {
+    match read_in(dir) {
+        Ok(netlist) => panic!("the accept was not refused: {:#?}", netlist.refs.accepts),
+        Err(errors) => errors.iter().map(|e| e.message.clone()).collect(),
+    }
+}
+
+/// An entry on a child's pin covers that child's engine pins alone, never another chip the
+/// board joins to the same rail.
+#[test]
+fn a_pin_accept_inside_a_board_covers_that_child_alone() {
+    let dir = nano_scene(
+        "nano.5V",
+        r#"[{ "warning": "rating.voltage", "pin": "usb_serial.VCC", "why": "Only the CH340G." }]"#,
+        "",
+        "",
+    );
+    let refs = refs_of(&dir);
+    assert!(!refs.is_empty());
+    assert!(
+        refs.iter().all(|r| r.starts_with("#nano__usb_serial")),
+        "{refs:#?}"
+    );
+}
+
+/// An entry on a board pin covers the engine pins the board joins to it, never a pin the
+/// scene wires to it.
+#[test]
+fn a_pin_accept_never_reaches_a_pin_the_scene_wires_to_it() {
+    let dir = nano_scene(
+        "nano.D2",
+        r#"[{ "warning": "rating.voltage", "pin": "D2", "why": "Only D2." }]"#,
+        "",
+        r#", ["nano.D2", "nano.D3"]"#,
+    );
+    assert_eq!(refs_of(&dir), ["#nano__mcu.pin.PD2"]);
+}
+
+/// A quantity of one entry of a multi-entry model, by the entry's name or by the quantity
+/// alone, covers that entry's quantity.
+#[test]
+fn a_quantity_accept_names_an_entry_of_a_model() {
+    for pin in ["usb_serial.rail.iout", "usb_serial.iout"] {
+        let dir = nano_scene(
+            "nano.VIN",
+            &format!(r#"[{{ "warning": "rating.current", "pin": "{pin}", "why": "x" }}]"#),
+            "",
+            "",
+        );
+        let refs = refs_of(&dir);
+        assert!(
+            refs.contains(&"#nano__usb_serial__rail.iout".to_string()),
+            "{pin}: {refs:#?}"
+        );
+    }
+}
+
+/// `net.floating` names the pin's net, and a part's warning names the part behind a pin of
+/// a leaf part.
+#[test]
+fn a_net_or_a_leaf_part_is_named_by_its_pin() {
+    let dir = nano_scene(
+        "nano.VIN",
+        "",
+        r#""r_float": { "type": "resistor-axial", "resistance": "10k", "accept": [{ "warning": "net.floating", "pin": "a", "why": "x" }] },"#,
+        "",
+    );
+    let netlist = read_in(&dir).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let refs: Vec<&String> = netlist.refs.accepts[0].refs.iter().collect();
+    assert_eq!(refs.len(), 1, "{refs:#?}");
+    assert!(refs[0].starts_with("#net."), "{refs:#?}");
+
+    let dir = nano_scene(
+        "nano.VIN",
+        "",
+        r#""u1": { "type": "atmega328p-dip28", "firmware": "build/button.ino.hex", "accept": [{ "warning": "scene.no_supply", "pin": "VCC", "why": "x" }] },"#,
+        "",
+    );
+    let netlist = read_in(&dir).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let refs: Vec<&String> = netlist.refs.accepts[0].refs.iter().collect();
+    assert_eq!(refs, ["#u1"]);
+    let warning = netlist
+        .warnings
+        .iter()
+        .find(|w| w.code.as_str() == "scene.no_supply")
+        .expect("u1 has no supply");
+    assert!(netlist.accept_of(warning).is_some(), "{warning:#?}");
+}
+
+/// A warning and a name it can never be about are refused, as is a code that refuses the
+/// netlist before a run.
+#[test]
+fn an_accept_that_can_never_match_is_refused() {
+    let cases = [
+        (
+            r#"{ "warning": "rating.voltage", "pin": "usb_serial", "why": "x" }"#,
+            "is about a pin",
+        ),
+        (
+            r#"{ "warning": "rating.current", "pin": "5V", "why": "x" }"#,
+            "is about a quantity",
+        ),
+        (
+            r#"{ "warning": "chip.protocol", "pin": "usb_serial.iout", "why": "x" }"#,
+            "no pin `iout`",
+        ),
+        (
+            r#"{ "warning": "net.short", "pin": "5V", "why": "x" }"#,
+            "not a warning a run raises",
+        ),
+    ];
+    for (entry, says) in cases {
+        let dir = nano_scene("nano.VIN", &format!("[{entry}]"), "", "");
+        let messages = refused_in(&dir);
+        assert!(
+            messages.iter().any(|m| m.contains(says)),
+            "{entry}: {messages:#?}"
+        );
+    }
+}

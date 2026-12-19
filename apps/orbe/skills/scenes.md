@@ -103,7 +103,7 @@ breadboard.jsonc: ok, 7 scene parts, expanding to 23 engine parts, 36 nets, grou
 
 `orbe part <id>` prints each rating and whether it is a peak or a filtered mean or RMS, and `orbe part <id> --sources` adds what each rests on. A peak warns on any sample over it. A sustained rating warns when its RMS or mean filter passes it. A load switched on far over a sustained rating is listed at once as over now, with how long it may hold. Over now uses a 2 ms average, so a PWM load under the rating on average stays quiet. `--json` marks it `data.now`. A lasting warning ends with how long it lasted. `expect no diagnostics` fails on any of them.
 
-An LED wired to a pin with no series resistor draws far past its rating and pulls the pin's level down. `orbe lint` warns `scene.led_no_resistor` first.
+An LED wired to a pin with no series resistor draws far past its rating and pulls the pin's level down. `orbe check` warns `scene.led_no_resistor` first, and a test fails on it.
 
 A USB cable's host supply is rated 500 mA peak, and a load past that warns on the cable's host source. `orbe get @usb.i` reads the current the cable gives, which is negative while it supplies. A wire from 5V to GND is `net.short`.
 
@@ -113,7 +113,7 @@ An LED's `brightness` is its average current over the last 20 ms, or since t = 0
 
 ## Warnings
 
-`orbe lint` prints each `warning[<code>]` with a `hint:`. Warnings never fail it. `orbe check` and `orbe lint` also print `scene.no_supply` when a chip that runs firmware has no supply. The chip stays off, as on the bench. `orbe open` shows only `net.floating` and `scene.no_supply`.
+`orbe lint` prints each `warning[<code>]` with a `hint:`. Warnings never fail it. `orbe check` and `orbe lint` also print `scene.no_supply` when a chip that runs firmware has no supply. The chip stays off, as on the bench. They print `scene.shorted` and `scene.led_no_resistor`, which fail a test as build problems, and `scene.no_model`, an orbe limit. `orbe open` shows only `net.floating` and `scene.no_supply`.
 
 | Code | What it means, and what to do |
 | --- | --- |

@@ -36,6 +36,9 @@ struct Judged {
     catalog_parts: BTreeSet<String>,
     /// Each part of the project's own the scene read, as `./<folder>`.
     project_parts: Vec<String>,
+    /// The hash of every file in the folders of the catalog parts the scene read, so a file
+    /// added beside a `part.jsonc` makes the record stale, as it names the part edited.
+    part_folders: String,
 }
 
 impl Judged {
@@ -46,10 +49,11 @@ impl Judged {
             .map(|(file, hash)| format!("{file} {hash}"))
             .collect();
         let text = format!(
-            "{}\n{}\n{}\n{}\n{}",
+            "{}\n{}\n{}\n{}\n{}\n{}",
             crate::VERSION,
             self.scene,
             self.parts,
+            self.part_folders,
             self.firmware.as_deref().unwrap_or("none"),
             tests.join("\n"),
         );
@@ -78,9 +82,9 @@ fn short(hash: &str) -> &str {
     &hex[..hex.len().min(8)]
 }
 
-/// The hashes of what `scene` reads now, and the tests in `tests`. `None` when it no longer
-/// reads.
-fn judged(scene: &Path, tests: &[PathBuf]) -> Option<Judged> {
+/// The hashes of what `scene` reads now, and the tests in `tests`, each by its name in the
+/// record and its path from here. `None` when it no longer reads.
+fn judged(scene: &Path, tests: &[(String, PathBuf)]) -> Option<Judged> {
     let netlist = match orbe_scene::read_unbuilt(&Files::disk(), scene).ok()? {
         Ok(netlist) => netlist,
         Err(unbuilt) => unbuilt.netlist,
@@ -123,27 +127,38 @@ fn judged(scene: &Path, tests: &[PathBuf]) -> Option<Judged> {
     // a folder of its own.
     let mut catalog_parts = BTreeSet::new();
     let mut project_parts = BTreeSet::new();
+    let mut part_folders = Vec::new();
     for (path, _) in rest {
         let mut segments = path.rsplit('/');
-        let (Some("part.jsonc"), Some(folder)) = (segments.next(), segments.next()) else {
+        let (Some("part.jsonc"), Some(id)) = (segments.next(), segments.next()) else {
             continue;
         };
         if segments.next() == Some("parts") {
-            catalog_parts.insert(folder.to_string());
+            catalog_parts.insert(id.to_string());
+            let dir = folder.join(path);
+            let dir = dir.parent().unwrap_or(folder);
+            let hash = project_file::copy_hash(dir).unwrap_or_default();
+            part_folders.push((id.to_string(), hash));
         } else {
-            project_parts.insert(format!("./{folder}"));
+            project_parts.insert(format!("./{id}"));
         }
     }
     let tests = tests
         .iter()
-        .map(|file| {
+        .map(|(name, file)| {
             let bytes = orbe_scene::read_file(file).unwrap_or_default();
             (
-                file.display().to_string(),
+                name.clone(),
                 orbe_scene::hash_files(std::iter::once(("test", bytes.as_slice()))),
             )
         })
         .collect();
+    part_folders.sort();
+    let part_folders = orbe_scene::hash_files(
+        part_folders
+            .iter()
+            .map(|(id, hash)| (id.as_str(), hash.as_bytes())),
+    );
     Some(Judged {
         scene: hash(std::slice::from_ref(first)),
         parts: hash(rest),
@@ -151,6 +166,7 @@ fn judged(scene: &Path, tests: &[PathBuf]) -> Option<Judged> {
         tests,
         catalog_parts,
         project_parts: project_parts.into_iter().collect(),
+        part_folders,
     })
 }
 
@@ -174,6 +190,19 @@ fn project(scene: &Path, used: &BTreeSet<String>) -> Option<(PathBuf, Vec<String
         .map(|(id, entry)| format!("{id} {}", entry.version))
         .collect();
     Some((root, file.catalogs, edited))
+}
+
+/// `file` by its path from the project folder `root`, so a record names it the same from any
+/// folder. Outside a project, as given.
+fn from_root(root: &Path, file: &Path) -> String {
+    if root.as_os_str().is_empty() {
+        return file.display().to_string();
+    }
+    let full = fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    full.strip_prefix(&root)
+        .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_else(|_| file.display().to_string())
 }
 
 /// Where the test record of `scene` lives, in the project's `.orbe/verdict/`, by the scene's
@@ -240,11 +269,16 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
         })
         .collect();
     let mut filed: Vec<Filed<'_>> = Vec::new();
-    let mut keys: Vec<(Kind, String, String)> = Vec::new();
+    let mut keys: Vec<(Kind, String, String, &str)> = Vec::new();
     for (report, seen) in &mine {
         for d in &seen.warnings {
             let kind = judge::kind(d);
-            let key = (kind, d.code.clone(), d.json["refs"].to_string());
+            let key = (
+                kind,
+                d.code.clone(),
+                d.json["refs"].to_string(),
+                d.source.as_str(),
+            );
             if !keys.contains(&key) {
                 keys.push(key);
                 filed.push(Filed {
@@ -311,8 +345,15 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
         .collect();
     let unread: Vec<&str> = outputs.into_iter().filter(|o| !read.contains(*o)).collect();
     let path = Path::new(scene);
-    let mut tests: Vec<PathBuf> = mine.iter().map(|(r, _)| r.file.clone()).collect();
-    tests.dedup();
+    let mut files: Vec<PathBuf> = mine.iter().map(|(r, _)| r.file.clone()).collect();
+    files.dedup();
+    let root = project(path, &BTreeSet::new())
+        .map(|(root, _, _)| root)
+        .unwrap_or_default();
+    let tests: Vec<(String, PathBuf)> = files
+        .into_iter()
+        .map(|file| (from_root(&root, &file), file))
+        .collect();
     let judged = judged(path, &tests);
     let used = judged
         .as_ref()
@@ -414,7 +455,7 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
         "orbe": crate::VERSION,
         "scene": scene,
         "key": judged.as_ref().map(Judged::key),
-        "tests": tests.iter().map(|t| t.display().to_string()).collect::<Vec<_>>(),
+        "tests": tests.iter().map(|(name, _)| name).collect::<Vec<_>>(),
         "clean": clean,
         "lines": lines,
     });
@@ -455,12 +496,12 @@ pub(crate) fn last(scene: &Path) -> Vec<String> {
     let Some(record) = record else {
         return vec!["No test record yet. Run `orbe test` for the build verdict.".to_string()];
     };
-    let tests: Vec<PathBuf> = record["tests"]
+    let tests: Vec<(String, PathBuf)> = record["tests"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .map(PathBuf::from)
+        .map(|name| (name.to_string(), root.join(name)))
         .collect();
     let now = judged(scene, &tests).map(|judged| judged.key());
     if now.is_none() || record["key"].as_str() != now.as_deref() {
@@ -475,7 +516,7 @@ pub(crate) fn last(scene: &Path) -> Vec<String> {
         .filter_map(Value::as_str)
         .map(str::to_string)
         .collect();
-    let names: Vec<String> = tests.iter().map(|t| t.display().to_string()).collect();
+    let names: Vec<&str> = tests.iter().map(|(name, _)| name.as_str()).collect();
     lines.insert(
         1,
         format!("  from the last `orbe test` run, of {}", names.join(", ")),

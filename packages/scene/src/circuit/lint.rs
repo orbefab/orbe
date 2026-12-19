@@ -22,20 +22,27 @@ use crate::name::and_list;
 use crate::source::{FileId, Span};
 use crate::syntax::{self, Node};
 
-const RULES: [fn(&Scope, &mut Findings); 8] = [
+const RULES: [fn(&Scope, &mut Findings); 6] = [
     unplaced,
-    shorted,
     covered_hole,
     overlap,
     mesh_fit,
     moving_wire,
     unconnected,
-    no_model,
 ];
 
 /// The rules that read the chips' models, run after [`RULES`]. A chip left out for its missing
 /// firmware leaves its nets with no load and its pins driving nothing, so these wait for it.
-const CHIP_RULES: [fn(&Scope, &mut Findings); 2] = [floating, led_no_resistor];
+const CHIP_RULES: [fn(&Scope, &mut Findings); 1] = [floating];
+
+/// The rules whose warnings a test judges, a build problem or an orbe limit, which every read
+/// of a scene runs, so `orbe check` and `orbe test` see them as `orbe lint` does. They read no
+/// layout.
+const JUDGED_RULES: [fn(&Scope, &mut Findings); 2] = [shorted, no_model];
+
+/// [`JUDGED_RULES`] that read the chips' models, which wait for a missing firmware as
+/// [`CHIP_RULES`] do.
+const JUDGED_CHIP_RULES: [fn(&Scope, &mut Findings); 1] = [led_no_resistor];
 
 /// The codes of the rules a lint skips while a chip's firmware is missing, as it names them.
 /// These are [`CHIP_RULES`]' codes, and `scene.no_supply`, which a scene with any error skips.
@@ -124,12 +131,16 @@ impl Scope<'_, '_> {
     }
 }
 
-impl Circuit<'_> {
-    pub(super) fn lint(
+impl<'p> Circuit<'p> {
+    /// Each pin's net as its root pin, the nets a scene wire, the scene's ground or a seated or
+    /// mated contact reaches, and the scene's own instances with their ids and parts.
+    #[allow(clippy::type_complexity)]
+    fn lint_base(
         &mut self,
-        nets: &BTreeMap<usize, String>,
-        engine: &Netlist,
-        out: &mut Findings,
+    ) -> (
+        Vec<usize>,
+        BTreeSet<usize>,
+        Vec<(&'p Instance, usize, &'p Part)>,
     ) {
         let root: Vec<usize> = (0..self.pins.len()).map(|k| self.find(k)).collect();
         let project = self.project;
@@ -182,6 +193,51 @@ impl Circuit<'_> {
                 )
             })
             .collect();
+        (root, wired, tops)
+    }
+
+    /// [`JUDGED_RULES`], and [`JUDGED_CHIP_RULES`] unless a chip waits for its firmware.
+    pub(super) fn judged_lint(
+        &mut self,
+        nets: &BTreeMap<usize, String>,
+        engine: &Netlist,
+        out: &mut Findings,
+    ) {
+        let (root, wired, tops) = self.lint_base();
+        let scope = Scope {
+            circuit: &*self,
+            root,
+            nets,
+            wired,
+            tops,
+            placed: Vec::new(),
+            scene: Node {
+                span: Span::start_of(self.project.scene.file),
+                json: syntax::Json::Null,
+            },
+            engine,
+            hovering: BTreeMap::new(),
+            without_firmware: &self.without_firmware,
+        };
+        for rule in JUDGED_RULES {
+            rule(&scope, out);
+        }
+        if scope.without_firmware.is_empty() {
+            for rule in JUDGED_CHIP_RULES {
+                rule(&scope, out);
+            }
+        }
+    }
+
+    pub(super) fn lint(
+        &mut self,
+        nets: &BTreeMap<usize, String>,
+        engine: &Netlist,
+        out: &mut Findings,
+    ) {
+        let (root, wired, tops) = self.lint_base();
+        let project = self.project;
+        let scene = &project.scene;
         let tree = syntax::parse(&project.sources, scene.file, &mut Findings::default())
             .expect("the scene parsed when it checked");
         let hovering = self.hovering(&root);
@@ -419,7 +475,9 @@ fn shorted(s: &Scope, out: &mut Findings) {
                 |h| crate::holes::strip_text(h, &format!("{board}.")),
             );
             let shown: Vec<String> = pins.iter().map(|p| format!("`{p}`")).collect();
-            out.push(
+            let mut refs = BTreeSet::new();
+            s.circuit.engine_parts_under(id, &mut refs);
+            out.push_about(
                 Code::Lint(Lint::Shorted),
                 instance.name_span,
                 format!(
@@ -427,6 +485,7 @@ fn shorted(s: &Scope, out: &mut Findings) {
                     and_list(&shown.iter().map(String::as_str).collect::<Vec<_>>())
                 ),
                 seated.parted.clone().unwrap_or_default(),
+                refs.into_iter().collect(),
             );
         }
     }
@@ -1488,7 +1547,7 @@ fn led_no_resistor(s: &Scope, out: &mut Findings) {
         let name = led.name.as_str();
         let top = s.top_named(name);
         let shown = name.replace("__", ".");
-        out.push(
+        out.push_about(
             Code::Lint(Lint::LedNoResistor),
             top.name_span,
             format!(
@@ -1498,6 +1557,7 @@ fn led_no_resistor(s: &Scope, out: &mut Findings) {
             format!(
                 "put a resistor in series with `{shown}`, such as 220 ohm between a 5 V pin and the LED"
             ),
+            vec![format!("#{name}")],
         );
     }
 }

@@ -112,7 +112,10 @@ impl Exercised {
 pub fn counts(warnings: &[Diagnostic]) -> String {
     let mut seen: Vec<(Kind, String)> = Vec::new();
     for d in warnings {
-        let key = (kind(d), format!("{}{}", d.code, d.json["refs"]));
+        let key = (
+            kind(d),
+            format!("{}{} {}", d.code, d.json["refs"], d.source),
+        );
         if !seen.contains(&key) {
             seen.push(key);
         }

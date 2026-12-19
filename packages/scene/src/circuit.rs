@@ -162,6 +162,10 @@ struct Circuit<'p> {
     past_firmware: bool,
     /// The engine parts left out because their firmware is missing, by flat name.
     without_firmware: BTreeSet<String>,
+    /// Each pin's net as the parts' own labels and wires join it, by its root pin, before a
+    /// plug, a mate, a mount or a scene wire joins it to anything else. An `accept` entry on a
+    /// pin covers that net, never what the scene wires to it.
+    joined_inside: Vec<usize>,
 }
 
 /// What [`Circuit::args`] gives an instance, field by field of [`Inst`].
@@ -295,6 +299,15 @@ pub struct MadeUp {
 }
 
 impl Netlist {
+    /// The `accept` entry that covers `warning`, one the reader gives before a run: an entry
+    /// with its code that names one of the refs it is about.
+    pub fn accept_of(&self, warning: &crate::Diagnostic) -> Option<&map::MapAccept> {
+        self.refs.accepts.iter().find(|accept| {
+            accept.warning == warning.code.as_str()
+                && warning.refs.iter().any(|r| accept.refs.contains(r))
+        })
+    }
+
     /// Nets `net.floating` warns about: no DC path to ground, except a net a part's design
     /// leaves open, such as an open AREF with nothing wired to it, which the netlist's `open`
     /// lists.
@@ -354,6 +367,7 @@ pub(crate) fn compile(
         if supply {
             circuit.check_supply(&nets, &engine, warnings);
         }
+        circuit.judged_lint(&nets, &engine, warnings);
         if let Some(lint) = lint {
             circuit.lint(&nets, &engine, lint);
         }
@@ -504,6 +518,7 @@ impl<'p> Circuit<'p> {
             blobs: Blobs::new(),
             past_firmware: false,
             without_firmware: BTreeSet::new(),
+            joined_inside: Vec::new(),
         }
     }
 
@@ -907,6 +922,7 @@ impl<'p> Circuit<'p> {
                 }
             }
         }
+        self.joined_inside = (0..self.pins.len()).map(|key| self.find(key)).collect();
     }
 
     /// The holes of the strip `key` sits in, when `key` is a hole of a board.
@@ -1663,7 +1679,7 @@ impl<'p> Circuit<'p> {
                 break text;
             }
         };
-        let accepts = self.accepts();
+        let accepts = self.accepts(nets);
         let only_firmware = self.past_firmware && self.out.only(Code::FirmwareMissing);
         if (!self.out.is_empty() && !only_firmware) || ground.is_none() {
             return None;

@@ -377,6 +377,10 @@ impl fmt::Display for Finding {
 pub struct Diagnostic {
     pub code: String,
     pub json: Value,
+    /// The engine refs it came from, which tell apart two warnings the scene names alike, such
+    /// as two chips' supply pins on one board pin. Never printed.
+    #[serde(skip)]
+    pub source: String,
 }
 
 impl Diagnostic {
@@ -406,7 +410,13 @@ impl Diagnostic {
                 .into();
         }
         in_ms(&mut json);
-        Diagnostic { code, json }
+        let source = diagnostic
+            .refs()
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(" ");
+        Diagnostic { code, json, source }
     }
 
     pub fn text(&self) -> String {
@@ -2407,6 +2417,7 @@ mod tests {
             Diagnostic {
                 code: "rating.supply_low".into(),
                 json,
+                source: String::new(),
             }
         };
         let board = warning("board.3V3", true);
