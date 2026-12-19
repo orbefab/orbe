@@ -729,17 +729,30 @@ pub fn param_sentence(param: &Param) -> String {
     text
 }
 
-/// What `orbe part` prints after a rating's value: how the datasheet means it, such as `, peak`
+/// What `orbe part` prints after a rating's value: the typical part's value when the card gives
+/// one, such as `, typical 4.5 V est.`, then how the datasheet means it, such as `, peak`
 /// or `, mean with a 54.5 ms time constant, peak 5.5 A`, then ` (characterized load)` when the
 /// sheet states no absolute maximum. Empty when it says neither.
 pub fn rating_note(rating: &Rating) -> String {
+    let typical = rating
+        .typical
+        .as_ref()
+        .map(|typical| {
+            let est = if is_estimate(typical.source.as_ref()) {
+                " est."
+            } else {
+                ""
+            };
+            format!(", typical {}{est}", si_amount(typical.value, &typical.unit))
+        })
+        .unwrap_or_default();
     let basis = rating.basis.as_ref().map(basis_text).unwrap_or_default();
     let note = if rating.characterized {
         " (characterized load)"
     } else {
         ""
     };
-    format!("{basis}{note}")
+    format!("{typical}{basis}{note}")
 }
 
 /// `, peak`, `, mean with a 54.5 ms time constant`, or that and `, peak 5.5 A`, from a

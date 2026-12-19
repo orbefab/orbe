@@ -392,19 +392,8 @@ fn rating_line(rating: &Rating, indent: &str) -> String {
         (Some(value), Some(unit)) => si_amount(value, unit),
         _ => "unrated".to_string(),
     };
-    let typical = rating
-        .typical
-        .as_ref()
-        .map(|typical| {
-            format!(
-                ", typical {}{}",
-                si_amount(typical.value, &typical.unit),
-                est(typical.source.as_ref())
-            )
-        })
-        .unwrap_or_default();
     format!(
-        "{indent}{}  {shown}{}{typical}{}",
+        "{indent}{}  {shown}{}{}",
         rating.name,
         est(rating.source.as_ref()),
         rating_note(rating)
