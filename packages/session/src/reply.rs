@@ -87,6 +87,10 @@ pub struct Reply {
     /// Set by the client when `open` starts again after a crash. Absent on the wire.
     #[serde(default, skip)]
     pub previous_crash: Option<String>,
+    /// Simulated time over wall time, when a session's `step`, or its `play` up to a `pause`,
+    /// ran below real time. Wall time is not a result, so `text` and `json` leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pace: Option<f64>,
 }
 
 /// The session's state in a reply. `closed` is a session with no scene open.

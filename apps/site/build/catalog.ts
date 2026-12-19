@@ -66,6 +66,28 @@ export function readCatalog(dir: string): Catalog {
 export const isText = (path: string) =>
   path === "scene.jsonc" || path === "README.md" || path.startsWith("tests/") || /^firmware\/.+\.(ino|c|cpp|h)$/.test(path);
 
+/** Each Block of `blocks` whose speed floor in `floors`, the text of scripts/block-speed-floors, is
+ * under real time, with that floor. A floor is a Block's session speed on the CI runner, so a card
+ * shows it as the Block's speed. A line that is not `<block> <floor>` fails the build. A Block
+ * with no floor, such as one the published catalog keeps after it left the repo, shows none. */
+export function blockSpeeds(floors: string, blocks: readonly string[]): Record<string, number> {
+  const all = new Map<string, number>();
+  for (const raw of floors.split("\n")) {
+    const line = raw.trim();
+    if (line === "" || line.startsWith("#")) continue;
+    const [name, text, ...rest] = line.split(/\s+/);
+    const floor = Number(text);
+    if (name === undefined || rest.length > 0 || !(floor > 0)) throw new Error(`site: bad speed floor line: ${line}`);
+    all.set(name, floor);
+  }
+  const speeds: Record<string, number> = {};
+  for (const name of blocks) {
+    const floor = all.get(name);
+    if (floor !== undefined && floor < 1) speeds[name] = floor;
+  }
+  return speeds;
+}
+
 export function siteData(
   catalog: Catalog,
   site: Site,
@@ -73,13 +95,14 @@ export function siteData(
   scenes: Readonly<Record<string, readonly ScenePart[]>>,
   described: Readonly<Record<string, PartText>>,
   pictures: SiteData["pictures"] = { parts: [], blocks: [] },
+  speeds: SiteData["speeds"] = {},
 ): SiteData {
   const decoder = new TextDecoder("utf-8", { fatal: true });
   const texts: Record<string, string> = {};
   for (const { record } of catalog.blocks) {
     for (const file of record.files) if (isText(file.path)) texts[file.sha256] = decoder.decode(catalog.bytes(file.sha256));
   }
-  return { site, parts: catalog.parts, blocks: catalog.blocks, texts, scenes, shown, described, cards: partCards(catalog), pictures };
+  return { site, parts: catalog.parts, blocks: catalog.blocks, texts, scenes, shown, described, cards: partCards(catalog), pictures, speeds };
 }
 
 /** Each `{ value, unit }` in a part file's `model`, in file order. A value under `ratings` the

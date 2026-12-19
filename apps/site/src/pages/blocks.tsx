@@ -3,7 +3,7 @@ import { BlockPlayer } from "../components/block-player";
 import { BlockStage } from "../components/block-stage";
 import type { BlockCircuit } from "../circuit";
 import type { BlockCard, Linked } from "../data";
-import { blockLicenseSummary } from "../format";
+import { blockLicenseSummary, realTimeText } from "../format";
 import { at } from "../paths";
 import type { ReadmeRun } from "../readme";
 import { type BlockRecord, type FileEntry, type Item } from "../records";
@@ -32,6 +32,11 @@ export function BlockCards({ blocks }: { blocks: readonly BlockCard[] }) {
               <span className="font-medium">{block.title}</span>
               {block.description === undefined ? null : <span className="mt-2 block text-muted-foreground text-sm">{block.description}</span>}
               <span className="mt-4 block font-mono text-muted-foreground text-xs" data-scene-parts={block.parts}>{`${block.board}, ${block.parts} parts`}</span>
+              {block.speed === null ? null : (
+                <span className="mt-1 block font-mono text-muted-foreground text-xs" data-speed={block.speed}>
+                  {realTimeText(block.speed)}
+                </span>
+              )}
             </span>
           </a>
         </li>
@@ -57,6 +62,8 @@ export interface BlockView {
   readonly links: Readonly<Record<string, Linked>>;
   readonly circuit: BlockCircuit;
   readonly readme: readonly (readonly ReadmeRun[])[];
+  /** Its speed on the CI runner when below real time, or null. */
+  readonly speed: number | null;
 }
 
 /** Where a README link goes. A web or mail address stays as written. Any other target is a
@@ -172,6 +179,7 @@ export function BlockPage({ block }: { block: BlockView }) {
         </span>
         <span data-scene-parts={circuit.placed.length}>{circuit.placed.length} parts</span>
         <span>{testText(circuit.tests)}</span>
+        {block.speed === null ? null : <span data-speed={block.speed}>{realTimeText(block.speed)}</span>}
       </p>
 
       <BlockStage install={<InstallSlot name={record.name} />} sources={circuit.sources}>

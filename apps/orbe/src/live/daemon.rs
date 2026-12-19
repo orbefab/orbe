@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 use orbe_session::viewer::{self as messages, Feed, TICK};
 use orbe_session::{
     Code, Command, Data, Error, Files, Live, NetworkLines, Pace, Reply, STEP_BUDGET, Sample,
-    StepTimeoutHint, test_step_budget,
+    StepTimeoutHint, below_real_time, test_step_budget,
 };
 use orbe_session::{EXIT_IO as IO, EXIT_LOST as LOST};
 use serde_json::Value;
@@ -96,6 +96,8 @@ struct Held {
     events: Sender<Event>,
     /// While `play` runs: when the last tick began.
     ticked: Option<Instant>,
+    /// While `play` runs: how far it has got, so a `pause` tells how fast it ran.
+    played: Option<PlayClock>,
     /// Set when a connection reads `close`, so the `step` already running stops. Cleared when
     /// that `close` itself runs, which is after the step has returned.
     closing: Arc<AtomicBool>,
@@ -105,6 +107,26 @@ struct Held {
     seams: Seams,
     /// Where the open scene's real path is kept, for `close --all`.
     scene_file: PathBuf,
+}
+
+/// When `play` began and the session's time then, and when the last tick began and the time
+/// it reached. A tick runs the wall time since the one before, so the two spans are equal when
+/// the engine keeps up.
+struct PlayClock {
+    began: Instant,
+    from_ps: u64,
+    last: Option<(Instant, u64)>,
+}
+
+impl PlayClock {
+    /// Simulated time over wall time from `play` to the last tick, when below real time.
+    fn pace(&self) -> Option<f64> {
+        let (at, t_ps) = self.last?;
+        below_real_time(
+            t_ps.saturating_sub(self.from_ps),
+            at.duration_since(self.began),
+        )
+    }
 }
 
 /// The viewers, and the feed of messages they were sent.
@@ -234,9 +256,15 @@ impl Held {
         let mut closed = false;
         let budget = test_step_budget(step_budget, STEP_BUDGET);
         let stepping = matches!(command, Command::Step(_));
+        let from_ps = self.live.report(Data::None).t_ps;
+        let started = wall();
         if stepping {
-            self.watch.arm("a step", self.live.report(Data::None).t_ps);
+            self.watch.arm("a step", from_ps);
         }
+        let played = match command {
+            Command::Pause => self.played.as_ref().and_then(PlayClock::pace),
+            _ => None,
+        };
         let (watch, seams) = (&self.watch, self.seams);
         let mut reply = self.live.run_with_budget(
             command,
@@ -270,6 +298,15 @@ impl Held {
         );
         if stepping {
             self.watch.disarm();
+            if reply.ok() {
+                reply.pace = below_real_time(
+                    reply.t_ps.saturating_sub(from_ps),
+                    wall().duration_since(started),
+                );
+            }
+        }
+        if let Data::Paced { playing: false, .. } = reply.data {
+            reply.pace = played;
         }
         if closed {
             say_session_closed(&mut reply);
@@ -339,6 +376,15 @@ impl Held {
             (true, ticked) => ticked,
             (false, _) => None,
         };
+        self.played = match (self.ticked, self.played.take()) {
+            (Some(_), Some(clock)) => Some(clock),
+            (Some(began), None) => Some(PlayClock {
+                began,
+                from_ps: reply.t_ps,
+                last: None,
+            }),
+            (None, _) => None,
+        };
         if !self.watchers.viewers.is_empty() {
             let after = self.watchers.feed.after(&self.live, reply);
             self.watchers.send_all(after);
@@ -391,6 +437,9 @@ impl Held {
             });
         watch.disarm();
         self.ticked = pace.is_some().then_some(now);
+        if let Some(clock) = &mut self.played {
+            clock.last = Some((now, self.live.report(Data::None).t_ps));
+        }
         self.frame(pace);
     }
 
@@ -594,6 +643,7 @@ pub fn run(name: &Name) -> ExitCode {
         models: Arc::new(Mutex::new(BTreeMap::new())),
         events: events.clone(),
         ticked: None,
+        played: None,
         closing: Arc::clone(&closing),
         watch,
         seams: Seams::from_env(),

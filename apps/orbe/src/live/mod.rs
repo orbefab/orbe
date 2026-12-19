@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
 
-use orbe_session::{Code, Command, Data, Error, Reading, Reply, Show, Spec, State};
+use orbe_session::{Code, Command, Data, Error, Reading, Reply, Show, Spec, State, speed_note};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -243,6 +243,12 @@ pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
                 println!("{}", done.text_with(&show));
                 if let Some(note) = note {
                     println!("{note}");
+                }
+                // Wall time is not a result, so it goes to stderr.
+                if let Done::Reply(reply) = &done
+                    && let Some(speed) = speed_note(reply)
+                {
+                    eprintln!("{speed}");
                 }
             }
             ExitCode::from(done.exit())
@@ -564,6 +570,7 @@ impl Refusal {
             data: Data::None,
             error: Some(self.error.clone()),
             previous_crash: self.previous_crash.as_deref().map(str::to_string),
+            pace: None,
         }
     }
 

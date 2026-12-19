@@ -6,9 +6,12 @@
 # run once more with the preview gate open, as the header of scripts/check.sh says.
 # wiki.wireshark.org refuses GitHub's runners, so orbe-net's WPA2-PSK replay test
 # skips here and the release runs it.
-# The viewer checks, the Block browser suite and the engine checks (`check.sh
-# engine-circuits` and `engine-wasm`) run on main and nightly,
-# and on a pull request when scripts/ci-scope.sh prints engine=true. The site
+# The viewer checks, the Block browser suite, the engine checks (`check.sh
+# engine-circuits` and `engine-wasm`) and the Block speed check run on main and
+# nightly, and on a pull request when scripts/ci-scope.sh prints engine=true.
+# The speed check, `block speed`, builds release orbe and runs
+# `scripts/block-timing.sh --check`, which holds each Block to its floor in
+# scripts/block-speed-floors and keeps its table as the block-speed artifact. The site
 # build and wrangler suite run on main and nightly, and on a pull request when
 # scripts/ci-scope.sh prints site=true. A pull request that changes only
 # contributor skills, docs (outside the two docs/engine/ files read by Rust
@@ -37,7 +40,7 @@
 # tree changes a part or Block at a version a tag published. The cargo cache keeps
 # dependencies only. Caching the workspace crates still rebuilt them after
 # checkout, so those artifacts are left out. scripts/check-speed.sh stays
-# a local check.
+# a local report.
 name: CI
 
 on:
@@ -368,6 +371,55 @@ jobs:
       - name: WASI and the wasm package
         run: scripts/check.sh engine-wasm
 
+  block-speed:
+    name: block speed
+    needs: scope
+    if: >-
+      always() && !cancelled() &&
+      (needs.scope.result == 'success' || needs.scope.result == 'skipped') &&
+      (github.event_name != 'pull_request' || needs.scope.outputs.engine == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup
+        uses: ./.github/actions/setup
+        with:
+          rust: true
+          cache-save: ${{ env.CACHE_SAVE }}
+
+      - name: Build release orbe
+        run: cargo build -p orbe --release --locked
+
+      - name: Time every Block against its floor
+        env:
+          DO_NOT_TRACK: "1"
+        run: |
+          set +e
+          ORBE=target/release/orbe scripts/block-timing.sh --check --out block-speed.tsv
+          code=$?
+          set -e
+          {
+            echo "### Block speed"
+            echo
+            grep '^#' block-speed.tsv | sed 's/^# /- /'
+            echo
+            grep -v '^#' block-speed.tsv | head -1 | tr '\t' '|' | sed 's/^/|/; s/$/|/'
+            echo "|---|---:|---|---:|---:|---:|---:|---|"
+            grep -v '^#' block-speed.tsv | tail -n +2 | tr '\t' '|' | sed 's/^/|/; s/$/|/'
+          } >>"$GITHUB_STEP_SUMMARY"
+          exit "$code"
+
+      - name: Keep the table
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: block-speed
+          path: block-speed.tsv
+          if-no-files-found: ignore
+
   site-vite:
     name: site vite
     needs: site-build
@@ -440,7 +492,7 @@ jobs:
 
   ci-ok:
     name: ci-ok
-    needs: [scope, lint, rust-tests, viewer, viewer-blocks, site-build, site, site-vite, engines, engine-circuits, engine-wasm]
+    needs: [scope, lint, rust-tests, viewer, viewer-blocks, site-build, site, site-vite, engines, engine-circuits, engine-wasm, block-speed]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -458,9 +510,10 @@ jobs:
           ENGINES: ${{ needs.engines.result }}
           ENGINE_CIRCUITS: ${{ needs.engine-circuits.result }}
           ENGINE_WASM: ${{ needs.engine-wasm.result }}
+          BLOCK_SPEED: ${{ needs.block-speed.result }}
         run: |
           failed=
-          for name in SCOPE LINT RUST VIEWER VIEWER_BLOCKS SITE_BUILD SITE SITE_VITE ENGINES ENGINE_CIRCUITS ENGINE_WASM; do
+          for name in SCOPE LINT RUST VIEWER VIEWER_BLOCKS SITE_BUILD SITE SITE_VITE ENGINES ENGINE_CIRCUITS ENGINE_WASM BLOCK_SPEED; do
             result=${!name}
             case $result in
               success|skipped) ;;

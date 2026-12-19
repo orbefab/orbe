@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { isEstimate, type PartRecord } from "../src/records.ts";
-import { type Catalog, modelValues, partCards } from "./catalog.ts";
+import { blockSpeeds, type Catalog, modelValues, partCards } from "./catalog.ts";
 import { parseJsonc } from "./pictures.ts";
 
 const PARTS = resolve(dirname(fileURLToPath(import.meta.url)), "../../../parts");
@@ -121,5 +121,27 @@ describe("partCards", () => {
       { id: "crystal", title: "Part crystal", notes: ["Drift"] },
     ]);
     expect(cards.chip).toEqual({ values: [], inner: [] });
+  });
+});
+
+describe("blockSpeeds", () => {
+  const floors = "# a comment\nfast 2.5\nslow 0.051\n\nedge 1.000\n";
+
+  it("keeps the Blocks under real time with their floor", () => {
+    expect(blockSpeeds(floors, ["fast", "slow", "edge", "gone"])).toEqual({ slow: 0.051 });
+  });
+
+  it("fails on a line that is not a Block and its floor", () => {
+    expect(() => blockSpeeds("slow\n", ["slow"])).toThrow("bad speed floor line: slow");
+    expect(() => blockSpeeds("slow fast\n", ["slow"])).toThrow("bad speed floor line");
+    expect(() => blockSpeeds("slow 0.5 0.6\n", ["slow"])).toThrow("bad speed floor line");
+  });
+
+  it("reads the repo's floors, which name every Block under real time", () => {
+    const text = readFileSync(resolve(PARTS, "../scripts/block-speed-floors"), "utf8");
+    const blocks = readdirSync(resolve(PARTS, "../blocks"));
+    const speeds = blockSpeeds(text, blocks);
+    expect(speeds["nano-max7219-scroll"]).toBeLessThan(1);
+    expect(speeds["nano-led-fade"]).toBeUndefined();
   });
 });

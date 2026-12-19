@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blockLicenseSummary, quantity, ratingName, si } from "./format";
+import { blockLicenseSummary, quantity, ratingName, realTimeText, si } from "./format";
 
 describe("si", () => {
   it("prints zero in the unit itself", () => {
@@ -56,5 +56,14 @@ describe("blockLicenseSummary", () => {
         "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND LicenseRef-newlib AND GPL-3.0-or-later WITH GCC-exception-3.1",
       ),
     ).toBe("MIT OR Apache-2.0, plus 7 third-party licenses");
+  });
+});
+
+describe("realTimeText", () => {
+  it("says a speed to two significant digits", () => {
+    expect(realTimeText(0.84)).toBe("plays at 0.84x real time");
+    expect(realTimeText(0.0512)).toBe("plays at 0.051x real time");
+    expect(realTimeText(0.139)).toBe("plays at 0.14x real time");
+    expect(realTimeText(0.4)).toBe("plays at 0.4x real time");
   });
 });

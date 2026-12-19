@@ -20,7 +20,7 @@
 #
 # SCRATCH_DIR defaults to .scratch/wasm/check in the repo, and the script removes it when it
 # passes. A SCRATCH_DIR the caller names is kept, with the package in pkg and the registry in
-# registry, so scripts/check.sh full hands both to scripts/check-speed.sh. It needs what scripts/wasm.sh needs, and node 24 or later, which runs the viewer's
+# registry, so they can be handed to scripts/check-speed.sh. It needs what scripts/wasm.sh needs, and node 24 or later, which runs the viewer's
 # TypeScript registry client as it is. It installs nothing.
 #
 # Sourced, this file only defines orbe_wasm_check_manifest and orbe_wasm_reject_host_paths.

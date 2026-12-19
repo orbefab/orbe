@@ -1162,6 +1162,9 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
             Err(error) => return io_exit(&format!("{}: {error}", file.display()), json),
         };
         let mut next_progress = progress_after;
+        // Each step's simulated and wall time, summed, for the file's speed.
+        let (mut step_from, mut step_wall) = (0, std::time::Duration::ZERO);
+        let (mut sim_ps, mut wall) = (0, std::time::Duration::ZERO);
         let mut report = test::run_with(
             Files::disk(),
             file,
@@ -1171,6 +1174,7 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
             &mut |update| {
                 match update.phase {
                     StepPhase::Start => {
+                        (step_from, step_wall) = (update.t_ps, std::time::Duration::ZERO);
                         next_progress = progress_after;
                         watch.arm(
                             format!("{}:{}: {}", file.display(), update.line, update.text),
@@ -1178,11 +1182,16 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
                         );
                     }
                     StepPhase::Slice => {
+                        step_wall = update.elapsed;
                         seams.work();
                         watch.beat(update.t_ps);
                         seams.hang(update.t_ps, false);
                     }
-                    StepPhase::End => watch.disarm(),
+                    StepPhase::End => {
+                        watch.disarm();
+                        sim_ps += update.t_ps.saturating_sub(step_from);
+                        wall += step_wall;
+                    }
                 }
                 if !json
                     && update.phase == StepPhase::Slice
@@ -1212,6 +1221,14 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
         }
         if !json {
             print_report(&report, verbose);
+            // Wall time is not a result, so it goes to stderr.
+            if let Some(speed) = orbe_session::below_real_time(sim_ps, wall) {
+                eprintln!(
+                    "{}: ran at {}",
+                    file.display(),
+                    orbe_session::real_time_text(speed)
+                );
+            }
         }
         reports.push(report);
     }

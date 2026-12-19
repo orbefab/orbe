@@ -25,6 +25,8 @@ export interface BlockCard {
   readonly parts: number;
   /** The Block's picture, drawn ahead of time from its scene as it runs, or null when it has none. */
   readonly picture: string | null;
+  /** Its speed on the CI runner when below real time, or null. */
+  readonly speed: number | null;
 }
 
 /** A part as the parts list shows it and the search reads it. */
@@ -75,6 +77,7 @@ const card = ({ record }: Item<BlockRecord>): BlockCard => {
     board: circuit.board.title,
     parts: circuit.placed.length,
     picture: blockPictures.has(record.name) ? at.blockPicture(record.name) : null,
+    speed: data.speeds[record.name] ?? null,
   };
 };
 
@@ -155,5 +158,11 @@ export function block(id: string) {
   const readmeText = readmeFile === undefined ? undefined : data.texts[readmeFile.sha256];
   if (readmeText === undefined) throw new Error(`${id} has no README.md`);
   const names = circuit.placed.map((placed) => placed.id);
-  return { item, links: linked(names), circuit, readme: readmeParagraphs(readmeText, __ORBE_SITE_INSTALL__) };
+  return {
+    item,
+    links: linked(names),
+    circuit,
+    readme: readmeParagraphs(readmeText, __ORBE_SITE_INSTALL__),
+    speed: data.speeds[id] ?? null,
+  };
 }
