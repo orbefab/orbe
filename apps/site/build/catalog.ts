@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { compareVersions } from "@orbe/viewer/registry";
 import { at } from "../src/paths.ts";
-import { si } from "../src/format.ts";
+import { BELOW_REAL_TIME, si } from "../src/format.ts";
 import { parseJsonc } from "./pictures.ts";
 import {
   type BlockRecord,
@@ -67,7 +67,7 @@ export const isText = (path: string) =>
   path === "scene.jsonc" || path === "README.md" || path.startsWith("tests/") || /^firmware\/.+\.(ino|c|cpp|h)$/.test(path);
 
 /** Each Block of `blocks` whose speed floor in `floors`, the text of scripts/block-speed-floors, is
- * under real time, with that floor. A floor is a Block's session speed on the CI runner, so a card
+ * under real time, with that floor. A floor from 0.995 up reads as `1.00x`, so it is real time. A floor is a Block's session speed on the CI runner, so a card
  * shows it as the Block's speed. A line that is not `<block> <floor>` fails the build. A Block
  * with no floor, such as one the published catalog keeps after it left the repo, shows none. */
 export function blockSpeeds(floors: string, blocks: readonly string[]): Record<string, number> {
@@ -83,7 +83,7 @@ export function blockSpeeds(floors: string, blocks: readonly string[]): Record<s
   const speeds: Record<string, number> = {};
   for (const name of blocks) {
     const floor = all.get(name);
-    if (floor !== undefined && floor < 1) speeds[name] = floor;
+    if (floor !== undefined && floor < BELOW_REAL_TIME) speeds[name] = floor;
   }
   return speeds;
 }
