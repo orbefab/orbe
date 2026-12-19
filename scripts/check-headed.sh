@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the viewer page, builds orbe with the page in it, then drives five live headed sessions
 # in headless Chromium. The first is the first target: play, hold @btn1, see @led1 lit as
-# `orbe get` reads it, close. The second is the light divider: move the light slider, read the
+# `orbe get` reads it, close. It also holds `orbe render`'s picture to the page's, there and
+# on the knob-dial Block. The second is the light divider: move the light slider, read the
 # new light on the next frame and the divider voltage with `orbe get`. The third is a Nano
 # reading a potentiometer: turn it with its slider and with `orbe set`, and see the knob turn
 # and the LED follow. The fourth is a round touch panel on an ESP32-S3: tap, hold and drag on

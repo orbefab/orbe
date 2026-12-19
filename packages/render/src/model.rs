@@ -1,6 +1,8 @@
 //! A part's model with its geometry: the nodes as the scene build reads and names them, and each
 //! mesh's positions, normals, indices and finish. The catalog's models carry no textures.
 
+use std::collections::BTreeMap;
+
 use orbe_session::ModelTree;
 use serde_json::Value;
 
@@ -38,8 +40,8 @@ pub(crate) const DEFAULT_FINISH: Finish = Finish {
 
 pub(crate) struct Model {
     pub(crate) tree: ModelTree,
-    /// Each mesh's primitives, by the GLB's mesh index.
-    pub(crate) meshes: Vec<Vec<Prim>>,
+    /// Each mesh a node draws, by the GLB's mesh index and the primitive's index in it.
+    pub(crate) meshes: BTreeMap<(usize, usize), Prim>,
     pub(crate) finishes: Vec<Finish>,
 }
 
@@ -89,148 +91,13 @@ impl Model {
     }
 }
 
-fn u32_at(b: &[u8], at: usize) -> Option<u32> {
-    let s = b.get(at..at.checked_add(4)?)?;
-    Some(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-}
-
-fn index(value: &Value) -> Option<usize> {
-    value.as_u64().and_then(|n| usize::try_from(n).ok())
-}
-
-/// The bytes of a GLB as the renderer draws them, or why they cannot be drawn.
+/// The bytes of a GLB as the renderer draws them, or why they cannot be drawn. The session's
+/// reader reads the geometry, with its limits, so the build and the picture read one model.
 pub(crate) fn read(bytes: &[u8]) -> Result<Model, String> {
-    let tree = orbe_session::model_tree(bytes)?;
-    let json_len = u32_at(bytes, 12).ok_or("the GLB ends in its header")? as usize;
-    let json_end = json_len.checked_add(20).ok_or("the GLB ends in its JSON")?;
-    let json: Value =
-        serde_json::from_slice(bytes.get(20..json_end).ok_or("the GLB ends in its JSON")?)
-            .map_err(|e| e.to_string())?;
-    let bin = match u32_at(bytes, json_end) {
-        Some(length) => {
-            let start = json_end + 8;
-            bytes
-                .get(start..start.saturating_add(length as usize))
-                .ok_or("the GLB ends in its data")?
-        }
-        None => &[],
-    };
-    let accessor = |at: usize, want: usize| -> Result<Vec<f32>, String> {
-        let a = &json["accessors"][at];
-        let count = index(&a["count"]).ok_or("an accessor has no count")?;
-        let comps = match a["type"].as_str() {
-            Some("SCALAR") => 1,
-            Some("VEC2") => 2,
-            Some("VEC3") => 3,
-            Some("VEC4") => 4,
-            _ => return Err("an accessor's type is not read".into()),
-        };
-        if comps != want {
-            return Err(format!(
-                "an accessor has {comps} components, and {want} are read"
-            ));
-        }
-        let view = &json["bufferViews"]
-            [index(&a["bufferView"]).ok_or("an accessor has no buffer view")?];
-        let start = index(&view["byteOffset"]).unwrap_or(0) + index(&a["byteOffset"]).unwrap_or(0);
-        let kind = a["componentType"].as_u64().unwrap_or(0);
-        let size = match kind {
-            5126 | 5125 => 4,
-            5123 | 5122 => 2,
-            5121 | 5120 => 1,
-            _ => return Err(format!("component type {kind} is not read")),
-        };
-        let stride = index(&view["byteStride"]).unwrap_or(size * comps);
-        let mut out = Vec::with_capacity(count.saturating_mul(comps).min(1 << 24));
-        for k in 0..count {
-            for c in 0..comps {
-                let at = start + k * stride + c * size;
-                let s = bin
-                    .get(at..at + size)
-                    .ok_or("an accessor runs past the GLB's data")?;
-                out.push(match kind {
-                    5126 => f32::from_le_bytes([s[0], s[1], s[2], s[3]]),
-                    5125 => u32::from_le_bytes([s[0], s[1], s[2], s[3]]) as f32,
-                    5123 => f32::from(u16::from_le_bytes([s[0], s[1]])),
-                    5122 => f32::from(i16::from_le_bytes([s[0], s[1]])),
-                    5121 => f32::from(s[0]),
-                    _ => f32::from(s[0] as i8),
-                });
-            }
-        }
-        Ok(out)
-    };
-    let indices = |at: usize| -> Result<Vec<u32>, String> {
-        let a = &json["accessors"][at];
-        let count = index(&a["count"]).ok_or("an accessor has no count")?;
-        let view = &json["bufferViews"]
-            [index(&a["bufferView"]).ok_or("an accessor has no buffer view")?];
-        let start = index(&view["byteOffset"]).unwrap_or(0) + index(&a["byteOffset"]).unwrap_or(0);
-        let size = match a["componentType"].as_u64() {
-            Some(5125) => 4,
-            Some(5123) => 2,
-            Some(5121) => 1,
-            _ => return Err("an index accessor's type is not read".into()),
-        };
-        let mut out = Vec::with_capacity(count.min(1 << 24));
-        for k in 0..count {
-            let at = start + k * size;
-            let s = bin
-                .get(at..at + size)
-                .ok_or("indices run past the GLB's data")?;
-            out.push(match size {
-                4 => u32::from_le_bytes([s[0], s[1], s[2], s[3]]),
-                2 => u32::from(u16::from_le_bytes([s[0], s[1]])),
-                _ => u32::from(s[0]),
-            });
-        }
-        Ok(out)
-    };
-    let mut meshes = Vec::new();
-    for mesh in json["meshes"].as_array().into_iter().flatten() {
-        let mut prims = Vec::new();
-        for p in mesh["primitives"].as_array().into_iter().flatten() {
-            if p["mode"].as_u64().unwrap_or(4) != 4 {
-                return Err("a primitive is not triangles".into());
-            }
-            let pos: Vec<[f32; 3]> = accessor(
-                index(&p["attributes"]["POSITION"]).ok_or("a mesh has no POSITION")?,
-                3,
-            )?
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .map(|c| [c[0], c[1], c[2]])
-            .collect();
-            let nrm: Vec<[f32; 3]> = match index(&p["attributes"]["NORMAL"]) {
-                Some(at) => accessor(at, 3)?
-                    .as_chunks::<3>()
-                    .0
-                    .iter()
-                    .map(|c| [c[0], c[1], c[2]])
-                    .collect(),
-                None => Vec::new(),
-            };
-            let idx = match index(&p["indices"]) {
-                Some(at) => indices(at)?,
-                None => (0..pos.len() as u32).collect(),
-            };
-            if idx.iter().any(|&i| i as usize >= pos.len()) || idx.len() % 3 != 0 {
-                return Err("a mesh's indices name no position".into());
-            }
-            prims.push(Prim {
-                pos,
-                nrm,
-                idx,
-                material: index(&p["material"]),
-            });
-        }
-        meshes.push(prims);
-    }
-    let finishes = json["materials"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let read = orbe_session::model_geometry(bytes)?;
+    let finishes = read
+        .materials
+        .iter()
         .map(|m| {
             let pbr = &m["pbrMetallicRoughness"];
             let factor = |i: usize| {
@@ -248,20 +115,168 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Model, String> {
             }
         })
         .collect();
-    for node in &tree.nodes {
-        for &(mesh, prim) in &node.primitives {
-            if meshes
-                .get(mesh)
-                .and_then(|m: &Vec<Prim>| m.get(prim))
-                .is_none()
-            {
-                return Err("a node draws a mesh the GLB lacks".into());
-            }
-        }
-    }
+    let meshes = read
+        .primitives
+        .into_iter()
+        .map(|(at, p)| {
+            (
+                at,
+                Prim {
+                    pos: p.positions,
+                    nrm: p.normals,
+                    idx: p.indices,
+                    material: p.material,
+                },
+            )
+        })
+        .collect();
     Ok(Model {
-        tree,
+        tree: read.tree,
         meshes,
         finishes,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    const TURN: f64 = std::f64::consts::FRAC_1_SQRT_2;
+
+    /// The bytes of a GLB of `json` and the data `data`.
+    fn file(json: &Value, data: &[u8]) -> Vec<u8> {
+        let mut text = json.to_string().into_bytes();
+        while !text.len().is_multiple_of(4) {
+            text.push(b' ');
+        }
+        let length = 12 + 8 + text.len() + 8 + data.len();
+        let mut file = Vec::with_capacity(length);
+        file.extend(b"glTF");
+        file.extend(2u32.to_le_bytes());
+        file.extend((length as u32).to_le_bytes());
+        file.extend((text.len() as u32).to_le_bytes());
+        file.extend(0x4e4f_534au32.to_le_bytes());
+        file.extend(&text);
+        file.extend((data.len() as u32).to_le_bytes());
+        file.extend(0x004e_4942u32.to_le_bytes());
+        file.extend(data);
+        file
+    }
+
+    /// `count` positions of three floats, 12 bytes each.
+    fn positions(count: usize) -> Vec<u8> {
+        (0..count * 3)
+            .flat_map(|k| (k as f32 * 1e-4).to_le_bytes())
+            .collect()
+    }
+
+    /// A GLB whose one node draws mesh 0, three positions with normals, beside a mesh 1 no
+    /// node draws, which claims a billion positions on a stride of 0. `normal` is laid over
+    /// mesh 0's NORMAL accessor and `view` over that accessor's buffer view.
+    fn glb(normal: Value, view: Value) -> Vec<u8> {
+        let mut json = json!({
+            "asset": { "version": "2.0" },
+            "scene": 0,
+            "scenes": [{ "nodes": [0] }],
+            "nodes": [
+                { "rotation": [-TURN, 0.0, 0.0, TURN], "children": [1] },
+                { "name": "body", "mesh": 0 },
+            ],
+            "meshes": [
+                { "primitives": [{ "attributes": { "POSITION": 0, "NORMAL": 1 } }] },
+                { "primitives": [{ "attributes": { "POSITION": 2, "NORMAL": 2 } }] },
+            ],
+            "accessors": [
+                { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                  "min": [0, 0, 0], "max": [1, 1, 1] },
+                { "bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3" },
+                { "bufferView": 2, "componentType": 5126, "count": 1_000_000_000u64,
+                  "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 1] },
+            ],
+            "bufferViews": [
+                { "buffer": 0, "byteLength": 36 },
+                { "buffer": 0, "byteLength": 36 },
+                { "buffer": 0, "byteLength": 12, "byteStride": 0 },
+            ],
+            "buffers": [{ "byteLength": 36 }],
+        });
+        for (list, with) in [("accessors", normal), ("bufferViews", view)] {
+            if let (Some(slot), Some(with)) = (json[list][1].as_object_mut(), with.as_object()) {
+                slot.extend(with.clone());
+            }
+        }
+        file(&json, &positions(3))
+    }
+
+    #[test]
+    fn a_model_reads_only_the_meshes_its_nodes_draw() {
+        let model = read(&glb(json!({}), json!({}))).expect("reads");
+        assert_eq!(model.meshes.keys().copied().collect::<Vec<_>>(), [(0, 0)]);
+        assert_eq!(model.meshes[&(0, 0)].pos.len(), 3);
+        assert_eq!(model.meshes[&(0, 0)].nrm.len(), 3);
+        assert_eq!(model.meshes[&(0, 0)].idx, [0, 1, 2]);
+    }
+
+    #[test]
+    fn elements_closer_than_their_size_are_refused_before_a_value_is_read() {
+        for stride in [0, 4, 11] {
+            let refused = read(&glb(
+                json!({ "count": 1_000_000_000u64 }),
+                json!({ "byteStride": stride }),
+            ));
+            assert_eq!(
+                refused.err(),
+                Some(format!(
+                    "model: an accessor's elements are {stride} bytes apart, and each takes 12"
+                ))
+            );
+        }
+    }
+
+    #[test]
+    fn a_count_offset_or_stride_past_the_data_is_refused_without_a_panic() {
+        let past = Some("model: an accessor runs past the GLB's data");
+        for (normal, view) in [
+            (json!({ "count": 4 }), json!({})),
+            (json!({ "count": 1_000_000_000u64 }), json!({})),
+            (json!({ "count": u64::MAX }), json!({})),
+            (
+                json!({ "byteOffset": 1u64 << 63 }),
+                json!({ "byteOffset": 1u64 << 63 }),
+            ),
+            (json!({ "byteOffset": u64::MAX }), json!({})),
+            (json!({}), json!({ "byteStride": u64::MAX })),
+            (json!({}), json!({ "byteStride": 1u64 << 62 })),
+        ] {
+            assert_eq!(read(&glb(normal, view)).err().as_deref(), past);
+        }
+    }
+
+    #[test]
+    fn a_model_whose_drawn_meshes_hold_too_many_values_is_refused() {
+        // Forty thousand primitives over one accessor of 100 positions, each read and counted.
+        let primitive = json!({ "attributes": { "POSITION": 0 } });
+        let json = json!({
+            "asset": { "version": "2.0" },
+            "scene": 0,
+            "scenes": [{ "nodes": [0] }],
+            "nodes": [
+                { "rotation": [-TURN, 0.0, 0.0, TURN], "children": [1] },
+                { "name": "body", "mesh": 0 },
+            ],
+            "meshes": [{ "primitives": vec![primitive; 40_000] }],
+            "accessors": [
+                { "bufferView": 0, "componentType": 5126, "count": 99, "type": "VEC3",
+                  "min": [0, 0, 0], "max": [1, 1, 1] },
+            ],
+            "bufferViews": [{ "buffer": 0, "byteLength": 1188 }],
+            "buffers": [{ "byteLength": 1188 }],
+        });
+        assert_eq!(
+            read(&file(&json, &positions(99))).err().as_deref(),
+            Some("model: the GLB's drawn meshes hold over 10000000 values")
+        );
+    }
 }
