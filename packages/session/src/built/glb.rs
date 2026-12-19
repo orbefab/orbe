@@ -10,6 +10,16 @@ use super::math::{Aabb, M4, V3};
 /// How far the root's turn may sit from glTF's -90 degrees about X.
 const TURN_TOLERANCE: f64 = 1e-6;
 
+/// The most levels of nodes a model may nest, so walking it cannot run out of stack. A catalog
+/// model nests three.
+const MOST_LEVELS: usize = 256;
+
+/// The bytes one position takes, three 32-bit floats.
+const POSITION_BYTES: usize = 12;
+
+/// Why a mesh's positions cannot be read.
+const POSITIONS_PAST_DATA: &str = "a mesh's positions run past the GLB's data";
+
 /// One node of a model, as the viewer draws it.
 #[derive(Debug)]
 pub(crate) struct Node {
@@ -83,8 +93,24 @@ impl Model {
 }
 
 fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
-    let word = bytes.get(at..at + 4)?;
+    let word = bytes.get(at..at.checked_add(4)?)?;
     Some(u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
+}
+
+/// `value` as an index into a list. One too large for this machine's `usize` becomes
+/// `usize::MAX`, which no list reaches, so it reads as missing here as it would anywhere.
+fn index(value: &Value) -> Option<usize> {
+    value
+        .as_u64()
+        .map(|n| usize::try_from(n).unwrap_or(usize::MAX))
+}
+
+/// `value` as a byte offset, length or count, or `default` when the GLB leaves it out.
+fn size(value: &Value, default: usize) -> Result<usize, &'static str> {
+    match value.as_u64() {
+        Some(n) => usize::try_from(n).map_err(|_| POSITIONS_PAST_DATA),
+        None => Ok(default),
+    }
 }
 
 /// The name three.js's `PropertyBinding.sanitizeNodeName` makes of `name`. Each white space
@@ -147,10 +173,8 @@ fn local(node: &Value) -> M4 {
 /// The box around a primitive's positions, from its accessor's `min` and `max`, as GLTFLoader
 /// sets it, else from the positions themselves.
 fn mesh_box(json: &Value, bin: &[u8], primitive: &Value) -> Result<Aabb, String> {
-    let index = primitive["attributes"]["POSITION"]
-        .as_u64()
-        .ok_or("a mesh has no POSITION")?;
-    let accessor = &json["accessors"][index as usize];
+    let accessor = &json["accessors"]
+        [index(&primitive["attributes"]["POSITION"]).ok_or("a mesh has no POSITION")?];
     let normalized = accessor["normalized"].as_bool() == Some(true);
     let kind = accessor["componentType"].as_u64().unwrap_or(5126);
     // A normalized integer reads as a share of its type's largest value.
@@ -178,21 +202,33 @@ fn mesh_box(json: &Value, bin: &[u8], primitive: &Value) -> Result<Aabb, String>
     if kind != 5126 || accessor["type"].as_str() != Some("VEC3") {
         return Err("a mesh's positions are not plain floats and carry no bounds".into());
     }
-    let view = &json["bufferViews"][accessor["bufferView"]
-        .as_u64()
-        .ok_or("a mesh's positions have no buffer view")?
-        as usize];
-    let start = view["byteOffset"].as_u64().unwrap_or(0) as usize
-        + accessor["byteOffset"].as_u64().unwrap_or(0) as usize;
-    let stride = view["byteStride"].as_u64().map_or(12, |s| s as usize);
-    let count = accessor["count"].as_u64().unwrap_or(0) as usize;
+    let view = &json["bufferViews"]
+        [index(&accessor["bufferView"]).ok_or("a mesh's positions have no buffer view")?];
+    let start = size(&view["byteOffset"], 0)?
+        .checked_add(size(&accessor["byteOffset"], 0)?)
+        .ok_or(POSITIONS_PAST_DATA)?;
+    let stride = size(&view["byteStride"], POSITION_BYTES)?;
+    if stride < POSITION_BYTES {
+        return Err(format!(
+            "a mesh's positions are {stride} bytes apart, and each takes {POSITION_BYTES}"
+        ));
+    }
+    let count = size(&accessor["count"], 0)?;
     let mut out = Aabb::EMPTY;
-    for k in 0..count {
+    if count == 0 {
+        return Ok(out);
+    }
+    // The whole run of positions must sit in the data before one is read.
+    let end = (count - 1)
+        .checked_mul(stride)
+        .and_then(|last| last.checked_add(start))
+        .and_then(|last| last.checked_add(POSITION_BYTES))
+        .ok_or(POSITIONS_PAST_DATA)?;
+    let positions = bin.get(start..end).ok_or(POSITIONS_PAST_DATA)?;
+    for position in positions.chunks(stride) {
         let mut point = [0.0; 3];
-        for (axis, slot) in point.iter_mut().enumerate() {
-            let at = start + k * stride + axis * 4;
-            let word = u32_at(bin, at).ok_or("a mesh's positions run past the GLB's data")?;
-            *slot = f64::from(f32::from_bits(word));
+        for (slot, word) in point.iter_mut().zip(position.as_chunks::<4>().0) {
+            *slot = f64::from(f32::from_bits(u32::from_le_bytes(*word)));
         }
         out.add(point);
     }
@@ -208,26 +244,33 @@ fn read_glb(bytes: &[u8]) -> Result<Model, String> {
     if bytes.get(0..4) != Some(b"glTF") {
         return Err("not a GLB".into());
     }
-    let json_length = u32_at(bytes, 12).ok_or("the GLB ends in its header")? as usize;
-    let json_bytes = bytes
-        .get(20..20 + json_length)
-        .ok_or("the GLB ends in its JSON")?;
+    const ENDS_IN_JSON: &str = "the GLB ends in its JSON";
+    const ENDS_IN_DATA: &str = "the GLB ends in its data";
+    let json_length = u32_at(bytes, 12).ok_or("the GLB ends in its header")?;
+    let json_end = usize::try_from(json_length)
+        .ok()
+        .and_then(|length| length.checked_add(20))
+        .ok_or(ENDS_IN_JSON)?;
+    let json_bytes = bytes.get(20..json_end).ok_or(ENDS_IN_JSON)?;
     let json: Value = serde_json::from_slice(json_bytes).map_err(|e| e.to_string())?;
-    let bin_at = 20 + json_length;
-    let bin = match u32_at(bytes, bin_at) {
-        Some(length) => bytes
-            .get(bin_at + 8..bin_at + 8 + length as usize)
-            .ok_or("the GLB ends in its data")?,
+    let bin = match u32_at(bytes, json_end) {
+        Some(length) => {
+            let bin_start = json_end.checked_add(8).ok_or(ENDS_IN_DATA)?;
+            let bin_end = usize::try_from(length)
+                .ok()
+                .and_then(|length| length.checked_add(bin_start))
+                .ok_or(ENDS_IN_DATA)?;
+            bytes.get(bin_start..bin_end).ok_or(ENDS_IN_DATA)?
+        }
         None => &[],
     };
     let written: &[Value] = json["nodes"].as_array().map_or(&[], Vec::as_slice);
-    let scene = json["scene"].as_u64().unwrap_or(0) as usize;
-    let roots: Vec<usize> = json["scenes"][scene]["nodes"]
+    let scene = &json["scenes"][index(&json["scene"]).unwrap_or(0)];
+    let roots: Vec<usize> = scene["nodes"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(Value::as_u64)
-        .map(|r| r as usize)
+        .filter_map(index)
         .collect();
     let [root] = roots[..] else {
         return Err(format!(
@@ -263,28 +306,35 @@ fn read_glb(bytes: &[u8]) -> Result<Model, String> {
         );
     }
 
-    // GLTFLoader names each node as it reaches it, the root first and then each node before its
-    // children. Each mesh it then names as it loads it, after every node.
+    // GLTFLoader names the scene first, then each node as it reaches it, the root first and then
+    // each node before its children. Each mesh it then names as it loads it, after every node.
     let mut names = Names::default();
+    if let Some(name) = scene["name"].as_str().filter(|n| !n.is_empty()) {
+        names.unique(name);
+    }
     let mut order = Vec::new();
-    let mut stack = vec![root];
+    let mut stack = vec![(root, 1)];
     let mut seen = vec![false; written.len()];
-    while let Some(at) = stack.pop() {
+    while let Some((at, level)) = stack.pop() {
         if at >= written.len() {
             return Err(format!("a node names node {at}, which the GLB lacks"));
         }
         if std::mem::replace(&mut seen[at], true) {
             return Err(format!("node {at} sits under two nodes"));
         }
+        if level > MOST_LEVELS {
+            return Err(format!(
+                "the GLB nests its nodes over {MOST_LEVELS} levels deep"
+            ));
+        }
         order.push(at);
         let children: Vec<usize> = written[at]["children"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(Value::as_u64)
-            .map(|c| c as usize)
+            .filter_map(index)
             .collect();
-        stack.extend(children.iter().rev());
+        stack.extend(children.iter().rev().map(|&child| (child, level + 1)));
     }
     let mut node_names = vec![String::new(); written.len()];
     for &at in &order {
@@ -311,8 +361,7 @@ fn read_glb(bytes: &[u8]) -> Result<Model, String> {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(Value::as_u64)
-                .map(|c| c as usize)
+                .filter_map(index)
                 .collect(),
             meshes: Vec::new(),
         });
@@ -321,11 +370,10 @@ fn read_glb(bytes: &[u8]) -> Result<Model, String> {
         let Some(mesh) = written[at]["mesh"].as_u64() else {
             continue;
         };
-        let primitives: &[Value] = json["meshes"][mesh as usize]["primitives"]
-            .as_array()
-            .map_or(&[], Vec::as_slice);
+        let mesh_def = index(&written[at]["mesh"]).map_or(&Value::Null, |m| &json["meshes"][m]);
+        let primitives: &[Value] = mesh_def["primitives"].as_array().map_or(&[], Vec::as_slice);
         let given = mesh_names.entry(mesh).or_insert_with(|| {
-            let base = json["meshes"][mesh as usize]["name"]
+            let base = mesh_def["name"]
                 .as_str()
                 .map_or_else(|| format!("mesh_{mesh}"), String::from);
             primitives.iter().map(|_| names.unique(&base)).collect()

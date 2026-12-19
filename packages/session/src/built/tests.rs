@@ -67,6 +67,11 @@ fn glb_turned(shapes: &[Shape], root_mesh: bool, turn: [f64; 4]) -> Vec<u8> {
         "bufferViews": [{ "buffer": 0, "byteLength": positions.len() }],
         "buffers": [{ "byteLength": positions.len() }],
     });
+    glb_from(&json, &positions)
+}
+
+/// The bytes of a GLB of `json` and the data `positions`.
+fn glb_from(json: &Value, positions: &[u8]) -> Vec<u8> {
     let mut text = json.to_string().into_bytes();
     while !text.len().is_multiple_of(4) {
         text.push(b' ');
@@ -81,8 +86,36 @@ fn glb_turned(shapes: &[Shape], root_mesh: bool, turn: [f64; 4]) -> Vec<u8> {
     file.extend(&text);
     file.extend((positions.len() as u32).to_le_bytes());
     file.extend(0x004e_4942u32.to_le_bytes());
-    file.extend(&positions);
+    file.extend(positions);
     file
+}
+
+/// A GLB whose one node, `body`, draws a mesh with no bounds, so the build reads its three
+/// positions, with `view` and `accessor` laid over its buffer view and accessor.
+fn unbounded(view: Value, accessor: Value) -> Vec<u8> {
+    let positions: Vec<u8> = [0f32, 0.0, 0.0, 0.001, 0.0, 0.0, 0.0, 0.002, 0.0]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    let mut json = json!({
+        "asset": { "version": "2.0" },
+        "scene": 0,
+        "scenes": [{ "nodes": [0] }],
+        "nodes": [
+            { "rotation": [-FRAC_1_SQRT_2, 0.0, 0.0, FRAC_1_SQRT_2], "children": [1] },
+            { "name": "body", "mesh": 0 },
+        ],
+        "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 } }] }],
+        "accessors": [{ "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" }],
+        "bufferViews": [{ "buffer": 0, "byteLength": positions.len() }],
+        "buffers": [{ "byteLength": positions.len() }],
+    });
+    for (over, with) in [("bufferViews", view), ("accessors", accessor)] {
+        if let (Some(slot), Some(with)) = (json[over][0].as_object_mut(), with.as_object()) {
+            slot.extend(with.clone());
+        }
+    }
+    glb_from(&json, &positions)
 }
 
 /// A model of 1 mm boxes at the origin, one per name.
@@ -1093,6 +1126,224 @@ fn a_glb_s_nodes_take_the_names_three_gives_them() {
         .map(|&k| model.nodes[k].name.as_str())
         .collect();
     assert_eq!(names, ["ab_c", "lens", "lens_1"]);
+}
+
+#[test]
+fn a_scene_named_like_a_node_takes_the_name_first_as_three_does() {
+    let positions = [0u8; 36];
+    let json = json!({
+        "asset": { "version": "2.0" },
+        "scene": 0,
+        "scenes": [{ "name": "body", "nodes": [0] }],
+        "nodes": [
+            { "rotation": [-FRAC_1_SQRT_2, 0.0, 0.0, FRAC_1_SQRT_2], "children": [1] },
+            { "name": "body" },
+        ],
+    });
+    let model = glb::read("scene.glb", &glb_from(&json, &positions)).expect("it reads");
+    let names: Vec<&str> = model
+        .body
+        .iter()
+        .map(|&k| model.nodes[k].name.as_str())
+        .collect();
+    assert_eq!(names, ["body_1"]);
+    assert!(model.node("body").is_none());
+}
+
+#[test]
+fn a_mesh_with_no_bounds_reads_its_box_from_its_positions() {
+    let model = glb::read("plain.glb", &unbounded(json!({}), json!({}))).expect("it reads");
+    let mut boxes = Vec::new();
+    model.boxes(&M4::IDENTITY, &mut boxes);
+    let [area] = &boxes[..] else {
+        panic!("one box")
+    };
+    // The root's children are in the part frame, in m.
+    close(area.min, [0.0; 3], 1e-6);
+    close(area.max, [1.0, 2.0, 0.0], 1e-6);
+}
+
+#[test]
+fn a_position_offset_that_overflows_is_an_error_in_the_build_not_a_panic() {
+    let board = unbounded(
+        json!({ "byteOffset": 100 }),
+        json!({ "byteOffset": u64::MAX - 15 }),
+    );
+    let built = Scene::new(vec![inst("nano", "board", json!({}))])
+        .model("board.glb", board)
+        .build();
+    assert_eq!(
+        built.errors,
+        ["@nano: board.glb: a mesh's positions run past the GLB's data"]
+    );
+}
+
+#[test]
+fn positions_closer_than_their_size_are_an_error_however_many_there_are() {
+    for stride in [0, 4, 11] {
+        let refused = glb::read(
+            "stride.glb",
+            &unbounded(
+                json!({ "byteStride": stride }),
+                json!({ "count": u64::MAX }),
+            ),
+        );
+        assert_eq!(
+            refused.err(),
+            Some(format!(
+                "stride.glb: a mesh's positions are {stride} bytes apart, and each takes 12"
+            ))
+        );
+    }
+    // A count past the data is refused before a position is read.
+    for count in [4, 4_000_000_000, u64::MAX] {
+        let refused = glb::read(
+            "count.glb",
+            &unbounded(json!({ "byteStride": 12 }), json!({ "count": count })),
+        );
+        assert_eq!(
+            refused.err().as_deref(),
+            Some("count.glb: a mesh's positions run past the GLB's data")
+        );
+    }
+}
+
+#[test]
+fn a_chunk_length_near_the_largest_u32_is_an_error() {
+    let file = unbounded(json!({}), json!({}));
+    let json_length = u32::from_le_bytes([file[12], file[13], file[14], file[15]]) as usize;
+    let bin_at = 20 + json_length;
+    for length in [u32::MAX, u32::MAX - 7, u32::MAX - 19] {
+        let mut long_json = file.clone();
+        long_json[12..16].copy_from_slice(&length.to_le_bytes());
+        assert_eq!(
+            glb::read("json.glb", &long_json).err().as_deref(),
+            Some("json.glb: the GLB ends in its JSON")
+        );
+        let mut long_data = file.clone();
+        long_data[bin_at..bin_at + 4].copy_from_slice(&length.to_le_bytes());
+        assert_eq!(
+            glb::read("data.glb", &long_data).err().as_deref(),
+            Some("data.glb: the GLB ends in its data")
+        );
+    }
+}
+
+#[test]
+fn a_glb_nested_deeper_than_the_viewer_walks_is_an_error() {
+    let chain = |levels: usize| {
+        let mut nodes = vec![json!({
+            "rotation": [-FRAC_1_SQRT_2, 0.0, 0.0, FRAC_1_SQRT_2],
+            "children": [1],
+        })];
+        for k in 1..levels {
+            let mut node = json!({ "name": format!("n{k}") });
+            if k + 1 < levels {
+                node["children"] = json!([k + 1]);
+            }
+            nodes.push(node);
+        }
+        let json =
+            json!({ "asset": { "version": "2.0" }, "scenes": [{ "nodes": [0] }], "nodes": nodes });
+        glb::read("deep.glb", &glb_from(&json, &[0; 4]))
+    };
+    assert!(chain(256).is_ok());
+    assert_eq!(
+        chain(257).err().as_deref(),
+        Some("deep.glb: the GLB nests its nodes over 256 levels deep")
+    );
+    assert!(chain(100_000).is_err());
+}
+
+/// The next number of a small fixed sequence, so a test's bytes are the same on each run.
+fn next(seed: &mut u64) -> u64 {
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 7;
+    *seed ^= *seed << 17;
+    *seed
+}
+
+#[test]
+fn truncated_or_random_bytes_are_an_error_never_a_panic() {
+    let file = unbounded(json!({}), json!({}));
+    for length in 0..file.len() {
+        assert!(
+            glb::read("cut.glb", &file[..length]).is_err(),
+            "{length} bytes read"
+        );
+    }
+    let mut seed = 0x9e37_79b9_7f4a_7c15;
+    for round in 0..4000 {
+        let length = (next(&mut seed) % 300) as usize;
+        let mut bytes: Vec<u8> = (0..length).map(|_| next(&mut seed) as u8).collect();
+        // Half start as a GLB does, so the reader goes past its first check.
+        if round % 2 == 0 && bytes.len() >= 4 {
+            bytes[..4].copy_from_slice(b"glTF");
+        }
+        assert!(
+            glb::read("noise.glb", &bytes).is_err(),
+            "round {round} read"
+        );
+    }
+    // A GLB with one byte changed may read or not, and never panics.
+    for at in 0..file.len() {
+        for byte in [0x00, 0x7f, 0xff] {
+            let mut changed = file.clone();
+            changed[at] = byte;
+            let _ = glb::read("changed.glb", &changed);
+        }
+    }
+}
+
+#[test]
+fn extreme_numbers_in_a_glb_s_json_are_read_without_a_panic() {
+    let extremes = [
+        json!(0),
+        json!(1),
+        json!(-1),
+        json!(1.5),
+        json!(u32::MAX),
+        json!(u64::from(u32::MAX) + 1),
+        json!(u64::MAX - 15),
+        json!(u64::MAX),
+        json!(i64::MIN),
+        json!("12"),
+        json!(null),
+    ];
+    for value in &extremes {
+        for (view, accessor) in [
+            (json!({ "byteOffset": value }), json!({})),
+            (json!({ "byteStride": value }), json!({})),
+            (json!({}), json!({ "byteOffset": value })),
+            (json!({}), json!({ "count": value })),
+            (json!({}), json!({ "bufferView": value })),
+            (json!({ "byteStride": value }), json!({ "count": value })),
+        ] {
+            let _ = glb::read("extreme.glb", &unbounded(view, accessor));
+        }
+        let file = unbounded(json!({}), json!({}));
+        let json_length = u32::from_le_bytes([file[12], file[13], file[14], file[15]]) as usize;
+        let json: Value = serde_json::from_slice(&file[20..20 + json_length]).expect("json");
+        let bin = &file[20 + json_length + 8..];
+        for field in [
+            &["scene"][..],
+            &["scenes", "0", "nodes", "0"],
+            &["nodes", "0", "children", "0"],
+            &["nodes", "1", "mesh"],
+            &["meshes", "0", "primitives", "0", "attributes", "POSITION"],
+        ] {
+            let mut changed = json.clone();
+            let mut slot = &mut changed;
+            for key in field {
+                slot = match key.parse::<usize>() {
+                    Ok(k) => &mut slot[k],
+                    Err(_) => &mut slot[*key],
+                };
+            }
+            *slot = value.clone();
+            let _ = glb::read("extreme.glb", &glb_from(&changed, bin));
+        }
+    }
 }
 
 #[test]
