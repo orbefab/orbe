@@ -126,7 +126,7 @@ pub fn render(input: &Input, options: &Options) -> Result<Picture, String> {
                 Some(b) if !b.is_empty() => Some(b),
                 Some(_) => return Err(format!("{want} draws nothing to frame")),
                 None => {
-                    let known: Vec<&str> = drawn.tops.iter().map(|(r, _)| r.as_str()).collect();
+                    let known: Vec<&str> = drawn.top_names.iter().map(String::as_str).collect();
                     return Err(format!(
                         "no part {want} in the scene; its parts are {}",
                         known.join(", ")
@@ -135,25 +135,9 @@ pub fn render(input: &Input, options: &Options) -> Result<Picture, String> {
             }
         }
     };
-    pieces(&mut drawn.meshes, options.pieces);
-    let cam = if options.card {
-        camera::card(&drawn.meshes, width, height)
-    } else {
-        let boxes = focus.map_or_else(|| drawn.framed.clone(), |b| vec![b]);
-        camera::frame(options.view, &boxes, width, height)
-    };
-    let settings = raster::Settings {
-        width,
-        height,
-        ss: 2,
-        threads: options.threads.max(1),
-        stage: (!options.card).then(raster::Stage::dark),
-    };
-    let mut rgba = raster::render(&drawn, &cam, &settings);
-    let labels = labels(&drawn, input.pins, options.labels, &cam, width, height);
-    label::draw(&mut rgba, width, height, &labels);
+    let (png, cam) = paint(&mut drawn, focus, input.pins, options);
     Ok(Picture {
-        png: png::encode(width, height, &rgba),
+        png,
         width,
         height,
         camera: {
@@ -167,6 +151,52 @@ pub fn render(input: &Input, options: &Options) -> Result<Picture, String> {
         },
         notes: drawn.errors,
     })
+}
+
+/// The PNG of `drawn` as `options` asks, and where the camera stood.
+fn paint(
+    drawn: &mut draw::Drawn,
+    focus: Option<Box3>,
+    pins: &BTreeMap<String, Vec<String>>,
+    options: &Options,
+) -> (Vec<u8>, raster::Camera) {
+    let (width, height) = (options.width, options.height);
+    let (cam, labels) = place(drawn, focus, pins, options);
+    let settings = raster::Settings {
+        width,
+        height,
+        ss: 2,
+        threads: options.threads.max(1),
+        stage: (!options.card).then(raster::Stage::dark),
+    };
+    let mut rgba = raster::render(drawn, &cam, &settings);
+    label::draw(&mut rgba, width, height, &labels);
+    (png::encode(width, height, &rgba), cam)
+}
+
+/// Draws the printed parts as `options` asks, then frames the camera on what draws, or on
+/// `focus`, and places the labels it sees.
+fn place(
+    drawn: &mut draw::Drawn,
+    focus: Option<Box3>,
+    pins: &BTreeMap<String, Vec<String>>,
+    options: &Options,
+) -> (raster::Camera, Vec<label::Label>) {
+    let (width, height) = (options.width, options.height);
+    pieces(&mut drawn.meshes, options.pieces);
+    let cam = if options.card {
+        camera::card(&drawn.meshes, width, height)
+    } else {
+        let boxes = focus.map_or_else(|| drawn.framed(), |b| vec![b]);
+        camera::frame(options.view, &boxes, width, height)
+    };
+    let labels = labels(drawn, pins, options.labels, &cam, width, height);
+    let labels = if matches!(options.pieces, Pieces::Solid | Pieces::Cut) {
+        unhidden(drawn, &cam, labels)
+    } else {
+        labels.into_iter().map(|(label, _, _)| label).collect()
+    };
+    (cam, labels)
 }
 
 /// The printed parts' meshes as `mode` draws them.
@@ -188,10 +218,25 @@ fn pieces(meshes: &mut Vec<Mesh>, mode: Pieces) {
                     cut(mesh, level as f32);
                     // The inside shows through the cut and draws as its cut face.
                     mesh.mat.double_sided = true;
+                    if let Some(of) = &mut mesh.of {
+                        for b in [&mut of.rest, &mut of.posed] {
+                            *b = below(*b, level);
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+/// The part of `b` at or below height `level`.
+fn below(b: Box3, level: f64) -> Box3 {
+    if b.is_empty() || b.min.y > level {
+        return Box3::EMPTY;
+    }
+    let mut out = b;
+    out.max.y = out.max.y.min(level);
+    out
 }
 
 /// Keeps the part of `mesh` at or below height `level`, each triangle cut at the plane.
@@ -238,6 +283,72 @@ fn cut(mesh: &mut Mesh, level: f32) {
     mesh.uv.clear();
 }
 
+/// A label, the point it names, and the top-level part it names, if it names one.
+type Placed = (label::Label, V3, Option<usize>);
+
+/// The labels whose point the camera sees past every solid printed part, such as a closed
+/// case, but the part a label names.
+fn unhidden(drawn: &draw::Drawn, cam: &raster::Camera, labels: Vec<Placed>) -> Vec<label::Label> {
+    let solid: Vec<&Mesh> = drawn
+        .meshes
+        .iter()
+        .filter(|m| m.printed && m.mat.opacity >= 1.0)
+        .collect();
+    labels
+        .into_iter()
+        .filter(|(_, at, top)| {
+            !solid.iter().any(|mesh| {
+                let own = top.is_some() && mesh.of.and_then(|of| of.top) == *top;
+                !own && hides(mesh, cam, *at)
+            })
+        })
+        .map(|(label, _, _)| label)
+        .collect()
+}
+
+/// Whether a triangle of `mesh` lies between the camera and `at`, more than a hair before it.
+fn hides(mesh: &Mesh, cam: &raster::Camera, at: V3) -> bool {
+    // In the camera's frame, which looks down -z: a perspective camera sees `at` from its
+    // eye, and an orthographic one straight along -z.
+    let q = cam.view.point(at);
+    let (from, dir) = match cam.proj {
+        raster::Proj::Persp { .. } => (v3(0.0, 0.0, 0.0), q),
+        raster::Proj::Ortho { .. } => (v3(q.x, q.y, 0.0), v3(0.0, 0.0, q.z)),
+    };
+    let length = libm::sqrt(dir.dot(dir));
+    if length <= HAIR {
+        return false;
+    }
+    let before = 1.0 - HAIR / length;
+    let corner = |i: u32| cam.view.point(V3::of(mesh.pos[i as usize]));
+    mesh.idx.as_chunks::<3>().0.iter().any(|t| {
+        let [a, b, c] = [corner(t[0]), corner(t[1]), corner(t[2])];
+        // Moller and Trumbore's ray and triangle test.
+        let (e1, e2) = (b - a, c - a);
+        let p = dir.cross(e2);
+        let det = e1.dot(p);
+        if det.abs() < 1e-12 {
+            return false;
+        }
+        let s = from - a;
+        let u = s.dot(p) / det;
+        if !(0.0..=1.0).contains(&u) {
+            return false;
+        }
+        let qv = s.cross(e1);
+        let v = dir.dot(qv) / det;
+        if v < 0.0 || u + v > 1.0 {
+            return false;
+        }
+        let t = e2.dot(qv) / det;
+        t > 0.0 && t < before
+    })
+}
+
+/// How far before a label's point, in mm, a surface may sit and still not hide it, so a label
+/// on a part's own top shows.
+const HAIR: f64 = 0.5;
+
 fn labels(
     drawn: &draw::Drawn,
     pins: &BTreeMap<String, Vec<String>>,
@@ -245,7 +356,7 @@ fn labels(
     cam: &raster::Camera,
     width: usize,
     height: usize,
-) -> Vec<label::Label> {
+) -> Vec<Placed> {
     let shown = |name: &str| name.trim_start_matches('@').to_string();
     let swatch = |c: [f32; 3]| {
         Some(c.map(|v| libm::roundf(linear_to_srgb(v.clamp(0.0, 1.0)) * 255.0) as u8))
@@ -254,21 +365,25 @@ fn labels(
     match which {
         Labels::None => {}
         Labels::Parts => {
-            for (r, b) in &drawn.tops {
+            for (top, (r, b)) in drawn.tops().iter().enumerate() {
                 if b.is_empty() {
                     continue;
                 }
-                let top = v3(
+                let anchor = v3(
                     (b.min.x + b.max.x) / 2.0,
                     b.max.y,
                     (b.min.z + b.max.z) / 2.0,
                 );
-                if let Some(at) = cam.project(top, width, height) {
-                    out.push(label::Label {
-                        at,
-                        text: shown(r),
-                        swatch: None,
-                    });
+                if let Some(at) = cam.project(anchor, width, height) {
+                    out.push((
+                        label::Label {
+                            at,
+                            text: shown(r),
+                            swatch: None,
+                        },
+                        anchor,
+                        Some(top),
+                    ));
                 }
             }
         }
@@ -287,11 +402,15 @@ fn labels(
                     shown(name)
                 };
                 if let Some(px) = cam.project(*at, width, height) {
-                    out.push(label::Label {
-                        at: px,
-                        text,
-                        swatch: swatch(*colour),
-                    });
+                    out.push((
+                        label::Label {
+                            at: px,
+                            text,
+                            swatch: swatch(*colour),
+                        },
+                        *at,
+                        None,
+                    ));
                 }
             }
         }
@@ -312,9 +431,122 @@ mod tests {
             idx: vec![0, 1, 2],
             mat: draw::Material::plastic([0.5; 3], 0.5),
             printed: true,
+            of: None,
         };
         cut(&mut mesh, 1.0);
         assert!(mesh.pos.iter().all(|p| p[1] <= 1.0));
         assert_eq!(mesh.idx.len(), 6);
+    }
+
+    /// A closed box from `min` to `max`, whose triangles face out, as the part `top` draws it.
+    fn cube(min: V3, max: V3, top: usize, printed: bool) -> Mesh {
+        let (mut pos, mut nrm, mut idx) = (Vec::new(), Vec::new(), Vec::new());
+        let corner = |k: usize| {
+            v3(
+                if k & 1 == 0 { min.x } else { max.x },
+                if k & 2 == 0 { min.y } else { max.y },
+                if k & 4 == 0 { min.z } else { max.z },
+            )
+        };
+        // Each face's four corners, counter-clockwise seen from outside.
+        for (face, n) in [
+            ([0, 4, 6, 2], [-1.0, 0.0, 0.0]),
+            ([1, 3, 7, 5], [1.0, 0.0, 0.0]),
+            ([0, 1, 5, 4], [0.0, -1.0, 0.0]),
+            ([2, 6, 7, 3], [0.0, 1.0, 0.0]),
+            ([0, 2, 3, 1], [0.0, 0.0, -1.0]),
+            ([4, 5, 7, 6], [0.0, 0.0, 1.0]),
+        ] {
+            let base = pos.len() as u32;
+            for k in face {
+                pos.push(corner(k).f32());
+                nrm.push(n);
+            }
+            idx.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        }
+        let mut b = Box3::EMPTY;
+        b.add(min);
+        b.add(max);
+        Mesh {
+            pos,
+            nrm,
+            uv: Vec::new(),
+            idx,
+            mat: draw::Material::plastic([0.5; 3], 0.5),
+            printed,
+            of: Some(draw::Of {
+                rest: b,
+                posed: b,
+                top: Some(top),
+            }),
+        }
+    }
+
+    /// A board 50 by 2 by 30 mm, and a closed printed case 100 by 40 by 80 mm around it.
+    fn boxed() -> draw::Drawn {
+        let mut case = cube(v3(-50.0, 0.0, -40.0), v3(50.0, 40.0, 40.0), 1, true);
+        case.mat.opacity = 0.3;
+        draw::Drawn {
+            meshes: vec![
+                cube(v3(-25.0, 5.0, -15.0), v3(25.0, 7.0, 15.0), 0, false),
+                case,
+            ],
+            boxes: Vec::new(),
+            wire_boxes: Vec::new(),
+            parts: Vec::new(),
+            top_names: vec!["@board".into(), "@case".into()],
+            ends: Vec::new(),
+            errors: Vec::new(),
+        }
+    }
+
+    fn placed(pieces: Pieces) -> (draw::Drawn, raster::Camera, Vec<String>) {
+        let mut drawn = boxed();
+        let options = Options {
+            pieces,
+            width: 400,
+            height: 300,
+            ..Options::default()
+        };
+        let (cam, labels) = place(&mut drawn, None, &BTreeMap::new(), &options);
+        let texts = labels.into_iter().map(|l| l.text).collect();
+        (drawn, cam, texts)
+    }
+
+    #[test]
+    fn a_see_through_case_shows_the_label_of_each_part() {
+        let (_, _, labels) = placed(Pieces::See);
+        assert_eq!(labels, ["board", "case"]);
+    }
+
+    #[test]
+    fn a_solid_case_hides_the_labels_of_the_parts_inside_it() {
+        let (_, _, labels) = placed(Pieces::Solid);
+        assert_eq!(labels, ["case"]);
+    }
+
+    #[test]
+    fn a_hidden_case_has_no_label_and_the_camera_frames_what_is_left() {
+        let (drawn, cam, labels) = placed(Pieces::Hide);
+        assert_eq!(labels, ["board"]);
+        let framed = drawn.framed();
+        assert_eq!(framed.len(), 1);
+        assert_eq!(framed[0].max.x, 25.0);
+        // The board fills the frame as it would alone.
+        let mut alone = boxed();
+        alone.meshes.truncate(1);
+        let want = camera::frame(View::Iso, &alone.framed(), 400, 300);
+        assert_eq!(cam.eye.x, want.eye.x);
+        assert_eq!(cam.eye.z, want.eye.z);
+    }
+
+    #[test]
+    fn a_cut_case_labels_and_frames_at_its_cut() {
+        let (drawn, _, labels) = placed(Pieces::Cut);
+        // The cut opens the case, so the board inside is seen and keeps its label.
+        assert_eq!(labels, ["board", "case"]);
+        let tops = drawn.tops();
+        assert_eq!(tops[1].1.max.y, 20.0);
+        assert!(drawn.framed().iter().all(|b| b.max.y <= 20.0));
     }
 }

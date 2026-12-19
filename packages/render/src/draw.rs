@@ -77,6 +77,19 @@ pub(crate) struct Mesh {
     pub(crate) mat: Material,
     /// The mesh belongs to a printed part checked by its mesh, such as a case.
     pub(crate) printed: bool,
+    /// Where a part's mesh sits, for the framing and the labels. None for a wire's.
+    pub(crate) of: Option<Of>,
+}
+
+/// Where a part's mesh sits.
+#[derive(Clone, Copy)]
+pub(crate) struct Of {
+    /// Its box at rest, which the camera frames.
+    pub(crate) rest: Box3,
+    /// Its box as the frame poses it.
+    pub(crate) posed: Box3,
+    /// Its top-level instance, by its place in [`Drawn::top_names`].
+    pub(crate) top: Option<usize>,
 }
 
 /// The scene drawn.
@@ -85,17 +98,45 @@ pub(crate) struct Drawn {
     /// The session's boxes, one per top-level instance and per wire, which place the lights
     /// and the floor.
     pub(crate) boxes: Vec<Box3>,
-    /// One box per drawn mesh at rest, then one per wire, which the camera frames, as the
-    /// viewer's `drawnBoxes`.
-    pub(crate) framed: Vec<Box3>,
+    /// One box per wire, which the camera frames after the meshes' boxes at rest.
+    pub(crate) wire_boxes: Vec<Box3>,
     /// Each instance's ref with the box of its body and every instance under it.
     pub(crate) parts: Vec<(String, Box3)>,
-    /// Each top-level instance's ref with its box, for part labels.
-    pub(crate) tops: Vec<(String, Box3)>,
+    /// Each top-level instance's ref, for part labels.
+    pub(crate) top_names: Vec<String>,
     /// Each wire end, at the top of its housing, with the scene's name for it and its colour.
     pub(crate) ends: Vec<(V3, String, [f32; 3])>,
     /// What could not be drawn as the scene says, one line each.
     pub(crate) errors: Vec<String>,
+}
+
+impl Drawn {
+    /// One box per part's mesh at rest, then one per wire, which the camera frames, as the
+    /// viewer's `drawnBoxes`. With no part's mesh it is the session's boxes.
+    pub(crate) fn framed(&self) -> Vec<Box3> {
+        let mut framed: Vec<Box3> = self
+            .meshes
+            .iter()
+            .filter_map(|m| m.of.map(|of| of.rest))
+            .collect();
+        if framed.is_empty() {
+            return self.boxes.clone();
+        }
+        framed.extend(self.wire_boxes.iter().copied());
+        framed
+    }
+
+    /// Each top-level instance's ref with the box of the meshes it and every instance under it
+    /// draw, for part labels.
+    pub(crate) fn tops(&self) -> Vec<(String, Box3)> {
+        let mut boxes = vec![Box3::EMPTY; self.top_names.len()];
+        for of in self.meshes.iter().filter_map(|m| m.of) {
+            if let Some(b) = of.top.and_then(|t| boxes.get_mut(t)) {
+                b.union(&of.posed);
+            }
+        }
+        self.top_names.iter().cloned().zip(boxes).collect()
+    }
 }
 
 /// The one turn from the part frame into the viewer's world: part (x, y, z) lands at world
@@ -454,8 +495,26 @@ pub(crate) fn draw(
         groups.of(index, &bodies, true, 0, &mut Vec::new());
     }
 
+    // An instance's top-level instance is the nearest at or above it. A top-level instance's
+    // label box leaves out other top-level instances hung under it.
+    let parent_of =
+        |at: usize| index_of(&instances[at]["on"]["instance"]).filter(|&p| p < instances.len());
+    let is_top = |at: usize| !instances[at]["path"].as_str().unwrap_or("").contains('.');
+    let path = |at: usize| format!("@{}", instances[at]["path"].as_str().unwrap_or(""));
+    let tops: Vec<usize> = (0..instances.len()).filter(|&at| is_top(at)).collect();
+    let top_of: Vec<Option<usize>> = (0..instances.len())
+        .map(|index| {
+            let mut at = index;
+            for _ in 0..=instances.len() {
+                if is_top(at) {
+                    return tops.iter().position(|&t| t == at);
+                }
+                at = parent_of(at)?;
+            }
+            None
+        })
+        .collect();
     let mut meshes = Vec::new();
-    let mut framed = Vec::new();
     // Each instance's own meshes' box, posed.
     let mut own_boxes = vec![Box3::EMPTY; instances.len()];
     for (index, body) in bodies.iter().enumerate() {
@@ -484,8 +543,9 @@ pub(crate) fn draw(
                 for p in &prim.pos {
                     local.add(V3::of(*p));
                 }
-                framed.push(local.transformed(&rest_group.mul(&body.rest[at])));
-                own_boxes[index].union(&local.transformed(&m));
+                let rest = local.transformed(&rest_group.mul(&body.rest[at]));
+                let posed = local.transformed(&m);
+                own_boxes[index].union(&posed);
                 let mut look = look.clone();
                 let mut uv = Vec::new();
                 if let Some((image, light)) = body.glass.get(&at) {
@@ -512,44 +572,29 @@ pub(crate) fn draw(
                     idx: prim.idx.clone(),
                     mat: look,
                     printed: body.printed,
+                    of: Some(Of {
+                        rest,
+                        posed,
+                        top: top_of[index],
+                    }),
                 });
             }
         }
     }
-    // An instance's box holds its own meshes and those of each instance under it. A top-level
-    // instance's label box leaves out other top-level instances hung under it.
-    let parent_of =
-        |at: usize| index_of(&instances[at]["on"]["instance"]).filter(|&p| p < instances.len());
-    let is_top = |at: usize| !instances[at]["path"].as_str().unwrap_or("").contains('.');
+    // An instance's box holds its own meshes and those of each instance under it.
     let mut part_boxes = own_boxes.clone();
-    let mut top_boxes = vec![Box3::EMPTY; instances.len()];
     for index in 0..instances.len() {
         let mut at = index;
-        let mut top = None;
         for _ in 0..=instances.len() {
-            if top.is_none() && is_top(at) {
-                top = Some(at);
-            }
-            match parent_of(at) {
-                Some(parent) => {
-                    part_boxes[parent].union(&own_boxes[index]);
-                    at = parent;
-                }
-                None => break,
-            }
-        }
-        if let Some(top) = top {
-            top_boxes[top].union(&own_boxes[index]);
+            let Some(parent) = parent_of(at) else { break };
+            part_boxes[parent].union(&own_boxes[index]);
+            at = parent;
         }
     }
-    let path = |at: usize| format!("@{}", instances[at]["path"].as_str().unwrap_or(""));
     let parts = (0..instances.len())
         .map(|at| (path(at), part_boxes[at]))
         .collect();
-    let tops = (0..instances.len())
-        .filter(|&at| is_top(at))
-        .map(|at| (path(at), top_boxes[at]))
-        .collect();
+    let top_names = tops.iter().map(|&at| path(at)).collect();
 
     // The wires, as the viewer's `WireMesh` draws them.
     let mut ends = Vec::new();
@@ -597,17 +642,12 @@ pub(crate) fn draw(
             max: vec3(&b["max"]),
         })
         .collect();
-    if framed.is_empty() {
-        framed = boxes.clone();
-    } else {
-        framed.extend(wire_boxes);
-    }
     Drawn {
         meshes,
         boxes,
-        framed,
+        wire_boxes,
         parts,
-        tops,
+        top_names,
         ends,
         errors,
     }

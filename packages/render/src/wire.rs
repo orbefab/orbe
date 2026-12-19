@@ -208,6 +208,7 @@ pub(crate) fn tube(points: &[V3], mat: Material) -> Mesh {
         idx,
         mat,
         printed: false,
+        of: None,
     }
 }
 
@@ -244,6 +245,7 @@ pub(crate) fn housing(at: V3, axis: V3, mat: Material) -> Mesh {
         idx,
         mat,
         printed: false,
+        of: None,
     }
 }
 
