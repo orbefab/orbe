@@ -3112,6 +3112,7 @@ fn a_record_of_many_dependencies_is_read_in_time_or_refused_at_once() {
 }
 
 /// A part file for `id` that places nothing.
+#[cfg(target_os = "linux")]
 fn part_text(id: &str) -> String {
     format!(
         "{{ \"format\": 11, \"part\": \"{id}\", \"version\": \"0.1.0\", \"title\": \"{id}\", \"license\": \"MIT\", \"pins\": {{ \"a\": [1] }} }}\n"
