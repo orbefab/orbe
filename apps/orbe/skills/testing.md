@@ -34,7 +34,7 @@ A test is `tests/<name>.test`. Each line is a live command without `orbe`. `#` s
 `orbe test` judges each warning a test saw by its group.
 
 - A build problem, such as a floating input, a protocol error or a part past its rating, fails the test unless the scene accepts it or the test expects it.
-- A margin warning, outside the part's guarantee, passes. The part runs as a typical one, and the warning prints the fix, the odds and the first sign of trouble.
+- A margin warning passes. Outside its guarantee the part runs as a typical one, and the warning prints the fix, the odds and the first sign of trouble.
 - An orbe limit, something orbe does not run, passes as not fully checked. A run one ends prints `STOPPED (orbe cannot run this)` and exits 1.
 - A solver error ends the run and fails it.
 
@@ -44,11 +44,11 @@ A choice the maker made is accepted on the scene's part, as `"accept": [{ "warni
 
 `orbe test` ends with one verdict per scene. `clean` means no failed test, problem, scene accept, expected or margin warning, orbe limit or edited catalog part. A board's own accept, which its card shows, stays clean. An `exercise` line names the inputs no test drove and the parts no `expect` read. The last line names the orbe version and hashes of the scene, parts and firmware. `orbe sheet` opens with the last verdict. `orbe check` and `orbe close` print a one-line count.
 
-A reading held within 10% of a limit of a part you place, or of a board part your wiring feeds, prints `near` in `step` and the verdict, and stays clean. So does a passing `expect` within 10% of its threshold, unless the test also bounds that reading from the other side. `orbe sheet` lists each one and each margin warning with the fix.
+A reading held within 10% of a limit of a part you place, or a board part your wiring feeds, prints `near` in `step` and the verdict and stays clean. So does a passing `expect` within 10% of its threshold, unless another `expect` makes a range with it. `orbe sheet` lists each and each margin warning with its fix.
 
 ## Time
 
-- `orbe step <duration>` takes `ps`, `ns`, `us`, `ms` or `s`. It lists every LED change, serial line and warning, with times in ms, then how many edges each pin made, then each LED's `brightness`, a board's own LEDs only when they changed. `--edges` lists the edges, and `--edges=nano.D13,nano.D2` only those pins'. `orbe pause` lists what `play` ran the same way.
+- `orbe step <duration>` takes `ps`, `ns`, `us`, `ms` or `s`. It lists every LED change, serial line and warning, with times in ms, then how many edges each pin made, then each LED's `brightness`, a board's own LEDs only when they changed. `--edges` lists the edges, and `--edges=nano.D13,nano.D2` only those pins'. `orbe pause` lists what `play` ran the same way. A reply past 8,000 characters goes to a file, and the reply prints its path.
 - An input lands at the session's time or later, and the reply gives that time. A live session can land it up to one engine step late. In `orbe test`, each `press`, `release` and `set` lands at the time its line runs, unless it follows a `step --until`.
 - A world `set` drops that quantity's later scheduled steps, even when its value is already in force. The reply then says `already` and how many steps it dropped.
 - `step --until` reads the condition now and takes no time when it holds. A pin condition stops 1 ps after the edge. `@led lit` and `@led off` follow a 20 ms average, so a timing-sensitive test waits on the driving pin instead. Other conditions are read every 1 ms, so the reply says `by 104ms`.
