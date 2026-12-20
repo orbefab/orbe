@@ -153,24 +153,37 @@ fn a_strip_joins_its_holes_and_a_leg_joins_its_strip() {
 }
 
 /// The netlist's `wiring` names each net that joins two of the scene's own parts, with what its
-/// wires add by their kind and length and what each breadboard strip it reaches adds. A net a
-/// part's design keeps inside it, or one only a seated part's own pin is on, is left out.
+/// wires add by their kind and length and what each breadboard strip it reaches adds. A wire
+/// with no length counts the distance between its ends in the layout, times 1.5 for slack. A
+/// net a part's design keeps inside it, or one only a seated part's own pin is on, is left out.
 #[test]
 fn the_wiring_counts_each_wire_by_its_length_and_each_strip_once() {
     let dir = scene(
         r#""nano": { "on": { "D13": "bb.d1" } }, "r1": { "on": { "a": "bb.a20" } }, "led1": { "on": { "anode": "bb.c24" } }"#,
-        r#"["bb.c1", "bb.e20", { "length": "40cm" }], ["bb.a25", "bb.X61"], ["bb.c14", "bb.X3"]"#,
+        r#"["bb.c1", "bb.e20", { "length": "40cm" }], ["bb.a25", "bb.X61"], ["bb.c14", "bb.X3"], ["bb.b9", "bb.b24"]"#,
     );
     let netlist = read(dir.path());
     let json: serde_json::Value = serde_json::from_str(&netlist.json).unwrap();
     let wiring = &json["wiring"];
     let farads = |part: &str, pin: &str| wiring[net(&netlist, part, pin).unwrap()].as_f64();
-    // 40 cm of jumper at 1 pF per cm with 1.5 for slack, and the two strips it joins.
+    // 40 cm of jumper at 1 pF per cm, the length it gives, and the two strips it joins.
     let d13 = farads("nano", "D13").unwrap();
-    assert!((d13 - 67e-12).abs() < 1e-15, "{d13}");
-    // A jumper with no length counts 10 cm, with its two strips and the rail.
+    assert!((d13 - 47e-12).abs() < 1e-15, "{d13}");
+    // From column 9 to column 24 is 15 holes of 2.54 mm, 38.1 mm, times 1.5, and two strips.
+    let a5 = farads("nano", "A5").unwrap();
+    assert!((a5 - 12.715e-12).abs() < 1e-15, "{a5}");
+    // A jumper to the rail counts its distance too, with its two strips and the rail.
     let cathode = farads("led1", "cathode").unwrap();
-    assert!(cathode > 15e-12, "{cathode}");
+    assert!(cathode > 10.5e-12 && cathode < 40e-12, "{cathode}");
+    // The chip's pin capacitance from its card goes beside the wiring, for the edge check alone.
+    assert_eq!(json["pin_capacitance"]["nano__mcu"].as_f64(), Some(1e-11));
+    assert!(
+        json["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|part| part.get("pin_capacitance").is_none())
+    );
     // The Nano's own pins that nothing else reaches are not the maker's wiring.
     assert_eq!(farads("nano", "D2"), None);
 }

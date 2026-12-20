@@ -1286,13 +1286,15 @@ pub enum Diagnostic {
     /// is a margin case.
     ///
     /// The time is 1.204 times the resistance that drives the edge, from the net to its line's
-    /// sources through the drive the chips hold then, and the capacitance on the net: 10 pF for
-    /// each chip pin and the netlist's `wiring` for the net. Only the lines of a clocked bus are
-    /// judged. A clock line, such as an I2C target's `SCL`, is held to its own shortest gap, and a
-    /// data line a chip clocks, such as that target's `SDA`, to its clock line's. A line counts
-    /// only once a chip output on it drives a level. When the netlist has a
-    /// `wiring`, the check judges only the nets it names, which the scene reader writes for each
-    /// net the maker wires, so a line inside one part's design is left to that part.
+    /// sources through the drive the chips hold then, and the capacitance on the net: each chip
+    /// pin's capacitance from the netlist's `pin_capacitance`, or 10 pF for a chip it does not
+    /// name, and the netlist's `wiring` for the net. Only the lines of a clocked bus are judged.
+    /// A clock line, such as an I2C target's `SCL`, is held to its own shortest gap, and a data
+    /// line a chip clocks, such as that target's `SDA`, to its clock line's. A line no chip
+    /// clocks, such as a 1-Wire line, is not judged, and the run lists it as not checked. A line
+    /// counts only once a chip output on it drives a level. When the netlist has a `wiring`, the
+    /// check judges only the nets it names, which the scene reader writes for each net the maker
+    /// wires, so a line inside one part's design is left to that part.
     ///
     /// Refs are the net. `t_ps` is the edge or the clock edge at which the line first fails.
     ///
@@ -1359,7 +1361,7 @@ pub enum Diagnostic {
     /// an SPI record's clock and data lines the high and low a taker reads are those the line
     /// reaches half a clock period after the other level, as a line of the taker's resistance to
     /// the line's sources settles into the capacitance the edge check counts on the taker's net,
-    /// 10 pF for each chip pin the record reaches there and the netlist's `wiring`, as
+    /// each chip pin's capacitance the record reaches there and the netlist's `wiring`, as
     /// [`net.slow_edge`](#netslow_edge) says. The solver itself models no pin, input or wire
     /// capacitance. A line through 1 kohm and 2 kohm dividers at 8 MHz settles most of the way,
     /// and one through 1 Mohm reaches almost nothing, so its taker warns at that level, under its VIH, and
@@ -2778,7 +2780,6 @@ pub enum LinkKind {
     Duty,
 }
 
-/// A record level [`Diagnostic::ChipLinkLevels`] found an input would not read.
 /// A line whose edge is too slow for its clock, as `net.slow_edge` reports it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SlowEdge {

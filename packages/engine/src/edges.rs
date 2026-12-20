@@ -8,8 +8,11 @@
 //! quarter of the shortest time between edges of the line's clock. The check judges only the
 //! lines of a clocked bus. A clock line, such as an I2C target's `SCL`, is held to its own
 //! edges. A data line, such as that target's `SDA`, is held to its clock's, since it only needs
-//! to settle while its clock holds it. A line no chip names a clock or a data line of one, such
-//! as a 1-Wire line, whose taker samples long after its shortest pulse, is not judged.
+//! to settle while its clock holds it. A chip names a line by its pin, a signal it reads or a pin
+//! of a chip that runs, such as a display's `SCLK` that takes records. A line no chip names a
+//! clock or a data line of one is not judged: a 1-Wire line, whose taker samples long after its
+//! shortest pulse, a single-wire data line, or a latch. The coverage list names each such pin
+//! the maker wires, so a run says it did not check it.
 //!
 //! At each edge a chip's input sees, the check solves the line's resistors and the stages of
 //! the chip outputs on it, as their drive stands then, for the resistance from the edge's net
@@ -18,11 +21,13 @@
 //! move it. A line is judged only from the edge after a chip output on it first drives a level,
 //! so a button's pull-up alone is not a bus, and neither is a pin's pull-up at power-on.
 //!
-//! Each pin counts [`PIN_FARADS`]. The wiring is the netlist's `wiring` for the net, which
+//! Each chip on a line counts its pin's capacitance as the netlist's `pin_capacitance` gives it
+//! from the part's card, the typical value where its sheet gives one, or else [`PIN_FARADS`].
+//! The wiring is the netlist's `wiring` for the net, which
 //! the scene reader writes from its wires and breadboard strips. When the netlist has a
 //! `wiring`, the check judges only the nets it names, the ones the maker wires, so a line inside
-//! one part's design, such as a module's own daisy chain, is that part's to get right. A line whose slowest edge
-//! passes but would fail with [`LONG_WIRING`] times its wiring is near: it passes only because
+//! one part's design, such as a module's own daisy chain, is that part's to get right. A line
+//! whose slowest edge passes but would fail with [`LONG_WIRING`] times its wiring is near: it passes only because
 //! its wires are short. A line whose slowest edge fails warns `net.slow_edge` once.
 
 use orbe_model::{Drive, Time};
@@ -36,9 +41,9 @@ use crate::near::{Limit, Near};
 use crate::netlist::{Model, NetId, Netlist, PartId};
 use crate::newton::Side;
 
-/// Farad, the capacitance the check counts for each chip pin on a line. Sheets give an input's
-/// capacitance as a maximum, and 10 pF is the most the I2C specification (UM10204, Table 9,
-/// `Ci`) and most CMOS logic sheets allow. An estimate that errs toward a slower edge.
+/// Farad, the capacitance the check counts for a chip pin whose card gives none. 10 pF is the
+/// most the I2C specification (UM10204, Table 9, `Ci`) and most CMOS logic sheets allow, so it
+/// is an estimate that errs toward a slower edge.
 pub const PIN_FARADS: f64 = 10e-12;
 
 /// The time an RC line takes to 0.7 of a step, in time constants: ln(1 / 0.3).
@@ -49,13 +54,35 @@ pub const TO_THRESHOLD: f64 = 1.204;
 pub const LONG_WIRING: f64 = 2.0;
 
 /// A chip's data pin and the clock pin that clocks it, by pin name.
-const CLOCKED: [(&str, &str); 5] = [
+const CLOCKED: [(&str, &str); 10] = [
     ("SDA", "SCL"),
     ("SDI", "SCK"),
     ("SDO", "SCK"),
     ("DIN", "CLK"),
     ("SER", "SRCLK"),
+    ("DIN", "SCLK"),
+    ("D0", "SCLK"),
+    ("D1", "SCLK"),
+    ("D2", "SCLK"),
+    ("D3", "SCLK"),
 ];
+
+/// Pins a chip reads by their timing rather than on a clock's edges: a 1-Wire line, a
+/// single-wire sensor's data line, and a latch. The check does not judge them, and the coverage
+/// list names each one the maker wires.
+const TIMED: [&str; 4] = ["DQ", "DATA", "RCLK", "LOAD"];
+
+/// Whether `pin` is a clock pin by name.
+fn is_clock_pin(pin: &str) -> bool {
+    CLOCKED.iter().any(|(_, clock)| *clock == pin)
+}
+
+/// The clock pins that may clock data pin `pin`, by name.
+fn clocks_of(pin: &str) -> impl Iterator<Item = &'static str> + '_ {
+    (CLOCKED.iter())
+        .filter(move |(data, _)| *data == pin)
+        .map(|(_, clock)| *clock)
+}
 
 /// The share of the line's highest source voltage within which the solved network must hold
 /// the net where the run has it, for the edge to count.
@@ -73,8 +100,10 @@ struct OnLine {
 struct Watched {
     net: NetId,
     name: Name,
-    /// Farad of its chip pins.
+    /// Farad of its chip pins: each part's in `parts`, as its card gives it or [`PIN_FARADS`].
     pins: f64,
+    /// The chips with a pin on it.
+    parts: Vec<PartId>,
     /// Farad of its wiring.
     wiring: f64,
     /// The watched net its clock is on, when a chip names it a data line.
@@ -101,10 +130,19 @@ impl Watched {
     }
 }
 
+/// A line the check does not judge: a chip's pin on a watched net that no bus clock paces.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Unjudged {
+    pub(crate) part: PartId,
+    pub(crate) pin: Name,
+    pub(crate) net: NetId,
+}
+
 /// The edge check of a run.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Edges {
     watched: Vec<Watched>,
+    unjudged: Vec<Unjudged>,
     /// The watched net of each chip signal, by signal.
     of_signal: Vec<Option<usize>>,
     /// When each signal last changed.
@@ -146,38 +184,74 @@ impl Edges {
             };
             of_signal.push(Some(index));
         }
-        // A data pin's line is clocked by its chip's clock pin's line.
+        // Each chip pin on a watched net, by its part and its name: a signal's, and each pin of
+        // a chip that runs, such as a display's clock that only takes records.
+        let mut named: Vec<(PartId, &str, usize)> = Vec::new();
         for (k, signal) in signals.iter().enumerate() {
-            let (Ref::Logic(part, pin), Some(data)) = (signal, of_signal[k]) else {
-                continue;
-            };
-            let Some(&(_, clock_pin)) = CLOCKED.iter().find(|(d, _)| *d == pin.as_str()) else {
-                continue;
-            };
-            let clock = signals
-                .iter()
-                .enumerate()
-                .find_map(|(j, other)| match other {
-                    Ref::Logic(p, q) if p == part && q.as_str() == clock_pin => of_signal[j],
-                    _ => None,
-                });
-            if let Some(clock) = clock.filter(|&clock| clock != data) {
-                watched[data].clock = Some(clock);
+            if let (Ref::Logic(_, pin), Some((part, _)), Some(index)) =
+                (signal, on[k], of_signal[k])
+            {
+                named.push((part, pin.as_str(), index));
             }
         }
-        for (k, signal) in signals.iter().enumerate() {
-            if let (Ref::Logic(_, pin), Some(index)) = (signal, of_signal[k])
-                && CLOCKED.iter().any(|(_, clock)| *clock == pin.as_str())
-            {
+        for part in chips.iter().filter_map(|chip| chip.part) {
+            let model = &netlist.part(part).model;
+            for (name, net) in model.pin_names().iter().zip(model.pins()) {
+                if let Some(index) = watched.iter().position(|w| w.net == *net) {
+                    named.push((part, name, index));
+                }
+            }
+        }
+        named.sort_unstable();
+        named.dedup();
+        for &(part, _, index) in &named {
+            let parts = &mut watched[index].parts;
+            if !parts.contains(&part) {
+                parts.push(part);
+            }
+        }
+        for line in &mut watched {
+            line.pins = (line.parts.iter())
+                .map(|&part| netlist.pin_farads(part).unwrap_or(PIN_FARADS))
+                .sum();
+        }
+        // A clock pin's line is held to its own edges, and a data pin's to its chip's clock's.
+        for &(part, pin, index) in &named {
+            if is_clock_pin(pin) {
                 watched[index].is_clock = true;
+            }
+            let clock = named.iter().find_map(|&(other, clock, at)| {
+                (other == part && at != index && clocks_of(pin).any(|c| c == clock)).then_some(at)
+            });
+            if clock.is_some() {
+                watched[index].clock = clock;
+            }
+        }
+        let mut unjudged: Vec<Unjudged> = Vec::new();
+        for &(part, pin, index) in &named {
+            let line = &watched[index];
+            let timed = TIMED.contains(&pin) || clocks_of(pin).next().is_some();
+            if timed && !line.is_clock && line.clock.is_none() {
+                unjudged.push(Unjudged {
+                    part,
+                    pin: Name::new(pin).expect("a pin name is a name"),
+                    net: line.net,
+                });
             }
         }
         Edges {
             last: vec![None; signals.len()],
             watched,
+            unjudged,
             of_signal,
             findings: Vec::new(),
         }
+    }
+
+    /// Each chip pin on a wired line that no bus clock paces, which the check does not judge,
+    /// such as a 1-Wire line or a latch.
+    pub(crate) fn unjudged(&self) -> &[Unjudged] {
+        &self.unjudged
     }
 
     /// `net`, with `signals` each signal's part and net. Each part with an output or a signal
@@ -210,7 +284,6 @@ impl Edges {
         }
         parts.sort_unstable();
         parts.dedup();
-        let pins = parts.len();
         let resistors = netlist
             .parts()
             .filter_map(|(id, part)| match &part.model {
@@ -221,7 +294,8 @@ impl Edges {
         Watched {
             net,
             name: netlist.net_name(net).clone(),
-            pins: pins as f64 * PIN_FARADS,
+            pins: 0.0,
+            parts,
             wiring: netlist.wiring(net),
             clock: None,
             is_clock: false,
@@ -445,6 +519,7 @@ mod tests {
                 net: NetId::GROUND,
                 name: Name::new("sda").unwrap(),
                 pins: 20e-12,
+                parts: Vec::new(),
                 wiring: 90e-12,
                 clock: None,
                 is_clock: true,

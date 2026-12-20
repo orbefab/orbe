@@ -929,12 +929,14 @@ impl<'p> Circuit<'p> {
     }
 
     /// The wiring allowance on each net the maker wires, in farads, by net name: each scene wire
-    /// on it by its kind and length, and each breadboard strip it reaches through a seated lead
-    /// or a scene wire's end, by its board's allowance. A net the maker wires joins the pins of
+    /// on it by its kind and its length, or the distance between its ends in the layout when it
+    /// gives none, and each breadboard strip it reaches through a seated lead or a scene wire's
+    /// end, by its board's allowance. A net the maker wires joins the pins of
     /// two of the scene's own parts, a board with holes aside, so a net inside one part's design,
     /// such as a board's own LED line, is left out and the edge check leaves it to that part.
     fn wiring(&mut self, scene: &Scene, nets: &BTreeMap<usize, String>) -> BTreeMap<String, f64> {
         let mut farads: BTreeMap<String, f64> = BTreeMap::new();
+        let mut cache = mount::Cache::default();
         let mut holes: Vec<usize> = self
             .seated
             .values()
@@ -949,10 +951,14 @@ impl<'p> Circuit<'p> {
                 continue;
             };
             holes.extend(&keys);
+            let apart = match keys[..] {
+                [a, b] if wire.length.is_none() => self.apart(a, b, &mut cache),
+                _ => None,
+            };
             let root = self.find(key);
             if let Some(net) = nets.get(&root) {
                 *farads.entry(net.clone()).or_default() +=
-                    crate::wiring::wire_farads(wire.kind, wire.length);
+                    crate::wiring::wire_farads(wire.kind, wire.length, apart);
             }
         }
         let mut strips: BTreeSet<(usize, usize)> = BTreeSet::new();
@@ -1000,6 +1006,35 @@ impl<'p> Circuit<'p> {
             *farads = (*farads * 1e15).round() / 1e15;
         }
         farads
+    }
+
+    /// Meter between pins `a` and `b` in the layout, when both have a place: a hole of a scene
+    /// board the layout places, or a pin of a part seated in one, at the hole its leg sits in.
+    fn apart(&self, a: usize, b: usize, cache: &mut mount::Cache) -> Option<f64> {
+        let (a, b) = (self.placed_at(a, cache)?, self.placed_at(b, cache)?);
+        let squared: f64 = (0..3).map(|k| (a[k] - b[k]) * (a[k] - b[k])).sum();
+        Some(squared.sqrt() / 1000.0)
+    }
+
+    /// Where pin `key` sits in the scene's frame, in mm: a hole's mouth on a scene board the
+    /// layout places, or the hole a seated part's leg on that pin goes into.
+    fn placed_at(&self, key: usize, cache: &mut mount::Cache) -> Option<[f64; 3]> {
+        let inst = self.pins[key].inst;
+        let part = self.part(inst)?;
+        if part.holes.is_none() {
+            let inside = self.joined_inside[key];
+            let hole = (self.seated.values())
+                .flat_map(|seated| &seated.contacts)
+                .find(|contact| self.joined_inside[contact.pin_key] == inside)?
+                .hole_key;
+            return self.placed_at(hole, cache);
+        }
+        if self.insts[inst].path.len() != 1 {
+            return None;
+        }
+        let frame = self.scene_frame(inst, &mount::Pose::default(), cache)?;
+        let hole = (self.holes(inst, part).into_iter()).find(|hole| hole.key == key)?;
+        Some(frame.point(hole.at))
     }
 
     /// The holes of the strip `key` sits in, when `key` is a hole of a board.
@@ -1572,6 +1607,7 @@ impl<'p> Circuit<'p> {
         ground: Option<String>,
     ) -> Option<Netlist> {
         let mut parts = Vec::new();
+        let mut pin_capacitance: BTreeMap<String, f64> = BTreeMap::new();
         for inst in 1..self.insts.len() {
             if self.insts[inst].dropped.is_some() {
                 continue;
@@ -1617,6 +1653,14 @@ impl<'p> Circuit<'p> {
                     _ => Map::new(),
                 };
                 object.remove("pins");
+                // The edge check reads a chip pin's capacitance from the netlist's own map, so
+                // the engine kind never sees it.
+                if let Some(farads) = object
+                    .remove("pin_capacitance")
+                    .and_then(|field| field["value"].as_f64())
+                {
+                    pin_capacitance.insert(flat.clone(), farads);
+                }
                 object.insert("name".into(), Value::String(flat.clone()));
                 object.insert("kind".into(), Value::String(body.kind.clone()));
                 object.insert("pins".into(), Value::Object(pins));
@@ -1674,6 +1718,9 @@ impl<'p> Circuit<'p> {
             head["open"] = json!(open);
         }
         head["wiring"] = json!(self.wiring(scene, nets));
+        if !pin_capacitance.is_empty() {
+            head["pin_capacitance"] = json!(pin_capacitance);
+        }
         if let Some(world) = world(scene, parts.iter().map(|part| &part.fields)) {
             head["world"] = world;
         }
@@ -1691,7 +1738,11 @@ impl<'p> Circuit<'p> {
                 .filter(|i| !left_out.contains_key(i))
                 .collect();
             let fields: Vec<&Value> = kept.iter().map(|&i| &parts[i].fields).collect();
-            let text = head.text(&fields, true);
+            let text = if left_out.is_empty() {
+                head.text(&fields, true)
+            } else {
+                head.keeping(&fields).text(&fields, true)
+            };
             let diagnostics = match orbe_engine::netlist::parse_with(text.as_bytes(), &self.blobs) {
                 Ok(engine) => break (text, Some(engine)),
                 Err(diagnostics) => diagnostics,
@@ -2193,6 +2244,22 @@ impl Head {
     pub(super) fn alone(&self) -> Head {
         let mut head = self.0.clone();
         head["nets"] = Value::Array(vec![head["ground"].clone()]);
+        if let Some(map) = head.as_object_mut() {
+            map.remove("pin_capacitance");
+        }
+        Head(head)
+    }
+
+    /// This head with the pin capacitance of only these parts, for a netlist that leaves a
+    /// refused part out, since the engine refuses a capacitance for a part it does not hold.
+    fn keeping(&self, parts: &[&Value]) -> Head {
+        let mut head = self.0.clone();
+        if let Some(Value::Object(map)) = head.get_mut("pin_capacitance") {
+            map.retain(|name, _| parts.iter().any(|p| p["name"].as_str() == Some(name)));
+            if map.is_empty() {
+                head.as_object_mut().map(|h| h.remove("pin_capacitance"));
+            }
+        }
         Head(head)
     }
 

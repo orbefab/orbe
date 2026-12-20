@@ -557,3 +557,41 @@ fn a_full_frame_is_one_record() {
     assert_eq!(data(&taken)[1], frame);
     assert_eq!(edges(&trace, "PB0").len(), 1, "the firmware finished");
 }
+
+/// An `st7789` whose bus keeps its edges has its `SCLK` line judged by the edge check as a
+/// clock, and its `DIN` line against that clock, though the panel names neither as a signal.
+/// 1 uF of wiring on each takes each edge past a quarter of the 8 MHz clock's gap, so each warns
+/// `net.slow_edge`.
+#[test]
+fn a_panels_sclk_and_din_lines_are_judged_against_its_clock() {
+    let panel = r#"{ "name": "lcd1", "kind": "st7789",
+          "pins": { "VCC": "vcc", "GND": "gnd", "CS": "pb2", "SCLK": "pb5", "DIN": "pb3",
+                    "DC": "pb1", "RST": "vcc", "BL": "vcc" },
+          "input_threshold": { "low": { "value": 0.3, "unit": "1" },
+                               "high": { "value": 0.7, "unit": "1" } } }"#;
+    let mut mcu: serde_json::Value =
+        serde_json::from_str(&atmega("vcc", SPI_BURST, MHZ_16, FUSES)).unwrap();
+    mcu["pins"]["PD2"] = "pb5".into();
+    let mut netlist = stepped_board(BURST_STOP, US, &[], &[panel.to_string()], mcu.to_string());
+    for name in ["pb5", "pb3"] {
+        let id = net(&netlist, name);
+        netlist.set_wiring(id, 1e-6);
+    }
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    session.warnings.clear();
+    session.advance_to(Time::from_ps(BURST_STOP));
+    let mut diagnostics = Vec::new();
+    let trace = session.outcome(&mut diagnostics).trace.unwrap();
+    assert_eq!(
+        edges(&trace, "PB5").len(),
+        16 * 12,
+        "the bus keeps its edges"
+    );
+    let slow: Vec<String> = (diagnostics.iter())
+        .filter_map(|diagnostic| match diagnostic {
+            Diagnostic::NetSlowEdge(edge) => Some(edge.net.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(slow, ["#net.pb5", "#net.pb3"], "{diagnostics:?}");
+}

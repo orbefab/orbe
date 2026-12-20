@@ -309,6 +309,11 @@
   "uses": {},
   "values": [
     {
+      "name": "pin_capacitance",
+      "unit": "F",
+      "value": 1e-11
+    },
+    {
       "name": "clock_hz",
       "unit": "Hz",
       "value": 16000000.0

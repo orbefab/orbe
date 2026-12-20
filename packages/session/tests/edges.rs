@@ -90,7 +90,7 @@ fn an_i2c_line_that_passes_only_with_short_wires_is_near_with_the_fix() {
 
 #[test]
 fn an_i2c_line_too_slow_for_its_clock_warns_once() {
-    let (mut live, _) = open("nano-lcd1602-i2c", long_i2c("150cm"));
+    let (mut live, _) = open("nano-lcd1602-i2c", long_i2c("250cm"));
     assert!(run(&mut live, "step 1200ms").ok());
     let seen = live.seen(&[]).unwrap();
     let slow: Vec<_> = (seen.warnings.iter())
@@ -134,4 +134,84 @@ fn a_wait_for_a_level_on_a_bus_that_runs_as_records_is_refused() {
         "{}",
         reply.text()
     );
+}
+
+/// The SPI records' note goes on the clock and data lines a display takes as records, and not on
+/// its chip select, whose edges the run solves.
+#[test]
+fn the_records_note_is_on_clock_and_data_and_not_on_chip_select() {
+    for block in ["nano-lcd-st7789", "devkitc-lcd-st7789"] {
+        let (mut live, _) = open(block, |text| text);
+        assert!(run(&mut live, "step 300ms").ok());
+        let note = "takes SPI as whole records";
+        for pin in ["@lcd.CLK", "@lcd.DIN"] {
+            let got = run(&mut live, &format!("get {pin}")).text();
+            assert!(got.contains(note), "{block} {pin}: {got}");
+        }
+        let cs = run(&mut live, "get @lcd.CS").text();
+        assert!(!cs.contains(note), "{block}: {cs}");
+    }
+}
+
+/// A snapshot gives once each note of what it shows, and a failed `expect` the note of its
+/// reading. A passing `expect` carries none.
+#[test]
+fn a_snapshot_and_a_failed_expect_carry_the_notes_of_their_readings() {
+    let (mut live, _) = open("nano-lcd-st7789", |text| text);
+    assert!(run(&mut live, "step 300ms").ok());
+    let snapshot = run(&mut live, "snapshot").text();
+    assert_eq!(
+        snapshot
+            .matches("note: lcd.display takes SPI as whole records")
+            .count(),
+        1,
+        "{snapshot}"
+    );
+    let passed = run(&mut live, "expect @nano.D13 low");
+    assert!(passed.ok(), "{}", passed.text());
+    assert!(!passed.text().contains("note:"), "{}", passed.text());
+    let failed = run(&mut live, "expect @nano.D13 high");
+    assert!(!failed.ok());
+    assert!(
+        failed
+            .text()
+            .contains("note: lcd.display takes SPI as whole records"),
+        "{}",
+        failed.text()
+    );
+    assert!(
+        failed.json()["data"]["notes"]
+            .as_array()
+            .is_some_and(|n| n.len() == 2),
+        "{}",
+        failed.json()
+    );
+}
+
+/// The list a run counts comes from the netlist alone, so the build sheet can give it before
+/// any session or test.
+#[test]
+fn the_not_checked_list_needs_no_session() {
+    let mut files = Vec::new();
+    walk(&repo().join("blocks/nano-lcd-st7789"), "", &mut files);
+    let mut catalog = Vec::new();
+    walk(&repo().join("parts"), "", &mut catalog);
+    let files = Files::memory(files).with_catalog(catalog);
+    let netlist = orbe_scene::read(&files, Path::new("scene.jsonc")).unwrap();
+    let listed = orbe_session::not_checked(&netlist);
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    let (_, opened) = open("nano-lcd-st7789", |text| text);
+    assert!(opened.contains("2 things not checked"), "{opened}");
+}
+
+/// A line no bus clock paces, which the edge check does not judge, is on the list once, and a
+/// reading of it carries no note, since the run solves it as ever.
+#[test]
+fn a_line_the_edge_check_leaves_unjudged_is_listed() {
+    // Two sensors on one 1-Wire line, which counts once.
+    let (mut live, opened) = open("nano-ds18b20", |text| text);
+    assert!(opened.contains("1 thing not checked"), "{opened}");
+    assert!(run(&mut live, "step 100ms").ok());
+    let snapshot = run(&mut live, "snapshot").text();
+    assert!(!snapshot.contains("note:"), "{snapshot}");
 }

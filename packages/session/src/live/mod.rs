@@ -866,23 +866,10 @@ impl Open {
             .is_some_and(|data| !data.strips.is_empty())
     }
 
-    /// What the run simplifies where the maker's wiring reaches it: on a net that joins two of
-    /// the scene's own parts. A board's own simplification that no wiring reaches, such as the
-    /// records to its own LED, is the board's design, which its card lists.
+    /// What the run simplifies where the maker's wiring reaches it, as the engine's coverage
+    /// list keeps it.
     fn simplified(&self) -> Vec<NotChecked> {
-        let wired = self.wired_nets();
-        (self.engine.coverage().iter())
-            .filter(|covered| {
-                covered
-                    .nets
-                    .iter()
-                    .any(|net| matches!(net, EngineRef::Net(name) if wired.contains(name.as_str())))
-            })
-            .map(|covered| NotChecked {
-                message: covered.message_in(&|r| scene_name(&self.pin_names, r)),
-                affects: covered.refs().map(ToString::to_string).collect(),
-            })
-            .collect()
+        not_checked_of(&self.engine.coverage(), &self.pin_names)
     }
 
     /// The nets that join two or more of the scene's own parts, a board with holes aside.
@@ -2241,9 +2228,10 @@ impl Open {
     fn snapshot(&self) -> Result<Data, Error> {
         let wired = self.wired_nets();
         let mut parts = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
         for top in &self.refs.top {
             let part = &self.refs.parts[top];
-            let pins = part
+            let pins: Vec<(String, Reading)> = part
                 .pins
                 .iter()
                 .filter(|_| part.engine.is_empty() && !self.holed(top))
@@ -2252,10 +2240,28 @@ impl Open {
                     Some((pin.clone(), self.pin(top, pin, Some(net)).ok()?))
                 })
                 .collect();
+            let value = self.part(top)?;
+            // The notes of what it shows: its own reading, and each pin it lists.
+            let mut read = Vec::new();
+            if value.is_some() {
+                read.push(Target::Part(top.clone()));
+            }
+            read.extend(pins.iter().map(|(pin, _)| Target::Pin {
+                path: top.clone(),
+                pin: pin.clone(),
+                net: part.pins.get(pin).cloned().flatten(),
+            }));
+            for target in &read {
+                for note in self.notes_on(target) {
+                    if !notes.contains(&note) {
+                        notes.push(note);
+                    }
+                }
+            }
             parts.push(PartState {
                 name: top.clone(),
                 ty: part.ty.clone(),
-                value: self.part(top)?,
+                value,
                 pins,
             });
         }
@@ -2267,6 +2273,7 @@ impl Open {
             serial,
             serial_held: self.serial.held(),
             diagnostics: self.diagnostics(&read_probe(&self.engine, &self.refs)?),
+            notes,
         }))
     }
 }
@@ -2326,6 +2333,35 @@ fn read_warnings(netlist: &orbe_scene::Netlist) -> Vec<Diagnostic> {
                 json,
                 source: w.refs.join(" "),
             }
+        })
+        .collect()
+}
+
+/// Each thing a run of `netlist` simplifies where the maker's wiring reaches it, one sentence
+/// each in scene names, as `open` counts them and a reading's note gives them. It needs no
+/// session, so the build sheet lists them before any test. Empty when the engine refuses the
+/// netlist, such as when the firmware is not built.
+pub fn not_checked(netlist: &orbe_scene::Netlist) -> Vec<String> {
+    let Ok(engine) = orbe_engine::netlist::parse_with(netlist.json.as_bytes(), &netlist.blobs)
+    else {
+        return Vec::new();
+    };
+    let coverage = orbe_engine::coverage::coverage(&engine);
+    let names = pin_names(&netlist.refs);
+    (not_checked_of(&coverage, &names).into_iter())
+        .map(|n| n.message)
+        .collect()
+}
+
+/// `coverage` as the session says it, with refs named by `names`.
+fn not_checked_of(
+    coverage: &[orbe_engine::coverage::Covered],
+    names: &BTreeMap<String, String>,
+) -> Vec<NotChecked> {
+    (coverage.iter())
+        .map(|covered| NotChecked {
+            message: covered.message_in(&|r| scene_name(names, r)),
+            affects: covered.refs().map(ToString::to_string).collect(),
         })
         .collect()
 }

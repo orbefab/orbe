@@ -633,7 +633,10 @@ impl Routing {
                         .collect();
                     parts.sort_unstable();
                     parts.dedup();
-                    parts.len() as f64 * crate::edges::PIN_FARADS + netlist.wiring(net)
+                    let pins: f64 = (parts.iter())
+                        .map(|&part| netlist.pin_farads(part).unwrap_or(crate::edges::PIN_FARADS))
+                        .sum();
+                    pins + netlist.wiring(net)
                 };
                 let (dc_high, dc_low) = (high.volts[k] - gnd, low.volts[k] - gnd);
                 // What the line reaches half a clock period after the other level, through the

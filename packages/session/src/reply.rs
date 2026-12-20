@@ -1539,6 +1539,9 @@ pub struct Snapshot {
     /// The bytes of a character held until the rest arrives, which `serial` leaves out.
     pub serial_held: usize,
     pub diagnostics: Vec<Diagnostic>,
+    /// The note of each simplification of the run that affects a reading it shows, once each.
+    #[serde(default)]
+    pub notes: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1559,6 +1562,9 @@ pub struct Check {
     /// A passing compare's reading within 10% of its threshold.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub near: Option<TestNear>,
+    /// A failed check's note of each simplification of the run that affects its reading.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 /// A passing `expect` compare whose reading sits close to its threshold.
@@ -2015,6 +2021,9 @@ impl Check {
     fn json(&self) -> Value {
         let mut value =
             json!({ "passed": self.passed, "expected": self.expected, "actual": self.actual });
+        if !self.notes.is_empty() {
+            value["notes"] = json!(self.notes);
+        }
         if let Some(near) = &self.near {
             value["near"] = json!({
                 "reading": significant(near.reading),
@@ -2298,6 +2307,7 @@ impl Data {
                 "serial": snapshot.serial,
                 "serial_held": snapshot.serial_held,
                 "diagnostics": snapshot.diagnostics.iter().map(|d| &d.json).collect::<Vec<_>>(),
+                "notes": snapshot.notes,
             }),
             Data::Checked(check) => check.json(),
         })
@@ -2531,6 +2541,9 @@ impl Data {
                 if let Some(held) = held(snapshot.serial_held) {
                     let _ = write!(out, " ({held})");
                 }
+                for note in &snapshot.notes {
+                    let _ = write!(out, "\nnote: {note}");
+                }
                 if snapshot.diagnostics.is_empty() {
                     out.push_str("\ndiagnostics  none");
                 }
@@ -2692,6 +2705,9 @@ impl Reply {
                 "\n  expected: {}\n  actual:   {}",
                 check.expected, check.actual
             );
+            for note in &check.notes {
+                let _ = write!(out, "\n  note: {note}");
+            }
         }
         if !error.hint.is_empty() {
             let _ = write!(out, "\n  hint: {}", error.hint);
@@ -2700,9 +2716,6 @@ impl Reply {
     }
 }
 
-/// The line `open` prints for the world quantities parts read that the scene leaves unset,
-/// such as `note: the scene sets no temperature, so s1 reads the default 25 degC; set it in
-/// the scene's "world", as in "world": { "temperature": 25 }`.
 /// The one line a run gives for what it simplifies, such as "3 things not checked in this
 /// scene", with the command that lists them, or `None` when it simplifies nothing.
 pub fn not_checked_line(count: usize) -> Option<String> {
@@ -2716,6 +2729,9 @@ pub fn not_checked_line(count: usize) -> Option<String> {
     ))
 }
 
+/// The line `open` prints for the world quantities parts read that the scene leaves unset,
+/// such as `note: the scene sets no temperature, so s1 reads the default 25 degC; set it in
+/// the scene's "world", as in "world": { "temperature": 25 }`.
 fn made_up_note(made_up: &[orbe_scene::MadeUp]) -> String {
     let list = |items: Vec<String>, last_word: &str| match items.as_slice() {
         [] => String::new(),

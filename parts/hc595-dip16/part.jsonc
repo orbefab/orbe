@@ -21,6 +21,8 @@
   },
   "model": {
     "kind": "hc595",
+    // What each pin adds to a line's load in the edge check. It never enters the solver.
+    "pin_capacitance": { "value": 3e-12, "unit": "F", "source": { "datasheet": { "doc": "TI SNx4HC595 datasheet, SCLS041J", "at": "section 6.5, Electrical Characteristics, p. 5: Ci, 3 pF typical at 25 °C, 10 pF maximum", "basis": "typical" } } },
     "output": {
       "high_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "The stage is a resistance from the rail. SCLS041J section 6.5, VOH typical 4.3 V at IOH = -6 mA, VCC = 4.5 V, TA = 25 C, QA–QH" } } },
       "high_resistance": { "value": 33.333333333333336, "unit": "ohm", "source": { "closed_form": { "note": "(4.5 V - 4.3 V) / 6 mA, from the VOH typical above" } } },

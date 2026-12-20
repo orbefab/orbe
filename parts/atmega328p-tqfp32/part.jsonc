@@ -34,6 +34,8 @@
   },
   "model": {
     "kind": "atmega328p",
+    // What each pin adds to a line's load in the edge check. It never enters the solver.
+    "pin_capacitance": { "value": 1e-11, "unit": "F", "source": { "datasheet": { "doc": "DS40002061B", "at": "Table 29-14, Two-wire Serial Bus Requirements, p. 317: Ci, capacitance for each I/O pin, 10 pF maximum. The sheet gives no typical value, so orbe uses this maximum", "basis": "max" } } },
     "clock_hz": { "value": 16000000, "unit": "Hz", "source": { "datasheet": { "doc": "avr-1.8.6 boards.txt", "at": "f_cpu 16000000, the resonator CSTCE16M0V53-R0 frequency the runtime programs", "basis": "nominal" } } },
     // Low 0xFF and extended 0xFD are what boards.txt burns on the Uno and the Nano: the low-power
     // crystal with SUT 11, whose start from reset is 16K CK + 14 CK + 65 ms (Table 9-4), and

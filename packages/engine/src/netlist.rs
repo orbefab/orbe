@@ -73,6 +73,9 @@ pub struct Netlist {
     /// Farad the scene's wiring adds to each net, by net index, for the edge check only. `None`
     /// at a net the netlist's `wiring` leaves out, and no list when it has none.
     wiring: Option<Vec<Option<f64>>>,
+    /// Farad of each chip pin of a part, for the edge check only, by part name. A part it leaves
+    /// out counts the check's own estimate.
+    pin_capacitance: std::collections::BTreeMap<Name, f64>,
     parts: Vec<Part>,
     world: World,
     /// The access point and subnet the air reaches, when the netlist has one.
@@ -102,6 +105,19 @@ impl Netlist {
         (self.wiring.as_ref())
             .and_then(|wiring| wiring.get(net.index()).copied().flatten())
             .unwrap_or(0.0)
+    }
+
+    /// Farad of each chip pin of part `id` as its card gives it, for the edge check only, or
+    /// `None` when the netlist's `pin_capacitance` leaves it out.
+    pub fn pin_farads(&self, id: PartId) -> Option<f64> {
+        self.pin_capacitance.get(&self.part(id).name).copied()
+    }
+
+    /// Sets the farads the scene's wiring adds to `net`, as a netlist's `wiring` does.
+    #[cfg(test)]
+    pub(crate) fn set_wiring(&mut self, net: NetId, farads: f64) {
+        let count = self.nets.len();
+        self.wiring.get_or_insert_with(|| vec![None; count])[net.index()] = Some(farads);
     }
 
     /// Whether the edge check judges `net`: every net of a netlist with no `wiring`, or else

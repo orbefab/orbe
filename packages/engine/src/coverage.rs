@@ -6,10 +6,19 @@
 //! held, and an LED or resistor an ATmega328P's SPI line feeds shows the pin's idle level for the
 //! whole burst. The list names each such bus once, with the nets and parts it touches. A
 //! reading of one of those is affected, and a run shows the note beside it.
+//!
+//! The edge check judges only a clocked bus's clock and data lines, as `crate::edges` says. The
+//! list names each line it leaves unjudged once, with every chip pin on it, such as a 1-Wire
+//! line or a latch. That line's readings are solved as ever, so no reading carries its note.
+//!
+//! When the netlist has a `wiring`, the list keeps only what reaches a net it names, one the
+//! maker wires. A board's own simplification that no wiring reaches, such as the records to its
+//! own LED, is the board's design, which its card lists.
 
 use crate::active::route::{NetLines, led_loads};
+use crate::edges::Edges;
 use crate::name::Ref;
-use crate::netlist::{Model, NetId, Netlist};
+use crate::netlist::{Model, NetId, Netlist, PartId};
 use crate::newton::Circuit;
 
 /// What a netlist runs simplified.
@@ -22,15 +31,20 @@ pub enum Covering {
     PulseRecords,
     /// An ATmega328P sends SPI as records past parts that do not read the bus.
     IdleLoads,
+    /// A chip pin's line follows no bus clock, such as a 1-Wire line or a latch, so the edge check
+    /// does not judge it.
+    UnjudgedEdges,
 }
 
 /// One simplified bus.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Covered {
     pub kind: Covering,
-    /// The part that takes the records, or the chip that sends them past its loads.
+    /// The part that takes the records, the chip that sends them past its loads, or the first
+    /// chip on a line the edge check does not judge.
     pub part: Ref,
-    /// The loads that show an idle level, for [`Covering::IdleLoads`].
+    /// The loads that show an idle level, for [`Covering::IdleLoads`], or every chip pin on a
+    /// line the edge check does not judge, for [`Covering::UnjudgedEdges`].
     pub loads: Vec<Ref>,
     /// The nets the records run on.
     pub nets: Vec<Ref>,
@@ -54,12 +68,28 @@ impl Covered {
                     loads.join(", ")
                 )
             }
+            Covering::UnjudgedEdges => {
+                let pins: Vec<String> = self.loads.iter().map(namer).collect();
+                let pins = match pins.as_slice() {
+                    [rest @ .., last] if !rest.is_empty() => {
+                        format!("{} and {last}", rest.join(", "))
+                    }
+                    _ => pins.concat(),
+                };
+                format!(
+                    "the line on {pins} follows no bus clock, so the edge check does not judge how fast its edges are"
+                )
+            }
         }
     }
 
-    /// Every ref a reading of which it affects: its nets, and its loads.
-    pub fn refs(&self) -> impl Iterator<Item = &Ref> {
-        self.nets.iter().chain(&self.loads)
+    /// Every ref a reading of which it affects: its nets, and its loads. A line the edge check
+    /// leaves unjudged is solved as ever, so none of its readings is affected.
+    pub fn refs(&self) -> Box<dyn Iterator<Item = &Ref> + '_> {
+        match self.kind {
+            Covering::UnjudgedEdges => Box::new(std::iter::empty()),
+            _ => Box::new(self.nets.iter().chain(&self.loads)),
+        }
     }
 }
 
@@ -73,7 +103,7 @@ pub(crate) fn of(circuit: &Circuit) -> Vec<Covered> {
     let netlist = &circuit.netlist;
     let lines = NetLines::new(netlist);
     let net = |id: NetId| Ref::Net(netlist.net_name(id).clone());
-    let on_lines = |nets: &[NetId]| -> Vec<Ref> {
+    let on_lines = |nets: &[NetId]| -> Vec<NetId> {
         let mut all: Vec<NetId> = nets
             .iter()
             .flat_map(|&n| lines.line(n).iter().copied())
@@ -81,34 +111,47 @@ pub(crate) fn of(circuit: &Circuit) -> Vec<Covered> {
             .collect();
         all.sort_unstable();
         all.dedup();
-        all.into_iter().map(net).collect()
+        all
     };
     let mut covered = Vec::new();
+    // Each item with the nets it runs on, kept only when the maker's wiring reaches one.
+    let mut push = |kind, part: Ref, loads: Vec<Ref>, nets: Vec<NetId>| {
+        if nets.iter().any(|&n| netlist.wired(n)) {
+            covered.push(Covered {
+                kind,
+                part,
+                loads,
+                nets: nets.into_iter().map(net).collect(),
+            });
+        }
+    };
+    let mut records: Vec<NetId> = Vec::new();
     for chip in &circuit.actives {
         let Some(part) = chip.part else {
             continue;
         };
+        let model = &netlist.part(part).model;
         let name = Ref::Part(netlist.part(part).name.clone());
         if let Some(spi) = chip.takes.spi {
-            covered.push(Covered {
-                kind: Covering::SpiRecords,
-                part: name.clone(),
-                loads: Vec::new(),
-                nets: on_lines(&[spi.cs, spi.sclk]),
-            });
+            // The clock and the data lanes, not chip select, whose edges the run solves.
+            let mut pins = vec![spi.sclk];
+            if let Some(indices) = spi.pins {
+                pins.extend(
+                    indices[2..]
+                        .iter()
+                        .filter_map(|&k| model.pins().get(k).copied()),
+                );
+            }
+            let nets = on_lines(&pins);
+            records.extend(&nets);
+            push(Covering::SpiRecords, name.clone(), Vec::new(), nets);
         }
         if let Some(pulses) = chip.takes.pulses {
-            covered.push(Covered {
-                kind: Covering::PulseRecords,
-                part: name.clone(),
-                loads: Vec::new(),
-                nets: on_lines(&[pulses]),
-            });
+            let nets = on_lines(&[pulses]);
+            records.extend(&nets);
+            push(Covering::PulseRecords, name.clone(), Vec::new(), nets);
         }
-        let avr = matches!(
-            netlist.part(part).model,
-            Model::Chip(crate::netlist::Chip::Atmega328p(_))
-        );
+        let avr = matches!(model, Model::Chip(crate::netlist::Chip::Atmega328p(_)));
         if avr && chip.sends {
             let [sck, mosi, _] = orbe_microchip::Bridge::spi_outputs();
             let pins = [chip.outputs[sck].pin, chip.outputs[mosi].pin];
@@ -119,14 +162,32 @@ pub(crate) fn of(circuit: &Circuit) -> Vec<Covered> {
                 .map(|id| Ref::Part(netlist.part(id).name.clone()))
                 .collect();
             if !loads.is_empty() {
-                covered.push(Covered {
-                    kind: Covering::IdleLoads,
-                    part: name,
-                    loads,
-                    nets: on_lines(&pins),
-                });
+                push(Covering::IdleLoads, name, loads, on_lines(&pins));
             }
         }
+    }
+    // Each line the edge check leaves unjudged, with every chip pin on it, past a line that runs
+    // as records, which its own note already names.
+    let edges = Edges::new(netlist, &circuit.actives, &circuit.logic_refs());
+    let mut unjudged: Vec<(NetId, PartId, Vec<Ref>)> = Vec::new();
+    for line in edges.unjudged() {
+        if records.contains(&line.net) {
+            continue;
+        }
+        let pin = Ref::Logic(netlist.part(line.part).name.clone(), line.pin.clone());
+        match unjudged.iter_mut().find(|(net, _, _)| *net == line.net) {
+            Some((_, first, pins)) => {
+                *first = (*first).min(line.part);
+                pins.push(pin);
+            }
+            None => unjudged.push((line.net, line.part, vec![pin])),
+        }
+    }
+    unjudged.sort_by_key(|(_, first, _)| *first);
+    for (net, first, mut pins) in unjudged {
+        pins.sort();
+        let name = Ref::Part(netlist.part(first).name.clone());
+        push(Covering::UnjudgedEdges, name, pins, vec![net]);
     }
     covered
 }

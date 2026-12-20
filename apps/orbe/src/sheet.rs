@@ -76,6 +76,14 @@ pub(crate) fn sheet(
     let warnings = crate::placed(scene, sheet.warnings.clone());
     // The margin warnings and near readings the last fresh `orbe test` saw.
     let record = crate::verdict::last_record(scene).unwrap_or_default();
+    // What a run of the scene simplifies, from its netlist, so the list needs no test first.
+    let simplified = if only.is_none_or(|section| section == Section::Bench) {
+        orbe_scene::read(&Files::disk(), scene)
+            .map(|netlist| orbe_session::not_checked(&netlist))
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let sections: Vec<Section> = match only {
         Some(section) => vec![section],
         None => SECTIONS.to_vec(),
@@ -99,7 +107,7 @@ pub(crate) fn sheet(
             data["verdict"] = crate::verdict::last(scene).into();
         }
         for section in &sections {
-            data[section.key()] = section_json(*section, &sheet, &warnings, &record);
+            data[section.key()] = section_json(*section, &sheet, &warnings, &record, &simplified);
         }
         if !unbuilt.is_empty() {
             data["unbuilt"] = unbuilt.iter().map(crate::diagnostic_json).collect();
@@ -138,7 +146,7 @@ pub(crate) fn sheet(
             text.push('\n');
         }
         let start = text.len();
-        section_text(&mut text, *section, &sheet, &warnings, &record);
+        section_text(&mut text, *section, &sheet, &warnings, &record, &simplified);
         // A picture goes under its section's heading.
         for picture in drawn.iter().filter(|p| p.section == *section) {
             let at = text[start..]
@@ -287,12 +295,13 @@ fn section_text(
     sheet: &Sheet,
     warnings: &[Diagnostic],
     record: &Value,
+    simplified: &[String],
 ) {
     match section {
         Section::Parts => parts_text(text, sheet),
         Section::Wiring => wiring_text(text, sheet),
         Section::Power => power_text(text, sheet, warnings),
-        Section::Bench => bench_text(text, sheet, warnings, record),
+        Section::Bench => bench_text(text, sheet, warnings, record, simplified),
         Section::Steps => steps_text(text, sheet),
     }
 }
@@ -495,10 +504,29 @@ fn listed<'a>(record: &'a Value, key: &str) -> &'a [Value] {
     record[key].as_array().map_or(&[], Vec::as_slice)
 }
 
-/// What the last test run simplified, which it did not check, naming the tests it ran.
-fn simplified_text(text: &mut String, record: &Value) {
-    let simplified = listed(record, "not_checked");
-    if simplified.is_empty() {
+/// What the last test run simplified that a run of the scene does not, naming the tests it ran.
+fn tested_only<'a>(record: &'a Value, simplified: &[String]) -> Vec<&'a str> {
+    (listed(record, "not_checked").iter())
+        .filter_map(Value::as_str)
+        .filter(|note| !simplified.iter().any(|s| s == note))
+        .collect()
+}
+
+/// What a run of the scene simplifies, so orbe does not check it, then what the last test run
+/// simplified beyond that, naming the tests it ran.
+fn simplified_text(text: &mut String, record: &Value, simplified: &[String]) {
+    if !simplified.is_empty() {
+        let _ = writeln!(
+            text,
+            "A run of this scene simplifies these, so orbe does not check them:\n"
+        );
+        for note in simplified {
+            let _ = writeln!(text, "- {note}");
+        }
+        text.push('\n');
+    }
+    let tested = tested_only(record, simplified);
+    if tested.is_empty() {
         return;
     }
     let tests: Vec<&str> = listed(record, "tests")
@@ -507,11 +535,11 @@ fn simplified_text(text: &mut String, record: &Value) {
         .collect();
     let _ = writeln!(
         text,
-        "The last `orbe test`, of {}, ran these simplified, so it did not check them:\n",
+        "The last `orbe test`, of {}, also ran these simplified, so it did not check them:\n",
         tests.join(", ")
     );
-    for note in simplified {
-        let _ = writeln!(text, "- {}", note.as_str().unwrap_or_default());
+    for note in tested {
+        let _ = writeln!(text, "- {note}");
     }
     text.push('\n');
 }
@@ -638,10 +666,16 @@ fn and(names: &[String]) -> String {
     }
 }
 
-fn bench_text(text: &mut String, sheet: &Sheet, warnings: &[Diagnostic], record: &Value) {
+fn bench_text(
+    text: &mut String,
+    sheet: &Sheet,
+    warnings: &[Diagnostic],
+    record: &Value,
+    simplified: &[String],
+) {
     let _ = writeln!(text, "## Check these on the bench\n");
     tested_text(text, sheet, record);
-    simplified_text(text, record);
+    simplified_text(text, record, simplified);
     let titles = titles(sheet);
     if !warnings.is_empty() {
         let _ = writeln!(
@@ -775,7 +809,13 @@ fn steps_text(text: &mut String, sheet: &Sheet) {
     }
 }
 
-fn section_json(section: Section, sheet: &Sheet, warnings: &[Diagnostic], record: &Value) -> Value {
+fn section_json(
+    section: Section,
+    sheet: &Sheet,
+    warnings: &[Diagnostic],
+    record: &Value,
+    simplified: &[String],
+) -> Value {
     match section {
         Section::Parts => json!(sheet.parts),
         Section::Wiring => json!({ "placed": sheet.placed, "wires": sheet.wires }),
@@ -786,7 +826,9 @@ fn section_json(section: Section, sheet: &Sheet, warnings: &[Diagnostic], record
             "flashed_differs": sheet.network,
             "margin": listed(record, "bench"),
             "near": listed(record, "near"),
-            "not_checked": listed(record, "not_checked"),
+            "not_checked": (simplified.iter().map(String::as_str))
+                .chain(tested_only(record, simplified))
+                .collect::<Vec<_>>(),
             "keeps": kept(sheet, listed(record, "bench")),
         }),
         Section::Steps => json!({ "files": sheet.files, "steps": steps(sheet) }),

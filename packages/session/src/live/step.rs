@@ -284,6 +284,7 @@ impl Open {
                     expected: condition.to_string(),
                     actual,
                     near: None,
+                    notes: Vec::new(),
                 })
             }
         };

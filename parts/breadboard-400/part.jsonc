@@ -32,7 +32,7 @@
   "holes": {
     "depth": 8, // a leg goes this far in, in mm: an estimate, as the model's holes are
     // What each strip a net reaches adds to the edge check's load. It never enters the solver.
-    "wiring": { "value": 3.5e-12, "unit": "F", "source": { "estimate": { "note": "The sheet gives no capacitance. A strip's five-contact clip and its neighbours across 2.54 mm are commonly put at 2 to 5 pF, so orbe takes 3.5 pF per strip, the middle of that range." } } },
+    "wiring": { "value": 3.5e-12, "unit": "F", "source": { "estimate": { "note": "No datasheet gives a strip's capacitance, and orbe has not measured one. 3.5 pF is an estimate, the middle of the 2 to 5 pF per strip that orbe tried when it measured edge times across its Blocks. A rail counts the same as a five-hole strip." } } },
     // Each strip is one clip: five holes of a column on one side of the center channel, or a
     // whole rail. Every other pair of holes is apart.
     "strips": [

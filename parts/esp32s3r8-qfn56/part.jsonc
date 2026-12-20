@@ -47,6 +47,8 @@
   },
   "model": {
     "kind": "esp32s3",
+    // What each pin adds to a line's load in the edge check. It never enters the solver.
+    "pin_capacitance": { "value": 2e-12, "unit": "F", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-4, DC Characteristics (3.3 V, 25 °C), p. 65: CIN, pin capacitance, 2 pF typical", "basis": "typical" } } },
     // Table 1-1: 8 MB of octal SPI PSRAM in the package.
     "psram": "octal_8mb",
     "firmware": { "flash": [{ "offset": 32768 }, { "offset": 65536 }] },

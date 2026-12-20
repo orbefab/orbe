@@ -771,6 +771,12 @@ pub(crate) fn decode_part(
     if let (Some(holes), Some(node)) = (&part.holes, root.get("holes")) {
         check_holes(holes, node, &part, out);
     }
+    if let Some(node) = root
+        .get("model")
+        .and_then(|model| model.get("pin_capacitance"))
+    {
+        check_pin_capacitance(node, out);
+    }
     for (_, pins) in &part.not_simulated {
         for pin in pins {
             if part.pin(pin).is_none() {
@@ -1590,6 +1596,22 @@ fn decode_holes(node: &Node) -> Holes {
 
 /// Each strip lists two or more holes, each a pin of the part on one lead, and no hole is in
 /// two strips. A board needs a depth above zero.
+/// A model's `pin_capacitance`, the farads of each chip pin that the edge check counts, is 0 or
+/// more in `F`.
+fn check_pin_capacitance(node: &Node, out: &mut Findings) {
+    let unit = node.get("unit").and_then(Node::str);
+    let value = node.get("value").and_then(Node::number);
+    if unit != Some("F") || value.is_none_or(|v| !v.is_finite() || v < 0.0) {
+        out.push(
+            Code::Syntax,
+            node.span,
+            "a model's `pin_capacitance` is the farads of each chip pin, 0 or more, in \"F\"",
+            "write \"pin_capacitance\": { \"value\": 2e-12, \"unit\": \"F\", \"source\": ... }"
+                .into(),
+        );
+    }
+}
+
 fn check_holes(holes: &Holes, node: &Node, part: &Part, out: &mut Findings) {
     let depth = node.get("depth");
     if depth.and_then(Node::number).is_none_or(|d| d <= 0.0) {
