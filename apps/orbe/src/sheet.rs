@@ -495,6 +495,27 @@ fn listed<'a>(record: &'a Value, key: &str) -> &'a [Value] {
     record[key].as_array().map_or(&[], Vec::as_slice)
 }
 
+/// What the last test run simplified, which it did not check, naming the tests it ran.
+fn simplified_text(text: &mut String, record: &Value) {
+    let simplified = listed(record, "not_checked");
+    if simplified.is_empty() {
+        return;
+    }
+    let tests: Vec<&str> = listed(record, "tests")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    let _ = writeln!(
+        text,
+        "The last `orbe test`, of {}, ran these simplified, so it did not check them:\n",
+        tests.join(", ")
+    );
+    for note in simplified {
+        let _ = writeln!(text, "- {}", note.as_str().unwrap_or_default());
+    }
+    text.push('\n');
+}
+
 /// The margin warnings and near readings of the last test run, each with its fix, its odds and
 /// its first sign, then each fix part the build places.
 fn tested_text(text: &mut String, sheet: &Sheet, record: &Value) {
@@ -620,6 +641,7 @@ fn and(names: &[String]) -> String {
 fn bench_text(text: &mut String, sheet: &Sheet, warnings: &[Diagnostic], record: &Value) {
     let _ = writeln!(text, "## Check these on the bench\n");
     tested_text(text, sheet, record);
+    simplified_text(text, record);
     let titles = titles(sheet);
     if !warnings.is_empty() {
         let _ = writeln!(
@@ -764,6 +786,7 @@ fn section_json(section: Section, sheet: &Sheet, warnings: &[Diagnostic], record
             "flashed_differs": sheet.network,
             "margin": listed(record, "bench"),
             "near": listed(record, "near"),
+            "not_checked": listed(record, "not_checked"),
             "keeps": kept(sheet, listed(record, "bench")),
         }),
         Section::Steps => json!({ "files": sheet.files, "steps": steps(sheet) }),

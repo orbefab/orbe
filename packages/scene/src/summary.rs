@@ -328,6 +328,10 @@ pub struct Buy {
 pub struct Holes {
     pub depth: f64,
     pub strips: Vec<Vec<String>>,
+    /// What each strip a net reaches adds to the edge check's wiring allowance, in farads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "CardValue"))]
+    pub wiring: Option<CardValue>,
 }
 
 /// A light threshold: `lit` or `dim` while `of` is above `above`.
@@ -1566,9 +1570,18 @@ fn holes(tree: &Node) -> Option<Holes> {
                 .collect()
         })
         .collect();
+    let wiring = holes.get("wiring").and_then(|wiring| {
+        Some(CardValue {
+            name: "wiring".into(),
+            value: wiring.get("value")?.number()?,
+            unit: wiring.get("unit")?.str()?.to_string(),
+            source: wiring.get("source").map(Node::to_value),
+        })
+    });
     Some(Holes {
         depth: holes.get("depth")?.number()?,
         strips,
+        wiring,
     })
 }
 

@@ -70,6 +70,9 @@ pub struct Netlist {
     nets: Vec<Name>,
     /// Nets a part's design leaves open, which `net.floating` leaves out.
     open: std::collections::BTreeSet<NetId>,
+    /// Farad the scene's wiring adds to each net, by net index, for the edge check only. `None`
+    /// at a net the netlist's `wiring` leaves out, and no list when it has none.
+    wiring: Option<Vec<Option<f64>>>,
     parts: Vec<Part>,
     world: World,
     /// The access point and subnet the air reaches, when the netlist has one.
@@ -91,6 +94,21 @@ impl Netlist {
     /// Whether a part's design leaves `net` open, so `net.floating` leaves it out.
     pub fn is_open(&self, net: NetId) -> bool {
         self.open.contains(&net)
+    }
+
+    /// Farad the scene's wiring adds to `net`: its wires and breadboard strips. The edge
+    /// check alone reads it, never the solver.
+    pub fn wiring(&self, net: NetId) -> f64 {
+        (self.wiring.as_ref())
+            .and_then(|wiring| wiring.get(net.index()).copied().flatten())
+            .unwrap_or(0.0)
+    }
+
+    /// Whether the edge check judges `net`: every net of a netlist with no `wiring`, or else
+    /// each net its `wiring` names, which the scene reader writes for each net the maker wires.
+    pub fn wired(&self, net: NetId) -> bool {
+        (self.wiring.as_ref())
+            .is_none_or(|wiring| wiring.get(net.index()).is_some_and(Option::is_some))
     }
 
     pub fn analysis(&self) -> &Analysis {

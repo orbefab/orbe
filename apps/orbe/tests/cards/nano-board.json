@@ -424,7 +424,7 @@
         "D13"
       ],
       "what": "hardware SPI edges to a display",
-      "why": "A display on wires or resistors alone takes each burst as one record, its levels solved through the resistors and settled as if each line held 25 pF."
+      "why": "A display on wires or resistors alone takes each burst as one record, its levels settled through the resistors into 10 pF a pin plus the scene's wiring."
     },
     {
       "what": "upload auto-reset",

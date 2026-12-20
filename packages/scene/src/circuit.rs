@@ -928,6 +928,80 @@ impl<'p> Circuit<'p> {
         self.joined_inside = (0..self.pins.len()).map(|key| self.find(key)).collect();
     }
 
+    /// The wiring allowance on each net the maker wires, in farads, by net name: each scene wire
+    /// on it by its kind and length, and each breadboard strip it reaches through a seated lead
+    /// or a scene wire's end, by its board's allowance. A net the maker wires joins the pins of
+    /// two of the scene's own parts, a board with holes aside, so a net inside one part's design,
+    /// such as a board's own LED line, is left out and the edge check leaves it to that part.
+    fn wiring(&mut self, scene: &Scene, nets: &BTreeMap<usize, String>) -> BTreeMap<String, f64> {
+        let mut farads: BTreeMap<String, f64> = BTreeMap::new();
+        let mut holes: Vec<usize> = self
+            .seated
+            .values()
+            .flat_map(|seated| &seated.contacts)
+            .map(|contact| contact.hole_key)
+            .collect();
+        for wire in &scene.comp.wires {
+            let keys: Vec<usize> = (wire.ends.iter())
+                .filter_map(|r| self.lookup(ROOT, r).ok().flatten())
+                .collect();
+            let Some(&key) = keys.first() else {
+                continue;
+            };
+            holes.extend(&keys);
+            let root = self.find(key);
+            if let Some(net) = nets.get(&root) {
+                *farads.entry(net.clone()).or_default() +=
+                    crate::wiring::wire_farads(wire.kind, wire.length);
+            }
+        }
+        let mut strips: BTreeSet<(usize, usize)> = BTreeSet::new();
+        for key in holes {
+            let inst = self.pins[key].inst;
+            let Some(board) = self.part(inst).and_then(|part| part.holes.as_ref()) else {
+                continue;
+            };
+            let name = &self.pins[key].name;
+            let Some(strip) = (board.strips.iter()).position(|strip| strip.contains(name)) else {
+                continue;
+            };
+            if board.wiring <= 0.0 || !strips.insert((inst, strip)) {
+                continue;
+            }
+            let root = self.find(key);
+            if let Some(net) = nets.get(&root) {
+                *farads.entry(net.clone()).or_default() += board.wiring;
+            }
+        }
+        // Each net that joins two of the scene's own parts, by the parts it joins.
+        let own: Vec<(usize, usize)> = (self.pins.iter().enumerate())
+            .filter(|(_, pin)| {
+                self.insts[pin.inst].path.len() == 1
+                    && self.part(pin.inst).is_none_or(|part| part.holes.is_none())
+            })
+            .map(|(key, pin)| (key, pin.inst))
+            .collect();
+        let mut owners: BTreeMap<&String, BTreeSet<usize>> = BTreeMap::new();
+        for (key, inst) in own {
+            if let Some(net) = nets.get(&self.find(key)) {
+                owners.entry(net).or_default().insert(inst);
+            }
+        }
+        let wired: BTreeSet<String> = (owners.into_iter())
+            .filter(|(_, parts)| parts.len() > 1)
+            .map(|(net, _)| net.clone())
+            .collect();
+        farads.retain(|net, _| wired.contains(net));
+        for net in wired {
+            farads.entry(net).or_insert(0.0);
+        }
+        // To the femtofarad, so a sum of wires writes the same short number every time.
+        for farads in farads.values_mut() {
+            *farads = (*farads * 1e15).round() / 1e15;
+        }
+        farads
+    }
+
     /// The holes of the strip `key` sits in, when `key` is a hole of a board.
     fn strip_of(&self, key: usize) -> Option<Vec<String>> {
         let inst = self.pins[key].inst;
@@ -1599,6 +1673,7 @@ impl<'p> Circuit<'p> {
         if !open.is_empty() {
             head["open"] = json!(open);
         }
+        head["wiring"] = json!(self.wiring(scene, nets));
         if let Some(world) = world(scene, parts.iter().map(|part| &part.fields)) {
             head["world"] = world;
         }

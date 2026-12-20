@@ -97,6 +97,7 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("chip.supply_cycling", Group::BuildProblem),
     ("chip.protocol", Group::BuildProblem),
     ("chip.input_level", Group::Margin),
+    ("net.slow_edge", Group::Margin),
     ("chip.link_miswired", Group::BuildProblem),
     ("chip.link_unsupported", Group::OrbeLimit),
     ("chip.link_levels", Group::BuildProblem),
@@ -165,7 +166,7 @@ impl Subject {
     /// `net.short`, an error that refuses the netlist before anything runs.
     pub fn of(code: &str) -> &'static [Subject] {
         match code {
-            "net.floating" => &[Subject::Net],
+            "net.floating" | "net.slow_edge" => &[Subject::Net],
             "rating.current" | "rating.voltage" => &[Subject::Pin, Subject::Quantity],
             "chip.link_levels"
             | "chip.floating_input"
@@ -1279,6 +1280,26 @@ pub enum Diagnostic {
     /// points in volts, and `reads`, the level the typical part reads, `high`, `low`, or
     /// `unchanged` between its two switch points. Once per pin.
     ChipInputLevel(Box<InputLevel>),
+    /// A logic line's slowest edge takes longer to reach 0.7 of a step than a quarter of the
+    /// shortest time between edges of its clock, as the edge check counts it outside the solver.
+    /// The solver lands each edge at once, so the run reads the line, and the bench may not. It
+    /// is a margin case.
+    ///
+    /// The time is 1.204 times the resistance that drives the edge, from the net to its line's
+    /// sources through the drive the chips hold then, and the capacitance on the net: 10 pF for
+    /// each chip pin and the netlist's `wiring` for the net. Only the lines of a clocked bus are
+    /// judged. A clock line, such as an I2C target's `SCL`, is held to its own shortest gap, and a
+    /// data line a chip clocks, such as that target's `SDA`, to its clock line's. A line counts
+    /// only once a chip output on it drives a level. When the netlist has a
+    /// `wiring`, the check judges only the nets it names, which the scene reader writes for each
+    /// net the maker wires, so a line inside one part's design is left to that part.
+    ///
+    /// Refs are the net. `t_ps` is the edge or the clock edge at which the line first fails.
+    ///
+    /// `data` holds `seconds`, the edge's time, `limit`, a quarter of the gap, `ohms` and
+    /// `farads`, the resistance and capacitance it comes from, and `wiring`, the farads of that
+    /// capacitance the scene's wiring adds. Once per net.
+    NetSlowEdge(Box<SlowEdge>),
     /// A chip whose CS and SCLK sit on `sender`'s nets dropped an SPI transaction whose data
     /// lanes are not on its own data pins, first at `at`.
     ///
@@ -1337,10 +1358,11 @@ pub enum Diagnostic {
     /// its part gives them, and neither should pass its input rating, when the part rates one. On
     /// an SPI record's clock and data lines the high and low a taker reads are those the line
     /// reaches half a clock period after the other level, as a line of the taker's resistance to
-    /// the line's sources and 25 pF settles. The engine models no pin, input or wire capacitance,
-    /// so 25 pF is a bound on a logic input and a short wire to it, not a part's value. A line
-    /// through 1 kohm and 2 kohm dividers at 8 MHz settles to all but a few percent, and one
-    /// through 1 Mohm reaches almost nothing, so its taker warns at that level, under its VIH, and
+    /// the line's sources settles into the capacitance the edge check counts on the taker's net,
+    /// 10 pF for each chip pin the record reaches there and the netlist's `wiring`, as
+    /// [`net.slow_edge`](#netslow_edge) says. The solver itself models no pin, input or wire
+    /// capacitance. A line through 1 kohm and 2 kohm dividers at 8 MHz settles most of the way,
+    /// and one through 1 Mohm reaches almost nothing, so its taker warns at that level, under its VIH, and
     /// takes nothing, as a panel wired that way stays dark on the bench. A taker whose supply is
     /// under what it reads at reads nothing, so only its rating applies. What it reads at is its
     /// model's own powered state. A `ws2812` with a `min_supply` powers up at it and down only
@@ -2757,6 +2779,21 @@ pub enum LinkKind {
 }
 
 /// A record level [`Diagnostic::ChipLinkLevels`] found an input would not read.
+/// A line whose edge is too slow for its clock, as `net.slow_edge` reports it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SlowEdge {
+    pub net: Ref,
+    pub at: Time,
+    /// Second, the edge's time to 0.7 of a step.
+    pub seconds: f64,
+    /// Second, a quarter of the shortest gap of the line's clock.
+    pub limit: f64,
+    pub ohms: f64,
+    pub farads: f64,
+    /// Farad of `farads` that the scene's wiring adds.
+    pub wiring: f64,
+}
+
 /// A logic input held between its guaranteed `VIL` and `VIH`, as `chip.input_level` reports it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InputLevel {
@@ -3004,6 +3041,7 @@ impl Diagnostic {
             Diagnostic::ChipSupplyCycling { .. } => "chip.supply_cycling",
             Diagnostic::ChipProtocol { .. } => "chip.protocol",
             Diagnostic::ChipInputLevel(_) => "chip.input_level",
+            Diagnostic::NetSlowEdge(_) => "net.slow_edge",
             Diagnostic::ChipLinkMiswired { .. } => "chip.link_miswired",
             Diagnostic::ChipLinkUnsupported { .. } => "chip.link_unsupported",
             Diagnostic::ChipLinkLevels(_) => "chip.link_levels",
@@ -3051,6 +3089,7 @@ impl Diagnostic {
             | Diagnostic::NoSupply { .. }
             | Diagnostic::ChipProtocol { .. }
             | Diagnostic::ChipInputLevel(_)
+            | Diagnostic::NetSlowEdge(_)
             | Diagnostic::ChipLinkMiswired { .. }
             | Diagnostic::ChipLinkLevels(_)
             | Diagnostic::ChipFloatingInput { .. }
@@ -3145,6 +3184,7 @@ impl Diagnostic {
             Diagnostic::TraceTooLarge { at, .. } => *at,
             Diagnostic::ChipLinkLevels(levels) => Some(levels.at),
             Diagnostic::ChipInputLevel(level) => Some(level.at),
+            Diagnostic::NetSlowEdge(edge) => Some(edge.at),
             Diagnostic::RatingCurrent(excursion) | Diagnostic::RatingPower(excursion) => {
                 Some(excursion.first)
             }
@@ -3214,6 +3254,7 @@ impl Diagnostic {
                 vec![part.clone(), net.clone()]
             }
             Diagnostic::ChipInputLevel(level) => vec![level.pin.clone()],
+            Diagnostic::NetSlowEdge(edge) => vec![edge.net.clone()],
             Diagnostic::ChipProtocol { part, .. }
             | Diagnostic::ChipLinkMiswired { part, .. }
             | Diagnostic::ChipUnsupportedInstruction { part, .. }
@@ -3937,6 +3978,16 @@ impl Diagnostic {
                     time(at.as_ps())
                 )
             }
+            Diagnostic::NetSlowEdge(edge) => format!(
+                "{} has its slowest edge take {} ns to reach 0.7 of a step, through {} ohm into {} pF ({} pF of it wiring), past the {} ns a quarter of its clock's shortest gap allows, from {}. The run lands each edge at once, and the bench may miss it",
+                namer(&edge.net),
+                significant(edge.seconds * 1e9),
+                significant(edge.ohms),
+                significant(edge.farads * 1e12),
+                significant(edge.wiring * 1e12),
+                significant(edge.limit * 1e9),
+                time(edge.at.as_ps()),
+            ),
             Diagnostic::ChipInputLevel(level) => {
                 let pin = namer(&level.pin);
                 let reads = match level.reads() {
@@ -4792,6 +4843,13 @@ impl Diagnostic {
                 serde_json::json!({ "period_ps": period_ps })
             }
             Diagnostic::ChipProtocol { rule, .. } => serde_json::json!({ "rule": rule }),
+            Diagnostic::NetSlowEdge(edge) => serde_json::json!({
+                "farads": significant(edge.farads),
+                "limit": significant(edge.limit),
+                "ohms": significant(edge.ohms),
+                "seconds": significant(edge.seconds),
+                "wiring": significant(edge.wiring),
+            }),
             Diagnostic::ChipInputLevel(level) => serde_json::json!({
                 "fall": significant(level.fall),
                 "high": significant(level.high),

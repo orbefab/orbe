@@ -386,7 +386,12 @@ export function PartPage({ part }: { part: PartView }) {
 
       {record.holes === undefined ? null : (
         <Section title="Holes">
-          <p className="text-muted-foreground text-sm">Holes in a strip are connected.</p>
+          <p className="text-muted-foreground text-sm">
+            Holes in a strip are connected.
+            {part.card.values.some((value) => value.path === "holes.wiring")
+              ? " Each strip a net reaches adds holes.wiring to that net's load in the edge check, never in the circuit's solve."
+              : null}
+          </p>
         </Section>
       )}
 

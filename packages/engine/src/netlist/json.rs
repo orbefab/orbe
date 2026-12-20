@@ -58,6 +58,10 @@ struct WireNetlist {
     /// Optional: nets a part's design leaves open, which `net.floating` leaves out.
     #[serde(default)]
     open: Vec<String>,
+    /// Optional: farads the scene's wiring adds to each net the maker wires, for the edge
+    /// check only, which then judges only those nets.
+    #[serde(default)]
+    wiring: Option<BTreeMap<String, f64>>,
 }
 
 #[derive(Deserialize)]
@@ -297,6 +301,29 @@ fn resolve(wire: WireNetlist, blobs: &Blobs) -> Result<Netlist, Vec<Diagnostic>>
             }),
         }
     }
+    let mut wiring = wire.wiring.as_ref().map(|_| vec![None; nets.len()]);
+    for (name, &farads) in wire.wiring.iter().flatten() {
+        let net = Ref::Net(
+            Name::new(name).unwrap_or_else(|_| Name::new("wiring").expect("a valid name")),
+        );
+        match net_ids.get(name) {
+            Some(&id) if farads.is_finite() && farads >= 0.0 => {
+                if let Some(wiring) = &mut wiring {
+                    wiring[id.index()] = Some(farads);
+                }
+            }
+            Some(_) => out.push(Diagnostic::NetlistValue {
+                part: net,
+                field: "wiring".into(),
+                value: farads,
+                rule: ValueRule::NonNegative,
+            }),
+            None => out.push(Diagnostic::NetlistUnknownNet {
+                pin: net,
+                net: name.clone(),
+            }),
+        }
+    }
     let world = crate::world::json::resolve_world(wire.world, &mut out);
     let shared = Shared {
         seed: wire.seed,
@@ -323,6 +350,7 @@ fn resolve(wire: WireNetlist, blobs: &Blobs) -> Result<Netlist, Vec<Diagnostic>>
         analysis: analysis.expect("an analysis without diagnostics resolved"),
         nets,
         open,
+        wiring,
         parts,
         world,
         link: wire

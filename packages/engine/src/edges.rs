@@ -1,0 +1,485 @@
+//! The edge check: whether each logic line's edges are fast enough for the bus they carry,
+//! checked outside the solver from the line's drive, its load and the scene's wiring.
+//!
+//! The solver models no pin or wire capacitance, so an edge it runs lands at once. A real line
+//! takes time to cross its taker's threshold: through the resistance that drives it, into the
+//! capacitance of every chip pin on it and of the wiring. That time, to 0.7 of a step, is
+//! [`TO_THRESHOLD`] times that resistance and capacitance. It matters when it is longer than a
+//! quarter of the shortest time between edges of the line's clock. The check judges only the
+//! lines of a clocked bus. A clock line, such as an I2C target's `SCL`, is held to its own
+//! edges. A data line, such as that target's `SDA`, is held to its clock's, since it only needs
+//! to settle while its clock holds it. A line no chip names a clock or a data line of one, such
+//! as a 1-Wire line, whose taker samples long after its shortest pulse, is not judged.
+//!
+//! At each edge a chip's input sees, the check solves the line's resistors and the stages of
+//! the chip outputs on it, as their drive stands then, for the resistance from the edge's net
+//! to its sources. It counts the edge only when that network holds the net where the run has
+//! it, so a line a switch or an analog source moves is not judged by a network that does not
+//! move it. A line is judged only from the edge after a chip output on it first drives a level,
+//! so a button's pull-up alone is not a bus, and neither is a pin's pull-up at power-on.
+//!
+//! Each pin counts [`PIN_FARADS`]. The wiring is the netlist's `wiring` for the net, which
+//! the scene reader writes from its wires and breadboard strips. When the netlist has a
+//! `wiring`, the check judges only the nets it names, the ones the maker wires, so a line inside
+//! one part's design, such as a module's own daisy chain, is that part's to get right. A line whose slowest edge
+//! passes but would fail with [`LONG_WIRING`] times its wiring is near: it passes only because
+//! its wires are short. A line whose slowest edge fails warns `net.slow_edge` once.
+
+use orbe_model::{Drive, Time};
+
+use crate::active::route::{NetLines, gauss};
+use crate::active::{Chip, Core};
+use crate::diagnostic::{Diagnostic, SlowEdge};
+use crate::mna::Solution;
+use crate::name::{Name, Ref};
+use crate::near::{Limit, Near};
+use crate::netlist::{Model, NetId, Netlist, PartId};
+use crate::newton::Side;
+
+/// Farad, the capacitance the check counts for each chip pin on a line. Sheets give an input's
+/// capacitance as a maximum, and 10 pF is the most the I2C specification (UM10204, Table 9,
+/// `Ci`) and most CMOS logic sheets allow. An estimate that errs toward a slower edge.
+pub const PIN_FARADS: f64 = 10e-12;
+
+/// The time an RC line takes to 0.7 of a step, in time constants: ln(1 / 0.3).
+pub const TO_THRESHOLD: f64 = 1.204;
+
+/// How many times its wiring a line that passes may not take before it fails, and still read
+/// clean. One that fails with this much is near.
+pub const LONG_WIRING: f64 = 2.0;
+
+/// A chip's data pin and the clock pin that clocks it, by pin name.
+const CLOCKED: [(&str, &str); 5] = [
+    ("SDA", "SCL"),
+    ("SDI", "SCK"),
+    ("SDO", "SCK"),
+    ("DIN", "CLK"),
+    ("SER", "SRCLK"),
+];
+
+/// The share of the line's highest source voltage within which the solved network must hold
+/// the net where the run has it, for the edge to count.
+const EXPLAINED: f64 = 0.1;
+
+/// One chip output on a line.
+#[derive(Clone, Copy, Debug)]
+struct OnLine {
+    chip: usize,
+    output: usize,
+}
+
+/// A watched net: one a chip reads a logic signal on.
+#[derive(Clone, Debug)]
+struct Watched {
+    net: NetId,
+    name: Name,
+    /// Farad of its chip pins.
+    pins: f64,
+    /// Farad of its wiring.
+    wiring: f64,
+    /// The watched net its clock is on, when a chip names it a data line.
+    clock: Option<usize>,
+    /// Whether a chip names it a clock line.
+    is_clock: bool,
+    /// The nets its resistors join it to, itself among them, in index order.
+    line: Vec<NetId>,
+    outputs: Vec<OnLine>,
+    resistors: Vec<PartId>,
+    /// The shortest time between two edges of one of its signals, and when it ended.
+    shortest: Option<u64>,
+    /// The highest resistance an edge on it counted, and when.
+    worst: Option<(f64, Time)>,
+    /// Whether a chip output on its line has driven a level at one of its edges.
+    driven: bool,
+    warned: bool,
+}
+
+impl Watched {
+    /// Farad, its pins and `wiring` times its wiring.
+    fn farads(&self, wiring: f64) -> f64 {
+        self.pins + wiring * self.wiring
+    }
+}
+
+/// The edge check of a run.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Edges {
+    watched: Vec<Watched>,
+    /// The watched net of each chip signal, by signal.
+    of_signal: Vec<Option<usize>>,
+    /// When each signal last changed.
+    last: Vec<Option<Time>>,
+    findings: Vec<Diagnostic>,
+}
+
+impl Edges {
+    /// The check for `signals`, the chip signals a run records, in their order.
+    pub(crate) fn new(netlist: &Netlist, chips: &[Chip], signals: &[Ref]) -> Edges {
+        let lines = NetLines::new(netlist);
+        let net_of = |r: &Ref| -> Option<(PartId, NetId)> {
+            let Ref::Logic(part, pin) = r else {
+                return None;
+            };
+            let id = netlist.part_id(part)?;
+            let model = &netlist.part(id).model;
+            let k = (model.pin_names().iter()).position(|&name| name == pin.as_str())?;
+            Some((id, *model.pins().get(k)?))
+        };
+        let on: Vec<Option<(PartId, NetId)>> = signals.iter().map(net_of).collect();
+        let mut watched: Vec<Watched> = Vec::new();
+        let mut of_signal = Vec::with_capacity(signals.len());
+        for signal in &on {
+            let Some((_, net)) = *signal else {
+                of_signal.push(None);
+                continue;
+            };
+            if lines.fixed(net) || !netlist.wired(net) {
+                of_signal.push(None);
+                continue;
+            }
+            let index = match watched.iter().position(|w| w.net == net) {
+                Some(index) => index,
+                None => {
+                    watched.push(Self::watch(netlist, chips, &lines, &on, net));
+                    watched.len() - 1
+                }
+            };
+            of_signal.push(Some(index));
+        }
+        // A data pin's line is clocked by its chip's clock pin's line.
+        for (k, signal) in signals.iter().enumerate() {
+            let (Ref::Logic(part, pin), Some(data)) = (signal, of_signal[k]) else {
+                continue;
+            };
+            let Some(&(_, clock_pin)) = CLOCKED.iter().find(|(d, _)| *d == pin.as_str()) else {
+                continue;
+            };
+            let clock = signals
+                .iter()
+                .enumerate()
+                .find_map(|(j, other)| match other {
+                    Ref::Logic(p, q) if p == part && q.as_str() == clock_pin => of_signal[j],
+                    _ => None,
+                });
+            if let Some(clock) = clock.filter(|&clock| clock != data) {
+                watched[data].clock = Some(clock);
+            }
+        }
+        for (k, signal) in signals.iter().enumerate() {
+            if let (Ref::Logic(_, pin), Some(index)) = (signal, of_signal[k])
+                && CLOCKED.iter().any(|(_, clock)| *clock == pin.as_str())
+            {
+                watched[index].is_clock = true;
+            }
+        }
+        Edges {
+            last: vec![None; signals.len()],
+            watched,
+            of_signal,
+            findings: Vec::new(),
+        }
+    }
+
+    /// `net`, with `signals` each signal's part and net. Each part with an output or a signal
+    /// on it counts one pin.
+    fn watch(
+        netlist: &Netlist,
+        chips: &[Chip],
+        lines: &NetLines,
+        signals: &[Option<(PartId, NetId)>],
+        net: NetId,
+    ) -> Watched {
+        let line: Vec<NetId> = lines.line(net).to_vec();
+        let on_line = |n: NetId| line.binary_search(&n).is_ok();
+        let mut outputs = Vec::new();
+        let mut parts: Vec<PartId> = (signals.iter().flatten())
+            .filter(|(_, on)| *on == net)
+            .map(|(part, _)| *part)
+            .collect();
+        for (chip, active) in chips.iter().enumerate() {
+            for (output, stage) in active.outputs.iter().enumerate() {
+                if on_line(stage.pin) {
+                    outputs.push(OnLine { chip, output });
+                }
+                if stage.pin == net
+                    && let Some(part) = active.part
+                {
+                    parts.push(part);
+                }
+            }
+        }
+        parts.sort_unstable();
+        parts.dedup();
+        let pins = parts.len();
+        let resistors = netlist
+            .parts()
+            .filter_map(|(id, part)| match &part.model {
+                Model::Resistor(r) if r.pins.iter().any(|&p| on_line(p)) => Some(id),
+                _ => None,
+            })
+            .collect();
+        Watched {
+            net,
+            name: netlist.net_name(net).clone(),
+            pins: pins as f64 * PIN_FARADS,
+            wiring: netlist.wiring(net),
+            clock: None,
+            is_clock: false,
+            line,
+            outputs,
+            resistors,
+            shortest: None,
+            worst: None,
+            driven: false,
+            warned: false,
+        }
+    }
+
+    /// Notes the signals that changed at the accepted step at `at`, `x` its solution and
+    /// `cores` each active chip's core there.
+    pub(crate) fn changed(
+        &mut self,
+        at: Time,
+        changed: &[usize],
+        netlist: &Netlist,
+        chips: &[Chip],
+        cores: &[Core],
+        x: &Solution,
+    ) {
+        for &signal in changed {
+            let Some(index) = self.of_signal.get(signal).copied().flatten() else {
+                continue;
+            };
+            // An edge before a chip output first drives the line, such as a pin's pull-up at
+            // power-on before the firmware makes it an output, is no edge of a bus.
+            let was_driven = self.watched[index].driven;
+            if was_driven
+                && let Some(last) = self.last[signal]
+                && at > last
+            {
+                let gap = at.as_ps() - last.as_ps();
+                let shortest = &mut self.watched[index].shortest;
+                *shortest = Some(shortest.map_or(gap, |s| s.min(gap)));
+            }
+            self.last[signal] = Some(at);
+            let watched = &mut self.watched[index];
+            if let Some((ohms, driven)) = drive_of(watched, at, netlist, chips, cores, x) {
+                watched.driven |= driven;
+                if was_driven && watched.worst.is_none_or(|(worst, _)| ohms > worst) {
+                    watched.worst = Some((ohms, at));
+                }
+            }
+            self.check(index, at);
+            for other in 0..self.watched.len() {
+                if self.watched[other].clock == Some(index) {
+                    self.check(other, at);
+                }
+            }
+        }
+    }
+
+    /// Second, a quarter of the shortest gap the watched net at `index` is held to, or `None`
+    /// when it carries no clocked bus or its clock has not yet had two edges.
+    fn limit(&self, index: usize) -> Option<f64> {
+        let watched = &self.watched[index];
+        let gap = match watched.clock {
+            Some(clock) => self.watched[clock].shortest,
+            None if watched.is_clock => watched.shortest,
+            None => None,
+        }?;
+        Some(gap as f64 * 1e-12 / 4.0)
+    }
+
+    /// Warns once when the watched net at `index` fails, at `at`.
+    fn check(&mut self, index: usize, at: Time) {
+        let Some(limit) = self.limit(index) else {
+            return;
+        };
+        let watched = &self.watched[index];
+        let Some((ohms, _)) = watched.worst.filter(|_| watched.driven && !watched.warned) else {
+            return;
+        };
+        let seconds = TO_THRESHOLD * ohms * watched.farads(1.0);
+        if seconds <= limit {
+            return;
+        }
+        self.findings
+            .push(Diagnostic::NetSlowEdge(Box::new(SlowEdge {
+                net: Ref::Net(watched.name.clone()),
+                at,
+                seconds,
+                limit,
+                ohms,
+                farads: watched.farads(1.0),
+                wiring: watched.wiring,
+            })));
+        self.watched[index].warned = true;
+    }
+
+    /// Each `net.slow_edge` so far.
+    pub(crate) fn findings(&self) -> &[Diagnostic] {
+        &self.findings
+    }
+
+    /// Each line that passes but would fail with [`LONG_WIRING`] times its wiring.
+    pub(crate) fn near(&self) -> Vec<Near> {
+        (0..self.watched.len())
+            .filter_map(|index| {
+                let watched = &self.watched[index];
+                let limit = self.limit(index)?;
+                let (ohms, at) = watched
+                    .worst
+                    .filter(|_| watched.driven && !watched.warned)?;
+                let seconds = TO_THRESHOLD * ohms * watched.farads(1.0);
+                let long = TO_THRESHOLD * ohms * watched.farads(LONG_WIRING);
+                (seconds <= limit && long > limit).then(|| Near {
+                    limit: Limit::Edge,
+                    subject: Ref::Net(watched.name.clone()),
+                    reading: seconds,
+                    value: limit,
+                    share: (limit - seconds) / limit,
+                    at,
+                })
+            })
+            .collect()
+    }
+}
+
+/// The resistance from `watched`'s net to the sources of its line at `at`, and whether a chip
+/// output drives a level there, or `None` when that network does not hold the net where `x`
+/// has it, such as when a switch or an analog source moves it.
+fn drive_of(
+    watched: &Watched,
+    at: Time,
+    netlist: &Netlist,
+    chips: &[Chip],
+    cores: &[Core],
+    x: &Solution,
+) -> Option<(f64, bool)> {
+    let nets = &watched.line;
+    let n = nets.len();
+    let index = |net: NetId| nets.binary_search(&net).ok();
+    let mut g = vec![0.0; n * n];
+    let mut b = vec![0.0; n];
+    let mut highest: f64 = 0.0;
+    let mut to = |g: &mut [f64], b: &mut [f64], i: usize, ohms: f64, volts: f64| {
+        g[i * n + i] += 1.0 / ohms;
+        b[i] += volts / ohms;
+        highest = highest.max(volts.abs());
+    };
+    let mut driven = false;
+    for on in &watched.outputs {
+        let output = &chips[on.chip].outputs[on.output];
+        let Some(i) = index(output.pin) else {
+            continue;
+        };
+        let (vcc, gnd) = (x.voltage(output.vcc), x.voltage(output.gnd));
+        match cores
+            .get(on.chip)
+            .and_then(|core| core.drive().get(on.output))
+        {
+            Some(Drive::High) => {
+                driven = true;
+                to(
+                    &mut g,
+                    &mut b,
+                    i,
+                    output.high.resistance,
+                    vcc - output.high.drop,
+                );
+            }
+            Some(Drive::Low) => {
+                driven = true;
+                to(
+                    &mut g,
+                    &mut b,
+                    i,
+                    output.low.resistance,
+                    gnd + output.low.drop,
+                );
+            }
+            Some(Drive::PullUp) => {
+                if let Some(ohms) = output.pull_up {
+                    to(&mut g, &mut b, i, ohms, vcc);
+                }
+            }
+            Some(Drive::Off) | None => {}
+        }
+    }
+    for &id in &watched.resistors {
+        let Model::Resistor(resistor) = &netlist.part(id).model else {
+            continue;
+        };
+        let ohms = resistor.resistance.read(Side::Before, at);
+        match (index(resistor.pins[0]), index(resistor.pins[1])) {
+            (Some(i), Some(j)) if i != j => {
+                g[i * n + i] += 1.0 / ohms;
+                g[j * n + j] += 1.0 / ohms;
+                g[i * n + j] -= 1.0 / ohms;
+                g[j * n + i] -= 1.0 / ohms;
+            }
+            (Some(i), None) => to(&mut g, &mut b, i, ohms, x.voltage(resistor.pins[1])),
+            (None, Some(j)) => to(&mut g, &mut b, j, ohms, x.voltage(resistor.pins[0])),
+            _ => {}
+        }
+    }
+    let k = index(watched.net)?;
+    let mut unit = vec![0.0; n];
+    unit[k] = 1.0;
+    let mut solve = g.clone();
+    gauss(&mut solve, &mut unit, n);
+    gauss(&mut g, &mut b, n);
+    let (ohms, volts) = (unit[k], b[k]);
+    let held = (volts - x.voltage(watched.net)).abs() <= EXPLAINED * highest.max(1.0);
+    (ohms.is_finite() && ohms > 0.0 && volts.is_finite() && held).then_some((ohms, driven))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_near_its_limit_with_twice_its_wiring_is_near() {
+        let mut edges = Edges {
+            watched: vec![Watched {
+                net: NetId::GROUND,
+                name: Name::new("sda").unwrap(),
+                pins: 20e-12,
+                wiring: 90e-12,
+                clock: None,
+                is_clock: true,
+                line: vec![NetId::GROUND],
+                outputs: Vec::new(),
+                resistors: Vec::new(),
+                shortest: Some(5_000_000),
+                worst: Some((4_000.0, Time::ZERO)),
+                driven: true,
+                warned: false,
+            }],
+            ..Edges::default()
+        };
+        // 1.204 * 4 kohm * 110 pF = 530 ns, under 1.25 us; with 200 pF of wiring, 1.06 us.
+        assert!(edges.near().is_empty());
+        edges.watched[0].wiring = 140e-12;
+        // 1.204 * 4 kohm * 160 pF = 771 ns; with 300 pF, 1.44 us, past 1.25 us.
+        let near = edges.near();
+        assert_eq!(near.len(), 1);
+        assert_eq!(near[0].limit, Limit::Edge);
+        assert!((near[0].value - 1.25e-6).abs() < 1e-15);
+        edges.check(0, Time::ZERO);
+        assert!(edges.findings().is_empty());
+        edges.watched[0].wiring = 300e-12;
+        edges.check(0, Time::ZERO);
+        assert_eq!(edges.findings().len(), 1);
+        assert!(
+            edges.near().is_empty(),
+            "a line that warned is not near too"
+        );
+        edges.watched[0].warned = false;
+        edges.watched[0].is_clock = false;
+        assert!(
+            edges.near().is_empty(),
+            "a line that is no clock and has none is not judged"
+        );
+    }
+}

@@ -4,7 +4,7 @@ use orbe_engine::blob::{Role, Sha256, Source};
 use orbe_engine::diagnostic::{
     AnalysisRule, BlobRule, BodyDiodeExcursion, CurrentLimitExcursion, Diagnostic, Excursion,
     FirmwareRule, InputLevel, LinkKind, LinkLevel, LinkLevels, LinkLimit, ProtocolRule,
-    ScheduleRule, Severity, Solve, SupplyExcursion, TemperatureExcursion, ValueRule,
+    ScheduleRule, Severity, SlowEdge, Solve, SupplyExcursion, TemperatureExcursion, ValueRule,
     VoltageExcursion, WaveformRule, WorldRule,
 };
 use orbe_engine::name::{Name, NameError, Ref};
@@ -166,6 +166,15 @@ fn samples() -> Vec<Diagnostic> {
             high: 3.5,
             fall: 1.65,
             rise: 2.65,
+        })),
+        Diagnostic::NetSlowEdge(Box::new(SlowEdge {
+            net: Ref::Net(name("sda")),
+            at: Time::from_ps(5_000),
+            seconds: 380e-9,
+            limit: 312.5e-9,
+            ohms: 4700.0,
+            farads: 67e-12,
+            wiring: 47e-12,
         })),
         Diagnostic::ChipLinkMiswired {
             part: part("lcd1"),
@@ -672,6 +681,8 @@ fn refs_and_time_follow_the_variant() {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(4_000)));
         } else if code == "chip.input_level" {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(4_500)));
+        } else if code == "net.slow_edge" {
+            assert_eq!(diagnostic.at(), Some(Time::from_ps(5_000)));
         } else if code == "chip.link_miswired" {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(6_000)));
         } else if code == "chip.link_unsupported" {

@@ -137,6 +137,7 @@ async function assemble(install: boolean): Promise<SiteData> {
     partScene(id: string, block: unknown): string;
     sceneParts(block: unknown): string;
     partText(record: string): string;
+    wireCard(): string;
   };
   orbeWasm.initSync({ module: readFileSync(join(wasm, "orbe_wasm_bg.wasm")) });
 
@@ -149,6 +150,7 @@ async function assemble(install: boolean): Promise<SiteData> {
   const views = partViews(catalog, (id, files) => orbeWasm.partScene(id, open(files)));
   const scenes = blockScenes(catalog, (files) => orbeWasm.sceneParts(open(files)));
   const described = partTexts(catalog, (record) => orbeWasm.partText(record));
+  const wires = JSON.parse(orbeWasm.wireCard()) as SiteData["wires"];
 
   rmSync(PUBLIC, { recursive: true, force: true });
   cpSync(join(REPO, "packages/brand/website/public"), PUBLIC, { recursive: true });
@@ -192,7 +194,7 @@ async function assemble(install: boolean): Promise<SiteData> {
     floors,
     catalog.blocks.map(({ record }) => record.name),
   );
-  return siteData(catalog, { registry: catalog.name, engine: { version: engine.version, commit } }, shown, scenes, described, pictures, speeds);
+  return siteData(catalog, { registry: catalog.name, engine: { version: engine.version, commit } }, shown, scenes, described, pictures, speeds, wires);
 }
 
 /** `install` is ORBE_SITE_INSTALL=1: install lines show. The footer links the repo either way. */

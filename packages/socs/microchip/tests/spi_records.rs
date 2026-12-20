@@ -4,7 +4,7 @@
 
 use crate::common::{cbi, in_io, ldi, out, sbi, sbrs, spin};
 
-use orbe_mcu::{Mcu, Sent, SentKind, SpiPins};
+use orbe_mcu::{Fault, Mcu, Sent, SentKind, Setting, SpiPins};
 use orbe_microchip::{Bootloader, Bridge, FuseBytes, Pad, Port, SPI_IDLE_MS, port_index};
 use orbe_model::{Cs, Drive, Lanes, Miso, Spi, Time};
 
@@ -108,6 +108,21 @@ fn run(mut bridge: Bridge, cycles: u64, step: u64) -> Run {
             } else {
                 bridge.take_sent(|sent| panic!("a record at a stop without one: {sent:?}"));
             }
+        }
+    }
+    out
+}
+
+/// Runs `bridge` to `cycles` in one call, or to the stop that refuses.
+fn run_refused(bridge: &mut Bridge, cycles: u64) -> Run {
+    let mut out = Run::default();
+    while let Some(stop) = bridge.run_until(Time::from_ps(cycles * CYCLE_PS)) {
+        out.stops.push((stop.at, bridge.drive().to_vec()));
+        if stop.record {
+            bridge.take_sent(|sent| out.records.push(sent));
+        }
+        if bridge.fault().is_some() {
+            break;
         }
     }
     out
@@ -276,16 +291,39 @@ fn held_bytes_keep_every_other_pin_and_the_firmware_on_their_cycles() {
 }
 
 #[test]
-fn a_byte_goes_on_its_edges_unarmed_when_asked_or_in_a_mode_that_samples_falling() {
-    let words = command_then_data(0);
-    let mut asked = armed(&words);
-    asked.spi_edges(true);
+fn a_byte_that_cannot_be_a_record_on_an_armed_bus_is_refused() {
+    // Mode 1 samples on the falling edge.
     let falling = armed(&command_then_data(CPHA));
-    for (label, bridge) in [("asked", asked), ("mode 1", falling)] {
-        let run = run(bridge, 2_000, 2_000);
+    // `DC` is low with `CS` under the command byte, so two chip selects are low.
+    let mut two = bridge(&command_then_data(0));
+    two.hold_spi(&[port_index(CS), port_index(DC)], false);
+    for (label, mut bridge, what) in [
+        ("mode 1", falling, "mode 1 or 2"),
+        ("two selects", two, "two chip selects"),
+    ] {
+        let run = run_refused(&mut bridge, 2_000);
         assert!(run.records.is_empty(), "{label}: {:?}", run.records);
-        assert_eq!(changes(&run, SCK), 4 * 16, "{label}");
+        let (_, fault) = bridge.fault().unwrap_or_else(|| panic!("{label} refuses"));
+        assert!(
+            matches!(
+                fault,
+                Fault::UnsupportedSetting {
+                    peripheral: "SPI",
+                    setting: Setting::Unsimulated(text),
+                    ..
+                } if text.contains(what)
+            ),
+            "{label}: {fault:?}"
+        );
     }
+}
+
+#[test]
+fn a_byte_in_mode_1_on_a_bus_that_is_not_armed_goes_on_its_edges() {
+    let mut bridge = bridge(&command_then_data(CPHA));
+    let run = run_refused(&mut bridge, 2_000);
+    assert!(bridge.fault().is_none());
+    assert_eq!(changes(&run, SCK), 4 * 16);
 }
 
 #[test]

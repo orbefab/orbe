@@ -111,6 +111,15 @@ pub fn text(
                 .collect();
             lines.push(format!("  strips of {size}  {}", strips.join("; ")));
         }
+        if let Some(wiring) = &holes.wiring {
+            lines.push(format!(
+                "  wiring  {}{} for each strip a net reaches, counted by the edge check only",
+                si_amount(wiring.value, &wiring.unit),
+                est(wiring.source.as_ref())
+            ));
+            // The allowance is the card's own estimate, so its basis shows without `--sources`.
+            lines.push(format!("    {}", source_text(wiring.source.as_ref())));
+        }
     }
     lines.push(String::new());
     lines.push("params".into());

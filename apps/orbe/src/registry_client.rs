@@ -1001,6 +1001,12 @@ fn card_json(
                 .map(|strip| orbe_scene::strip_text(strip, ""))
                 .collect::<Vec<_>>(),
         });
+        // What each strip adds to the edge check, with its basis, as the text always gives it.
+        if let Some(wiring) = &holes.wiring {
+            let mut one = serde_json::to_value(wiring).expect("a value serializes");
+            mark_estimates(&mut one, true);
+            data["holes"]["wiring"] = one;
+        }
     }
     if let Some(line) = breadboard {
         data["breadboard"] = json!(line);
@@ -3674,14 +3680,18 @@ mod tests {
             estimates(&file, "", &mut in_file);
             let mut on_card = Vec::new();
             estimates(
-                &serde_json::json!({ "values": card.values, "ratings": card.ratings }),
+                &serde_json::json!({
+                    "values": card.values,
+                    "ratings": card.ratings,
+                    "holes": card.holes,
+                }),
                 "",
                 &mut on_card,
             );
             // A model of identical bodies, such as a display's segments, shows their ratings
             // once.
             for (path, note) in &in_file {
-                if path.starts_with(".model.") {
+                if path.starts_with(".model.") || path.starts_with(".holes.") {
                     assert!(
                         on_card.iter().any(|(_, shown)| shown == note),
                         "{}: {path} is an estimate the card does not show",

@@ -18,8 +18,9 @@
 //! from its output stage through the line's resistors and LED loads to the rails as the
 //! solution holds them at the record's end, should each read as that level at every taker's
 //! input, within the input's rating. On an SPI clock or data line the level a taker reads is
-//! the one the line reaches half a clock period after the other level, with [`LINE_FARADS`] at
-//! each taker, since the line must settle inside that half period for the taker to read it.
+//! the one the line reaches half a clock period after the other level, into the capacitance of
+//! the chip pins on the taker's net and of its wiring, as the edge check counts them in
+//! `crate::edges`, since the line must settle inside that half period for the taker to read it.
 //! A level that fails warns `chip.link_levels`, which names the net, the level and the limit,
 //! and the run goes on. A taker that would not read a level as sent, past its
 //! VIH or VIL, does not take the record, as the part ignores data it cannot read. Nor does a
@@ -51,15 +52,6 @@ use crate::netlist::{Model, NetId, Netlist, PartId};
 use crate::newton::{Circuit, Side};
 use crate::semiconductor::junction::Shockley;
 use crate::watch::Levels;
-
-/// Farad, the most capacitance a record line's taker is taken to hold, for how fast the line
-/// settles. The engine models no pin, input or wire capacitance, so this is a bound, not a
-/// part's value: a CMOS logic input, its package pin and a breadboard wire to it come to a
-/// few pF up to some tens of pF, and the bound sits at the top of that. A line that settles
-/// inside half a clock period with it settles on any short wiring, and one that does not may
-/// not settle on the bench either, so a taker that would not reach its VIH or VIL by then does
-/// not take the record, and warns.
-pub(crate) const LINE_FARADS: f64 = 25e-12;
 
 /// Which signal an active line carries.
 #[derive(Clone, Copy)]
@@ -630,6 +622,19 @@ impl Routing {
                     )
                 });
                 let k = nets.binary_search(&net).expect("the net is on its line");
+                // Farad on the taker's net: each chip pin the record reaches there, the
+                // sender's among them, and the net's wiring.
+                let farads = {
+                    let mut parts: Vec<PartId> = (self.net_pins[net.index()].iter())
+                        .filter(|&&(other, pin)| {
+                            other == sent.sender || self.takes(other, pin, sent.line)
+                        })
+                        .map(|&(other, _)| other)
+                        .collect();
+                    parts.sort_unstable();
+                    parts.dedup();
+                    parts.len() as f64 * crate::edges::PIN_FARADS + netlist.wiring(net)
+                };
                 let (dc_high, dc_low) = (high.volts[k] - gnd, low.volts[k] - gnd);
                 // What the line reaches half a clock period after the other level, through the
                 // stage that drives it.
@@ -638,7 +643,7 @@ impl Routing {
                         return 1.0;
                     };
                     let half = 0.5 / f64::from(hz);
-                    1.0 - libm::exp(-half / (ohm * LINE_FARADS))
+                    1.0 - libm::exp(-half / (ohm * farads))
                 };
                 let (rise, fall) = (settle(high), settle(low));
                 let seen_high = if rise < 1.0 {

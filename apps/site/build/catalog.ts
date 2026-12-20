@@ -101,13 +101,14 @@ export function siteData(
   described: Readonly<Record<string, PartText>>,
   pictures: SiteData["pictures"] = { parts: [], blocks: [] },
   speeds: SiteData["speeds"] = {},
+  wires: SiteData["wires"] = [],
 ): SiteData {
   const decoder = new TextDecoder("utf-8", { fatal: true });
   const texts: Record<string, string> = {};
   for (const { record } of catalog.blocks) {
     for (const file of record.files) if (isText(file.path)) texts[file.sha256] = decoder.decode(catalog.bytes(file.sha256));
   }
-  return { site, parts: catalog.parts, blocks: catalog.blocks, texts, scenes, shown, described, cards: partCards(catalog), pictures, speeds };
+  return { site, parts: catalog.parts, blocks: catalog.blocks, texts, scenes, shown, described, cards: partCards(catalog), pictures, speeds, wires };
 }
 
 /** Each `{ value, unit }` in a part file's `model`, in file order. A value under `ratings` the
@@ -141,7 +142,7 @@ export function partCards(catalog: Catalog): Record<string, PartCard> {
   const cards: Record<string, PartCard> = {};
   for (const { record } of catalog.parts) {
     const file = record.files.find((entry) => entry.path === "part.jsonc");
-    const part = file === undefined ? {} : (parseJsonc(decoder.decode(catalog.bytes(file.sha256))) as { model?: unknown });
+    const part = file === undefined ? {} : (parseJsonc(decoder.decode(catalog.bytes(file.sha256))) as { model?: unknown; holes?: unknown });
     const inner: InnerNotes[] = [];
     const seen = new Set([record.name]);
     const visit = (dependencies: readonly string[]) => {
@@ -156,7 +157,8 @@ export function partCards(catalog: Catalog): Record<string, PartCard> {
       }
     };
     visit(record.registryDependencies);
-    cards[record.name] = { values: modelValues(part.model), inner };
+    const wiring = modelValues({ holes: part.holes }).filter((value) => value.path === "holes.wiring");
+    cards[record.name] = { values: [...modelValues(part.model), ...wiring], inner };
   }
   return cards;
 }

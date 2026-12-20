@@ -15,8 +15,9 @@ fn read(dir: &std::path::Path) -> Netlist {
 }
 
 /// Each Block's scene on its breadboard, and the same circuit wired pin to pin as
-/// `fixtures/wired/<block>.jsonc` holds it, give the engine the same netlist, byte for byte. So
-/// the same nets run the same simulation, and the board's empty holes add nothing to solve.
+/// `fixtures/wired/<block>.jsonc` holds it, give the engine the same netlist but for its
+/// `wiring`, which only the edge check reads. So the same nets run the same simulation, and the
+/// board's empty holes add nothing to solve.
 #[test]
 fn each_block_on_its_breadboard_runs_the_netlist_of_its_circuit_wired_directly() {
     let mut blocks: Vec<String> = fs::read_dir(common::fixture("wired"))
@@ -36,13 +37,14 @@ fn each_block_on_its_breadboard_runs_the_netlist_of_its_circuit_wired_directly()
         let wired = common::fixture("wired").join(format!("{block}.jsonc"));
         fs::copy(&wired, dir.join("scene.jsonc")).unwrap();
         let direct = read(&dir);
+        let solved = |n: &Netlist| {
+            let mut json: serde_json::Value = serde_json::from_str(&n.json).unwrap();
+            json.as_object_mut().unwrap().remove("wiring");
+            json
+        };
         assert!(
-            on_breadboard.json == direct.json,
+            solved(&on_breadboard) == solved(&direct),
             "{block}: the netlists differ"
-        );
-        assert_eq!(
-            on_breadboard.view.circuit_hash, direct.view.circuit_hash,
-            "{block}"
         );
         let parts = |n: &Netlist| {
             n.view
@@ -148,6 +150,29 @@ fn a_strip_joins_its_holes_and_a_leg_joins_its_strip() {
             .iter()
             .any(|w| w.kind == "contact" && w.ends == ["nano.j2.1", "bb.d1"])
     );
+}
+
+/// The netlist's `wiring` names each net that joins two of the scene's own parts, with what its
+/// wires add by their kind and length and what each breadboard strip it reaches adds. A net a
+/// part's design keeps inside it, or one only a seated part's own pin is on, is left out.
+#[test]
+fn the_wiring_counts_each_wire_by_its_length_and_each_strip_once() {
+    let dir = scene(
+        r#""nano": { "on": { "D13": "bb.d1" } }, "r1": { "on": { "a": "bb.a20" } }, "led1": { "on": { "anode": "bb.c24" } }"#,
+        r#"["bb.c1", "bb.e20", { "length": "40cm" }], ["bb.a25", "bb.X61"], ["bb.c14", "bb.X3"]"#,
+    );
+    let netlist = read(dir.path());
+    let json: serde_json::Value = serde_json::from_str(&netlist.json).unwrap();
+    let wiring = &json["wiring"];
+    let farads = |part: &str, pin: &str| wiring[net(&netlist, part, pin).unwrap()].as_f64();
+    // 40 cm of jumper at 1 pF per cm with 1.5 for slack, and the two strips it joins.
+    let d13 = farads("nano", "D13").unwrap();
+    assert!((d13 - 67e-12).abs() < 1e-15, "{d13}");
+    // A jumper with no length counts 10 cm, with its two strips and the rail.
+    let cathode = farads("led1", "cathode").unwrap();
+    assert!(cathode > 15e-12, "{cathode}");
+    // The Nano's own pins that nothing else reaches are not the maker's wiring.
+    assert_eq!(farads("nano", "D2"), None);
 }
 
 /// A part sits with its seating plane on the board's top, turned with the board, and an LED,

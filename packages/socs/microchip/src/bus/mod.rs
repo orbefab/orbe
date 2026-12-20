@@ -789,13 +789,6 @@ impl Bus {
         self.spi_mut()?.take_hold()
     }
 
-    /// Whether the host needs the SPI master's edges from its next byte on.
-    pub(crate) fn set_spi_edges(&mut self, on: bool) {
-        if let Some(spi) = self.spi_mut() {
-            spi.set_edges(on);
-        }
-    }
-
     /// The oldest byte the SPI master shifted with its pins held that the host has not taken.
     pub(crate) fn take_held(&mut self) -> Option<crate::periph::spi::HeldByte> {
         self.spi_mut()?.take_held()
@@ -847,6 +840,14 @@ impl Bus {
     /// The next MISO byte a host master sampled, at that frame's last SCK edge.
     pub(crate) fn take_spi_host_master(&mut self) -> Option<(u8, u64)> {
         self.host_side.master.take_one()
+    }
+
+    fn spi(&self) -> Option<&crate::periph::Spi> {
+        let slot = self.index.spi?;
+        match &self.devices[usize::from(slot)] {
+            Device::Spi(spi) => Some(spi),
+            _ => None,
+        }
     }
 
     fn spi_mut(&mut self) -> Option<&mut crate::periph::Spi> {

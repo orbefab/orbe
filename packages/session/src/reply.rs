@@ -246,6 +246,9 @@ pub enum Data {
         diagnostics: Vec<Diagnostic>,
         /// Each world quantity a part reads that the scene does not set.
         made_up: Vec<orbe_scene::MadeUp>,
+        /// What the run simplifies, one sentence each, which `orbe sheet --only bench` lists
+        /// after a test.
+        not_checked: Vec<String>,
     },
     /// The findings `orbe check` reports, for an `open` it refused.
     Invalid(Vec<Finding>),
@@ -770,8 +773,12 @@ fn near_fix(limit: orbe_engine::near::Limit, value: f64) -> String {
         Limit::LogicLow => format!(
             "It reads low in spec. Check on the bench that the low stays under {at} V, since a weaker driver or a ground offset moves it toward the part's band."
         ),
+        Limit::Edge => EDGE_FIX.to_string(),
     }
 }
+
+/// What a maker does about a line whose edge passes only with short wires.
+const EDGE_FIX: &str = "It passes with the wires as built. Keep them short. If the line must run longer, slow its clock, or drive it harder, such as with a stronger pull-up on an I2C line.";
 
 /// What orbe says about a margin warning whose part's card gives no `margin` entry for it.
 /// Each holds for any part the code fires on, so it names no part of its own.
@@ -807,7 +814,7 @@ fn board_fix(limit: orbe_engine::near::Limit, value: f64) -> String {
         Limit::SupplyMin => format!(
             "It runs in spec. Check on the bench that the supply at this board pin stays over {at} V under load. If it sags, feed the pin from a stiffer supply or with shorter wires."
         ),
-        Limit::LogicHigh | Limit::LogicLow => near_fix(limit, value),
+        Limit::LogicHigh | Limit::LogicLow | Limit::Edge => near_fix(limit, value),
     }
 }
 
@@ -920,6 +927,8 @@ fn copies(names: &[String]) -> String {
 pub struct Got {
     pub target: String,
     pub value: Reading,
+    /// The note of each simplification of the run that affects this reading.
+    pub notes: Vec<String>,
 }
 
 /// An LED's state from its average forward current. `lit` is above the part's `lit` reading,
@@ -2120,6 +2129,7 @@ impl Data {
                 nets,
                 diagnostics,
                 made_up,
+                not_checked,
             } => {
                 let mut body = json!({
                     "scene": scene,
@@ -2140,6 +2150,9 @@ impl Data {
                             })
                         })
                         .collect();
+                }
+                if !not_checked.is_empty() {
+                    body["not_checked"] = json!(not_checked);
                 }
                 body
             }
@@ -2257,11 +2270,17 @@ impl Data {
             } => {
                 json!({ "topic": topic, "payload": payload, "retain": retain, "at_ms": ms(at_ps) })
             }
-            Data::Got(got) => json!({
-                "ref": format!("@{}", got.target),
-                "kind": got.value.kind(),
-                "value": got.value.json(show),
-            }),
+            Data::Got(got) => {
+                let mut body = json!({
+                    "ref": format!("@{}", got.target),
+                    "kind": got.value.kind(),
+                    "value": got.value.json(show),
+                });
+                if !got.notes.is_empty() {
+                    body["notes"] = json!(got.notes);
+                }
+                body
+            }
             Data::Serial { text, held } => json!({ "text": text, "held": held }),
             Data::Stepped(stepped) => stepped.json(show),
             Data::Snapshot(snapshot) => json!({
@@ -2295,6 +2314,7 @@ impl Data {
                 nets,
                 diagnostics,
                 made_up,
+                not_checked,
             } => {
                 let _ = write!(
                     out,
@@ -2304,6 +2324,9 @@ impl Data {
                 );
                 if !made_up.is_empty() {
                     let _ = write!(out, "\n  {}", made_up_note(made_up));
+                }
+                if let Some(line) = not_checked_line(not_checked.len()) {
+                    let _ = write!(out, "\n  {line}");
                 }
                 for line in grouped(&diagnostics.iter().collect::<Vec<_>>())
                     .into_iter()
@@ -2464,14 +2487,19 @@ impl Data {
                     let _ = write!(out, "({held})");
                 }
             }
-            Data::Got(got) => match &got.value {
-                Reading::Screen(screen) => {
-                    let _ = write!(out, "{} {}", got.target, screen.text(show));
+            Data::Got(got) => {
+                match &got.value {
+                    Reading::Screen(screen) => {
+                        let _ = write!(out, "{} {}", got.target, screen.text(show));
+                    }
+                    value => {
+                        let _ = write!(out, "{} {}", got.target, value.text());
+                    }
                 }
-                value => {
-                    let _ = write!(out, "{} {}", got.target, value.text());
+                for note in &got.notes {
+                    let _ = write!(out, "\n  note: {note}");
                 }
-            },
+            }
             Data::Stepped(stepped) => stepped.write_text(&mut out, t_ps, show),
             Data::Snapshot(snapshot) => {
                 let _ = write!(out, "t={}  scene={}", t(t_ps), snapshot.scene);
@@ -2675,6 +2703,19 @@ impl Reply {
 /// The line `open` prints for the world quantities parts read that the scene leaves unset,
 /// such as `note: the scene sets no temperature, so s1 reads the default 25 degC; set it in
 /// the scene's "world", as in "world": { "temperature": 25 }`.
+/// The one line a run gives for what it simplifies, such as "3 things not checked in this
+/// scene", with the command that lists them, or `None` when it simplifies nothing.
+pub fn not_checked_line(count: usize) -> Option<String> {
+    let things = match count {
+        0 => return None,
+        1 => "1 thing".to_string(),
+        n => format!("{n} things"),
+    };
+    Some(format!(
+        "{things} not checked in this scene; `orbe sheet --only bench` lists them"
+    ))
+}
+
 fn made_up_note(made_up: &[orbe_scene::MadeUp]) -> String {
     let list = |items: Vec<String>, last_word: &str| match items.as_slice() {
         [] => String::new(),

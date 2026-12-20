@@ -515,43 +515,26 @@ fn an_led_load_on_mosi_holds_the_high_the_line_reaches() {
 }
 
 #[test]
-fn a_wait_on_sck_or_mosi_puts_the_bus_on_its_edges_and_a_wait_elsewhere_does_not() {
+fn only_sck_and_mosi_of_a_bus_that_runs_as_records_say_so() {
     let netlist = netlist(SPI_BURST, BURST_STOP, US, &[]);
-    for (pin, on_edges) in [("PB5", true), ("PB3", true), ("PB0", false), ("PB2", false)] {
-        let mut session = session(&netlist);
+    let session = session(&netlist);
+    for (pin, records) in [("PB5", true), ("PB3", true), ("PB0", false), ("PB2", false)] {
         let k = signal(&session, pin);
-        session.watch_edges(Some(k));
-        let (taken, trace, diagnostics) = finish(session, BURST_STOP);
-        assert!(diagnostics.is_empty(), "{pin}: {diagnostics:?}");
-        if on_edges {
-            assert!(taken.is_empty(), "{pin}: {taken:?}");
-            assert_eq!(edges(&trace, "PB5").len(), 16 * 12, "{pin}");
-        } else {
-            assert_eq!(data(&taken), BURST, "{pin}");
-        }
+        assert_eq!(session.runs_as_records(k), records, "{pin}");
     }
-}
-
-#[test]
-fn a_released_wait_gives_the_bus_back_to_records() {
-    let netlist = netlist(SPI_BURST, BURST_STOP, US, &[]);
-    let (whole, _, _) = finish(session(&netlist), BURST_STOP);
-    let mut session = session(&netlist);
-    let k = signal(&session, "PB5");
-    session.watch_edges(Some(k));
-    session.watch_edges(None);
-    let (released, _, _) = finish(session, BURST_STOP);
-    assert_eq!(released, whole);
+    // With no target, the bus is not armed and runs on its edges.
+    let unarmed = open(&netlist, Vec::new(), BUDGET);
+    assert!(!unarmed.runs_as_records(signal(&unarmed, "PB5")));
 }
 
 #[test]
 fn records_and_edges_keep_the_firmware_on_the_same_cycles() {
     let netlist = netlist(SPI_BURST, BURST_STOP, US, &[]);
     let (_, records, _) = finish(session(&netlist), BURST_STOP);
-    let mut session = session(&netlist);
-    let k = signal(&session, "PB5");
-    session.watch_edges(Some(k));
-    let (_, on_edges, _) = finish(session, BURST_STOP);
+    let mut unarmed = open(&netlist, Vec::new(), BUDGET);
+    unarmed.advance_to(Time::from_ps(BURST_STOP));
+    let on_edges = unarmed.outcome(&mut Vec::new()).trace.unwrap();
+    assert_eq!(edges(&on_edges, "PB5").len(), 16 * 12);
     for pin in ["PB0", "PB1", "PB2"] {
         assert_eq!(edges(&records, pin), edges(&on_edges, pin), "{pin}");
     }
@@ -572,19 +555,5 @@ fn a_full_frame_is_one_record() {
         .flat_map(|_| (1..=512u16).rev().map(|n| n.to_le_bytes()[0]))
         .collect();
     assert_eq!(data(&taken)[1], frame);
-    assert_eq!(edges(&trace, "PB0").len(), 1, "the firmware finished");
-}
-
-/// The same frame on the edges, for timing against [`a_full_frame_is_one_record`].
-#[test]
-#[ignore = "times the fill on its edges, about 2.5 million SCK edges"]
-fn a_full_frame_on_its_edges() {
-    let netlist = netlist(SPI_FILL, FILL_STOP, 100 * US, &[]);
-    let mut session = session(&netlist);
-    let k = signal(&session, "PB5");
-    session.watch_edges(Some(k));
-    let (taken, trace, diagnostics) = finish(session, FILL_STOP);
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert!(taken.is_empty());
     assert_eq!(edges(&trace, "PB0").len(), 1, "the firmware finished");
 }

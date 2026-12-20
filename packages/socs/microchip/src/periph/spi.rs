@@ -137,8 +137,6 @@ pub struct HeldByte {
 pub(crate) struct Hold {
     /// The id of each pin whose low selects a target on the bus.
     cs: Vec<u32>,
-    /// The host needs the edges of every byte.
-    edges: bool,
     /// The byte under way is held: the chip-select pin driven low at its start, and the
     /// oscillator cycle it started at.
     current: Option<(Option<u32>, u64)>,
@@ -153,6 +151,18 @@ impl Hold {
             cs: cs.to_vec(),
             ..Hold::default()
         }
+    }
+
+    /// The chip-select pin driven low, or `None` when none is, and `Err` when more than one is.
+    fn selected(&self, mux: &PinMux) -> Result<Option<u32>, ()> {
+        let mut low = self.cs.iter().copied().filter(|&pin| {
+            Port::from_pin(pin).is_some_and(|(port, bit)| mux.pin_drive(port, bit) == PinDrive::Low)
+        });
+        let cs = low.next();
+        if cs.is_some() && low.next().is_some() {
+            return Err(());
+        }
+        Ok(cs)
     }
 
     /// From a reset, which drops the byte under way.
@@ -273,13 +283,6 @@ impl Spi {
         self.hold.take()
     }
 
-    /// Whether the host needs the edges of every byte from the next one on.
-    pub(crate) fn set_edges(&mut self, on: bool) {
-        if let Some(hold) = self.hold.as_deref_mut() {
-            hold.edges = on;
-        }
-    }
-
     /// The oldest held byte the host has not taken.
     pub(crate) fn take_held(&mut self) -> Option<HeldByte> {
         self.hold.as_deref_mut()?.done.pop_front()
@@ -309,28 +312,54 @@ impl Spi {
             .is_some_and(|hold| hold.current.is_some())
     }
 
-    /// Holds the byte starting at CPU cycle `at` when the host armed a bus, does not need the
-    /// edges, the mode samples on the rising edge, no interrupt watches `SCK` or `MOSI`, and at
-    /// most one chip-select pin is driven low.
+    /// Holds the byte starting at CPU cycle `at` when the host armed a bus, unless
+    /// [`Self::unheld`] says why it cannot be held, which the bus refused at its store.
     fn choose_hold(&mut self, at: u64, mux: &PinMux, ctx: &Ctx<'_>) {
         let rising = self.lat_cpol == self.lat_cpha;
-        let pins = 1u64 << self.sck.id | 1u64 << self.mosi.id;
-        let watched = mux.watched() & pins != 0;
+        let watched = self.sck_or_mosi_watched(mux);
         let Some(hold) = self.hold.as_deref_mut() else {
             return;
         };
         hold.current = None;
-        if hold.edges || !rising || watched {
+        if !rising || watched {
             return;
         }
-        let mut low = hold.cs.iter().copied().filter(|&pin| {
-            Port::from_pin(pin).is_some_and(|(port, bit)| mux.pin_drive(port, bit) == PinDrive::Low)
-        });
-        let cs = low.next();
-        if cs.is_some() && low.next().is_some() {
+        let Ok(cs) = hold.selected(mux) else {
             return;
-        }
+        };
         hold.current = Some((cs, ctx.oscillator_cycles(at)));
+    }
+
+    /// Whether an interrupt watches `SCK` or `MOSI`.
+    fn sck_or_mosi_watched(&self, mux: &PinMux) -> bool {
+        let pins = 1u64 << self.sck.id | 1u64 << self.mosi.id;
+        mux.watched() & pins != 0
+    }
+
+    /// Why the byte a store to `SPDR` just queued cannot go out as a record on the armed bus,
+    /// when it starts at once and cannot. The bus's mode is fixed when the run is built, so such
+    /// a byte has no model. A byte samples on the rising edge in modes 0 and 3 only, an
+    /// interrupt on `SCK` or `MOSI` would read edges a record does not have, and two chip
+    /// selects driven low select two targets at once.
+    pub(crate) fn unheld(&self, mux: &PinMux) -> Option<&'static str> {
+        let hold = self.hold.as_deref()?;
+        if self.pending_tx.is_none()
+            || !self.running()
+            || !self.enabled()
+            || !self.master()
+            || self.shifting
+        {
+            return None;
+        }
+        if self.cpol_high() != self.cpha() {
+            Some("a byte in mode 1 or 2 on a bus that runs as records")
+        } else if self.sck_or_mosi_watched(mux) {
+            Some("an interrupt on SCK or MOSI while the bus runs as records")
+        } else if hold.selected(mux).is_err() {
+            Some("a byte with two chip selects low on a bus that runs as records")
+        } else {
+            None
+        }
     }
 
     /// Ends the byte under way without `SPIF`, which drops it.

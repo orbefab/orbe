@@ -35,8 +35,9 @@ orbe runs a maker's firmware on simulated parts and checks the build against eac
 - The bar, the ADC bar and the warning-time tolerance are measured across every Block and written in [docs/engine/bars.md](engine/bars.md).
 - Results are for a typical part at room temperature. No worst-case corners, no temperature range.
 - Every number comes from the cited sheet. Where the sheet gives none, the card marks it as an estimate and says what it rests on. An unpowered part does nothing.
-- **One model per part kind.** Nothing switches models during a run, and no full-physics twin is kept beside a simplified model. A part kind with no simplified model runs on the circuit solver. This rule is about circuit and device models. A core's or chip's fast path that gives the same results bit for bit is not a second model, and it keeps its test against plain stepping.
+- **One model per part kind.** Nothing switches models during a run, and no full-physics twin is kept beside a simplified model. A model lists the circuits it covers. When a scene falls outside them, orbe refuses the scene only when running it would give a wrong verdict. Otherwise it runs the scene and says which part of the circuit is not checked. It never falls back quietly. A part kind with no simplified model runs on the circuit solver. This rule is about circuit and device models. A core's or chip's fast path that gives the same results bit for bit is not a second model, and it keeps its test against plain stepping.
 - **Never skip the check** on coil turn-off (flyback), power-on, inrush, a load step on a rail, or bridge dead time. The model behind the check may be simpler when the hard-case pack shows the check fires wherever full physics fires.
+- **Edges.** An edge matters when the input takes longer to cross its threshold than a quarter of the shortest time between edges on that line, and then orbe warns. Otherwise the line may run as records. A bus's mode is fixed before the run and never switched during it. An edge that fails the check warns. The load includes a wiring allowance from the scene. Jumpers and direct wires count per length with a slack factor, breadboard strips per strip, and PCB traces from geometry once PCB support exists. The allowance enters only the edge check, never the solver. An edge that passes as wired but would fail with much longer wiring is marked `near`. Each breadboard's card and the site's wire card show the allowance and its basis.
 - **Passive loads.** A bus may run as records past loads that do not read it, disclosed on the card.
 - **Unmodelled.** A register, mode or network path orbe does not model is refused loudly or listed in `not_simulated`. Never a quiet zero.
 - **Measure the simplest path first.** Before a solver speed-up, measure whether a simpler model meets this rule. An accuracy fix lands even when it slows a scene.
@@ -58,6 +59,7 @@ orbe runs what the maker wired.
 ## Disclosure (Dec 16 2026)
 orbe says what it simplified or did not check, where it matters, and never on every run.
 - A part's card lists every simplification and gap. The site shows them in a section collapsed by default. `orbe part` prints a board's inner notes by title, `--notes` prints them whole, and `--json` carries what the text carries.
+- A run shows a note only next to a result a simplification affects, plus at most one line, such as "3 things not checked in this scene", with the command that lists them, `orbe sheet --only bench`.
 - The build sheet carries the full "check these on the bench" list once, before buying.
 
 ## Verdicts (Dec 16 2026)
