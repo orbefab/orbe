@@ -9,15 +9,17 @@
 //! - Its lines hold nothing else. On its `SCL` net sit only the master's `SCL` pin, I2C
 //!   targets' `SCL` pins and pull-up resistors, and on its `SDA` net the same with `SDA`. Each
 //!   line has a pull-up, and every pull-up on it goes to one fixed rail other than ground.
-//! - Each low reads low. The low each chip output on a line makes against the line's pull-ups,
-//!   with the rail at its set voltage, is at most `VOL`, 0.4 V, the low an I2C output
+//! - Each low reads low. The line's released level counts its pull-up resistors, with the rail
+//!   at its set voltage, and each chip output's own pull-up on it to its supply, such as the
+//!   ATmega328P's that `Wire.begin()` turns on. The low each chip output on the line makes
+//!   against that is at most `VOL`, 0.4 V, the low an I2C output
 //!   guarantees and every I2C input reads low (NXP UM10204, Rev. 7.0, Table 10). A target reads
 //!   the line's released level through its own `SCL` and `SDA` watches, and takes no record
 //!   while either reads low, as it would see no edge then.
-//! - The pull-up rail keeps every pin on the line inside its window, out of its near band. A
+//! - The released level keeps every pin on the line inside its window, out of its near band. A
 //!   pin's `rating.voltage` counts how long the line sits past its ceiling, and a records line
-//!   sits high through every transfer, so a line whose rail is past or near a ceiling keeps its
-//!   edges.
+//!   sits high through every transfer, so a line whose level is past or near a ceiling keeps
+//!   its edges.
 //!
 //! A bus that runs as records still gets the edge check's verdict. Each record carries the
 //! level changes a pin-level bus would have made on SCL and SDA, at their times, and the run
@@ -40,7 +42,7 @@ use orbe_mcu::I2cHold;
 use super::Mcu;
 use crate::active::i2c::DATA_HOLD_PS;
 use crate::active::route::NetLines;
-use crate::active::{Chip, Core, I2cTake};
+use crate::active::{Chip, Core, I2cTake, Output};
 use crate::netlist::{Model, NetId, Netlist, PartId};
 use crate::ratings::Ceiling;
 
@@ -234,8 +236,11 @@ fn bus_qualifies(
                 siemens += 1.0 / ohms;
             }
         }
-        let volts = rail_volts(netlist, rail?)?;
-        let pull = 1.0 / siemens;
+        // The line's released level, its Thevenin source, from the resistors to the rail and
+        // each output's own pull-up to its chip's supply, such as the ATmega328P's that
+        // `Wire.begin()` turns on.
+        let mut amps = rail_volts(netlist, rail?)? * siemens;
+        let mut on: Vec<&Output> = Vec::new();
         // Each output on the line, the master's one pad and the targets' own.
         let mut mine = 0;
         for (j, other) in actives.iter().enumerate() {
@@ -245,18 +250,31 @@ fn bus_qualifies(
                 } else if !targets.iter().any(|&(t, _, _)| t == j) {
                     return None;
                 }
-                let low = output.low.drop
-                    + (volts - output.low.drop) * output.low.resistance
-                        / (output.low.resistance + pull);
-                if low > VOL {
-                    return None;
+                let strongest = match (output.pull_up, output.strong_pull_up) {
+                    (Some(weak), Some(strong)) => Some(weak.min(strong)),
+                    (weak, strong) => weak.or(strong),
+                };
+                if let Some(ohms) = strongest {
+                    amps += rail_volts(netlist, output.vcc)? / ohms;
+                    siemens += 1.0 / ohms;
                 }
+                on.push(output);
             }
         }
         if mine != 1 {
             return None;
         }
-        // Each chip pin on the line keeps the rail out of its window's near band.
+        let volts = amps / siemens;
+        let pull = 1.0 / siemens;
+        for output in on {
+            let low = output.low.drop
+                + (volts - output.low.drop) * output.low.resistance
+                    / (output.low.resistance + pull);
+            if low > VOL {
+                return None;
+            }
+        }
+        // Each chip pin on the line keeps the released level out of its window's near band.
         for &part in &chips {
             let Model::Chip(chip) = &netlist.part(part).model else {
                 continue;

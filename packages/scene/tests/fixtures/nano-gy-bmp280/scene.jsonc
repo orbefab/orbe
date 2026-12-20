@@ -1,0 +1,18 @@
+// A Nano with a GY-BMP280 on its 3.3 V pin, SDA on A4 and SCL on A5. The firmware is the stock
+// Adafruit_BMP280 sketch, packages/engine/tests/firmware/sketch/bmp280, which the test copies in.
+{
+  "format": 4,
+  "parts": {
+    "nano": { "type": "nano-board", "firmware": "bmp280.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
+    "bmp": { "type": "gy-bmp280" }
+  },
+  "wires": [
+    ["nano.3V3", "bmp.VCC"],
+    ["nano.GND", "bmp.GND"],
+    ["nano.A4", "bmp.SDA"],
+    ["nano.A5", "bmp.SCL"]
+  ],
+  "ground": "nano.GND",
+  "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } }
+}
