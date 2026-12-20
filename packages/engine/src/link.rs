@@ -13,8 +13,9 @@
 //! cover each pulse as its level byte, then its duration in picoseconds as a little-endian
 //! `u64`. A `duty` row's `phases` is `<duty>/<steps>@<hz>`. An `i2c` row's `phases` are its bus
 //! events in order, separated by spaces, as `S` a START, `W<byte in hex>` a byte the master wrote,
-//! `R` a byte it reads, `A` or `N` its ACK or NACK after that byte, and `P` a STOP. Every other
-//! cell is empty.
+//! `R` a byte it reads, `A` or `N` its ACK or NACK after that byte, and `P` a STOP. The targets'
+//! answer follows the record's last event: `+` or `-` after a written byte for their ACK or
+//! NACK, and the byte in hex after `R`. Every other cell is empty.
 
 use orbe_model::{Cs, Duty, Pulses, Spi, SpiPhase, Time};
 
@@ -61,12 +62,15 @@ pub enum RecordKind {
     },
     /// An I2C master's bus events on its `SCL` and `SDA` nets. A target whose own `SCL` and
     /// `SDA` sit on those nets takes it.
-    /// `sda_pin` names the sender's pin on `sda`.
+    /// `sda_pin` names the sender's pin on `sda`. `answer` is what the targets answered the
+    /// record's last event with, the wired-AND of their ACKs, low in bit 0, or of the bytes
+    /// they read out, once the run has it. `None` on a record that reads nothing.
     I2c {
         i2c: orbe_mcu::I2cSent,
         scl: NetId,
         sda: NetId,
         sda_pin: &'static str,
+        answer: Option<u8>,
     },
 }
 
@@ -115,8 +119,8 @@ pub(crate) struct Answers(Vec<Answer>);
 pub(crate) struct Answer {
     /// The sender's slot among the run's cores.
     pub(crate) slot: usize,
-    sender: u16,
-    seq: u64,
+    pub(crate) sender: u16,
+    pub(crate) seq: u64,
     pub(crate) miso: Vec<u8>,
 }
 
@@ -216,17 +220,29 @@ impl Link {
                     duty.hz
                 ),
                 RecordKind::Duty { duty: None, .. } => writeln!(text, "duty,,released,,,"),
-                RecordKind::I2c { i2c, sda_pin, .. } => {
-                    let ops: Vec<String> = i2c
-                        .ops
-                        .iter()
-                        .map(|op| match op {
-                            orbe_mcu::I2cOp::Start => "S".to_string(),
-                            orbe_mcu::I2cOp::Write(b) => format!("W{b:02x}"),
-                            orbe_mcu::I2cOp::Read => "R".to_string(),
-                            orbe_mcu::I2cOp::MasterAck(true) => "A".to_string(),
-                            orbe_mcu::I2cOp::MasterAck(false) => "N".to_string(),
-                            orbe_mcu::I2cOp::Stop => "P".to_string(),
+                RecordKind::I2c {
+                    i2c,
+                    sda_pin,
+                    answer,
+                    ..
+                } => {
+                    let last = i2c.ops.len().saturating_sub(1);
+                    let ops: Vec<String> = (i2c.ops.iter().enumerate())
+                        .map(|(k, op)| {
+                            let answer = answer.filter(|_| k == last);
+                            match (op, answer) {
+                                (orbe_mcu::I2cOp::Start, _) => "S".to_string(),
+                                (orbe_mcu::I2cOp::Write(b), None) => format!("W{b:02x}"),
+                                (orbe_mcu::I2cOp::Write(b), Some(ack)) => {
+                                    let sign = if ack & 1 == 0 { '+' } else { '-' };
+                                    format!("W{b:02x}{sign}")
+                                }
+                                (orbe_mcu::I2cOp::Read, None) => "R".to_string(),
+                                (orbe_mcu::I2cOp::Read, Some(byte)) => format!("R{byte:02x}"),
+                                (orbe_mcu::I2cOp::MasterAck(true), _) => "A".to_string(),
+                                (orbe_mcu::I2cOp::MasterAck(false), _) => "N".to_string(),
+                                (orbe_mcu::I2cOp::Stop, _) => "P".to_string(),
+                            }
                         })
                         .collect();
                     writeln!(text, "i2c,,{},,,{sda_pin}", ops.join(" "))

@@ -883,7 +883,7 @@ def i2c_bus(transfer, t=1_000_000, half=5_000):
 
 # A master reads two bytes from 0x3c, the first with an ACK and the second with a NACK.
 READ = [(0x79, 0), (0x5A, 0), (0xA5, 1)]
-READ_ROWS = [(1_080_000, "S W79"), (1_095_000, "R"), (1_180_000, "A"), (1_185_000, "R"), (1_270_000, "N")]
+READ_ROWS = [(1_080_000, "S W79+"), (1_095_000, "R5a"), (1_180_000, "A"), (1_185_000, "Ra5"), (1_270_000, "N")]
 READ_ROWS += [(1_285_000, "P")]
 
 
@@ -914,12 +914,31 @@ def test_i2c_records_compare_with_the_edges_they_stand_for(tmp_path, capsys):
 
 def test_i2c_records_that_differ_from_the_edges_are_a_verdict(tmp_path, capsys):
     base = write_run(tmp_path / "a", vcd=i2c_bus(READ))
-    rows = [(1_080_000, "S W78"), *READ_ROWS[1:]]
+    rows = [(1_080_000, "S W78+"), *READ_ROWS[1:]]
     branch = records(write_run(tmp_path / "b", vcd=i2c_bus([])), rows)
     code, out = run(capsys, base, branch)
     assert code == 1
-    assert "first apart at row 1, S W78 against S W79" in out
+    assert "first apart at row 1, S W78+ against S W79+" in out
     short = records(write_run(tmp_path / "c", vcd=i2c_bus([])), READ_ROWS[:-1])
     code, out = run(capsys, base, short)
     assert code == 1
     assert "have 5 records, and the base's edges decode to 6, first apart at row 6, nothing against P" in out
+
+
+def test_a_target_answer_that_differs_from_the_edges_is_a_verdict(tmp_path, capsys):
+    # A target NACKs its address on the edges, and the records say it ACKed.
+    base = write_run(tmp_path / "a", vcd=i2c_bus([(0x78, 1)]))
+    nack = records(write_run(tmp_path / "b", vcd=i2c_bus([])), [(1_080_000, "S W78-"), (1_105_000, "P")])
+    code, out = run(capsys, base, nack)
+    assert code == 0, out
+    ack = records(write_run(tmp_path / "c", vcd=i2c_bus([])), [(1_080_000, "S W78+"), (1_105_000, "P")])
+    code, out = run(capsys, base, ack)
+    assert code == 1
+    assert "first apart at row 1, S W78+ against S W78-" in out
+    # A byte the master reads is 0x5a on the edges and 0x5b in the records.
+    base = write_run(tmp_path / "d", vcd=i2c_bus(READ))
+    rows = [READ_ROWS[0], (1_095_000, "R5b"), *READ_ROWS[2:]]
+    branch = records(write_run(tmp_path / "e", vcd=i2c_bus([])), rows)
+    code, out = run(capsys, base, branch)
+    assert code == 1
+    assert "first apart at row 2, R5b against R5a" in out

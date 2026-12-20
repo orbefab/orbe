@@ -698,7 +698,10 @@ def decode_i2c(scl, sda):
     and the windows from each START to its STOP, `[(start_ps, end_ps)]`. `scl` and `sda` are
     each `(initial level, edges)`. A START joins the row of the event after it. A written byte
     ends at its 8th SCL rise, a read byte starts at the SCL fall that begins it, the master's
-    ACK or NACK ends at the 9th SCL rise of a read byte, and a STOP ends at its SDA rise."""
+    ACK or NACK ends at the 9th SCL rise of a read byte, and a STOP ends at its SDA rise. The
+    targets' answer joins the row it answers, as the records write it: `+` or `-` for the ACK
+    or NACK SDA reads at a written byte's 9th SCL rise, and after `R` the byte SDA reads at the
+    read byte's 8 rises."""
     (clock, scl_edges), (data, sda_edges) = scl, sda
     events = sorted(
         [(t, order, "scl", level) for t, level, order in scl_edges]
@@ -708,6 +711,15 @@ def decode_i2c(scl, sda):
     busy = None  # when the transfer under way began
     bit = byte = 0
     address = reading = read_next = False
+    asked = None  # the row whose answer the bits under way carry
+
+    def answer(text):
+        nonlocal asked
+        if asked is not None:
+            t, phases = rows[asked]
+            rows[asked] = (t, phases + text)
+        asked = None
+
     for t, _, line, level in events:
         if line == "sda":
             data = level
@@ -716,12 +728,13 @@ def decode_i2c(scl, sda):
             if level == "0":
                 busy = t if busy is None else busy
                 ops.append("S")
+                asked = None
                 bit = byte = 0
                 address, reading, read_next = True, False, False
             elif busy is not None:
                 rows.append((t, " ".join([*ops, "P"])))
                 windows.append((busy, t))
-                ops, busy = [], None
+                ops, busy, asked = [], None, None
             continue
         clock = level
         if busy is None:
@@ -730,11 +743,15 @@ def decode_i2c(scl, sda):
             bit += 1
             if bit <= 8:
                 byte = byte * 2 + (data == "1")
-                if bit == 8 and not reading:
+                if bit == 8 and reading:
+                    answer(f"{byte:02x}")
+                elif bit == 8:
                     rows.append((t, " ".join([*ops, f"W{byte:02x}"])))
-                    ops = []
+                    ops, asked = [], len(rows) - 1
             elif bit == 9:
                 ack = data == "0"
+                if not reading:
+                    answer("+" if ack else "-")
                 if reading:
                     rows.append((t, " ".join([*ops, "A" if ack else "N"])))
                     ops = []
@@ -747,7 +764,7 @@ def decode_i2c(scl, sda):
             reading, read_next = read_next, False
             if reading:
                 rows.append((t, " ".join([*ops, "R"])))
-                ops = []
+                ops, asked = [], len(rows) - 1
     if busy is not None:
         windows.append((busy, math.inf))
     return rows, windows

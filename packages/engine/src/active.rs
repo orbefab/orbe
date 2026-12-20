@@ -2012,6 +2012,21 @@ impl Actives {
             ahead.commit(committed, &mut self.staged);
         }
         for answer in answers.into_vec() {
+            // An I2C record's row carries what the targets answered, which it was staged
+            // without.
+            let staged = (self.staged.records.iter_mut().rev())
+                .find(|row| row.sender == answer.sender && row.record.seq == answer.seq);
+            if let Some(LinkRow {
+                record:
+                    Record {
+                        kind: RecordKind::I2c { answer: slot, .. },
+                        ..
+                    },
+                ..
+            }) = staged
+            {
+                *slot = answer.miso.first().copied();
+            }
             let (committed, ahead) = (
                 &mut self.committed[answer.slot],
                 &mut self.ahead[answer.slot],

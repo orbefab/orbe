@@ -224,6 +224,7 @@ fn record(nets: &[NetId], output_pins: &[&'static str], sent: Sent, seq: u64) ->
                 scl: nets[scl],
                 sda: nets[sda],
                 sda_pin: output_pins[sda],
+                answer: None,
             },
         },
     }

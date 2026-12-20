@@ -109,15 +109,19 @@ fn the_example_as_records_reads_what_its_edges_read() {
         assert!(logic_edges(&records_vcd, pin).len() <= 1, "{pin}");
     }
     // Each record ends where a target acts, at a write's 8th SCL rise, a read's first SCL fall,
-    // the master's ACK or NACK rise and the STOP's SDA rise.
+    // the master's ACK or NACK rise and the STOP's SDA rise, and carries the target's ACK or the
+    // byte it read out: the two touches' points.
     let link = std::str::from_utf8(records.file("traces/link.csv").unwrap()).unwrap();
     let ops: Vec<&str> = (link.lines().skip(1))
         .map(|row| row.split(',').nth(6).unwrap())
         .collect();
-    let read = [
-        "S W2a", "W02", "S W2b", "R", "A", "R", "A", "R", "A", "R", "A", "R", "N", "P",
+    let first = [
+        "S W2a+", "W02+", "S W2b+", "R01", "A", "R01", "A", "R23", "A", "R00", "A", "R45", "N", "P",
     ];
-    assert_eq!(ops, [read, read].concat(), "{link}");
+    let second = [
+        "S W2a+", "W02+", "S W2b+", "R01", "A", "R00", "A", "R10", "A", "R00", "A", "R20", "N", "P",
+    ];
+    assert_eq!(ops, [first, second].concat(), "{link}");
 }
 
 /// The example with its touches taken off, opened, and the same two points applied live, reads
