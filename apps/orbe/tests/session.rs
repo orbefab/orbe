@@ -1523,11 +1523,11 @@ fn ctrl_c_cancels_a_long_step_and_the_session_stays_where_it_stopped() {
     runtime
         .orbe(dir.path(), &["open", "--session", "sigint"])
         .ok();
-    let stepping = runtime.spawn(
+    // A Ctrl-C before the session starts the step cancels it unrun, so the step runs first.
+    let stepping = runtime.spawn_started(
         dir.path(),
         &["step", "600s", "--json", "--session", "sigint"],
     );
-    wait_scheduled(runtime.daemon());
     kill("-INT", stepping.id());
     let run = Run::new(stepping.wait_with_output().unwrap());
     assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);

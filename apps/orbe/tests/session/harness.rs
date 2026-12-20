@@ -1,6 +1,7 @@
 //! The real `orbe` binary and the session processes it starts, each test in its own runtime
 //! folder.
 
+use std::cell::Cell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -83,6 +84,30 @@ impl Runtime {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap()
+    }
+
+    /// Spawns `args`, a command that keeps the session busy such as a long `step`, and returns
+    /// it once the session has started on it. The session runs every command on its process's
+    /// first thread, one at a time, and that thread goes on working a while after it answers.
+    /// A command that reached the process can wait there, and a client that hangs up then
+    /// cancels it before it runs. So this waits until the thread sleeps for the next command,
+    /// spawns, and waits until the thread has worked [`STARTED`] since.
+    pub fn spawn_started(&self, cwd: &Path, args: &[&str]) -> Child {
+        let pid = self.daemon();
+        // The first look has nothing to compare with, so each later one spans a poll.
+        let last = Cell::new((Duration::MAX, '?'));
+        wait_until("the session waits for a command", || {
+            let now = serving(pid);
+            let waits = now == (last.get().0, 'S');
+            last.set(now);
+            gone(pid) || waits
+        });
+        let before = last.get().0;
+        let child = self.spawn(cwd, args);
+        wait_until("the session runs the command", || {
+            gone(pid) || serving(pid).0 >= before + STARTED
+        });
+        child
     }
 
     pub fn sessions(&self) -> PathBuf {
@@ -191,6 +216,27 @@ pub fn wait_scheduled(pid: u32) {
     };
     let start = utime();
     wait_until("the process runs", || gone(pid) || utime() > start);
+}
+
+/// The processor time the session's first thread works on a command before
+/// [`Runtime::spawn_started`] takes it as started.
+const STARTED: Duration = Duration::from_millis(20);
+
+/// The processor time the first thread of `pid` has worked, and its state, `S` while it
+/// sleeps.
+fn serving(pid: u32) -> (Duration, char) {
+    let task = format!("/proc/{pid}/task/{pid}");
+    let schedstat = fs::read_to_string(format!("{task}/schedstat")).unwrap_or_default();
+    let ns = schedstat
+        .split_whitespace()
+        .next()
+        .and_then(|ns| ns.parse().ok());
+    let stat = fs::read_to_string(format!("{task}/stat")).unwrap_or_default();
+    let state = stat
+        .rsplit(") ")
+        .next()
+        .and_then(|rest| rest.chars().next());
+    (Duration::from_nanos(ns.unwrap_or(0)), state.unwrap_or('?'))
 }
 
 pub fn wait_until(what: &str, done: impl Fn() -> bool) {
