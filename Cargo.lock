@@ -3,6 +3,12 @@
 version = 4
 
 [[package]]
+name = "adler2"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
+
+[[package]]
 name = "aead"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -777,6 +783,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a86d3146ed3995b5913c414f6664344b9617457320782e64f0bb44afd49d74"
 
 [[package]]
+name = "miniz_oxide"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1fa76a2c86f704bdb222d66965fb3d63269ce38518b83cb0575fca855ebb6316"
+dependencies = [
+ "adler2",
+]
+
+[[package]]
 name = "nix"
 version = "0.31.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -917,6 +932,7 @@ dependencies = [
  "httparse",
  "jsonc-parser",
  "orbe-registry",
+ "orbe-render",
  "orbe-scene",
  "orbe-scratch",
  "orbe-session",
@@ -1039,6 +1055,16 @@ dependencies = [
  "tempfile",
  "toml",
  "unicode-general-category",
+]
+
+[[package]]
+name = "orbe-render"
+version = "0.13.0"
+dependencies = [
+ "libm",
+ "miniz_oxide",
+ "orbe-session",
+ "serde_json",
 ]
 
 [[package]]

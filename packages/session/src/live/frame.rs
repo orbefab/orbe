@@ -369,6 +369,24 @@ impl Live {
     pub fn sample(&self) -> Option<Sample> {
         self.open.as_ref().and_then(Open::sample)
     }
+
+    /// Each part model's bytes the open scene draws, by the URL its part data's `model` gives,
+    /// as the `scene` message's build read them. Empty when no scene is open.
+    pub fn models(&self) -> BTreeMap<String, Arc<[u8]>> {
+        self.open
+            .as_ref()
+            .map(|open| crate::viewer::models_of(&open.view))
+            .unwrap_or_default()
+    }
+
+    /// The scene pins each wire end of the open scene reaches, by the end's name with no `@`,
+    /// as the build sheet lists them, from the build `open` read. Empty when no scene is open.
+    pub fn wire_pins(&self) -> BTreeMap<String, Vec<String>> {
+        self.open
+            .as_ref()
+            .map(|open| open.wire_pins.clone())
+            .unwrap_or_default()
+    }
 }
 
 impl Progress<'_> {

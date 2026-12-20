@@ -37,6 +37,7 @@ mod part;
 mod png;
 mod project_file;
 mod registry_client;
+mod render;
 mod sheet;
 mod skills;
 mod stall;
@@ -50,6 +51,7 @@ use std::process::ExitCode;
 use clap::{Arg, ArgAction, CommandFactory, FromArgMatches, Parser, Subcommand};
 use orbe_scene::{Diagnostic, Files};
 use orbe_session::test::{self, Report, StepPhase};
+use render::{Render as RenderAsk, RenderLabels, RenderPieces, RenderView};
 use serde_json::{Value, json};
 
 /// What `orbe --version` prints after `orbe`. A build with the preview gate open says so, and
@@ -118,6 +120,9 @@ enum Command {
         /// Print one section only.
         #[arg(long, value_enum, value_name = "SECTION")]
         only: Option<sheet::Section>,
+        /// Draw the layout and the wiring as PNG pictures into this folder, and link them.
+        #[arg(long, value_name = "FOLDER")]
+        pictures: Option<PathBuf>,
         /// Print one JSON envelope instead of text.
         #[arg(long)]
         json: bool,
@@ -246,6 +251,41 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Draws a PNG picture of a running session's layout, as the viewer shows it now: each
+    /// part, its lit LEDs and screens, and the wires. Prints the file it wrote.
+    #[command(display_order = 21, after_help = RENDER_HELP)]
+    Render {
+        /// Which way the camera looks: the viewer's 3D view, straight down, or level from the
+        /// front.
+        #[arg(long, value_enum, default_value = "iso")]
+        view: RenderView,
+        /// Frame one part, such as `@led1`, and what sits on it.
+        #[arg(long, value_name = "REF")]
+        focus: Option<String>,
+        /// What the labels name: each part, the hole or pin each wire end goes into, the pins
+        /// each wire end reaches, or nothing.
+        #[arg(long, value_enum, default_value = "parts")]
+        labels: RenderLabels,
+        /// How a printed part such as a case draws: see-through, solid, hidden, or solid and
+        /// cut level halfway up.
+        #[arg(long, value_enum, default_value = "see")]
+        pieces: RenderPieces,
+        /// The PNG file to write.
+        #[arg(long, value_name = "FILE", default_value = "render.png")]
+        out: PathBuf,
+        /// The picture's size in pixels.
+        #[arg(long, value_name = "WxH", default_value = "1280x960", value_parser = picture_size)]
+        size: (usize, usize),
+        /// A catalog card: a clear background, no floor, framed tight on the 3D view.
+        #[arg(long, hide = true)]
+        card: bool,
+        /// The session, instead of ORBE_SESSION or the project's default name.
+        #[arg(long, value_name = "NAME")]
+        session: Option<String>,
+        /// Print one JSON envelope instead of text.
+        #[arg(long)]
+        json: bool,
+    },
     /// Builds registries of parts and Blocks.
     #[command(display_order = 24)]
     Registry {
@@ -328,6 +368,7 @@ fn cli() -> clap::Command {
 
 const LIVE_HELP: &str = "Refs: @btn1, @nano.D13, @led1.i, @led1.brightness. Conditions: @led1 lit, @led1 dim, @nano.D13 high, @led1.brightness '>' 2mA, serial contains \"text\", no diagnostics. Durations: 100ms, 1.5ms, 20us. `orbe skills get core` explains each.";
 
+const RENDER_HELP: &str = "The picture shows the session at its present time, as a viewer that joins now sees it: lit LEDs glow and screens show their pixels. Labels move aside so none covers another. A relative --out is from the current folder. --json adds where the camera stood.";
 const SHOW_HELP: &str = "The URL holds a token that only this session's process accepts. Give the address to the user of this machine, and do not share it beyond this machine. Several viewers may watch one session. Closing the page leaves the session running, and `orbe close` ends the viewers too. A person can press buttons in the page, and `play` and `pause` there are the CLI's own. ORBE_VIEWER_DIR serves a built page's folder in place of the one built into orbe. An orbe built without the page says how to build it.";
 
 const SWITCH_HELP: &str = "The input lands at the session's time t, and reads show it after t. On a switch with `bounce`, an input inside the bounce window of the one before lands after that window. The reply gives the time.";
@@ -465,9 +506,12 @@ fn run() -> ExitCode {
                 let (scene, net) = scene_and_net(words);
                 nets(&scene_or_default(scene), net.as_deref(), all, json)
             }
-            Command::Sheet { scene, only, json } => {
-                sheet::sheet(&scene_or_default(scene), only, json)
-            }
+            Command::Sheet {
+                scene,
+                only,
+                pictures,
+                json,
+            } => sheet::sheet(&scene_or_default(scene), only, json, pictures.as_deref()),
             Command::Add {
                 ids,
                 dir,
@@ -524,6 +568,31 @@ fn run() -> ExitCode {
                 no_browser,
                 json,
             } => show(session.as_deref(), json, !no_browser),
+            Command::Render {
+                view,
+                focus,
+                labels,
+                pieces,
+                out,
+                size: (width, height),
+                card,
+                session,
+                json,
+            } => render(
+                session.as_deref(),
+                RenderAsk {
+                    shown: out.display().to_string(),
+                    out,
+                    view,
+                    focus,
+                    labels,
+                    pieces,
+                    width,
+                    height,
+                    card,
+                },
+                json,
+            ),
             Command::Daemon { session } => daemon(&session),
         },
         Err(err) => usage(err),
@@ -770,6 +839,36 @@ fn daemon(session: &str) -> ExitCode {
 #[cfg(unix)]
 fn show(session: Option<&str>, json: bool, browser: bool) -> ExitCode {
     live::show(session, json, browser)
+}
+
+#[cfg(unix)]
+fn render(session: Option<&str>, ask: RenderAsk, json: bool) -> ExitCode {
+    live::render(session, ask, json)
+}
+
+#[cfg(not(unix))]
+fn render(_session: Option<&str>, _ask: RenderAsk, _json: bool) -> ExitCode {
+    eprintln!("error[usage]: `orbe render` needs Unix for now");
+    ExitCode::from(USAGE)
+}
+
+/// `--size`'s `WxH`, each side 1 to [`orbe_render::MAX_SIDE`] pixels.
+fn picture_size(text: &str) -> Result<(usize, usize), String> {
+    let (w, h) = text
+        .split_once('x')
+        .ok_or_else(|| format!("`{text}` is not a size such as 1280x960"))?;
+    let side = |s: &str| {
+        s.parse::<usize>()
+            .ok()
+            .filter(|n| (1..=orbe_render::MAX_SIDE).contains(n))
+            .ok_or_else(|| {
+                format!(
+                    "each side of `{text}` is 1 to {} pixels",
+                    orbe_render::MAX_SIDE
+                )
+            })
+    };
+    Ok((side(w)?, side(h)?))
 }
 
 #[cfg(not(unix))]
@@ -2080,7 +2179,7 @@ fn build_registry(src: &Path, out: &Path, json: bool) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn io_exit(message: &str, json: bool) -> ExitCode {
+pub(crate) fn io_exit(message: &str, json: bool) -> ExitCode {
     if json {
         print_json(&json!({
             "ok": false,

@@ -41,6 +41,8 @@ A param is a number with an optional prefix and a unit, such as `"10k"`, `"100n"
 
 Place every part in `layout` so `orbe lint` reports no `scene.unplaced`, `scene.overlap` or `scene.covered_hole`. On a bad seating, `orbe check` hints a hole and a rotation that fit. `orbe lint` does not check wire paths over part bodies, so keep wires off them.
 
+`orbe render` draws a running session's 3D view into a PNG, so you can look at the layout yourself. `--view top --labels holes` names the hole each wire end goes into, and `--focus @<ref>` frames one part. `orbe sheet --pictures <folder>` adds a layout and a wiring picture to the sheet.
+
 A wire takes a colour as a third item, as `["bb.a12", "bb.W11", { "color": "#d12b2b" }]`. Use red `#d12b2b` to the + rails and black `#161616` to the - rails.
 
 Copy a Block's layout. `nano-relay-led` bridges the rails and puts a module beside the board. `uno-button-led` puts a board beside a breadboard. `devkitc-gy-bmp280` seats a sensor next to a DevKitC-1.

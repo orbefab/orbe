@@ -133,3 +133,23 @@ fn commands_and_replies_cross_the_wire_unchanged() {
     );
     assert_eq!(round_trip(&refused), refused);
 }
+
+#[test]
+fn the_pins_each_wire_end_reaches_are_the_build_sheet_s_from_the_scene_open() {
+    let mut live = Live::new("t", Files::disk());
+    assert!(live.wire_pins().is_empty());
+    let reply = live.run(&command("open"));
+    assert!(reply.ok(), "{}", reply.text());
+    let sheet = orbe_scene::sheet(&Files::disk(), &first_target().join("scene.jsonc")).unwrap();
+    let pins = live.wire_pins();
+    assert_eq!(sheet.wires.len(), 6);
+    for wire in sheet.wires {
+        assert_eq!(pins.get(&wire.from), Some(&wire.from_pins), "{}", wire.from);
+        assert_eq!(pins.get(&wire.to), Some(&wire.to_pins), "{}", wire.to);
+    }
+    assert_eq!(pins["bb.c1"], ["nano.D13"]);
+    assert_eq!(pins["bb.W11"], Vec::<String>::new());
+    let reply = live.run(&command("close"));
+    assert!(reply.ok(), "{}", reply.text());
+    assert!(live.wire_pins().is_empty());
+}

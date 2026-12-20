@@ -82,6 +82,8 @@ struct Open {
     engine: Session,
     refs: RefMap,
     view: View,
+    /// The scene pins each wire end reaches, by the end's name, as the build sheet lists them.
+    wire_pins: BTreeMap<String, Vec<String>>,
     channels: frame::Bound,
     /// Each switch's contact edges, as `(at_ps, closed)`, after its initial contact: the
     /// scene's events and each input `apply` landed. Bounce is left out.
@@ -443,6 +445,7 @@ impl Live {
                 .replacen(&at(orbe_scene::STOP_PS), &at(stop), 1);
         }
         let judged = read_warnings(&netlist);
+        let wire_pins = netlist.wire_pins();
         let mut open = Open::new(
             &netlist.json,
             &netlist.blobs,
@@ -452,6 +455,7 @@ impl Live {
             self.files.clone(),
         )?;
         open.judged = judged;
+        open.wire_pins = wire_pins;
         let data = Data::Opened {
             scene: shown,
             parts: open.refs.top.clone(),
@@ -790,6 +794,7 @@ impl Open {
             engine,
             refs,
             view,
+            wire_pins: BTreeMap::new(),
             channels: frame::Bound::default(),
             fingers: Fingers::new(),
             contacts,

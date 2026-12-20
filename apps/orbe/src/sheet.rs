@@ -1,10 +1,11 @@
 //! `orbe sheet`: a Markdown build sheet from the scene, with the parts list and buy links, the
 //! wiring, the power, the bench checklist and a skeleton of the build steps. `--only` prints
-//! one section and `--json` carries the same facts.
+//! one section and `--json` carries the same facts. `--pictures <folder>` draws the layout and
+//! the wiring there, and the sheet links them.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::ValueEnum;
@@ -52,7 +53,19 @@ impl Section {
     }
 }
 
-pub(crate) fn sheet(scene: &Path, only: Option<Section>, json: bool) -> ExitCode {
+/// A picture the sheet links: what it shows, and the file.
+struct Picture {
+    section: Section,
+    title: &'static str,
+    file: PathBuf,
+}
+
+pub(crate) fn sheet(
+    scene: &Path,
+    only: Option<Section>,
+    json: bool,
+    pictures: Option<&Path>,
+) -> ExitCode {
     if let Some(exit) = crate::no_scene(scene, json) {
         return exit;
     }
@@ -64,6 +77,13 @@ pub(crate) fn sheet(scene: &Path, only: Option<Section>, json: bool) -> ExitCode
     let sections: Vec<Section> = match only {
         Some(section) => vec![section],
         None => SECTIONS.to_vec(),
+    };
+    let drawn = match pictures {
+        Some(folder) => match draw(scene, &sheet, folder, &sections) {
+            Ok(drawn) => drawn,
+            Err(message) => return crate::io_exit(&message, json),
+        },
+        None => Vec::new(),
     };
     // The note on firmware not built yet goes only with a section it changes.
     let unbuilt = if sections.iter().any(|s| s.reads_warnings(&sheet)) {
@@ -81,6 +101,12 @@ pub(crate) fn sheet(scene: &Path, only: Option<Section>, json: bool) -> ExitCode
         }
         if !unbuilt.is_empty() {
             data["unbuilt"] = unbuilt.iter().map(crate::diagnostic_json).collect();
+        }
+        if pictures.is_some() {
+            data["pictures"] = drawn
+                .iter()
+                .map(|p| json!({ "section": p.section.key(), "title": p.title, "file": p.file.display().to_string() }))
+                .collect();
         }
         crate::print_json(&json!({ "ok": true, "data": data }));
         return ExitCode::SUCCESS;
@@ -109,10 +135,85 @@ pub(crate) fn sheet(scene: &Path, only: Option<Section>, json: bool) -> ExitCode
         if index > 0 {
             text.push('\n');
         }
+        let start = text.len();
         section_text(&mut text, *section, &sheet, &warnings);
+        // A picture goes under its section's heading.
+        for picture in drawn.iter().filter(|p| p.section == *section) {
+            let at = text[start..]
+                .find("\n\n")
+                .map_or(text.len(), |n| start + n + 2);
+            let link = format!("![{}](<{}>)\n\n", picture.title, picture.file.display());
+            text.insert_str(at, &link);
+        }
     }
     print!("{text}");
     ExitCode::SUCCESS
+}
+
+/// Draws the pictures of `sections` at rest into `folder`: the layout from the viewer's 3D
+/// view with each part named, and the wiring from above with the hole each wire end goes into.
+fn draw(
+    scene: &Path,
+    sheet: &Sheet,
+    folder: &Path,
+    sections: &[Section],
+) -> Result<Vec<Picture>, String> {
+    let wanted = [
+        (
+            Section::Parts,
+            "Layout",
+            "layout.png",
+            orbe_render::View::Iso,
+            orbe_render::Labels::Parts,
+        ),
+        (
+            Section::Wiring,
+            "Wiring",
+            "wiring.png",
+            orbe_render::View::Top,
+            orbe_render::Labels::Holes,
+        ),
+    ];
+    let wanted: Vec<_> = wanted
+        .into_iter()
+        .filter(|w| sections.contains(&w.0))
+        .collect();
+    if wanted.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (message, models) = orbe_session::viewer::layout_scene(&Files::disk(), scene)?;
+    let mut pins = BTreeMap::new();
+    for wire in &sheet.wires {
+        pins.insert(wire.from.clone(), wire.from_pins.clone());
+        pins.insert(wire.to.clone(), wire.to_pins.clone());
+    }
+    std::fs::create_dir_all(folder)
+        .map_err(|error| format!("cannot make `{}`: {error}", folder.display()))?;
+    let mut drawn = Vec::new();
+    for (section, title, name, view, labels) in wanted {
+        let input = orbe_render::Input {
+            scene: &message,
+            frame: &Value::Null,
+            models: &models,
+            pins: &pins,
+        };
+        let options = orbe_render::Options {
+            view,
+            labels,
+            threads: std::thread::available_parallelism().map_or(1, |n| n.get().min(8)),
+            ..orbe_render::Options::default()
+        };
+        let picture = orbe_render::render(&input, &options)?;
+        let file = folder.join(name);
+        std::fs::write(&file, &picture.png)
+            .map_err(|error| format!("cannot write `{}`: {error}", file.display()))?;
+        drawn.push(Picture {
+            section,
+            title,
+            file,
+        });
+    }
+    Ok(drawn)
 }
 
 /// The project's name: the scene's folder.

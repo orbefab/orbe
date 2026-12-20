@@ -3,7 +3,9 @@
 //! from either. `packages/viewer/src/protocol.ts` is generated from these types, and
 //! `scripts/bless.sh` rewrites it.
 
+use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use orbe_scene::View;
@@ -387,6 +389,12 @@ pub fn closed(reason: &str) -> Value {
 /// `<id>/<path>`, the part's and every part it is built from. A part that is missing or does
 /// not parse is the error, as text.
 pub fn part_scene(id: &str, parts: Vec<(String, Vec<u8>)>) -> Result<Value, String> {
+    part_layout(id, parts).map(|(scene, _)| scene)
+}
+
+/// [`part_scene`], with each model's bytes by the URL the message gives it, for a drawing that
+/// reads the models itself.
+pub fn part_layout(id: &str, parts: Vec<(String, Vec<u8>)>) -> Result<Layout, String> {
     let block = json!({ "format": 1, "block": id, "version": "0.0.0", "title": id, "board": id, "license": "MIT" });
     let mut entry = serde_json::Map::new();
     entry.insert("type".into(), id.into());
@@ -419,7 +427,36 @@ pub fn part_scene(id: &str, parts: Vec<(String, Vec<u8>)>) -> Result<Value, Stri
             .collect::<Vec<_>>()
             .join("\n")
     })?;
-    Ok(scene_message(id, &Channels::default(), &[], &[], &view))
+    Ok((
+        scene_message(id, &Channels::default(), &[], &[], &view),
+        models_of(&view),
+    ))
+}
+
+/// A `scene` message, with each model's bytes by its URL.
+pub type Layout = (Value, BTreeMap<String, Arc<[u8]>>);
+
+/// The `scene` message of the scene file at `path`, built at rest with no session behind it,
+/// as a build sheet draws it.
+pub fn layout_scene(files: &Files, path: &Path) -> Result<Layout, String> {
+    let view = orbe_scene::view(files, path).map_err(|found| {
+        found
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+    })?;
+    Ok((
+        scene_message("sheet", &Channels::default(), &[], &[], &view),
+        models_of(&view),
+    ))
+}
+
+pub(crate) fn models_of(view: &View) -> BTreeMap<String, Arc<[u8]>> {
+    view.models
+        .iter()
+        .map(|(url, model)| (url.clone(), model.0.clone()))
+        .collect()
 }
 
 /// The `scene` and `frame` messages a session's viewers get. It numbers the frames, and gives

@@ -1,0 +1,17 @@
+Label glyphs from DejaVu Sans Mono Bold
+=======================================
+
+File: font.bin
+SHA-256: 283ba33aaf250684ed18d814aa43934463f41b5691037435f389df2cb1bbc3cf
+Length: 14535 bytes
+
+The glyphs of ASCII 32 to 126 of DejaVu Sans Mono Bold, DejaVu fonts 2.37
+(https://dejavu-fonts.github.io/), drawn at 14 px into 9 by 17 cells of 8-bit
+coverage by bake.py beside this file. The font file it read is
+DejaVuSansMono-Bold.ttf, SHA-256
+3a3c502eeff669a231549e80df9f7c49de109bafe303170409e905d0b31a38fe.
+
+DejaVu fonts are derived from the Bitstream Vera fonts. LICENSE beside this
+file is their licence, the Bitstream Vera Fonts licence, with the DejaVu
+copyright line. The glyphs are not distributed as a font and carry neither
+of the names "Bitstream" or "Vera".
