@@ -164,10 +164,11 @@ fn with_test_near(
 }
 
 /// Whether another `expect` line holds the same reading from the other side, so that the two
-/// make a range, such as `@led1.i > 5mA` with `@led1.i < 6mA`. A bracket pair is a range the
-/// test wants hit, so neither end counts as a threshold to stay clear of. Two checks that do not
-/// make a range, such as `@servo.angle < 15deg` and later `@servo.angle > 165deg`, are each a
-/// one-sided threshold.
+/// make a range a reading can sit in, such as `@led1.i > 5mA` with `@led1.i < 6mA`, or
+/// `@enc.angle >= 36deg` with `@enc.angle <= 36deg`. A bracket pair is a range the test wants
+/// hit, so neither end counts as a threshold to stay clear of. Two checks that make no range,
+/// such as `@servo.angle < 15deg` and later `@servo.angle > 165deg`, are each a one-sided
+/// threshold.
 fn bracketed(
     parsed: &[Result<Option<Command>, String>],
     r: &crate::target::Ref,
@@ -176,6 +177,7 @@ fn bracketed(
 ) -> bool {
     use crate::condition::{Condition, Op};
     let below = |op: Op| matches!(op, Op::Lt | Op::Le);
+    let inclusive = |op: Op| matches!(op, Op::Le | Op::Ge);
     parsed.iter().any(|line| match line {
         Ok(Some(Command::Expect(Condition::Compare(other, other_op, other_amount))))
             if other == r && below(*other_op) != below(op) =>
@@ -185,7 +187,7 @@ fn bracketed(
             } else {
                 (amount.value, other_amount.value)
             };
-            low < high
+            low < high || (low == high && inclusive(op) && inclusive(*other_op))
         }
         _ => false,
     })
@@ -708,5 +710,18 @@ expect @servo.angle < 15deg\nexpect @bat.pos > 5.98V\nstep 400ms\nexpect @servo.
         let range = "open\nstep 2ms\nexpect @r1.a > 4.6V\nexpect @r1.a < 5.4V\n";
         assert!(bracket(range, 3));
         assert!(bracket(range, 4));
+    }
+
+    /// `>= 36deg` with `<= 36deg` pins a value, a range of one point. `> 1V` with `< 1V` holds
+    /// no reading, so each is one-sided.
+    #[test]
+    fn equal_bounds_bracket_only_when_both_take_the_bound() {
+        let pinned = "open\nexpect @enc.angle >= 36deg\nexpect @enc.angle <= 36deg\n";
+        assert!(bracket(pinned, 2));
+        assert!(bracket(pinned, 3));
+        let empty = "open\nexpect @r1.a > 1V\nexpect @r1.a < 1V\n";
+        assert!(!bracket(empty, 2));
+        let half = "open\nexpect @r1.a >= 1V\nexpect @r1.a < 1V\n";
+        assert!(!bracket(half, 2));
     }
 }
