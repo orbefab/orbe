@@ -80,6 +80,7 @@
     { "what": "brown-out level", "why": "A real chip's brown-out level follows its extended fuse, and the simulated chip always resets below a typical 2.7 V." },
     { "what": "EEPROM contents", "why": "A real chip keeps its EEPROM through power cycles and uploads, and the simulated EEPROM starts erased, every byte 0xFF, in each run." },
     { "what": "temperature sensor", "why": "A real chip's sensor reads its own die, warmer than the room, and the simulated one reads the scene's world temperature, 25 C when the scene sets none." },
-    { "what": "TWI edges", "pins": ["PC4", "PC5"], "why": "While the I2C hardware drives a bus of only pull-ups and I2C parts, each byte runs as one record; a clock past about 1.6 MHz stops the run." },
+    { "what": "TWI edges", "pins": ["PC4", "PC5"], "why": "On a bus of only pull-ups and I2C parts each byte runs as one record; a clock past about 1.6 MHz or a pin-change interrupt on PC4 or PC5 stops the run." },
+    { "what": "TWI pin reads", "pins": ["PC4", "PC5"], "why": "While the bus runs as records, a sketch or interrupt that reads PC4 or PC5 during a transfer sees the line idle high, where the real pins move with each bit." },
   ],
 }
