@@ -17,6 +17,8 @@ use crate::source::Span;
 use crate::syntax::Node;
 use crate::units::Unit;
 
+use frame::Frame;
+
 mod engine;
 mod fit;
 mod footprint;
@@ -928,6 +930,216 @@ impl<'p> Circuit<'p> {
         self.joined_inside = (0..self.pins.len()).map(|key| self.find(key)).collect();
     }
 
+    /// The wiring allowance on each net the maker wires, in farads, by net name: each scene wire
+    /// on it by its kind and its length, or the distance between its ends in the layout when it
+    /// gives none, and each breadboard strip it reaches through a seated lead or a scene wire's
+    /// end, by its board's allowance. A net the maker wires joins the pins of
+    /// two of the scene's own parts, a board with holes aside, so a net inside one part's design,
+    /// such as a board's own LED line, is left out and the edge check leaves it to that part.
+    fn wiring(&mut self, scene: &Scene, nets: &BTreeMap<usize, String>) -> BTreeMap<String, f64> {
+        let mut farads: BTreeMap<String, f64> = BTreeMap::new();
+        let mut cache = mount::Cache::default();
+        let mut holes: Vec<usize> = self
+            .seated
+            .values()
+            .flat_map(|seated| &seated.contacts)
+            .map(|contact| contact.hole_key)
+            .collect();
+        for wire in &scene.comp.wires {
+            let keys: Vec<usize> = (wire.ends.iter())
+                .filter_map(|r| self.lookup(ROOT, r).ok().flatten())
+                .collect();
+            let Some(&key) = keys.first() else {
+                continue;
+            };
+            holes.extend(&keys);
+            let apart = match keys[..] {
+                [a, b] if wire.length.is_none() => self.apart(a, b, &mut cache),
+                _ => None,
+            };
+            let root = self.find(key);
+            if let Some(net) = nets.get(&root) {
+                *farads.entry(net.clone()).or_default() +=
+                    crate::wiring::wire_farads(wire.kind, wire.length, apart);
+            }
+        }
+        let mut strips: BTreeSet<(usize, usize)> = BTreeSet::new();
+        for key in holes {
+            let inst = self.pins[key].inst;
+            let Some(board) = self.part(inst).and_then(|part| part.holes.as_ref()) else {
+                continue;
+            };
+            let name = &self.pins[key].name;
+            let Some(strip) = (board.strips.iter()).position(|strip| strip.contains(name)) else {
+                continue;
+            };
+            if board.wiring <= 0.0 || !strips.insert((inst, strip)) {
+                continue;
+            }
+            let root = self.find(key);
+            if let Some(net) = nets.get(&root) {
+                *farads.entry(net.clone()).or_default() += board.wiring;
+            }
+        }
+        // Each net that joins two of the scene's own parts, by the parts it joins.
+        let own: Vec<(usize, usize)> = (self.pins.iter().enumerate())
+            .filter(|(_, pin)| {
+                self.insts[pin.inst].path.len() == 1
+                    && self.part(pin.inst).is_none_or(|part| part.holes.is_none())
+            })
+            .map(|(key, pin)| (key, pin.inst))
+            .collect();
+        let mut owners: BTreeMap<&String, BTreeSet<usize>> = BTreeMap::new();
+        for (key, inst) in own {
+            if let Some(net) = nets.get(&self.find(key)) {
+                owners.entry(net).or_default().insert(inst);
+            }
+        }
+        let wired: BTreeSet<String> = (owners.into_iter())
+            .filter(|(_, parts)| parts.len() > 1)
+            .map(|(net, _)| net.clone())
+            .collect();
+        farads.retain(|net, _| wired.contains(net));
+        for net in wired {
+            farads.entry(net).or_insert(0.0);
+        }
+        // To the femtofarad, so a sum of wires writes the same short number every time.
+        for farads in farads.values_mut() {
+            *farads = (*farads * 1e15).round() / 1e15;
+        }
+        farads
+    }
+
+    /// Meter between pins `a` and `b` in the layout, when both have a place, from the nearest
+    /// two of their places, as a viewer draws a wire between them.
+    fn apart(&self, a: usize, b: usize, cache: &mut mount::Cache) -> Option<f64> {
+        let (a, b) = (self.placed_at(a, cache), self.placed_at(b, cache));
+        let squared = (a.iter())
+            .flat_map(|a| {
+                b.iter()
+                    .map(move |b| (0..3).map(|k| (a[k] - b[k]) * (a[k] - b[k])).sum())
+            })
+            .min_by(f64::total_cmp)?;
+        Some(f64::sqrt(squared) / 1000.0)
+    }
+
+    /// Each place pin `key` has in the scene's frame, in mm, where a wire to it may end: a hole's
+    /// mouth on a scene board the layout places, the hole a seated part's leg on that pin goes
+    /// into, or else each lead tip of the pin on a part the layout places, the anchors a viewer
+    /// draws a wire to. Empty when it has none.
+    fn placed_at(&self, key: usize, cache: &mut mount::Cache) -> Vec<[f64; 3]> {
+        let inst = self.pins[key].inst;
+        let Some(part) = self.part(inst) else {
+            return Vec::new();
+        };
+        if part.holes.is_some() {
+            if self.insts[inst].path.len() != 1 {
+                return Vec::new();
+            }
+            let Some(frame) = self.scene_frame(inst, &mount::Pose::default(), cache) else {
+                return Vec::new();
+            };
+            return (self.holes(inst, part).into_iter())
+                .filter(|hole| hole.key == key)
+                .map(|hole| frame.point(hole.at))
+                .collect();
+        }
+        let inside = self.joined_inside[key];
+        let seated = (self.seated.values())
+            .flat_map(|seated| &seated.contacts)
+            .find(|contact| self.joined_inside[contact.pin_key] == inside);
+        if let Some(contact) = seated {
+            return self.placed_at(contact.hole_key, cache);
+        }
+        // The part's frame in the scene, through each parent's layout up to the scene's part.
+        let parents = self.parents();
+        let mut path = Vec::new();
+        let mut at = inst;
+        while self.insts[at].path.len() > 1 {
+            let parent = parents[at];
+            let Some(owner) = self.part(parent) else {
+                return Vec::new();
+            };
+            let tree = self.tree(&mut cache.trees, owner.file);
+            let name = self.insts[at].path.last().map_or("", String::as_str);
+            path.push(
+                view::placement(&tree["layout"][name])
+                    .map_or(Frame::of([0.0; 3], [0.0; 3]), Frame::placed),
+            );
+            at = parent;
+        }
+        let Some(mut frame) = self.scene_frame(at, &mount::Pose::default(), cache) else {
+            return Vec::new();
+        };
+        for inner in path.iter().rev() {
+            frame = frame.then(inner);
+        }
+        let mut tips = Vec::new();
+        self.lead_tips(inst, &self.pins[key].name, &frame, cache, &mut tips);
+        tips
+    }
+
+    /// Each anchor tip of pin `pin` of `inst`, whose frame in the scene is `frame`, into `tips`:
+    /// its own leads' anchors, or a label's child pins' at each child's place in the part's
+    /// layout.
+    fn lead_tips(
+        &self,
+        inst: usize,
+        pin: &str,
+        frame: &Frame,
+        cache: &mut mount::Cache,
+        tips: &mut Vec<[f64; 3]>,
+    ) {
+        let Some(part) = self.part(inst) else {
+            return;
+        };
+        let Some(def) = part.pins.iter().find(|p| p.name == pin).map(|p| &p.def) else {
+            return;
+        };
+        let tree = self.tree(&mut cache.trees, part.file);
+        match def {
+            PinDef::Leads => {
+                let leads: Vec<u64> = (tree["pins"][pin].as_array().into_iter().flatten())
+                    .filter_map(Value::as_u64)
+                    .collect();
+                for anchor in self.anchors_of(part) {
+                    let lead = anchor["lead"].as_u64();
+                    if lead.is_some_and(|lead| leads.contains(&lead))
+                        && let Some(tip) = footprint::three(&anchor["at"])
+                    {
+                        tips.push(frame.point(tip));
+                    }
+                }
+            }
+            PinDef::Label(refs) => {
+                for r in refs {
+                    let Some((inner, owners)) = r.segs.split_last() else {
+                        continue;
+                    };
+                    let (mut at, mut placed, mut owner_tree) = (inst, *frame, tree.clone());
+                    let mut found = true;
+                    for seg in owners {
+                        let Some(&child) = self.insts[at].children.get(seg) else {
+                            found = false;
+                            break;
+                        };
+                        let place = view::placement(&owner_tree["layout"][seg.as_str()]);
+                        placed = placed
+                            .then(&place.map_or(Frame::of([0.0; 3], [0.0; 3]), Frame::placed));
+                        at = child;
+                        owner_tree = match self.part(at) {
+                            Some(part) => self.tree(&mut cache.trees, part.file),
+                            None => Value::Null,
+                        };
+                    }
+                    if found {
+                        self.lead_tips(at, inner, &placed, cache, tips);
+                    }
+                }
+            }
+        }
+    }
+
     /// The holes of the strip `key` sits in, when `key` is a hole of a board.
     fn strip_of(&self, key: usize) -> Option<Vec<String>> {
         let inst = self.pins[key].inst;
@@ -1498,6 +1710,7 @@ impl<'p> Circuit<'p> {
         ground: Option<String>,
     ) -> Option<Netlist> {
         let mut parts = Vec::new();
+        let mut pin_capacitance: BTreeMap<String, f64> = BTreeMap::new();
         for inst in 1..self.insts.len() {
             if self.insts[inst].dropped.is_some() {
                 continue;
@@ -1543,6 +1756,14 @@ impl<'p> Circuit<'p> {
                     _ => Map::new(),
                 };
                 object.remove("pins");
+                // The edge check reads a chip pin's capacitance from the netlist's own map, so
+                // the engine kind never sees it.
+                if let Some(farads) = object
+                    .remove("pin_capacitance")
+                    .and_then(|field| field["value"].as_f64())
+                {
+                    pin_capacitance.insert(flat.clone(), farads);
+                }
                 object.insert("name".into(), Value::String(flat.clone()));
                 object.insert("kind".into(), Value::String(body.kind.clone()));
                 object.insert("pins".into(), Value::Object(pins));
@@ -1599,6 +1820,10 @@ impl<'p> Circuit<'p> {
         if !open.is_empty() {
             head["open"] = json!(open);
         }
+        head["wiring"] = json!(self.wiring(scene, nets));
+        if !pin_capacitance.is_empty() {
+            head["pin_capacitance"] = json!(pin_capacitance);
+        }
         if let Some(world) = world(scene, parts.iter().map(|part| &part.fields)) {
             head["world"] = world;
         }
@@ -1616,7 +1841,11 @@ impl<'p> Circuit<'p> {
                 .filter(|i| !left_out.contains_key(i))
                 .collect();
             let fields: Vec<&Value> = kept.iter().map(|&i| &parts[i].fields).collect();
-            let text = head.text(&fields, true);
+            let text = if left_out.is_empty() {
+                head.text(&fields, true)
+            } else {
+                head.keeping(&fields).text(&fields, true)
+            };
             let diagnostics = match orbe_engine::netlist::parse_with(text.as_bytes(), &self.blobs) {
                 Ok(engine) => break (text, Some(engine)),
                 Err(diagnostics) => diagnostics,
@@ -2118,6 +2347,22 @@ impl Head {
     pub(super) fn alone(&self) -> Head {
         let mut head = self.0.clone();
         head["nets"] = Value::Array(vec![head["ground"].clone()]);
+        if let Some(map) = head.as_object_mut() {
+            map.remove("pin_capacitance");
+        }
+        Head(head)
+    }
+
+    /// This head with the pin capacitance of only these parts, for a netlist that leaves a
+    /// refused part out, since the engine refuses a capacitance for a part it does not hold.
+    fn keeping(&self, parts: &[&Value]) -> Head {
+        let mut head = self.0.clone();
+        if let Some(Value::Object(map)) = head.get_mut("pin_capacitance") {
+            map.retain(|name, _| parts.iter().any(|p| p["name"].as_str() == Some(name)));
+            if map.is_empty() {
+                head.as_object_mut().map(|h| h.remove("pin_capacitance"));
+            }
+        }
         Head(head)
     }
 

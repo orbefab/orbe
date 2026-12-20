@@ -278,6 +278,7 @@ const HOLES: Shape = Shape::Obj(
     "`holes`",
     &[
         ("depth", Shape::Num),
+        ("wiring", VALUE),
         ("strips", Shape::List(&Shape::List(&Shape::Str))),
     ],
 );

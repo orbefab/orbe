@@ -246,6 +246,9 @@ pub enum Data {
         diagnostics: Vec<Diagnostic>,
         /// Each world quantity a part reads that the scene does not set.
         made_up: Vec<orbe_scene::MadeUp>,
+        /// What the run simplifies, one sentence each, which `orbe sheet --only bench` lists
+        /// after a test.
+        not_checked: Vec<String>,
     },
     /// The findings `orbe check` reports, for an `open` it refused.
     Invalid(Vec<Finding>),
@@ -770,7 +773,56 @@ fn near_fix(limit: orbe_engine::near::Limit, value: f64) -> String {
         Limit::LogicLow => format!(
             "It reads low in spec. Check on the bench that the low stays under {at} V, since a weaker driver or a ground offset moves it toward the part's band."
         ),
+        Limit::Edge => edge_fix(orbe_engine::edges::EdgeRule::QuarterGap, value, true),
+        Limit::I2cRise => {
+            let rule = orbe_engine::edges::I2cMode::of_rise(value).map_or(
+                orbe_engine::edges::EdgeRule::QuarterGap,
+                orbe_engine::edges::EdgeRule::I2c,
+            );
+            edge_fix(rule, value, true)
+        }
     }
+}
+
+/// What a maker does about a line whose edge is held to `limit` seconds by `rule`: one that
+/// `passes` only with short wires, or one past its limit.
+pub(crate) fn edge_fix(rule: orbe_engine::edges::EdgeRule, limit: f64, passes: bool) -> String {
+    use orbe_engine::edges::EdgeRule;
+    let at = format!("{} ns", number(limit * 1e9));
+    let first = if passes {
+        format!(
+            "It passes with the wires as built, inside the {at} {}. Keep them short.",
+            rule.allows()
+        )
+    } else {
+        format!(
+            "Shorten the wires until the edge takes at most the {at} {}.",
+            rule.allows()
+        )
+    };
+    let then = match rule {
+        EdgeRule::QuarterGap => {
+            "If the line must run longer, slow its clock, or drive it harder.".to_string()
+        }
+        EdgeRule::I2c(mode) => match mode.slower() {
+            Some(slower) => format!(
+                "If the line must run longer, use a stronger pull-up, or run the bus in {}, which allows {} ns.",
+                slower.name(),
+                number(slower.rise() * 1e9)
+            ),
+            None => "If the line must run longer, use a stronger pull-up.".to_string(),
+        },
+    };
+    format!("{first} {then}")
+}
+
+/// The margin text for `net.slow_edge` on `edge`, which names the limit it was held to.
+pub(crate) fn slow_edge_margin(edge: &orbe_engine::diagnostic::SlowEdge) -> Value {
+    json!({
+        "fix": edge_fix(edge.rule, edge.limit, false),
+        "odds": NO_ODDS,
+        "first_sign": "Missed or garbled bits on the bus, which may come and go with wire length, temperature or the parts on it.",
+    })
 }
 
 /// What orbe says about a margin warning whose part's card gives no `margin` entry for it.
@@ -807,7 +859,9 @@ fn board_fix(limit: orbe_engine::near::Limit, value: f64) -> String {
         Limit::SupplyMin => format!(
             "It runs in spec. Check on the bench that the supply at this board pin stays over {at} V under load. If it sags, feed the pin from a stiffer supply or with shorter wires."
         ),
-        Limit::LogicHigh | Limit::LogicLow => near_fix(limit, value),
+        Limit::LogicHigh | Limit::LogicLow | Limit::Edge | Limit::I2cRise => {
+            near_fix(limit, value)
+        }
     }
 }
 
@@ -920,6 +974,8 @@ fn copies(names: &[String]) -> String {
 pub struct Got {
     pub target: String,
     pub value: Reading,
+    /// The note of each simplification of the run that affects this reading.
+    pub notes: Vec<String>,
 }
 
 /// An LED's state from its average forward current. `lit` is above the part's `lit` reading,
@@ -1530,6 +1586,9 @@ pub struct Snapshot {
     /// The bytes of a character held until the rest arrives, which `serial` leaves out.
     pub serial_held: usize,
     pub diagnostics: Vec<Diagnostic>,
+    /// The note of each simplification of the run that affects a reading it shows, once each.
+    #[serde(default)]
+    pub notes: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1550,6 +1609,9 @@ pub struct Check {
     /// A passing compare's reading within 10% of its threshold.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub near: Option<TestNear>,
+    /// A failed check's note of each simplification of the run that affects its reading.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 /// A passing `expect` compare whose reading sits close to its threshold.
@@ -2006,6 +2068,9 @@ impl Check {
     fn json(&self) -> Value {
         let mut value =
             json!({ "passed": self.passed, "expected": self.expected, "actual": self.actual });
+        if !self.notes.is_empty() {
+            value["notes"] = json!(self.notes);
+        }
         if let Some(near) = &self.near {
             value["near"] = json!({
                 "reading": significant(near.reading),
@@ -2120,6 +2185,7 @@ impl Data {
                 nets,
                 diagnostics,
                 made_up,
+                not_checked,
             } => {
                 let mut body = json!({
                     "scene": scene,
@@ -2140,6 +2206,9 @@ impl Data {
                             })
                         })
                         .collect();
+                }
+                if !not_checked.is_empty() {
+                    body["not_checked"] = json!(not_checked);
                 }
                 body
             }
@@ -2257,11 +2326,17 @@ impl Data {
             } => {
                 json!({ "topic": topic, "payload": payload, "retain": retain, "at_ms": ms(at_ps) })
             }
-            Data::Got(got) => json!({
-                "ref": format!("@{}", got.target),
-                "kind": got.value.kind(),
-                "value": got.value.json(show),
-            }),
+            Data::Got(got) => {
+                let mut body = json!({
+                    "ref": format!("@{}", got.target),
+                    "kind": got.value.kind(),
+                    "value": got.value.json(show),
+                });
+                if !got.notes.is_empty() {
+                    body["notes"] = json!(got.notes);
+                }
+                body
+            }
             Data::Serial { text, held } => json!({ "text": text, "held": held }),
             Data::Stepped(stepped) => stepped.json(show),
             Data::Snapshot(snapshot) => json!({
@@ -2279,6 +2354,7 @@ impl Data {
                 "serial": snapshot.serial,
                 "serial_held": snapshot.serial_held,
                 "diagnostics": snapshot.diagnostics.iter().map(|d| &d.json).collect::<Vec<_>>(),
+                "notes": snapshot.notes,
             }),
             Data::Checked(check) => check.json(),
         })
@@ -2295,6 +2371,7 @@ impl Data {
                 nets,
                 diagnostics,
                 made_up,
+                not_checked,
             } => {
                 let _ = write!(
                     out,
@@ -2304,6 +2381,9 @@ impl Data {
                 );
                 if !made_up.is_empty() {
                     let _ = write!(out, "\n  {}", made_up_note(made_up));
+                }
+                if let Some(line) = not_checked_line(not_checked.len()) {
+                    let _ = write!(out, "\n  {line}");
                 }
                 for line in grouped(&diagnostics.iter().collect::<Vec<_>>())
                     .into_iter()
@@ -2464,14 +2544,19 @@ impl Data {
                     let _ = write!(out, "({held})");
                 }
             }
-            Data::Got(got) => match &got.value {
-                Reading::Screen(screen) => {
-                    let _ = write!(out, "{} {}", got.target, screen.text(show));
+            Data::Got(got) => {
+                match &got.value {
+                    Reading::Screen(screen) => {
+                        let _ = write!(out, "{} {}", got.target, screen.text(show));
+                    }
+                    value => {
+                        let _ = write!(out, "{} {}", got.target, value.text());
+                    }
                 }
-                value => {
-                    let _ = write!(out, "{} {}", got.target, value.text());
+                for note in &got.notes {
+                    let _ = write!(out, "\n  note: {note}");
                 }
-            },
+            }
             Data::Stepped(stepped) => stepped.write_text(&mut out, t_ps, show),
             Data::Snapshot(snapshot) => {
                 let _ = write!(out, "t={}  scene={}", t(t_ps), snapshot.scene);
@@ -2502,6 +2587,9 @@ impl Data {
                 }
                 if let Some(held) = held(snapshot.serial_held) {
                     let _ = write!(out, " ({held})");
+                }
+                for note in &snapshot.notes {
+                    let _ = write!(out, "\nnote: {note}");
                 }
                 if snapshot.diagnostics.is_empty() {
                     out.push_str("\ndiagnostics  none");
@@ -2664,12 +2752,28 @@ impl Reply {
                 "\n  expected: {}\n  actual:   {}",
                 check.expected, check.actual
             );
+            for note in &check.notes {
+                let _ = write!(out, "\n  note: {note}");
+            }
         }
         if !error.hint.is_empty() {
             let _ = write!(out, "\n  hint: {}", error.hint);
         }
         with_crash(out, self.previous_crash.as_deref())
     }
+}
+
+/// The one line a run gives for what it simplifies, such as "3 things not checked in this
+/// scene", with the command that lists them, or `None` when it simplifies nothing.
+pub fn not_checked_line(count: usize) -> Option<String> {
+    let things = match count {
+        0 => return None,
+        1 => "1 thing".to_string(),
+        n => format!("{n} things"),
+    };
+    Some(format!(
+        "{things} not checked in this scene; `orbe sheet --only bench` lists them"
+    ))
 }
 
 /// The line `open` prints for the world quantities parts read that the scene leaves unset,

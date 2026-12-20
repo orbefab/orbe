@@ -440,6 +440,18 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
     for f in filed.iter().filter(|f| f.kind == Kind::NotChecked) {
         lines.push(format!("  not checked  {}", warning_line(f)));
     }
+    // What the runs simplified goes on the sheet, and the verdict says only how much.
+    let mut simplified: Vec<&String> = Vec::new();
+    for (_, seen) in &mine {
+        for note in &seen.not_checked {
+            if !simplified.contains(&note) {
+                simplified.push(note);
+            }
+        }
+    }
+    if let Some(line) = orbe_session::not_checked_line(simplified.len()) {
+        lines.push(format!("  {line}"));
+    }
     for file in &stopped {
         lines.push(format!(
             "  not checked  {file} stopped at something orbe cannot run"
@@ -494,6 +506,7 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
             }))
             .collect::<Vec<_>>(),
         "near": near.iter().map(|read| read.json.clone()).collect::<Vec<_>>(),
+        "not_checked": simplified,
     });
     let verdict = Verdict { lines, record };
     if !root.as_os_str().is_empty() {

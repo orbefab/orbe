@@ -36,13 +36,14 @@ pub use layout::{LayoutAtError, layout_at};
 pub use live::{
     BRIGHTNESS_WINDOW, Channels, EDGES, EVENTS, FrameState, Glass, Live, NetworkLines, Pace,
     Progress, SERIAL_LINES, SPEED_SHOWN_AFTER, STEP_BUDGET, Sample, StepTimeoutHint,
-    TEST_STEP_BUDGET, TOUCH_REPORT, below_real_time, real_time_text, speed_note, test_step_budget,
+    TEST_STEP_BUDGET, TOUCH_REPORT, below_real_time, not_checked, real_time_text, speed_note,
+    test_step_budget,
 };
 pub use orbe_engine::diagnostic::Group;
 pub use orbe_scene::Files;
 pub use reply::{
     Change, Check, Code, Colors, Data, Diagnostic, Error, Finding, Glass565, Got, LedRead, Level,
     Light, Met, NO_ODDS, NearRead, PartState, Place, Reading, Reply, Screen, Show, Snapshot, State,
-    Stepped, current, fix_text, grouped, hinted_once, margin_json, number,
+    Stepped, current, fix_text, grouped, hinted_once, margin_json, not_checked_line, number,
 };
 pub use target::{Reads, Ref, Target, model_reports, read_line, read_refs, reads, resolve};

@@ -5,8 +5,10 @@ use crate::netlist::Analysis;
 use crate::netlist::Netlist;
 
 pub mod blob;
+pub mod coverage;
 pub mod diagnostic;
 pub mod display;
+pub mod edges;
 pub mod finite;
 pub(crate) mod i2c;
 pub(crate) mod leds;

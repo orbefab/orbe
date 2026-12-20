@@ -68,6 +68,8 @@ const SCREEN_KINDS: &[&str] = &[
 /// The engine kinds whose glass carries readable character lines and a backlight.
 const TEXT_KINDS: [&str; 2] = ["hd44780_i2c", "hd44780"];
 const WIRE_KINDS: &[&str] = &["jumper", "trace", "contact"];
+/// Meter, the longest wire a hint may give.
+const MAX_WIRE_M: f64 = 10.0;
 /// A live session's stop, investigation 1's 2-hour cap.
 pub const STOP_PS: u64 = 7_200 * 1_000_000_000_000;
 const DEFAULT_MAX_STEP_PS: u64 = 10_000_000_000;
@@ -112,6 +114,10 @@ pub(crate) fn passed(value: &Node) -> Option<&str> {
 pub(crate) struct Wire {
     pub(crate) ends: [Ref; 2],
     pub(crate) span: Span,
+    /// Its kind from the hint, `jumper` when the hint names none.
+    pub(crate) kind: &'static str,
+    /// Meter, the length its hint gives, for the edge check's wiring allowance.
+    pub(crate) length: Option<f64>,
 }
 
 /// What a scene and a part share.
@@ -264,6 +270,8 @@ pub(crate) struct Holes {
     pub(crate) depth: f64,
     /// Each strip's holes, the pins one clip joins.
     pub(crate) strips: Vec<Vec<String>>,
+    /// Farad each strip a net reaches adds to the edge check's wiring allowance.
+    pub(crate) wiring: f64,
 }
 
 /// One warning accepted on one pin, part or quantity, with a reason: on a composite part, a
@@ -763,6 +771,12 @@ pub(crate) fn decode_part(
     if let (Some(holes), Some(node)) = (&part.holes, root.get("holes")) {
         check_holes(holes, node, &part, out);
     }
+    if let Some(node) = root
+        .get("model")
+        .and_then(|model| model.get("pin_capacitance"))
+    {
+        check_pin_capacitance(node, out);
+    }
     for (_, pins) in &part.not_simulated {
         for pin in pins {
             if part.pin(pin).is_none() {
@@ -1045,9 +1059,9 @@ fn decode_wires(sources: &Sources, node: &Node, out: &mut Findings) -> Vec<Wire>
             out.push(Code::Wires, item.span, "a wire is two pin refs and an optional hint", "such as [\"nano.D2\", \"btn1.a\"] or [\"r1.b\", \"led1.anode\", { \"kind\": \"jumper\" }]".into());
             continue;
         };
-        if let Some(hint) = elements.get(2) {
-            decode_wire_hint(hint, out);
-        }
+        let (kind, length) = elements
+            .get(2)
+            .map_or(("jumper", None), |hint| decode_wire_hint(hint, out));
         let (Some(a), Some(b)) = (decode_ref(&elements[0], out), decode_ref(&elements[1], out))
         else {
             continue;
@@ -1079,12 +1093,17 @@ fn decode_wires(sources: &Sources, node: &Node, out: &mut Findings) -> Vec<Wire>
         wires.push(Wire {
             ends: [a, b],
             span: item.span,
+            kind,
+            length,
         });
     }
     wires
 }
 
-fn decode_wire_hint(hint: &Node, out: &mut Findings) {
+/// The wire's kind, `jumper` when the hint names none or a wrong one, and the length it gives.
+fn decode_wire_hint(hint: &Node, out: &mut Findings) -> (&'static str, Option<f64>) {
+    let mut kind = "jumper";
+    let mut length = None;
     let Some(props) = hint.props() else {
         out.push(
             Code::Wires,
@@ -1092,19 +1111,25 @@ fn decode_wire_hint(hint: &Node, out: &mut Findings) {
             format!("a wire's hint is an object, found {}", hint.what()),
             "such as { \"kind\": \"trace\" }".into(),
         );
-        return;
+        return (kind, length);
     };
     for prop in props {
         match prop.key.as_str() {
             "kind" => match prop.value.str() {
-                Some(kind) if WIRE_KINDS.contains(&kind) => {}
-                Some(kind) => out.push(
+                Some(written) if WIRE_KINDS.contains(&written) => {
+                    kind = WIRE_KINDS
+                        .iter()
+                        .find(|k| **k == written)
+                        .copied()
+                        .unwrap_or(kind);
+                }
+                Some(written) => out.push(
                     Code::Wires,
                     prop.value.span,
-                    format!("`{kind}` is not a wire kind"),
+                    format!("`{written}` is not a wire kind"),
                     format!(
                         "{}the kinds are jumper, trace and contact",
-                        did_you_mean(kind, WIRE_KINDS.iter().copied(), "")
+                        did_you_mean(written, WIRE_KINDS.iter().copied(), "")
                     ),
                 ),
                 None => out.push(
@@ -1124,17 +1149,39 @@ fn decode_wire_hint(hint: &Node, out: &mut Findings) {
                     );
                 }
             }
+            "length" => {
+                let parsed = prop
+                    .value
+                    .str()
+                    .ok_or_else(|| "a wire's length is a string".to_string())
+                    .and_then(|text| crate::units::parse(text, crate::units::Unit::Meter, 0))
+                    .and_then(|meters| {
+                        (meters > 0.0 && meters <= MAX_WIRE_M)
+                            .then_some(meters)
+                            .ok_or_else(|| "a wire's length is over 0 and at most 10 m".into())
+                    });
+                match parsed {
+                    Ok(meters) => length = Some(meters),
+                    Err(why) => out.push(
+                        Code::Wires,
+                        prop.value.span,
+                        why,
+                        "give the length with its unit, such as \"20cm\"".into(),
+                    ),
+                }
+            }
             key => out.push(
                 Code::Wires,
                 prop.key_span,
                 format!("a wire's hint has no key `{key}`"),
                 format!(
-                    "{}its keys are kind and color",
-                    did_you_mean(key, ["kind", "color"], "")
+                    "{}its keys are kind, color and length",
+                    did_you_mean(key, ["kind", "color", "length"], "")
                 ),
             ),
         }
     }
+    (kind, length)
 }
 
 /// Checks every placement, and returns the scene's plugs, mates and mounts. Only a scene plugs,
@@ -1537,6 +1584,29 @@ fn decode_holes(node: &Node) -> Holes {
     Holes {
         depth: node.get("depth").and_then(Node::number).unwrap_or(0.0),
         strips,
+        wiring: node
+            .get("wiring")
+            .filter(|wiring| wiring.get("unit").and_then(Node::str) == Some("F"))
+            .and_then(|wiring| wiring.get("value"))
+            .and_then(Node::number)
+            .filter(|farads| farads.is_finite() && *farads >= 0.0)
+            .unwrap_or(0.0),
+    }
+}
+
+/// A model's `pin_capacitance`, the farads of each chip pin that the edge check counts, is 0 or
+/// more in `F`.
+fn check_pin_capacitance(node: &Node, out: &mut Findings) {
+    let unit = node.get("unit").and_then(Node::str);
+    let value = node.get("value").and_then(Node::number);
+    if unit != Some("F") || value.is_none_or(|v| !v.is_finite() || v < 0.0) {
+        out.push(
+            Code::Syntax,
+            node.span,
+            "a model's `pin_capacitance` is the farads of each chip pin, 0 or more, in \"F\"",
+            "write \"pin_capacitance\": { \"value\": 2e-12, \"unit\": \"F\", \"source\": ... }"
+                .into(),
+        );
     }
 }
 
@@ -1551,6 +1621,18 @@ fn check_holes(holes: &Holes, node: &Node, part: &Part, out: &mut Findings) {
             "`holes` needs a `depth` above 0, how far a leg goes in, in mm",
             "write \"depth\": 8".into(),
         );
+    }
+    if let Some(wiring) = node.get("wiring") {
+        let unit = wiring.get("unit").and_then(Node::str);
+        let value = wiring.get("value").and_then(Node::number);
+        if unit != Some("F") || value.is_none_or(|v| !v.is_finite() || v < 0.0) {
+            out.push(
+                Code::Syntax,
+                wiring.span,
+                "a breadboard's `wiring` is the farads each strip adds, 0 or more, in \"F\"",
+                "write \"wiring\": { \"value\": 3.5e-12, \"unit\": \"F\", \"source\": ... }".into(),
+            );
+        }
     }
     let items = node.get("strips").and_then(Node::items).unwrap_or_default();
     let mut seen: BTreeMap<&str, usize> = BTreeMap::new();

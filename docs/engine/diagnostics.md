@@ -423,6 +423,24 @@ Refs are the pin. A level is held once it stays inside the band, within 1% of th
 
 `data` holds `volts`, the held level over the chip's ground, `low` and `high`, the guaranteed `VIL` and `VIH` there in volts, `fall` and `rise`, the typical part's switch points in volts, and `reads`, the level the typical part reads, `high`, `low`, or `unchanged` between its two switch points. Once per pin.
 
+## net.slow_edge
+
+Severity `warning`. Group `margin`. `data` holds `farads`, `limit`, `ohms`, `rule`, `seconds` and `wiring`.
+
+A logic line's slowest edge takes longer than its bus allows, as the edge check counts it outside the solver. The solver lands each edge at once, so the run reads the line, and the bench may not. It is a margin case.
+
+The edge's time comes from the resistance that drives it, from the net to its line's sources through the drive the chips hold then, and the capacitance on the net: each chip pin's capacitance from the netlist's `pin_capacitance`, or 10 pF for a chip it does not name, and the netlist's `wiring` for the net. Only the lines of a clocked bus are judged.
+
+An I2C line, the clock or data line of a chip's I2C bus, such as an SSD1306's `SCL` and `SDA` or a BMP280's `SCK` and `SDI`, or a chip pin named `SCL` and the `SDA` beside it, is held to the rise time the I2C specification allows for the mode its clock runs in (NXP UM10204, Rev. 7.0, Table 11, `tr`). That is 1000 ns in Standard-mode, up to 100 kHz, 300 ns in Fast-mode, up to 400 kHz, and 120 ns in Fast-mode Plus, up to 1 MHz. Its time is the rise from 0.3 to 0.7 of a step, 0.847 times the resistance and the capacitance, as the specification measures it. The mode is the slowest one the clock's shortest period fits, within 1%.
+
+Every other clocked line, and an I2C line whose clock runs past 1 MHz, takes 1.204 times the resistance and the capacitance to reach 0.7 of a step, against a quarter of the shortest time between edges of its clock. A clock line, such as an SPI target's `SCK`, is held to its own shortest gap, and a data line a chip clocks, such as that target's `SDI`, to its clock line's.
+
+A 1-Wire line on a chip pin `DQ`, a single-wire `DATA` line, a latch's `RCLK` or `LOAD`, and a clocked data pin such as `SDA` or `DIN` with no clock beside it on its chip, are not judged, and the run lists each one as not checked. Other lines no chip clocks, such as a parallel LCD's, are not judged either. A line counts only once a chip output on it drives a level. When the netlist has a `wiring`, the check judges only the nets it names, which the scene reader writes for each net the maker wires, so a line inside one part's design is left to that part.
+
+Refs are the net. `t_ps` is the edge or the clock edge at which the line first fails.
+
+`data` holds `seconds`, the edge's time, `limit`, the longest it may take, `rule`, what sets that limit, `quarter_gap`, `i2c_standard_mode`, `i2c_fast_mode` or `i2c_fast_mode_plus`, `ohms` and `farads`, the resistance and capacitance it comes from, and `wiring`, the farads of that capacitance the scene's wiring adds. Once per net.
+
 ## chip.link_miswired
 
 Severity `warning`. Group `build_problem`. `data` holds `sender`.
@@ -451,7 +469,7 @@ A chip's `peripheral` sent a `kind` record on `pin`, but the level it reaches `o
 
 Refs are the sender's pin, the taker's pin, then `#net.<name>`, the taker's net. `t_ps` is the end of the first record that breaks the limit. The run goes on. It warns once per net and level: the first record whose high, or whose low, breaks a taker's limit on that net warns, and later ones on that net and level do not.
 
-A record that passes `chip.link_unsupported`, and every `Duty` record, is held to the levels it implies. The engine solves the record's line twice, once with the sender's pin driving high through its output stage and once driving low, with every resistor on the line and each fixed rail at its voltage at `t_ps`. On an SPI line each LED load the pin feeds draws its current by its own junction law and series resistance. Each taker on the line should read the high above its VIH and the low at or under its VIL, both fractions of its own supply as its part gives them, and neither should pass its input rating, when the part rates one. On an SPI record's clock and data lines the high and low a taker reads are those the line reaches half a clock period after the other level, as a line of the taker's resistance to the line's sources and 25 pF settles. The engine models no pin, input or wire capacitance, so 25 pF is a bound on a logic input and a short wire to it, not a part's value. A line through 1 kohm and 2 kohm dividers at 8 MHz settles to all but a few percent, and one through 1 Mohm reaches almost nothing, so its taker warns at that level, under its VIH, and takes nothing, as a panel wired that way stays dark on the bench. A taker whose supply is under what it reads at reads nothing, so only its rating applies. What it reads at is its model's own powered state. A `ws2812` with a `min_supply` powers up at it and down only under 0.9 of it, so a pixel that powered up at 3.3 V and sagged to 2.85 V still reads with a `min_supply` of 3.0 V, and one that started at 2.85 V does not. An `sg90` follows no pulse under its own 3.0 V floor, read on each landing's supply. A model with neither reads at the `ratings.supply_min` its part gives, and with no rating at any supply over its ground.
+A record that passes `chip.link_unsupported`, and every `Duty` record, is held to the levels it implies. The engine solves the record's line twice, once with the sender's pin driving high through its output stage and once driving low, with every resistor on the line and each fixed rail at its voltage at `t_ps`. On an SPI line each LED load the pin feeds draws its current by its own junction law and series resistance. Each taker on the line should read the high above its VIH and the low at or under its VIL, both fractions of its own supply as its part gives them, and neither should pass its input rating, when the part rates one. On an SPI record's clock and data lines the high and low a taker reads are those the line reaches half a clock period after the other level, as a line of the taker's resistance to the line's sources settles into the capacitance the edge check counts on the taker's net, each chip pin's capacitance the record reaches there and the netlist's `wiring`, as [`net.slow_edge`](#netslow_edge) says. The solver itself models no pin, input or wire capacitance. A line through 1 kohm and 2 kohm dividers at 8 MHz settles most of the way, and one through 1 Mohm reaches almost nothing, so its taker warns at that level, under its VIH, and takes nothing, as a panel wired that way stays dark on the bench. A taker whose supply is under what it reads at reads nothing, so only its rating applies. What it reads at is its model's own powered state. A `ws2812` with a `min_supply` powers up at it and down only under 0.9 of it, so a pixel that powered up at 3.3 V and sagged to 2.85 V still reads with a `min_supply` of 3.0 V, and one that started at 2.85 V does not. An `sg90` follows no pulse under its own 3.0 V floor, read on each landing's supply. A model with neither reads at the `ratings.supply_min` its part gives, and with no rating at any supply over its ground.
 
 A taker that would not read a level as sent, past its VIH or VIL, does not take the record, as a real part ignores data it cannot read: a WS2812 never latches the colour and an SPI part does not take the bytes. The other takers on the line that read both levels still take it. A taker past its input rating alone still takes the record while it is powered, and an unpowered one takes nothing, as it takes nothing on the bench. A record still in flight when the run ends is held to the levels on the last landing's solution. A pulse target takes the part of a `Pulses` record sent by then, and an SPI target takes no part of an `Spi` record.
 
@@ -1076,6 +1094,7 @@ The scene reader's lint codes come last. [Groups](#groups) says what each group 
 | `chip.supply_cycling` | `build_problem` |
 | `chip.protocol` | `build_problem` |
 | `chip.input_level` | `margin` |
+| `net.slow_edge` | `margin` |
 | `chip.link_miswired` | `build_problem` |
 | `chip.link_unsupported` | `orbe_limit` |
 | `chip.link_levels` | `build_problem` |

@@ -300,3 +300,30 @@ fn open_nets_do_not_float() {
     let refused = netlist::parse(text(r#"["nowhere"]"#).as_bytes()).unwrap_err();
     assert_eq!(refused[0].code(), "netlist.unknown_net");
 }
+
+#[test]
+fn pin_capacitance_names_a_part_and_holds_farads() {
+    let with = |map: &str| {
+        format!(
+            r#"{{
+      "version": 1,
+      "seed": 1,
+      "analysis": {{ "op": {{}} }},
+      "ground": "gnd",
+      "nets": ["gnd", "a"],
+      "pin_capacitance": {map},
+      "parts": [{{ "name": "r1", "kind": "resistor", "pins": {{ "a": "a", "b": "gnd" }}, "resistance": {{ "value": 1000, "unit": "ohm" }}, "ratings": {{ "power": null }} }}]
+    }}"#
+        )
+    };
+    let netlist = netlist::parse(with(r#"{ "r1": 2e-12 }"#).as_bytes()).unwrap();
+    let (r1, _) = netlist.parts().next().unwrap();
+    assert_eq!(netlist.pin_farads(r1), Some(2e-12));
+    let netlist = netlist::parse(with("{}").as_bytes()).unwrap();
+    assert_eq!(netlist.pin_farads(r1), None);
+    for map in [r#"{ "r2": 2e-12 }"#, r#"{ "r1": -1e-12 }"#] {
+        let err = netlist::parse(with(map).as_bytes()).unwrap_err();
+        assert_eq!(err.len(), 1, "{map}: {err:?}");
+        assert_eq!(err[0].code(), "netlist.value", "{map}");
+    }
+}

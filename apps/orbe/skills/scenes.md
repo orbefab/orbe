@@ -43,7 +43,7 @@ Place every part in `layout` so `orbe lint` reports no `scene.unplaced`, `scene.
 
 `orbe render` draws a running session's 3D view into a PNG, so you can look at the layout yourself. `--view top --labels holes` names the hole each wire end goes into, and `--focus @<ref>` frames one part. `orbe sheet --pictures <folder>` adds a layout and a wiring picture to the sheet.
 
-A wire takes a colour as a third item, as `["bb.a12", "bb.W11", { "color": "#d12b2b" }]`. Use red `#d12b2b` to the + rails and black `#161616` to the - rails.
+A wire takes a colour as a third item, as `["bb.a12", "bb.W11", { "color": "#d12b2b" }]`. Use red `#d12b2b` to the + rails and black `#161616` to the - rails. Give a wire's real `length`, as `{ "length": "60cm" }`, when the maker's wire runs longer than the layout shows. The edge check counts each wire's capacitance, and holds an I2C line to the I2C spec's rise time for its speed. A jumper with no `length` counts its ends' distance in the layout times 1.5, or 10 cm times 1.5 when an end has no place. The site's wire card gives each figure.
 
 Copy a Block's layout. `nano-relay-led` bridges the rails and puts a module beside the board. `uno-button-led` puts a board beside a breadboard. `devkitc-gy-bmp280` seats a sensor next to a DevKitC-1.
 

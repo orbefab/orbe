@@ -276,11 +276,6 @@ impl Timeline {
         self.cpu.hold_spi(cs, tied);
     }
 
-    /// See [`Cpu::spi_edges`].
-    pub fn spi_edges(&mut self, on: bool) {
-        self.cpu.spi_edges(on);
-    }
-
     /// See [`Cpu::take_i2c_through`]. `through` is an oscillator cycle.
     pub fn take_i2c_through(&mut self, through: u64) -> Option<I2cStamp> {
         self.cpu.take_i2c_through(through)

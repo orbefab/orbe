@@ -357,8 +357,6 @@ pub struct Session {
     signals: Vec<Ref>,
     /// The level of each signal at `now`, in the order of `signals`.
     logic: Vec<Level>,
-    /// The active slots whose SPI master [`Session::watch_edges`] put on its edges.
-    spi_edges: Vec<usize>,
     /// Chip-signal changes on accepted steps when the session records nothing, in signal order
     /// within one time. The levels at t = 0 are not changes. A recorded session leaves this
     /// empty and reads the recorder's changes, which `logic.vcd` is written from.
@@ -418,6 +416,8 @@ pub struct Session {
     /// The digital inputs a firmware read with nothing driving them, checked on each accepted
     /// step.
     inputs: Inputs,
+    /// The edge check of each logic line, noted at each accepted step's signal changes.
+    edge_check: crate::edges::Edges,
     /// Which inputs read against their guaranteed band, for the drives and contacts last asked.
     undriven: crate::inputs::UndrivenMemo,
     /// The start of each restart's solve, learned from the restarts before it.
@@ -670,6 +670,7 @@ impl Session {
         .map_err(fail)?;
         let signals = circuit.logic_refs();
         let logic = circuit.logic_levels(&start.chips, &start.levels);
+        let edge_check = crate::edges::Edges::new(&circuit.netlist, &circuit.actives, &signals);
         let integrals = vec![0.0; columns.refs().len()];
         let mut actives = Actives::new(&circuit, cores, &start.levels);
         if rows.is_some() {
@@ -738,7 +739,7 @@ impl Session {
             solver,
             signals,
             logic,
-            spi_edges: Vec::new(),
+            edge_check,
             edges: Vec::new(),
             edges_forgotten: 0,
             integrals,
@@ -855,6 +856,7 @@ impl Session {
                 .temperatures(self.circuit.netlist.world(), None, None),
         );
         found.extend_from_slice(self.inputs.findings());
+        found.extend_from_slice(self.edge_check.findings());
         found.extend(self.actives.warnings(&self.circuit, self.accepted()));
         crate::run_folder::sort_diagnostics(&mut found);
         found
@@ -865,6 +867,7 @@ impl Session {
     pub fn near(&self) -> Vec<crate::near::Near> {
         let mut near = self.ratings.near();
         near.extend(self.inputs.near());
+        near.extend(self.edge_check.near());
         crate::near::sort(&mut near);
         near
     }
@@ -1333,36 +1336,20 @@ impl Session {
         &self.signals
     }
 
-    /// Puts each SPI master burst on the net of chip signal `signal`, an index in
-    /// [`Self::signals`], on its edges from the last accepted step on, as a wait for a level
-    /// there needs. `None` puts them back on records. A master that sends no records, or whose
-    /// `SCK` and `MOSI` are not on that net, stays as it is.
-    pub fn watch_edges(&mut self, signal: Option<usize>) {
-        let State::Running { now, .. } = &self.state else {
-            return;
-        };
-        let now = *now;
-        let want = signal
-            .and_then(|k| self.signal_net(k))
-            .map(|net| crate::mcu::atmega328p::spi_masters_on(&self.circuit.actives, net))
-            .unwrap_or_default();
-        if want == self.spi_edges {
-            return;
-        }
-        let accepted = self.accepted();
-        let (off, on): (Vec<usize>, Vec<usize>) = (
-            (self.spi_edges.iter().copied())
-                .filter(|k| !want.contains(k))
-                .collect(),
-            want.iter()
-                .copied()
-                .filter(|k| !self.spi_edges.contains(k))
-                .collect(),
-        );
-        self.actives.spi_edges(&self.circuit, accepted, &off, false);
-        self.actives.spi_edges(&self.circuit, accepted, &on, true);
-        self.spi_edges = want;
-        let _ = self.resettle(now);
+    /// What the run simplifies, so it can say what it did not check, as
+    /// [`crate::coverage`] lists it.
+    pub fn coverage(&self) -> Vec<crate::coverage::Covered> {
+        crate::coverage::of(&self.circuit)
+    }
+
+    /// Whether chip signal `signal`, an index in [`Self::signals`], is on the `SCK` or `MOSI`
+    /// line of an SPI bus that runs as records, whose pins hold their level through each byte.
+    /// The bus's mode is fixed when the run is built, so a wait for a level there has no edges
+    /// to see.
+    pub fn runs_as_records(&self, signal: usize) -> bool {
+        self.signal_net(signal).is_some_and(|net| {
+            !crate::mcu::atmega328p::spi_masters_on(&self.circuit.actives, net).is_empty()
+        })
     }
 
     /// The net of chip signal `signal`, the part's pin of that name.
@@ -1512,6 +1499,7 @@ impl Session {
                 .temperatures(self.circuit.netlist.world(), None, None),
         );
         diagnostics.extend_from_slice(self.inputs.findings());
+        diagnostics.extend_from_slice(self.edge_check.findings());
         diagnostics.extend(self.actives.warnings(&self.circuit, at));
         let (mut observations, mut trace) =
             record.finish(&self.circuit.netlist, at, &row, diagnostics);
@@ -2067,6 +2055,20 @@ impl Session {
         let recorded = next.levels.with_flips(&before, &levels);
         let logic = circuit.logic_levels(&next.chips, &recorded);
         debug_assert_eq!(logic.len(), self.logic.len());
+        let changed: Vec<usize> = (self.logic.iter().zip(&logic).enumerate())
+            .filter(|(_, (was, is))| was != is)
+            .map(|(signal, _)| signal)
+            .collect();
+        if !changed.is_empty() {
+            self.edge_check.changed(
+                at,
+                &changed,
+                &circuit.netlist,
+                &circuit.actives,
+                self.actives.cores(),
+                &next.iterate.solution,
+            );
+        }
         if self.record.is_none() {
             for (signal, (&was, &is)) in self.logic.iter().zip(&logic).enumerate() {
                 if was != is {

@@ -1332,12 +1332,6 @@ impl Cpu {
         self.bus.set_spi_hold(hold);
     }
 
-    /// Whether the host needs the edges of every SPI master byte from the next one on, as one
-    /// that waits for a level on `SCK` or `MOSI` does. Ignored while nothing is armed.
-    pub fn spi_edges(&mut self, on: bool) {
-        self.bus.set_spi_edges(on);
-    }
-
     /// The oldest master byte the SPI module shifted with its pins held that the host has not
     /// taken, at its `SPIF`.
     pub(crate) fn take_held_spi(&mut self) -> Option<HeldByte> {

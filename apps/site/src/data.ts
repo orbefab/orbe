@@ -12,7 +12,7 @@ function found<T>(value: T | null): T {
 }
 
 export const getHome = createServerFn({ method: "GET" }).handler(() => server.home());
-export const getParts = createServerFn({ method: "GET" }).handler(() => server.parts());
+export const getParts = createServerFn({ method: "GET" }).handler(() => ({ parts: server.parts(), wires: server.wires() }));
 export const getBlocks = createServerFn({ method: "GET" }).handler(() => server.blockCards());
 
 export const getPart = createServerFn({ method: "GET" })

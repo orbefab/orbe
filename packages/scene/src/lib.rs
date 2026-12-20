@@ -36,6 +36,7 @@ mod source;
 mod summary;
 mod syntax;
 mod units;
+mod wiring;
 
 use std::path::Path;
 
@@ -77,6 +78,7 @@ pub use sheet::{
     Supply, sheet,
 };
 pub use syntax::read_value;
+pub use wiring::{WIRE_ALLOWANCES, WireAllowance, wire_allowance};
 /// The SI value of `text` in `unit`, using the grammar a scene param uses: `220`, `10k`,
 /// `10kohm`, `4.7 kΩ`, `3.3V`. `unit` is the part file's unit, such as `V`, `ohm` or `1`.
 /// A non-zero number an f64 cannot hold, such as `1e-400` or `1e400`, is an error.

@@ -63,6 +63,10 @@ Values are SI numbers. `unit` must already be the field's unit. Integer values a
 
 `open` is optional. It lists nets a part's design leaves open, such as a board's unused `AREF`, and `net.floating` leaves each of them out. A name absent from `nets` is `netlist.unknown_net`. The scene reader writes it from each part's `open` pins.
 
+`wiring` is optional. It maps net names to the farads the scene's wiring adds to each net, `{"sda": 3.65e-11}`, which only the edge check reads and never the solver, as [diagnostics.md](diagnostics.md#netslow_edge) says. The scene reader writes it for each net that joins two of the scene's own parts, a breadboard aside, from each wire on the net by its kind and the length it gives, or else the distance between its ends in the layout, each end a hole or the nearest lead tip of a part the layout places, as the viewer draws the wire, and each breadboard strip the net reaches by the board's `holes.wiring`, so a net the maker wires with no allowance, such as a header in a socket, is there with 0. With `wiring` the edge check judges only the nets it names, so a line inside one part's design is that part's to get right. Without it the check judges every net, with no wiring. A name absent from `nets` is `netlist.unknown_net`, and a value that is negative or not finite is `netlist.value`.
+
+`pin_capacitance` is optional. It maps part names to the farads each chip pin of that part adds to a line, `{"u1": 2e-12}`, which only the edge check reads and never the solver. The scene reader writes it from each part's `model.pin_capacitance`, which it takes out of the part, so no kind reads it. A chip it leaves out counts 10 pF. A name that is no part, or a value that is negative or not finite, is `netlist.value`.
+
 The engine stores ground first and sorts the other nets by name. It sorts parts by name. Reordering `nets` or `parts` in the JSON does not change observations or diagnostics.
 
 ### Typical switch points

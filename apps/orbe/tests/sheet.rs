@@ -643,3 +643,47 @@ fn the_unbuilt_firmware_note_goes_only_with_the_bench() {
     let run = orbe_with(&block, &["sheet"], None);
     assert!(run.stdout.contains(note), "{}", run.stdout);
 }
+
+/// The bench lists what a run of the scene simplifies from the scene itself, before any test,
+/// so the line `open` prints names a command that lists them.
+#[test]
+fn the_bench_lists_what_a_run_simplifies_before_any_test() {
+    let run = orbe(&["sheet", &scene("nano-lcd-st7789"), "--only", "bench"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout
+            .contains("A run of this scene simplifies these, so orbe does not check them:\n\n- lcd.display takes SPI as whole records"),
+        "{}",
+        run.stdout
+    );
+    let data = data("nano-lcd-st7789", &["--only", "bench"]);
+    assert_eq!(
+        data["bench"]["not_checked"].as_array().map(Vec::len),
+        Some(2),
+        "{data}"
+    );
+}
+
+/// `orbe test` in a folder with no `orbe.jsonc` writes no test record, and the sheet still lists
+/// as many things as the test counted.
+#[test]
+fn the_bench_lists_what_a_test_counted_in_a_folder_without_a_project() {
+    let dir = tempfile::tempdir().unwrap();
+    common::link_parts(dir.path());
+    let block = dir.path().join("blocks/st7789");
+    common::copy_dir(&common::repo().join("blocks/nano-lcd-st7789"), &block);
+    let run = orbe_with(&block, &["test"], None);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout
+            .contains("2 things not checked in this scene; `orbe sheet --only bench` lists them"),
+        "{}",
+        run.stdout
+    );
+    let data = data_in(dir.path(), "st7789", &["--only", "bench"]);
+    assert_eq!(
+        data["bench"]["not_checked"].as_array().map(Vec::len),
+        Some(2),
+        "{data}"
+    );
+}

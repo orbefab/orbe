@@ -284,6 +284,7 @@ impl Open {
                     expected: condition.to_string(),
                     actual,
                     near: None,
+                    notes: Vec::new(),
                 })
             }
         };
@@ -426,9 +427,18 @@ impl Open {
             Bound::Level { signal, want, .. } => Some((*signal, *want)),
             _ => None,
         });
-        // A wait for a level on an SPI bus that sends records needs that bus's edges.
-        if let Some((signal, _)) = pin {
-            self.engine.watch_edges(Some(signal));
+        // A bus that runs as records holds its pins through each byte, and its mode is fixed
+        // for the run, so a wait for a level on it would never see the byte's edges.
+        if let Some((_, _, Bound::Level { pin, signal, .. })) = until.as_ref()
+            && self.engine.runs_as_records(*signal)
+        {
+            return Err(fail(Error::new(
+                Code::NoReading,
+                format!(
+                    "`{pin}` carries an SPI bus that runs as records, so its clock and data edges are not simulated"
+                ),
+                "wait for what the bus does instead, such as a screen's pixels or a serial line, or step for a time",
+            )));
         }
         let from = self.engine.now().as_ps();
         let end = match step {
@@ -454,9 +464,6 @@ impl Open {
         let probe = match read_probe(&self.engine, &self.refs) {
             Ok(probe) => probe,
             Err(error) => {
-                if pin.is_some() {
-                    self.engine.watch_edges(None);
-                }
                 return Err(fail(error));
             }
         };
@@ -570,9 +577,6 @@ impl Open {
             }
         }
         self.seen = seen;
-        if pin.is_some() {
-            self.engine.watch_edges(None);
-        }
         let ended = match fault {
             Some(error) => Err(error),
             None => self.step_end(

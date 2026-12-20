@@ -15,6 +15,7 @@ const SPMCSR: u16 = 0x0057;
 const WDTCSR: u16 = 0x0060;
 const CLKPR: u16 = 0x0061;
 const OSCCAL: u16 = 0x0066;
+const SPDR: u16 = 0x004E;
 const ADCSRB: u16 = 0x007B;
 const ADMUX: u16 = 0x007C;
 const ASSR: u16 = 0x00B6;
@@ -49,6 +50,7 @@ fn watched(addr: u16) -> bool {
                 | WDTCSR
                 | CLKPR
                 | OSCCAL
+                | SPDR
                 | ADCSRB
                 | ADMUX
                 | ASSR
@@ -267,6 +269,21 @@ impl Bus {
                     .find(|&(bit, _)| value & bit != 0);
                 if let Some((_, name)) = used {
                     self.refuse(setting("AC", name), cycle, pc);
+                }
+            }
+            SPDR => {
+                // §19.5. The store starts a byte. On a bus the host armed to run as records,
+                // a byte that cannot be one has no model, since the bus's mode is fixed for
+                // the run.
+                if let Some(what) = self.spi().and_then(|spi| spi.unheld(&self.mux)) {
+                    self.refuse(
+                        Refused::Unsimulated {
+                            peripheral: "SPI",
+                            what,
+                        },
+                        cycle,
+                        pc,
+                    );
                 }
             }
             ADCSRB => {

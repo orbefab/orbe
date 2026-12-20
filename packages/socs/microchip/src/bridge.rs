@@ -191,12 +191,6 @@ impl Bridge {
         self.timeline.hold_spi(&pins, tied);
     }
 
-    /// Puts every SPI master byte from the next one on its edges while `on`, as for a host that
-    /// waits for a level on `SCK` or `MOSI`.
-    pub fn spi_edges(&mut self, on: bool) {
-        self.timeline.spi_edges(on);
-    }
-
     /// The outputs of the SPI master's `SCK`, `MOSI` and `MISO`.
     pub fn spi_outputs() -> [usize; 3] {
         [port_index(SCK), port_index(MOSI), port_index(MISO)]

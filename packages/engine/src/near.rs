@@ -52,6 +52,12 @@ pub enum Limit {
     LogicHigh,
     /// A logic input's guaranteed `VIL`, from below, `chip.input_level`.
     LogicLow,
+    /// A quarter of the shortest gap of a line's clock, which the line's edge passes but would
+    /// not with twice its wiring, `net.slow_edge`.
+    Edge,
+    /// The I2C specification's rise time for the mode a line's clock runs in, which the line's
+    /// rise passes but would not with twice its wiring, `net.slow_edge`.
+    I2cRise,
 }
 
 impl Limit {
@@ -63,6 +69,7 @@ impl Limit {
             Limit::VoltageHigh | Limit::OperatingHigh | Limit::VoltageLow => "rating.voltage",
             Limit::SupplyMin => "rating.supply_low",
             Limit::LogicHigh | Limit::LogicLow => "chip.input_level",
+            Limit::Edge | Limit::I2cRise => "net.slow_edge",
         }
     }
 
@@ -71,6 +78,7 @@ impl Limit {
         match self {
             Limit::Current => "A",
             Limit::Power => "W",
+            Limit::Edge | Limit::I2cRise => "s",
             _ => "V",
         }
     }
@@ -84,6 +92,8 @@ impl Limit {
                 | Limit::VoltageHigh
                 | Limit::OperatingHigh
                 | Limit::LogicLow
+                | Limit::Edge
+                | Limit::I2cRise
         )
     }
 }
@@ -98,7 +108,8 @@ pub struct Near {
     pub reading: f64,
     /// The limit's value there, in its unit.
     pub value: f64,
-    /// The margin to the limit as a share of its scale, from 0 to [`NEAR_SHARE`].
+    /// The margin to the limit as a share of its scale, from 0 to [`NEAR_SHARE`]. An edge's is
+    /// the share of its limit it has left, which may be more.
     pub share: f64,
     /// When the held span the reading came closest in began.
     pub at: Time,
@@ -107,6 +118,27 @@ pub struct Near {
 impl Near {
     /// One line, such as `#u1.pin.VCC held 4.75 V, 5.5% over its 4.5 V minimum`.
     pub fn message_in(&self, namer: &dyn Fn(&Ref) -> String) -> String {
+        if self.limit == Limit::Edge {
+            return format!(
+                "{} has its slowest edge take {} ns of the {} ns a quarter of its clock's shortest gap allows, so twice its wiring would take it past",
+                namer(&self.subject),
+                significant(self.reading * 1e9),
+                significant(self.value * 1e9),
+            );
+        }
+        if self.limit == Limit::I2cRise {
+            let rule = crate::edges::I2cMode::of_rise(self.value).map_or(
+                crate::edges::EdgeRule::QuarterGap,
+                crate::edges::EdgeRule::I2c,
+            );
+            return format!(
+                "{} has its slowest edge rise from 0.3 to 0.7 of a step in {} ns of the {} ns {}, so twice its wiring would take it past",
+                namer(&self.subject),
+                significant(self.reading * 1e9),
+                significant(self.value * 1e9),
+                rule.allows(),
+            );
+        }
         let unit = self.limit.unit();
         let side = match self.limit {
             Limit::Current | Limit::Power => "under its rated",
@@ -116,6 +148,7 @@ impl Near {
             Limit::SupplyMin => "over its minimum of",
             Limit::LogicHigh => "over its guaranteed high of",
             Limit::LogicLow => "under its guaranteed low of",
+            Limit::Edge | Limit::I2cRise => "under its limit of",
         };
         format!(
             "{} held {} {unit}, within {}% of the limit, {side} {} {unit}",

@@ -25,6 +25,9 @@ pub struct Seen {
     /// Each held reading that came close to a part's limit.
     #[serde(default)]
     pub near: Vec<crate::reply::NearRead>,
+    /// What the run simplified, one sentence each.
+    #[serde(default)]
+    pub not_checked: Vec<String>,
 }
 
 /// One `accept` entry of the scene or of a part in it.

@@ -120,6 +120,8 @@ struct Open {
     signals: BTreeMap<String, usize>,
     /// The pin each logic signal is named by in `step`'s changes.
     signal_pins: Vec<String>,
+    /// What the run simplifies, each with the engine refs whose readings it affects.
+    not_checked: Vec<NotChecked>,
     /// The board pins on the net of each pin of an engine part inside a board, such as
     /// `nano.D9` for `#nano__mcu.pin.PB1`.
     pin_names: BTreeMap<String, String>,
@@ -347,6 +349,7 @@ impl Live {
             inputs: open.inputs(),
             outputs: open.outputs(),
             near: open.near(),
+            not_checked: open.not_checked.iter().map(|n| n.message.clone()).collect(),
         })
     }
 
@@ -466,6 +469,7 @@ impl Live {
             nets: netlist.nets.len(),
             diagnostics: open.diagnostics(&read_probe(&open.engine, &open.refs).map_err(fail)?),
             made_up: netlist.made_up,
+            not_checked: open.not_checked.iter().map(|n| n.message.clone()).collect(),
         };
         self.open = Some(open);
         Ok(data)
@@ -813,6 +817,7 @@ impl Open {
             reports,
             signals,
             signal_pins,
+            not_checked: Vec::new(),
             pin_names,
             edges,
             listed: edges,
@@ -827,6 +832,7 @@ impl Open {
             glass: frame::Drawn::default(),
             judged: Vec::new(),
         };
+        open.not_checked = open.simplified();
         open.fingers = open
             .refs
             .parts
@@ -858,6 +864,12 @@ impl Open {
             .parts
             .get(&self.refs.parts[top].ty)
             .is_some_and(|data| !data.strips.is_empty())
+    }
+
+    /// What the run simplifies where the maker's wiring reaches it, as the engine's coverage
+    /// list keeps it.
+    fn simplified(&self) -> Vec<NotChecked> {
+        not_checked_of(&self.engine.coverage(), &self.pin_names)
     }
 
     /// The nets that join two or more of the scene's own parts, a board with holes aside.
@@ -1014,8 +1026,11 @@ impl Open {
         }
         // A part's accept of its own design names no fix the maker can make.
         let by_design = diagnostic.accepted().is_some_and(|by| by["by"] == "part");
-        if !by_design && let Some(margin) = crate::reply::margin_json(d.code(), self.card_margin(d))
-        {
+        let margin = crate::reply::margin_json(d.code(), self.card_margin(d)).or_else(|| match d {
+            EngineDiagnostic::NetSlowEdge(edge) => Some(crate::reply::slow_edge_margin(edge)),
+            _ => None,
+        });
+        if !by_design && let Some(margin) = margin {
             diagnostic.json["margin"] = margin;
         }
         if radio_without_network(&self.refs, d)
@@ -1637,7 +1652,9 @@ impl Open {
     }
 
     fn get(&self, r: &Ref) -> Result<Got, Error> {
-        let (target, value) = match self.resolve(r)? {
+        let resolved = self.resolve(r)?;
+        let notes = self.notes_on(&resolved);
+        let (target, value) = match resolved {
             Target::Pin { path, pin, net } => {
                 let value = self.pin(&path, &pin, net.as_deref())?;
                 (format!("{path}.{pin}"), value)
@@ -1772,6 +1789,7 @@ impl Open {
                     return Ok(Got {
                         target: path.clone(),
                         value: Reading::Shown(self.shown_digit(&path)?),
+                        notes,
                     });
                 }
                 let value = self.part(&path)?.ok_or_else(|| {
@@ -1800,7 +1818,39 @@ impl Open {
                 (path, value)
             }
         };
-        Ok(Got { target, value })
+        Ok(Got {
+            target,
+            value,
+            notes,
+        })
+    }
+
+    /// The note of each simplification that affects a reading of `target`: one that names its
+    /// pin's net, or one of its part's engine parts for a reading of the part.
+    fn notes_on(&self, target: &Target) -> Vec<String> {
+        let parts = |path: &str| -> Vec<String> {
+            (self.refs.parts.get(path).into_iter())
+                .flat_map(|part| &part.engine)
+                .filter_map(|engine| Name::new(&engine.name).ok())
+                .map(|name| EngineRef::Part(name).to_string())
+                .collect()
+        };
+        let read: Vec<String> = match target {
+            Target::Pin { net: Some(net), .. } => (Name::new(net).ok())
+                .map(|name| EngineRef::Net(name).to_string())
+                .into_iter()
+                .collect(),
+            Target::Quantity { engine, .. } => (Name::new(engine).ok())
+                .map(|name| EngineRef::Part(name).to_string())
+                .into_iter()
+                .collect(),
+            Target::Part(path) | Target::Brightness { path } => parts(path),
+            _ => Vec::new(),
+        };
+        (self.not_checked.iter())
+            .filter(|n| read.iter().any(|r| n.affects.contains(r)))
+            .map(|n| n.message.clone())
+            .collect()
     }
 
     /// A column the engine probes, or why the ref has none, such as `i` on a chip.
@@ -2181,9 +2231,10 @@ impl Open {
     fn snapshot(&self) -> Result<Data, Error> {
         let wired = self.wired_nets();
         let mut parts = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
         for top in &self.refs.top {
             let part = &self.refs.parts[top];
-            let pins = part
+            let pins: Vec<(String, Reading)> = part
                 .pins
                 .iter()
                 .filter(|_| part.engine.is_empty() && !self.holed(top))
@@ -2192,10 +2243,28 @@ impl Open {
                     Some((pin.clone(), self.pin(top, pin, Some(net)).ok()?))
                 })
                 .collect();
+            let value = self.part(top)?;
+            // The notes of what it shows: its own reading, and each pin it lists.
+            let mut read = Vec::new();
+            if value.is_some() {
+                read.push(Target::Part(top.clone()));
+            }
+            read.extend(pins.iter().map(|(pin, _)| Target::Pin {
+                path: top.clone(),
+                pin: pin.clone(),
+                net: part.pins.get(pin).cloned().flatten(),
+            }));
+            for target in &read {
+                for note in self.notes_on(target) {
+                    if !notes.contains(&note) {
+                        notes.push(note);
+                    }
+                }
+            }
             parts.push(PartState {
                 name: top.clone(),
                 ty: part.ty.clone(),
-                value: self.part(top)?,
+                value,
                 pins,
             });
         }
@@ -2207,6 +2276,7 @@ impl Open {
             serial,
             serial_held: self.serial.held(),
             diagnostics: self.diagnostics(&read_probe(&self.engine, &self.refs)?),
+            notes,
         }))
     }
 }
@@ -2268,6 +2338,43 @@ fn read_warnings(netlist: &orbe_scene::Netlist) -> Vec<Diagnostic> {
             }
         })
         .collect()
+}
+
+/// Each thing a run of `netlist` simplifies where the maker's wiring reaches it, one sentence
+/// each in scene names, as `open` counts them and a reading's note gives them. It needs no
+/// session, so the build sheet lists them before any test. Empty when the engine refuses the
+/// netlist, such as when the firmware is not built.
+pub fn not_checked(netlist: &orbe_scene::Netlist) -> Vec<String> {
+    let Ok(engine) = orbe_engine::netlist::parse_with(netlist.json.as_bytes(), &netlist.blobs)
+    else {
+        return Vec::new();
+    };
+    let coverage = orbe_engine::coverage::coverage(&engine);
+    let names = pin_names(&netlist.refs);
+    (not_checked_of(&coverage, &names).into_iter())
+        .map(|n| n.message)
+        .collect()
+}
+
+/// `coverage` as the session says it, with refs named by `names`.
+fn not_checked_of(
+    coverage: &[orbe_engine::coverage::Covered],
+    names: &BTreeMap<String, String>,
+) -> Vec<NotChecked> {
+    (coverage.iter())
+        .map(|covered| NotChecked {
+            message: covered.message_in(&|r| scene_name(names, r)),
+            affects: covered.refs().map(ToString::to_string).collect(),
+        })
+        .collect()
+}
+
+/// One thing the run simplifies, as the session says it.
+struct NotChecked {
+    /// What it simplifies, in scene names.
+    message: String,
+    /// The engine refs, as text, whose readings it affects: nets and parts.
+    affects: BTreeSet<String>,
 }
 
 fn scene_name(names: &BTreeMap<String, String>, r: &EngineRef) -> String {

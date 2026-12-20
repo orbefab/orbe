@@ -1099,11 +1099,24 @@ impl Open {
         } else {
             None
         };
+        // A failed check names what the run simplified on its reading. A passing one needs no
+        // note.
+        let notes = match condition {
+            _ if passed => Vec::new(),
+            Condition::State(r, _)
+            | Condition::Compare(r, ..)
+            | Condition::Color(r, _)
+            | Condition::Digit(r, _) => (self.resolve(r).ok())
+                .map(|target| self.notes_on(&target))
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
         let check = Check {
             passed,
             expected: condition.to_string(),
             actual,
             near,
+            notes,
         };
         if passed {
             return Ok(Data::Checked(check));
