@@ -57,7 +57,9 @@
 # with the lowest ruler score that timed it, unscaled, the speed that runner measured. Both are
 # written to four significant digits. It keeps the comment lines at the top of FLOORS but the
 # `# From a table of` lines, and writes one such line for each table, with its CPU and ruler
-# score. It exits 1, printing nothing, when a Block with a floor there has no speed in any table.
+# score. It exits 1, printing nothing, when a Block with a floor there has no speed in any table,
+# or none in the table with the lowest ruler score, as its card speed would then be a faster
+# runner's.
 #
 # ORBE is the orbe binary to time. When it is unset, the script builds release orbe. Timing on a
 # shared machine needs it alone, so run it locally through `scripts/queue.sh --quiet`.
@@ -181,6 +183,7 @@ if [[ $mode == floors ]]; then
     END {
       ref = ruler[1] + 0
       for (i = 2; i <= t; i++) if (ruler[i] + 0 < ref) ref = ruler[i] + 0
+      for (first = 1; ruler[first] + 0 != ref; first++) {}
       for (b in seen) {
         low = high = card = slowest = ""
         for (i = 1; i <= t; i++) {
@@ -195,8 +198,10 @@ if [[ $mode == floors ]]; then
           if (slowest == "" || ruler[i] + 0 < slowest) { slowest = ruler[i] + 0; card = mid }
         }
         printf "%s %s %s\n", b, sig(low < high * spread ? high * spread : low), sig(card)
+        if (!n[first SUBSEP b]) printf "untimed %s\n", b
       }
       printf "ruler %.3f\n", ref
+      printf "first %d\n", first
     }' "${tables[@]}")
   lost=()
   for id in "${!floor[@]}"; do
@@ -206,13 +211,24 @@ if [[ $mode == floors ]]; then
     echo "block-timing: no table has a speed for $(printf '%s\n' "${lost[@]}" | sort | paste -sd' ' -), which has a floor in $floors" >&2
     exit 1
   fi
+  # A card speed is the slowest runner's own, so a Block with a floor that its table lacks stops
+  # it, rather than take a faster runner's.
+  slowest=${tables[$(awk '$1 == "first" { print $2 - 1 }' <<<"$set_floors")]}
+  untimed=()
+  while read -r _ id; do
+    [[ -z ${floor[$id]+x} ]] || untimed+=("$id")
+  done < <(grep '^untimed ' <<<"$set_floors" || true)
+  if ((${#untimed[@]})); then
+    echo "block-timing: $slowest, the table with the lowest ruler score, has no speed for $(printf '%s\n' "${untimed[@]}" | sort | paste -sd' ' -), which has a floor in $floors. Time it again on that runner, so its card speed is that runner's." >&2
+    exit 1
+  fi
   awk '/^# From a table of / { next } /^#/ { print; next } { exit }' "$floors"
   for table in "${tables[@]}"; do
     awk '/^# cpu / { sub(/^# cpu /, ""); cpu = $0 } /^# ruler / { score = $4 }
       END { printf "# From a table of %s, ruler %s.\n", cpu == "" ? "an unnamed CPU" : cpu, score }' "$table"
   done
   echo "ruler $RULER_VERSION $(awk '$1 == "ruler" { print $2 }' <<<"$set_floors")"
-  grep -v '^ruler ' <<<"$set_floors" | sort
+  grep -Ev '^(ruler|untimed|first) ' <<<"$set_floors" | sort
   exit 0
 fi
 
