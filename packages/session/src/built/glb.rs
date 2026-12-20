@@ -488,9 +488,22 @@ fn tree(json: &Value, bin: &[u8]) -> Result<Model, String> {
 }
 
 /// The most values a model's drawn meshes may hold, its positions, normals and indices counted
-/// each time one is read, so a small GLB whose accessors share a long run of data cannot grow
-/// the reader without bound. The catalog's largest model holds about 110,000.
+/// each time one is read and again for each further node that draws the mesh, as a drawing
+/// copies the mesh for each node. So a small GLB whose accessors share a long run of data, or
+/// whose nodes share a mesh, cannot grow the reader or a drawing without bound. The catalog's
+/// largest model, breadboard-830, draws 213,204.
 const MOST_VALUES: usize = 10_000_000;
+
+/// Adds `values` to `read`, or says the model holds too many.
+fn add_values(read: &mut usize, values: usize) -> Result<(), String> {
+    *read = read.saturating_add(values);
+    if *read > MOST_VALUES {
+        return Err(format!(
+            "the GLB's drawn meshes hold over {MOST_VALUES} values"
+        ));
+    }
+    Ok(())
+}
 
 /// One primitive of a mesh, as a drawing reads it.
 #[derive(Clone, Debug)]
@@ -513,7 +526,8 @@ pub(crate) struct Geometry {
 }
 
 /// Reads `bytes` as [`read`] does, and then the geometry of each mesh the model's nodes draw,
-/// or says why it cannot. A mesh no node draws is not read.
+/// or says why it cannot. A mesh no node draws is not read, and a mesh several nodes draw is
+/// read once and counted for each.
 pub(crate) fn read_geometry(url: &str, bytes: &[u8]) -> Result<Geometry, String> {
     geometry(bytes).map_err(|why| format!("{url}: {why}"))
 }
@@ -522,10 +536,15 @@ fn geometry(bytes: &[u8]) -> Result<Geometry, String> {
     let (json, bin) = chunks(bytes)?;
     let model = tree(&json, bin)?;
     let mut read = 0;
-    let mut primitives = std::collections::BTreeMap::new();
+    let mut primitives: std::collections::BTreeMap<_, Primitive> =
+        std::collections::BTreeMap::new();
     for node in &model.nodes {
         for &(mesh, k) in &node.primitives {
-            if primitives.contains_key(&(mesh, k)) {
+            if let Some(drawn) = primitives.get(&(mesh, k)) {
+                add_values(
+                    &mut read,
+                    3 * (drawn.positions.len() + drawn.normals.len()) + drawn.indices.len(),
+                )?;
                 continue;
             }
             let primitive = &json["meshes"][mesh]["primitives"][k];
@@ -670,12 +689,7 @@ fn run<'b>(
             .ok_or(VALUES_PAST_DATA)?;
         bin.get(start..end).ok_or(VALUES_PAST_DATA)?
     };
-    *read = read.saturating_add(count.saturating_mul(comps));
-    if *read > MOST_VALUES {
-        return Err(format!(
-            "the GLB's drawn meshes hold over {MOST_VALUES} values"
-        ));
-    }
+    add_values(read, count.saturating_mul(comps))?;
     Ok(Run {
         bytes,
         count,
