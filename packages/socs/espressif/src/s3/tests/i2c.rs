@@ -97,7 +97,7 @@ fn end_cmd() -> u32 {
 fn poke(chip: &mut Esp32s3, offset: u32, value: u32) {
     let soc = &mut chip.soc;
     soc.i2c[0]
-        .write(Tick(0), offset, value, &mut soc.gpio)
+        .write(Tick(0), offset, value, &mut soc.gpio, None)
         .unwrap();
 }
 
@@ -1111,7 +1111,7 @@ fn a_refused_trans_start_writes_nothing() {
         prepare(&mut chip);
         let before = chip.soc.i2c[0].clone();
         let soc = &mut chip.soc;
-        let refused = soc.i2c[0].write(Tick(0), CTR, value, &mut soc.gpio);
+        let refused = soc.i2c[0].write(Tick(0), CTR, value, &mut soc.gpio, None);
         assert_eq!(refused, Err(setting));
         assert!(chip.soc.i2c[0] == before, "{setting} wrote to I2C0");
     };
@@ -1909,7 +1909,7 @@ fn a_strobe_during_an_acked_stop_or_non_nack_stop_is_refused_as_busy_write() {
         };
         let soc = &mut chip.soc;
         assert_eq!(
-            soc.i2c[0].write(stop_rise, CTR, strobe, &mut soc.gpio),
+            soc.i2c[0].write(stop_rise, CTR, strobe, &mut soc.gpio, None),
             Err("busy_write"),
             "direct store at stop SCL rise, strobe={strobe:#x}"
         );
@@ -2009,7 +2009,7 @@ const SIG1_SDA: u32 = 92;
 fn poke_port(chip: &mut Esp32s3, port: usize, offset: u32, value: u32) {
     let soc = &mut chip.soc;
     soc.i2c[port]
-        .write(Tick(0), offset, value, &mut soc.gpio)
+        .write(Tick(0), offset, value, &mut soc.gpio, None)
         .unwrap();
 }
 
@@ -2326,4 +2326,25 @@ fn i2c0_and_i2c1_run_concurrently_on_separate_pads() {
         let mut split = make();
         assert_eq!(play_both(&mut split, step), whole, "steps of {step} ticks");
     }
+}
+
+/// An armed pair runs as records only while the GPIO matrix routes the port's `SCL` and `SDA`
+/// out on its pads. A sketch that drives the pad as a plain GPIO output moves it as ever.
+#[test]
+fn an_armed_pair_is_driven_only_while_both_signals_are_routed_to_it() {
+    let hold = orbe_mcu::I2cHold {
+        min_low_ps: 300_001,
+        target_hold_ps: 300_000,
+    };
+    let mut chip = go(CTR as u8).chip_on(&[SCL_PAD, SDA_PAD]);
+    chip.hold_i2c(vec![(SCL_PAD, SDA_PAD)], hold);
+    assert_eq!(chip.i2c_driven(), []);
+    arm(&mut chip);
+    assert_eq!(chip.i2c_driven(), [(SCL_PAD, SDA_PAD)]);
+    // 256 is `SIG_GPIO_OUT_IDX`, which makes the pad a plain GPIO output.
+    chip.soc
+        .gpio
+        .write(0x554 + 4 * u32::from(SDA_PAD), 256)
+        .unwrap();
+    assert_eq!(chip.i2c_driven(), []);
 }

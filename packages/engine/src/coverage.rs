@@ -15,10 +15,12 @@
 //! maker wires. A board's own simplification that no wiring reaches, such as the records to its
 //! own LED, is the board's design, which its card lists.
 
+use crate::active::Core;
 use crate::active::route::{NetLines, led_loads};
 use crate::edges::Edges;
+use crate::mcu::Mcu;
 use crate::name::Ref;
-use crate::netlist::{Model, NetId, Netlist, PartId};
+use crate::netlist::{NetId, Netlist, PartId};
 use crate::newton::Circuit;
 
 /// What a netlist runs simplified.
@@ -29,6 +31,9 @@ pub enum Covering {
     SpiRecords,
     /// A part takes its pulse train as whole records.
     PulseRecords,
+    /// A microcontroller runs its I2C bus as whole records while its I2C hardware drives the
+    /// pins. The edge check still judges each line from the edges the records carry.
+    I2cRecords,
     /// An ATmega328P sends SPI as records past parts that do not read the bus.
     IdleLoads,
     /// A chip pin's line follows no bus clock, such as a 1-Wire line or a latch, so the edge check
@@ -60,6 +65,9 @@ impl Covered {
             ),
             Covering::PulseRecords => format!(
                 "{part} takes its pulse train as whole records, so the run solves no edge on its data line"
+            ),
+            Covering::I2cRecords => format!(
+                "{part} runs I2C as whole records while its I2C hardware drives SCL and SDA, so the run solves no edge on those lines and checks each edge's rise from the records"
             ),
             Covering::IdleLoads => {
                 let loads: Vec<String> = self.loads.iter().map(namer).collect();
@@ -151,8 +159,13 @@ pub(crate) fn of(circuit: &Circuit) -> Vec<Covered> {
             records.extend(&nets);
             push(Covering::PulseRecords, name.clone(), Vec::new(), nets);
         }
-        let avr = matches!(model, Model::Chip(crate::netlist::Chip::Atmega328p(_)));
-        if avr && chip.sends {
+        for lines in crate::mcu::i2c_records::armed_lines(chip) {
+            let nets = on_lines(&lines);
+            records.extend(&nets);
+            push(Covering::I2cRecords, name.clone(), Vec::new(), nets);
+        }
+        let spi = matches!(&chip.core, Core::Mcu(Mcu::Atmega328p(host)) if host.mcu.holds_spi());
+        if spi {
             let [sck, mosi, _] = orbe_microchip::Bridge::spi_outputs();
             let pins = [chip.outputs[sck].pin, chip.outputs[mosi].pin];
             let loads: Vec<Ref> = led_loads(netlist)

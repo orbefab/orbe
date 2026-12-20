@@ -12,7 +12,7 @@ use orbe_model::air::{Ack, AirFrame, Channel, Signal};
 use orbe_model::{Drive, Quantity, Readings, Stop, Time};
 
 pub use fault::{Fault, FlashRefusal, Note, Pc, ResetReason, Setting, Unsupported};
-pub use sent::{Sent, SentKind, SpiPins};
+pub use sent::{I2cEdge, I2cHold, I2cOp, I2cSent, Sent, SentKind, SpiPins};
 
 /// A hash of `value`'s Debug text, which compares two large states without holding the text.
 pub fn digest(value: &impl std::fmt::Debug) -> u64 {

@@ -1847,8 +1847,18 @@ impl Open {
             Target::Part(path) | Target::Brightness { path } => parts(path),
             _ => Vec::new(),
         };
+        // An I2C bus runs as records only while its I2C hardware drives the pins, so its note
+        // goes beside a reading only then.
+        let i2c: Vec<String> = if self.not_checked.iter().any(|n| n.i2c) {
+            (self.engine.i2c_records_nets().iter())
+                .map(ToString::to_string)
+                .collect()
+        } else {
+            Vec::new()
+        };
         (self.not_checked.iter())
             .filter(|n| read.iter().any(|r| n.affects.contains(r)))
+            .filter(|n| !n.i2c || read.iter().any(|r| i2c.contains(r)))
             .map(|n| n.message.clone())
             .collect()
     }
@@ -2365,6 +2375,7 @@ fn not_checked_of(
         .map(|covered| NotChecked {
             message: covered.message_in(&|r| scene_name(names, r)),
             affects: covered.refs().map(ToString::to_string).collect(),
+            i2c: covered.kind == orbe_engine::coverage::Covering::I2cRecords,
         })
         .collect()
 }
@@ -2375,6 +2386,9 @@ struct NotChecked {
     message: String,
     /// The engine refs, as text, whose readings it affects: nets and parts.
     affects: BTreeSet<String>,
+    /// An I2C bus that runs as records, which affects a reading only while its I2C hardware
+    /// drives the pins.
+    i2c: bool,
 }
 
 fn scene_name(names: &BTreeMap<String, String>, r: &EngineRef) -> String {

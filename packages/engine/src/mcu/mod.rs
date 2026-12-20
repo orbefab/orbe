@@ -9,6 +9,7 @@
 
 pub(crate) mod atmega328p;
 pub(crate) mod esp32s3;
+pub(crate) mod i2c_records;
 mod report;
 
 use std::sync::Arc;
@@ -217,6 +218,13 @@ fn record(nets: &[NetId], output_pins: &[&'static str], sent: Sent, seq: u64) ->
             SentKind::Duty { duty, output } => RecordKind::Duty {
                 duty,
                 net: nets[output],
+            },
+            SentKind::I2c { i2c, scl, sda } => RecordKind::I2c {
+                i2c,
+                scl: nets[scl],
+                sda: nets[sda],
+                sda_pin: output_pins[sda],
+                answer: None,
             },
         },
     }

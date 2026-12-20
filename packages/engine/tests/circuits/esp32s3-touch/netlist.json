@@ -135,6 +135,21 @@
       }
     },
     {
+      "name": "rkeep",
+      "kind": "resistor",
+      "pins": {
+        "a": "scl",
+        "b": "gnd"
+      },
+      "resistance": {
+        "value": 1000000000.0,
+        "unit": "ohm"
+      },
+      "ratings": {
+        "power": null
+      }
+    },
+    {
       "name": "u2",
       "kind": "cst816",
       "pins": {

@@ -520,11 +520,15 @@ fn only_sck_and_mosi_of_a_bus_that_runs_as_records_say_so() {
     let session = session(&netlist);
     for (pin, records) in [("PB5", true), ("PB3", true), ("PB0", false), ("PB2", false)] {
         let k = signal(&session, pin);
-        assert_eq!(session.runs_as_records(k), records, "{pin}");
+        assert_eq!(
+            session.runs_as_records(k),
+            records.then_some("SPI"),
+            "{pin}"
+        );
     }
     // With no target, the bus is not armed and runs on its edges.
     let unarmed = open(&netlist, Vec::new(), BUDGET);
-    assert!(!unarmed.runs_as_records(signal(&unarmed, "PB5")));
+    assert_eq!(unarmed.runs_as_records(signal(&unarmed, "PB5")), None);
 }
 
 #[test]

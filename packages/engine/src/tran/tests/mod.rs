@@ -9,6 +9,7 @@ mod draw;
 mod events;
 mod failures;
 mod fixtures;
+mod i2c_records;
 mod inputs;
 mod kicked_rail;
 mod limits;

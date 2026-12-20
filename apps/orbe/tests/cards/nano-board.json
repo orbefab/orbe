@@ -57,6 +57,20 @@
         },
         {
           "what": "temperature sensor"
+        },
+        {
+          "pins": [
+            "PC4",
+            "PC5"
+          ],
+          "what": "TWI edges"
+        },
+        {
+          "pins": [
+            "PC4",
+            "PC5"
+          ],
+          "what": "TWI pin reads"
         }
       ],
       "refs": [
@@ -425,6 +439,22 @@
       ],
       "what": "hardware SPI edges to a display",
       "why": "A display on wires or resistors alone takes each burst as one record, its levels settled through the resistors into 10 pF a pin plus the scene's wiring."
+    },
+    {
+      "pins": [
+        "A4",
+        "A5"
+      ],
+      "what": "hardware I2C edges",
+      "why": "On a bus of only pull-ups and I2C parts each byte runs as one record; a clock past about 1.6 MHz or a pin-change interrupt on A4 or A5 stops the run."
+    },
+    {
+      "pins": [
+        "A4",
+        "A5"
+      ],
+      "what": "hardware I2C pin reads",
+      "why": "While the bus runs as records, a sketch or interrupt that reads A4 or A5 during a transfer sees the line idle high, where the real pins move with each bit."
     },
     {
       "what": "upload auto-reset",

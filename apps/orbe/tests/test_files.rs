@@ -694,12 +694,34 @@ fn orbe_test_names_the_scene_each_test_opened() {
     assert_eq!(tests[2]["ok"], false);
 }
 
-/// Copies `blocks/nano-oled` (which runs much slower than real time during its I2C transfer
-/// after t=188ms, 122 ms after its sketch starts) into a temporary project with its `tests/` replaced by `tests`.
+/// Copies `blocks/nano-oled` into a temporary project with its `tests/` replaced by `tests`. A
+/// 1 Gohm pull-down on `A5` keeps its I2C bus off records, so the run solves each edge and runs
+/// much slower than real time during its I2C transfer after t=188ms, 122 ms after its sketch
+/// starts.
 fn slow_oled_project(tests: &[(&str, &str)]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     live::common::copy_dir(&live::common::repo().join("blocks/nano-oled"), dir.path());
     fs::remove_file(dir.path().join("block.jsonc")).unwrap();
+    let scene = dir.path().join("scene.jsonc");
+    let mut text = fs::read_to_string(&scene).unwrap();
+    for (after, line) in [
+        (
+            "\"oled\": { \"type\": \"oled-ssd1306-128x64\" },\n",
+            "    \"r_keep\": { \"type\": \"resistor-axial\", \"resistance\": \"1G\" },\n",
+        ),
+        (
+            "// VCC in a21, SCL in a22, SDA in a23\n",
+            "    \"r_keep\": { \"on\": { \"a\": \"bb.a9\" }, \"rotate\": [0, 0, -90] },\n",
+        ),
+        (
+            "// A4 to SDA\n",
+            "    [\"bb.a14\", \"bb.W10\"], // GND to the rail under r_keep\n",
+        ),
+    ] {
+        let at = text.find(after).expect(after) + after.len();
+        text.insert_str(at, line);
+    }
+    fs::write(&scene, text).unwrap();
     live::common::link_parts(dir.path());
     fs::remove_dir_all(dir.path().join("tests")).unwrap();
     fs::create_dir(dir.path().join("tests")).unwrap();

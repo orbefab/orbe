@@ -119,6 +119,7 @@ pub(crate) fn chip(part: PartId, chain: &Ws2812) -> Chip {
         draw: chain.draw.as_ref().map(|_| (pins[VCC], pins[GND])),
         takes: Takes {
             spi: None,
+            i2c: None,
             duty: None,
             duty_pin: None,
             pulses: Some(pins[DIN]),

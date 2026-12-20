@@ -30,9 +30,17 @@ const ROM: &str = "packages/scene/rom/esp32s3_rev0_rom.elf";
 /// `orbe-run run` reads beside the netlist, or the ROM. Each file in `blobs` is named by its
 /// SHA-256 and named by the netlist.
 fn parse(name: &str) -> Netlist {
+    parse_json(
+        name,
+        &fs::read(pack().join(name).join("netlist.json")).unwrap(),
+    )
+}
+
+/// `json`, a case's netlist or one made from it, parsed with the case's blobs as [`parse`]
+/// parses the case's own.
+fn parse_json(name: &str, json: &[u8]) -> Netlist {
     let dir = pack().join(name);
-    let json = fs::read(dir.join("netlist.json")).unwrap();
-    let named = netlist::blob_names(&json);
+    let named = netlist::blob_names(json);
     let mut blobs = Blobs::new();
     let folder = dir.join("blobs");
     if folder.is_dir() {
@@ -56,7 +64,7 @@ fn parse(name: &str) -> Netlist {
     if named.contains(&Blobs::new().add(rom.clone())) {
         blobs.add(rom);
     }
-    netlist::parse_with(&json, &blobs).unwrap_or_else(|e| panic!("{name}: {e:?}"))
+    netlist::parse_with(json, &blobs).unwrap_or_else(|e| panic!("{name}: {e:?}"))
 }
 
 fn text<'a>(value: &'a Value, key: &str, name: &str) -> &'a str {
@@ -189,4 +197,65 @@ fn runs_as_recorded(name: &str) {
         Value::Array(raised),
         "{name} raised other warnings than case.json lists. ORBE_BLESS=1 records them."
     );
+}
+
+/// The S3's bus in `s3-sh1106-redraw` meets Fast-mode, so it runs as records. The same netlist
+/// with a 1 Gohm resistor from `SCL` to ground does not qualify and runs on its edges. Both raise
+/// the same warnings at the same picosecond, print the same text and draw the same frames, each
+/// within a picosecond of the other.
+#[ignore = "full tier"]
+#[test]
+fn s3_sh1106_redraw_as_records_draws_what_its_edges_draw() {
+    let name = "s3-sh1106-redraw";
+    let json = fs::read(pack().join(name).join("netlist.json")).unwrap();
+    let mut edges: Value = serde_json::from_slice(&json).unwrap();
+    edges["parts"].as_array_mut().unwrap().push(json!({
+        "name": "rkeep",
+        "kind": "resistor",
+        "pins": { "a": "board__GPIO9", "b": "GND" },
+        "resistance": { "value": 1e9, "unit": "ohm" },
+        "ratings": { "power": null }
+    }));
+    let edges = serde_json::to_vec(&edges).unwrap();
+    let render = |json: &[u8]| {
+        let netlist = parse_json(name, json);
+        let results = orbe_engine::simulate(&netlist);
+        orbe_engine::run_folder::render(
+            json,
+            Some(&netlist),
+            &results,
+            orbe_engine::timestamp::Timestamp::from_unix_seconds(0),
+        )
+    };
+    let (records, edges) = (render(&json), render(&edges));
+    let text = |folder: &orbe_engine::run_folder::RunFolder, file: &str| {
+        String::from_utf8(folder.file(file).unwrap().to_vec()).unwrap()
+    };
+    let raised = |folder: &orbe_engine::run_folder::RunFolder| {
+        let all: Vec<Value> = serde_json::from_str(&text(folder, "diagnostics.json")).unwrap();
+        (all.into_iter())
+            .map(|d| json!([d["code"], d["refs"], d["t_ps"]]))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(raised(&records), raised(&edges));
+    for file in [
+        "traces/serial.csv",
+        "traces/display-oled__display.mono-pages",
+    ] {
+        assert_eq!(records.file(file), edges.file(file), "{file}");
+    }
+    let rows = |folder| -> Vec<(u64, String)> {
+        (text(folder, "traces/display.csv").lines().skip(1))
+            .map(|row| {
+                let (t_ps, rest) = row.split_once(',').unwrap();
+                (t_ps.parse().unwrap(), rest.to_string())
+            })
+            .collect()
+    };
+    let (records, edges) = (rows(&records), rows(&edges));
+    assert_eq!(records.len(), edges.len());
+    for (record, edge) in records.iter().zip(&edges) {
+        assert_eq!(record.1, edge.1);
+        assert!(record.0.abs_diff(edge.0) <= 1, "{record:?} {edge:?}");
+    }
 }

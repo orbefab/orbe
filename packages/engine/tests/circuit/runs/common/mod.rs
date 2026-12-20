@@ -153,11 +153,21 @@ pub fn has_kind(netlist: &serde_json::Value, kind: &str) -> bool {
 }
 
 /// Whether a chip in `netlist` can send records. A `spi_replay` and a `pulses_replay` can, so a
-/// new kind that sends records adds its kind here.
+/// new kind that sends records adds its kind here. An ATmega328P sends them when the build arms
+/// its TWI, which its coverage list names.
 pub fn sends_records(netlist: &serde_json::Value) -> bool {
-    netlist["parts"].as_array().unwrap().iter().any(|part| {
+    let kinds = netlist["parts"].as_array().unwrap().iter().any(|part| {
         ["spi_replay", "pulses_replay", "esp32s3"].contains(&part["kind"].as_str().unwrap())
-    })
+    });
+    kinds || (has_kind(netlist, "atmega328p") && runs_i2c_records(netlist))
+}
+
+/// Whether the build of `netlist` runs an I2C bus as records.
+fn runs_i2c_records(netlist: &serde_json::Value) -> bool {
+    let parsed = orbe_engine::netlist::parse(netlist.to_string().as_bytes())
+        .unwrap_or_else(|errors| panic!("{errors:?}"));
+    (orbe_engine::coverage::coverage(&parsed).iter())
+        .any(|covered| covered.kind == orbe_engine::coverage::Covering::I2cRecords)
 }
 
 /// The names of the display parts of `netlist`, in part order, each with its frame memory

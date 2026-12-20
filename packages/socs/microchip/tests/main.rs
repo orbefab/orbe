@@ -24,6 +24,7 @@ mod timeline;
 mod timers;
 mod timing;
 mod twi;
+mod twi_records;
 mod usart;
 
 /// With `autotests = false`, cargo skips a test file that is not declared above.

@@ -166,6 +166,8 @@ pub(crate) struct SpiTarget {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Takes {
     pub(crate) spi: Option<SpiTarget>,
+    /// Its I2C target's `SCL` and `SDA`, which take `I2c` records.
+    pub(crate) i2c: Option<I2cTake>,
     pub(crate) duty: Option<NetId>,
     /// Package pin index of the `Duty` input on a netlist part (`BLK`).
     pub(crate) duty_pin: Option<usize>,
@@ -176,6 +178,15 @@ pub(crate) struct Takes {
     /// when the sender's levels, through the resistors on the line, meet these. `None` on a
     /// test-only chip, which takes whatever level it is sent.
     pub(crate) levels: Option<InputLevels>,
+}
+
+/// The nets of an I2C target's `SCL` and `SDA`, the watches its engine reads as those, and their
+/// package pin indices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct I2cTake {
+    pub(crate) scl: NetId,
+    pub(crate) sda: NetId,
+    pub(crate) pins: [usize; 2],
 }
 
 /// The levels a record-taking input reads, as fractions of its own supply over its ground, and
@@ -2001,6 +2012,21 @@ impl Actives {
             ahead.commit(committed, &mut self.staged);
         }
         for answer in answers.into_vec() {
+            // An I2C record's row carries what the targets answered, which it was staged
+            // without.
+            let staged = (self.staged.records.iter_mut().rev())
+                .find(|row| row.sender == answer.sender && row.record.seq == answer.seq);
+            if let Some(LinkRow {
+                record:
+                    Record {
+                        kind: RecordKind::I2c { answer: slot, .. },
+                        ..
+                    },
+                ..
+            }) = staged
+            {
+                *slot = answer.miso.first().copied();
+            }
             let (committed, ahead) = (
                 &mut self.committed[answer.slot],
                 &mut self.ahead[answer.slot],
@@ -2472,6 +2498,11 @@ impl Actives {
                     && spi.reads() > 0
                 {
                     answers.open(slot, ahead.delivered.sender, record.seq, spi.reads());
+                }
+                if let RecordKind::I2c { i2c, .. } = &record.kind
+                    && i2c.reads()
+                {
+                    answers.open(slot, ahead.delivered.sender, record.seq, 1);
                 }
                 for (list, chip) in incoming.iter_mut().zip(&circuit.actives) {
                     if !checked.takes(chip.part) {

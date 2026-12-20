@@ -123,6 +123,7 @@
     { "what": "supply_current rating", "why": "The sheet's 1.5 A bounds only the real chip's summed IO output current, and the simulated rating also counts the chip's own draw on VCC and GND." },
     { "what": "power-on restart", "why": "A real ESP32-S3 boots again when its supply returns after a brown-out, and the simulation stops the run there instead." },
     { "what": "RMT and SPI2/SPI3 output", "why": "Each RMT train or SPI transfer arrives whole, not as edges; a part that cannot take it stops the run, and one that misreads a level warns and ignores it." },
+    { "what": "I2C0 and I2C1 edges", "why": "While the I2C hardware drives a bus of only pull-ups and I2C parts, each byte runs as one record; a clock past about 1.6 MHz stops the run." },
     { "what": "reset reason at first boot", "why": "A real chip's first boot reports a power-on reset, and the simulated chip's reports ESP_RST_SW; a reset through CHIP_PU reports a power-on reset." },
     { "what": "USB host", "pins": ["GPIO19", "GPIO20"], "why": "A real chip's USB Serial/JTAG port has a host only while a cable is plugged in, and the simulated port always has one attached." },
     { "what": "flash layout", "why": "A real chip boots from the flash offsets its build sets, and the simulated chip reads the partition table at 0x8000 and places the app at 0x10000." },

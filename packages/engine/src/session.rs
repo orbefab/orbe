@@ -984,7 +984,21 @@ impl Session {
         let through = self.serial_through().max(self.delivered);
         self.delivered = through;
         self.serial.extend(self.actives.deliver(through));
-        let records = self.actives.records();
+        let mut records = self.actives.records();
+        // An I2C bus that runs as records moves no edge, and its records carry the edges its
+        // lines would have made, which the edge check judges as it judges a bus on its edges.
+        for row in &mut records {
+            if let crate::link::RecordKind::I2c { i2c, scl, sda, .. } = &mut row.record.kind {
+                let edges = std::mem::take(&mut i2c.edges);
+                self.edge_check.recorded(
+                    &edges,
+                    [*scl, *sda],
+                    &self.circuit.netlist,
+                    &self.circuit.actives,
+                    self.actives.cores(),
+                );
+            }
+        }
         let rows = self.actives.rows();
         let held = self.actives.net_rows();
         if let Some(last) = held.last() {
@@ -1342,14 +1356,31 @@ impl Session {
         crate::coverage::of(&self.circuit)
     }
 
-    /// Whether chip signal `signal`, an index in [`Self::signals`], is on the `SCK` or `MOSI`
-    /// line of an SPI bus that runs as records, whose pins hold their level through each byte.
-    /// The bus's mode is fixed when the run is built, so a wait for a level there has no edges
-    /// to see.
-    pub fn runs_as_records(&self, signal: usize) -> bool {
-        self.signal_net(signal).is_some_and(|net| {
-            !crate::mcu::atmega328p::spi_masters_on(&self.circuit.actives, net).is_empty()
-        })
+    /// The bus, `SPI` or `I2C`, that runs as records on chip signal `signal`, an index in
+    /// [`Self::signals`]: an SPI bus's `SCK` or `MOSI` line, whose pins hold their level through
+    /// each byte, or an I2C bus's `SCL` or `SDA` line, which moves no edge. The bus's mode is
+    /// fixed when the run is built, so a wait for a level there has no edges to see.
+    pub fn runs_as_records(&self, signal: usize) -> Option<&'static str> {
+        let net = self.signal_net(signal)?;
+        let actives = &self.circuit.actives;
+        if !crate::mcu::atmega328p::spi_masters_on(actives, net).is_empty() {
+            return Some("SPI");
+        }
+        (actives.iter().zip(self.actives.cores()))
+            .flat_map(|(chip, core)| crate::mcu::i2c_records::record_lines(chip, core))
+            .any(|lines| lines.contains(&net))
+            .then_some("I2C")
+    }
+
+    /// The nets of each I2C bus that runs as records now: one the build armed, whose I2C
+    /// hardware drives its pins.
+    pub fn i2c_records_nets(&self) -> Vec<Ref> {
+        let netlist = &self.circuit.netlist;
+        (self.circuit.actives.iter().zip(self.actives.cores()))
+            .flat_map(|(chip, core)| crate::mcu::i2c_records::record_lines(chip, core))
+            .flatten()
+            .map(|net| Ref::Net(netlist.net_name(net).clone()))
+            .collect()
     }
 
     /// The net of chip signal `signal`, the part's pin of that name.

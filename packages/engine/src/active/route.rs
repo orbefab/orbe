@@ -272,6 +272,11 @@ impl Routing {
             }
             return checked;
         }
+        // An I2C record runs only on a bus the build armed, whose lines hold nothing but the
+        // sender's pins, its targets' and pull-ups, as `crate::mcu::i2c_records` says.
+        if let RecordKind::I2c { .. } = &record.kind {
+            return checked;
+        }
         checked.fault = self.check_lines(netlist, sender, record, at, landed, &mut checked);
         if checked.fault.is_some() {
             checked.levels.clear();
@@ -363,7 +368,7 @@ impl Routing {
     ) -> Option<Diagnostic> {
         let clock_hz = match &record.kind {
             RecordKind::Spi { spi, .. } => Some(spi.clock_hz),
-            RecordKind::Pulses { .. } | RecordKind::Duty { .. } => None,
+            RecordKind::Pulses { .. } | RecordKind::Duty { .. } | RecordKind::I2c { .. } => None,
         };
         let mut lane = |pin: &'static str, net: NetId, line: Line, through: bool| {
             self.check_line(
@@ -386,6 +391,9 @@ impl Routing {
         };
         match &record.kind {
             RecordKind::Duty { .. } => unreachable!("a duty record's line is not restricted"),
+            RecordKind::I2c { .. } => {
+                unreachable!("an I2C record's lines are armed when the run is built")
+            }
             RecordKind::Pulses { net, .. } => lane(record.pin, *net, Line::Pulses, true),
             RecordKind::Spi { spi, nets, pins } => {
                 let read = if spi.miso == Miso::None { 1 } else { 2 };
@@ -432,6 +440,10 @@ impl Routing {
     ) -> Option<Cow<'a, Record>> {
         let same = |a: NetId, b: NetId| a == b || self.line(a) == self.line(b);
         match &record.kind {
+            RecordKind::I2c { scl, sda, .. } => {
+                let take = takes.i2c?;
+                (same(take.scl, *scl) && same(take.sda, *sda)).then_some(Cow::Borrowed(record))
+            }
             RecordKind::Duty { net, .. } => {
                 let own = takes.duty.filter(|&own| same(own, *net))?;
                 if own == *net {

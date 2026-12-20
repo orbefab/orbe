@@ -829,6 +829,51 @@ impl Bus {
         }
     }
 
+    /// Arms, replaces or disarms the TWI's bus as records.
+    pub(crate) fn set_twi_records(&mut self, rec: Option<Box<crate::periph::twi::Records>>) {
+        if let Some(twi) = self.twi_mut() {
+            twi.set_records(rec);
+        }
+    }
+
+    /// The TWI's arming and the records that ended, which a reset carries over.
+    pub(crate) fn take_twi_records(&mut self) -> Option<Box<crate::periph::twi::Records>> {
+        self.twi_mut()?.take_records_across_reset()
+    }
+
+    /// The oscillator cycle of the TWI's first record not taken.
+    pub(crate) fn i2c_record_due(&self) -> Option<u64> {
+        self.twi()?.record_due()
+    }
+
+    /// Whether the TWI drives `SCL` and `SDA`, with `TWEN` set.
+    pub(crate) fn twi_drives_pins(&self) -> bool {
+        self.twi().is_some_and(crate::periph::twi::Twi::drives_pins)
+    }
+
+    /// The TWI's records that end at or before oscillator cycle `through`.
+    pub(crate) fn take_i2c_records(&mut self, through: u64) -> Vec<crate::periph::twi::I2cOut> {
+        self.twi_mut()
+            .map(|twi| twi.take_records(through))
+            .unwrap_or_default()
+    }
+
+    /// The targets' answer to the TWI's record that reads.
+    pub(crate) fn i2c_answered(&mut self, byte: u8) {
+        if let Some(twi) = self.twi_mut() {
+            twi.answered(byte);
+        }
+        self.note_schedule();
+    }
+
+    fn twi(&self) -> Option<&crate::periph::twi::Twi> {
+        let slot = self.index.twi?;
+        match self.devices.get(usize::from(slot)) {
+            Some(Device::Twi(twi)) => Some(twi),
+            _ => None,
+        }
+    }
+
     fn twi_mut(&mut self) -> Option<&mut crate::periph::twi::Twi> {
         let slot = self.index.twi?;
         match self.devices.get_mut(usize::from(slot)) {

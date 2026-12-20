@@ -87,6 +87,8 @@ pub struct Timeline {
     ended: Option<SpiBurst>,
     /// The bus has a target whose `CS` is tied, so a held byte no `CS` pin selected reaches it.
     tied: bool,
+    /// The I2C records the last halt ended, until the host takes them.
+    i2c_ended: Vec<crate::periph::twi::I2cOut>,
 }
 
 clone_fields!(Timeline {
@@ -102,7 +104,8 @@ clone_fields!(Timeline {
     spi,
     burst,
     ended,
-    tied
+    tied,
+    i2c_ended
 });
 
 impl Timeline {
@@ -129,6 +132,7 @@ impl Timeline {
             burst: None,
             ended: None,
             tied: false,
+            i2c_ended: Vec::new(),
         }
     }
 
@@ -152,12 +156,19 @@ impl Timeline {
             return None;
         }
         self.ended = None;
+        self.i2c_ended.clear();
         loop {
             let edge = self.pending.first().map(|&(at, _, _)| at);
             let hold = self.holds.first().map(|&(at, _)| at);
             let sent = self.cpu.sent_end_after(self.reached);
-            let next = (edge.into_iter().chain(hold).chain(self.sample).chain(sent))
-                .chain(self.idle_end());
+            let i2c = self.cpu.i2c_record_due();
+            let next = (edge
+                .into_iter()
+                .chain(hold)
+                .chain(self.sample)
+                .chain(sent)
+                .chain(i2c))
+            .chain(self.idle_end());
             match next.chain(self.refusal).min() {
                 Some(at) if at <= limit => {
                     if at <= self.done() {
@@ -270,6 +281,21 @@ impl Timeline {
         self.ended.take()
     }
 
+    /// The I2C records the last halt ended, once.
+    pub fn take_i2c_records(&mut self) -> Vec<crate::periph::twi::I2cOut> {
+        std::mem::take(&mut self.i2c_ended)
+    }
+
+    /// The targets' answer to the I2C record that reads. See [`Cpu::hold_i2c`].
+    pub fn i2c_answered(&mut self, byte: u8) {
+        self.cpu.i2c_answered(byte);
+    }
+
+    /// See [`Cpu::hold_i2c`].
+    pub fn hold_i2c(&mut self, hold: Option<orbe_mcu::I2cHold>) {
+        self.cpu.hold_i2c(hold);
+    }
+
     /// See [`Cpu::hold_spi`]. A burst under way ends at the next drive change as before.
     pub fn hold_spi(&mut self, cs: &[u32], tied: bool) {
         self.tied = tied;
@@ -321,11 +347,12 @@ impl Timeline {
         self.holds.drain(..due);
         self.reached = at;
         self.refused = self.refusal == Some(at);
+        self.i2c_ended = self.cpu.take_i2c_records(at);
         Halt {
             at,
             sample: self.sample == Some(at),
             refused: self.refused,
-            record: self.ended.is_some(),
+            record: self.ended.is_some() || !self.i2c_ended.is_empty(),
         }
     }
 

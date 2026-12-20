@@ -79,6 +79,8 @@ impl Circuit {
         }
         actives.extend(extra);
         crate::mcu::atmega328p::hold_spi(&netlist, &mut actives);
+        crate::mcu::i2c_records::take_i2c(&netlist, &mut actives);
+        crate::mcu::i2c_records::hold_i2c(&netlist, &mut actives);
         let link = netlist.link();
         actives.extend(
             netlist

@@ -126,6 +126,8 @@ pub struct Bridge {
     phases: u64,
     /// When the chip stopped on its refusal, once a stop has given it.
     refused: Option<Time>,
+    /// Whether [`Bridge::hold_spi`] armed its SPI master, and [`Bridge::hold_i2c`] its TWI.
+    held: [bool; 2],
 }
 
 clone_fields!(Bridge {
@@ -134,7 +136,8 @@ clone_fields!(Bridge {
     image,
     levels,
     phases,
-    refused
+    refused,
+    held
 });
 
 impl Bridge {
@@ -160,6 +163,7 @@ impl Bridge {
             levels: Vec::new(),
             phases: 0,
             refused: None,
+            held: [false; 2],
         };
         bridge.refresh();
         bridge
@@ -189,6 +193,37 @@ impl Bridge {
     pub fn hold_spi(&mut self, cs: &[usize], tied: bool) {
         let pins: Vec<u32> = cs.iter().map(|&output| DIE[output]).collect();
         self.timeline.hold_spi(&pins, tied);
+        self.held[0] = true;
+    }
+
+    /// Whether [`Bridge::hold_spi`] armed its SPI master.
+    pub fn holds_spi(&self) -> bool {
+        self.held[0]
+    }
+
+    /// Whether [`Bridge::hold_i2c`] armed its TWI.
+    pub fn holds_i2c(&self) -> bool {
+        self.held[1]
+    }
+
+    /// Whether the TWI armed by [`Bridge::hold_i2c`] drives `SCL` and `SDA` now, so the bus runs
+    /// as records. With `TWEN` clear they are plain port pins and move as ever.
+    pub fn runs_i2c_records(&self) -> bool {
+        self.held[1] && self.timeline.cpu().twi_drives_pins()
+    }
+
+    /// Arms the TWI to run its bus as records, held to `hold`, as [`Cpu::hold_i2c`] says.
+    pub fn hold_i2c(&mut self, hold: orbe_mcu::I2cHold) {
+        self.timeline.hold_i2c(Some(hold));
+        self.held[1] = true;
+    }
+
+    /// The outputs of the TWI's `SCL` and `SDA`.
+    pub fn twi_outputs() -> [usize; 2] {
+        [
+            port_index(Pad::Port(Port::C, 5)),
+            port_index(Pad::Port(Port::C, 4)),
+        ]
     }
 
     /// The outputs of the SPI master's `SCK`, `MOSI` and `MISO`.
@@ -367,11 +402,41 @@ impl Mcu for Bridge {
         }
     }
 
-    /// The SPI burst that ended at the last stop, as one record.
+    /// The SPI burst that ended at the last stop, as one record, and the TWI's records that
+    /// ended there.
     fn take_sent(&mut self, mut sent: impl FnMut(Sent)) {
         if let Some(burst) = self.timeline.take_burst() {
             sent(self.record(burst));
         }
+        let [scl, sda] = Self::twi_outputs();
+        for out in self.timeline.take_i2c_records() {
+            let at = self.time(out.end);
+            sent(Sent {
+                start: at,
+                end: at,
+                peripheral: "TWI",
+                pin: NAMES[scl],
+                kind: SentKind::I2c {
+                    i2c: orbe_mcu::I2cSent {
+                        ops: out.ops,
+                        edges: (out.edges.iter())
+                            .map(|edge| orbe_mcu::I2cEdge {
+                                at: Time::from_ps(self.time(edge.cycle).as_ps() + edge.after_ps),
+                                scl: edge.scl,
+                                high: edge.high,
+                            })
+                            .collect(),
+                    },
+                    scl,
+                    sda,
+                },
+            });
+        }
+    }
+
+    /// The targets' answer to the TWI's record that reads, in its one byte.
+    fn answered(&mut self, _at: Time, miso: &[u8]) {
+        self.timeline.i2c_answered(miso[0]);
     }
 
     /// The instruction or setting the chip refused, from the stop that gave it. The checks
