@@ -366,6 +366,9 @@ mod tests {
         assert_eq!(real_time_text(0.0539), "0.054x real time");
         assert_eq!(real_time_text(0.139), "0.14x real time");
         assert_eq!(real_time_text(0.00123), "0.0012x real time");
+        // An exact tie rounds to the even digit. The site's card writes the same.
+        assert_eq!(real_time_text(0.125), "0.12x real time");
+        assert_eq!(real_time_text(0.625), "0.62x real time");
     }
 
     #[test]

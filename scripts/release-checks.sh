@@ -9,6 +9,10 @@
 # It prints one line per check, `<check> yes` with the first changed paths that call for it, or
 # `<check> no`.
 #
+# It then refuses the release, and exits 1, while any Block lacks a floor in
+# scripts/block-speed-floors. CI's `block speed` job passes a new Block with no floor, so this is
+# where one that never got its floor stops. It names each such Block.
+#
 # A check is skipped only when every changed path is on the list below, of paths that feed none
 # of it. Any other path calls for it, a path nobody listed included, since a list of what a check
 # reads is never complete. A check's own harness always calls for it.
@@ -124,3 +128,25 @@ for check in "${checks[@]}"; do
   fi
   printf '%-13s yes  %s%s\n' "$check" "${hit[*]:0:3}" "$more"
 done
+
+# A Block with no floor stops the release. Its card would show no speed, and no regression gate
+# would hold it.
+if [[ -n $rev ]]; then
+  mapfile -t ids < <(git ls-tree -d --name-only "$rev" blocks/ | sed 's|^blocks/||')
+  floors=$(git show "$rev:scripts/block-speed-floors" 2>/dev/null || true)
+else
+  ids=()
+  for dir in blocks/*/; do
+    [[ -d $dir ]] && ids+=("$(basename "$dir")")
+  done
+  floors=$(cat scripts/block-speed-floors 2>/dev/null || true)
+fi
+missing=()
+for id in "${ids[@]}"; do
+  awk -v id="$id" '$1 == id && NF >= 2 { found = 1 } END { exit !found }' <<<"$floors" ||
+    missing+=("$id")
+done
+if ((${#missing[@]})); then
+  echo "scripts/release-checks.sh: no speed floor for $(printf '%s, ' "${missing[@]}" | sed 's/, $//') in scripts/block-speed-floors. Run the block timing workflow on main on two days with gh workflow run block-timing.yml -R orbefab/orbe --ref main, add each floor as that file's header says, and merge it before the tag." >&2
+  exit 1
+fi
