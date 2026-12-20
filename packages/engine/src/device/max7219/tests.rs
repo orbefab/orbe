@@ -1,8 +1,8 @@
 use orbe_model::{Cx, Device, Drive, Fields, Levels, Time, Value, View};
 
 use super::model::{
-    ISET_DROP_V, ISET_RESISTANCE_OHM, Max7219, T_DO_PS, WATCH_CLK, WATCH_DIN, WATCH_LOAD,
-    WATCH_SUPPLY, table11_iseg,
+    ISET_DROP_V, ISET_RESISTANCE_OHM, Max7219, T_DO_PS, WATCH_CLK, WATCH_DIN, WATCH_HEAD,
+    WATCH_LOAD, WATCH_SUPPLY, table11_iseg,
 };
 
 const US: u64 = 1_000_000;
@@ -286,4 +286,222 @@ fn dot_ua_setting_does_not_clip_past_u16_max() {
     let dot_ua = panel.settings.get("dot_ua").unwrap();
     assert!(dot_ua > u32::from(u16::MAX), "dot_ua clipped: {dot_ua}");
     assert!((f64::from(dot_ua) - 65_920.0).abs() < 200.0, "{dot_ua}");
+}
+
+fn make_chained(chain: i64) -> Max7219 {
+    let fields = [("vled_mv", Value::Int(2_000)), ("chain", Value::Int(chain))];
+    Max7219::new(&Fields::new(&fields)).expect("valid params")
+}
+
+/// The levels of a part `chain` places behind the head, which also watches the head's `DIN`.
+fn chained_levels(din: bool, clk: bool, load: bool, head: bool) -> Levels {
+    let mut bits = [false; 5];
+    bits[WATCH_DIN] = din;
+    bits[WATCH_CLK] = clk;
+    bits[WATCH_LOAD] = load;
+    bits[WATCH_SUPPLY] = true;
+    bits[WATCH_HEAD] = head;
+    Levels::from_slice(&bits)
+}
+
+/// A chain of `n` powered parts, the head first, each with `LOAD` high.
+fn chain_of(n: i64) -> Vec<Max7219> {
+    (0..n)
+        .map(|k| {
+            let mut chip = make_chained(k);
+            let mut cx = Cx::default();
+            chip.sample(&mut cx, Time::ZERO, &[5.0, v_iset_for(5.0, 10_000.0)]);
+            chip.input(
+                &mut cx,
+                Time::ZERO,
+                chained_levels(false, false, true, false),
+            );
+            chip
+        })
+        .collect()
+}
+
+/// Drives `bytes` into `chain` on its pins, most significant bit first, each part's `DIN` on
+/// the `DOUT` of the part before it, `LOAD` low through them and rising after.
+fn clock_in(chain: &mut [Max7219], t: &mut u64, bytes: &[u8]) {
+    let feed = |chain: &mut [Max7219], t: u64, clk: bool, load: bool, head: bool| {
+        let dins: Vec<bool> = std::iter::once(head)
+            .chain(chain.iter().map(|chip| chip.drive().get(0) == Drive::High))
+            .collect();
+        for (k, chip) in chain.iter_mut().enumerate() {
+            chip.input(
+                &mut Cx::default(),
+                at(t),
+                chained_levels(dins[k], clk, load, head),
+            );
+        }
+    };
+    *t += US;
+    feed(chain, *t, false, false, false);
+    for &byte in bytes {
+        for bit in (0..8).rev() {
+            let head = (byte >> bit) & 1 != 0;
+            *t += US;
+            feed(chain, *t, false, false, head);
+            *t += US;
+            feed(chain, *t, true, false, head);
+            *t += US;
+            feed(chain, *t, false, false, head);
+            for chip in chain.iter_mut() {
+                let _ = chip.run_until(&mut Cx::default(), at(*t + T_DO_PS));
+            }
+        }
+    }
+    *t += US;
+    feed(chain, *t, false, true, false);
+}
+
+/// Sends `bytes` to `chain` as one record, `LOAD` low through it and rising after.
+fn take_in(chain: &mut [Max7219], t: &mut u64, bytes: &[u8]) {
+    *t += US;
+    for chip in chain.iter_mut() {
+        chip.input(
+            &mut Cx::default(),
+            at(*t),
+            chained_levels(false, false, false, false),
+        );
+    }
+    *t += US;
+    for chip in chain.iter_mut() {
+        chip.take_bits(at(*t), bytes);
+        let _ = chip.run_until(&mut Cx::default(), at(*t + T_DO_PS));
+    }
+    *t += US;
+    for chip in chain.iter_mut() {
+        chip.input(
+            &mut Cx::default(),
+            at(*t),
+            chained_levels(false, false, true, false),
+        );
+    }
+}
+
+/// What a record leaves in each part of a chain, its register, its digits and its `DOUT`.
+fn state(chain: &[Max7219]) -> Vec<(u16, [u8; 8], Drive)> {
+    chain
+        .iter()
+        .map(|chip| (chip.shift(), chip.digits(), chip.drive().get(0)))
+        .collect()
+}
+
+#[test]
+fn a_record_shifts_one_part_as_its_clocks_do() {
+    let words: [&[u8]; 3] = [&[0x0C, 0x01], &[0x01, 0xA5], &[0x08, 0x3C, 0x02]];
+    let (mut pins, mut records) = (chain_of(1), chain_of(1));
+    let (mut t, mut u) = (0, 0);
+    for bytes in words {
+        clock_in(&mut pins, &mut t, bytes);
+        take_in(&mut records, &mut u, bytes);
+        assert_eq!(state(&records), state(&pins), "after {bytes:02x?}");
+    }
+    assert_eq!(records[0].digits()[0], 0xA5);
+    assert_eq!(frame_of(&records[0]), frame_of(&pins[0]));
+}
+
+#[test]
+fn a_record_shifts_a_chain_of_four_as_its_clocks_do() {
+    // MD_MAX72XX writes one word per part, the last part's first, and a no-op word skips a
+    // part, so each record leaves every part its own word.
+    let records_sent: [&[u8]; 4] = [
+        &[0x0C, 0x01, 0x0C, 0x01, 0x0C, 0x01, 0x0C, 0x01],
+        &[0x01, 0x11, 0x01, 0x22, 0x01, 0x33, 0x01, 0x44],
+        &[0x02, 0x55, 0x00, 0x00, 0x02, 0x66, 0x00, 0x00],
+        &[0x03, 0x77, 0x03],
+    ];
+    let (mut pins, mut records) = (chain_of(4), chain_of(4));
+    let (mut t, mut u) = (0, 0);
+    for bytes in records_sent {
+        clock_in(&mut pins, &mut t, bytes);
+        take_in(&mut records, &mut u, bytes);
+        assert_eq!(state(&records), state(&pins), "after {bytes:02x?}");
+    }
+    let firsts: Vec<u8> = records.iter().map(|chip| chip.digits()[0]).collect();
+    assert_eq!(firsts, [0x44, 0x33, 0x22, 0x11]);
+    // The record mixes a part's bits into the next. The torn last word leaves bits in two
+    // parts' registers, as the clocks do.
+    assert_ne!(records[0].shift(), 0);
+}
+
+#[test]
+fn a_part_behind_the_head_keeps_the_bits_its_clocks_passed_it_before_a_record() {
+    // Half a word goes on the pins, the rest as a record, as when a bus ran on its edges
+    // before it ran as records.
+    let (mut pins, mut mixed) = (chain_of(2), chain_of(2));
+    let (mut t, mut u) = (0, 0);
+    clock_in(&mut pins, &mut t, &[0x01, 0x5A, 0x01, 0xC3]);
+    clock_in(&mut mixed, &mut u, &[0x01, 0x5A]);
+    take_in(&mut mixed, &mut u, &[0x01, 0xC3]);
+    assert_eq!(state(&mixed), state(&pins));
+    assert_eq!(mixed[1].digits()[0], 0x5A);
+}
+
+#[test]
+fn an_unpowered_part_takes_no_record() {
+    let mut chip = make_chained(0);
+    chip.take_bits(at(US), &[0x01, 0xFF]);
+    assert_eq!(chip.shift(), 0);
+}
+
+#[test]
+fn a_chain_place_past_seven_is_refused() {
+    let fields = [("vled_mv", Value::Int(2_000)), ("chain", Value::Int(8))];
+    assert!(Max7219::new(&Fields::new(&fields)).is_err());
+}
+
+/// A lit matrix, all 8 digits at intensity 9, `RSET` 10 kOhm, its rail sampled at `samples`
+/// volts, then a write that changes the frame. Returns that frame and its `ISEG` in 10 uA.
+fn lit_then_written(samples: &[f64]) -> ([u8; 64], u32) {
+    let mut chip = make_chip(2_000);
+    power_on(&mut chip, 4.75, 10_000.0);
+    let mut t = 0;
+    for word in [0x0C01, 0x0B07, 0x0A09, 0x01FF] {
+        shift_word(&mut chip, &mut t, word, true);
+    }
+    for &vcc in samples {
+        t += US;
+        chip.sample(&mut Cx::default(), at(t), &[vcc, v_iset_for(vcc, 10_000.0)]);
+    }
+    shift_word(&mut chip, &mut t, 0x02FF, true);
+    let View::Screen { panel, .. } = chip.view() else {
+        panic!("max7219 shows a screen");
+    };
+    (
+        frame_of(&chip),
+        panel.settings.get("iseg_10ua").expect("iseg"),
+    )
+}
+
+#[test]
+fn a_lit_dot_takes_the_rail_at_each_write_and_not_when_the_run_samples_it() {
+    // The rail dips 0.4% while the matrix is lit, as a load comes on, past one of ISEG's
+    // 100 uA steps, and comes back to 0.1% under where it was. One run samples the dip and
+    // one samples only where it ends, 7 ppm higher, as a run that steps less often sees it.
+    // Both take the rail at the write, so they show the same frame at the same ISEG.
+    let dip: Vec<f64> = (0..=40)
+        .map(|k| 4.75 * (1.0 - 0.000_1 * f64::from(k)))
+        .chain((0..=30).map(|k| 4.75 * (0.996 + 0.000_1 * f64::from(k))))
+        .collect();
+    let end = *dip.last().expect("a dip");
+    let dense = lit_then_written(&dip);
+    let sparse = lit_then_written(&[end * (1.0 + 7e-6)]);
+    assert_eq!(dense, sparse);
+    // A rail move past ISEG_HOLD between writes moves the dots at once.
+    let mut chip = make_chip(2_000);
+    power_on(&mut chip, 5.0, 10_000.0);
+    let mut t = 0;
+    for word in [0x0C01, 0x0B07, 0x0A09, 0x01FF] {
+        shift_word(&mut chip, &mut t, word, true);
+    }
+    let before = frame_of(&chip)[0];
+    chip.sample(
+        &mut Cx::default(),
+        at(t + US),
+        &[4.5, v_iset_for(4.5, 10_000.0)],
+    );
+    assert!(frame_of(&chip)[0] < before);
 }

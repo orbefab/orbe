@@ -189,6 +189,76 @@ struct EdgeLimit {
 /// clean. One that fails with this much is near.
 pub const LONG_WIRING: f64 = 2.0;
 
+/// Whether every net of the line of `net` the check would judge passes it with room, for a
+/// line that may run as records, whose edges the check then never sees. Each net the maker
+/// wires, off the fixed rails, is held to a quarter of `shortest`, the shortest gap in seconds
+/// its clock can have, with [`LONG_WIRING`] times its wiring, so the edges would neither warn
+/// nor be near. Its resistance is at most `drive`, the weaker stage of the pin on `net` that
+/// drives the line, plus the line's resistors between `net` and it, as a network with nothing
+/// else on it, since a path to a rail or to a load only lowers it. Its capacitance counts a
+/// pin of each chip on it.
+pub(crate) fn settles(
+    netlist: &Netlist,
+    lines: &NetLines,
+    net: NetId,
+    drive: f64,
+    shortest: f64,
+) -> bool {
+    let line = lines.line(net);
+    let n = line.len();
+    let index = |n: NetId| line.binary_search(&n).ok();
+    let mut g = vec![0.0; n * n];
+    for (_, part) in netlist.parts() {
+        let Model::Resistor(resistor) = &part.model else {
+            continue;
+        };
+        let (Some(a), Some(b)) = (index(resistor.pins[0]), index(resistor.pins[1])) else {
+            continue;
+        };
+        let crate::world::Param::Fixed(value) = &resistor.resistance else {
+            return false;
+        };
+        let s = 1.0 / value.si.get();
+        g[a * n + a] += s;
+        g[b * n + b] += s;
+        g[a * n + b] -= s;
+        g[b * n + a] -= s;
+    }
+    // The driving net held at 0 V, and a gigaohm on each net so a net no resistor joins solves.
+    let source = index(net).expect("a net is on its own line");
+    for k in 0..n {
+        g[k * n + k] += 1e-9;
+        if k != source {
+            g[source * n + k] = 0.0;
+            g[k * n + source] = 0.0;
+        }
+    }
+    g[source * n + source] = 1.0;
+    (0..n)
+        .filter(|&k| !lines.fixed(line[k]) && netlist.wired(line[k]))
+        .all(|k| {
+            let at = line[k];
+            // With a unit current into the net, its voltage is its resistance to the driving net.
+            let between = if k == source {
+                0.0
+            } else {
+                let (mut g, mut r) = (g.clone(), vec![0.0; n]);
+                r[k] = 1.0;
+                gauss(&mut g, &mut r, n);
+                r[k]
+            };
+            let pins: f64 = netlist
+                .parts()
+                .filter(|(_, part)| {
+                    matches!(part.model, Model::Chip(_)) && part.model.pins().contains(&at)
+                })
+                .map(|(id, _)| netlist.pin_farads(id).unwrap_or(PIN_FARADS))
+                .sum();
+            let farads = pins + LONG_WIRING * netlist.wiring(at);
+            TO_THRESHOLD * (drive + between) * farads <= shortest / 4.0
+        })
+}
+
 /// A chip's data pin and the clock pin that clocks it, by pin name. A data pin in [`BESIDE`]
 /// is a clocked line only on a chip with that clock pin.
 const CLOCKED: [(&str, &str); 10] = [

@@ -130,6 +130,7 @@ pub(crate) fn chip(part: PartId, chain: &Ws2812) -> Chip {
                 low: threshold.fall(),
                 high: threshold.rise(),
                 band: threshold.guaranteed(),
+                volts: false,
                 rail_margin: chain
                     .ratings
                     .as_ref()

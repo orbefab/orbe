@@ -1358,12 +1358,15 @@ impl Session {
 
     /// The bus, `SPI` or `I2C`, that runs as records on chip signal `signal`, an index in
     /// [`Self::signals`]: an SPI bus's `SCK` or `MOSI` line, whose pins hold their level through
-    /// each byte, or an I2C bus's `SCL` or `SDA` line, which moves no edge. The bus's mode is
-    /// fixed when the run is built, so a wait for a level there has no edges to see.
+    /// each byte, a link of a MAX7219 chain on such a bus, whose `DOUT` moves once a record, or
+    /// an I2C bus's `SCL` or `SDA` line, which moves no edge. The bus's mode is fixed when the
+    /// run is built, so a wait for a level there has no edges to see.
     pub fn runs_as_records(&self, signal: usize) -> Option<&'static str> {
         let net = self.signal_net(signal)?;
         let actives = &self.circuit.actives;
-        if !crate::mcu::atmega328p::spi_masters_on(actives, net).is_empty() {
+        if !crate::mcu::atmega328p::spi_masters_on(actives, net).is_empty()
+            || crate::device::max7219::record_nets(&self.circuit.netlist, actives).contains(&net)
+        {
             return Some("SPI");
         }
         (actives.iter().zip(self.actives.cores()))

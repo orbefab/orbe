@@ -16,9 +16,21 @@
 //! to power-up state, blanks the matrix and draws nothing. Between 2.0 V and the 4.0 V operating
 //! minimum (Electrical Characteristics p. 2), the chip keeps its registers and keeps working.
 //!
+//! Chained parts, each one's `DOUT` on the next one's `DIN`, share `CLK` and `LOAD`, so the chain
+//! is one shift register 16 bits a part long (No-Op Register, p. 10). A part `chain` places
+//! behind the head keeps the 16 bits of every part between it and the head, from a watch on the
+//! head's `DIN`, so it can take a host's SPI record, the bytes the head's `DIN` carries, as its
+//! own clocks would have shifted them: [`Max7219::take_bits`].
+//!
 //! Peak segment current `ISEG` is set by the external resistor `RSET` between `V+` and `ISET`
 //! per Table 11 (p. 11) and `VLED`, scaled by `(V+ - V_ISET) / (5.0 - V_ISET)` when `V+` differs
-//! from 5 V. Average current per lit dot is `ISEG * duty / scan_digits`, where `duty` is Table 7
+//! from 5 V, since the segment current is 100 times the current into `ISET` (p. 9). It moves on
+//! 100 uA steps. While the matrix is dark it follows `V+` at every sample. While it is lit it
+//! takes `V+` at each register write, where the frame it shows changes, and between writes
+//! holds until `V+` or `RSET` moves it by more than [`ISEG_HOLD`]. So a lit dot's level does not
+//! hang on when the run happens to sample a rail that drifts by a few ppm, and two runs that
+//! sample one rail at other times show the same frames. Average current per lit dot is
+//! `ISEG * duty / scan_digits`, where `duty` is Table 7
 //! `(2 * intensity + 1) / 32` and `scan_digits` is Table 8 `scan_limit + 1` (or `31/32` and `8`
 //! during display test, Table 10).
 
@@ -38,7 +50,14 @@ pub const WATCH_DIN: usize = 0;
 pub const WATCH_CLK: usize = 1;
 pub const WATCH_LOAD: usize = 2;
 pub const WATCH_SUPPLY: usize = 3;
+/// A chained part's watch on the head's `DIN`, the line its host clocks the chain's bits in on.
+/// The head has none.
+pub const WATCH_HEAD: usize = 4;
+/// `DIN`, `CLK` and `LOAD`, whose edges it acts on.
 const LOGIC: usize = 3;
+
+/// The most parts a chain may hold, the head among them, so the chain's bits fit a `u128`.
+pub const MAX_CHAIN: u8 = 8;
 
 /// Output order: push-pull `DOUT`, then `ISET` current-sense clamp.
 pub const OUTPUTS: usize = 2;
@@ -66,6 +85,12 @@ pub const ISET_DROP_V: f64 = 1.188;
 /// Small series resistance on the `ISET` clamp so `I_ISET = (V_ISET - ISET_DROP_V) / ISET_RES_OHM`
 /// recovers external `RSET = (V_VCC - V_ISET) / I_ISET` exactly from node voltages.
 pub const ISET_RESISTANCE_OHM: f64 = 100.0;
+
+/// The share of its own value by which `ISEG` must move between register writes, while the
+/// matrix is lit, before the part takes the new value. It is a third of the 3% the sheet allows
+/// between segments (Segment Drive Current Matching, p. 2), and the reading bar of
+/// `docs/engine/bars.md`, so a lit dot's held current stays within the bar of the supply's.
+pub const ISEG_HOLD: f64 = 0.01;
 
 /// Reference average dot current for full-scale (`255`) `gray8` frame value: 40 mA full-scale
 /// segment current across 8 scanned digits (`5.0 mA/dot`).
@@ -137,6 +162,12 @@ struct DrawSpec {
 pub struct Max7219 {
     /// 16-bit serial shift register; bit 15 is `D15` (oldest), bit 0 is `D0` (newest).
     shift: u16,
+    /// How many parts sit between the head's `DIN` and this part's, each one's `DOUT` on the
+    /// next one's `DIN`. 0 for the head.
+    chain: u8,
+    /// The shift registers of the parts before this one in the chain, 16 bits each, the head's
+    /// newest bit at bit 0. Empty for the head.
+    upstream: u128,
     /// Digit 0..7 registers (addresses 0x1..=0x8).
     digits: [u8; 8],
     /// Register 0x9: bit `d` selects Code B decode for digit `d`.
@@ -159,6 +190,8 @@ pub struct Max7219 {
     powered: bool,
     /// Last sampled `V(VCC) - V(GND)` in volts.
     supply_v: f64,
+    /// Volt of `ISET` at the last sample.
+    sampled_iset: f64,
     /// Peak segment current `ISEG` in amperes, derived from `RSET` and `VLED`.
     i_seg_a: f64,
     /// Average forward current of each lit dot in amperes (`0.0` when blanked).
@@ -230,6 +263,7 @@ pub fn table11_iseg(rset_ohm: f64, vled_v: f64) -> f64 {
 impl Max7219 {
     fn reset_registers(&mut self) {
         self.shift = 0;
+        self.upstream = 0;
         self.digits = [0; 8];
         self.decode_mode = 0;
         self.intensity = 0;
@@ -318,6 +352,7 @@ impl Max7219 {
                 return;
             }
         }
+        self.update_iset(self.supply_v, self.sampled_iset, true);
         self.refresh_frame();
         if self.frame != before {
             let mut hash = Sha256::new();
@@ -335,8 +370,11 @@ impl Max7219 {
         }
     }
 
-    fn update_iset(&mut self, v_vcc: f64, v_iset: f64) {
+    /// Takes `V+` and `V(ISET)` from a sample, or from the last one at a register write, which
+    /// `at_latch` says.
+    fn update_iset(&mut self, v_vcc: f64, v_iset: f64, at_latch: bool) {
         self.supply_v = v_vcc;
+        self.sampled_iset = v_iset;
         let i_iset = (v_iset - ISET_DROP_V) / ISET_RESISTANCE_OHM;
         let next_a = if i_iset <= 1e-9 || v_vcc <= v_iset {
             0.0
@@ -345,12 +383,60 @@ impl Max7219 {
             let scale = ((v_vcc - ISET_DROP_V) / (5.0 - ISET_DROP_V)).max(0.0);
             table11_iseg(rset_ohm, self.vled_v) * scale
         };
-        // Quantize to 100 uA with 100 uA deadband so sub-millivolt rail ripple on a bypass
-        // capacitor does not trigger 1 ps redraw stops in Native::follow_draw.
+        // Quantize to 100 uA with a 100 uA deadband, so sub-millivolt rail ripple on a bypass
+        // capacitor does not trigger 1 ps redraw stops in Native::follow_draw. While lit and
+        // between register writes, hold through any move under ISEG_HOLD, so when a run
+        // samples the rail does not move a dot.
         let quantized = (next_a * 1e4).round() * 1e-4;
-        if (quantized == 0.0) != (self.i_seg_a == 0.0) || (next_a - self.i_seg_a).abs() >= 1e-4 {
+        let deadband = if self.active() && !at_latch {
+            ISEG_HOLD * self.i_seg_a
+        } else {
+            1e-4
+        };
+        if (quantized == 0.0) != (self.i_seg_a == 0.0) || (next_a - self.i_seg_a).abs() >= deadband
+        {
             self.i_seg_a = quantized;
         }
+    }
+
+    /// The bits of `upstream` and of this part's register, the chain from its own oldest bit to
+    /// the head's newest, `16 * (chain + 1)` bits wide.
+    fn width(&self) -> u32 {
+        16 * (u32::from(self.chain) + 1)
+    }
+
+    /// Shifts `data` in as a host's SPI record carries it, the bytes the head's `DIN` took on
+    /// the rising edges of `CLK`, most significant bit first, as those clocks would have shifted
+    /// the whole chain. `DOUT` shows `D15` after them, `tDO` past `at`, as after the last
+    /// clock's fall. An unpowered part takes nothing, as it ignores the clocks.
+    pub fn take_bits(&mut self, at: Time, data: &[u8]) {
+        if !self.powered {
+            return;
+        }
+        let behind = 16 * u32::from(self.chain);
+        let width = self.width();
+        let mask = if width >= 128 {
+            u128::MAX
+        } else {
+            (1u128 << width) - 1
+        };
+        let mut chain = (u128::from(self.shift) << behind) | self.upstream;
+        for &byte in data {
+            for bit in (0..8).rev() {
+                chain = ((chain << 1) | u128::from((byte >> bit) & 1)) & mask;
+            }
+        }
+        self.shift = (chain >> behind) as u16;
+        self.upstream = chain & ((1u128 << behind) - 1);
+        let next = (self.shift >> 15) & 1 != 0;
+        if next != self.dout || self.dout_due.is_some() {
+            self.dout_due = Some((Self::later(at, T_DO_PS), next));
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shift(&self) -> u16 {
+        self.shift
     }
 
     #[cfg(test)]
@@ -385,6 +471,11 @@ impl Device for Max7219 {
         if vled_mv <= 0 {
             return Err(Error("vled_mv must be positive"));
         }
+        let chain = params.int("chain").unwrap_or(0);
+        let chain = u8::try_from(chain)
+            .ok()
+            .filter(|&chain| chain < MAX_CHAIN)
+            .ok_or(Error("chain must be 0 to 7"))?;
         let draw = match (
             params.int("shutdown_na"),
             params.int("logic_na"),
@@ -405,6 +496,8 @@ impl Device for Max7219 {
         };
         Ok(Max7219 {
             shift: 0,
+            chain,
+            upstream: 0,
             digits: [0; 8],
             decode_mode: 0,
             intensity: 0,
@@ -416,6 +509,7 @@ impl Device for Max7219 {
             prev: None,
             powered: false,
             supply_v: 0.0,
+            sampled_iset: 0.0,
             i_seg_a: 0.0,
             dot_a: 0.0,
             lit_dots: 0,
@@ -498,6 +592,12 @@ impl Device for Max7219 {
         // rise together, the shifted bit is included in the latched 16-bit word.
         if rise(WATCH_CLK) {
             self.shift = (self.shift << 1) | u16::from(now[WATCH_DIN]);
+            // Every part of the chain shifts on the same edge, the head taking its `DIN`.
+            if self.chain > 0 {
+                let behind = 16 * u32::from(self.chain);
+                self.upstream = ((self.upstream << 1) | u128::from(levels.high(WATCH_HEAD)))
+                    & ((1u128 << behind) - 1);
+            }
         }
         if fall(WATCH_CLK) {
             let next = (self.shift >> 15) & 1 != 0;
@@ -530,7 +630,7 @@ impl Device for Max7219 {
             self.supply_v = v_vcc;
             self.i_seg_a = 0.0;
         } else {
-            self.update_iset(v_vcc, v_iset);
+            self.update_iset(v_vcc, v_iset, false);
         }
         self.refresh_frame();
     }

@@ -208,23 +208,249 @@ pub(crate) fn chip(part: PartId, mcu: &Atmega328p) -> Chip {
 /// capacitor, a part that reads the edges or another pin of the chip, keeps the edges, and so
 /// does a line whose resistors or LED loads could break a rating at a level the records never
 /// put on it, as [`within_ratings`] says.
+///
+/// A bus of shift registers, each of which shifts on every clock whatever its `CS` reads, as a
+/// MAX7219 does, runs as records under [`shift_bus`]'s rules instead. A shift register on no
+/// bus that runs as records takes none, and keeps its edges.
 pub(crate) fn hold_spi(netlist: &Netlist, actives: &mut [Chip]) {
     let host = |chip: &Chip| matches!(chip.core, Core::Mcu(super::Mcu::Atmega328p(_)));
     if !actives.iter().any(host) {
         return;
     }
     let lines = NetLines::new(netlist);
+    let mut shift_clocks = Vec::new();
     for k in 0..actives.len() {
-        let Some((cs, tied)) = record_bus(netlist, &lines, actives, k) else {
-            continue;
+        let latch = shift_bus(netlist, &lines, actives, k);
+        let framed = match latch {
+            Some(_) => None,
+            None => record_bus(netlist, &lines, actives, k),
         };
         let chip = &mut actives[k];
         let Core::Mcu(super::Mcu::Atmega328p(host)) = &mut chip.core else {
-            unreachable!("only an ATmega328P has a record bus");
+            continue;
         };
-        host.mcu.hold_spi(&cs, tied);
+        match (latch, framed) {
+            (Some(latch), _) => {
+                host.mcu.hold_shift_spi(&latch);
+                shift_clocks.push(chip.outputs[Bridge::spi_outputs()[0]].pin);
+            }
+            (None, Some((cs, tied))) => host.mcu.hold_spi(&cs, tied),
+            (None, None) => continue,
+        }
         chip.sends = true;
     }
+    for chip in actives.iter_mut() {
+        if let Some(target) = chip.takes.spi
+            && target.shifts.is_some()
+            && !shift_clocks.iter().any(|&sck| lines.same(sck, target.sclk))
+        {
+            crate::device::max7219::keep_edges(chip);
+        }
+    }
+}
+
+/// The outputs of the latch pins of `actives[k]`'s bus of shift registers, when its SPI master
+/// drives only shift registers that take `Spi` records, each of which shifts on every clock
+/// whatever its `CS` reads, as a MAX7219 does, and the records give the answer the edges would.
+/// Then every byte the master shifts reaches them, whatever its `CS` pins drive, and a burst
+/// ends at each drive change, so each part latches what it holds as `LOAD` rises, as on its
+/// pins. All of these hold.
+///
+/// - Every target on the line of `SCK` is such a shift register. A bus with another kind of
+///   target keeps its edges.
+/// - The `SCK` and `MOSI` lines hold only the chip's own pin, the targets' clocks and the head
+///   of each chain's data input, resistors, and LEDs a resistor feeds from the pin to the
+///   chip's own `VCC` or `GND` through a net the maker does not wire, as a board's own LED is.
+///   An LED the maker wires shows each edge, so its bus keeps them.
+/// - Each part behind a chain's head takes its data from the part before it alone, which is a
+///   target on this bus, and each part's serial out reaches nothing but the next part's data
+///   input.
+/// - Each target's `CS` is on the line of one port pin of the chip, the latch, with nothing but
+///   targets' `CS` pins, resistors and those LEDs there. The latch moves on its edges as ever,
+///   and a store that moves it while a byte shifts ends the run, as
+///   `orbe_microchip::Cpu::hold_shift_spi` says.
+/// - The records keep every level and rating the edges would check. Each line passes
+///   [`within_ratings`], and each target reads the chip's levels on the chip's own ground, as
+///   [`reads_levels`] says, at its rated minimum supply.
+/// - The edge check would pass every line the maker wires on the bus with room, `SCK`, `MOSI`
+///   and each chain link, at the fastest clock the master can run, as
+///   `crate::edges::settles` says. A line the check would warn on or mark near keeps its
+///   edges, so the check judges them as ever.
+fn shift_bus(
+    netlist: &Netlist,
+    lines: &NetLines,
+    actives: &[Chip],
+    k: usize,
+) -> Option<Vec<usize>> {
+    let chip = &actives[k];
+    let Core::Mcu(super::Mcu::Atmega328p(_)) = &chip.core else {
+        return None;
+    };
+    let part = chip.part?;
+    let [sck, mosi, miso] = Bridge::spi_outputs();
+    let net = |output: usize| chip.outputs[output].pin;
+    let targets: Vec<&Chip> = actives
+        .iter()
+        .enumerate()
+        .filter(|&(j, other)| {
+            j != k && (other.takes.spi).is_some_and(|t| lines.same(t.sclk, net(sck)))
+        })
+        .map(|(_, other)| other)
+        .collect();
+    let shifts = |target: &&Chip| target.takes.spi.is_some_and(|t| t.shifts.is_some());
+    if targets.is_empty() || !targets.iter().all(shifts) {
+        return None;
+    }
+    let on = |net: NetId| -> Vec<(PartId, usize)> {
+        let line = lines.line(net);
+        netlist
+            .parts()
+            .flat_map(|(id, part)| {
+                let pins = part.model.pins();
+                (0..pins.len())
+                    .filter(move |&pin| line.contains(&pins[pin]))
+                    .map(move |pin| (id, pin))
+            })
+            .collect()
+    };
+    // The target pin `lane` of `CS`, `SCLK` and `D0` to `D3`, of a chain's head for `D0`.
+    let target_pin = |lane: usize, (id, pin): (PartId, usize)| {
+        targets.iter().any(|target| {
+            target.part == Some(id)
+                && target.takes.spi.is_some_and(|t| {
+                    t.pins.map(|p| p[lane]) == Some(pin) && (lane < 2 || t.shifts == Some(0))
+                })
+        })
+    };
+    let resistor = |(id, _): (PartId, usize)| matches!(netlist.part(id).model, Model::Resistor(_));
+    let loads = led_loads(netlist);
+    // An LED of the board's own, which the maker does not wire, fed from the pin to its rail.
+    let lights = |net: NetId, output: usize, (id, _): (PartId, usize)| {
+        let output = &chip.outputs[output];
+        (loads.iter()).any(|load| {
+            load.led == id
+                && load.on(net, [output.vcc, output.gnd])
+                && led_between(netlist, load).is_some_and(|between| !netlist.wired(between))
+        })
+    };
+    let only = |output: usize, lane: usize| {
+        let net = net(output);
+        on(net).into_iter().all(|pin| {
+            pin == (part, PORT_PINS[output])
+                || target_pin(lane, pin)
+                || resistor(pin)
+                || lights(net, output, pin)
+        })
+    };
+    if !only(sck, 1) || !only(mosi, 2) {
+        return None;
+    }
+    let Model::Chip(crate::netlist::Chip::Atmega328p(model)) = &netlist.part(part).model else {
+        return None;
+    };
+    let ratings = model.ratings.as_ref();
+    let volts = ratings.and_then(|r| r.supply_voltage.as_ref().map(|v| v.si.get()));
+    let pin_current = ratings.and_then(|r| r.pin_current.as_ref().map(|r| r.si.get()));
+    let rated = |output: usize| {
+        within_ratings(
+            netlist,
+            lines,
+            &loads,
+            &chip.outputs[output],
+            volts,
+            pin_current,
+        )
+    };
+    // The shortest gap between two edges of `SCK` is one oscillator cycle, at `SPI2X` with a
+    // divider of 2 (DS40002061B Table 19-5).
+    let shortest = 1.0 / model.clock_hz.value as f64;
+    let stage = |output: usize| {
+        let output = &chip.outputs[output];
+        output.high.resistance.max(output.low.resistance)
+    };
+    let settles =
+        |net: NetId, drive: f64| crate::edges::settles(netlist, lines, net, drive, shortest);
+    if !settles(net(sck), stage(sck)) || !settles(net(mosi), stage(mosi)) {
+        return None;
+    }
+    let on_bus = |id: PartId| targets.iter().any(|target| target.part == Some(id));
+    let mut latch = Vec::new();
+    for target in &targets {
+        let bus = target.takes.spi?;
+        let (id, pins) = (target.part?, bus.pins?);
+        let wired = netlist.part(id).model.pins();
+        if pins[2..].iter().any(|&d| lines.same(wired[d], net(miso)))
+            || (bus.shifts == Some(0)) != lines.same(wired[pins[2]], net(mosi))
+            || !crate::device::max7219::chain_holds(netlist, id, &on_bus, &settles)
+        {
+            return None;
+        }
+        let select = (0..PORT_PINS.len()).find(|&output| {
+            output != sck && output != mosi && output != miso && lines.same(net(output), bus.cs)
+        })?;
+        if !only(select, 0) {
+            return None;
+        }
+        if !latch.contains(&select) {
+            latch.push(select);
+        }
+        if !reads_at_min(netlist, &chip.outputs, &[sck, mosi], target, volts)
+            || ![sck, mosi, select].iter().all(|&k| rated(k))
+        {
+            return None;
+        }
+    }
+    Some(latch)
+}
+
+/// The net between an LED load's resistor and its LED.
+fn led_between(netlist: &Netlist, load: &LedLoad) -> Option<NetId> {
+    let Model::Resistor(resistor) = &netlist.part(load.resistor).model else {
+        return None;
+    };
+    resistor.pins.into_iter().find(|&end| end != load.from)
+}
+
+/// Whether `target` reads each of `outputs` as [`reads_levels`] says, with levels in volts read
+/// at the edges of the supply, each high at the target's rated minimum supply, and each low at
+/// `volts`, the chip's rated supply. A target with neither rated keeps its edges.
+fn reads_at_min(
+    netlist: &Netlist,
+    outputs: &[Output],
+    used: &[usize],
+    target: &Chip,
+    volts: Option<f64>,
+) -> bool {
+    let Some(input) = target.takes.levels.filter(|input| input.volts) else {
+        return reads_levels(outputs, used, target);
+    };
+    let min = target
+        .part
+        .and_then(|part| match &netlist.part(part).model {
+            Model::Chip(chip) => crate::chip::pin_ratings(chip),
+            _ => None,
+        })
+        .and_then(|ratings| {
+            (ratings.supply_mins.iter())
+                .filter(|min| min.net == input.vcc && min.gnd == input.gnd)
+                .map(|min| min.min)
+                .reduce(f64::max)
+        });
+    let (Some(min), Some(max)) = (min, volts) else {
+        return false;
+    };
+    used.iter().all(|&k| {
+        let output = &outputs[k];
+        let leak = output.leakage.map_or(0.0, |ohm| 1.0 / ohm);
+        let (up, down) = (1.0 / output.high.resistance, 1.0 / output.low.resistance);
+        let high = (up + leak) / (up + 2.0 * leak);
+        let low = leak / (down + 2.0 * leak);
+        input.gnd == output.gnd
+            && output.high.drop == 0.0
+            && output.low.drop == 0.0
+            && (input.vcc != output.vcc
+                || (high * min > input.high_at(min) && low * max <= input.low_at(max)))
+    })
 }
 
 /// The active slots of each ATmega328P that sends SPI records with its `SCK` or `MOSI` on
@@ -263,7 +489,12 @@ fn record_bus(
         })
         .map(|(_, other)| other)
         .collect();
-    if targets.is_empty() {
+    // A shift register takes every byte whatever its `CS` reads, which [`shift_bus`] holds.
+    if targets.is_empty()
+        || targets
+            .iter()
+            .any(|t| t.takes.spi.is_some_and(|t| t.shifts.is_some()))
+    {
         return None;
     }
     // Every part pin on the line of `net`.
@@ -493,6 +724,10 @@ fn reads_levels(outputs: &[Output], used: &[usize], target: &Chip) -> bool {
     let Some(input) = target.takes.levels else {
         return true;
     };
+    // Levels in volts are read against the supply's rated edges, as [`reads_at_min`] does.
+    if input.volts {
+        return false;
+    }
     used.iter().all(|&k| {
         let output = &outputs[k];
         let leak = output.leakage.map_or(0.0, |ohm| 1.0 / ohm);

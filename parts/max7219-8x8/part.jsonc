@@ -91,5 +91,13 @@
       "what": "undefined register addresses",
       "why": "The real MAX7219 leaves registers 0xD and 0xE undefined, so the simulation warns on a write to them and ignores it."
     },
+    {
+      "what": "hardware SPI clocks into a chain",
+      "why": "On an ATmega328P's hardware SPI, a chain takes each burst as one record where its edges would read the same, and LOAD still latches on its edge."
+    },
+    {
+      "what": "segment current between writes",
+      "why": "While lit, the simulated ISEG takes V+ at each register write and holds through rail moves under 1%, where the real one follows V+ at once."
+    },
   ],
 }

@@ -104,6 +104,7 @@ pub(crate) fn chip<C: model::Sheet>(part: PartId, panel: &St7789) -> Chip {
                 cs: pins[CS],
                 sclk: pins[SCLK],
                 pins: Some([CS, SCLK, DIN, DIN, DIN, DIN]),
+                shifts: None,
             }),
             i2c: None,
             duty: Some(pins[BL]),
@@ -116,6 +117,7 @@ pub(crate) fn chip<C: model::Sheet>(part: PartId, panel: &St7789) -> Chip {
                 low,
                 high,
                 band: threshold.guaranteed(),
+                volts: false,
                 rail_margin: panel
                     .ratings
                     .as_ref()

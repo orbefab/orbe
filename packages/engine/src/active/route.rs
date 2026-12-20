@@ -12,7 +12,9 @@
 //!
 //! An SPI target whose CS is on another net than the record's, such as a CS the firmware drives
 //! as a GPIO, takes the record while its CS reads low at the record's end, and not while it
-//! reads high. A CS between its VIL and VIH warns `chip.link_levels` and takes nothing.
+//! reads high. A CS between its VIL and VIH warns `chip.link_levels` and takes nothing. A shift
+//! register that shifts on every clock whatever its CS reads, such as a MAX7219, takes every
+//! record on its clock line, and its CS is a latch whose edges the run solves.
 //!
 //! Each record that passes is then held to the levels it implies. The sender's high and low,
 //! from its output stage through the line's resistors and LED loads to the rails as the
@@ -162,6 +164,9 @@ pub(crate) struct Routing {
     lines: Vec<Vec<NetId>>,
     /// Netlist parts that take `Spi` records, with package pin indices `[CS, SCLK, D0..D3]`.
     spi_targets: Vec<(PartId, [usize; 6])>,
+    /// The SPI targets that shift on every clock whatever their `CS` reads, which no `CS`
+    /// frames.
+    shifters: Vec<PartId>,
     /// Netlist parts that take `Pulses` records, with their `Pulses` input package pin index.
     pulses_targets: Vec<(PartId, usize)>,
     /// What each netlist part that takes records reads on its record inputs.
@@ -189,6 +194,7 @@ impl Routing {
         }
         let (line_of, lines) = lines(&circuit.netlist, &fixed_rails);
         let mut spi_targets = Vec::new();
+        let mut shifters = Vec::new();
         let mut pulses_targets = Vec::new();
         let mut levels = Vec::new();
         let mut duty_targets = Vec::new();
@@ -201,6 +207,9 @@ impl Routing {
                 && let Some(pins) = target.pins
             {
                 spi_targets.push((part, pins));
+                if target.shifts.is_some() {
+                    shifters.push(part);
+                }
             }
             if let Some(pin) = chip.takes.pulses_pin {
                 pulses_targets.push((part, pin));
@@ -227,6 +236,7 @@ impl Routing {
             line_of,
             lines,
             spi_targets,
+            shifters,
             pulses_targets,
             levels,
             duty_targets,
@@ -290,7 +300,8 @@ impl Routing {
     /// Refuses each SPI target on `record`'s `SCLK` line whose `CS` is off the record's own
     /// `CS` line, such as one a GPIO drives while the host drives no `CS` of its own, unless
     /// its `CS` reads low at `landed`, as a target on the bench takes the clocks only while
-    /// selected. A `CS` that reads neither low nor high also warns `chip.link_levels`.
+    /// selected. A `CS` that reads neither low nor high also warns `chip.link_levels`. A shift
+    /// register takes the clocks whatever its `CS` reads, so none frames it.
     fn frame_by_cs(
         &self,
         netlist: &Netlist,
@@ -312,6 +323,7 @@ impl Routing {
             let cs = wired[target[0]];
             if self.line(wired[target[1]]) != self.line(sclk)
                 || nets.cs.is_some_and(|own| self.line(own) == self.line(cs))
+                || self.shifters.contains(&part)
             {
                 continue;
             }
@@ -322,11 +334,11 @@ impl Routing {
             let input = &taker.input;
             let span = taker.span(x);
             let volts = x.voltage(cs) - x.voltage(input.gnd);
-            if volts <= input.low * span {
+            if volts <= input.low_at(span) {
                 continue;
             }
             checked.refuse(part);
-            if volts <= input.high * span {
+            if volts <= input.high_at(span) {
                 let sent = Sent {
                     sender,
                     pin: sclk_pin,
@@ -348,7 +360,7 @@ impl Routing {
                     level: LinkLevel::Low,
                     volts,
                     limit: LinkLimit::Vil,
-                    limit_volts: input.low * span,
+                    limit_volts: input.low_at(span),
                 }));
                 checked.levels.push((cs, LinkLevel::Low, diagnostic));
             }
@@ -674,21 +686,21 @@ impl Routing {
                 let (high, low) = (dc_high, dc_low);
                 let (reads_high, reads_low) = (reads && sent.high, reads && sent.low);
                 let breaks = [
-                    (reads_high && seen_high <= input.high * span).then_some((
+                    (reads_high && seen_high <= input.high_at(span)).then_some((
                         LinkLevel::High,
                         seen_high,
                         LinkLimit::Vih,
-                        input.high * span,
+                        input.high_at(span),
                     )),
                     input
                         .rail_margin
                         .filter(|&margin| sent.high && high > span + margin)
                         .map(|margin| (LinkLevel::High, high, LinkLimit::Max, span + margin)),
-                    (reads_low && seen_low > input.low * span).then_some((
+                    (reads_low && seen_low > input.low_at(span)).then_some((
                         LinkLevel::Low,
                         seen_low,
                         LinkLimit::Vil,
-                        input.low * span,
+                        input.low_at(span),
                     )),
                     input
                         .rail_margin
@@ -699,13 +711,17 @@ impl Routing {
                 // case: the record lands, and the pin warns once.
                 if let Some((vil, vih)) = input.band {
                     let held = [
-                        (reads_high && seen_high > input.high * span && seen_high < vih * span)
-                            .then_some(seen_high),
-                        (reads_low && seen_low <= input.low * span && seen_low > vil * span)
-                            .then_some(seen_low),
+                        (reads_high
+                            && seen_high > input.high_at(span)
+                            && seen_high < input.at(vih, span))
+                        .then_some(seen_high),
+                        (reads_low
+                            && seen_low <= input.low_at(span)
+                            && seen_low > input.at(vil, span))
+                        .then_some(seen_low),
                     ];
                     if let Some(volts) = held.into_iter().flatten().next() {
-                        let level = if volts > input.high * span {
+                        let level = if volts > input.high_at(span) {
                             LinkLevel::High
                         } else {
                             LinkLevel::Low
@@ -714,10 +730,10 @@ impl Routing {
                             pin: pin_ref(netlist, part, pin),
                             at: sent.at,
                             volts,
-                            low: vil * span,
-                            high: vih * span,
-                            fall: input.low * span,
-                            rise: input.high * span,
+                            low: input.at(vil, span),
+                            high: input.at(vih, span),
+                            fall: input.low_at(span),
+                            rise: input.high_at(span),
                         }));
                         checked.levels.push((net, level, diagnostic));
                     }

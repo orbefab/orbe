@@ -74,7 +74,7 @@ impl Circuit {
             } else if let Model::Chip(chip) = &part.model
                 && let chip::Kind::Active(kind) = chip::kind(chip)
             {
-                actives.push(active::chip(id, kind, radio));
+                actives.push(active::chip(id, kind, radio, &netlist));
             }
         }
         actives.extend(extra);

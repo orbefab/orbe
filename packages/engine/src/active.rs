@@ -10,7 +10,7 @@ use orbe_mcu::{Frame, Phase};
 use orbe_model::air::{Ack, AirFrame, Channel, Signal as Heard};
 use orbe_model::{Draw, Drawn, Drive, Event, Quantity, Shows, Stop, Time, View};
 
-use crate::netlist::{NetId, PartId};
+use crate::netlist::{NetId, Netlist, PartId};
 
 pub(crate) mod duty;
 pub(crate) mod i2c;
@@ -159,6 +159,11 @@ pub(crate) struct SpiTarget {
     /// Package pin indices of `CS`, `SCLK`, and `D0` to `D3` on a netlist part. `None` on a
     /// test-only chip with no netlist part.
     pub(crate) pins: Option<[usize; 6]>,
+    /// For a shift register that shifts on every `SCLK` edge whatever its `CS` reads, as a
+    /// MAX7219 does, how many such registers sit before it in its chain, each one's serial out
+    /// on the next one's `D0`, and 0 for the chain's head. It takes every record on its `SCLK`
+    /// line, and its `CS` pin is a latch. `None` for a target its `CS` frames.
+    pub(crate) shifts: Option<u8>,
 }
 
 /// The record pins of a chip: its SPI target's, and the pin that takes `Duty` records. A chip
@@ -189,25 +194,46 @@ pub(crate) struct I2cTake {
     pub(crate) pins: [usize; 2],
 }
 
-/// The levels a record-taking input reads, as fractions of its own supply over its ground, and
-/// the voltage its rating takes past those rails.
+/// The levels a record-taking input reads, as fractions of its own supply over its ground or
+/// as volts over its ground, and the voltage its rating takes past those rails.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct InputLevels {
     pub(crate) vcc: NetId,
     pub(crate) gnd: NetId,
-    /// The highest fraction it reads as low: its typical falling switch point, or its VIL.
+    /// The highest level it reads as low, its typical falling switch point or its VIL.
     pub(crate) low: f64,
-    /// The fraction it reads as high above: its typical rising switch point, or its VIH.
+    /// The level it reads as high above, its typical rising switch point or its VIH.
     pub(crate) high: f64,
-    /// The guaranteed `VIL` and `VIH`, as fractions, when `low` and `high` are where a typical
-    /// part switches inside them. A level the line settles to between the two warns
-    /// `chip.input_level` as a margin case, and the record still lands.
+    /// The guaranteed `VIL` and `VIH` when `low` and `high` are where a typical part switches
+    /// inside them. A level the line settles to between the two warns `chip.input_level` as a
+    /// margin case, and the record still lands.
     pub(crate) band: Option<(f64, f64)>,
+    /// The levels are volts over its ground, as a sheet gives them for an input whose switch
+    /// points do not follow its supply, such as a MAX7219's 0.8 V and 3.5 V. Otherwise they are
+    /// fractions of its supply.
+    pub(crate) volts: bool,
     /// Volt past `VCC` above and past `GND` below that the input's absolute maximum rating
     /// takes. `None` when the part rates no input voltage.
     pub(crate) rail_margin: Option<f64>,
     /// The supply it reads at, as its model has it.
     pub(crate) floor: Floor,
+}
+
+impl InputLevels {
+    /// Volt over its ground of `level`, one of its levels, with its supply `span` volts.
+    pub(crate) fn at(&self, level: f64, span: f64) -> f64 {
+        if self.volts { level } else { level * span }
+    }
+
+    /// Volt over its ground of its highest low, with its supply `span` volts.
+    pub(crate) fn low_at(&self, span: f64) -> f64 {
+        self.at(self.low, span)
+    }
+
+    /// Volt over its ground of the level it reads as high above, with its supply `span` volts.
+    pub(crate) fn high_at(&self, span: f64) -> f64 {
+        self.at(self.high, span)
+    }
 }
 
 /// The supply a record-taking input reads at: as its model has it, so a record taken and the
@@ -731,7 +757,7 @@ impl Core {
 
 /// The chip of `kind`. With `radio`, the netlist has a network, and a kind with a radio is built
 /// with it.
-pub(crate) fn chip(part: PartId, kind: Active<'_>, radio: bool) -> Chip {
+pub(crate) fn chip(part: PartId, kind: Active<'_>, radio: bool, netlist: &Netlist) -> Chip {
     match kind {
         Active::Atmega328p(mcu) => atmega328p::chip(part, mcu),
         Active::SpiReplay(replay) => spi_replay::chip(part, replay),
@@ -754,7 +780,7 @@ pub(crate) fn chip(part: PartId, kind: Active<'_>, radio: bool) -> Chip {
         Active::Hc595(dev) => hc595::chip(part, dev),
         Active::Ahct125(dev) => ahct125::chip(part, dev),
         Active::HcSr04(dev) => hc_sr04::chip(part, dev),
-        Active::Max7219(dev) => max7219::chip(part, dev),
+        Active::Max7219(dev) => max7219::chip(part, dev, netlist),
         Active::Esp32s3(mcu) => esp32s3::chip(part, mcu, radio),
         Active::Ws2812(chain) => ws2812::chip(part, chain),
         Active::Sg90(dev) => sg90::chip(part, dev),
