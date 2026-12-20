@@ -1594,8 +1594,6 @@ fn decode_holes(node: &Node) -> Holes {
     }
 }
 
-/// Each strip lists two or more holes, each a pin of the part on one lead, and no hole is in
-/// two strips. A board needs a depth above zero.
 /// A model's `pin_capacitance`, the farads of each chip pin that the edge check counts, is 0 or
 /// more in `F`.
 fn check_pin_capacitance(node: &Node, out: &mut Findings) {
@@ -1612,6 +1610,8 @@ fn check_pin_capacitance(node: &Node, out: &mut Findings) {
     }
 }
 
+/// Each strip lists two or more holes, each a pin of the part on one lead, and no hole is in
+/// two strips. A board needs a depth above zero.
 fn check_holes(holes: &Holes, node: &Node, part: &Part, out: &mut Findings) {
     let depth = node.get("depth");
     if depth.and_then(Node::number).is_none_or(|d| d <= 0.0) {
