@@ -1932,6 +1932,52 @@ fn run_within(
     )
 }
 
+/// The processor time one command gets in
+/// [`a_record_of_many_dependencies_is_read_in_time_or_refused_at_once`]. A debug build reads
+/// the record of 1000 dependencies in about 8 seconds of it, and checking the index once per
+/// dependency again takes about 40.
+#[cfg(target_os = "linux")]
+const CPU_SECONDS: u64 = 30;
+
+/// Runs orbe against `reg` in `dir` with a cache of its own, as [`run_within`] does, but
+/// bounds the processor time it uses rather than the wall time. The kernel stops it past
+/// [`CPU_SECONDS`], and the code is then `None`. A busy machine stretches the wall time a
+/// command takes, and not the processor time it needs.
+#[cfg(target_os = "linux")]
+fn run_on_cpu(dir: &Path, args: &[&str], reg: &Path) -> (Option<i32>, String, String) {
+    use rustix::process::{Pid, Resource, Rlimit, prlimit};
+    use std::os::unix::process::ExitStatusExt;
+    let cache = tempfile::tempdir().unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_orbe"))
+        .args(args)
+        .current_dir(dir)
+        .env("ORBE_REGISTRY", file_template(reg))
+        .env("XDG_CACHE_HOME", cache.path())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The hard limit is the soft one, so the kernel kills the command outright at the limit.
+    let limit = Rlimit {
+        current: Some(CPU_SECONDS),
+        maximum: Some(CPU_SECONDS),
+    };
+    prlimit(Some(Pid::from_child(&child)), Resource::Cpu, limit).unwrap();
+    let output = child.wait_with_output().unwrap();
+    let mut stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    if output.status.signal() == Some(9) {
+        stderr.push_str(&format!(
+            "\n`orbe {}` ran past {CPU_SECONDS} s of processor time",
+            args.join(" ")
+        ));
+    }
+    (
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr,
+    )
+}
+
 /// Publishes the part `id` at 0.1.0 with `text` as its only file, depending on `deps` at
 /// 0.1.0. The record states no params, ratings or notes, so `orbe part` prints the ones it
 /// reads from the parts this one uses.
@@ -3009,8 +3055,10 @@ fn a_shipped_part_or_block_scene_that_names_another_registry_is_not_written() {
 /// A record that names thousands of dependencies made `orbe part` check the whole index once
 /// per dependency, so time grew with the square of the registry. The index is checked once a
 /// command, a row is found by its id, and a record that names more than 1000 dependencies is
-/// refused before any of them is looked at.
-#[expect(clippy::disallowed_methods, reason = "the clock is the measurement")]
+/// refused before any of them is looked at. Each command gets [`CPU_SECONDS`] of processor
+/// time rather than of wall time, so a runner busy with other tests does not fail it, and
+/// work that grows with the square still does.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_record_of_many_dependencies_is_read_in_time_or_refused_at_once() {
     let (_tmp, reg) = cloned_registry();
@@ -3045,30 +3093,15 @@ fn a_record_of_many_dependencies_is_read_in_time_or_refused_at_once() {
     let deps: Vec<&str> = deps.iter().map(String::as_str).collect();
     publish_part(&reg, "wide", &part_text("wide"), &deps);
     let project = tempfile::tempdir().unwrap();
-    let started = std::time::Instant::now();
-    let (code, stdout, stderr) = run_within(
-        project.path(),
-        &["part", "wide"],
-        &reg,
-        Duration::from_secs(120),
-    );
+    let (code, stdout, stderr) = run_on_cpu(project.path(), &["part", "wide"], &reg);
     assert!(code.is_some(), "{stdout}{stderr}");
-    assert!(
-        started.elapsed() < Duration::from_secs(30),
-        "{:?}",
-        started.elapsed()
-    );
 
+    // d1000 has no row, so a lookup before the count would fail on it with another message.
     let mut deps = deps;
     deps.push("d1000");
     publish_part(&reg, "wider", &part_text("wider"), &deps);
     for command in ["part", "add"] {
-        let (code, stdout, stderr) = run_within(
-            project.path(),
-            &[command, "wider"],
-            &reg,
-            Duration::from_secs(60),
-        );
+        let (code, stdout, stderr) = run_on_cpu(project.path(), &[command, "wider"], &reg);
         assert_eq!(code, Some(1), "{command}: {stdout}{stderr}");
         assert!(
             stderr.contains("names 1001 dependencies, and a record names at most 1000"),
