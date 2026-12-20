@@ -501,3 +501,124 @@ export async function showBlock(page: Page, block: RepoBlock, shotName: string |
   await waitGlow(page, false);
   expect(await ledGlow(page)).toBeLessThan(0.05);
 }
+
+export interface Camera {
+  readonly position: number[];
+  readonly target: number[];
+}
+
+/** Where the page's camera stands and looks. */
+export function cameraOf(page: Page): Promise<Camera> {
+  return page.evaluate(() => {
+    const { camera, controls } = window.orbeViewer.get();
+    return { position: camera.position.toArray(), target: controls.target.toArray() };
+  });
+}
+
+/** The largest difference between two cameras' coordinates, in mm. */
+export function moved(a: Camera, b: Camera): number {
+  const all = [...a.position, ...a.target].map((value, index) => Math.abs(value - ([...b.position, ...b.target][index] ?? 0)));
+  return Math.max(...all);
+}
+
+/** The side of the square cells [`renderAgainstPage`] averages, in pixels. A cell is wider than
+ * the edge two drawings anti-alias apart, and narrower than a wire or a header. */
+export const CELL = 8;
+
+/** How `orbe render`'s picture differs from the page's canvas. `mean` is each pixel's largest
+ * channel difference on average, `far` the share of pixels more than 48 apart, `camera` how far
+ * the render's camera stands from the page's in mm, and `worst` the cells whose average colours
+ * differ most, largest first, each its top left pixel and its largest channel difference. */
+export interface AgainstPage {
+  camera: number;
+  mean: number;
+  far: number;
+  worst: { x: number; y: number; by: number }[];
+}
+
+/** Waits for the page's camera to settle, draws the session with `orbe render` at the canvas's
+ * size with no labels into `out`, and compares the two pictures. `orbe` runs the CLI on the
+ * page's session. */
+export async function renderAgainstPage(page: Page, orbe: (...args: string[]) => OrbeEnvelope, out: string): Promise<AgainstPage> {
+  // The camera eases to its frame, so wait until two looks a frame apart agree.
+  let before = await cameraOf(page);
+  for (let look = 0; look < 100; look += 1) {
+    await twoFrames(page);
+    const now = await cameraOf(page);
+    if (moved(before, now) < 1e-6) break;
+    before = now;
+  }
+  const size = await page.evaluate(() => {
+    const { size } = window.orbeViewer.get();
+    return { width: Math.round(size.width), height: Math.round(size.height) };
+  });
+  mkdirSync(join(out, ".."), { recursive: true });
+  const rendered = orbe("render", "--size", `${size.width}x${size.height}`, "--labels", "none", "--out", out);
+  expect(rendered.ok, JSON.stringify(rendered.error)).toBe(true);
+  const camera = moved((rendered.data as { camera: Camera }).camera, before);
+  const png = readFileSync(out).toString("base64");
+  const compared = await page.evaluate(
+    ([png, cell]) =>
+      new Promise<Omit<AgainstPage, "camera">>((resolve, reject) => {
+        const state = window.orbeViewer.get();
+        const stop = state.internal.subscribe(
+          {
+            current: () => {
+              stop();
+              const gl = state.gl.getContext();
+              const canvas = state.gl.domElement;
+              const { width, height } = canvas;
+              const drawn = new Uint8Array(width * height * 4);
+              gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+              gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, drawn);
+              const image = new Image();
+              image.onerror = () => reject(new Error("the picture did not load"));
+              image.onload = () => {
+                const flat = document.createElement("canvas");
+                [flat.width, flat.height] = [width, height];
+                const context = flat.getContext("2d")!;
+                context.drawImage(image, 0, 0, width, height);
+                const picture = context.getImageData(0, 0, width, height).data;
+                let sum = 0;
+                let far = 0;
+                const across = Math.ceil(width / cell);
+                const cells = new Float64Array(across * Math.ceil(height / cell) * 4);
+                for (let y = 0; y < height; y += 1) {
+                  for (let x = 0; x < width; x += 1) {
+                    // readPixels counts rows from the bottom.
+                    const a = ((height - 1 - y) * width + x) * 4;
+                    const b = (y * width + x) * 4;
+                    const c = (Math.floor(y / cell) * across + Math.floor(x / cell)) * 4;
+                    let most = 0;
+                    for (let channel = 0; channel < 3; channel += 1) {
+                      const by = drawn[a + channel]! - picture[b + channel]!;
+                      most = Math.max(most, Math.abs(by));
+                      cells[c + channel] += by;
+                    }
+                    cells[c + 3] += 1;
+                    sum += most;
+                    if (most > 48) far += 1;
+                  }
+                }
+                const worst: { x: number; y: number; by: number }[] = [];
+                for (let c = 0; c < cells.length; c += 4) {
+                  const count = cells[c + 3]!;
+                  const by = Math.max(...[0, 1, 2].map((channel) => Math.abs(cells[c + channel]! / count)));
+                  worst.push({ x: ((c / 4) % across) * cell, y: Math.floor(c / 4 / across) * cell, by: Math.round(by * 10) / 10 });
+                }
+                worst.sort((p, q) => q.by - p.by);
+                const pixels = width * height;
+                resolve({ mean: sum / pixels, far: far / pixels, worst: worst.slice(0, 8) });
+              };
+              image.src = `data:image/png;base64,${png}`;
+            },
+          },
+          2,
+          { getState: window.orbeViewer.get },
+        );
+        setTimeout(() => reject(new Error("the page drew no frame")), 10_000);
+      }),
+    [png, CELL] as const,
+  );
+  return { camera, ...compared };
+}

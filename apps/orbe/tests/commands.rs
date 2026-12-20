@@ -39,7 +39,7 @@ fn help_lists_every_command_and_each_command_prints_its_usage() {
         "check", "lint", "nets", "add", "sheet", "part", "search", "blocks", "outdated", "update",
     ];
     want.extend(orbe_session::COMMANDS.iter().map(|s| s.name));
-    want.extend(["show", "test", "skills", "registry", "help"]);
+    want.extend(["render", "show", "test", "skills", "registry", "help"]);
     assert_eq!(listed, want);
     for name in &want {
         for flag in ["--help", "-h"] {

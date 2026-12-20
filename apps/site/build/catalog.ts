@@ -66,25 +66,29 @@ export function readCatalog(dir: string): Catalog {
 export const isText = (path: string) =>
   path === "scene.jsonc" || path === "README.md" || path.startsWith("tests/") || /^firmware\/.+\.(ino|c|cpp|h)$/.test(path);
 
-/** Each Block of `blocks` whose speed floor in `floors`, the text of scripts/block-speed-floors, is
- * under real time, with that floor. A floor from 0.995 up reads as `1.00x`, so it is real time. A floor is a Block's session speed on the slowest CI runner measured, so a card
- * shows it as the Block's speed. The `ruler` line, which CI scales each speed by, is skipped. Any other line that is not `<block> <floor>` fails the build. A Block
- * with no floor, such as one the published catalog keeps after it left the repo, shows none. */
+/** Each Block of `blocks` whose card speed in `floors`, the text of scripts/block-speed-floors, is
+ * under real time, with that speed. A speed from 0.995 up reads as `1.00x`, so it is real time. A
+ * card speed is a Block's session speed as the slowest CI runner measured it, so a card shows it as
+ * the Block's speed. The floor beside it, which CI holds the Block to, can be lower than any runner
+ * measured, so a card does not show it. The `ruler` line, which CI scales each speed by, is
+ * skipped. Any other line that is not `<block> <floor> <card speed>` fails the build. A Block with
+ * no line, such as one the published catalog keeps after it left the repo, shows none. */
 export function blockSpeeds(floors: string, blocks: readonly string[]): Record<string, number> {
   const all = new Map<string, number>();
   for (const raw of floors.split("\n")) {
     const line = raw.trim();
     if (line === "" || line.startsWith("#")) continue;
-    const [name, text, ...rest] = line.split(/\s+/);
+    const [name, floorText, speedText, ...rest] = line.split(/\s+/);
     if (name === "ruler") continue;
-    const floor = Number(text);
-    if (name === undefined || rest.length > 0 || !(floor > 0)) throw new Error(`site: bad speed floor line: ${line}`);
-    all.set(name, floor);
+    const floor = Number(floorText);
+    const speed = Number(speedText);
+    if (name === undefined || rest.length > 0 || !(floor > 0) || !(speed > 0)) throw new Error(`site: bad speed floor line: ${line}`);
+    all.set(name, speed);
   }
   const speeds: Record<string, number> = {};
   for (const name of blocks) {
-    const floor = all.get(name);
-    if (floor !== undefined && floor < BELOW_REAL_TIME) speeds[name] = floor;
+    const speed = all.get(name);
+    if (speed !== undefined && speed < BELOW_REAL_TIME) speeds[name] = speed;
   }
   return speeds;
 }

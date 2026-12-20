@@ -8,8 +8,9 @@ source is a local path, are left out. --package defaults to orbe-wasm on
 wasm32-unknown-unknown and to orbe otherwise. --js appends the production
 dependencies of that package and of the workspace packages it depends on.
 For orbe, which carries the files in packages/scene/rom such as the ESP32-S3
-ROM, the notices and licence of those files follow, unchanged. The orbe-wasm
-package ships them beside it instead.
+ROM, and the label glyphs in packages/render/font, the notices and licences of
+those files follow, unchanged. The orbe-wasm package ships the ROM beside it
+instead, and holds no glyphs.
 """
 
 import argparse
@@ -161,11 +162,13 @@ def main() -> None:
         append_notices(chunks, seen, javascript)
     if package == "orbe":
         rom = ROOT / "packages/scene/rom"
-        chunks.append("Files orbe carries\nesp32s3_rev0_rom.elf, Apache-2.0\n\n")
-        for name in ("NOTICE", "LICENSE"):
-            chunks.append(f"--- esp32s3_rev0_rom.elf {name}\n")
-            chunks.append((rom / name).read_text(encoding="utf-8"))
-            chunks.append("\n")
+        font = ROOT / "packages/render/font"
+        chunks.append("Files orbe carries\nesp32s3_rev0_rom.elf, Apache-2.0\nfont.bin, Bitstream-Vera\n\n")
+        for label, folder in (("esp32s3_rev0_rom.elf", rom), ("font.bin", font)):
+            for name in ("NOTICE", "LICENSE"):
+                chunks.append(f"--- {label} {name}\n")
+                chunks.append((folder / name).read_text(encoding="utf-8"))
+                chunks.append("\n")
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text("".join(chunks), encoding="utf-8")
     print(f"scripts/third-party-licenses.py: {len(crates)} crates for {package} on {target}", file=sys.stderr)

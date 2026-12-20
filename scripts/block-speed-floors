@@ -1,63 +1,68 @@
-# Each Block's speed floor, in simulated seconds per wall second: the quickest of many plays of
-# the first 2 s of its session, each a fresh `orbe open` and one `orbe step 2s`, as
-# scripts/block-timing.sh times it with release orbe on GitHub's ubuntu-24.04 runner. The ruler
-# line gives orbe 0.13.0's score on the slowest runner measured. Each speed is scaled to it, so a
-# floor reads as the Block's speed on that runner, and CI scales each speed it measures the same
-# way before it compares.
+# Each Block's speed floor and card speed, in simulated seconds per wall second, as
+# `<block> <floor> <card speed>`. A speed is the quickest of many plays of the first 2 s of its
+# session, each a fresh `orbe open` and one `orbe step 2s`, as scripts/block-timing.sh times it
+# with release orbe on GitHub's ubuntu-24.04 runner. The ruler line gives orbe 0.13.0's score on
+# the slowest runner measured. Each speed is scaled to it, and CI scales each speed it measures
+# the same way before it compares.
 # `scripts/block-timing.sh --floors <table> ...` writes this file from the tables of timing runs.
 # It keeps this header and names each table's CPU in a `# From a table of` line. A floor is the
-# lowest of the tables' scaled medians, rounded to 0.001.
+# lowest of the tables' scaled medians, or 0.9 of the highest when that is more. A card speed is
+# the median of the slowest runner's table, a speed that runner measured. Both have four
+# significant digits.
 # Set the floors again from the `block timing` workflow's runs on main on two days or more,
 # `gh workflow run block-timing.yml -R orbefab/orbe --ref main`, and best on each runner CPU seen.
 # A new Block gets its floor that way after it merges. Until then CI passes it as `no floor`, and
 # scripts/release-checks.sh refuses a release.
 # The CI job `block speed` fails a Block whose scaled speed is more than 25% below its floor, and
 # one whose line a change removes. On the runner CPUs timed so far, a Block's scaled speed moves
-# from one CPU to another by about 5% at the median and 21% at most, so the margin covers each.
-# Real time is the comfort bar. A Block whose floor reads under 1.00x, below 0.995, shows that
-# speed on its card.
+# from one CPU to another by about 5% at the median and more for a few Blocks. The margin covers
+# each CPU a table measured unless a Block's lowest scaled median is under 0.675 of its highest.
+# A floor of at least 0.9 of the highest scaled median makes a speed 40% lower fail on every CPU
+# measured, so a table from a faster or slower CPU never lets that slowdown pass.
+# Real time is the comfort bar. A Block whose card speed reads under 1.00x, below 0.995, shows
+# that speed on its card.
 # From a table of AMD EPYC 7763 64-Core Processor, ruler 13.998.
 # From a table of Intel(R) Xeon(R) 6975P-C, ruler 22.344.
 ruler 0.13.0 13.998
-devkitc-bme280 0.813
-devkitc-button-led 5.205
-devkitc-ds18b20 0.672
-devkitc-gy-bmp280 1.353
-devkitc-lcd-st7789 0.511
-devkitc-oled-sh1106 0.314
-devkitc-rotary-encoder 3.974
-devkitc-wifi-bmp280-poster 0.807
-devkitc-wifi-mqtt-relay 0.955
-devkitc-wifi-ntp-clock 0.844
-knob-dial 3.754
-nano-7seg-count 31.403
-nano-9v-regulator 38.477
-nano-aa-pack 33.790
-nano-button-led 38.811
-nano-buzzer 0.313
-nano-dc-motor-mosfet 0.099
-nano-ds18b20 11.634
-nano-joystick 41.425
-nano-keypad 13.699
-nano-lcd-st7789 2.523
-nano-lcd1602 1.368
-nano-lcd1602-i2c 7.694
-nano-led-fade 23.593
-nano-light-comparator 26.502
-nano-max7219-matrix 0.712
-nano-max7219-scroll 0.033
-nano-mpu6050 8.367
-nano-neopixel-ring 1.500
-nano-neopixel-stick 12.624
-nano-oled 1.519
-nano-oled-sh1106 1.431
-nano-pir 37.684
-nano-relay-led 14.811
-nano-rgb-led 32.344
-nano-rotary-encoder 10.227
-nano-servo-sweep 37.339
-nano-shift-leds 21.066
-nano-thermistor 38.941
-nano-tmp36 41.490
-nano-ultrasonic 20.933
-uno-button-led 36.399
+devkitc-bme280 0.8125 0.8320
+devkitc-button-led 5.205 5.241
+devkitc-ds18b20 0.6722 0.6800
+devkitc-gy-bmp280 1.353 1.415
+devkitc-lcd-st7789 0.5112 0.5240
+devkitc-oled-sh1106 0.3145 0.3250
+devkitc-rotary-encoder 3.974 4.053
+devkitc-wifi-bmp280-poster 0.8069 0.8410
+devkitc-wifi-mqtt-relay 0.9554 1.005
+devkitc-wifi-ntp-clock 0.8445 0.8640
+knob-dial 3.754 3.960
+nano-7seg-count 31.40 34.04
+nano-9v-regulator 38.48 40.86
+nano-aa-pack 33.79 35.99
+nano-button-led 38.81 39.65
+nano-buzzer 0.3132 0.3390
+nano-dc-motor-mosfet 0.09898 0.1040
+nano-ds18b20 11.63 12.55
+nano-joystick 41.43 44.01
+nano-keypad 13.70 14.21
+nano-lcd-st7789 2.523 2.523
+nano-lcd1602 1.368 1.434
+nano-lcd1602-i2c 7.880 8.755
+nano-led-fade 23.59 24.48
+nano-light-comparator 26.50 27.55
+nano-max7219-matrix 0.7123 0.7910
+nano-max7219-scroll 0.03600 0.04000
+nano-mpu6050 8.367 8.848
+nano-neopixel-ring 1.500 1.612
+nano-neopixel-stick 12.62 13.84
+nano-oled 1.519 1.614
+nano-oled-sh1106 1.431 1.533
+nano-pir 37.68 39.06
+nano-relay-led 14.81 15.88
+nano-rgb-led 32.34 34.14
+nano-rotary-encoder 10.23 10.23
+nano-servo-sweep 37.34 39.43
+nano-shift-leds 21.07 22.75
+nano-thermistor 38.94 40.89
+nano-tmp36 41.49 43.55
+nano-ultrasonic 20.93 21.67
+uno-button-led 36.40 37.58

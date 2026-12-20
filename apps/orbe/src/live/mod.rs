@@ -30,6 +30,8 @@ use serde_json::{Value, json};
 
 use place::{Name, Place};
 
+use crate::render::Render;
+
 /// One request: what it asks, and the client's working folder. `open` reads its scene from
 /// that folder and `snapshot` shows the scene's path from it, so paths read as they would in
 /// `orbe test`. `stop` is `ORBE_TEST_STOP` from the shell that ran `open`, and `step_budget`
@@ -50,6 +52,8 @@ enum Ask {
     Run(Result<Command, Error>),
     /// The viewer's URL. `page` is the folder `ORBE_VIEWER_DIR` names, from the client's.
     Show { page: Option<PathBuf> },
+    /// A picture of the layout as it stands, written to a file.
+    Render(Render),
 }
 
 /// The longest line either side reads.
@@ -361,6 +365,38 @@ enum Answer {
 struct Closed {
     closed: Vec<Result<Done, Refusal>>,
     others: Vec<Name>,
+}
+
+/// `orbe render [--view ...] [--focus @ref] [--labels ...] [--pieces ...] [--out <file>]`.
+pub fn render(session: Option<&str>, mut ask: Render, json: bool) -> ExitCode {
+    let rendered = Client::new(session, None).and_then(|client| {
+        ask.out = Path::new(&client.cwd).join(&ask.out);
+        match client.find()? {
+            Found::Listening(stream) => client.send(stream, Ask::Render(ask)),
+            Found::Missing => Err(client.no_session()),
+            Found::Stale => Err(client.stale_session()),
+        }
+    });
+    match rendered {
+        Ok(reply) => {
+            if json {
+                print_json(&reply.json());
+            } else if reply.ok() {
+                println!("{}", reply.text());
+            } else {
+                eprintln!("{}", reply.text());
+            }
+            ExitCode::from(reply.exit())
+        }
+        Err(refused) => {
+            if json {
+                print_json(&refused.json());
+            } else {
+                eprintln!("{}", refused.text());
+            }
+            ExitCode::from(refused.exit())
+        }
+    }
 }
 
 /// `orbe show [--session <name>] [--json] [--no-browser]`.
@@ -1610,6 +1646,7 @@ fn reply_deadline(ask: &Ask) -> Duration {
         Ask::Run(Ok(Command::Step(_))) => orbe_session::STEP_BUDGET + slack,
         Ask::Run(Ok(Command::Play)) => Duration::from_secs(24 * 60 * 60),
         Ask::Run(Err(_)) => Duration::from_secs(1),
+        Ask::Render(_) => Duration::from_secs(120),
         _ => Duration::from_secs(30),
     }
 }

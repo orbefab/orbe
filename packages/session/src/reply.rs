@@ -267,6 +267,16 @@ pub enum Data {
         url: String,
         viewers: usize,
     },
+    /// `render`'s picture: the file it wrote, its size, the view, where the camera stood, and
+    /// what did not draw as the scene says.
+    Rendered {
+        file: String,
+        width: usize,
+        height: usize,
+        view: String,
+        camera: Value,
+        notes: Vec<String>,
+    },
     Landed {
         target: String,
         pressed: bool,
@@ -2151,6 +2161,21 @@ impl Data {
                 value
             }
             Data::Viewer { url, viewers } => json!({ "url": url, "viewers": viewers }),
+            Data::Rendered {
+                file,
+                width,
+                height,
+                view,
+                camera,
+                notes,
+            } => json!({
+                "wrote": file,
+                "width": width,
+                "height": height,
+                "view": view,
+                "camera": camera,
+                "notes": notes,
+            }),
             Data::Landed {
                 target, landed_ps, ..
             } => json!({ "ref": format!("@{target}"), "landed_ms": ms(landed_ps) }),
@@ -2307,6 +2332,19 @@ impl Data {
                 let _ = write!(out, "paused at t={}", t(t_ps));
             }
             Data::Viewer { url, .. } => out.push_str(url),
+            Data::Rendered {
+                file,
+                width,
+                height,
+                view,
+                notes,
+                ..
+            } => {
+                let _ = write!(out, "wrote {file}, {width}x{height}, {view} view");
+                for note in notes {
+                    let _ = write!(out, "\nnote: {note}");
+                }
+            }
             Data::Landed {
                 target,
                 pressed,

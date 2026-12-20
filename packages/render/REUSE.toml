@@ -1,0 +1,13 @@
+# Each file's licence, as REUSE 3.3 reads it (https://reuse.software/spec-3.3/). Of the
+# annotations whose path matches a file, the last one applies, and a file's own SPDX line wins.
+version = 1
+
+[[annotations]]
+path = "**"
+SPDX-License-Identifier = "MIT OR Apache-2.0"
+
+# The label glyphs, baked from DejaVu Sans Mono Bold. font/NOTICE says how.
+[[annotations]]
+path = "font/font.bin"
+SPDX-FileCopyrightText = "2003 Bitstream, Inc.; DejaVu changes are in the public domain"
+SPDX-License-Identifier = "Bitstream-Vera"

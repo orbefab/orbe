@@ -2,14 +2,17 @@ import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "no
 import { join } from "node:path";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
 import {
+  cameraOf,
   canvasColours,
   collectLogs,
   expect,
   headedSession,
   ledGlow,
+  moved,
   orbeJson,
   pointOn,
   REPO,
+  renderAgainstPage,
   shot,
   skyPoints,
   stageTheme,
@@ -32,32 +35,17 @@ const SCENE = "blocks/nano-button-led/scene.jsonc";
 const WIDER = ".scratch/headed-wider";
 /** Where the test writes the same scene with a green LED, whose model the page has not loaded. */
 const GREEN = ".scratch/headed-green";
+/** The most a cell of `orbe render`'s picture may differ from the page's, in levels of its
+ * average colour. */
+const WORST_CELL = 80;
 /** Where the test writes blocks/nano-neopixel-ring's scene with a plain LED lit beside the ring. */
 const RING = ".scratch/headed-ring";
-
-interface Camera {
-  readonly position: number[];
-  readonly target: number[];
-}
-
-function cameraOf(page: Page): Promise<Camera> {
-  return page.evaluate(() => {
-    const { camera, controls } = window.orbeViewer.get();
-    return { position: camera.position.toArray(), target: controls.target.toArray() };
-  });
-}
 
 /** Damping on or off. Off, the camera stops where a drag leaves it. */
 function damping(page: Page, on: boolean): Promise<void> {
   return page.evaluate((on) => {
     window.orbeViewer.get().controls.enableDamping = on;
   }, on);
-}
-
-/** The largest difference between two cameras' coordinates, in mm. */
-function moved(a: Camera, b: Camera): number {
-  const all = [...a.position, ...a.target].map((value, index) => Math.abs(value - ([...b.position, ...b.target][index] ?? 0)));
-  return Math.max(...all);
 }
 
 /** Writes `scene`, a copy of `block`'s scene, to `dir` as a project with the Block's files it
@@ -257,6 +245,22 @@ test.describe("live session", () => {
 
   test("window.orbeFixture is absent", async () => {
     expect(await page.evaluate(() => !("orbeFixture" in window))).toBe(true);
+  });
+
+  test("`orbe render` stands where the page's camera stands and draws what the page draws", async () => {
+    await stageTheme(page, "dark");
+    await viewSettled(page);
+    const compared = await renderAgainstPage(page, orbe, join(REPO, ".scratch/headed/render.png"));
+    expect(compared.camera).toBeLessThan(0.01);
+    // Measured on SwiftShader: a mean of 1.8 levels, and 0.8% of pixels more than 48 apart,
+    // along edges the two anti-alias apart.
+    expect(compared.mean, JSON.stringify(compared)).toBeLessThan(4);
+    expect(compared.far, JSON.stringify(compared)).toBeLessThan(0.02);
+    // The worst cell measured 60 levels, on the metal USB socket, whose reflections the two
+    // draw apart. A missing wire measured 218, a wire green and not purple 109, a missing
+    // header 196 and the button one column over 181, which the two bars above all let pass.
+    expect(compared.worst[0]!.by, JSON.stringify(compared)).toBeLessThan(WORST_CELL);
+    await shot(page, "headed-render-compare");
   });
 
   test("play runs the session: `orbe get` sees it playing past t = 0", async () => {
@@ -479,6 +483,30 @@ test.describe("live session", () => {
     } finally {
       await ring.context.close();
     }
+  });
+
+  test("`orbe render` draws a turned knob, its lit LEDs and its screen as the page draws them", async () => {
+    const name = (orbe("get", "@bb") as OrbeEnvelope & { session?: string }).session ?? "";
+    expect(orbe("open", "blocks/knob-dial/scene.jsonc", "--session", name).ok).toBe(true);
+    await page.waitForFunction(() => window.orbeViewer.get().scene.getObjectByName("@knob")?.getObjectByName("ring") !== undefined, null, {
+      timeout: 60_000,
+    });
+    expect(orbe("step", "--until", 'serial contains "dial ready"', "--timeout", "2s").ok).toBe(true);
+    // Five detents turn the ring a quarter, and the sketch draws 25 on the dial.
+    expect(orbe("set", "@knob.detents", "5").ok).toBe(true);
+    expect(orbe("step", "1000ms").ok).toBe(true);
+    // The frame that turns the ring a quarter carries the dial's screen too.
+    await page.waitForFunction(() => Math.abs(window.orbeViewer.get().scene.getObjectByName("@knob").getObjectByName("ring").quaternion.z) > 0.7, null, {
+      timeout: 30_000,
+    });
+    const compared = await renderAgainstPage(page, orbe, join(REPO, ".scratch/headed/render-dial.png"));
+    // Measured on SwiftShader: a mean of 1.5 levels, 0.05% of pixels more than 48 apart, and a
+    // worst cell of 37 levels.
+    expect(compared.camera).toBeLessThan(0.01);
+    expect(compared.mean, JSON.stringify(compared)).toBeLessThan(4);
+    expect(compared.far, JSON.stringify(compared)).toBeLessThan(0.02);
+    expect(compared.worst[0]!.by, JSON.stringify(compared)).toBeLessThan(WORST_CELL);
+    await shot(page, "headed-render-compare-dial");
   });
 
   test("the session refused no command the page sent", async () => {

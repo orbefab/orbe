@@ -501,38 +501,64 @@ fn placed(project: &Project<'_>, netlist: &Netlist) -> Vec<Placed> {
         .collect()
 }
 
+/// The scene pins seated in the strip of the board hole `end`, such as `bb.j11`, or `end`
+/// itself when it is a pin.
+fn reaches(netlist: &Netlist, end: &str) -> Vec<String> {
+    let Some((board, hole)) = end.split_once('.') else {
+        return vec![end.to_string()];
+    };
+    // The board's strips, as the holes one clip joins.
+    let Some(board_strips) = netlist
+        .view
+        .instances
+        .iter()
+        .rev()
+        .filter(|instance| instance.name == board)
+        .find_map(|instance| {
+            netlist
+                .view
+                .parts
+                .get(&instance.part)
+                .map(|data| &data.strips)
+                .filter(|strips| !strips.is_empty())
+        })
+    else {
+        return vec![end.to_string()];
+    };
+    let strip: BTreeSet<&str> = board_strips
+        .iter()
+        .find(|strip| strip.iter().any(|h| h == hole))
+        .map(|strip| strip.iter().map(String::as_str).collect())
+        .unwrap_or_else(|| BTreeSet::from([hole]));
+    netlist
+        .seats
+        .iter()
+        .filter(|seat| seat.board == board && strip.contains(seat.hole.as_str()))
+        .map(|seat| seat.pin.clone())
+        .collect()
+}
+
+impl Netlist {
+    /// The scene pins each end of each wire the scene and its parts write reaches, as the
+    /// build sheet lists them for the scene's own wires, by the end's name with no `@`.
+    pub fn wire_pins(&self) -> BTreeMap<String, Vec<String>> {
+        self.view
+            .wires
+            .iter()
+            .filter(|wire| wire.kind != "contact")
+            .flat_map(|wire| &wire.ends)
+            .map(|end| {
+                let end = end.trim_start_matches('@');
+                (end.to_string(), reaches(self, end))
+            })
+            .collect()
+    }
+}
+
 /// Each wire the scene file writes, with what each end reaches.
 fn wires(netlist: &Netlist, trees: &BTreeMap<String, Node>) -> Vec<SheetWire> {
     let Some(scene) = trees.get("") else {
         return Vec::new();
-    };
-    // Each board's strips, as the holes one clip joins, by the board's path.
-    let mut strips: BTreeMap<&str, &Vec<Vec<String>>> = BTreeMap::new();
-    for instance in &netlist.view.instances {
-        if let Some(data) = netlist.view.parts.get(&instance.part)
-            && !data.strips.is_empty()
-        {
-            strips.insert(instance.name.as_str(), &data.strips);
-        }
-    }
-    let reaches = |end: &str| -> Vec<String> {
-        let Some((board, hole)) = end.split_once('.') else {
-            return vec![end.to_string()];
-        };
-        let Some(board_strips) = strips.get(board) else {
-            return vec![end.to_string()];
-        };
-        let strip: BTreeSet<&str> = board_strips
-            .iter()
-            .find(|strip| strip.iter().any(|h| h == hole))
-            .map(|strip| strip.iter().map(String::as_str).collect())
-            .unwrap_or_else(|| BTreeSet::from([hole]));
-        netlist
-            .seats
-            .iter()
-            .filter(|seat| seat.board == board && strip.contains(seat.hole.as_str()))
-            .map(|seat| seat.pin.clone())
-            .collect()
     };
     let net_of = |end: &str| -> Option<String> {
         let (part, pin) = end.rsplit_once('.')?;
@@ -549,8 +575,8 @@ fn wires(netlist: &Netlist, trees: &BTreeMap<String, Node>) -> Vec<SheetWire> {
             let to = items.get(1)?.str()?.trim_start_matches('@').to_string();
             let color = items.get(2).and_then(|style| text(style, "color"));
             Some(SheetWire {
-                from_pins: reaches(&from),
-                to_pins: reaches(&to),
+                from_pins: reaches(netlist, &from),
+                to_pins: reaches(netlist, &to),
                 net: net_of(&from).or_else(|| net_of(&to)),
                 from,
                 to,

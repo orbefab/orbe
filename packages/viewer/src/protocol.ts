@@ -129,6 +129,8 @@ export interface BuiltTurn {
 
 /** A jumper, its route in the viewer's world. */
 export interface BuiltWire {
+  /** The scene's names for its two ends, such as `bb.a12`, in the order of `ends`. */
+  readonly between: readonly string[];
   /** CSS text, the wire's own or the next of the palette. */
   readonly colour: string;
   /** Each lead's tip the wire plugs onto. */
