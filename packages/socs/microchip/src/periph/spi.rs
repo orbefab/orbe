@@ -137,6 +137,9 @@ pub struct HeldByte {
 pub(crate) struct Hold {
     /// The id of each pin whose low selects a target on the bus.
     cs: Vec<u32>,
+    /// The targets shift on every clock whatever their `CS` reads, and a `CS` pin is a latch
+    /// whose rise takes what they hold, as a MAX7219's `LOAD` is.
+    latches: bool,
     /// The byte under way is held: the chip-select pin driven low at its start, and the
     /// oscillator cycle it started at.
     current: Option<(Option<u32>, u64)>,
@@ -163,6 +166,19 @@ impl Hold {
             return Err(());
         }
         Ok(cs)
+    }
+
+    /// A hold on a bus of shift registers, whose latches are the pins with ids `latch`.
+    pub(crate) fn latching(latch: &[u32]) -> Hold {
+        Hold {
+            latches: true,
+            ..Hold::new(latch)
+        }
+    }
+
+    /// Whether its targets shift whatever their `CS` reads, with a latch on each `CS`.
+    pub(crate) fn latches(&self) -> bool {
+        self.latches
     }
 
     /// From a reset, which drops the byte under way.
@@ -303,6 +319,18 @@ impl Spi {
         {
             *cs = None;
         }
+    }
+
+    /// Whether a latch pin of a bus of shift registers drives another level than it did when
+    /// the held byte under way started. The targets would latch part of a byte on the bench,
+    /// and a record carries only whole bytes.
+    pub(crate) fn latch_moved(&self, mux: &PinMux) -> bool {
+        self.hold.as_deref().is_some_and(|hold| {
+            hold.latches
+                && hold
+                    .current
+                    .is_some_and(|(cs, _)| hold.selected(mux) != Ok(cs))
+        })
     }
 
     /// Whether the byte under way shifts with its pins held.

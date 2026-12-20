@@ -377,3 +377,60 @@ fn the_hold_outlasts_the_power_on_reset() {
     // `SCK` goes from the reset's off to low once, as `DDRB` makes it an output.
     assert_eq!(changes(&run, SCK), 1);
 }
+
+/// `CS` as the latch of a chain of shift registers, which the host arms with
+/// [`Bridge::hold_shift_spi`].
+fn latched(words: &[u16]) -> Bridge {
+    let mut bridge = bridge(words);
+    bridge.hold_shift_spi(&[port_index(CS)]);
+    bridge
+}
+
+#[test]
+fn a_latch_ends_each_record_on_a_bus_into_shift_registers() {
+    let mut words = setup(0);
+    words.extend(send(0x0C));
+    words.extend(send(0x01));
+    words.extend([sbi(PORTB_IO, 2), cbi(PORTB_IO, 2)]);
+    words.extend(send(0x0A));
+    words.extend(send(0x03));
+    words.extend([sbi(PORTB_IO, 2), spin()]);
+    let mut bridge = latched(&words);
+    let run = run_refused(&mut bridge, 2_000);
+    assert!(bridge.fault().is_none(), "{:?}", bridge.fault());
+    let data: Vec<&[u8]> = run.records.iter().map(|r| &spi(r).data[..]).collect();
+    assert_eq!(data, [&[0x0C, 0x01][..], &[0x0A, 0x03][..]]);
+    assert!(changes(&run, SCK) <= 1);
+}
+
+/// A latch that rises while a byte shifts latches part of that byte into a shift register,
+/// which no record carries. A bus into shift registers refuses it where a display's bus drops
+/// the byte its `CS` rose under.
+#[test]
+fn a_latch_that_rises_while_a_byte_shifts_is_refused() {
+    let mut words = setup(0);
+    words.extend([
+        ldi(16, 0xAA),
+        out(16, SPDR_IO),
+        sbi(PORTB_IO, 2),
+        in_io(17, SPSR_IO),
+        sbrs(17, 7),
+        BACK_TO_POLL,
+        spin(),
+    ]);
+    let mut bridge = latched(&words);
+    let run = run_refused(&mut bridge, 2_000);
+    assert!(run.records.is_empty(), "{:?}", run.records);
+    let (_, fault) = bridge.fault().expect("the latch refuses");
+    assert!(
+        matches!(
+            fault,
+            Fault::UnsupportedSetting {
+                peripheral: "SPI",
+                setting: Setting::Unsimulated(text),
+                ..
+            } if text.contains("a latch pin change while a byte shifts")
+        ),
+        "{fault:?}"
+    );
+}

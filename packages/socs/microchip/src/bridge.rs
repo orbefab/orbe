@@ -196,7 +196,19 @@ impl Bridge {
         self.held[0] = true;
     }
 
-    /// Whether [`Bridge::hold_spi`] armed its SPI master.
+    /// Takes each SPI master byte as part of a record, as [`Bridge::hold_spi`] does, for a host
+    /// that knows every part on `SCK` and `MOSI` is a shift register that takes each clock
+    /// whatever its `CS` reads, as a MAX7219 does. `latch` holds the output of each pin on such
+    /// a `CS`, which latches what the register holds as it rises. A burst while one of them is
+    /// low names it as its `CS`, and every other burst names none. A store that moves a latch
+    /// pin while a held byte shifts ends the run, as [`Cpu::hold_shift_spi`] says.
+    pub fn hold_shift_spi(&mut self, latch: &[usize]) {
+        let pins: Vec<u32> = latch.iter().map(|&output| DIE[output]).collect();
+        self.timeline.hold_shift_spi(&pins);
+        self.held[0] = true;
+    }
+
+    /// Whether [`Bridge::hold_spi`] or [`Bridge::hold_shift_spi`] armed its SPI master.
     pub fn holds_spi(&self) -> bool {
         self.held[0]
     }

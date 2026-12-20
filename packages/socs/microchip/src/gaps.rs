@@ -121,6 +121,9 @@ pub(crate) struct Gaps {
     pub acsr_read: Option<(u64, Refusal)>,
     /// The firmware stored `TWAR` since the last reset.
     pub twar_set: bool,
+    /// The SPI master holds its bytes on a bus of shift registers, so a port store that moves
+    /// a latch pin under a held byte is refused.
+    pub latches: bool,
 }
 
 impl Gaps {
@@ -150,6 +153,7 @@ impl Gaps {
             refusal: self.refusal,
             acsr_read: None,
             twar_set: false,
+            latches: self.latches,
         }
     }
 }

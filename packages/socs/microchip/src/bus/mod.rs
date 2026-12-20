@@ -779,6 +779,9 @@ impl Bus {
 
     /// Arms, replaces or disarms the bus the SPI master holds its pins on.
     pub(crate) fn set_spi_hold(&mut self, hold: Option<Box<crate::periph::spi::Hold>>) {
+        self.gaps.latches = hold
+            .as_deref()
+            .is_some_and(crate::periph::spi::Hold::latches);
         if let Some(spi) = self.spi_mut() {
             spi.set_hold(hold);
         }

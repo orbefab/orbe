@@ -302,6 +302,13 @@ impl Timeline {
         self.cpu.hold_spi(cs, tied);
     }
 
+    /// See [`Cpu::hold_shift_spi`]. A byte no latch pin selects reaches the targets too, as a
+    /// byte on a bus with a tied target does.
+    pub fn hold_shift_spi(&mut self, latch: &[u32]) {
+        self.tied = true;
+        self.cpu.hold_shift_spi(latch);
+    }
+
     /// See [`Cpu::take_i2c_through`]. `through` is an oscillator cycle.
     pub fn take_i2c_through(&mut self, through: u64) -> Option<I2cStamp> {
         self.cpu.take_i2c_through(through)

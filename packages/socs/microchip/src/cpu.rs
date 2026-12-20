@@ -1334,6 +1334,16 @@ impl Cpu {
         self.bus.set_spi_hold(hold);
     }
 
+    /// Arms the SPI master to shift each master byte with `SCK` and `MOSI` held, for a host
+    /// that knows every part on those pins is a shift register that takes each clock whatever
+    /// its `CS` reads, as a MAX7219 does, so every byte reaches it. `latch` holds the id of each
+    /// pin on its `CS`, a latch whose rise takes what it holds. A byte holds only as the SPI
+    /// module says, and a store that moves a latch pin while a held byte shifts is refused, since
+    /// the targets would latch part of a byte. Every reset keeps the arming.
+    pub fn hold_shift_spi(&mut self, latch: &[u32]) {
+        self.bus.set_spi_hold(Some(Box::new(Hold::latching(latch))));
+    }
+
     /// The oldest master byte the SPI module shifted with its pins held that the host has not
     /// taken, at its `SPIF`.
     pub(crate) fn take_held_spi(&mut self) -> Option<HeldByte> {
