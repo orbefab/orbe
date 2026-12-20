@@ -43,7 +43,7 @@ rm -rf .scratch/site apps/site/dist
 df -h /
 ```
 
-3. Confirm that the `CI` workflow on `main` is green on the commit to be tagged. `CI` on `main` covers every check in `scripts/check.sh full` but the replay test, whose capture host refuses CI runners. Its `block speed` job holds every Block to its speed floor. After steps 5 and 6 merge, confirm `CI` on `main` is green on that commit too before tagging.
+3. Confirm that the `CI` workflow on `main` is green on the commit to be tagged. `CI` on `main` covers every check in `scripts/check.sh full` but the replay test, whose capture host refuses CI runners. Its `block speed` job holds each Block with a speed floor to it and passes a Block with none, which `scripts/release-checks.sh` then refuses. After steps 5 and 6 merge, confirm `CI` on `main` is green on that commit too before tagging.
 
 ```sh
 git fetch origin

@@ -46,6 +46,8 @@ The test drives the circuit and asserts what a user would see, because a test th
 
 A Block finishes its own tests inside the step limits on the CI runner, or it does not ship. A slow Block gets a lighter test, not heavy code.
 
+CI's `block speed` job holds each Block's session to its floor in `scripts/block-speed-floors`. A new Block has none yet, so the job passes it as `no floor`. After it merges, set its floor from the `block timing` workflow's runs on main on two days, as the header of `scripts/block-speed-floors` says. A release refuses a Block with no floor.
+
 ## Versions
 
 A Block whose files change, its image included, or whose scene runs a part at a new version, needs a `version` no release has published. A record names its parts' versions. The publish check refuses a published version with other files or other part versions. A Block already raised since the last release keeps its new version. A new version needs the orbe of the release that publishes it, or a newer one a part it runs needs. Leave `apps/site/pictures` alone. The release draws the pictures from main before the tag. A Block launches when its own work is done, in its launch PR, like any feature.

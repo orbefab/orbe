@@ -1,9 +1,10 @@
-# Times every Block's tests and 2 s of its session on GitHub's ubuntu-24.04 runner, with the
-# release binary, and logs the runner's CPU. It runs only when started by hand, so a run on
-# each of several days shows how much the runner's speed moves. scripts/block-timing.sh does
-# the timing and says what each column holds. The table is in the step summary and in the
-# block-timing artifact. Its runs set the floors in scripts/block-speed-floors, which CI's
-# `block speed` job holds each Block to.
+# Times every Block's tests and the first 2 s of its session on GitHub's ubuntu-24.04 runner,
+# with the release binary, and logs the runner's CPU and ruler score. It runs only when started
+# by hand, so a run on each of several days shows how much the runner's speed moves.
+# scripts/block-timing.sh does the timing and says what each column holds. The table is in the
+# step summary and in the block-timing artifact. `scripts/block-timing.sh --floors` turns the
+# tables of its runs into scripts/block-speed-floors, which CI's `block speed` job holds each
+# Block to.
 #
 #   gh workflow run block-timing.yml -R orbefab/orbe --ref <branch> [-f runs=3]
 name: block timing
@@ -44,8 +45,14 @@ jobs:
       - name: Time every Block
         env:
           RUNS: ${{ inputs.runs }}
+        # A Block that fails still leaves every other Block's rows, so the summary and the
+        # artifact keep them, and the step then fails.
         run: |
+          set +e
           ORBE=target/release/orbe scripts/block-timing.sh --runs "$RUNS" --out block-timing.tsv
+          code=$?
+          set -e
+          [[ -f block-timing.tsv ]] || exit "$code"
           {
             echo "### Block timing"
             echo
@@ -55,9 +62,12 @@ jobs:
             echo "|---|---:|---|---:|---:|---:|"
             grep -v '^#' block-timing.tsv | tail -n +2 | tr '\t' '|' | sed 's/^/|/; s/$/|/'
           } >>"$GITHUB_STEP_SUMMARY"
+          exit "$code"
 
       - name: Keep the table
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: block-timing
           path: block-timing.tsv
+          if-no-files-found: ignore

@@ -1,50 +1,63 @@
-# Each Block's speed floor: simulated seconds per wall second of 2 s of its session, twenty
-# `orbe step 100ms` in a row, as scripts/block-timing.sh times it with release orbe on GitHub's
-# ubuntu-24.04 runner. Each floor is the lower of two runs' medians of 3, 2026-12-18 on an Intel
-# Xeon 6975P-C and 2026-12-19 on an AMD EPYC 9V74, rounded to 0.001.
-# The CI job `block speed` fails a Block whose median is more than 25% below its floor. A Block
-# ran up to 21.5% slower on one of those CPUs than on the other, so the margin covers a runner
-# of either kind.
-# Real time is the comfort bar. A Block whose floor is under 1 shows that speed on its card.
-devkitc-bme280 1.122
-devkitc-button-led 6.553
-devkitc-ds18b20 0.930
-devkitc-gy-bmp280 1.894
-devkitc-lcd-st7789 0.689
-devkitc-oled-sh1106 0.430
-devkitc-rotary-encoder 5.216
-devkitc-wifi-bmp280-poster 1.123
-devkitc-wifi-mqtt-relay 1.327
-devkitc-wifi-ntp-clock 1.157
-knob-dial 5.040
-nano-7seg-count 26.963
-nano-9v-regulator 30.297
-nano-aa-pack 27.880
-nano-button-led 29.431
-nano-buzzer 0.452
-nano-dc-motor-mosfet 0.139
-nano-ds18b20 13.189
-nano-joystick 31.310
-nano-keypad 14.843
-nano-lcd-st7789 3.090
-nano-lcd1602 1.922
-nano-lcd1602-i2c 9.877
-nano-led-fade 22.373
-nano-light-comparator 25.679
-nano-max7219-matrix 1.011
-nano-max7219-scroll 0.051
-nano-mpu6050 9.925
-nano-neopixel-ring 2.121
-nano-neopixel-stick 14.281
-nano-oled 2.066
-nano-oled-sh1106 1.957
-nano-pir 29.151
-nano-relay-led 15.870
-nano-rgb-led 27.202
-nano-rotary-encoder 10.693
-nano-servo-sweep 29.478
-nano-shift-leds 22.331
-nano-thermistor 29.967
-nano-tmp36 31.140
-nano-ultrasonic 19.573
-uno-button-led 30.349
+# Each Block's speed floor, in simulated seconds per wall second: the quickest of many plays of
+# the first 2 s of its session, each a fresh `orbe open` and one `orbe step 2s`, as
+# scripts/block-timing.sh times it with release orbe on GitHub's ubuntu-24.04 runner. The ruler
+# line gives orbe 0.13.0's score on the slowest runner measured. Each speed is scaled to it, so a
+# floor reads as the Block's speed on that runner, and CI scales each speed it measures the same
+# way before it compares.
+# `scripts/block-timing.sh --floors <table> ...` writes this file from the tables of timing runs.
+# It keeps this header and names each table's CPU in a `# From a table of` line. A floor is the
+# lowest of the tables' scaled medians, rounded to 0.001.
+# Set the floors again from the `block timing` workflow's runs on main on two days or more,
+# `gh workflow run block-timing.yml -R orbefab/orbe --ref main`, and best on each runner CPU seen.
+# A new Block gets its floor that way after it merges. Until then CI passes it as `no floor`, and
+# scripts/release-checks.sh refuses a release.
+# The CI job `block speed` fails a Block whose scaled speed is more than 25% below its floor, and
+# one whose line a change removes. On the runner CPUs timed so far, a Block's scaled speed moves
+# from one CPU to another by about 5% at the median and 21% at most, so the margin covers each.
+# Real time is the comfort bar. A Block whose floor reads under 1.00x, below 0.995, shows that
+# speed on its card.
+# From a table of AMD EPYC 7763 64-Core Processor, ruler 13.998.
+# From a table of Intel(R) Xeon(R) 6975P-C, ruler 22.344.
+ruler 0.13.0 13.998
+devkitc-bme280 0.813
+devkitc-button-led 5.205
+devkitc-ds18b20 0.672
+devkitc-gy-bmp280 1.353
+devkitc-lcd-st7789 0.511
+devkitc-oled-sh1106 0.314
+devkitc-rotary-encoder 3.974
+devkitc-wifi-bmp280-poster 0.807
+devkitc-wifi-mqtt-relay 0.955
+devkitc-wifi-ntp-clock 0.844
+knob-dial 3.754
+nano-7seg-count 31.403
+nano-9v-regulator 38.477
+nano-aa-pack 33.790
+nano-button-led 38.811
+nano-buzzer 0.313
+nano-dc-motor-mosfet 0.099
+nano-ds18b20 11.634
+nano-joystick 41.425
+nano-keypad 13.699
+nano-lcd-st7789 2.523
+nano-lcd1602 1.368
+nano-lcd1602-i2c 7.694
+nano-led-fade 23.593
+nano-light-comparator 26.502
+nano-max7219-matrix 0.712
+nano-max7219-scroll 0.033
+nano-mpu6050 8.367
+nano-neopixel-ring 1.500
+nano-neopixel-stick 12.624
+nano-oled 1.519
+nano-oled-sh1106 1.431
+nano-pir 37.684
+nano-relay-led 14.811
+nano-rgb-led 32.344
+nano-rotary-encoder 10.227
+nano-servo-sweep 37.339
+nano-shift-leds 21.066
+nano-thermistor 38.941
+nano-tmp36 41.490
+nano-ultrasonic 20.933
+uno-button-led 36.399

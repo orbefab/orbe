@@ -602,6 +602,34 @@ pub fn missing_fields(cards: &[Card]) -> Missing {
     }
 }
 
+/// The units `si_amount` sets a prefix on, which a part file may also write with a prefix.
+const PREFIXED_UNITS: &[&str] = &["s", "A", "V", "ohm", "F", "W", "Hz", "H", "m", "g"];
+
+/// `value` in `unit` as the same amount in its base unit, when `unit` is a prefix and one of
+/// [`PREFIXED_UNITS`], such as `ps` or `mm`. Any other unit, `m` and `Hz` among them, is its
+/// own base.
+fn base_unit(value: f64, unit: &str) -> (f64, &str) {
+    if PREFIXED_UNITS.contains(&unit) {
+        return (value, unit);
+    }
+    for (prefix, scale) in [
+        ("M", 1e6),
+        ("k", 1e3),
+        ("m", 1e-3),
+        ("u", 1e-6),
+        ("µ", 1e-6),
+        ("n", 1e-9),
+        ("p", 1e-12),
+    ] {
+        if let Some(base) = unit.strip_prefix(prefix)
+            && PREFIXED_UNITS.contains(&base)
+        {
+            return (value * scale, base);
+        }
+    }
+    (value, unit)
+}
+
 pub fn si_amount(value: f64, unit: &str) -> String {
     // A prefix on a compound unit, such as `nkg*m^2`, reads as a different unit.
     if unit.contains(['*', '/', '^']) || unit == "1" {
@@ -628,6 +656,9 @@ pub fn si_amount(value: f64, unit: &str) -> String {
     if value == 0.0 {
         return format!("0 {unit}");
     }
+    // A unit that already has a prefix, such as `ps`, reads in its base unit, so 3800 ps prints
+    // as `3.8 ns` and not `3.8 kps`.
+    let (value, unit) = base_unit(value, unit);
     let (scale, prefix) = [
         (1e6, "M"),
         (1e3, "k"),
@@ -1588,6 +1619,20 @@ mod tests {
         assert_eq!(si_amount(1.8e-7, "kg*m^2"), "1.8e-7 kg*m^2");
         assert_eq!(si_amount(0.000_169_9, "N*m"), "1.699e-4 N*m");
         assert_eq!(si_amount(0.007_723, "V*s/rad"), "0.007723 V*s/rad");
+    }
+
+    #[test]
+    fn an_amount_in_a_prefixed_unit_takes_its_prefix_from_the_base_unit() {
+        assert_eq!(si_amount(3800.0, "ps"), "3.8 ns");
+        assert_eq!(si_amount(500_000.0, "ps"), "500 ns");
+        assert_eq!(si_amount(300.0, "ps"), "300 ps");
+        assert_eq!(si_amount(2.54, "mm"), "2.54 mm");
+        assert_eq!(si_amount(1500.0, "mm"), "1.5 m");
+        assert_eq!(si_amount(20.0, "ms"), "20 ms");
+        assert_eq!(si_amount(1500.0, "ms"), "1.5 s");
+        assert_eq!(si_amount(16e6, "Hz"), "16 MHz");
+        assert_eq!(si_amount(0.5, "m"), "500 mm");
+        assert_eq!(si_amount(0.0, "ps"), "0 ps");
     }
 
     #[test]
