@@ -1,8 +1,8 @@
 {
   "covers": "An ESP32-S3-DevKitC-1 drives a 4-in-1 MAX7219 LED matrix module at 5 V straight from its 3.3 V pins, by software SPI on GPIO11, GPIO12 and GPIO10. A 3.3 V high sits under the MAX7219's guaranteed 3.5 V input high, so `chip.input_level` warns once on each chip's LOAD and CLK and on the first chip's DIN, which the 3.3 V lines reach. The chips run as a typical part, which reads 3.3 V as high.",
   "source": {
-    "kind": "real_build",
-    "says": "The shortcut of the build in s3-max7219-shifter, the same DevKitC-1, module and sketch packages/engine/tests/firmware/esp32s3/arduino/stock/shiftmatrix wired with no level shifter, as makers often wire it. Its netlist is that case's with the BSS138 shifter taken out and the MAX7219's typical switch points from its card, and the run cut to 10 ms, just after the sketch prints drawn."
+    "kind": "written",
+    "says": "The wiring of s3-max7219-shifter with no level shifter, the same DevKitC-1, module and sketch packages/engine/tests/firmware/esp32s3/arduino/stock/shiftmatrix, so the 3.3 V pins drive the MAX7219 inputs straight. Its netlist is that case's with the BSS138 shifter taken out and the MAX7219's typical switch points from its card, and the run cut to 10 ms, just after the sketch prints drawn."
   },
   "warnings": [
     {
