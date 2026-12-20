@@ -253,6 +253,8 @@ fn a_bracket_pair_has_no_threshold_to_come_near() {
 
     let run = orbe(project.path(), &["test", "-v"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    // The step reply agrees with the verdict: neither end is near.
+    assert!(!run.stdout.contains("near its threshold"), "{}", run.stdout);
     let sheet = orbe(project.path(), &["sheet", "--only", "bench"]);
     assert_eq!(sheet.code, 0, "{}{}", sheet.stdout, sheet.stderr);
     assert!(
@@ -260,6 +262,81 @@ fn a_bracket_pair_has_no_threshold_to_come_near() {
         "{}",
         sheet.stdout
     );
+}
+
+/// A test that holds a 3.3 V line high, then low, checks `> 3.1V` and then `< 1V`. The two make
+/// no range, so the first is a one-sided threshold and stays near, as it does in a test that
+/// checks it alone.
+#[test]
+fn a_check_one_way_then_the_other_keeps_its_near() {
+    let dir = tempfile::tempdir().unwrap();
+    let parts = json!({ "lvl": { "type": logic(dir.path(), "lvl", 2000) } });
+    let wires = json!([
+        ["lvl.neg", "matrix.GND"],
+        ["matrix.DIN", "matrix.GND"],
+        ["matrix.CLK", "matrix.GND"],
+        ["matrix.CS", "matrix.GND"]
+    ]);
+    let test = "open\nstep 3ms\nexpect @lvl.pos > 3.1V\nstep 2ms\nexpect @lvl.pos < 1V\n";
+    let project = project(5.0, parts, wires, test);
+    fs::rename(
+        dir.path().join("_parts/lvl"),
+        project.path().join("_parts/lvl"),
+    )
+    .unwrap();
+    fs::write(
+        project.path().join("tests/alone.test"),
+        "open\nstep 3ms\nexpect @lvl.pos > 3.1V\n",
+    )
+    .unwrap();
+
+    let run = orbe(project.path(), &["test", "-v"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let verdict = run.stdout.split("Build scene.jsonc").nth(1).unwrap();
+    for file in ["tests/run.test:3", "tests/alone.test:3"] {
+        let near = format!(
+            "near         lvl.pos read 3.3 V, within 6.45% of the test's threshold, `expect @lvl.pos > 3.1V` on {file}"
+        );
+        assert!(verdict.contains(&near), "{near}\n{}", run.stdout);
+    }
+    assert!(
+        !verdict.contains("`expect @lvl.pos < 1V`"),
+        "{}",
+        run.stdout
+    );
+}
+
+/// Two files each bound the same reading from one side. Neither is a bracket pair, so each
+/// keeps its own near line, whichever file runs first.
+#[test]
+fn one_sided_thresholds_in_two_files_each_keep_their_line() {
+    let wires = json!([
+        ["matrix.DIN", "matrix.GND"],
+        ["matrix.CLK", "matrix.GND"],
+        ["matrix.CS", "matrix.GND"],
+    ]);
+    let project = project(
+        5.0,
+        json!({}),
+        wires,
+        "open\nstep 5ms\nexpect @matrix.VCC > 4.6V\n",
+    );
+    fs::write(
+        project.path().join("tests/low.test"),
+        "open\nstep 5ms\nexpect @matrix.VCC < 5.4V\n",
+    )
+    .unwrap();
+
+    let run = orbe(project.path(), &["test", "-v"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let sheet = orbe(project.path(), &["sheet", "--only", "bench"]);
+    assert_eq!(sheet.code, 0, "{}{}", sheet.stdout, sheet.stderr);
+    for line in [
+        "`expect @matrix.VCC > 4.6V` on tests/run.test:3",
+        "`expect @matrix.VCC < 5.4V` on tests/low.test:3",
+    ] {
+        assert!(sheet.stdout.contains(line), "{line}\n{}", sheet.stdout);
+    }
 }
 
 #[test]
@@ -388,6 +465,93 @@ expect warning chip.input_level @matrix.CLK\nexpect warning chip.input_level @ma
     assert_eq!(data["data"]["bench"]["keeps"], json!([]), "{data}");
 }
 
+/// A buffer that carries nothing, with every input and enable grounded, beside a matrix whose
+/// CLK and CS are tied to ground too. The buffer's supply and ground pins share nets with the
+/// matrix's, but carry no signal, so the buffer keeps nothing in spec.
+#[test]
+fn a_buffers_supply_and_ground_pins_keep_nothing_in_spec() {
+    let dir = tempfile::tempdir().unwrap();
+    let parts = json!({
+        "din": { "type": source(dir.path(), "din", json!({ "kind": "step", "initial": volts(3.3), "final": volts(3.3), "at_ps": 1 })) },
+        "buf": { "type": "ahct125-dip14" },
+    });
+    let mut wires = vec![
+        json!(["din.pos", "matrix.DIN"]),
+        json!(["din.neg", "matrix.GND"]),
+        json!(["matrix.CLK", "matrix.GND"]),
+        json!(["matrix.CS", "matrix.GND"]),
+        json!(["buf.VCC", "matrix.VCC"]),
+        json!(["buf.GND", "matrix.GND"]),
+    ];
+    for pin in ["OE1", "OE2", "OE3", "OE4", "A1", "A2", "A3", "A4"] {
+        wires.push(json!([format!("buf.{pin}"), "matrix.GND"]));
+    }
+    let test = "open\nstep 20ms\nexpect warning chip.input_level @matrix.DIN\n";
+    let project = project(5.0, parts, Value::Array(wires), test);
+    fs::rename(
+        dir.path().join("_parts/din"),
+        project.path().join("_parts/din"),
+    )
+    .unwrap();
+
+    let run = orbe(project.path(), &["test", "-v"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let data = orbe(project.path(), &["sheet", "--only", "bench", "--json"]).json();
+    assert_eq!(data["data"]["bench"]["keeps"], json!([]), "{data}");
+}
+
+/// A 3.3 V level fed through a 1N4007 into the 5 V matrix's DIN, with nothing else on DIN, is
+/// driven: the diode is its path to a rail. It warns alone, and it still warns beside a
+/// DevKitC-1 that shares only the supply and ground, whose off pins sit on nets of their own.
+#[test]
+fn a_level_through_a_diode_warns_beside_a_board_off_its_net() {
+    for board in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut parts = json!({
+            "lvl": { "type": source(dir.path(), "lvl", json!({ "kind": "step", "initial": volts(0.0), "final": volts(3.3), "at_ps": 1_000_000_000u64 })) },
+            "d1": { "type": "diode-1n4007" },
+        });
+        let mut wires = vec![
+            json!(["lvl.pos", "d1.anode"]),
+            json!(["d1.cathode", "matrix.DIN"]),
+            json!(["lvl.neg", "matrix.GND"]),
+            json!(["matrix.CLK", "matrix.GND"]),
+            json!(["matrix.CS", "matrix.GND"]),
+        ];
+        if board {
+            parts["board"] = json!({
+                "type": "esp32s3-devkitc-1",
+                "app": "build/bme280.ino.bin",
+                "partitions": "build/bme280.ino.partitions.bin",
+            });
+            wires.push(json!(["psu.pos", "board.5V"]));
+            wires.push(json!(["board.GND", "matrix.GND"]));
+        }
+        let test = "open\nstep 30ms\nexpect warning chip.input_level @matrix.DIN\n";
+        let project = project(5.0, parts, Value::Array(wires), test);
+        fs::rename(
+            dir.path().join("_parts/lvl"),
+            project.path().join("_parts/lvl"),
+        )
+        .unwrap();
+        if board {
+            common::copy_dir(
+                &common::repo().join("blocks/devkitc-bme280/build"),
+                &project.path().join("build"),
+            );
+        }
+
+        let run = orbe(project.path(), &["test", "-v"]);
+        assert_eq!(run.code, 0, "board {board}: {}{}", run.stdout, run.stderr);
+        assert!(
+            run.stdout
+                .contains("warning[chip.input_level] matrix.DIN held 3.3 V"),
+            "board {board}: {}",
+            run.stdout
+        );
+    }
+}
+
 #[test]
 fn a_buffer_on_some_pins_keeps_only_those_in_spec() {
     let wires = json!([
@@ -466,7 +630,7 @@ fn a_board_rail_the_makers_wiring_drives_is_near() {
     assert_eq!(sheet.code, 0, "{}{}", sheet.stdout, sheet.stderr);
     assert!(
         sheet.stdout.contains(&format!(
-            "- {near}\n  - Fix: Keep the voltage further under its 5.3 V rating"
+            "- {near}\n  - Fix: It runs in spec. Check on the bench that the supply at this board pin stays under 5.3 V. If it runs higher, feed the pin from a lower supply."
         )),
         "{}",
         sheet.stdout

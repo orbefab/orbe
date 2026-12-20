@@ -255,7 +255,7 @@ impl Drivers {
             for (n, (out, &drive)) in chip.outputs.iter().zip(core.drive()).enumerate() {
                 let pulled = out.pull_down.is_some() && core.pulls_down(n);
                 if drive == Drive::Off && !pulled {
-                    leaking.push(find(&mut joined, out.pin.index()));
+                    leaking.push(find(&mut level, out.pin.index()));
                 }
             }
         }
@@ -310,7 +310,8 @@ struct DrivenAt {
     level: Vec<usize>,
     ground: usize,
     level_ground: usize,
-    /// The root in `joined` of each net an off port leaks into.
+    /// The root in `level` of each net an off port leaks into, so an off port makes only its
+    /// own net's junction-free group undriven, not every net that reaches ground.
     leaking: Vec<usize>,
 }
 
@@ -322,11 +323,11 @@ impl DrivenAt {
 
     /// Whether something holds `net` at a level, as [`Drivers`] says.
     fn driven(&mut self, net: NetId) -> bool {
-        if find(&mut self.level, net.index()) == self.level_ground {
+        let root = find(&mut self.level, net.index());
+        if root == self.level_ground {
             return true;
         }
-        let root = find(&mut self.joined, net.index());
-        root == self.ground && !self.leaking.contains(&root)
+        find(&mut self.joined, net.index()) == self.ground && !self.leaking.contains(&root)
     }
 }
 
@@ -434,6 +435,23 @@ pub fn banded_pins(netlist: &Netlist) -> Vec<(String, &'static str)> {
             bands
                 .into_iter()
                 .map(move |band| (part.name.as_str().to_string(), band.pin))
+        })
+        .collect()
+}
+
+/// Each chip output pin, by its part's name and its package pin: the pins a chip's kind
+/// drives, such as a buffer's `Y1`. A chip whose ratings name no outputs lists none.
+pub fn output_pins(netlist: &Netlist) -> Vec<(String, &'static str)> {
+    netlist
+        .parts()
+        .filter_map(|(_, part)| match &part.model {
+            Model::Chip(chip) => Some((part, crate::chip::pin_ratings(chip)?.outputs)),
+            _ => None,
+        })
+        .flat_map(|(part, outputs)| {
+            outputs
+                .into_iter()
+                .map(move |pin| (part.name.as_str().to_string(), pin))
         })
         .collect()
 }

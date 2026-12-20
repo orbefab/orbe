@@ -279,9 +279,10 @@ pub fn sheet(files: &Files, scene: &Path) -> Result<Sheet, Vec<Diagnostic>> {
 
 /// Each fix part a card's `margin` names that some scene part is or holds, by fix part and
 /// warning, in the order the cards name them. A fix part keeps a pin only when the pin is one
-/// the warning watches, a typical part's input, and the pin's net holds one of the fix part's
-/// own pins that is not an input of its own, such as a buffer's output. A buffer placed off
-/// the signal's path, or one that carries only some pins, keeps no more than it carries.
+/// the warning watches, a typical part's input, and the pin's net holds one of the outputs the
+/// fix part drives, such as a buffer's `Y1`. Its supply, ground and enable pins carry no
+/// signal. A buffer placed off the signal's path, or one that carries only some pins, keeps no
+/// more than it carries.
 fn keeps(netlist: &crate::Netlist) -> Vec<Keeps> {
     let top = |path: &str| path.split('.').next().unwrap_or(path).to_string();
     let Ok(engine) = orbe_engine::netlist::parse_with(netlist.json.as_bytes(), &netlist.blobs)
@@ -290,6 +291,8 @@ fn keeps(netlist: &crate::Netlist) -> Vec<Keeps> {
     };
     let banded: BTreeSet<(String, &str)> = orbe_engine::banded_pins(&engine).into_iter().collect();
     let is_banded = |part: &str, pin: &str| banded.contains(&(part.to_string(), pin));
+    let outputs: BTreeSet<(String, &str)> = orbe_engine::output_pins(&engine).into_iter().collect();
+    let is_output = |part: &str, pin: &str| outputs.contains(&(part.to_string(), pin));
     let mut found: Vec<Keeps> = Vec::new();
     for (path, mapped) in &netlist.refs.parts {
         let watched: BTreeSet<&String> = mapped
@@ -318,7 +321,7 @@ fn keeps(netlist: &crate::Netlist) -> Vec<Keeps> {
                 .flat_map(|part| {
                     part.pins
                         .iter()
-                        .filter(|(pin, _)| !is_banded(&part.name, pin))
+                        .filter(|(pin, _)| is_output(&part.name, pin))
                         .map(|(_, net)| net)
                 })
                 .filter(|net| watched.contains(net))
@@ -339,11 +342,11 @@ fn keeps(netlist: &crate::Netlist) -> Vec<Keeps> {
             let mut refs: Vec<String> = fixes
                 .iter()
                 .filter(|(_, other)| {
-                    other
-                        .engine
-                        .iter()
-                        .flat_map(|part| part.pins.values())
-                        .any(|net| carried.contains(net))
+                    other.engine.iter().any(|part| {
+                        part.pins
+                            .iter()
+                            .any(|(pin, net)| is_output(&part.name, pin) && carried.contains(net))
+                    })
                 })
                 .map(|(other, _)| top(other))
                 .collect();

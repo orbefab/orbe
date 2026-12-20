@@ -57,7 +57,7 @@ use crate::tran::Rows;
 
 pub use crate::ratings::SupplyMark;
 pub use crate::serial::SerialByte;
-pub use inputs::banded_pins;
+pub use inputs::{banded_pins, output_pins};
 pub use ratings::{rated, rated_quantities};
 pub use session::{
     Applied, DeviceEvent, Display, EdgeCursor, Input, Leds, MqttPublishReject, NetworkReject,
