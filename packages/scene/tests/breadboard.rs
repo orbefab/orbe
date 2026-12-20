@@ -188,6 +188,24 @@ fn the_wiring_counts_each_wire_by_its_length_and_each_strip_once() {
     assert_eq!(farads("nano", "D2"), None);
 }
 
+/// A jumper to a part the layout places off the board counts the distance from its hole to the
+/// part's lead tip, as a viewer draws it, and not the 10 cm of a jumper with no place.
+#[test]
+fn a_jumper_to_a_placed_part_counts_the_distance_to_its_lead() {
+    let dir = scene(
+        r#""nano": { "on": { "D13": "bb.d1" } }, "r1": { "at": [1000, 20, 0] }, "led1": { "on": { "anode": "bb.c24" } }"#,
+        r#"["bb.c1", "r1.a"]"#,
+    );
+    let netlist = read(dir.path());
+    let json: serde_json::Value = serde_json::from_str(&netlist.json).unwrap();
+    let d13 = json["wiring"][net(&netlist, "nano", "D13").unwrap()]
+        .as_f64()
+        .unwrap();
+    // One strip of 3.5 pF, and about a meter of jumper times 1.5 at 1 pF per cm.
+    let meters = (d13 - 3.5e-12) / 1.5 / 100e-12;
+    assert!((0.9..1.1).contains(&meters), "{d13} F, {meters} m");
+}
+
 /// A part sits with its seating plane on the board's top, turned with the board, and an LED,
 /// whose legs are longer than a hole is deep, stands on them. The Nano's two header rows,
 /// 15.24 mm apart, land in rows d and h across the channel.
