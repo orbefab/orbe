@@ -32,7 +32,7 @@ use crate::netlist::json::{
 use crate::netlist::{NetId, PartId, Threshold, Value};
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage_at};
 use crate::ratings::{PinRatings, rail_margin_pins};
-use crate::watch::{Signal, Watch};
+use crate::watch::{Guaranteed, Signal, Watch};
 
 pub use glass::{backlight_on, glass, text_visible, visible_lines};
 pub use model::controller::{HEIGHT, WIDTH};
@@ -114,6 +114,9 @@ pub(crate) fn chip(part: PartId, dev: &Hd44780) -> Chip {
         rise: against(pin, dev.input_threshold.rise()),
         fall: against(pin, dev.input_threshold.fall()),
         gate: None,
+        guaranteed: Guaranteed::of(&dev.input_threshold, pins[pin], |low, high| {
+            (against(pin, high), against(pin, low))
+        }),
     };
     let across = |plus: usize, minus: usize, volts: f64| {
         Watch::comparator(Signal {
@@ -133,6 +136,7 @@ pub(crate) fn chip(part: PartId, dev: &Hd44780) -> Chip {
         rise: powered(model::MIN_VDD_V),
         fall: powered(model::RELEASE_VDD_V),
         gate: None,
+        guaranteed: None,
     });
     watches.push(across(VDD, VSS, VDD_FAST_V));
     watches.push(across(VDD, V0, dev.lcd_voltage.si.get()));

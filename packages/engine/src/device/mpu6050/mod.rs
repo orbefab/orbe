@@ -27,7 +27,7 @@ use crate::netlist::json::waveform::WirePosition;
 use crate::netlist::json::{PinMap, WireValue, resolve_limit, resolve_pins, resolve_value};
 use crate::netlist::{NetId, PartId, Schedule, TemperatureRange, Threshold, Value};
 use crate::ratings::{Ceiling, PinRatings, PinWindow, SupplyMax, SupplyMin};
-use crate::watch::{Signal, Watch};
+use crate::watch::{Guaranteed, Signal, Watch};
 
 const VDD: usize = 0;
 const VLOGIC: usize = 1;
@@ -115,6 +115,9 @@ pub(crate) fn chip(part: PartId, dev: &Mpu6050) -> Chip {
         rise: against(pin, dev.input_threshold.rise()),
         fall: against(pin, dev.input_threshold.fall()),
         gate: None,
+        guaranteed: Guaranteed::of(&dev.input_threshold, pins[pin], |low, high| {
+            (against(pin, high), against(pin, low))
+        }),
     };
     let mut signals = [
         (Mpu6050::PINS[SCL], model::WATCH_SCL),

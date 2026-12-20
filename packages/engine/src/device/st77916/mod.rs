@@ -20,7 +20,7 @@ use crate::netlist::json::threshold::{WireThreshold, resolve_threshold};
 use crate::netlist::json::{PinMap, WireValue, resolve_limit, resolve_pins};
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage};
 use crate::ratings::{PinRatings, SupplyMin};
-use crate::watch::{Signal, Watch};
+use crate::watch::{Guaranteed, Signal, Watch};
 
 mod glass;
 pub(crate) mod model;
@@ -82,6 +82,9 @@ pub(crate) fn chip(part: PartId, panel: &St77916) -> Chip {
             rise: against(threshold.rise()),
             fall: against(threshold.fall()),
             gate: None,
+            guaranteed: Guaranteed::of(threshold, pins[RST], |low, high| {
+                (against(high), against(low))
+            }),
         }],
         signals: vec![(St77916::PINS[RST], model::WATCH_RST)],
         samples: Vec::new(),

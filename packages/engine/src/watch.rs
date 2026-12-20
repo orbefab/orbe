@@ -7,6 +7,7 @@ use std::ops::Range;
 use orbe_model::Time;
 
 use crate::mna::{Node, Solution};
+use crate::netlist::NetId;
 use crate::newton::{Converged, Failure};
 
 /// `Σ coefficient * V(node) - offset`. Linear in the solution.
@@ -39,11 +40,55 @@ impl Signal {
 ///
 /// A `gate` at or below 0 holds the level low, whatever the forms read: an input whose chip
 /// has no supply reads nothing. While the gate is above 0 the forms alone decide.
+///
+/// An input whose `rise` and `fall` are where a typical part switches, inside the sheet's
+/// guaranteed band, carries that band in `guaranteed`. While nothing but leakage holds its net,
+/// it reads against the band instead, so a floating input keeps the level it has, as it did
+/// before it had a typical part, and does not flip on a few microvolts at the typical point.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Watch {
     pub(crate) rise: Signal,
     pub(crate) fall: Signal,
     pub(crate) gate: Option<Signal>,
+    pub(crate) guaranteed: Option<Box<Guaranteed>>,
+}
+
+/// The sheet's guaranteed `VIH` as `rise` and `VIL` as `fall`, of an input that switches at a
+/// typical part's points, and the net it reads.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Guaranteed {
+    pub(crate) rise: Signal,
+    pub(crate) fall: Signal,
+    pub(crate) net: NetId,
+}
+
+impl Guaranteed {
+    /// The guaranteed band of `threshold` on `net`, when `threshold` also gives where a typical
+    /// part switches, and `None` otherwise. `forms(low, high)` gives the `rise` and `fall` forms
+    /// for a `VIL` and a `VIH`, the way the input's own switch points take them.
+    pub(crate) fn of(
+        threshold: &crate::netlist::Threshold,
+        net: NetId,
+        forms: impl FnOnce(f64, f64) -> (Signal, Signal),
+    ) -> Option<Box<Guaranteed>> {
+        let (low, high) = threshold.guaranteed()?;
+        let (rise, fall) = forms(low, high);
+        Some(Box::new(Guaranteed { rise, fall, net }))
+    }
+}
+
+/// Which watches read against their guaranteed band, because only leakage holds their net.
+/// Empty when none do.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Undriven(pub(crate) Vec<bool>);
+
+impl Undriven {
+    /// No watch reads against its guaranteed band.
+    pub(crate) const NONE: &Undriven = &Undriven(Vec::new());
+
+    fn of(&self, k: usize) -> bool {
+        self.0.get(k).copied().unwrap_or(false)
+    }
 }
 
 impl Watch {
@@ -52,25 +97,30 @@ impl Watch {
             rise: signal.clone(),
             fall: signal,
             gate: None,
+            guaranteed: None,
         }
     }
 
     /// The value that decides the level next, from the level `high` in force: the level is
     /// high on `x` when it is above 0. From low it is the lower form, which is `rise` on an
     /// ordered band, and from high the higher, `fall` on an ordered band. A closed gate decides
-    /// with its own value, at or below 0.
-    fn decider(&self, x: &Solution, high: bool) -> f64 {
+    /// with its own value, at or below 0. An `undriven` input with a guaranteed band reads
+    /// against that band.
+    fn decider(&self, x: &Solution, high: bool, undriven: bool) -> f64 {
         if let Some(gate) = self.gate.as_ref().map(|gate| gate.at(x))
             && gate <= 0.0
         {
             return gate;
         }
-        let (rise, fall) = (self.rise.at(x), self.fall.at(x));
+        let (rise, fall) = match &self.guaranteed {
+            Some(band) if undriven => (band.rise.at(x), band.fall.at(x)),
+            _ => (self.rise.at(x), self.fall.at(x)),
+        };
         if high { rise.max(fall) } else { rise.min(fall) }
     }
 
-    fn level(&self, x: &Solution, prior: Option<bool>) -> bool {
-        self.decider(x, prior.unwrap_or(false)) > 0.0
+    fn level(&self, x: &Solution, prior: Option<bool>, undriven: bool) -> bool {
+        self.decider(x, prior.unwrap_or(false), undriven) > 0.0
     }
 }
 
@@ -115,15 +165,34 @@ impl Watches {
         Watches { watches, by_chip }
     }
 
-    /// The levels on `x`. With no `prior`, at t = 0, every watch reads as from low.
-    pub(crate) fn levels(&self, x: &Solution, prior: Option<&Levels>) -> Levels {
+    /// The levels on `x`. With no `prior`, at t = 0, every watch reads as from low. Each watch
+    /// `undriven` names reads against its guaranteed band.
+    pub(crate) fn levels(
+        &self,
+        x: &Solution,
+        prior: Option<&Levels>,
+        undriven: &Undriven,
+    ) -> Levels {
         Levels(
             self.watches
                 .iter()
                 .enumerate()
-                .map(|(k, watch)| watch.level(x, prior.map(|prior| prior.0[k])))
+                .map(|(k, watch)| watch.level(x, prior.map(|prior| prior.0[k]), undriven.of(k)))
                 .collect(),
         )
+    }
+
+    /// Each watch with a guaranteed band, by its index, with the net it reads.
+    pub(crate) fn guaranteed_nets(&self) -> impl Iterator<Item = (usize, NetId)> + '_ {
+        self.watches
+            .iter()
+            .enumerate()
+            .filter_map(|(k, watch)| Some((k, watch.guaranteed.as_ref()?.net)))
+    }
+
+    /// How many watches there are.
+    pub(crate) fn len(&self) -> usize {
+        self.watches.len()
     }
 
     /// The watches of chip `slot`.
@@ -132,11 +201,12 @@ impl Watches {
     }
 
     /// Each watch's deciding value on `x`, from the levels `before`.
-    fn signals(&self, x: &Solution, before: &Levels) -> Vec<f64> {
+    fn signals(&self, x: &Solution, before: &Levels, undriven: &Undriven) -> Vec<f64> {
         self.watches
             .iter()
             .zip(&before.0)
-            .map(|(watch, &high)| watch.decider(x, high))
+            .enumerate()
+            .map(|(k, (watch, &high))| watch.decider(x, high, undriven.of(k)))
             .collect()
     }
 }
@@ -157,9 +227,11 @@ enum End {
 /// rounded to the picosecond and kept inside the bracket. After two moves of one end the next
 /// probe bisects. It stops at a 1 ps bracket and returns the later end, the first solved time past
 /// the threshold. A probe whose Newton stalls is replaced by the bisection point, and a stall
-/// there is that probe's failure, at its time.
+/// there is that probe's failure, at its time. `undriven` holds for the whole step, since a
+/// drive or a contact changes only where a step starts.
 pub(crate) fn locate(
     watches: &Watches,
+    undriven: &Undriven,
     before: &Levels,
     from: (Time, &Solution),
     to: (Time, Converged),
@@ -167,10 +239,10 @@ pub(crate) fn locate(
 ) -> Result<(Time, Converged), (Time, Failure)> {
     let start = from.0.as_ps();
     let (mut lo, mut hi) = (start, to.0.as_ps());
-    let mut at_lo = watches.signals(from.1, before);
-    let mut at_hi = watches.signals(&to.1.iterate.solution, before);
+    let mut at_lo = watches.signals(from.1, before, undriven);
+    let mut at_hi = watches.signals(&to.1.iterate.solution, before, undriven);
     let mut solved = to.1;
-    let mut flipped = watches.levels(&solved.iterate.solution, Some(before));
+    let mut flipped = watches.levels(&solved.iterate.solution, Some(before), undriven);
     let mut moves: Option<(End, u32)> = None;
     let mut stalled = false;
     while hi - lo > 1 {
@@ -189,14 +261,14 @@ pub(crate) fn locate(
             Err(failure) => return Err((Time::from_ps(probe), failure)),
         };
         stalled = false;
-        let levels = watches.levels(&converged.iterate.solution, Some(before));
+        let levels = watches.levels(&converged.iterate.solution, Some(before), undriven);
         let end = if levels == *before {
             lo = probe;
-            at_lo = watches.signals(&converged.iterate.solution, before);
+            at_lo = watches.signals(&converged.iterate.solution, before, undriven);
             End::Lo
         } else {
             hi = probe;
-            at_hi = watches.signals(&converged.iterate.solution, before);
+            at_hi = watches.signals(&converged.iterate.solution, before, undriven);
             solved = converged;
             flipped = levels;
             End::Hi
@@ -247,10 +319,19 @@ mod tests {
     #[test]
     fn a_comparator_is_high_only_strictly_above_its_threshold() {
         let watches = Watches::new(vec![vec![above(1.0)]]);
-        assert_eq!(watches.levels(&x(1.0), None), Levels(vec![false]));
-        assert_eq!(watches.levels(&x(1.0 + 1e-12), None), Levels(vec![true]));
+        assert_eq!(
+            watches.levels(&x(1.0), None, Undriven::NONE),
+            Levels(vec![false])
+        );
+        assert_eq!(
+            watches.levels(&x(1.0 + 1e-12), None, Undriven::NONE),
+            Levels(vec![true])
+        );
         let high = Levels(vec![true]);
-        assert_eq!(watches.levels(&x(1.0), Some(&high)), Levels(vec![false]));
+        assert_eq!(
+            watches.levels(&x(1.0), Some(&high), Undriven::NONE),
+            Levels(vec![false])
+        );
     }
 
     #[test]
@@ -259,14 +340,15 @@ mod tests {
             rise: above(2.0).rise,
             fall: above(1.0).fall,
             gate: None,
+            guaranteed: None,
         };
         let watches = Watches::new(vec![vec![watch]]);
         let (low, high) = (Levels(vec![false]), Levels(vec![true]));
-        assert_eq!(watches.levels(&x(1.5), Some(&low)), low);
-        assert_eq!(watches.levels(&x(1.5), Some(&high)), high);
-        assert_eq!(watches.levels(&x(1.5), None), low);
-        assert_eq!(watches.levels(&x(2.5), Some(&low)), high);
-        assert_eq!(watches.levels(&x(0.5), Some(&high)), low);
+        assert_eq!(watches.levels(&x(1.5), Some(&low), Undriven::NONE), low);
+        assert_eq!(watches.levels(&x(1.5), Some(&high), Undriven::NONE), high);
+        assert_eq!(watches.levels(&x(1.5), None, Undriven::NONE), low);
+        assert_eq!(watches.levels(&x(2.5), Some(&low), Undriven::NONE), high);
+        assert_eq!(watches.levels(&x(0.5), Some(&high), Undriven::NONE), low);
     }
 
     /// A pad's band on a dead rail: VCC at -6.2 nV and the pad at half of it, between the two
@@ -281,19 +363,20 @@ mod tests {
             rise: against(0.52),
             fall: against(0.42),
             gate: None,
+            guaranteed: None,
         };
         let watches = Watches::new(vec![vec![watch]]);
         let dead = Solution::from(vec![-3.1e-9, -6.2e-9]);
         let (low, high) = (Levels(vec![false]), Levels(vec![true]));
-        assert_eq!(watches.levels(&dead, None), low);
-        assert_eq!(watches.levels(&dead, Some(&low)), low);
-        assert_eq!(watches.levels(&dead, Some(&high)), high);
+        assert_eq!(watches.levels(&dead, None, Undriven::NONE), low);
+        assert_eq!(watches.levels(&dead, Some(&low), Undriven::NONE), low);
+        assert_eq!(watches.levels(&dead, Some(&high), Undriven::NONE), high);
         // On a 5 V rail the same watch is an ordered band, read as before.
         let at = |pad: f64| Solution::from(vec![pad, 5.0]);
-        assert_eq!(watches.levels(&at(2.5), Some(&low)), low);
-        assert_eq!(watches.levels(&at(2.5), Some(&high)), high);
-        assert_eq!(watches.levels(&at(2.7), Some(&low)), high);
-        assert_eq!(watches.levels(&at(2.0), Some(&high)), low);
+        assert_eq!(watches.levels(&at(2.5), Some(&low), Undriven::NONE), low);
+        assert_eq!(watches.levels(&at(2.5), Some(&high), Undriven::NONE), high);
+        assert_eq!(watches.levels(&at(2.7), Some(&low), Undriven::NONE), high);
+        assert_eq!(watches.levels(&at(2.0), Some(&high), Undriven::NONE), low);
     }
 
     /// A pad gated on its chip's supply over 1.3 V reads low on any rail at or under it, a
@@ -311,6 +394,7 @@ mod tests {
                 terms: vec![(Node::Row(1), 1.0)],
                 offset: 1.3,
             }),
+            guaranteed: None,
         };
         let watches = Watches::new(vec![vec![watch]]);
         let (low, high) = (Levels(vec![false]), Levels(vec![true]));
@@ -324,17 +408,55 @@ mod tests {
         ] {
             for prior in [None, Some(&low), Some(&high)] {
                 assert_eq!(
-                    watches.levels(&at(pad, vcc), prior),
+                    watches.levels(&at(pad, vcc), prior, Undriven::NONE),
                     low,
                     "{pad} V on {vcc} V"
                 );
             }
         }
-        assert_eq!(watches.levels(&at(1.4, 1.4), Some(&low)), high);
-        assert_eq!(watches.levels(&at(2.5, 5.0), Some(&low)), low);
-        assert_eq!(watches.levels(&at(2.5, 5.0), Some(&high)), high);
-        assert_eq!(watches.levels(&at(2.7, 5.0), Some(&low)), high);
-        assert_eq!(watches.levels(&at(2.0, 5.0), Some(&high)), low);
+        assert_eq!(
+            watches.levels(&at(1.4, 1.4), Some(&low), Undriven::NONE),
+            high
+        );
+        assert_eq!(
+            watches.levels(&at(2.5, 5.0), Some(&low), Undriven::NONE),
+            low
+        );
+        assert_eq!(
+            watches.levels(&at(2.5, 5.0), Some(&high), Undriven::NONE),
+            high
+        );
+        assert_eq!(
+            watches.levels(&at(2.7, 5.0), Some(&low), Undriven::NONE),
+            high
+        );
+        assert_eq!(
+            watches.levels(&at(2.0, 5.0), Some(&high), Undriven::NONE),
+            low
+        );
+    }
+
+    /// A typical part switching at 2.5 V inside a guaranteed 0.8 V to 3.5 V band. Undriven,
+    /// a line at 2.6 V keeps the level it has, and reads past the band's edges only.
+    #[test]
+    fn an_undriven_input_reads_against_its_guaranteed_band() {
+        let watch = Watch {
+            guaranteed: Some(Box::new(Guaranteed {
+                rise: above(3.5).rise,
+                fall: above(0.8).fall,
+                net: NetId::GROUND,
+            })),
+            ..above(2.5)
+        };
+        let watches = Watches::new(vec![vec![watch]]);
+        let (low, high) = (Levels(vec![false]), Levels(vec![true]));
+        let undriven = Undriven(vec![true]);
+        assert_eq!(watches.levels(&x(2.6), None, Undriven::NONE), high);
+        assert_eq!(watches.levels(&x(2.6), None, &undriven), low);
+        assert_eq!(watches.levels(&x(2.6), Some(&low), &undriven), low);
+        assert_eq!(watches.levels(&x(2.4), Some(&high), &undriven), high);
+        assert_eq!(watches.levels(&x(3.6), Some(&low), &undriven), high);
+        assert_eq!(watches.levels(&x(0.7), Some(&high), &undriven), low);
     }
 
     #[test]
@@ -342,7 +464,7 @@ mod tests {
         let watches = Watches::new(vec![vec![above(0.0), above(1.0)], vec![above(2.0)]]);
         assert_eq!(watches.of(0), 0..2);
         assert_eq!(watches.of(1), 2..3);
-        let levels = watches.levels(&x(1.5), None);
+        let levels = watches.levels(&x(1.5), None, Undriven::NONE);
         assert_eq!(levels.of(watches.of(0)), [true, true]);
         assert_eq!(levels.of(watches.of(1)), [false]);
     }
@@ -366,10 +488,11 @@ mod tests {
         to: u64,
         stalls: &[usize],
     ) -> (Result<u64, u64>, Vec<u64>) {
-        let before = watches.levels(&x(v(0)), None);
+        let before = watches.levels(&x(v(0)), None, Undriven::NONE);
         let mut probes = Vec::new();
         let found = locate(
             watches,
+            Undriven::NONE,
             &before,
             (Time::ZERO, &x(v(0))),
             (Time::from_ps(to), converged(v(to))),
@@ -472,15 +595,20 @@ mod tests {
             rise: above(2.0).rise,
             fall: above(1.0).fall,
             gate: None,
+            guaranteed: None,
         };
         let watches = Watches::new(vec![vec![watch]]);
         let v = |t: u64| if t < 5_000 { t as f64 / 1000.0 } else { 1.5 };
         let (found, _) = run(&watches, v, 4_000, &[]);
         let at = found.unwrap();
-        let after = watches.levels(&x(v(at)), None);
+        let after = watches.levels(&x(v(at)), None, Undriven::NONE);
         assert_eq!(after, Levels(vec![true]));
         for t in [at, at + 1, 4_000, 9_000] {
-            assert_eq!(watches.levels(&x(v(t)), Some(&after)), after, "{t}");
+            assert_eq!(
+                watches.levels(&x(v(t)), Some(&after), Undriven::NONE),
+                after,
+                "{t}"
+            );
         }
     }
 }

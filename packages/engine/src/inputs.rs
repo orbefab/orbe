@@ -6,6 +6,7 @@ use crate::finite::Finite;
 use crate::name::{Name, Ref};
 use crate::near::{Approach, Limit, Near};
 use crate::netlist::{Chip, Contact, Model, NetId, Netlist, PartId, Threshold};
+use crate::newton::Side;
 use crate::observe::Columns;
 use crate::passive::Switch;
 use crate::topology::{find, unite};
@@ -103,12 +104,276 @@ pub(crate) struct Inputs {
     candidates: Vec<Candidate>,
     /// Logic inputs monitored for driven voltages held in `(VIL, VIH)`.
     bands: Vec<Watched>,
+    found: Vec<Diagnostic>,
+}
+
+/// Which nets something holds at a level, from the circuit's DC paths, its closed switches and
+/// its ports' drives.
+///
+/// A net is driven when a source, a resistor, a closed switch or a port that drives joins it to
+/// a rail. A port that is off only leaks, so a net it alone holds is undriven, as an MCU's pin
+/// is during its reset. A junction, such as an LED to ground, carries nothing below its forward
+/// voltage, so a net whose only path to a rail runs through one is undriven while an off port
+/// sits on it. With no off port on it, such a net counts as driven, as before.
+#[derive(Clone)]
+pub(crate) struct Drivers {
     /// The static graph's union-find: every part's DC paths, but an active chip's, which its
     /// drives stand in for, a capacitor's, and a switch's, which its contact stands in for.
     joined: Vec<usize>,
+    /// The same without a junction's paths.
+    level: Vec<usize>,
     /// Each switch's part and nets.
     switches: Vec<(PartId, [NetId; 2])>,
-    found: Vec<Diagnostic>,
+}
+
+impl Drivers {
+    pub(crate) fn new(netlist: &Netlist, actives: &[active::Chip]) -> Drivers {
+        let mut joined: Vec<usize> = (0..netlist.nets().len()).collect();
+        let mut level = joined.clone();
+        let mut switches = Vec::new();
+        let is_active = |id: PartId| actives.iter().any(|chip| chip.part == Some(id));
+        for (id, part) in netlist.parts() {
+            let pins = part.model.pins();
+            let junction = part.model.conduction() == crate::netlist::Conduction::Passes;
+            let mut unite_dc_paths = |model: &Model| {
+                for &(left, right) in model.dc_paths() {
+                    let (a, b) = (pins[left].index(), pins[right].index());
+                    unite(&mut joined, a, b);
+                    if !junction {
+                        unite(&mut level, a, b);
+                    }
+                }
+            };
+            match &part.model {
+                Model::Switch(Switch { pins, .. }) => switches.push((id, *pins)),
+                Model::Capacitor(_) => {}
+                Model::Chip(chip) => match chip {
+                    Chip::Max7219(_) => {
+                        debug_assert!(is_active(id));
+                    }
+                    Chip::Atmega328p(_)
+                    | Chip::SpiReplay(_)
+                    | Chip::St7789(_)
+                    | Chip::Ili9341(_)
+                    | Chip::Gc9a01(_)
+                    | Chip::St77916(_)
+                    | Chip::Ssd1306(_)
+                    | Chip::Sh1106(_)
+                    | Chip::Hd44780I2c(_)
+                    | Chip::Hd44780(_)
+                    | Chip::Cst816(_)
+                    | Chip::Dht22(_)
+                    | Chip::Ds18b20(_)
+                    | Chip::HcSr501(_)
+                    | Chip::Bmp280(_)
+                    | Chip::Bme280(_)
+                    | Chip::Mpu6050(_)
+                    | Chip::Hc595(_)
+                    | Chip::Ahct125(_)
+                    | Chip::HcSr04(_)
+                    | Chip::Ws2812(_)
+                    | Chip::PulsesReplay(_)
+                    | Chip::Esp32s3(_)
+                    | Chip::Sg90(_)
+                    | Chip::QuadratureEncoder(_)
+                    | Chip::DetentKnob(_) => {
+                        debug_assert!(is_active(id));
+                    }
+                    #[cfg(any(test, feature = "test-live"))]
+                    Chip::TestLive(_) => {
+                        debug_assert!(is_active(id));
+                    }
+                    Chip::Ne555(_) => {
+                        debug_assert!(!is_active(id));
+                        unite_dc_paths(&part.model);
+                    }
+                },
+                model => {
+                    debug_assert!(!is_active(id));
+                    unite_dc_paths(model);
+                }
+            }
+        }
+        Drivers {
+            joined,
+            level,
+            switches,
+        }
+    }
+
+    /// The two graphs at `at`, with the contacts closed on its `side` and the drives `cores`
+    /// hold.
+    fn at(
+        &self,
+        (at, side): (Time, Side),
+        netlist: &Netlist,
+        actives: &[active::Chip],
+        cores: &[active::Core],
+    ) -> [Vec<usize>; 2] {
+        let mut graphs = [self.joined.clone(), self.level.clone()];
+        for &(id, [a, b]) in &self.switches {
+            if closed(netlist, id, (at, side)) {
+                for graph in &mut graphs {
+                    unite(graph, a.index(), b.index());
+                }
+            }
+        }
+        for (chip, core) in actives.iter().zip(cores) {
+            for (n, (out, &drive)) in chip.outputs.iter().zip(core.drive()).enumerate() {
+                let mut join = |a: NetId, b: NetId| {
+                    for graph in &mut graphs {
+                        unite(graph, a.index(), b.index());
+                    }
+                };
+                if out.pull_down.is_some() && core.pulls_down(n) {
+                    join(out.pin, out.gnd);
+                }
+                match drive {
+                    Drive::High | Drive::PullUp => join(out.pin, out.vcc),
+                    Drive::Low => join(out.pin, out.gnd),
+                    Drive::Off => {}
+                }
+            }
+        }
+        graphs
+    }
+
+    /// Which nets something holds at a level at `at`, on its `side`, with the drives `cores`
+    /// hold.
+    fn state(
+        &self,
+        at: (Time, Side),
+        netlist: &Netlist,
+        actives: &[active::Chip],
+        cores: &[active::Core],
+    ) -> DrivenAt {
+        let [mut joined, mut level] = self.at(at, netlist, actives, cores);
+        let ground = find(&mut joined, 0);
+        let level_ground = find(&mut level, 0);
+        let mut leaking = Vec::new();
+        for (chip, core) in actives.iter().zip(cores) {
+            for (n, (out, &drive)) in chip.outputs.iter().zip(core.drive()).enumerate() {
+                let pulled = out.pull_down.is_some() && core.pulls_down(n);
+                if drive == Drive::Off && !pulled {
+                    leaking.push(find(&mut joined, out.pin.index()));
+                }
+            }
+        }
+        DrivenAt {
+            joined,
+            level,
+            ground,
+            level_ground,
+            leaking,
+        }
+    }
+
+    /// The watches of `watches` that read against their guaranteed band at `at`, on its side:
+    /// each one whose net nothing holds at a level, with the drives `cores` hold. Empty when no
+    /// watch has a guaranteed band.
+    pub(crate) fn undriven(
+        &self,
+        at: (Time, Side),
+        netlist: &Netlist,
+        actives: &[active::Chip],
+        cores: &[active::Core],
+        watches: &crate::watch::Watches,
+    ) -> crate::watch::Undriven {
+        let banded: Vec<(usize, NetId)> = watches.guaranteed_nets().collect();
+        if banded.is_empty() {
+            return crate::watch::Undriven::default();
+        }
+        let mut state = self.state(at, netlist, actives, cores);
+        let mut undriven = vec![false; watches.len()];
+        for (k, net) in banded {
+            undriven[k] = !state.driven(net);
+        }
+        crate::watch::Undriven(undriven)
+    }
+}
+
+/// Whether switch `id` is closed at `at`: on the step that ends there, or from there on.
+fn closed(netlist: &Netlist, id: PartId, (at, side): (Time, Side)) -> bool {
+    let Model::Switch(switch) = &netlist.part(id).model else {
+        unreachable!("a switch's part is a switch");
+    };
+    let contact = match side {
+        Side::Before => switch.schedule.before(at),
+        Side::After => switch.schedule.after(at),
+    };
+    *contact == Contact::Closed
+}
+
+/// [`Drivers`] at one time: the graphs with that time's contacts and drives.
+struct DrivenAt {
+    joined: Vec<usize>,
+    level: Vec<usize>,
+    ground: usize,
+    level_ground: usize,
+    /// The root in `joined` of each net an off port leaks into.
+    leaking: Vec<usize>,
+}
+
+impl DrivenAt {
+    /// Whether any DC path, a junction's included, joins `net` to ground.
+    fn reaches_ground(&mut self, net: usize) -> bool {
+        find(&mut self.joined, net) == self.ground
+    }
+
+    /// Whether something holds `net` at a level, as [`Drivers`] says.
+    fn driven(&mut self, net: NetId) -> bool {
+        if find(&mut self.level, net.index()) == self.level_ground {
+            return true;
+        }
+        let root = find(&mut self.joined, net.index());
+        root == self.ground && !self.leaking.contains(&root)
+    }
+}
+
+/// [`Drivers::undriven`] kept for the drives and contacts it was found with, so a run asks again
+/// only when one of them changes.
+#[derive(Clone, Default)]
+pub(crate) struct UndrivenMemo {
+    /// Each output's drive and pull-down, by active chip, then each switch's contact.
+    key: Vec<(Drive, bool)>,
+    found: crate::watch::Undriven,
+    valid: bool,
+}
+
+impl UndrivenMemo {
+    /// [`Drivers::undriven`] for a step that ends at `at`, with the drives `cores` hold.
+    pub(crate) fn get(
+        &mut self,
+        circuit: &crate::newton::Circuit,
+        at: Time,
+        cores: &[active::Core],
+    ) -> &crate::watch::Undriven {
+        if circuit.watches.guaranteed_nets().next().is_none() {
+            return crate::watch::Undriven::NONE;
+        }
+        let netlist = &circuit.netlist;
+        let mut key = Vec::with_capacity(self.key.len());
+        for (chip, core) in circuit.actives.iter().zip(cores) {
+            for (n, (out, &drive)) in chip.outputs.iter().zip(core.drive()).enumerate() {
+                key.push((drive, out.pull_down.is_some() && core.pulls_down(n)));
+            }
+        }
+        for &(id, _) in &circuit.drivers.switches {
+            key.push((Drive::Off, closed(netlist, id, (at, Side::Before))));
+        }
+        if !self.valid || key != self.key {
+            self.found = circuit.drivers.undriven(
+                (at, Side::Before),
+                netlist,
+                &circuit.actives,
+                cores,
+                &circuit.watches,
+            );
+            self.key = key;
+            self.valid = true;
+        }
+        &self.found
+    }
 }
 
 /// A level a logic input holds inside its band.
@@ -155,69 +420,33 @@ struct Candidate {
     net: NetId,
 }
 
+/// Each chip input pin a typical part switches on and `chip.input_level` watches, as its
+/// part's name and the pin, such as `matrix__u1` and `DIN`. A pin whose card gives no typical
+/// switch point has no band, so it is not listed.
+pub fn banded_pins(netlist: &Netlist) -> Vec<(String, &'static str)> {
+    netlist
+        .parts()
+        .filter_map(|(_, part)| match &part.model {
+            Model::Chip(chip) => Some((part, crate::chip::input_bands(chip))),
+            _ => None,
+        })
+        .flat_map(|(part, bands)| {
+            bands
+                .into_iter()
+                .map(move |band| (part.name.as_str().to_string(), band.pin))
+        })
+        .collect()
+}
+
 impl Inputs {
-    pub(crate) fn new(netlist: &Netlist, actives: &[active::Chip], columns: &Columns) -> Inputs {
-        let mut joined: Vec<usize> = (0..netlist.nets().len()).collect();
-        let mut switches = Vec::new();
+    pub(crate) fn new(
+        netlist: &Netlist,
+        actives: &[active::Chip],
+        drivers: &Drivers,
+        columns: &Columns,
+    ) -> Inputs {
+        let mut joined = drivers.joined.clone();
         let mut bands_out = Vec::new();
-        let is_active = |id: PartId| actives.iter().any(|chip| chip.part == Some(id));
-        for (id, part) in netlist.parts() {
-            let pins = part.model.pins();
-            let unite_dc_paths = |joined: &mut [usize], model: &Model| {
-                for &(left, right) in model.dc_paths() {
-                    unite(joined, pins[left].index(), pins[right].index());
-                }
-            };
-            match &part.model {
-                Model::Switch(Switch { pins, .. }) => switches.push((id, *pins)),
-                Model::Capacitor(_) => {}
-                Model::Chip(chip) => match chip {
-                    Chip::Max7219(_) => {
-                        debug_assert!(is_active(id));
-                    }
-                    Chip::Atmega328p(_)
-                    | Chip::SpiReplay(_)
-                    | Chip::St7789(_)
-                    | Chip::Ili9341(_)
-                    | Chip::Gc9a01(_)
-                    | Chip::St77916(_)
-                    | Chip::Ssd1306(_)
-                    | Chip::Sh1106(_)
-                    | Chip::Hd44780I2c(_)
-                    | Chip::Hd44780(_)
-                    | Chip::Cst816(_)
-                    | Chip::Dht22(_)
-                    | Chip::Ds18b20(_)
-                    | Chip::HcSr501(_)
-                    | Chip::Bmp280(_)
-                    | Chip::Bme280(_)
-                    | Chip::Mpu6050(_)
-                    | Chip::Hc595(_)
-                    | Chip::Ahct125(_)
-                    | Chip::HcSr04(_)
-                    | Chip::Ws2812(_)
-                    | Chip::PulsesReplay(_)
-                    | Chip::Esp32s3(_)
-                    | Chip::Sg90(_)
-                    | Chip::QuadratureEncoder(_)
-                    | Chip::DetentKnob(_) => {
-                        debug_assert!(is_active(id));
-                    }
-                    #[cfg(any(test, feature = "test-live"))]
-                    Chip::TestLive(_) => {
-                        debug_assert!(is_active(id));
-                    }
-                    Chip::Ne555(_) => {
-                        debug_assert!(!is_active(id));
-                        unite_dc_paths(&mut joined, &part.model);
-                    }
-                },
-                model => {
-                    debug_assert!(!is_active(id));
-                    unite_dc_paths(&mut joined, model);
-                }
-            }
-        }
         for (_, part) in netlist.parts() {
             let Model::Chip(chip) = &part.model else {
                 continue;
@@ -285,42 +514,8 @@ impl Inputs {
         Inputs {
             candidates,
             bands,
-            joined,
-            switches,
             found: Vec::new(),
         }
-    }
-
-    fn build_joined(
-        &self,
-        at: Time,
-        netlist: &Netlist,
-        actives: &[active::Chip],
-        cores: &[active::Core],
-    ) -> Vec<usize> {
-        let mut joined = self.joined.clone();
-        for &(id, [a, b]) in &self.switches {
-            let Model::Switch(switch) = &netlist.part(id).model else {
-                unreachable!("a switch's part is a switch");
-            };
-            if *switch.schedule.before(at) == Contact::Closed {
-                unite(&mut joined, a.index(), b.index());
-            }
-        }
-        for (chip, core) in actives.iter().zip(cores) {
-            for (n, (out, &drive)) in chip.outputs.iter().zip(core.drive()).enumerate() {
-                if out.pull_down.is_some() && core.pulls_down(n) {
-                    unite(&mut joined, out.pin.index(), out.gnd.index());
-                }
-                let rail = match drive {
-                    Drive::High | Drive::PullUp => out.vcc,
-                    Drive::Low => out.gnd,
-                    Drive::Off => continue,
-                };
-                unite(&mut joined, out.pin.index(), rail.index());
-            }
-        }
-        joined
     }
 
     /// Checks the accepted step at `at`, solved with the drives `cores` hold. `read(k, output)`
@@ -339,9 +534,10 @@ impl Inputs {
     /// [`BAND_HOLD_PS`], or the hold lasts [`BAND_LONG_PS`] within [`BAND_LONG_SHARE`]. `rows`
     /// gives the step's rows, which say whether a level one sample sees held there before it,
     /// and whether the edge that ended one was fast. A chip is powered at its rated minimum
-    /// supply. A level counts only when something drove the pin's net as it came to it, so a
-    /// port left off, such as an MCU's during its reset, does not warn. A driven input outside
-    /// the band feeds its near mark.
+    /// supply. A level counts only when something drove the pin's net as it came to it, as
+    /// [`Drivers`] says, so a net only an off port's leakage holds, such as an MCU's pin during
+    /// its reset, does not warn, and one a source, a resistor or another port holds does,
+    /// whatever an MCU input on it does. A driven input outside the band feeds its near mark.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn sample(
         &mut self,
@@ -349,11 +545,12 @@ impl Inputs {
         row: &[Finite],
         netlist: &Netlist,
         actives: &[active::Chip],
+        drivers: &Drivers,
         cores: &[active::Core],
         read: impl Fn(usize, usize) -> Option<Time>,
         rows: &mut dyn crate::ratings::locate::StepRows,
     ) {
-        let mut joined: Option<Vec<usize>> = None;
+        let mut state: Option<DrivenAt> = None;
         let mut k = 0;
         while k < self.candidates.len() {
             let candidate = &self.candidates[k];
@@ -369,10 +566,9 @@ impl Inputs {
                 k += 1;
                 continue;
             }
-            let joined =
-                joined.get_or_insert_with(|| self.build_joined(at, netlist, actives, cores));
-            let net = candidate.net.index();
-            if find(joined, net) == find(joined, 0) {
+            let state = state
+                .get_or_insert_with(|| drivers.state((at, Side::Before), netlist, actives, cores));
+            if state.reaches_ground(candidate.net.index()) {
                 k += 1;
                 continue;
             }
@@ -398,7 +594,7 @@ impl Inputs {
             let v = row[watched.col].get() - v_gnd;
             let inside = v > low + BAND_MARGIN_V && v < high - BAND_MARGIN_V;
             let flat = BAND_HOLD_SHARE * supply;
-            let net = watched.band.net.index();
+            let net = watched.band.net;
             // A level held inside the band ends here. It counts when a fast edge ends it, a
             // move of at least [`BAND_EDGE_SHARE`] of the supply within [`BAND_HOLD_PS`], as a
             // driver makes. A slow edge, such as a reset's RC on a soft power-up, creeps away.
@@ -467,10 +663,11 @@ impl Inputs {
                                 (earlier_v - v).abs() <= flat
                             });
                         let since = if held_back { back } else { at };
-                        let joined = joined
-                            .get_or_insert_with(|| self.build_joined(at, netlist, actives, cores));
-                        let driven =
-                            find(joined, net) == find(joined, 0) && !port_off(net, actives, cores);
+                        let driven = state
+                            .get_or_insert_with(|| {
+                                drivers.state((at, Side::Before), netlist, actives, cores)
+                            })
+                            .driven(net);
                         self.bands[idx].held = Some(Held {
                             anchor: v,
                             since,
@@ -484,11 +681,12 @@ impl Inputs {
                 let margin = if v >= high { v - high } else { low - v };
                 // Only a level something drives can be near. A pin a port leaves off sits
                 // where leakage leaves it.
-                let driven = margin > crate::near::NEAR_SHARE * supply || {
-                    let joined = joined
-                        .get_or_insert_with(|| self.build_joined(at, netlist, actives, cores));
-                    find(joined, net) == find(joined, 0) && !port_off(net, actives, cores)
-                };
+                let driven = margin > crate::near::NEAR_SHARE * supply
+                    || state
+                        .get_or_insert_with(|| {
+                            drivers.state((at, Side::Before), netlist, actives, cores)
+                        })
+                        .driven(net);
                 let watched = &mut self.bands[idx];
                 if !driven {
                     watched.high.break_span();
@@ -539,23 +737,4 @@ impl Inputs {
     pub(crate) fn findings(&self) -> &[Diagnostic] {
         &self.found
     }
-}
-
-/// Whether `net` holds an active chip's port and every port on it is off, with no pull-down
-/// on: the pin sits where the ports' leakage and the passives leave it, as an MCU's does
-/// during its reset.
-fn port_off(net: usize, actives: &[active::Chip], cores: &[active::Core]) -> bool {
-    let mut any = false;
-    for (chip, core) in actives.iter().zip(cores) {
-        for (n, (out, &drive)) in chip.outputs.iter().zip(core.drive()).enumerate() {
-            if out.pin.index() != net {
-                continue;
-            }
-            any = true;
-            if drive != Drive::Off || (out.pull_down.is_some() && core.pulls_down(n)) {
-                return false;
-            }
-        }
-    }
-    any
 }

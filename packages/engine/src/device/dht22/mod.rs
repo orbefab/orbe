@@ -25,7 +25,7 @@ use crate::netlist::json::threshold::{WireThreshold, resolve_threshold};
 use crate::netlist::json::{PinMap, WireValue, resolve_limit, resolve_pins, resolve_value};
 use crate::netlist::{NetId, PartId, TemperatureRange, Threshold, Value};
 use crate::ratings::{PinRatings, SupplyMin};
-use crate::watch::{Signal, Watch};
+use crate::watch::{Guaranteed, Signal, Watch};
 
 const VCC: usize = 0;
 const DATA: usize = 1;
@@ -78,11 +78,15 @@ pub(crate) fn chip(part: PartId, dev: &Dht22) -> Chip {
                 rise: against(dev.input_threshold.rise()),
                 fall: against(dev.input_threshold.fall()),
                 gate: None,
+                guaranteed: Guaranteed::of(&dev.input_threshold, pins[DATA], |low, high| {
+                    (against(high), against(low))
+                }),
             },
             Watch {
                 rise: supply(model::MIN_SUPPLY_V),
                 fall: supply(model::RELEASE_SUPPLY_V),
                 gate: None,
+                guaranteed: None,
             },
         ],
         signals: vec![(Dht22::PINS[DATA], model::WATCH_DATA)],

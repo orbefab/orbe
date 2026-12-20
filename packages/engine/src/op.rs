@@ -148,6 +148,14 @@ pub(crate) fn settle(
             cores: settled_cores.as_deref().unwrap_or(cores),
             ..base
         };
+        // Levels are read on this round's drives and contacts.
+        let undriven = circuit.drivers.undriven(
+            (conditions.at, conditions.side()),
+            &circuit.netlist,
+            &circuit.actives,
+            conditions.cores,
+            &circuit.watches,
+        );
         let budget_from_guess = crate::session::predict::GUESS_BUDGET.min(budget);
         let iterate = match guess
             .take()
@@ -159,7 +167,9 @@ pub(crate) fn settle(
             }
             Some(Err(_)) | None => climb(circuit, solver, conditions, start, |_| budget)?,
         };
-        let levels = circuit.watches.levels(&iterate.solution, prior.as_ref());
+        let levels = circuit
+            .watches
+            .levels(&iterate.solution, prior.as_ref(), &undriven);
         let next = circuit.react(&chips, prior.as_ref().unwrap_or(&levels), &levels);
         let newly_switched = circuit.switched_gates(&chips, &next, &levels);
         if !newly_switched.is_empty() {

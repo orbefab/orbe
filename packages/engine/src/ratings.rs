@@ -1512,9 +1512,14 @@ impl Ratings {
             watch.near.near(limit, &watch.quantity)
         });
         let windows = self.windows.iter().flat_map(|window| {
+            let high = if window.operating {
+                Limit::OperatingHigh
+            } else {
+                Limit::VoltageHigh
+            };
             [
                 window.near.low.near(Limit::VoltageLow, &window.pin),
-                window.near.high.near(Limit::VoltageHigh, &window.pin),
+                window.near.high.near(high, &window.pin),
             ]
             .into_iter()
             .flatten()
@@ -1526,7 +1531,7 @@ impl Ratings {
         let ceilings = self
             .supply_ceilings
             .iter()
-            .filter_map(|ceiling| ceiling.near.near(Limit::VoltageHigh, &ceiling.pin));
+            .filter_map(|ceiling| ceiling.near.near(Limit::OperatingHigh, &ceiling.pin));
         watches
             .chain(windows)
             .chain(supplies)

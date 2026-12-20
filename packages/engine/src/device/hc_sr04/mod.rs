@@ -25,7 +25,7 @@ use crate::netlist::json::{ParseCtx, PinMap, WireValue, resolve_limit, resolve_p
 use crate::netlist::{NetId, PartId, Threshold, Value};
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage_at};
 use crate::ratings::{PinRatings, SupplyMax, SupplyMin};
-use crate::watch::{Signal, Watch};
+use crate::watch::{Guaranteed, Signal, Watch};
 
 /// Header pin order 1-2-3-4 (front view, left to right): `VCC`, `TRIG`, `ECHO`, `GND`
 /// (ElecFreaks HC-SR04 datasheet p. 2; Cytron V1.0 §3.0 p. 5).
@@ -37,6 +37,13 @@ const GND: usize = 3;
 /// Margin inside strict `> 0.0` comparators (`VIH`) so an exact boundary voltage reads high
 /// without chattering on 1-ULP solver rounding.
 const BOUND_INSIDE_V: f64 = 1e-6;
+
+/// The rising and falling switch points, in volts over `GND`, of an input that reads high above
+/// `high` and low at or below `low`: `high` held just inside, and `low` never above it.
+fn switch_volts(low: f64, high: f64) -> (f64, f64) {
+    let rise = high - BOUND_INSIDE_V.min(0.25 * high);
+    (rise, low.min(rise))
+}
 
 /// `ECHO` drives push-pull between `VCC` and `GND`, and the supply draw runs from `VCC` to `GND`.
 pub(crate) const DC_PATHS: [(usize, usize); 3] = [(ECHO, VCC), (ECHO, GND), (VCC, GND)];
@@ -79,14 +86,16 @@ pub(crate) fn chip(part: PartId, dev: &HcSr04) -> Chip {
         terms: vec![(Node::from(pins[pin]), 1.0), (Node::from(pins[GND]), -1.0)],
         offset: volts,
     };
-    let high = dev.input_threshold.rise();
-    let low = dev.input_threshold.fall();
-    let rise_v = high - BOUND_INSIDE_V.min(0.25 * high);
-    let fall_v = low.min(rise_v);
+    let threshold = &dev.input_threshold;
+    let (rise_v, fall_v) = switch_volts(threshold.fall(), threshold.rise());
     let watches = vec![Watch {
         rise: above_gnd(TRIG, rise_v),
         fall: above_gnd(TRIG, fall_v),
         gate: None,
+        guaranteed: Guaranteed::of(threshold, pins[TRIG], |low, high| {
+            let (rise, fall) = switch_volts(low, high);
+            (above_gnd(TRIG, rise), above_gnd(TRIG, fall))
+        }),
     }];
     let device = model::HcSr04::new(&Fields::NONE).expect("an hc_sr04 takes no params");
     Chip {

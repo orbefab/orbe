@@ -14,7 +14,7 @@ use crate::netlist::json::threshold::{WireThreshold, resolve_threshold};
 use crate::netlist::json::{PinMap, WireValue, resolve_limit, resolve_pins};
 use crate::netlist::{NetId, PartId, Threshold, Value};
 use crate::ratings::{PinRatings, SupplyMin};
-use crate::watch::{Signal, Watch};
+use crate::watch::{Guaranteed, Signal, Watch};
 
 const VCC: usize = 0;
 const GND: usize = 1;
@@ -44,6 +44,9 @@ pub(crate) fn chip(part: PartId, dev: &Sg90) -> Chip {
             rise: against(dev.input_threshold.rise()),
             fall: against(dev.input_threshold.fall()),
             gate: None,
+            guaranteed: Guaranteed::of(&dev.input_threshold, pins[SIGNAL], |low, high| {
+                (against(high), against(low))
+            }),
         }],
         signals: vec![(Sg90::PINS[SIGNAL], 0)],
         samples: vec![Signal {

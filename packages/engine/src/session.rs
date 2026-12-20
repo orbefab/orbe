@@ -418,6 +418,8 @@ pub struct Session {
     /// The digital inputs a firmware read with nothing driving them, checked on each accepted
     /// step.
     inputs: Inputs,
+    /// Which inputs read against their guaranteed band, for the drives and contacts last asked.
+    undriven: crate::inputs::UndrivenMemo,
     /// The start of each restart's solve, learned from the restarts before it.
     pub(crate) predictor: predict::Predictor,
     /// Where each input [`Session::declare`] declared will land, with how many land there,
@@ -686,7 +688,12 @@ impl Session {
         );
         ratings.seed_supplies(&row);
         ratings.seed_temperatures(&row, circuit.netlist.world());
-        let inputs = Inputs::new(&circuit.netlist, &circuit.actives, &columns);
+        let inputs = Inputs::new(
+            &circuit.netlist,
+            &circuit.actives,
+            &circuit.drivers,
+            &columns,
+        );
         let record = rows
             .map(|rows| Record::start(transient, &columns, rows, &row, &signals, &logic))
             .transpose()
@@ -754,6 +761,7 @@ impl Session {
             ratings,
             across,
             inputs,
+            undriven: Default::default(),
             predictor,
             declared: BTreeMap::new(),
             state: State::TAKEN,
@@ -1756,9 +1764,14 @@ impl Session {
                         continue;
                     }
                     self.stats.landing_iterations += solved;
-                    let levels = circuit
-                        .watches
-                        .levels(&converged.iterate.solution, Some(&from.levels));
+                    // A drive or a contact changes only where a step starts, so one set of
+                    // undriven inputs holds for the whole step.
+                    let undriven = self.undriven.get(circuit, at, cores);
+                    let levels = circuit.watches.levels(
+                        &converged.iterate.solution,
+                        Some(&from.levels),
+                        undriven,
+                    );
                     let cut = levels != from.levels;
                     let (at, converged, levels) = if !cut {
                         (at, converged, levels)
@@ -1766,6 +1779,7 @@ impl Session {
                         let solves = self.solver.solves.total();
                         let located = watch::locate(
                             &circuit.watches,
+                            undriven,
                             &from.levels,
                             (from.at, &from.iterate.solution),
                             (at, converged),
@@ -1786,9 +1800,11 @@ impl Session {
                         let (located, converged) = located.map_err(|(probe, failure)| {
                             probe_failure(circuit, from.at, probe, failure)
                         })?;
-                        let levels = circuit
-                            .watches
-                            .levels(&converged.iterate.solution, Some(&from.levels));
+                        let levels = circuit.watches.levels(
+                            &converged.iterate.solution,
+                            Some(&from.levels),
+                            undriven,
+                        );
                         (located, converged, levels)
                     };
                     // The row holds the chip states it was solved with.
@@ -1906,6 +1922,7 @@ impl Session {
             &landing.row,
             &self.circuit.netlist,
             &self.circuit.actives,
+            &self.circuit.drivers,
             self.actives.cores(),
             |k, output| self.actives.read(k, output),
             &mut rows,

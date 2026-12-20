@@ -31,8 +31,11 @@ pub enum Limit {
     Current,
     /// A power rating, `rating.power`.
     Power,
-    /// A pin's or a supply's voltage ceiling, `rating.voltage`.
+    /// A pin's or a supply's rated voltage ceiling, its absolute maximum, `rating.voltage`.
     VoltageHigh,
+    /// The top of a part's operating range, such as a supply's recommended maximum or a
+    /// motor's rated voltage, `rating.voltage`.
+    OperatingHigh,
     /// A pin's floor under its ground, `rating.voltage`.
     VoltageLow,
     /// A supply's minimum, `rating.supply_low`.
@@ -49,7 +52,7 @@ impl Limit {
         match self {
             Limit::Current => "rating.current",
             Limit::Power => "rating.power",
-            Limit::VoltageHigh | Limit::VoltageLow => "rating.voltage",
+            Limit::VoltageHigh | Limit::OperatingHigh | Limit::VoltageLow => "rating.voltage",
             Limit::SupplyMin => "rating.supply_low",
             Limit::LogicHigh | Limit::LogicLow => "chip.input_level",
         }
@@ -68,7 +71,11 @@ impl Limit {
     pub fn under(self) -> bool {
         matches!(
             self,
-            Limit::Current | Limit::Power | Limit::VoltageHigh | Limit::LogicLow
+            Limit::Current
+                | Limit::Power
+                | Limit::VoltageHigh
+                | Limit::OperatingHigh
+                | Limit::LogicLow
         )
     }
 }
@@ -96,6 +103,7 @@ impl Near {
         let side = match self.limit {
             Limit::Current | Limit::Power => "under its rated",
             Limit::VoltageHigh => "under its rated maximum of",
+            Limit::OperatingHigh => "under its operating maximum of",
             Limit::VoltageLow => "over its rated floor of",
             Limit::SupplyMin => "over its minimum of",
             Limit::LogicHigh => "over its guaranteed high of",

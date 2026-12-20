@@ -32,7 +32,7 @@ use crate::netlist::json::{
     PinMap, WireValue, bounded, resolve_limit, resolve_pins, resolve_value,
 };
 use crate::ratings::{PinRatings, rail_margin_pins};
-use crate::watch::{Signal, Watch};
+use crate::watch::{Guaranteed, Signal, Watch};
 
 pub use glass::glass;
 pub use model::{HEIGHT, Variant, WIDTH};
@@ -81,6 +81,9 @@ pub(crate) fn chip(part: PartId, dev: &Ssd1306, variant: Variant) -> Chip {
         rise: against(pin, dev.input_threshold.rise()),
         fall: against(pin, dev.input_threshold.fall()),
         gate: None,
+        guaranteed: Guaranteed::of(&dev.input_threshold, pins[pin], |low, high| {
+            (against(pin, high), against(pin, low))
+        }),
     };
     let supply = Watch::comparator(Signal {
         terms: vec![(Node::from(pins[VDD]), 1.0), (Node::from(pins[VSS]), -1.0)],

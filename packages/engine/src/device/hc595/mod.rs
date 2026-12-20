@@ -24,7 +24,7 @@ use crate::netlist::json::{
 use crate::netlist::{NetId, PartId, Rating, Threshold, Value};
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage_at};
 use crate::ratings::{Ceiling, PinRatings, PinWindow, SupplyMin};
-use crate::watch::{Signal, Watch};
+use crate::watch::{Guaranteed, Signal, Watch};
 
 const QB: usize = 0;
 const QC: usize = 1;
@@ -113,6 +113,9 @@ pub(crate) fn chip(part: PartId, dev: &Hc595) -> Chip {
         rise: against(pin, dev.input_threshold.rise()),
         fall: against(pin, dev.input_threshold.fall()),
         gate: None,
+        guaranteed: Guaranteed::of(&dev.input_threshold, pins[pin], |low, high| {
+            (against(pin, high), against(pin, low))
+        }),
     };
     let watched = [SER, SRCLK, RCLK, SRCLR, OE];
     // High once the supply rises to the recommended minimum, low once it falls below the
@@ -126,6 +129,7 @@ pub(crate) fn chip(part: PartId, dev: &Hc595) -> Chip {
         rise: supply(model::MIN_VCC_V - BOUND_INSIDE_V),
         fall: supply(model::RELEASE_VCC_V - BOUND_INSIDE_V),
         gate: None,
+        guaranteed: None,
     });
     let mut signals: Vec<(&'static str, usize)> = watched
         .into_iter()

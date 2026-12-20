@@ -26,7 +26,7 @@ use crate::netlist::json::{
 use crate::netlist::{NetId, PartId, Rating, Threshold, Value};
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage_at};
 use crate::ratings::{Ceiling, PinRatings, PinWindow, SupplyMin};
-use crate::watch::{Signal, Watch};
+use crate::watch::{Guaranteed, Signal, Watch};
 
 pub use glass::{dot_brightness, glass};
 pub use model::{HEIGHT, WIDTH};
@@ -46,6 +46,13 @@ pub(crate) const DC_PATHS: [(usize, usize); 4] =
 /// Margin inside strict `> 0.0` comparators (the 2.0 V retention supply floor and `VIH` input
 /// threshold) so an exact boundary voltage reads high without chattering on 1-ULP solver rounding.
 const BOUND_INSIDE_V: f64 = 1e-6;
+
+/// The rising and falling switch points, in volts over `GND`, of an input that reads high above
+/// `high` and low at or below `low`: `high` held just inside, and `low` never above it.
+fn switch_volts(low: f64, high: f64) -> (f64, f64) {
+    let rise = high - BOUND_INSIDE_V.min(0.25 * high);
+    (rise, low.min(rise))
+}
 
 /// No events. All inputs arrive on pins.
 pub(crate) const ROW: Row = Row::new(&[]);
@@ -106,14 +113,16 @@ pub(crate) fn chip(part: PartId, dev: &Max7219) -> Chip {
         terms: vec![(Node::from(pins[pin]), 1.0), (Node::from(pins[GND]), -1.0)],
         offset: volts,
     };
-    let high = dev.input_threshold.rise();
-    let low = dev.input_threshold.fall();
-    let rise_v = high - BOUND_INSIDE_V.min(0.25 * high);
-    let fall_v = low.min(rise_v);
+    let threshold = &dev.input_threshold;
+    let (rise_v, fall_v) = switch_volts(threshold.fall(), threshold.rise());
     let watch = |pin: usize| Watch {
         rise: above_gnd(pin, rise_v),
         fall: above_gnd(pin, fall_v),
         gate: None,
+        guaranteed: Guaranteed::of(threshold, pins[pin], |low, high| {
+            let (rise, fall) = switch_volts(low, high);
+            (above_gnd(pin, rise), above_gnd(pin, fall))
+        }),
     };
     let supply = |offset: f64| Signal {
         terms: vec![(Node::from(pins[VCC]), 1.0), (Node::from(pins[GND]), -1.0)],
@@ -125,6 +134,7 @@ pub(crate) fn chip(part: PartId, dev: &Max7219) -> Chip {
         rise: supply(model::RETENTION_VCC_V - BOUND_INSIDE_V),
         fall: supply(model::RELEASE_VCC_V - BOUND_INSIDE_V),
         gate: None,
+        guaranteed: None,
     });
     let mut signals: Vec<(&'static str, usize)> = watched
         .into_iter()

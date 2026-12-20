@@ -273,6 +273,7 @@ fn slave_chip(netlist: &Netlist, vdd_name: &str, device: TestSlave) -> active::C
             rise: dq_vs_gnd(VIH_V),
             fall: dq_vs_gnd(VIL_V),
             gate: None,
+            guaranteed: None,
         }],
         signals: Vec::new(),
         samples: Vec::new(),

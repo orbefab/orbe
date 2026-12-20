@@ -27,7 +27,7 @@ use crate::netlist::json::{
 };
 use crate::netlist::{NetId, PartId, Threshold, Value};
 use crate::ratings::{PinRatings, rail_margin_pins};
-use crate::watch::{Signal, Watch};
+use crate::watch::{Guaranteed, Signal, Watch};
 
 const VCC: usize = 0;
 const GND: usize = 1;
@@ -68,6 +68,9 @@ pub(crate) fn chip(part: PartId, dev: &Hd44780I2c) -> Chip {
         rise: against(pin, dev.input_threshold.rise()),
         fall: against(pin, dev.input_threshold.fall()),
         gate: None,
+        guaranteed: Guaranteed::of(&dev.input_threshold, pins[pin], |low, high| {
+            (against(pin, high), against(pin, low))
+        }),
     };
     let supply = |volts: f64| {
         Watch::comparator(Signal {

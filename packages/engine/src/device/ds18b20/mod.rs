@@ -31,7 +31,7 @@ use crate::netlist::json::{
 };
 use crate::netlist::{NetId, PartId, TemperatureRange, Threshold, Value};
 use crate::ratings::{Ceiling, PinRatings, PinWindow, SUPPLY_UNPOWERED_V, SupplyMax, SupplyMin};
-use crate::watch::{Signal, Watch};
+use crate::watch::{Guaranteed, Signal, Watch};
 
 /// TO-92 bottom view pin order 1-2-3: `GND`, `DQ`, `VDD` (Maxim DS18B20 Rev 042208, p. 1).
 const GND: usize = 0;
@@ -41,6 +41,13 @@ const VDD: usize = 2;
 /// Margin inside strict `> 0.0` comparators (`VIH`) so an exact boundary voltage reads high
 /// without chattering on 1-ULP solver rounding.
 const BOUND_INSIDE_V: f64 = 1e-6;
+
+/// The rising and falling switch points, in volts over `GND`, of an input that reads high above
+/// `high` and low at or below `low`: `high` held just inside, and `low` never above it.
+fn switch_volts(low: f64, high: f64) -> (f64, f64) {
+    let rise = high - BOUND_INSIDE_V.min(0.25 * high);
+    (rise, low.min(rise))
+}
 
 /// `DQ` can pull to `GND` through its open-drain MOSFET.
 pub(crate) const DC_PATHS: [(usize, usize); 1] = [(DQ, GND)];
@@ -58,15 +65,17 @@ pub(crate) fn chip(part: PartId, dev: &Ds18b20) -> Chip {
         terms: vec![(Node::from(pins[pin]), 1.0), (Node::from(pins[GND]), -1.0)],
         offset: volts,
     };
-    let high = dev.input_threshold.rise();
-    let low = dev.input_threshold.fall();
-    let rise_v = high - BOUND_INSIDE_V.min(0.25 * high);
-    let fall_v = low.min(rise_v);
+    let threshold = &dev.input_threshold;
+    let (rise_v, fall_v) = switch_volts(threshold.fall(), threshold.rise());
     let watches = vec![
         Watch {
             rise: above_gnd(DQ, rise_v),
             fall: above_gnd(DQ, fall_v),
             gate: None,
+            guaranteed: Guaranteed::of(threshold, pins[DQ], |low, high| {
+                let (rise, fall) = switch_volts(low, high);
+                (above_gnd(DQ, rise), above_gnd(DQ, fall))
+            }),
         },
         Watch::comparator(above_gnd(VDD, SUPPLY_UNPOWERED_V)),
     ];

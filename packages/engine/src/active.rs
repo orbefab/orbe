@@ -935,6 +935,7 @@ pub(crate) fn supply_watch(chip: &Chip) -> Option<Watch> {
         rise: supply(min),
         fall: supply(release),
         gate: None,
+        guaranteed: None,
     })
 }
 

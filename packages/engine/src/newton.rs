@@ -32,6 +32,9 @@ pub(crate) struct Circuit {
     gate_states: Vec<Option<usize>>,
     /// Every chip a netlist part builds, sorted by part, which is the order of the logic refs.
     logic: Vec<(PartId, Slot)>,
+    /// Which nets something holds at a level, for the band check and the inputs that read
+    /// against their guaranteed band while nothing does.
+    pub(crate) drivers: crate::inputs::Drivers,
     /// Parts whose stamp reads the Newton iterate, in part order.
     nonlinear_parts: Vec<PartId>,
     /// Active slots whose device stamps a [`Draw`], in active slot order.
@@ -123,7 +126,9 @@ impl Circuit {
         for (g, &(k, _)) in gated.iter().enumerate() {
             gate_states[k] = Some(passives + g);
         }
+        let drivers = crate::inputs::Drivers::new(&netlist, &actives);
         let mut circuit = Circuit {
+            drivers,
             netlist,
             layout,
             watches: Watches::new(Vec::new()),

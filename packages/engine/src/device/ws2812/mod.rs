@@ -20,7 +20,7 @@ use crate::netlist::json::{
 use crate::netlist::{IntValue, NetId, PartId, Threshold, Value};
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage_at};
 use crate::ratings::{Ceiling, PinRatings, PinWindow, SupplyMin};
-use crate::watch::{Signal, Watch};
+use crate::watch::{Guaranteed, Signal, Watch};
 
 pub(crate) mod model;
 
@@ -87,6 +87,9 @@ pub(crate) fn chip(part: PartId, chain: &Ws2812) -> Chip {
         rise: against(threshold.rise()),
         fall: against(threshold.fall()),
         gate: None,
+        guaranteed: Guaranteed::of(threshold, pins[DIN], |low, high| {
+            (against(high), against(low))
+        }),
     }];
     if let Some(min_supply) = &chain.min_supply {
         let min = min_supply.si.get();
@@ -100,6 +103,7 @@ pub(crate) fn chip(part: PartId, chain: &Ws2812) -> Chip {
             rise: supply(min),
             fall: supply(release),
             gate: None,
+            guaranteed: None,
         });
     }
     Chip {
