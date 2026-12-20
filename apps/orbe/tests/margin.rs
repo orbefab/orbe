@@ -217,7 +217,15 @@ fn a_supply_just_over_its_minimum_runs_clean_and_the_bench_lists_it_near() {
     assert_eq!(sheet.code, 0, "{}{}", sheet.stdout, sheet.stderr);
     assert!(
         sheet.stdout.contains(
-            "- near matrix.VCC held 4.2 V, within 5% of the limit, over its minimum of 4 V\n  - Fix: (free) Power V+ from the 5 V supply."
+            "- near matrix.VCC held 4.2 V, within 5% of the limit, over its minimum of 4 V\n  - Fix: It runs in spec. Check on the bench that the supply stays over 4 V under load. If it sags, feed the part from a stiffer supply or with shorter wires. Past it, the fix is: (free) Power V+ from the 5 V supply."
+        ),
+        "{}",
+        sheet.stdout
+    );
+    // The test's own one-sided threshold, 4 V, sits 5% under the reading too.
+    assert!(
+        sheet.stdout.contains(
+            "- near matrix.VCC read 4.2 V, within 5% of the test's threshold, `expect @matrix.VCC > 4V` on tests/run.test:3\n  - Fix: It passes. Check the reading on the bench"
         ),
         "{}",
         sheet.stdout
@@ -227,6 +235,31 @@ fn a_supply_just_over_its_minimum_runs_clean_and_the_bench_lists_it_near() {
     assert_eq!(near["code"], "rating.supply_low", "{data}");
     assert_eq!(near["limit"], "supply_min", "{data}");
     assert_eq!(near["ref"], "matrix.VCC", "{data}");
+    let test = &data["data"]["bench"]["near"][1];
+    assert_eq!(test["code"], "expect", "{data}");
+    assert_eq!(test["limit"], "test", "{data}");
+    assert_eq!(test["line"], 3, "{data}");
+}
+
+#[test]
+fn a_bracket_pair_has_no_threshold_to_come_near() {
+    let wires = json!([
+        ["matrix.DIN", "matrix.GND"],
+        ["matrix.CLK", "matrix.GND"],
+        ["matrix.CS", "matrix.GND"],
+    ]);
+    let test = "open\nstep 5ms\nexpect @matrix.VCC > 4.9V\nexpect @matrix.VCC < 5.1V\n";
+    let project = project(5.0, json!({}), wires, test);
+
+    let run = orbe(project.path(), &["test", "-v"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let sheet = orbe(project.path(), &["sheet", "--only", "bench"]);
+    assert_eq!(sheet.code, 0, "{}{}", sheet.stdout, sheet.stderr);
+    assert!(
+        !sheet.stdout.contains("test's threshold"),
+        "{}",
+        sheet.stdout
+    );
 }
 
 #[test]
@@ -269,7 +302,7 @@ fn a_buffer_the_build_places_keeps_the_matrix_in_spec() {
     let sheet = orbe(project.path(), &["sheet", "--only", "bench"]);
     assert_eq!(sheet.code, 0, "{}{}", sheet.stdout, sheet.stderr);
     assert!(
-        sheet.stdout.contains("These parts keep the build in spec:\n\n- `buf` (ahct125-dip14) keeps `matrix` in spec. Drive DIN, CLK and LOAD through a 74AHCT125"),
+        sheet.stdout.contains("These parts keep the build in spec:\n\n- `buf` (ahct125-dip14) keeps `matrix` CLK, CS and DIN in spec. Drive DIN, CLK and LOAD through a 74AHCT125"),
         "{}",
         sheet.stdout
     );
@@ -277,6 +310,164 @@ fn a_buffer_the_build_places_keeps_the_matrix_in_spec() {
         sheet
             .stdout
             .contains("The shortcut leaves it out, and orbe then warns `chip.input_level`."),
+        "{}",
+        sheet.stdout
+    );
+}
+
+/// The project of [`a_buffer_the_build_places_keeps_the_matrix_in_spec`] with `wires` in place
+/// of its own, and `test` as its test. The buffer runs on the matrix's supply with its unused
+/// inputs and enables grounded.
+fn buffered(wires: Value, test: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let mut parts = lines(dir.path());
+    parts["buf"] = json!({ "type": "ahct125-dip14" });
+    let mut every = wires.as_array().unwrap().clone();
+    every.extend(
+        json!([
+            ["din.neg", "matrix.GND"],
+            ["clk.neg", "matrix.GND"],
+            ["cs.neg", "matrix.GND"],
+            ["buf.VCC", "matrix.VCC"],
+            ["buf.GND", "matrix.GND"],
+            ["buf.OE1", "matrix.GND"],
+            ["buf.OE2", "matrix.GND"],
+            ["buf.OE3", "matrix.GND"],
+            ["buf.OE4", "matrix.GND"],
+            ["buf.A4", "matrix.GND"],
+        ])
+        .as_array()
+        .unwrap()
+        .iter()
+        .cloned(),
+    );
+    let project = project(5.0, parts, Value::Array(every), test);
+    for part in ["din", "clk", "cs"] {
+        fs::rename(
+            dir.path().join("_parts").join(part),
+            project.path().join("_parts").join(part),
+        )
+        .unwrap();
+    }
+    project
+}
+
+#[test]
+fn a_buffer_off_the_signal_path_keeps_nothing_in_spec() {
+    let wires = json!([
+        ["din.pos", "matrix.DIN"],
+        ["clk.pos", "matrix.CLK"],
+        ["cs.pos", "matrix.CS"],
+        ["buf.A1", "matrix.GND"],
+        ["buf.A2", "matrix.GND"],
+        ["buf.A3", "matrix.GND"],
+    ]);
+    let test = "open\nstep 4ms\nexpect warning chip.input_level @matrix.DIN\n\
+expect warning chip.input_level @matrix.CLK\nexpect warning chip.input_level @matrix.CS\n";
+    let project = buffered(wires, test);
+
+    let run = orbe(project.path(), &["test", "-v"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let sheet = orbe(project.path(), &["sheet", "--only", "bench"]);
+    assert_eq!(sheet.code, 0, "{}{}", sheet.stdout, sheet.stderr);
+    assert_eq!(
+        sheet
+            .stdout
+            .matches("- warning[chip.input_level] matrix.")
+            .count(),
+        3,
+        "{}",
+        sheet.stdout
+    );
+    assert!(
+        !sheet.stdout.contains("keep the build in spec"),
+        "{}",
+        sheet.stdout
+    );
+    let data = orbe(project.path(), &["sheet", "--only", "bench", "--json"]).json();
+    assert_eq!(data["data"]["bench"]["keeps"], json!([]), "{data}");
+}
+
+#[test]
+fn a_buffer_on_some_pins_keeps_only_those_in_spec() {
+    let wires = json!([
+        ["din.pos", "buf.A1"],
+        ["buf.Y1", "matrix.DIN"],
+        ["clk.pos", "buf.A2"],
+        ["buf.Y2", "matrix.CLK"],
+        ["cs.pos", "matrix.CS"],
+        ["buf.A3", "matrix.GND"],
+    ]);
+    let test = "open\nstep 4ms\nexpect warning chip.input_level @matrix.CS\n";
+    let project = buffered(wires, test);
+
+    let run = orbe(project.path(), &["test", "-v"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let sheet = orbe(project.path(), &["sheet", "--only", "bench"]);
+    assert_eq!(sheet.code, 0, "{}{}", sheet.stdout, sheet.stderr);
+    assert!(
+        sheet
+            .stdout
+            .contains("- warning[chip.input_level] matrix.CS held 3.3 V"),
+        "{}",
+        sheet.stdout
+    );
+    assert!(
+        sheet
+            .stdout
+            .contains("- `buf` (ahct125-dip14) keeps `matrix` CLK and DIN in spec."),
+        "{}",
+        sheet.stdout
+    );
+    let data = orbe(project.path(), &["sheet", "--only", "bench", "--json"]).json();
+    assert_eq!(
+        data["data"]["bench"]["keeps"][0]["keeps"],
+        json!([{ "ref": "matrix", "pins": ["CLK", "DIN"] }]),
+        "{data}"
+    );
+}
+
+/// A Nano fed 5.2 V on its 5V pin, with no USB. The maker's wiring holds the board's USB-serial
+/// chip 1.9% under the 5.3 V top of its supply range, so the reading is the maker's to check.
+#[test]
+fn a_board_rail_the_makers_wiring_drives_is_near() {
+    let project = live::project("open\nstep 20ms\nexpect no diagnostics\n");
+    let psu = source(
+        project.path(),
+        "psu",
+        json!({ "kind": "step", "initial": volts(5.2), "final": volts(5.2), "at_ps": 1 }),
+    );
+    let scene = json!({
+        "format": 4,
+        "parts": {
+            "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
+            "psu": { "type": psu },
+        },
+        "nets": { "GND": "nano.GND" },
+        "wires": [["psu.pos", "nano.5V"], ["psu.neg", "nano.GND"]],
+    });
+    fs::write(
+        project.path().join("scene.jsonc"),
+        serde_json::to_string_pretty(&scene).unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        project.path().join("orbe.jsonc"),
+        r#"{ "format": 1, "parts": {} }"#,
+    )
+    .unwrap();
+
+    let run = orbe(project.path(), &["test", "-v"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let near =
+        "near nano.5V held 5.2 V, within 1.89% of the limit, under its rated maximum of 5.3 V";
+    assert!(run.stdout.contains(near), "{}", run.stdout);
+    let sheet = orbe(project.path(), &["sheet", "--only", "bench"]);
+    assert_eq!(sheet.code, 0, "{}{}", sheet.stdout, sheet.stderr);
+    assert!(
+        sheet.stdout.contains(&format!(
+            "- {near}\n  - Fix: Keep the voltage further under its 5.3 V rating"
+        )),
         "{}",
         sheet.stdout
     );

@@ -7,7 +7,9 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use orbe_engine::diagnostic::{significant_ps, significant_text, sustained_text, while_it_is};
+use orbe_engine::diagnostic::{
+    significant, significant_ps, significant_text, sustained_text, while_it_is,
+};
 use orbe_engine::netlist::Average;
 use orbe_engine::world::Quantity;
 
@@ -439,6 +441,9 @@ impl Diagnostic {
             if let Some(odds) = margin["odds"].as_str() {
                 text.push_str(&format!("\n    odds: {odds}"));
             }
+            if let Some(sign) = margin["first_sign"].as_str() {
+                text.push_str(&format!("\n    first sign: {sign}"));
+            }
         }
         text
     }
@@ -597,34 +602,94 @@ pub fn hinted_once(found: &[String]) -> Vec<String> {
 /// A held reading close to a part's limit, the engine's `near` mark, in scene names and ms:
 /// `{code, limit, ref, reading, value, unit, share, t_ms, message}`, with `fix` and `inside`
 /// beside it. `inside` is true for a reading on a part inside a board, which the build sheet
-/// leaves off its bench list.
+/// leaves off its bench list. A reading close to a test's own one-sided threshold takes the
+/// same shape, with `limit` `test` and `test` and `line` naming the `expect` line.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NearRead {
     pub json: Value,
 }
 
+/// Where a near reading sits, which says who can act on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Place {
+    /// On a part inside a board, which the board's own design sets.
+    pub inside: bool,
+    /// On a pin inside a module that no pin of the scene's parts reaches, such as the output of
+    /// the module's own regulator.
+    pub module: bool,
+}
+
 impl NearRead {
-    /// `near` with its refs named by `namer`. `inside` says whether `near`'s part sits inside
-    /// a board, and `card` gives the card's `margin` entry for the code, when it has one.
+    /// `near` with its refs named by `namer`. `place` says where its part sits, and `card`
+    /// gives the card's `margin` entry for the code, when it has one.
     pub fn named(
         near: &orbe_engine::near::Near,
         namer: &dyn Fn(&orbe_engine::name::Ref) -> String,
-        inside: bool,
+        place: Place,
         card: Option<&orbe_scene::Margin>,
     ) -> NearRead {
         let mut json = near.json_in(namer);
         json["message"] = near.message_in(namer).into();
-        json["inside"] = inside.into();
+        json["inside"] = place.inside.into();
         let code = json["code"].as_str().unwrap_or_default().to_string();
-        json["fix"] = match margin_json(&code, card) {
-            Some(margin) => fix_text(&margin).into(),
-            None => near_fix(&code).into(),
+        let mut fix = if place.module {
+            MODULE_FIX.to_string()
+        } else {
+            near_fix(near.limit, near.value)
         };
+        if !place.module
+            && let Some(margin) = margin_json(&code, card)
+            && card.is_some()
+        {
+            fix.push_str(&format!(" Past it, the fix is: {}", fix_text(&margin)));
+        }
+        json["fix"] = fix.into();
         in_ms(&mut json);
         NearRead { json }
     }
 
-    /// Which warning the limit raises, such as `rating.supply_low`.
+    /// A reading `seen` close to `threshold`, the one-sided threshold of the `expect` on `line`
+    /// of `test`, which reads `label` in `unit`, at `t_ps`, with `share` its margin as a share
+    /// of the threshold.
+    #[allow(clippy::too_many_arguments)]
+    pub fn of_test(
+        label: &str,
+        expected: &str,
+        seen: f64,
+        threshold: f64,
+        unit: &str,
+        share: f64,
+        t_ps: u64,
+        (test, line): (&str, usize),
+    ) -> NearRead {
+        let mut json = json!({
+            "code": "expect",
+            "limit": "test",
+            "ref": label,
+            "reading": significant(seen),
+            "value": significant(threshold),
+            "unit": unit,
+            "share": significant(share),
+            "t_ps": t_ps,
+            "message": format!(
+                "{label} read {} {unit}, within {}% of the test's threshold, `expect {expected}` on {test}:{line}",
+                significant(seen),
+                significant(share * 100.0),
+            ),
+            "inside": false,
+            "fix": format!(
+                "It passes. Check the reading on the bench, since a real part's spread may cross the test's threshold of {} {unit}.",
+                number(threshold)
+            ),
+            "test": test,
+            "line": line,
+        });
+        in_ms(&mut json);
+        NearRead { json }
+    }
+
+    /// Which warning the limit raises, such as `rating.supply_low`, or `expect` for a test's
+    /// own threshold.
     pub fn code(&self) -> &str {
         self.json["code"].as_str().unwrap_or_default()
     }
@@ -650,16 +715,37 @@ impl NearRead {
     }
 }
 
-/// The fix for a reading near a limit no margin warning reads.
-fn near_fix(code: &str) -> &'static str {
-    match code {
-        "rating.current" | "rating.power" => {
-            "Lower the load, or use a part rated for more, so the reading stays clear of its rating."
+/// The fix for a reading on a module's inner pin that no scene pin reaches.
+const MODULE_FIX: &str = "The module's own design sets this reading, and no wiring of the build changes it. Check the module on the bench only if it misbehaves.";
+
+/// What a maker does about a reading close to `limit`, whose value there is `value`. The
+/// reading is in spec, so each says what to check on the bench, then what to change if the
+/// check fails.
+fn near_fix(limit: orbe_engine::near::Limit, value: f64) -> String {
+    use orbe_engine::near::Limit;
+    let at = number(value);
+    match limit {
+        Limit::Current | Limit::Power => {
+            "Lower the load, or use a part rated for more, so the reading stays clear of its rating.".to_string()
         }
-        "rating.voltage" => {
-            "Keep the voltage further inside the part's rated range, with another supply or a part rated for more."
-        }
-        _ => "Keep the reading further from its limit.",
+        Limit::VoltageHigh => format!(
+            "Keep the voltage further under its {at} V rating, with a lower supply or a part rated for more."
+        ),
+        Limit::OperatingHigh => format!(
+            "It runs in spec. Check on the bench that it stays under {at} V, since a supply at the top of its tolerance can pass the part's operating maximum."
+        ),
+        Limit::VoltageLow => format!(
+            "Keep the pin further over its {at} V floor, so nothing pulls it that far under ground."
+        ),
+        Limit::SupplyMin => format!(
+            "It runs in spec. Check on the bench that the supply stays over {at} V under load. If it sags, feed the part from a stiffer supply or with shorter wires."
+        ),
+        Limit::LogicHigh => format!(
+            "It reads high in spec. Check on the bench that the high stays over {at} V, since a weaker driver or a lower supply moves it toward the part's band."
+        ),
+        Limit::LogicLow => format!(
+            "It reads low in spec. Check on the bench that the low stays under {at} V, since a weaker driver or a ground offset moves it toward the part's band."
+        ),
     }
 }
 
@@ -1414,6 +1500,19 @@ pub struct Check {
     pub passed: bool,
     pub expected: String,
     pub actual: String,
+    /// A passing compare's reading within 10% of its threshold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub near: Option<TestNear>,
+}
+
+/// A passing `expect` compare whose reading sits close to its threshold.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TestNear {
+    pub reading: f64,
+    pub threshold: f64,
+    pub unit: String,
+    /// The margin as a share of the threshold, at most 0.1.
+    pub share: f64,
 }
 
 /// A time or a span, in ms or s, as [`crate::duration::ms_text`] writes it.
@@ -1858,7 +1957,27 @@ impl Reading {
 
 impl Check {
     fn json(&self) -> Value {
-        json!({ "passed": self.passed, "expected": self.expected, "actual": self.actual })
+        let mut value =
+            json!({ "passed": self.passed, "expected": self.expected, "actual": self.actual });
+        if let Some(near) = &self.near {
+            value["near"] = json!({
+                "reading": significant(near.reading),
+                "value": significant(near.threshold),
+                "unit": near.unit,
+                "share": significant(near.share),
+            });
+        }
+        value
+    }
+
+    /// `, near its threshold, within 4% of it` for a passing compare close to its threshold.
+    fn near_text(&self) -> String {
+        self.near.as_ref().map_or(String::new(), |near| {
+            format!(
+                ", near its threshold, within {}% of it",
+                significant(near.share * 100.0)
+            )
+        })
     }
 }
 
@@ -2318,7 +2437,13 @@ impl Data {
                 }
             }
             Data::Checked(check) => {
-                let _ = write!(out, "passed {} ({})", check.expected, check.actual);
+                let _ = write!(
+                    out,
+                    "passed {} ({}){}",
+                    check.expected,
+                    check.actual,
+                    check.near_text()
+                );
             }
         }
         out

@@ -73,7 +73,7 @@ pub use project::{
 };
 pub use published::is_published;
 pub use sheet::{
-    BenchNote, BenchPart, Feed, Keeps, Place, Placed, Sheet, SheetFile, SheetPart, SheetWire,
+    BenchNote, BenchPart, Feed, Keeps, Kept, Place, Placed, Sheet, SheetFile, SheetPart, SheetWire,
     Supply, sheet,
 };
 pub use syntax::read_value;

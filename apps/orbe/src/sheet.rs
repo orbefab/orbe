@@ -445,20 +445,74 @@ fn tested_text(text: &mut String, sheet: &Sheet, record: &Value) {
     if !bench.is_empty() || !near.is_empty() {
         text.push('\n');
     }
-    if !sheet.keeps.is_empty() {
+    let kept = kept(sheet, bench);
+    if !kept.is_empty() {
         let _ = writeln!(text, "These parts keep the build in spec:\n");
-        for keeps in &sheet.keeps {
+        for keeps in kept {
+            let held: Vec<String> = keeps
+                .keeps
+                .iter()
+                .map(|kept| format!("`{}` {}", kept.r#ref, and(&kept.pins)))
+                .collect();
             let _ = writeln!(
                 text,
                 "- {} ({}) keeps {} in spec. {} The shortcut leaves it out, and orbe then warns `{}`.",
                 refs(&keeps.refs),
                 keeps.part,
-                refs(&keeps.keeps),
+                held.join(", "),
                 keeps.fix,
                 keeps.warning
             );
         }
         text.push('\n');
+    }
+}
+
+/// Each fix part the build places, with only the pins it carries that the last test run did
+/// not warn on, and none left out of the list when no pin is left.
+fn kept(sheet: &Sheet, bench: &[Value]) -> Vec<orbe_scene::Keeps> {
+    sheet
+        .keeps
+        .iter()
+        .filter_map(|keeps| {
+            let mut keeps = keeps.clone();
+            for kept in &mut keeps.keeps {
+                let part = kept.r#ref.clone();
+                kept.pins
+                    .retain(|pin| !warned(bench, &keeps.warning, &part, pin));
+            }
+            keeps.keeps.retain(|kept| !kept.pins.is_empty());
+            (!keeps.keeps.is_empty()).then_some(keeps)
+        })
+        .collect()
+}
+
+/// Whether the last test run warned `code` on `part`'s `pin`, so no fix part keeps it in
+/// spec.
+fn warned(bench: &[Value], code: &str, part: &str, pin: &str) -> bool {
+    let name = format!("{part}.{pin}");
+    bench.iter().any(|warning| {
+        warning["code"] == code
+            && warning["refs"].as_array().is_some_and(|refs| {
+                refs.iter()
+                    .filter_map(Value::as_str)
+                    .any(|r| r.trim_start_matches('@') == name)
+            })
+    })
+}
+
+/// `DIN`, `DIN and CLK`, or `DIN, CLK and LOAD`.
+fn and(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!(
+            "{} and {last}",
+            rest.iter()
+                .map(|n| n.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
     }
 }
 
@@ -609,7 +663,7 @@ fn section_json(section: Section, sheet: &Sheet, warnings: &[Diagnostic], record
             "flashed_differs": sheet.network,
             "margin": listed(record, "bench"),
             "near": listed(record, "near"),
-            "keeps": sheet.keeps,
+            "keeps": kept(sheet, listed(record, "bench")),
         }),
         Section::Steps => json!({ "files": sheet.files, "steps": steps(sheet) }),
     }

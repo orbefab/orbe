@@ -41,7 +41,7 @@ pub use orbe_engine::diagnostic::Group;
 pub use orbe_scene::Files;
 pub use reply::{
     Change, Check, Code, Colors, Data, Diagnostic, Error, Finding, Glass565, Got, LedRead, Level,
-    Light, Met, NO_ODDS, NearRead, PartState, Reading, Reply, Screen, Show, Snapshot, State,
+    Light, Met, NO_ODDS, NearRead, PartState, Place, Reading, Reply, Screen, Show, Snapshot, State,
     Stepped, current, fix_text, grouped, hinted_once, margin_json, number,
 };
 pub use target::{Reads, Ref, Target, model_reports, read_line, read_refs, reads, resolve};

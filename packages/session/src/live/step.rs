@@ -283,6 +283,7 @@ impl Open {
                     passed,
                     expected: condition.to_string(),
                     actual,
+                    near: None,
                 })
             }
         };

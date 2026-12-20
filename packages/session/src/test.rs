@@ -153,6 +153,32 @@ impl Report {
     }
 }
 
+/// A scene's findings with each test threshold its `expect` lines came close to.
+fn with_test_near(
+    seen: Option<crate::verdict::Seen>,
+    test_near: &mut Vec<crate::reply::NearRead>,
+) -> Option<crate::verdict::Seen> {
+    let mut seen = seen?;
+    seen.near.append(test_near);
+    Some(seen)
+}
+
+/// Whether another `expect` line holds the same reading from the other side, such as
+/// `@led1.i > 5mA` with `@led1.i < 6mA`. A bracket pair is a range the test wants hit, so
+/// neither end counts as a threshold to stay clear of.
+fn bracketed(
+    parsed: &[Result<Option<Command>, String>],
+    r: &crate::target::Ref,
+    op: crate::condition::Op,
+) -> bool {
+    use crate::condition::{Condition, Op};
+    let below = |op: Op| matches!(op, Op::Lt | Op::Le);
+    parsed.iter().any(|line| {
+        matches!(line, Ok(Some(Command::Expect(Condition::Compare(other, other_op, _))))
+            if other == r && below(*other_op) != below(op))
+    })
+}
+
 /// Runs a test file's text on a scene in `files` with the default [`TEST_STEP_BUDGET`] wall-time
 /// limit per `step`. Paths in it start from `root`, the project folder above `tests/`.
 pub fn run(files: Files, file: &Path, text: &str, root: &Path) -> Report {
@@ -177,10 +203,12 @@ pub fn run_with(
     let mut seen = Vec::new();
     let mut exercised = Exercised::default();
     let mut expected: Vec<(String, String)> = Vec::new();
+    let mut test_near: Vec<crate::reply::NearRead> = Vec::new();
     let parsed: Vec<_> = text
         .lines()
         .map(|line| Command::parse(line, root).and_then(|c| own_scene(&files, c, root)))
         .collect();
+    let test_name = file.display().to_string();
     for (index, line) in text.lines().enumerate() {
         let line_number = index + 1;
         let line_text = line.trim();
@@ -196,7 +224,7 @@ pub fn run_with(
                     checked = true;
                 }
                 if matches!(command, Command::Open(_) | Command::Close) {
-                    seen.extend(live.seen(&expected));
+                    seen.extend(with_test_near(live.seen(&expected), &mut test_near));
                     expected.clear();
                 }
                 exercise(&mut exercised, &command);
@@ -253,6 +281,23 @@ pub fn run_with(
         {
             expected.push((code.clone(), r.path()));
         }
+        if let Data::Checked(check) = &reply.data
+            && let Some(near) = &check.near
+            && let Ok(Some(Command::Expect(crate::condition::Condition::Compare(r, op, _)))) =
+                &parsed[index]
+            && !bracketed(&parsed, r, *op)
+        {
+            test_near.push(crate::reply::NearRead::of_test(
+                &r.path(),
+                &check.expected,
+                near.reading,
+                near.threshold,
+                &near.unit,
+                near.share,
+                reply.t_ps,
+                (&test_name, line_number),
+            ));
+        }
         let fixes_time = matches!(
             parsed[index],
             Ok(Some(Command::Open(_) | Command::Step(Step::Until { .. })))
@@ -269,7 +314,7 @@ pub fn run_with(
             break;
         }
     }
-    seen.extend(live.seen(&expected));
+    seen.extend(with_test_near(live.seen(&expected), &mut test_near));
     let refused = if lines.is_empty() {
         Some(live.refuse(Error::new(
             Code::Usage,

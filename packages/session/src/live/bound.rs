@@ -620,6 +620,48 @@ impl Open {
         })
     }
 
+    /// The reading a compare holds within [`NEAR_SHARE`] of its threshold, as a share of the
+    /// threshold, or `None` when it sits further off, the threshold is 0, or the condition
+    /// compares no number.
+    ///
+    /// [`NEAR_SHARE`]: orbe_engine::near::NEAR_SHARE
+    fn near_threshold(&self, bound: &Bound) -> Result<Option<crate::reply::TestNear>, Error> {
+        let (seen, threshold, unit) = match bound {
+            Bound::Compare {
+                column,
+                value,
+                unit,
+                ..
+            } => (self.read(column)?, *value, unit.as_str()),
+            Bound::Brightness { index, value, .. } => {
+                let probe = read_probe(&self.engine, &self.refs)?;
+                (self.light.glow(*index, &probe).amperes, *value, "A")
+            }
+            Bound::MatrixBrightness { path, value, .. } => {
+                (self.matrix_brightness(path), *value, "A")
+            }
+            Bound::Hertz { index, value, .. } => (
+                self.tone.hz(*index, self.engine.now().as_ps()),
+                *value,
+                "Hz",
+            ),
+            Bound::Angle { engine, value, .. } => (self.angle_of(engine), *value, "deg"),
+            _ => return Ok(None),
+        };
+        if threshold == 0.0 || !seen.is_finite() {
+            return Ok(None);
+        }
+        let share = (seen - threshold).abs() / threshold.abs();
+        Ok(
+            (share <= orbe_engine::near::NEAR_SHARE).then(|| crate::reply::TestNear {
+                reading: seen,
+                threshold,
+                unit: unit.to_string(),
+                share,
+            }),
+        )
+    }
+
     /// Whether the condition holds now, and what was seen. A probe that fails is its fault.
     pub(super) fn observe(&self, bound: &Bound) -> Result<(bool, String), Error> {
         Ok(match bound {
@@ -1052,10 +1094,16 @@ impl Open {
     pub(super) fn expect(&self, condition: &Condition) -> Outcome {
         let bound = self.bind(condition).map_err(fail)?;
         let (passed, actual) = self.observe(&bound).map_err(fail)?;
+        let near = if passed {
+            self.near_threshold(&bound).map_err(fail)?
+        } else {
+            None
+        };
         let check = Check {
             passed,
             expected: condition.to_string(),
             actual,
+            near,
         };
         if passed {
             return Ok(Data::Checked(check));

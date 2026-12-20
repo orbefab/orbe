@@ -985,7 +985,14 @@ fn a_stock_neopixel_through_a_capacitor_stops_with_link_unsupported() {
       "ground": "board.GND"
     }"#;
     let (step_text, snap_text) = expect_link_unsupported("esp32s3-stock-neopixel", scene);
-    assert!(!snap_text.contains("first"), "{snap_text}");
+    // The sketch prints `first` once the pixels latch. A margin warning's `first sign:` line
+    // is not that.
+    assert!(
+        !snap_text
+            .lines()
+            .any(|line| line.contains("first") && !line.trim_start().starts_with("first sign:")),
+        "{snap_text}"
+    );
     for text in [&step_text, &snap_text] {
         assert!(text.contains("board.GPIO4"), "{text}");
         assert!(text.contains("RMT"), "{text}");
@@ -1022,7 +1029,14 @@ fn a_stock_neopixel_through_a_bss138_level_shifter_stops_with_link_unsupported()
       "ground": "board.GND"
     }"#;
     let (step_text, snap_text) = expect_link_unsupported("esp32s3-stock-neopixel", scene);
-    assert!(!snap_text.contains("first"), "{snap_text}");
+    // The sketch prints `first` once the pixels latch. A margin warning's `first sign:` line
+    // is not that.
+    assert!(
+        !snap_text
+            .lines()
+            .any(|line| line.contains("first") && !line.trim_start().starts_with("first sign:")),
+        "{snap_text}"
+    );
     for text in [&step_text, &snap_text] {
         assert!(text.contains("board.GPIO4"), "{text}");
         assert!(text.contains("RMT"), "{text}");
