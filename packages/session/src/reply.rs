@@ -773,12 +773,57 @@ fn near_fix(limit: orbe_engine::near::Limit, value: f64) -> String {
         Limit::LogicLow => format!(
             "It reads low in spec. Check on the bench that the low stays under {at} V, since a weaker driver or a ground offset moves it toward the part's band."
         ),
-        Limit::Edge => EDGE_FIX.to_string(),
+        Limit::Edge => edge_fix(orbe_engine::edges::EdgeRule::QuarterGap, value, true),
+        Limit::I2cRise => {
+            let rule = orbe_engine::edges::I2cMode::of_rise(value).map_or(
+                orbe_engine::edges::EdgeRule::QuarterGap,
+                orbe_engine::edges::EdgeRule::I2c,
+            );
+            edge_fix(rule, value, true)
+        }
     }
 }
 
-/// What a maker does about a line whose edge passes only with short wires.
-const EDGE_FIX: &str = "It passes with the wires as built. Keep them short. If the line must run longer, slow its clock, or drive it harder, such as with a stronger pull-up on an I2C line.";
+/// What a maker does about a line whose edge is held to `limit` seconds by `rule`: one that
+/// `passes` only with short wires, or one past its limit.
+pub(crate) fn edge_fix(rule: orbe_engine::edges::EdgeRule, limit: f64, passes: bool) -> String {
+    use orbe_engine::edges::EdgeRule;
+    let at = format!("{} ns", number(limit * 1e9));
+    let first = if passes {
+        format!(
+            "It passes with the wires as built, inside the {at} {}. Keep them short.",
+            rule.allows()
+        )
+    } else {
+        format!(
+            "Shorten the wires until the edge takes at most the {at} {}.",
+            rule.allows()
+        )
+    };
+    let then = match rule {
+        EdgeRule::QuarterGap => {
+            "If the line must run longer, slow its clock, or drive it harder.".to_string()
+        }
+        EdgeRule::I2c(mode) => match mode.slower() {
+            Some(slower) => format!(
+                "If the line must run longer, use a stronger pull-up, or run the bus in {}, which allows {} ns.",
+                slower.name(),
+                number(slower.rise() * 1e9)
+            ),
+            None => "If the line must run longer, use a stronger pull-up.".to_string(),
+        },
+    };
+    format!("{first} {then}")
+}
+
+/// The margin text for `net.slow_edge` on `edge`, which names the limit it was held to.
+pub(crate) fn slow_edge_margin(edge: &orbe_engine::diagnostic::SlowEdge) -> Value {
+    json!({
+        "fix": edge_fix(edge.rule, edge.limit, false),
+        "odds": NO_ODDS,
+        "first_sign": "Missed or garbled bits on the bus, which may come and go with wire length, temperature or the parts on it.",
+    })
+}
 
 /// What orbe says about a margin warning whose part's card gives no `margin` entry for it.
 /// Each holds for any part the code fires on, so it names no part of its own.
@@ -814,7 +859,9 @@ fn board_fix(limit: orbe_engine::near::Limit, value: f64) -> String {
         Limit::SupplyMin => format!(
             "It runs in spec. Check on the bench that the supply at this board pin stays over {at} V under load. If it sags, feed the pin from a stiffer supply or with shorter wires."
         ),
-        Limit::LogicHigh | Limit::LogicLow | Limit::Edge => near_fix(limit, value),
+        Limit::LogicHigh | Limit::LogicLow | Limit::Edge | Limit::I2cRise => {
+            near_fix(limit, value)
+        }
     }
 }
 

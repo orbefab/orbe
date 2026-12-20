@@ -1026,8 +1026,11 @@ impl Open {
         }
         // A part's accept of its own design names no fix the maker can make.
         let by_design = diagnostic.accepted().is_some_and(|by| by["by"] == "part");
-        if !by_design && let Some(margin) = crate::reply::margin_json(d.code(), self.card_margin(d))
-        {
+        let margin = crate::reply::margin_json(d.code(), self.card_margin(d)).or_else(|| match d {
+            EngineDiagnostic::NetSlowEdge(edge) => Some(crate::reply::slow_edge_margin(edge)),
+            _ => None,
+        });
+        if !by_design && let Some(margin) = margin {
             diagnostic.json["margin"] = margin;
         }
         if radio_without_network(&self.refs, d)

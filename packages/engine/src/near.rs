@@ -55,6 +55,9 @@ pub enum Limit {
     /// A quarter of the shortest gap of a line's clock, which the line's edge passes but would
     /// not with twice its wiring, `net.slow_edge`.
     Edge,
+    /// The I2C specification's rise time for the mode a line's clock runs in, which the line's
+    /// rise passes but would not with twice its wiring, `net.slow_edge`.
+    I2cRise,
 }
 
 impl Limit {
@@ -66,7 +69,7 @@ impl Limit {
             Limit::VoltageHigh | Limit::OperatingHigh | Limit::VoltageLow => "rating.voltage",
             Limit::SupplyMin => "rating.supply_low",
             Limit::LogicHigh | Limit::LogicLow => "chip.input_level",
-            Limit::Edge => "net.slow_edge",
+            Limit::Edge | Limit::I2cRise => "net.slow_edge",
         }
     }
 
@@ -75,7 +78,7 @@ impl Limit {
         match self {
             Limit::Current => "A",
             Limit::Power => "W",
-            Limit::Edge => "s",
+            Limit::Edge | Limit::I2cRise => "s",
             _ => "V",
         }
     }
@@ -90,6 +93,7 @@ impl Limit {
                 | Limit::OperatingHigh
                 | Limit::LogicLow
                 | Limit::Edge
+                | Limit::I2cRise
         )
     }
 }
@@ -122,6 +126,19 @@ impl Near {
                 significant(self.value * 1e9),
             );
         }
+        if self.limit == Limit::I2cRise {
+            let rule = crate::edges::I2cMode::of_rise(self.value).map_or(
+                crate::edges::EdgeRule::QuarterGap,
+                crate::edges::EdgeRule::I2c,
+            );
+            return format!(
+                "{} has its slowest edge rise from 0.3 to 0.7 of a step in {} ns of the {} ns {}, so twice its wiring would take it past",
+                namer(&self.subject),
+                significant(self.reading * 1e9),
+                significant(self.value * 1e9),
+                rule.allows(),
+            );
+        }
         let unit = self.limit.unit();
         let side = match self.limit {
             Limit::Current | Limit::Power => "under its rated",
@@ -131,7 +148,7 @@ impl Near {
             Limit::SupplyMin => "over its minimum of",
             Limit::LogicHigh => "over its guaranteed high of",
             Limit::LogicLow => "under its guaranteed low of",
-            Limit::Edge => "under its limit of",
+            Limit::Edge | Limit::I2cRise => "under its limit of",
         };
         format!(
             "{} held {} {unit}, within {}% of the limit, {side} {} {unit}",

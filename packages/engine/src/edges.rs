@@ -3,16 +3,25 @@
 //!
 //! The solver models no pin or wire capacitance, so an edge it runs lands at once. A real line
 //! takes time to cross its taker's threshold: through the resistance that drives it, into the
-//! capacitance of every chip pin on it and of the wiring. That time, to 0.7 of a step, is
-//! [`TO_THRESHOLD`] times that resistance and capacitance. It matters when it is longer than a
-//! quarter of the shortest time between edges of the line's clock. The check judges only the
-//! lines of a clocked bus. A clock line, such as an I2C target's `SCL`, is held to its own
-//! edges. A data line, such as that target's `SDA`, is held to its clock's, since it only needs
-//! to settle while its clock holds it. A chip names a line by its pin, a signal it reads or a pin
-//! of a chip that runs, such as a display's `SCLK` that takes records. A line no chip names a
-//! clock or a data line of one is not judged: a 1-Wire line, whose taker samples long after its
-//! shortest pulse, a single-wire data line, or a latch. The coverage list names each such pin
-//! the maker wires, so a run says it did not check it.
+//! capacitance of every chip pin on it and of the wiring. The check judges only the lines of a
+//! clocked bus. A clock line, such as an SPI target's `SCK`, is held to its own edges. A data
+//! line, such as that target's `SDI`, is held to its clock's, since it only needs to settle while
+//! its clock holds it.
+//!
+//! An I2C line, the clock or data line of a chip's I2C target bus, such as a BMP280's `SCK` and
+//! `SDI`, or a chip pin named `SCL` and the `SDA` beside it, is held to the I2C specification's
+//! rise time for the mode its clock runs in, [`I2cMode`]: from 0.3 to 0.7 of a step, [`RISE_30_70`]
+//! times its resistance and capacitance, against 1000 ns up to 100 kHz, 300 ns up to 400 kHz and
+//! 120 ns up to 1 MHz. Every other clocked line, and an I2C line whose clock runs past 1 MHz,
+//! takes [`TO_THRESHOLD`] times its resistance and capacitance to 0.7 of a step, against a
+//! quarter of the shortest time between edges of its clock.
+//!
+//! A chip names a line by its pin, a signal it reads or a pin of a chip that runs, such as a
+//! display's `SCLK` that takes records. A line no chip names a clock or a data line of one is not
+//! judged, such as a 1-Wire line, whose taker samples long after its shortest pulse, a
+//! single-wire data line, a latch or a parallel bus. The coverage list names each such pin the
+//! maker wires that `TIMED` names, and each data pin with no clock beside it on its chip, so a
+//! run says it did not check it.
 //!
 //! At each edge a chip's input sees, the check solves the line's resistors and the stages of
 //! the chip outputs on it, as their drive stands then, for the resistance from the edge's net
@@ -42,18 +51,146 @@ use crate::netlist::{Model, NetId, Netlist, PartId};
 use crate::newton::Side;
 
 /// Farad, the capacitance the check counts for a chip pin whose card gives none. 10 pF is the
-/// most the I2C specification (UM10204, Table 9, `Ci`) and most CMOS logic sheets allow, so it
+/// most the I2C specification (UM10204, Rev. 7.0, Table 10, `Ci`) and most CMOS logic sheets allow, so it
 /// is an estimate that errs toward a slower edge.
 pub const PIN_FARADS: f64 = 10e-12;
 
 /// The time an RC line takes to 0.7 of a step, in time constants: ln(1 / 0.3).
 pub const TO_THRESHOLD: f64 = 1.204;
 
+/// The time an RC line takes from 0.3 to 0.7 of a step, in time constants: ln(0.7 / 0.3). The
+/// I2C specification measures a line's rise time between these levels.
+pub const RISE_30_70: f64 = 0.847;
+
+/// A clock this share faster than a mode's top speed still counts as that mode, so a clock set
+/// to 400 kHz that the chip's divider lands a little over is not taken for a faster mode.
+const CLOCK_SLACK: f64 = 0.01;
+
+/// A mode of the I2C bus, by the fastest its `SCL` runs and the longest a line may take to rise,
+/// from 0.3 to 0.7 of the supply, from the I2C-bus specification and user manual, NXP UM10204,
+/// Rev. 7.0, 1 October 2021, Table 11, `fSCL` and `tr`, page 44, with its levels in Figure 38.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum I2cMode {
+    /// Standard-mode: up to 100 kHz, a rise of at most 1000 ns.
+    Standard,
+    /// Fast-mode: up to 400 kHz, a rise of at most 300 ns.
+    Fast,
+    /// Fast-mode Plus: up to 1 MHz, a rise of at most 120 ns.
+    FastPlus,
+}
+
+impl I2cMode {
+    /// Every mode, slowest first.
+    pub const ALL: [I2cMode; 3] = [I2cMode::Standard, I2cMode::Fast, I2cMode::FastPlus];
+
+    /// Hertz, the fastest its clock runs.
+    pub fn max_hz(self) -> f64 {
+        match self {
+            I2cMode::Standard => 100e3,
+            I2cMode::Fast => 400e3,
+            I2cMode::FastPlus => 1e6,
+        }
+    }
+
+    /// Second, the longest a line may take to rise from 0.3 to 0.7 of the supply.
+    pub fn rise(self) -> f64 {
+        match self {
+            I2cMode::Standard => 1000e-9,
+            I2cMode::Fast => 300e-9,
+            I2cMode::FastPlus => 120e-9,
+        }
+    }
+
+    /// Its name and clock as the specification gives them, such as `Fast-mode, up to 400 kHz`.
+    pub fn name(self) -> &'static str {
+        match self {
+            I2cMode::Standard => "Standard-mode, up to 100 kHz",
+            I2cMode::Fast => "Fast-mode, up to 400 kHz",
+            I2cMode::FastPlus => "Fast-mode Plus, up to 1 MHz",
+        }
+    }
+
+    /// The slowest mode a clock of `hz` fits, or `None` past Fast-mode Plus.
+    pub fn of_clock(hz: f64) -> Option<I2cMode> {
+        (I2cMode::ALL.into_iter()).find(|mode| hz <= mode.max_hz() * (1.0 + CLOCK_SLACK))
+    }
+
+    /// The mode whose rise limit is `seconds`.
+    pub fn of_rise(seconds: f64) -> Option<I2cMode> {
+        (I2cMode::ALL.into_iter()).find(|mode| (mode.rise() - seconds).abs() < 1e-12)
+    }
+
+    /// The next slower mode, which allows a longer rise.
+    pub fn slower(self) -> Option<I2cMode> {
+        match self {
+            I2cMode::Standard => None,
+            I2cMode::Fast => Some(I2cMode::Standard),
+            I2cMode::FastPlus => Some(I2cMode::Fast),
+        }
+    }
+
+    /// Its name in a diagnostic's `data`, such as `i2c_fast_mode`.
+    pub fn key(self) -> &'static str {
+        match self {
+            I2cMode::Standard => "i2c_standard_mode",
+            I2cMode::Fast => "i2c_fast_mode",
+            I2cMode::FastPlus => "i2c_fast_mode_plus",
+        }
+    }
+}
+
+/// What a line's slowest edge is held to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EdgeRule {
+    /// Its time to 0.7 of a step, against a quarter of the shortest gap of its clock.
+    QuarterGap,
+    /// Its rise from 0.3 to 0.7 of a step, against the I2C specification's for the mode.
+    I2c(I2cMode),
+}
+
+impl EdgeRule {
+    /// Time constants of the edge's time it judges.
+    pub fn time_constants(self) -> f64 {
+        match self {
+            EdgeRule::QuarterGap => TO_THRESHOLD,
+            EdgeRule::I2c(_) => RISE_30_70,
+        }
+    }
+
+    /// Its name in a diagnostic's `data`, such as `quarter_gap`.
+    pub fn key(self) -> &'static str {
+        match self {
+            EdgeRule::QuarterGap => "quarter_gap",
+            EdgeRule::I2c(mode) => mode.key(),
+        }
+    }
+
+    /// What allows the limit, after "the 300 ns", such as `rise the I2C specification allows in
+    /// Fast-mode, up to 400 kHz (NXP UM10204, Table 11)`.
+    pub fn allows(self) -> String {
+        match self {
+            EdgeRule::QuarterGap => "a quarter of its clock's shortest gap allows".to_string(),
+            EdgeRule::I2c(mode) => format!(
+                "rise the I2C specification allows in {} (NXP UM10204, Table 11)",
+                mode.name()
+            ),
+        }
+    }
+}
+
+/// A line's limit: the longest its edge may take, in seconds, and the rule that sets it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct EdgeLimit {
+    seconds: f64,
+    rule: EdgeRule,
+}
+
 /// How many times its wiring a line that passes may not take before it fails, and still read
 /// clean. One that fails with this much is near.
 pub const LONG_WIRING: f64 = 2.0;
 
-/// A chip's data pin and the clock pin that clocks it, by pin name.
+/// A chip's data pin and the clock pin that clocks it, by pin name. A data pin in [`BESIDE`]
+/// is a clocked line only on a chip with that clock pin.
 const CLOCKED: [(&str, &str); 10] = [
     ("SDA", "SCL"),
     ("SDI", "SCK"),
@@ -67,10 +204,20 @@ const CLOCKED: [(&str, &str); 10] = [
     ("D3", "SCLK"),
 ];
 
+/// Data pins a QSPI panel clocks on its `SCLK`, whose names a parallel bus such as an
+/// HD44780's also uses. Each is a clocked data pin only on a chip that also has the clock pin
+/// [`CLOCKED`] pairs it with.
+const BESIDE: [&str; 4] = ["D0", "D1", "D2", "D3"];
+
 /// Pins a chip reads by their timing rather than on a clock's edges: a 1-Wire line, a
 /// single-wire sensor's data line, and a latch. The check does not judge them, and the coverage
 /// list names each one the maker wires.
 const TIMED: [&str; 4] = ["DQ", "DATA", "RCLK", "LOAD"];
+
+/// Whether `pin` is a clocked data pin by name on a chip whose pins are `pins`.
+fn is_data_pin(pin: &str, pins: &[&str]) -> bool {
+    clocks_of(pin).any(|clock| !BESIDE.contains(&pin) || pins.contains(&clock))
+}
 
 /// Whether `pin` is a clock pin by name.
 fn is_clock_pin(pin: &str) -> bool {
@@ -110,12 +257,16 @@ struct Watched {
     clock: Option<usize>,
     /// Whether a chip names it a clock line.
     is_clock: bool,
+    /// Whether a chip names it an I2C clock, `SCL`.
+    i2c: bool,
     /// The nets its resistors join it to, itself among them, in index order.
     line: Vec<NetId>,
     outputs: Vec<OnLine>,
     resistors: Vec<PartId>,
-    /// The shortest time between two edges of one of its signals, and when it ended.
+    /// The shortest time between two edges of one of its signals.
     shortest: Option<u64>,
+    /// The shortest time across three edges of one of its signals, one clock period.
+    period: Option<u64>,
     /// The highest resistance an edge on it counted, and when.
     worst: Option<(f64, Time)>,
     /// Whether a chip output on its line has driven a level at one of its edges.
@@ -147,6 +298,8 @@ pub(crate) struct Edges {
     of_signal: Vec<Option<usize>>,
     /// When each signal last changed.
     last: Vec<Option<Time>>,
+    /// The time between each signal's last two edges, once the line is driven.
+    last_gap: Vec<Option<u64>>,
     findings: Vec<Diagnostic>,
 }
 
@@ -220,6 +373,9 @@ impl Edges {
             if is_clock_pin(pin) {
                 watched[index].is_clock = true;
             }
+            if pin == "SCL" {
+                watched[index].i2c = true;
+            }
             let clock = named.iter().find_map(|&(other, clock, at)| {
                 (other == part && at != index && clocks_of(pin).any(|c| c == clock)).then_some(at)
             });
@@ -227,10 +383,30 @@ impl Edges {
                 watched[index].clock = clock;
             }
         }
+        // An I2C target's bus, by the watches its engine reads as SCL and SDA, whatever its
+        // chip names the pins, such as a BMP280's `SCK` and `SDI`.
+        for chip in chips {
+            let (Some(part), Some(bus)) = (chip.part, chip.core.i2c_bus()) else {
+                continue;
+            };
+            let line_of = |watch: usize| {
+                let (pin, _) = chip.signals.iter().find(|(_, w)| *w == watch)?;
+                (named.iter()).find_map(|&(p, n, index)| (p == part && n == *pin).then_some(index))
+            };
+            let (Some(scl), Some(sda)) = (line_of(bus.scl), line_of(bus.sda)) else {
+                continue;
+            };
+            watched[scl].is_clock = true;
+            watched[scl].i2c = true;
+            if sda != scl {
+                watched[sda].clock = Some(scl);
+            }
+        }
         let mut unjudged: Vec<Unjudged> = Vec::new();
         for &(part, pin, index) in &named {
             let line = &watched[index];
-            let timed = TIMED.contains(&pin) || clocks_of(pin).next().is_some();
+            let pins = netlist.part(part).model.pin_names();
+            let timed = TIMED.contains(&pin) || is_data_pin(pin, pins);
             if timed && !line.is_clock && line.clock.is_none() {
                 unjudged.push(Unjudged {
                     part,
@@ -241,6 +417,7 @@ impl Edges {
         }
         Edges {
             last: vec![None; signals.len()],
+            last_gap: vec![None; signals.len()],
             watched,
             unjudged,
             of_signal,
@@ -299,10 +476,12 @@ impl Edges {
             wiring: netlist.wiring(net),
             clock: None,
             is_clock: false,
+            i2c: false,
             line,
             outputs,
             resistors,
             shortest: None,
+            period: None,
             worst: None,
             driven: false,
             warned: false,
@@ -332,8 +511,13 @@ impl Edges {
                 && at > last
             {
                 let gap = at.as_ps() - last.as_ps();
-                let shortest = &mut self.watched[index].shortest;
-                *shortest = Some(shortest.map_or(gap, |s| s.min(gap)));
+                let watched = &mut self.watched[index];
+                watched.shortest = Some(watched.shortest.map_or(gap, |s| s.min(gap)));
+                if let Some(before) = self.last_gap[signal] {
+                    let period = before + gap;
+                    watched.period = Some(watched.period.map_or(period, |p| p.min(period)));
+                }
+                self.last_gap[signal] = Some(gap);
             }
             self.last[signal] = Some(at);
             let watched = &mut self.watched[index];
@@ -352,16 +536,29 @@ impl Edges {
         }
     }
 
-    /// Second, a quarter of the shortest gap the watched net at `index` is held to, or `None`
-    /// when it carries no clocked bus or its clock has not yet had two edges.
-    fn limit(&self, index: usize) -> Option<f64> {
+    /// The limit the watched net at `index` is held to, or `None` when it carries no clocked
+    /// bus or its clock has not yet shown its speed. An I2C line takes its mode's rise time once
+    /// its clock has run a period, and any other line a quarter of its clock's shortest gap.
+    fn limit(&self, index: usize) -> Option<EdgeLimit> {
         let watched = &self.watched[index];
-        let gap = match watched.clock {
-            Some(clock) => self.watched[clock].shortest,
-            None if watched.is_clock => watched.shortest,
-            None => None,
-        }?;
-        Some(gap as f64 * 1e-12 / 4.0)
+        let clock = match watched.clock {
+            Some(clock) => &self.watched[clock],
+            None if watched.is_clock => watched,
+            None => return None,
+        };
+        if clock.i2c {
+            let period = clock.period? as f64 * 1e-12;
+            if let Some(mode) = I2cMode::of_clock(1.0 / period) {
+                return Some(EdgeLimit {
+                    seconds: mode.rise(),
+                    rule: EdgeRule::I2c(mode),
+                });
+            }
+        }
+        Some(EdgeLimit {
+            seconds: clock.shortest? as f64 * 1e-12 / 4.0,
+            rule: EdgeRule::QuarterGap,
+        })
     }
 
     /// Warns once when the watched net at `index` fails, at `at`.
@@ -373,8 +570,8 @@ impl Edges {
         let Some((ohms, _)) = watched.worst.filter(|_| watched.driven && !watched.warned) else {
             return;
         };
-        let seconds = TO_THRESHOLD * ohms * watched.farads(1.0);
-        if seconds <= limit {
+        let seconds = limit.rule.time_constants() * ohms * watched.farads(1.0);
+        if seconds <= limit.seconds {
             return;
         }
         self.findings
@@ -382,7 +579,8 @@ impl Edges {
                 net: Ref::Net(watched.name.clone()),
                 at,
                 seconds,
-                limit,
+                limit: limit.seconds,
+                rule: limit.rule,
                 ohms,
                 farads: watched.farads(1.0),
                 wiring: watched.wiring,
@@ -404,14 +602,20 @@ impl Edges {
                 let (ohms, at) = watched
                     .worst
                     .filter(|_| watched.driven && !watched.warned)?;
-                let seconds = TO_THRESHOLD * ohms * watched.farads(1.0);
-                let long = TO_THRESHOLD * ohms * watched.farads(LONG_WIRING);
-                (seconds <= limit && long > limit).then(|| Near {
-                    limit: Limit::Edge,
+                let k = limit.rule.time_constants();
+                let seconds = k * ohms * watched.farads(1.0);
+                let long = k * ohms * watched.farads(LONG_WIRING);
+                let value = limit.seconds;
+                let kind = match limit.rule {
+                    EdgeRule::QuarterGap => Limit::Edge,
+                    EdgeRule::I2c(_) => Limit::I2cRise,
+                };
+                (seconds <= value && long > value).then(|| Near {
+                    limit: kind,
                     subject: Ref::Net(watched.name.clone()),
                     reading: seconds,
-                    value: limit,
-                    share: (limit - seconds) / limit,
+                    value,
+                    share: (value - seconds) / value,
                     at,
                 })
             })
@@ -523,10 +727,12 @@ mod tests {
                 wiring: 90e-12,
                 clock: None,
                 is_clock: true,
+                i2c: false,
                 line: vec![NetId::GROUND],
                 outputs: Vec::new(),
                 resistors: Vec::new(),
                 shortest: Some(5_000_000),
+                period: Some(10_000_000),
                 worst: Some((4_000.0, Time::ZERO)),
                 driven: true,
                 warned: false,
@@ -556,5 +762,74 @@ mod tests {
             edges.near().is_empty(),
             "a line that is no clock and has none is not judged"
         );
+    }
+
+    #[test]
+    fn an_i2c_line_is_held_to_its_mode_s_rise_time() {
+        let mut edges = Edges {
+            watched: vec![Watched {
+                net: NetId::GROUND,
+                name: Name::new("scl").unwrap(),
+                pins: 20e-12,
+                parts: Vec::new(),
+                wiring: 37e-12,
+                clock: None,
+                is_clock: true,
+                i2c: true,
+                line: vec![NetId::GROUND],
+                outputs: Vec::new(),
+                resistors: Vec::new(),
+                // An AVR's 400 kHz clock: 1124 ns high, 1376 ns low.
+                shortest: Some(1_124_000),
+                period: Some(2_500_000),
+                worst: Some((4_153.0, Time::ZERO)),
+                driven: true,
+                warned: false,
+            }],
+            ..Edges::default()
+        };
+        // 0.847 * 4153 ohm * 57 pF = 201 ns of Fast-mode's 300 ns, and 331 ns with twice its
+        // wiring, so near. A quarter of the 1124 ns gap, 281 ns, would have failed 1.204 RC,
+        // 285 ns.
+        let near = edges.near();
+        assert_eq!(near.len(), 1, "{near:?}");
+        assert_eq!(near[0].limit, Limit::I2cRise);
+        assert!((near[0].value - 300e-9).abs() < 1e-15);
+        assert!((near[0].reading - 0.847 * 4153.0 * 57e-12).abs() < 1e-15);
+        edges.check(0, Time::ZERO);
+        assert!(edges.findings().is_empty());
+        // 100 kHz is Standard-mode, 1000 ns: 201 ns, and 331 ns with twice its wiring, is clean.
+        edges.watched[0].period = Some(10_000_000);
+        assert!(edges.near().is_empty());
+        // Past 1 MHz no mode fits, and the line takes the quarter-gap rule.
+        edges.watched[0].period = Some(900_000);
+        edges.watched[0].shortest = Some(400_000);
+        edges.check(0, Time::ZERO);
+        let Diagnostic::NetSlowEdge(edge) = &edges.findings()[0] else {
+            panic!("{:?}", edges.findings());
+        };
+        assert_eq!(edge.rule, EdgeRule::QuarterGap);
+        assert!((edge.limit - 100e-9).abs() < 1e-15);
+    }
+
+    #[test]
+    fn a_clock_takes_the_slowest_mode_it_fits() {
+        assert_eq!(I2cMode::of_clock(100e3), Some(I2cMode::Standard));
+        assert_eq!(I2cMode::of_clock(100.5e3), Some(I2cMode::Standard));
+        assert_eq!(I2cMode::of_clock(102e3), Some(I2cMode::Fast));
+        assert_eq!(I2cMode::of_clock(400e3), Some(I2cMode::Fast));
+        assert_eq!(I2cMode::of_clock(1e6), Some(I2cMode::FastPlus));
+        assert_eq!(I2cMode::of_clock(1.1e6), None);
+        for mode in I2cMode::ALL {
+            assert_eq!(I2cMode::of_rise(mode.rise()), Some(mode));
+        }
+    }
+
+    #[test]
+    fn a_parallel_bus_s_d0_is_no_clocked_data_pin() {
+        assert!(is_data_pin("D0", &["SCLK", "D0", "D1", "CS"]));
+        assert!(!is_data_pin("D0", &["RS", "E", "D0", "D7"]));
+        assert!(is_data_pin("SDA", &["SDA"]));
+        assert!(!is_data_pin("E", &["RS", "E"]));
     }
 }

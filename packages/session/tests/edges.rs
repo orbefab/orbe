@@ -71,32 +71,56 @@ fn edges_near(length: &str) -> Vec<orbe_session::NearRead> {
         .collect()
 }
 
+/// The backpack's 100 kHz bus is Standard-mode, so each line's rise from 0.3 to 0.7 of a step is
+/// held to the I2C specification's 1000 ns. At 1 m it rises in 434 ns and in 798 ns with twice
+/// its wiring, so it is clean. At 1.5 m it rises in 610 ns, and in 1150 ns with twice its
+/// wiring, so it is near.
 #[test]
 fn an_i2c_line_that_passes_only_with_short_wires_is_near_with_the_fix() {
-    assert!(edges_near("20cm").is_empty());
-    let near = edges_near("1m");
+    assert!(edges_near("1m").is_empty());
+    let near = edges_near("150cm");
     assert_eq!(near.len(), 2, "{near:?}");
     for read in &near {
         assert!(
-            read.text()
-                .contains("so twice its wiring would take it past"),
+            read.text().contains(
+                "of the 1000 ns rise the I2C specification allows in Standard-mode, up to 100 kHz (NXP UM10204, Table 11), so twice its wiring would take it past"
+            ),
             "{}",
             read.text()
+        );
+        assert!(
+            read.fix()
+                .contains("inside the 1000 ns rise the I2C specification allows"),
+            "{}",
+            read.fix()
         );
         assert!(read.fix().contains("Keep them short"), "{}", read.fix());
         assert!(!read.inside());
     }
 }
 
+/// At 3 m each line rises in 1138 ns, past Standard-mode's 1000 ns.
 #[test]
 fn an_i2c_line_too_slow_for_its_clock_warns_once() {
-    let (mut live, _) = open("nano-lcd1602-i2c", long_i2c("250cm"));
+    let (mut live, _) = open("nano-lcd1602-i2c", long_i2c("3m"));
     assert!(run(&mut live, "step 1200ms").ok());
     let seen = live.seen(&[]).unwrap();
     let slow: Vec<_> = (seen.warnings.iter())
         .filter(|d| d.code == "net.slow_edge")
         .collect();
     assert_eq!(slow.len(), 2, "{:?}", seen.warnings);
+    for warning in &slow {
+        let text = warning.text();
+        assert!(
+            text.contains("past the 1000 ns rise the I2C specification allows in Standard-mode"),
+            "{text}"
+        );
+        let fix = warning.json["margin"]["fix"].as_str().unwrap_or_default();
+        assert!(
+            fix.contains("at most the 1000 ns rise the I2C specification allows"),
+            "{fix}"
+        );
+    }
     // The screen still shows its text, since the run lands each edge at once.
     let text = run(&mut live, "get @lcd.text").text();
     assert!(text.contains("Hello"), "{text}");
@@ -214,4 +238,88 @@ fn a_line_the_edge_check_leaves_unjudged_is_listed() {
     assert!(run(&mut live, "step 100ms").ok());
     let snapshot = run(&mut live, "snapshot").text();
     assert!(!snapshot.contains("note:"), "{snapshot}");
+}
+
+/// nano-oled with no breadboard: the Nano at the origin, the OLED 30 cm along X, and a jumper
+/// from each Nano pin to the OLED's, `length` given on the bus jumpers when it is `Some`.
+fn oled_apart(length: Option<&'static str>) -> impl Fn(String) -> String {
+    move |_| {
+        let hint = length.map_or(String::new(), |l| format!(r#", {{ "length": "{l}" }}"#));
+        format!(
+            r#"{{
+  "format": 4,
+  "parts": {{
+    "nano": {{ "type": "nano-board", "firmware": "build/hello.ino.hex" }},
+    "usb": {{ "type": "usb-cable-mini-b" }},
+    "oled": {{ "type": "oled-ssd1306-128x64" }},
+  }},
+  "layout": {{
+    "nano": {{ "at": [0, 0, 0] }},
+    "usb": {{ "mate": "nano.usb" }},
+    "oled": {{ "at": [300, 0, 0] }},
+  }},
+  "nets": {{ "GND": "nano.GND" }},
+  "wires": [
+    ["nano.GND", "oled.GND"],
+    ["nano.5V", "oled.VCC"],
+    ["nano.A5", "oled.SCL"{hint}],
+    ["nano.A4", "oled.SDA"{hint}],
+  ],
+}}"#
+        )
+    }
+}
+
+/// The OLED's 400 kHz lines' near readings, by net, after its first frame.
+fn oled_near(length: Option<&'static str>) -> Vec<(String, f64)> {
+    let (mut live, _) = open("nano-oled", oled_apart(length));
+    assert!(run(&mut live, "step 300ms").ok());
+    let seen = live.seen(&[]).unwrap();
+    assert!(seen.warnings.is_empty(), "{:?}", seen.warnings);
+    (seen.near.into_iter())
+        .filter(|read| read.text().contains("slowest edge"))
+        .map(|read| {
+            assert!(
+                read.text().contains("Fast-mode, up to 400 kHz"),
+                "{}",
+                read.text()
+            );
+            let seconds = read.json["reading"].as_f64().unwrap();
+            (read.json["ref"].as_str().unwrap().to_string(), seconds)
+        })
+        .collect()
+}
+
+/// A jumper to a module the layout places counts the distance between its ends there, so an
+/// OLED 30 cm from the Nano judges as one with 45 cm jumpers, 30 cm times the slack, and not
+/// as the 10 cm a jumper with no place counts.
+#[test]
+fn a_jumper_to_a_placed_module_counts_its_layout_length() {
+    let placed = oled_near(None);
+    let given = oled_near(Some("45cm"));
+    assert_eq!(placed.len(), 2, "{placed:?}");
+    assert_eq!(given.len(), 2, "{given:?}");
+    for ((net, at), (other, want)) in placed.iter().zip(&given) {
+        assert_eq!(net, other);
+        assert!(
+            (at - want).abs() / want < 0.03,
+            "{net}: {at} against {want}"
+        );
+    }
+}
+
+/// An HD44780's `D0` is a parallel data pin, not a QSPI panel's clocked `D0`, so the list leaves
+/// it out when the maker wires it.
+#[test]
+fn a_parallel_lcd_s_d0_is_not_listed_as_a_clocked_line() {
+    let wired = |text: String| {
+        text.replacen(
+            r#""wires": ["#,
+            r#""wires": [
+    ["bb.c38", "bb.g7"],"#,
+            1,
+        )
+    };
+    let (_, opened) = open("nano-lcd1602", wired);
+    assert!(!opened.contains("not checked"), "{opened}");
 }

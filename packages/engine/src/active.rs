@@ -304,6 +304,14 @@ impl Core {
         }
     }
 
+    /// The I2C bus the core hosts as a target, by the watches it reads as SCL and SDA.
+    pub(crate) fn i2c_bus(&self) -> Option<i2c::Bus> {
+        match *self {
+            Core::Device(ref core) => core.i2c_bus(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn drive(&self) -> &[Drive] {
         match *self {
             Core::Device(ref core) => core.drive(),

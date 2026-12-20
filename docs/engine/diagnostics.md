@@ -425,15 +425,21 @@ Refs are the pin. A level is held once it stays inside the band, within 1% of th
 
 ## net.slow_edge
 
-Severity `warning`. Group `margin`. `data` holds `farads`, `limit`, `ohms`, `seconds` and `wiring`.
+Severity `warning`. Group `margin`. `data` holds `farads`, `limit`, `ohms`, `rule`, `seconds` and `wiring`.
 
-A logic line's slowest edge takes longer to reach 0.7 of a step than a quarter of the shortest time between edges of its clock, as the edge check counts it outside the solver. The solver lands each edge at once, so the run reads the line, and the bench may not. It is a margin case.
+A logic line's slowest edge takes longer than its bus allows, as the edge check counts it outside the solver. The solver lands each edge at once, so the run reads the line, and the bench may not. It is a margin case.
 
-The time is 1.204 times the resistance that drives the edge, from the net to its line's sources through the drive the chips hold then, and the capacitance on the net: each chip pin's capacitance from the netlist's `pin_capacitance`, or 10 pF for a chip it does not name, and the netlist's `wiring` for the net. Only the lines of a clocked bus are judged. A clock line, such as an I2C target's `SCL`, is held to its own shortest gap, and a data line a chip clocks, such as that target's `SDA`, to its clock line's. A line no chip clocks, such as a 1-Wire line, is not judged, and the run lists it as not checked. A line counts only once a chip output on it drives a level. When the netlist has a `wiring`, the check judges only the nets it names, which the scene reader writes for each net the maker wires, so a line inside one part's design is left to that part.
+The edge's time comes from the resistance that drives it, from the net to its line's sources through the drive the chips hold then, and the capacitance on the net: each chip pin's capacitance from the netlist's `pin_capacitance`, or 10 pF for a chip it does not name, and the netlist's `wiring` for the net. Only the lines of a clocked bus are judged.
+
+An I2C line, the clock or data line of a chip's I2C bus, such as an SSD1306's `SCL` and `SDA` or a BMP280's `SCK` and `SDI`, or a chip pin named `SCL` and the `SDA` beside it, is held to the rise time the I2C specification allows for the mode its clock runs in (NXP UM10204, Rev. 7.0, Table 11, `tr`): 1000 ns in Standard-mode, up to 100 kHz, 300 ns in Fast-mode, up to 400 kHz, and 120 ns in Fast-mode Plus, up to 1 MHz. Its time is the rise from 0.3 to 0.7 of a step, 0.847 times the resistance and the capacitance, as the specification measures it. The mode is the slowest one the clock's shortest period fits, within 1%.
+
+Every other clocked line, and an I2C line whose clock runs past 1 MHz, takes 1.204 times the resistance and the capacitance to reach 0.7 of a step, against a quarter of the shortest time between edges of its clock. A clock line, such as an SPI target's `SCK`, is held to its own shortest gap, and a data line a chip clocks, such as that target's `SDI`, to its clock line's.
+
+A 1-Wire line on a chip pin `DQ`, a single-wire `DATA` line, a latch's `RCLK` or `LOAD`, and a clocked data pin such as `SDA` or `DIN` with no clock beside it on its chip, are not judged, and the run lists each one as not checked. Other lines no chip clocks, such as a parallel LCD's, are not judged either. A line counts only once a chip output on it drives a level. When the netlist has a `wiring`, the check judges only the nets it names, which the scene reader writes for each net the maker wires, so a line inside one part's design is left to that part.
 
 Refs are the net. `t_ps` is the edge or the clock edge at which the line first fails.
 
-`data` holds `seconds`, the edge's time, `limit`, a quarter of the gap, `ohms` and `farads`, the resistance and capacitance it comes from, and `wiring`, the farads of that capacitance the scene's wiring adds. Once per net.
+`data` holds `seconds`, the edge's time, `limit`, the longest it may take, `rule`, what sets that limit, `quarter_gap`, `i2c_standard_mode`, `i2c_fast_mode` or `i2c_fast_mode_plus`, `ohms` and `farads`, the resistance and capacitance it comes from, and `wiring`, the farads of that capacitance the scene's wiring adds. Once per net.
 
 ## chip.link_miswired
 

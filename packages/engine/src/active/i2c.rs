@@ -425,6 +425,10 @@ impl Engine {
 impl<D: I2cTarget> Port<D> for Engine {
     const PINS: usize = 1;
 
+    fn i2c_bus(&self) -> Option<Bus> {
+        Some(self.bus)
+    }
+
     fn drive(&self, image: &mut [Drive]) {
         image[0] = if self.sda_low { Drive::Low } else { Drive::Off };
     }
