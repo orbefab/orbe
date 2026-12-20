@@ -3,9 +3,9 @@ use orbe_model::Time;
 use orbe_engine::blob::{Role, Sha256, Source};
 use orbe_engine::diagnostic::{
     AnalysisRule, BlobRule, BodyDiodeExcursion, CurrentLimitExcursion, Diagnostic, Excursion,
-    FirmwareRule, LinkKind, LinkLevel, LinkLevels, LinkLimit, ProtocolRule, ScheduleRule, Severity,
-    Solve, SupplyExcursion, TemperatureExcursion, ValueRule, VoltageExcursion, WaveformRule,
-    WorldRule,
+    FirmwareRule, InputLevel, LinkKind, LinkLevel, LinkLevels, LinkLimit, ProtocolRule,
+    ScheduleRule, Severity, Solve, SupplyExcursion, TemperatureExcursion, ValueRule,
+    VoltageExcursion, WaveformRule, WorldRule,
 };
 use orbe_engine::name::{Name, NameError, Ref};
 use orbe_engine::netlist::{Average, Basis};
@@ -158,10 +158,15 @@ fn samples() -> Vec<Diagnostic> {
             at: Time::from_ps(4_000),
             rule: ProtocolRule::PixelFormat,
         },
-        Diagnostic::ChipInputLevel {
-            part: part("m1"),
+        Diagnostic::ChipInputLevel(Box::new(InputLevel {
+            pin: Ref::Pin(name("m1"), name("DIN")),
             at: Time::from_ps(4_500),
-        },
+            volts: 3.3,
+            low: 0.8,
+            high: 3.5,
+            fall: 1.65,
+            rise: 2.65,
+        })),
         Diagnostic::ChipLinkMiswired {
             part: part("lcd1"),
             at: Time::from_ps(6_000),

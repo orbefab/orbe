@@ -128,7 +128,7 @@ An LED's `brightness` is its average current over the last 20 ms, or since t = 0
 | `scene.covered_hole` | A wire end or a lead sits in a hole another part's body covers. Use a clear hole in that strip. |
 | `scene.overlap` | Two placed parts overlap. Move one so their bodies clear. |
 
-A run warns `rating.current`, `rating.power`, `rating.voltage` or `rating.temperature` when a part passes its sheet. `rating.supply_low` is a supply that sat between 0.1 V and its minimum. `regulator.current_limit` is a regulator at its limit. `mosfet.body_diode` is a MOSFET reversed past its body diode's forward voltage. `chip.supply_cycling` is a chip's supply turning it on and off in under 10 us, sixteen times in a row, so add capacitance.
+A run warns `rating.current`, `rating.power`, `rating.voltage` or `rating.temperature` when a part passes its sheet. `rating.supply_low` is a supply that sat between 0.1 V and its minimum. `chip.input_level` is a driven input held between its guaranteed low and high. The part reads it as a typical one would, at the switch points `orbe part` shows. `regulator.current_limit` is a regulator at its limit. `mosfet.body_diode` is a MOSFET reversed past its body diode's forward voltage. `chip.supply_cycling` is a chip's supply turning it on and off in under 10 us, sixteen times in a row, so add capacitance.
 
 ## Not simulated
 

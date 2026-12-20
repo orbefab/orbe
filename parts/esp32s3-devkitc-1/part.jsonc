@@ -51,9 +51,9 @@
     { "seller": "Zaitronics", "url": "https://zaitronics.com.au/products/esp32-s3-devkitc-1-n16r8", "checked": "2026-12-17" }
   ],
   "uses": {
-    "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.3", "esp32s3-wroom-1-n16r8": "0.2.8",
+    "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.3", "esp32s3-wroom-1-n16r8": "0.2.9",
     "lesd5d5-sod523": "0.2.2", "npn-l8050-sot23": "0.2.5", "pin-header-1x22": "0.2.1",
-    "resistor-0603": "0.2.0", "sgm2212-sot223": "0.2.4", "sk68xxmini-hs": "0.2.6",
+    "resistor-0603": "0.2.0", "sgm2212-sot223": "0.2.4", "sk68xxmini-hs": "0.2.7",
     "tactile-switch-ntc013": "0.2.2", "usb-micro-b": "0.3.0"
   },
   "params": { "app": {}, "partitions": {} },

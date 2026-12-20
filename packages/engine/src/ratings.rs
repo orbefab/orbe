@@ -20,11 +20,12 @@ use crate::diagnostic::{
 };
 use crate::finite::Finite;
 use crate::name::{Name, Quantity, Ref};
+use crate::near::{Approach, Limit, Near};
 use crate::passive::DRIVE_REST_PS;
 
 use crate::observe::Columns;
 
-mod locate;
+pub(crate) mod locate;
 mod temperature;
 
 pub(crate) use locate::StepRows;
@@ -287,6 +288,7 @@ struct Watch {
     /// When the samples that have each been over, through the last one, went over.
     since: Option<Time>,
     flips: Flips,
+    near: Approach,
 }
 
 /// A sustained rating's readings of the same samples.
@@ -436,6 +438,7 @@ struct SupplyCeiling {
     over: bool,
     excursion: Option<VoltageExcursion>,
     flips: Flips,
+    near: Approach,
 }
 
 #[derive(Clone)]
@@ -454,6 +457,14 @@ struct Window {
     /// The window is the top of a sheet's operating range across the part, not a maximum, so
     /// its warning names an operating voltage, not a rating.
     operating: bool,
+    near: WindowNear,
+}
+
+/// A window's closest held approach to its floor and to its ceiling.
+#[derive(Clone, Default)]
+struct WindowNear {
+    low: Approach,
+    high: Approach,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -541,6 +552,7 @@ struct SupplyWatch {
     /// Episodes closed into `excursion`, which leaves out power cycles.
     closed: u32,
     flips: Flips,
+    near: Approach,
 }
 
 /// One chip supply pin's visits below its minimum through a probe, which tell a step which
@@ -829,6 +841,7 @@ impl Ratings {
             }
             for window in &rated.windows {
                 windows.push(Window {
+                    near: Default::default(),
                     pin: pin(window.pin),
                     column: net(window.net),
                     vcc: net(rated.vcc.1),
@@ -860,6 +873,7 @@ impl Ratings {
             let below = op.input_below_gnd.as_ref().map(|floor| floor.si.get());
             let mut window = |name, net, below, above| {
                 windows.push(Window {
+                    near: Default::default(),
                     pin: pin(name),
                     column: columns.net(net),
                     vcc: columns.net(vcc),
@@ -913,6 +927,7 @@ impl Ratings {
                 _ => None,
             };
             windows.push(Window {
+                near: Default::default(),
                 pin: Ref::Pin(part.name.clone(), Name::new(pin_name).expect("a pin name")),
                 column,
                 vcc: ground,
@@ -957,6 +972,7 @@ impl Ratings {
                     if let Some(limit) = &junction.reverse_voltage {
                         let ground = columns.net(junction.pins[1]);
                         windows.push(Window {
+                            near: Default::default(),
                             pin: Ref::Quantity(part.name.clone(), Quantity::V),
                             column: columns.net(junction.pins[0]),
                             vcc: ground,
@@ -976,6 +992,7 @@ impl Ratings {
                         let limit = max.si.get();
                         let ground = columns.net(pot.pins[0]);
                         windows.push(Window {
+                            near: Default::default(),
                             pin: Ref::Quantity(part.name.clone(), Quantity::V),
                             column: columns.net(pot.pins[2]),
                             vcc: ground,
@@ -995,6 +1012,7 @@ impl Ratings {
                         let limit = max.si.get();
                         let ground = columns.net(switch.pins[1]);
                         windows.push(Window {
+                            near: Default::default(),
                             pin: Ref::Quantity(part.name.clone(), Quantity::V),
                             column: columns.net(switch.pins[0]),
                             vcc: ground,
@@ -1014,6 +1032,7 @@ impl Ratings {
                         let limit = max.si.get();
                         let ground = columns.net(motor.pins[1]);
                         windows.push(Window {
+                            near: Default::default(),
                             pin: Ref::Quantity(part.name.clone(), Quantity::V),
                             column: columns.net(motor.pins[0]),
                             vcc: ground,
@@ -1033,6 +1052,7 @@ impl Ratings {
                         let limit = max.si.get();
                         let ground = columns.net(resistor.pins[1]);
                         windows.push(Window {
+                            near: Default::default(),
                             pin: Ref::Quantity(part.name.clone(), Quantity::V),
                             column: columns.net(resistor.pins[0]),
                             vcc: ground,
@@ -1084,6 +1104,7 @@ impl Ratings {
                     };
                     for min in rated.supply_mins {
                         supplies.push(SupplyWatch {
+                            near: Default::default(),
                             pin: pin(min.pin),
                             column: columns.net(min.net),
                             gnd: columns.net(min.gnd),
@@ -1101,6 +1122,7 @@ impl Ratings {
                     }
                     if let Some(max) = rated.supply_max {
                         supply_ceilings.push(SupplyCeiling {
+                            near: Default::default(),
                             pin: pin(max.pin),
                             vs: columns.net(max.net),
                             gnd: columns.net(max.gnd),
@@ -1119,6 +1141,7 @@ impl Ratings {
                         let (_, vcc, gnd) = op.common_mode();
                         let min = min.si.get();
                         supplies.push(SupplyWatch {
+                            near: Default::default(),
                             pin: pin("vcc"),
                             column: columns.net(vcc),
                             gnd: columns.net(gnd),
@@ -1141,6 +1164,7 @@ impl Ratings {
                     if let Some(min) = &sensor.supply_min {
                         let min = min.si.get();
                         supplies.push(SupplyWatch {
+                            near: Default::default(),
                             pin: pin("vs"),
                             column: vs,
                             gnd,
@@ -1158,6 +1182,7 @@ impl Ratings {
                     }
                     if let Some(max) = &sensor.max_supply {
                         windows.push(Window {
+                            near: Default::default(),
                             pin: pin("vs"),
                             column: vs,
                             vcc: gnd,
@@ -1174,6 +1199,7 @@ impl Ratings {
                     if let Some(max) = &sensor.supply_max {
                         let max = max.si.get();
                         supply_ceilings.push(SupplyCeiling {
+                            near: Default::default(),
                             pin: pin("vs"),
                             vs,
                             gnd,
@@ -1473,6 +1499,36 @@ impl Ratings {
             .chain(ceilings)
             .chain(body_diodes)
             .collect()
+    }
+
+    /// Each held reading within the near band of its limit, on its safe side, through the last
+    /// sample of a run.
+    pub(crate) fn near(&self) -> Vec<Near> {
+        let watches = self.watches.iter().filter_map(|watch| {
+            let limit = match watch.kind {
+                RatingKind::Current => Limit::Current,
+                RatingKind::Power => Limit::Power,
+            };
+            watch.near.near(limit, &watch.quantity)
+        });
+        // A pin's floors and ceilings, which split a window whose near bands overlap.
+        let mut limits: Vec<(Limit, &Ref, &Approach)> = Vec::new();
+        for window in &self.windows {
+            let high = if window.operating {
+                Limit::OperatingHigh
+            } else {
+                Limit::VoltageHigh
+            };
+            limits.push((Limit::VoltageLow, &window.pin, &window.near.low));
+            limits.push((high, &window.pin, &window.near.high));
+        }
+        for supply in &self.supplies {
+            limits.push((Limit::SupplyMin, &supply.pin, &supply.near));
+        }
+        for ceiling in &self.supply_ceilings {
+            limits.push((Limit::OperatingHigh, &ceiling.pin, &ceiling.near));
+        }
+        watches.chain(crate::near::split(&limits)).collect()
     }
 
     /// Each sustained rating with no peak limit over now, through the last sample: that sample
@@ -1857,6 +1913,10 @@ impl Rated for Watch {
             over,
             sample_over,
         } = self.read(step, row);
+        if step.timing == Timing::Run {
+            self.near
+                .sample(step.at, sample, self.limit, self.limit - sample, self.limit);
+        }
         let back = step.back().is_some();
         // A sustained rating's reading is its filter's, whose closed form says when it crossed.
         let change = match &self.heat {
@@ -1955,6 +2015,24 @@ impl Rated for Window {
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
         let was = self.over;
         let reading = self.read(row);
+        if step.timing == Timing::Run {
+            // A floor and a ceiling over the supply take the share of the rail margin, and a
+            // fixed ceiling the share of itself.
+            if let (Some(low), Some(margin)) = (reading.low, self.below) {
+                self.near
+                    .low
+                    .sample(step.at, reading.v, low, reading.v - low, margin);
+            }
+            if let (Some(high), Some(ceiling)) = (reading.high, self.above) {
+                let scale = match ceiling {
+                    Ceiling::OverSupply(margin) => margin,
+                    Ceiling::Fixed(volts) => volts,
+                };
+                self.near
+                    .high
+                    .sample(step.at, reading.v, high, high - reading.v, scale);
+            }
+        }
         let over = reading.over();
         let change = if was == over {
             None
@@ -2036,6 +2114,14 @@ impl Rated for SupplyWatch {
 
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
         let (v, band) = self.read(row);
+        if step.timing == Timing::Run {
+            if band == SupplyBand::On {
+                self.near
+                    .sample(step.at, v, self.min, v - self.min, self.min);
+            } else {
+                self.near.break_span();
+            }
+        }
         match band {
             SupplyBand::Low => {
                 if let Some(ep) = &mut self.episode {
@@ -2387,6 +2473,10 @@ impl Rated for SupplyCeiling {
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
         let was = self.over;
         let (v, over) = self.read(row);
+        if step.timing == Timing::Run {
+            self.near
+                .sample(step.at, v, self.max, self.max - v, self.max);
+        }
         let change = if was == over {
             None
         } else {
@@ -2635,6 +2725,7 @@ impl Watch {
         characterized: bool,
     ) -> Watch {
         Watch {
+            near: Default::default(),
             kind,
             quantity,
             read,
@@ -4681,6 +4772,7 @@ mod tests {
     /// `samples` of one supply pin, already in the low band: the warning's `peak_ps` and `voltage`.
     fn supply_reading(samples: &[(u64, f64)]) -> (u64, f64) {
         let mut watch = SupplyWatch {
+            near: Default::default(),
             pin: "#u1.pin.VCC".parse().unwrap(),
             column: 0,
             gnd: 1,

@@ -4,7 +4,7 @@
 // they join VSS on 8. 19 and 20 are D1 and D2, which I2C joins as SDA. The model is the engine's
 // ssd1306 on I2C.
 {
-  "format": 14, "part": "ssd1306-oled-128x64", "version": "0.1.4", "title": "OLED panel, 0.96 inch 128 x 64, SSD1306", "license": "MIT OR Apache-2.0",
+  "format": 14, "part": "ssd1306-oled-128x64", "version": "0.1.5", "title": "OLED panel, 0.96 inch 128 x 64, SSD1306", "license": "MIT OR Apache-2.0",
   "summary": "0.96 inch 128 x 64 white OLED panel with an SSD1306 controller on the glass and a 30-pin FPC, wired for I2C at address 0x3C.",
   "tags": ["oled", "display", "screen", "ssd1306", "128x64", "i2c"],
   "docs": {
@@ -25,8 +25,8 @@
     "low_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "an open drain pulls SDA to VSS through its resistance alone" } } },
     "low_resistance": { "value": 133.33333333333334, "unit": "ohm", "source": { "estimate": { "note": "UM10204 Rev. 7.0 Table 9, VOL1 0.4 V at 3 mA for a Fast-mode device, so 0.4 V / 3 mA. SSD1306 Table 12-1 gives VOL only at 100 uA" } } },
     "input_threshold": {
-      "low": { "value": 0.2, "unit": "1", "source": { "datasheet": { "doc": "Solomon Systech SSD1306 Rev 1.1", "at": "Table 12-1, VIL 0.2 VDD maximum", "basis": "max" } } },
-      "high": { "value": 0.8, "unit": "1", "source": { "datasheet": { "doc": "Solomon Systech SSD1306 Rev 1.1", "at": "Table 12-1, VIH 0.8 VDD minimum", "basis": "min" } } },
+      "low": { "value": 0.2, "unit": "1", "source": { "datasheet": { "doc": "Solomon Systech SSD1306 Rev 1.1", "at": "Table 12-1, VIL 0.2 VDD maximum", "basis": "max" } }, "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.2 of the supply and high of 0.8 of the supply, rising and falling alike." } } } },
+      "high": { "value": 0.8, "unit": "1", "source": { "datasheet": { "doc": "Solomon Systech SSD1306 Rev 1.1", "at": "Table 12-1, VIH 0.8 VDD minimum", "basis": "min" } }, "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.2 of the supply and high of 0.8 of the supply, rising and falling alike." } } } },
     },
     // The panel's logic and charge pump draw together from VDD, as the modules tie VBAT to VDD.
     "draw": {
@@ -39,7 +39,7 @@
     "ratings": {
       "rail_margin": { "value": 0.3, "unit": "V", "source": { "datasheet": { "doc": "Solomon Systech SSD1306 Rev 1.1", "at": "Table 11-1, Maximum Ratings (Voltage Referenced to VSS), p. 47: Vin Input voltage VSS - 0.3 to VDD + 0.3 V, and VDD min -0.3 V", "basis": "absolute_max" } } },
       "supply_voltage": { "value": 4.0, "unit": "V", "source": { "datasheet": { "doc": "Solomon Systech SSD1306 Rev 1.1", "at": "Table 11-1, Maximum Ratings (Voltage Referenced to VSS), p. 47: VDD Supply Voltage -0.3 to +4 V (also Univision UG-2864HSWEG01 section 2, p. 7)", "basis": "absolute_max" } } },
-      "supply_min": { "value": 1.65, "unit": "V", "source": { "datasheet": { "doc": "Solomon Systech SSD1306 Rev 1.1", "at": "Table 12-1, DC Characteristics, p. 48: VDD Supply Voltage 1.65 V minimum (also Univision UG-2864HSWEG01 section 3.2)", "basis": "min" } } },
+      "supply_min": { "value": 1.65, "unit": "V", "source": { "datasheet": { "doc": "Solomon Systech SSD1306 Rev 1.1", "at": "Table 12-1, DC Characteristics, p. 48: VDD Supply Voltage 1.65 V minimum (also Univision UG-2864HSWEG01 section 3.2)", "basis": "min" } }, "typical": { "value": 1.65, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } } },
     },
     "pins": { "VDD": "VDD", "VSS": "VSS", "SCL": "SCL", "SDA": "SDA", "RES": "RES" },
   },

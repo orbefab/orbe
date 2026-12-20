@@ -29,7 +29,7 @@ use crate::netlist::json::threshold::{WireThreshold, resolve_threshold};
 use crate::netlist::json::{PinMap, WireValue, resolve_limit, resolve_pins, resolve_value};
 use crate::netlist::{NetId, PartId, TemperatureRange, Threshold, Value};
 use crate::ratings::{Ceiling, PinRatings, PinWindow, SupplyMin};
-use crate::watch::{Signal, Watch};
+use crate::watch::{Guaranteed, Signal, Watch};
 
 const VDD: usize = 0;
 const VDDIO: usize = 1;
@@ -78,9 +78,12 @@ pub(crate) fn chip(part: PartId, dev: &Bmp280, variant: Variant) -> Chip {
         offset: 0.0,
     };
     let watch = |pin: usize| Watch {
-        rise: against(pin, dev.input_threshold.high.si.get()),
-        fall: against(pin, dev.input_threshold.low.si.get()),
+        rise: against(pin, dev.input_threshold.rise()),
+        fall: against(pin, dev.input_threshold.fall()),
         gate: None,
+        guaranteed: Guaranteed::of(&dev.input_threshold, pins[pin], |low, high| {
+            (against(pin, high), against(pin, low))
+        }),
     };
     let mut signals = [
         (Bmp280::PINS[SCK], model::WATCH_SCK),
@@ -188,6 +191,17 @@ pub struct Bmp280Ratings {
     pub io_supply_min: Option<Value>,
     /// Table 2's operational temperature range the world's temperature is checked against.
     pub temperature: Option<TemperatureRange>,
+}
+
+/// Each logic input the band check reads: the pins the chip reads against `input_threshold`.
+pub(crate) fn input_bands(dev: &Bmp280) -> Vec<crate::inputs::Band> {
+    crate::inputs::Band::of(
+        [CSB, SDI, SCK, SDO].map(|pin| (Bmp280::PINS[pin], dev.pins[pin])),
+        dev.pins[VDDIO],
+        dev.pins[GND],
+        &dev.input_threshold,
+        false,
+    )
 }
 
 /// The part's Table 3 windows and Table 2 supply minimums. `VDD` and `VDDIO` use

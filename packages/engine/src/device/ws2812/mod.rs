@@ -20,7 +20,7 @@ use crate::netlist::json::{
 use crate::netlist::{IntValue, NetId, PartId, Threshold, Value};
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage_at};
 use crate::ratings::{Ceiling, PinRatings, PinWindow, SupplyMin};
-use crate::watch::{Signal, Watch};
+use crate::watch::{Guaranteed, Signal, Watch};
 
 pub(crate) mod model;
 
@@ -84,9 +84,12 @@ pub(crate) fn chip(part: PartId, chain: &Ws2812) -> Chip {
     let delay = chain.dout.as_ref().map_or(0, |dout| dout.delay.value);
     let dout = chain.dout.as_ref().map(|_| pins[DOUT]);
     let mut watches = vec![Watch {
-        rise: against(threshold.high.si.get()),
-        fall: against(threshold.low.si.get()),
+        rise: against(threshold.rise()),
+        fall: against(threshold.fall()),
         gate: None,
+        guaranteed: Guaranteed::of(threshold, pins[DIN], |low, high| {
+            (against(high), against(low))
+        }),
     }];
     if let Some(min_supply) = &chain.min_supply {
         let min = min_supply.si.get();
@@ -100,6 +103,7 @@ pub(crate) fn chip(part: PartId, chain: &Ws2812) -> Chip {
             rise: supply(min),
             fall: supply(release),
             gate: None,
+            guaranteed: None,
         });
     }
     Chip {
@@ -122,8 +126,9 @@ pub(crate) fn chip(part: PartId, chain: &Ws2812) -> Chip {
             levels: Some(InputLevels {
                 vcc: pins[VCC],
                 gnd: pins[GND],
-                low: threshold.low.si.get(),
-                high: threshold.high.si.get(),
+                low: threshold.fall(),
+                high: threshold.rise(),
+                band: threshold.guaranteed(),
                 rail_margin: chain
                     .ratings
                     .as_ref()
@@ -208,6 +213,17 @@ fn sized<const N: usize>(
         port = port.with_supply(model::WATCH_SUPPLY);
     }
     Box::new(Native::new(device, port, outputs))
+}
+
+/// Each logic input the band check reads: the pins the chip reads against `input_threshold`.
+pub(crate) fn input_bands(dev: &Ws2812) -> Vec<crate::inputs::Band> {
+    crate::inputs::Band::of(
+        [DIN].map(|pin| (Ws2812::PINS[pin], dev.pins[pin])),
+        dev.pins[VCC],
+        dev.pins[GND],
+        &dev.input_threshold,
+        false,
+    )
 }
 
 /// The part's voltage ratings on `VCC` and `DIN`, `None` when it has no `ratings` object.

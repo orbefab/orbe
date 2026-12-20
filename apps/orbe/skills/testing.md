@@ -24,7 +24,6 @@ A test is `tests/<name>.test`. Each line is a live command without `orbe`. `#` s
 - `@lcd.display.screen shows tests/hello.rgb565` compares each glass pixel with that file, two bytes a pixel in RGB565 with the high byte first, rows top to bottom, and no bytes for a pixel off a round glass. `orbe get @lcd --out tests/hello.rgb565` saves it.
 - `@lcd.text contains "Hello"`, `@lcd.text line 0 "Hello"`, `@lcd.text blank`, or `@lcd.backlight lit`. `orbe get @lcd` prints the visible lines.
 - `@matrix lit`, `@matrix off` or `@matrix shows tests/matrix.screen` on an LED matrix. `orbe get @matrix` prints its bitmap.
-- `orbe get` of a screen prints a summary. `--out <file>.png` writes a picture to look at, and `--art` prints the rows as text.
 - `@led1.i > 5mA`, `@nano.D2 < 1V`, `@bz.hz > 400Hz`, `@servo.angle > 60deg` or `@motor.rpm > 3000rpm`, with `<`, `<=`, `>` or `>=`. In a shell, `orbe expect @led1.i '>' 5mA`. A test line takes the same quoting.
 - `serial contains "text"`, the serial kept since `open`, the last 64 KiB. `snapshot` shows the last 10 lines. `serial not contains "text"` holds while it never came.
 - `@board.wifi connected`, `network contains "sntp board"`, `network not contains "text"` and the other Wi-Fi conditions. Load `orbe skills get wifi`.
@@ -35,7 +34,7 @@ A test is `tests/<name>.test`. Each line is a live command without `orbe`. `#` s
 `orbe test` judges each warning a test saw by its group.
 
 - A build problem, such as a floating input, a protocol error or a part past its rating, fails the test unless the scene accepts it or the test expects it.
-- A margin warning passes, to check on the bench.
+- A margin warning passes. The part runs as a typical one, and the warning prints the fix, the odds and the first sign of trouble.
 - An orbe limit, something orbe does not run, passes as not fully checked. A run one ends prints `STOPPED (orbe cannot run this)` and exits 1.
 - A solver error ends the run and fails it.
 
@@ -44,6 +43,8 @@ A test that provokes a warning on purpose asks for it with `expect warning <code
 A choice the maker made is accepted on the scene's part, as `"accept": [{ "warning": "rating.voltage", "pin": "VCC", "why": "<the maker's reason>", "up_to": "5.25V" }]`. `pin` is what the warning prints after the part's name, such as `D13` or `red.i`. It never covers a pin the scene wires to it. A reading past `up_to` is a problem again. An accepted warning prints marked `accepted` and passes `expect no diagnostics`.
 
 `orbe test` ends with one verdict per scene. `clean` means no failed test, problem, scene accept, expected or margin warning, orbe limit or edited catalog part. A board's own accept, which its card shows, stays clean. An `exercise` line names the inputs no test drove and the parts no `expect` read. The last line names the orbe version and hashes of the scene, parts and firmware. `orbe sheet` opens with the last verdict. `orbe check` and `orbe close` print a one-line count.
+
+A reading held within 10% of a limit of a part you place, or a board part you feed, prints `near` in `step` and the verdict and stays clean. So does a passing `expect` within 10% of its threshold, unless another makes a range with it. `orbe sheet` lists each and each margin warning with its fix.
 
 ## Time
 
@@ -125,7 +126,7 @@ orbe expect @led1 lit
 | --- | --- |
 | `ended` | The session reached its 2-hour stop. Reads still work. Run `orbe open` to start again. |
 | `past_stop` | A `step` or an input would end past the stop. The hint names the time left. |
-| `step_timeout` | A `step` ran 30 s of wall time and stayed paused where it got. Run the `orbe step` in the hint. In `orbe test` the limit is 120 s, and that test prints `TIMEOUT`, counted apart from the failures. `--step-timeout` raises the limit. A step whose last 1 ms slice never finishes ends 2 s past the limit, and the error calls it stuck, an orbe bug. When the machine starved it of processor time, the error says orbe cannot tell stuck from slow, so run the test again on a quieter machine. |
+| `step_timeout` | A `step` ran 30 s of wall time and stayed paused where it got. Run the `orbe step` in the hint. In `orbe test` the limit is 120 s, and that test prints `TIMEOUT`, counted apart from the failures. `--step-timeout` raises the limit. |
 | `cancelled` | Ctrl-C, or `orbe close`, stopped a `step`. Step again, or `orbe open` after a close. |
 | `faulted` | The engine stopped the session. Fix what the message names and run `orbe open`. |
 | `stopped` | The run reached something orbe does not run, such as an instruction or a setting. The build may be right. Say what orbe could not check. |

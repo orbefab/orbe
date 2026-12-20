@@ -94,3 +94,67 @@ fn a_delay_of_zero_is_rejected() {
     let text = format!("{:?}", netlist::parse(json.as_bytes()).unwrap_err());
     assert!(text.contains("delay"), "{text}");
 }
+
+/// `part()` with typical switch points `fall` on `low` and `rise` on `high`, `None` leaving one
+/// out.
+fn with_typical(fall: Option<f64>, rise: Option<f64>) -> String {
+    let typical = |v: Option<f64>| {
+        v.map(|v| format!(r#", "typical": {{ "value": {v}, "unit": "V" }}"#))
+            .unwrap_or_default()
+    };
+    part()
+        .replace(
+            r#""low": { "value": 0.8, "unit": "V" }"#,
+            &format!(r#""low": {{ "value": 0.8, "unit": "V"{} }}"#, typical(fall)),
+        )
+        .replace(
+            r#""high": { "value": 2.0, "unit": "V" }"#,
+            &format!(
+                r#""high": {{ "value": 2.0, "unit": "V"{} }}"#,
+                typical(rise)
+            ),
+        )
+}
+
+#[test]
+fn a_typical_switch_point_pair_switches_there_and_keeps_the_guaranteed_band() {
+    let netlist = netlist::parse(with_typical(Some(1.3), Some(1.5)).as_bytes()).unwrap();
+    let (_, parsed) = netlist.parts().next().unwrap();
+    let Model::Chip(Chip::Ahct125(dev)) = &parsed.model else {
+        panic!("{:?}", parsed.model);
+    };
+    let threshold = &dev.input_threshold;
+    assert_eq!(threshold.fall(), 1.3);
+    assert_eq!(threshold.rise(), 1.5);
+    assert_eq!(threshold.low.si.get(), 0.8);
+    assert_eq!(threshold.high.si.get(), 2.0);
+
+    let netlist = netlist::parse(part().as_bytes()).unwrap();
+    let (_, parsed) = netlist.parts().next().unwrap();
+    let Model::Chip(Chip::Ahct125(dev)) = &parsed.model else {
+        panic!("{:?}", parsed.model);
+    };
+    assert!(dev.input_threshold.typical.is_none());
+    assert_eq!(dev.input_threshold.fall(), 0.8);
+    assert_eq!(dev.input_threshold.rise(), 2.0);
+}
+
+#[test]
+fn a_typical_switch_point_alone_outside_the_band_or_crossed_is_rejected() {
+    for (fall, rise, field) in [
+        (Some(1.4), None, "input_threshold.low.typical"),
+        (None, Some(1.4), "input_threshold.high.typical"),
+        (Some(0.5), Some(1.4), "input_threshold.low.typical"),
+        (Some(1.4), Some(2.5), "input_threshold.high.typical"),
+        (Some(1.6), Some(1.4), "input_threshold.high.typical"),
+    ] {
+        let text = format!(
+            "{:?}",
+            netlist::parse(with_typical(fall, rise).as_bytes()).unwrap_err()
+        );
+        assert!(
+            text.contains(field) && text.contains("Typical"),
+            "{fall:?} {rise:?}: {text}"
+        );
+    }
+}

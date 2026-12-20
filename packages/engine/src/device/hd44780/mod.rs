@@ -32,7 +32,7 @@ use crate::netlist::json::{
 use crate::netlist::{NetId, PartId, Threshold, Value};
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage_at};
 use crate::ratings::{PinRatings, rail_margin_pins};
-use crate::watch::{Signal, Watch};
+use crate::watch::{Guaranteed, Signal, Watch};
 
 pub use glass::{backlight_on, glass, text_visible, visible_lines};
 pub use model::controller::{HEIGHT, WIDTH};
@@ -111,9 +111,12 @@ pub(crate) fn chip(part: PartId, dev: &Hd44780) -> Chip {
         offset: 0.0,
     };
     let watch = |pin: usize| Watch {
-        rise: against(pin, dev.input_threshold.high.si.get()),
-        fall: against(pin, dev.input_threshold.low.si.get()),
+        rise: against(pin, dev.input_threshold.rise()),
+        fall: against(pin, dev.input_threshold.fall()),
         gate: None,
+        guaranteed: Guaranteed::of(&dev.input_threshold, pins[pin], |low, high| {
+            (against(pin, high), against(pin, low))
+        }),
     };
     let across = |plus: usize, minus: usize, volts: f64| {
         Watch::comparator(Signal {
@@ -133,6 +136,7 @@ pub(crate) fn chip(part: PartId, dev: &Hd44780) -> Chip {
         rise: powered(model::MIN_VDD_V),
         fall: powered(model::RELEASE_VDD_V),
         gate: None,
+        guaranteed: None,
     });
     watches.push(across(VDD, VSS, VDD_FAST_V));
     watches.push(across(VDD, V0, dev.lcd_voltage.si.get()));
@@ -172,6 +176,17 @@ fn device(draw: &LcdDraw) -> model::Hd44780 {
         ("holds_above_mv", whole(&draw.holds_above, 1e3)),
     ];
     model::Hd44780::new(&Fields::new(&fields)).expect("parse bounds the draw")
+}
+
+/// Each logic input the band check reads: the pins the chip reads against `input_threshold`.
+pub(crate) fn input_bands(dev: &Hd44780) -> Vec<crate::inputs::Band> {
+    crate::inputs::Band::of(
+        BUS_PINS.map(|pin| (Hd44780::PINS[pin], dev.pins[pin])),
+        dev.pins[VDD],
+        dev.pins[VSS],
+        &dev.input_threshold,
+        false,
+    )
 }
 
 /// The part's voltage ratings on `VDD` and its logic pins, `None` when it has no `ratings`

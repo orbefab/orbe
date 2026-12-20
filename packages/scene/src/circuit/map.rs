@@ -60,6 +60,8 @@ pub struct MapPart {
     pub readings: BTreeMap<String, Reading>,
     /// Hole pin names, when this part is a board other parts plug into.
     pub holes: Vec<String>,
+    /// What a maker does about each margin warning this part gives, from its file's `margin`.
+    pub margin: Vec<crate::model::Margin>,
     /// Each param its part file declares, by name. A part with children hands its own params
     /// to them, so it lists none.
     pub params: BTreeMap<String, MapParam>,
@@ -134,6 +136,7 @@ impl Circuit<'_> {
             if let Some(file) = self.part(inst) {
                 part.ty.clone_from(&file.label);
                 part.readings = self.readings(file.file);
+                part.margin.clone_from(&file.margin);
                 if let Some(board) = &file.holes {
                     part.holes = board.strips.iter().flatten().cloned().collect();
                 }

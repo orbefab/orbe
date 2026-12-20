@@ -26,7 +26,7 @@ use crate::netlist::json::ParseCtx;
 use crate::netlist::json::threshold::{WireThreshold, resolve_threshold};
 use crate::netlist::json::{PinMap, WireValue, resolve_limit, resolve_pins, resolve_value};
 use crate::ratings::{PinRatings, SupplyMin};
-use crate::watch::{Signal, Watch};
+use crate::watch::{Guaranteed, Signal, Watch};
 
 const VCC: usize = 0;
 const GND: usize = 1;
@@ -93,9 +93,12 @@ pub(crate) fn chip(part: PartId, dev: &Cst816) -> Chip {
         offset: 0.0,
     };
     let watch = |pin: usize| Watch {
-        rise: against(pin, dev.input_threshold.high.si.get()),
-        fall: against(pin, dev.input_threshold.low.si.get()),
+        rise: against(pin, dev.input_threshold.rise()),
+        fall: against(pin, dev.input_threshold.fall()),
         gate: None,
+        guaranteed: Guaranteed::of(&dev.input_threshold, pins[pin], |low, high| {
+            (against(pin, high), against(pin, low))
+        }),
     };
     let mut signals = [
         (Cst816::PINS[SCL], model::WATCH_SCL),
@@ -122,6 +125,17 @@ pub(crate) fn chip(part: PartId, dev: &Cst816) -> Chip {
             model::OUTPUTS,
         ))),
     }
+}
+
+/// Each logic input the band check reads: the pins the chip reads against `input_threshold`.
+pub(crate) fn input_bands(dev: &Cst816) -> Vec<crate::inputs::Band> {
+    crate::inputs::Band::of(
+        [SCL, SDA, INT_PIN, RST].map(|pin| (Cst816::PINS[pin], dev.pins[pin])),
+        dev.pins[VCC],
+        dev.pins[GND],
+        &dev.input_threshold,
+        false,
+    )
 }
 
 /// The part's minimum operating supply voltage on `VCC` over `GND`, `None` when unrated.

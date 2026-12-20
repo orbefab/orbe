@@ -168,14 +168,26 @@ fn published_devkitc() -> Vec<u8> {
     .unwrap()
 }
 
-/// The repo's parts with the published DevKitC-1 card in place of its own.
+/// The `"uses": { ... }` of a part file's text.
+fn uses_of(text: &str) -> &str {
+    let start = text.find("\"uses\"").expect("the card has `uses`");
+    let end = start + text[start..].find('}').expect("`uses` closes");
+    &text[start..=end]
+}
+
+/// The repo's parts with the published DevKitC-1 card in place of its own. Its `uses` names
+/// the repo's versions, since a child raised since then is not in the repo at its old version.
 fn catalog_with_published_devkitc() -> Vec<(String, Vec<u8>)> {
     let mut parts = catalog(&repo());
     let card = parts
         .iter_mut()
         .find(|(path, _)| path == "esp32s3-devkitc-1/part.jsonc")
         .expect("the repo has the DevKitC-1");
-    card.1 = published_devkitc();
+    let now = String::from_utf8(card.1.clone()).unwrap();
+    let published = String::from_utf8(published_devkitc()).unwrap();
+    card.1 = published
+        .replacen(uses_of(&published), uses_of(&now), 1)
+        .into_bytes();
     parts
 }
 

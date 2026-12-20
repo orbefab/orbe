@@ -15,8 +15,9 @@ use serde_json::{Value, json};
 
 use crate::project_file;
 
-/// The shape of a test record. A record of another shape reads as none.
-const FORMAT: u64 = 1;
+/// The shape of a test record. A record of another shape reads as none. Format 2 added `bench`
+/// and `near`, which `orbe sheet` lists.
+const FORMAT: u64 = 2;
 
 /// One scene's verdict, as lines to print and the record to keep.
 pub(crate) struct Verdict {
@@ -273,12 +274,14 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
     for (report, seen) in &mine {
         for d in &seen.warnings {
             let kind = judge::kind(d);
-            let key = (
-                kind,
-                d.code.clone(),
-                d.json["refs"].to_string(),
-                d.source.as_str(),
-            );
+            // A margin warning is about the scene pin, so chips that share one, such as the
+            // LOAD pins of a chain on its CS, give one line.
+            let source = if d.group() == Some(orbe_session::Group::Margin) {
+                ""
+            } else {
+                d.source.as_str()
+            };
+            let key = (kind, d.code.clone(), d.json["refs"].to_string(), source);
             if !keys.contains(&key) {
                 keys.push(key);
                 filed.push(Filed {
@@ -418,6 +421,22 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
     for f in filed.iter().filter(|f| f.kind == Kind::Bench) {
         lines.push(format!("  bench        {}", warning_line(f)));
     }
+    // A reading near a limit stays clean. One inside a board, which no scene pin reaches,
+    // stays off the bench list.
+    let mut near: Vec<&orbe_session::NearRead> = Vec::new();
+    for (_, seen) in &mine {
+        for read in seen.near.iter().filter(|read| !read.inside()) {
+            if !near.iter().any(|n| n.same(read)) {
+                near.push(read);
+            }
+        }
+    }
+    for read in &near {
+        lines.push(format!(
+            "  {}",
+            read.text().replacen("near ", "near         ", 1)
+        ));
+    }
     for f in filed.iter().filter(|f| f.kind == Kind::NotChecked) {
         lines.push(format!("  not checked  {}", warning_line(f)));
     }
@@ -458,6 +477,23 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
         "tests": tests.iter().map(|(name, _)| name).collect::<Vec<_>>(),
         "clean": clean,
         "lines": lines,
+        // Every margin warning, a test's expected one too, since the real part may differ.
+        "bench": filed
+            .iter()
+            .filter(|f| {
+                f.kind == Kind::Bench
+                    || (f.kind == Kind::Expected
+                        && f.diagnostic.group() == Some(orbe_session::Group::Margin))
+            })
+            .map(|f| json!({
+                "code": f.diagnostic.code,
+                "message": f.diagnostic.message(),
+                "refs": f.diagnostic.json["refs"],
+                "margin": f.diagnostic.margin(),
+                "test": f.file,
+            }))
+            .collect::<Vec<_>>(),
+        "near": near.iter().map(|read| read.json.clone()).collect::<Vec<_>>(),
     });
     let verdict = Verdict { lines, record };
     if !root.as_os_str().is_empty() {
@@ -483,10 +519,36 @@ fn write_record(root: &Path, path: &Path, record: &Value) -> std::io::Result<()>
 /// What `orbe sheet` opens with: the last verdict on `scene` and the run it came from, or why
 /// there is none to show.
 pub(crate) fn last(scene: &Path) -> Vec<String> {
+    let (record, names) = match fresh(scene) {
+        Ok(found) => found,
+        Err(why) => return vec![why],
+    };
+    let mut lines: Vec<String> = record["lines"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect();
+    lines.insert(
+        1,
+        format!("  from the last `orbe test` run, of {}", names.join(", ")),
+    );
+    lines
+}
+
+/// The last test record on `scene` while it is still fresh, `None` otherwise.
+pub(crate) fn last_record(scene: &Path) -> Option<Value> {
+    fresh(scene).ok().map(|(record, _)| record)
+}
+
+/// The last test record on `scene` with the tests it ran, or what to say instead: no project,
+/// no record, or a stale one.
+fn fresh(scene: &Path) -> Result<(Value, Vec<String>), String> {
     let Some((root, _, _)) = project(scene, &BTreeSet::new()) else {
-        return vec![
+        return Err(
             "No test record, since the scene is in no project with `orbe.jsonc`. Run `orbe test` for its verdict.".to_string(),
-        ];
+        );
     };
     let path = record_path(&root, scene);
     let record: Option<Value> = fs::read(&path)
@@ -494,7 +556,7 @@ pub(crate) fn last(scene: &Path) -> Vec<String> {
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .filter(|record: &Value| record["format"] == FORMAT);
     let Some(record) = record else {
-        return vec!["No test record yet. Run `orbe test` for the build verdict.".to_string()];
+        return Err("No test record yet. Run `orbe test` for the build verdict.".to_string());
     };
     let tests: Vec<(String, PathBuf)> = record["tests"]
         .as_array()
@@ -505,21 +567,10 @@ pub(crate) fn last(scene: &Path) -> Vec<String> {
         .collect();
     let now = judged(scene, &tests).map(|judged| judged.key());
     if now.is_none() || record["key"].as_str() != now.as_deref() {
-        return vec![
+        return Err(
             "The last test record is stale, since the scene, its parts, its firmware, its tests or orbe changed after it. Run `orbe test` for the build verdict.".to_string(),
-        ];
+        );
     }
-    let mut lines: Vec<String> = record["lines"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::to_string)
-        .collect();
-    let names: Vec<&str> = tests.iter().map(|(name, _)| name.as_str()).collect();
-    lines.insert(
-        1,
-        format!("  from the last `orbe test` run, of {}", names.join(", ")),
-    );
-    lines
+    let names = tests.into_iter().map(|(name, _)| name).collect();
+    Ok((record, names))
 }

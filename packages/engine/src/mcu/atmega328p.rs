@@ -139,6 +139,7 @@ pub(crate) fn chip(part: PartId, mcu: &Atmega328p) -> Chip {
             rise: supply(above),
             fall: supply(below),
             gate: None,
+            guaranteed: None,
         });
     }
     // The power-on reset's comparator, `VCC` against `VPOT` (Table 29-11). It has no signal:
@@ -147,6 +148,7 @@ pub(crate) fn chip(part: PartId, mcu: &Atmega328p) -> Chip {
         rise: supply(vpot_above),
         fall: supply(vpot_below),
         gate: None,
+        guaranteed: None,
     });
     signals.sort_unstable();
 

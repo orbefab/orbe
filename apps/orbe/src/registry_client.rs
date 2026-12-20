@@ -863,6 +863,7 @@ fn part_card(
             let breadboard = breadboard(client, catalog, &card)?;
             let facts = part_reads(client, catalog, &card.name)?;
             card.values = facts.values.clone();
+            card.margin = facts.margin.clone();
             let read = facts
                 .reads
                 .as_ref()
@@ -1016,6 +1017,8 @@ struct PartFacts {
     reads: Option<orbe_session::Reads>,
     /// The part's own engine values, from its `part.jsonc`.
     values: Vec<orbe_scene::CardValue>,
+    /// The part's own `margin` entries, from its `part.jsonc`.
+    margin: Vec<orbe_scene::Margin>,
     /// One entry per direct dependency that states a rating with a number. A part id used
     /// many times is one entry. A rating with no number is left off, and so is a child that
     /// then has none. `orbe part` on that child still prints an unrated line.
@@ -1110,6 +1113,7 @@ fn facts_from(
         return Ok(PartFacts {
             reads: None,
             values: Vec::new(),
+            margin: Vec::new(),
             child_ratings: Vec::new(),
             child_notes: Vec::new(),
         });
@@ -1143,6 +1147,7 @@ fn facts_from(
     Ok(PartFacts {
         reads: Some(reads),
         values: card.values.clone(),
+        margin: card.margin.clone(),
         child_ratings,
         child_notes,
     })
@@ -1937,6 +1942,7 @@ fn card_of(part: orbe_registry::PartItem) -> Result<Card, Fail> {
         pins,
         params,
         values: Vec::new(),
+        margin: Vec::new(),
         ratings,
         not_simulated,
         docs,
@@ -3692,6 +3698,7 @@ mod tests {
             let facts = super::PartFacts {
                 reads: None,
                 values: Vec::new(),
+                margin: Vec::new(),
                 child_ratings: Vec::new(),
                 child_notes: Vec::new(),
             };

@@ -43,7 +43,7 @@ use std::borrow::Cow;
 use orbe_model::{Miso, Time};
 
 use crate::active::{Floor, InputLevels, Output, Takes};
-use crate::diagnostic::{Diagnostic, LinkKind, LinkLevel, LinkLevels, LinkLimit};
+use crate::diagnostic::{Diagnostic, InputLevel, LinkKind, LinkLevel, LinkLevels, LinkLimit};
 use crate::link::{Record, RecordKind};
 use crate::mna::Solution;
 use crate::name::{Name, Ref};
@@ -675,6 +675,33 @@ impl Routing {
                         .filter(|&margin| sent.low && low < -margin)
                         .map(|margin| (LinkLevel::Low, low, LinkLimit::Min, -margin)),
                 ];
+                // A level the typical part reads but the sheet does not guarantee is a margin
+                // case: the record lands, and the pin warns once.
+                if let Some((vil, vih)) = input.band {
+                    let held = [
+                        (reads_high && seen_high > input.high * span && seen_high < vih * span)
+                            .then_some(seen_high),
+                        (reads_low && seen_low <= input.low * span && seen_low > vil * span)
+                            .then_some(seen_low),
+                    ];
+                    if let Some(volts) = held.into_iter().flatten().next() {
+                        let level = if volts > input.high * span {
+                            LinkLevel::High
+                        } else {
+                            LinkLevel::Low
+                        };
+                        let diagnostic = Diagnostic::ChipInputLevel(Box::new(InputLevel {
+                            pin: pin_ref(netlist, part, pin),
+                            at: sent.at,
+                            volts,
+                            low: vil * span,
+                            high: vih * span,
+                            fall: input.low * span,
+                            rise: input.high * span,
+                        }));
+                        checked.levels.push((net, level, diagnostic));
+                    }
+                }
                 for (level, volts, limit, limit_volts) in breaks.into_iter().flatten() {
                     if matches!(limit, LinkLimit::Vih | LinkLimit::Vil) {
                         refuse(checked, part);

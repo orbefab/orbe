@@ -31,6 +31,7 @@ fn held_then(mut held: Stepped, data: Data) -> Data {
     keep_edges(&mut held, own.edges, own.edges_more);
     add_counts(&mut held.edge_counts, &own.edge_counts);
     held.leds = own.leds;
+    held.near.append(&mut own.near);
     held.met = own.met;
     held.check = own.check;
     Data::Stepped(held)
@@ -282,6 +283,7 @@ impl Open {
                     passed,
                     expected: condition.to_string(),
                     actual,
+                    near: None,
                 })
             }
         };
@@ -601,6 +603,7 @@ impl Open {
             edge_counts: counts,
             check,
             leds,
+            near: self.unlisted_near(),
         });
         if let Some(error) = fault {
             return Err(failed(error, data));

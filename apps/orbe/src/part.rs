@@ -150,6 +150,24 @@ pub fn text(
     } else {
         lines.push("  none".into());
     }
+    if !card.margin.is_empty() {
+        lines.push(String::new());
+        lines.push("outside the guarantee".into());
+        for margin in &card.margin {
+            let part = margin
+                .part
+                .as_ref()
+                .map(|part| format!(", adds {part}"))
+                .unwrap_or_default();
+            lines.push(format!(
+                "  {}  {} fix{part}. {}",
+                margin.warning, margin.size, margin.fix
+            ));
+            let odds = margin.odds.as_deref().unwrap_or(orbe_session::NO_ODDS);
+            lines.push(format!("    odds: {}", odds.trim_end_matches('.')));
+            lines.push(format!("    first sign: {}", margin.first_sign));
+        }
+    }
     lines.push(String::new());
     lines.push("not simulated".into());
     push_or_none(

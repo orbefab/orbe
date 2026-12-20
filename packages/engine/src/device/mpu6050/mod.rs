@@ -27,7 +27,7 @@ use crate::netlist::json::waveform::WirePosition;
 use crate::netlist::json::{PinMap, WireValue, resolve_limit, resolve_pins, resolve_value};
 use crate::netlist::{NetId, PartId, Schedule, TemperatureRange, Threshold, Value};
 use crate::ratings::{Ceiling, PinRatings, PinWindow, SupplyMax, SupplyMin};
-use crate::watch::{Signal, Watch};
+use crate::watch::{Guaranteed, Signal, Watch};
 
 const VDD: usize = 0;
 const VLOGIC: usize = 1;
@@ -112,9 +112,12 @@ pub(crate) fn chip(part: PartId, dev: &Mpu6050) -> Chip {
         offset: 0.0,
     };
     let watch = |pin: usize| Watch {
-        rise: against(pin, dev.input_threshold.high.si.get()),
-        fall: against(pin, dev.input_threshold.low.si.get()),
+        rise: against(pin, dev.input_threshold.rise()),
+        fall: against(pin, dev.input_threshold.fall()),
         gate: None,
+        guaranteed: Guaranteed::of(&dev.input_threshold, pins[pin], |low, high| {
+            (against(pin, high), against(pin, low))
+        }),
     };
     let mut signals = [
         (Mpu6050::PINS[SCL], model::WATCH_SCL),
@@ -214,6 +217,17 @@ pub struct Mpu6050Ratings {
     pub supply_max: Option<Value>,
     /// The operating temperature range the world's temperature is checked against.
     pub temperature: Option<TemperatureRange>,
+}
+
+/// Each logic input the band check reads: the pins the chip reads against `input_threshold`.
+pub(crate) fn input_bands(dev: &Mpu6050) -> Vec<crate::inputs::Band> {
+    crate::inputs::Band::of(
+        [SCL, SDA, AD0].map(|pin| (Mpu6050::PINS[pin], dev.pins[pin])),
+        dev.pins[VLOGIC],
+        dev.pins[GND],
+        &dev.input_threshold,
+        false,
+    )
 }
 
 /// `VDD` uses `supply_voltage` over `GND`. `VLOGIC`, `SCL`, `SDA` and `AD0` use `pin_margin`

@@ -725,15 +725,56 @@ pub struct TemperatureRange {
     pub max: Value,
 }
 
-/// Where an input reads high and low, as fractions of `V(VCC) - V(GND_8)` over `GND_8`. A low
-/// input reads high above `high`, and a high one reads low at or below `low`. Each is in
-/// `(0, 1)`, and `low` is at most `high`.
+/// Where an input reads high and low, as fractions of `V(VCC) - V(GND_8)` over `GND_8`, or in
+/// volts over ground on a kind that says so. With no `typical`, a low input reads high above
+/// `high`, and a high one reads low at or below `low`. Each fraction is in `(0, 1)`, and `low` is
+/// at most `high`.
+///
+/// With `typical`, `low` and `high` are the sheet's guaranteed `VIL` and `VIH`, and the input
+/// switches where a typical part does: high above `typical.rise` and low at or below
+/// `typical.fall`. A driven input held between `low` and `high` is outside the guarantee, so
+/// it warns `chip.input_level` and reads as the typical part reads it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Threshold {
-    /// Unit `1`.
+    /// Unit `1`, or `V` on a kind that reads volts.
     pub low: Value,
-    /// Unit `1`.
+    /// Unit `1`, or `V` on a kind that reads volts.
     pub high: Value,
+    pub typical: Option<Typical>,
+}
+
+/// Where a typical part's input switches, inside its guaranteed `VIL` to `VIH`:
+/// `low <= fall <= rise <= high`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Typical {
+    /// Where a high input reads low, at or below.
+    pub fall: Value,
+    /// Where a low input reads high, above.
+    pub rise: Value,
+}
+
+impl Threshold {
+    /// Where a low input reads high: the typical part's rising switch point, or `high`.
+    pub fn rise(&self) -> f64 {
+        self.typical
+            .as_ref()
+            .map_or(self.high.si.get(), |t| t.rise.si.get())
+    }
+
+    /// Where a high input reads low: the typical part's falling switch point, or `low`.
+    pub fn fall(&self) -> f64 {
+        self.typical
+            .as_ref()
+            .map_or(self.low.si.get(), |t| t.fall.si.get())
+    }
+
+    /// The guaranteed `VIL` and `VIH`, when the threshold also gives where a typical part
+    /// switches. A threshold with no typical is its own switch points, with no band to check.
+    pub fn guaranteed(&self) -> Option<(f64, f64)> {
+        self.typical
+            .as_ref()
+            .map(|_| (self.low.si.get(), self.high.si.get()))
+    }
 }
 
 /// Seeded contact bounce after each event. The expansion is `bounce::expand`.

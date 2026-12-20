@@ -4,7 +4,7 @@
 {
   "format": 14,
   "part": "hd44780-1602-i2c",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "title": "Character LCD panel, 16 x 2, HD44780 + PCF8574 I2C",
   "summary": "Blue 16 x 2 character LCD with an HD44780U controller and a PCF8574 I2C interface at address 0x27: the panel inside the lcd1602-i2c module.",
   "tags": ["lcd", "1602", "16x2", "hd44780", "pcf8574", "display", "screen", "i2c"],
@@ -71,11 +71,13 @@
         "value": 0.3,
         "unit": "1",
         "source": { "datasheet": { "doc": "NXP PCF8574", "at": "Table 6, VIL 0.3 VDD maximum", "basis": "max" } },
+        "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.3 of the supply and high of 0.7 of the supply, rising and falling alike." } } },
       },
       "high": {
         "value": 0.7,
         "unit": "1",
         "source": { "datasheet": { "doc": "NXP PCF8574", "at": "Table 6, VIH 0.7 VDD minimum", "basis": "min" } },
+        "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.3 of the supply and high of 0.7 of the supply, rising and falling alike." } } },
       },
     },
     "draw": {
@@ -110,6 +112,7 @@
         "value": 2.7,
         "unit": "V",
         "source": { "datasheet": { "doc": "Hitachi HD44780U (ADE-207-272)", "at": "DC Characteristics, operating voltage VDD 2.7 V minimum (higher than NXP PCF8574 Rev. 5 Table 8 minimum of 2.5 V on shared VCC)", "basis": "min" } },
+        "typical": { "value": 2.7, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } },
       },
     },
     "pins": { "VCC": "VCC", "GND": "GND", "SCL": "SCL", "SDA": "SDA" },

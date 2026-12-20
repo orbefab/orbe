@@ -6,7 +6,7 @@
 {
   "format": 12,
   "part": "st7789-tft",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "TFT panel, 1.3 inch 240 x 240, ST7789",
   "summary": "1.3 inch 240 x 240 IPS TFT panel with an ST7789V on 4-wire SPI. Its glass shows rows 0 to 239 of the 240 x 320 frame memory. BL high lights it.",
   "tags": ["tft", "lcd", "display", "screen", "st7789", "240x240", "spi", "1.3"],
@@ -26,8 +26,8 @@
     "kind": "st7789",
     "pins": { "VCC": "VCC", "GND": "GND", "CS": "CS", "SCLK": "SCLK", "DIN": "DIN", "DC": "DC", "RST": "RST", "BL": "BL" },
     "input_threshold": {
-      "low": { "value": 0.3, "unit": "1", "source": { "datasheet": { "doc": "Sitronix ST7789V v1.6", "at": "section 7.2, DC Characteristics, p. 38: VIL 0.3 VDDI maximum", "basis": "max" } } },
-      "high": { "value": 0.7, "unit": "1", "source": { "datasheet": { "doc": "Sitronix ST7789V v1.6", "at": "section 7.2, DC Characteristics, p. 38: VIH 0.7 VDDI minimum", "basis": "min" } } },
+      "low": { "value": 0.3, "unit": "1", "source": { "datasheet": { "doc": "Sitronix ST7789V v1.6", "at": "section 7.2, DC Characteristics, p. 38: VIL 0.3 VDDI maximum", "basis": "max" } }, "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.3 of the supply and high of 0.7 of the supply, rising and falling alike." } } } },
+      "high": { "value": 0.7, "unit": "1", "source": { "datasheet": { "doc": "Sitronix ST7789V v1.6", "at": "section 7.2, DC Characteristics, p. 38: VIH 0.7 VDDI minimum", "basis": "min" } }, "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.3 of the supply and high of 0.7 of the supply, rising and falling alike." } } } },
     },
     // Adafruit ST7789 1.12.0 (Adafruit_ST7789.cpp, init and setRotation) gives a 240 x 240
     // panel a row start of 320 - 240 and rotation 0 MX and MY, and rotation 2 neither, so both
@@ -38,7 +38,7 @@
     "ratings": {
       "rail_margin": { "value": 0.3, "unit": "V", "source": { "datasheet": { "doc": "Sitronix ST7789V v1.6", "at": "section 7.1, Table 1 Absolute Operation Range, p. 37: VIN -0.3 to VDDI + 0.5 V. The one margin is the lower 0.3 V, so an input warns from VDDI + 0.3 V", "basis": "absolute_max" } } },
       "supply_voltage": { "value": 4.6, "unit": "V", "source": { "datasheet": { "doc": "Sitronix ST7789V v1.6", "at": "section 7.1, Table 1 Absolute Operation Range, p. 37: VDD and VDDI -0.3 to +4.6 V", "basis": "absolute_max" } } },
-      "supply_min": { "value": 2.4, "unit": "V", "source": { "datasheet": { "doc": "Sitronix ST7789V v1.6", "at": "section 7.2, DC Characteristics, p. 38: VDD 2.4 V minimum, with VDD and VDDI on one pin here", "basis": "min" } } },
+      "supply_min": { "value": 2.4, "unit": "V", "source": { "datasheet": { "doc": "Sitronix ST7789V v1.6", "at": "section 7.2, DC Characteristics, p. 38: VDD 2.4 V minimum, with VDD and VDDI on one pin here", "basis": "min" } }, "typical": { "value": 2.4, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } } },
     },
   },
   "readings": { "screen": { "of": "screen" } },

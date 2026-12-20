@@ -28,8 +28,8 @@
       "low_resistance": { "value": 45.0, "unit": "ohm", "source": { "closed_form": { "note": "0.36 V / 8 mA, from the 25 C VOL limit above" } } }
     },
     "input_threshold": {
-      "low": { "value": 0.8, "unit": "V", "source": { "datasheet": { "doc": "TI SNx4AHCT125 datasheet, SCLS264R", "at": "section 5.2 Recommended Operating Conditions, VIL max 0.8 V", "basis": "max" } } },
-      "high": { "value": 2.0, "unit": "V", "source": { "datasheet": { "doc": "TI SNx4AHCT125 datasheet, SCLS264R", "at": "section 5.2 Recommended Operating Conditions, VIH min 2 V", "basis": "min" } } }
+      "low": { "value": 0.8, "unit": "V", "source": { "datasheet": { "doc": "TI SNx4AHCT125 datasheet, SCLS264R", "at": "section 5.2 Recommended Operating Conditions, VIL max 0.8 V", "basis": "max" } }, "typical": { "value": 1.4, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.8 V and high of 2 V, rising and falling alike." } } } },
+      "high": { "value": 2.0, "unit": "V", "source": { "datasheet": { "doc": "TI SNx4AHCT125 datasheet, SCLS264R", "at": "section 5.2 Recommended Operating Conditions, VIH min 2 V", "basis": "min" } }, "typical": { "value": 1.4, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.8 V and high of 2 V, rising and falling alike." } } } }
     },
     "delay": { "value": 3800, "unit": "ps", "source": { "datasheet": { "doc": "TI SNx4AHCT125 datasheet, SCLS264R", "at": "section 5.5 Switching Characteristics, tPLH and tPHL from A to Y, 3.8 ns typical at CL = 15 pF, VCC = 5 V, TA = 25 C", "basis": "typical" } } },
     "enable_delay": { "value": 3600, "unit": "ps", "source": { "datasheet": { "doc": "TI SNx4AHCT125 datasheet, SCLS264R", "at": "section 5.5 Switching Characteristics, tPZH and tPZL from OE to Y, 3.6 ns typical at CL = 15 pF, VCC = 5 V, TA = 25 C", "basis": "typical" } } },
@@ -40,7 +40,7 @@
       "rail_margin": { "value": 0.5, "unit": "V", "source": { "datasheet": { "doc": "TI SNx4AHCT125 datasheet, SCLS264R", "at": "section 5.1 Absolute Maximum Ratings, VCC, VI and VO from -0.5 V, and VO up to VCC + 0.5 V", "basis": "absolute_max" } } },
       "supply_voltage": { "value": 7.0, "unit": "V", "source": { "datasheet": { "doc": "TI SNx4AHCT125 datasheet, SCLS264R", "at": "section 5.1 Absolute Maximum Ratings, VCC up to 7 V", "basis": "absolute_max" } } },
       "input_voltage": { "value": 7.0, "unit": "V", "source": { "datasheet": { "doc": "TI SNx4AHCT125 datasheet, SCLS264R", "at": "section 5.1 Absolute Maximum Ratings, VI up to 7 V, whatever VCC is", "basis": "absolute_max" } } },
-      "supply_min": { "value": 4.5, "unit": "V", "source": { "datasheet": { "doc": "TI SNx4AHCT125 datasheet, SCLS264R", "at": "section 5.2 Recommended Operating Conditions, VCC 4.5 V to 5.5 V", "basis": "min" } } },
+      "supply_min": { "value": 4.5, "unit": "V", "source": { "datasheet": { "doc": "TI SNx4AHCT125 datasheet, SCLS264R", "at": "section 5.2 Recommended Operating Conditions, VCC 4.5 V to 5.5 V", "basis": "min" } }, "typical": { "value": 4.5, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } } },
       "supply_max": { "value": 5.5, "unit": "V", "source": { "datasheet": { "doc": "TI SNx4AHCT125 datasheet, SCLS264R", "at": "section 5.2 Recommended Operating Conditions, VCC 4.5 V to 5.5 V", "basis": "max" } } }
     },
     "pins": {

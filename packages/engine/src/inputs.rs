@@ -1,11 +1,12 @@
 use orbe_model::{Drive, Time};
 
 use crate::active;
-use crate::device::max7219;
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Diagnostic, InputLevel};
 use crate::finite::Finite;
 use crate::name::{Name, Ref};
-use crate::netlist::{Chip, Contact, Model, NetId, Netlist, PartId};
+use crate::near::{Approach, Limit, Near};
+use crate::netlist::{Chip, Contact, Model, NetId, Netlist, PartId, Threshold};
+use crate::newton::Side;
 use crate::observe::Columns;
 use crate::passive::Switch;
 use crate::topology::{find, unite};
@@ -13,8 +14,84 @@ use crate::topology::{find, unite};
 /// Margin inside `VIL`/`VIH` so exact boundary voltages count as valid low/high, not indeterminate.
 const BAND_MARGIN_V: f64 = 1e-6;
 
-/// The digital inputs a firmware reads while nothing drives them, and driven `max7219` logic
-/// inputs held in the indeterminate band between `VIL` and `VIH`.
+/// How long a driven logic input stays inside its guaranteed band, within [`BAND_HOLD_SHARE`]
+/// of its supply, before it warns `chip.input_level`: 100 ns. An edge crosses the band in a few
+/// nanoseconds, and a bus whose pull-up takes longer is outside its own sheet. A level a
+/// firmware holds for a bit at any clock it can reach lasts longer.
+pub(crate) const BAND_HOLD_PS: u64 = 100_000;
+
+/// The share of its supply a held level stays within.
+const BAND_HOLD_SHARE: f64 = 0.01;
+
+/// A held level counts when an edge of at least this share of the supply ends it within
+/// [`BAND_HOLD_PS`].
+const BAND_EDGE_SHARE: f64 = 0.1;
+
+/// A held level counts once it holds this long, 10 ms, within [`BAND_LONG_SHARE`] of its
+/// supply, whatever ends it. A reset's RC creeps further than that, unless its time constant
+/// is longer than about 2 s.
+const BAND_LONG_PS: u64 = 10_000_000_000;
+
+/// The share of its supply a level held for [`BAND_LONG_PS`] stays within.
+const BAND_LONG_SHARE: f64 = 0.001;
+
+/// The supply a band check starts at on a chip that rates no minimum.
+const BAND_FLOOR_V: f64 = 1.0;
+
+/// One logic input whose threshold gives where a typical part switches, so its guaranteed
+/// `VIL` to `VIH` is checked.
+#[derive(Clone, Debug)]
+pub(crate) struct Band {
+    pub(crate) pin: &'static str,
+    pub(crate) net: NetId,
+    pub(crate) vcc: NetId,
+    pub(crate) gnd: NetId,
+    /// The guaranteed `VIL` and `VIH`, then the typical falling and rising switch points, as
+    /// fractions of the supply or, when `volts`, in volts over ground.
+    pub(crate) low: f64,
+    pub(crate) high: f64,
+    pub(crate) fall: f64,
+    pub(crate) rise: f64,
+    pub(crate) volts: bool,
+}
+
+impl Band {
+    /// A band for each of `pins`, empty when `threshold` gives no typical switch point, as on a
+    /// card whose limits are the typical points themselves.
+    pub(crate) fn of<const N: usize>(
+        pins: [(&'static str, NetId); N],
+        vcc: NetId,
+        gnd: NetId,
+        threshold: &Threshold,
+        volts: bool,
+    ) -> Vec<Band> {
+        let Some((low, high)) = threshold.guaranteed() else {
+            return Vec::new();
+        };
+        pins.into_iter()
+            .map(|(pin, net)| Band {
+                pin,
+                net,
+                vcc,
+                gnd,
+                low,
+                high,
+                fall: threshold.fall(),
+                rise: threshold.rise(),
+                volts,
+            })
+            .collect()
+    }
+
+    /// `[low, high, fall, rise]` in volts over ground at `supply`.
+    fn volts_at(&self, supply: f64) -> [f64; 4] {
+        let scale = if self.volts { 1.0 } else { supply };
+        [self.low, self.high, self.fall, self.rise].map(|x| x * scale)
+    }
+}
+
+/// The digital inputs a firmware reads while nothing drives them, and driven logic inputs held
+/// in the band between their guaranteed `VIL` and `VIH`.
 ///
 /// A chip's port pin leaks to its supply and its ground, so its net always has a DC path to
 /// ground and `net.floating` never names it. With that leakage left out, the level of an input
@@ -25,72 +102,54 @@ const BAND_MARGIN_V: f64 = 1e-6;
 #[derive(Clone)]
 pub(crate) struct Inputs {
     candidates: Vec<Candidate>,
-    /// `max7219` logic inputs monitored for driven voltages held in `(VIL, VIH)`.
-    bands: Vec<InputBand>,
-    /// The static graph's union-find: every part's DC paths, but an active chip's, which its
-    /// drives stand in for, a capacitor's, and a switch's, which its contact stands in for.
-    joined: Vec<usize>,
-    /// Each switch's part and nets.
-    switches: Vec<(PartId, [NetId; 2])>,
+    /// Logic inputs monitored for driven voltages held in `(VIL, VIH)`.
+    bands: Vec<Watched>,
     found: Vec<Diagnostic>,
 }
 
-/// A `max7219`'s `[DIN, CLK, LOAD]` inputs checked for driven voltages sitting between `VIL` and
-/// `VIH` longer than a normal edge transition while the chip is powered.
+/// Which nets something holds at a level, from the circuit's DC paths, its closed switches and
+/// its ports' drives.
+///
+/// A net is driven when a source, a resistor, a closed switch or a port that drives joins it to
+/// a rail. A port that is off only leaks, so a net it alone holds is undriven, as an MCU's pin
+/// is during its reset. A junction, such as an LED to ground, carries nothing below its forward
+/// voltage, so a net whose only path to a rail runs through one is undriven while an off port
+/// sits on it. With no off port on it, such a net counts as driven, as before.
 #[derive(Clone)]
-struct InputBand {
-    part: Ref,
-    vcc: usize,
-    gnd: usize,
-    pins: [(NetId, usize); 3],
-    vil: f64,
-    vih: f64,
-    since: [Option<Time>; 3],
-    warned: bool,
+pub(crate) struct Drivers {
+    /// The static graph's union-find: every part's DC paths, but an active chip's, which its
+    /// drives stand in for, a capacitor's, and a switch's, which its contact stands in for.
+    joined: Vec<usize>,
+    /// The same without a junction's paths.
+    level: Vec<usize>,
+    /// Each switch's part and nets.
+    switches: Vec<(PartId, [NetId; 2])>,
 }
 
-/// An output of an active chip whose net holds another part's pin and reaches ground only
-/// through a switch or an active chip.
-#[derive(Clone)]
-struct Candidate {
-    active: usize,
-    output: usize,
-    pin: Ref,
-    net: NetId,
-}
-
-impl Inputs {
-    pub(crate) fn new(netlist: &Netlist, actives: &[active::Chip], columns: &Columns) -> Inputs {
+impl Drivers {
+    pub(crate) fn new(netlist: &Netlist, actives: &[active::Chip]) -> Drivers {
         let mut joined: Vec<usize> = (0..netlist.nets().len()).collect();
+        let mut level = joined.clone();
         let mut switches = Vec::new();
-        let mut bands = Vec::new();
         let is_active = |id: PartId| actives.iter().any(|chip| chip.part == Some(id));
         for (id, part) in netlist.parts() {
             let pins = part.model.pins();
-            let unite_dc_paths = |joined: &mut [usize], model: &Model| {
+            let junction = part.model.conduction() == crate::netlist::Conduction::Passes;
+            let mut unite_dc_paths = |model: &Model| {
                 for &(left, right) in model.dc_paths() {
-                    unite(joined, pins[left].index(), pins[right].index());
+                    let (a, b) = (pins[left].index(), pins[right].index());
+                    unite(&mut joined, a, b);
+                    if !junction {
+                        unite(&mut level, a, b);
+                    }
                 }
             };
             match &part.model {
                 Model::Switch(Switch { pins, .. }) => switches.push((id, *pins)),
                 Model::Capacitor(_) => {}
                 Model::Chip(chip) => match chip {
-                    Chip::Max7219(dev) => {
-                        bands.push(InputBand {
-                            part: Ref::Part(part.name.clone()),
-                            vcc: columns.net(dev.pins[0]),
-                            gnd: columns.net(dev.pins[1]),
-                            pins: [
-                                (dev.pins[2], columns.net(dev.pins[2])),
-                                (dev.pins[3], columns.net(dev.pins[3])),
-                                (dev.pins[4], columns.net(dev.pins[4])),
-                            ],
-                            vil: dev.input_threshold.low.si.get(),
-                            vih: dev.input_threshold.high.si.get(),
-                            since: [None; 3],
-                            warned: false,
-                        });
+                    Chip::Max7219(_) => {
+                        debug_assert!(is_active(id));
                     }
                     Chip::Atmega328p(_)
                     | Chip::SpiReplay(_)
@@ -126,15 +185,318 @@ impl Inputs {
                     }
                     Chip::Ne555(_) => {
                         debug_assert!(!is_active(id));
-                        unite_dc_paths(&mut joined, &part.model);
+                        unite_dc_paths(&part.model);
                     }
                 },
                 model => {
                     debug_assert!(!is_active(id));
-                    unite_dc_paths(&mut joined, model);
+                    unite_dc_paths(model);
                 }
             }
         }
+        Drivers {
+            joined,
+            level,
+            switches,
+        }
+    }
+
+    /// The two graphs at `at`, with the contacts closed on its `side` and the drives `cores`
+    /// hold.
+    fn at(
+        &self,
+        (at, side): (Time, Side),
+        netlist: &Netlist,
+        actives: &[active::Chip],
+        cores: &[active::Core],
+    ) -> [Vec<usize>; 2] {
+        let mut graphs = [self.joined.clone(), self.level.clone()];
+        for &(id, [a, b]) in &self.switches {
+            if closed(netlist, id, (at, side)) {
+                for graph in &mut graphs {
+                    unite(graph, a.index(), b.index());
+                }
+            }
+        }
+        for (chip, core) in actives.iter().zip(cores) {
+            for (n, (out, &drive)) in chip.outputs.iter().zip(core.drive()).enumerate() {
+                let mut join = |a: NetId, b: NetId| {
+                    for graph in &mut graphs {
+                        unite(graph, a.index(), b.index());
+                    }
+                };
+                if out.pull_down.is_some() && core.pulls_down(n) {
+                    join(out.pin, out.gnd);
+                }
+                match drive {
+                    Drive::High | Drive::PullUp => join(out.pin, out.vcc),
+                    Drive::Low => join(out.pin, out.gnd),
+                    Drive::Off => {}
+                }
+            }
+        }
+        graphs
+    }
+
+    /// Which nets something holds at a level at `at`, on its `side`, with the drives `cores`
+    /// hold.
+    fn state(
+        &self,
+        at: (Time, Side),
+        netlist: &Netlist,
+        actives: &[active::Chip],
+        cores: &[active::Core],
+    ) -> DrivenAt {
+        let [mut joined, mut level] = self.at(at, netlist, actives, cores);
+        let ground = find(&mut joined, 0);
+        let level_ground = find(&mut level, 0);
+        let mut leaking = Vec::new();
+        for (chip, core) in actives.iter().zip(cores) {
+            for (n, (out, &drive)) in chip.outputs.iter().zip(core.drive()).enumerate() {
+                let pulled = out.pull_down.is_some() && core.pulls_down(n);
+                if drive == Drive::Off && !pulled {
+                    leaking.push(find(&mut level, out.pin.index()));
+                }
+            }
+        }
+        DrivenAt {
+            joined,
+            level,
+            ground,
+            level_ground,
+            leaking,
+        }
+    }
+
+    /// The watches of `watches` that read against their guaranteed band at `at`, on its side:
+    /// each one whose net nothing holds at a level, with the drives `cores` hold. Empty when no
+    /// watch has a guaranteed band.
+    pub(crate) fn undriven(
+        &self,
+        at: (Time, Side),
+        netlist: &Netlist,
+        actives: &[active::Chip],
+        cores: &[active::Core],
+        watches: &crate::watch::Watches,
+    ) -> crate::watch::Undriven {
+        let banded: Vec<(usize, NetId)> = watches.guaranteed_nets().collect();
+        if banded.is_empty() {
+            return crate::watch::Undriven::default();
+        }
+        let mut state = self.state(at, netlist, actives, cores);
+        let mut undriven = vec![false; watches.len()];
+        for (k, net) in banded {
+            undriven[k] = !state.driven(net);
+        }
+        crate::watch::Undriven(undriven)
+    }
+}
+
+/// Whether switch `id` is closed at `at`: on the step that ends there, or from there on.
+fn closed(netlist: &Netlist, id: PartId, (at, side): (Time, Side)) -> bool {
+    let Model::Switch(switch) = &netlist.part(id).model else {
+        unreachable!("a switch's part is a switch");
+    };
+    let contact = match side {
+        Side::Before => switch.schedule.before(at),
+        Side::After => switch.schedule.after(at),
+    };
+    *contact == Contact::Closed
+}
+
+/// [`Drivers`] at one time: the graphs with that time's contacts and drives.
+struct DrivenAt {
+    joined: Vec<usize>,
+    level: Vec<usize>,
+    ground: usize,
+    level_ground: usize,
+    /// The root in `level` of each net an off port leaks into, so an off port makes only its
+    /// own net's junction-free group undriven, not every net that reaches ground.
+    leaking: Vec<usize>,
+}
+
+impl DrivenAt {
+    /// Whether any DC path, a junction's included, joins `net` to ground.
+    fn reaches_ground(&mut self, net: usize) -> bool {
+        find(&mut self.joined, net) == self.ground
+    }
+
+    /// Whether something holds `net` at a level, as [`Drivers`] says.
+    fn driven(&mut self, net: NetId) -> bool {
+        let root = find(&mut self.level, net.index());
+        if root == self.level_ground {
+            return true;
+        }
+        find(&mut self.joined, net.index()) == self.ground && !self.leaking.contains(&root)
+    }
+}
+
+/// [`Drivers::undriven`] kept for the drives and contacts it was found with, so a run asks again
+/// only when one of them changes.
+#[derive(Clone, Default)]
+pub(crate) struct UndrivenMemo {
+    /// Each output's drive and pull-down, by active chip, then each switch's contact.
+    key: Vec<(Drive, bool)>,
+    found: crate::watch::Undriven,
+    valid: bool,
+}
+
+impl UndrivenMemo {
+    /// [`Drivers::undriven`] for a step that ends at `at`, with the drives `cores` hold.
+    pub(crate) fn get(
+        &mut self,
+        circuit: &crate::newton::Circuit,
+        at: Time,
+        cores: &[active::Core],
+    ) -> &crate::watch::Undriven {
+        if circuit.watches.guaranteed_nets().next().is_none() {
+            return crate::watch::Undriven::NONE;
+        }
+        let netlist = &circuit.netlist;
+        let mut key = Vec::with_capacity(self.key.len());
+        for (chip, core) in circuit.actives.iter().zip(cores) {
+            for (n, (out, &drive)) in chip.outputs.iter().zip(core.drive()).enumerate() {
+                key.push((drive, out.pull_down.is_some() && core.pulls_down(n)));
+            }
+        }
+        for &(id, _) in &circuit.drivers.switches {
+            key.push((Drive::Off, closed(netlist, id, (at, Side::Before))));
+        }
+        if !self.valid || key != self.key {
+            self.found = circuit.drivers.undriven(
+                (at, Side::Before),
+                netlist,
+                &circuit.actives,
+                cores,
+                &circuit.watches,
+            );
+            self.key = key;
+            self.valid = true;
+        }
+        &self.found
+    }
+}
+
+/// A level a logic input holds inside its band.
+#[derive(Clone, Copy)]
+struct Held {
+    /// The level, over the chip's ground.
+    anchor: f64,
+    /// When the pin came to it, and its last sample there.
+    since: Time,
+    last: Time,
+    /// Whether every sample since stayed within [`BAND_LONG_SHARE`] of the supply.
+    still: bool,
+    /// Whether something drove the pin's net when it came to the level. A pin a port leaves
+    /// off, such as an MCU's during its reset, sits where leakage leaves it, and the edge that
+    /// ends that hold is the port turning on.
+    driven: bool,
+}
+
+/// A logic input's band check and its closest held approach to `VIL` or `VIH` from outside.
+#[derive(Clone)]
+struct Watched {
+    pin: Ref,
+    band: Band,
+    vcc: usize,
+    gnd: usize,
+    col: usize,
+    /// The supply the check runs at and above: the chip's rated minimum on `vcc`, or
+    /// [`BAND_FLOOR_V`].
+    floor: f64,
+    /// The level the pin holds inside the band, while it holds it.
+    held: Option<Held>,
+    warned: bool,
+    high: Approach,
+    low: Approach,
+}
+
+/// An output of an active chip whose net holds another part's pin and reaches ground only
+/// through a switch or an active chip.
+#[derive(Clone)]
+struct Candidate {
+    active: usize,
+    output: usize,
+    pin: Ref,
+    net: NetId,
+}
+
+/// Each chip input pin a typical part switches on and `chip.input_level` watches, as its
+/// part's name and the pin, such as `matrix__u1` and `DIN`. A pin whose card gives no typical
+/// switch point has no band, so it is not listed.
+pub fn banded_pins(netlist: &Netlist) -> Vec<(String, &'static str)> {
+    netlist
+        .parts()
+        .filter_map(|(_, part)| match &part.model {
+            Model::Chip(chip) => Some((part, crate::chip::input_bands(chip))),
+            _ => None,
+        })
+        .flat_map(|(part, bands)| {
+            bands
+                .into_iter()
+                .map(move |band| (part.name.as_str().to_string(), band.pin))
+        })
+        .collect()
+}
+
+/// Each chip output pin, by its part's name and its package pin: the pins a chip's kind
+/// drives, such as a buffer's `Y1`. A chip whose ratings name no outputs lists none.
+pub fn output_pins(netlist: &Netlist) -> Vec<(String, &'static str)> {
+    netlist
+        .parts()
+        .filter_map(|(_, part)| match &part.model {
+            Model::Chip(chip) => Some((part, crate::chip::pin_ratings(chip)?.outputs)),
+            _ => None,
+        })
+        .flat_map(|(part, outputs)| {
+            outputs
+                .into_iter()
+                .map(move |pin| (part.name.as_str().to_string(), pin))
+        })
+        .collect()
+}
+
+impl Inputs {
+    pub(crate) fn new(
+        netlist: &Netlist,
+        actives: &[active::Chip],
+        drivers: &Drivers,
+        columns: &Columns,
+    ) -> Inputs {
+        let mut joined = drivers.joined.clone();
+        let mut bands_out = Vec::new();
+        for (_, part) in netlist.parts() {
+            let Model::Chip(chip) = &part.model else {
+                continue;
+            };
+            let bands = crate::chip::input_bands(chip);
+            if bands.is_empty() {
+                continue;
+            }
+            let mins = crate::chip::pin_ratings(chip)
+                .map(|rated| rated.supply_mins)
+                .unwrap_or_default();
+            for band in bands {
+                let floor = mins
+                    .iter()
+                    .filter(|min| min.net == band.vcc && min.gnd == band.gnd)
+                    .map(|min| min.min)
+                    .fold(BAND_FLOOR_V, f64::max);
+                bands_out.push(Watched {
+                    pin: Ref::Pin(part.name.clone(), Name::new(band.pin).expect("a pin name")),
+                    vcc: columns.net(band.vcc),
+                    gnd: columns.net(band.gnd),
+                    col: columns.net(band.net),
+                    floor,
+                    band,
+                    held: None,
+                    warned: false,
+                    high: Approach::default(),
+                    low: Approach::default(),
+                });
+            }
+        }
+        let bands = bands_out;
         let ground = find(&mut joined, 0);
         let mut candidates = Vec::new();
         for (active, chip) in actives.iter().enumerate() {
@@ -170,42 +532,8 @@ impl Inputs {
         Inputs {
             candidates,
             bands,
-            joined,
-            switches,
             found: Vec::new(),
         }
-    }
-
-    fn build_joined(
-        &self,
-        at: Time,
-        netlist: &Netlist,
-        actives: &[active::Chip],
-        cores: &[active::Core],
-    ) -> Vec<usize> {
-        let mut joined = self.joined.clone();
-        for &(id, [a, b]) in &self.switches {
-            let Model::Switch(switch) = &netlist.part(id).model else {
-                unreachable!("a switch's part is a switch");
-            };
-            if *switch.schedule.before(at) == Contact::Closed {
-                unite(&mut joined, a.index(), b.index());
-            }
-        }
-        for (chip, core) in actives.iter().zip(cores) {
-            for (n, (out, &drive)) in chip.outputs.iter().zip(core.drive()).enumerate() {
-                if out.pull_down.is_some() && core.pulls_down(n) {
-                    unite(&mut joined, out.pin.index(), out.gnd.index());
-                }
-                let rail = match drive {
-                    Drive::High | Drive::PullUp => out.vcc,
-                    Drive::Low => out.gnd,
-                    Drive::Off => continue,
-                };
-                unite(&mut joined, out.pin.index(), rail.index());
-            }
-        }
-        joined
     }
 
     /// Checks the accepted step at `at`, solved with the drives `cores` hold. `read(k, output)`
@@ -217,21 +545,30 @@ impl Inputs {
     /// does not pull down, its firmware has read it in that stretch by then, and its net reaches
     /// ground through neither a closed switch nor another output's drive or pull-down.
     ///
-    /// Also checks each powered `max7219`'s driven logic inputs (`DIN`, `CLK`, `LOAD`): if a
-    /// driven input stays strictly inside `(VIL, VIH)` for at least
-    /// [`max7219::model::INDETERMINATE_HOLD_PS`], warns `chip.input_level` once.
-    /// High-Z undriven pins (such as MCU GPIOs during power-on boot before `setup()` sets
-    /// `pinMode(OUTPUT)`) have no DC path in `joined` and do not trigger this warning.
+    /// Also checks each powered chip's driven logic inputs with a guaranteed band: an input
+    /// that holds a level strictly inside `(VIL, VIH)`, within [`BAND_HOLD_SHARE`] of its
+    /// supply, for at least [`BAND_HOLD_PS`], warns `chip.input_level` once per pin, when an
+    /// edge of at least [`BAND_EDGE_SHARE`] of the supply ends the hold within
+    /// [`BAND_HOLD_PS`], or the hold lasts [`BAND_LONG_PS`] within [`BAND_LONG_SHARE`]. `rows`
+    /// gives the step's rows, which say whether a level one sample sees held there before it,
+    /// and whether the edge that ended one was fast. A chip is powered at its rated minimum
+    /// supply. A level counts only when something drove the pin's net as it came to it, as
+    /// [`Drivers`] says, so a net only an off port's leakage holds, such as an MCU's pin during
+    /// its reset, does not warn, and one a source, a resistor or another port holds does,
+    /// whatever an MCU input on it does. A driven input outside the band feeds its near mark.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn sample(
         &mut self,
         at: Time,
         row: &[Finite],
         netlist: &Netlist,
         actives: &[active::Chip],
+        drivers: &Drivers,
         cores: &[active::Core],
         read: impl Fn(usize, usize) -> Option<Time>,
+        rows: &mut dyn crate::ratings::locate::StepRows,
     ) {
-        let mut joined: Option<Vec<usize>> = None;
+        let mut state: Option<DrivenAt> = None;
         let mut k = 0;
         while k < self.candidates.len() {
             let candidate = &self.candidates[k];
@@ -247,10 +584,9 @@ impl Inputs {
                 k += 1;
                 continue;
             }
-            let joined =
-                joined.get_or_insert_with(|| self.build_joined(at, netlist, actives, cores));
-            let net = candidate.net.index();
-            if find(joined, net) == find(joined, 0) {
+            let state = state
+                .get_or_insert_with(|| drivers.state((at, Side::Before), netlist, actives, cores));
+            if state.reaches_ground(candidate.net.index()) {
                 k += 1;
                 continue;
             }
@@ -262,51 +598,160 @@ impl Inputs {
             });
         }
         for idx in 0..self.bands.len() {
-            if self.bands[idx].warned {
+            let watched = &self.bands[idx];
+            let v_gnd = row[watched.gnd].get();
+            let supply = row[watched.vcc].get() - v_gnd;
+            if supply < watched.floor - BAND_MARGIN_V {
+                let watched = &mut self.bands[idx];
+                watched.held = None;
+                watched.high.break_span();
+                watched.low.break_span();
                 continue;
             }
-            let v_gnd = row[self.bands[idx].gnd].get();
-            let v_vcc = row[self.bands[idx].vcc].get() - v_gnd;
-            if v_vcc < max7219::model::RETENTION_VCC_V - BAND_MARGIN_V {
-                self.bands[idx].since = [None; 3];
-                continue;
-            }
-            let lo = self.bands[idx].vil + BAND_MARGIN_V;
-            let hi = self.bands[idx].vih - BAND_MARGIN_V;
-            if lo >= hi {
-                self.bands[idx].since = [None; 3];
-                continue;
-            }
-            for pin_idx in 0..3 {
-                let (net, col) = self.bands[idx].pins[pin_idx];
-                let v = row[col].get() - v_gnd;
-                if v > lo && v < hi {
-                    let joined = joined
-                        .get_or_insert_with(|| self.build_joined(at, netlist, actives, cores));
-                    if find(joined, net.index()) == find(joined, 0) {
-                        let since = *self.bands[idx].since[pin_idx].get_or_insert(at);
-                        if at.as_ps().saturating_sub(since.as_ps())
-                            >= max7219::model::INDETERMINATE_HOLD_PS
-                        {
-                            self.bands[idx].warned = true;
-                            self.found.push(Diagnostic::ChipInputLevel {
-                                part: self.bands[idx].part.clone(),
-                                at,
-                            });
-                            break;
-                        }
-                    } else {
-                        self.bands[idx].since[pin_idx] = None;
+            let [low, high, fall, rise] = watched.band.volts_at(supply);
+            let v = row[watched.col].get() - v_gnd;
+            let inside = v > low + BAND_MARGIN_V && v < high - BAND_MARGIN_V;
+            let flat = BAND_HOLD_SHARE * supply;
+            let net = watched.band.net;
+            // A level held inside the band ends here. It counts when a fast edge ends it, a
+            // move of at least [`BAND_EDGE_SHARE`] of the supply within [`BAND_HOLD_PS`], as a
+            // driver makes. A slow edge, such as a reset's RC on a soft power-up, creeps away.
+            let mut found: Option<(f64, Time)> = None;
+            if let Some(Held {
+                anchor,
+                since,
+                last,
+                driven,
+                ..
+            }) = self.bands[idx].held
+                && (v - anchor).abs() > flat
+            {
+                let held = driven && last.as_ps().saturating_sub(since.as_ps()) >= BAND_HOLD_PS;
+                let jump = (v - anchor).abs() >= BAND_EDGE_SHARE * supply;
+                // The edge is fast when the level still held 100 ns before this sample, or had
+                // already moved by the edge's share 100 ns into the step, as a port's edge does
+                // where the step starts.
+                let mut fast = || {
+                    let (col, gnd) = (self.bands[idx].col, self.bands[idx].gnd);
+                    let level = |row: &[Finite]| row[col].get() - row[gnd].get();
+                    let back = Time::from_ps(at.as_ps().saturating_sub(BAND_HOLD_PS));
+                    if back <= rows.start()
+                        || rows
+                            .row(back)
+                            .is_some_and(|earlier| (level(earlier) - anchor).abs() <= flat)
+                    {
+                        return true;
                     }
-                } else {
-                    self.bands[idx].since[pin_idx] = None;
+                    let early = Time::from_ps(rows.start().as_ps() + BAND_HOLD_PS);
+                    early < at
+                        && rows.row(early).is_some_and(|row| {
+                            (level(row) - anchor).abs() >= BAND_EDGE_SHARE * supply
+                        })
+                };
+                if held && jump && !self.bands[idx].warned && fast() {
+                    found = Some((anchor, last));
                 }
+                self.bands[idx].held = None;
+            }
+            if inside && !self.bands[idx].warned {
+                let watched = &mut self.bands[idx];
+                watched.high.break_span();
+                watched.low.break_span();
+                match &mut watched.held {
+                    Some(held) => {
+                        held.last = at;
+                        held.still &= (v - held.anchor).abs() <= BAND_LONG_SHARE * supply;
+                        if found.is_none()
+                            && held.still
+                            && held.driven
+                            && at.as_ps().saturating_sub(held.since.as_ps()) >= BAND_LONG_PS
+                        {
+                            found = Some((held.anchor, at));
+                        }
+                    }
+                    None => {
+                        // A level a driver sets for one long step, such as a clock's high
+                        // half, has one sample. The row a hold earlier inside the step says
+                        // whether it held there.
+                        let back = Time::from_ps(at.as_ps().saturating_sub(BAND_HOLD_PS));
+                        let (col, gnd) = (watched.col, watched.gnd);
+                        let held_back = back > rows.start()
+                            && rows.row(back).is_some_and(|earlier| {
+                                let earlier_v = earlier[col].get() - earlier[gnd].get();
+                                (earlier_v - v).abs() <= flat
+                            });
+                        let since = if held_back { back } else { at };
+                        let driven = state
+                            .get_or_insert_with(|| {
+                                drivers.state((at, Side::Before), netlist, actives, cores)
+                            })
+                            .driven(net);
+                        self.bands[idx].held = Some(Held {
+                            anchor: v,
+                            since,
+                            last: at,
+                            still: true,
+                            driven,
+                        });
+                    }
+                }
+            } else if !inside {
+                let margin = if v >= high { v - high } else { low - v };
+                // Only a level something drives can be near. A pin a port leaves off sits
+                // where leakage leaves it.
+                let driven = margin > crate::near::NEAR_SHARE * supply
+                    || state
+                        .get_or_insert_with(|| {
+                            drivers.state((at, Side::Before), netlist, actives, cores)
+                        })
+                        .driven(net);
+                let watched = &mut self.bands[idx];
+                if !driven {
+                    watched.high.break_span();
+                    watched.low.break_span();
+                } else if v >= high {
+                    watched.high.sample(at, v, high, margin, supply);
+                    watched.low.break_span();
+                } else {
+                    watched.low.sample(at, v, low, margin, supply);
+                    watched.high.break_span();
+                }
+            }
+            if let Some((volts, when)) = found {
+                let watched = &mut self.bands[idx];
+                watched.warned = true;
+                watched.held = None;
+                self.found
+                    .push(Diagnostic::ChipInputLevel(Box::new(InputLevel {
+                        pin: watched.pin.clone(),
+                        at: when,
+                        volts,
+                        low,
+                        high,
+                        fall,
+                        rise,
+                    })));
             }
         }
     }
 
-    /// One `chip.floating_input` per floating pin and one `chip.input_level` per
-    /// `max7219` with a driven indeterminate input, through the last sample.
+    /// Each driven logic input that held within the near band of its guaranteed `VIL` or `VIH`
+    /// from outside it, through the last sample.
+    pub(crate) fn near(&self) -> Vec<Near> {
+        self.bands
+            .iter()
+            .flat_map(|watched| {
+                [
+                    watched.high.near(Limit::LogicHigh, &watched.pin),
+                    watched.low.near(Limit::LogicLow, &watched.pin),
+                ]
+            })
+            .flatten()
+            .collect()
+    }
+
+    /// One `chip.floating_input` per floating pin and one `chip.input_level` per logic input
+    /// held in its guaranteed band, through the last sample.
     pub(crate) fn findings(&self) -> &[Diagnostic] {
         &self.found
     }

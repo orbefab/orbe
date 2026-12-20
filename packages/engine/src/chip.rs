@@ -396,6 +396,43 @@ pub(crate) fn temperature_rating(
     }
 }
 
+/// Each logic input of `chip` whose threshold gives where a typical part switches, so its
+/// guaranteed band is checked. A microcontroller's pins are left out, since a pin it reads
+/// as analog sits between the levels by design, and the netlist does not say which it reads.
+pub(crate) fn input_bands(chip: &Chip) -> Vec<crate::inputs::Band> {
+    use crate::device;
+    match chip {
+        Chip::Bmp280(dev) | Chip::Bme280(dev) => device::bmp280::input_bands(dev),
+        Chip::Mpu6050(dev) => device::mpu6050::input_bands(dev),
+        Chip::Hc595(dev) => device::hc595::input_bands(dev),
+        Chip::Ahct125(dev) => device::ahct125::input_bands(dev),
+        Chip::HcSr04(dev) => device::hc_sr04::input_bands(dev),
+        Chip::Max7219(dev) => device::max7219::input_bands(dev),
+        Chip::Ssd1306(dev) | Chip::Sh1106(dev) => device::ssd1306::input_bands(dev),
+        Chip::Hd44780I2c(dev) => device::hd44780_i2c::input_bands(dev),
+        Chip::Hd44780(dev) => device::hd44780::input_bands(dev),
+        Chip::Ws2812(chain) => device::ws2812::input_bands(chain),
+        Chip::Dht22(dev) => device::dht22::input_bands(dev),
+        Chip::Ds18b20(dev) => device::ds18b20::input_bands(dev),
+        Chip::Sg90(dev) => device::sg90::input_bands(dev),
+        Chip::Cst816(dev) => device::cst816::input_bands(dev),
+        Chip::St7789(panel) | Chip::Ili9341(panel) | Chip::Gc9a01(panel) => {
+            device::tft::input_bands(panel)
+        }
+        Chip::St77916(panel) => device::st77916::input_bands(panel),
+        Chip::Atmega328p(_)
+        | Chip::Esp32s3(_)
+        | Chip::HcSr501(_)
+        | Chip::QuadratureEncoder(_)
+        | Chip::DetentKnob(_)
+        | Chip::Ne555(_)
+        | Chip::SpiReplay(_)
+        | Chip::PulsesReplay(_) => Vec::new(),
+        #[cfg(any(test, feature = "test-live"))]
+        Chip::TestLive(_) => Vec::new(),
+    }
+}
+
 /// The ratings a chip puts on its package pins, or `None` for a chip whose part rates none.
 pub(crate) fn pin_ratings(chip: &Chip) -> Option<crate::ratings::PinRatings> {
     match chip {

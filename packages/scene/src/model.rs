@@ -303,6 +303,8 @@ pub(crate) struct Part {
     pub(crate) not_simulated: Vec<(String, Vec<String>)>,
     /// Warnings accepted by design on one pin of a child part.
     pub(crate) accept: Vec<Accept>,
+    /// What a maker does about each margin warning this part gives, from `margin`.
+    pub(crate) margin: Vec<Margin>,
     /// Each joint that follows a child's param.
     pub(crate) child_joints: Vec<ChildJoint>,
     pub(crate) joins_only: bool,
@@ -663,6 +665,7 @@ pub(crate) fn decode_part(
         params: Vec::new(),
         not_simulated: Vec::new(),
         accept: Vec::new(),
+        margin: Vec::new(),
         child_joints: Vec::new(),
         joins_only: false,
         open: Vec::new(),
@@ -706,6 +709,7 @@ pub(crate) fn decode_part(
             }
             "not_simulated" => part.not_simulated = decode_not_simulated(value, out),
             "accept" => part.accept = decode_accept(value, false, out),
+            "margin" => part.margin = decode_margin(value, out),
             "buy" => crate::buy::check(value, out),
             "joins_only" => part.joins_only = matches!(value.json, Json::Bool(true)),
             "open" => {
@@ -2364,6 +2368,87 @@ fn decode_not_simulated(node: &Node, out: &mut Findings) -> Vec<(String, Vec<Str
                 .map(str::to_string)
                 .collect(),
         ));
+    }
+    entries
+}
+
+/// What a maker does about one margin warning a part gives, as its card's `margin` states it.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Margin {
+    /// The warning's code, one in the margin group, such as `chip.input_level`.
+    pub warning: String,
+    /// The fix, in a sentence.
+    pub fix: String,
+    /// `free`, `small` or `large`, as docs/decisions.md's Outside the guarantee defines them.
+    pub size: String,
+    /// The catalog part the fix adds, when it adds one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
+    /// How often the shortcut fails, in words its `source` supports. `None` when no source
+    /// says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub odds: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<serde_json::Value>,
+    /// What a maker sees first when the shortcut fails.
+    pub first_sign: String,
+}
+
+/// Each `margin` entry. An entry needs `warning`, `fix`, `size` and `first_sign`, names a
+/// margin warning, and gives `odds` only with the `source` that supports it.
+fn decode_margin(node: &Node, out: &mut Findings) -> Vec<Margin> {
+    let mut entries = Vec::new();
+    for item in node.items().unwrap_or_default() {
+        if item.props().is_none() {
+            continue;
+        }
+        let text = |key: &str| item.get(key).and_then(Node::str).map(str::to_string);
+        let (Some(warning), Some(fix), Some(size), Some(first_sign)) = (
+            text("warning"),
+            text("fix"),
+            text("size"),
+            text("first_sign"),
+        ) else {
+            out.push(
+                Code::Syntax,
+                item.span,
+                "a margin entry needs `warning`, `fix`, `size` and `first_sign`",
+                "give each, as \"warning\": \"chip.input_level\", \"fix\": \"Buffer DIN.\", \"size\": \"small\", \"first_sign\": \"Wrong dots.\"".into(),
+            );
+            continue;
+        };
+        if orbe_engine::diagnostic::Group::of(&warning)
+            != Some(orbe_engine::diagnostic::Group::Margin)
+        {
+            let span = item.get("warning").map_or(item.span, |n| n.span);
+            out.push(
+                Code::Syntax,
+                span,
+                format!("`{warning}` is not a margin warning"),
+                "name a code docs/engine/diagnostics.md puts in the margin group, such as `chip.input_level`".into(),
+            );
+            continue;
+        }
+        let odds = text("odds");
+        let source = item.get("source").map(Node::to_value);
+        if odds.is_some() != source.is_some() {
+            out.push(
+                Code::Syntax,
+                item.span,
+                "a margin entry gives `odds` and its `source` together",
+                "cite the source the odds rest on, or leave both out, and orbe says it has no data on how often this fails".into(),
+            );
+            continue;
+        }
+        entries.push(Margin {
+            warning,
+            fix,
+            size,
+            part: text("part"),
+            odds,
+            source,
+            first_sign,
+        });
     }
     entries
 }

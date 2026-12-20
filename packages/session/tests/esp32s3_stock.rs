@@ -184,7 +184,8 @@ fn a_stock_sketch_latches_the_board_rgb_led() {
 }
 
 /// A 10 ohm pull-down on GPIO38 holds the RMT's high at 3.3 V * 10 / (16.5 + 10), 1.25 V,
-/// under the board LED's VIH of 0.7 * 3.3 V. The LED would not read the colour, so it warns
+/// under the board LED's typical switch point, half of 3.3 V. The LED would not read the
+/// colour, so it warns
 /// once, the LED latches nothing, and the sketch runs on.
 #[test]
 fn a_stock_rgb_led_write_through_a_10_ohm_pull_down_warns_and_latches_nothing() {
@@ -214,7 +215,7 @@ fn a_stock_rgb_led_write_through_a_10_ohm_pull_down_warns_and_latches_nothing() 
     assert!(warning.contains("but board.GPIO38 sees"), "{warning}");
     assert!(!warning.contains("on board.GPIO38"), "{warning}");
     assert!(
-        warning.contains("sees its high at 1.25 V, at or under the 2.31 V it reads as high"),
+        warning.contains("sees its high at 1.25 V, at or under the 1.65 V it reads as high"),
         "{warning}"
     );
     assert!(warning.contains("so it ignores the data"), "{warning}");
@@ -291,28 +292,44 @@ fn only_supply_low(live: &mut Live, project: &Path) {
     }
 }
 
-/// From the 5 V pin the stick's DIN reads high above 0.7 * 5 V, 3.5 V, and GPIO4's high is
-/// 3.3 V. The first pixel would not read either frame, so it warns once, the sketch sends
-/// both, and every pixel stays dark.
+/// A 3.3 V DIN into a stick on 5 V sits between the pixels' guaranteed 1.5 V low and 3.5 V
+/// high. A typical pixel reads it high above 2.5 V, so every pixel shows its colour, and DIN
+/// warns `chip.input_level` once, a margin warning that names the fix.
 fn stick_frames_from_5v(fixture: &str) {
     let scene = stick_scene("board.5V", "", r#"["board.GPIO4", "stick.DIN"]"#);
-    let (project, mut live, warning) = expect_link_levels(
-        fixture,
-        &scene,
-        &[
-            r#"step --until serial contains "first""#,
-            r#"step --until serial contains "second""#,
-            "step 1ms",
-        ],
-    );
-    assert!(warning.contains("board.GPIO4"), "{warning}");
-    assert!(warning.contains("stick.DIN"), "{warning}");
+    let (project, mut live) = open_scene(fixture, &scene);
+    let path = project.path();
+    for (marker, colors) in [("first", FIRST), ("second", SECOND)] {
+        run(
+            &mut live,
+            path,
+            &format!(r#"step --until serial contains "{marker}""#),
+        );
+        run(&mut live, path, "step 1ms");
+        for (k, color) in colors.iter().enumerate() {
+            run(
+                &mut live,
+                path,
+                &format!("expect @stick.px{} {color}", k + 1),
+            );
+        }
+    }
+    let snap_text = live
+        .run(&Command::parse("snapshot", path).unwrap().unwrap())
+        .text();
+    let warnings: Vec<&str> = snap_text
+        .lines()
+        .filter(|line| line.starts_with("warning["))
+        .collect();
+    let [warning] = warnings[..] else {
+        panic!("expected one warning:\n{snap_text}");
+    };
     assert!(
-        warning.contains("sees its high at 3.3 V, at or under the 3.5 V it reads as high"),
-        "{warning}"
+        warning.starts_with("warning[chip.input_level] stick.DIN held 3.3 V"),
+        "{snap_text}"
     );
-    assert!(warning.contains("so it ignores the data"), "{warning}");
-    all_dark(&mut live, project.path(), "5 V");
+    assert!(warning.contains("reads it as high"), "{snap_text}");
+    assert!(snap_text.contains("fix: "), "{snap_text}");
 }
 
 /// Every pixel of the stick has latched nothing.
@@ -369,12 +386,12 @@ fn a_stock_rmt_write_lights_every_pixel_of_a_3v3_stick() {
 }
 
 #[test]
-fn a_stock_neopixel_sketch_into_a_5v_stick_warns_and_stays_dark() {
+fn a_stock_neopixel_sketch_into_a_5v_stick_runs_typical_and_warns_input_level() {
     stick_frames_from_5v("esp32s3-stock-neopixel");
 }
 
 #[test]
-fn a_stock_rmt_write_into_a_5v_stick_warns_and_stays_dark() {
+fn a_stock_rmt_write_into_a_5v_stick_runs_typical_and_warns_input_level() {
     stick_frames_from_5v("esp32s3-stock-rmtstrip");
 }
 
@@ -968,7 +985,14 @@ fn a_stock_neopixel_through_a_capacitor_stops_with_link_unsupported() {
       "ground": "board.GND"
     }"#;
     let (step_text, snap_text) = expect_link_unsupported("esp32s3-stock-neopixel", scene);
-    assert!(!snap_text.contains("first"), "{snap_text}");
+    // The sketch prints `first` once the pixels latch. A margin warning's `first sign:` line
+    // is not that.
+    assert!(
+        !snap_text
+            .lines()
+            .any(|line| line.contains("first") && !line.trim_start().starts_with("first sign:")),
+        "{snap_text}"
+    );
     for text in [&step_text, &snap_text] {
         assert!(text.contains("board.GPIO4"), "{text}");
         assert!(text.contains("RMT"), "{text}");
@@ -1005,7 +1029,14 @@ fn a_stock_neopixel_through_a_bss138_level_shifter_stops_with_link_unsupported()
       "ground": "board.GND"
     }"#;
     let (step_text, snap_text) = expect_link_unsupported("esp32s3-stock-neopixel", scene);
-    assert!(!snap_text.contains("first"), "{snap_text}");
+    // The sketch prints `first` once the pixels latch. A margin warning's `first sign:` line
+    // is not that.
+    assert!(
+        !snap_text
+            .lines()
+            .any(|line| line.contains("first") && !line.trim_start().starts_with("first sign:")),
+        "{snap_text}"
+    );
     for text in [&step_text, &snap_text] {
         assert!(text.contains("board.GPIO4"), "{text}");
         assert!(text.contains("RMT"), "{text}");

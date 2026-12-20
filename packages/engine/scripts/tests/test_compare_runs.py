@@ -804,3 +804,46 @@ def test_trace_files_index_json_names_are_read_as_readings(tmp_path, capsys):
     assert code == 0, out
     assert "same verdicts, 1 reading moved" in out
     assert "differs" not in out
+
+
+def with_near(root, near):
+    """`root`'s observations with `near` as its near readings."""
+    observations = json.loads((root / "observations.json").read_text())
+    observations["near"] = near
+    (root / "observations.json").write_text(json.dumps(observations))
+    return root
+
+
+NEAR = {
+    "code": "rating.supply_low",
+    "limit": "supply_min",
+    "ref": "#u1.pin.VCC",
+    "reading": 4.2,
+    "value": 4.0,
+    "unit": "V",
+    "share": 0.05,
+    "t_ps": 1_000_000,
+}
+
+
+def test_a_near_flip_is_listed_and_is_no_verdict(tmp_path, capsys):
+    base = with_near(write_run(tmp_path / "a"), [])
+    branch = with_near(write_run(tmp_path / "b"), [NEAR])
+    code, out = run(capsys, base, branch)
+    assert code == 0
+    assert "same verdicts" in out
+    assert "  near     #u1.pin.VCC now near its supply_min limit (rating.supply_low), 4.2 V against 4" in out
+    code, out = run(capsys, branch, base)
+    assert code == 0
+    assert "  near     #u1.pin.VCC no longer near its supply_min limit (rating.supply_low), was 4.2 V against 4" in out
+
+
+def test_a_near_reading_that_moves_and_a_run_from_before_near_flip_nothing(tmp_path, capsys):
+    base = with_near(write_run(tmp_path / "a"), [NEAR])
+    branch = with_near(write_run(tmp_path / "b"), [dict(NEAR, reading=4.25, share=0.0625)])
+    code, out = run(capsys, base, branch)
+    assert code == 0
+    assert "near " not in out
+    old = write_run(tmp_path / "c")
+    code, out = run(capsys, old, with_near(write_run(tmp_path / "d"), []))
+    assert (code, out) == (0, f"{tmp_path / 'd'}: same verdicts\n")

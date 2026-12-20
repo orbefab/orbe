@@ -47,9 +47,11 @@ A warning's start may move by up to 9 ns. Its kind, part and pin may not change,
 
 ## The near band
 
-A held reading is near its part's limit when its margin to the limit is within 10% of the limit. That is 10 times the reading bar, the least a band may be. A limit of 0 V, such as a capacitor's reverse voltage, and a logic threshold have no size to take a share of, so they take 10% of the part's supply. A test's own threshold has a near band only when it is one-sided, never for a pair that brackets a value.
+A held reading is near its part's limit when its margin to the limit is within 10% of the limit. That is 10 times the reading bar, the least a band may be. A limit of 0 V, such as a capacitor's reverse voltage, and a logic threshold have no size to take a share of, so they take 10% of the part's supply. A test's own threshold has a near band only when it is one-sided. A `<` and a `>` on the same reading whose bounds make a range a reading can sit in, such as `> 5mA` with `< 6mA`, or `>= 36deg` with `<= 36deg`, are a bracket pair, and neither end has a band. A `< 15deg` and a later `> 165deg` make no range, so each is one-sided.
 
 A pin's window runs from a rail margin under its ground to a rail margin over its supply, 0.3 V or 0.5 V on most parts. A pin driven to its own rail sits 6% to 10% of its supply from that end of the window, so a share of the supply or of the limit would mark nearly every driven pin near. A pin's window takes the share of its rail margin instead. A pin at its rail has all of its margin left.
+
+A pin's floor and ceiling can bound one narrow window, such as a DevKitC module's 3.0 V supply minimum and its 3.6 V maximum, whose bands run from 3.0 V to 3.3 V and from 3.24 V to 3.6 V. Where the two bands overlap, the window splits at its middle. A reading within the reading bar of the middle is near neither end, and each end marks only a reading in its own half. So the module fed 3.3 V is near neither, and one fed 3.1 V is near only its minimum.
 
 The near sweep recorded every rating's closest held approach in each Block's first 2 s and each pack case. A reading counts when it stays within 0.5% of its limit's size for at least 1 ms, so an edge or a spike does not. Of 4,818 ratings, 4,400 on the Blocks, these sat within each share of their limit, of their supply for a 0 V limit, or of their rail margin for a pin's window.
 

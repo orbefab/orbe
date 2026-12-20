@@ -534,6 +534,7 @@ class Report:
         self.readings = []  # (share, line)
         self.notes = []
         self.warnings = []
+        self.near = []
         self.compared = None
 
     def verdict(self, text):
@@ -690,6 +691,10 @@ def compare_observations(base, branch, report, has_vcd, has_trace, gaps):
     """Compares each key both files hold. Returns whether any value was compared."""
     compared = False
     for key in sorted(set(base) | set(branch)):
+        if key == "near":
+            # A reading near a limit is no verdict. A run from before `near` reads as none.
+            near_flips(base.get("near") or [], branch.get("near") or [], report)
+            continue
         if key not in base or key not in branch:
             side = "base" if key in base else "branch"
             if gaps:
@@ -730,6 +735,25 @@ def compare_observations(base, branch, report, has_vcd, has_trace, gaps):
             if old != new:
                 report.verdict(f"observations {key} differs")
     return compared
+
+
+def near_flips(old, new, report):
+    """Each reading that turned near, or stopped being near, by its code, limit and ref."""
+
+    def keyed(entries):
+        return {(e.get("code"), e.get("limit"), e.get("ref")): e for e in entries if isinstance(e, dict)}
+
+    was, now = keyed(old), keyed(new)
+    for key in sorted(set(was) | set(now), key=lambda k: tuple(str(part) for part in k)):
+        code, limit, ref = key
+        if key in now and key not in was:
+            e = now[key]
+            held = f"{number(e.get('reading'))} {e.get('unit')} against {number(e.get('value'))}"
+            report.near.append(f"{ref} now near its {limit} limit ({code}), {held}")
+        elif key in was and key not in now:
+            e = was[key]
+            held = f"{number(e.get('reading'))} {e.get('unit')} against {number(e.get('value'))}"
+            report.near.append(f"{ref} no longer near its {limit} limit ({code}), was {held}")
 
 
 def ends(observations):
@@ -1078,6 +1102,7 @@ def show(report, args):
         lines.append(f"  reading  {text}")
     if len(ranked) > args.limit:
         lines.append(f"  reading  and {len(ranked) - args.limit} more")
+    lines += [f"  near     {text}" for text in report.near]
     if report.compared is not None:
         lines.append(f"  compared {', '.join(report.compared)}")
     lines += [f"  note     {text}" for text in report.notes]

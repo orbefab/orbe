@@ -22,7 +22,7 @@ use crate::link::{Record, RecordKind, SpiNets, SpiPinNames};
 use crate::mna::Node;
 use crate::netlist::{NetId, PartId, Threshold};
 use crate::output_stage::OutputStage;
-use crate::watch::{Signal, Watch};
+use crate::watch::{Guaranteed, Signal, Watch};
 
 pub use atmega328p::{Atmega328p, Atmega328pRatings, Bootloader, Firmware, Fuses, Start};
 pub use esp32s3::{Esp32s3, Esp32s3Firmware};
@@ -303,9 +303,10 @@ impl Pads<'_> {
             offset: self.off,
         };
         Watch {
-            rise: against(threshold.high.si.get()),
-            fall: against(threshold.low.si.get()),
+            rise: against(threshold.rise()),
+            fall: against(threshold.fall()),
             gate: Some(powered),
+            guaranteed: Guaranteed::of(threshold, net, |low, high| (against(high), against(low))),
         }
     }
 }

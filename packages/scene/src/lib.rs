@@ -54,7 +54,7 @@ pub use files::{Files, Kind, MOST_COMMAND_BYTES, MOST_FILE_BYTES, as_command, re
 pub use holes::{holes_text, strip_text};
 pub use listed::{ScenePart, WrittenValue, scene_parts};
 pub use model::{
-    PART_FORMATS, REGISTRY_ONLY, SCENE_FORMATS, STOP_PS, formats_doc, is_id, registry_ref,
+    Margin, PART_FORMATS, REGISTRY_ONLY, SCENE_FORMATS, STOP_PS, formats_doc, is_id, registry_ref,
 };
 pub use name::did_you_mean;
 pub use nesting::{
@@ -73,8 +73,8 @@ pub use project::{
 };
 pub use published::is_published;
 pub use sheet::{
-    BenchNote, BenchPart, Feed, Place, Placed, Sheet, SheetFile, SheetPart, SheetWire, Supply,
-    sheet,
+    BenchNote, BenchPart, Feed, Keeps, Kept, Place, Placed, Sheet, SheetFile, SheetPart, SheetWire,
+    Supply, sheet,
 };
 pub use syntax::read_value;
 /// The SI value of `text` in `unit`, using the grammar a scene param uses: `220`, `10k`,

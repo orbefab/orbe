@@ -393,8 +393,10 @@ fn a_part_record_maps_to_orbe_part_json_both_ways() {
     let registry = build(&repo()).unwrap();
     for card in orbe_scene::catalog_cards(&repo().join("parts")) {
         let mut cli = serde_json::to_value(&card).unwrap();
-        // A card's model values come from its part file, which the record holds whole.
+        // A card's model values and margin text come from its part file, which the record
+        // holds whole.
         cli.as_object_mut().unwrap().remove("values");
+        cli.as_object_mut().unwrap().remove("margin");
         let record = record(&registry.output, &format!("{}@{}", card.name, card.version));
         assert_eq!(card_to_record(&cli), record, "{} card to record", card.name);
         let mut without_used_by = cli.clone();

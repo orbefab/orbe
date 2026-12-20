@@ -104,6 +104,8 @@ struct Open {
     /// `rating.supply_low` merges a pin's episodes, so its key cannot tell a new one from one
     /// already listed. See [`Self::list_supply`].
     listed_supply: Vec<SupplyMark>,
+    /// The `near` marks a reply listed, by code and ref.
+    listed_near: BTreeSet<(String, String)>,
     /// The findings when the last step ended, or at `open`. One a step finds at its start but
     /// not here came at an input between them, such as a press's inrush, so it lists in that
     /// step.
@@ -344,6 +346,7 @@ impl Live {
                 .collect(),
             inputs: open.inputs(),
             outputs: open.outputs(),
+            near: open.near(),
         })
     }
 
@@ -802,6 +805,7 @@ impl Open {
             owed: std::time::Duration::ZERO,
             unlisted: None,
             listed_supply: Vec::new(),
+            listed_near: BTreeSet::new(),
             seen: BTreeSet::new(),
             scene,
             stop_ps: transient.stop_ps,
@@ -1008,6 +1012,12 @@ impl Open {
         if let Some(accept) = self.accept_of(d) {
             diagnostic.json["accepted"] = accepted_by(accept);
         }
+        // A part's accept of its own design names no fix the maker can make.
+        let by_design = diagnostic.accepted().is_some_and(|by| by["by"] == "part");
+        if !by_design && let Some(margin) = crate::reply::margin_json(d.code(), self.card_margin(d))
+        {
+            diagnostic.json["margin"] = margin;
+        }
         if radio_without_network(&self.refs, d)
             && let Some(message) = diagnostic.json["message"].as_str()
         {
@@ -1019,6 +1029,135 @@ impl Open {
                 .into();
         }
         diagnostic
+    }
+
+    /// Each held reading close to a limit so far, in scene names.
+    fn near(&self) -> Vec<crate::reply::NearRead> {
+        use orbe_engine::name::Ref;
+        use orbe_engine::near::Limit;
+        let names = &self.pin_names;
+        self.engine
+            .near()
+            .iter()
+            .map(|near| {
+                let part = match &near.subject {
+                    Ref::Pin(part, _)
+                    | Ref::Part(part)
+                    | Ref::Quantity(part, _)
+                    | Ref::Logic(part, _) => Some(part.as_str()),
+                    Ref::Net(_) | Ref::World(_) => None,
+                };
+                let mapped = part.and_then(|part| {
+                    self.refs
+                        .parts
+                        .iter()
+                        .find(|(_, mapped)| mapped.engine.iter().any(|e| e.name == part))
+                });
+                // A reading on a part inside a board, a scene part that runs firmware, stays
+                // inside it: the board's own design sets it, as a module's maker's wiring does not.
+                let top = mapped
+                    .and_then(|(path, _)| path.split_once('.'))
+                    .map(|(top, _)| top);
+                let in_board = top.is_some_and(|top| {
+                    self.refs.parts.iter().any(|(path, mapped)| {
+                        (path == top || path.starts_with(&format!("{top}.")))
+                            && mapped.params.keys().any(|k| k == "firmware" || k == "app")
+                    })
+                });
+                // The pin's net, when the reading is a pin's.
+                let net = match (&near.subject, mapped) {
+                    (Ref::Pin(part, pin), Some((_, mapped))) => mapped
+                        .engine
+                        .iter()
+                        .find(|e| e.name == part.as_str())
+                        .and_then(|e| e.pins.get(pin.as_str())),
+                    _ => None,
+                };
+                // Whether a scene part outside the reading's own top part has a pin on `net`.
+                let wired = |net: &String| {
+                    self.refs.parts.iter().any(|(path, other)| {
+                        !path.contains('.')
+                            && Some(path.as_str()) != top
+                            && other.pins.values().any(|on| on.as_ref() == Some(net))
+                    })
+                };
+                // A board pin's current or power near its rating is the load the maker wired.
+                let loaded =
+                    matches!(near.limit, Limit::Current | Limit::Power) && net.is_some_and(wired);
+                // A board's own reading that a supply the maker wired sets, such as an external
+                // feed into its 5V pin, is the maker's too.
+                let fed = net.is_some_and(|net| {
+                    self.refs.parts.iter().any(|(path, other)| {
+                        Some(path.split('.').next().unwrap_or(path)) != top
+                            && other.engine.iter().any(|e| {
+                                let out = match e.kind.as_str() {
+                                    "voltage_source" => "p",
+                                    "linear_regulator" => "out",
+                                    _ => return false,
+                                };
+                                e.pins.get(out) == Some(net)
+                            })
+                    })
+                });
+                let inside = in_board && !loaded && !fed;
+                // A pin inside a module that no scene part's pin reaches, such as its own
+                // regulator's output, is the module's design.
+                let module = !in_board
+                    && top.is_some()
+                    && net.is_some_and(|net| {
+                        !self.refs.parts.iter().any(|(path, other)| {
+                            !path.contains('.')
+                                && other.pins.values().any(|on| on.as_ref() == Some(net))
+                        })
+                    });
+                let card = mapped.and_then(|(_, mapped)| {
+                    mapped
+                        .margin
+                        .iter()
+                        .find(|m| m.warning == near.limit.code())
+                });
+                crate::reply::NearRead::named(
+                    near,
+                    &|r| scene_name(names, r),
+                    crate::reply::Place {
+                        inside,
+                        module,
+                        board: in_board,
+                    },
+                    card,
+                )
+            })
+            .collect()
+    }
+
+    /// Each near mark no reply listed yet, which it now counts as listed.
+    fn unlisted_near(&mut self) -> Vec<crate::reply::NearRead> {
+        let near = self.near();
+        near.into_iter()
+            .filter(|n| {
+                self.listed_near
+                    .insert((n.code().to_string(), n.at().to_string()))
+            })
+            .collect()
+    }
+
+    /// The `margin` entry for `d`'s code on the card of the part `d` is about, when that card
+    /// gives one.
+    fn card_margin(&self, d: &EngineDiagnostic) -> Option<&orbe_scene::Margin> {
+        use orbe_engine::name::Ref;
+        let part = d.subjects().iter().find_map(|r| match r {
+            Ref::Pin(part, _) | Ref::Part(part) | Ref::Quantity(part, _) | Ref::Logic(part, _) => {
+                Some(part.as_str().to_string())
+            }
+            Ref::Net(_) | Ref::World(_) => None,
+        })?;
+        self.refs
+            .parts
+            .values()
+            .find(|mapped| mapped.engine.iter().any(|e| e.name == part))?
+            .margin
+            .iter()
+            .find(|margin| margin.warning == d.code())
     }
 
     /// The `accept` entry that covers `d`: one with its code that names what `d` is about, its

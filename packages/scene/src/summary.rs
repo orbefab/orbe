@@ -38,6 +38,10 @@ pub struct Card {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub values: Vec<CardValue>,
     pub ratings: Vec<Rating>,
+    /// What a maker does about each margin warning the part gives, from its `margin`. Empty on
+    /// a card read from a registry record, which carries none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub margin: Vec<crate::model::Margin>,
     pub not_simulated: Vec<NotSimulated>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub docs: Option<Vec<Doc>>,
@@ -213,11 +217,13 @@ pub struct Choice {
 /// One value of a part's engine model, by its dotted path in the model, such as
 /// `rail.dropout_voltage`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CardValue {
     pub name: String,
     pub value: f64,
     pub unit: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "Value"))]
     pub source: Option<Value>,
 }
 
@@ -272,6 +278,11 @@ pub struct Rating {
     /// sheet characterizes.
     #[serde(default, skip_serializing_if = "skip_false")]
     pub characterized: bool,
+    /// Where a typical part sits, beside a guaranteed limit a margin warning reads, such as the
+    /// supply a typical part works down to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "CardValue"))]
+    pub typical: Option<CardValue>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -749,17 +760,30 @@ pub fn param_sentence(param: &Param) -> String {
     text
 }
 
-/// What `orbe part` prints after a rating's value: how the datasheet means it, such as `, peak`
+/// What `orbe part` prints after a rating's value: the typical part's value when the card gives
+/// one, such as `, typical 4.5 V est.`, then how the datasheet means it, such as `, peak`
 /// or `, mean with a 54.5 ms time constant, peak 5.5 A`, then ` (characterized load)` when the
 /// sheet states no absolute maximum. Empty when it says neither.
 pub fn rating_note(rating: &Rating) -> String {
+    let typical = rating
+        .typical
+        .as_ref()
+        .map(|typical| {
+            let est = if is_estimate(typical.source.as_ref()) {
+                " est."
+            } else {
+                ""
+            };
+            format!(", typical {}{est}", si_amount(typical.value, &typical.unit))
+        })
+        .unwrap_or_default();
     let basis = rating.basis.as_ref().map(basis_text).unwrap_or_default();
     let note = if rating.characterized {
         " (characterized load)"
     } else {
         ""
     };
-    format!("{basis}{note}")
+    format!("{typical}{basis}{note}")
 }
 
 /// `, peak`, `, mean with a 54.5 ms time constant`, or that and `, peak 5.5 A`, from a
@@ -806,6 +830,11 @@ pub fn rating_sources(rating: &Rating) -> Vec<(&'static str, &Value)> {
         && let Some(source) = &rating.source
     {
         found.push(("", source));
+    }
+    if let Some(typical) = &rating.typical
+        && let Some(source) = &typical.source
+    {
+        found.push(("typical", source));
     }
     if let Some(sustained) = rating
         .basis
@@ -869,6 +898,7 @@ fn build<'a>(
             .collect(),
         values: model_values(tree),
         ratings,
+        margin: margins(tree),
         not_simulated: gaps(tree),
         docs: docs(tree),
         files: card_files(id, &license, files)?,
@@ -1224,6 +1254,12 @@ fn model_values(tree: &Node) -> Vec<CardValue> {
                 unit: unit.to_string(),
                 source: Some(source.to_value()),
             });
+            if let Some(typical) = node.get("typical").and_then(typical_value) {
+                out.push(CardValue {
+                    name: format!("{path}.typical"),
+                    ..typical
+                });
+            }
             return;
         }
         if let Some(props) = node.props() {
@@ -1249,6 +1285,17 @@ fn model_values(tree: &Node) -> Vec<CardValue> {
         walk(model, "", &mut out);
     }
     out
+}
+
+/// A limit's `typical`, `{ "value", "unit", "source" }`: where a typical part sits beside the
+/// guaranteed limit a margin warning reads. Its name is left for the caller.
+fn typical_value(node: &Node) -> Option<CardValue> {
+    Some(CardValue {
+        name: String::new(),
+        value: node.get("value").and_then(Node::number)?,
+        unit: node.get("unit").and_then(Node::str)?.to_string(),
+        source: node.get("source").map(Node::to_value),
+    })
 }
 
 fn own_ratings(tree: &Node) -> Vec<Rating> {
@@ -1315,6 +1362,7 @@ fn rating_value(name: String, node: &Node) -> Option<Rating> {
             source: None,
             basis: None,
             characterized: false,
+            typical: None,
         });
     }
     let value_node = node.get("value")?;
@@ -1338,7 +1386,36 @@ fn rating_value(name: String, node: &Node) -> Option<Rating> {
         source: node.get("source").map(Node::to_value),
         basis: node.get("basis").map(Node::to_value),
         characterized,
+        typical: node
+            .get("typical")
+            .and_then(typical_value)
+            .map(|typical| CardValue {
+                name: "typical".into(),
+                ..typical
+            }),
     })
+}
+
+/// The part file's `margin` entries that give each text a margin entry needs. `orbe check`
+/// reports the others.
+fn margins(tree: &Node) -> Vec<crate::model::Margin> {
+    tree.get("margin")
+        .and_then(Node::items)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|item| {
+            let text = |key: &str| item.get(key).and_then(Node::str).map(str::to_string);
+            Some(crate::model::Margin {
+                warning: text("warning")?,
+                fix: text("fix")?,
+                size: text("size")?,
+                part: text("part"),
+                odds: text("odds"),
+                source: item.get("source").map(Node::to_value),
+                first_sign: text("first_sign")?,
+            })
+        })
+        .collect()
 }
 
 fn gaps(tree: &Node) -> Vec<NotSimulated> {

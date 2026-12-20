@@ -57,11 +57,6 @@ pub const RETENTION_VCC_V: f64 = 2.0;
 /// sheet gives no power-on reset level or hysteresis, so the 0.2 V band is a guess.
 pub const RELEASE_VCC_V: f64 = 1.8;
 
-/// How long a logic input must sit between `VIL` and `VIH` while powered before warning
-/// `chip.input_level`: 500 ns is well past normal CMOS and BSS138 level-shifter
-/// edge transitions while catching 3.3 V logic pulses and held indeterminate inputs.
-pub const INDETERMINATE_HOLD_PS: u64 = 500_000;
-
 /// Electrical Characteristics p. 3: Data-Out Propagation Delay `tDO`, 25 ns max (`CL = 50 pF`).
 pub const T_DO_PS: u64 = 25_000;
 

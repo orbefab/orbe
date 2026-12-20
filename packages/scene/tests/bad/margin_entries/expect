@@ -1,0 +1,4 @@
+scene.syntax parts/board.jsonc:11:5 | a margin entry needs `warning`, `fix`, `size` and `first_sign`
+scene.syntax parts/board.jsonc:12:18 | `rating.current` is not a margin warning | name a code docs/engine/diagnostics.md puts in the margin group
+scene.syntax parts/board.jsonc:13:5 | a margin entry gives `odds` and its `source` together
+scene.syntax parts/board.jsonc:14:67 | `huge` is not one of "free", "small" or "large"

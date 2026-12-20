@@ -32,7 +32,7 @@ use crate::netlist::json::{
     PinMap, WireValue, bounded, resolve_limit, resolve_pins, resolve_value,
 };
 use crate::ratings::{PinRatings, rail_margin_pins};
-use crate::watch::{Signal, Watch};
+use crate::watch::{Guaranteed, Signal, Watch};
 
 pub use glass::glass;
 pub use model::{HEIGHT, Variant, WIDTH};
@@ -78,9 +78,12 @@ pub(crate) fn chip(part: PartId, dev: &Ssd1306, variant: Variant) -> Chip {
         offset: 0.0,
     };
     let watch = |pin: usize| Watch {
-        rise: against(pin, dev.input_threshold.high.si.get()),
-        fall: against(pin, dev.input_threshold.low.si.get()),
+        rise: against(pin, dev.input_threshold.rise()),
+        fall: against(pin, dev.input_threshold.fall()),
         gate: None,
+        guaranteed: Guaranteed::of(&dev.input_threshold, pins[pin], |low, high| {
+            (against(pin, high), against(pin, low))
+        }),
     };
     let supply = Watch::comparator(Signal {
         terms: vec![(Node::from(pins[VDD]), 1.0), (Node::from(pins[VSS]), -1.0)],
@@ -157,6 +160,17 @@ fn device<C: Controller>(draw: Option<&PanelDraw>) -> model::Oled<C> {
         ]
     });
     model::Oled::<C>::new(&Fields::new(&fields)).expect("parse bounds the draw")
+}
+
+/// Each logic input the band check reads: the pins the chip reads against `input_threshold`.
+pub(crate) fn input_bands(dev: &Ssd1306) -> Vec<crate::inputs::Band> {
+    crate::inputs::Band::of(
+        [SCL, SDA, RES].map(|pin| (Ssd1306::PINS[pin], dev.pins[pin])),
+        dev.pins[VDD],
+        dev.pins[VSS],
+        &dev.input_threshold,
+        false,
+    )
 }
 
 /// The part's voltage ratings on `VDD`, `SCL`, `SDA` and `RES`, `None` when it has no `ratings`

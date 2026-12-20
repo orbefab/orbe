@@ -36,7 +36,7 @@ A feature that takes more than one PR lands its engine code unwired, where no pa
 ## Check against the sheet, or say so
 
 - A mode or setting the model does not run is refused out loud. A chip ends the run with `chip.unsupported_setting`. A device calls `cx.broke(rule, at)`, which is a `chip.protocol` warning, as the BMP280 does for SPI. A register a chip does not keep warns `chip.unmodeled_register` at its first access. A quiet zero is a wrong answer the user cannot see.
-- A part outside its ratings keeps working and warns with a `rating.*` diagnostic. A real part past its sheet often still runs for a while, and the warning is how the user learns it is at risk.
+- Outside its guaranteed range a part runs as a typical part and warns once per pin per run, with the fix, the odds and the first sign of trouble. Past its absolute maximum it keeps running and warns that the real part may be damaged. Neither stops a run. [Outside the guarantee](../../../docs/decisions.md#outside-the-guarantee-dec-16-2026) says where the typical value comes from, and [Verdicts](../../../docs/decisions.md#verdicts-dec-16-2026) says which warnings fail a test.
 - One model per part kind. Nothing switches models during a run, and no full-physics twin stays beside a simplified model.
 - Never skip the check on coil turn-off, power-on, inrush, a load step on a rail, or bridge dead time. A simpler model may carry the check only when the hard-case pack shows it fires wherever full physics fires.
 - An unpowered part does nothing, as on the bench. It drives nothing, draws nothing and keeps no state the sheet says it loses. `MIN_SUPPLY_V`, `supply_released` and `supply_powered` in `docs/engine/model.md` carry this.
