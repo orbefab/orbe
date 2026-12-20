@@ -15,7 +15,8 @@
 # scripts/release-checks.sh refuses a release.
 # The CI job `block speed` fails a Block whose scaled speed is more than 25% below its floor, and
 # one whose line a change removes. On the runner CPUs timed so far, a Block's scaled speed moves
-# from one CPU to another by about 5% at the median and 21% at most, so the margin covers each.
+# from one CPU to another by about 5% at the median and more for a few Blocks. The margin covers
+# each CPU a table measured unless a Block's lowest scaled median is under 0.675 of its highest.
 # A floor of at least 0.9 of the highest scaled median makes a speed 40% lower fail on every CPU
 # measured, so a table from a faster or slower CPU never lets that slowdown pass.
 # Real time is the comfort bar. A Block whose card speed reads under 1.00x, below 0.995, shows

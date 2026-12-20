@@ -8,8 +8,8 @@
 # or a ruler that fails, cannot be downloaded or cannot be fetched stops it. A slower machine
 # passes and a slower engine fails. Speeds have four significant digits. --floors scales each
 # table to the slowest ruler, raises a floor to 0.9 of the highest table, and takes the card speed
-# from the slowest runner's table. It times a stand-in orbe whose steps sleep, in a small folder
-# of two Blocks, and the same stand-in as the ruler.
+# from the slowest runner's table, which must time every Block with a floor. It times a stand-in
+# orbe whose steps sleep, in a small folder of two Blocks, and the same stand-in as the ruler.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -26,9 +26,12 @@ fail() {
   exit 1
 }
 
-# The stand-in orbe. `delays` holds `<block> <seconds>...`, how long each 100 ms of that Block's
-# session sleeps in its first, second and later runs, a run being one `orbe test`. A Block with no
-# line sleeps 0, and the ruler's Blocks, which have no tests, sleep their first. `stalls` holds
+# The stand-in orbe. Each 100 ms of a session sleeps 3 ms, so a play is mostly sleep and the
+# start of its short processes, which the kernel makes quick or slow from one second to the next,
+# is a small share of it. `delays` holds `<block> <seconds>...`, how much longer each 100 ms of
+# that Block's session sleeps in its first, second and later runs, a run being one `orbe test`. A
+# Block with no line sleeps no longer, and the ruler's Blocks, which have no tests, sleep their
+# first. `stalls` holds
 # `<block> <open> <seconds>`, a sleep added to each step after that Block's open of that count.
 # `broken` names Blocks whose tests fail. `errors` holds `<block> <command>` for each Block whose
 # `open` or `step` errors. `steps` logs each step as `<block> <length>`.
@@ -63,7 +66,7 @@ case $1 in
     awk -v id="$id" -v run="$run" -v opens="$opens" -v len="$2" '
       FILENAME ~ /delays$/ && $1 == id { delay = run + 1 <= NF ? $(run + 1) : $NF; if (!run) delay = $2 }
       FILENAME ~ /stalls$/ && $1 == id && $2 == opens { stall = $3 }
-      END { printf "%.4f\n", delay * (len == "2s" ? 20 : 1) + stall }' "$state/delays" "$state/stalls" |
+      END { printf "%.4f\n", (0.003 + delay) * (len == "2s" ? 20 : 1) + stall }' "$state/delays" "$state/stalls" |
       xargs sleep
     ;;
   close) rm -f "$state/open" ;;
@@ -96,10 +99,9 @@ row() { awk -F'\t' -v id="$1" '$1 == id { print $2, $3, $9 }' "$work/table"; }
 note() { awk -F'\t' -v id="$1" '$1 == id { print $10 }' "$work/table"; }
 cell() { awk -F'\t' -v id="$1" -v n="$2" '$1 == id { print $n }' "$work/table"; }
 
-# With no delay the stand-in's own start takes the time, for the ruler and the Blocks alike, so
-# a Block plays at about the ruler's speed, and its scaled speed is near the floors' ruler of 100,
-# far above a floor of 50. A Block whose 100 ms sleep 10 ms plays at about 10x, which scales to
-# a few x, far below.
+# With no delay a Block plays at about the ruler's speed, so its scaled speed is near the floors'
+# ruler of 100, far above a floor of 50. A Block whose 100 ms sleep 10 ms longer plays about 4
+# times slower than the ruler, so its scaled speed is far below.
 floors="# floors\nruler $version 100\na 50 50\nb 50 50\n"
 
 [[ $(timing "$floors" '' '') == 0 ]] || fail "two fast Blocks failed: $(cat "$work/log")"
@@ -225,9 +227,9 @@ grep -q 'below real time here, a 0\.' "$work/log" || fail "a Block below real ti
 
 # --floors takes each table's median run and scales it to the lowest ruler. A floor is the lowest,
 # or 0.9 of the highest when that is more, as for b, whose slow table is 0.8 of its fast one. A
-# card speed is the slowest runner's own median, or, for c, which only the fast table timed, that
-# table's. It keeps the floors file's header and names each table's CPU in place of the old
-# tables'.
+# card speed is the slowest runner's own median, or, for c, a new Block with no floor that only
+# the fast table timed, that table's. It keeps the floors file's header and names each table's
+# CPU in place of the old tables'.
 table() {
   printf '# cpu %s\n# ruler %s %s\nblock\trun\ttests\ttest_s\tsession_s\tsession_speed\n' "$1" "$version" "$2"
   printf '%b' "$3"
@@ -244,6 +246,14 @@ code=0
 FLOORS=$work/floors "$repo/scripts/block-timing.sh" --floors "$work/t1" >"$work/set" 2>"$work/log" || code=$?
 [[ $code == 1 && ! -s $work/set ]] || fail "--floors left out a Block with a floor: $code $(cat "$work/set")"
 grep -q 'no table has a speed for d' "$work/log" || fail "--floors did not name the lost Block: $(cat "$work/log")"
+# A Block with a floor that the slowest runner's table lacks stops it, as its card speed would be
+# the faster runner's.
+printf '# floors\nruler %s 5\na 1 1\nb 1 1\nc 1 1\n' "$version" >"$work/floors"
+code=0
+FLOORS=$work/floors "$repo/scripts/block-timing.sh" --floors "$work/t1" "$work/t2" >"$work/set" 2>"$work/log" || code=$?
+[[ $code == 1 && ! -s $work/set ]] || fail "--floors took a card speed from a faster runner: $code $(cat "$work/set")"
+grep -q "$work/t2, the table with the lowest ruler score, has no speed for c, which has a floor" "$work/log" ||
+  fail "--floors did not name the Block and the table: $(cat "$work/log")"
 grep -v '^# ruler' "$work/t1" >"$work/t3"
 code=0
 FLOORS=$work/floors "$repo/scripts/block-timing.sh" --floors "$work/t3" >"$work/set" 2>"$work/log" || code=$?
