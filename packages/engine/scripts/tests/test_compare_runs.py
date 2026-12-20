@@ -942,3 +942,77 @@ def test_a_target_answer_that_differs_from_the_edges_is_a_verdict(tmp_path, caps
     code, out = run(capsys, base, branch)
     assert code == 1
     assert "first apart at row 2, R5b against R5a" in out
+
+
+def spi_bus(bursts, half=500):
+    """A logic.vcd of u1's SCK on PB5 (`!`) and MOSI on PB3 (`"`), with two chained shift
+    registers' CLK (`#`, `$`) on SCK, the head's DIN (`%`) on MOSI and the next one's DIN
+    (`&`) on the head's serial out, all low at t = 0. Each burst `(t, data)` sends its bytes
+    in mode 0 from `t`, MOSI set a quarter period before each SCK rise. The serial out moves
+    to each bit the head shifts out, 16 bits behind."""
+    lines = ["$timescale 1 ps $end", "$scope module u1 $end", "$var wire 1 ! PB5 $end"]
+    lines += ['$var wire 1 " PB3 $end', "$upscope $end", "$scope module m0 $end", "$var wire 1 # CLK $end"]
+    lines += ["$var wire 1 % DIN $end", "$upscope $end", "$scope module m1 $end", "$var wire 1 $ CLK $end"]
+    lines += ["$var wire 1 & DIN $end", "$upscope $end", "$enddefinitions $end", "#0", "$dumpvars"]
+    lines += ["0!", '0"', "0#", "0$", "0%", "0&", "$end"]
+    levels = {"mosi": 0, "out": 0}
+    shifted = []
+    for t, data in bursts:
+        for byte in data:
+            for k in range(8):
+                bit = (byte >> (7 - k)) & 1
+                if bit != levels["mosi"]:
+                    levels["mosi"] = bit
+                    lines += [f"#{t + half // 2}", f'{bit}"', f"{bit}%"]
+                lines += [f"#{t + half}", "1!", "1#", "1$", f"#{t + 2 * half}", "0!", "0#", "0$"]
+                shifted.append(bit)
+                out = shifted[-17] if len(shifted) > 16 else 0
+                if out != levels["out"]:
+                    levels["out"] = out
+                    lines += [f"#{t + 2 * half + 25}", f"{out}&"]
+                t += 2 * half
+    return "\n".join(lines) + "\n"
+
+
+SPI_BURSTS = [(1_000_000, b"\x01\x0f\x02\xf0"), (1_100_000, b"\x0c\x01\x0c\x01")]
+
+
+def spi_records(root, bursts, half=500):
+    """`root` with a `link.csv` holding `bursts` as u1's SPI records on its latch PB2, each
+    ending 1 ns after its last byte."""
+    text = "t_ps,start_ps,part,pin,kind,cs,phases,bytes,hash,lanes\n"
+    for t, data in bursts:
+        end = t + len(data) * 16 * half + 1_000
+        digest = compare_runs.hashlib.sha256(data).hexdigest()[:16]
+        text += f"{end},{t},u1,PB2,spi,released,,{len(data)},{digest},1\n"
+    (root / "traces" / "link.csv").write_text(text)
+    return root
+
+
+def test_spi_records_compare_with_the_bytes_their_edges_carry(tmp_path, capsys):
+    base = write_run(tmp_path / "a", vcd=spi_bus(SPI_BURSTS))
+    branch = spi_records(write_run(tmp_path / "b", vcd=spi_bus([])), SPI_BURSTS)
+    code, out = run(capsys, base, branch)
+    assert code == 0, out
+    assert "same verdicts" in out
+    assert "spi rows of the branch are compared with the base's edges on PB5 and PB3" in out
+    code, out = run(capsys, branch, base)
+    assert code == 0, out
+
+
+def test_spi_records_whose_bytes_differ_from_the_edges_are_a_verdict(tmp_path, capsys):
+    base = write_run(tmp_path / "a", vcd=spi_bus(SPI_BURSTS))
+    wrong = [SPI_BURSTS[0], (1_100_000, b"\x0c\x01\x0c\x00")]
+    branch = spi_records(write_run(tmp_path / "b", vcd=spi_bus([])), wrong)
+    code, out = run(capsys, base, branch)
+    assert code == 1
+    assert "spi rows row 2 holds 4 bytes" in out
+    assert "the base's edges carry 32 bits there" in out
+
+
+def test_a_link_csv_with_no_row_is_no_change(tmp_path, capsys):
+    base = write_run(tmp_path / "a")
+    branch = spi_records(write_run(tmp_path / "b"), [])
+    code, out = run(capsys, base, branch)
+    assert code == 0, out
+    assert "link.csv" not in out

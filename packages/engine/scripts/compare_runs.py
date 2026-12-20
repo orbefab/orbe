@@ -21,7 +21,9 @@ error or input the tool cannot read in full, which it names on stderr.
 """
 
 import argparse
+import bisect
 import csv
+import hashlib
 import io
 import json
 import math
@@ -627,21 +629,30 @@ def decode_records(base, branch, report):
     op, their times with `--time-ps`. The paired records leave the run's `link.csv`, and the
     decoded edges, on the pins whose edges match the sender's, leave the other run's
     `logic.vcd`, so what is left compares as before. Returns the files one run holds only
-    because of the paired records."""
+    because of the paired records, or that hold no record."""
     explained = set()
     sides = (("base", base), ("branch", branch))
-    for (side, (tables, _)), (other_side, (other_tables, logic)) in (sides, sides[::-1]):
+    for (side, (tables, own_logic)), (other_side, (other_tables, logic)) in (sides, sides[::-1]):
         if LINK not in tables or logic is None:
             continue
         header, rows = tables[LINK]
+        # A `link.csv` with no row holds no record, as no file does. A chip whose bus could
+        # run as records writes one though it never sends.
+        if not rows and LINK not in other_tables:
+            explained.add(LINK)
+            continue
         others = other_tables.get(LINK, (header, []))[1]
         groups = {}
         for row in rows:
-            if row.get("kind") in DECODERS:
+            if row.get("kind") in DECODERS or row.get("kind") == "spi":
                 groups.setdefault((row.get("part"), row.get("pin"), row.get("kind"), row.get("lanes")), []).append(row)
         paired = set()
         for (part, pin, kind, lanes), records in sorted(groups.items(), key=repr):
             if any((o.get("part"), o.get("pin"), o.get("kind")) == (part, pin, kind) for o in others):
+                continue
+            if kind == "spi":
+                if decode_spi_records(part, pin, records, (side, own_logic), (other_side, logic), report):
+                    paired.update(id(row) for row in records)
                 continue
             refs = [f"#{part}.logic.{name}" for name in (pin, lanes)]
             if not all(ref in logic.signals for ref in refs):
@@ -657,6 +668,78 @@ def decode_records(base, branch, report):
             if LINK not in other_tables and not tables[LINK][1]:
                 explained.add(LINK)
     return explained
+
+
+# The pins of a sender's SPI master, `SCK` and `MOSI`, by the pins its signals name. An
+# ATmega328P's are `PB5` and `PB3`.
+SPI_PINS = (("PB5", "PB3"),)
+
+# How long after a record's end a shift register's serial out may still move, in ps. A
+# MAX7219's `tDO` is 25 ns.
+SHIFT_OUT_PS = 25_000
+
+
+def decode_spi_records(part, pin, records, own, other, report):
+    """Pairs `part`'s `spi` records that one run holds, sent with `pin` as their `CS` or
+    clock, with the bytes the other run's edges on its `SCK` and `MOSI` carry inside each
+    record's window, from its `start_ps` to its `t_ps`. `own` and `other` are each a run's
+    `(side, logic)`. A byte is 8 `SCK` rises, `MOSI` read at each, most significant bit first,
+    as a mode 0 master sends it. Each record's byte count and hash must match its window's,
+    or it is a verdict. The edges inside the windows leave the other run, on `SCK`, `MOSI` and
+    every pin with their edges, and so do the edges on the `DIN` of each shift register those
+    clocks reach, up to [`SHIFT_OUT_PS`] after a window, in both runs, since a chain passes
+    each bit on through its serial out. Returns whether the records were paired."""
+    (side, own_logic), (other_side, logic) = own, other
+    refs = next(
+        (
+            [f"#{part}.logic.{name}" for name in names]
+            for names in SPI_PINS
+            if all(f"#{part}.logic.{name}" in logic.signals for name in names)
+        ),
+        None,
+    )
+    if refs is None:
+        return False
+    (_, sck_edges), (mosi_initial, mosi_edges) = (logic.signals[ref] for ref in refs)
+    what = f"{LINK} part={part} pin={pin} spi rows"
+    names = " and ".join(ref.rsplit(".", 1)[1] for ref in refs)
+    report.notes.append(f"{what} of the {side} are compared with the {other_side}'s edges on {names}")
+    rises = [(t, order) for t, level, order in sck_edges if level == "1"]
+    changes = [(t, order) for t, _, order in mosi_edges]
+    windows = []
+    for k, row in enumerate(records):
+        start, end = row["start_ps"], row["t_ps"]
+        windows.append((start, end))
+        first, last = bisect.bisect_left(rises, (start,)), bisect.bisect_right(rises, (end, math.inf))
+        bits = []
+        for at in rises[first:last]:
+            n = bisect.bisect_left(changes, at)
+            bits.append(mosi_edges[n - 1][1] if n else mosi_initial)
+        known = "".join(bits).replace("x", "0").replace("z", "0")
+        data = bytes(int(known[n : n + 8], 2) for n in range(0, len(known) - 7, 8))
+        count, digest = int(row.get("bytes") or 0), row.get("hash")
+        found = hashlib.sha256(data).hexdigest()[:16]
+        if len(bits) % 8 or len(data) != count or found != digest:
+            report.verdict(
+                f"{what} row {k + 1} holds {count} bytes, {digest}, and the {other_side}'s edges carry"
+                f" {len(bits)} bits there, {found}"
+            )
+            return True
+    # Each shift register those clocks reach, by a `CLK` with the edges of `SCK`.
+    sck = logic.signals[refs[0]]
+    chained = [
+        ref.rsplit(".", 1)[0] + ".DIN"
+        for ref, signal in logic.signals.items()
+        if ref.endswith(".logic.CLK") and signal[0] == sck[0] and same_edges(signal[1], sck[1])
+    ]
+    drop_edges(logic, refs, windows)
+    late = [(start, end + SHIFT_OUT_PS) for start, end in windows]
+    for run in (logic, own_logic):
+        for ref in chained:
+            if ref in run.signals and ref not in refs:
+                initial, edges = run.signals[ref]
+                run.signals[ref] = (initial, [edge for edge in edges if not inside(edge[0], late)])
+    return True
 
 
 def compare_decoded(what, other_side, records, decoded, report):
