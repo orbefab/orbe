@@ -34,7 +34,7 @@ A test is `tests/<name>.test`. Each line is a live command without `orbe`. `#` s
 `orbe test` judges each warning a test saw by its group.
 
 - A build problem, such as a floating input, a protocol error or a part past its rating, fails the test unless the scene accepts it or the test expects it.
-- A margin warning passes. Outside its guarantee the part runs as a typical one, and the warning prints the fix, the odds and the first sign of trouble.
+- A margin warning passes. The part runs as a typical one, and the warning prints the fix, the odds and the first sign of trouble.
 - An orbe limit, something orbe does not run, passes as not fully checked. A run one ends prints `STOPPED (orbe cannot run this)` and exits 1.
 - A solver error ends the run and fails it.
 
@@ -44,7 +44,7 @@ A choice the maker made is accepted on the scene's part, as `"accept": [{ "warni
 
 `orbe test` ends with one verdict per scene. `clean` means no failed test, problem, scene accept, expected or margin warning, orbe limit or edited catalog part. A board's own accept, which its card shows, stays clean. An `exercise` line names the inputs no test drove and the parts no `expect` read. The last line names the orbe version and hashes of the scene, parts and firmware. `orbe sheet` opens with the last verdict. `orbe check` and `orbe close` print a one-line count.
 
-A reading held within 10% of a limit of a part you place, or a board part your wiring feeds, prints `near` in `step` and the verdict and stays clean. So does a passing `expect` within 10% of its threshold, unless another `expect` makes a range with it. `orbe sheet` lists each and each margin warning with its fix.
+A reading held within 10% of a limit of a part you place, or a board part you feed, prints `near` in `step` and the verdict and stays clean. So does a passing `expect` within 10% of its threshold, unless another makes a range with it. `orbe sheet` lists each and each margin warning with its fix.
 
 ## Time
 
