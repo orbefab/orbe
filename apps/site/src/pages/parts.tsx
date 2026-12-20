@@ -30,8 +30,8 @@ function Wires({ wires }: { wires: readonly WireKind[] }) {
       </p>
       <p className="mt-2 max-w-2xl text-muted-foreground text-sm">
         The edge check holds an I2C line's rise, from 30% to 70% of the supply, to the most the I2C-bus specification
-        allows for its speed: 1000 ns in Standard-mode up to 100 kHz, 300 ns in Fast-mode up to 400 kHz, and 120 ns in
-        Fast-mode Plus up to 1 MHz (NXP UM10204, Rev. 7.0, Table 11). It holds any other clocked line's edge, to 70% of
+        allows for its speed, which is 1000 ns in Standard-mode up to 100 kHz, 300 ns in Fast-mode up to 400 kHz, and
+        120 ns in Fast-mode Plus up to 1 MHz (NXP UM10204, Rev. 7.0, Table 11). It holds any other clocked line's edge, to 70% of
         the supply, to a quarter of the shortest time between its clock's edges. A line that passes but would fail with
         twice its wiring reads near.
       </p>

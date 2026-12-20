@@ -1291,9 +1291,9 @@ pub enum Diagnostic {
     ///
     /// An I2C line, the clock or data line of a chip's I2C bus, such as an SSD1306's `SCL` and
     /// `SDA` or a BMP280's `SCK` and `SDI`, or a chip pin named `SCL` and the `SDA` beside it, is
-    /// held to the rise time the I2C specification allows for the mode its clock runs in (NXP UM10204, Rev. 7.0, Table 11,
-    /// `tr`): 1000 ns in Standard-mode, up to 100 kHz, 300 ns in Fast-mode, up to 400 kHz, and
-    /// 120 ns in Fast-mode Plus, up to 1 MHz. Its time is the rise from 0.3 to 0.7 of a step,
+    /// held to the rise time the I2C specification allows for the mode its clock runs in (NXP
+    /// UM10204, Rev. 7.0, Table 11, `tr`). That is 1000 ns in Standard-mode, up to 100 kHz,
+    /// 300 ns in Fast-mode, up to 400 kHz, and 120 ns in Fast-mode Plus, up to 1 MHz. Its time is the rise from 0.3 to 0.7 of a step,
     /// 0.847 times the resistance and the capacitance, as the specification measures it. The
     /// mode is the slowest one the clock's shortest period fits, within 1%.
     ///

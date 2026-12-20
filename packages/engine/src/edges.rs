@@ -10,11 +10,11 @@
 //!
 //! An I2C line, the clock or data line of a chip's I2C target bus, such as a BMP280's `SCK` and
 //! `SDI`, or a chip pin named `SCL` and the `SDA` beside it, is held to the I2C specification's
-//! rise time for the mode its clock runs in, [`I2cMode`]: from 0.3 to 0.7 of a step, [`RISE_30_70`]
-//! times its resistance and capacitance, against 1000 ns up to 100 kHz, 300 ns up to 400 kHz and
-//! 120 ns up to 1 MHz. Every other clocked line, and an I2C line whose clock runs past 1 MHz,
-//! takes [`TO_THRESHOLD`] times its resistance and capacitance to 0.7 of a step, against a
-//! quarter of the shortest time between edges of its clock.
+//! rise time for the mode its clock runs in, [`I2cMode`]. Its rise from 0.3 to 0.7 of a step,
+//! [`RISE_30_70`] times its resistance and capacitance, is held to 1000 ns up to 100 kHz, 300 ns up
+//! to 400 kHz and 120 ns up to 1 MHz. Every other clocked line, and an I2C line whose clock runs
+//! past 1 MHz, takes [`TO_THRESHOLD`] times its resistance and capacitance to 0.7 of a step,
+//! against a quarter of the shortest time between edges of its clock.
 //!
 //! A chip names a line by its pin, a signal it reads or a pin of a chip that runs, such as a
 //! display's `SCLK` that takes records. A line no chip names a clock or a data line of one is not
