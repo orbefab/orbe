@@ -24,7 +24,6 @@ A test is `tests/<name>.test`. Each line is a live command without `orbe`. `#` s
 - `@lcd.display.screen shows tests/hello.rgb565` compares each glass pixel with that file, two bytes a pixel in RGB565 with the high byte first, rows top to bottom, and no bytes for a pixel off a round glass. `orbe get @lcd --out tests/hello.rgb565` saves it.
 - `@lcd.text contains "Hello"`, `@lcd.text line 0 "Hello"`, `@lcd.text blank`, or `@lcd.backlight lit`. `orbe get @lcd` prints the visible lines.
 - `@matrix lit`, `@matrix off` or `@matrix shows tests/matrix.screen` on an LED matrix. `orbe get @matrix` prints its bitmap.
-- `orbe get` of a screen prints a summary. `--out <file>.png` writes a picture to look at, and `--art` prints the rows as text.
 - `@led1.i > 5mA`, `@nano.D2 < 1V`, `@bz.hz > 400Hz`, `@servo.angle > 60deg` or `@motor.rpm > 3000rpm`, with `<`, `<=`, `>` or `>=`. In a shell, `orbe expect @led1.i '>' 5mA`. A test line takes the same quoting.
 - `serial contains "text"`, the serial kept since `open`, the last 64 KiB. `snapshot` shows the last 10 lines. `serial not contains "text"` holds while it never came.
 - `@board.wifi connected`, `network contains "sntp board"`, `network not contains "text"` and the other Wi-Fi conditions. Load `orbe skills get wifi`.
@@ -35,7 +34,7 @@ A test is `tests/<name>.test`. Each line is a live command without `orbe`. `#` s
 `orbe test` judges each warning a test saw by its group.
 
 - A build problem, such as a floating input, a protocol error or a part past its rating, fails the test unless the scene accepts it or the test expects it.
-- A margin warning, outside the part's guarantee, passes. The part runs as a typical one, and the warning prints the fix and the odds.
+- A margin warning, outside the part's guarantee, passes. The part runs as a typical one, and the warning prints the fix, the odds and the first sign of trouble.
 - An orbe limit, something orbe does not run, passes as not fully checked. A run one ends prints `STOPPED (orbe cannot run this)` and exits 1.
 - A solver error ends the run and fails it.
 
@@ -45,11 +44,11 @@ A choice the maker made is accepted on the scene's part, as `"accept": [{ "warni
 
 `orbe test` ends with one verdict per scene. `clean` means no failed test, problem, scene accept, expected or margin warning, orbe limit or edited catalog part. A board's own accept, which its card shows, stays clean. An `exercise` line names the inputs no test drove and the parts no `expect` read. The last line names the orbe version and hashes of the scene, parts and firmware. `orbe sheet` opens with the last verdict. `orbe check` and `orbe close` print a one-line count.
 
-A reading held within 10% of the limit of a part you place prints `near` in `step` and the verdict, and stays clean. `orbe sheet` lists it and each margin warning with the fix.
+A reading held within 10% of a limit of a part you place, or of a board part your wiring feeds, prints `near` in `step` and the verdict, and stays clean. So does a passing `expect` within 10% of its threshold, unless the test also bounds that reading from the other side. `orbe sheet` lists each one and each margin warning with the fix.
 
 ## Time
 
-- `orbe step <duration>` takes `ps`, `ns`, `us`, `ms` or `s`. It lists every LED change, serial line and warning, with times in ms, then how many edges each pin made, then each LED's `brightness`, a board's own LEDs only when they changed. `--edges` lists the edges, and `--edges=nano.D13,nano.D2` only those pins'. `orbe pause` lists what `play` ran the same way. A reply past 8,000 characters goes to a file, and the reply prints its path.
+- `orbe step <duration>` takes `ps`, `ns`, `us`, `ms` or `s`. It lists every LED change, serial line and warning, with times in ms, then how many edges each pin made, then each LED's `brightness`, a board's own LEDs only when they changed. `--edges` lists the edges, and `--edges=nano.D13,nano.D2` only those pins'. `orbe pause` lists what `play` ran the same way.
 - An input lands at the session's time or later, and the reply gives that time. A live session can land it up to one engine step late. In `orbe test`, each `press`, `release` and `set` lands at the time its line runs, unless it follows a `step --until`.
 - A world `set` drops that quantity's later scheduled steps, even when its value is already in force. The reply then says `already` and how many steps it dropped.
 - `step --until` reads the condition now and takes no time when it holds. A pin condition stops 1 ps after the edge. `@led lit` and `@led off` follow a 20 ms average, so a timing-sensitive test waits on the driving pin instead. Other conditions are read every 1 ms, so the reply says `by 104ms`.
@@ -98,7 +97,7 @@ A command sent while a `step` runs waits for it. Ctrl-C during a long `step` sto
 
 With `--json`, a command prints `{"ok": true, "data": {...}}` or `{"ok": false, "error": {"code", "message", "hint"}}`. A live command adds `session`, `t_ms`, the session's time in ms, and `state`, which is `paused`, `playing`, `stopped`, `faulted` or `closed`. A failed `check` or `open` lists each finding in `data.diagnostics`.
 
-A flag such as `--json` counts wherever the command reads no text. A word where it reads text is that text, even one that starts with `-`. That is the one word right after `contains`, an LCD line's text, an MQTT topic and payload a command needs, and a `set` value. `orbe get network.mqtt` reads the whole broker without a topic, so a flag after it is a flag. Put a topic that starts with `-` after `--`. A lone `--` anywhere else ends the flags, `step`'s `--until` and `--timeout` too. Flags before the command's first word always stay flags.
+A flag such as `--json` counts wherever the command reads no text. A word where it reads text is that text, even one that starts with `-`. That is the one word right after `contains`, an LCD line's text, an MQTT topic and payload a command needs, and a `set` value. So `orbe expect serial contains --json` looks for `--json`, `orbe expect serial contains -- --json` looks for `--` and prints JSON, and `orbe expect serial contains contains --json` looks for `contains` and prints JSON. `orbe get network.mqtt` reads the whole broker without a topic, so a flag after it is a flag. Put a topic that starts with `-` after `--`. A lone `--` anywhere else ends the flags, `step`'s `--until` and `--timeout` too. Flags before the command's first word always stay flags.
 
 ## The page
 
@@ -110,7 +109,7 @@ Only this machine can open the page. From another, run `ssh -L <port>:127.0.0.1:
 
 `orbe play` runs time at real speed and uses the CPU. `orbe pause`, or the next `orbe step`, lists what changed while playing, including what the user did on the page.
 
-The page's glow is the mean current since the last frame, so a PWM-dimmed LED glows at its average.
+The page's glow is the mean current since the last frame, so a PWM-dimmed LED glows at its average. With no `layout`, the page puts the parts in a row.
 
 `set` turns a knob or another live param while the session runs, and the next `step` solves with it. This wiper feeds A0, and D13 lights over half scale.
 
@@ -127,7 +126,7 @@ orbe expect @led1 lit
 | --- | --- |
 | `ended` | The session reached its 2-hour stop. Reads still work. Run `orbe open` to start again. |
 | `past_stop` | A `step` or an input would end past the stop. The hint names the time left. |
-| `step_timeout` | A `step` ran 30 s of wall time and stayed paused where it got. Run the `orbe step` in the hint. In `orbe test` the limit is 120 s, and that test prints `TIMEOUT`, counted apart from the failures. `--step-timeout` raises the limit. A step whose last 1 ms slice never finishes ends 2 s past the limit, and the error calls it stuck, an orbe bug. When the machine starved it of processor time, the error says orbe cannot tell stuck from slow, so run the test again on a quieter machine. |
+| `step_timeout` | A `step` ran 30 s of wall time and stayed paused where it got. Run the `orbe step` in the hint. In `orbe test` the limit is 120 s, and that test prints `TIMEOUT`, counted apart from the failures. `--step-timeout` raises the limit. |
 | `cancelled` | Ctrl-C, or `orbe close`, stopped a `step`. Step again, or `orbe open` after a close. |
 | `faulted` | The engine stopped the session. Fix what the message names and run `orbe open`. |
 | `stopped` | The run reached something orbe does not run, such as an instruction or a setting. The build may be right. Say what orbe could not check. |

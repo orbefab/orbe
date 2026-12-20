@@ -792,8 +792,9 @@ fn basis_is_typical(limit: &jsonc_parser::JsonObject) -> bool {
         .is_some_and(|basis| basis == "typical")
 }
 
-/// Each limit a margin warning reads, `input_threshold.low` and `.high` and
-/// `ratings.supply_min`, that gives no typical value beside it, by its dotted path.
+/// Each limit a margin warning reads, `input_threshold.low` and `.high`, and each supply
+/// minimum `rating.supply_low` reads, `ratings.supply_min` and `ratings.io_supply_min`, that
+/// gives no typical value beside it, by its dotted path.
 fn margin_limits_without_typical(value: JsonValue, at: &str, missing: &mut Vec<String>) {
     let JsonValue::Object(object) = value else {
         if let JsonValue::Array(items) = value {
@@ -814,7 +815,9 @@ fn margin_limits_without_typical(value: JsonValue, at: &str, missing: &mut Vec<S
                 .into_iter()
                 .filter_map(|side| Some((format!("{path}.{side}"), threshold.get_object(side)?)))
                 .collect(),
-            ("supply_min", JsonValue::Object(limit)) => vec![(path.clone(), limit)],
+            ("supply_min" | "io_supply_min", JsonValue::Object(limit)) => {
+                vec![(path.clone(), limit)]
+            }
             _ => Vec::new(),
         };
         for (name, limit) in limits {
@@ -845,6 +848,28 @@ fn every_limit_a_margin_warning_reads_gives_its_typical_value() {
             .unwrap()
             .unwrap();
         let mut found = Vec::new();
+        // A clock raises the ATmega's supply minimum past `supply_min`, so a card with a
+        // `clock_hz` says what minimum its clock gives, in its typical's note.
+        if text.contains("\"clock_hz\"") {
+            let part = match &parsed {
+                JsonValue::Object(part) => Some(part),
+                _ => None,
+            };
+            let typical = part
+                .and_then(|part| part.get_object("model"))
+                .and_then(|model| model.get_object("ratings"))
+                .and_then(|ratings| ratings.get_object("supply_min"))
+                .and_then(|min| min.get_object("typical"))
+                .and_then(|typical| typical.get_object("source"))
+                .and_then(|source| source.get_object("estimate"))
+                .and_then(|estimate| estimate.get_string("note"))
+                .map(|note| note.to_string());
+            if !typical.is_some_and(|note| note.contains("clock")) {
+                found.push(
+                    "ratings.supply_min.typical, which names the clock's minimum".to_string(),
+                );
+            }
+        }
         margin_limits_without_typical(parsed, "", &mut found);
         missing.extend(found.into_iter().map(|name| format!("{id} {name}")));
     }

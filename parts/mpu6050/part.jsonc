@@ -150,7 +150,8 @@
             "at": "section 6.3 (p. 14), MPU-6050 VLOGIC voltage range 1.71 V to VDD",
             "basis": "min"
           }
-        }
+        },
+        "typical": { "value": 1.71, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest I/O supply, so orbe takes its guaranteed minimum." } } },
       },
       "temperature": {
         "min": {

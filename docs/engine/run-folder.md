@@ -229,7 +229,7 @@ A transient ends with `near`, every held reading close to a part's limit, sorted
 | Key | Meaning |
 | --- | --- |
 | `code` | The warning the limit raises, such as `rating.supply_low` or `chip.input_level`. |
-| `limit` | `current`, `power`, `voltage_high`, `voltage_low`, `supply_min`, `logic_high` or `logic_low`. |
+| `limit` | `current`, `power`, `voltage_high`, an absolute maximum, `operating_high`, the top of an operating range such as a supply's recommended maximum, `voltage_low`, `supply_min`, `logic_high` or `logic_low`. |
 | `ref` | The pin, part or quantity, such as `#u1.pin.VCC`. |
 | `reading` and `value` | The held reading and the limit, in `unit`. A logic limit is the guaranteed `VIH` or `VIL` in volts. |
 | `unit` | `A`, `W` or `V`. |

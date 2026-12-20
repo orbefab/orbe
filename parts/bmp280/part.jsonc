@@ -119,7 +119,8 @@
             "at": "Table 2, supply voltage I/O domain VDDIO, 1.2 V to 3.6 V",
             "basis": "min"
           }
-        }
+        },
+        "typical": { "value": 1.2, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest I/O supply, so orbe takes its guaranteed minimum." } } },
       },
       "temperature": {
         "min": {
