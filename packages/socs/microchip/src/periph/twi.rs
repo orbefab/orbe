@@ -32,6 +32,16 @@
 
 use std::collections::VecDeque;
 
+use orbe_mcu::{I2cHold, I2cOp};
+
+/// One record of the bus events of a TWI whose bus runs as records, ending at oscillator cycle
+/// `end`, where a pin-level target acts on its last event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct I2cOut {
+    pub end: u64,
+    pub ops: Vec<I2cOp>,
+}
+
 use crate::Level;
 use crate::chip::{OcPin, TwiCfg};
 use crate::mux::PinMux;
@@ -221,6 +231,83 @@ pub(crate) struct Twi {
     vec: u8,
     out: VecDeque<I2cStamp>,
     twamr: u8,
+    /// The bus runs as records, as the host armed it. Boxed, so the TWI stays within the size
+    /// the device enum allows.
+    rec: Option<Box<Records>>,
+}
+
+/// A TWI whose bus runs as records. It runs its bit table as before but moves no pad. Each bus
+/// event a target acts on ends a record, and a record that reads waits for the targets' answer,
+/// which the host hands over at the record's end. Its SDA, as this master reads it, is its own
+/// drive and the targets' answer, each target change landing [`I2cHold::target_hold_ps`] after
+/// the SCL fall that starts it, as a pin-level target drives it.
+#[derive(Debug, Clone)]
+pub(crate) struct Records {
+    hold: I2cHold,
+    /// The oscillator's frequency, to place a target's SDA change on an oscillator cycle.
+    osc_hz: u64,
+    /// A START waits for the next event to go out with it.
+    pending_start: bool,
+    outbox: VecDeque<I2cOut>,
+    /// A record that reads waits for its answer.
+    awaiting: Option<Ask>,
+    /// The targets' answer to the last record that read.
+    answer: u8,
+    /// Whether the targets hold SDA low.
+    target_low: bool,
+    /// A targets' SDA change, low or released, that lands at this oscillator cycle.
+    due: Option<(u64, bool)>,
+}
+
+/// What a record that reads asked for, and the oscillator cycle it ended at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Ask {
+    read: bool,
+    at: u64,
+}
+
+impl Records {
+    pub(crate) fn new(hold: I2cHold, osc_hz: u32) -> Records {
+        Records {
+            hold,
+            osc_hz: u64::from(osc_hz.max(1)),
+            pending_start: false,
+            outbox: VecDeque::new(),
+            awaiting: None,
+            answer: 0xFF,
+            target_low: false,
+            due: None,
+        }
+    }
+
+    /// The arming and the records that ended, which an in-run reset keeps. The transfer under
+    /// way is dropped.
+    pub(crate) fn after_reset(self) -> Records {
+        let mut kept = Records::new(self.hold, 1);
+        kept.osc_hz = self.osc_hz;
+        kept.outbox = self.outbox;
+        kept
+    }
+
+    /// The oscillator cycle a target's SDA change lands at, after the SCL fall at oscillator
+    /// cycle `fall`: the first picosecond of that cycle plus the target's hold, on the last
+    /// cycle at or before it, where the chip reads a pad edge.
+    fn target_cycle(&self, fall: u64) -> u64 {
+        let ps = (u128::from(fall) * 1_000_000_000_000).div_ceil(u128::from(self.osc_hz))
+            + u128::from(self.hold.target_hold_ps);
+        u64::try_from(ps * u128::from(self.osc_hz) / 1_000_000_000_000)
+            .expect("an oscillator cycle fits")
+    }
+
+    /// Whether a bit table of `period` CPU cycles, with `short` the shorter level, on a CPU
+    /// clock of `cpu_hz`, runs slower than the hold allows.
+    pub(crate) fn allows(&self, period: u64, short: u64, cpu_hz: u32) -> bool {
+        let ps = |cycles: u64| {
+            let ps = u128::from(cycles) * 1_000_000_000_000 / u128::from(cpu_hz.max(1));
+            u64::try_from(ps).unwrap_or(u64::MAX)
+        };
+        self.hold.allows(ps(period), ps(short))
+    }
 }
 
 impl Twi {
@@ -256,6 +343,137 @@ impl Twi {
             vec: cfg.vec,
             out: VecDeque::new(),
             twamr: 0,
+            rec: None,
+        }
+    }
+
+    /// Arms, replaces or disarms the bus as records.
+    pub(crate) fn set_records(&mut self, rec: Option<Box<Records>>) {
+        self.rec = rec;
+    }
+
+    /// The arming and the records that ended, which a reset carries over.
+    pub(crate) fn take_records_across_reset(&mut self) -> Option<Box<Records>> {
+        self.rec.take().map(|rec| Box::new(rec.after_reset()))
+    }
+
+    /// The bus runs as records.
+    pub(crate) fn records(&self) -> Option<&Records> {
+        self.rec.as_deref()
+    }
+
+    /// The pads of `SCL` and `SDA`, as pin ids.
+    pub(crate) fn pin_ids(&self) -> [u32; 2] {
+        [
+            self.scl.port.pin_id(self.scl.bit),
+            self.sda.port.pin_id(self.sda.bit),
+        ]
+    }
+
+    /// The SCL period and its shorter level, in CPU cycles.
+    pub(crate) fn bit_lengths(&self) -> (u64, u64) {
+        let period = self.period();
+        (period, lengths(period).0)
+    }
+
+    /// The oscillator cycle of the first record not taken.
+    pub(crate) fn record_due(&self) -> Option<u64> {
+        self.rec.as_ref()?.outbox.front().map(|out| out.end)
+    }
+
+    /// Takes the records that end at or before oscillator cycle `through`.
+    pub(crate) fn take_records(&mut self, through: u64) -> Vec<I2cOut> {
+        let Some(rec) = self.rec.as_deref_mut() else {
+            return Vec::new();
+        };
+        let n = rec
+            .outbox
+            .iter()
+            .take_while(|out| out.end <= through)
+            .count();
+        rec.outbox.drain(..n).collect()
+    }
+
+    /// The targets' answer to the record that reads. A byte read puts its first bit on SDA
+    /// from the SCL fall the record ended at.
+    pub(crate) fn answered(&mut self, byte: u8) {
+        let rec = self
+            .rec
+            .as_deref_mut()
+            .expect("an answer on a bus of records");
+        let ask = rec
+            .awaiting
+            .take()
+            .expect("an answer for a record that reads");
+        rec.answer = byte;
+        if ask.read {
+            rec.due = Some((rec.target_cycle(ask.at), byte & 0x80 == 0));
+        }
+    }
+
+    /// A targets' SDA change from the SCL fall at CPU cycle `fall`: low, or released.
+    fn target_sda(&mut self, low: bool, fall: u64, ctx: &Ctx<'_>) {
+        let fall = ctx.oscillator_cycles(fall);
+        if let Some(rec) = self.rec.as_deref_mut() {
+            rec.due = Some((rec.target_cycle(fall), low));
+        }
+    }
+
+    /// Lands a targets' SDA change due at or before oscillator cycle `now`. A change of the
+    /// line, which this master or a target pulls low, after the phase that ended stamps the next
+    /// phase's start, as a pad edge does in `on_edge`.
+    fn land_target(&mut self, now: u64, ctx: &Ctx<'_>) {
+        let mine = self.owns || !matches!(self.step, None | Some(Step::Busy));
+        let ended = self.ended.map(|end| ctx.oscillator_cycles(end));
+        let Some(rec) = self.rec.as_deref_mut() else {
+            return;
+        };
+        let Some((at, low)) = rec.due.filter(|&(at, _)| at <= now) else {
+            return;
+        };
+        rec.due = None;
+        let before = !(self.sda_low || rec.target_low);
+        rec.target_low = low;
+        let after = !(self.sda_low || rec.target_low);
+        if before != after && mine && ended.is_none_or(|end| at > end) {
+            self.first = Some(self.first.map_or(at, |first| first.min(at)));
+        }
+    }
+
+    /// Sends `op` as a record ending at CPU cycle `at`, with the START that waits.
+    fn emit(&mut self, op: I2cOp, at: u64, ctx: &Ctx<'_>) {
+        let Some(rec) = self.rec.as_deref_mut() else {
+            return;
+        };
+        let end = ctx.oscillator_cycles(at);
+        let mut ops = Vec::with_capacity(2);
+        if std::mem::take(&mut rec.pending_start) {
+            ops.push(I2cOp::Start);
+        }
+        ops.push(op);
+        if matches!(op, I2cOp::Write(_) | I2cOp::Read) {
+            rec.awaiting = Some(Ask {
+                read: op == I2cOp::Read,
+                at: end,
+            });
+        }
+        rec.outbox.push_back(I2cOut { end, ops });
+    }
+
+    /// The level `line` reads on a bus of records: released, as its pad reads it, unless this
+    /// master pulls it low, and on SDA the targets' answer to `byte`'s bit where they drive it.
+    fn level(&self, line: Line, byte: Option<Byte>) -> bool {
+        let answer = self.rec.as_ref().map_or(0xFF, |rec| rec.answer);
+        match line {
+            Line::Scl => !self.scl_low && self.scl_high,
+            Line::Sda => {
+                let target = match byte.map(|b| (b.kind, b.bit)) {
+                    Some((Kind::Address | Kind::Write, 8)) => answer & 1 != 0,
+                    Some((Kind::Read, bit)) if bit < 8 => answer >> (7 - bit) & 1 != 0,
+                    _ => true,
+                };
+                !self.sda_low && self.sda_high && target
+            }
         }
     }
 
@@ -294,8 +512,15 @@ impl Twi {
             let (_, long, _) = lengths(self.period());
             self.at(Step::StartSda { repeated: false }, cycle + long);
         }
+        let byte = match self.step {
+            Some(Step::Sample(byte)) => Some(byte),
+            _ => None,
+        };
         if let Some(sense) = self.sense
-            && self.reads(sense.line) == sense.high
+            && match self.rec {
+                Some(_) => self.level(sense.line, byte),
+                None => self.reads(sense.line),
+            } == sense.high
         {
             self.sense = None;
             self.due = cycle + sense.delay;
@@ -587,6 +812,9 @@ impl Twi {
         self.owns = false;
         // The next phase must not keep an edge recorded after the last one ended.
         self.first = None;
+        if let Some(rec) = self.rec.as_deref_mut() {
+            rec.pending_start = false;
+        }
     }
 
     /// `running` masks the request while `PRTWI` is set or clkI/O is stopped.
@@ -605,7 +833,12 @@ impl Twi {
     pub(crate) fn ack(&mut self, _vector: u8) {}
 
     pub(crate) fn next_event(&self) -> u64 {
-        if self.running() { self.due } else { u64::MAX }
+        let awaiting = self.rec.as_ref().is_some_and(|rec| rec.awaiting.is_some());
+        if self.running() && !awaiting {
+            self.due
+        } else {
+            u64::MAX
+        }
     }
 
     pub(crate) fn fire(&mut self, at: u64, mux: &mut PinMux, ctx: &mut Ctx<'_>) {
@@ -671,6 +904,12 @@ impl Twi {
         if was == high {
             return;
         }
+        // On a bus of records this master moves no pad, and a pad edge is only the line's
+        // released level, which the next sense reads.
+        if self.rec.is_some() {
+            self.sense_records(at, mux, ctx);
+            return;
+        }
         // An edge on the cycle a phase ended belongs to that phase, as the edge ending it does.
         // Another master's traffic while this one waits or has lost belongs to no phase of its.
         let mine = self.owns || !matches!(self.step, None | Some(Step::Busy));
@@ -730,10 +969,14 @@ impl Twi {
     /// Runs `step` at `at`, and sets the next one.
     fn act(&mut self, step: Step, at: u64, mux: &mut PinMux, ctx: &mut Ctx<'_>) {
         let (short, long, data) = lengths(self.period());
+        self.land_target(ctx.oscillator_cycles(at), ctx);
         match step {
             Step::Busy => {}
             Step::StartSda { repeated } => {
                 self.drive(Some(true), None, mux, ctx, at);
+                if let Some(rec) = self.rec.as_deref_mut() {
+                    rec.pending_start = true;
+                }
                 self.at(Step::StartScl { repeated }, at + short);
             }
             Step::StartScl { repeated } => {
@@ -761,10 +1004,21 @@ impl Twi {
             }
             Step::Release(byte) => {
                 self.drive(None, Some(false), mux, ctx, at);
+                // A target takes a byte at its eighth SCL rise, and the master's ACK at the
+                // ninth rise of a byte it read.
+                match (byte.kind, byte.bit) {
+                    (Kind::Address | Kind::Write, 7) => self.emit(I2cOp::Write(byte.out), at, ctx),
+                    (Kind::Read, 8) => self.emit(I2cOp::MasterAck(self.sda_low), at, ctx),
+                    _ => {}
+                }
                 self.when(Step::Sample(byte), Line::Scl, true, 0);
             }
             Step::Sample(mut byte) => {
-                let high = self.sda_high;
+                let high = if self.rec.is_some() {
+                    self.level(Line::Sda, Some(byte))
+                } else {
+                    self.sda_high
+                };
                 let sent = match byte.kind {
                     Kind::Read => byte.bit == 8,
                     Kind::Address | Kind::Write => byte.bit < 8,
@@ -790,6 +1044,20 @@ impl Twi {
             }
             Step::Fall(byte) => {
                 self.drive(None, Some(true), mux, ctx, at);
+                // On a bus of records the targets drive SDA from this SCL fall: the ACK after a
+                // byte's last bit, a read byte's next bit, and a release after a read byte.
+                if let Some(answer) = self.rec.as_ref().map(|rec| rec.answer) {
+                    match (byte.kind, byte.bit) {
+                        (Kind::Address | Kind::Write, 7) => {
+                            self.target_sda(answer & 1 == 0, at, ctx)
+                        }
+                        (Kind::Read, bit) if bit < 7 => {
+                            self.target_sda(answer >> (6 - bit) & 1 == 0, at, ctx);
+                        }
+                        (Kind::Read, 7) => self.target_sda(false, at, ctx),
+                        _ => {}
+                    }
+                }
                 if byte.bit < 8 {
                     self.at(
                         Step::Data(Byte {
@@ -800,6 +1068,18 @@ impl Twi {
                     );
                 } else {
                     self.end_byte(byte, at, ctx);
+                    let read_next = match byte.kind {
+                        Kind::Address => byte.out & 1 == 1 && byte.ack,
+                        Kind::Read => byte.ack,
+                        Kind::Write => false,
+                    };
+                    // A target puts a read byte's first bit on SDA from this fall, and releases
+                    // its ACK otherwise.
+                    if read_next {
+                        self.emit(I2cOp::Read, at, ctx);
+                    } else if byte.kind != Kind::Read {
+                        self.target_sda(false, at, ctx);
+                    }
                 }
             }
             Step::StopSda { then_start } => {
@@ -812,6 +1092,7 @@ impl Twi {
             }
             Step::StopRise { then_start } => {
                 self.drive(Some(false), None, mux, ctx, at);
+                self.emit(I2cOp::Stop, at, ctx);
                 self.when(Step::StopEnd { then_start }, Line::Sda, true, 0);
             }
             Step::StopEnd { then_start } => {
@@ -824,6 +1105,29 @@ impl Twi {
                 } else {
                     self.step = None;
                 }
+            }
+        }
+        if self.rec.is_some() {
+            self.sense_records(at, mux, ctx);
+        }
+    }
+
+    /// On a bus of records, a line this master waits on reads at once what it and the targets
+    /// put on it, since no pad moves.
+    fn sense_records(&mut self, at: u64, mux: &mut PinMux, ctx: &mut Ctx<'_>) {
+        let (Some(next), Some(sense)) = (self.step, self.sense) else {
+            return;
+        };
+        let byte = match next {
+            Step::Sample(byte) => Some(byte),
+            _ => None,
+        };
+        if self.level(sense.line, byte) == sense.high {
+            self.sense = None;
+            if sense.delay == 0 {
+                self.act(next, at, mux, ctx);
+            } else {
+                self.due = at + sense.delay;
             }
         }
     }
@@ -905,6 +1209,19 @@ impl Twi {
         ctx: &mut Ctx<'_>,
         at: u64,
     ) {
+        // On a bus of records no pad moves, so this master's own change of a line counts as the
+        // pad edge it would read at once. Releasing SDA under a target that holds it low is no
+        // edge.
+        if let Some(rec) = self.rec.as_deref() {
+            let sda_line = |low: bool| !(low || rec.target_low);
+            let changed = sda.is_some_and(|low| sda_line(low) != sda_line(self.sda_low))
+                || scl.is_some_and(|low| low != self.scl_low);
+            let mine = self.owns || !matches!(self.step, None | Some(Step::Busy));
+            if changed && mine && self.ended.is_none_or(|end| at > end) {
+                let at = ctx.oscillator_cycles(at);
+                self.first = Some(self.first.map_or(at, |first| first.min(at)));
+            }
+        }
         if let Some(low) = sda {
             self.sda_low = low;
         }
@@ -917,7 +1234,11 @@ impl Twi {
     fn apply_pads(&mut self, mux: &mut PinMux, ctx: &mut Ctx<'_>, at: u64) {
         let (sda, scl) = ((1u8 << self.sda.bit), (1u8 << self.scl.bit));
         let (mask, low) = if self.enabled() {
-            let low = if self.sda_low { sda } else { 0 } | if self.scl_low { scl } else { 0 };
+            let low = if self.rec.is_some() {
+                0
+            } else {
+                (if self.sda_low { sda } else { 0 }) | (if self.scl_low { scl } else { 0 })
+            };
             (sda | scl, low)
         } else {
             self.sda_low = false;

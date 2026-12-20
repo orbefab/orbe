@@ -430,12 +430,12 @@ impl Open {
         // A bus that runs as records holds its pins through each byte, and its mode is fixed
         // for the run, so a wait for a level on it would never see the byte's edges.
         if let Some((_, _, Bound::Level { pin, signal, .. })) = until.as_ref()
-            && self.engine.runs_as_records(*signal)
+            && let Some(bus) = self.engine.runs_as_records(*signal)
         {
             return Err(fail(Error::new(
                 Code::NoReading,
                 format!(
-                    "`{pin}` carries an SPI bus that runs as records, so its clock and data edges are not simulated"
+                    "`{pin}` carries an {bus} bus that runs as records, so its clock and data edges are not simulated"
                 ),
                 "wait for what the bus does instead, such as a screen's pixels or a serial line, or step for a time",
             )));

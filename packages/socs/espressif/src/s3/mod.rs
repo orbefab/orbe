@@ -315,6 +315,14 @@ const RTC_CNTL_RESET_STATE_REG: u32 = 0x6000_8038;
 /// `components/esp_system/port/soc/esp32s3/reset_reason.c`).
 const RESET_STATE_POWERON: u32 = 0x0000_f041;
 
+/// A record that reads, waiting for its answer: an SPI transfer of SPI2 or SPI3, or an I2C
+/// record of I2C0 or I2C1, by port.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Awaiting {
+    Spi(usize),
+    I2c(usize),
+}
+
 /// Immutable inputs needed to cold-boot the chip again after a `CHIP_PU` chip reset. Held behind
 /// an `Arc` so cloning `Esp32s3` for engine checkpoints copies only one pointer.
 #[derive(Debug)]
@@ -363,7 +371,7 @@ pub struct Esp32s3 {
     reported: [usize; 2],
     /// Port index (0 for SPI2, 1 for SPI3) of each reported reading transfer whose MISO answer
     /// has not landed yet, in the order [`Esp32s3::take_transfers`] yields them.
-    awaiting_miso: VecDeque<u8>,
+    awaiting_miso: VecDeque<Awaiting>,
     /// The `Duty` records, from the first not taken.
     duties: Vec<Duty>,
     /// How many of `duties` have been reported and wait to be taken.
@@ -551,7 +559,9 @@ impl Esp32s3 {
         let psram = self.psram;
         let usb_host = self.usb_host;
         let draws = self.follows_load();
+        let i2c_armed = self.soc.i2c_armed.take();
         *self = Esp32s3::build_from(cold_boot, flash, omit_pull_down, efuse, radio, true);
+        self.soc.i2c_armed = i2c_armed;
         if let Some(kind) = psram {
             self.use_psram(kind);
         }
@@ -1281,7 +1291,17 @@ impl Esp32s3 {
             .radio()
             .and_then(wifi::Radio::end)
             .filter(|&end| end <= self.now());
-        let record = [transfer, duty, train, frame].into_iter().flatten().min();
+        let i2c_record = self
+            .soc
+            .i2c
+            .iter()
+            .filter_map(i2c::I2c::unreported_end)
+            .filter(|&end| end <= self.now())
+            .min();
+        let record = [transfer, duty, train, frame, i2c_record]
+            .into_iter()
+            .flatten()
+            .min();
         let serial = [
             self.soc.uart.sent_after(self.reported_serial),
             self.soc.usb.sent_after(self.reported_serial),
@@ -1359,9 +1379,14 @@ impl Esp32s3 {
                     for port in 0..2 {
                         while self.soc.spi[port].end(self.reported[port]) == Some(at) {
                             if self.soc.spi[port].reads(self.reported[port]) {
-                                self.awaiting_miso.push_back(port as u8);
+                                self.awaiting_miso.push_back(Awaiting::Spi(port));
                             }
                             self.reported[port] += 1;
+                        }
+                    }
+                    for port in 0..2 {
+                        for _ in 0..self.soc.i2c[port].report(at) {
+                            self.awaiting_miso.push_back(Awaiting::I2c(port));
                         }
                     }
                     let unreported = &self.duties[self.reported_duties..];
@@ -1393,14 +1418,45 @@ impl Esp32s3 {
         }
     }
 
-    /// Puts the bytes an SPI transfer read on MISO into its host's `SPI_W0` on, in the order
-    /// [`Self::take_transfers`] yielded the reading transfers at this stop.
+    /// Puts the bytes an SPI transfer read on MISO into its host's `SPI_W0` on, or the answer
+    /// to an I2C record that reads into its port, in the order [`Self::take_transfers`] and
+    /// [`Self::take_i2c`] yielded the records that read at this stop.
     pub fn answered(&mut self, miso: &[u8]) {
-        let port = self
+        match self
             .awaiting_miso
             .pop_front()
-            .expect("a reading SPI transfer awaits MISO");
-        self.soc.spi[usize::from(port)].answered(miso);
+            .expect("a record that reads awaits its answer")
+        {
+            Awaiting::Spi(port) => self.soc.spi[port].answered(miso),
+            Awaiting::I2c(port) => self.soc.i2c[port].answered(miso[0]),
+        }
+    }
+
+    /// Arms the I2C buses on `pads`, each a pair of `SCL` and `SDA` GPIO numbers, to run as
+    /// records, held to `hold`. A transfer a port starts on one of those pairs moves no pad and
+    /// sends each bus event a target acts on as a record. A chip reset keeps the arming.
+    pub fn hold_i2c(&mut self, pads: Vec<(u8, u8)>, hold: orbe_mcu::I2cHold) {
+        self.soc.i2c_armed = Some(Box::new(i2c::Armed { pads, hold }));
+    }
+
+    /// The `SCL` and `SDA` GPIO pairs [`Esp32s3::hold_i2c`] armed.
+    pub fn i2c_armed(&self) -> &[(u8, u8)] {
+        self.soc.i2c_armed.as_ref().map_or(&[], |armed| &armed.pads)
+    }
+
+    /// The I2C records whose ends were reported, I2C0 first, each with its port and its port's
+    /// `SCL` and `SDA` pads.
+    pub(crate) fn take_i2c(&mut self) -> Vec<(usize, Option<u8>, Option<u8>, i2c::Out)> {
+        let mut all = Vec::new();
+        for port in 0..2 {
+            let (scl, sda) = self.soc.i2c[port].signals();
+            let scl = self.soc.gpio.routed(scl);
+            let sda = self.soc.gpio.routed(sda);
+            for out in self.soc.i2c[port].take_records() {
+                all.push((port, scl, sda, out));
+            }
+        }
+        all
     }
 
     /// The SPI2 and SPI3 transfers whose ends were reported, SPI2 first then SPI3, each in the

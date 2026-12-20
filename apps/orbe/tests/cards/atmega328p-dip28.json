@@ -52,6 +52,14 @@
     {
       "what": "temperature sensor",
       "why": "A real chip's sensor reads its own die, warmer than the room, and the simulated one reads the scene's world temperature, 25 C when the scene sets none."
+    },
+    {
+      "pins": [
+        "PC4",
+        "PC5"
+      ],
+      "what": "TWI edges",
+      "why": "A bus of only pull-ups and I2C parts takes each byte as one record, its rise judged once at the start, and a clock faster than it passed stops the run."
     }
   ],
   "params": [

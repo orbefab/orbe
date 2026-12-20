@@ -518,6 +518,24 @@ impl Bridge {
         self.gpios.iter().position(|&gpio| gpio == pad)
     }
 
+    /// Arms the I2C buses on `buses`, each the outputs of a pair of `SCL` and `SDA` pads, to run
+    /// as records, held to `hold`, as [`Esp32s3::hold_i2c`] says.
+    pub fn hold_i2c(&mut self, buses: &[(usize, usize)], hold: mcu::I2cHold) {
+        let pads = buses
+            .iter()
+            .map(|&(scl, sda)| (self.gpios[scl], self.gpios[sda]))
+            .collect();
+        self.chip.hold_i2c(pads, hold);
+    }
+
+    /// The `SCL` and `SDA` outputs of each bus [`Bridge::hold_i2c`] armed.
+    pub fn i2c_armed(&self) -> Vec<(usize, usize)> {
+        let output = |gpio: u8| self.gpios.iter().position(|&g| g == gpio);
+        (self.chip.i2c_armed().iter())
+            .filter_map(|&(scl, sda)| Some((output(scl)?, output(sda)?)))
+            .collect()
+    }
+
     /// `train` as its `Pulses` record, named by its pad's pin.
     fn pulses(&self, train: Train) -> Sent {
         Sent {
@@ -899,6 +917,26 @@ impl Mcu for Bridge {
         let transfers: Vec<Transfer> = self.chip.take_transfers().collect();
         for transfer in transfers {
             sent(self.spi(transfer));
+        }
+        for (port, scl, sda, out) in self.chip.take_i2c() {
+            // A port runs as records only on a pair of pads the host armed, each an output.
+            let output = |pad: Option<u8>| {
+                pad.and_then(|pad| self.output(pad))
+                    .expect("an armed I2C pad is an output")
+            };
+            let (scl, sda) = (output(scl), output(sda));
+            let at = self.tick_time(out.end);
+            sent(Sent {
+                start: at,
+                end: at,
+                peripheral: crate::s3::i2c::NAMES[port],
+                pin: pin(self.gpios[scl]).unwrap_or(crate::s3::i2c::NAMES[port]),
+                kind: SentKind::I2c {
+                    i2c: mcu::I2cSent { ops: out.ops },
+                    scl,
+                    sda,
+                },
+            });
         }
         let duties: Vec<Duty> = self.chip.take_duties().collect();
         for duty in duties {

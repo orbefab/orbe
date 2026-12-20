@@ -365,6 +365,7 @@ impl Bus {
             TWCR => {
                 self.check_twi_slave(cycle, pc);
                 self.check_twi_hold(value, pc);
+                self.check_twi_records(value, cycle, pc);
             }
             _ => {}
         }
@@ -389,6 +390,43 @@ impl Bus {
                 pc,
             );
         }
+    }
+
+    /// A `TWCR` store that starts a bus action on a bus that runs as records, when the bit rate
+    /// is faster than the host judged the bus's lines for, or an interrupt watches `SCL` or
+    /// `SDA`, which would read edges a record does not have. The bus's mode is fixed when the
+    /// run is built, so such a transfer has no model.
+    fn check_twi_records(&mut self, value: u8, cycle: u64, pc: u16) {
+        const TWINT: u8 = 1 << 7;
+        const TWEN: u8 = 1 << 2;
+        if value & (TWINT | TWEN) != TWINT | TWEN {
+            return;
+        }
+        let cpu_hz = self.cpu_hz();
+        let watched = self.mux.watched();
+        let Some(twi) = self.twi() else {
+            return;
+        };
+        let Some(rec) = twi.records() else {
+            return;
+        };
+        let (period, short) = twi.bit_lengths();
+        let pins = twi.pin_ids().iter().fold(0u64, |bits, &id| bits | 1 << id);
+        let setting = if !rec.allows(period, short, cpu_hz) {
+            "records_clock"
+        } else if watched & pins != 0 {
+            "records_pin_change"
+        } else {
+            return;
+        };
+        self.refuse(
+            Refused::Setting {
+                peripheral: "TWI",
+                setting,
+            },
+            cycle,
+            pc,
+        );
     }
 
     /// A START at a bit rate whose data hold time in the model, `floor(T/16)` cycles with

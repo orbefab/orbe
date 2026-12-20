@@ -16,6 +16,17 @@ use orbe_model::{Ack, Dir, Drive, I2cTarget, Time};
 
 use super::native::{Env, Hosting, Port};
 use crate::diagnostic::ProtocolRule;
+use crate::link::{Answers, LinkRow, RecordKind};
+use orbe_mcu::I2cOp;
+
+/// Where a target stands in a transfer that comes as records.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rec {
+    Idle,
+    Address,
+    Write,
+    Read,
+}
 
 /// The bus a device declares: its address, and which of its watches are SCL, SDA and the pin
 /// that holds the bus in reset while it reads low.
@@ -176,6 +187,7 @@ pub(crate) struct Engine {
     due: Option<Pending>,
     sda_blocked_at: Option<Time>,
     release_on_fall: bool,
+    rec: Rec,
 }
 
 impl Engine {
@@ -192,7 +204,72 @@ impl Engine {
             due: None,
             sda_blocked_at: None,
             release_on_fall: false,
+            rec: Rec::Idle,
         }
+    }
+
+    /// Takes the bus events of one record at `at`, its end, with the same calls of `dev` the
+    /// pin-level engine makes for those events, and returns what this target drives on SDA at
+    /// the record's end: 0 for the ACK of an address or a written byte, or the byte read. A
+    /// target held in reset, or whose own `SCL` or `SDA` does not read the line's released
+    /// level as high, takes nothing, as it would see no edge on the pins.
+    fn take_ops(&mut self, at: Time, ops: &[I2cOp], dev: &mut impl Target) -> Option<u8> {
+        if self.in_reset || !(self.scl && self.sda) {
+            self.rec = Rec::Idle;
+            return None;
+        }
+        let mut answer = None;
+        for &op in ops {
+            match op {
+                I2cOp::Start => self.rec = Rec::Address,
+                I2cOp::Write(byte) => match self.rec {
+                    Rec::Address => {
+                        let address = byte >> 1;
+                        let read = byte & 1 == 1;
+                        let matched =
+                            address == self.bus.address + u8::from(self.address_bit) && dev.awake();
+                        self.rec = if !matched {
+                            Rec::Idle
+                        } else if read {
+                            dev.start(at, Dir::Read);
+                            Rec::Read
+                        } else {
+                            dev.start(at, Dir::Write);
+                            Rec::Write
+                        };
+                        if matched {
+                            answer = Some(0x00);
+                        }
+                    }
+                    Rec::Write => {
+                        if dev.write(at, byte) == Ack::Yes {
+                            answer = Some(0x00);
+                        } else {
+                            self.rec = Rec::Idle;
+                        }
+                    }
+                    Rec::Idle | Rec::Read => {}
+                },
+                I2cOp::Read => {
+                    if self.rec == Rec::Read {
+                        answer = Some(dev.read(at));
+                    }
+                }
+                I2cOp::MasterAck(more) => {
+                    if self.rec == Rec::Read {
+                        dev.master_ack(at, more);
+                        if !more {
+                            self.rec = Rec::Idle;
+                        }
+                    }
+                }
+                I2cOp::Stop => {
+                    self.rec = Rec::Idle;
+                    dev.stop(at);
+                }
+            }
+        }
+        answer
     }
 
     pub(crate) fn due_at(self) -> Option<Time> {
@@ -461,6 +538,27 @@ impl<D: I2cTarget> Port<D> for Engine {
             self.sda_blocked_at
                 .map(|at| (ProtocolRule::SdaWhileSclHigh, at)),
         );
+    }
+
+    fn take_records(
+        &mut self,
+        dev: &mut Hosting<D>,
+        env: Env<'_>,
+        at: Time,
+        records: &[LinkRow],
+        answers: &mut Answers,
+    ) {
+        for row in records {
+            let RecordKind::I2c { i2c, .. } = &row.record.kind else {
+                continue;
+            };
+            let answer = self.take_ops(at, &i2c.ops, &mut Calls { dev, env });
+            if let Some(byte) = answer
+                && i2c.reads()
+            {
+                answers.drive(row, 0, byte);
+            }
+        }
     }
 }
 

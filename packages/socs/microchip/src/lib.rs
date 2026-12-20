@@ -56,7 +56,7 @@ pub use cpu::{Channel, Cpu, Parity, ResetKind, SerialFrame, SpiClock, SupplyChan
 pub use fuses::FuseBytes;
 pub use gaps::{Noted, Refusal, Refused, StackOverflow, Unmodeled};
 pub use hex::{FLASH_BYTES, HexFault, HexRule, parse_hex};
-pub use periph::twi::{I2cNote, I2cStamp};
+pub use periph::twi::{I2cNote, I2cOut, I2cStamp};
 pub use periph::usart::Sent;
 pub use timeline::{Halt, SPI_IDLE_MS, SpiBurst, Timeline};
 
@@ -201,6 +201,16 @@ pub mod test_hooks {
 
     pub fn adc_noise_reduction(cpu: &mut Cpu) {
         cpu.adc_noise_reduction();
+    }
+
+    /// The TWI's records that end at or before oscillator cycle `through`.
+    pub fn take_i2c_records(cpu: &mut Cpu, through: u64) -> Vec<crate::I2cOut> {
+        cpu.take_i2c_records(through)
+    }
+
+    /// The targets' answer to the TWI's record that reads.
+    pub fn i2c_answered(cpu: &mut Cpu, byte: u8) {
+        cpu.i2c_answered(byte);
     }
 
     /// Power-on here restarts this `Cpu`'s cycle counter.

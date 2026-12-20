@@ -49,7 +49,7 @@ fn the_chip_runs_cst816_hex_at_8_mhz() {
 
 #[test]
 fn the_sketch_prints_the_points_and_the_decoder_agrees() {
-    let folder = render_example();
+    let folder = render_on_edges(&example_bytes());
     assert_eq!(serial_text(folder.file("traces/serial.csv").unwrap()), TEXT);
     assert_eq!(
         phases(folder.file("traces/i2c.csv").unwrap()),
@@ -82,6 +82,42 @@ fn the_sketch_prints_the_points_and_the_decoder_agrees() {
     );
     assert!(output.status.success(), "{text}");
     assert!(text.contains("22 of 22 rows match"), "{text}");
+}
+
+/// The example's bus meets the build's checks, so it runs as records and moves no edge on
+/// `SCL` or `SDA`, and the master's phases, the target's touches and the serial text are those
+/// of the same bus on its edges, to the picosecond.
+#[test]
+fn the_example_as_records_reads_what_its_edges_read() {
+    let records = render_example();
+    let edges = render_on_edges(&example_bytes());
+    for file in ["traces/i2c.csv", "traces/serial.csv"] {
+        assert_eq!(records.file(file), edges.file(file), "{file}");
+    }
+    let vcd = |folder: &RunFolder| {
+        read_vcd(std::str::from_utf8(folder.file("traces/logic.vcd").unwrap()).unwrap())
+    };
+    let (records_vcd, edges_vcd) = (vcd(&records), vcd(&edges));
+    for pin in ["#u2.logic.INT", "#u1.logic.PD2"] {
+        assert_eq!(
+            logic_edges(&records_vcd, pin),
+            logic_edges(&edges_vcd, pin),
+            "{pin}"
+        );
+    }
+    for pin in ["#u1.logic.PC5", "#u1.logic.PC4"] {
+        assert!(logic_edges(&records_vcd, pin).len() <= 1, "{pin}");
+    }
+    // Each record ends where a target acts: a write's 8th SCL rise, a read's first SCL fall,
+    // the master's ACK or NACK rise and the STOP's SDA rise.
+    let link = std::str::from_utf8(records.file("traces/link.csv").unwrap()).unwrap();
+    let ops: Vec<&str> = (link.lines().skip(1))
+        .map(|row| row.split(',').nth(6).unwrap())
+        .collect();
+    let read = [
+        "S W2a", "W02", "S W2b", "R", "A", "R", "A", "R", "A", "R", "A", "R", "N", "P",
+    ];
+    assert_eq!(ops, [read, read].concat(), "{link}");
 }
 
 /// The example with its touches taken off, opened, and the same two points applied live, reads
@@ -139,12 +175,7 @@ fn touch(part: &Name, at: u64, (x, y, down): Point) -> Input {
 
 #[test]
 fn a_20_mhz_twi_reads_the_chip_id_and_nacks() {
-    let folder = render_bytes(
-        &std::fs::read(repo(
-            "packages/engine/tests/circuit/fixtures/i2c-cst816-fast/netlist.json",
-        ))
-        .unwrap(),
-    );
+    let folder = render_on_edges(&fast_bytes());
     assert!(
         folder.file("diagnostics.json").unwrap() == b"[]\n",
         "{}",
@@ -185,22 +216,33 @@ fn a_20_mhz_twi_reads_the_chip_id_and_nacks() {
     assert!(text.contains("7 of 7 rows match"), "{text}");
 }
 
+/// The fast fixture's bus meets Fast-mode Plus, so its 20 MHz TWI, past every I2C mode, runs as
+/// records while each SCL level holds a quarter of the edge check's limit, and reads what its
+/// edges read.
+#[test]
+fn a_20_mhz_twi_as_records_reads_what_its_edges_read() {
+    let records = render_bytes(&fast_bytes());
+    let edges = render_on_edges(&fast_bytes());
+    assert_eq!(records.file("diagnostics.json").unwrap(), b"[]\n");
+    assert_eq!(records.file("traces/i2c.csv"), edges.file("traces/i2c.csv"));
+}
+
+/// At 40 MHz SCL's low is shorter than the target's data hold, which the target breaks on its
+/// edges. That has no model as records, so the run ends at the transfer's start.
+#[test]
+fn a_40_mhz_twi_ends_a_records_run() {
+    let folder = render_bytes(&at_40_mhz(&fast_bytes()));
+    let found: Vec<serde_json::Value> =
+        serde_json::from_slice(folder.file("diagnostics.json").unwrap()).unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["code"], "chip.unsupported_setting");
+    assert_eq!(found[0]["data"]["peripheral"], "TWI");
+    assert_eq!(found[0]["data"]["setting"], "records_clock");
+}
+
 #[test]
 fn sda_while_scl_high_reaches_diagnostics_json() {
-    let mut json: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(repo(
-            "packages/engine/tests/circuit/fixtures/i2c-cst816-fast/netlist.json",
-        ))
-        .unwrap(),
-    )
-    .unwrap();
-    json["parts"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|part| part["name"] == "u1")
-        .unwrap()["clock_hz"]["value"] = serde_json::json!(40_000_000);
-    let folder = render_bytes(&serde_json::to_vec(&json).unwrap());
+    let folder = render_on_edges(&at_40_mhz(&fast_bytes()));
     let found: Vec<serde_json::Value> =
         serde_json::from_slice(folder.file("diagnostics.json").unwrap()).unwrap();
     let rule = found
@@ -244,6 +286,49 @@ fn sda_levels_while_scl_high(scl: &[(u64, bool)], sda: &[(u64, bool)]) -> Vec<bo
         .collect()
 }
 
+fn example_bytes() -> Vec<u8> {
+    std::fs::read(repo(
+        "packages/engine/tests/circuits/atmega-cst816/netlist.json",
+    ))
+    .unwrap()
+}
+
+fn fast_bytes() -> Vec<u8> {
+    std::fs::read(repo(
+        "packages/engine/tests/circuit/fixtures/i2c-cst816-fast/netlist.json",
+    ))
+    .unwrap()
+}
+
+fn at_40_mhz(bytes: &[u8]) -> Vec<u8> {
+    let mut json: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    json["parts"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|part| part["name"] == "u1")
+        .unwrap()["clock_hz"]["value"] = serde_json::json!(40_000_000);
+    serde_json::to_vec(&json).unwrap()
+}
+
+/// The run of `bytes` with a 1 Gohm resistor from `SCL` to ground. A bus with a pull-down does
+/// not run as records, so this one runs on its edges, and the resistor moves its levels by
+/// microvolts.
+fn render_on_edges(bytes: &[u8]) -> RunFolder {
+    let mut json: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    json["parts"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "name": "rkeep",
+            "kind": "resistor",
+            "pins": {"a": "pc5", "b": "gnd"},
+            "resistance": {"value": 1e9, "unit": "ohm"},
+            "ratings": {"power": null}
+        }));
+    render_bytes(&serde_json::to_vec(&json).unwrap())
+}
+
 fn render_bytes(bytes: &[u8]) -> RunFolder {
     let parsed = orbe_engine::netlist::parse(bytes).unwrap();
     let results = orbe_engine::simulate(&parsed);
@@ -256,8 +341,7 @@ fn render_bytes(bytes: &[u8]) -> RunFolder {
 }
 
 fn render_example() -> RunFolder {
-    let path = repo("packages/engine/tests/circuits/atmega-cst816/netlist.json");
-    let bytes = std::fs::read(path).unwrap();
+    let bytes = example_bytes();
     let parsed = orbe_engine::netlist::parse(&bytes).unwrap();
     let results = orbe_engine::simulate(&parsed);
     assert!(

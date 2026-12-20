@@ -176,7 +176,7 @@ pub(crate) fn chip(part: PartId, mcu: &Atmega328p) -> Chip {
         samples,
         bridge,
     );
-    // It sends only once `hold_spi` arms its SPI master.
+    // It sends only once `hold_spi` arms its SPI master, or `hold_i2c` its TWI.
     chip.sends = false;
     let conductance = |current: Option<&Value>| current.map(|c| c.si.get() / ACTIVE_AT);
     let running = conductance(mcu.active_current.as_ref());
@@ -233,8 +233,7 @@ pub(crate) fn spi_masters_on(actives: &[Chip], net: NetId) -> Vec<usize> {
     let [sck, mosi, _] = Bridge::spi_outputs();
     (actives.iter().enumerate())
         .filter(|(_, chip)| {
-            chip.sends
-                && matches!(chip.core, Core::Mcu(super::Mcu::Atmega328p(_)))
+            matches!(&chip.core, Core::Mcu(super::Mcu::Atmega328p(host)) if host.mcu.holds_spi())
                 && (chip.outputs[sck].pin == net || chip.outputs[mosi].pin == net)
         })
         .map(|(k, _)| k)

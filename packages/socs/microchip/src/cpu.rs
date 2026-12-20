@@ -864,8 +864,10 @@ impl Cpu {
         let sent = self.bus.take_sent_across_reset();
         let i2c = self.bus.take_i2c_across_reset();
         let hold = self.bus.take_spi_hold();
+        let records = self.bus.take_twi_records();
         *self = Self::new();
         self.bus.set_spi_hold(hold.map(Hold::after_reset));
+        self.bus.set_twi_records(records);
         self.clock_hz = clock;
         self.bootloader = bootloader;
         self.bus.set_osc_hz(clock);
@@ -1380,6 +1382,29 @@ impl Cpu {
     /// The next TWI phase the master finished, at any cycle.
     pub fn take_i2c(&mut self) -> Option<crate::I2cStamp> {
         self.bus.take_i2c(u64::MAX)
+    }
+
+    /// Arms the TWI to run its bus as records, held to `hold`, or disarms it with `None`. The
+    /// TWI runs its bit table as before and moves no pad. A reset keeps the arming.
+    pub fn hold_i2c(&mut self, hold: Option<orbe_mcu::I2cHold>) {
+        let rec = hold.map(|hold| Box::new(crate::periph::twi::Records::new(hold, self.clock_hz)));
+        self.bus.set_twi_records(rec);
+    }
+
+    /// The oscillator cycle of the TWI's first record not taken.
+    pub(crate) fn i2c_record_due(&self) -> Option<u64> {
+        self.bus.i2c_record_due()
+    }
+
+    /// The TWI's records that end at or before oscillator cycle `through`.
+    pub(crate) fn take_i2c_records(&mut self, through: u64) -> Vec<crate::periph::twi::I2cOut> {
+        self.bus.take_i2c_records(through)
+    }
+
+    /// The targets' answer to the TWI's record that reads: the ACK in bit 0 after a byte it
+    /// wrote, or the byte it reads.
+    pub(crate) fn i2c_answered(&mut self, byte: u8) {
+        self.bus.i2c_answered(byte);
     }
 
     /// The next TWI phase that ended at or before oscillator cycle `through`. An in-run reset

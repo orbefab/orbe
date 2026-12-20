@@ -1342,14 +1342,20 @@ impl Session {
         crate::coverage::of(&self.circuit)
     }
 
-    /// Whether chip signal `signal`, an index in [`Self::signals`], is on the `SCK` or `MOSI`
-    /// line of an SPI bus that runs as records, whose pins hold their level through each byte.
-    /// The bus's mode is fixed when the run is built, so a wait for a level there has no edges
-    /// to see.
-    pub fn runs_as_records(&self, signal: usize) -> bool {
-        self.signal_net(signal).is_some_and(|net| {
-            !crate::mcu::atmega328p::spi_masters_on(&self.circuit.actives, net).is_empty()
-        })
+    /// The bus, `SPI` or `I2C`, that runs as records on chip signal `signal`, an index in
+    /// [`Self::signals`]: an SPI bus's `SCK` or `MOSI` line, whose pins hold their level through
+    /// each byte, or an I2C bus's `SCL` or `SDA` line, which moves no edge. The bus's mode is
+    /// fixed when the run is built, so a wait for a level there has no edges to see.
+    pub fn runs_as_records(&self, signal: usize) -> Option<&'static str> {
+        let net = self.signal_net(signal)?;
+        let actives = &self.circuit.actives;
+        if !crate::mcu::atmega328p::spi_masters_on(actives, net).is_empty() {
+            return Some("SPI");
+        }
+        (actives.iter())
+            .flat_map(crate::mcu::i2c_records::record_lines)
+            .any(|lines| lines.contains(&net))
+            .then_some("I2C")
     }
 
     /// The net of chip signal `signal`, the part's pin of that name.

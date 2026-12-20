@@ -97,7 +97,7 @@ fn end_cmd() -> u32 {
 fn poke(chip: &mut Esp32s3, offset: u32, value: u32) {
     let soc = &mut chip.soc;
     soc.i2c[0]
-        .write(Tick(0), offset, value, &mut soc.gpio)
+        .write(Tick(0), offset, value, &mut soc.gpio, None)
         .unwrap();
 }
 
@@ -1111,7 +1111,7 @@ fn a_refused_trans_start_writes_nothing() {
         prepare(&mut chip);
         let before = chip.soc.i2c[0].clone();
         let soc = &mut chip.soc;
-        let refused = soc.i2c[0].write(Tick(0), CTR, value, &mut soc.gpio);
+        let refused = soc.i2c[0].write(Tick(0), CTR, value, &mut soc.gpio, None);
         assert_eq!(refused, Err(setting));
         assert!(chip.soc.i2c[0] == before, "{setting} wrote to I2C0");
     };
@@ -1909,7 +1909,7 @@ fn a_strobe_during_an_acked_stop_or_non_nack_stop_is_refused_as_busy_write() {
         };
         let soc = &mut chip.soc;
         assert_eq!(
-            soc.i2c[0].write(stop_rise, CTR, strobe, &mut soc.gpio),
+            soc.i2c[0].write(stop_rise, CTR, strobe, &mut soc.gpio, None),
             Err("busy_write"),
             "direct store at stop SCL rise, strobe={strobe:#x}"
         );
@@ -2009,7 +2009,7 @@ const SIG1_SDA: u32 = 92;
 fn poke_port(chip: &mut Esp32s3, port: usize, offset: u32, value: u32) {
     let soc = &mut chip.soc;
     soc.i2c[port]
-        .write(Tick(0), offset, value, &mut soc.gpio)
+        .write(Tick(0), offset, value, &mut soc.gpio, None)
         .unwrap();
 }
 

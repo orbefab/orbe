@@ -22,7 +22,7 @@ use crate::newton::Circuit;
 use crate::trace::Trace;
 
 const BLINK: &str = include_str!("../../../tests/firmware/blink.hex");
-const TOGGLE: &str = include_str!("../../../tests/firmware/toggle.hex");
+pub(super) const TOGGLE: &str = include_str!("../../../tests/firmware/toggle.hex");
 const PULL: &str = include_str!("../../../tests/firmware/pullup.hex");
 const ECHO: &str = include_str!("../../../tests/firmware/echo.hex");
 const ADC: &str = include_str!("../../../tests/firmware/adc.hex");

@@ -3,7 +3,7 @@
 //! ```text
 //! traces/link.csv   when a chip in the netlist can send records of its own
 //!   t_ps,start_ps,part,pin,kind,cs,phases,bytes,hash,lanes
-//!   <end ps>,<start ps>,<sender part name>,<sender pin>,<spi, pulses or duty>,<cs>,<phases>,<bytes>,<hash>,<lanes>
+//!   <end ps>,<start ps>,<sender part name>,<sender pin>,<spi, pulses, duty or i2c>,<cs>,<phases>,<bytes>,<hash>,<lanes>
 //! ```
 //!
 //! A `spi` row's `cs` is `held` or `released`, its `phases` are its phases before the data,
@@ -11,8 +11,10 @@
 //! data's length and the first 16 hex digits of the data's SHA-256, and its `lanes` are the
 //! data's lanes. A `pulses` row's `phases` is `idle=0` or `idle=1`, and its `bytes` and `hash`
 //! cover each pulse as its level byte, then its duration in picoseconds as a little-endian
-//! `u64`. A `duty` row's `phases` is
-//! `<duty>/<steps>@<hz>`. Every other cell is empty.
+//! `u64`. A `duty` row's `phases` is `<duty>/<steps>@<hz>`. An `i2c` row's `phases` are its bus
+//! events in order, separated by spaces: `S` a START, `W<byte in hex>` a byte the master wrote,
+//! `R` a byte it reads, `A` or `N` its ACK or NACK after that byte, and `P` a STOP. Every other
+//! cell is empty.
 
 use orbe_model::{Cs, Duty, Pulses, Spi, SpiPhase, Time};
 
@@ -56,6 +58,13 @@ pub enum RecordKind {
     Duty {
         duty: Option<Duty>,
         net: NetId,
+    },
+    /// An I2C master's bus events on its `SCL` and `SDA` nets. A target whose own `SCL` and
+    /// `SDA` sit on those nets takes it.
+    I2c {
+        i2c: orbe_mcu::I2cSent,
+        scl: NetId,
+        sda: NetId,
     },
 }
 
@@ -205,6 +214,21 @@ impl Link {
                     duty.hz
                 ),
                 RecordKind::Duty { duty: None, .. } => writeln!(text, "duty,,released,,,"),
+                RecordKind::I2c { i2c, .. } => {
+                    let ops: Vec<String> = i2c
+                        .ops
+                        .iter()
+                        .map(|op| match op {
+                            orbe_mcu::I2cOp::Start => "S".to_string(),
+                            orbe_mcu::I2cOp::Write(b) => format!("W{b:02x}"),
+                            orbe_mcu::I2cOp::Read => "R".to_string(),
+                            orbe_mcu::I2cOp::MasterAck(true) => "A".to_string(),
+                            orbe_mcu::I2cOp::MasterAck(false) => "N".to_string(),
+                            orbe_mcu::I2cOp::Stop => "P".to_string(),
+                        })
+                        .collect();
+                    writeln!(text, "i2c,,{},,,", ops.join(" "))
+                }
             }
             .expect("a String takes every write");
         }

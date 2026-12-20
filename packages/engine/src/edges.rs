@@ -64,7 +64,7 @@ pub const RISE_30_70: f64 = 0.847;
 
 /// A clock this share faster than a mode's top speed still counts as that mode, so a clock set
 /// to 400 kHz that the chip's divider lands a little over is not taken for a faster mode.
-const CLOCK_SLACK: f64 = 0.01;
+pub(crate) const CLOCK_SLACK: f64 = 0.01;
 
 /// A mode of the I2C bus, by the fastest its `SCL` runs and the longest a line may take to rise,
 /// from 0.3 to 0.7 of the supply, from the I2C-bus specification and user manual, NXP UM10204,

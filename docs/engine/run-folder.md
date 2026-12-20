@@ -433,7 +433,7 @@ t_ps,part,phase,address,read,byte,ack
 
 `packages/engine/scripts/i2c_decode.py` decodes the bus from `logic.vcd` apart from the engine and checks it against this file, as [reference.md](reference.md#i2c) says.
 
-A netlist with a chip that can send records of its own adds `link.csv`. An SPI replay, a pulse replay and an ESP32-S3 can. A `ws2812` with `DOUT` relays the `Pulses` records it takes, and its rows, with `DOUT` as the pin, join the file when it is written. The file holds every record a chip sent, one row per record, as ASCII with `\n` line ends. `index.json` has no key for it, because its header names its columns. `packages/engine/tests/circuits/spi-replay` replays a display panel's start-up, and its file is:
+A netlist with a chip that can send records of its own adds `link.csv`. An SPI replay, a pulse replay, an ESP32-S3 and an ATmega328P whose SPI or I2C bus runs as records can. A `ws2812` with `DOUT` relays the `Pulses` records it takes, and its rows, with `DOUT` as the pin, join the file when it is written. The file holds every record a chip sent, one row per record, as ASCII with `\n` line ends. `index.json` has no key for it, because its header names its columns. `packages/engine/tests/circuits/spi-replay` replays a display panel's start-up, and its file is:
 
 ```text
 t_ps,start_ps,part,pin,kind,cs,phases,bytes,hash,lanes
@@ -447,9 +447,10 @@ t_ps,start_ps,part,pin,kind,cs,phases,bytes,hash,lanes
 ```
 
 - `t_ps` is the record's end and `start_ps` is its start, both in integer picoseconds. `part` is the sender's part name. `pin` names the link on the sender. It is `CS` for a replay's `spi` record. For an ESP32-S3 `spi` row it is the pin its SPI2 chip select is routed to, such as `GPIO12`, or `SPI2` when CS is routed to none of the part's pins. For an RMT `pulses` row it is the pad that carried the channel when the transmission started, such as `GPIO0`.
-- `kind` is `spi`, `pulses` or `duty`. At this version an `spi_replay` and an `esp32s3` write `spi` rows, a `pulses_replay` and an `esp32s3`'s RMT write `pulses` rows, and an `esp32s3` writes `duty` rows from its LEDC.
+- `kind` is `spi`, `pulses`, `duty` or `i2c`. At this version an `spi_replay`, an `esp32s3` and an `atmega328p` write `spi` rows, a `pulses_replay` and an `esp32s3`'s RMT write `pulses` rows, an `esp32s3` writes `duty` rows from its LEDC, and an `atmega328p`'s TWI and an `esp32s3`'s I2C0 and I2C1 write `i2c` rows. An `i2c` row's `pin` is the sender's `SCL` pin, such as `PC5` or `GPIO9`, or the port, `I2C0` or `I2C1`, when it is routed to none of the part's pins.
 - On a `spi` row, `cs` is `held` or `released`, the chip select at the record's end. `phases` lists each phase, space-separated, as `<bits>/<lanes>:<value>`, with the value in lowercase hex, one digit for each four bits or part of four. `bytes` is the data's length, `hash` is the first 8 bytes of the data's SHA-256, in lowercase hex, and `lanes` is how many lanes the data went on, 1, 2 or 4.
 - On a `pulses` row, `phases` is `idle=0` or `idle=1`. The payload is each pulse as one level byte and its time as a little-endian `u64` of picoseconds, and `bytes` and `hash` are its length and hash.
+- On an `i2c` row, `phases` lists the bus events, space-separated: `S` a START, `W` and two lowercase hex digits a written byte, `R` the start of a read byte, `A` or `N` the master's ACK or NACK, and `P` a STOP. The row ends where a target acts on its last event, and the answers are in no column.
 - On a `duty` row, `phases` is `<duty>/<2^resolution>@<hz>`, or `released` when the pin stopped carrying the PWM, and `bytes`, `hash` and `lanes` are empty.
 - Every other cell is empty.
 - Rows are in the order records ended, then by sender part name, then in the order each sender sent them.
