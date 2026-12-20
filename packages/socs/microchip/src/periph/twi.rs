@@ -290,7 +290,7 @@ impl Records {
     }
 
     /// The oscillator cycle a target's SDA change lands at, after the SCL fall at oscillator
-    /// cycle `fall`: the first picosecond of that cycle plus the target's hold, on the last
+    /// cycle `fall`. It is the first picosecond of that cycle plus the target's hold, on the last
     /// cycle at or before it, where the chip reads a pad edge.
     fn target_cycle(&self, fall: u64) -> u64 {
         let ps = (u128::from(fall) * 1_000_000_000_000).div_ceil(u128::from(self.osc_hz))
@@ -411,7 +411,7 @@ impl Twi {
         }
     }
 
-    /// A targets' SDA change from the SCL fall at CPU cycle `fall`: low, or released.
+    /// A targets' SDA change from the SCL fall at CPU cycle `fall`, low or released.
     fn target_sda(&mut self, low: bool, fall: u64, ctx: &Ctx<'_>) {
         let fall = ctx.oscillator_cycles(fall);
         if let Some(rec) = self.rec.as_deref_mut() {
@@ -460,8 +460,9 @@ impl Twi {
         rec.outbox.push_back(I2cOut { end, ops });
     }
 
-    /// The level `line` reads on a bus of records: released, as its pad reads it, unless this
-    /// master pulls it low, and on SDA the targets' answer to `byte`'s bit where they drive it.
+    /// The level `line` reads on a bus of records. That is released, as its pad reads it,
+    /// unless this master pulls it low, and on SDA the targets' answer to `byte`'s bit where they
+    /// drive it.
     fn level(&self, line: Line, byte: Option<Byte>) -> bool {
         let answer = self.rec.as_ref().map_or(0xFF, |rec| rec.answer);
         match line {
@@ -1044,8 +1045,9 @@ impl Twi {
             }
             Step::Fall(byte) => {
                 self.drive(None, Some(true), mux, ctx, at);
-                // On a bus of records the targets drive SDA from this SCL fall: the ACK after a
-                // byte's last bit, a read byte's next bit, and a release after a read byte.
+                // On a bus of records the targets drive SDA from this SCL fall, with the ACK
+                // after a byte's last bit, a read byte's next bit, and a release after a read
+                // byte.
                 if let Some(answer) = self.rec.as_ref().map(|rec| rec.answer) {
                     match (byte.kind, byte.bit) {
                         (Kind::Address | Kind::Write, 7) => {

@@ -19,7 +19,7 @@
 //!   pass that check at Fast-mode or Fast-mode Plus with [`LONG_WIRING`] times their wiring, so
 //!   at any clock up to that mode's top the check would neither warn nor mark them near. The
 //!   resistance is the pull-ups alone, without a chip's own pull-up, which only speeds a rise,
-//!   and the capacitance is the edge check's: each chip pin on the line and the scene's wiring.
+//!   and the capacitance is the edge check's, each chip pin on the line and the scene's wiring.
 //!
 //! The master holds each transfer, as it starts, to the [`I2cHold`] its bus qualified with. Its
 //! clock is at most the top of the fastest mode both lines meet. Past Fast-mode Plus the edge
@@ -52,7 +52,7 @@ const MODES: [I2cMode; 2] = [I2cMode::FastPlus, I2cMode::Fast];
 /// ESP32-S3 half. Each transfer is held to its own levels as it starts.
 const SHORTER_SHARE: f64 = 0.45;
 
-/// Volt, the most a low may sit above ground: `VOL` of an I2C output sinking 3 mA (NXP
+/// Volt, the most a low may sit above ground, `VOL` of an I2C output sinking 3 mA (NXP
 /// UM10204, Rev. 7.0, Table 10).
 const VOL: f64 = 0.4;
 
@@ -117,7 +117,7 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
             let Some(bus) = qualify(netlist, &lines, actives, k, [scl, sda]) else {
                 continue;
             };
-            // One hold for every bus of a chip: the strictest of them.
+            // One hold for every bus of a chip, the strictest of them.
             hold = Some(match hold {
                 None => bus,
                 Some(other) => I2cHold {
@@ -225,7 +225,7 @@ pub(crate) fn qualify(
         }
         let volts = rail_volts(netlist, rail?)?;
         let pull = 1.0 / siemens;
-        // Each output on the line: the master's one pad, and the targets' own.
+        // Each output on the line, the master's one pad and the targets' own.
         let mut mine = 0;
         for (j, other) in actives.iter().enumerate() {
             for output in other.outputs.iter().filter(|output| output.pin == net) {
@@ -270,7 +270,7 @@ pub(crate) fn qualify(
     })
 }
 
-/// Volt, the set voltage of fixed rail `net` over ground: a steady voltage source's, or a
+/// Volt, the set voltage of fixed rail `net` over ground, a steady voltage source's or a
 /// linear regulator's output. `None` for any other rail.
 fn rail_volts(netlist: &Netlist, net: NetId) -> Option<f64> {
     netlist.parts().find_map(|(_, part)| match &part.model {

@@ -108,7 +108,7 @@ fn the_example_as_records_reads_what_its_edges_read() {
     for pin in ["#u1.logic.PC5", "#u1.logic.PC4"] {
         assert!(logic_edges(&records_vcd, pin).len() <= 1, "{pin}");
     }
-    // Each record ends where a target acts: a write's 8th SCL rise, a read's first SCL fall,
+    // Each record ends where a target acts, at a write's 8th SCL rise, a read's first SCL fall,
     // the master's ACK or NACK rise and the STOP's SDA rise.
     let link = std::str::from_utf8(records.file("traces/link.csv").unwrap()).unwrap();
     let ops: Vec<&str> = (link.lines().skip(1))

@@ -315,7 +315,7 @@ const RTC_CNTL_RESET_STATE_REG: u32 = 0x6000_8038;
 /// `components/esp_system/port/soc/esp32s3/reset_reason.c`).
 const RESET_STATE_POWERON: u32 = 0x0000_f041;
 
-/// A record that reads, waiting for its answer: an SPI transfer of SPI2 or SPI3, or an I2C
+/// A record that reads, waiting for its answer. It is an SPI transfer of SPI2 or SPI3, or an I2C
 /// record of I2C0 or I2C1, by port.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Awaiting {

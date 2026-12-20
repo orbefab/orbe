@@ -46,7 +46,7 @@ pub struct I2cSent {
 }
 
 impl I2cSent {
-    /// Whether the master reads an answer at the record's end: the ACK of a byte it wrote, or a
+    /// Whether the master reads an answer at the record's end, the ACK of a byte it wrote or a
     /// byte it reads. The answer is one byte, whose bits read 1 where no target drives SDA low.
     pub fn reads(&self) -> bool {
         matches!(self.ops.last(), Some(I2cOp::Write(_) | I2cOp::Read))

@@ -77,7 +77,7 @@ pub(crate) struct Armed {
 }
 
 impl Armed {
-    /// Whether a transfer of `timing` runs slower than the hold allows: its bit period, and the
+    /// Whether a transfer of `timing` runs slower than the hold allows, by its bit period and the
     /// shorter of its SCL low and its high side, which counts from the release.
     fn allows(&self, timing: Timing) -> bool {
         let ps = |cycles: u64| {

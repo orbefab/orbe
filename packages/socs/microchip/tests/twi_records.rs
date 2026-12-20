@@ -33,7 +33,7 @@ fn machine() -> Cpu {
     cpu
 }
 
-/// A target at address 8 that takes records: it ACKs its address and each written byte, and
+/// A target at address 8 that takes records. It ACKs its address and each written byte, and
 /// sends `reads` in turn.
 struct Target {
     ops: Vec<(u64, Vec<I2cOp>)>,

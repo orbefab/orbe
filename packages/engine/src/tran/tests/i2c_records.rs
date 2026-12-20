@@ -1,4 +1,4 @@
-//! Which I2C buses the build arms to run as records, as `crate::mcu::i2c_records` says: an
+//! Which I2C buses the build arms to run as records, as `crate::mcu::i2c_records` says, for an
 //! ATmega328P's TWI on `PC5` and `PC4`, a `cst816` on them and their pull-ups to the 5 V rail.
 //! The bus never runs here, so the firmware is any.
 

@@ -12,7 +12,7 @@
 //! data's lanes. A `pulses` row's `phases` is `idle=0` or `idle=1`, and its `bytes` and `hash`
 //! cover each pulse as its level byte, then its duration in picoseconds as a little-endian
 //! `u64`. A `duty` row's `phases` is `<duty>/<steps>@<hz>`. An `i2c` row's `phases` are its bus
-//! events in order, separated by spaces: `S` a START, `W<byte in hex>` a byte the master wrote,
+//! events in order, separated by spaces, as `S` a START, `W<byte in hex>` a byte the master wrote,
 //! `R` a byte it reads, `A` or `N` its ACK or NACK after that byte, and `P` a STOP. Every other
 //! cell is empty.
 

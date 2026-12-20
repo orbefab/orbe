@@ -1401,7 +1401,7 @@ impl Cpu {
         self.bus.take_i2c_records(through)
     }
 
-    /// The targets' answer to the TWI's record that reads: the ACK in bit 0 after a byte it
+    /// The targets' answer to the TWI's record that reads, the ACK in bit 0 after a byte it
     /// wrote, or the byte it reads.
     pub(crate) fn i2c_answered(&mut self, byte: u8) {
         self.bus.i2c_answered(byte);
