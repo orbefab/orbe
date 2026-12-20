@@ -185,8 +185,8 @@ async function assemble(install: boolean): Promise<SiteData> {
   console.log(`site: ${catalog.parts.length} parts and ${catalog.blocks.length} Blocks from ${catalog.name}, sources ${readdirSync(sources).join(", ")}`);
   console.log(`site: install lines ${install ? "shown" : "hidden, the CLI is coming"}; orbe-wasm ${engine.version} from ${commit ?? "no commit"}`);
   if (commit === null || commit.endsWith("-dirty")) console.warn("site: warning: orbe-wasm was not built from a clean commit. Deploy a build of a clean checkout.");
-  // A card shows the speed of a Block below real time from the floors on this commit, which CI
-  // measures, so no published record carries it.
+  // A card shows the speed of a Block below real time from the floors file on this commit, which
+  // CI measures, so no published record carries it.
   const floors = readFileSync(join(REPO, "scripts/block-speed-floors"), "utf8");
   const speeds = blockSpeeds(
     floors,

@@ -196,7 +196,7 @@ export interface SiteData {
   /** Each listed part id that has a picture at /orbe/parts/<id>/picture.webp, and each Block id
    * that has one at /orbe/blocks/<id>/picture.webp. */
   readonly pictures: { readonly parts: readonly string[]; readonly blocks: readonly string[] };
-  /** Each Block that plays below real time on the slowest CI runner measured, with its speed floor from
-   * scripts/block-speed-floors, in simulated seconds per wall second. */
+  /** Each Block that plays below real time on the slowest CI runner measured, with its card speed
+   * from scripts/block-speed-floors, in simulated seconds per wall second. */
   readonly speeds: Readonly<Record<string, number>>;
 }

@@ -4,10 +4,12 @@
 # steps and the later ones one. A miss runs once more and the quicker run decides, failed tests
 # fail, an `open` or `step` that errors fails its Block and the next Block still runs, a Block
 # with no floor passes as new, a Block that lost its floor fails, and a floor that names no Block
-# or is not a positive number, a missing ruler line or one for another ruler, or a ruler that
-# fails stops it. A slower machine passes and a slower engine fails. --floors scales each table
-# to the slowest ruler. It times a stand-in orbe whose steps sleep, in a small folder of two
-# Blocks, and the same stand-in as the ruler.
+# or a card speed that is not a positive number, a missing ruler line or one for another ruler,
+# or a ruler that fails, cannot be downloaded or cannot be fetched stops it. A slower machine
+# passes and a slower engine fails. Speeds have four significant digits. --floors scales each
+# table to the slowest ruler, raises a floor to 0.9 of the highest table, and takes the card speed
+# from the slowest runner's table. It times a stand-in orbe whose steps sleep, in a small folder
+# of two Blocks, and the same stand-in as the ruler.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -98,7 +100,7 @@ cell() { awk -F'\t' -v id="$1" -v n="$2" '$1 == id { print $n }' "$work/table"; 
 # a Block plays at about the ruler's speed, and its scaled speed is near the floors' ruler of 100,
 # far above a floor of 50. A Block whose 100 ms sleep 10 ms plays at about 10x, which scales to
 # a few x, far below.
-floors="# floors\nruler $version 100\na 50\nb 50\n"
+floors="# floors\nruler $version 100\na 50 50\nb 50 50\n"
 
 [[ $(timing "$floors" '' '') == 0 ]] || fail "two fast Blocks failed: $(cat "$work/log")"
 [[ $(row a) == "1 passed ok" && $(row b) == "1 passed ok" ]] || fail "a fast Block ran again: $(cat "$work/table")"
@@ -126,7 +128,7 @@ grep -q 'b slow' "$work/log" || fail "the log does not name the slow Block: $(ca
 [[ $(timing "$floors" '' 'a\n') == 1 ]] || fail "failed tests passed"
 [[ $(row a) == "1 failed failed" ]] || fail "a Block whose tests failed reads $(row a)"
 
-nob="# floors\nruler $version 100\na 50\n"
+nob="# floors\nruler $version 100\na 50 50\n"
 [[ $(timing "$nob" '' '') == 0 ]] || fail "a new Block with no floor failed: $(cat "$work/log")"
 [[ $(row b) == "1 passed no floor" && $(note b) == "no floor yet" ]] || fail "a new Block reads $(row b) $(note b)"
 grep -q 'no floor yet for b\.' "$work/log" || fail "the log does not name the new Block: $(cat "$work/log")"
@@ -158,17 +160,19 @@ grep -q 'a failed at open' "$work/log" || fail "the log does not name the failed
 grep -q 'a failed at step: error: the session stopped' "$work/log" ||
   fail "the log does not name the failed step: $(cat "$work/log")"
 
-[[ $(timing "${floors}c 5\n" '' '') == 2 ]] || fail "a floor that names no Block passed"
+[[ $(timing "${floors}c 5 5\n" '' '') == 2 ]] || fail "a floor that names no Block passed"
 
-# A floor that is empty, not a number or not above 0, or a ruler line for another ruler or with
-# no score, stops it before it times anything, the ruler included.
-for bad in 'b' 'b 0,9' 'b fast' 'b 0' 'b -1' 'b 1.' "ruler 0.0.1 100" "ruler $version" "ruler $version 0"; do
-  [[ $(timing "# floors\nruler $version 100\na 50\n$bad\n" '' '') == 2 ]] || fail "the floor line '$bad' passed"
-  grep -qE "gives b the floor|has the ruler line" "$work/log" || fail "the floor line '$bad' was not named: $(cat "$work/log")"
+# A floor or a card speed that is empty, not a number or not above 0, or a ruler line for another
+# ruler or with no score, stops it before it times anything, the ruler included.
+for bad in 'b' 'b 0,9 1' 'b fast 1' 'b 0 1' 'b -1 1' 'b 1. 1' 'b 1' 'b 1 fast' 'b 1 0' 'b 1 1.' \
+  "ruler 0.0.1 100" "ruler $version" "ruler $version 0"; do
+  [[ $(timing "# floors\nruler $version 100\na 50 50\n$bad\n" '' '') == 2 ]] || fail "the floor line '$bad' passed"
+  grep -qE "gives b the (floor|card speed)|has the ruler line" "$work/log" ||
+    fail "the floor line '$bad' was not named: $(cat "$work/log")"
   [[ ! -s $work/opened ]] || fail "the floor line '$bad' timed something"
 done
-[[ $(timing "# floors\nruler $version 100\na 50\nb .5\n" '' '') == 0 ]] || fail "the floor .5 failed: $(cat "$work/log")"
-[[ $(timing '# floors\na 50\nb 50\n' '' '') == 2 ]] || fail "floors with no ruler line passed"
+[[ $(timing "# floors\nruler $version 100\na 50 50\nb .5 .6\n" '' '') == 0 ]] || fail "the floor .5 failed: $(cat "$work/log")"
+[[ $(timing '# floors\na 50 50\nb 50 50\n' '' '') == 2 ]] || fail "floors with no ruler line passed"
 grep -q 'has no ruler line' "$work/log" || fail "the missing ruler line was not named: $(cat "$work/log")"
 [[ ! -s $work/opened ]] || fail "floors with no ruler line timed something"
 
@@ -177,9 +181,36 @@ grep -q 'the ruler, orbe .* playing nano-button-led, failed at open' "$work/log"
   fail "the log does not name the ruler's failure: $(cat "$work/log")"
 [[ ! -s $work/tested ]] || fail "a Block was timed after the ruler failed"
 
+# A ruler download that fails, and then a ruler commit that cannot be fetched, stop it with a
+# line that names what failed. Stand-in curl and git fail as they do offline.
+mkdir -p "$work/offline"
+printf '#!/usr/bin/env bash\necho "curl: (22) The requested URL returned error: 404" >&2\nexit 22\n' >"$work/offline/curl"
+printf '#!/usr/bin/env bash\necho "fatal: unable to access" >&2\nexit 128\n' >"$work/offline/git"
+chmod +x "$work/offline/curl" "$work/offline/git"
+fetching() {
+  printf '%b' "$floors" >"$work/floors"
+  : >"$work/opened"
+  : >"$work/tested"
+  local code=0
+  env -u RULER_ORBE -u RULER_TREE PATH="$work/offline:$PATH" ORBE="$work/orbe" FLOORS="$work/floors" \
+    "$repo/scripts/block-timing.sh" --check --out "$work/table" 2>"$work/log" || code=$?
+  echo "$code"
+}
+[[ $(fetching) == 2 ]] || fail "a ruler download that failed did not exit 2: $(cat "$work/log")"
+grep -q "cannot download orbe $version, the ruler, from https://github.com/orbefab/orbe/releases/download/v$version/orbe-$version-" \
+  "$work/log" || fail "the log does not name the failed download: $(cat "$work/log")"
+[[ ! -e $repo/.scratch/ruler/$version/orbe.tar.gz ]] || fail "a failed download left its archive"
+[[ ! -s $work/opened && ! -s $work/tested ]] || fail "a Block was timed after the ruler's download failed"
+cp "$work/orbe" "$repo/.scratch/ruler/$version/orbe"
+[[ $(fetching) == 2 ]] || fail "a ruler commit that could not be fetched did not exit 2: $(cat "$work/log")"
+grep -q "cannot fetch [0-9a-f]*, the commit of orbe $version whose Blocks the ruler plays" "$work/log" ||
+  fail "the log does not name the failed fetch: $(cat "$work/log")"
+[[ ! -s $work/opened && ! -s $work/tested ]] || fail "a Block was timed after the ruler's commit failed"
+rm -rf "$repo/.scratch"
+
 # A machine half as fast as the floors' plays the ruler and the Block at half speed, and passes.
 # An engine half as fast plays the Block alone at half speed, and fails.
-scaled="# floors\nruler $version 20\na 20\nb 20\n"
+scaled="# floors\nruler $version 20\na 20 20\nb 20 20\n"
 ruler='nano-button-led 0.005\ndevkitc-button-led 0.005\n'
 [[ $(timing "$scaled" "${ruler//0.005/0.01}a 0.01\nb 0.01\n" '') == 0 ]] ||
   fail "a machine half as fast failed: $(cat "$work/log") $(cat "$work/table")"
@@ -187,28 +218,32 @@ ruler='nano-button-led 0.005\ndevkitc-button-led 0.005\n'
 [[ $(row a) == "1 passed ok" && $(row b) == "2 passed slow" ]] ||
   fail "a Block at the ruler's pace and one at half read $(row a), $(row b)"
 
-[[ $(timing '# floors\na 0.1\nb 50\n'"ruler $version 100\n" 'a 0.11\n' '') == 0 ]] ||
+[[ $(timing '# floors\na 0.1 0.1\nb 50 50\n'"ruler $version 100\n" 'a 0.11\n' '') == 0 ]] ||
   fail "a Block above a low floor failed: $(cat "$work/log")"
 grep -q 'below real time here, a 0\.' "$work/log" || fail "a Block below real time was not named: $(cat "$work/log")"
+[[ $(cell a 6) =~ ^0\.[1-9][0-9]{3}$ ]] || fail "a speed under 1 does not have four significant digits: $(cell a 6)"
 
-# --floors takes each table's median run, scales it to the lowest ruler, keeps the lowest, keeps
-# the floors file's header, and names each table's CPU in place of the old tables'.
+# --floors takes each table's median run and scales it to the lowest ruler. A floor is the lowest,
+# or 0.9 of the highest when that is more, as for b, whose slow table is 0.8 of its fast one. A
+# card speed is the slowest runner's own median, or, for c, which only the fast table timed, that
+# table's. It keeps the floors file's header and names each table's CPU in place of the old
+# tables'.
 table() {
   printf '# cpu %s\n# ruler %s %s\nblock\trun\ttests\ttest_s\tsession_s\tsession_speed\n' "$1" "$version" "$2"
   printf '%b' "$3"
 }
-table fast 20 'a\t1\tpassed\t0.1\t0.1\t40\na\t2\tpassed\t0.1\t0.1\t44\na\t3\tpassed\t0.1\t0.1\t30\nb\t1\tpassed\t0.1\t4\t0.5\n' >"$work/t1"
+table fast 20 'a\t1\tpassed\t0.1\t0.1\t40\na\t2\tpassed\t0.1\t0.1\t44\na\t3\tpassed\t0.1\t0.1\t30\nb\t1\tpassed\t0.1\t4\t0.5\nc\t1\tpassed\t0.1\t1\t3\n' >"$work/t1"
 table slow 10 'a\t1\tpassed\t0.1\t0.1\t22\nb\t1\tpassed\t0.1\t4\t0.2\nb\t2\tfailed\t0.1\t-\t-\n' >"$work/t2"
 printf '# The header.\n# From a table of old, ruler 5.\n# Its second line.\nruler 0.0.1 5\na 1\nb 1\n\n# Not the header.\n' >"$work/floors"
 FLOORS=$work/floors "$repo/scripts/block-timing.sh" --floors "$work/t1" "$work/t2" >"$work/set" 2>"$work/log" ||
   fail "--floors failed: $(cat "$work/log")"
-want=$(printf '# The header.\n# Its second line.\n# From a table of fast, ruler 20.\n# From a table of slow, ruler 10.\nruler %s 10.000\na 20.000\nb 0.200\n' "$version")
+want=$(printf '# The header.\n# Its second line.\n# From a table of fast, ruler 20.\n# From a table of slow, ruler 10.\nruler %s 10.000\na 20.00 22.00\nb 0.2250 0.2000\nc 1.500 3.000\n' "$version")
 [[ $(cat "$work/set") == "$want" ]] || fail "--floors printed $(cat "$work/set")"
-printf '# floors\nruler %s 5\na 1\nc 1\n' "$version" >"$work/floors"
+printf '# floors\nruler %s 5\na 1 1\nd 1 1\n' "$version" >"$work/floors"
 code=0
 FLOORS=$work/floors "$repo/scripts/block-timing.sh" --floors "$work/t1" >"$work/set" 2>"$work/log" || code=$?
 [[ $code == 1 && ! -s $work/set ]] || fail "--floors left out a Block with a floor: $code $(cat "$work/set")"
-grep -q 'no table has a speed for c' "$work/log" || fail "--floors did not name the lost Block: $(cat "$work/log")"
+grep -q 'no table has a speed for d' "$work/log" || fail "--floors did not name the lost Block: $(cat "$work/log")"
 grep -v '^# ruler' "$work/t1" >"$work/t3"
 code=0
 FLOORS=$work/floors "$repo/scripts/block-timing.sh" --floors "$work/t3" >"$work/set" 2>"$work/log" || code=$?

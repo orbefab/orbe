@@ -27,9 +27,9 @@
 # Without --check, it runs each Block <n> times, 3 by default. The output is a tab-separated
 # table, one row per Block and run: the Block, the run, whether its tests passed, the tests' wall
 # seconds, the session's quickest wall seconds for 2 s, and its speed in simulated seconds per
-# wall second. It goes to <file>, or stdout. Before the table it prints the machine as lines
-# that start with `#`: the CPU model, the thread count, the kernel, the orbe version, and the
-# ruler's version and score.
+# wall second, to four significant digits. It goes to <file>, or stdout. Before the table it
+# prints the machine as lines that start with `#`: the CPU model, the thread count, the kernel,
+# the orbe version, and the ruler's version and score.
 #
 # --check holds each Block to its floor in scripts/block-speed-floors, which CI's `block speed`
 # job does on GitHub's runner. It runs each Block once and scales its speed to the floors' ruler:
@@ -42,18 +42,22 @@
 # release refuses a Block with none. It exits 1 when a Block's tests fail, its `open` or a `step`
 # errors, its scaled speed stays more than 25% below its floor, or it lost its floor. It times
 # every Block before it exits, and a failed row's note holds the error. It exits 2, before it
-# times a Block, when a floor is not a positive number such as 0.93, the floors' ruler line is
-# missing or names another ruler, the ruler fails, or, with no Blocks named, a floor names no
-# Block. FLOORS names another floors file. BASE_FLOORS names the floors file of the commit a
-# change starts from, such as main's. A Block with a floor there and none in FLOORS lost it.
+# times a Block, when a floor or a card speed is not a positive number such as 0.93, the floors'
+# ruler line is missing or names another ruler, the ruler cannot be downloaded, fetched or
+# played, or, with no Blocks named, a floor names no Block. FLOORS names another floors file.
+# BASE_FLOORS names the floors file of the commit a change starts from, such as main's. A Block
+# with a floor there and none in FLOORS lost it.
 #
 # --floors prints a floors file from tables of runs on two days or more, such as the block timing
-# workflow's. Each Block's floor is the median of its runs in each table, scaled to the lowest
-# ruler score among the tables, and the lowest of those, rounded to 0.001. Its ruler line holds
-# that lowest score, so a floor reads as the speed on the slowest machine measured. It keeps the
-# comment lines at the top of FLOORS but the `# From a table of` lines, and writes one such line
-# for each table, with its CPU and ruler score. It exits 1, printing nothing, when a Block with a
-# floor there has no speed in any table.
+# workflow's. It takes the median of each Block's runs in each table and scales it to the lowest
+# ruler score among the tables, which its ruler line holds. A Block's floor is the lowest of those
+# scaled medians, or SPREAD of the highest when that is more. So a speed 40% lower fails on every
+# CPU a table measured, as 0.6 of the highest is under 75% of 0.9 of it, and a table added from
+# another CPU never lowers a floor below that. A Block's card speed is the median of the table
+# with the lowest ruler score that timed it, unscaled, the speed that runner measured. Both are
+# written to four significant digits. It keeps the comment lines at the top of FLOORS but the
+# `# From a table of` lines, and writes one such line for each table, with its CPU and ruler
+# score. It exits 1, printing nothing, when a Block with a floor there has no speed in any table.
 #
 # ORBE is the orbe binary to time. When it is unset, the script builds release orbe. Timing on a
 # shared machine needs it alone, so run it locally through `scripts/queue.sh --quiet`.
@@ -66,6 +70,10 @@ export ORBE_NO_COUNT=1
 
 # A scaled speed this share of its floor or more passes.
 KEEP=0.75
+# --floors raises a floor to this share of the highest scaled median among the tables.
+SPREAD=0.9
+# An awk function that writes a positive number to four significant digits, with no exponent.
+SIG='function sig(x, d) { d = 3 - (int(log(x) / log(10) + 100) - 100); if (d < 0) d = 0; return sprintf("%." d "f", x) }'
 
 RULER_VERSION=0.13.0
 # The commit the tag v0.13.0 names, whose Blocks and parts the ruler plays.
@@ -126,6 +134,7 @@ floors=${FLOORS:-scripts/block-speed-floors}
 declare -A floor=() had=()
 floor_ruler=
 if [[ $mode != time ]]; then
+  # A Block's line is `<block> <floor> <card speed>`.
   while read -r id value score _; do
     [[ -z $id || $id == \#* ]] && continue
     if [[ $id == ruler ]]; then
@@ -140,6 +149,11 @@ if [[ $mode != time ]]; then
     fi
     if ! positive "$value"; then
       echo "block-timing: $floors gives $id the floor '$value', which is not a positive number such as 0.93" >&2
+      exit 2
+    fi
+    # --floors writes each card speed again, so it reads a file from before they were kept.
+    if [[ $mode == check ]] && ! positive "$score"; then
+      echo "block-timing: $floors gives $id the card speed '$score', which is not a positive number such as 0.93" >&2
       exit 2
     fi
     floor[$id]=$value
@@ -157,8 +171,8 @@ if [[ $mode == floors ]]; then
       exit 2
     fi
   done
-  # Each Block's floor, as `<block> <floor>`, then `ruler <score>`.
-  set_floors=$(awk -F'\t' '
+  # Each Block's line, as `<block> <floor> <card speed>`, then `ruler <score>`.
+  set_floors=$(awk -F'\t' -v spread="$SPREAD" "$SIG"'
     FNR == 1 { t++; col = 0 }
     /^# ruler / { split($0, w, " "); ruler[t] = w[4]; next }
     /^#/ { next }
@@ -168,16 +182,19 @@ if [[ $mode == floors ]]; then
       ref = ruler[1] + 0
       for (i = 2; i <= t; i++) if (ruler[i] + 0 < ref) ref = ruler[i] + 0
       for (b in seen) {
-        low = ""
+        low = high = card = slowest = ""
         for (i = 1; i <= t; i++) {
           k = i SUBSEP b
           if (!n[k]) continue
           for (j = 1; j <= n[k]; j++) s[j] = v[k, j] + 0
           for (j = 2; j <= n[k]; j++) for (m = j; m > 1 && s[m - 1] > s[m]; m--) { x = s[m]; s[m] = s[m - 1]; s[m - 1] = x }
-          scaled = s[int((n[k] + 1) / 2)] * ref / ruler[i]
+          mid = s[int((n[k] + 1) / 2)]
+          scaled = mid * ref / ruler[i]
           if (low == "" || scaled < low) low = scaled
+          if (high == "" || scaled > high) high = scaled
+          if (slowest == "" || ruler[i] + 0 < slowest) { slowest = ruler[i] + 0; card = mid }
         }
-        printf "%s %.3f\n", b, low
+        printf "%s %s %s\n", b, sig(low < high * spread ? high * spread : low), sig(card)
       }
       printf "ruler %.3f\n", ref
     }' "${tables[@]}")
@@ -239,7 +256,7 @@ fetch_ruler() {
     fi
     return
   fi
-  local dir=.scratch/ruler/$RULER_VERSION target sum archive got depth=()
+  local dir=.scratch/ruler/$RULER_VERSION target sum archive url got depth=()
   if ! read -r target sum < <(ruler_release); then
     echo "block-timing: orbe $RULER_VERSION, the ruler, has no release for $(uname -sm). Set RULER_ORBE and RULER_TREE." >&2
     exit 2
@@ -247,8 +264,12 @@ fetch_ruler() {
   mkdir -p "$dir"
   if [[ ! -x $dir/orbe ]]; then
     archive=$dir/orbe.tar.gz
-    curl -fsSL --retry 3 -o "$archive" \
-      "https://github.com/orbefab/orbe/releases/download/v$RULER_VERSION/orbe-$RULER_VERSION-$target.tar.gz"
+    url=https://github.com/orbefab/orbe/releases/download/v$RULER_VERSION/orbe-$RULER_VERSION-$target.tar.gz
+    if ! curl -fsSL --retry 3 -o "$archive" "$url"; then
+      rm -f "$archive"
+      echo "block-timing: cannot download orbe $RULER_VERSION, the ruler, from $url" >&2
+      exit 2
+    fi
     got=$({ sha256sum "$archive" 2>/dev/null || shasum -a 256 "$archive"; } | awk '{ print $1 }')
     if [[ $got != "$sum" ]]; then
       rm -f "$archive"
@@ -264,7 +285,10 @@ fetch_ruler() {
   if [[ ! -f $dir/tree/registry.jsonc ]]; then
     if ! git cat-file -e "$RULER_COMMIT^{commit}" 2>/dev/null; then
       [[ $(git rev-parse --is-shallow-repository) == true ]] && depth=(--depth=1)
-      git fetch -q --no-tags "${depth[@]}" https://github.com/orbefab/orbe.git "$RULER_COMMIT"
+      if ! git fetch -q --no-tags "${depth[@]}" https://github.com/orbefab/orbe.git "$RULER_COMMIT"; then
+        echo "block-timing: cannot fetch $RULER_COMMIT, the commit of orbe $RULER_VERSION whose Blocks the ruler plays, from https://github.com/orbefab/orbe.git" >&2
+        exit 2
+      fi
     fi
     rm -rf "$dir/tree" "$dir/new"
     mkdir "$dir/new"
@@ -291,7 +315,7 @@ fi
 now() { echo "${EPOCHREALTIME//[!0-9]/}000"; }
 secs() { awk -v n="$1" 'BEGIN { printf "%.3f", n / 1e9 }'; }
 # The speed of 2 s played in this many nanoseconds.
-speed_of() { awk -v n="$1" 'BEGIN { printf "%.3f", 2e9 / n }'; }
+speed_of() { awk -v n="$1" "$SIG"' BEGIN { printf "%s", sig(2e9 / n) }'; }
 # The middle of an odd count of numbers, or the lower middle of an even one.
 median() { printf '%s\n' "$@" | sort -g | sed -n "$((($# + 1) / 2))p"; }
 
@@ -396,7 +420,7 @@ time_block() {
 }
 
 # A speed scaled to the floors' ruler.
-scale() { awk -v s="$1" -v f="$floor_ruler" -v r="$ruler_score" 'BEGIN { printf "%.3f", s * f / r }'; }
+scale() { awk -v s="$1" -v f="$floor_ruler" -v r="$ruler_score" "$SIG"' BEGIN { printf "%s", sig(s * f / r) }'; }
 # Whether a scaled speed is at least KEEP of the Block's floor.
 keeps() { awk -v s="$1" -v f="$2" -v k="$KEEP" 'BEGIN { exit !(s + 1e-9 >= f * k) }'; }
 
