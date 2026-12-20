@@ -216,33 +216,57 @@ fn a_20_mhz_twi_reads_the_chip_id_and_nacks() {
     assert!(text.contains("7 of 7 rows match"), "{text}");
 }
 
-/// The fast fixture's bus meets Fast-mode Plus, so its 20 MHz TWI, past every I2C mode, runs as
-/// records while each SCL level holds a quarter of the edge check's limit, and reads what its
-/// edges read.
+/// The fast fixture's 20 MHz TWI clocks its bus at 1.25 MHz, past every I2C mode, and runs as
+/// records, since each SCL low outlasts the target's data hold. It reads and warns what its
+/// edges do.
 #[test]
 fn a_20_mhz_twi_as_records_reads_what_its_edges_read() {
     let records = render_bytes(&fast_bytes());
     let edges = render_on_edges(&fast_bytes());
+    assert!(ran_as_records(&records));
     assert_eq!(records.file("diagnostics.json").unwrap(), b"[]\n");
     assert_eq!(records.file("traces/i2c.csv"), edges.file("traces/i2c.csv"));
 }
 
-/// At 40 MHz SCL's low is shorter than the target's data hold, which the target breaks on its
-/// edges. That has no model as records, so the run ends at the transfer's start.
+/// The TWI's fastest SCL low is 9 CPU cycles. At 29 MHz that is 310 ns, longer than the 300 ns
+/// the target holds SDA after SCL falls, so the bus runs as records and reads what its edges
+/// read. At 30 MHz it is the 300 ns itself, and on its edges the master samples the target's ACK
+/// as it releases it, a NACK. At 31 MHz it is 290 ns, and the target moves SDA while SCL is high.
+/// Records have no model of either, so those runs end at the transfer's start.
 #[test]
-fn a_40_mhz_twi_ends_a_records_run() {
-    let folder = render_bytes(&at_40_mhz(&fast_bytes()));
-    let found: Vec<serde_json::Value> =
-        serde_json::from_slice(folder.file("diagnostics.json").unwrap()).unwrap();
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0]["code"], "chip.unsupported_setting");
-    assert_eq!(found[0]["data"]["peripheral"], "TWI");
-    assert_eq!(found[0]["data"]["setting"], "records_clock");
+fn the_records_bound_is_the_targets_data_hold() {
+    let records = render_bytes(&at_clock(&fast_bytes(), 29_000_000));
+    let edges = render_on_edges(&at_clock(&fast_bytes(), 29_000_000));
+    assert!(ran_as_records(&records));
+    assert_eq!(
+        records.file("diagnostics.json"),
+        edges.file("diagnostics.json")
+    );
+    assert_eq!(records.file("traces/i2c.csv"), edges.file("traces/i2c.csv"));
+    for hz in [30_000_000, 31_000_000] {
+        let found = diagnostics(&render_bytes(&at_clock(&fast_bytes(), hz)));
+        assert_eq!(found.len(), 1, "{hz} Hz {found:?}");
+        assert_eq!(found[0]["code"], "chip.unsupported_setting");
+        assert_eq!(found[0]["data"]["peripheral"], "TWI");
+        assert_eq!(found[0]["data"]["setting"], "records_clock");
+    }
+    let at_30 = render_on_edges(&at_clock(&fast_bytes(), 30_000_000));
+    assert_eq!(
+        phases(at_30.file("traces/i2c.csv").unwrap())[2],
+        ("data".into(), [None, Some(0), Some(0xA7), Some(0)])
+    );
+    let at_31 = diagnostics(&render_on_edges(&at_clock(&fast_bytes(), 31_000_000)));
+    assert!(
+        at_31
+            .iter()
+            .any(|item| item["data"]["rule"] == "sda_while_scl_high"),
+        "{at_31:?}"
+    );
 }
 
 #[test]
 fn sda_while_scl_high_reaches_diagnostics_json() {
-    let folder = render_on_edges(&at_40_mhz(&fast_bytes()));
+    let folder = render_on_edges(&at_clock(&fast_bytes(), 40_000_000));
     let found: Vec<serde_json::Value> =
         serde_json::from_slice(folder.file("diagnostics.json").unwrap()).unwrap();
     let rule = found
@@ -300,14 +324,14 @@ fn fast_bytes() -> Vec<u8> {
     .unwrap()
 }
 
-fn at_40_mhz(bytes: &[u8]) -> Vec<u8> {
+fn at_clock(bytes: &[u8], hz: u64) -> Vec<u8> {
     let mut json: serde_json::Value = serde_json::from_slice(bytes).unwrap();
     json["parts"]
         .as_array_mut()
         .unwrap()
         .iter_mut()
         .find(|part| part["name"] == "u1")
-        .unwrap()["clock_hz"]["value"] = serde_json::json!(40_000_000);
+        .unwrap()["clock_hz"]["value"] = serde_json::json!(hz);
     serde_json::to_vec(&json).unwrap()
 }
 
@@ -315,6 +339,30 @@ fn at_40_mhz(bytes: &[u8]) -> Vec<u8> {
 /// not run as records, so this one runs on its edges, and the resistor moves its levels by
 /// microvolts.
 fn render_on_edges(bytes: &[u8]) -> RunFolder {
+    let folder = render_with_keeper(bytes);
+    assert!(!ran_as_records(&folder), "the bus ran as records");
+    folder
+}
+
+/// Whether the TWI sent records, which it does only when its bus runs as records, and then
+/// `SCL` moves no more than once.
+fn ran_as_records(folder: &RunFolder) -> bool {
+    let link = folder
+        .file("traces/link.csv")
+        .map(|csv| String::from_utf8(csv.to_vec()).unwrap())
+        .unwrap_or_default();
+    let records = link.lines().any(|row| row.contains(",i2c,"));
+    let vcd = read_vcd(std::str::from_utf8(folder.file("traces/logic.vcd").unwrap()).unwrap());
+    let scl = logic_edges(&vcd, "#u1.logic.PC5").len();
+    assert_eq!(records, scl <= 1, "{scl} SCL edges, link.csv {link}");
+    records
+}
+
+fn diagnostics(folder: &RunFolder) -> Vec<serde_json::Value> {
+    serde_json::from_slice(folder.file("diagnostics.json").unwrap()).unwrap()
+}
+
+fn render_with_keeper(bytes: &[u8]) -> RunFolder {
     let mut json: serde_json::Value = serde_json::from_slice(bytes).unwrap();
     json["parts"]
         .as_array_mut()

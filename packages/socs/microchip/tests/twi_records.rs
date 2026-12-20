@@ -2,9 +2,9 @@
 //! gives `T` = 40 cycles, as in `twi.rs`.
 
 use orbe_mcu::{I2cHold, I2cOp};
-use orbe_microchip::{Cpu, FuseBytes, I2cNote, ResetKind, test_hooks};
+use orbe_microchip::{Cpu, FuseBytes, I2cNote, ResetKind, TwiEdge, test_hooks};
 
-use crate::common::i2c::{Peer, SCL, SDA};
+use crate::common::i2c::{Line, Peer, SCL, SDA};
 
 const TWBR: u16 = 0x00B8;
 const TWDR: u16 = 0x00BB;
@@ -18,9 +18,7 @@ const T: u64 = 40;
 
 /// Any clock runs, and a target's SDA change lands 300 ns after its SCL fall.
 const HOLD: I2cHold = I2cHold {
-    min_period_ps: 0,
-    min_level_ps: 0,
-    past_modes_level_ps: None,
+    min_low_ps: 0,
     target_hold_ps: 300_000,
 };
 
@@ -37,6 +35,7 @@ fn machine() -> Cpu {
 /// sends `reads` in turn.
 struct Target {
     ops: Vec<(u64, Vec<I2cOp>)>,
+    edges: Vec<TwiEdge>,
     reads: Vec<u8>,
     addressed: bool,
 }
@@ -56,6 +55,7 @@ impl Target {
                     Some(I2cOp::Read) => Some(self.reads.remove(0)),
                     _ => None,
                 };
+                self.edges.extend(&out.edges);
                 self.ops.push((out.end, out.ops));
                 if let Some(byte) = answer {
                     test_hooks::i2c_answered(cpu, byte);
@@ -101,6 +101,7 @@ fn a_transfer_as_records_ends_each_phase_where_its_edges_do_and_moves_no_pad() {
     let mut idle = Peer::new(&mut records);
     let mut target = Target {
         ops: Vec::new(),
+        edges: Vec::new(),
         reads: vec![0x5A],
         addressed: false,
     };
@@ -108,6 +109,22 @@ fn a_transfer_as_records_ends_each_phase_where_its_edges_do_and_moves_no_pad() {
     assert_eq!(as_records, on_edges);
     assert!(idle.edges.is_empty(), "{:?}", idle.edges);
     assert!(!Peer::twi_pulls(&records, SDA) && !Peer::twi_pulls(&records, SCL));
+    // The records keep every SCL edge the bus made on its edges, on the same cycle.
+    let scl = |edges: &mut dyn Iterator<Item = (u64, bool)>| edges.collect::<Vec<_>>();
+    assert_eq!(
+        scl(&mut (target.edges.iter())
+            .filter(|edge| edge.scl)
+            .map(|edge| (edge.cycle, edge.high))),
+        scl(&mut (peer.edges.iter())
+            .filter(|edge| edge.line == Line::Scl)
+            .map(|edge| (edge.at, edge.high))),
+    );
+    // The target's SDA changes land its hold after the SCL fall that starts them.
+    assert!(
+        (target.edges.iter())
+            .filter(|edge| edge.after_ps > 0)
+            .all(|edge| edge.after_ps == HOLD.target_hold_ps && !edge.scl)
+    );
     let ops: Vec<Vec<I2cOp>> = target.ops.into_iter().map(|(_, ops)| ops).collect();
     assert_eq!(
         ops,
@@ -139,6 +156,7 @@ fn a_reset_keeps_the_arming() {
     cpu.poke(TWBR, 12);
     let mut target = Target {
         ops: Vec::new(),
+        edges: Vec::new(),
         reads: Vec::new(),
         addressed: false,
     };

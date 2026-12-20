@@ -846,6 +846,11 @@ impl Bus {
         self.twi()?.record_due()
     }
 
+    /// Whether the TWI drives `SCL` and `SDA`, with `TWEN` set.
+    pub(crate) fn twi_drives_pins(&self) -> bool {
+        self.twi().is_some_and(crate::periph::twi::Twi::drives_pins)
+    }
+
     /// The TWI's records that end at or before oscillator cycle `through`.
     pub(crate) fn take_i2c_records(&mut self, through: u64) -> Vec<crate::periph::twi::I2cOut> {
         self.twi_mut()

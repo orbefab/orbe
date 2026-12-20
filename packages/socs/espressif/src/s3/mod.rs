@@ -1444,6 +1444,14 @@ impl Esp32s3 {
         self.soc.i2c_armed.as_ref().map_or(&[], |armed| &armed.pads)
     }
 
+    /// The `SCL` and `SDA` GPIO pairs [`Esp32s3::hold_i2c`] armed that an I2C port drives now,
+    /// its signals routed out on both pads. Any other armed pair is a pair of plain pads now.
+    pub fn i2c_driven(&self) -> Vec<(u8, u8)> {
+        (self.i2c_armed().iter().copied())
+            .filter(|&pads| (self.soc.i2c.iter()).any(|port| port.drives(&self.soc.gpio, pads)))
+            .collect()
+    }
+
     /// The I2C records whose ends were reported, I2C0 first, each with its port and its port's
     /// `SCL` and `SDA` pads.
     pub(crate) fn take_i2c(&mut self) -> Vec<(usize, Option<u8>, Option<u8>, i2c::Out)> {

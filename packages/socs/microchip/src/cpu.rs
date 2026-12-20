@@ -1391,6 +1391,12 @@ impl Cpu {
         self.bus.set_twi_records(rec);
     }
 
+    /// Whether the TWI drives `SCL` and `SDA` now, with `TWEN` set. Otherwise they are plain
+    /// port pins.
+    pub fn twi_drives_pins(&self) -> bool {
+        self.bus.twi_drives_pins()
+    }
+
     /// The oscillator cycle of the TWI's first record not taken.
     pub(crate) fn i2c_record_due(&self) -> Option<u64> {
         self.bus.i2c_record_due()

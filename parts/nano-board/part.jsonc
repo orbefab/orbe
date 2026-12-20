@@ -190,7 +190,7 @@
     { "what": "the regulator's input diode", "pins": ["VIN"], "why": "A real Nano shows about 4 V on VIN from USB through the regulator's internal diode, and the simulated VIN reads about 0 V with USB only." },
     { "what": "the L LED during hardware SPI", "pins": ["D13"], "why": "While hardware SPI sends a burst, the L LED shows D13's idle level, and the real LED flickers with SCK." },
     { "what": "hardware SPI edges to a display", "pins": ["D11", "D13"], "why": "A display on wires or resistors alone takes each burst as one record, its levels settled through the resistors into 10 pF a pin plus the scene's wiring." },
-    { "what": "hardware I2C edges", "pins": ["A4", "A5"], "why": "A bus of only pull-ups and I2C parts takes each byte as one record, its rise judged once at the start, and a clock faster than it passed stops the run." },
+    { "what": "hardware I2C edges", "pins": ["A4", "A5"], "why": "While the I2C hardware drives a bus of only pull-ups and I2C parts, each byte runs as one record; a clock past about 1.6 MHz stops the run." },
     { "what": "upload auto-reset", "why": "On the real board the CH340G's DTR resets the chip through a capacitor for an upload, and the simulated board runs no upload." },
     { "what": "the TX and RX LEDs", "why": "The real CH340G blinks the TX and RX LEDs with USB serial traffic, and the simulated board leaves them out." },
   ],

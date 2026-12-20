@@ -1765,11 +1765,11 @@ pub enum Diagnostic {
     /// - `reset_while_sending`, with `peripheral` `I2C0` or `I2C1`: a gate store cleared that
     ///   port's clock bit or set its reset bit while a transfer ran.
     /// - `records_clock`, with `peripheral` `TWI`, `I2C0` or `I2C1`: a transfer on a bus that runs
-    ///   as records started faster than the edge check would pass the bus clean, or with an `SCL`
-    ///   level too short for its lines to settle or for a target's hold, as
+    ///   as records started with an `SCL` low no longer than the 300 ns a target holds `SDA` after
+    ///   `SCL` falls, a clock past about 1.6 MHz, whose edges break the target's hold, as
     ///   [avr.md](avr.md#i2c-records) says.
     /// - `records_pin_change`, with `peripheral` `TWI`: a transfer on a bus that runs as records
-    ///   started while an `INTn` or pin-change interrupt watched `SCL` or `SDA`, which do not move.
+    ///   started while a pin-change interrupt watched `SCL` or `SDA`, which do not move.
     /// - `data_inv`, `sample_num`, `clk_gated`, `wait_arb_cycle`, `amplifier`, `pwdet`,
     ///   `dig_controller`, `rtc_force` and `sarclk_en`, with `peripheral` `SENS`: the store set
     ///   `SARn_DATA_INV` or a nonzero `SARn_SAMPLE_NUM`, cleared `SARn_CLK_GATED`, or left
@@ -4402,13 +4402,11 @@ impl Diagnostic {
                     (_, Setting::Transfer("dma_underflow")) => format!(
                         "started a {peripheral} transfer from PSRAM that GDMA fell behind (dma_underflow)"
                     ),
-                    (_, Setting::Register("records_clock")) => {
-                        format!(
-                            "started an {peripheral} transfer faster than the clock its SCL and SDA lines were checked for"
-                        )
-                    }
+                    (_, Setting::Register("records_clock")) => format!(
+                        "started a transfer on {peripheral} whose SCL low is no longer than the 300 ns an I2C target holds SDA after SCL falls, a clock past about 1.6 MHz,"
+                    ),
                     (_, Setting::Register("records_pin_change")) => format!(
-                        "started a {peripheral} transfer with a pin change interrupt on SCL or SDA"
+                        "started a transfer on {peripheral} with a pin change interrupt on SCL or SDA"
                     ),
                     (_, Setting::Transfer(setting)) => {
                         format!("started a {peripheral} transfer with setting {setting}")
@@ -4428,10 +4426,10 @@ impl Diagnostic {
                         "which the model does not run, as it does not say what the bus sends after an underflow"
                     }
                     (_, Setting::Register("records_clock")) => {
-                        "which the model does not run, since the bus runs as records at the speed the build checked; use a slower clock, or stronger pull-ups so the lines pass for this one"
+                        "which the model does not run, since the bus runs as records and a target breaks its hold at this clock; set the bus clock to 1 MHz or slower, such as Wire.setClock(1000000)"
                     }
                     (_, Setting::Register("records_pin_change")) => {
-                        "which the model does not run, since the bus runs as records and its pins do not move"
+                        "which the model does not run, since the bus runs as records and its pins do not move; clear PCINT12 and PCINT13 in PCMSK1 while the TWI runs, and watch the bus through Wire instead"
                     }
                     ("GDMA", Setting::Register("reset_while_sending")) => {
                         "which the model does not run; ESP-IDF sets GDMA's reset when it restarts or panics, so the console holds any panic text"

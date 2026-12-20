@@ -530,8 +530,18 @@ impl Bridge {
 
     /// The `SCL` and `SDA` outputs of each bus [`Bridge::hold_i2c`] armed.
     pub fn i2c_armed(&self) -> Vec<(usize, usize)> {
+        self.outputs_of(self.chip.i2c_armed())
+    }
+
+    /// The `SCL` and `SDA` outputs of each armed bus an I2C port drives now, so it runs as
+    /// records. The other armed pairs are plain pads now and move as ever.
+    pub fn i2c_driven(&self) -> Vec<(usize, usize)> {
+        self.outputs_of(&self.chip.i2c_driven())
+    }
+
+    fn outputs_of(&self, pads: &[(u8, u8)]) -> Vec<(usize, usize)> {
         let output = |gpio: u8| self.gpios.iter().position(|&g| g == gpio);
-        (self.chip.i2c_armed().iter())
+        (pads.iter())
             .filter_map(|&(scl, sda)| Some((output(scl)?, output(sda)?)))
             .collect()
     }
@@ -932,7 +942,16 @@ impl Mcu for Bridge {
                 peripheral: crate::s3::i2c::NAMES[port],
                 pin: pin(self.gpios[scl]).unwrap_or(crate::s3::i2c::NAMES[port]),
                 kind: SentKind::I2c {
-                    i2c: mcu::I2cSent { ops: out.ops },
+                    i2c: mcu::I2cSent {
+                        ops: out.ops,
+                        edges: (out.edges.iter())
+                            .map(|edge| mcu::I2cEdge {
+                                at: Time::from_ps(self.tick_time(edge.at).as_ps() + edge.after_ps),
+                                scl: edge.scl,
+                                high: edge.high,
+                            })
+                            .collect(),
+                    },
                     scl,
                     sda,
                 },

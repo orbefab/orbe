@@ -31,8 +31,8 @@ pub enum Covering {
     SpiRecords,
     /// A part takes its pulse train as whole records.
     PulseRecords,
-    /// A microcontroller runs its I2C bus as whole records, after the build checked each line's
-    /// rise for the fastest clock it allows.
+    /// A microcontroller runs its I2C bus as whole records while its I2C hardware drives the
+    /// pins. The edge check still judges each line from the edges the records carry.
     I2cRecords,
     /// An ATmega328P sends SPI as records past parts that do not read the bus.
     IdleLoads,
@@ -67,7 +67,7 @@ impl Covered {
                 "{part} takes its pulse train as whole records, so the run solves no edge on its data line"
             ),
             Covering::I2cRecords => format!(
-                "{part} runs I2C as whole records, so the run solves no edge on its SCL and SDA lines and checks their rise once, for the fastest clock it allows"
+                "{part} runs I2C as whole records while its I2C hardware drives SCL and SDA, so the run solves no edge on those lines and checks each edge's rise from the records"
             ),
             Covering::IdleLoads => {
                 let loads: Vec<String> = self.loads.iter().map(namer).collect();
@@ -159,7 +159,7 @@ pub(crate) fn of(circuit: &Circuit) -> Vec<Covered> {
             records.extend(&nets);
             push(Covering::PulseRecords, name.clone(), Vec::new(), nets);
         }
-        for lines in crate::mcu::i2c_records::record_lines(chip) {
+        for lines in crate::mcu::i2c_records::armed_lines(chip) {
             let nets = on_lines(&lines);
             records.extend(&nets);
             push(Covering::I2cRecords, name.clone(), Vec::new(), nets);

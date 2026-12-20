@@ -439,7 +439,7 @@
         "A5"
       ],
       "what": "hardware I2C edges",
-      "why": "A bus of only pull-ups and I2C parts takes each byte as one record, its rise judged once at the start, and a clock faster than it passed stops the run."
+      "why": "While the I2C hardware drives a bus of only pull-ups and I2C parts, each byte runs as one record; a clock past about 1.6 MHz stops the run."
     },
     {
       "what": "upload auto-reset",

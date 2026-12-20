@@ -503,35 +503,80 @@ impl Edges {
             let Some(index) = self.of_signal.get(signal).copied().flatten() else {
                 continue;
             };
-            // An edge before a chip output first drives the line, such as a pin's pull-up at
-            // power-on before the firmware makes it an output, is no edge of a bus.
-            let was_driven = self.watched[index].driven;
-            if was_driven
-                && let Some(last) = self.last[signal]
-                && at > last
-            {
-                let gap = at.as_ps() - last.as_ps();
-                let watched = &mut self.watched[index];
-                watched.shortest = Some(watched.shortest.map_or(gap, |s| s.min(gap)));
-                if let Some(before) = self.last_gap[signal] {
-                    let period = before + gap;
-                    watched.period = Some(watched.period.map_or(period, |p| p.min(period)));
-                }
-                self.last_gap[signal] = Some(gap);
+            let drive = drive_of(&self.watched[index], at, netlist, chips, cores, Some(x));
+            self.edge(signal, index, at, drive);
+        }
+    }
+
+    /// Notes the edges an I2C bus that runs as records would have made on its lines `scl` and
+    /// `sda`, as each signal on those lines would have changed. A rise is the line's released
+    /// network, as `cores` hold it now, since no pad moves while it runs as records. A
+    /// fall is driven, through the lowest low of a chip output on the line, which is less than a
+    /// rise's resistance, so it never sets the line's slowest edge.
+    pub(crate) fn recorded(
+        &mut self,
+        edges: &[orbe_mcu::I2cEdge],
+        [scl, sda]: [NetId; 2],
+        netlist: &Netlist,
+        chips: &[Chip],
+        cores: &[Core],
+    ) {
+        let at = edges.last().map_or(Time::ZERO, |edge| edge.at);
+        let lines = [scl, sda].map(|net| {
+            let index = self.watched.iter().position(|w| w.net == net)?;
+            let watched = &self.watched[index];
+            let rise =
+                drive_of(watched, at, netlist, chips, cores, None).map(|(ohms, _)| (ohms, false));
+            let low = (watched.outputs.iter())
+                .map(|on| chips[on.chip].outputs[on.output].low.resistance)
+                .fold(f64::INFINITY, f64::min);
+            let fall = rise.map(|(ohms, _)| (1.0 / (1.0 / ohms + 1.0 / low), true));
+            let signals: Vec<usize> = (0..self.of_signal.len())
+                .filter(|&signal| self.of_signal[signal] == Some(index))
+                .collect();
+            Some((index, [fall, rise], signals))
+        });
+        for edge in edges {
+            let Some((index, drives, signals)) = &lines[usize::from(!edge.scl)] else {
+                continue;
+            };
+            for &signal in signals {
+                self.edge(signal, *index, edge.at, drives[usize::from(edge.high)]);
             }
-            self.last[signal] = Some(at);
+        }
+    }
+
+    /// Notes signal `signal`, on the watched net at `index`, changing at `at`, with `drive` the
+    /// resistance from the net to its sources then and whether a chip output drives a level.
+    fn edge(&mut self, signal: usize, index: usize, at: Time, drive: Option<(f64, bool)>) {
+        // An edge before a chip output first drives the line, such as a pin's pull-up at
+        // power-on before the firmware makes it an output, is no edge of a bus.
+        let was_driven = self.watched[index].driven;
+        if was_driven
+            && let Some(last) = self.last[signal]
+            && at > last
+        {
+            let gap = at.as_ps() - last.as_ps();
             let watched = &mut self.watched[index];
-            if let Some((ohms, driven)) = drive_of(watched, at, netlist, chips, cores, x) {
-                watched.driven |= driven;
-                if was_driven && watched.worst.is_none_or(|(worst, _)| ohms > worst) {
-                    watched.worst = Some((ohms, at));
-                }
+            watched.shortest = Some(watched.shortest.map_or(gap, |s| s.min(gap)));
+            if let Some(before) = self.last_gap[signal] {
+                let period = before + gap;
+                watched.period = Some(watched.period.map_or(period, |p| p.min(period)));
             }
-            self.check(index, at);
-            for other in 0..self.watched.len() {
-                if self.watched[other].clock == Some(index) {
-                    self.check(other, at);
-                }
+            self.last_gap[signal] = Some(gap);
+        }
+        self.last[signal] = Some(at);
+        let watched = &mut self.watched[index];
+        if let Some((ohms, driven)) = drive {
+            watched.driven |= driven;
+            if was_driven && watched.worst.is_none_or(|(worst, _)| ohms > worst) {
+                watched.worst = Some((ohms, at));
+            }
+        }
+        self.check(index, at);
+        for other in 0..self.watched.len() {
+            if self.watched[other].clock == Some(index) {
+                self.check(other, at);
             }
         }
     }
@@ -625,15 +670,17 @@ impl Edges {
 
 /// The resistance from `watched`'s net to the sources of its line at `at`, and whether a chip
 /// output drives a level there, or `None` when that network does not hold the net where `x`
-/// has it, such as when a switch or an analog source moves it.
+/// has it, such as when a switch or an analog source moves it. With no `x` the network is taken
+/// to hold the net, for an edge no pad made.
 fn drive_of(
     watched: &Watched,
     at: Time,
     netlist: &Netlist,
     chips: &[Chip],
     cores: &[Core],
-    x: &Solution,
+    x: Option<&Solution>,
 ) -> Option<(f64, bool)> {
+    let volts = |net: NetId| x.map_or(0.0, |x| x.voltage(net));
     let nets = &watched.line;
     let n = nets.len();
     let index = |net: NetId| nets.binary_search(&net).ok();
@@ -651,7 +698,7 @@ fn drive_of(
         let Some(i) = index(output.pin) else {
             continue;
         };
-        let (vcc, gnd) = (x.voltage(output.vcc), x.voltage(output.gnd));
+        let (vcc, gnd) = (volts(output.vcc), volts(output.gnd));
         match cores
             .get(on.chip)
             .and_then(|core| core.drive().get(on.output))
@@ -696,8 +743,8 @@ fn drive_of(
                 g[i * n + j] -= 1.0 / ohms;
                 g[j * n + i] -= 1.0 / ohms;
             }
-            (Some(i), None) => to(&mut g, &mut b, i, ohms, x.voltage(resistor.pins[1])),
-            (None, Some(j)) => to(&mut g, &mut b, j, ohms, x.voltage(resistor.pins[0])),
+            (Some(i), None) => to(&mut g, &mut b, i, ohms, volts(resistor.pins[1])),
+            (None, Some(j)) => to(&mut g, &mut b, j, ohms, volts(resistor.pins[0])),
             _ => {}
         }
     }
@@ -707,9 +754,10 @@ fn drive_of(
     let mut solve = g.clone();
     gauss(&mut solve, &mut unit, n);
     gauss(&mut g, &mut b, n);
-    let (ohms, volts) = (unit[k], b[k]);
-    let held = (volts - x.voltage(watched.net)).abs() <= EXPLAINED * highest.max(1.0);
-    (ohms.is_finite() && ohms > 0.0 && volts.is_finite() && held).then_some((ohms, driven))
+    let (ohms, level) = (unit[k], b[k]);
+    let held =
+        x.is_none_or(|x| (level - x.voltage(watched.net)).abs() <= EXPLAINED * highest.max(1.0));
+    (ohms.is_finite() && ohms > 0.0 && level.is_finite() && held).then_some((ohms, driven))
 }
 
 #[cfg(test)]

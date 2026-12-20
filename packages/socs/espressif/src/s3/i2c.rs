@@ -66,6 +66,19 @@ pub(crate) struct Out {
     pub(crate) end: Tick,
     pub(crate) ops: Vec<I2cOp>,
     pub(crate) reads: bool,
+    /// The level changes a pin-level bus would have put on SCL and SDA since the record before.
+    pub(crate) edges: Vec<OutEdge>,
+}
+
+/// A level change of SCL or SDA on a bus of records, `after_ps` after tick `at`. This master's
+/// own changes land on a tick, and a target's `I2cHold::target_hold_ps` after the SCL fall that
+/// starts it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OutEdge {
+    pub(crate) at: Tick,
+    pub(crate) after_ps: u64,
+    pub(crate) scl: bool,
+    pub(crate) high: bool,
 }
 
 /// The I2C buses the host armed to run as records, each a pair of `SCL` and `SDA` pads, and how
@@ -77,17 +90,17 @@ pub(crate) struct Armed {
 }
 
 impl Armed {
-    /// Whether a transfer of `timing` runs slower than the hold allows, by its bit period and the
-    /// shorter of its SCL low and its high side, which counts from the release.
+    /// Whether a transfer of `timing` has the SCL low the hold allows.
     fn allows(&self, timing: Timing) -> bool {
-        let ps = |cycles: u64| {
-            u128::from(cycles * timing.cycle) * 1_000_000_000_000 / u128::from(TICK_HZ)
-        };
-        let high = timing.wait_high + timing.high;
-        let ps = |cycles: u64| u64::try_from(ps(cycles)).unwrap_or(u64::MAX);
-        self.hold
-            .allows(ps(timing.low + high), ps(timing.low.min(high)))
+        let ps = u128::from(timing.low * timing.cycle) * 1_000_000_000_000 / u128::from(TICK_HZ);
+        self.hold.allows(u64::try_from(ps).unwrap_or(u64::MAX))
     }
+}
+
+/// Picoseconds from the chip's start to tick `t`, rounded up as the bridge rounds a tick's time.
+fn ps(t: Tick) -> u64 {
+    let ps = (u128::from(t.0) * 1_000_000_000_000).div_ceil(u128::from(TICK_HZ));
+    u64::try_from(ps).unwrap_or(u64::MAX)
 }
 
 /// Base addresses of I2C0 and I2C1 (`DR_REG_I2C_EXT_BASE`, `DR_REG_I2C1_EXT_BASE`).
@@ -243,6 +256,16 @@ pub(crate) struct I2c {
     awaiting: bool,
     /// The targets' answer to the last record that read.
     answer: u8,
+    /// The SCL fall of the `Read` record that waits for its answer.
+    read_fall: Option<Tick>,
+    /// Picoseconds after an SCL fall that a target's SDA change lands, while it runs as records.
+    target_hold_ps: u64,
+    /// Whether the targets hold SDA low, while it runs as records.
+    target_low: bool,
+    /// A targets' SDA change, low or released, from the SCL fall at this tick.
+    target_due: Option<(Tick, bool)>,
+    /// The line edges since the last record.
+    edges: Vec<OutEdge>,
 }
 
 /// The lengths a transfer runs with, in cycles of the I2C clock, each the length the hardware
@@ -491,6 +514,11 @@ impl I2c {
             reported: 0,
             awaiting: false,
             answer: 0xff,
+            read_fall: None,
+            target_hold_ps: 0,
+            target_low: false,
+            target_due: None,
+            edges: Vec::new(),
         }
     }
 
@@ -520,6 +548,65 @@ impl I2c {
         debug_assert!(self.awaiting, "an answer for a record that reads");
         self.awaiting = false;
         self.answer = byte;
+        // A target puts a read byte's first bit on SDA from the SCL fall that starts it.
+        if let Some(fall) = self.read_fall.take() {
+            self.target_due = Some((fall, byte & 0x80 == 0));
+        }
+    }
+
+    /// Whether this port drives the pads `pads`, `(SCL, SDA)`, now: its signals routed out on
+    /// them through the GPIO matrix.
+    pub(crate) fn drives(&self, gpio: &Gpio, pads: (u8, u8)) -> bool {
+        [gpio.routed(self.scl), gpio.routed(self.sda)] == [Some(pads.0), Some(pads.1)]
+    }
+
+    /// SCL and SDA on a bus of records, high where nothing pulls them low: this master's drive
+    /// and, on SDA, the targets' answer.
+    fn lines(&self) -> [bool; 2] {
+        [self.scl_out, self.sda_out && !self.target_low]
+    }
+
+    /// Keeps each line that changed from `before` as an edge `after_ps` after tick `at`.
+    fn note_lines(&mut self, before: [bool; 2], at: Tick, after_ps: u64) {
+        let after = self.lines();
+        for (k, scl) in [(0, true), (1, false)] {
+            if before[k] != after[k] {
+                self.edges.push(OutEdge {
+                    at,
+                    after_ps,
+                    scl,
+                    high: after[k],
+                });
+            }
+        }
+    }
+
+    /// Lands the targets' SDA change due by tick `now`.
+    fn land_target(&mut self, now: Tick) {
+        let Some((fall, low)) = self.target_due else {
+            return;
+        };
+        if ps(fall) + self.target_hold_ps > ps(now) {
+            return;
+        }
+        self.target_due = None;
+        let before = self.lines();
+        self.target_low = low;
+        self.note_lines(before, fall, self.target_hold_ps);
+    }
+
+    /// What the targets put on SDA from the SCL fall at `fall` that ends `run`'s bit, as a
+    /// pin-level target drives it: the ACK after a byte written, a release after that ACK, and a
+    /// read byte's next bit, or a release after its last.
+    fn target_after_fall(&mut self, run: &Run, fall: Tick) {
+        let low = match (run.slot, run.op) {
+            (Slot::Bit, Op::Write { .. }) if run.bit == 7 => self.answer & 1 == 0,
+            (Slot::Ack, Op::Write { .. }) => false,
+            (Slot::Bit, Op::Read { .. }) if run.bit < 7 => self.answer >> (6 - run.bit) & 1 == 0,
+            (Slot::Bit, Op::Read { .. }) => false,
+            _ => return,
+        };
+        self.target_due = Some((fall, low));
     }
 
     /// This port's `(SCL, SDA)` signals.
@@ -528,6 +615,10 @@ impl I2c {
     }
 
     fn emit(&mut self, at: Tick, op: I2cOp) {
+        self.land_target(at);
+        if op == I2cOp::Read {
+            self.read_fall = Some(at);
+        }
         let mut ops = Vec::with_capacity(2);
         if std::mem::take(&mut self.pending_start) {
             ops.push(I2cOp::Start);
@@ -541,6 +632,7 @@ impl I2c {
             end: at,
             ops,
             reads,
+            edges: std::mem::take(&mut self.edges),
         });
     }
 
@@ -684,6 +776,9 @@ impl I2c {
                     }
                 }
                 if let Some((op, records)) = op {
+                    if let Some(armed) = armed.filter(|_| records) {
+                        self.target_hold_ps = armed.hold.target_hold_ps;
+                    }
                     self.start(now, op, gpio, records);
                 }
             }
@@ -761,6 +856,8 @@ impl I2c {
         if records != self.records {
             self.records = records;
             self.scl_out = true;
+            self.target_low = false;
+            self.target_due = None;
         }
         let after_nack = std::mem::take(&mut self.after_nack);
         self.observe(now, gpio);
@@ -936,14 +1033,19 @@ impl I2c {
     /// Puts `level` on `signal` at `at`. A move of a netted pad's drive waits for its halt, and
     /// any other takes effect at once.
     fn drive(&mut self, at: Tick, signal: u16, level: bool, gpio: &mut Gpio) {
-        if signal == self.sda {
-            self.sda_out = level;
-        }
         if self.records {
-            if signal == self.scl {
+            self.land_target(at);
+            let before = self.lines();
+            if signal == self.sda {
+                self.sda_out = level;
+            } else if signal == self.scl {
                 self.scl_out = level;
             }
+            self.note_lines(before, at, 0);
             return;
+        }
+        if signal == self.sda {
+            self.sda_out = level;
         }
         if gpio.moves(signal, level) {
             self.moved = Some((at, signal, level));
@@ -1112,6 +1214,9 @@ impl I2c {
             }
             Phase::High { sampled: true } => {
                 self.drive(at, self.scl, false, gpio);
+                if self.records {
+                    self.target_after_fall(&run, at);
+                }
                 match run.slot {
                     Slot::Bit => {
                         run.bit += 1;

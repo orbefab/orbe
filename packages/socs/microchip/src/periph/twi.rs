@@ -40,6 +40,19 @@ use orbe_mcu::{I2cHold, I2cOp};
 pub struct I2cOut {
     pub end: u64,
     pub ops: Vec<I2cOp>,
+    /// The level changes a pin-level bus would have put on SCL and SDA since the record before.
+    pub edges: Vec<TwiEdge>,
+}
+
+/// A level change of SCL or SDA on a bus of records, `after_ps` after oscillator cycle `cycle`.
+/// This master's own changes land on a cycle, and a target's `I2cHold::target_hold_ps` after the
+/// SCL fall that starts it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TwiEdge {
+    pub cycle: u64,
+    pub after_ps: u64,
+    pub scl: bool,
+    pub high: bool,
 }
 
 use crate::Level;
@@ -255,8 +268,11 @@ pub(crate) struct Records {
     answer: u8,
     /// Whether the targets hold SDA low.
     target_low: bool,
-    /// A targets' SDA change, low or released, that lands at this oscillator cycle.
-    due: Option<(u64, bool)>,
+    /// A targets' SDA change, low or released, that lands at this oscillator cycle, and the
+    /// oscillator cycle of the SCL fall that starts it.
+    due: Option<(u64, u64, bool)>,
+    /// The line edges since the last record.
+    edges: Vec<TwiEdge>,
 }
 
 /// What a record that reads asked for, and the oscillator cycle it ended at.
@@ -277,6 +293,7 @@ impl Records {
             answer: 0xFF,
             target_low: false,
             due: None,
+            edges: Vec::new(),
         }
     }
 
@@ -286,6 +303,7 @@ impl Records {
         let mut kept = Records::new(self.hold, 1);
         kept.osc_hz = self.osc_hz;
         kept.outbox = self.outbox;
+        kept.edges = self.edges;
         kept
     }
 
@@ -299,14 +317,11 @@ impl Records {
             .expect("an oscillator cycle fits")
     }
 
-    /// Whether a bit table of `period` CPU cycles, with `short` the shorter level, on a CPU
-    /// clock of `cpu_hz`, runs slower than the hold allows.
-    pub(crate) fn allows(&self, period: u64, short: u64, cpu_hz: u32) -> bool {
-        let ps = |cycles: u64| {
-            let ps = u128::from(cycles) * 1_000_000_000_000 / u128::from(cpu_hz.max(1));
-            u64::try_from(ps).unwrap_or(u64::MAX)
-        };
-        self.hold.allows(ps(period), ps(short))
+    /// Whether a bit table whose SCL low is `low` CPU cycles, on a CPU clock of `cpu_hz`, has
+    /// the low the hold allows.
+    pub(crate) fn allows(&self, low: u64, cpu_hz: u32) -> bool {
+        let ps = u128::from(low) * 1_000_000_000_000 / u128::from(cpu_hz.max(1));
+        self.hold.allows(u64::try_from(ps).unwrap_or(u64::MAX))
     }
 }
 
@@ -370,10 +385,14 @@ impl Twi {
         ]
     }
 
-    /// The SCL period and its shorter level, in CPU cycles.
-    pub(crate) fn bit_lengths(&self) -> (u64, u64) {
-        let period = self.period();
-        (period, lengths(period).0)
+    /// SCL's low in a bit, in CPU cycles: from the fall to the release, `L` of the bit table.
+    pub(crate) fn scl_low(&self) -> u64 {
+        lengths(self.period()).1
+    }
+
+    /// Whether `TWEN` is set, so the TWI drives `SCL` and `SDA`.
+    pub(crate) fn drives_pins(&self) -> bool {
+        self.enabled()
     }
 
     /// The oscillator cycle of the first record not taken.
@@ -407,7 +426,7 @@ impl Twi {
             .expect("an answer for a record that reads");
         rec.answer = byte;
         if ask.read {
-            rec.due = Some((rec.target_cycle(ask.at), byte & 0x80 == 0));
+            rec.due = Some((rec.target_cycle(ask.at), ask.at, byte & 0x80 == 0));
         }
     }
 
@@ -415,7 +434,7 @@ impl Twi {
     fn target_sda(&mut self, low: bool, fall: u64, ctx: &Ctx<'_>) {
         let fall = ctx.oscillator_cycles(fall);
         if let Some(rec) = self.rec.as_deref_mut() {
-            rec.due = Some((rec.target_cycle(fall), low));
+            rec.due = Some((rec.target_cycle(fall), fall, low));
         }
     }
 
@@ -428,13 +447,21 @@ impl Twi {
         let Some(rec) = self.rec.as_deref_mut() else {
             return;
         };
-        let Some((at, low)) = rec.due.filter(|&(at, _)| at <= now) else {
+        let Some((at, fall, low)) = rec.due.filter(|&(at, _, _)| at <= now) else {
             return;
         };
         rec.due = None;
         let before = !(self.sda_low || rec.target_low);
         rec.target_low = low;
         let after = !(self.sda_low || rec.target_low);
+        if before != after {
+            rec.edges.push(TwiEdge {
+                cycle: fall,
+                after_ps: rec.hold.target_hold_ps,
+                scl: false,
+                high: after,
+            });
+        }
         if before != after && mine && ended.is_none_or(|end| at > end) {
             self.first = Some(self.first.map_or(at, |first| first.min(at)));
         }
@@ -457,7 +484,8 @@ impl Twi {
                 at: end,
             });
         }
-        rec.outbox.push_back(I2cOut { end, ops });
+        let edges = std::mem::take(&mut rec.edges);
+        rec.outbox.push_back(I2cOut { end, ops, edges });
     }
 
     /// The level `line` reads on a bus of records. That is released, as its pad reads it,
@@ -1224,6 +1252,7 @@ impl Twi {
                 self.first = Some(self.first.map_or(at, |first| first.min(at)));
             }
         }
+        let before = self.lines();
         if let Some(low) = sda {
             self.sda_low = low;
         }
@@ -1231,6 +1260,33 @@ impl Twi {
             self.scl_low = low;
         }
         self.apply_pads(mux, ctx, at);
+        self.note_lines(before, ctx.oscillator_cycles(at));
+    }
+
+    /// SCL and SDA on a bus of records, high where nothing pulls them low: this master's drive
+    /// and, on SDA, the targets' answer.
+    fn lines(&self) -> [bool; 2] {
+        let target = self.rec.as_ref().is_some_and(|rec| rec.target_low);
+        [!self.scl_low, !(self.sda_low || target)]
+    }
+
+    /// Keeps each line that changed from `before` at oscillator cycle `cycle` as an edge, on a
+    /// bus of records.
+    fn note_lines(&mut self, before: [bool; 2], cycle: u64) {
+        let after = self.lines();
+        let Some(rec) = self.rec.as_deref_mut() else {
+            return;
+        };
+        for (k, scl) in [(0, true), (1, false)] {
+            if before[k] != after[k] {
+                rec.edges.push(TwiEdge {
+                    cycle,
+                    after_ps: 0,
+                    scl,
+                    high: after[k],
+                });
+            }
+        }
     }
 
     fn apply_pads(&mut self, mux: &mut PinMux, ctx: &mut Ctx<'_>, at: u64) {

@@ -39,10 +39,24 @@ pub enum SentKind {
 }
 
 /// What an I2C master put on the bus in one record, as byte-level events. The record ends at
-/// the instant a pin-level target would act on its last event.
+/// the instant a pin-level target would act on its last event. `edges` are the level changes a
+/// pin-level bus would have put on SCL and SDA since the record before, in time order, which no
+/// pad makes, so the engine can judge the lines' edges as it judges a bus on its edges.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct I2cSent {
     pub ops: Vec<I2cOp>,
+    pub edges: Vec<I2cEdge>,
+}
+
+/// A level change of a bus line that runs as records: SCL or SDA, as this master and the
+/// targets' answers would pull it, at the time a pin-level bus would move it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct I2cEdge {
+    pub at: Time,
+    /// SCL, rather than SDA.
+    pub scl: bool,
+    /// The line rose, rather than fell.
+    pub high: bool,
 }
 
 impl I2cSent {
@@ -68,33 +82,23 @@ pub enum I2cOp {
     Stop,
 }
 
-/// How fast a master may run an I2C bus that runs as records, as the engine judged the bus's
-/// lines when it built the run, and when a target's SDA change lands. A transfer on the bus that
-/// runs faster has no model, since the bus's mode is fixed for the run.
+/// What an I2C bus that runs as records holds each transfer to, and when a target's SDA change
+/// lands. A pin-level target moves SDA [`I2cHold::target_hold_ps`] after each SCL fall, so a
+/// transfer whose SCL low is not longer than that breaks the target's hold on its edges, which
+/// records do not show. Such a transfer has no model on a bus whose mode is fixed for the run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct I2cHold {
-    /// Picoseconds, the shortest SCL period of the I2C modes whose rise limit the lines meet.
-    pub min_period_ps: u64,
-    /// Picoseconds, the shortest time SCL may stay low or high in a bit.
-    pub min_level_ps: u64,
-    /// Picoseconds, the shortest time SCL may stay low or high in a bit of a transfer faster
-    /// than every I2C mode. `None` when the lines do not meet Fast-mode Plus, so no faster
-    /// transfer runs.
-    pub past_modes_level_ps: Option<u64>,
+    /// Picoseconds, the shortest SCL low a transfer may have.
+    pub min_low_ps: u64,
     /// Picoseconds after an SCL fall that a target's SDA change lands, as a pin-level target
     /// drives it.
     pub target_hold_ps: u64,
 }
 
 impl I2cHold {
-    /// Whether a transfer whose SCL period is `period_ps`, with `shorter_ps` the shorter of its
-    /// low and high, runs as records.
-    pub fn allows(&self, period_ps: u64, shorter_ps: u64) -> bool {
-        shorter_ps >= self.min_level_ps
-            && (period_ps >= self.min_period_ps
-                || self
-                    .past_modes_level_ps
-                    .is_some_and(|level| shorter_ps >= level))
+    /// Whether a transfer whose SCL low is `low_ps` runs as records.
+    pub fn allows(&self, low_ps: u64) -> bool {
+        low_ps >= self.min_low_ps
     }
 }
 

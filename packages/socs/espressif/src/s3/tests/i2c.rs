@@ -2327,3 +2327,24 @@ fn i2c0_and_i2c1_run_concurrently_on_separate_pads() {
         assert_eq!(play_both(&mut split, step), whole, "steps of {step} ticks");
     }
 }
+
+/// An armed pair runs as records only while the GPIO matrix routes the port's `SCL` and `SDA`
+/// out on its pads. A sketch that drives the pad as a plain GPIO output moves it as ever.
+#[test]
+fn an_armed_pair_is_driven_only_while_both_signals_are_routed_to_it() {
+    let hold = orbe_mcu::I2cHold {
+        min_low_ps: 300_001,
+        target_hold_ps: 300_000,
+    };
+    let mut chip = go(CTR as u8).chip_on(&[SCL_PAD, SDA_PAD]);
+    chip.hold_i2c(vec![(SCL_PAD, SDA_PAD)], hold);
+    assert_eq!(chip.i2c_driven(), []);
+    arm(&mut chip);
+    assert_eq!(chip.i2c_driven(), [(SCL_PAD, SDA_PAD)]);
+    // 256 is `SIG_GPIO_OUT_IDX`, which makes the pad a plain GPIO output.
+    chip.soc
+        .gpio
+        .write(0x554 + 4 * u32::from(SDA_PAD), 256)
+        .unwrap();
+    assert_eq!(chip.i2c_driven(), []);
+}

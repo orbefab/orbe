@@ -223,6 +223,7 @@ fn record(nets: &[NetId], output_pins: &[&'static str], sent: Sent, seq: u64) ->
                 i2c,
                 scl: nets[scl],
                 sda: nets[sda],
+                sda_pin: output_pins[sda],
             },
         },
     }

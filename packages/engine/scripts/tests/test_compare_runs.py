@@ -847,3 +847,79 @@ def test_a_near_reading_that_moves_and_a_run_from_before_near_flip_nothing(tmp_p
     old = write_run(tmp_path / "c")
     code, out = run(capsys, old, with_near(write_run(tmp_path / "d"), []))
     assert (code, out) == (0, f"{tmp_path / 'd'}: same verdicts\n")
+
+
+def i2c_bus(transfer, t=1_000_000, half=5_000):
+    """A logic.vcd of u1's SCL on PC5 (`!`) and SDA on PC4 (`"`), with a target's SCL (`#`)
+    on the same line, all high at t = 0. With a `transfer` of `(byte, ack)` pairs, a master
+    sends a START, each byte and its 9th bit, and a STOP, SDA moving a quarter period after
+    each SCL fall."""
+    lines = ["$timescale 1 ps $end", "$scope module u1 $end", "$var wire 1 ! PC5 $end"]
+    lines += ['$var wire 1 " PC4 $end', "$upscope $end", "$scope module oled $end", "$var wire 1 # SCL $end"]
+    lines += ["$upscope $end", "$enddefinitions $end", "#0", "$dumpvars", "1!", '1"', "1#", "$end"]
+    levels = {"scl": 1, "sda": 1}
+
+    def put(at, line, level):
+        if levels[line] != level:
+            levels[line] = level
+            lines.append(f"#{at}")
+            lines.extend([f"{level}!", f"{level}#"] if line == "scl" else [f'{level}"'])
+
+    if transfer:
+        put(t, "sda", 0)
+        put(t + half, "scl", 0)
+        t += half
+        for byte, ack in transfer:
+            for bit in [*((byte >> (7 - k)) & 1 for k in range(8)), ack]:
+                put(t + half // 2, "sda", bit)
+                put(t + half, "scl", 1)
+                put(t + 2 * half, "scl", 0)
+                t += 2 * half
+        put(t + half // 2, "sda", 0)
+        put(t + half, "scl", 1)
+        put(t + 2 * half, "sda", 1)
+    return "\n".join(lines) + "\n"
+
+
+# A master reads two bytes from 0x3c, the first with an ACK and the second with a NACK.
+READ = [(0x79, 0), (0x5A, 0), (0xA5, 1)]
+READ_ROWS = [(1_080_000, "S W79"), (1_095_000, "R"), (1_180_000, "A"), (1_185_000, "R"), (1_270_000, "N")]
+READ_ROWS += [(1_285_000, "P")]
+
+
+def records(root, rows):
+    """`root` with a `link.csv` holding `rows` as u1's I2C records, `(t_ps, phases)`."""
+    text = "t_ps,start_ps,part,pin,kind,cs,phases,bytes,hash,lanes\n"
+    text += "".join(f"{t},{t},u1,PC5,i2c,,{phases},,,PC4\n" for t, phases in rows)
+    (root / "traces" / "link.csv").write_text(text)
+    return root
+
+
+def test_i2c_records_compare_with_the_edges_they_stand_for(tmp_path, capsys):
+    base = write_run(tmp_path / "a", vcd=i2c_bus(READ))
+    branch = records(write_run(tmp_path / "b", vcd=i2c_bus([])), READ_ROWS)
+    code, out = run(capsys, base, branch)
+    assert code == 0, out
+    assert "same verdicts" in out
+    assert "i2c rows of the branch are compared with the base's edges on PC5 and PC4" in out
+    code, out = run(capsys, branch, base)
+    assert code == 0, out
+    late = records(write_run(tmp_path / "c", vcd=i2c_bus([])), [(t + 2, phases) for t, phases in READ_ROWS])
+    code, out = run(capsys, base, late)
+    assert code == 1
+    assert "i2c rows against the decoded edges moved by up to 2 ps" in out
+    code, _ = run(capsys, "--time-ps", "2", base, late)
+    assert code == 0
+
+
+def test_i2c_records_that_differ_from_the_edges_are_a_verdict(tmp_path, capsys):
+    base = write_run(tmp_path / "a", vcd=i2c_bus(READ))
+    rows = [(1_080_000, "S W78"), *READ_ROWS[1:]]
+    branch = records(write_run(tmp_path / "b", vcd=i2c_bus([])), rows)
+    code, out = run(capsys, base, branch)
+    assert code == 1
+    assert "first apart at row 1, S W78 against S W79" in out
+    short = records(write_run(tmp_path / "c", vcd=i2c_bus([])), READ_ROWS[:-1])
+    code, out = run(capsys, base, short)
+    assert code == 1
+    assert "have 5 records, and the base's edges decode to 6, first apart at row 6, nothing against P" in out

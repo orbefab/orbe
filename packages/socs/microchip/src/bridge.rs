@@ -206,6 +206,12 @@ impl Bridge {
         self.held[1]
     }
 
+    /// Whether the TWI armed by [`Bridge::hold_i2c`] drives `SCL` and `SDA` now, so the bus runs
+    /// as records. With `TWEN` clear they are plain port pins and move as ever.
+    pub fn runs_i2c_records(&self) -> bool {
+        self.held[1] && self.timeline.cpu().twi_drives_pins()
+    }
+
     /// Arms the TWI to run its bus as records, held to `hold`, as [`Cpu::hold_i2c`] says.
     pub fn hold_i2c(&mut self, hold: orbe_mcu::I2cHold) {
         self.timeline.hold_i2c(Some(hold));
@@ -411,7 +417,16 @@ impl Mcu for Bridge {
                 peripheral: "TWI",
                 pin: NAMES[scl],
                 kind: SentKind::I2c {
-                    i2c: orbe_mcu::I2cSent { ops: out.ops },
+                    i2c: orbe_mcu::I2cSent {
+                        ops: out.ops,
+                        edges: (out.edges.iter())
+                            .map(|edge| orbe_mcu::I2cEdge {
+                                at: Time::from_ps(self.time(edge.cycle).as_ps() + edge.after_ps),
+                                scl: edge.scl,
+                                high: edge.high,
+                            })
+                            .collect(),
+                    },
                     scl,
                     sda,
                 },

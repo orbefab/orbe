@@ -61,10 +61,12 @@ pub enum RecordKind {
     },
     /// An I2C master's bus events on its `SCL` and `SDA` nets. A target whose own `SCL` and
     /// `SDA` sit on those nets takes it.
+    /// `sda_pin` names the sender's pin on `sda`.
     I2c {
         i2c: orbe_mcu::I2cSent,
         scl: NetId,
         sda: NetId,
+        sda_pin: &'static str,
     },
 }
 
@@ -214,7 +216,7 @@ impl Link {
                     duty.hz
                 ),
                 RecordKind::Duty { duty: None, .. } => writeln!(text, "duty,,released,,,"),
-                RecordKind::I2c { i2c, .. } => {
+                RecordKind::I2c { i2c, sda_pin, .. } => {
                     let ops: Vec<String> = i2c
                         .ops
                         .iter()
@@ -227,7 +229,7 @@ impl Link {
                             orbe_mcu::I2cOp::Stop => "P".to_string(),
                         })
                         .collect();
-                    writeln!(text, "i2c,,{},,,", ops.join(" "))
+                    writeln!(text, "i2c,,{},,,{sda_pin}", ops.join(" "))
                 }
             }
             .expect("a String takes every write");
