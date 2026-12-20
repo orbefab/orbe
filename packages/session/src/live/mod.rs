@@ -1114,7 +1114,11 @@ impl Open {
                 crate::reply::NearRead::named(
                     near,
                     &|r| scene_name(names, r),
-                    crate::reply::Place { inside, module },
+                    crate::reply::Place {
+                        inside,
+                        module,
+                        board: in_board,
+                    },
                     card,
                 )
             })

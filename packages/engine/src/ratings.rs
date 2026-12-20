@@ -1511,32 +1511,24 @@ impl Ratings {
             };
             watch.near.near(limit, &watch.quantity)
         });
-        let windows = self.windows.iter().flat_map(|window| {
+        // A pin's floors and ceilings, which split a window whose near bands overlap.
+        let mut limits: Vec<(Limit, &Ref, &Approach)> = Vec::new();
+        for window in &self.windows {
             let high = if window.operating {
                 Limit::OperatingHigh
             } else {
                 Limit::VoltageHigh
             };
-            [
-                window.near.low.near(Limit::VoltageLow, &window.pin),
-                window.near.high.near(high, &window.pin),
-            ]
-            .into_iter()
-            .flatten()
-        });
-        let supplies = self
-            .supplies
-            .iter()
-            .filter_map(|supply| supply.near.near(Limit::SupplyMin, &supply.pin));
-        let ceilings = self
-            .supply_ceilings
-            .iter()
-            .filter_map(|ceiling| ceiling.near.near(Limit::OperatingHigh, &ceiling.pin));
-        watches
-            .chain(windows)
-            .chain(supplies)
-            .chain(ceilings)
-            .collect()
+            limits.push((Limit::VoltageLow, &window.pin, &window.near.low));
+            limits.push((high, &window.pin, &window.near.high));
+        }
+        for supply in &self.supplies {
+            limits.push((Limit::SupplyMin, &supply.pin, &supply.near));
+        }
+        for ceiling in &self.supply_ceilings {
+            limits.push((Limit::OperatingHigh, &ceiling.pin, &ceiling.near));
+        }
+        watches.chain(crate::near::split(&limits)).collect()
     }
 
     /// Each sustained rating with no peak limit over now, through the last sample: that sample

@@ -617,6 +617,9 @@ pub struct Place {
     /// On a pin inside a module that no pin of the scene's parts reaches, such as the output of
     /// the module's own regulator.
     pub module: bool,
+    /// On a part inside a board, whether or not the maker's wiring reaches it. The maker cannot
+    /// swap that part, so its fix names the supply or the wiring at the board's pin.
+    pub board: bool,
 }
 
 impl NearRead {
@@ -634,10 +637,13 @@ impl NearRead {
         let code = json["code"].as_str().unwrap_or_default().to_string();
         let mut fix = if place.module {
             MODULE_FIX.to_string()
+        } else if place.board {
+            board_fix(near.limit, near.value)
         } else {
             near_fix(near.limit, near.value)
         };
         if !place.module
+            && !place.board
             && let Some(margin) = margin_json(&code, card)
             && card.is_some()
         {
@@ -697,6 +703,14 @@ impl NearRead {
     /// What it is about, in scene names, such as `matrix.VCC`.
     pub fn at(&self) -> &str {
         self.json["ref"].as_str().unwrap_or_default()
+    }
+
+    /// Whether `other` marks the same limit: the same `expect` line of the same test for a
+    /// test's threshold, or the same code, limit and reading for a part's.
+    pub fn same(&self, other: &NearRead) -> bool {
+        ["code", "limit", "ref", "test", "line"]
+            .iter()
+            .all(|key| self.json.get(*key) == other.json.get(*key))
     }
 
     /// Whether it is about a part inside a board.
@@ -763,6 +777,29 @@ const MARGIN_DEFAULTS: &[(&str, &str, &str)] = &[
         "Resets, garbled readings or a part that stops answering, often only while the supply sags under load.",
     ),
 ];
+
+/// What a maker does about a reading close to `limit` on a part inside a board, whose value
+/// there is `value`. The maker cannot change the board's own parts, only the supply or the
+/// wiring at the board's pin, so each fix names those.
+fn board_fix(limit: orbe_engine::near::Limit, value: f64) -> String {
+    use orbe_engine::near::Limit;
+    let at = number(value);
+    match limit {
+        Limit::Current | Limit::Power => {
+            "Draw less from this board pin, such as by moving a load to its own supply, so the reading stays clear of the board's rating.".to_string()
+        }
+        Limit::VoltageHigh | Limit::OperatingHigh => format!(
+            "It runs in spec. Check on the bench that the supply at this board pin stays under {at} V. If it runs higher, feed the pin from a lower supply."
+        ),
+        Limit::VoltageLow => format!(
+            "Keep the board pin further over its {at} V floor, so nothing wired to it pulls it that far under ground."
+        ),
+        Limit::SupplyMin => format!(
+            "It runs in spec. Check on the bench that the supply at this board pin stays over {at} V under load. If it sags, feed the pin from a stiffer supply or with shorter wires."
+        ),
+        Limit::LogicHigh | Limit::LogicLow => near_fix(limit, value),
+    }
+}
 
 /// What the warning says when no source gives odds.
 pub const NO_ODDS: &str = "orbe has no data on how often this fails";

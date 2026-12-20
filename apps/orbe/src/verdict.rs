@@ -426,10 +426,7 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
     let mut near: Vec<&orbe_session::NearRead> = Vec::new();
     for (_, seen) in &mine {
         for read in seen.near.iter().filter(|read| !read.inside()) {
-            if !near
-                .iter()
-                .any(|n| n.code() == read.code() && n.at() == read.at())
-            {
+            if !near.iter().any(|n| n.same(read)) {
                 near.push(read);
             }
         }

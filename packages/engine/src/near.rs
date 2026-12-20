@@ -6,6 +6,10 @@
 //! reading is near when its margin to the limit is within [`NEAR_SHARE`] of the limit's scale,
 //! as `docs/engine/bars.md` sets the near band: the limit itself, the part's supply for a logic
 //! threshold, or the rail margin for a pin's window.
+//!
+//! A pin's floor and ceiling make one window, such as a supply's 3.0 V minimum and its 3.6 V
+//! maximum. When the two near bands overlap, [`split`] splits the window at its middle, so a
+//! reading at the middle is near neither end and each end marks only its own half.
 
 use orbe_model::Time;
 use serde::Serialize;
@@ -22,6 +26,10 @@ pub(crate) const HOLD_SHARE: f64 = 0.005;
 
 /// How long a reading stays within [`HOLD_SHARE`] before it counts as held: 1 ms.
 pub(crate) const HOLD_PS: u64 = 1_000_000_000;
+
+/// A reading within this share of a split window's middle sits at the middle: the reading bar,
+/// 1%, since a held reading is good to no closer.
+pub(crate) const MIDDLE_SHARE: f64 = 0.01;
 
 /// Which limit a near reading is close to, named by the warning that limit raises.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -156,6 +164,8 @@ struct Closest {
     share: f64,
     reading: f64,
     value: f64,
+    /// What the share is of.
+    scale: f64,
     at: Time,
 }
 
@@ -184,6 +194,7 @@ impl Approach {
                     share,
                     reading,
                     value,
+                    scale,
                     at: since,
                 });
             }
@@ -214,6 +225,50 @@ impl Approach {
             at: best.at,
         })
     }
+}
+
+/// The near marks of `limits`, each a limit with the pin or quantity it bounds and its
+/// approach. Where a floor and a ceiling on one pin have near bands that overlap, the window
+/// between them splits at its middle: the floor's mark stands only for a reading under the
+/// middle, and the ceiling's only for one over it, each by more than [`MIDDLE_SHARE`] of the
+/// middle. A DevKitC's 3.3 V module supply between its 3.0 V minimum and 3.6 V maximum is
+/// near neither.
+pub(crate) fn split(limits: &[(Limit, &Ref, &Approach)]) -> Vec<Near> {
+    limits
+        .iter()
+        .filter_map(|&(limit, subject, approach)| {
+            let near = approach.near(limit, subject)?;
+            let own = approach.best?;
+            let halved = limits
+                .iter()
+                .any(|&(other, other_subject, other_approach)| {
+                    if other_subject != subject || other.under() == limit.under() {
+                        return false;
+                    }
+                    let Some(theirs) = other_approach.best else {
+                        return false;
+                    };
+                    let (floor, ceiling) = if limit.under() {
+                        (theirs, own)
+                    } else {
+                        (own, theirs)
+                    };
+                    let overlap = floor.value + NEAR_SHARE * floor.scale
+                        > ceiling.value - NEAR_SHARE * ceiling.scale;
+                    if floor.value >= ceiling.value || !overlap {
+                        return false;
+                    }
+                    let middle = (floor.value + ceiling.value) / 2.0;
+                    let past = MIDDLE_SHARE * middle.abs();
+                    if limit.under() {
+                        near.reading <= middle + past
+                    } else {
+                        near.reading >= middle - past
+                    }
+                });
+            (!halved).then_some(near)
+        })
+        .collect()
 }
 
 /// Sorts near marks by subject, then limit, so a run folder lists them the same every time.
@@ -263,6 +318,58 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    fn held(reading: f64, value: f64, scale: f64) -> Approach {
+        let mut a = Approach::default();
+        for t in 0..=2 {
+            a.sample(ms(t), reading, value, (reading - value).abs(), scale);
+        }
+        a
+    }
+
+    fn marks(reading: f64) -> Vec<Limit> {
+        let pin = Ref::Net(crate::name::Name::new("vdd").unwrap());
+        let other = Ref::Net(crate::name::Name::new("other").unwrap());
+        let (min, max) = (held(reading, 3.0, 3.0), held(reading, 3.6, 3.6));
+        let alone = held(reading, 3.6, 3.6);
+        let found = split(&[
+            (Limit::SupplyMin, &pin, &min),
+            (Limit::VoltageHigh, &pin, &max),
+            (Limit::VoltageHigh, &other, &alone),
+        ]);
+        found
+            .iter()
+            .filter(|near| near.subject == pin)
+            .map(|near| near.limit)
+            .collect()
+    }
+
+    /// A 3.0 V minimum and a 3.6 V maximum have near bands from 3.0 V to 3.3 V and from 3.24 V
+    /// to 3.6 V, which overlap. The window splits at 3.3 V.
+    #[test]
+    fn a_window_whose_bands_overlap_splits_at_its_middle() {
+        assert_eq!(marks(3.3), []);
+        assert_eq!(marks(3.31), []);
+        assert_eq!(marks(3.25), [Limit::SupplyMin]);
+        assert_eq!(marks(3.35), [Limit::VoltageHigh]);
+        assert_eq!(marks(3.1), [Limit::SupplyMin]);
+        assert_eq!(marks(3.5), [Limit::VoltageHigh]);
+    }
+
+    /// A window whose bands do not overlap, 4.5 V to 5.5 V, keeps each band whole.
+    #[test]
+    fn a_wide_window_keeps_both_bands() {
+        let pin = Ref::Net(crate::name::Name::new("vcc").unwrap());
+        let (min, max) = (held(4.9, 4.5, 4.5), held(4.9, 5.5, 5.5));
+        let found = split(&[
+            (Limit::SupplyMin, &pin, &min),
+            (Limit::OperatingHigh, &pin, &max),
+        ]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].limit, Limit::SupplyMin);
+        let other = split(&[(Limit::SupplyMin, &pin, &held(4.9, 4.5, 4.5))]);
+        assert_eq!(found, other);
     }
 
     #[test]
