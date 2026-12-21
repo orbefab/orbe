@@ -91,5 +91,9 @@
       "what": "undefined register addresses",
       "why": "The real MAX7219 leaves registers 0xD and 0xE undefined, so the simulation warns on a write to them and ignores it."
     },
+    {
+      "what": "segment current between writes",
+      "why": "While lit, the simulated ISEG takes V+ at each register write and holds it until the next, so brightness follows the rail at writes, not between them."
+    },
   ],
 }

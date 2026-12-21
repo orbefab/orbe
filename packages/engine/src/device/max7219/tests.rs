@@ -245,10 +245,12 @@ fn open_iset_and_unpowered_blank_the_display() {
     assert_eq!(frame_of(&chip), [0; 64]);
     assert!((chip.draw().amps - 0.008).abs() < 1e-6);
 
-    // Dip to 3.3 V / 2.5 V / 2.0 V / 1.8 V (down to the release floor) keeps registers intact.
+    // Dip to 3.3 V / 2.5 V / 2.0 V / 1.8 V (down to the release floor) keeps registers intact,
+    // and the next write lights the row with the RSET the chip now sees.
     for vcc in [3.999, 3.3, 2.5, 2.0, 1.8] {
         chip.sample(&mut cx, at(t + US), &[vcc, v_iset_for(vcc, 10_000.0)]);
         assert_eq!(chip.digits()[0], 0xFF, "vcc={vcc}");
+        shift_word(&mut chip, &mut t, 0x0000, true);
         assert!(frame_of(&chip)[0] > 0, "vcc={vcc}");
     }
 
@@ -286,4 +288,42 @@ fn dot_ua_setting_does_not_clip_past_u16_max() {
     let dot_ua = panel.settings.get("dot_ua").unwrap();
     assert!(dot_ua > u32::from(u16::MAX), "dot_ua clipped: {dot_ua}");
     assert!((f64::from(dot_ua) - 65_920.0).abs() < 200.0, "{dot_ua}");
+}
+
+/// `ISEG` from `V+` and `RSET` as the chip computes it, with no rounding.
+fn iseg_at(vcc: f64, rset_ohm: f64, vled: f64) -> f64 {
+    table11_iseg(rset_ohm, vled) * (vcc - ISET_DROP_V) / (5.0 - ISET_DROP_V)
+}
+
+#[test]
+fn a_lit_dot_takes_the_rail_at_each_write_and_holds_it_between_writes() {
+    let mut chip = make_chip(1_850);
+    power_on(&mut chip, 4.71, 10_000.0);
+    let mut cx = Cx::default();
+    let mut t = 0;
+    shift_word(&mut chip, &mut t, 0x0C01, true);
+    shift_word(&mut chip, &mut t, 0x0B07, true);
+    shift_word(&mut chip, &mut t, 0x0A06, true);
+    shift_word(&mut chip, &mut t, 0x01FF, true);
+    let lit = chip.iseg_a();
+    assert!((lit - iseg_at(4.71, 10_000.0, 1.85)).abs() < 1e-12, "{lit}");
+    let frame = frame_of(&chip);
+    // Between writes the rail moves, and the lit dots keep the current of the last write.
+    for vcc in [4.70, 4.6, 4.75] {
+        t += US;
+        chip.sample(&mut cx, at(t), &[vcc, v_iset_for(vcc, 10_000.0)]);
+        assert_eq!(chip.iseg_a(), lit, "vcc={vcc}");
+        assert_eq!(frame_of(&chip), frame, "vcc={vcc}");
+    }
+    // A write takes the rail of the landing it latches at, here 4.75 V, unrounded, a no-op
+    // write among them.
+    shift_word(&mut chip, &mut t, 0x0000, true);
+    let next = iseg_at(4.75, 10_000.0, 1.85);
+    assert!((chip.iseg_a() - next).abs() < 1e-12, "{}", chip.iseg_a());
+    assert!(((next * 1e4).round() * 1e-4 - next).abs() > 1e-6, "{next}");
+    // A dark matrix follows the rail at every sample.
+    shift_word(&mut chip, &mut t, 0x0C00, true);
+    chip.sample(&mut cx, at(t + US), &[4.5, v_iset_for(4.5, 10_000.0)]);
+    assert!((chip.iseg_a() - iseg_at(4.5, 10_000.0, 1.85)).abs() < 1e-12);
+    assert_eq!(frame_of(&chip), [0; 64]);
 }

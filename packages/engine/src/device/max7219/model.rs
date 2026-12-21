@@ -18,7 +18,12 @@
 //!
 //! Peak segment current `ISEG` is set by the external resistor `RSET` between `V+` and `ISET`
 //! per Table 11 (p. 11) and `VLED`, scaled by `(V+ - V_ISET) / (5.0 - V_ISET)` when `V+` differs
-//! from 5 V. Average current per lit dot is `ISEG * duty / scan_digits`, where `duty` is Table 7
+//! from 5 V, since the segment current is about 100 times the current into `ISET` (Intensity
+//! Control p. 8, Selecting RSET p. 10). While the matrix is lit, the part takes `ISEG` from `V+`
+//! and `V(ISET)` at the instant each `LOAD` rise latches a word, and holds it until the next
+//! latch. A latch is a solver landing, and its samples are read from that landing's solution, so
+//! `ISEG` does not hang on where else the run lands. While the matrix is dark it follows every
+//! sample. Average current per lit dot is `ISEG * duty / scan_digits`, where `duty` is Table 7
 //! `(2 * intensity + 1) / 32` and `scan_digits` is Table 8 `scan_limit + 1` (or `31/32` and `8`
 //! during display test, Table 10).
 
@@ -159,6 +164,8 @@ pub struct Max7219 {
     powered: bool,
     /// Last sampled `V(VCC) - V(GND)` in volts.
     supply_v: f64,
+    /// Last sampled `V(ISET) - V(GND)` in volts.
+    iset_v: f64,
     /// Peak segment current `ISEG` in amperes, derived from `RSET` and `VLED`.
     i_seg_a: f64,
     /// Average forward current of each lit dot in amperes (`0.0` when blanked).
@@ -303,8 +310,11 @@ impl Max7219 {
         let addr = ((self.shift >> 8) & 0x0F) as u8;
         let data = (self.shift & 0xFF) as u8;
         let before = self.frame;
+        // The host reads this landing's samples before its watches, so these are `V+` and
+        // `V(ISET)` at the latch itself.
+        self.update_iset(self.supply_v, self.iset_v);
         match addr {
-            REG_NOOP => return,
+            REG_NOOP => {}
             REG_DIGIT0..=REG_DIGIT7 => {
                 self.digits[usize::from(addr - REG_DIGIT0)] = data;
             }
@@ -313,10 +323,7 @@ impl Max7219 {
             REG_SCAN_LIMIT => self.scan_limit = data & 0x07,
             REG_SHUTDOWN => self.shutdown = (data & 0x01) == 0,
             REG_DISPLAY_TEST => self.display_test = (data & 0x01) != 0,
-            _ => {
-                cx.broke("command", at);
-                return;
-            }
+            _ => cx.broke("command", at),
         }
         self.refresh_frame();
         if self.frame != before {
@@ -335,8 +342,9 @@ impl Max7219 {
         }
     }
 
+    /// Sets `ISEG` from `V+` and `V(ISET)`, with no rounding, since the sheet gives a continuous
+    /// relation and no step.
     fn update_iset(&mut self, v_vcc: f64, v_iset: f64) {
-        self.supply_v = v_vcc;
         let i_iset = (v_iset - ISET_DROP_V) / ISET_RESISTANCE_OHM;
         let next_a = if i_iset <= 1e-9 || v_vcc <= v_iset {
             0.0
@@ -345,12 +353,7 @@ impl Max7219 {
             let scale = ((v_vcc - ISET_DROP_V) / (5.0 - ISET_DROP_V)).max(0.0);
             table11_iseg(rset_ohm, self.vled_v) * scale
         };
-        // Quantize to 100 uA with 100 uA deadband so sub-millivolt rail ripple on a bypass
-        // capacitor does not trigger 1 ps redraw stops in Native::follow_draw.
-        let quantized = (next_a * 1e4).round() * 1e-4;
-        if (quantized == 0.0) != (self.i_seg_a == 0.0) || (next_a - self.i_seg_a).abs() >= 1e-4 {
-            self.i_seg_a = quantized;
-        }
+        self.i_seg_a = next_a;
     }
 
     #[cfg(test)]
@@ -416,6 +419,7 @@ impl Device for Max7219 {
             prev: None,
             powered: false,
             supply_v: 0.0,
+            iset_v: 0.0,
             i_seg_a: 0.0,
             dot_a: 0.0,
             lit_dots: 0,
@@ -523,13 +527,15 @@ impl Device for Max7219 {
         } else {
             v_vcc >= RETENTION_VCC_V - 1e-6
         };
+        self.supply_v = v_vcc;
+        self.iset_v = v_iset;
         if !self.powered {
             if was_powered {
                 self.reset_registers();
             }
-            self.supply_v = v_vcc;
             self.i_seg_a = 0.0;
-        } else {
+        } else if !self.active() {
+            // A lit matrix holds the `ISEG` of its last latch, so a sample moves only a dark one.
             self.update_iset(v_vcc, v_iset);
         }
         self.refresh_frame();
