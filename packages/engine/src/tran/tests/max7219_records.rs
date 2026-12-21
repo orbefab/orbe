@@ -311,9 +311,9 @@ fn at_each_latch(trace: &Trace, net: &str) -> Vec<f64> {
 
 /// A board's own LED on `SCK`, as a Nano's L LED is, draws from the rail at each high of the
 /// clock. While the bus runs as records `SCK` holds low, and the chip's supply draws what the
-/// LED would on the edges over each held byte, so a rail 2 ohm behind its source sags as it
-/// would, and each part takes the same `V+` as it latches. A 10 uF capacitor holds the rail, as
-/// a board's does.
+/// LED would on the edges by each stop, so a rail 2 ohm behind its source sags as it would, and
+/// each part takes nearly the same `V+` as it latches. A 10 uF capacitor holds the rail, as a
+/// board's does.
 #[test]
 fn a_board_led_on_sck_draws_from_the_rail_as_its_edges_would() {
     let rail = |edges: bool| {
@@ -341,11 +341,11 @@ fn a_board_led_on_sck_draws_from_the_rail_as_its_edges_would() {
     let (records, edges) = (rail(false), rail(true));
     assert_eq!(records.len(), edges.len());
     // With the LED's draw left out the records sit 1 mV to 2 mV over the edges by the later
-    // latches. With it they sit within 6 uV, and a gray level of the display is about 32 mV of
-    // the rail.
+    // latches. With it they sit within 40 uV, spread over each stretch to a stop as it is, and a
+    // gray level of the display is about 32 mV of the rail.
     for (k, (a, b)) in records.iter().zip(&edges).enumerate() {
         assert!(
-            (a - b).abs() < 10e-6,
+            (a - b).abs() < 40e-6,
             "latch {k}: {a} V on records, {b} V on edges"
         );
     }

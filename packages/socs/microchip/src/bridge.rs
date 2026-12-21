@@ -343,8 +343,44 @@ impl Mcu for Bridge {
         u8::from(self.timeline.held())
     }
 
-    fn held_shares(&self) -> &[f64] {
-        self.timeline.shares()
+    fn held_shares(&self, from: Time, to: Time) -> [f64; 2] {
+        let (mut level, changes) = self.timeline.shares();
+        let changes = changes
+            .iter()
+            .map(|&(cycle, shares)| (self.time(cycle), shares));
+        if to <= from {
+            return changes
+                .take_while(|&(at, _)| at <= from)
+                .last()
+                .map_or(level, |(_, shares)| shares);
+        }
+        let mut sum = [0.0; 2];
+        let mut since = from;
+        for (at, shares) in changes {
+            if at >= to {
+                break;
+            }
+            if at > from {
+                let span = (at.as_ps() - since.as_ps()) as f64;
+                sum = [sum[0] + level[0] * span, sum[1] + level[1] * span];
+                since = at;
+            }
+            level = shares;
+        }
+        let span = (to.as_ps() - since.as_ps()) as f64;
+        let whole = (to.as_ps() - from.as_ps()) as f64;
+        [
+            (sum[0] + level[0] * span) / whole,
+            (sum[1] + level[1] * span) / whole,
+        ]
+    }
+
+    fn forget_held_shares(&mut self, through: Time) {
+        self.timeline.forget_shares(self.cycle(through));
+    }
+
+    fn runs_held(&self) -> bool {
+        self.runs_spi_records()
     }
 
     /// The port pins' levels in [`PORT_PINS`] order, then `VCC` above the brown-out window

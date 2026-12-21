@@ -1018,7 +1018,7 @@ struct Solved {
 /// by the share of the time the chip gives for the line.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct HeldLoad {
-    /// The line's index in [`super::Core::held_shares`].
+    /// The line's index in the shares [`super::Core::held_level`] gives.
     line: usize,
     /// The LED, with its resistor, its series resistance and the chip's stage that lights it,
     /// from the supply over its ground.

@@ -435,75 +435,103 @@ fn a_latch_that_rises_while_a_byte_shifts_is_refused() {
     );
 }
 
-/// Each stop's time, the held lines' shares there and `MOSI`'s drive, and the records, run to
-/// `cycles` `step` cycles a call.
-fn run_shares(mut bridge: Bridge, cycles: u64, step: u64) -> (Vec<(Time, Vec<f64>, Drive)>, Run) {
-    let mut shares = Vec::new();
+/// The held lines' shares as runs of one level, each with how many cycles it lasts, read cycle
+/// by cycle once the chip ran to `cycles` `step` cycles a call, and the stops and records.
+fn run_shares(mut bridge: Bridge, cycles: u64, step: u64) -> (Vec<([f64; 2], u64)>, Run) {
     let mut out = Run::default();
     let mut limit = 0;
     while limit < cycles {
         limit = (limit + step).min(cycles);
         while let Some(stop) = bridge.run_until(Time::from_ps(limit * CYCLE_PS)) {
-            let mosi = bridge.drive()[port_index(MOSI)];
-            shares.push((stop.at, bridge.held_shares().to_vec(), mosi));
             out.stops.push((stop.at, bridge.drive().to_vec()));
             if stop.record {
                 bridge.take_sent(|sent| out.records.push(sent));
             }
         }
     }
-    (shares, out)
+    let mut levels: Vec<([f64; 2], u64)> = Vec::new();
+    for cycle in 0..cycles {
+        let at = Time::from_ps(cycle * CYCLE_PS);
+        let level = bridge.held_shares(at, at);
+        match levels.last_mut() {
+            Some((last, n)) if *last == level => *n += 1,
+            _ => levels.push((level, 1)),
+        }
+    }
+    (levels, out)
 }
 
-/// Two bytes into a latched bus in `spcr`'s mode, then the latch, on a bus whose `SCK` and
-/// `MOSI` each feed a load that draws from the supply.
-fn drawn(spcr: u16) -> Bridge {
+/// `bytes` into a latched bus in `spcr`'s mode, then the latch, on a bus whose `SCK` and `MOSI`
+/// each feed a load that draws from the supply.
+fn drawn(spcr: u16, bytes: &[u8]) -> Bridge {
     let mut words = setup(spcr);
-    words.extend(send(0x0D));
-    words.extend(send(0x02));
+    for &byte in bytes {
+        words.extend(send(byte));
+    }
     words.extend([sbi(PORTB_IO, 2), spin()]);
     let mut bridge = bridge(&words);
     bridge.hold_shift_spi(&[port_index(CS)], [true, true]);
     bridge
 }
 
-/// On a bus of shift registers `MOSI` shows each held byte's last bit from its `SPIF`, as its
-/// edges leave it, and that change alone ends no burst. Each held byte says, from its start to
-/// its `SPIF`, how much more of the time `SCK` and `MOSI` would spend high on their edges than
-/// at the level they hold: in mode 0 `SCK` is high for half the byte and idles low, and `MOSI`
-/// shows each bit for two of the 16 half periods from the start.
-#[test]
-fn a_held_byte_leaves_its_last_bit_on_mosi_and_says_its_shares() {
-    let (shares, run) = run_shares(drawn(0), 2_000, 2_000);
-    let data: Vec<&[u8]> = run.records.iter().map(|r| &spi(r).data[..]).collect();
-    assert_eq!(data, [&[0x0D, 0x02][..]]);
-    assert_eq!(changes(&run, MOSI), 2);
-    assert!(changes(&run, SCK) <= 1);
-    // 0x0D has 3 bits set over a low `MOSI`, and ends high. 0x02 has 1 over that high.
-    let said: Vec<(Vec<f64>, Drive)> = shares
+/// The levels of `levels` other than none.
+fn drawing(levels: &[([f64; 2], u64)]) -> Vec<([f64; 2], u64)> {
+    levels
         .iter()
-        .filter(|(_, shares, _)| !shares.is_empty())
-        .map(|(_, shares, mosi)| (shares.clone(), *mosi))
-        .collect();
-    let starts: Vec<&(Vec<f64>, Drive)> = said.iter().filter(|(s, _)| s[0] != 0.0).collect();
+        .copied()
+        .filter(|&(level, _)| level != [0.0; 2])
+        .collect()
+}
+
+/// On a bus of shift registers the last bit each held byte leaves on `MOSI` waits for the next
+/// stop, here the latch's rise, with no stop of its own. Each held byte says, from its start to
+/// its `SPIF`, 16 cycles at `fosc/2`, how much more of the time `SCK` and `MOSI` would spend
+/// high on their edges than at the level they hold: in mode 0 `SCK` is high for half the byte
+/// and idles low, and `MOSI` shows each bit for two of the 16 half periods from the start.
+#[test]
+fn a_held_byte_leaves_its_last_bit_on_mosi_at_the_latch_and_says_its_shares() {
+    let (levels, run) = run_shares(drawn(0, &[0x0D, 0x03]), 2_000, 2_000);
+    let data: Vec<&[u8]> = run.records.iter().map(|r| &spi(r).data[..]).collect();
+    assert_eq!(data, [&[0x0D, 0x03][..]]);
+    assert_eq!(changes(&run, MOSI), 1);
+    assert!(changes(&run, SCK) <= 1);
+    assert_eq!(when(&run, MOSI, Drive::High), when(&run, CS, Drive::High));
+    // 0x0D has 3 bits set over a low `MOSI`, and ends high. 0x03 has 2 over that high.
     assert_eq!(
-        starts,
-        [
-            &(vec![0.5, 3.0 / 8.0], Drive::Low),
-            &(vec![0.5, 1.0 / 8.0 - 1.0], Drive::High)
-        ]
+        drawing(&levels),
+        [([0.5, 3.0 / 8.0], 16), ([0.5, 1.0 / 4.0 - 1.0], 16)]
     );
-    // Each byte's shares end at its `SPIF`, 16 cycles at `fosc/2` after it starts.
-    let windows: Vec<u64> = shares
-        .windows(2)
-        .filter(|pair| pair[0].1.first().is_some_and(|&s| s != 0.0))
-        .map(|pair| (pair[1].0.as_ps() - pair[0].0.as_ps()) / CYCLE_PS)
-        .collect();
-    assert_eq!(windows, [16, 16]);
-    assert_eq!(
-        shares.last().map(|(_, s, _)| s.clone()),
-        Some(vec![0.0, 0.0])
-    );
+    // Over a stretch the share is each byte's in proportion to the time it takes.
+    let all = levels.iter().map(|&(_, n)| n).sum::<u64>();
+    assert_eq!(all, 2_000);
+}
+
+/// A stretch's share is each held byte's share in proportion to the time the byte takes in it,
+/// with nothing in the gap between them.
+#[test]
+fn a_stretch_takes_each_bytes_share_by_its_time() {
+    let mut bridge = drawn(0, &[0x0D, 0x03]);
+    while bridge.run_until(Time::from_ps(2_000 * CYCLE_PS)).is_some() {}
+    let (levels, _) = run_shares(drawn(0, &[0x0D, 0x03]), 2_000, 2_000);
+    let first = levels
+        .iter()
+        .position(|&(level, _)| level != [0.0; 2])
+        .expect("a byte draws");
+    let start: u64 = levels[..first].iter().map(|&(_, n)| n).sum();
+    let [(one, a), (none, gap), (two, b)] = levels[first..first + 3] else {
+        panic!("two bytes with a gap: {levels:?}");
+    };
+    assert_eq!(none, [0.0; 2]);
+    let at = |cycle: u64| Time::from_ps(cycle * CYCLE_PS);
+    let span = a + gap + b;
+    let mean = bridge.held_shares(at(start), at(start + span));
+    let expected = [0, 1].map(|k| (one[k] * a as f64 + two[k] * b as f64) / span as f64);
+    for k in 0..2 {
+        assert!(
+            (mean[k] - expected[k]).abs() < 1e-15,
+            "{mean:?} {expected:?}"
+        );
+    }
 }
 
 /// In mode 3 `SCK` idles high, so it would spend half of each byte lower than it holds, and
@@ -511,37 +539,56 @@ fn a_held_byte_leaves_its_last_bit_on_mosi_and_says_its_shares() {
 /// and the last bit for one.
 #[test]
 fn a_held_byte_in_mode_3_says_its_shares() {
-    let (shares, _) = run_shares(drawn(CPOL | CPHA), 2_000, 2_000);
-    let starts: Vec<Vec<f64>> = shares
-        .iter()
-        .map(|(_, shares, _)| shares.clone())
-        .filter(|shares| shares.first().is_some_and(|&s| s != 0.0))
+    let (levels, _) = run_shares(drawn(CPOL | CPHA, &[0x0D, 0x02]), 2_000, 2_000);
+    let levels: Vec<[f64; 2]> = drawing(&levels)
+        .into_iter()
+        .map(|(level, _)| level)
         .collect();
-    assert_eq!(
-        starts,
-        [vec![-0.5, 5.0 / 16.0], vec![-0.5, 3.0 / 16.0 - 1.0]]
-    );
+    assert_eq!(levels, [[-0.5, 5.0 / 16.0], [-0.5, 3.0 / 16.0 - 1.0]]);
 }
 
-/// A bus armed with no load that draws says no share, and stops for none.
+/// A bus armed with no load that draws says no share.
 #[test]
 fn a_bus_with_no_load_says_no_share() {
     let mut words = setup(0);
     words.extend(send(0x0D));
     words.extend([sbi(PORTB_IO, 2), spin()]);
-    let (shares, _) = run_shares(latched(&words), 2_000, 2_000);
-    assert!(
-        shares.iter().all(|(_, s, _)| s.iter().all(|&s| s == 0.0)),
-        "{shares:?}"
-    );
+    let (levels, _) = run_shares(latched(&words), 2_000, 2_000);
+    assert!(drawing(&levels).is_empty(), "{levels:?}");
+}
+
+/// A bus held with a load says its lines run as records only once `SPE` and `MSTR` are set,
+/// and says no share before, so its host may skip the look ahead there.
+#[test]
+fn a_held_bus_runs_its_lines_as_records_once_the_master_is_on() {
+    let mut bridge = drawn(0, &[0x0D]);
+    let mut runs = Vec::new();
+    for cycle in 0..200 {
+        let at = Time::from_ps(cycle * CYCLE_PS);
+        while bridge.run_until(at).is_some() {
+            bridge.take_sent(|_| {});
+        }
+        let on = bridge.runs_held();
+        if !on {
+            assert_eq!(bridge.held_shares(at, at), [0.0; 2], "cycle {cycle}");
+        }
+        if runs.last() != Some(&on) {
+            runs.push(on);
+        }
+    }
+    assert_eq!(runs, [false, true]);
 }
 
 #[test]
 fn split_runs_give_the_same_shares() {
     for spcr in [0, CPOL | CPHA] {
-        let whole = run_shares(drawn(spcr), 2_000, 2_000);
+        let whole = run_shares(drawn(spcr, &[0x0D, 0x02]), 2_000, 2_000);
         for step in [1, 3, 7, 16] {
-            assert_eq!(run_shares(drawn(spcr), 2_000, step), whole, "step {step}");
+            assert_eq!(
+                run_shares(drawn(spcr, &[0x0D, 0x02]), 2_000, step),
+                whole,
+                "step {step}"
+            );
         }
     }
 }

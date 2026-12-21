@@ -91,7 +91,7 @@ pub(crate) struct Supply {
     /// Picoseconds a change of load takes, or 0 when the conductance steps at the change.
     pub(crate) ramp: u64,
     /// The LED loads on the lines its core holds while they run as records, each drawn by its
-    /// line's share in [`Core::held_shares`]. Empty on a chip that holds none.
+    /// line's share in [`Core::held_level`]. Empty on a chip that holds none.
     pub(crate) held: Arc<[route::HeldLoad]>,
 }
 
@@ -115,12 +115,14 @@ impl Supply {
 
     /// Stamps what the LED loads on its held lines would draw on their edges past what they
     /// draw at the levels the lines hold: each line's share of the current its loads draw at
-    /// the level that lights them, linearised at `x`. A share changes only at a stop.
-    fn stamp_held(&self, core: &Core, sys: &mut System, x: &Solution) {
-        let shares = core.held_shares();
+    /// the level that lights them, linearised at `x`. `shares` are the shares from the core's
+    /// last commit to its next stop, as [`Core::held_level`] gives them, so the supply draws the
+    /// charge the edges would by each stop, such as the latch at the end of a burst, without a
+    /// step at each byte.
+    fn stamp_held(&self, shares: [f64; 2], sys: &mut System, x: &Solution) {
         let volts = x.voltage(self.vcc) - x.voltage(self.gnd);
         for load in self.held.iter() {
-            let share = load.signed(shares);
+            let share = load.signed(&shares);
             if share == 0.0 {
                 continue;
             }
@@ -132,12 +134,11 @@ impl Supply {
 
     /// Whether the held loads' stamp at `after` is the one at `before` within Newton's bounds,
     /// as [`draw_settled`] judges a device's draw.
-    fn held_settled(&self, core: &Core, before: &Solution, after: &Solution) -> bool {
-        let shares = core.held_shares();
+    fn held_settled(&self, shares: [f64; 2], before: &Solution, after: &Solution) -> bool {
         let old_v = before.voltage(self.vcc) - before.voltage(self.gnd);
         let new_v = after.voltage(self.vcc) - after.voltage(self.gnd);
         self.held.iter().all(|load| {
-            let share = load.signed(shares);
+            let share = load.signed(&shares);
             if share == 0.0 {
                 return true;
             }
@@ -536,15 +537,25 @@ impl Core {
         }
     }
 
-    /// How much more of the time each line it holds as records would spend high on its
-    /// edges, as [`orbe_mcu::Mcu::held_shares`] says. Only a microcontroller says so, and only
-    /// at a stop.
-    pub(crate) fn held_shares(&self) -> &[f64] {
+    /// The shares of the lines it holds as records that its supply draws for, from its last
+    /// commit to its next stop, as [`Core::settle_held`] set them. Only a microcontroller
+    /// draws so.
+    pub(crate) fn held_level(&self) -> [f64; 2] {
         match *self {
-            Core::Mcu(ref mcu) => mcu.held_shares(),
-            Core::Device(_) | Core::Net(_) => &[],
+            Core::Mcu(ref mcu) => mcu.held_level(),
+            Core::Device(_) | Core::Net(_) => [0.0; 2],
             #[cfg(test)]
-            Core::Script(_) => &[],
+            Core::Script(_) => [0.0; 2],
+        }
+    }
+
+    /// At a commit at `at`, sets [`Core::held_level`] to the mean share of each held line from
+    /// `at` to its next stop, which a copy run on from here finds, or to [`HELD_LOOK_PS`] past
+    /// `at` when it stops no sooner. The steps up to that stop then draw what each byte's edges
+    /// would in all, at one level, so the supply moves no more often than the drives do.
+    fn settle_held(&mut self, at: Time) {
+        if let Core::Mcu(ref mut mcu) = *self {
+            mcu.settle_held(at, Time::from_ps(at.as_ps().saturating_add(HELD_LOOK_PS)));
         }
     }
 
@@ -1051,7 +1062,7 @@ pub(crate) fn stamp(
     if let Some(supply) = &chip.supply {
         sys.conductance(supply.vcc, supply.gnd, supply.conductance(core, at));
         if !released {
-            supply.stamp_held(core, sys, x);
+            supply.stamp_held(core.held_level(), sys, x);
         }
     }
     if let Some((vcc, gnd)) = chip.draw {
@@ -1124,7 +1135,7 @@ pub(crate) fn draw_settled(
 ) -> bool {
     if let Some(supply) = &chip.supply
         && !released
-        && !supply.held_settled(core, before, after)
+        && !supply.held_settled(core.held_level(), before, after)
     {
         return false;
     }
@@ -1208,6 +1219,11 @@ pub(crate) struct Actives {
 /// committed there was last committed no more than `max_step` before `at`. So between commits
 /// a copy takes at most twice this many.
 const SNAPSHOTS_PER_STEP: u64 = 4;
+
+/// How far past a commit [`Core::settle_held`] looks for the chip's next stop, in ps. A bus of
+/// shift registers moves its latch pin around each burst, so the stop is that close, and a chip
+/// that sends no byte draws nothing over the look.
+const HELD_LOOK_PS: u64 = 100_000_000_000;
 
 struct Ahead {
     core: Core,
@@ -1451,6 +1467,7 @@ impl Ahead {
             panic!("a copy commits only where it was rewound");
         };
         self.delivered.commit(&mut self.core, at, staged);
+        self.core.settle_held(at);
         committed.clone_from(&self.core);
         self.reach = Reach::Twin(at);
         self.kept = at;
@@ -1552,6 +1569,7 @@ impl Ahead {
             );
         }
         self.delivered.commit(runner, at, staged);
+        runner.settle_held(at);
         committed.clone_from(runner);
         self.kept = at;
         self.drop_snapshots();
@@ -2066,8 +2084,7 @@ impl Actives {
                     .supply
                     .as_ref()
                     .is_some_and(|s| s.steps(committed.load(), load))
-                || draw != committed.draw()
-                || ahead.core.held_shares() != committed.held_shares();
+                || draw != committed.draw();
             if stop.is_some_and(|stop| stop.sample) || tracks {
                 let volts: Vec<f64> = circuit.actives[k]
                     .samples
@@ -2102,7 +2119,9 @@ impl Actives {
                 ),
                 "a sample, an input, a record or an event at a landing never changes an image"
             );
+            let level = committed.held_level();
             ahead.commit(committed, &mut self.staged);
+            changed |= committed.held_level() != level;
         }
         for answer in answers.into_vec() {
             // An I2C record's row carries what the targets answered, which it was staged

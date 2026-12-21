@@ -1347,7 +1347,8 @@ impl Cpu {
     /// at one level, such as a board's LED. The module then says, from the start of each held
     /// byte to its `SPIF`, how much more of the time each would spend high on its edges than
     /// at the level it holds, which [`Cpu::take_spi_share`] hands over. At each held byte's
-    /// `SPIF`, `MOSI` shows the byte's last bit, as its edges leave it.
+    /// `SPIF`, `MOSI` takes the byte's last bit, as its edges leave it, which the timeline shows
+    /// from its next stop.
     pub fn hold_shift_spi(&mut self, latch: &[u32], draws: [bool; 2]) {
         self.bus
             .set_spi_hold(Some(Box::new(Hold::latching(latch, draws))));

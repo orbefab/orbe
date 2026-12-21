@@ -13,12 +13,14 @@
 //! burst no drive change ends, as on a bus whose target has its `CS` tied and whose firmware
 //! drives no pin after its last byte, ends once the bus has sat idle for [`SPI_IDLE_MS`] after
 //! its last byte, so a target takes every byte the firmware sent, at most that late. On a bus of
-//! shift registers a change of `MOSI` alone ends no burst, since no target reads it without a
-//! clock, so the last bit each held byte leaves there lands inside the burst.
+//! shift registers the last bit each held byte leaves on `MOSI` waits for the next stop, and a
+//! change of `MOSI` alone ends no burst, since no target reads it without a clock. So it lands
+//! with the latch pin's rise at the end of the burst, with no stop of its own.
 //!
-//! The held SPI lines' shares ([`Cpu::hold_shift_spi`]) change at their own cycles, and the
-//! timeline stops at each, as it stops for a drive change, so the host draws each from where it
-//! starts.
+//! The held SPI lines' shares ([`Cpu::hold_shift_spi`]) change at their own cycles, which
+//! the timeline keeps without stopping there, so the host draws each byte's share where it
+//! falls without a stop at every byte. It keeps them until the host says it needs none before
+//! a cycle.
 
 use std::collections::VecDeque;
 
@@ -98,10 +100,11 @@ pub struct Timeline {
     /// The id of the SPI module's `MOSI` on a bus of shift registers, whose change alone ends
     /// no burst, since no target reads it without a clock.
     shift_mosi: Option<u32>,
-    /// The held SPI lines' shares at `reached`, as [`Cpu::hold_shift_spi`] says.
+    /// The held SPI lines' shares, as [`Cpu::hold_shift_spi`] says, before the first of
+    /// `share_changes`.
     shares: [f64; 2],
-    /// Changes of `shares` past `reached`: oscillator cycle, and the shares from it. Ascending
-    /// cycle.
+    /// Each change of the shares it knows of, those the host still needs: oscillator cycle,
+    /// and the shares from it. Ascending cycle.
     share_changes: Vec<(u64, [f64; 2])>,
 }
 
@@ -157,11 +160,11 @@ impl Timeline {
     }
 
     /// Runs from where it reached and stops at the first oscillator cycle in `(reached, limit]`
-    /// where a drive changes, the chip goes into or out of a held reset, the held SPI lines'
-    /// shares change, the ADC samples, a USART frame's stop bit ends, an SPI burst has sat idle
-    /// for [`SPI_IDLE_MS`], or the chip refuses. `None` once everything up to `limit`
-    /// is done, and always after a refusal. What the core did past its refusal never shows.
-    /// Two calls to `l1` then `l2` leave the state one call to `l2` does.
+    /// where a drive changes, the chip goes into or out of a held reset, the ADC samples, a
+    /// USART frame's stop bit ends, an SPI burst has sat idle for [`SPI_IDLE_MS`], or the chip
+    /// refuses. `None` once everything up to `limit` is done, and always after a refusal. What
+    /// the core did past its refusal never shows. Two calls to `l1` then `l2` leave the state
+    /// one call to `l2` does.
     pub fn run_until(&mut self, limit: u64) -> Option<Halt> {
         assert!(
             limit >= self.reached,
@@ -178,15 +181,15 @@ impl Timeline {
         self.ended = None;
         self.i2c_ended.clear();
         loop {
-            let edge = self.pending.first().map(|&(at, _, _)| at);
+            let edge = (self.pending.iter())
+                .find(|&&(at, pin, _)| !self.waits(at, pin))
+                .map(|&(at, _, _)| at);
             let hold = self.holds.first().map(|&(at, _)| at);
             let sent = self.cpu.sent_end_after(self.reached);
             let i2c = self.cpu.i2c_record_due();
-            let share = self.share_changes.first().map(|&(at, _)| at);
             let next = (edge
                 .into_iter()
                 .chain(hold)
-                .chain(share)
                 .chain(self.sample)
                 .chain(sent)
                 .chain(i2c))
@@ -332,9 +335,21 @@ impl Timeline {
         self.cpu.hold_shift_spi(latch, draws);
     }
 
-    /// The held SPI lines' shares at the cycle it reached, as [`Cpu::hold_shift_spi`] says.
-    pub fn shares(&self) -> &[f64] {
-        &self.shares
+    /// The held SPI lines' shares, as [`Cpu::hold_shift_spi`] says: those before the first
+    /// change it keeps, and each change, oscillator cycle and the shares from it, ascending. Every
+    /// change up to the cycle it reached is there, and those it knows of past it.
+    pub fn shares(&self) -> ([f64; 2], &[(u64, [f64; 2])]) {
+        (self.shares, &self.share_changes)
+    }
+
+    /// Drops the changes of the shares at or before oscillator cycle `through`, which the host
+    /// needs no more, keeping the shares they leave.
+    pub fn forget_shares(&mut self, through: u64) {
+        let due = self.share_changes.partition_point(|&(at, _)| at <= through);
+        if let Some(&(_, shares)) = self.share_changes[..due].last() {
+            self.shares = shares;
+        }
+        self.share_changes.drain(..due);
     }
 
     /// See [`Cpu::take_i2c_through`]. `through` is an oscillator cycle.
@@ -350,6 +365,14 @@ impl Timeline {
         }
         let done = self.cpu.oscillator_cycles();
         self.cpu.gap_pending().map_or(done, |at| done.min(at))
+    }
+
+    /// Whether the change of `pin` at `at` waits for the next stop: the last bit a held byte
+    /// leaves on `MOSI` of a bus of shift registers, which no target reads without a clock. One
+    /// at or before the cycle it reached is such a change that has waited past a run's limit.
+    fn waits(&self, at: u64, pin: u32) -> bool {
+        Some(pin) == self.shift_mosi
+            && (at <= self.reached || self.spi.iter().any(|byte| byte.end == at))
     }
 
     fn halt(&mut self, at: u64) -> Halt {
@@ -383,11 +406,6 @@ impl Timeline {
             self.held = held;
         }
         self.holds.drain(..due);
-        let due = self.share_changes.partition_point(|&(when, _)| when <= at);
-        if let Some(&(_, shares)) = self.share_changes[..due].last() {
-            self.shares = shares;
-        }
-        self.share_changes.drain(..due);
         self.reached = at;
         self.refused = self.refusal == Some(at);
         self.i2c_ended = self.cpu.take_i2c_records(at);

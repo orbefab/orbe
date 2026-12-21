@@ -43,8 +43,9 @@
 //! edges, and while at most one of the host's chip-select pins is driven low. Any other byte
 //! goes on the edges.
 //!
-//! On a bus of shift registers with latches, as a MAX7219 chain is, `MOSI` shows each held
-//! byte's last bit from its `SPIF`, where its edges leave it. When the host says a load on
+//! On a bus of shift registers with latches, as a MAX7219 chain is, `MOSI` takes each held
+//! byte's last bit at its `SPIF`, where its edges leave it, and the timeline shows it from its
+//! next stop, since no target reads `MOSI` without a clock. When the host says a load on
 //! `SCK` or `MOSI` draws from the chip's supply, such as a board's LED, each held byte also
 //! says from its start to its `SPIF` how much more of that time each line would spend high on
 //! its edges than at the level it holds, so the host can draw what the load would.
