@@ -370,7 +370,7 @@ fn take_in(chain: &mut [Max7219], t: &mut u64, bytes: &[u8]) {
     }
     *t += US;
     for chip in chain.iter_mut() {
-        chip.take_bits(at(*t), bytes);
+        chip.take_bits(at(*t), bits(bytes));
         let _ = chip.run_until(&mut Cx::default(), at(*t + T_DO_PS));
     }
     *t += US;
@@ -442,10 +442,54 @@ fn a_part_behind_the_head_keeps_the_bits_its_clocks_passed_it_before_a_record() 
     assert_eq!(mixed[1].digits()[0], 0x5A);
 }
 
+/// A rise of `CLK` the host shows after a record whose bits already hold it shifts nothing in
+/// any part of the chain, so `LOAD` latches what the clocks would have.
+#[test]
+fn a_rise_a_record_already_holds_shifts_nothing() {
+    let words = [0x01, 0x5A, 0x01, 0xC3];
+    let (mut pins, mut records) = (chain_of(2), chain_of(2));
+    let mut t = 0;
+    clock_in(&mut pins, &mut t, &words);
+    let feed = |chain: &mut [Max7219], t: u64, clk: bool, load: bool, din: bool| {
+        for chip in chain.iter_mut() {
+            chip.input(
+                &mut Cx::default(),
+                at(t),
+                chained_levels(din, clk, load, din),
+            );
+        }
+    };
+    feed(&mut records, US, false, false, false);
+    for chip in records.iter_mut() {
+        chip.take_bits(at(2 * US), bits(&words));
+        chip.hold_rise();
+    }
+    // The clock rises late with `DIN` high, then falls, then `LOAD` rises.
+    feed(&mut records, 3 * US, true, false, true);
+    feed(&mut records, 4 * US, false, false, true);
+    feed(&mut records, 5 * US, false, true, false);
+    let held = |chain: &[Max7219]| -> Vec<(u16, [u8; 8])> {
+        chain
+            .iter()
+            .map(|chip| (chip.shift(), chip.digits()))
+            .collect()
+    };
+    assert_eq!(held(&records), held(&pins));
+    assert_eq!(records[0].digits()[0], 0xC3);
+    assert_eq!(records[1].digits()[0], 0x5A);
+}
+
+/// The bits of `bytes`, most significant first.
+fn bits(bytes: &[u8]) -> Vec<bool> {
+    (bytes.iter())
+        .flat_map(|&byte| (0..8).rev().map(move |k| byte >> k & 1 != 0))
+        .collect()
+}
+
 #[test]
 fn an_unpowered_part_takes_no_record() {
     let mut chip = make_chained(0);
-    chip.take_bits(at(US), &[0x01, 0xFF]);
+    chip.take_bits(at(US), bits(&[0x01, 0xFF]));
     assert_eq!(chip.shift(), 0);
 }
 

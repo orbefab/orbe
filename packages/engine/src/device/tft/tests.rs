@@ -197,6 +197,7 @@ fn shaped(
                     data: [Some(DIN), d1, Some(DIN), Some(DIN)],
                 },
                 pins: crate::link::SpiPinNames::default(),
+                bang: None,
             },
         },
     }

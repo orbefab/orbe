@@ -137,6 +137,7 @@ fn spi(phases: &[(u8, u32)], data: &[u8], data_lanes: Lanes, cs: Cs) -> LinkRow 
                     data: lanes().map(Some),
                 },
                 pins: crate::link::SpiPinNames::default(),
+                bang: None,
             },
         },
     }

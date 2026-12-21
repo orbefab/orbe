@@ -351,8 +351,10 @@ impl Live {
             near: open.near(),
             // An SPI bus runs as records only while its SPI hardware drives the pins, so a run
             // that never sent one, such as a sketch that bit-bangs the bus, simplified nothing.
+            // A bit-banged bus runs as records only once the firmware shifts bits out on it.
             not_checked: (open.not_checked.iter())
                 .filter(|n| !n.spi || open.engine.sent_spi_records())
+                .filter(|n| !n.bang || open.engine.sent_bang_records())
                 .map(|n| n.message.clone())
                 .collect(),
         })
@@ -1861,12 +1863,15 @@ impl Open {
         } else {
             Vec::new()
         };
-        // So does an SPI bus, while its SPI hardware drives `SCK` and `MOSI`.
+        // So does an SPI bus, while its SPI hardware drives `SCK` and `MOSI`, and a bit-banged
+        // bus while its port drives its clock and data pins.
         let spi = self.engine.spi_records_now();
+        let bang = self.engine.bang_records_now();
         (self.not_checked.iter())
             .filter(|n| read.iter().any(|r| n.affects.contains(r)))
             .filter(|n| !n.i2c || read.iter().any(|r| i2c.contains(r)))
             .filter(|n| !n.spi || spi)
+            .filter(|n| !n.bang || bang)
             .map(|n| n.message.clone())
             .collect()
     }
@@ -2389,6 +2394,11 @@ fn not_checked_of(
                 orbe_engine::coverage::Covering::SpiRecords
                     | orbe_engine::coverage::Covering::IdleLoads
             ),
+            bang: matches!(
+                covered.kind,
+                orbe_engine::coverage::Covering::BangRecords
+                    | orbe_engine::coverage::Covering::BangIdleLoads
+            ),
         })
         .collect()
 }
@@ -2405,6 +2415,9 @@ struct NotChecked {
     /// An SPI bus that runs as records, or a load on one, which affects a reading only while
     /// an SPI master's hardware drives the pins.
     spi: bool,
+    /// A bit-banged bus that runs as records, or a load on one, which affects a reading only
+    /// while its port drives its clock and data pins.
+    bang: bool,
 }
 
 fn scene_name(names: &BTreeMap<String, String>, r: &EngineRef) -> String {

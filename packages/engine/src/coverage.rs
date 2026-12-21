@@ -36,6 +36,12 @@ pub enum Covering {
     I2cRecords,
     /// An ATmega328P sends SPI as records past parts that do not read the bus.
     IdleLoads,
+    /// A part takes the bits a microcontroller's firmware shifts out on two port pins as whole
+    /// records while its port drives both pins.
+    BangRecords,
+    /// An ATmega328P sends the bits its firmware shifts out on two port pins as records past
+    /// parts that do not read the bus.
+    BangIdleLoads,
     /// A chip pin's line follows no bus clock, such as a 1-Wire line or a latch, so the edge check
     /// does not judge it.
     UnjudgedEdges,
@@ -73,6 +79,16 @@ impl Covered {
                 let loads: Vec<String> = self.loads.iter().map(namer).collect();
                 format!(
                     "{part} sends SPI as records while its SPI hardware drives SCK and MOSI, so {} on those lines show the pin's idle level while a burst is held",
+                    loads.join(", ")
+                )
+            }
+            Covering::BangRecords => format!(
+                "{part} takes the bits its master's firmware shifts out on two port pins as whole records while the port drives both pins, so the run solves no edge on its clock and data lines then"
+            ),
+            Covering::BangIdleLoads => {
+                let loads: Vec<String> = self.loads.iter().map(namer).collect();
+                format!(
+                    "{part} sends the bits its firmware shifts out on two port pins as records while its port drives both pins, so {} on those lines show the level the pin held before each burst while it is held",
                     loads.join(", ")
                 )
             }
@@ -133,6 +149,21 @@ pub(crate) fn of(circuit: &Circuit) -> Vec<Covered> {
             });
         }
     };
+    // The clock nets of each bus an ATmega328P runs as records: its SPI hardware's, and each
+    // bus its firmware shifts bits out on.
+    let mut spi_clocks = Vec::new();
+    let mut bang_clocks = Vec::new();
+    for chip in &circuit.actives {
+        if let Core::Mcu(Mcu::Atmega328p(host)) = &chip.core {
+            let [sck, _, _] = orbe_microchip::Bridge::spi_outputs();
+            if host.mcu.holds_spi() {
+                spi_clocks.push(chip.outputs[sck].pin);
+            }
+            bang_clocks
+                .extend((host.mcu.holds_bang().iter()).map(|&[clock, _]| chip.outputs[clock].pin));
+        }
+    }
+    let on_clock = |clocks: &[NetId], sclk: NetId| clocks.iter().any(|&net| lines.same(net, sclk));
     let mut records: Vec<NetId> = Vec::new();
     for chip in &circuit.actives {
         let Some(part) = chip.part else {
@@ -152,7 +183,13 @@ pub(crate) fn of(circuit: &Circuit) -> Vec<Covered> {
             }
             let nets = on_lines(&pins);
             records.extend(&nets);
-            push(Covering::SpiRecords, name.clone(), Vec::new(), nets);
+            let bang = on_clock(&bang_clocks, spi.sclk);
+            if !bang || on_clock(&spi_clocks, spi.sclk) {
+                push(Covering::SpiRecords, name.clone(), Vec::new(), nets.clone());
+            }
+            if bang {
+                push(Covering::BangRecords, name.clone(), Vec::new(), nets);
+            }
         }
         if let Some(pulses) = chip.takes.pulses {
             let nets = on_lines(&[pulses]);
@@ -175,7 +212,22 @@ pub(crate) fn of(circuit: &Circuit) -> Vec<Covered> {
                 .map(|id| Ref::Part(netlist.part(id).name.clone()))
                 .collect();
             if !loads.is_empty() {
-                push(Covering::IdleLoads, name, loads, on_lines(&pins));
+                push(Covering::IdleLoads, name.clone(), loads, on_lines(&pins));
+            }
+        }
+        if let Core::Mcu(Mcu::Atmega328p(host)) = &chip.core {
+            let pins: Vec<NetId> = (host.mcu.holds_bang().iter())
+                .flatten()
+                .map(|&output| chip.outputs[output].pin)
+                .collect();
+            let loads: Vec<Ref> = led_loads(netlist)
+                .iter()
+                .filter(|load| pins.iter().any(|&pin| lines.same(load.from, pin)))
+                .flat_map(|load| [load.resistor, load.led])
+                .map(|id| Ref::Part(netlist.part(id).name.clone()))
+                .collect();
+            if !loads.is_empty() {
+                push(Covering::BangIdleLoads, name, loads, on_lines(&pins));
             }
         }
     }

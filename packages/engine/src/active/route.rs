@@ -408,7 +408,9 @@ impl Routing {
                 unreachable!("an I2C record's lines are armed when the run is built")
             }
             RecordKind::Pulses { net, .. } => lane(record.pin, *net, Line::Pulses, true),
-            RecordKind::Spi { spi, nets, pins } => {
+            RecordKind::Spi {
+                spi, nets, pins, ..
+            } => {
                 let read = if spi.miso == Miso::None { 1 } else { 2 };
                 let used = spi
                     .phases

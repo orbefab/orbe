@@ -429,8 +429,8 @@
       "pins": [
         "D13"
       ],
-      "what": "the L LED during hardware SPI",
-      "why": "While hardware SPI sends a burst, the L LED shows D13's idle level, and the real LED flickers with SCK."
+      "what": "the L LED during SPI bursts",
+      "why": "While SPI or shiftOut on D13 sends a burst as records, the L LED shows D13's level from before it, and the real LED flickers."
     },
     {
       "pins": [

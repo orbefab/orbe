@@ -36,6 +36,7 @@ macro_rules! clone_fields {
 }
 
 mod analog;
+mod bang;
 mod boot;
 mod bridge;
 mod bus;
@@ -134,15 +135,16 @@ pub enum PinDrive {
 /// Who drove a pin edge.
 ///
 /// [`PinOrigin::Usart`] is the transmitter override (`TXD`). [`PinOrigin::Spi`]
-/// is an SPI override (`MOSI`, `SCK`, or slave `MISO`). A GPIO write on that
-/// pin, including one after the peripheral has released it, is
-/// [`PinOrigin::Gpio`].
+/// is an SPI override (`MOSI`, `SCK`, or slave `MISO`). [`PinOrigin::Timer`] is a
+/// timer's compare output (`OCnx`). A GPIO write on that pin, including one after the
+/// peripheral has released it, is [`PinOrigin::Gpio`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PinOrigin {
     #[default]
     Gpio,
     Usart,
     Spi,
+    Timer,
 }
 
 /// A pin, the level the model drove, and the cycle of that edge.

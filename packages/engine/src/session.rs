@@ -382,6 +382,11 @@ pub struct Session {
     link: Vec<LinkRow>,
     /// A chip has sent an SPI record, recorded or not.
     spi_sent: bool,
+    /// Whether a chip has sent a bit-banged bus's record so far.
+    bang_sent: bool,
+    /// How many of the records staged since the last delivery gave the edge check their clock's
+    /// gap.
+    gaps_noted: usize,
     /// Pixel writes display parts closed at or before the last accepted step, ordered by time,
     /// then by part name, then in the order each part closed them. Only a recorded session
     /// keeps them, for `display.csv`.
@@ -750,6 +755,8 @@ impl Session {
             i2c: Vec::new(),
             link: Vec::new(),
             spi_sent: false,
+            bang_sent: false,
+            gaps_noted: 0,
             display: Vec::new(),
             network: Vec::new(),
             network_forgotten: 0,
@@ -987,7 +994,9 @@ impl Session {
         let through = self.serial_through().max(self.delivered);
         self.delivered = through;
         self.serial.extend(self.actives.deliver(through));
+        self.note_bang_gaps();
         let mut records = self.actives.records();
+        self.gaps_noted = 0;
         // An I2C bus that runs as records moves no edge, and its records carry the edges its
         // lines would have made, which the edge check judges as it judges a bus on its edges.
         for row in &mut records {
@@ -1002,8 +1011,12 @@ impl Session {
                 );
             }
         }
-        self.spi_sent |= (records.iter())
-            .any(|row| matches!(row.record.kind, crate::link::RecordKind::Spi { .. }));
+        for row in &records {
+            if let crate::link::RecordKind::Spi { bang, .. } = &row.record.kind {
+                self.spi_sent |= bang.is_none();
+                self.bang_sent |= bang.is_some();
+            }
+        }
         let rows = self.actives.rows();
         let held = self.actives.net_rows();
         if let Some(last) = held.last() {
@@ -1365,14 +1378,15 @@ impl Session {
     /// [`Self::signals`]: an SPI bus's `SCK` or `MOSI` line, whose pins hold their level through
     /// each byte, a link of a MAX7219 chain on such a bus, whose `DOUT` moves once a record, or
     /// an I2C bus's `SCL` or `SDA` line, which moves no edge. A bus runs so only while its
-    /// hardware drives the pins, so a wait for a level there has no edges to see. A sketch that
-    /// moves the same pins by hand moves them as ever.
+    /// hardware drives the pins, or, on a bus the firmware shifts bits out on by toggling two
+    /// port pins, while its port drives both, so a wait for a level there has no edges to see.
     pub fn runs_as_records(&self, signal: usize) -> Option<&'static str> {
         let net = self.signal_net(signal)?;
         let actives = &self.circuit.actives;
         let cores = self.actives.cores();
         if !crate::mcu::atmega328p::spi_masters_on(actives, cores, net).is_empty()
-            || (self.spi_records_now()
+            || crate::mcu::atmega328p::bangs_on(actives, cores, net)
+            || ((self.spi_records_now() || self.bang_records_now())
                 && crate::device::max7219::record_nets(&self.circuit.netlist, actives)
                     .contains(&net))
         {
@@ -1397,9 +1411,46 @@ impl Session {
         })
     }
 
-    /// Whether a chip has sent an SPI record so far.
+    /// Gives the edge check the clock gap of each bit-banged record staged since it last looked,
+    /// before the step that staged it judges its edges, as the clock's edges would have shown it.
+    fn note_bang_gaps(&mut self) {
+        let staged = self.actives.staged_records();
+        for row in &staged[self.gaps_noted..] {
+            if let crate::link::RecordKind::Spi {
+                nets,
+                bang: Some(bang),
+                ..
+            } = &row.record.kind
+                && let (Some(sclk), Some(gap)) = (nets.sclk, bang.gap)
+            {
+                self.edge_check.recorded_gap(
+                    sclk,
+                    gap,
+                    Time::from_ps(row.record.start.as_ps() + gap.as_ps()),
+                    &self.circuit.actives,
+                );
+            }
+        }
+        self.gaps_noted = staged.len();
+    }
+
+    /// Whether a chip has sent an SPI record from its SPI hardware so far.
     pub fn sent_spi_records(&self) -> bool {
         self.spi_sent
+    }
+
+    /// Whether an ATmega328P runs a bit-banged bus as records now: one the build armed whose
+    /// clock and data pins its port drives, not a peripheral such as its SPI master.
+    pub fn bang_records_now(&self) -> bool {
+        (self.actives.cores().iter()).any(|core| {
+            matches!(core, active::Core::Mcu(crate::mcu::Mcu::Atmega328p(host))
+                if !host.mcu.bang_running().is_empty())
+        })
+    }
+
+    /// Whether a chip has sent the bits its firmware shifts out on port pins as a record so far.
+    pub fn sent_bang_records(&self) -> bool {
+        self.bang_sent
     }
 
     /// The nets of each I2C bus that runs as records now: one the build armed, whose I2C
@@ -2114,6 +2165,8 @@ impl Session {
             };
             (next, accepted.levels, levels)
         };
+        // A record this step staged gives its clock's speed before the step's edges are judged.
+        self.note_bang_gaps();
         let circuit = &self.circuit;
         // A flip the chips reacted to is recorded at `at`, even when the restart's
         // solve is back across the threshold. The restart's level is the next step's

@@ -209,6 +209,8 @@ pub struct Max7219 {
     draw: Option<DrawSpec>,
     /// Current 8×8 `gray8` frame buffer (row 0..7, col 0..7 = DP, A..G).
     frame: [u8; FRAME_BYTES],
+    /// The next rise of `CLK` is one a record already shifted in, which the host shows late.
+    held_rise: bool,
 }
 
 impl State for Max7219 {}
@@ -289,6 +291,7 @@ impl Max7219 {
         self.shutdown = true;
         self.display_test = false;
         self.prev = None;
+        self.held_rise = false;
     }
 
     fn later(at: Time, delay: u64) -> Time {
@@ -416,11 +419,11 @@ impl Max7219 {
         16 * (u32::from(self.chain) + 1)
     }
 
-    /// Shifts `data` in as a host's SPI record carries it, the bytes the head's `DIN` took on
-    /// the rising edges of `CLK`, most significant bit first, as those clocks would have shifted
-    /// the whole chain. `DOUT` shows `D15` after them, `tDO` past `at`, as after the last
-    /// clock's fall. An unpowered part takes nothing, as it ignores the clocks.
-    pub fn take_bits(&mut self, at: Time, data: &[u8]) {
+    /// Shifts `bits` in as a host's SPI record carries them, the levels the head's `DIN` took on
+    /// the rising edges of `CLK`, oldest first, as those clocks would have shifted the whole
+    /// chain. `DOUT` shows `D15` after them, `tDO` past `at`, as after the last clock's fall. An
+    /// unpowered part takes nothing, as it ignores the clocks.
+    pub fn take_bits(&mut self, at: Time, bits: impl IntoIterator<Item = bool>) {
         if !self.powered {
             return;
         }
@@ -432,10 +435,8 @@ impl Max7219 {
             (1u128 << width) - 1
         };
         let mut chain = (u128::from(self.shift) << behind) | self.upstream;
-        for &byte in data {
-            for bit in (0..8).rev() {
-                chain = ((chain << 1) | u128::from((byte >> bit) & 1)) & mask;
-            }
+        for bit in bits {
+            chain = ((chain << 1) | u128::from(bit)) & mask;
         }
         self.shift = (chain >> behind) as u16;
         self.upstream = chain & ((1u128 << behind) - 1);
@@ -443,6 +444,13 @@ impl Max7219 {
         if next != self.dout || self.dout_due.is_some() {
             self.dout_due = Some((Self::later(at, T_DO_PS), next));
         }
+    }
+
+    /// Takes the next rise of `CLK` as one a record already shifted in: the host shows the clock
+    /// rising after the record whose bits hold that rise, so it shifts nothing then. An
+    /// unpowered part takes nothing, as it ignores the clocks.
+    pub fn hold_rise(&mut self) {
+        self.held_rise = self.powered;
     }
 
     #[cfg(test)]
@@ -527,6 +535,7 @@ impl Device for Max7219 {
             vled_v: vled_mv as f64 * 1e-3,
             draw,
             frame: [0; FRAME_BYTES],
+            held_rise: false,
         })
     }
 
@@ -599,9 +608,15 @@ impl Device for Max7219 {
         let rise = |watch: usize| !prev[watch] && now[watch];
         let fall = |watch: usize| prev[watch] && !now[watch];
 
+        // A rise a record already shifted in moves nothing, and the clock reading high ends the
+        // wait for it.
+        let held = self.held_rise;
+        if now[WATCH_CLK] {
+            self.held_rise = false;
+        }
         // Datasheet p. 6: DIN shifts on every CLK rising edge regardless of LOAD; if CLK and LOAD
         // rise together, the shifted bit is included in the latched 16-bit word.
-        if rise(WATCH_CLK) {
+        if rise(WATCH_CLK) && !held {
             self.shift = (self.shift << 1) | u16::from(now[WATCH_DIN]);
             // Every part of the chain shifts on the same edge, the head taking its `DIN`.
             if self.chain > 0 {

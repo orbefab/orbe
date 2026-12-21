@@ -20,7 +20,7 @@ const STOP: u64 = 60 * US;
 
 /// A MAX7219 on the rail `vcc`, its clock on `clk`, `LOAD` on `PB2`, its data in on `din` and
 /// out on `dout`, with 10 kohm from `ISET` to the rail.
-fn max7219_on(name: &str, vcc: &str, clk: &str, din: &str, dout: &str) -> [String; 2] {
+pub(super) fn max7219_on(name: &str, vcc: &str, clk: &str, din: &str, dout: &str) -> [String; 2] {
     let value = |v: f64, unit: &str| serde_json::json!({ "value": v, "unit": unit });
     let part = serde_json::json!({
         "name": name,
@@ -60,7 +60,7 @@ fn max7219_on(name: &str, vcc: &str, clk: &str, din: &str, dout: &str) -> [Strin
 
 /// The ATmega328P on the rail `vcc` running `hex` with its absolute maximum pin current and
 /// supply, DS40002061B §29.1.
-fn rated_atmega_on(vcc: &str, hex: &str) -> String {
+pub(super) fn rated_atmega_on(vcc: &str, hex: &str) -> String {
     let mut mcu: serde_json::Value =
         serde_json::from_str(&atmega(vcc, hex, MHZ_16, FUSES)).unwrap();
     mcu["ratings"] = serde_json::json!({
@@ -141,7 +141,7 @@ fn finish(netlist: &Netlist) -> Run {
 }
 
 /// How many changes `#<part>.logic.<pin>` made after t = 0.
-fn edge_count(trace: &Trace, part: &str, pin: &str) -> usize {
+pub(super) fn edge_count(trace: &Trace, part: &str, pin: &str) -> usize {
     let signal: Ref = format!("#{part}.logic.{pin}").parse().unwrap();
     let logic = trace.logic().unwrap();
     let index = logic.signals().iter().position(|s| *s == signal).unwrap();
@@ -196,7 +196,7 @@ fn the_chain_links_of_a_bus_that_runs_as_records_say_so() {
 }
 
 /// An LED from `anode` to `cathode`, as the Nano's L LED is.
-fn led(name: &str, anode: &str, cathode: &str) -> String {
+pub(super) fn led(name: &str, anode: &str, cathode: &str) -> String {
     format!(
         r#"{{ "name": "{name}", "kind": "led", "pins": {{ "anode": "{anode}", "cathode": "{cathode}" }},
           "saturation_current": {{ "value": 6.711e-10, "unit": "A" }},
@@ -258,7 +258,7 @@ fn a_latch_that_moves_while_a_byte_shifts_ends_the_run() {
 }
 
 /// A voltage source from `net` to ground.
-fn source(name: &str, net: &str, volts: f64) -> String {
+pub(super) fn source(name: &str, net: &str, volts: f64) -> String {
     format!(
         r#"{{ "name": "{name}", "kind": "voltage_source", "pins": {{ "p": "{net}", "n": "gnd" }},
           "voltage": {{ "value": {volts:?}, "unit": "V" }} }}"#
@@ -288,7 +288,7 @@ fn a_chain_on_a_supply_of_its_own_keeps_the_edges() {
 }
 
 /// The volts of `net` at each rise of `#u1.logic.PB2`, the latch, after t = 0.
-fn at_each_latch(trace: &Trace, net: &str) -> Vec<f64> {
+pub(super) fn at_each_latch(trace: &Trace, net: &str) -> Vec<f64> {
     let signal: Ref = "#u1.logic.PB2".parse().unwrap();
     let logic = trace.logic().unwrap();
     let index = logic.signals().iter().position(|s| *s == signal).unwrap();

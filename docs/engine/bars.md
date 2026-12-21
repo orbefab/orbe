@@ -25,7 +25,7 @@ The worst held readings came from the pack. At 100 the drain of `motor-pwm-490` 
 
 ## Held readings
 
-A held reading is a voltage or current that [docs/decisions.md](../decisions.md#accuracy-dec-16-2026) holds. That is a column of `traces/analog.f64` for a net of the scene, or a board's or a module's header pin, or for a terminal of one of the scene's own parts. A ref with `__` in its part, or more than one in its net, is inside a board or a module, and is detail. A power column is not held. A line an I2C or SPI bus runs on as records, a MAX7219 chain's links included, is not held either, since the run holds it at its idle level and checks the bus through its records.
+A held reading is a voltage or current that [docs/decisions.md](../decisions.md#accuracy-dec-16-2026) holds. That is a column of `traces/analog.f64` for a net of the scene, or a board's or a module's header pin, or for a terminal of one of the scene's own parts. A ref with `__` in its part, or more than one in its net, is inside a board or a module, and is detail. A power column is not held. A line an I2C or SPI bus runs on as records, a bit-banged one or a MAX7219 chain's links included, is not held either, since the run holds it at its idle level and checks the bus through its records.
 
 A held reading is read where it is steady, at a trace row where it moves by less than 0.1% of its size from the row before and the row after. Its size is its value, but at least 10 mV or 10 µA. An edge, ripple and a ramp are not steady, so a time that moves an edge does not count against the bar.
 

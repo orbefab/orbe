@@ -625,6 +625,12 @@ impl<D: Device, P: Port<D>> Native<D, P> {
         &self.dev.device
     }
 
+    /// The device as its port's calls reach it.
+    #[cfg(test)]
+    pub(crate) fn hosting(&mut self) -> &mut Hosting<D> {
+        &mut self.dev
+    }
+
     fn refresh(&mut self) {
         self.drives = self.dev.device.drive();
         self.draw = self.dev.device.draw();

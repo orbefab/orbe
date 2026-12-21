@@ -1010,6 +1010,48 @@ def test_spi_records_whose_bytes_differ_from_the_edges_are_a_verdict(tmp_path, c
     assert "the base's edges carry 32 bits there" in out
 
 
+def bang_bus(bursts, half=500):
+    """A logic.vcd of u1's clock on PB0 (`!`) and data on PB1 (`"`), as a sketch toggles them
+    by hand, with a shift register's SRCLK (`#`) on the clock and its SER (`%`) on the data,
+    all low at t = 0. Each burst `(t, bits)` sends its bits, data set a quarter period before
+    each clock rise."""
+    lines = ["$timescale 1 ps $end", "$scope module u1 $end", "$var wire 1 ! PB0 $end"]
+    lines += ['$var wire 1 " PB1 $end', "$upscope $end", "$scope module u2 $end", "$var wire 1 # SRCLK $end"]
+    lines += ["$var wire 1 % SER $end", "$upscope $end", "$enddefinitions $end", "#0", "$dumpvars"]
+    lines += ["0!", '0"', "0#", "0%", "$end"]
+    data = 0
+    for t, bits in bursts:
+        for bit in bits:
+            if bit != data:
+                data = bit
+                lines += [f"#{t + half // 2}", f'{bit}"', f"{bit}%"]
+            lines += [f"#{t + half}", "1!", "1#", f"#{t + 2 * half}", "0!", "0#"]
+            t += 2 * half
+    return "\n".join(lines) + "\n"
+
+
+def test_bit_banged_records_compare_with_the_bits_their_edges_carry(tmp_path, capsys):
+    # Three bits, then a whole byte, on two port pins that are not the SPI master's.
+    bits = [1, 0, 1] + [0, 1, 1, 0, 1, 0, 0, 1]
+    start = 1_000_000
+    base = write_run(tmp_path / "a", vcd=bang_bus([(start, bits)]))
+    branch = write_run(tmp_path / "b", vcd=bang_bus([]))
+    digest = compare_runs.hashlib.sha256(b"\x69").hexdigest()[:16]
+    end = start + len(bits) * 1_000 + 1_000
+    row = f"{end},{start},u1,PB0,spi,held,3/1:5,1,{digest},1\n"
+    header = "t_ps,start_ps,part,pin,kind,cs,phases,bytes,hash,lanes\n"
+    (branch / "traces" / "link.csv").write_text(header + row)
+    code, out = run(capsys, base, branch)
+    assert code == 0, out
+    assert "spi rows of the branch are compared with the base's edges on PB0 and PB1" in out
+    wrong = branch.parent / "c"
+    write_run(wrong, vcd=bang_bus([]))
+    (wrong / "traces" / "link.csv").write_text(header + row.replace("3/1:5", "3/1:4"))
+    code, out = run(capsys, base, wrong)
+    assert code == 1
+    assert "holds phase 3/1:4 and 1 bytes" in out
+
+
 def held_bus(bursts, half=500):
     """`spi_bus`'s pins as a run that holds `bursts` as records leaves them: `SCK` still, and
     `MOSI` and the head's `DIN` at each byte's last bit from the byte's end."""
@@ -1082,6 +1124,60 @@ def test_spi_records_leave_out_a_burst_still_under_way_at_the_end(tmp_path, caps
     branch = spi_records(write_run(tmp_path / "d", vcd=with_latch(held_bus(SPI_BURSTS), latch)), SPI_BURSTS)
     code, out = run(capsys, base, branch)
     assert code == 1, out
+
+
+def test_spi_records_split_mid_byte_with_the_cs_held_compare_with_their_edges(tmp_path, capsys):
+    # PB2 falls, MOSI rises for the first bit, and the run halts before that bit and after
+    # the third, as when the firmware moves another pin there, so 0xa5 is two rows. The
+    # branch shows MOSI at the first halt. The base's edges carry the clock's fall between
+    # the rows.
+    latch = [(999_000, "0"), (1_100_000, "1")]
+    base = write_run(tmp_path / "a", vcd=with_latch(spi_bus([(1_000_000, b"\xa5")]), latch))
+    shown = spi_bus([]) + '#1000400\n1"\n1%\n'
+    empty = compare_runs.hashlib.sha256(b"").hexdigest()[:16]
+    header = "t_ps,start_ps,part,pin,kind,cs,phases,bytes,hash,lanes\n"
+
+    def branch(name, rows):
+        root = write_run(tmp_path / name, vcd=with_latch(shown, latch))
+        text = "".join(f"{end},{start},u1,PB2,spi,{cs},{phases},0,{empty},1\n" for start, end, cs, phases in rows)
+        (root / "traces" / "link.csv").write_text(header + text)
+        return root
+
+    split = branch("b", [(1_000_500, 1_002_700, "held", "3/1:5"), (1_003_500, 1_009_000, "released", "5/1:05")])
+    code, out = run(capsys, base, split)
+    assert code == 0, out
+    assert "same verdicts" in out
+    # The second row leaves out the fourth bit, which the base's edges carry between the rows.
+    short = branch("c", [(1_000_500, 1_002_700, "held", "3/1:5"), (1_004_500, 1_009_000, "released", "4/1:5")])
+    code, out = run(capsys, base, short)
+    assert code == 1
+    assert "have no row for the 1 bits the base's edges carry" in out
+
+
+def test_spi_records_both_runs_hold_compare_as_rows_beside_the_bit_banged_ones(tmp_path, capsys):
+    # The firmware bit-bangs one burst on PB2's chain and sends the next on the SPI master,
+    # whose records both runs hold.
+    bang, master = (1_000_000, b"\x01\x0f"), (1_100_000, b"\x0c\x01")
+    base = spi_records(write_run(tmp_path / "a", vcd=spi_bus([bang])), [master])
+    branch = spi_records(write_run(tmp_path / "b", vcd=held_bus([bang])), [bang, master])
+    code, out = run(capsys, base, branch)
+    assert code == 0, out
+    assert "same verdicts" in out
+    assert "spi rows of the branch are compared with the base's edges on PB5 and PB3" in out
+    other = spi_records(write_run(tmp_path / "c", vcd=held_bus([bang])), [bang, (1_100_000, b"\x0c\x02")])
+    code, out = run(capsys, base, other)
+    assert code == 1
+
+
+def test_held_only_matches_rows_by_what_they_carry(tmp_path):
+    def rows(*hashes):
+        return [{"cs": "released", "phases": "", "bytes": "2", "hash": h, "t_ps": k} for k, h in enumerate(hashes)]
+
+    mine = rows("a", "b", "c", "d")
+    assert compare_runs.held_only(mine, []) == mine
+    assert compare_runs.held_only(mine, rows("a", "b", "c", "d")) == []
+    assert [row["hash"] for row in compare_runs.held_only(mine, rows("b", "d"))] == ["a", "c"]
+    assert [row["hash"] for row in compare_runs.held_only(mine, rows("a", "x", "d"))] == ["b", "c"]
 
 
 def test_a_link_csv_with_no_row_is_no_change(tmp_path, capsys):

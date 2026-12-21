@@ -103,6 +103,7 @@ pub(crate) fn chip(part: PartId, replay: &SpiReplay) -> Chip {
                 },
                 nets,
                 pins: pin_names,
+                bang: None,
             },
         })
         .collect();

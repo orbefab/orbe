@@ -11,6 +11,9 @@
 //! Each delay is the typical at VCC = 4.5 V, CL = 50 pF and 25 C, section 6.7.
 //! A drive changes in `run_until`, after the edge that caused it.
 //!
+//! A host that runs the part's bus as records hands it the bits its `SER` took at each rise of
+//! `SRCLK`, as its clocks would have shifted them: [`Hc595::take_bits`].
+//!
 //! Once the supply rises to [`MIN_VCC_V`] the host drives the outputs and the device reads its
 //! inputs: at power-up (`t = 0` and every re-power), `QA` to `QH` follow the `OE` level read at
 //! that moment with no propagation delay (off while `OE` is high, driven low while `OE` is low),
@@ -72,6 +75,11 @@ pub struct Hc595 {
     /// Clears registers and output enable 1 ps after `WATCH_SUPPLY` falls when `input()`
     /// runs without an immediate `supply_released()` call.
     reset_due: Option<Time>,
+    /// The shift register `QHp` still shows after a record shifted it, until `SHIFT_PS` past
+    /// the record, as after the last clock that shifted it.
+    shown_due: Option<(Time, u8)>,
+    /// The next rise of `SRCLK` is one a record already shifted in, which the host shows late.
+    held_rise: bool,
 }
 
 impl State for Hc595 {}
@@ -93,6 +101,8 @@ impl Hc595 {
             clear_due: None,
             oe_due: None,
             reset_due: None,
+            shown_due: None,
+            held_rise: false,
         }
     }
 
@@ -114,11 +124,45 @@ impl Hc595 {
         if let Some((time, _)) = self.oe_due {
             keep(time);
         }
+        if let Some((time, _)) = self.shown_due {
+            keep(time);
+        }
         due
     }
 
     fn later(at: Time, delay: u64) -> Time {
         Time::from_ps(at.as_ps().saturating_add(delay))
+    }
+
+    /// Shifts `bits` in as a host's SPI record carries them, the levels `SER` took at the rises
+    /// of `SRCLK`, oldest first, as those clocks would have shifted the register. `QHp` shows
+    /// the last stage `SHIFT_PS` past `at`, as after the last clock. An unpowered part takes
+    /// nothing, as it ignores its clocks, and so does one whose `SRCLR` is low, which holds the
+    /// register clear.
+    pub fn take_bits(&mut self, at: Time, bits: impl IntoIterator<Item = bool>) {
+        let Some(prev) = self.prev else {
+            return;
+        };
+        if !prev[WATCH_SRCLR] {
+            return;
+        }
+        let before = self.shown_due.map_or(self.shift, |(_, shown)| shown);
+        for bit in bits {
+            self.shift = (self.shift << 1) | u8::from(bit);
+        }
+        self.shown_due = Some((Self::later(at, SHIFT_PS), before));
+    }
+
+    /// Takes the next rise of `SRCLK` as one a record already shifted in: the host shows the
+    /// clock rising after the record whose bits hold that rise, so it shifts nothing then. An
+    /// unpowered part takes nothing, as it ignores its clocks.
+    pub fn hold_rise(&mut self) {
+        self.held_rise = self.prev.is_some();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn registers(&self) -> (u8, u8) {
+        (self.shift, self.storage)
     }
 }
 
@@ -135,9 +179,13 @@ impl Device for Hc595 {
         if self.reset_due == Some(at) {
             *self = Hc595::power_on(None);
         }
+        if self.shown_due.is_some_and(|(time, _)| time == at) {
+            self.shown_due = None;
+        }
         if self.clear_due == Some(at) {
             self.shift = 0;
             self.clear_due = None;
+            self.shown_due = None;
             if self.shift_due.is_some_and(|(time, _)| time == at) {
                 self.shift_due = None;
             }
@@ -178,7 +226,8 @@ impl Device for Hc595 {
                 };
             }
         }
-        drives[QHP] = if self.shift & (1 << QH) == 0 {
+        let shown = self.shown_due.map_or(self.shift, |(_, shown)| shown);
+        drives[QHP] = if shown & (1 << QH) == 0 {
             Drive::Low
         } else {
             Drive::High
@@ -205,6 +254,8 @@ impl Device for Hc595 {
             self.latch_due = None;
             self.clear_due = None;
             self.oe_due = None;
+            self.shown_due = None;
+            self.held_rise = false;
             if self.shift != 0 || self.storage != 0 || self.enabled {
                 self.reset_due = Some(Self::later(at, 1));
             }
@@ -226,7 +277,13 @@ impl Device for Hc595 {
         if fall(WATCH_SRCLR) {
             self.clear_due = Some(Self::later(at, CLEAR_PS));
         }
-        if rise(WATCH_SRCLK) && now[WATCH_SRCLR] {
+        // A rise a record already shifted in moves nothing, and the clock reading high ends the
+        // wait for it.
+        let held = self.held_rise;
+        if now[WATCH_SRCLK] {
+            self.held_rise = false;
+        }
+        if rise(WATCH_SRCLK) && !held && now[WATCH_SRCLR] {
             self.shift_due = Some((Self::later(at, SHIFT_PS), now[WATCH_SER]));
         }
         if rise(WATCH_RCLK) {

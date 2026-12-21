@@ -21,11 +21,15 @@
 //! the timeline keeps without stopping there, so the host draws each byte's share where it
 //! falls without a stop at every byte. It keeps them until the host says it needs none before
 //! a cycle.
+//!
+//! A bit-banged bus ([`Timeline::hold_bang`]) gathers its bits as [`crate::bang`] says, and
+//! its bursts end at the same halts as a held byte's, with their own idle end.
 
 use std::collections::VecDeque;
 
+use crate::bang::{Bangs, Collected, MidBit};
 use crate::periph::spi::HeldByte;
-use crate::{Channel, Cpu, I2cStamp, Level, PIN_COUNT, PinDrive, Sent};
+use crate::{Channel, Cpu, I2cStamp, Level, PIN_COUNT, PinDrive, PinOrigin, Refused, Sent};
 
 /// Milliseconds a burst waits with no held byte on the bus before it ends with no drive change.
 /// A target takes the bytes no later than this after the last one, and a burst that pauses this
@@ -63,6 +67,17 @@ pub struct SpiBurst {
     pub byte_cycles: u64,
     /// `CS` is no longer low from `end`. A burst no pin selected is never released.
     pub released: bool,
+    /// A bit-banged burst whose bits are no whole number of bytes: the count of the bits before
+    /// the first whole byte, from 1 to 7, and those bits, the first most significant.
+    pub lead: Option<(u8, u8)>,
+    /// The ids of the clock pin and the data pin of a bit-banged burst, and `None` for the SPI
+    /// module's.
+    pub bang: Option<[u32; 2]>,
+    /// The fewest oscillator cycles between two moves of a bit-banged burst's clock, when it
+    /// moved twice.
+    pub gap: Option<u64>,
+    /// The host sees a bit-banged burst's clock rise at its end, a rise whose bit it holds.
+    pub shown_rise: bool,
 }
 
 #[derive(Debug)]
@@ -106,6 +121,8 @@ pub struct Timeline {
     /// Each change of the shares it knows of, those the host still needs: oscillator cycle,
     /// and the shares from it. Ascending cycle.
     share_changes: Vec<(u64, [f64; 2])>,
+    /// The bit-banged buses, once [`Timeline::hold_bang`] held one.
+    bangs: Option<Box<Bangs>>,
 }
 
 clone_fields!(Timeline {
@@ -125,7 +142,8 @@ clone_fields!(Timeline {
     i2c_ended,
     shift_mosi,
     shares,
-    share_changes
+    share_changes,
+    bangs
 });
 
 impl Timeline {
@@ -156,6 +174,7 @@ impl Timeline {
             shift_mosi: None,
             shares: [0.0; 2],
             share_changes: Vec::new(),
+            bangs: None,
         }
     }
 
@@ -180,6 +199,9 @@ impl Timeline {
         }
         self.ended = None;
         self.i2c_ended.clear();
+        if let Some(bangs) = &mut self.bangs {
+            bangs.clear_ended();
+        }
         loop {
             let edge = (self.pending.iter())
                 .find(|&&(at, pin, _)| !self.waits(at, pin))
@@ -193,7 +215,8 @@ impl Timeline {
                 .chain(self.sample)
                 .chain(sent)
                 .chain(i2c))
-            .chain(self.idle_end());
+            .chain(self.idle_end())
+            .chain(self.bang_idle_end());
             match next.chain(self.refusal).min() {
                 Some(at) if at <= limit => {
                     if at <= self.done() {
@@ -306,6 +329,49 @@ impl Timeline {
         self.ended.take()
     }
 
+    /// The bit-banged bursts the last halt ended, once.
+    pub fn take_bang_bursts(&mut self) -> Vec<SpiBurst> {
+        self.bangs
+            .as_mut()
+            .map_or_else(Vec::new, |bangs| bangs.take_ended().collect())
+    }
+
+    /// Holds a bit-banged bus on clock pin `clock` and data pin `data`, whose targets are shift
+    /// registers that take a bit at each rise of the clock, and latch what they hold at a rise
+    /// of one of the pins `latch`, as [`crate::bang`] says. `slots` gives the index of the share
+    /// each pin's load draws by, as in [`Timeline::shares`], for a pin that feeds a load that
+    /// draws from the chip's supply at one level. A pin some bus already holds holds no other.
+    pub fn hold_bang(&mut self, [clock, data]: [u32; 2], latch: &[u32], slots: [Option<usize>; 2]) {
+        let drives: Vec<PinDrive> = (0..PIN_COUNT as u32).map(|pin| self.tail(pin)).collect();
+        (self.bangs.get_or_insert_default()).hold([clock, data], latch, slots, &drives);
+    }
+
+    /// The clock and data pin ids of each bit-banged bus [`Timeline::hold_bang`] held.
+    pub fn bang_held(&self) -> Vec<[u32; 2]> {
+        self.bangs
+            .as_ref()
+            .map_or_else(Vec::new, |bangs| bangs.held().collect())
+    }
+
+    /// The clock and data pin ids of each bit-banged bus that runs as records now: both its
+    /// pins drive a level from their port bits, as far as the core has run, and no peripheral,
+    /// such as the SPI master, drives either in their place.
+    pub fn bang_running(&self) -> Vec<[u32; 2]> {
+        let taken = |pin| self.cpu.peripheral_drives(pin);
+        self.bangs
+            .as_ref()
+            .map_or_else(Vec::new, |bangs| bangs.running(taken).collect())
+    }
+
+    /// Whether a bit-banged bus with a load that draws runs as records now, as
+    /// [`Timeline::bang_running`] says.
+    pub fn bang_draws_running(&self) -> bool {
+        let taken = |pin| self.cpu.peripheral_drives(pin);
+        self.bangs
+            .as_ref()
+            .is_some_and(|bangs| bangs.draws() && bangs.running(taken).next().is_some())
+    }
+
     /// The I2C records the last halt ended, once.
     pub fn take_i2c_records(&mut self) -> Vec<crate::periph::twi::I2cOut> {
         std::mem::take(&mut self.i2c_ended)
@@ -342,6 +408,16 @@ impl Timeline {
         (self.shares, &self.share_changes)
     }
 
+    /// The shares of the loads on bit-banged pins, as [`Timeline::shares`] gives the SPI
+    /// module's: for each slot [`Timeline::hold_bang`] gave, how much more of the time its pins
+    /// spend high in the core than the host shows them, from -1 to 1 per pin. Every change up
+    /// to the cycle it reached is there.
+    pub fn bang_shares(&self) -> ([f64; 2], &[(u64, [f64; 2])]) {
+        self.bangs
+            .as_ref()
+            .map_or(([0.0; 2], &[]), |bangs| bangs.shares())
+    }
+
     /// Drops the changes of the shares at or before oscillator cycle `through`, which the host
     /// needs no more, keeping the shares they leave.
     pub fn forget_shares(&mut self, through: u64) {
@@ -350,6 +426,9 @@ impl Timeline {
             self.shares = shares;
         }
         self.share_changes.drain(..due);
+        if let Some(bangs) = &mut self.bangs {
+            bangs.forget_shares(through);
+        }
     }
 
     /// See [`Cpu::take_i2c_through`]. `through` is an oscillator cycle.
@@ -388,8 +467,24 @@ impl Timeline {
         let moved = self.pending[..due]
             .iter()
             .any(|&(_, pin, _)| Some(pin) != self.shift_mosi);
+        let before = self.drives;
         for (_, pin, drive) in self.pending.drain(..due) {
             self.drives[pin as usize] = drive;
+        }
+        let wait = self.idle_wait();
+        if let Some(bangs) = &mut self.bangs
+            && let Some(MidBit { cycle, pc }) =
+                bangs.halt(at, due > 0, wait, &before, &mut self.drives)
+        {
+            // The host would see a clock edge the bits already carry, or miss one.
+            let what = Refused::Setting {
+                peripheral: "GPIO",
+                setting: "bang_clock_mid_bit",
+            };
+            if self.refusal.is_none() {
+                self.cpu.refuse_at(what, cycle, pc);
+                self.refusal = Some(at);
+            }
         }
         let idle = self.idle_end() == Some(at);
         if (moved || idle)
@@ -413,13 +508,19 @@ impl Timeline {
             at,
             sample: self.sample == Some(at),
             refused: self.refused,
-            record: self.ended.is_some() || !self.i2c_ended.is_empty(),
+            record: self.ended.is_some()
+                || !self.i2c_ended.is_empty()
+                || self.bangs.as_ref().is_some_and(|bangs| bangs.has_ended()),
         }
     }
 
     /// Adds each held byte whose `SPIF` is at or before `through` to the burst on its `CS`. A
     /// byte no `CS` selected reaches only a target whose `CS` is tied, and no target without one.
     fn gather(&mut self, through: u64) {
+        let wait = self.idle_wait();
+        if let Some(bangs) = &mut self.bangs {
+            bangs.gather(through, wait, &self.drives);
+        }
         while let Some(byte) = self.spi.front().filter(|byte| byte.end <= through) {
             let byte = *byte;
             self.spi.pop_front();
@@ -445,6 +546,10 @@ impl Timeline {
                         end: byte.end,
                         byte_cycles: cycles,
                         released: false,
+                        lead: None,
+                        bang: None,
+                        gap: None,
+                        shown_rise: false,
                     });
                 }
             }
@@ -459,7 +564,7 @@ impl Timeline {
     /// core's cycle is known, so once the core is past the cycle this gives, it is where the
     /// burst goes idle, however the runs were split.
     fn idle_end(&self) -> Option<u64> {
-        let wait = u64::from(self.cpu.clock_hz()) * SPI_IDLE_MS / 1000;
+        let wait = self.idle_wait();
         let mut last = self.burst.as_ref().map(|burst| burst.end);
         for byte in &self.spi {
             if byte.cs.is_none() && !self.tied {
@@ -473,6 +578,25 @@ impl Timeline {
         let end = last? + wait;
         let shifting = self.cpu.held_spi_since().is_some_and(|start| start <= end);
         (!shifting).then_some(end)
+    }
+
+    /// The oscillator cycles of [`SPI_IDLE_MS`].
+    fn idle_wait(&self) -> u64 {
+        u64::from(self.cpu.clock_hz()) * SPI_IDLE_MS / 1000
+    }
+
+    /// The oscillator cycle the first bit-banged burst ends at with no drive change.
+    fn bang_idle_end(&self) -> Option<u64> {
+        self.bangs
+            .as_ref()?
+            .idle_end(self.idle_wait(), &self.drives)
+    }
+
+    /// The drive the core last reported for `pin`, which the host shows once it reaches it.
+    fn tail(&self, pin: u32) -> PinDrive {
+        (self.pending.iter().rev())
+            .find(|&&(_, held, _)| held == pin)
+            .map_or(self.drives[pin as usize], |&(_, _, drive)| drive)
     }
 
     /// Runs the core at least one step toward `limit`, then files what it reported.
@@ -507,13 +631,18 @@ impl Timeline {
         while let Some(report) = self.cpu.take_pin() {
             let at = self.cpu.oscillator_cycle_of(report.cycle).max(floor);
             assert!(at > self.reached, "a report after the cycle a host reached");
-            let last = self
-                .pending
-                .iter()
-                .rev()
-                .find(|&&(_, pin, _)| pin == report.pin)
-                .map_or(self.drives[report.pin as usize], |&(_, _, drive)| drive);
-            if last == report.drive {
+            let last = self.tail(report.pin);
+            let mut changed = false;
+            if let Some(bangs) = &mut self.bangs {
+                let gpio = report.origin == PinOrigin::Gpio;
+                let past = (report.cycle, self.cpu.pc());
+                match bangs.collect(at, report.pin, report.drive, gpio, past) {
+                    Collected::Shown => {}
+                    Collected::Held => continue,
+                    Collected::Changed => changed = true,
+                }
+            }
+            if last == report.drive && !changed {
                 continue;
             }
             let k = self.pending.partition_point(|&(when, _, _)| when <= at);

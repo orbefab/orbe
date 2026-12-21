@@ -432,6 +432,7 @@ fn spi(bus: SpiTarget, tag: u8) -> RecordKind {
             data: [None; 4],
         },
         pins: SpiPinNames::default(),
+        bang: None,
     }
 }
 

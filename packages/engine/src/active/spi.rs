@@ -13,6 +13,18 @@ use super::native::{Env, Hosting, Port};
 use crate::link::{Answers, LinkRow, RecordKind, SpiNets};
 use crate::netlist::NetId;
 
+/// The bits a record carries on its one data lane, in the order a shift register's clocks take
+/// them: each phase's, then each byte's, most significant first.
+pub(crate) fn wire_bits(spi: &Spi) -> impl Iterator<Item = bool> + '_ {
+    let phases = (spi.phases.iter()).flat_map(|phase| {
+        (0..phase.bits)
+            .rev()
+            .map(move |k| phase.value >> k & 1 != 0)
+    });
+    let bytes = (spi.data.iter()).flat_map(|&byte| (0..8).rev().map(move |k| byte >> k & 1 != 0));
+    phases.chain(bytes)
+}
+
 /// A target's data pins and its reset watch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Bus {

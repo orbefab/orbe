@@ -545,6 +545,13 @@ impl PinMux {
         self.drive_of(port, bit & 7)
     }
 
+    /// Whether a peripheral, such as the SPI master, a timer's compare output or the USART,
+    /// drives pin `pin` now in place of its port bit.
+    pub(crate) fn peripheral_drives(&self, pin: u32) -> bool {
+        Port::from_pin(pin)
+            .is_some_and(|(port, bit)| self.origin_of(port, bit) != crate::PinOrigin::Gpio)
+    }
+
     /// The pins an enabled `INTn` or pin-change interrupt watches, one bit per pin id.
     pub(crate) fn watched(&self) -> u64 {
         self.watched
@@ -771,7 +778,7 @@ impl PinMux {
     }
 
     fn origin_of(&self, port: Port, bit: u8) -> crate::PinOrigin {
-        let mut spi = false;
+        let (mut spi, mut timer) = (false, false);
         for drive in self.ports[port.index()].over[usize::from(bit)]
             .iter()
             .flatten()
@@ -781,11 +788,13 @@ impl PinMux {
                     return crate::PinOrigin::Usart;
                 }
                 DriveSource::Spi { .. } => spi = true,
-                DriveSource::Compare { .. } => {}
+                DriveSource::Compare { .. } => timer = true,
             }
         }
         if spi {
             crate::PinOrigin::Spi
+        } else if timer {
+            crate::PinOrigin::Timer
         } else {
             crate::PinOrigin::Gpio
         }

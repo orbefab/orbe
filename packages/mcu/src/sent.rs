@@ -17,9 +17,12 @@ pub struct Sent {
 /// again.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SentKind {
+    /// `bang` says what the record holds of its clock's edges when firmware shifted its bits out
+    /// by toggling port pins, and is `None` for an SPI peripheral's record.
     Spi {
         spi: Spi,
         pins: SpiPins,
+        bang: Option<BangClock>,
     },
     Pulses {
         pulses: Pulses,
@@ -36,6 +39,18 @@ pub enum SentKind {
         scl: usize,
         sda: usize,
     },
+}
+
+/// What a record of bits that firmware shifted out by toggling a clock and a data pin says of
+/// the clock's edges, which no pad made.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BangClock {
+    /// The shortest time between two moves of the clock in the record, so the engine can judge
+    /// the bus's lines against it as it judges a bus on its edges. `None` when it moved once.
+    pub gap: Option<Time>,
+    /// The chip shows the host its clock rising from the record's end, a rise whose bit the
+    /// record already holds, so a target that takes the record shifts nothing at that rise.
+    pub shown_rise: bool,
 }
 
 /// What an I2C master put on the bus in one record, as byte-level events. The record ends at
