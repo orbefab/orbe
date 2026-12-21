@@ -1,6 +1,7 @@
 # Builds the site and, when the repository asks, deploys it to orbefab.com/orbe.
 #
-# A push to main starts the workflow only when the repository variable SITE_DEPLOY is `1`.
+# A push to main starts the workflow only when the repository variable SITE_DEPLOY is `1`, and
+# only when it changes a file the build reads, as paths-ignore below says.
 # Until then every job is skipped, so the push spends no minutes. A workflow_dispatch run
 # builds and checks. It deploys only on main, when SITE_DEPLOY is `1` and the deploy input
 # is true. The input defaults to false.
@@ -31,6 +32,23 @@ on:
   push:
     branches:
       - main
+    # Files the site build never reads: it renders the stored catalog, not parts/ or blocks/,
+    # and builds no orbe.
+    paths-ignore:
+      - README.md
+      - AGENTS.md
+      - docs/**
+      - .agents/**
+      - .claude/**
+      - parts/**
+      - blocks/**
+      - skills/**
+      - apps/orbe/**
+      - apps/viewer/**
+      - packages/cad/**
+      - .github/workflows/ci.yml
+      - .github/workflows/release.yml
+      - .github/workflows/block-timing.yml
   workflow_dispatch:
     inputs:
       deploy:
@@ -120,7 +138,12 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || (vars.SITE_DEPLOY == '1' && needs.catalog.outputs.found == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    # The cargo settings are CI's, so this job restores the cargo cache CI's web build saves
+    # on main. This job saves no cache.
     env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
       CARGO_BUILD_JOBS: "4"
       NO_COLOR: "1"
       COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
@@ -157,6 +180,7 @@ jobs:
           rust: "true"
           cargo-cache-key: web
           wasm-bindgen: "true"
+          cache-save: "false"
 
       - name: Download the registry
         if: needs.catalog.outputs.found == 'true'
