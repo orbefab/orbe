@@ -14,13 +14,14 @@
 # starts the catalog again from the tag.
 #
 # Each target installs its archive with scripts/install.sh --tarball, then runs every
-# Block's tests with that installed binary, so each release passes them on Linux x86_64,
-# Linux arm64 and macOS arm64. The step summary lists each Block's time.
+# Block's tests with that installed binary, one Block per CPU at a time, so each release
+# passes them on Linux x86_64, Linux arm64 and macOS arm64. The step summary lists each
+# Block's time.
 # The part models job runs scripts/check-assets.sh, which tests packages/cad and rebuilds
-# every part model. A failed test, install or model build fails the run and holds the draft.
-# Its last step compares the rebuilt models with the commit and reports a change without
-# failing the run, since a model can build to other GLB bytes on another runner's CPU. That
-# step's log names the CPU and shows each changed record.
+# every part model, one per CPU at a time. A failed test, install or model build fails the
+# run and holds the draft. Its last step compares the rebuilt models with the commit and
+# reports a change without failing the run, since a model can build to other GLB bytes on
+# another runner's CPU. That step's log names the CPU and shows each changed record.
 #
 # Linux x86_64 uses ubuntu-22.04, so the binary needs glibc 2.35 or newer and runs
 # on Ubuntu 22.04 and Debian 12. Built on ubuntu-24.04 it needs 2.39 and does not
@@ -98,18 +99,17 @@ jobs:
       - name: Enable pnpm
         run: corepack enable && corepack prepare --activate
 
+      # The runner images ship rustup, so it installs only where one has none. A cargo cache
+      # saved on a tag is read only by that tag, so a release builds without one.
       - name: Install Rust
         run: |
-          curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
+          if ! command -v rustup >/dev/null && [ ! -x "$HOME/.cargo/bin/rustup" ]; then
+            curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
+          fi
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.cargo/bin:$PATH"
           rustc --version
           cargo --version
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: ". -> target"
 
       - name: Install Node dependencies
         run: pnpm install --frozen-lockfile
@@ -133,42 +133,55 @@ jobs:
           sh scripts/install.sh --tarball .scratch/release/orbe-*-${{ matrix.target }}.tar.gz --dir "$RUNNER_TEMP/orbe-bin"
           "$RUNNER_TEMP/orbe-bin/orbe" --version
 
+      # The Blocks run side by side, one per CPU. Each prints its line as it ends, and the
+      # summary lists them in the order of blocks/.
       - name: Run every Block's tests with the release binary
+        env:
+          ORBE: ${{ runner.temp }}/orbe-bin/orbe
+          TARGET_NAME: ${{ matrix.name }}
         run: |
-          set -u
-          orbe=$RUNNER_TEMP/orbe-bin/orbe
-          now() { python3 -c 'import time; print(time.time())'; }
-          failed=""
-          all=$(now)
-          {
-            echo "### Block tests on ${{ matrix.name }}"
-            echo
-            echo "| Block | Result | Seconds |"
-            echo "| --- | --- | ---: |"
-          } >>"$GITHUB_STEP_SUMMARY"
-          for dir in blocks/*/; do
-            id=$(basename "$dir")
-            start=$(now)
-            if "$orbe" test "blocks/$id" >"$RUNNER_TEMP/block.log" 2>&1; then
-              result=passed
-            else
-              result=failed
-              failed="$failed $id"
-              echo "::group::$id failed"
-              cat "$RUNNER_TEMP/block.log"
-              echo "::endgroup::"
-            fi
-            took=$(python3 -c "print(f'{$(now) - $start:.1f}')")
-            echo "$id $result in $took s"
-            echo "| $id | $result | $took |" >>"$GITHUB_STEP_SUMMARY"
-          done
-          total=$(python3 -c "print(f'{$(now) - $all:.0f}')")
-          echo "every Block ran in $total s"
-          echo "| all | | $total |" >>"$GITHUB_STEP_SUMMARY"
-          if [ -n "$failed" ]; then
-            echo "these Blocks failed on ${{ matrix.name }}:$failed" >&2
-            exit 1
-          fi
+          python3 - blocks/*/ <<'EOF'
+          import os
+          import subprocess
+          import sys
+          import time
+          from concurrent.futures import ThreadPoolExecutor
+
+          orbe = os.environ["ORBE"]
+          name = os.environ["TARGET_NAME"]
+          ids = [os.path.basename(path.rstrip("/")) for path in sys.argv[1:]]
+
+
+          def run(id):
+              start = time.time()
+              done = subprocess.run([orbe, "test", f"blocks/{id}"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+              took = f"{time.time() - start:.1f}"
+              result = "passed" if done.returncode == 0 else "failed"
+              print(f"{id} {result} in {took} s", flush=True)
+              return result, took, done.stdout
+
+
+          began = time.time()
+          with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
+              outcomes = list(pool.map(run, ids))
+          total = f"{time.time() - began:.0f}"
+          failed = []
+          rows = [f"### Block tests on {name}", "", "| Block | Result | Seconds |", "| --- | --- | ---: |"]
+          for id, (result, took, log) in zip(ids, outcomes):
+              if result == "failed":
+                  failed.append(id)
+                  print(f"::group::{id} failed", flush=True)
+                  sys.stdout.buffer.write(log)
+                  print("::endgroup::", flush=True)
+              rows.append(f"| {id} | {result} | {took} |")
+          print(f"every Block ran in {total} s")
+          rows.append(f"| all | | {total} |")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("\n".join(rows) + "\n")
+          if failed:
+              print(f"these Blocks failed on {name}: {' '.join(failed)}", file=sys.stderr)
+              sys.exit(1)
+          EOF
 
       - name: Attest the archive's build
         if: env.DRY_RUN != 'true'
