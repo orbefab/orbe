@@ -1,6 +1,8 @@
 // A 9 V PP3 battery beside a breadboard feeds an LM7805 5 V regulator, a green LED,
-// the Nano's VIN pin, and a 10k/10k divider into A0. Pressing btn1 switches a 25 ohm
-// cement load resistor across the 9 V rail, demonstrating the battery's 1.7 ohm sag. No USB
+// the Nano's VIN pin, and a 10k/10k divider into A0. Pressing btn1 lifts the gate of q1, an
+// IRLZ44N on the low side of a 25 ohm cement load resistor across the 9 V rail, demonstrating
+// the battery's 1.7 ohm sag. The button's contacts are rated for 50 mA, so it carries only the
+// gate's charge through r_g and its 0.9 mA pull-down, and q1 carries the load's 330 mA. No USB
 // cable is plugged in, so the battery is the Nano's only supply, through VIN and its regulator.
 {
   "format": 1,
@@ -15,6 +17,9 @@
     "r_bot": { "type": "resistor-axial", "resistance": "10k" },
     "btn1": { "type": "tactile-switch-6mm" },
     "r_load": { "type": "resistor-sqp15", "resistance": "25" },
+    "q1": { "type": "nmos-irlz44n-to220" },
+    "r_pd": { "type": "resistor-axial", "resistance": "10k" }, // holds q1's gate low while btn1 is open
+    "r_g": { "type": "resistor-axial", "resistance": "220" }, // keeps the gate's charging current under 41 mA
   },
   "layout": {
     "bb": { "at": [0, 0, 0] },
@@ -27,6 +32,9 @@
     "r_top": { "on": { "a": "bb.c16" } }, // b lands in c20
     "r_bot": { "on": { "a": "bb.b20" } }, // b lands in b24
     "btn1": { "on": { "a": "bb.f29" }, "rotate": [0, 0, 90] }, // a in f29/e29, b in f27/e27
+    "r_pd": { "on": { "a": "bb.b27" }, "rotate": [0, 0, -90] }, // b in X27, the GND rail
+    "q1": { "at": [40, 42, 0] }, // beside r_load's +X end
+    "r_g": { "at": [60, 42, 0] }, // beside q1
   },
   "nets": { "GND": "nano.GND" },
   "wires": [
@@ -43,7 +51,10 @@
     ["bb.j19", "bb.Z19", { "color": "#161616" }], // reg.GND to GND rail
     ["bb.j25", "bb.Z25", { "color": "#161616" }], // led1.cathode to GND rail
     ["bb.a29", "bb.W28", { "color": "#d12b2b" }], // btn1.a to +9V rail
-    ["bb.j27", "r_load.b", { "color": "#e07b24" }], // btn1.b clear of r_load's +X end
-    ["r_load.a", "bb.Z2", { "color": "#161616" }], // left end of load resistor clear of r_load's -X end to GND
+    ["bb.j27", "r_g.b", { "color": "#e07b24" }], // btn1.b to r_g
+    ["r_g.a", "q1.gate", { "color": "#e07b24" }], // r_g to q1.gate
+    ["r_load.b", "q1.drain", { "color": "#2e6fd1" }], // load to q1.drain
+    ["q1.source", "bb.Z26", { "color": "#161616" }], // q1.source to GND rail
+    ["r_load.a", "bb.Y2", { "color": "#d12b2b" }], // left end of load resistor, clear of r_load's -X end, to the +9V rail
   ],
 }

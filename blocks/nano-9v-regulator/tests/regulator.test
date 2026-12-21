@@ -1,7 +1,7 @@
 # Idle: battery-9v (9.0 V EMF, 1.7 ohm 1 kHz impedance) feeds the Nano (~26 mA) and LM7805 +
 # green LED through 470 ohm (~17 mA), ~43 mA total (within Energizer 522's 50 mA characterized
 # continuous load), sagging ~0.07 V to ~8.93 V with no warnings.
-# With btn1 held, the 25 ohm load draws ~334 mA (~376 mA total), sagging the battery rail to
+# With btn1 held, q1 switches on the 25 ohm load, which draws ~334 mA (~376 mA total), sagging the battery rail to
 # ~8.36 V (0.57 V extra drop) while LM7805 holds 5.00 V and battery-9v warns that the load is
 # beyond the 50 mA continuous load Energizer 522 characterizes.
 open
