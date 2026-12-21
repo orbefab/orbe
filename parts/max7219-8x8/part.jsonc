@@ -96,6 +96,14 @@
       "why": "On an ATmega328P's hardware SPI a chain takes bytes as records where edges read the same; a byte in mode 1 or 2, or under a pin-change interrupt, keeps edges."
     },
     {
+      "what": "bit-banged clocks into a chain",
+      "why": "On an ATmega328P a chain whose CLK and DIN a sketch toggles, as LedControl does, takes the bits as records where edges read the same."
+    },
+    {
+      "what": "CLK changed mid-bit",
+      "why": "On a bit-banged bus that runs as records, pinMode or analogWrite on the CLK pin while it is mid-bit stops the run; return it to its idle level first."
+    },
+    {
       "what": "LOAD moved while a byte shifts",
       "why": "On a bus that runs as records, LOAD moved while an SPI byte shifts stops the run, since the chain would latch part of the byte; wait for SPIF first."
     },

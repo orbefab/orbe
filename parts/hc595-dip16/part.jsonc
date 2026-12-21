@@ -56,6 +56,8 @@
     { "what": "supply ceiling", "why": "A real 74HC595 can fail above its 6 V supply limit, and the simulated one has no upper supply limit, so a high supply does not warn." },
     { "what": "thresholds at 2 V", "why": "A real 74HC595's input thresholds shift at a low supply, and the simulated one keeps its 5 V thresholds as fractions of the supply." },
     { "what": "output curve", "why": "A real 74HC595 output saturates at high current, and the simulated output stays a fixed resistance, so a shorted pin reads more current than a real one." },
+    { "what": "shiftOut from an ATmega328P", "why": "One register with nothing on QHp takes the bits an ATmega328P sketch shifts out on two pins as records where edges read the same; a chain keeps edges." },
+    { "what": "SRCLK changed mid-bit", "why": "On a bit-banged bus that runs as records, pinMode or analogWrite on the SRCLK pin while it is mid-bit stops the run; return it to its idle level first." },
     { "what": "timing spread", "why": "A real 74HC595's delays move with supply and load and it needs setup and hold times, and the simulated one uses fixed typical delays and checks no timing." }
   ]
 }
