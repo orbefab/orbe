@@ -8,8 +8,9 @@ fail-fast = false
 retries = 0
 slow-timeout = { period = "60s", terminate-after = 5 }
 
+# The slowest tests of a run, each over about 40 s on four cores, start before the rest.
 [[profile.ci.overrides]]
-filter = 'test(printed_add_hints_leave_a_check_that_is_clean_or_only_newer) or test(bytes_put_in_a_half_deleted_staging_folder_are_never_deleted) or test(a_kill_in_the_add_then_a_kill_in_recovery_keeps_every_edit) or test(a_failure_at_any_point_rolls_every_move_back) or test(every_hinted_path_moves_its_entry_in_sh_and_bash_from_where_the_user_ran) or test(serial_contains_searches_everything_since_open)'
+filter = 'test(every_part_card_breadboard_line_seats_as_printed) or test(a_block_installs_into_an_empty_folder_and_checks_there) or test(two_builds_write_the_same_bytes) or test(build_writes_a_registry_and_reports_its_files_and_gaps) or test(every_record_and_the_index_validate_against_the_schemas) or test(_reads_and_runs_the_same_from_) or test(each_block_passes::devkitc_wifi_ntp_clock) or test(each_block_passes::nano_dc_motor_mosfet) or test(each_block_passes::devkitc_wifi_bmp280_poster) or test(a_resubscribe_after_a_drop_gets_the_retained_payload_not_the_last_one) or test(the_stock_https_handshakes_run_the_same_however_the_run_splits) or test(the_netlist_serves_http_https_and_mqtt_to_the_stock_sketches) or test(a_record_of_many_dependencies_is_read_in_time_or_refused_at_once) or test(serial_contains_searches_everything_since_open)'
 priority = 100
 
 [[profile.ci.overrides]]

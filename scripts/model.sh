@@ -12,6 +12,7 @@ usage: scripts/model.sh <id>...
 Build each part's model.py into parts/<id>/<id>.glb, then run the asset step on those parts.
 Rebuild only the parts you changed. The same bytes on every run are proven on Linux x86_64.
 --all builds every part that has model.py.
+The parts build side by side, as many at once as ORBE_MODEL_JOBS says, or one per CPU.
 
 Needs uv, Node 24, and the installed environments. This script does not install them.
 EOF
@@ -77,11 +78,40 @@ for id in "${ids[@]}"; do
 done
 
 raw=$(mktemp -d)
-trap 'rm -rf "$raw"' EXIT
+logs=$(mktemp -d)
+trap 'rm -rf "$raw" "$logs"' EXIT
+# Each model.py writes only into its own folder, so the parts build side by side. Each part's
+# output is printed whole, in the order of the ids, once its build ends.
+jobs=${ORBE_MODEL_JOBS:-$(nproc 2>/dev/null || echo 1)}
+if [[ ! "$jobs" =~ ^[1-9][0-9]*$ ]]; then
+  echo "scripts/model.sh: ORBE_MODEL_JOBS must be a whole number of 1 or more" >&2
+  exit 2
+fi
+build() {
+  mkdir -p "$raw/$1"
+  if UV_PYTHON_DOWNLOADS=never "$py" "parts/$1/model.py" "$raw/$1" >"$logs/$1" 2>&1; then
+    touch "$logs/$1.ok"
+  fi
+}
+running=0
 for id in "${ids[@]}"; do
-  mkdir -p "$raw/$id"
-  UV_PYTHON_DOWNLOADS=never "$py" "parts/$id/model.py" "$raw/$id"
+  if ((running >= jobs)); then
+    wait -n || true
+    running=$((running - 1))
+  fi
+  build "$id" &
+  running=$((running + 1))
 done
+wait
+failed=()
+for id in "${ids[@]}"; do
+  cat "$logs/$id"
+  [[ -e "$logs/$id.ok" ]] || failed+=("$id")
+done
+if [[ ${#failed[@]} -gt 0 ]]; then
+  echo "scripts/model.sh: model.py failed for: ${failed[*]}" >&2
+  exit 1
+fi
 
 node packages/asset-step/asset-step.mjs --raw "$raw" "${ids[@]}"
 echo "Run scripts/check.sh fast."

@@ -27,7 +27,11 @@
 # carries dist/wrangler-deploy.json, the pointer `vite preview` and wrangler follow. Before
 # either server starts, `scripts/site-deploy-pointer.sh` puts it back at
 # apps/site/.wrangler/deploy/config.json and checks its built config. Set ORBE to
-# the orbe binary when this machine has not built it. `--no-playwright` stops after the file checks.
+# the orbe binary when this machine has not built it. `--no-playwright` stops after the file checks,
+# and runs no browser check on the install-line build either. `--keep-install <dir>` copies the
+# install-line build, apps/site/dist as that build left it, to <dir>. `--install-site <dir>` takes
+# such a copy as the install-line build and does not build it, as CI does with the one its web
+# build kept.
 # The arguments can be in any order. With none of `--servers` or `--shard`, the check runs both
 # hosts, as `scripts/check.sh web` does. An unknown argument is an error.
 set -euo pipefail
@@ -38,6 +42,8 @@ servers=both
 shard=""
 no_build=0
 no_playwright=0
+keep_install=""
+install_site=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --renders)
@@ -81,6 +87,18 @@ while [[ $# -gt 0 ]]; do
       no_playwright=1
       shift
       ;;
+    --keep-install | --install-site)
+      if [[ $# -lt 2 || -z ${2:-} || ${2:-} == --* ]]; then
+        echo "check-site: $1 needs a directory" >&2
+        exit 2
+      fi
+      if [[ $1 == --keep-install ]]; then
+        keep_install=$2
+      else
+        install_site=$2
+      fi
+      shift 2
+      ;;
     *)
       echo "check-site: unknown argument $1" >&2
       exit 2
@@ -89,6 +107,10 @@ while [[ $# -gt 0 ]]; do
 done
 if [[ $saw_renders -eq 1 ]]; then
   export ORBE_RENDERS=$renders
+fi
+if [[ -n $install_site && ! -f $install_site/client/index.html ]]; then
+  echo "check-site: --install-site $install_site holds no site build" >&2
+  exit 2
 fi
 scripts/need-node-deps.sh scripts/check-site.sh
 # shellcheck source=scripts/check-lock.sh
@@ -140,16 +162,33 @@ if [[ $servers != wrangler ]]; then
     deploy_saved=$(mktemp -d)
     cp -a apps/site/dist/. "$deploy_saved/"
   fi
-  ORBE_SITE_INSTALL=1 scripts/site.sh >/dev/null
+  if [[ -n $install_site ]]; then
+    rm -rf apps/site/dist
+    mkdir -p apps/site/dist
+    cp -a "$install_site/." apps/site/dist/
+  else
+    ORBE_SITE_INSTALL=1 scripts/site.sh >/dev/null
+  fi
   scripts/site-install.sh
   ORBE_SITE_INSTALL=1 assembles
+  if [[ -n $keep_install ]]; then
+    rm -rf "$keep_install"
+    mkdir -p "$keep_install"
+    cp -a apps/site/dist/. "$keep_install/"
+  fi
 
-  export ORBE_E2E=site
-  export ORBE_SITE_INSTALL_E2E=1
-  export ORBE_SITE_SERVERS=vite
-  echo "check-site: install-on browser checks"
-  with_fresh_ports ORBE_SITE_VITE_PORT -- pnpm exec playwright test apps/site/e2e/install.spec.ts 7>&- 9>&-
-  unset ORBE_SITE_INSTALL_E2E ORBE_SITE_SERVERS
+  if [[ $no_playwright -eq 0 ]]; then
+    scripts/site-deploy-pointer.sh check-site
+    # install.spec.ts reads the registry this build serves.
+    registry=$(cd "$dist/r" && pwd)
+    export ORBE_E2E=site
+    export ORBE_SITE_INSTALL_E2E=1
+    export ORBE_SITE_SERVERS=vite
+    echo "check-site: install-on browser checks"
+    ORBE_REGISTRY="file://${registry}/{name}.json" \
+      with_fresh_ports ORBE_SITE_VITE_PORT -- pnpm exec playwright test apps/site/e2e/install.spec.ts 7>&- 9>&-
+    unset ORBE_SITE_INSTALL_E2E ORBE_SITE_SERVERS
+  fi
   restore_deploy
 fi
 

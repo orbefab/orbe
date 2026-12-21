@@ -93,7 +93,7 @@ It prints each page's requests and bytes, uncompressed and gzipped, and the time
 
 ## Deploy
 
-A push to `main` runs [`.github/workflows/site.yml`](../.github/workflows/site.yml) on GitHub's `ubuntu-24.04` runner. The workflow also runs when someone starts it by hand. The hand run has one input, `deploy`, which defaults to false. The `site` environment, limited to the `main` branch, holds the two secrets. That is what keeps them from other branches and from pull requests.
+A push to `main` runs [`.github/workflows/site.yml`](../.github/workflows/site.yml) on GitHub's `ubuntu-24.04` runner, unless it changes only files the build never reads, which the workflow's `paths-ignore` lists: the docs and contributor skills, `parts/`, `blocks/`, `skills/`, `apps/orbe/`, `apps/viewer/`, `packages/cad/` and the other workflows. The workflow also runs when someone starts it by hand. The hand run has one input, `deploy`, which defaults to false. The `site` environment, limited to the `main` branch, holds the two secrets. That is what keeps them from other branches and from pull requests.
 
 The push starts the workflow only when the repository variable `SITE_DEPLOY` is `1`. Until then the push skips every job and spends nothing. A hand run always builds and checks, and deploys only on `main`, when `SITE_DEPLOY` is `1` and `deploy` is true. Deploy runs on `main` share one concurrency group, and a build that does not deploy does not. A newer pending deploy replaces an older pending one, so the latest commit wins. A deploy that has started is left to finish.
 

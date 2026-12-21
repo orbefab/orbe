@@ -326,8 +326,8 @@ fn a_scene_that_does_not_read_is_an_error() {
 
 #[test]
 fn every_block_has_a_sheet() {
-    for block in common::block_ids() {
-        let data = data(&block, &[]);
+    common::in_parallel(&common::block_ids(), |block| {
+        let data = data(block, &[]);
         let placed: Vec<&str> = data["wiring"]["placed"]
             .as_array()
             .unwrap()
@@ -348,7 +348,7 @@ fn every_block_has_a_sheet() {
                 "{block} names no supply"
             );
         }
-    }
+    });
     let run = orbe(&["sheet", &scene("knob-dial"), "--only", "power"]);
     assert!(
         run.stdout.contains("each board's supply is inside it"),

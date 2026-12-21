@@ -74,8 +74,20 @@ stop() {
   touch "$work/stop.$1"
   wait_for "$work/end.$1" || fail "$1 did not end"
 }
+# waiting NAME [TEXT]: NAME has not started. With TEXT, once NAME printed it, which a job
+# prints as it starts to wait, and a moment after. Without, after a second and a half, longer
+# than the second a waiting job sleeps between tries.
 waiting() {
-  sleep 1.5
+  if [[ $# -gt 1 ]]; then
+    local _
+    for _ in $(seq 200); do
+      grep -q -- "$2" "$work/err.$1" 2>/dev/null && break
+      sleep 0.05
+    done
+    sleep 0.3
+  else
+    sleep 1.5
+  fi
   [[ ! -e $work/start.$1 ]] || fail "$1 started, but it should wait"
 }
 said() { grep -q -- "$2" "$work/err.$1" || fail "$1 did not print '$2': $(cat "$work/err.$1")"; }
@@ -94,7 +106,7 @@ start b2
 started b1
 started b2
 start b3
-waiting b3
+waiting b3 "build: waiting for a free build slot"
 said b3 "build: waiting for a free build slot"
 said b3 "build slot 1"
 said b3 "build slot 2"
@@ -153,12 +165,12 @@ started b3
 
 # A quiet job waits for the running jobs and keeps new ones of every class out.
 start q1 --quiet
-waiting q1
+waiting q1 "quiet: no new job starts now"
 said q1 "quiet: no new job starts now"
 start b4
 start l3 --light
-waiting b4
-waiting l3
+waiting b4 "build: waiting for a quiet job"
+waiting l3 "light: waiting for a quiet job"
 said b4 "build: waiting for a quiet job"
 said l3 "light: waiting for a quiet job"
 stop b2
@@ -201,7 +213,7 @@ stop b6
 start_old o1
 started o1
 start q2 --quiet
-waiting q2
+waiting q2 "o1 (old script)"
 said q2 "o1 (old script)"
 stop o1
 started q2
@@ -215,9 +227,10 @@ start_old o2
 waiting o2
 start l5 --light
 start b7
-waiting l5
-waiting b7
+waiting l5 "letting a script from before the job classes"
+waiting b7 "letting a script from before the job classes"
 said l5 "letting a script from before the job classes"
+said b7 "letting a script from before the job classes"
 stop l4
 started o2
 waiting l5

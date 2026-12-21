@@ -10,6 +10,8 @@
 # table to the slowest ruler, raises a floor to 0.9 of the highest table, and takes the card speed
 # from the slowest runner's CPU, one of whose tables must time every Block with a floor. It times a stand-in
 # orbe whose steps sleep, in a small folder of two Blocks, and the same stand-in as the ruler.
+# The first case times until the timed parts add up to 1 s, as a real check does. The others
+# need only the quickest of 3 times, so TIMED_NS lowers that total to keep the test short.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -104,6 +106,7 @@ cell() { awk -F'\t' -v id="$1" -v n="$2" '$1 == id { print $n }' "$work/table"; 
 # times slower than the ruler, so its scaled speed is far below.
 floors="# floors\nruler $version 100\na 50 50\nb 50 50\n"
 
+unset TIMED_NS
 [[ $(timing "$floors" '' '') == 0 ]] || fail "two fast Blocks failed: $(cat "$work/log")"
 [[ $(row a) == "1 passed ok" && $(row b) == "1 passed ok" ]] || fail "a fast Block ran again: $(cat "$work/table")"
 grep -q '^# cpu ' "$work/table" || fail "the table does not name the CPU"
@@ -115,6 +118,7 @@ grep -q 'below real time' "$work/log" && fail "a Block faster than real time was
 (($(grep -cx a "$work/opened") <= 30)) || fail "a fast Block was timed more than 30 times"
 { grep -q 'nano-button-led' "$work/opened" && grep -q 'devkitc-button-led' "$work/opened"; } ||
   fail "the ruler did not play its two Blocks: $(sort -u "$work/opened")"
+export TIMED_NS=200000000
 
 [[ $(timing "$floors" '' '' '' '' 'b 2 0.5\n') == 0 ]] || fail "a stall in one time failed: $(cat "$work/log")"
 [[ $(row b) == "1 passed ok" ]] || fail "a stall in one time ran again: $(row b)"
