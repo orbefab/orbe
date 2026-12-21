@@ -81,6 +81,15 @@ When it drew new pictures, look at a few, commit `apps/site/pictures`, open the 
 scripts/bump-version.sh X.Y.Z
 ```
 
+Once it merges, run the Release workflow as a dry run of main and wait for it to pass. Download its `pictures` artifact and open a sample of the Block and part pictures, with each part and Block changed since the last release. No check judges how a picture looks, so a wrong one ships with the tag unless you see it. Fix it on main before the tag.
+
+```sh
+gh workflow run release.yml --ref main
+gh run list --workflow release.yml --branch main --limit 1
+gh run download RUN_ID --name pictures --dir .scratch/dry-run-pictures
+tar -xzf .scratch/dry-run-pictures/pictures.tar.gz -C .scratch/dry-run-pictures
+```
+
 ## Tag
 
 7. Tag the current `origin/main` and push the tag, then wait until the Release workflow passes. It builds Linux x86_64, Linux arm64 and macOS arm64, installs each archive on its own runner and runs every Block's tests with it, builds `catalog.tar.gz`, the tag's parts and Blocks published onto the catalog of the newest published release, then puts the archives and the catalog in a draft. It does not publish.
