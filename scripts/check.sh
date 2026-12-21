@@ -3,22 +3,25 @@
 # and what it needs. The header of .github/workflows/ci.yml says what CI runs, and when.
 # `lint` runs shellcheck on every shell script git tracks or would add, `scripts/main-baseline.test.sh`,
 # `scripts/check-lock.test.sh`, `scripts/site-assemble.test.sh`, `scripts/next-version.test.sh`,
-# `scripts/release-checks.test.sh`, `scripts/block-timing.test.sh`, `scripts/site-wrangler.sh check`,
+# `scripts/release-checks.test.sh`, `scripts/block-timing.test.sh`, `scripts/ci-scope.test.sh`,
+# `scripts/site-wrangler.sh check`,
 # `scripts/check-toolchains.sh`,
 # ruff and vulture on every such Python file, knip, `scripts/core-deps.sh`, cargo-machete,
-# rustfmt, clippy, clippy again with the preview gate open (`--features orbe/preview`), a check
-# that no Cargo.toml turns that gate on, and clippy on orbe-model, orbe-scene, orbe-session and
-# orbe-wasm for wasm32.
+# rustfmt, clippy, clippy again with the preview gate open (`--features orbe/preview`) and
+# orbe-engine's `runner` on, a check that no Cargo.toml turns that gate on, and clippy on
+# orbe-model, orbe-scene, orbe-session and orbe-wasm for wasm32. `lint --no-rust` runs only the
+# steps before scripts/core-deps.sh: shellcheck, the main-baseline, check-lock, site-assemble,
+# next-version, release-checks, block-timing and ci-scope tests, the wrangler lock check, the toolchain
+# check, ruff, vulture and knip.
 # `fast` runs `lint`, then `rust`, except when `scripts/ci-scope.sh --worktree origin/main`
-# prints `engine=false` (including uncommitted and untracked edits), in which case it skips
-# Rust lint and tests and runs shellcheck, the main-baseline, check-lock, site-assemble,
-# next-version, release-checks and block-timing tests,
-# the wrangler lock check, the toolchain check, ruff, vulture and knip only.
+# prints `rust=false` (including uncommitted and untracked edits), in which case it runs only
+# what `lint --no-rust` runs.
 # `ORBE_CHECK_ALL=1` forces everything.
 # `rust` is the Rust tests through cargo-nextest, except the engine tests marked `full tier`, then
 # the tests of orbe-scene, orbe-registry and `apps/orbe/tests/preview.rs` with the preview gate open.
 # `orbe-avr` and `orbe-microchip` are in that workspace run. Pass `--partition <spec>` (such as
-# `hash:1/2`) after `rust` to run one nextest shard.
+# `hash:1/2`) after `rust` to run one nextest shard of each run, and `--pass 1` or `--pass 2`
+# to run only the workspace run or only the run with the preview gate open.
 # `full` first fetches the capture orbe-net's WPA2-PSK replay test reads, which skips without it.
 # `viewer` runs `check-viewer.sh`, `check-viewer-e2e.sh`, `check-block.sh` and `check-headed.sh`.
 # `web` runs `viewer`, then `site-port.test.sh`, `check-site.sh` and `check-engines.sh`,
@@ -50,7 +53,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 usage() {
-  echo "usage: scripts/check.sh lint|fast|rust [--partition <spec>]|full|web|viewer|engine-circuits|engine-wasm" >&2
+  echo "usage: scripts/check.sh lint [--no-rust]|fast|rust [--pass 1|2] [--partition <spec>]|full|web|viewer|engine-circuits|engine-wasm" >&2
   exit 2
 }
 
@@ -86,6 +89,7 @@ lint_tracked() {
   scripts/next-version.test.sh
   scripts/release-checks.test.sh
   scripts/block-timing.test.sh
+  scripts/ci-scope.test.sh
   scripts/site-wrangler.sh check
   scripts/check-toolchains.sh
   # A download cut short through `curl | sh` must run nothing, so the installer does all its
@@ -152,28 +156,36 @@ lint() {
   cargo machete --skip-target-dir
   cargo fmt --all --check
   cargo clippy --workspace --all-targets --locked -- -D warnings
-  cargo clippy --workspace --all-targets --locked --features orbe/preview -- -D warnings
+  # The second run also turns on orbe-engine's runner, which builds orbe-run.
+  cargo clippy --workspace --all-targets --locked --features orbe/preview,orbe-engine/runner -- -D warnings
   # Only `--features` opens the preview gate, so no manifest may turn it on but a crate's own
   # `preview` feature, which passes it on.
   if git grep -nE '"([a-z-]+/)?preview"' -- '*Cargo.toml' | grep -vE '^[^:]+:[0-9]+:preview = \['; then
     echo "scripts/check.sh: the Cargo.toml line above turns on the preview gate. Only --features may." >&2
     exit 1
   fi
-  cargo clippy -p orbe-engine --all-targets --locked --features runner -- -D warnings
   cargo clippy -p orbe-model -p orbe-scene -p orbe-session -p orbe-wasm \
     --target wasm32-unknown-unknown --locked -- -D warnings
 }
 
+# `rust [pass] [nextest args]`: pass 1 is the workspace run, pass 2 the run with the preview
+# gate open, and `both` runs one, then the other.
 rust() {
+  local pass=$1
+  shift
   blobs=$(packages/engine/scripts/blobs.sh)
-  rust_tests --workspace "$@"
-  # Again with the preview gate open: the crates whose reading it changes, and the end-to-end
-  # run of each feature it opens.
-  rust_tests -p orbe-scene -p orbe-registry -p orbe --features orbe/preview \
-    -E 'package(orbe-scene) | package(orbe-registry) | binary_id(orbe::preview)' "$@"
+  if [[ $pass != 2 ]]; then
+    rust_tests --workspace "$@"
+  fi
+  if [[ $pass != 1 ]]; then
+    # Again with the preview gate open: the crates whose reading it changes, and the end-to-end
+    # run of each feature it opens.
+    rust_tests -p orbe-scene -p orbe-registry -p orbe --features orbe/preview \
+      -E 'package(orbe-scene) | package(orbe-registry) | binary_id(orbe::preview)' "$@"
+  fi
 }
 
-engine_changed() {
+rust_changed() {
   local out
   if [[ -n ${ORBE_CHECK_ALL:-} && ${ORBE_CHECK_ALL} != 0 ]]; then
     return 0
@@ -181,18 +193,18 @@ engine_changed() {
   if ! out=$(scripts/ci-scope.sh --worktree origin/main 2>/dev/null); then
     return 0
   fi
-  ! printf '%s\n' "$out" | grep -qx 'engine=false'
+  ! printf '%s\n' "$out" | grep -qx 'rust=false'
 }
 
 fast_all() {
   need_nextest
   lint
-  rust
+  rust both
 }
 
 fast() {
-  if ! engine_changed; then
-    echo "scripts/check.sh: fast skipped Rust lint and tests (no engine paths changed since origin/main; set ORBE_CHECK_ALL=1 to run all)"
+  if ! rust_changed; then
+    echo "scripts/check.sh: fast skipped Rust lint and tests (no change since origin/main reaches them; set ORBE_CHECK_ALL=1 to run all)"
     lint_tracked
     return 0
   fi
@@ -210,34 +222,71 @@ engine_wasm() {
   scripts/check-wasm.sh "$@"
 }
 
+# One circuit check: release orbe-run runs the example, and its checker reads the run.
 run_check() {
   local circuit=$1 checker=$2 run
   shift 2
-  run="${CARGO_TARGET_DIR:-target}/$circuit-check"
+  run="$target/$circuit-check"
   rm -rf "$run"
-  cargo run -q -p orbe-engine --features runner --bin orbe-run --locked -- \
-    run "packages/engine/tests/circuits/$circuit/netlist.json" --out "$run" --blobs "$blobs" >/dev/null
-  uv run "packages/engine/scripts/$checker" "$@" --check "$run"
+  # Each step returns on failure, since errexit is off in a function that runs in a list.
+  "$target/release/orbe-run" run "packages/engine/tests/circuits/$circuit/netlist.json" \
+    --out "$run" --blobs "$blobs" >/dev/null || return 1
+  uv run "packages/engine/scripts/$checker" "$@" --check "$run" || return 1
   rm -rf "$run"
 }
 
+# The circuit checks run side by side, one per CPU. Each prints its output whole, in the
+# order below, and any failure fails the step once all have ended.
+run_checks() {
+  local logs jobs running=0 i failed=0
+  local -a checks=(
+    "st77916-replay render_st77916.py packages/engine/tests/circuits/st77916-replay/events.json"
+    "st7789-adafruit render_tft.py packages/engine/tests/circuits/st7789-adafruit/netlist.json"
+    "st7789-tft-espi render_tft.py packages/engine/tests/circuits/st7789-tft-espi/netlist.json"
+    "st7789-faults render_tft.py packages/engine/tests/circuits/st7789-faults/netlist.json"
+    "esp32s3-blink esp32s3_blink.py"
+    "esp32s3-pattern render_st77916.py --pattern packages/engine/tests/firmware/esp32s3/pattern.json"
+  )
+  for i in hello screen encoder touch dualcore echo ring uart pulls adc timers psram; do
+    checks+=("esp32s3-$i esp32s3_$i.py")
+  done
+  logs=$(mktemp -d "${TMPDIR:-/tmp}/run-checks.XXXXXX")
+  jobs=$(nproc 2>/dev/null || echo 1)
+  for i in "${!checks[@]}"; do
+    if ((running >= jobs)); then
+      wait -n || true
+      running=$((running - 1))
+    fi
+    # The words of each line are the arguments.
+    # shellcheck disable=SC2086
+    (run_check ${checks[$i]} >"$logs/$i" 2>&1 && touch "$logs/$i.ok") &
+    running=$((running + 1))
+  done
+  wait
+  for i in "${!checks[@]}"; do
+    cat "$logs/$i"
+    if [[ ! -e $logs/$i.ok ]]; then
+      echo "scripts/check.sh: the circuit check failed: ${checks[$i]}" >&2
+      failed=1
+    fi
+  done
+  rm -rf "$logs"
+  return "$failed"
+}
+
 engine_python() {
-  local name knob_dir
+  local knob_dir target
+  target=$(cargo metadata --format-version 1 --no-deps |
+    sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
+  # The release orbe-run that ngspice_refs.py and the circuit checks run.
+  cargo build -q --release --locked -p orbe-engine --features runner --bin orbe-run
   uv run --project packages/engine/scripts --frozen pytest --rootdir=packages/engine/scripts packages/engine/scripts/tests
   uv run packages/engine/scripts/st77916_example.py --check
   uv run packages/engine/scripts/tft_example.py --check
   uv run packages/engine/scripts/pattern_header.py --check
   uv run packages/engine/scripts/catalog_sweep.py --check
   uv run packages/engine/scripts/ngspice_refs.py --check
-  run_check st77916-replay render_st77916.py packages/engine/tests/circuits/st77916-replay/events.json
-  run_check st7789-adafruit render_tft.py packages/engine/tests/circuits/st7789-adafruit/netlist.json
-  run_check st7789-tft-espi render_tft.py packages/engine/tests/circuits/st7789-tft-espi/netlist.json
-  run_check st7789-faults render_tft.py packages/engine/tests/circuits/st7789-faults/netlist.json
-  run_check esp32s3-blink esp32s3_blink.py
-  run_check esp32s3-pattern render_st77916.py --pattern packages/engine/tests/firmware/esp32s3/pattern.json
-  for name in hello screen encoder touch dualcore echo ring uart pulls adc timers psram; do
-    run_check "esp32s3-$name" "esp32s3_$name.py"
-  done
+  run_checks
   knob_dir=$(mktemp -d "${TMPDIR:-/tmp}/knob-script.XXXXXX")
   (
     trap 'rm -rf "$knob_dir"' EXIT
@@ -281,13 +330,30 @@ web() {
 cmd=$1
 shift
 partition=""
+pass=both
+lint_rust=1
 case "$cmd" in
-  lint | fast | full | web | viewer | engine-circuits | engine-wasm)
+  fast | full | web | viewer | engine-circuits | engine-wasm)
     [[ $# -eq 0 ]] || usage
+    ;;
+  lint)
+    case $# in
+      0) ;;
+      1)
+        [[ $1 == --no-rust ]] || usage
+        lint_rust=0
+        ;;
+      *) usage ;;
+    esac
     ;;
   rust)
     while [[ $# -gt 0 ]]; do
       case "$1" in
+        --pass)
+          [[ ${2:-} == 1 || ${2:-} == 2 ]] || usage
+          pass=$2
+          shift 2
+          ;;
         --partition)
           if [[ $# -lt 2 || ! ${2:-} =~ ^(count|hash):[1-9][0-9]*/[1-9][0-9]*$ ]]; then
             echo "scripts/check.sh: --partition needs count:N/M or hash:N/M, such as hash:1/2" >&2
@@ -313,19 +379,29 @@ esac
 # shellcheck source=scripts/check-lock.sh
 source scripts/check-lock.sh
 take_lock() {
-  check_lock "scripts/check.sh" "scripts/check.sh $cmd${partition:+ --partition $partition}" build
+  local label="scripts/check.sh $cmd"
+  [[ $pass == both ]] || label+=" --pass $pass"
+  [[ -z $partition ]] || label+=" --partition $partition"
+  [[ $lint_rust -eq 1 ]] || label+=" --no-rust"
+  check_lock "scripts/check.sh" "$label" build
 }
 take_lock
 
 case "$cmd" in
-  lint) lint ;;
+  lint)
+    if [[ $lint_rust -eq 1 ]]; then
+      lint
+    else
+      lint_tracked
+    fi
+    ;;
   fast) fast ;;
   rust)
     need_nextest
     if [[ -n $partition ]]; then
-      rust --partition "$partition"
+      rust "$pass" --partition "$partition"
     else
-      rust
+      rust "$pass"
     fi
     ;;
   full) full ;;
