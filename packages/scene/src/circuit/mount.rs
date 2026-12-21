@@ -981,15 +981,21 @@ mod tests {
 
     /// A scene that places the test case by its path, `./case`, with `part` as its part file.
     fn case_files(part: &str) -> Files {
+        Files::memory(case_map(part))
+    }
+
+    /// The files of [`case_files`], by path.
+    fn case_map(part: &str) -> BTreeMap<&'static str, Vec<u8>> {
         let scene = r#"{ "format": 4, "parts": { "case": { "type": "./case" } }, "layout": { "case": { "at": [0, 0, 0] } } }"#;
-        Files::memory(BTreeMap::from([
+        BTreeMap::from([
             ("proj/scene.jsonc", scene.as_bytes().to_vec()),
             ("proj/case/part.jsonc", part.as_bytes().to_vec()),
             ("proj/case/test-case.glb", CASE_GLB.to_vec()),
-        ]))
+        ])
     }
 
-    /// The case's body box in the scene, its part data in the view, and each layout finding.
+    /// The case's body box in the scene, its part data in the view, and each finding, which may
+    /// only be about the layout.
     fn case_read(
         files: &Files,
     ) -> (
@@ -1017,7 +1023,9 @@ mod tests {
                 .expect("the view has the case");
             (super::super::footprint::Aabb::union_all(&boxes), data)
         };
-        (body, data, out.messages_since(0, Code::Layout))
+        let layout = out.messages_since(0, Code::Layout);
+        assert_eq!(out.len(), layout.len(), "every finding is about the layout");
+        (body, data, layout)
     }
 
     #[test]
@@ -1038,12 +1046,28 @@ mod tests {
         assert_eq!(data.fit, Some("mesh"));
     }
 
+    /// A part read by path takes the model beside it whether or not it writes mechanics, and one
+    /// with no model or anchors file, or a model alone, loads with no finding.
     #[test]
-    fn a_part_named_by_path_with_no_mounts_keepouts_or_fit_reads_no_model() {
+    fn a_part_named_by_path_with_no_mounts_keepouts_or_fit_reads_its_model_when_it_has_one() {
         let older = CASE.replace(r#""fit": "mesh","#, "");
-        let (body, data, _) = case_read(&case_files(&older));
-        assert!(body.is_none());
-        assert_eq!(data.model, None);
-        assert_eq!(data.fit, None);
+        let anchors = br#"{ "anchors": [{ "lead": 1, "at": [0, 0, 0] }] }"#;
+        let read = |glb: bool, anchored: bool| {
+            let mut files = case_map(&older);
+            if !glb {
+                files.remove("proj/case/test-case.glb");
+            }
+            if anchored {
+                files.insert("proj/case/test-case.anchors.json", anchors.to_vec());
+            }
+            let (body, data, findings) = case_read(&Files::memory(files));
+            assert_eq!(findings, Vec::<String>::new(), "{glb} {anchored}");
+            assert_eq!(data.fit, None);
+            (body.is_some(), data.model, data.anchors.len())
+        };
+        let model = Some("/case/test-case.glb".to_string());
+        assert_eq!(read(true, true), (true, model.clone(), 1));
+        assert_eq!(read(true, false), (true, model, 0));
+        assert_eq!(read(false, false), (false, None, 0));
     }
 }
