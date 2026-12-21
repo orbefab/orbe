@@ -46,7 +46,7 @@
     "events": [],
     "bounce": null,
     "ratings": {
-      "current": { "value": 0.05, "unit": "A", "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet rates a steady resistive load and gives no pulse rating, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "ALPS Alpine RKJXV Series catalog, Update 2510", "at": "Product List, RKJXV122400R, Center push Ratings (max.): 50mA 12V DC", "basis": "max" } } },
+      "current": { "value": 0.05, "unit": "A", "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet rates a steady resistive load and gives no pulse rating, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "ALPS Alpine RKJXV Series catalog, Update 2510", "at": "Product List, RKJXV122400R, Center push Ratings (max.): 50mA 12V DC", "basis": "max" } } },
       "voltage": { "value": 12.0, "unit": "V", "source": { "datasheet": { "doc": "ALPS Alpine RKJXV Series catalog, Update 2510", "at": "Product List, RKJXV122400R, Center push Ratings (max.): 50mA 12V DC", "basis": "max" } } },
     },
   },

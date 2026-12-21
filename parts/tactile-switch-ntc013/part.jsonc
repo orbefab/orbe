@@ -45,7 +45,7 @@
     "events": [],
     "bounce": null,
     "ratings": {
-      "current": { "value": 0.05, "unit": "A", "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet rates a steady resistive load and gives no pulse rating, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "N&H Technology NTC013 series, drawing 20170417", "at": "Rating (max) DC16V 50mA", "basis": "max" } } },
+      "current": { "value": 0.05, "unit": "A", "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet rates a steady resistive load and gives no pulse rating, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "N&H Technology NTC013 series, drawing 20170417", "at": "Rating (max) DC16V 50mA", "basis": "max" } } },
       "voltage": { "value": 16.0, "unit": "V", "source": { "datasheet": { "doc": "N&H Technology NTC013 series, drawing 20170417", "at": "Rating (max) DC16V 50mA", "basis": "max" } } }
     }
   },

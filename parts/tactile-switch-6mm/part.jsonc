@@ -24,7 +24,7 @@
     "events": [],
     "bounce": null,
     "ratings": {
-      "current": { "value": 0.05, "unit": "A", "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet rates a steady resistive load and gives no pulse rating, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "Omron B3F", "at": "Ratings/Characteristics, rating (resistive load) 1 to 50 mA, 3 to 24 VDC", "basis": "max" } } },
+      "current": { "value": 0.05, "unit": "A", "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet rates a steady resistive load and gives no pulse rating, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "Omron B3F", "at": "Ratings/Characteristics, rating (resistive load) 1 to 50 mA, 3 to 24 VDC", "basis": "max" } } },
       "voltage": { "value": 24.0, "unit": "V", "source": { "datasheet": { "doc": "Omron B3F", "at": "Ratings/Characteristics, rating (resistive load) 1 to 50 mA, 3 to 24 VDC", "basis": "max" } } },
     },
   },
