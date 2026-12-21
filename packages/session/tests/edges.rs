@@ -163,6 +163,27 @@ fn a_wait_for_a_level_on_a_bus_that_runs_as_records_is_refused() {
     );
 }
 
+/// A wait that starts before the sketch starts its SPI hardware ends with `no_reading` where the
+/// bus goes to records, rather than running to its timeout on a line the records hold still.
+#[test]
+fn a_wait_on_a_bus_whose_spi_hardware_starts_during_it_is_refused_there() {
+    for (lead, wait) in [
+        ("", "step --until @nano.D13 high --timeout 200ms"),
+        ("step 10ms", "step --until @matrix.CLK high --timeout 2s"),
+    ] {
+        let (mut live, _) = open("nano-max7219-scroll", |text| text);
+        if !lead.is_empty() {
+            assert!(run(&mut live, lead).ok());
+        }
+        let reply = run(&mut live, wait);
+        let text = reply.text();
+        assert!(!reply.ok(), "{wait}: {text}");
+        assert!(text.contains("error[no_reading]"), "{wait}: {text}");
+        // The sketch calls `SPI.begin()` at about 66.6 ms, so the wait stops there.
+        assert!(text.contains("runs as records by t=66."), "{wait}: {text}");
+    }
+}
+
 /// A sketch that bit-bangs a bus the wiring could run as records, as LedControl does, moves its
 /// pins as ever: a wait for a level sees the edge, and a reading carries no records note.
 #[test]
