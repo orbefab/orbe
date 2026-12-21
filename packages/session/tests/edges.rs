@@ -142,7 +142,9 @@ fn an_i2c_line_too_slow_for_its_clock_warns_once() {
 fn a_reading_past_the_records_carries_its_note_and_open_counts_them() {
     let (mut live, opened) = open("nano-lcd-st7789", |text| text);
     assert!(
-        opened.contains("2 things not checked in this scene; `orbe sheet --only bench` lists them"),
+        opened.contains(
+            "2 things not checked in this scene once a bus runs as records; `orbe sheet --only bench` lists them"
+        ),
         "{opened}"
     );
     assert!(run(&mut live, "step 100ms").ok());
@@ -299,6 +301,29 @@ fn a_snapshot_and_a_failed_expect_carry_the_notes_of_their_readings() {
         "{}",
         failed.json()
     );
+}
+
+/// An I2C bus runs as records only once its I2C hardware drives the pins, so `open` counts it as
+/// a thing not checked once a bus runs as records, and a run whose firmware never starts the
+/// I2C hardware simplified nothing. One that does counts it.
+#[test]
+fn an_i2c_bus_counts_once_its_hardware_runs() {
+    let blink = std::fs::read(repo().join("blocks/nano-button-led/build/button.ino.hex")).unwrap();
+    let (mut live, opened) =
+        open_with("nano-oled", |text| text, &[("build/hello.ino.hex", &blink)]);
+    assert!(
+        opened.contains(
+            "1 thing not checked in this scene once a bus runs as records; `orbe sheet --only bench` lists them"
+        ),
+        "{opened}"
+    );
+    assert!(run(&mut live, "step 300ms").ok());
+    let seen = live.seen(&[]).unwrap();
+    assert!(seen.not_checked.is_empty(), "{:?}", seen.not_checked);
+    let (mut live, _) = open("nano-oled", |text| text);
+    assert!(run(&mut live, "step 300ms").ok());
+    let seen = live.seen(&[]).unwrap();
+    assert_eq!(seen.not_checked.len(), 1, "{:?}", seen.not_checked);
 }
 
 /// The list a run counts comes from the netlist alone, so the build sheet can give it before

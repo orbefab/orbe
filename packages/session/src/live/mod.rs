@@ -351,8 +351,10 @@ impl Live {
             near: open.near(),
             // An SPI bus runs as records only while its SPI hardware drives the pins, so a run
             // that never sent one, such as a sketch that bit-bangs the bus, simplified nothing.
-            // A bit-banged bus runs as records only once the firmware shifts bits out on it.
+            // A bit-banged bus runs as records only once the firmware shifts bits out on it, and
+            // an I2C bus only once its I2C hardware drives the pins.
             not_checked: (open.not_checked.iter())
+                .filter(|n| !n.i2c || open.engine.sent_i2c_records())
                 .filter(|n| !n.spi || open.engine.sent_spi_records())
                 .filter(|n| !n.bang || open.engine.sent_bang_records())
                 .map(|n| n.message.clone())
@@ -476,7 +478,14 @@ impl Live {
             nets: netlist.nets.len(),
             diagnostics: open.diagnostics(&read_probe(&open.engine, &open.refs).map_err(fail)?),
             made_up: netlist.made_up,
-            not_checked: open.not_checked.iter().map(|n| n.message.clone()).collect(),
+            not_checked: (open.not_checked.iter())
+                .filter(|n| !n.records())
+                .map(|n| n.message.clone())
+                .collect(),
+            once_records: (open.not_checked.iter())
+                .filter(|n| n.records())
+                .map(|n| n.message.clone())
+                .collect(),
         };
         self.open = Some(open);
         Ok(data)
@@ -2418,6 +2427,13 @@ struct NotChecked {
     /// A bit-banged bus that runs as records, or a load on one, which affects a reading only
     /// while its port drives its clock and data pins.
     bang: bool,
+}
+
+impl NotChecked {
+    /// Whether it applies only once a bus runs as records.
+    fn records(&self) -> bool {
+        self.i2c || self.spi || self.bang
+    }
 }
 
 fn scene_name(names: &BTreeMap<String, String>, r: &EngineRef) -> String {

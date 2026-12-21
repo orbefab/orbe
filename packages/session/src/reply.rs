@@ -249,6 +249,9 @@ pub enum Data {
         /// What the run simplifies, one sentence each, which `orbe sheet --only bench` lists
         /// after a test.
         not_checked: Vec<String>,
+        /// What the run simplifies only once a bus runs as records, which no run has done at
+        /// open, such as an I2C bus whose I2C hardware the firmware has yet to start.
+        once_records: Vec<String>,
     },
     /// The findings `orbe check` reports, for an `open` it refused.
     Invalid(Vec<Finding>),
@@ -2186,6 +2189,7 @@ impl Data {
                 diagnostics,
                 made_up,
                 not_checked,
+                once_records,
             } => {
                 let mut body = json!({
                     "scene": scene,
@@ -2209,6 +2213,9 @@ impl Data {
                 }
                 if !not_checked.is_empty() {
                     body["not_checked"] = json!(not_checked);
+                }
+                if !once_records.is_empty() {
+                    body["not_checked_once_records"] = json!(once_records);
                 }
                 body
             }
@@ -2372,6 +2379,7 @@ impl Data {
                 diagnostics,
                 made_up,
                 not_checked,
+                once_records,
             } => {
                 let _ = write!(
                     out,
@@ -2382,7 +2390,7 @@ impl Data {
                 if !made_up.is_empty() {
                     let _ = write!(out, "\n  {}", made_up_note(made_up));
                 }
-                if let Some(line) = not_checked_line(not_checked.len()) {
+                if let Some(line) = open_not_checked_line(not_checked.len(), once_records.len()) {
                     let _ = write!(out, "\n  {line}");
                 }
                 for line in grouped(&diagnostics.iter().collect::<Vec<_>>())
@@ -2774,6 +2782,29 @@ pub fn not_checked_line(count: usize) -> Option<String> {
     Some(format!(
         "{things} not checked in this scene; `orbe sheet --only bench` lists them"
     ))
+}
+
+/// The line `open` gives for what a run simplifies: `count` things whatever the run does, and
+/// `once_records` more once a bus runs as records, which no run has done at open. `None` when
+/// both are 0.
+fn open_not_checked_line(count: usize, once_records: usize) -> Option<String> {
+    let things = |n: usize| match n {
+        1 => "1 thing".to_string(),
+        n => format!("{n} things"),
+    };
+    let what = match (count, once_records) {
+        (0, 0) => return None,
+        (n, 0) => format!("{} not checked in this scene", things(n)),
+        (0, m) => format!(
+            "{} not checked in this scene once a bus runs as records",
+            things(m)
+        ),
+        (n, m) => format!(
+            "{} not checked in this scene, and {m} more once a bus runs as records",
+            things(n)
+        ),
+    };
+    Some(format!("{what}; `orbe sheet --only bench` lists them"))
 }
 
 /// The line `open` prints for the world quantities parts read that the scene leaves unset,
