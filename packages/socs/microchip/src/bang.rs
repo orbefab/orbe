@@ -24,9 +24,8 @@
 //! already holds, and the burst says so, so its targets shift nothing at that rise. A drive
 //! change on the clock itself lands at the same halt, so the host sees the clock go from the
 //! level it showed to the new drive. Where the core's clock moved since the last halt to a
-//! level the new drive does not keep, such as a fall the host never saw before a pull-up, that
-//! would hide a clock edge, so the host sees the clock at the core's level at that halt and the
-//! new drive one oscillator cycle later.
+//! level the new drive does not keep, such as a fall the host never saw before a pull-up, the
+//! host would hide a clock edge, so the chip refuses it.
 
 use std::collections::VecDeque;
 
@@ -42,6 +41,10 @@ struct Event {
     drive: PinDrive,
     /// The pins kept it from the host. Otherwise it is a drive change the host sees.
     captured: bool,
+    /// The CPU cycle of the report and the instruction the core sat at past it, which a refusal
+    /// of a drive change names.
+    cycle: u64,
+    pc: u16,
 }
 
 /// A drive change of a clock pin, gathered at the halt it lands at.
@@ -51,6 +54,8 @@ struct Changed {
     held: usize,
     /// The core's drive before it.
     was: PinDrive,
+    cycle: u64,
+    pc: u16,
 }
 
 /// A held pin.
@@ -81,8 +86,6 @@ struct Bus {
     gap: u64,
     /// The host shows the clock rising at the halt the burst ends at, a rise its bits hold.
     shown_rise: bool,
-    /// The data pin made a held move since the last record.
-    data_moved: bool,
     /// The oscillator cycle of the last held move of the clock, and of either pin.
     last_clock: Option<u64>,
     last: Option<u64>,
@@ -95,7 +98,6 @@ impl Bus {
         self.start = None;
         self.gap = u64::MAX;
         self.shown_rise = false;
-        self.data_moved = false;
         self.last_clock = None;
     }
 }
@@ -128,9 +130,6 @@ pub(crate) struct Bangs {
     ended: Vec<SpiBurst>,
     /// The drive changes of clock pins gathered since the last halt.
     changed: Vec<Changed>,
-    /// Indices in [`Bangs::pins`] of the clocks whose drive change the last halt put off to the
-    /// next cycle, as [`Bangs::halt`] says.
-    put_off: Vec<usize>,
 }
 
 clone_fields!(Bangs {
@@ -140,8 +139,7 @@ clone_fields!(Bangs {
     shares,
     changes,
     ended,
-    changed,
-    put_off
+    changed
 });
 
 fn level(drive: PinDrive) -> Option<bool> {
@@ -160,6 +158,13 @@ fn host_level(drive: PinDrive) -> Option<bool> {
         PinDrive::Low => Some(false),
         PinDrive::Off => None,
     }
+}
+
+/// A refused drive change of a clock: the CPU cycle of its report, and the instruction past it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct MidBit {
+    pub(crate) cycle: u64,
+    pub(crate) pc: u16,
 }
 
 impl Bangs {
@@ -194,7 +199,6 @@ impl Bangs {
             start: None,
             gap: u64::MAX,
             shown_rise: false,
-            data_moved: false,
             last_clock: None,
             last: None,
         });
@@ -234,15 +238,17 @@ impl Bangs {
     }
 
     /// Takes the core's report of `pin` at oscillator cycle `at` to `drive`, `gpio` when a port
-    /// store made it. A store moves the pin unseen only while its bus runs, as
-    /// [`Bangs::running`] says with the same `taken`, so the capture and what the host is told
-    /// runs as records agree.
+    /// store made it. `cycle` is the report's CPU cycle and `pc` the instruction the core sits
+    /// at past it, which a refusal of the change names. A store moves the pin unseen only while
+    /// its bus runs, as [`Bangs::running`] says with the same `taken`, so the capture and what
+    /// the host is told runs as records agree.
     pub(crate) fn collect(
         &mut self,
         at: u64,
         pin: u32,
         drive: PinDrive,
         gpio: bool,
+        (cycle, pc): (u64, u16),
         taken: impl Fn(u32) -> bool,
     ) -> Collected {
         let Some(held) = self.index(pin) else {
@@ -272,6 +278,8 @@ impl Bangs {
             held,
             drive,
             captured,
+            cycle,
+            pc,
         });
         if captured {
             Collected::Held
@@ -298,6 +306,8 @@ impl Bangs {
                         self.changed.push(Changed {
                             held: event.held,
                             was,
+                            cycle: event.cycle,
+                            pc: event.pc,
                         });
                     }
                     continue;
@@ -311,7 +321,6 @@ impl Bangs {
                     }
                     bus.start.get_or_insert(at);
                     bus.last = Some(at);
-                    bus.data_moved |= bus.data == event.held;
                     if bus.clock == event.held {
                         if let Some(last) = bus.last_clock {
                             bus.gap = bus.gap.min(at - last);
@@ -399,9 +408,8 @@ impl Bangs {
     /// changed there, from `before`, the drives the host saw, to `drives`, which it then shows
     /// each held pin at the level the core left it at in, as the module says. The burst of each
     /// bus with bits ends there, or where `wait` cycles of waiting ran out. A drive change of a
-    /// clock that would hide an edge from the host, since the core moved the clock unseen from
-    /// the level the host shows, lands a cycle later: the host sees the clock at the level the
-    /// core left it at here, then the new drive. This gives each such pin and its new drive.
+    /// clock that would hide an edge from the host is refused: it stays at its drive in
+    /// `before`, and this gives the report it came from.
     pub(crate) fn halt(
         &mut self,
         at: u64,
@@ -409,10 +417,9 @@ impl Bangs {
         wait: u64,
         before: &[PinDrive],
         drives: &mut [PinDrive],
-    ) -> Vec<(u32, PinDrive)> {
+    ) -> Option<MidBit> {
         let changed = std::mem::take(&mut self.changed);
-        let landing = std::mem::take(&mut self.put_off);
-        let mut later = Vec::new();
+        let mut refused = None;
         for change in &changed {
             let pin = self.pins[change.held].pin as usize;
             let core = host_level(change.was);
@@ -421,33 +428,28 @@ impl Bangs {
             // The host sees the clock go from the level it showed to the new drive's, and its
             // targets the core's. They differ where the core moved since the last halt: a rise
             // the burst holds is one the host may show too, and a level the new drive leaves
-            // where it was, or a rise the host would not show, is not. Then the host sees the
-            // core's level first, so the move shows, and a rise the new drive makes is an edge.
+            // where it was, or a rise the host would not show, is not.
             let apart = core.zip(seen).is_some_and(|(core, seen)| core != seen);
             if apart && (next.is_none() || (core == Some(false) && next == Some(true))) {
-                later.push((pin as u32, drives[pin]));
-                drives[pin] = change.was;
-                self.put_off.push(change.held);
+                drives[pin] = before[pin];
+                refused.get_or_insert(MidBit {
+                    cycle: change.cycle,
+                    pc: change.pc,
+                });
             }
         }
         for k in 0..self.buses.len() {
-            let clock = self.buses[k].clock;
-            let held = &self.pins[clock];
+            let held = &self.pins[self.buses[k].clock];
             let pin = held.pin as usize;
             let core = (changed.iter())
-                .find(|change| change.held == clock)
+                .find(|change| change.held == self.buses[k].clock)
                 .map_or(held.level, |change| change.was);
-            let shown = if self.put_off.contains(&clock) {
-                drives[pin]
-            } else if moved && level(drives[pin]).is_some() && level(held.level).is_some() {
+            let shown = if moved && level(drives[pin]).is_some() && level(held.level).is_some() {
                 held.level
             } else {
                 drives[pin]
             };
-            // A drive change put off to this halt shows a rise the core made with it, not one
-            // the burst holds.
-            self.buses[k].shown_rise = !landing.contains(&clock)
-                && host_level(before[pin]) == Some(false)
+            self.buses[k].shown_rise = host_level(before[pin]) == Some(false)
                 && host_level(shown) == Some(true)
                 && level(core) == Some(true);
         }
@@ -456,7 +458,7 @@ impl Bangs {
             self.show(drives);
             self.share_at(at, drives);
         }
-        later
+        refused
     }
 
     /// Ends the burst of each bus with bits at a halt at `at` where a drive changed, `moved`,
@@ -498,7 +500,6 @@ impl Bangs {
                 bang: Some([self.pins[bus.clock].pin, self.pins[bus.data].pin]),
                 gap: (bus.gap != u64::MAX).then_some(bus.gap),
                 shown_rise: bus.shown_rise,
-                data_moved: bus.data_moved,
             });
             bus.restart();
         }
@@ -507,12 +508,9 @@ impl Bangs {
     /// At a halt where a drive changed, shows each held pin that drives a level at the level the
     /// core left it at, in `drives`.
     fn show(&self, drives: &mut [PinDrive]) {
-        for (k, held) in self.pins.iter().enumerate() {
+        for held in &self.pins {
             let pin = held.pin as usize;
-            if !self.put_off.contains(&k)
-                && level(drives[pin]).is_some()
-                && level(held.level).is_some()
-            {
+            if level(drives[pin]).is_some() && level(held.level).is_some() {
                 drives[pin] = held.level;
             }
         }

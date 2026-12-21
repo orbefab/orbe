@@ -337,7 +337,6 @@ impl Bridge {
                 bang: burst.bang.map(|_| BangClock {
                     gap: burst.gap.map(|cycles| self.time(cycles)),
                     shown_rise: burst.shown_rise,
-                    data_moved: burst.data_moved,
                 }),
             },
         }

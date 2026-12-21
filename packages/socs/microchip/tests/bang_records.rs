@@ -5,7 +5,7 @@
 
 use crate::common::{cbi, ldi, out, sbi, spin, sts};
 
-use orbe_mcu::{BangClock, Mcu, Sent, SentKind, SpiPins};
+use orbe_mcu::{BangClock, Fault, Mcu, Sent, SentKind, Setting, SpiPins};
 use orbe_microchip::{Bootloader, Bridge, FuseBytes, Pad, Port, SPI_IDLE_MS, port_index};
 use orbe_model::{Cs, Drive, Lanes, Miso, Time};
 
@@ -448,100 +448,28 @@ fn a_clock_that_idles_high_after_it_became_an_output_is_released_at_its_idle_lev
     }
 }
 
-/// The bits a target on `bus` takes, in order: each record's, then the data pin's level at each
-/// rise of the clock the host sees, to high or to its pull-up, but a rise a record at the same
-/// stop says it holds. On a run with no records these are the bits its edges give.
-fn taken_bits(run: &Run, bus: Bus) -> Vec<bool> {
-    let [clock, data, _] = bus.pins().map(port_index);
-    let high = |drive: Drive| matches!(drive, Drive::High | Drive::PullUp);
-    let mut bits = Vec::new();
-    let mut last = Drive::Off;
-    for (at, drives) in &run.stops {
-        let mut skip = false;
-        for record in run.records.iter().filter(|r| r.end == *at) {
-            bits.extend(record_bits(record));
-            skip |= bang(record).shown_rise;
-        }
-        if !high(last) && high(drives[clock]) && !skip {
-            bits.push(high(drives[data]));
-        }
-        last = drives[clock];
-    }
-    bits
-}
-
-/// A clock that falls in the middle of a bit, unseen, and then becomes an input with no pull-up
-/// shows the host that fall where the drive changes, and the input one cycle later, so the host
-/// never shows a high the core left.
+/// A clock that falls in the middle of a bit and then becomes an input with no pull-up would
+/// leave the host showing the high it never saw fall, so the chip refuses it.
 #[test]
-fn a_clock_that_stops_being_an_output_mid_bit_shows_its_fall_first() {
+fn a_clock_that_stops_being_an_output_mid_bit_is_refused() {
     let mut words = Vec::new();
     B.setup(&mut words, true);
     words.extend([sbi(PORTB_IO, B.data), cbi(PORTB_IO, B.clock)]);
     words.extend([cbi(DDRB_IO, B.clock), spin()]);
     let (held, bridge) = run(armed(&words), 1_000, 1_000);
-    assert!(bridge.fault().is_none(), "{:?}", bridge.fault());
     assert!(held.records.is_empty(), "{:?}", held.records);
-    let clock = B.pad(B.clock);
-    let low = when(&held, clock, Drive::Low);
-    assert_eq!(
-        when(&held, clock, Drive::Off).as_ps(),
-        low.as_ps() + CYCLE_PS
+    let (_, fault) = bridge.fault().expect("the clock refuses");
+    assert!(
+        matches!(
+            fault,
+            Fault::UnsupportedSetting {
+                peripheral: "GPIO",
+                setting: Setting::Register("bang_clock_mid_bit"),
+                ..
+            }
+        ),
+        "{fault:?}"
     );
-    for step in [1, 2, 3, 7] {
-        assert_eq!(run(armed(&words), 1_000, step).0, held, "step {step}");
-    }
-}
-
-/// A clock run open-drain style on every other bit, a release to its pull-up for the rise, then
-/// an output that starts high and a store that pulls it low, gives the bits its edges give. A
-/// release that comes after a fall the host has not seen shows that fall first.
-#[test]
-fn an_open_drain_clock_takes_the_bits_its_edges_take() {
-    let byte: u8 = 0xA5;
-    let mut words = Vec::new();
-    B.setup(&mut words, false);
-    words.push(cbi(PORTB_IO, B.latch));
-    for k in 0..8 {
-        let bit = byte >> (7 - k) & 1 == 1;
-        words.push(if bit {
-            sbi(PORTB_IO, B.data)
-        } else {
-            cbi(PORTB_IO, B.data)
-        });
-        if k % 2 == 1 {
-            // `pinMode(clock, INPUT_PULLUP)`, `pinMode(clock, OUTPUT)`, `digitalWrite(LOW)`.
-            words.extend([cbi(DDRB_IO, B.clock), sbi(PORTB_IO, B.clock)]);
-            words.extend([sbi(DDRB_IO, B.clock), cbi(PORTB_IO, B.clock)]);
-        } else {
-            words.extend([sbi(PORTB_IO, B.clock), cbi(PORTB_IO, B.clock)]);
-        }
-    }
-    words.extend([sbi(PORTB_IO, B.latch), spin()]);
-    let (held, bridge) = run(armed(&words), 1_000, 1_000);
-    assert!(bridge.fault().is_none(), "{:?}", bridge.fault());
-    assert!(!held.records.is_empty());
-    let (edges, _) = run(self::bridge(&words), 1_000, 1_000);
-    let bits: Vec<bool> = (0..8).map(|k| byte >> (7 - k) & 1 == 1).collect();
-    assert_eq!(taken_bits(&edges, B), bits);
-    assert_eq!(taken_bits(&held, B), bits);
-    assert_eq!(other_pins(&held, &[B]), other_pins(&edges, &[B]));
-    for step in [1, 2, 3, 7, 61] {
-        assert_eq!(run(armed(&words), 1_000, step).0, held, "step {step}");
-    }
-}
-
-/// A record says whether its data pin moved: one whose bits all sit at the level the data pin
-/// held moves nothing on its edges.
-#[test]
-fn a_record_says_whether_its_data_pin_moved() {
-    for (byte, moved) in [(0x00, false), (0x01, true), (0x80, true)] {
-        let (held, _) = run(armed(&latched(&[byte], false, false)), 1_000, 1_000);
-        let [record] = &held.records[..] else {
-            panic!("one record: {:?}", held.records);
-        };
-        assert_eq!(bang(record).data_moved, moved, "{byte:#04x}");
-    }
 }
 
 /// A data pin a timer drives, as `analogWrite` leaves it, keeps its bus on its edges: the clock's
