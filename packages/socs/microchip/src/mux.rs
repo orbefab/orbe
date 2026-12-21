@@ -771,7 +771,7 @@ impl PinMux {
     }
 
     fn origin_of(&self, port: Port, bit: u8) -> crate::PinOrigin {
-        let mut spi = false;
+        let (mut spi, mut timer) = (false, false);
         for drive in self.ports[port.index()].over[usize::from(bit)]
             .iter()
             .flatten()
@@ -781,11 +781,13 @@ impl PinMux {
                     return crate::PinOrigin::Usart;
                 }
                 DriveSource::Spi { .. } => spi = true,
-                DriveSource::Compare { .. } => {}
+                DriveSource::Compare { .. } => timer = true,
             }
         }
         if spi {
             crate::PinOrigin::Spi
+        } else if timer {
+            crate::PinOrigin::Timer
         } else {
             crate::PinOrigin::Gpio
         }

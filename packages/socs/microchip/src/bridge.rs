@@ -7,7 +7,7 @@
 use orbe_mcu::{
     Fault, Frame, I2cPhase, Mcu, Note, Pc, Phase, Sent, SentKind, Setting, SpiPins, Unsupported,
 };
-use orbe_model::{Cs, Drive, Lanes, Miso, Quantity, Readings, Spi, Stop, Time};
+use orbe_model::{Cs, Drive, Lanes, Miso, Quantity, Readings, Spi, SpiPhase, Stop, Time};
 
 use crate::{
     Bootloader, Channel, Cpu, FuseBytes, I2cNote, PinDrive, Port, Refused, SpiBurst, Timeline,
@@ -105,6 +105,11 @@ const DIE: [u32; PORT_PINS.len()] = {
     }
     die
 };
+
+/// The output of the die's pin `pin`.
+fn output_of(pin: u32) -> usize {
+    DIE.iter().position(|&die| die == pin).expect("a port pin")
+}
 
 /// The output and watch index of port pin `pad`.
 pub fn port_index(pad: Pad) -> usize {
@@ -222,6 +227,41 @@ impl Bridge {
         self.held[0] && self.timeline.cpu().spi_drives_pins()
     }
 
+    /// Takes the bits the firmware shifts out by toggling port pins as records, for a host that
+    /// knows every part on the outputs `clock` and `data` is a shift register that takes a bit
+    /// at each rise of the clock, whatever its latch reads, as a 74HC595 and a MAX7219 do.
+    /// `latch` holds the output of each pin on such a latch, as for [`Bridge::hold_shift_spi`].
+    /// A store that moves either pin between high and low while both are port outputs moves
+    /// nothing the host sees, and the bits it shifts go as one burst at the next drive change
+    /// or once the bus sits idle, as [`crate::Timeline::hold_bang`] says. `slots` gives the
+    /// index in [`Mcu::held_shares`] of the share of a load on each pin that draws from the
+    /// chip's supply at one level, such as a board's LED.
+    pub fn hold_bang(
+        &mut self,
+        [clock, data]: [usize; 2],
+        latch: &[usize],
+        slots: [Option<usize>; 2],
+    ) {
+        let pins: Vec<u32> = latch.iter().map(|&output| DIE[output]).collect();
+        self.timeline
+            .hold_bang([DIE[clock], DIE[data]], &pins, slots);
+    }
+
+    /// The outputs of the clock and data pins of each bus [`Bridge::hold_bang`] armed.
+    pub fn holds_bang(&self) -> Vec<[usize; 2]> {
+        (self.timeline.bang_held().into_iter())
+            .map(|pins| pins.map(output_of))
+            .collect()
+    }
+
+    /// The outputs of the clock and data pins of each bus [`Bridge::hold_bang`] armed that runs
+    /// as records now, as far as the core has run: both pins are port outputs.
+    pub fn bang_running(&self) -> Vec<[usize; 2]> {
+        (self.timeline.bang_running().into_iter())
+            .map(|pins| pins.map(output_of))
+            .collect()
+    }
+
     /// Whether [`Bridge::hold_i2c`] armed its TWI.
     pub fn holds_i2c(&self) -> bool {
         self.held[1]
@@ -252,22 +292,31 @@ impl Bridge {
         [port_index(SCK), port_index(MOSI), port_index(MISO)]
     }
 
+    /// A burst as a record. A bit-banged one names its clock and data pins and no `MISO`, and
+    /// carries the bits before its first whole byte as one phase.
     fn record(&self, burst: SpiBurst) -> Sent {
-        let cs = burst.cs.map(|cs| {
-            DIE.iter()
-                .position(|&pin| pin == cs)
-                .expect("a port pin selects")
-        });
-        let [sclk, mosi, miso] = Self::spi_outputs();
+        let cs = burst.cs.map(output_of);
+        let [spi_sclk, mosi, miso] = Self::spi_outputs();
+        let (peripheral, sclk, data) = match burst.bang {
+            Some(pins) => ("GPIO", output_of(pins[0]), [Some(output_of(pins[1])), None]),
+            None => ("SPI", spi_sclk, [Some(mosi), Some(miso)]),
+        };
         let clock_hz = self.clock_hz * 8 / burst.byte_cycles.max(1);
+        let phases = (burst.lead.into_iter())
+            .map(|(bits, value)| SpiPhase {
+                bits,
+                lanes: Lanes::One,
+                value: u32::from(value),
+            })
+            .collect();
         Sent {
             start: self.time(burst.start),
             end: self.time(burst.end),
-            peripheral: "SPI",
+            peripheral,
             pin: NAMES[cs.unwrap_or(sclk)],
             kind: SentKind::Spi {
                 spi: Spi {
-                    phases: Vec::new(),
+                    phases,
                     lanes: Lanes::One,
                     data: burst.data.into(),
                     clock_hz: u32::try_from(clock_hz).expect("SCK below the crystal"),
@@ -281,10 +330,49 @@ impl Bridge {
                 pins: SpiPins {
                     cs,
                     sclk: Some(sclk),
-                    data: [Some(mosi), Some(miso), None, None],
+                    data: [data[0], data[1], None, None],
                 },
             },
         }
+    }
+
+    /// The mean of shares that start at `level` and change at each of `changes`, from `from`
+    /// to `to`, or the share in force at `from` when `to` is not past it.
+    fn mean_share(
+        &self,
+        mut level: [f64; 2],
+        changes: &[(u64, [f64; 2])],
+        from: Time,
+        to: Time,
+    ) -> [f64; 2] {
+        let changes = changes
+            .iter()
+            .map(|&(cycle, shares)| (self.time(cycle), shares));
+        if to <= from {
+            return changes
+                .take_while(|&(at, _)| at <= from)
+                .last()
+                .map_or(level, |(_, shares)| shares);
+        }
+        let mut sum = [0.0; 2];
+        let mut since = from;
+        for (at, shares) in changes {
+            if at >= to {
+                break;
+            }
+            if at > from {
+                let span = (at.as_ps() - since.as_ps()) as f64;
+                sum = [sum[0] + level[0] * span, sum[1] + level[1] * span];
+                since = at;
+            }
+            level = shares;
+        }
+        let span = (to.as_ps() - since.as_ps()) as f64;
+        let whole = (to.as_ps() - from.as_ps()) as f64;
+        [
+            (sum[0] + level[0] * span) / whole,
+            (sum[1] + level[1] * span) / whole,
+        ]
     }
 
     /// The last oscillator cycle at or before `at`.
@@ -344,35 +432,9 @@ impl Mcu for Bridge {
     }
 
     fn held_shares(&self, from: Time, to: Time) -> [f64; 2] {
-        let (mut level, changes) = self.timeline.shares();
-        let changes = changes
-            .iter()
-            .map(|&(cycle, shares)| (self.time(cycle), shares));
-        if to <= from {
-            return changes
-                .take_while(|&(at, _)| at <= from)
-                .last()
-                .map_or(level, |(_, shares)| shares);
-        }
-        let mut sum = [0.0; 2];
-        let mut since = from;
-        for (at, shares) in changes {
-            if at >= to {
-                break;
-            }
-            if at > from {
-                let span = (at.as_ps() - since.as_ps()) as f64;
-                sum = [sum[0] + level[0] * span, sum[1] + level[1] * span];
-                since = at;
-            }
-            level = shares;
-        }
-        let span = (to.as_ps() - since.as_ps()) as f64;
-        let whole = (to.as_ps() - from.as_ps()) as f64;
-        [
-            (sum[0] + level[0] * span) / whole,
-            (sum[1] + level[1] * span) / whole,
-        ]
+        let [spi, bang] = [self.timeline.shares(), self.timeline.bang_shares()]
+            .map(|(level, changes)| self.mean_share(level, changes, from, to));
+        [spi[0] + bang[0], spi[1] + bang[1]]
     }
 
     fn forget_held_shares(&mut self, through: Time) {
@@ -380,7 +442,7 @@ impl Mcu for Bridge {
     }
 
     fn runs_held(&self) -> bool {
-        self.runs_spi_records()
+        self.runs_spi_records() || self.timeline.bang_draws_running()
     }
 
     /// The port pins' levels in [`PORT_PINS`] order, then `VCC` above the brown-out window
@@ -467,6 +529,9 @@ impl Mcu for Bridge {
     /// ended there.
     fn take_sent(&mut self, mut sent: impl FnMut(Sent)) {
         if let Some(burst) = self.timeline.take_burst() {
+            sent(self.record(burst));
+        }
+        for burst in self.timeline.take_bang_bursts() {
             sent(self.record(burst));
         }
         let [scl, sda] = Self::twi_outputs();
