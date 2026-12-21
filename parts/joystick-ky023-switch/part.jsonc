@@ -2,13 +2,14 @@
 {
   "format": 14,
   "part": "joystick-ky023-switch",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "title": "KY-023 push switch and thumbstick cap (internal)",
   "summary": "Unlisted momentary center-push switch and thumbstick cap inside a KY-023 joystick module. Clicking the cap on the page or running `press` closes contacts a and b.",
   "tags": ["switch", "button", "joystick", "internal"],
   "license": "MIT OR Apache-2.0",
   "docs": {
     "Joy-IT COM-KY023JM Joystick Module Datasheet": "https://www.joy-it.net/files/files/Produkte/COM-KY023JM/COM-KY023JM-Datasheet20201026.pdf",
+    "ALPS Alpine RKJXV Series catalog, Update 2510": "https://tech.alpsalpine.com/cms.media/product_catalog_mu_01_rkjxv_en_05974b8a16.pdf",
   },
   "real": {
     "generic": true,
@@ -44,6 +45,10 @@
     "initial": "open",
     "events": [],
     "bounce": null,
+    "ratings": {
+      "current": { "value": 0.05, "unit": "A", "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet rates a steady resistive load and gives no pulse rating, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "ALPS Alpine RKJXV Series catalog, Update 2510", "at": "Product List, RKJXV122400R, Center push Ratings (max.): 50mA 12V DC", "basis": "max" } } },
+      "voltage": { "value": 12.0, "unit": "V", "source": { "datasheet": { "doc": "ALPS Alpine RKJXV Series catalog, Update 2510", "at": "Product List, RKJXV122400R, Center push Ratings (max.): 50mA 12V DC", "basis": "max" } } },
+    },
   },
   "controls": { "press": { "input": "contact", "joint": "plunger" } },
   "joints": {

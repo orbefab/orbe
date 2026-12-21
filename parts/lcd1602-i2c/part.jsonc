@@ -29,7 +29,7 @@
     "hd44780-1602-i2c": "0.1.5",
     "pin-header-1x4": "0.1.1",
     "resistor-0603": "0.2.0",
-    "trimmer-3362p": "0.2.3",
+    "trimmer-3362p": "0.2.4",
   },
   "params": {
     "address": { "default": "0x27" },

@@ -46,7 +46,7 @@
     "diode-m7-sma": "0.2.2", "dip-socket-28": "0.2.1", "led-0805": "0.2.4", "lp2985-sot23-5": "0.2.4",
     "pin-header-2x3": "0.2.1", "pmos-fdn340p-sot23": "0.2.5", "ptc-fuse-1812": "0.2.1", "resistor-0603": "0.2.0",
     "socket-strip-1x10": "0.2.1", "socket-strip-1x6": "0.2.1", "socket-strip-1x8": "0.2.2",
-    "tactile-switch-ts42": "0.2.2", "usb-b-socket": "0.3.1",
+    "tactile-switch-ts42": "0.2.3", "usb-b-socket": "0.3.1",
   },
   "params": {
     "firmware": {}, // the scene must set it, as `"firmware": "build/button.ino.hex"`

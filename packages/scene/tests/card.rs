@@ -584,12 +584,29 @@ fn starter_kit_rgb_ring_and_joystick_show_ratings() {
     assert!(joy.uses.contains_key("joystick-ky023-switch"));
     assert!(joy.params.iter().any(|p| p.name == "x" && p.live));
     assert!(joy.params.iter().any(|p| p.name == "y" && p.live));
+    // The module's pots and switch rate apart, so it shows no shared rating, and each inner
+    // part's card shows its own.
     assert!(
-        joy.ratings
-            .iter()
-            .any(|r| r.name == "voltage" && r.value == Some(5.0) && !r.characterized),
+        joy.ratings.is_empty(),
         "joystick-ky023 ratings: {:?}",
         joy.ratings
+    );
+    let pot = card(&parts_dir(), "joystick-ky023-pot").unwrap();
+    assert!(
+        pot.ratings
+            .iter()
+            .any(|r| r.name == "voltage" && r.value == Some(5.0) && !r.characterized),
+        "joystick-ky023-pot ratings: {:?}",
+        pot.ratings
+    );
+    let switch = card(&parts_dir(), "joystick-ky023-switch").unwrap();
+    assert!(
+        switch
+            .ratings
+            .iter()
+            .any(|r| r.name == "current" && r.value == Some(0.05) && !r.characterized),
+        "joystick-ky023-switch ratings: {:?}",
+        switch.ratings
     );
 }
 
