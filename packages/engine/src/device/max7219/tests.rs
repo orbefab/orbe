@@ -1,8 +1,8 @@
 use orbe_model::{Cx, Device, Drive, Fields, Levels, Time, Value, View};
 
 use super::model::{
-    ISET_DROP_V, ISET_RESISTANCE_OHM, Max7219, T_DO_PS, WATCH_CLK, WATCH_DIN, WATCH_LOAD,
-    WATCH_SUPPLY, table11_iseg,
+    ISEG_HOLD, ISET_DROP_V, ISET_RESISTANCE_OHM, Max7219, T_DO_PS, WATCH_CLK, WATCH_DIN,
+    WATCH_LOAD, WATCH_SUPPLY, table11_iseg,
 };
 
 const US: u64 = 1_000_000;
@@ -245,8 +245,10 @@ fn open_iset_and_unpowered_blank_the_display() {
     assert_eq!(frame_of(&chip), [0; 64]);
     assert!((chip.draw().amps - 0.008).abs() < 1e-6);
 
-    // Dip to 3.3 V / 2.5 V / 2.0 V / 1.8 V (down to the release floor) keeps registers intact.
+    // Dip to 3.3 V / 2.5 V / 2.0 V / 1.8 V (down to the release floor) keeps registers intact,
+    // and a lit part takes the RSET it now sees, which moves it past ISEG_HOLD.
     for vcc in [3.999, 3.3, 2.5, 2.0, 1.8] {
+        let mut cx = Cx::default();
         chip.sample(&mut cx, at(t + US), &[vcc, v_iset_for(vcc, 10_000.0)]);
         assert_eq!(chip.digits()[0], 0xFF, "vcc={vcc}");
         assert!(frame_of(&chip)[0] > 0, "vcc={vcc}");
@@ -286,4 +288,67 @@ fn dot_ua_setting_does_not_clip_past_u16_max() {
     let dot_ua = panel.settings.get("dot_ua").unwrap();
     assert!(dot_ua > u32::from(u16::MAX), "dot_ua clipped: {dot_ua}");
     assert!((f64::from(dot_ua) - 65_920.0).abs() < 200.0, "{dot_ua}");
+}
+
+/// `ISEG` from `V+` and `RSET` as the chip computes it, with no rounding.
+fn iseg_at(vcc: f64, rset_ohm: f64, vled: f64) -> f64 {
+    table11_iseg(rset_ohm, vled) * (vcc - ISET_DROP_V) / (5.0 - ISET_DROP_V)
+}
+
+#[test]
+fn a_lit_dot_takes_the_rail_at_each_write_and_holds_it_within_the_bound() {
+    let mut chip = make_chip(1_850);
+    power_on(&mut chip, 4.71, 10_000.0);
+    let mut cx = Cx::default();
+    let mut t = 0;
+    shift_word(&mut chip, &mut t, 0x0C01, true);
+    shift_word(&mut chip, &mut t, 0x0B07, true);
+    shift_word(&mut chip, &mut t, 0x0A06, true);
+    shift_word(&mut chip, &mut t, 0x01FF, true);
+    let lit = chip.iseg_a();
+    assert!((lit - iseg_at(4.71, 10_000.0, 1.85)).abs() < 1e-12, "{lit}");
+    let frame = frame_of(&chip);
+    let volts = |vcc: f64, rset: f64| [vcc, v_iset_for(vcc, rset)];
+    // Between writes the rail moves under ISEG_HOLD, and the lit dots keep the current of the
+    // last write. The margin says so before the sample does.
+    for vcc in [4.70, 4.72, 4.705] {
+        assert!(chip.margin(&volts(vcc, 10_000.0)) > 0.0, "vcc={vcc}");
+        t += US;
+        chip.sample(&mut cx, at(t), &volts(vcc, 10_000.0));
+        assert_eq!(chip.iseg_a(), lit, "vcc={vcc}");
+        assert_eq!(frame_of(&chip), frame, "vcc={vcc}");
+    }
+    // Past it, the sample takes the rail, unrounded, and holds that.
+    let past = volts(4.69, 10_000.0);
+    assert!(iseg_at(4.69, 10_000.0, 1.85) < lit * (1.0 - ISEG_HOLD));
+    assert!(chip.margin(&past) <= 0.0);
+    t += US;
+    chip.sample(&mut Cx::default(), at(t), &past);
+    let taken = iseg_at(4.69, 10_000.0, 1.85);
+    assert!((chip.iseg_a() - taken).abs() < 1e-12, "{}", chip.iseg_a());
+    assert!(chip.margin(&past) > 0.0);
+    // So does a change of RSET, the sheet's brightness control, at the same rail.
+    let dimmed = volts(4.69, 30_000.0);
+    assert!(chip.margin(&dimmed) <= 0.0);
+    t += US;
+    let mut drew = Cx::default();
+    chip.sample(&mut drew, at(t), &dimmed);
+    let taken = iseg_at(4.69, 30_000.0, 1.85);
+    assert!((chip.iseg_a() - taken).abs() < 1e-12, "{}", chip.iseg_a());
+    assert_ne!(frame_of(&chip), frame);
+    assert!(drew.drawn().is_some(), "a dimmed frame is a display row");
+    // A write takes the rail of the landing it latches at, here 4.75 V, unrounded, a no-op
+    // write among them.
+    t += US;
+    chip.sample(&mut Cx::default(), at(t), &volts(4.75, 10_000.0));
+    shift_word(&mut chip, &mut t, 0x0000, true);
+    let next = iseg_at(4.75, 10_000.0, 1.85);
+    assert!((chip.iseg_a() - next).abs() < 1e-12, "{}", chip.iseg_a());
+    assert!(((next * 1e4).round() * 1e-4 - next).abs() > 1e-6, "{next}");
+    // A dark matrix follows the rail at every sample, and holds nothing.
+    shift_word(&mut chip, &mut t, 0x0C00, true);
+    assert_eq!(chip.margin(&volts(4.5, 10_000.0)), f64::INFINITY);
+    chip.sample(&mut Cx::default(), at(t + US), &volts(4.5, 10_000.0));
+    assert!((chip.iseg_a() - iseg_at(4.5, 10_000.0, 1.85)).abs() < 1e-12);
+    assert_eq!(frame_of(&chip), [0; 64]);
 }

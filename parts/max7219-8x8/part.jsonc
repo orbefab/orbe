@@ -91,5 +91,9 @@
       "what": "undefined register addresses",
       "why": "The real MAX7219 leaves registers 0xD and 0xE undefined, so the simulation warns on a write to them and ignores it."
     },
+    {
+      "what": "segment current and supply draw between writes",
+      "why": "While lit, ISEG takes V+ and RSET at each write and holds until they move it 0.5%, so brightness and module draw stay within 0.5% of the sheet's."
+    },
   ],
 }

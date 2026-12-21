@@ -827,3 +827,94 @@ fn an_undriven_input_keeps_its_start_state_and_a_driven_one_switches_where_a_typ
     assert_eq!(logic("DIN"), orbe_engine::logic::Level::Low);
     assert_eq!(logic("CLK"), orbe_engine::logic::Level::High);
 }
+
+/// A lit part reads `V+` for its segment current at the landing where each `LOAD` rise latches,
+/// and holds it until the next, or until the rail moves it past `ISEG_HOLD`, where it lands and
+/// takes the rail. Here a source behind 2 ohm and 100 uF sags 5.0 to 4.7 V between writes. The
+/// dots follow the sag in steps of the bound, each within it of the sheet at the present rail,
+/// and runs with steps of 10 us, 1 us and 0.37 us show the same current and dots at every read.
+#[test]
+fn a_lit_part_holds_the_rail_within_the_bound_wherever_the_run_lands() {
+    use orbe_engine::device::max7219::{ISEG_HOLD, iseg};
+    use orbe_engine::name::Ref;
+    let mut wave = SpiWave::new();
+    for word in [0x0C01, 0x0B07, 0x0A06, 0x01FF] {
+        wave.send(&[word], true);
+    }
+    let sag = wave.t + 5_000_000;
+    // Ten time constants of 2 ohm and 100 uF.
+    wave.t = sag + 2_000_000_000;
+    let settled = wave.t;
+    wave.send(&[0x0000], true);
+    let stop = wave.t + 5_000_000;
+    let reads = [
+        sag - 1_000_000,
+        sag + 50_000_000,
+        sag + 250_000_000,
+        settled,
+        stop,
+    ];
+    let run = |max_step_ps: u64| {
+        let doc = serde_json::json!({
+            "version": 1,
+            "seed": 0,
+            "analysis": { "transient": { "stop_ps": stop, "max_step_ps": max_step_ps, "grid_ps": max_step_ps } },
+            "ground": "gnd",
+            "nets": ["gnd", "src", "vcc", "din", "clk", "load", "dout", "iset"],
+            "parts": [
+                steps("v_src", "src", 5.0, &[(sag, 4.7)]),
+                resistor("r_src", "src", "vcc", 2.0),
+                {
+                    "name": "c_bulk",
+                    "kind": "capacitor",
+                    "pins": { "a": "vcc", "b": "gnd" },
+                    "capacitance": val(100e-6, "F"),
+                    "initial": null,
+                },
+                steps("v_din", "din", 0.0, &wave.din),
+                steps("v_clk", "clk", 0.0, &wave.clk),
+                steps("v_load", "load", 5.0, &wave.load),
+                resistor("rset", "vcc", "iset", 10_000.0),
+                max7219("u1", "vcc", "din", "clk", "load", "dout", "iset"),
+            ],
+        });
+        let json = serde_json::to_vec(&doc).unwrap();
+        let netlist = orbe_engine::netlist::parse_with(&json, &Blobs::new()).unwrap();
+        let mut session = Session::open(netlist).unwrap();
+        let (vcc, iset): (Ref, Ref) = ("#net.vcc".parse().unwrap(), "#net.iset".parse().unwrap());
+        let mut seen = Vec::new();
+        for &t in &reads {
+            session.advance_to(Time::from_ps(t));
+            let probe = session.probe().unwrap();
+            let sheet = iseg(
+                probe.get(&vcc).unwrap().get(),
+                probe.get(&iset).unwrap().get(),
+                1.85,
+            );
+            let display = session.display(&Name::new("u1").unwrap()).unwrap();
+            let panel = display.panel();
+            let held = f64::from(panel.settings.get("iseg_10ua").unwrap()) * 1e-5;
+            // The held value rounds to 10 uA in the panel.
+            assert!(
+                (held - sheet).abs() <= ISEG_HOLD * sheet + 5e-6,
+                "{max_step_ps} ps steps at {t} ps: held {held} A, sheet {sheet} A"
+            );
+            seen.push((
+                panel.settings.get("iseg_10ua").unwrap(),
+                panel.settings.get("dot_ua").unwrap(),
+                display.pixels(),
+            ));
+        }
+        seen
+    };
+    let coarse = run(10_000_000);
+    let (before, after) = (&coarse[0], &coarse[3]);
+    let ratio = f64::from(after.0) / f64::from(before.0);
+    assert!((0.91..0.93).contains(&ratio), "{before:?} {after:?}");
+    assert_ne!(
+        after.2, before.2,
+        "the sag dims the dots before the next write"
+    );
+    assert_eq!(run(1_000_000), coarse);
+    assert_eq!(run(370_000), coarse);
+}

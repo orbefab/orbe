@@ -218,13 +218,15 @@ enum End {
     Hi,
 }
 
-/// The first picosecond in `(from, to]` at which some level differs from `before`, and the
-/// solve there. `to`'s levels differ. `solve(h)` re-solves one step of `h` ps from the
-/// accepted point at `from` with the same method, so every probe is a step of the same
-/// integrator.
+/// The first picosecond in `(from, to]` at which some level differs from `before`, or `margin`
+/// is at or below 0, and the solve there. `to` is past. `solve(h)` re-solves one step of `h` ps
+/// from the accepted point at `from` with the same method, so every probe is a step of the same
+/// integrator. `margin` is how far a solution is from moving a value a core holds between
+/// landings, as [`orbe_model::Device::margin`] gives it.
 ///
-/// Each probe is regula falsi on the flipped watches' deciding values, the earliest estimate,
-/// rounded to the picosecond and kept inside the bracket. After two moves of one end the next
+/// Each probe is regula falsi on the flipped watches' deciding values and on `margin` once it
+/// is at or below 0, the earliest estimate, rounded to the picosecond and kept inside the
+/// bracket. After two moves of one end the next
 /// probe bisects. It stops at a 1 ps bracket and returns the later end, the first solved time past
 /// the threshold. A probe whose Newton stalls is replaced by the bisection point, and a stall
 /// there is that probe's failure, at its time. `undriven` holds for the whole step, since a
@@ -233,6 +235,7 @@ pub(crate) fn locate(
     watches: &Watches,
     undriven: &Undriven,
     before: &Levels,
+    margin: impl Fn(&Solution) -> f64,
     from: (Time, &Solution),
     to: (Time, Converged),
     mut solve: impl FnMut(u64) -> Result<Converged, Failure>,
@@ -241,6 +244,8 @@ pub(crate) fn locate(
     let (mut lo, mut hi) = (start, to.0.as_ps());
     let mut at_lo = watches.signals(from.1, before, undriven);
     let mut at_hi = watches.signals(&to.1.iterate.solution, before, undriven);
+    let mut margin_lo = margin(from.1);
+    let mut margin_hi = margin(&to.1.iterate.solution);
     let mut solved = to.1;
     let mut flipped = watches.levels(&solved.iterate.solution, Some(before), undriven);
     let mut moves: Option<(End, u32)> = None;
@@ -250,7 +255,13 @@ pub(crate) fn locate(
         let probe = match moves {
             _ if stalled => mid,
             Some((_, count)) if count >= 2 => mid,
-            _ => falsi(lo, hi, &at_lo, &at_hi, before, &flipped).unwrap_or(mid),
+            _ => falsi(
+                (lo, hi),
+                (&at_lo, &at_hi),
+                (before, &flipped),
+                (margin_lo, margin_hi),
+            )
+            .unwrap_or(mid),
         };
         let converged = match solve(probe - start) {
             Ok(converged) => converged,
@@ -262,13 +273,16 @@ pub(crate) fn locate(
         };
         stalled = false;
         let levels = watches.levels(&converged.iterate.solution, Some(before), undriven);
-        let end = if levels == *before {
+        let held = margin(&converged.iterate.solution);
+        let end = if levels == *before && held > 0.0 {
             lo = probe;
             at_lo = watches.signals(&converged.iterate.solution, before, undriven);
+            margin_lo = held;
             End::Lo
         } else {
             hi = probe;
             at_hi = watches.signals(&converged.iterate.solution, before, undriven);
+            margin_hi = held;
             solved = converged;
             flipped = levels;
             End::Hi
@@ -281,20 +295,24 @@ pub(crate) fn locate(
     Ok((Time::from_ps(hi), solved))
 }
 
-/// The earliest linear estimate of a flipped watch's crossing, rounded to the picosecond and
-/// strictly inside `(lo, hi)`. `None` when no flipped form moved.
+/// The earliest linear estimate of a flipped watch's crossing, or of `margin`'s crossing of 0
+/// once it is at or below 0 at `hi`, rounded to the picosecond and strictly inside `(lo, hi)`.
+/// `None` when nothing that crossed moved.
 fn falsi(
-    lo: u64,
-    hi: u64,
-    at_lo: &[f64],
-    at_hi: &[f64],
-    before: &Levels,
-    flipped: &Levels,
+    (lo, hi): (u64, u64),
+    (at_lo, at_hi): (&[f64], &[f64]),
+    (before, flipped): (&Levels, &Levels),
+    (margin_lo, margin_hi): (f64, f64),
 ) -> Option<u64> {
     let width = (hi - lo) as f64;
-    let estimate = (0..at_lo.len())
+    let watched = (0..at_lo.len())
         .filter(|&k| before.0[k] != flipped.0[k] && at_lo[k] != at_hi[k])
-        .map(|k| width * at_lo[k] / (at_lo[k] - at_hi[k]))
+        .map(|k| (at_lo[k], at_hi[k]));
+    let held = (margin_hi <= 0.0 && margin_lo > 0.0 && margin_lo.is_finite())
+        .then_some((margin_lo, margin_hi));
+    let estimate = watched
+        .chain(held)
+        .map(|(at_lo, at_hi)| width * at_lo / (at_lo - at_hi))
         .min_by(f64::total_cmp)?;
     let offset = (estimate.round() as u64).clamp(1, hi - lo - 1);
     Some(lo + offset)
@@ -488,12 +506,24 @@ mod tests {
         to: u64,
         stalls: &[usize],
     ) -> (Result<u64, u64>, Vec<u64>) {
+        run_held(watches, |_: &Solution| f64::INFINITY, v, to, stalls)
+    }
+
+    /// [`run`], with `margin` as a held value's margin.
+    fn run_held(
+        watches: &Watches,
+        margin: impl Fn(&Solution) -> f64,
+        v: impl Fn(u64) -> f64,
+        to: u64,
+        stalls: &[usize],
+    ) -> (Result<u64, u64>, Vec<u64>) {
         let before = watches.levels(&x(v(0)), None, Undriven::NONE);
         let mut probes = Vec::new();
         let found = locate(
             watches,
             Undriven::NONE,
             &before,
+            margin,
             (Time::ZERO, &x(v(0))),
             (Time::from_ps(to), converged(v(to))),
             |h| {
@@ -586,6 +616,26 @@ mod tests {
         assert_eq!(retried[..2], [probes[0], 5_000]);
         let (failed, _) = run(&watches, v, 10_000, &[0, 1]);
         assert_eq!(failed, Err(5_000));
+    }
+
+    /// A held value read at 2.0 that moves once the solution leaves it by 0.5%, on a falling
+    /// RC curve, lands at the first picosecond 0.5% under 2.0, with no watch.
+    #[test]
+    fn a_held_value_lands_where_its_margin_reaches_zero() {
+        let v = |t: u64| 2.0 * libm::exp(-(t as f64) / 1e6);
+        let margin = |x: &Solution| 0.005 * 2.0 - (x.node(Node::Row(0)) - 2.0).abs();
+        let watches = Watches::new(vec![vec![above(-1.0)]]);
+        let (found, probes) = run_held(&watches, margin, v, 100_000, &[]);
+        let first = first_past(v, |v| 0.01 - (v - 2.0).abs() <= 0.0);
+        assert_eq!(found, Ok(first));
+        assert!(probes.len() <= 6, "{probes:?}");
+        // Either a watch's flip or the margin, whichever comes first.
+        let watches = Watches::new(vec![vec![above(1.995)]]);
+        let (found, _) = run_held(&watches, margin, v, 100_000, &[]);
+        assert_eq!(found, Ok(first_past(v, |v| v <= 1.995)));
+        // A margin already at 0 where the step starts lands 1 ps in.
+        let (found, _) = run_held(&watches, |_: &Solution| 0.0, v, 100_000, &[]);
+        assert_eq!(found, Ok(1));
     }
 
     #[test]

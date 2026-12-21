@@ -85,6 +85,10 @@ pub(crate) trait Hosted: Send + fmt::Debug {
     fn tracks_supply(&self) -> bool {
         false
     }
+    /// [`orbe_model::Device::margin`].
+    fn margin(&self, _volts: &[f64]) -> f64 {
+        f64::INFINITY
+    }
     /// [`orbe_model::Device::angle_at`].
     fn angle_at(&self, _at: Time) -> Option<i32> {
         None
@@ -804,6 +808,10 @@ impl<D: Device, P: Port<D>> Hosted for Native<D, P> {
 
     fn tracks_supply(&self) -> bool {
         D::TRACKS_SUPPLY
+    }
+
+    fn margin(&self, volts: &[f64]) -> f64 {
+        self.dev.device.margin(volts)
     }
 
     fn angle_at(&self, at: Time) -> Option<i32> {
