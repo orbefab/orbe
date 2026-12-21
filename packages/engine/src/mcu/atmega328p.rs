@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use crate::active::route::{LedLoad, NetLines, gauss, led_loads};
+use crate::active::route::{HeldLoad, LedLoad, NetLines, gauss, led_loads};
 use crate::active::{Chip, Core, Output, Supply};
 use crate::diagnostic::{Diagnostic, FirmwareRule, ValueRule};
 use crate::mna::Node;
@@ -187,6 +187,7 @@ pub(crate) fn chip(part: PartId, mcu: &Atmega328p) -> Chip {
         gnd: mcu.pins[GND_8],
         conductances: [running.unwrap_or(0.0), held].into(),
         ramp: 0,
+        held: std::sync::Arc::from([]),
     });
     chip
 }
@@ -225,14 +226,31 @@ pub(crate) fn hold_spi(netlist: &Netlist, actives: &mut [Chip]) {
             Some(_) => None,
             None => record_bus(netlist, &lines, actives, k),
         };
+        let held = match latch {
+            Some(_) => held_loads(netlist, &actives[k]),
+            None => Vec::new(),
+        };
         let chip = &mut actives[k];
         let Core::Mcu(super::Mcu::Atmega328p(host)) = &mut chip.core else {
             continue;
         };
         match (latch, framed) {
             (Some(latch), _) => {
-                host.mcu.hold_shift_spi(&latch);
-                shift_clocks.push(chip.outputs[Bridge::spi_outputs()[0]].pin);
+                let draws = [0, 1].map(|line| held.iter().any(|load| load.line() == line));
+                host.mcu.hold_shift_spi(&latch, draws);
+                let sck = &chip.outputs[Bridge::spi_outputs()[0]];
+                shift_clocks.push(sck.pin);
+                if !held.is_empty() {
+                    let (vcc, gnd) = (sck.vcc, sck.gnd);
+                    let supply = chip.supply.get_or_insert_with(|| Supply {
+                        vcc,
+                        gnd,
+                        conductances: [0.0, 0.0].into(),
+                        ramp: 0,
+                        held: std::sync::Arc::from([]),
+                    });
+                    supply.held = held.into();
+                }
             }
             (None, Some((cs, tied))) => host.mcu.hold_spi(&cs, tied),
             (None, None) => continue,
@@ -270,8 +288,10 @@ pub(crate) fn hold_spi(netlist: &Netlist, actives: &mut [Chip]) {
 ///   and a store that moves it while a byte shifts ends the run, as
 ///   `orbe_microchip::Cpu::hold_shift_spi` says.
 /// - The records keep every level and rating the edges would check. Each line passes
-///   [`within_ratings`], and each target reads the chip's levels on the chip's own ground, as
-///   [`reads_levels`] says, at its rated minimum supply.
+///   [`within_ratings`], and each target reads the chip's levels on the chip's own supply and
+///   ground, as [`reads_levels`] says, at its rated minimum supply. A target on another
+///   supply keeps the edges, where the run judges its levels and its input ratings at each
+///   edge, as it would with no records.
 /// - The edge check would pass every line the maker wires on the bus with room, `SCK`, `MOSI`
 ///   and each chain link, at the fastest clock the master can run, as
 ///   `crate::edges::settles` says. A line the check would warn on or mark near keeps its
@@ -394,13 +414,40 @@ fn shift_bus(
         if !latch.contains(&select) {
             latch.push(select);
         }
-        if !reads_at_min(netlist, &chip.outputs, &[sck, mosi], target, volts)
+        let own_supply = target.takes.levels.is_some_and(|input| {
+            [sck, mosi, select].iter().all(|&k| {
+                let output = &chip.outputs[k];
+                input.vcc == output.vcc && input.gnd == output.gnd
+            })
+        });
+        if !own_supply
+            || !reads_at_min(netlist, &chip.outputs, &[sck, mosi], target, volts)
             || ![sck, mosi, select].iter().all(|&k| rated(k))
         {
             return None;
         }
     }
     Some(latch)
+}
+
+/// The LED loads on the `SCK` and `MOSI` of `chip`'s SPI master, lines 0 and 1 of its held
+/// shares, that one of the pin's levels lights. A burst of records holds each line at one
+/// level, and the chip's supply draws what the loads would draw at the other on the edges, by
+/// the share of the time the chip gives, so a rail with resistance sags as it would.
+fn held_loads(netlist: &Netlist, chip: &Chip) -> Vec<HeldLoad> {
+    let [sck, mosi, _] = Bridge::spi_outputs();
+    let loads = led_loads(netlist);
+    [sck, mosi]
+        .into_iter()
+        .enumerate()
+        .flat_map(|(line, k)| {
+            let output = &chip.outputs[k];
+            (loads.iter())
+                .filter(|load| load.on(output.pin, [output.vcc, output.gnd]))
+                .filter_map(|load| HeldLoad::new(netlist, load, output, line))
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 /// The net between an LED load's resistor and its LED.
@@ -453,17 +500,24 @@ fn reads_at_min(
     })
 }
 
-/// The active slots of each ATmega328P that sends SPI records with its `SCK` or `MOSI` on
-/// `net`.
-pub(crate) fn spi_masters_on(actives: &[Chip], net: NetId) -> Vec<usize> {
+/// The active slots of each ATmega328P that sends SPI records now with its `SCK` or `MOSI` on
+/// `net`, each with `cores` its core now.
+pub(crate) fn spi_masters_on(actives: &[Chip], cores: &[Core], net: NetId) -> Vec<usize> {
     let [sck, mosi, _] = Bridge::spi_outputs();
-    (actives.iter().enumerate())
-        .filter(|(_, chip)| {
-            matches!(&chip.core, Core::Mcu(super::Mcu::Atmega328p(host)) if host.mcu.holds_spi())
+    (actives.iter().zip(cores).enumerate())
+        .filter(|(_, (chip, core))| {
+            runs_spi_records(core)
                 && (chip.outputs[sck].pin == net || chip.outputs[mosi].pin == net)
         })
         .map(|(k, _)| k)
         .collect()
+}
+
+/// Whether `core` is an ATmega328P the build armed to send SPI records whose SPI master drives
+/// its pins now, with `SPE` and `MSTR` set. A sketch that bit-bangs the same pins moves them as
+/// ever.
+pub(crate) fn runs_spi_records(core: &Core) -> bool {
+    matches!(core, Core::Mcu(super::Mcu::Atmega328p(host)) if host.mcu.runs_spi_records())
 }
 
 /// The outputs of the chip selects of `actives[k]`'s SPI targets, and whether a target's `CS` is

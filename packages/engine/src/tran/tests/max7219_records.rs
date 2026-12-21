@@ -18,15 +18,15 @@ const TORN: &str = include_str!("../../../tests/firmware/max7219_torn.hex");
 
 const STOP: u64 = 60 * US;
 
-/// A MAX7219 on the 5 V rail, its clock on `clk`, `LOAD` on `PB2`, its data in on `din` and out
-/// on `dout`, with 10 kohm from `ISET` to the rail.
-fn max7219(name: &str, clk: &str, din: &str, dout: &str) -> [String; 2] {
+/// A MAX7219 on the rail `vcc`, its clock on `clk`, `LOAD` on `PB2`, its data in on `din` and
+/// out on `dout`, with 10 kohm from `ISET` to the rail.
+fn max7219_on(name: &str, vcc: &str, clk: &str, din: &str, dout: &str) -> [String; 2] {
     let value = |v: f64, unit: &str| serde_json::json!({ "value": v, "unit": unit });
     let part = serde_json::json!({
         "name": name,
         "kind": "max7219",
         "pins": {
-            "VCC": "vcc", "GND": "gnd", "DIN": din, "CLK": clk,
+            "VCC": vcc, "GND": "gnd", "DIN": din, "CLK": clk,
             "LOAD": "pb2", "DOUT": dout, "ISET": format!("{name}_iset"),
         },
         "input_threshold": {
@@ -54,15 +54,15 @@ fn max7219(name: &str, clk: &str, din: &str, dout: &str) -> [String; 2] {
     let iset = format!("{name}_iset");
     [
         part.to_string(),
-        resistor(&format!("{name}_rset"), &iset, "vcc", 10e3),
+        resistor(&format!("{name}_rset"), &iset, vcc, 10e3),
     ]
 }
 
-/// The ATmega328P running `hex` with its absolute maximum pin current and supply,
-/// DS40002061B §29.1.
-fn rated_atmega(hex: &str) -> String {
+/// The ATmega328P on the rail `vcc` running `hex` with its absolute maximum pin current and
+/// supply, DS40002061B §29.1.
+fn rated_atmega_on(vcc: &str, hex: &str) -> String {
     let mut mcu: serde_json::Value =
-        serde_json::from_str(&atmega("vcc", hex, MHZ_16, FUSES)).unwrap();
+        serde_json::from_str(&atmega(vcc, hex, MHZ_16, FUSES)).unwrap();
     mcu["ratings"] = serde_json::json!({
         "pin_current": { "value": 0.04, "unit": "A" },
         "supply_current": null,
@@ -78,14 +78,26 @@ fn rated_atmega(hex: &str) -> String {
 /// but the chain link and those in `board`, which sit on a module's board, as on a 4-in-1
 /// matrix.
 fn chain(hex: &str, clk: &str, nets: &[&str], parts: &[String], board: &[&str]) -> Netlist {
-    let mut all: Vec<String> = max7219("m0", clk, "pb3", "link")
+    chain_on(["vcc", "vcc"], hex, clk, nets, parts, board)
+}
+
+/// [`chain`] with the parts on the rail `rails[0]` and the chip on `rails[1]`.
+fn chain_on(
+    rails: [&str; 2],
+    hex: &str,
+    clk: &str,
+    nets: &[&str],
+    parts: &[String],
+    board: &[&str],
+) -> Netlist {
+    let mut all: Vec<String> = max7219_on("m0", rails[0], clk, "pb3", "link")
         .into_iter()
-        .chain(max7219("m1", clk, "link", "out"))
+        .chain(max7219_on("m1", rails[0], clk, "link", "out"))
         .collect();
     all.extend_from_slice(parts);
     let mut named = vec!["link", "out", "m0_iset", "m1_iset"];
     named.extend_from_slice(nets);
-    let mut netlist = stepped_board(STOP, US, &named, &all, rated_atmega(hex));
+    let mut netlist = stepped_board(STOP, US, &named, &all, rated_atmega_on(rails[1], hex));
     let wired: Vec<_> = netlist
         .nets()
         .filter(|(_, net)| net.as_str() != "link" && !board.contains(&net.as_str()))
@@ -161,20 +173,25 @@ fn a_chain_takes_records_that_show_what_its_edges_show() {
 #[test]
 fn the_chain_links_of_a_bus_that_runs_as_records_say_so() {
     let netlist = chain(CHAIN, "pb5", &[], &[], &[]);
-    let session = open(&netlist, Vec::new(), BUDGET);
-    for (name, records) in [
-        ("#u1.logic.PB5", true),
-        ("#m0.logic.DIN", true),
-        ("#m1.logic.DIN", true),
-        ("#m1.logic.LOAD", false),
-    ] {
-        let signal: Ref = name.parse().unwrap();
-        let index = session.signals().iter().position(|s| *s == signal).unwrap();
-        assert_eq!(
-            session.runs_as_records(index),
-            records.then_some("SPI"),
-            "{name}"
-        );
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    // Before the firmware sets `SPE` and `MSTR` the pins are plain port pins, which move as
+    // ever. The firmware has by 10 us.
+    for (until, on) in [(0, false), (10 * US, true)] {
+        session.advance_to(Time::from_ps(until));
+        for (name, records) in [
+            ("#u1.logic.PB5", on),
+            ("#m0.logic.DIN", on),
+            ("#m1.logic.DIN", on),
+            ("#m1.logic.LOAD", false),
+        ] {
+            let signal: Ref = name.parse().unwrap();
+            let index = session.signals().iter().position(|s| *s == signal).unwrap();
+            assert_eq!(
+                session.runs_as_records(index),
+                records.then_some("SPI"),
+                "{name} at {until} ps"
+            );
+        }
     }
 }
 
@@ -237,8 +254,99 @@ fn a_latch_that_moves_while_a_byte_shifts_ends_the_run() {
         .find(|d| d.code() == "chip.unsupported_setting")
         .unwrap_or_else(|| panic!("{diagnostics:?}"));
     let text = format!("{refused:?}");
-    assert!(
-        text.contains("a latch pin change while a byte shifts"),
-        "{text}"
-    );
+    assert!(text.contains("records_latch"), "{text}");
+}
+
+/// A voltage source from `net` to ground.
+fn source(name: &str, net: &str, volts: f64) -> String {
+    format!(
+        r#"{{ "name": "{name}", "kind": "voltage_source", "pins": {{ "p": "{net}", "n": "gnd" }},
+          "voltage": {{ "value": {volts:?}, "unit": "V" }} }}"#
+    )
+}
+
+/// A chain on a supply of its own keeps the edges, where the run judges its levels and its
+/// inputs' fixed 6 V rating (p. 2) at each edge, as with no records. At 4.0 V, the parts' own
+/// minimum, nothing warns, and at 3.3 V only the supply under it does.
+#[test]
+fn a_chain_on_a_supply_of_its_own_keeps_the_edges() {
+    for (volts, codes) in [(4.0, &[][..]), (3.3, &["rating.supply_low"][..])] {
+        let parts = [source("v2", "vled", volts)];
+        let run = finish(&chain_on(
+            ["vled", "vcc"],
+            CHAIN,
+            "pb5",
+            &["vled"],
+            &parts,
+            &[],
+        ));
+        assert!(!ran_as_records(&run.trace), "{volts} V");
+        let mut found: Vec<&str> = run.diagnostics.iter().map(|d| d.code()).collect();
+        found.dedup();
+        assert_eq!(found, codes, "{volts} V: {:?}", run.diagnostics);
+    }
+}
+
+/// The volts of `net` at each rise of `#u1.logic.PB2`, the latch, after t = 0.
+fn at_each_latch(trace: &Trace, net: &str) -> Vec<f64> {
+    let signal: Ref = "#u1.logic.PB2".parse().unwrap();
+    let logic = trace.logic().unwrap();
+    let index = logic.signals().iter().position(|s| *s == signal).unwrap();
+    let rows = super::active::volts(trace, net);
+    // Between two steps, along the line through them.
+    let between = |ps: u64| {
+        let k = rows.partition_point(|&(at, _)| at < ps);
+        let (t1, v1) = rows[k];
+        if t1 == ps || k == 0 {
+            return v1;
+        }
+        let (t0, v0) = rows[k - 1];
+        v0 + (v1 - v0) * (ps - t0) as f64 / (t1 - t0) as f64
+    };
+    (logic.changes().iter())
+        .filter(|c| c.signal == index && c.level == crate::logic::Level::High && c.at > Time::ZERO)
+        .map(|c| between(c.at.as_ps()))
+        .collect()
+}
+
+/// A board's own LED on `SCK`, as a Nano's L LED is, draws from the rail at each high of the
+/// clock. While the bus runs as records `SCK` holds low, and the chip's supply draws what the
+/// LED would on the edges over each held byte, so a rail 2 ohm behind its source sags as it
+/// would, and each part takes the same `V+` as it latches. A 10 uF capacitor holds the rail, as
+/// a board's does.
+#[test]
+fn a_board_led_on_sck_draws_from_the_rail_as_its_edges_would() {
+    let rail = |edges: bool| {
+        let mut parts = vec![
+            resistor("rsrc", "vcc", "rail", 2.0),
+            capacitor("cdec", "rail", 10e-6),
+            resistor("rl", "pb5", "l", 1000.0),
+            led("ledl", "l", "gnd"),
+        ];
+        if edges {
+            parts.push(capacitor("csck", "pb5", 1e-18));
+        }
+        let run = finish(&chain_on(
+            ["rail", "rail"],
+            CHAIN,
+            "pb5",
+            &["rail", "l"],
+            &parts,
+            &["l"],
+        ));
+        assert_eq!(ran_as_records(&run.trace), !edges);
+        assert_eq!(run.lit, [6, 6]);
+        at_each_latch(&run.trace, "rail")
+    };
+    let (records, edges) = (rail(false), rail(true));
+    assert_eq!(records.len(), edges.len());
+    // With the LED's draw left out the records sit 1 mV to 2 mV over the edges by the later
+    // latches. With it they sit within 6 uV, and a gray level of the display is about 32 mV of
+    // the rail.
+    for (k, (a, b)) in records.iter().zip(&edges).enumerate() {
+        assert!(
+            (a - b).abs() < 10e-6,
+            "latch {k}: {a} V on records, {b} V on edges"
+        );
+    }
 }

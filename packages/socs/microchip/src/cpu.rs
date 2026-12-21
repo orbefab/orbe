@@ -864,9 +864,11 @@ impl Cpu {
         let sent = self.bus.take_sent_across_reset();
         let i2c = self.bus.take_i2c_across_reset();
         let hold = self.bus.take_spi_hold();
+        let reset_at = self.bus.oscillator_cycles(now);
         let records = self.bus.take_twi_records();
         *self = Self::new();
-        self.bus.set_spi_hold(hold.map(Hold::after_reset));
+        self.bus
+            .set_spi_hold(hold.map(|hold| Hold::after_reset(hold, reset_at)));
         self.bus.set_twi_records(records);
         self.clock_hz = clock;
         self.bootloader = bootloader;
@@ -1340,8 +1342,27 @@ impl Cpu {
     /// pin on its `CS`, a latch whose rise takes what it holds. A byte holds only as the SPI
     /// module says, and a store that moves a latch pin while a held byte shifts is refused, since
     /// the targets would latch part of a byte. Every reset keeps the arming.
-    pub fn hold_shift_spi(&mut self, latch: &[u32]) {
-        self.bus.set_spi_hold(Some(Box::new(Hold::latching(latch))));
+    ///
+    /// `draws` says whether `SCK` and `MOSI` each feed a load that draws from the chip's supply
+    /// at one level, such as a board's LED. The module then says, from the start of each held
+    /// byte to its `SPIF`, how much more of the time each would spend high on its edges than
+    /// at the level it holds, which [`Cpu::take_spi_share`] hands over. At each held byte's
+    /// `SPIF`, `MOSI` shows the byte's last bit, as its edges leave it.
+    pub fn hold_shift_spi(&mut self, latch: &[u32], draws: [bool; 2]) {
+        self.bus
+            .set_spi_hold(Some(Box::new(Hold::latching(latch, draws))));
+    }
+
+    /// The oldest change of the shares [`Cpu::hold_shift_spi`] asked for that the host has not
+    /// taken: from an oscillator cycle on, how much more of the time `SCK` and `MOSI` would
+    /// each spend high on their edges than at the level they hold, from -1 to 1.
+    pub(crate) fn take_spi_share(&mut self) -> Option<(u64, [f64; 2])> {
+        self.bus.take_spi_share()
+    }
+
+    /// The pin id of the SPI module's `MOSI`.
+    pub(crate) fn spi_mosi(&self) -> Option<u32> {
+        self.bus.spi_mosi()
     }
 
     /// The oldest master byte the SPI module shifted with its pins held that the host has not
@@ -1399,6 +1420,12 @@ impl Cpu {
     pub fn hold_i2c(&mut self, hold: Option<orbe_mcu::I2cHold>) {
         let rec = hold.map(|hold| Box::new(crate::periph::twi::Records::new(hold, self.clock_hz)));
         self.bus.set_twi_records(rec);
+    }
+
+    /// Whether the SPI module drives `SCK` and `MOSI` as a master now, with `SPE` and `MSTR`
+    /// set. Otherwise they are plain port pins.
+    pub fn spi_drives_pins(&self) -> bool {
+        self.bus.spi_drives_pins()
     }
 
     /// Whether the TWI drives `SCL` and `SDA` now, with `TWEN` set. Otherwise they are plain

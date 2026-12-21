@@ -83,6 +83,15 @@ pub trait Mcu: Clone + Send + std::fmt::Debug + 'static {
     fn load(&self) -> u8 {
         0
     }
+    /// For each line its host armed to run as records with a load that draws from the chip's
+    /// supply at one level, such as `SCK` and `MOSI` of an ATmega328P's SPI master with a
+    /// board's LED on them, how much more of the time the line would spend high on its edges
+    /// than at the level it holds, from -1 to 1. Like the drives, it changes only at a stop,
+    /// and the host draws the difference from the chip's supply until the next. A chip that
+    /// holds no such line gives none.
+    fn held_shares(&self) -> &[f64] {
+        &[]
+    }
     /// Its watches' levels from `at` on, in the order the engine built its watches.
     fn input(&mut self, at: Time, levels: &[bool]);
     /// The volts of each of its samples at its stop at `at`, which asked for them, in the order

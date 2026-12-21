@@ -1770,6 +1770,8 @@ pub enum Diagnostic {
     ///   [avr.md](avr.md#i2c-records) says.
     /// - `records_pin_change`, with `peripheral` `TWI`: a transfer on a bus that runs as records
     ///   started while a pin-change interrupt watched `SCL` or `SDA`, which do not move.
+    /// - `records_latch`, with `peripheral` `SPI`: a store moved a latch pin of a bus of shift
+    ///   registers that runs as records while a byte shifted, which would latch part of it.
     /// - `data_inv`, `sample_num`, `clk_gated`, `wait_arb_cycle`, `amplifier`, `pwdet`,
     ///   `dig_controller`, `rtc_force` and `sarclk_en`, with `peripheral` `SENS`: the store set
     ///   `SARn_DATA_INV` or a nonzero `SARn_SAMPLE_NUM`, cleared `SARn_CLK_GATED`, or left
@@ -4408,6 +4410,9 @@ impl Diagnostic {
                     (_, Setting::Register("records_pin_change")) => format!(
                         "started a transfer on {peripheral} with a pin change interrupt on SCL or SDA"
                     ),
+                    (_, Setting::Register("records_latch")) => {
+                        format!("moved a latch pin while an {peripheral} byte shifted")
+                    }
                     (_, Setting::Transfer(setting)) => {
                         format!("started a {peripheral} transfer with setting {setting}")
                     }
@@ -4430,6 +4435,9 @@ impl Diagnostic {
                     }
                     (_, Setting::Register("records_pin_change")) => {
                         "which the model does not run, since the bus runs as records and its pins do not move; clear PCINT12 and PCINT13 in PCMSK1 while the TWI runs, and watch the bus through Wire instead"
+                    }
+                    (_, Setting::Register("records_latch")) => {
+                        "which the model does not run, since the bus runs as records and the shift registers would latch part of the byte; wait for SPIF before moving the latch pin, as SPI.transfer does"
                     }
                     ("GDMA", Setting::Register("reset_while_sending")) => {
                         "which the model does not run; ESP-IDF sets GDMA's reset when it restarts or panics, so the console holds any panic text"

@@ -442,6 +442,14 @@
     },
     {
       "pins": [
+        "D11",
+        "D13"
+      ],
+      "what": "hardware SPI modes as records",
+      "why": "A display's bus stops the run on SPI mode 1 or 2 or a pin-change interrupt on D11 or D13, and a MAX7219 chain takes those bytes on their edges."
+    },
+    {
+      "pins": [
         "A4",
         "A5"
       ],

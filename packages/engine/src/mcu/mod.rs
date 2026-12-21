@@ -460,6 +460,11 @@ impl Mcu {
         each!(self, host => host.mcu.load())
     }
 
+    #[inline]
+    pub(crate) fn held_shares(&self) -> &[f64] {
+        each!(self, host => host.mcu.held_shares())
+    }
+
     /// Ramps its supply's conductance over `ps` picoseconds at each change of its load from
     /// now on. Set once, when its chip is built.
     pub(crate) fn ramp_load(&mut self, ps: u64) {

@@ -90,6 +90,9 @@ pub(crate) struct Supply {
     pub(crate) conductances: Arc<[f64]>,
     /// Picoseconds a change of load takes, or 0 when the conductance steps at the change.
     pub(crate) ramp: u64,
+    /// The LED loads on the lines its core holds while they run as records, each drawn by its
+    /// line's share in [`Core::held_shares`]. Empty on a chip that holds none.
+    pub(crate) held: Arc<[route::HeldLoad]>,
 }
 
 impl Supply {
@@ -108,6 +111,45 @@ impl Supply {
             }
         }
         now
+    }
+
+    /// Stamps what the LED loads on its held lines would draw on their edges past what they
+    /// draw at the levels the lines hold: each line's share of the current its loads draw at
+    /// the level that lights them, linearised at `x`. A share changes only at a stop.
+    fn stamp_held(&self, core: &Core, sys: &mut System, x: &Solution) {
+        let shares = core.held_shares();
+        let volts = x.voltage(self.vcc) - x.voltage(self.gnd);
+        for load in self.held.iter() {
+            let share = load.signed(shares);
+            if share == 0.0 {
+                continue;
+            }
+            let (amps, slope) = load.draw(volts);
+            sys.conductance(self.vcc, self.gnd, share * slope);
+            sys.current(self.vcc, self.gnd, share * (amps - slope * volts));
+        }
+    }
+
+    /// Whether the held loads' stamp at `after` is the one at `before` within Newton's bounds,
+    /// as [`draw_settled`] judges a device's draw.
+    fn held_settled(&self, core: &Core, before: &Solution, after: &Solution) -> bool {
+        let shares = core.held_shares();
+        let old_v = before.voltage(self.vcc) - before.voltage(self.gnd);
+        let new_v = after.voltage(self.vcc) - after.voltage(self.gnd);
+        self.held.iter().all(|load| {
+            let share = load.signed(shares);
+            if share == 0.0 {
+                return true;
+            }
+            let (old_i, old_g) = load.draw(old_v);
+            let (new_i, new_g) = load.draw(new_v);
+            let linear = share * (old_i + old_g * (new_v - old_v));
+            let (new_i, old_g, new_g) = (share * new_i, share * old_g, share * new_g);
+            let i_scale = linear.abs().max(new_i.abs());
+            let g_scale = old_g.abs().max(new_g.abs());
+            (linear - new_i).abs() <= 1e-11 * i_scale + 1e-15
+                && (new_g - old_g).abs() <= 1e-5 * g_scale + 1e-12
+        })
     }
 
     /// Whether a change of `core`'s load from `before` to `after` changes the conductance at
@@ -212,9 +254,12 @@ pub(crate) struct InputLevels {
     /// points do not follow its supply, such as a MAX7219's 0.8 V and 3.5 V. Otherwise they are
     /// fractions of its supply.
     pub(crate) volts: bool,
-    /// Volt past `VCC` above and past `GND` below that the input's absolute maximum rating
-    /// takes. `None` when the part rates no input voltage.
-    pub(crate) rail_margin: Option<f64>,
+    /// Volt past `GND` below that the input's absolute maximum rating takes. `None` when the
+    /// part rates none.
+    pub(crate) below: Option<f64>,
+    /// Where the input's absolute maximum rating ends above: past `VCC`, or at a fixed volt over
+    /// `GND`, as a MAX7219's 6 V on its logic inputs is. `None` when the part rates none.
+    pub(crate) above: Option<crate::ratings::Ceiling>,
     /// The supply it reads at, as its model has it.
     pub(crate) floor: Floor,
 }
@@ -488,6 +533,18 @@ impl Core {
             Core::Device(_) | Core::Net(_) => 0,
             #[cfg(test)]
             Core::Script(_) => 0,
+        }
+    }
+
+    /// How much more of the time each line it holds as records would spend high on its
+    /// edges, as [`orbe_mcu::Mcu::held_shares`] says. Only a microcontroller says so, and only
+    /// at a stop.
+    pub(crate) fn held_shares(&self) -> &[f64] {
+        match *self {
+            Core::Mcu(ref mcu) => mcu.held_shares(),
+            Core::Device(_) | Core::Net(_) => &[],
+            #[cfg(test)]
+            Core::Script(_) => &[],
         }
     }
 
@@ -993,6 +1050,9 @@ pub(crate) fn stamp(
     debug_assert_eq!(drive.len(), chip.outputs.len());
     if let Some(supply) = &chip.supply {
         sys.conductance(supply.vcc, supply.gnd, supply.conductance(core, at));
+        if !released {
+            supply.stamp_held(core, sys, x);
+        }
     }
     if let Some((vcc, gnd)) = chip.draw {
         let volts = x.voltage(vcc) - x.voltage(gnd);
@@ -1054,7 +1114,7 @@ pub(crate) fn stamp(
 
 /// Whether a chip's [`Draw`] stamps the same current and slope at `after` as at `before`
 /// (above `holds_above_v` or at/below 0 V), or stayed within Newton's tolerance and current
-/// mismatch bound inside the fade ramp.
+/// mismatch bound inside the fade ramp, and the LED loads on its held lines did too.
 pub(crate) fn draw_settled(
     chip: &Chip,
     core: &Core,
@@ -1062,6 +1122,12 @@ pub(crate) fn draw_settled(
     before: &Solution,
     after: &Solution,
 ) -> bool {
+    if let Some(supply) = &chip.supply
+        && !released
+        && !supply.held_settled(core, before, after)
+    {
+        return false;
+    }
     let Some((vcc, gnd)) = chip.draw else {
         return true;
     };
@@ -2000,7 +2066,8 @@ impl Actives {
                     .supply
                     .as_ref()
                     .is_some_and(|s| s.steps(committed.load(), load))
-                || draw != committed.draw();
+                || draw != committed.draw()
+                || ahead.core.held_shares() != committed.held_shares();
             if stop.is_some_and(|stop| stop.sample) || tracks {
                 let volts: Vec<f64> = circuit.actives[k]
                     .samples

@@ -346,11 +346,18 @@ pub(crate) fn chip(part: PartId, dev: &Max7219, netlist: &Netlist) -> Chip {
                 high: rise_v,
                 band: threshold.guaranteed(),
                 volts: true,
-                rail_margin: dev
+                // DIN, CLK and LOAD take -0.3 V to a fixed 6 V (p. 2 Absolute Maximum Ratings),
+                // as their pin windows do, not a margin past V+.
+                below: dev
                     .ratings
                     .as_ref()
                     .and_then(|ratings| ratings.rail_margin.as_ref())
                     .map(|margin| margin.si.get()),
+                above: dev
+                    .ratings
+                    .as_ref()
+                    .and_then(|ratings| ratings.input_voltage.as_ref())
+                    .map(|volts| crate::ratings::Ceiling::Fixed(volts.si.get())),
                 floor: Floor::Watch(model::WATCH_SUPPLY),
             }),
             ..Takes::default()

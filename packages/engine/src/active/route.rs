@@ -52,6 +52,7 @@ use crate::mna::Solution;
 use crate::name::{Name, Ref};
 use crate::netlist::{Model, NetId, Netlist, PartId};
 use crate::newton::{Circuit, Side};
+use crate::ratings::Ceiling;
 use crate::semiconductor::junction::Shockley;
 use crate::watch::Levels;
 
@@ -693,9 +694,13 @@ impl Routing {
                         input.high_at(span),
                     )),
                     input
-                        .rail_margin
-                        .filter(|&margin| sent.high && high > span + margin)
-                        .map(|margin| (LinkLevel::High, high, LinkLimit::Max, span + margin)),
+                        .above
+                        .map(|ceiling| match ceiling {
+                            Ceiling::OverSupply(margin) => span + margin,
+                            Ceiling::Fixed(volts) => volts,
+                        })
+                        .filter(|&max| sent.high && high > max)
+                        .map(|max| (LinkLevel::High, high, LinkLimit::Max, max)),
                     (reads_low && seen_low > input.low_at(span)).then_some((
                         LinkLevel::Low,
                         seen_low,
@@ -703,7 +708,7 @@ impl Routing {
                         input.low_at(span),
                     )),
                     input
-                        .rail_margin
+                        .below
                         .filter(|&margin| sent.low && low < -margin)
                         .map(|margin| (LinkLevel::Low, low, LinkLimit::Min, -margin)),
                 ];
@@ -1006,7 +1011,81 @@ struct Solved {
     ohms: Vec<f64>,
 }
 
+/// An LED load on a line a chip holds at one level while it runs as records, such as a board's
+/// LED on an SPI master's `SCK`, as the chip's supply sees it. On the edges the pin spends part
+/// of the time at the other level, where the load draws from the supply through the chip's own
+/// stage, or draws nothing where the held level lights it. The supply draws that difference,
+/// by the share of the time the chip gives for the line.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct HeldLoad {
+    /// The line's index in [`super::Core::held_shares`].
+    line: usize,
+    /// The LED, with its resistor, its series resistance and the chip's stage that lights it,
+    /// from the supply over its ground.
+    branch: LedBranch,
+    /// Volt that stage drops.
+    drop: f64,
+    /// 1 when the pin's high lights it, -1 when its low does.
+    sign: f64,
+}
+
+impl HeldLoad {
+    /// The load `load` on the pin of `output`, held as line `line`, when one of the pin's
+    /// levels lights it: an LED that conducts from the pin to its ground, or from its supply to
+    /// the pin. `None` for an LED that neither level lights, or a resistor whose value changes.
+    pub(crate) fn new(
+        netlist: &Netlist,
+        load: &LedLoad,
+        output: &Output,
+        line: usize,
+    ) -> Option<HeldLoad> {
+        let Model::Led(led) = &netlist.part(load.led).model else {
+            return None;
+        };
+        let Model::Resistor(resistor) = &netlist.part(load.resistor).model else {
+            return None;
+        };
+        let crate::world::Param::Fixed(ohm) = &resistor.resistance else {
+            return None;
+        };
+        // Its cathode on the rail conducts toward it.
+        let toward = led.pins[1] == load.to;
+        let (stage, sign) = match (load.to == output.gnd, load.to == output.vcc) {
+            (true, _) if toward => (&output.high, 1.0),
+            (_, true) if !toward => (&output.low, -1.0),
+            _ => return None,
+        };
+        Some(HeldLoad {
+            line,
+            branch: LedBranch {
+                law: led.law(),
+                ohm: stage.resistance + ohm.si.get() + led.series_resistance.si.get(),
+                forward: true,
+                rail: 0.0,
+            },
+            drop: stage.drop,
+            sign,
+        })
+    }
+
+    /// The line's index in the held shares.
+    pub(crate) fn line(&self) -> usize {
+        self.line
+    }
+
+    /// Its line's share in `shares`, signed so the supply draws that share of [`Self::draw`].
+    pub(crate) fn signed(&self, shares: &[f64]) -> f64 {
+        shares.get(self.line).copied().unwrap_or(0.0) * self.sign
+    }
+
+    /// Ampere it draws while lit with the supply `volts` over its ground, and its slope.
+    pub(crate) fn draw(&self, volts: f64) -> (f64, f64) {
+        self.branch.draw(volts - self.drop)
+    }
+}
+
 /// An LED load as the pin's net sees it: its resistor, then its LED to a rail.
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct LedBranch {
     law: Shockley,
     /// Ohm, its resistor and its LED's series resistance.

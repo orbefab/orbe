@@ -37,10 +37,11 @@ pub(crate) struct Circuit {
     pub(crate) drivers: crate::inputs::Drivers,
     /// Parts whose stamp reads the Newton iterate, in part order.
     nonlinear_parts: Vec<PartId>,
-    /// Active slots whose device stamps a [`Draw`], in active slot order.
+    /// Active slots whose device stamps a [`Draw`], or whose supply draws for the LED loads on
+    /// the lines its core holds, in active slot order.
     draw_actives: Vec<usize>,
-    /// No part's stamp reads the iterate, and no active chip draws through a [`Draw`], so one
-    /// Newton call stamps one system.
+    /// No part's stamp reads the iterate, and no active chip draws through a [`Draw`] or for
+    /// its held lines' LED loads, so one Newton call stamps one system.
     ///
     /// [`Draw`]: orbe_model::Draw
     pub(crate) linear: bool,
@@ -115,7 +116,10 @@ impl Circuit {
         let draw_actives: Vec<usize> = actives
             .iter()
             .enumerate()
-            .filter_map(|(k, chip)| chip.draw.is_some().then_some(k))
+            .filter_map(|(k, chip)| {
+                let held = chip.supply.as_ref().is_some_and(|s| !s.held.is_empty());
+                (chip.draw.is_some() || held).then_some(k)
+            })
             .collect();
         let linear = nonlinear_parts.is_empty() && draw_actives.is_empty();
         let passives = layout.chips().len();

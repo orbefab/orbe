@@ -295,14 +295,7 @@ impl Bus {
                 // `CS` reads, so a latch pin that moves under a held byte latches part of it,
                 // and a record carries only whole bytes. The bus's mode is fixed for the run.
                 if self.spi().is_some_and(|spi| spi.latch_moved(&self.mux)) {
-                    self.refuse(
-                        Refused::Unsimulated {
-                            peripheral: "SPI",
-                            what: "a latch pin change while a byte shifts on a bus that runs as records",
-                        },
-                        cycle,
-                        pc,
-                    );
+                    self.refuse(setting("SPI", "records_latch"), cycle, pc);
                 }
             }
             ADCSRB => {

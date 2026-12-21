@@ -518,14 +518,19 @@ fn an_led_load_on_mosi_holds_the_high_the_line_reaches() {
 #[test]
 fn only_sck_and_mosi_of_a_bus_that_runs_as_records_say_so() {
     let netlist = netlist(SPI_BURST, BURST_STOP, US, &[]);
-    let session = session(&netlist);
-    for (pin, records) in [("PB5", true), ("PB3", true), ("PB0", false), ("PB2", false)] {
-        let k = signal(&session, pin);
-        assert_eq!(
-            session.runs_as_records(k),
-            records.then_some("SPI"),
-            "{pin}"
-        );
+    let mut session = session(&netlist);
+    // Only once the firmware sets `SPE` and `MSTR`, which it has by 10 us. Before that the pins
+    // are plain port pins.
+    for (until, on) in [(0, false), (10 * US, true)] {
+        session.advance_to(Time::from_ps(until));
+        for (pin, records) in [("PB5", on), ("PB3", on), ("PB0", false), ("PB2", false)] {
+            let k = signal(&session, pin);
+            assert_eq!(
+                session.runs_as_records(k),
+                records.then_some("SPI"),
+                "{pin} at {until} ps"
+            );
+        }
     }
     // With no target, the bus is not armed and runs on its edges.
     let unarmed = open(&netlist, Vec::new(), BUDGET);

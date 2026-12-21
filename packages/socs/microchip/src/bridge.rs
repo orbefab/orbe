@@ -201,16 +201,25 @@ impl Bridge {
     /// whatever its `CS` reads, as a MAX7219 does. `latch` holds the output of each pin on such
     /// a `CS`, which latches what the register holds as it rises. A burst while one of them is
     /// low names it as its `CS`, and every other burst names none. A store that moves a latch
-    /// pin while a held byte shifts ends the run, as [`Cpu::hold_shift_spi`] says.
-    pub fn hold_shift_spi(&mut self, latch: &[usize]) {
+    /// pin while a held byte shifts ends the run, as [`Cpu::hold_shift_spi`] says. `draws` says
+    /// whether `SCK` and `MOSI` each feed a load that draws from the chip's supply at one level,
+    /// whose share of each held byte [`Mcu::held_shares`] then gives.
+    pub fn hold_shift_spi(&mut self, latch: &[usize], draws: [bool; 2]) {
         let pins: Vec<u32> = latch.iter().map(|&output| DIE[output]).collect();
-        self.timeline.hold_shift_spi(&pins);
+        self.timeline.hold_shift_spi(&pins, draws);
         self.held[0] = true;
     }
 
     /// Whether [`Bridge::hold_spi`] or [`Bridge::hold_shift_spi`] armed its SPI master.
     pub fn holds_spi(&self) -> bool {
         self.held[0]
+    }
+
+    /// Whether the SPI master armed by [`Bridge::hold_spi`] or [`Bridge::hold_shift_spi`] drives
+    /// `SCK` and `MOSI` now, so its bytes go as records. With `SPE` or `MSTR` clear they are
+    /// plain port pins, which a sketch can toggle by hand, and move as ever.
+    pub fn runs_spi_records(&self) -> bool {
+        self.held[0] && self.timeline.cpu().spi_drives_pins()
     }
 
     /// Whether [`Bridge::hold_i2c`] armed its TWI.
@@ -332,6 +341,10 @@ impl Mcu for Bridge {
     /// the timeline stops at for it, and 0 while it runs.
     fn load(&self) -> u8 {
         u8::from(self.timeline.held())
+    }
+
+    fn held_shares(&self) -> &[f64] {
+        self.timeline.shares()
     }
 
     /// The port pins' levels in [`PORT_PINS`] order, then `VCC` above the brown-out window

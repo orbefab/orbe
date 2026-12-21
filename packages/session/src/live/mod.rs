@@ -349,7 +349,12 @@ impl Live {
             inputs: open.inputs(),
             outputs: open.outputs(),
             near: open.near(),
-            not_checked: open.not_checked.iter().map(|n| n.message.clone()).collect(),
+            // An SPI bus runs as records only while its SPI hardware drives the pins, so a run
+            // that never sent one, such as a sketch that bit-bangs the bus, simplified nothing.
+            not_checked: (open.not_checked.iter())
+                .filter(|n| !n.spi || open.engine.sent_spi_records())
+                .map(|n| n.message.clone())
+                .collect(),
         })
     }
 
@@ -1856,9 +1861,12 @@ impl Open {
         } else {
             Vec::new()
         };
+        // So does an SPI bus, while its SPI hardware drives `SCK` and `MOSI`.
+        let spi = self.engine.spi_records_now();
         (self.not_checked.iter())
             .filter(|n| read.iter().any(|r| n.affects.contains(r)))
             .filter(|n| !n.i2c || read.iter().any(|r| i2c.contains(r)))
+            .filter(|n| !n.spi || spi)
             .map(|n| n.message.clone())
             .collect()
     }
@@ -2376,6 +2384,11 @@ fn not_checked_of(
             message: covered.message_in(&|r| scene_name(names, r)),
             affects: covered.refs().map(ToString::to_string).collect(),
             i2c: covered.kind == orbe_engine::coverage::Covering::I2cRecords,
+            spi: matches!(
+                covered.kind,
+                orbe_engine::coverage::Covering::SpiRecords
+                    | orbe_engine::coverage::Covering::IdleLoads
+            ),
         })
         .collect()
 }
@@ -2389,6 +2402,9 @@ struct NotChecked {
     /// An I2C bus that runs as records, which affects a reading only while its I2C hardware
     /// drives the pins.
     i2c: bool,
+    /// An SPI bus that runs as records, or a load on one, which affects a reading only while
+    /// an SPI master's hardware drives the pins.
+    spi: bool,
 }
 
 fn scene_name(names: &BTreeMap<String, String>, r: &EngineRef) -> String {

@@ -382,7 +382,7 @@ fn the_hold_outlasts_the_power_on_reset() {
 /// [`Bridge::hold_shift_spi`].
 fn latched(words: &[u16]) -> Bridge {
     let mut bridge = bridge(words);
-    bridge.hold_shift_spi(&[port_index(CS)]);
+    bridge.hold_shift_spi(&[port_index(CS)], [false; 2]);
     bridge
 }
 
@@ -427,10 +427,146 @@ fn a_latch_that_rises_while_a_byte_shifts_is_refused() {
             fault,
             Fault::UnsupportedSetting {
                 peripheral: "SPI",
-                setting: Setting::Unsimulated(text),
+                setting: Setting::Register("records_latch"),
                 ..
-            } if text.contains("a latch pin change while a byte shifts")
+            }
         ),
         "{fault:?}"
     );
+}
+
+/// Each stop's time, the held lines' shares there and `MOSI`'s drive, and the records, run to
+/// `cycles` `step` cycles a call.
+fn run_shares(mut bridge: Bridge, cycles: u64, step: u64) -> (Vec<(Time, Vec<f64>, Drive)>, Run) {
+    let mut shares = Vec::new();
+    let mut out = Run::default();
+    let mut limit = 0;
+    while limit < cycles {
+        limit = (limit + step).min(cycles);
+        while let Some(stop) = bridge.run_until(Time::from_ps(limit * CYCLE_PS)) {
+            let mosi = bridge.drive()[port_index(MOSI)];
+            shares.push((stop.at, bridge.held_shares().to_vec(), mosi));
+            out.stops.push((stop.at, bridge.drive().to_vec()));
+            if stop.record {
+                bridge.take_sent(|sent| out.records.push(sent));
+            }
+        }
+    }
+    (shares, out)
+}
+
+/// Two bytes into a latched bus in `spcr`'s mode, then the latch, on a bus whose `SCK` and
+/// `MOSI` each feed a load that draws from the supply.
+fn drawn(spcr: u16) -> Bridge {
+    let mut words = setup(spcr);
+    words.extend(send(0x0D));
+    words.extend(send(0x02));
+    words.extend([sbi(PORTB_IO, 2), spin()]);
+    let mut bridge = bridge(&words);
+    bridge.hold_shift_spi(&[port_index(CS)], [true, true]);
+    bridge
+}
+
+/// On a bus of shift registers `MOSI` shows each held byte's last bit from its `SPIF`, as its
+/// edges leave it, and that change alone ends no burst. Each held byte says, from its start to
+/// its `SPIF`, how much more of the time `SCK` and `MOSI` would spend high on their edges than
+/// at the level they hold: in mode 0 `SCK` is high for half the byte and idles low, and `MOSI`
+/// shows each bit for two of the 16 half periods from the start.
+#[test]
+fn a_held_byte_leaves_its_last_bit_on_mosi_and_says_its_shares() {
+    let (shares, run) = run_shares(drawn(0), 2_000, 2_000);
+    let data: Vec<&[u8]> = run.records.iter().map(|r| &spi(r).data[..]).collect();
+    assert_eq!(data, [&[0x0D, 0x02][..]]);
+    assert_eq!(changes(&run, MOSI), 2);
+    assert!(changes(&run, SCK) <= 1);
+    // 0x0D has 3 bits set over a low `MOSI`, and ends high. 0x02 has 1 over that high.
+    let said: Vec<(Vec<f64>, Drive)> = shares
+        .iter()
+        .filter(|(_, shares, _)| !shares.is_empty())
+        .map(|(_, shares, mosi)| (shares.clone(), *mosi))
+        .collect();
+    let starts: Vec<&(Vec<f64>, Drive)> = said.iter().filter(|(s, _)| s[0] != 0.0).collect();
+    assert_eq!(
+        starts,
+        [
+            &(vec![0.5, 3.0 / 8.0], Drive::Low),
+            &(vec![0.5, 1.0 / 8.0 - 1.0], Drive::High)
+        ]
+    );
+    // Each byte's shares end at its `SPIF`, 16 cycles at `fosc/2` after it starts.
+    let windows: Vec<u64> = shares
+        .windows(2)
+        .filter(|pair| pair[0].1.first().is_some_and(|&s| s != 0.0))
+        .map(|pair| (pair[1].0.as_ps() - pair[0].0.as_ps()) / CYCLE_PS)
+        .collect();
+    assert_eq!(windows, [16, 16]);
+    assert_eq!(
+        shares.last().map(|(_, s, _)| s.clone()),
+        Some(vec![0.0, 0.0])
+    );
+}
+
+/// In mode 3 `SCK` idles high, so it would spend half of each byte lower than it holds, and
+/// `MOSI` takes each bit from the first edge, so its level from before shows for one half period
+/// and the last bit for one.
+#[test]
+fn a_held_byte_in_mode_3_says_its_shares() {
+    let (shares, _) = run_shares(drawn(CPOL | CPHA), 2_000, 2_000);
+    let starts: Vec<Vec<f64>> = shares
+        .iter()
+        .map(|(_, shares, _)| shares.clone())
+        .filter(|shares| shares.first().is_some_and(|&s| s != 0.0))
+        .collect();
+    assert_eq!(
+        starts,
+        [vec![-0.5, 5.0 / 16.0], vec![-0.5, 3.0 / 16.0 - 1.0]]
+    );
+}
+
+/// A bus armed with no load that draws says no share, and stops for none.
+#[test]
+fn a_bus_with_no_load_says_no_share() {
+    let mut words = setup(0);
+    words.extend(send(0x0D));
+    words.extend([sbi(PORTB_IO, 2), spin()]);
+    let (shares, _) = run_shares(latched(&words), 2_000, 2_000);
+    assert!(
+        shares.iter().all(|(_, s, _)| s.iter().all(|&s| s == 0.0)),
+        "{shares:?}"
+    );
+}
+
+#[test]
+fn split_runs_give_the_same_shares() {
+    for spcr in [0, CPOL | CPHA] {
+        let whole = run_shares(drawn(spcr), 2_000, 2_000);
+        for step in [1, 3, 7, 16] {
+            assert_eq!(run_shares(drawn(spcr), 2_000, step), whole, "step {step}");
+        }
+    }
+}
+
+/// The shift registers of a bus with latches watch their pins, so a byte in mode 1 or 2, or
+/// while a pin-change interrupt watches `SCK` or `MOSI`, goes on its edges there, as with no
+/// records, and the run goes on.
+#[test]
+fn a_byte_that_cannot_be_held_on_a_bus_of_shift_registers_goes_on_its_edges() {
+    // `sts k, r16`.
+    let sts = |addr: u16| [0x9200 | (16 << 4), addr];
+    // `PCINT5`, on `SCK`, in `PCMSK0`, with its group on in `PCICR`.
+    let mut watched = vec![ldi(16, 1), sts(0x68)[0], sts(0x68)[1], ldi(16, 1 << 5)];
+    watched.extend(sts(0x6B));
+    for (spcr, before) in [(CPHA, Vec::new()), (CPOL, Vec::new()), (0, watched)] {
+        let mut words = before;
+        words.extend(setup(spcr));
+        words.extend(send(0xA5));
+        words.extend([sbi(PORTB_IO, 2), spin()]);
+        let mut bridge = latched(&words);
+        let run = run_refused(&mut bridge, 2_000);
+        assert!(bridge.fault().is_none(), "{:?}", bridge.fault());
+        assert!(run.records.is_empty(), "{:?}", run.records);
+        // 16 edges, past the rise to a high idle as the master starts in mode 2.
+        let idle = usize::from(spcr & CPOL != 0);
+        assert_eq!(changes(&run, SCK), 16 + idle, "spcr {spcr:#x}");
+    }
 }

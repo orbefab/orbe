@@ -93,7 +93,11 @@
     },
     {
       "what": "hardware SPI clocks into a chain",
-      "why": "On an ATmega328P's hardware SPI, a chain takes each burst as one record where its edges would read the same, and LOAD still latches on its edge."
+      "why": "On an ATmega328P's hardware SPI a chain takes bytes as records where edges read the same; a byte in mode 1 or 2, or under a pin-change interrupt, keeps edges."
+    },
+    {
+      "what": "LOAD moved while a byte shifts",
+      "why": "On a bus that runs as records, LOAD moved while an SPI byte shifts stops the run, since the chain would latch part of the byte; wait for SPIF first."
     },
     {
       "what": "segment current between writes",

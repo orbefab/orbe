@@ -797,6 +797,16 @@ impl Bus {
         self.spi_mut()?.take_held()
     }
 
+    /// The oldest change of the held SPI lines' shares the host has not taken.
+    pub(crate) fn take_spi_share(&mut self) -> Option<(u64, [f64; 2])> {
+        self.spi_mut()?.take_share()
+    }
+
+    /// The pin id of the SPI module's `MOSI`.
+    pub(crate) fn spi_mosi(&self) -> Option<u32> {
+        self.spi_pins().map(|(_, mosi, _, _)| u32::from(mosi))
+    }
+
     /// The oscillator cycle the held SPI byte under way started at, if one is.
     pub(crate) fn held_spi_since(&self) -> Option<u64> {
         let slot = self.index.spi?;
@@ -850,6 +860,10 @@ impl Bus {
     }
 
     /// Whether the TWI drives `SCL` and `SDA`, with `TWEN` set.
+    pub(crate) fn spi_drives_pins(&self) -> bool {
+        self.spi().is_some_and(crate::periph::Spi::drives_pins)
+    }
+
     pub(crate) fn twi_drives_pins(&self) -> bool {
         self.twi().is_some_and(crate::periph::twi::Twi::drives_pins)
     }
