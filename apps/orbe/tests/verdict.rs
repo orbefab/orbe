@@ -318,6 +318,57 @@ fn the_test_record_holds_from_another_folder_until_a_part_folder_changes() {
     );
 }
 
+/// The verdict names the catalog with a hash of the part versions `orbe.jsonc` pins for the
+/// parts the scene read, and its record lists those versions, so the run can be repeated on
+/// the same catalog records.
+#[test]
+fn the_verdict_names_the_catalog_versions_it_judged() {
+    let dir = nano_project("", "nano.VIN", "", "", SETTLE);
+    let pins = |jack: &str| {
+        format!(
+            r#"{{ "format": 1, "catalogs": ["@orbefab"], "parts": {{
+  "barrel-jack-dc21": {{ "version": "{jack}", "hash": "sha256:{zero}" }},
+  "nano-board": {{ "version": "0.3.5", "hash": "sha256:{zero}" }},
+  "led-5mm": {{ "version": "0.3.4", "hash": "sha256:{zero}" }}
+}} }}
+"#,
+            zero = "0".repeat(64)
+        )
+    };
+    let line = |run: &live::Run| {
+        let at = run.stdout.find(", catalog @orbefab ").expect(&run.stdout);
+        run.stdout[at..]
+            .split(',')
+            .nth(1)
+            .unwrap()
+            .trim()
+            .to_string()
+    };
+    fs::write(dir.path().join("orbe.jsonc"), pins("0.1.2")).unwrap();
+    let run = orbe(dir.path(), &["test", "--json"]);
+    let record = &run.json()["data"]["verdicts"][0];
+    let catalog = &record["catalog"];
+    assert_eq!(
+        catalog["names"],
+        serde_json::json!(["@orbefab"]),
+        "{record}"
+    );
+    // The scene reads no `led-5mm`, so its pin is no part of what was judged.
+    assert_eq!(
+        catalog["parts"],
+        serde_json::json!({ "barrel-jack-dc21": "0.1.2", "nano-board": "0.3.5" }),
+        "{record}"
+    );
+    let hash = catalog["hash"].as_str().unwrap();
+    let first = line(&orbe(dir.path(), &["test"]));
+    assert_eq!(
+        first,
+        format!("catalog @orbefab {}", &hash["sha256:".len()..][..8])
+    );
+    fs::write(dir.path().join("orbe.jsonc"), pins("0.1.3")).unwrap();
+    assert_ne!(line(&orbe(dir.path(), &["test"])), first);
+}
+
 /// A run that stops at something orbe cannot run names the whole `orbe snapshot` command.
 #[test]
 fn a_stopped_run_hints_the_whole_snapshot_command() {

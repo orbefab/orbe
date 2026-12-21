@@ -61,11 +61,11 @@ impl Judged {
         orbe_scene::hash_files(std::iter::once(("key", text.as_bytes())))
     }
 
-    fn line(&self, catalogs: &[String]) -> String {
-        let catalog = if catalogs.is_empty() {
-            String::new()
-        } else {
-            format!(", catalog {}", catalogs.join(" and "))
+    fn line(&self, catalogs: &[String], pinned: &[(String, String)]) -> String {
+        let catalog = match (catalogs.is_empty(), pinned_hash(pinned)) {
+            (true, _) => String::new(),
+            (false, None) => format!(", catalog {}", catalogs.join(" and ")),
+            (false, Some(hash)) => format!(", catalog {} {}", catalogs.join(" and "), short(&hash)),
         };
         format!(
             "orbe {}{catalog}, scene {}, parts {}, firmware {}",
@@ -75,6 +75,18 @@ impl Judged {
             self.firmware.as_deref().map_or("none", short),
         )
     }
+}
+
+/// The hash of the catalog parts a scene read, each `id version` as `orbe.jsonc` pins it, so
+/// the verdict names the catalog records it judged. `None` when it pins none of them.
+fn pinned_hash(pinned: &[(String, String)]) -> Option<String> {
+    (!pinned.is_empty()).then(|| {
+        orbe_scene::hash_files(
+            pinned
+                .iter()
+                .map(|(id, version)| (id.as_str(), version.as_bytes())),
+        )
+    })
 }
 
 /// The first 8 hex digits of a `sha256:` hash.
@@ -171,9 +183,12 @@ fn judged(scene: &Path, tests: &[(String, PathBuf)]) -> Option<Judged> {
     })
 }
 
-/// The project above `scene`, with each catalog part in `used` whose copy in `parts/` differs
-/// from the one `orbe.jsonc` says was published, as `id version`.
-fn project(scene: &Path, used: &BTreeSet<String>) -> Option<(PathBuf, Vec<String>, Vec<String>)> {
+/// The project above `scene`, with its catalogs, each catalog part in `used` whose copy in
+/// `parts/` differs from the one `orbe.jsonc` says was published, as `id version`, and each
+/// part in `used` that `orbe.jsonc` pins, as `(id, version)`.
+type Found = (PathBuf, Vec<String>, Vec<String>, Vec<(String, String)>);
+
+fn project(scene: &Path, used: &BTreeSet<String>) -> Option<Found> {
     let folder = scene
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -190,7 +205,11 @@ fn project(scene: &Path, used: &BTreeSet<String>) -> Option<(PathBuf, Vec<String
         })
         .map(|(id, entry)| format!("{id} {}", entry.version))
         .collect();
-    Some((root, file.catalogs, edited))
+    let pinned = (file.parts.iter())
+        .filter(|(id, _)| used.contains(id.as_str()))
+        .map(|(id, entry)| (id.clone(), entry.version.clone()))
+        .collect();
+    Some((root, file.catalogs, edited, pinned))
 }
 
 /// `file` by its path from the project folder `root`, so a record names it the same from any
@@ -314,16 +333,19 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
         .filter(|r| r.stopped() && r.scene() == Some(scene))
         .map(|r| r.file.display().to_string())
         .collect();
-    // A test that failed before its end says nothing of the build past its failed line, so the
-    // verdict never reads clean beside it.
-    let failed = reports
+    // A test that failed or timed out before its end says nothing of the build past that line,
+    // so the verdict never reads clean beside it.
+    let ended = |r: &&Report| {
+        (r.refused.is_some() || r.failure().is_some())
+            && !r.stopped()
+            && r.seen.iter().any(|s| s.scene == scene)
+    };
+    let timed_out = reports
         .iter()
-        .filter(|r| {
-            (r.refused.is_some() || r.failure().is_some())
-                && !r.stopped()
-                && r.seen.iter().any(|s| s.scene == scene)
-        })
+        .filter(ended)
+        .filter(|r| r.timed_out())
         .count();
+    let failed = reports.iter().filter(ended).count() - timed_out;
     let mut driven = BTreeSet::new();
     let mut read = BTreeSet::new();
     let mut inputs: Vec<&str> = Vec::new();
@@ -351,7 +373,7 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
     let mut files: Vec<PathBuf> = mine.iter().map(|(r, _)| r.file.clone()).collect();
     files.dedup();
     let root = project(path, &BTreeSet::new())
-        .map(|(root, _, _)| root)
+        .map(|(root, ..)| root)
         .unwrap_or_default();
     let tests: Vec<(String, PathBuf)> = files
         .into_iter()
@@ -362,7 +384,7 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
         .as_ref()
         .map(|j| j.catalog_parts.clone())
         .unwrap_or_default();
-    let (root, catalogs, edited) = project(path, &used).unwrap_or_default();
+    let (root, catalogs, edited, pinned) = project(path, &used).unwrap_or_default();
     let count = |kind: Kind| filed.iter().filter(|f| f.kind == kind).count();
     let scene_accepts = accepts.iter().filter(|a| a.part.is_none()).count();
     let mut counts = Vec::new();
@@ -371,6 +393,9 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
     }
     if failed > 0 {
         counts.push(plural(failed, "failed test", "failed tests"));
+    }
+    if timed_out > 0 {
+        counts.push(plural(timed_out, "timed out test", "timed out tests"));
     }
     if scene_accepts > 0 {
         counts.push(format!("{scene_accepts} accepted in the scene"));
@@ -479,7 +504,7 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
                 judged.project_parts.join(", ")
             ));
         }
-        lines.push(format!("  {}", judged.line(&catalogs)));
+        lines.push(format!("  {}", judged.line(&catalogs, &pinned)));
     }
     let record = json!({
         "format": FORMAT,
@@ -487,6 +512,15 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
         "scene": scene,
         "key": judged.as_ref().map(Judged::key),
         "tests": tests.iter().map(|(name, _)| name).collect::<Vec<_>>(),
+        "catalog": {
+            "names": catalogs,
+            "parts": (pinned.iter())
+                .map(|(id, version)| (id.clone(), Value::from(version.as_str())))
+                .collect::<serde_json::Map<String, Value>>(),
+            "hash": pinned_hash(&pinned),
+        },
+        "failed": failed,
+        "timed_out": timed_out,
         "clean": clean,
         "lines": lines,
         // Every margin warning, a test's expected one too, since the real part may differ.
@@ -558,7 +592,7 @@ pub(crate) fn last_record(scene: &Path) -> Option<Value> {
 /// The last test record on `scene` with the tests it ran, or what to say instead: no project,
 /// no record, or a stale one.
 fn fresh(scene: &Path) -> Result<(Value, Vec<String>), String> {
-    let Some((root, _, _)) = project(scene, &BTreeSet::new()) else {
+    let Some((root, ..)) = project(scene, &BTreeSet::new()) else {
         return Err(
             "No test record, since the scene is in no project with `orbe.jsonc`. Run `orbe test` for its verdict.".to_string(),
         );
