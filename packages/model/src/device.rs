@@ -57,6 +57,16 @@ pub trait Device: State {
     /// The host reads this device's samples at every accepted step, so a supply it follows
     /// is the voltage of that step and not a clock of its own.
     const TRACKS_SUPPLY: bool = false;
+    /// For a device with [`TRACKS_SUPPLY`](Self::TRACKS_SUPPLY) that holds a value read from its
+    /// samples between landings: how far `volts`, its samples' volts on some solution, are from
+    /// moving what it holds. Above 0 while a sample at `volts` would leave it as it is, and at
+    /// or below 0 once it would take them. The host lands at the first picosecond of a step where
+    /// this reaches 0, as it lands at a watch's flip, and samples the device there, so where a
+    /// held value moves does not hang on where else the run lands. It reads the device as at its
+    /// last landing, so it reads nothing but the device and `volts`. Infinite by default.
+    fn margin(&self, _volts: &[f64]) -> f64 {
+        f64::INFINITY
+    }
     /// Parses the part's logic params. Electrical params never reach the device.
     fn new(params: &Params<'_>) -> Result<Self, Error>;
     /// The first time in `(reached, limit]` where the drives may change or a sample is due.

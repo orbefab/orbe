@@ -363,6 +363,17 @@ impl Core {
         }
     }
 
+    /// [`orbe_model::Device::margin`] on `volts`, its samples' volts. Infinite for a core that
+    /// holds nothing between landings.
+    fn margin(&self, volts: &[f64]) -> f64 {
+        match self {
+            Core::Device(core) => core.margin(volts),
+            Core::Mcu(_) | Core::Net(_) => f64::INFINITY,
+            #[cfg(test)]
+            Core::Script(_) => f64::INFINITY,
+        }
+    }
+
     /// The shaft angle in millidegrees at `at`, when the device shows one.
     pub(crate) fn angle_at(&self, at: Time) -> Option<i32> {
         match self {
@@ -1663,6 +1674,29 @@ impl Actives {
 
     pub(crate) fn cores(&self) -> &[Core] {
         &self.committed
+    }
+
+    /// The least [`orbe_model::Device::margin`] on `x` of each core that tracks its supply, as
+    /// it stands at its last landing, which for such a core is the accepted step. Infinite when
+    /// none holds anything. A step lands where this reaches 0.
+    pub(crate) fn margin(&self, circuit: &Circuit, x: &Solution) -> f64 {
+        let mut least = f64::INFINITY;
+        for (core, chip) in self.committed.iter().zip(&circuit.actives) {
+            if !core.tracks_supply() {
+                continue;
+            }
+            let mut volts = [0.0; 8];
+            let Some(volts) = volts.get_mut(..chip.samples.len()) else {
+                let volts: Vec<f64> = chip.samples.iter().map(|s| s.at(x)).collect();
+                least = least.min(core.margin(&volts));
+                continue;
+            };
+            for (volt, signal) in volts.iter_mut().zip(&chip.samples) {
+                *volt = signal.at(x);
+            }
+            least = least.min(core.margin(volts));
+        }
+        least
     }
 
     /// When active chip `k`'s firmware first read output `output`'s pin since its drive last

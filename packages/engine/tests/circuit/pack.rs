@@ -105,6 +105,7 @@ cases!(
     inductive_single_off,
     motor_pwm_490,
     nano_buzzer,
+    nano_max7219_usb_sag,
     pwm_miller_60v_inductive,
     relay_coil_other_loop,
     relay_coil_shared_supply,
@@ -258,4 +259,60 @@ fn s3_sh1106_redraw_as_records_draws_what_its_edges_draw() {
         assert_eq!(record.1, edge.1);
         assert!(record.0.abs_diff(edge.0) <= 1, "{record:?} {edge:?}");
     }
+}
+
+/// In `nano-max7219-usb-sag` the sketch writes its face once, and the USB rail then sags from
+/// 5 V to 4.4 V. Before the sag and after it, the segment current the lit MAX7219 holds is within
+/// `ISEG_HOLD` of the sheet's at the rail it sits on, and so is the module's share of the USB
+/// current, which keeps the host's current within the 1% bar of the sheet's.
+#[ignore = "full tier"]
+#[test]
+fn nano_max7219_usb_sag_holds_the_sheets_segment_current() {
+    use orbe_engine::Session;
+    use orbe_engine::device::max7219::{ISEG_HOLD, iseg};
+    use orbe_engine::name::{Name, Ref};
+    use orbe_model::Time;
+
+    let name = "nano-max7219-usb-sag";
+    let mut session = Session::open(parse(name)).unwrap();
+    let json: Value =
+        serde_json::from_slice(&fs::read(pack().join(name).join("netlist.json")).unwrap()).unwrap();
+    let matrix = (json["parts"].as_array().unwrap().iter())
+        .find(|part| part["kind"] == "max7219")
+        .unwrap();
+    let vled = matrix["led_forward_voltage"]["value"].as_f64().unwrap();
+    let column = |text: &str| -> Ref { text.parse().unwrap() };
+    let (vcc, iset, host) = (
+        column("#net.matrix__VCC"),
+        column("#net.matrix__matrix__ISET"),
+        column("#usb__host.i"),
+    );
+    let part = Name::new("matrix__matrix").unwrap();
+    let mut held = Vec::new();
+    for ms in [99, 149] {
+        session.advance_to(Time::from_ps(ms * 1_000_000_000));
+        let probe = session.probe().unwrap();
+        let read = |column: &Ref| probe.get(column).unwrap().get();
+        let sheet = iseg(read(&vcc), read(&iset), vled);
+        let display = session.display(&part).unwrap();
+        let panel = display.panel();
+        let setting = |key: &str| f64::from(panel.settings.get(key).unwrap());
+        let (iseg_a, dot_a) = (setting("iseg_10ua") * 1e-5, setting("dot_ua") * 1e-6);
+        let lit = display.image().iter().filter(|&&dot| dot > 0).count() as f64;
+        assert!(lit > 0.0, "{ms} ms: the face is lit");
+        // The panel rounds ISEG to 10 uA and the dot current to 1 uA.
+        assert!(
+            (iseg_a - sheet).abs() <= ISEG_HOLD * sheet + 5e-6,
+            "{ms} ms: held {iseg_a} A, sheet {sheet} A"
+        );
+        let dot_sheet = sheet * dot_a / iseg_a;
+        let drawn = -read(&host);
+        let drawn_sheet = drawn - lit * (dot_a - dot_sheet);
+        assert!(
+            (drawn / drawn_sheet - 1.0).abs() <= 0.01,
+            "{ms} ms: USB {drawn} A, {drawn_sheet} A at the sheet's segment current"
+        );
+        held.push(iseg_a);
+    }
+    assert!(held[1] < held[0] * 0.9, "the sag dims the face: {held:?}");
 }
