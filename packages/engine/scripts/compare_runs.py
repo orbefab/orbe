@@ -647,12 +647,17 @@ def decode_records(base, branch, report):
             if row.get("kind") in DECODERS or row.get("kind") == "spi":
                 groups.setdefault((row.get("part"), row.get("pin"), row.get("kind"), row.get("lanes")), []).append(row)
         paired = set()
+        # Each sender's `spi` windows, from every group, which leave the edges only once every
+        # group of the sender has read them, since its groups share `SCK` and `MOSI`.
+        spi_windows = {}
         for (part, pin, kind, lanes), records in sorted(groups.items(), key=repr):
             if any((o.get("part"), o.get("pin"), o.get("kind")) == (part, pin, kind) for o in others):
                 continue
             if kind == "spi":
-                if decode_spi_records(part, pin, records, (side, own_logic), (other_side, logic), report):
+                windows = decode_spi_records(part, pin, records, (side, own_logic), (other_side, logic), report)
+                if windows is not None:
                     paired.update(id(row) for row in records)
+                    spi_windows.setdefault(part, []).extend(windows)
                 continue
             refs = [f"#{part}.logic.{name}" for name in (pin, lanes)]
             if not all(ref in logic.signals for ref in refs):
@@ -663,6 +668,8 @@ def decode_records(base, branch, report):
             compare_decoded(what, other_side, records, decoded, report)
             paired.update(id(row) for row in records)
             drop_edges(logic, refs, windows)
+        for part, windows in sorted(spi_windows.items()):
+            drop_spi_edges(part, windows, own_logic, logic)
         if paired:
             tables[LINK] = (header, [row for row in rows if id(row) not in paired])
             if LINK not in other_tables and not tables[LINK][1]:
@@ -679,18 +686,9 @@ SPI_PINS = (("PB5", "PB3"),)
 SHIFT_OUT_PS = 25_000
 
 
-def decode_spi_records(part, pin, records, own, other, report):
-    """Pairs `part`'s `spi` records that one run holds, sent with `pin` as their `CS` or
-    clock, with the bytes the other run's edges on its `SCK` and `MOSI` carry inside each
-    record's window, from its `start_ps` to its `t_ps`. `own` and `other` are each a run's
-    `(side, logic)`. A byte is 8 `SCK` rises, `MOSI` read at each, most significant bit first,
-    as a mode 0 master sends it. Each record's byte count and hash must match its window's,
-    or it is a verdict. The edges inside the windows leave the other run, on `SCK`, `MOSI` and
-    every pin with their edges, and so do the edges on the `DIN` of each shift register those
-    clocks reach, up to [`SHIFT_OUT_PS`] after a window, in both runs, since a chain passes
-    each bit on through its serial out. Returns whether the records were paired."""
-    (side, own_logic), (other_side, logic) = own, other
-    refs = next(
+def spi_refs(part, logic):
+    """The refs of `part`'s `SCK` and `MOSI` in `logic`, or `None` when it has no such pins."""
+    return next(
         (
             [f"#{part}.logic.{name}" for name in names]
             for names in SPI_PINS
@@ -698,8 +696,21 @@ def decode_spi_records(part, pin, records, own, other, report):
         ),
         None,
     )
+
+
+def decode_spi_records(part, pin, records, own, other, report):
+    """Pairs `part`'s `spi` records that one run holds, sent with `pin` as their `CS` or
+    clock, with the bytes the other run's edges on its `SCK` and `MOSI` carry inside each
+    record's window, from its `start_ps` to its `t_ps`. `own` and `other` are each a run's
+    `(side, logic)`. A byte is 8 `SCK` rises, `MOSI` read at each, most significant bit first,
+    as a mode 0 master sends it. Each record's byte count and hash must match its window's,
+    or it is a verdict. The edges stay, so another group of the same sender reads them too,
+    and [`drop_spi_edges`] takes them out once every group has. Returns the windows of the
+    paired records, or `None` when they were not paired."""
+    (side, _), (other_side, logic) = own, other
+    refs = spi_refs(part, logic)
     if refs is None:
-        return False
+        return None
     (_, sck_edges), (mosi_initial, mosi_edges) = (logic.signals[ref] for ref in refs)
     what = f"{LINK} part={part} pin={pin} spi rows"
     names = " and ".join(ref.rsplit(".", 1)[1] for ref in refs)
@@ -724,7 +735,18 @@ def decode_spi_records(part, pin, records, own, other, report):
                 f"{what} row {k + 1} holds {count} bytes, {digest}, and the {other_side}'s edges carry"
                 f" {len(bits)} bits there, {found}"
             )
-            return True
+            return [(row["start_ps"], row["t_ps"]) for row in records]
+    return windows
+
+
+def drop_spi_edges(part, windows, own_logic, logic):
+    """Takes the edges inside `part`'s `spi` record `windows` out of both runs, on its `SCK`,
+    `MOSI` and every pin with their edges. The run that holds the records has none on `SCK`
+    there, and on `MOSI` only the last bit of each byte, which the edges reach at another time
+    inside the window. So do the edges on the `DIN` of each shift register those clocks reach,
+    up to [`SHIFT_OUT_PS`] after a window, since a chain passes each bit on through its serial
+    out."""
+    refs = spi_refs(part, logic)
     # Each shift register those clocks reach, by a `CLK` with the edges of `SCK`.
     sck = logic.signals[refs[0]]
     chained = [
@@ -733,13 +755,14 @@ def decode_spi_records(part, pin, records, own, other, report):
         if ref.endswith(".logic.CLK") and signal[0] == sck[0] and same_edges(signal[1], sck[1])
     ]
     drop_edges(logic, refs, windows)
+    if own_logic is not None and all(ref in own_logic.signals for ref in refs):
+        drop_edges(own_logic, refs, windows)
     late = [(start, end + SHIFT_OUT_PS) for start, end in windows]
     for run in (logic, own_logic):
         for ref in chained:
             if ref in run.signals and ref not in refs:
                 initial, edges = run.signals[ref]
                 run.signals[ref] = (initial, [edge for edge in edges if not inside(edge[0], late)])
-    return True
 
 
 def compare_decoded(what, other_side, records, decoded, report):

@@ -1010,6 +1010,46 @@ def test_spi_records_whose_bytes_differ_from_the_edges_are_a_verdict(tmp_path, c
     assert "the base's edges carry 32 bits there" in out
 
 
+def held_bus(bursts, half=500):
+    """`spi_bus`'s pins as a run that holds `bursts` as records leaves them: `SCK` still, and
+    `MOSI` and the head's `DIN` at each byte's last bit from the byte's end."""
+    lines = spi_bus([]).splitlines()
+    mosi = 0
+    for t, data in bursts:
+        for byte in data:
+            t += 16 * half
+            if byte & 1 != mosi:
+                mosi = byte & 1
+                lines += [f"#{t}", f'{mosi}"', f"{mosi}%"]
+    return "\n".join(lines) + "\n"
+
+
+def test_spi_records_compare_where_mosi_shows_each_bytes_last_bit(tmp_path, capsys):
+    base = write_run(tmp_path / "a", vcd=spi_bus(SPI_BURSTS))
+    branch = spi_records(write_run(tmp_path / "b", vcd=held_bus(SPI_BURSTS)), SPI_BURSTS)
+    code, out = run(capsys, base, branch)
+    assert code == 0, out
+    assert "same verdicts" in out
+
+
+def test_spi_records_on_two_latch_pins_each_read_the_untouched_edges(tmp_path, capsys):
+    # Two chains share `SCK` and `MOSI`, one latched by PB1 and one by PB2. The second burst
+    # starts with `MOSI` high, which the first burst left there.
+    bursts = [(1_000_000, b"\x01\xff", "PB1"), (1_100_000, b"\xff\x01", "PB2")]
+    sent = [(t, data) for t, data, _ in bursts]
+    base = write_run(tmp_path / "a", vcd=spi_bus(sent))
+    branch = write_run(tmp_path / "b", vcd=held_bus(sent))
+    text = "t_ps,start_ps,part,pin,kind,cs,phases,bytes,hash,lanes\n"
+    for t, data, pin in bursts:
+        digest = compare_runs.hashlib.sha256(data).hexdigest()[:16]
+        text += f"{t + len(data) * 16 * 500 + 1_000},{t},u1,{pin},spi,released,,{len(data)},{digest},1\n"
+    (branch / "traces" / "link.csv").write_text(text)
+    code, out = run(capsys, base, branch)
+    assert code == 0, out
+    assert "pin=PB1 spi rows of the branch" in out
+    assert "pin=PB2 spi rows of the branch" in out
+
+
 def test_a_link_csv_with_no_row_is_no_change(tmp_path, capsys):
     base = write_run(tmp_path / "a")
     branch = spi_records(write_run(tmp_path / "b"), [])
