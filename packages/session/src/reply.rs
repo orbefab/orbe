@@ -481,6 +481,13 @@ impl Diagnostic {
         self.json["data"]["now"] == true
     }
 
+    /// What tells one warning from another, however often it lists: its code, the engine refs it
+    /// is about, and whether it is a rating over now, a sustained one or a peak one.
+    pub(crate) fn key(&self) -> (&str, &str, bool, bool) {
+        let sustained = self.json["data"]["average"].is_string();
+        (&self.code, &self.source, self.notice(), sustained)
+    }
+
     /// Who accepted it and why, as `{"by": "part" | "scene", "name", "why"}`, with the part's
     /// id for a part's own. `None` when nothing did.
     pub fn accepted(&self) -> Option<&Value> {
@@ -1315,7 +1322,8 @@ pub struct Stepped {
     /// What the step did: serial, LEDs, warnings and the network, in time order. Raw pin
     /// edges are apart, in `edges`.
     pub changes: Vec<Change>,
-    /// Changes left out of `changes`, past [`crate::EVENTS`].
+    /// Changes left out of `changes`: those past [`crate::EVENTS`], and each return of a
+    /// warning `play` held between its first listing and its latest.
     pub more: usize,
     /// The raw pin edges, up to [`crate::EDGES`], each one once.
     pub edges: Vec<Change>,

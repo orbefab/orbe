@@ -1,6 +1,6 @@
 //! `step`: time advanced in slices, with each slice's changes and a caller's hook between them.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 
 use orbe_model::Time;
@@ -54,15 +54,31 @@ fn keep_edges(stepped: &mut Stepped, mut edges: Vec<Change>, more: usize) {
     stepped.edges.append(&mut edges);
 }
 
-/// Cuts `changes` to `room`, past which it keeps only warnings, and returns how many it left
-/// out. A warning is never left out, since a test reads it and a run that missed it would
-/// read clean.
-fn keep_changes(changes: &mut Vec<Change>, room: usize) -> usize {
-    let mut kept = 0;
+/// Keeps what `play` held inside what a session sends, however long it plays, and returns how
+/// many changes it left out. Every distinct warning stays, since a run that missed one would
+/// read clean. One that ends and returns, tick after tick, keeps its first listing and its
+/// latest, which say when it began and that it still comes. The other changes keep the first
+/// [`EVENTS`], less [`WARNING_ROOM`] for each warning kept.
+fn bound_held(changes: &mut Vec<Change>) -> usize {
     let before = changes.len();
+    let mut listed: BTreeMap<_, (usize, usize)> = BTreeMap::new();
+    for (index, change) in changes.iter().enumerate() {
+        if let Change::Diagnostic { diagnostic, .. } = change {
+            let ends = listed.entry(diagnostic.key()).or_insert((index, index));
+            ends.1 = index;
+        }
+    }
+    let kept: BTreeSet<usize> = listed.into_values().flat_map(<[usize; 2]>::from).collect();
+    let mut room = EVENTS.saturating_sub(kept.len() * WARNING_ROOM);
+    let mut index = 0;
     changes.retain(|change| {
-        kept += 1;
-        kept <= room || matches!(change, Change::Diagnostic { .. })
+        index += 1;
+        if matches!(change, Change::Diagnostic { .. }) {
+            return kept.contains(&(index - 1));
+        }
+        let fits = room > 0;
+        room = room.saturating_sub(1);
+        fits
     });
     before - changes.len()
 }
@@ -87,6 +103,9 @@ const SLICE: Duration = Duration::from_ms(1);
 /// below this, which only keeps a reply inside what a session sends. It lists every warning
 /// past this too.
 pub const EVENTS: usize = 10_000;
+/// How many of [`EVENTS`] one warning `play` holds takes the room of. A line of serial takes
+/// about 80 bytes of a reply, and a warning with its fix up to about 1,500.
+const WARNING_ROOM: usize = 20;
 /// The most raw pin edges one `step` keeps for `--edges`. Every edge is counted.
 pub const EDGES: usize = 2_000;
 
@@ -673,16 +692,15 @@ impl Open {
         }
     }
 
-    /// Keeps what one `play` tick ran, after the changes already held, up to [`EVENTS`]
-    /// events and [`EDGES`] edges.
+    /// Keeps what one `play` tick ran, after the changes already held, as [`bound_held`] bounds
+    /// them, and up to [`EDGES`] edges.
     pub(super) fn hold(&mut self, mut stepped: Stepped) {
         let Some(held) = self.unlisted.as_mut() else {
             self.unlisted = Some(stepped);
             return;
         };
-        let room = EVENTS.saturating_sub(held.changes.len());
-        held.more += keep_changes(&mut stepped.changes, room) + stepped.more;
         held.changes.append(&mut stepped.changes);
+        held.more += bound_held(&mut held.changes) + stepped.more;
         keep_edges(held, stepped.edges, stepped.edges_more);
         add_counts(&mut held.edge_counts, &stepped.edge_counts);
         held.leds = stepped.leds;
@@ -753,31 +771,81 @@ mod tests {
         }
     }
 
-    fn warning(n: u64) -> Change {
+    /// A warning on `part` at `n`, of the size a real one with its fix takes.
+    fn warning(n: u64, part: &str, now: bool) -> Change {
         Change::Diagnostic {
             by_ps: n,
             diagnostic: Diagnostic {
                 code: "rating.current".into(),
-                json: serde_json::json!({ "code": "rating.current" }),
-                source: String::new(),
+                json: serde_json::json!({
+                    "code": "rating.current",
+                    "message": "m".repeat(1_300),
+                    "data": { "now": now, "average": "rms" },
+                }),
+                source: format!("#{part}.i"),
             },
         }
     }
 
-    /// A stretch past [`EVENTS`] changes keeps each warning in it, wherever it falls, and
-    /// counts only the other changes it leaves out, as [`Open::hold`] and a step's own list do.
-    #[test]
-    fn a_step_past_its_event_cap_keeps_every_warning() {
-        let mut changes: Vec<Change> = (0..EVENTS as u64 + 500).map(serial).collect();
-        changes.insert(10, warning(10));
-        changes.push(warning(1));
-        changes.insert(EVENTS + 100, warning(2));
-        let left = keep_changes(&mut changes, EVENTS);
-        let warnings = (changes.iter())
+    fn warnings(changes: &[Change]) -> Vec<u64> {
+        (changes.iter())
             .filter(|c| matches!(c, Change::Diagnostic { .. }))
-            .count();
-        assert_eq!(warnings, 3);
-        assert_eq!(changes.len(), EVENTS + 2);
-        assert_eq!(left, 501);
+            .map(Change::ps)
+            .collect()
+    }
+
+    /// Two hours of `play`, in 3,000 ticks that each hold ten lines of serial and two warnings
+    /// that end and return, hold each warning's first listing and its latest, and one that came
+    /// once an hour in. The list keeps its time order, counts what it left out, and never
+    /// passes what a session sends.
+    #[test]
+    fn two_hours_of_play_hold_every_warning_inside_a_reply() {
+        const TICK_PS: u64 = 2_400_000_000_000;
+        const TICKS: u64 = 3_000;
+        const LINES: u64 = 10;
+        let mut held = Vec::new();
+        let mut left = 0;
+        let mut longest = 0;
+        for tick in 1..=TICKS {
+            let at = tick * TICK_PS;
+            held.extend((0..LINES).map(|n| serial(at + n)));
+            held.push(warning(at + LINES, "r1", true));
+            held.push(warning(at + LINES, "r1", false));
+            if tick == TICKS / 2 {
+                held.push(warning(at + LINES, "led1", true));
+            }
+            left += bound_held(&mut held);
+            longest = longest.max(held.len());
+        }
+        let last = TICKS * TICK_PS;
+        let [first, once, latest] = [TICK_PS, last / 2, last].map(|at| at + LINES);
+        assert_eq!(warnings(&held), [first, first, once, latest, latest]);
+        assert!(held.is_sorted_by_key(Change::ps));
+        assert_eq!(held.len(), EVENTS - 5 * WARNING_ROOM + 5);
+        assert!(longest <= EVENTS, "{longest}");
+        assert_eq!(left as u64, (LINES + 2) * TICKS + 1 - held.len() as u64);
+        let sent = serde_json::to_string(&held).unwrap().len();
+        assert!(sent < 1 << 20, "{sent} bytes");
+    }
+
+    /// Warnings take their room from the other changes, so a stretch full of both is no longer
+    /// than one with no warning.
+    #[test]
+    fn held_warnings_never_lengthen_a_full_reply() {
+        let at = 7_200_000_000_000_000;
+        let mut plain: Vec<Change> = (0..EVENTS as u64).map(|n| serial(at + n)).collect();
+        let mut full = plain.clone();
+        full.extend((0..300).map(|n| warning(at + EVENTS as u64 + n, &format!("r{n}"), true)));
+        assert_eq!(bound_held(&mut plain), 0);
+        assert_eq!(bound_held(&mut full), 300 * WARNING_ROOM);
+        assert_eq!(warnings(&full).len(), 300);
+        let sent = |changes: &[Change]| serde_json::to_string(changes).unwrap().len();
+        assert!(
+            sent(&full) <= sent(&plain),
+            "{} {}",
+            sent(&full),
+            sent(&plain)
+        );
+        assert!(sent(&plain) < 1 << 20, "{}", sent(&plain));
     }
 }
