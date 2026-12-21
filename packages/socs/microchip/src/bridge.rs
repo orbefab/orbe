@@ -5,7 +5,8 @@
 //! record.
 
 use orbe_mcu::{
-    Fault, Frame, I2cPhase, Mcu, Note, Pc, Phase, Sent, SentKind, Setting, SpiPins, Unsupported,
+    BangClock, Fault, Frame, I2cPhase, Mcu, Note, Pc, Phase, Sent, SentKind, Setting, SpiPins,
+    Unsupported,
 };
 use orbe_model::{Cs, Drive, Lanes, Miso, Quantity, Readings, Spi, SpiPhase, Stop, Time};
 
@@ -255,7 +256,8 @@ impl Bridge {
     }
 
     /// The outputs of the clock and data pins of each bus [`Bridge::hold_bang`] armed that runs
-    /// as records now, as far as the core has run: both pins are port outputs.
+    /// as records now, as far as the core has run: its port drives both pins, and no peripheral
+    /// such as the SPI master drives either.
     pub fn bang_running(&self) -> Vec<[usize; 2]> {
         (self.timeline.bang_running().into_iter())
             .map(|pins| pins.map(output_of))
@@ -332,6 +334,10 @@ impl Bridge {
                     sclk: Some(sclk),
                     data: [data[0], data[1], None, None],
                 },
+                bang: burst.bang.map(|_| BangClock {
+                    gap: burst.gap.map(|cycles| self.time(cycles)),
+                    shown_rise: burst.shown_rise,
+                }),
             },
         }
     }

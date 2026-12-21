@@ -121,14 +121,21 @@ impl Port<model::Hc595> for Shift {
         _answers: &mut Answers,
     ) {
         for row in records {
-            let RecordKind::Spi { spi, nets, .. } = &row.record.kind else {
+            let RecordKind::Spi {
+                spi, nets, bang, ..
+            } = &row.record.kind
+            else {
                 continue;
             };
             if nets.data[0] != Some(self.ser) {
                 continue;
             }
+            let shown_rise = bang.is_some_and(|bang| bang.shown_rise);
             dev.call(env, at, |device, _cx| {
                 device.take_bits(at, crate::active::spi::wire_bits(spi));
+                if shown_rise {
+                    device.hold_rise();
+                }
             });
         }
     }

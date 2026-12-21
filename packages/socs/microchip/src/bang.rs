@@ -16,11 +16,15 @@
 //! The bits gathered since the last record go as one burst at the next halt where a drive
 //! changes, on any pin, so a target takes them before that change lands, as it takes the last
 //! bits before its latch rises. A burst no change ends goes once its bus has sat
-//! [`crate::SPI_IDLE_MS`] past its last held move. At a halt where a drive changes, the data pin
-//! shows the level the core left it at, so a clock edge the host sees later reads it there. The
-//! clock pin shows its level from before the burst, its idle level, and moves only with a drive
-//! change. A drive change on the clock while the core holds it away from the level it shows
-//! would show the host a clock edge the bits already carry, or hide one, so the chip refuses it.
+//! [`crate::SPI_IDLE_MS`] past its last held move, unless the core holds the clock at another
+//! level from the one the host shows, which waits for the next drive change. At a halt where a
+//! drive changes, both pins show the level the core left them at, so a clock edge the host sees
+//! later reads the data pin there. A clock the host then shows rising carries a bit the burst
+//! already holds, and the burst says so, so its targets shift nothing at that rise. A drive
+//! change on the clock itself lands at the same halt, so the host sees the clock go from the
+//! level it showed to the new drive. Where the core's clock moved since the last halt to a
+//! level the new drive does not keep, such as a fall the host never saw before a pull-up, the
+//! host would hide a clock edge, so the chip refuses it.
 
 use std::collections::VecDeque;
 
@@ -36,6 +40,21 @@ struct Event {
     drive: PinDrive,
     /// The pins kept it from the host. Otherwise it is a drive change the host sees.
     captured: bool,
+    /// The CPU cycle of the report and the instruction the core sat at past it, which a refusal
+    /// of a drive change names.
+    cycle: u64,
+    pc: u16,
+}
+
+/// A drive change of a clock pin, gathered at the halt it lands at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Changed {
+    /// Index in [`Bangs::pins`].
+    held: usize,
+    /// The core's drive before it.
+    was: PinDrive,
+    cycle: u64,
+    pc: u16,
 }
 
 /// A held pin.
@@ -64,6 +83,8 @@ struct Bus {
     start: Option<u64>,
     /// The fewest oscillator cycles between two held moves of the clock since the last record.
     gap: u64,
+    /// The host shows the clock rising at the halt the burst ends at, a rise its bits hold.
+    shown_rise: bool,
     /// The oscillator cycle of the last held move of the clock, and of either pin.
     last_clock: Option<u64>,
     last: Option<u64>,
@@ -75,6 +96,7 @@ impl Bus {
         self.bits.clear();
         self.start = None;
         self.gap = u64::MAX;
+        self.shown_rise = false;
         self.last_clock = None;
     }
 }
@@ -86,8 +108,9 @@ pub(crate) enum Collected {
     Shown,
     /// A held move, which the host does not see.
     Held,
-    /// A drive change on a clock the core holds away from the level the host sees.
-    Refused,
+    /// A held pin's drive change, which the host sees even where it already shows that drive,
+    /// since a halt may show it the core's level first.
+    Changed,
 }
 
 /// Every bit-banged bus of a chip, and what it gathered.
@@ -104,6 +127,8 @@ pub(crate) struct Bangs {
     changes: Vec<(u64, [f64; 2])>,
     /// The bursts the last halt ended, until the host takes them.
     ended: Vec<SpiBurst>,
+    /// The drive changes of clock pins gathered since the last halt.
+    changed: Vec<Changed>,
 }
 
 clone_fields!(Bangs {
@@ -112,7 +137,8 @@ clone_fields!(Bangs {
     queue,
     shares,
     changes,
-    ended
+    ended,
+    changed
 });
 
 fn level(drive: PinDrive) -> Option<bool> {
@@ -121,6 +147,23 @@ fn level(drive: PinDrive) -> Option<bool> {
         PinDrive::Low => Some(false),
         PinDrive::PullUp | PinDrive::Off => None,
     }
+}
+
+/// The level a line shows the host with `drive` on its pin: a pull-up lifts it, and an input
+/// with none leaves it where it was, so it has none of its own.
+fn host_level(drive: PinDrive) -> Option<bool> {
+    match drive {
+        PinDrive::High | PinDrive::PullUp => Some(true),
+        PinDrive::Low => Some(false),
+        PinDrive::Off => None,
+    }
+}
+
+/// A refused drive change of a clock: the CPU cycle of its report, and the instruction past it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct MidBit {
+    pub(crate) cycle: u64,
+    pub(crate) pc: u16,
 }
 
 impl Bangs {
@@ -154,6 +197,7 @@ impl Bangs {
             bits: Vec::new(),
             start: None,
             gap: u64::MAX,
+            shown_rise: false,
             last_clock: None,
             last: None,
         });
@@ -174,27 +218,34 @@ impl Bangs {
     }
 
     /// The clock and data pin ids of each bus whose pins both drive a level from their port bits
-    /// now, as far as the core has run, so a store may move them unseen.
-    pub(crate) fn running(&self) -> impl Iterator<Item = [u32; 2]> + '_ {
+    /// now, as far as the core has run, so a store may move them unseen. `taken` says whether a
+    /// peripheral drives a pin id now in place of its port bit, such as the SPI master on `SCK`
+    /// and `MOSI`, whose moves the host sees as ever.
+    pub(crate) fn running<'a>(
+        &'a self,
+        taken: impl Fn(u32) -> bool + 'a,
+    ) -> impl Iterator<Item = [u32; 2]> + 'a {
         self.buses
             .iter()
-            .filter(|bus| {
-                [bus.clock, bus.data]
-                    .iter()
-                    .all(|&k| level(self.pins[k].tail).is_some())
+            .filter(move |bus| {
+                [bus.clock, bus.data].iter().all(|&k| {
+                    let held = &self.pins[k];
+                    level(held.tail).is_some() && !taken(held.pin)
+                })
             })
             .map(|bus| [self.pins[bus.clock].pin, self.pins[bus.data].pin])
     }
 
     /// Takes the core's report of `pin` at oscillator cycle `at` to `drive`, `gpio` when a port
-    /// store made it. `shown` is the drive the host sees on the pin before it.
+    /// store made it. `cycle` is the report's CPU cycle and `pc` the instruction the core sits
+    /// at past it, which a refusal of the change names.
     pub(crate) fn collect(
         &mut self,
         at: u64,
         pin: u32,
         drive: PinDrive,
         gpio: bool,
-        shown: PinDrive,
+        (cycle, pc): (u64, u16),
     ) -> Collected {
         let Some(held) = self.index(pin) else {
             return Collected::Shown;
@@ -207,20 +258,19 @@ impl Bangs {
         let clock_of = self.buses.iter().find(|bus| bus.clock == held);
         let data_level = clock_of.is_none_or(|bus| level(self.pins[bus.data].tail).is_some());
         let captured = gpio && level(tail).is_some() && level(drive).is_some() && data_level;
-        if !captured && clock_of.is_some() && tail != shown {
-            return Collected::Refused;
-        }
         self.pins[held].tail = drive;
         self.queue.push_back(Event {
             at,
             held,
             drive,
             captured,
+            cycle,
+            pc,
         });
         if captured {
             Collected::Held
         } else {
-            Collected::Shown
+            Collected::Changed
         }
     }
 
@@ -237,6 +287,15 @@ impl Bangs {
                 let was = held.level;
                 held.level = event.drive;
                 if !event.captured {
+                    let clock = self.buses.iter().any(|bus| bus.clock == event.held);
+                    if clock && !self.changed.iter().any(|c| c.held == event.held) {
+                        self.changed.push(Changed {
+                            held: event.held,
+                            was,
+                            cycle: event.cycle,
+                            pc: event.pc,
+                        });
+                    }
                     continue;
                 }
                 for (k, bus) in self.buses.iter_mut().enumerate() {
@@ -294,19 +353,21 @@ impl Bangs {
     }
 
     /// The oscillator cycle the first bus goes idle at: `wait` cycles past a held move with no
-    /// held move of its own since, once it has a bit, gathered or not. Every held move up to
-    /// the core's cycle is known, so once the core is past the cycle this gives, it is where
-    /// the bus goes idle, however the runs were split.
-    pub(crate) fn idle_end(&self, wait: u64) -> Option<u64> {
+    /// held move of its own since, once it has a bit, gathered or not, with its clock where
+    /// `shown`, the drives the host sees, shows it. Every held move up to the core's cycle is
+    /// known, so once the core is past the cycle this gives, it is where the bus goes idle,
+    /// however the runs were split.
+    pub(crate) fn idle_end(&self, wait: u64, shown: &[PinDrive]) -> Option<u64> {
         self.buses
             .iter()
-            .filter_map(|bus| self.idle(bus, wait))
+            .filter_map(|bus| self.idle(bus, wait, shown))
             .min()
     }
 
-    fn idle(&self, bus: &Bus, wait: u64) -> Option<u64> {
+    fn idle(&self, bus: &Bus, wait: u64, shown: &[PinDrive]) -> Option<u64> {
         let mut last = bus.last;
         let mut bits = !bus.bits.is_empty();
+        let mut clock = self.pins[bus.clock].level;
         let queued = (self.queue.iter())
             .filter(|e| e.captured && (e.held == bus.clock || e.held == bus.data));
         for event in queued {
@@ -314,29 +375,91 @@ impl Bangs {
                 break;
             }
             last = Some(event.at);
+            if event.held == bus.clock {
+                clock = event.drive;
+            }
             // A held move of a clock to high is a rise, from the low it held.
             bits |= event.held == bus.clock && event.drive == PinDrive::High;
         }
-        bits.then_some(last? + wait)
+        // A clock the host shows at another level goes on to the next drive change, whose halt
+        // shows it the core's, so the burst can say whether the host sees a rise its bits hold.
+        let seen = level(shown[self.pins[bus.clock].pin as usize]);
+        let apart = level(clock)
+            .zip(seen)
+            .is_some_and(|(core, seen)| core != seen);
+        (bits && !apart).then_some(last? + wait)
     }
 
-    /// Ends the burst of each bus with bits at a halt at `at` where a drive changed, `moved`,
-    /// or where `idle` cycles of waiting ran out. `before` and `after` are the drives the host
-    /// sees before and after that halt's changes. Whether any burst ended.
-    pub(crate) fn end(
+    /// Ends what a halt at `at` ends and shows the host what it shows. `moved` says a drive
+    /// changed there, from `before`, the drives the host saw, to `drives`, which it then shows
+    /// each held pin at the level the core left it at in, as the module says. The burst of each
+    /// bus with bits ends there, or where `wait` cycles of waiting ran out. A drive change of a
+    /// clock that would hide an edge from the host is refused: it stays at its drive in
+    /// `before`, and this gives the report it came from.
+    pub(crate) fn halt(
         &mut self,
         at: u64,
         moved: bool,
         wait: u64,
         before: &[PinDrive],
-        after: &[PinDrive],
-    ) -> bool {
+        drives: &mut [PinDrive],
+    ) -> Option<MidBit> {
+        let changed = std::mem::take(&mut self.changed);
+        let mut refused = None;
+        for change in &changed {
+            let pin = self.pins[change.held].pin as usize;
+            let core = host_level(change.was);
+            let seen = host_level(before[pin]);
+            let next = host_level(drives[pin]);
+            // The host sees the clock go from the level it showed to the new drive's, and its
+            // targets the core's. They differ where the core moved since the last halt: a rise
+            // the burst holds is one the host may show too, and a level the new drive leaves
+            // where it was, or a rise the host would not show, is not.
+            let apart = core.zip(seen).is_some_and(|(core, seen)| core != seen);
+            if apart && (next.is_none() || (core == Some(false) && next == Some(true))) {
+                drives[pin] = before[pin];
+                refused.get_or_insert(MidBit {
+                    cycle: change.cycle,
+                    pc: change.pc,
+                });
+            }
+        }
+        for k in 0..self.buses.len() {
+            let held = &self.pins[self.buses[k].clock];
+            let pin = held.pin as usize;
+            let core = (changed.iter())
+                .find(|change| change.held == self.buses[k].clock)
+                .map_or(held.level, |change| change.was);
+            let shown = if moved && level(drives[pin]).is_some() && level(held.level).is_some() {
+                held.level
+            } else {
+                drives[pin]
+            };
+            self.buses[k].shown_rise = host_level(before[pin]) == Some(false)
+                && host_level(shown) == Some(true)
+                && level(core) == Some(true);
+        }
+        self.end(at, moved, wait, before, drives);
+        if moved {
+            self.show(drives);
+            self.share_at(at, drives);
+        }
+        refused
+    }
+
+    /// Ends the burst of each bus with bits at a halt at `at` where a drive changed, `moved`,
+    /// or where `idle` cycles of waiting ran out. `before` and `after` are the drives the host
+    /// sees before and after that halt's changes.
+    fn end(&mut self, at: u64, moved: bool, wait: u64, before: &[PinDrive], after: &[PinDrive]) {
         let idle: Vec<bool> = (self.buses.iter())
-            .map(|bus| self.idle(bus, wait) == Some(at))
+            .map(|bus| self.idle(bus, wait, before) == Some(at))
             .collect();
-        let mut ended = false;
         for (bus, idle) in self.buses.iter_mut().zip(idle) {
             if bus.bits.is_empty() {
+                debug_assert!(
+                    !bus.shown_rise,
+                    "a rise the host shows is a bit a burst holds"
+                );
                 if moved {
                     bus.restart();
                 }
@@ -361,18 +484,17 @@ impl Bangs {
                 released: cs.is_some_and(|pin| after[pin as usize] != PinDrive::Low),
                 lead: (lead > 0).then(|| (lead as u8, pack(&bus.bits[..lead]))),
                 bang: Some([self.pins[bus.clock].pin, self.pins[bus.data].pin]),
+                gap: (bus.gap != u64::MAX).then_some(bus.gap),
+                shown_rise: bus.shown_rise,
             });
             bus.restart();
-            ended = true;
         }
-        ended
     }
 
-    /// At a halt where a drive changed, shows each data pin at the level the core left it, in
-    /// `drives`.
-    pub(crate) fn show_data(&self, drives: &mut [PinDrive]) {
-        for bus in &self.buses {
-            let held = &self.pins[bus.data];
+    /// At a halt where a drive changed, shows each held pin that drives a level at the level the
+    /// core left it at, in `drives`.
+    fn show(&self, drives: &mut [PinDrive]) {
+        for held in &self.pins {
             let pin = held.pin as usize;
             if level(drives[pin]).is_some() && level(held.level).is_some() {
                 drives[pin] = held.level;

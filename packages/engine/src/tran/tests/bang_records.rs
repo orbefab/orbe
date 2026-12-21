@@ -17,11 +17,17 @@ use crate::trace::Trace;
 
 const CHAIN: &str = include_str!("../../../tests/firmware/max7219_bang.hex");
 const HC595: &str = include_str!("../../../tests/firmware/hc595_bang.hex");
+const HC595_SPI: &str = include_str!("../../../tests/firmware/hc595_spi.hex");
+const HC595_PULLUP: &str = include_str!("../../../tests/firmware/hc595_pullup.hex");
+const HC595_IDLE_HIGH: &str = include_str!("../../../tests/firmware/hc595_idle_high.hex");
 
 /// Long enough for [`CHAIN`]'s five frames.
 const CHAIN_STOP: u64 = 200 * US;
-/// Long enough for each of [`HC595`]'s steps and its wait.
+/// Long enough for each of [`HC595`]'s steps and its wait, and for those of [`HC595_PULLUP`]
+/// and [`HC595_IDLE_HIGH`].
 const HC595_STOP: u64 = 400 * US;
+/// Long enough for [`HC595_SPI`]'s eight bytes.
+const HC595_SPI_STOP: u64 = 900 * US;
 
 /// Two MAX7219s chained on the clock `PB0`, the data `PB1` and `LOAD` `PB2`, `m0` first, each
 /// part on `rail`, the chip on `vcc`, with `parts` and `nets` added. The maker wires every net
@@ -289,6 +295,19 @@ fn hc595_part(name: &str, vcc: &str, srclk: &str, qhp: &str, prefix: &str) -> St
 /// to 2.5 V through 10 kohm, so an output that is off reads apart from a low one. `parts` and
 /// `nets` are added.
 fn hc595(vcc: &str, srclk: &str, qhp: &str, nets: &[&str], parts: &[String]) -> Netlist {
+    hc595_running(HC595, HC595_STOP, vcc, srclk, qhp, nets, parts)
+}
+
+/// [`hc595`] with the chip running `firmware` to `stop`.
+fn hc595_running(
+    firmware: &str,
+    stop: u64,
+    vcc: &str,
+    srclk: &str,
+    qhp: &str,
+    nets: &[&str],
+    parts: &[String],
+) -> Netlist {
     let mut all = vec![
         hc595_part("sr", vcc, srclk, qhp, ""),
         source("vhalf", "half", 2.5),
@@ -300,14 +319,19 @@ fn hc595(vcc: &str, srclk: &str, qhp: &str, nets: &[&str], parts: &[String]) -> 
     let mut named = vec!["half", qhp];
     named.extend(OUTPUTS);
     named.extend_from_slice(nets);
-    let mut netlist = stepped_board(HC595_STOP, US, &named, &all, rated_atmega_on("vcc", HC595));
+    let mut netlist = stepped_board(stop, US, &named, &all, rated_atmega_on("vcc", firmware));
     wire(&mut netlist, &[], &[]);
     netlist
 }
 
 /// Each output's volts every microsecond, and the run's warnings and trace.
 fn outputs(netlist: &Netlist) -> (Vec<Vec<f64>>, Vec<Diagnostic>, Trace) {
-    let run = finish(netlist, HC595_STOP, &[]);
+    outputs_to(netlist, HC595_STOP)
+}
+
+/// [`outputs`] of a run to `stop`.
+fn outputs_to(netlist: &Netlist, stop: u64) -> (Vec<Vec<f64>>, Vec<Diagnostic>, Trace) {
+    let run = finish(netlist, stop, &[]);
     let at = |rows: &[(u64, f64)], ps: u64| {
         let k = rows.partition_point(|&(t, _)| t <= ps);
         rows[k.saturating_sub(1)].1
@@ -315,7 +339,7 @@ fn outputs(netlist: &Netlist) -> (Vec<Vec<f64>>, Vec<Diagnostic>, Trace) {
     let levels = (OUTPUTS.iter())
         .map(|net| {
             let rows = volts(&run.trace, net);
-            (1..HC595_STOP / US).map(|k| at(&rows, k * US)).collect()
+            (1..stop / US).map(|k| at(&rows, k * US)).collect()
         })
         .collect();
     (levels, run.diagnostics, run.trace)
@@ -408,4 +432,138 @@ fn a_bus_that_might_read_otherwise_keeps_its_edges() {
         assert!(!ran_as_records(&trace, "PB4"), "{label}");
         assert!(ends_on_0x0f(&levels), "{label}");
     }
+}
+
+/// Each output of `levels` the same within 1 mV as in `edges`, every microsecond.
+fn same_outputs(levels: &[Vec<f64>], edges: &[Vec<f64>]) {
+    for (net, (a, b)) in OUTPUTS.iter().zip(levels.iter().zip(edges)) {
+        for (k, (a, b)) in a.iter().zip(b).enumerate() {
+            assert!(
+                (a - b).abs() < 1e-3,
+                "{net} at {} us: {a} V, {b} V on edges",
+                k + 1
+            );
+        }
+    }
+}
+
+/// The register's value at each microsecond of `levels`, an output above 4.5 V a 1.
+fn register(levels: &[Vec<f64>]) -> Vec<u8> {
+    (0..levels[0].len())
+        .map(|k| {
+            (levels.iter().enumerate())
+                .filter(|(_, rows)| rows[k] > 4.5)
+                .fold(0, |acc, (bit, _)| acc | 1 << bit)
+        })
+        .collect()
+}
+
+/// A 74HC595 on the SPI hardware's `SCK` and `MOSI`, which `SPI.transfer` drives, runs on its
+/// edges, and none of its lines says it runs as records, before the module starts or after.
+#[test]
+fn a_74hc595_on_the_spi_hardware_runs_on_its_edges_and_says_so() {
+    let netlist = hc595_running(HC595_SPI, HC595_SPI_STOP, "vcc", "pb5", "qhp", &[], &[]);
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    for until in [0, 5 * US, 200 * US, HC595_SPI_STOP] {
+        session.advance_to(Time::from_ps(until));
+        assert!(!session.bang_records_now(), "at {until} ps");
+        for name in [
+            "#u1.logic.PB5",
+            "#u1.logic.PB3",
+            "#sr.logic.SRCLK",
+            "#sr.logic.SER",
+        ] {
+            let signal: Ref = name.parse().unwrap();
+            let index = session.signals().iter().position(|s| *s == signal).unwrap();
+            assert_eq!(session.runs_as_records(index), None, "{name} at {until} ps");
+        }
+    }
+    assert!(!session.sent_bang_records());
+    let (levels, diagnostics, trace) = outputs_to(&netlist, HC595_SPI_STOP);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    // At least eight bytes of eight clocks each.
+    assert!(edge_count(&trace, "u1", "PB5") >= 128);
+    let shown = register(&levels);
+    let mut walked: Vec<u8> = shown.iter().copied().filter(|&v| v != 0).collect();
+    walked.dedup();
+    assert_eq!(
+        walked[..8],
+        [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80]
+    );
+}
+
+/// The `net.slow_edge` each run gives, by net and time.
+fn slow_edges(diagnostics: &[Diagnostic]) -> Vec<(String, Time, f64)> {
+    (diagnostics.iter())
+        .filter_map(|d| match d {
+            Diagnostic::NetSlowEdge(edge) => Some((edge.net.to_string(), edge.at, edge.limit)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A sketch that turns the data pin into an input with its pull-up between bytes gives the
+/// line a slow rise, which the edge check judges against the clock's shortest gap. The records
+/// carry that gap, so the run warns as on the edges, on the same net at the same time.
+#[test]
+fn a_data_line_a_pull_up_lifts_warns_against_the_clock_the_records_carry() {
+    // 20 pF of wiring on the data line, which its driven stage settles within the rules.
+    let run = |parts: &[String]| {
+        let mut netlist = hc595_running(HC595_PULLUP, HC595_STOP, "vcc", "pb4", "qhp", &[], parts);
+        let (data, _) = (netlist.nets())
+            .find(|(_, name)| name.as_str() == "pb3")
+            .unwrap();
+        netlist.set_wiring(data, 20e-12);
+        netlist
+    };
+    let (levels, diagnostics, trace) = outputs(&run(&[]));
+    assert!(ran_as_records(&trace, "PB4"));
+    let (on_edges, edge_diagnostics, trace) = outputs(&run(&[capacitor("cclk", "pb4", 1e-18)]));
+    assert!(!ran_as_records(&trace, "PB4"));
+    same_outputs(&levels, &on_edges);
+    let [(net, at, limit)] = &slow_edges(&diagnostics)[..] else {
+        panic!("one slow edge: {diagnostics:?}");
+    };
+    let [(edge_net, edge_at, edge_limit)] = &slow_edges(&edge_diagnostics)[..] else {
+        panic!("one slow edge on the edges: {edge_diagnostics:?}");
+    };
+    assert_eq!((net, at), (edge_net, edge_at));
+    assert!(net.contains("pb3"), "{net}");
+    // A quarter of the two cycles between the clock's moves, within the time each edge takes
+    // to cross on the edges.
+    assert!(
+        (limit - edge_limit).abs() < 0.02 * edge_limit,
+        "{limit} s, {edge_limit} s"
+    );
+}
+
+/// A clock set high after its pin becomes an output, as `digitalWrite` after `pinMode` does,
+/// idles high. The run shows the host that level at the next drive change, and the part shifts
+/// that rise's bit once. Turned into an input at that idle level and back into an output, the
+/// clock runs on, and the outputs follow the edges throughout.
+#[test]
+fn a_clock_that_idles_high_after_it_became_an_output_reads_as_its_edges() {
+    let records = hc595_running(HC595_IDLE_HIGH, HC595_STOP, "vcc", "pb4", "qhp", &[], &[]);
+    let (levels, diagnostics, trace) = outputs(&records);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert!(
+        edge_count(&trace, "u1", "PB4") < 8,
+        "the bus ran on its edges"
+    );
+    let parts = [capacitor("cclk", "pb4", 1e-18)];
+    let edges = hc595_running(
+        HC595_IDLE_HIGH,
+        HC595_STOP,
+        "vcc",
+        "pb4",
+        "qhp",
+        &[],
+        &parts,
+    );
+    let (on_edges, _, trace) = outputs(&edges);
+    assert!(edge_count(&trace, "u1", "PB4") > 16);
+    same_outputs(&levels, &on_edges);
+    let mut shown = register(&levels);
+    shown.dedup();
+    assert_eq!(shown, [0x00, 0x01, 0xA5, 0x4B, 0x0F]);
 }

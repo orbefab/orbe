@@ -1354,10 +1354,9 @@ impl Cpu {
             .set_spi_hold(Some(Box::new(Hold::latching(latch, draws))));
     }
 
-    /// Files a refusal a host found in a pin report of CPU cycle `cycle`, at the instruction
-    /// the core sits at past it.
-    pub(crate) fn refuse_report(&mut self, what: Refused, cycle: u64) {
-        let pc = self.pc();
+    /// Files a refusal a host found in a pin report of CPU cycle `cycle`, at instruction `pc`,
+    /// where the core sat past it.
+    pub(crate) fn refuse_at(&mut self, what: Refused, cycle: u64, pc: u16) {
         self.bus.refuse(what, cycle, pc);
     }
 
@@ -1434,6 +1433,12 @@ impl Cpu {
     /// set. Otherwise they are plain port pins.
     pub fn spi_drives_pins(&self) -> bool {
         self.bus.spi_drives_pins()
+    }
+
+    /// Whether a peripheral drives pin id `pin` now in place of its port bit, such as the SPI
+    /// master on `SCK`, a timer's compare output or the USART's `TXD`.
+    pub(crate) fn peripheral_drives(&self, pin: u32) -> bool {
+        self.bus.peripheral_drives(pin)
     }
 
     /// Whether the TWI drives `SCL` and `SDA` now, with `TWEN` set. Otherwise they are plain

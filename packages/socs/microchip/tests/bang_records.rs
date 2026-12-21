@@ -5,7 +5,7 @@
 
 use crate::common::{cbi, ldi, out, sbi, spin};
 
-use orbe_mcu::{Fault, Mcu, Sent, SentKind, Setting, SpiPins};
+use orbe_mcu::{BangClock, Fault, Mcu, Sent, SentKind, Setting, SpiPins};
 use orbe_microchip::{Bootloader, Bridge, FuseBytes, Pad, Port, SPI_IDLE_MS, port_index};
 use orbe_model::{Cs, Drive, Lanes, Miso, Time};
 
@@ -235,7 +235,7 @@ fn shifted_bytes_hold_the_bits_the_edges_give() {
             panic!("{label}: one record: {:?}", held.records);
         };
         assert_eq!(record_bits(record), edge_bits(&edges, B), "{label}");
-        let SentKind::Spi { spi, pins } = &record.kind else {
+        let SentKind::Spi { spi, pins, .. } = &record.kind else {
             unreachable!()
         };
         assert!(spi.phases.is_empty(), "{label}");
@@ -347,7 +347,7 @@ fn a_burst_no_drive_change_ends_goes_once_the_bus_is_idle() {
     let [record] = &whole.records[..] else {
         panic!("one record: {:?}", whole.records);
     };
-    let SentKind::Spi { spi, pins } = &record.kind else {
+    let SentKind::Spi { spi, pins, .. } = &record.kind else {
         unreachable!()
     };
     assert_eq!(
@@ -386,13 +386,75 @@ fn split_runs_give_the_same_stops_and_records() {
     }
 }
 
-/// A clock that becomes an input while the core holds it away from the level the host shows
-/// would show the host an edge the bits already carry, so the chip refuses it.
+/// The bang record's word on its clock.
+fn bang(record: &Sent) -> BangClock {
+    let SentKind::Spi { bang, .. } = &record.kind else {
+        panic!("an SPI record: {record:?}");
+    };
+    bang.expect("a bit-banged record")
+}
+
+/// A clock that rises and then becomes an input with its pull-up shows the host that rise as it
+/// lands, and the record that holds the rise's bit says so, so its targets take the bit once.
 #[test]
-fn a_clock_that_stops_being_an_output_mid_bit_is_refused() {
+fn a_clock_that_rises_then_turns_into_a_pulled_up_input_shows_its_rise() {
     let mut words = Vec::new();
     B.setup(&mut words, false);
     words.extend([sbi(PORTB_IO, B.data), sbi(PORTB_IO, B.clock)]);
+    words.extend([cbi(DDRB_IO, B.clock), spin()]);
+    let (held, bridge) = run(armed(&words), 1_000, 1_000);
+    assert!(bridge.fault().is_none(), "{:?}", bridge.fault());
+    let (edges, _) = run(self::bridge(&words), 1_000, 1_000);
+    let [record] = &held.records[..] else {
+        panic!("one record: {:?}", held.records);
+    };
+    assert_eq!(record_bits(record), [true]);
+    assert_eq!(all_bits(&held), edge_bits(&edges, B));
+    assert!(bang(record).shown_rise);
+    assert_eq!(record.end, when(&held, B.pad(B.clock), Drive::PullUp));
+}
+
+/// A clock set high after it becomes an output, so it idles high, shows the host that level at
+/// the next drive change, as the record that holds the rise says. Released at that idle level
+/// and made an output again, it takes the bits its edges take, however the run is split.
+#[test]
+fn a_clock_that_idles_high_after_it_became_an_output_is_released_at_its_idle_level() {
+    let mut words = Vec::new();
+    B.setup(&mut words, false);
+    // `digitalWrite(clock, HIGH)` after `pinMode`, a rise that takes a bit.
+    words.push(sbi(PORTB_IO, B.clock));
+    words.push(cbi(PORTB_IO, B.latch));
+    B.shift(&mut words, 0xA5, false, true);
+    words.push(sbi(PORTB_IO, B.latch));
+    // `pinMode(clock, INPUT)` at the idle high, then `pinMode(clock, OUTPUT)` and
+    // `digitalWrite(clock, HIGH)`, whose rise takes a bit.
+    words.extend([cbi(DDRB_IO, B.clock), cbi(PORTB_IO, B.clock)]);
+    words.extend([sbi(DDRB_IO, B.clock), sbi(PORTB_IO, B.clock)]);
+    words.push(cbi(PORTB_IO, B.latch));
+    B.shift(&mut words, 0x3C, false, true);
+    words.extend([sbi(PORTB_IO, B.latch), spin()]);
+    let (held, bridge) = run(armed(&words), 1_000, 1_000);
+    assert!(bridge.fault().is_none(), "{:?}", bridge.fault());
+    let (edges, _) = run(self::bridge(&words), 1_000, 1_000);
+    assert_eq!(edge_bits(&edges, B).len(), 18);
+    assert_eq!(all_bits(&held), edge_bits(&edges, B));
+    // The rise after `pinMode` shows at the latch's fall, and the one after the release at the
+    // next latch's fall, each in a record that says so.
+    let rises: Vec<bool> = held.records.iter().map(|r| bang(r).shown_rise).collect();
+    assert_eq!(rises, [true, false, true, false], "{:?}", held.records);
+    assert_eq!(other_pins(&held, &[B]), other_pins(&edges, &[B]));
+    for step in [1, 2, 3, 7, 61] {
+        assert_eq!(run(armed(&words), 1_000, step).0, held, "step {step}");
+    }
+}
+
+/// A clock that falls in the middle of a bit and then becomes an input with no pull-up would
+/// leave the host showing the high it never saw fall, so the chip refuses it.
+#[test]
+fn a_clock_that_stops_being_an_output_mid_bit_is_refused() {
+    let mut words = Vec::new();
+    B.setup(&mut words, true);
+    words.extend([sbi(PORTB_IO, B.data), cbi(PORTB_IO, B.clock)]);
     words.extend([cbi(DDRB_IO, B.clock), spin()]);
     let (held, bridge) = run(armed(&words), 1_000, 1_000);
     assert!(held.records.is_empty(), "{:?}", held.records);

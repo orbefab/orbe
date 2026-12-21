@@ -209,6 +209,8 @@ pub struct Max7219 {
     draw: Option<DrawSpec>,
     /// Current 8×8 `gray8` frame buffer (row 0..7, col 0..7 = DP, A..G).
     frame: [u8; FRAME_BYTES],
+    /// The next rise of `CLK` is one a record already shifted in, which the host shows late.
+    held_rise: bool,
 }
 
 impl State for Max7219 {}
@@ -289,6 +291,7 @@ impl Max7219 {
         self.shutdown = true;
         self.display_test = false;
         self.prev = None;
+        self.held_rise = false;
     }
 
     fn later(at: Time, delay: u64) -> Time {
@@ -443,6 +446,13 @@ impl Max7219 {
         }
     }
 
+    /// Takes the next rise of `CLK` as one a record already shifted in: the host shows the clock
+    /// rising after the record whose bits hold that rise, so it shifts nothing then. An
+    /// unpowered part takes nothing, as it ignores the clocks.
+    pub fn hold_rise(&mut self) {
+        self.held_rise = self.powered;
+    }
+
     #[cfg(test)]
     pub(crate) fn shift(&self) -> u16 {
         self.shift
@@ -525,6 +535,7 @@ impl Device for Max7219 {
             vled_v: vled_mv as f64 * 1e-3,
             draw,
             frame: [0; FRAME_BYTES],
+            held_rise: false,
         })
     }
 
@@ -597,9 +608,15 @@ impl Device for Max7219 {
         let rise = |watch: usize| !prev[watch] && now[watch];
         let fall = |watch: usize| prev[watch] && !now[watch];
 
+        // A rise a record already shifted in moves nothing, and the clock reading high ends the
+        // wait for it.
+        let held = self.held_rise;
+        if now[WATCH_CLK] {
+            self.held_rise = false;
+        }
         // Datasheet p. 6: DIN shifts on every CLK rising edge regardless of LOAD; if CLK and LOAD
         // rise together, the shifted bit is included in the latched 16-bit word.
-        if rise(WATCH_CLK) {
+        if rise(WATCH_CLK) && !held {
             self.shift = (self.shift << 1) | u16::from(now[WATCH_DIN]);
             // Every part of the chain shifts on the same edge, the head taking its `DIN`.
             if self.chain > 0 {

@@ -334,6 +334,38 @@ fn a_record_shifts_the_register_as_its_clocks_do() {
     assert_eq!(settled(&mut recorded), settled(&mut clocked));
 }
 
+/// A rise of `SRCLK` the host shows after a record whose bits already hold it shifts nothing,
+/// and the rises after it shift as ever.
+#[test]
+fn a_rise_a_record_already_holds_shifts_nothing() {
+    let mut clocked = Host::new();
+    for bit in BITS.into_iter().chain([true]) {
+        clocked.clock(clocked.now + 100_000, bit);
+    }
+    clocked.run(clocked.now + SHIFT_PS);
+
+    let mut recorded = Host::new();
+    recorded.take_bits(1_000_000, &BITS);
+    let at = recorded.now;
+    recorded.core.hosting().call(
+        Env::world_only(&recorded.world),
+        Time::from_ps(at),
+        |device, _| device.hold_rise(),
+    );
+    // The clock rises late with `SER` low, which a clock would shift in.
+    let mut pins = recorded.pins;
+    pins[SRCLK] = true;
+    recorded.set(at + 100_000, pins);
+    pins[SRCLK] = false;
+    recorded.set(at + 200_000, pins);
+    recorded.clock(recorded.now + 100_000, true);
+    recorded.run(recorded.now + SHIFT_PS);
+    assert_eq!(
+        recorded.core.device().registers(),
+        clocked.core.device().registers()
+    );
+}
+
 #[test]
 fn a_record_while_clear_is_low_or_the_supply_is_down_takes_nothing() {
     for pin in [SRCLR, SUPPLY] {

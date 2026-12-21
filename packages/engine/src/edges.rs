@@ -616,6 +616,33 @@ impl Edges {
         }
     }
 
+    /// Notes the shortest gap, `gap`, between two edges of the clock of a bit-banged bus that
+    /// runs as records, on the line of `sclk`, whose record shows it from `at`. No pad moves
+    /// while it runs as records, so each clock on that line and each data line it clocks is
+    /// held to that gap as it would be on the edges, and counts as a line a chip output drove,
+    /// as the edges the record holds would have shown.
+    pub(crate) fn recorded_gap(&mut self, sclk: NetId, gap: Time, at: Time, chips: &[Chip]) {
+        for index in 0..self.watched.len() {
+            let watched = &self.watched[index];
+            let on = watched.net == sclk
+                || (watched.outputs.iter()).any(|on| chips[on.chip].outputs[on.output].pin == sclk);
+            if !watched.is_clock || !on {
+                continue;
+            }
+            let gap = gap.as_ps();
+            let watched = &mut self.watched[index];
+            watched.shortest = Some(watched.shortest.map_or(gap, |s| s.min(gap)));
+            watched.driven = true;
+            self.check(index, at);
+            for other in 0..self.watched.len() {
+                if self.watched[other].clock == Some(index) {
+                    self.watched[other].driven = true;
+                    self.check(other, at);
+                }
+            }
+        }
+    }
+
     /// Notes signal `signal`, on the watched net at `index`, changing at `at`, with `drive` the
     /// resistance from the net to its sources then and whether a chip output drives a level.
     fn edge(&mut self, signal: usize, index: usize, at: Time, drive: Option<(f64, bool)>) {

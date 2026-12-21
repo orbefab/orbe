@@ -78,6 +78,8 @@ pub struct Hc595 {
     /// The shift register `QHp` still shows after a record shifted it, until `SHIFT_PS` past
     /// the record, as after the last clock that shifted it.
     shown_due: Option<(Time, u8)>,
+    /// The next rise of `SRCLK` is one a record already shifted in, which the host shows late.
+    held_rise: bool,
 }
 
 impl State for Hc595 {}
@@ -100,6 +102,7 @@ impl Hc595 {
             oe_due: None,
             reset_due: None,
             shown_due: None,
+            held_rise: false,
         }
     }
 
@@ -148,6 +151,13 @@ impl Hc595 {
             self.shift = (self.shift << 1) | u8::from(bit);
         }
         self.shown_due = Some((Self::later(at, SHIFT_PS), before));
+    }
+
+    /// Takes the next rise of `SRCLK` as one a record already shifted in: the host shows the
+    /// clock rising after the record whose bits hold that rise, so it shifts nothing then. An
+    /// unpowered part takes nothing, as it ignores its clocks.
+    pub fn hold_rise(&mut self) {
+        self.held_rise = self.prev.is_some();
     }
 
     #[cfg(test)]
@@ -245,6 +255,7 @@ impl Device for Hc595 {
             self.clear_due = None;
             self.oe_due = None;
             self.shown_due = None;
+            self.held_rise = false;
             if self.shift != 0 || self.storage != 0 || self.enabled {
                 self.reset_due = Some(Self::later(at, 1));
             }
@@ -266,7 +277,13 @@ impl Device for Hc595 {
         if fall(WATCH_SRCLR) {
             self.clear_due = Some(Self::later(at, CLEAR_PS));
         }
-        if rise(WATCH_SRCLK) && now[WATCH_SRCLR] {
+        // A rise a record already shifted in moves nothing, and the clock reading high ends the
+        // wait for it.
+        let held = self.held_rise;
+        if now[WATCH_SRCLK] {
+            self.held_rise = false;
+        }
+        if rise(WATCH_SRCLK) && !held && now[WATCH_SRCLR] {
             self.shift_due = Some((Self::later(at, SHIFT_PS), now[WATCH_SER]));
         }
         if rise(WATCH_RCLK) {

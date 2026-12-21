@@ -296,8 +296,9 @@ fn record(nets: &[NetId], output_pins: &[&'static str], sent: Sent, seq: u64) ->
         peripheral: sent.peripheral,
         pin: sent.pin,
         kind: match sent.kind {
-            SentKind::Spi { spi, pins } => RecordKind::Spi {
+            SentKind::Spi { spi, pins, bang } => RecordKind::Spi {
                 spi,
+                bang,
                 nets: SpiNets {
                     cs: net(pins.cs),
                     sclk: net(pins.sclk),

@@ -864,6 +864,10 @@ impl Bus {
         self.spi().is_some_and(crate::periph::Spi::drives_pins)
     }
 
+    pub(crate) fn peripheral_drives(&self, pin: u32) -> bool {
+        self.mux.peripheral_drives(pin)
+    }
+
     pub(crate) fn twi_drives_pins(&self) -> bool {
         self.twi().is_some_and(crate::periph::twi::Twi::drives_pins)
     }

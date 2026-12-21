@@ -24,12 +24,24 @@ fn walk(dir: &Path, prefix: &str, out: &mut Vec<(String, Vec<u8>)>) {
 
 /// Block `block` opened as it ships, its scene's text passed through `edit`.
 fn open(block: &str, edit: impl Fn(String) -> String) -> (Live, String) {
+    open_with(block, edit, &[])
+}
+
+/// [`open`] with each of `replaced`, a file's name in the Block and its bytes, in place of it.
+fn open_with(
+    block: &str,
+    edit: impl Fn(String) -> String,
+    replaced: &[(&str, &[u8])],
+) -> (Live, String) {
     let mut files = Vec::new();
     walk(&repo().join("blocks").join(block), "", &mut files);
     for (name, bytes) in &mut files {
         if name == "scene.jsonc" {
             let text = edit(String::from_utf8(bytes.clone()).unwrap());
             *bytes = text.into_bytes();
+        }
+        if let Some((_, with)) = replaced.iter().find(|(file, _)| file == name) {
+            *bytes = with.to_vec();
         }
     }
     let mut catalog = Vec::new();
@@ -200,6 +212,40 @@ fn a_wait_on_a_bus_a_sketch_bit_bangs_is_refused_once_its_pins_are_outputs() {
     for pin in ["@nano.D13", "@matrix.CLK"] {
         let got = run(&mut live, &format!("get {pin}")).text();
         assert!(got.contains("note:"), "{pin}: {got}");
+    }
+}
+
+/// `nano-shift-leds` with its 74HC595's `SRCLK` on `D13` and the sketch sending each byte with
+/// the SPI hardware, as `SPI.transfer` does.
+fn shift_leds_on_spi() -> Live {
+    let firmware = include_bytes!("../../engine/tests/firmware/hc595_spi.hex");
+    let (live, _) = open_with(
+        "nano-shift-leds",
+        |text| text.replace(r#"["bb.i1", "bb.i23"]"#, r#"["bb.a1", "bb.j23"]"#),
+        &[("build/shift.ino.hex", firmware)],
+    );
+    live
+}
+
+/// A 74HC595 on the SPI hardware's `SCK` and `MOSI` runs on its edges, though a sketch that
+/// toggled those pins by hand would run as records. A wait for its clock's level, from the start
+/// or once the module runs, reaches the level, and a reading of its lines carries no records
+/// note.
+#[test]
+fn a_wait_on_a_74hc595_the_spi_hardware_drives_reaches_its_level() {
+    for lead in ["", "step 70ms"] {
+        let mut live = shift_leds_on_spi();
+        if !lead.is_empty() {
+            assert!(run(&mut live, lead).ok());
+        }
+        let reply = run(&mut live, "step --until @u1.SRCLK high --timeout 200ms");
+        let text = reply.text();
+        assert!(reply.ok(), "{lead}: {text}");
+        assert!(text.contains("@u1.SRCLK high at"), "{lead}: {text}");
+        for pin in ["@u1.SRCLK", "@u1.SER", "@nano.D13", "@nano.led_l"] {
+            let got = run(&mut live, &format!("get {pin}")).text();
+            assert!(!got.contains("note:"), "{lead} {pin}: {got}");
+        }
     }
 }
 

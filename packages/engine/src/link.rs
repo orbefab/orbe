@@ -45,10 +45,13 @@ pub struct Record {
 /// record pins sit on those nets takes it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RecordKind {
+    /// `bang` says what a record of bits firmware shifted out by toggling port pins holds of
+    /// its clock's edges, and is `None` for an SPI peripheral's.
     Spi {
         spi: Spi,
         nets: SpiNets,
         pins: SpiPinNames,
+        bang: Option<orbe_mcu::BangClock>,
     },
     Pulses {
         pulses: Pulses,
@@ -318,6 +321,7 @@ mod tests {
                     data: [Some(NetId::GROUND), None, None, None],
                 },
                 pins: SpiPinNames::default(),
+                bang: None,
             },
         }
     }

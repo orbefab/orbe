@@ -2757,6 +2757,11 @@ impl Actives {
         phases.drain(..).map(|staged| staged.row)
     }
 
+    /// The records staged since the last [`Actives::records`], in the order they were staged.
+    pub(crate) fn staged_records(&self) -> &[LinkRow] {
+        &self.staged.records
+    }
+
     /// Every record staged since the last call, ordered by end, then by sender name, then by
     /// sequence.
     pub(crate) fn records(&mut self) -> Vec<LinkRow> {

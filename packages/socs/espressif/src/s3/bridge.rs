@@ -677,6 +677,7 @@ impl Bridge {
                     sclk: output(pads.sclk),
                     data: pads.data.map(output),
                 },
+                bang: None,
             },
         }
     }

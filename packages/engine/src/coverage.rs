@@ -37,7 +37,7 @@ pub enum Covering {
     /// An ATmega328P sends SPI as records past parts that do not read the bus.
     IdleLoads,
     /// A part takes the bits a microcontroller's firmware shifts out on two port pins as whole
-    /// records while both pins are outputs.
+    /// records while its port drives both pins.
     BangRecords,
     /// An ATmega328P sends the bits its firmware shifts out on two port pins as records past
     /// parts that do not read the bus.
@@ -83,12 +83,12 @@ impl Covered {
                 )
             }
             Covering::BangRecords => format!(
-                "{part} takes the bits its master's firmware shifts out on two port pins as whole records while both pins are outputs, so the run solves no edge on its clock and data lines then"
+                "{part} takes the bits its master's firmware shifts out on two port pins as whole records while the port drives both pins, so the run solves no edge on its clock and data lines then"
             ),
             Covering::BangIdleLoads => {
                 let loads: Vec<String> = self.loads.iter().map(namer).collect();
                 format!(
-                    "{part} sends the bits its firmware shifts out on two port pins as records while both pins are outputs, so {} on those lines show the level the pin held before each burst while it is held",
+                    "{part} sends the bits its firmware shifts out on two port pins as records while its port drives both pins, so {} on those lines show the level the pin held before each burst while it is held",
                     loads.join(", ")
                 )
             }

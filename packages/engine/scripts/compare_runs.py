@@ -23,6 +23,7 @@ error or input the tool cannot read in full, which it names on stderr.
 import argparse
 import bisect
 import csv
+import difflib
 import hashlib
 import io
 import json
@@ -651,14 +652,20 @@ def decode_records(base, branch, report):
         # group of the sender has read them, since its groups share `SCK` and `MOSI`.
         spi_windows = {}
         for (part, pin, kind, lanes), records in sorted(groups.items(), key=repr):
-            if any((o.get("part"), o.get("pin"), o.get("kind")) == (part, pin, kind) for o in others):
-                continue
+            theirs = [o for o in others if (o.get("part"), o.get("pin"), o.get("kind")) == (part, pin, kind)]
             if kind == "spi":
+                # The rows both runs hold, such as an SPI master's on the CS a sketch also
+                # bit-bangs, compare as rows. The rest pair with the other run's edges.
+                records = held_only(records, theirs)
+                if not records:
+                    continue
                 found = decode_spi_records(part, pin, records, (side, own_logic), (other_side, logic), report)
                 if found is not None:
                     refs, windows = found
                     paired.update(id(row) for row in records)
                     spi_windows.setdefault(tuple(refs), []).extend(windows)
+                continue
+            if theirs:
                 continue
             refs = [f"#{part}.logic.{name}" for name in (pin, lanes)]
             if not all(ref in logic.signals for ref in refs):
@@ -676,6 +683,39 @@ def decode_records(base, branch, report):
             if LINK not in other_tables and not tables[LINK][1]:
                 explained.add(LINK)
     return explained
+
+
+def held_only(rows, others):
+    """The `spi` `rows` of one sender's group that `others`, the other run's rows of the same
+    group, do not hold too, matched in order by what each carries and not by its times. With
+    more rows apart than [`HELD_ONLY_CELLS`] weighs, none is taken and the group compares as
+    rows."""
+    if not others:
+        return rows
+
+    def key(row):
+        return (row.get("cs"), row.get("phases"), row.get("bytes"), row.get("hash"))
+
+    mine, theirs = [key(row) for row in rows], [key(row) for row in others]
+    head = 0
+    while head < min(len(mine), len(theirs)) and mine[head] == theirs[head]:
+        head += 1
+    tail = 0
+    while tail < min(len(mine), len(theirs)) - head and mine[-1 - tail] == theirs[-1 - tail]:
+        tail += 1
+    middle, against = mine[head : len(mine) - tail], theirs[head : len(theirs) - tail]
+    if not middle:
+        return []
+    if not against or len(middle) * len(against) > HELD_ONLY_CELLS:
+        return rows[head : len(rows) - tail] if not against else []
+    matcher = difflib.SequenceMatcher(None, middle, against, autojunk=False)
+    common = {head + a + k for a, _, n in matcher.get_matching_blocks() for k in range(n)}
+    return [row for k, row in enumerate(rows) if head <= k < len(rows) - tail and k not in common]
+
+
+# How many pairs of rows [`held_only`] may weigh. A group with more apart than that compares as
+# rows, as one either run holds in full does.
+HELD_ONLY_CELLS = 4_000_000
 
 
 # The pins of a sender's SPI master, `SCK` and `MOSI`, by the pins its signals name. An
@@ -764,6 +804,34 @@ def decode_spi_records(part, pin, records, own, other, report):
         )
         return refs, windows
     latch = own_logic.signals.get(f"#{part}.logic.{pin}") if own_logic is not None else None
+    # A run that halts mid-burst, such as when the firmware moves another pin between two
+    # bits, ends the row there with its `CS` still held, and shows the data pin at each halt.
+    # So a burst's rows leave gaps: from `pin`'s fall to the first row, when the data moved
+    # before the first bit, and from a held row to the next row or `pin`'s rise. The edges
+    # there carry no bit, only the clock's fall and the data's moves.
+    edges = latch[1] if latch else []
+    falls = [t for t, level, _ in edges if level == "0"]
+    rises = [t for t, level, _ in edges if level == "1"]
+    gaps = []
+    for k, row in enumerate(records):
+        before = records[k - 1]["t_ps"] if k else -math.inf
+        n = bisect.bisect_left(falls, row["start_ps"])
+        if n and before < falls[n - 1]:
+            gaps.append((falls[n - 1], row["start_ps"]))
+        if row.get("cs") == "held":
+            n = bisect.bisect_right(rises, row["t_ps"])
+            after = records[k + 1]["start_ps"] if k + 1 < len(records) else math.inf
+            end = min(after, rises[n] if n < len(rises) else math.inf)
+            if end < math.inf:
+                gaps.append((row["t_ps"], end))
+    for start, end in gaps:
+        bits = spi_bits(refs, logic, start + 1, end - 1)
+        if bits:
+            report.verdict(
+                f"{what} have no row for the {len(bits)} bits the {other_side}'s edges carry"
+                f" from {seconds(start)} to {seconds(end)}"
+            )
+        windows.append((start, end))
     if latch and latch[1] and latch[1][-1][1] == "0" and latch[1][-1][0] > records[-1]["t_ps"]:
         windows.append((latch[1][-1][0], math.inf))
         report.notes.append(f"{what} leave out the burst under way at the end, from {pin} low at {latch[1][-1][0]} ps")

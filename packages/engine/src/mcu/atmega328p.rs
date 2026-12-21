@@ -654,7 +654,7 @@ pub(crate) fn spi_masters_on(actives: &[Chip], cores: &[Core], net: NetId) -> Ve
 }
 
 /// Whether an ATmega328P runs a bit-banged bus as records now with its clock or data pin on
-/// `net`: one the build armed whose two pins are both outputs, each with `cores` its core now.
+/// `net`: one the build armed whose two pins its port drives, each with `cores` its core now.
 pub(crate) fn bangs_on(actives: &[Chip], cores: &[Core], net: NetId) -> bool {
     (actives.iter().zip(cores)).any(|(chip, core)| match core {
         Core::Mcu(super::Mcu::Atmega328p(host)) => (host.mcu.bang_running().iter())

@@ -1864,7 +1864,7 @@ impl Open {
             Vec::new()
         };
         // So does an SPI bus, while its SPI hardware drives `SCK` and `MOSI`, and a bit-banged
-        // bus while its clock and data pins are outputs.
+        // bus while its port drives its clock and data pins.
         let spi = self.engine.spi_records_now();
         let bang = self.engine.bang_records_now();
         (self.not_checked.iter())
@@ -2416,7 +2416,7 @@ struct NotChecked {
     /// an SPI master's hardware drives the pins.
     spi: bool,
     /// A bit-banged bus that runs as records, or a load on one, which affects a reading only
-    /// while its clock and data pins are outputs.
+    /// while its port drives its clock and data pins.
     bang: bool,
 }
 

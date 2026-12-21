@@ -27,7 +27,7 @@
 
 use std::collections::VecDeque;
 
-use crate::bang::{Bangs, Collected};
+use crate::bang::{Bangs, Collected, MidBit};
 use crate::periph::spi::HeldByte;
 use crate::{Channel, Cpu, I2cStamp, Level, PIN_COUNT, PinDrive, PinOrigin, Refused, Sent};
 
@@ -73,6 +73,11 @@ pub struct SpiBurst {
     /// The ids of the clock pin and the data pin of a bit-banged burst, and `None` for the SPI
     /// module's.
     pub bang: Option<[u32; 2]>,
+    /// The fewest oscillator cycles between two moves of a bit-banged burst's clock, when it
+    /// moved twice.
+    pub gap: Option<u64>,
+    /// The host sees a bit-banged burst's clock rise at its end, a rise whose bit it holds.
+    pub shown_rise: bool,
 }
 
 #[derive(Debug)]
@@ -349,19 +354,22 @@ impl Timeline {
     }
 
     /// The clock and data pin ids of each bit-banged bus that runs as records now: both its
-    /// pins drive a level from their port bits, as far as the core has run.
+    /// pins drive a level from their port bits, as far as the core has run, and no peripheral,
+    /// such as the SPI master, drives either in their place.
     pub fn bang_running(&self) -> Vec<[u32; 2]> {
+        let taken = |pin| self.cpu.peripheral_drives(pin);
         self.bangs
             .as_ref()
-            .map_or_else(Vec::new, |bangs| bangs.running().collect())
+            .map_or_else(Vec::new, |bangs| bangs.running(taken).collect())
     }
 
     /// Whether a bit-banged bus with a load that draws runs as records now, as
     /// [`Timeline::bang_running`] says.
     pub fn bang_draws_running(&self) -> bool {
+        let taken = |pin| self.cpu.peripheral_drives(pin);
         self.bangs
             .as_ref()
-            .is_some_and(|bangs| bangs.draws() && bangs.running().next().is_some())
+            .is_some_and(|bangs| bangs.draws() && bangs.running(taken).next().is_some())
     }
 
     /// The I2C records the last halt ended, once.
@@ -464,12 +472,18 @@ impl Timeline {
             self.drives[pin as usize] = drive;
         }
         let wait = self.idle_wait();
-        if let Some(bangs) = &mut self.bangs {
-            let any = due > 0;
-            bangs.end(at, any, wait, &before, &self.drives);
-            if any {
-                bangs.show_data(&mut self.drives);
-                bangs.share_at(at, &self.drives);
+        if let Some(bangs) = &mut self.bangs
+            && let Some(MidBit { cycle, pc }) =
+                bangs.halt(at, due > 0, wait, &before, &mut self.drives)
+        {
+            // The host would see a clock edge the bits already carry, or miss one.
+            let what = Refused::Setting {
+                peripheral: "GPIO",
+                setting: "bang_clock_mid_bit",
+            };
+            if self.refusal.is_none() {
+                self.cpu.refuse_at(what, cycle, pc);
+                self.refusal = Some(at);
             }
         }
         let idle = self.idle_end() == Some(at);
@@ -534,6 +548,8 @@ impl Timeline {
                         released: false,
                         lead: None,
                         bang: None,
+                        gap: None,
+                        shown_rise: false,
                     });
                 }
             }
@@ -571,7 +587,9 @@ impl Timeline {
 
     /// The oscillator cycle the first bit-banged burst ends at with no drive change.
     fn bang_idle_end(&self) -> Option<u64> {
-        self.bangs.as_ref()?.idle_end(self.idle_wait())
+        self.bangs
+            .as_ref()?
+            .idle_end(self.idle_wait(), &self.drives)
     }
 
     /// The drive the core last reported for `pin`, which the host shows once it reaches it.
@@ -614,26 +632,17 @@ impl Timeline {
             let at = self.cpu.oscillator_cycle_of(report.cycle).max(floor);
             assert!(at > self.reached, "a report after the cycle a host reached");
             let last = self.tail(report.pin);
+            let mut changed = false;
             if let Some(bangs) = &mut self.bangs {
                 let gpio = report.origin == PinOrigin::Gpio;
-                match bangs.collect(at, report.pin, report.drive, gpio, last) {
+                let past = (report.cycle, self.cpu.pc());
+                match bangs.collect(at, report.pin, report.drive, gpio, past) {
                     Collected::Shown => {}
                     Collected::Held => continue,
-                    Collected::Refused => {
-                        // The host would see a clock edge the bits already carry, or miss one.
-                        let what = Refused::Setting {
-                            peripheral: "GPIO",
-                            setting: "bang_clock_mid_bit",
-                        };
-                        self.cpu.refuse_report(what, report.cycle);
-                        if self.refusal.is_none() {
-                            self.refusal = Some(at.max(self.reached + 1));
-                        }
-                        continue;
-                    }
+                    Collected::Changed => changed = true,
                 }
             }
-            if last == report.drive {
+            if last == report.drive && !changed {
                 continue;
             }
             let k = self.pending.partition_point(|&(when, _, _)| when <= at);
