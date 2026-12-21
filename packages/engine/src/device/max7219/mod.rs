@@ -111,7 +111,9 @@ impl Port<model::Max7219> for Shift {
             if self.head && nets.data[0] != Some(self.din) {
                 continue;
             }
-            dev.call(env, at, |device, _cx| device.take_bits(at, &spi.data));
+            dev.call(env, at, |device, _cx| {
+                device.take_bits(at, crate::active::spi::wire_bits(spi));
+            });
         }
     }
 }

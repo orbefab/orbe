@@ -370,7 +370,7 @@ fn take_in(chain: &mut [Max7219], t: &mut u64, bytes: &[u8]) {
     }
     *t += US;
     for chip in chain.iter_mut() {
-        chip.take_bits(at(*t), bytes);
+        chip.take_bits(at(*t), bits(bytes));
         let _ = chip.run_until(&mut Cx::default(), at(*t + T_DO_PS));
     }
     *t += US;
@@ -442,10 +442,17 @@ fn a_part_behind_the_head_keeps_the_bits_its_clocks_passed_it_before_a_record() 
     assert_eq!(mixed[1].digits()[0], 0x5A);
 }
 
+/// The bits of `bytes`, most significant first.
+fn bits(bytes: &[u8]) -> Vec<bool> {
+    (bytes.iter())
+        .flat_map(|&byte| (0..8).rev().map(move |k| byte >> k & 1 != 0))
+        .collect()
+}
+
 #[test]
 fn an_unpowered_part_takes_no_record() {
     let mut chip = make_chained(0);
-    chip.take_bits(at(US), &[0x01, 0xFF]);
+    chip.take_bits(at(US), bits(&[0x01, 0xFF]));
     assert_eq!(chip.shift(), 0);
 }
 

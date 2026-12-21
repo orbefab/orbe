@@ -1,6 +1,7 @@
 mod active;
 mod air;
 mod avr;
+mod bang_records;
 mod breakpoints;
 mod declared;
 mod detent_knob;

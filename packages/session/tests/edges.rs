@@ -184,18 +184,22 @@ fn a_wait_on_a_bus_whose_spi_hardware_starts_during_it_is_refused_there() {
     }
 }
 
-/// A sketch that bit-bangs a bus the wiring could run as records, as LedControl does, moves its
-/// pins as ever: a wait for a level sees the edge, and a reading carries no records note.
+/// A sketch that bit-bangs a bus of shift registers, as LedControl does, runs it as records
+/// once its clock and data pins are both outputs. A wait for a level there that starts before
+/// then ends with `no_reading` where they become outputs, and a reading of them carries the
+/// records' note.
 #[test]
-fn a_bus_a_sketch_bit_bangs_keeps_its_edges() {
+fn a_wait_on_a_bus_a_sketch_bit_bangs_is_refused_once_its_pins_are_outputs() {
     let (mut live, _) = open("nano-max7219-matrix", |text| text);
     assert!(run(&mut live, "step 60ms").ok());
     let reply = run(&mut live, "step --until @matrix.CLK high --timeout 200ms");
-    assert!(reply.ok(), "{}", reply.text());
-    assert!(reply.text().contains("66.18"), "{}", reply.text());
+    let text = reply.text();
+    assert!(!reply.ok(), "{text}");
+    assert!(text.contains("error[no_reading]"), "{text}");
+    assert!(text.contains("runs as records by t=66."), "{text}");
     for pin in ["@nano.D13", "@matrix.CLK"] {
         let got = run(&mut live, &format!("get {pin}")).text();
-        assert!(!got.contains("note:"), "{pin}: {got}");
+        assert!(got.contains("note:"), "{pin}: {got}");
     }
 }
 

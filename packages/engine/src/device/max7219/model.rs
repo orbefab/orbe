@@ -416,11 +416,11 @@ impl Max7219 {
         16 * (u32::from(self.chain) + 1)
     }
 
-    /// Shifts `data` in as a host's SPI record carries it, the bytes the head's `DIN` took on
-    /// the rising edges of `CLK`, most significant bit first, as those clocks would have shifted
-    /// the whole chain. `DOUT` shows `D15` after them, `tDO` past `at`, as after the last
-    /// clock's fall. An unpowered part takes nothing, as it ignores the clocks.
-    pub fn take_bits(&mut self, at: Time, data: &[u8]) {
+    /// Shifts `bits` in as a host's SPI record carries them, the levels the head's `DIN` took on
+    /// the rising edges of `CLK`, oldest first, as those clocks would have shifted the whole
+    /// chain. `DOUT` shows `D15` after them, `tDO` past `at`, as after the last clock's fall. An
+    /// unpowered part takes nothing, as it ignores the clocks.
+    pub fn take_bits(&mut self, at: Time, bits: impl IntoIterator<Item = bool>) {
         if !self.powered {
             return;
         }
@@ -432,10 +432,8 @@ impl Max7219 {
             (1u128 << width) - 1
         };
         let mut chain = (u128::from(self.shift) << behind) | self.upstream;
-        for &byte in data {
-            for bit in (0..8).rev() {
-                chain = ((chain << 1) | u128::from((byte >> bit) & 1)) & mask;
-            }
+        for bit in bits {
+            chain = ((chain << 1) | u128::from(bit)) & mask;
         }
         self.shift = (chain >> behind) as u16;
         self.upstream = chain & ((1u128 << behind) - 1);

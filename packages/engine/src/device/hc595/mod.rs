@@ -2,6 +2,12 @@
 //! the clear and `OE`. This file is its netlist struct, its JSON wire type, its
 //! row in the device table, and the electrical side. `QA` to `QH` and `QHp`
 //! are push-pull from `VCC` and into `GND`.
+//!
+//! A part takes the clocks on its pins, and also the records of an ATmega328P that shifts bits
+//! out by toggling port pins, once the build arms that bus, as
+//! `crate::mcu::atmega328p::hold_spi` says. It shifts on every `SRCLK` rise whatever `RCLK`
+//! reads, so it takes every record on its `SRCLK` line whose data lane is its `SER`, and `RCLK`,
+//! `SRCLR` and `OE` stay pins it reads, as [`model::Hc595::take_bits`] says.
 
 pub(crate) mod model;
 #[cfg(test)]
@@ -9,12 +15,13 @@ mod tests;
 
 use serde::Deserialize;
 
-use orbe_model::Device;
+use orbe_model::{Device, Drive, Time};
 
 use super::Row;
-use crate::active::native::{Native, Quiet};
-use crate::active::{Chip, Core, Output, Stage};
+use crate::active::native::{Env, Hosting, Native, Port};
+use crate::active::{Chip, Core, Floor, InputLevels, Output, SpiTarget, Stage, Takes};
 use crate::diagnostic::Diagnostic;
+use crate::link::{Answers, LinkRow, RecordKind};
 use crate::mna::Node;
 use crate::netlist::json::ParseCtx;
 use crate::netlist::json::threshold::{WireThreshold, resolve_threshold};
@@ -74,6 +81,58 @@ const BOUND_INSIDE_V: f64 = 1e-6;
 
 /// No events. The pins are the inputs.
 pub(crate) const ROW: Row = Row::new(&[]);
+
+/// A port with no pins. The device reads its watches directly, and takes each `Spi` record
+/// routed to it whose data lane is its own `SER`. Routing hands it only the records of a bus the
+/// build armed.
+#[derive(Clone, Copy, Debug)]
+struct Shift {
+    ser: NetId,
+}
+
+impl Port<model::Hc595> for Shift {
+    const PINS: usize = 0;
+
+    fn drive(&self, _image: &mut [Drive]) {}
+
+    fn due_at(&self) -> Option<Time> {
+        None
+    }
+
+    fn take_due(&mut self, _dev: &mut Hosting<model::Hc595>, _env: Env<'_>, _at: Time) -> bool {
+        false
+    }
+
+    fn input(
+        &mut self,
+        _dev: &mut Hosting<model::Hc595>,
+        _env: Env<'_>,
+        _at: Time,
+        _levels: &[bool],
+    ) {
+    }
+
+    fn take_records(
+        &mut self,
+        dev: &mut Hosting<model::Hc595>,
+        env: Env<'_>,
+        at: Time,
+        records: &[LinkRow],
+        _answers: &mut Answers,
+    ) {
+        for row in records {
+            let RecordKind::Spi { spi, nets, .. } = &row.record.kind else {
+                continue;
+            };
+            if nets.data[0] != Some(self.ser) {
+                continue;
+            }
+            dev.call(env, at, |device, _cx| {
+                device.take_bits(at, crate::active::spi::wire_bits(spi));
+            });
+        }
+    }
+}
 
 pub(crate) fn chip(part: PartId, dev: &Hc595) -> Chip {
     let pins = dev.pins;
@@ -148,13 +207,48 @@ pub(crate) fn chip(part: PartId, dev: &Hc595) -> Chip {
         sends: false,
         supply: None,
         draw: None,
-        takes: crate::active::Takes::default(),
+        takes: Takes {
+            spi: Some(SpiTarget {
+                cs: pins[RCLK],
+                sclk: pins[SRCLK],
+                pins: Some([RCLK, SRCLK, SER, SER, SER, SER]),
+                shifts: Some(0),
+            }),
+            levels: Some(InputLevels {
+                vcc: pins[VCC],
+                gnd: pins[GND],
+                low: dev.input_threshold.fall(),
+                high: dev.input_threshold.rise(),
+                band: dev.input_threshold.guaranteed(),
+                volts: false,
+                below: dev.ratings.input_margin.as_ref().map(|m| m.si.get()),
+                above: (dev.ratings.input_margin.as_ref()).map(|m| Ceiling::OverSupply(m.si.get())),
+                // The part powers on and off by its own supply watch, release band and all.
+                floor: Floor::Watch(model::WATCH_SUPPLY),
+            }),
+            ..Takes::default()
+        },
         core: Core::Device(Box::new(Native::new(
             model::Hc595::new(&orbe_model::Fields::NONE).expect("an hc595 takes no params"),
-            Quiet,
+            Shift { ser: pins[SER] },
             model::OUTPUTS,
         ))),
     }
+}
+
+/// Whether part `id`, a 74HC595 a bus's records may reach, keeps a record's answer: its `QHp`
+/// reaches nothing, since a record shifts the register at once, and a part on `QHp` would read
+/// the bits it shifts out at other times than on the edges.
+pub(crate) fn alone(netlist: &crate::netlist::Netlist, id: PartId) -> bool {
+    let crate::netlist::Model::Chip(crate::netlist::Chip::Hc595(dev)) = &netlist.part(id).model
+    else {
+        return false;
+    };
+    let qhp = dev.pins[QHP];
+    netlist.parts().all(|(other, part)| {
+        (part.model.pins().iter().enumerate())
+            .all(|(k, &net)| net != qhp || (other == id && k == QHP))
+    })
 }
 
 /// Each logic input the band check reads: the pins the chip reads against `input_threshold`.

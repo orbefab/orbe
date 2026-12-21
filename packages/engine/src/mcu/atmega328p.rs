@@ -211,25 +211,60 @@ pub(crate) fn chip(part: PartId, mcu: &Atmega328p) -> Chip {
 /// put on it, as [`within_ratings`] says.
 ///
 /// A bus of shift registers, each of which shifts on every clock whatever its `CS` reads, as a
-/// MAX7219 does, runs as records under [`shift_bus`]'s rules instead. A shift register on no
-/// bus that runs as records takes none, and keeps its edges.
+/// MAX7219 does, runs as records under [`shift_bus`]'s rules instead. So does a bus of them
+/// whose clock and data inputs sit on two port pins the firmware toggles, as `shiftOut` does,
+/// a MAX7219 chain or a 74HC595, as [`bang_buses`] finds them. A shift register on no bus that
+/// runs as records takes none, and keeps its edges.
 pub(crate) fn hold_spi(netlist: &Netlist, actives: &mut [Chip]) {
     let host = |chip: &Chip| matches!(chip.core, Core::Mcu(super::Mcu::Atmega328p(_)));
     if !actives.iter().any(host) {
+        // Only an ATmega328P's bit-banged bus reaches a 74HC595 as records.
+        for chip in actives.iter_mut() {
+            if chip.takes.spi.is_some_and(|t| t.shifts.is_some()) && !max7219(netlist, chip) {
+                keep_edges(netlist, chip);
+            }
+        }
         return;
     }
     let lines = NetLines::new(netlist);
     let mut shift_clocks = Vec::new();
+    let [sck, mosi, _] = Bridge::spi_outputs();
     for k in 0..actives.len() {
-        let latch = shift_bus(netlist, &lines, actives, k);
+        let spi = Wires {
+            clock: sck,
+            data: mosi,
+            spi: true,
+        };
+        let latch = shift_bus(netlist, &lines, actives, k, spi);
         let framed = match latch {
             Some(_) => None,
             None => record_bus(netlist, &lines, actives, k),
         };
-        let held = match latch {
-            Some(_) => held_loads(netlist, &actives[k]),
+        // Each pin with a load that draws takes a slot of the chip's two held shares: `SCK`
+        // and `MOSI` theirs on a bus of shift registers, and each bit-banged bus's pins the
+        // next free one. A bus whose loads find no slot keeps its edges.
+        let mut slots = match latch {
+            Some(_) => vec![sck, mosi],
             None => Vec::new(),
         };
+        let mut bangs = Vec::new();
+        for (wires, latch) in bang_buses(netlist, &lines, actives, k) {
+            let mut next = slots.clone();
+            let taken = [wires.clock, wires.data].map(|output| {
+                if held_loads(netlist, &actives[k], &[output]).is_empty() {
+                    return None;
+                }
+                Some(next.iter().position(|&o| o == output).unwrap_or_else(|| {
+                    next.push(output);
+                    next.len() - 1
+                }))
+            });
+            if next.len() <= 2 {
+                slots = next;
+                bangs.push((wires, latch, taken));
+            }
+        }
+        let held = held_loads(netlist, &actives[k], &slots);
         let chip = &mut actives[k];
         let Core::Mcu(super::Mcu::Atmega328p(host)) = &mut chip.core else {
             continue;
@@ -238,41 +273,125 @@ pub(crate) fn hold_spi(netlist: &Netlist, actives: &mut [Chip]) {
             (Some(latch), _) => {
                 let draws = [0, 1].map(|line| held.iter().any(|load| load.line() == line));
                 host.mcu.hold_shift_spi(&latch, draws);
-                if draws.contains(&true) {
-                    host.held = Some(super::Held::idle());
-                }
-                let sck = &chip.outputs[Bridge::spi_outputs()[0]];
-                shift_clocks.push(sck.pin);
-                if !held.is_empty() {
-                    let (vcc, gnd) = (sck.vcc, sck.gnd);
-                    let supply = chip.supply.get_or_insert_with(|| Supply {
-                        vcc,
-                        gnd,
-                        conductances: [0.0, 0.0].into(),
-                        ramp: 0,
-                        held: std::sync::Arc::from([]),
-                    });
-                    supply.held = held.into();
-                }
+                shift_clocks.push(chip.outputs[sck].pin);
             }
             (None, Some((cs, tied))) => host.mcu.hold_spi(&cs, tied),
-            (None, None) => continue,
+            (None, None) if bangs.is_empty() => continue,
+            (None, None) => {}
+        }
+        for (wires, latch, taken) in &bangs {
+            host.mcu.hold_bang([wires.clock, wires.data], latch, *taken);
+            shift_clocks.push(chip.outputs[wires.clock].pin);
+        }
+        if !held.is_empty() {
+            host.held = Some(super::Held::idle());
+            let (vcc, gnd) = (chip.outputs[slots[0]].vcc, chip.outputs[slots[0]].gnd);
+            let supply = chip.supply.get_or_insert_with(|| Supply {
+                vcc,
+                gnd,
+                conductances: [0.0, 0.0].into(),
+                ramp: 0,
+                held: std::sync::Arc::from([]),
+            });
+            supply.held = held.into();
         }
         chip.sends = true;
     }
     for chip in actives.iter_mut() {
         if let Some(target) = chip.takes.spi
             && target.shifts.is_some()
-            && !shift_clocks.iter().any(|&sck| lines.same(sck, target.sclk))
+            && !shift_clocks
+                .iter()
+                .any(|&clock| lines.same(clock, target.sclk))
         {
-            crate::device::max7219::keep_edges(chip);
+            keep_edges(netlist, chip);
         }
     }
 }
 
-/// The outputs of the latch pins of `actives[k]`'s bus of shift registers, when its SPI master
-/// drives only shift registers that take `Spi` records, each of which shifts on every clock
-/// whatever its `CS` reads, as a MAX7219 does, and the records give the answer the edges would.
+/// Whether `chip` is a MAX7219.
+fn max7219(netlist: &Netlist, chip: &Chip) -> bool {
+    chip.part.is_some_and(|part| {
+        matches!(
+            netlist.part(part).model,
+            Model::Chip(crate::netlist::Chip::Max7219(_))
+        )
+    })
+}
+
+/// Leaves `chip`, a shift register on no bus that runs as records, on its pins alone.
+fn keep_edges(netlist: &Netlist, chip: &mut Chip) {
+    if max7219(netlist, chip) {
+        crate::device::max7219::keep_edges(chip);
+    } else {
+        chip.takes.spi = None;
+        chip.takes.levels = None;
+    }
+}
+
+/// The clock and data outputs of a bus of shift registers, and whether the SPI master drives
+/// them or the firmware toggles them as port pins.
+#[derive(Clone, Copy, Debug)]
+struct Wires {
+    clock: usize,
+    data: usize,
+    spi: bool,
+}
+
+/// Each bus of shift registers the firmware of `actives[k]` may shift bits out on by toggling
+/// two port pins, as `shiftOut` does, with the outputs of its latch pins, where [`shift_bus`]
+/// says the records give the answer the edges would. A bus's clock is the port pin on the line
+/// of a chain head's clock, and its data pin the one on the line of that head's data input.
+/// The bus on `SCK` and `MOSI` may be one too, for a sketch that toggles those pins by hand.
+fn bang_buses(
+    netlist: &Netlist,
+    lines: &NetLines,
+    actives: &[Chip],
+    k: usize,
+) -> Vec<(Wires, Vec<usize>)> {
+    let chip = &actives[k];
+    if !matches!(chip.core, Core::Mcu(super::Mcu::Atmega328p(_))) {
+        return Vec::new();
+    }
+    let net = |output: usize| chip.outputs[output].pin;
+    let port_pin = |line: NetId| (0..PORT_PINS.len()).find(|&o| lines.same(net(o), line));
+    let mut buses: Vec<(Wires, Vec<usize>)> = Vec::new();
+    for (j, target) in actives.iter().enumerate() {
+        let Some(bus) = target
+            .takes
+            .spi
+            .filter(|bus| j != k && bus.shifts == Some(0))
+        else {
+            continue;
+        };
+        let (Some(id), Some(pins)) = (target.part, bus.pins) else {
+            continue;
+        };
+        let din = netlist.part(id).model.pins()[pins[2]];
+        let (Some(clock), Some(data)) = (port_pin(bus.sclk), port_pin(din)) else {
+            continue;
+        };
+        let wires = Wires {
+            clock,
+            data,
+            spi: false,
+        };
+        let held = |(w, _): &(Wires, Vec<usize>)| [w.clock, w.data];
+        if buses.iter().flat_map(held).any(|o| o == clock || o == data) {
+            continue;
+        }
+        if let Some(latch) = shift_bus(netlist, lines, actives, k, wires) {
+            buses.push((wires, latch));
+        }
+    }
+    buses
+}
+
+/// The outputs of the latch pins of `actives[k]`'s bus of shift registers on `wires`, when the
+/// clock and data pins drive only shift registers that take `Spi` records, each of which shifts
+/// on every clock whatever its `CS` reads, as a MAX7219 does, and the records give the answer
+/// the edges would. `SCK` and `MOSI` below are those pins, of the SPI master or of the port
+/// pins a sketch toggles.
 /// Then every byte the master shifts reaches them, whatever its `CS` pins drive, and a burst
 /// ends at each drive change, so each part latches what it holds as `LOAD` rises, as on its
 /// pins. All of these hold.
@@ -285,7 +404,8 @@ pub(crate) fn hold_spi(netlist: &Netlist, actives: &mut [Chip]) {
 ///   An LED the maker wires shows each edge, so its bus keeps them.
 /// - Each part behind a chain's head takes its data from the part before it alone, which is a
 ///   target on this bus, and each part's serial out reaches nothing but the next part's data
-///   input.
+///   input. A 74HC595 takes a bit-banged bus's records only with nothing on its `QHp`, so a
+///   chain of them keeps its edges.
 /// - Each target's `CS` is on the line of one port pin of the chip, the latch, with nothing but
 ///   targets' `CS` pins, resistors and those LEDs there. The latch moves on its edges as ever,
 ///   and a store that moves it while a byte shifts ends the run, as
@@ -304,13 +424,20 @@ fn shift_bus(
     lines: &NetLines,
     actives: &[Chip],
     k: usize,
+    wires: Wires,
 ) -> Option<Vec<usize>> {
     let chip = &actives[k];
     let Core::Mcu(super::Mcu::Atmega328p(_)) = &chip.core else {
         return None;
     };
     let part = chip.part?;
-    let [sck, mosi, miso] = Bridge::spi_outputs();
+    let Wires {
+        clock: sck,
+        data: mosi,
+        spi,
+    } = wires;
+    // A bit-banged bus reads nothing back, so it has no `MISO`.
+    let miso = if spi { Bridge::spi_outputs()[2] } else { mosi };
     let net = |output: usize| chip.outputs[output].pin;
     let targets: Vec<&Chip> = actives
         .iter()
@@ -385,7 +512,8 @@ fn shift_bus(
         )
     };
     // The shortest gap between two edges of `SCK` is one oscillator cycle, at `SPI2X` with a
-    // divider of 2 (DS40002061B Table 19-5).
+    // divider of 2 (DS40002061B Table 19-5), and so is the gap between two stores that move a
+    // port pin, an `OUT` a cycle.
     let shortest = 1.0 / model.clock_hz.value as f64;
     let stage = |output: usize| {
         let output = &chip.outputs[output];
@@ -402,9 +530,19 @@ fn shift_bus(
         let bus = target.takes.spi?;
         let (id, pins) = (target.part?, bus.pins?);
         let wired = netlist.part(id).model.pins();
-        if pins[2..].iter().any(|&d| lines.same(wired[d], net(miso)))
+        let chain = match netlist.part(id).model {
+            Model::Chip(crate::netlist::Chip::Max7219(_)) => {
+                crate::device::max7219::chain_holds(netlist, id, &on_bus, &settles)
+            }
+            // A 74HC595 takes the records of a bit-banged bus alone, with nothing on `QHp`.
+            Model::Chip(crate::netlist::Chip::Hc595(_)) => {
+                !spi && bus.shifts == Some(0) && crate::device::hc595::alone(netlist, id)
+            }
+            _ => false,
+        };
+        if (spi && pins[2..].iter().any(|&d| lines.same(wired[d], net(miso))))
             || (bus.shifts == Some(0)) != lines.same(wired[pins[2]], net(mosi))
-            || !crate::device::max7219::chain_holds(netlist, id, &on_bus, &settles)
+            || !chain
         {
             return None;
         }
@@ -433,15 +571,14 @@ fn shift_bus(
     Some(latch)
 }
 
-/// The LED loads on the `SCK` and `MOSI` of `chip`'s SPI master, lines 0 and 1 of its held
-/// shares, that one of the pin's levels lights. A burst of records holds each line at one
-/// level, and the chip's supply draws what the loads would draw at the other on the edges, by
-/// the share of the time the chip gives, so a rail with resistance sags as it would.
-fn held_loads(netlist: &Netlist, chip: &Chip) -> Vec<HeldLoad> {
-    let [sck, mosi, _] = Bridge::spi_outputs();
+/// The LED loads on each of `outputs` of `chip`, its index the line of its held shares, that
+/// one of the pin's levels lights, as on `SCK` and `MOSI`, lines 0 and 1, of a bus of shift
+/// registers. A burst of records holds each line at one level, and the chip's supply draws
+/// what the loads would draw at the other on the edges, by the share of the time the chip
+/// gives, so a rail with resistance sags as it would.
+fn held_loads(netlist: &Netlist, chip: &Chip, outputs: &[usize]) -> Vec<HeldLoad> {
     let loads = led_loads(netlist);
-    [sck, mosi]
-        .into_iter()
+    (outputs.iter().copied())
         .enumerate()
         .flat_map(|(line, k)| {
             let output = &chip.outputs[k];
@@ -514,6 +651,17 @@ pub(crate) fn spi_masters_on(actives: &[Chip], cores: &[Core], net: NetId) -> Ve
         })
         .map(|(k, _)| k)
         .collect()
+}
+
+/// Whether an ATmega328P runs a bit-banged bus as records now with its clock or data pin on
+/// `net`: one the build armed whose two pins are both outputs, each with `cores` its core now.
+pub(crate) fn bangs_on(actives: &[Chip], cores: &[Core], net: NetId) -> bool {
+    (actives.iter().zip(cores)).any(|(chip, core)| match core {
+        Core::Mcu(super::Mcu::Atmega328p(host)) => (host.mcu.bang_running().iter())
+            .flatten()
+            .any(|&output| chip.outputs[output].pin == net),
+        _ => false,
+    })
 }
 
 /// Whether `core` is an ATmega328P the build armed to send SPI records whose SPI master drives
