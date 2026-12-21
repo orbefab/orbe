@@ -270,7 +270,9 @@ for scene in blocks/*/scene.jsonc; do
   fi
   hash_tree "$scratch/run" "blocks/$name/run" >>"$lines"
   set +e
-  "$orbe" test -v "blocks/$name" >"$scratch/test.out"
+  # This hashes the output, not the speed, so a step gets longer than the default 120 s on a
+  # busy machine.
+  "$orbe" test -v --step-timeout 600s "blocks/$name" >"$scratch/test.out"
   code=$?
   set -e
   if ((code != 0)); then
