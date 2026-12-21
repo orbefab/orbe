@@ -8,7 +8,8 @@
 # page's dev and preview servers serve them. Needs what scripts/wasm.sh needs, Node 24, pnpm,
 # cargo and a Chromium, found as check-viewer-e2e.sh finds it. It installs nothing.
 # scripts/check.sh web runs this. Pass `--renders <dir>` to also save screenshots there.
-# `--shard N/M` runs that Playwright shard. An unknown argument is an error.
+# `--shard N/M` runs that Playwright shard. `--no-build` drives the page, package and registry
+# already there. An unknown argument is an error.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=scripts/e2e-args.sh
@@ -18,13 +19,15 @@ scripts/need-node-deps.sh scripts/check-block.sh
 # shellcheck source=scripts/check-lock.sh
 source scripts/check-lock.sh
 check_lock "scripts/check-block.sh" "scripts/check-block.sh $*"
-pnpm --filter @orbe/viewer-page build >/dev/null
-scripts/wasm.sh .scratch/wasm/pkg
-cargo build -p orbe --locked
-target=$(cargo metadata --format-version 1 --no-deps |
-  sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
-rm -rf .scratch/wasm/registry
-"$target/debug/orbe" registry build . .scratch/wasm/registry >/dev/null
+if [[ $no_build -eq 0 ]]; then
+  pnpm --filter @orbe/viewer-page build >/dev/null
+  scripts/wasm.sh .scratch/wasm/pkg
+  cargo build -p orbe --locked
+  target=$(cargo metadata --format-version 1 --no-deps |
+    sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
+  rm -rf .scratch/wasm/registry
+  "$target/debug/orbe" registry build . .scratch/wasm/registry >/dev/null
+fi
 export ORBE_E2E=block
 if [[ -n $shard ]]; then
   pnpm exec playwright test --shard="$shard" 7>&- 9>&-

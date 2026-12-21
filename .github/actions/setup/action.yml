@@ -40,6 +40,12 @@ inputs:
 runs:
   using: composite
   steps:
+    # A job's time depends on the CPU it lands on, so the log names it.
+    - name: Runner CPU
+      shell: bash
+      run: |
+        echo "$(nproc) CPUs: $(lscpu | sed -n 's/^Model name: *//p' | head -n 1)"
+
     - name: Install Node
       if: inputs.node == 'true'
       uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -109,11 +115,15 @@ runs:
         path: ~/.cache/ms-playwright
         key: playwright-${{ inputs.playwright }}-${{ hashFiles('pnpm-lock.yaml') }}
 
+    # The runner images ship rustup. It installs only where an image has none. rustc then
+    # installs the toolchain rust-toolchain.toml pins.
     - name: Install Rust
       if: inputs.rust == 'true'
       shell: bash
       run: |
-        curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
+        if ! command -v rustup >/dev/null && [[ ! -x $HOME/.cargo/bin/rustup ]]; then
+          curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
+        fi
         echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
         export PATH="$HOME/.cargo/bin:$PATH"
         rustc --version
