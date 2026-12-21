@@ -1154,6 +1154,65 @@ def test_spi_records_split_mid_byte_with_the_cs_held_compare_with_their_edges(tm
     assert "have no row for the 1 bits the base's edges carry" in out
 
 
+def with_changes(vcd, changes):
+    """`vcd` with each of `changes`, `(t, value-and-code)` such as `(998_000, "0!")`, merged
+    into its time order."""
+    split = vcd.index("$end\n", vcd.index("$dumpvars")) + len("$end\n")
+    times, t = {}, 0
+    for line in vcd[split:].split():
+        if line[0] == "#" and line[1:].isdigit():
+            t = int(line[1:])
+        else:
+            times.setdefault(t, []).append(line)
+    for t, change in changes:
+        times.setdefault(t, []).append(change)
+    return vcd[:split] + "".join(f"#{t}\n" + "".join(f"{c}\n" for c in times[t]) for t in sorted(times))
+
+
+def test_spi_records_split_by_a_row_on_the_clock_compare_with_their_edges(tmp_path, capsys):
+    # As above, but the fourth bit is a row of its own whose `pin` is the clock, as when a
+    # released clock is driven again inside a burst. The gap between PB2's rows holds that
+    # row, so its bit is no bit without a row.
+    latch = [(999_000, "0"), (1_100_000, "1")]
+    base = write_run(tmp_path / "a", vcd=with_latch(spi_bus([(1_000_000, b"\xa5")]), latch))
+    branch = write_run(tmp_path / "b", vcd=with_latch(spi_bus([]) + '#1000400\n1"\n1%\n', latch))
+    empty = compare_runs.hashlib.sha256(b"").hexdigest()[:16]
+    rows = [
+        (1_000_500, 1_002_700, "PB2", "held", "3/1:5"),
+        (1_003_400, 1_003_600, "PB5", "held", "1/1:0"),
+        (1_004_400, 1_009_000, "PB2", "released", "4/1:5"),
+    ]
+    text = "t_ps,start_ps,part,pin,kind,cs,phases,bytes,hash,lanes\n"
+    text += "".join(f"{end},{start},u1,{pin},spi,{cs},{phases},0,{empty},1\n" for start, end, pin, cs, phases in rows)
+    (branch / "traces" / "link.csv").write_text(text)
+    code, out = run(capsys, base, branch)
+    assert code == 0, out
+    assert "same verdicts" in out
+
+
+def test_a_clock_move_the_records_show_at_the_latch_fall_compares_with_the_edges(tmp_path, capsys):
+    # The clock idles high from 0.9 us. The core lowers it at 0.998 us, before PB2 falls,
+    # and the run that holds the records shows that fall at the halt PB2's fall lands at.
+    data = b"\xa5"
+    latch = [(999_000, "0"), (1_100_000, "1")]
+    level = lambda t, v: [(t, v + "!"), (t, v + "#"), (t, v + "$")]  # noqa: E731
+    idle = level(900_000, "1")
+    edges = with_changes(spi_bus([(1_000_000, data)]), idle + level(998_000, "0"))
+    base = write_run(tmp_path / "a", vcd=with_latch(edges, latch))
+    shown = with_changes(held_bus([(1_000_000, data)]), idle + level(999_000, "0"))
+    branch = spi_records(write_run(tmp_path / "b", vcd=with_latch(shown, latch)), [(1_000_000, data)])
+    code, out = run(capsys, base, branch)
+    assert code == 0, out
+    assert "same verdicts" in out
+    # A clock rise there is a bit, and still one the records lack.
+    rise = level(990_000, "0") + level(994_000, "1") + level(998_000, "0")
+    early = with_changes(spi_bus([(1_000_000, data)]), idle + rise)
+    base = write_run(tmp_path / "c", vcd=with_latch(early, latch))
+    code, out = run(capsys, base, branch)
+    assert code == 1, out
+    assert "have no row for the 1 bits the base's edges carry" in out
+
+
 def test_spi_records_both_runs_hold_compare_as_rows_beside_the_bit_banged_ones(tmp_path, capsys):
     # The firmware bit-bangs one burst on PB2's chain and sends the next on the SPI master,
     # whose records both runs hold.
