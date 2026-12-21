@@ -60,13 +60,14 @@ runs:
         corepack prepare --activate
         pnpm --version
 
+    # Some packages ship a native build for each architecture, so each keeps a store.
     - name: Restore the pnpm store
       id: pnpm-store
       if: inputs.node == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/pnpm-store
-        key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+        key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
 
     - name: Install Node dependencies
       if: inputs.node == 'true'
@@ -79,7 +80,7 @@ runs:
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/pnpm-store
-        key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+        key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
 
     - name: Restore the Playwright cache
       id: playwright
