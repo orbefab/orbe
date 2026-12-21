@@ -1010,6 +1010,48 @@ def test_spi_records_whose_bytes_differ_from_the_edges_are_a_verdict(tmp_path, c
     assert "the base's edges carry 32 bits there" in out
 
 
+def bang_bus(bursts, half=500):
+    """A logic.vcd of u1's clock on PB0 (`!`) and data on PB1 (`"`), as a sketch toggles them
+    by hand, with a shift register's SRCLK (`#`) on the clock and its SER (`%`) on the data,
+    all low at t = 0. Each burst `(t, bits)` sends its bits, data set a quarter period before
+    each clock rise."""
+    lines = ["$timescale 1 ps $end", "$scope module u1 $end", "$var wire 1 ! PB0 $end"]
+    lines += ['$var wire 1 " PB1 $end', "$upscope $end", "$scope module u2 $end", "$var wire 1 # SRCLK $end"]
+    lines += ["$var wire 1 % SER $end", "$upscope $end", "$enddefinitions $end", "#0", "$dumpvars"]
+    lines += ["0!", '0"', "0#", "0%", "$end"]
+    data = 0
+    for t, bits in bursts:
+        for bit in bits:
+            if bit != data:
+                data = bit
+                lines += [f"#{t + half // 2}", f'{bit}"', f"{bit}%"]
+            lines += [f"#{t + half}", "1!", "1#", f"#{t + 2 * half}", "0!", "0#"]
+            t += 2 * half
+    return "\n".join(lines) + "\n"
+
+
+def test_bit_banged_records_compare_with_the_bits_their_edges_carry(tmp_path, capsys):
+    # Three bits, then a whole byte, on two port pins that are not the SPI master's.
+    bits = [1, 0, 1] + [0, 1, 1, 0, 1, 0, 0, 1]
+    start = 1_000_000
+    base = write_run(tmp_path / "a", vcd=bang_bus([(start, bits)]))
+    branch = write_run(tmp_path / "b", vcd=bang_bus([]))
+    digest = compare_runs.hashlib.sha256(b"\x69").hexdigest()[:16]
+    end = start + len(bits) * 1_000 + 1_000
+    row = f"{end},{start},u1,PB0,spi,held,3/1:5,1,{digest},1\n"
+    header = "t_ps,start_ps,part,pin,kind,cs,phases,bytes,hash,lanes\n"
+    (branch / "traces" / "link.csv").write_text(header + row)
+    code, out = run(capsys, base, branch)
+    assert code == 0, out
+    assert "spi rows of the branch are compared with the base's edges on PB0 and PB1" in out
+    wrong = branch.parent / "c"
+    write_run(wrong, vcd=bang_bus([]))
+    (wrong / "traces" / "link.csv").write_text(header + row.replace("3/1:5", "3/1:4"))
+    code, out = run(capsys, base, wrong)
+    assert code == 1
+    assert "holds phase 3/1:4 and 1 bytes" in out
+
+
 def held_bus(bursts, half=500):
     """`spi_bus`'s pins as a run that holds `bursts` as records leaves them: `SCK` still, and
     `MOSI` and the head's `DIN` at each byte's last bit from the byte's end."""

@@ -654,10 +654,11 @@ def decode_records(base, branch, report):
             if any((o.get("part"), o.get("pin"), o.get("kind")) == (part, pin, kind) for o in others):
                 continue
             if kind == "spi":
-                windows = decode_spi_records(part, pin, records, (side, own_logic), (other_side, logic), report)
-                if windows is not None:
+                found = decode_spi_records(part, pin, records, (side, own_logic), (other_side, logic), report)
+                if found is not None:
+                    refs, windows = found
                     paired.update(id(row) for row in records)
-                    spi_windows.setdefault(part, []).extend(windows)
+                    spi_windows.setdefault(tuple(refs), []).extend(windows)
                 continue
             refs = [f"#{part}.logic.{name}" for name in (pin, lanes)]
             if not all(ref in logic.signals for ref in refs):
@@ -668,8 +669,8 @@ def decode_records(base, branch, report):
             compare_decoded(what, other_side, records, decoded, report)
             paired.update(id(row) for row in records)
             drop_edges(logic, refs, windows)
-        for part, windows in sorted(spi_windows.items()):
-            drop_spi_edges(part, windows, own_logic, logic)
+        for refs, windows in sorted(spi_windows.items()):
+            drop_spi_edges(list(refs), windows, own_logic, logic)
         if paired:
             tables[LINK] = (header, [row for row in rows if id(row) not in paired])
             if LINK not in other_tables and not tables[LINK][1]:
@@ -678,7 +679,8 @@ def decode_records(base, branch, report):
 
 
 # The pins of a sender's SPI master, `SCK` and `MOSI`, by the pins its signals name. An
-# ATmega328P's are `PB5` and `PB3`.
+# ATmega328P's are `PB5` and `PB3`. A sender whose firmware shifts bits out on two other port
+# pins, as `shiftOut` does, sends records on those, which [`spi_refs`] finds from the edges.
 SPI_PINS = (("PB5", "PB3"),)
 
 # How long after a record's end a shift register's serial out may still move, in ps. A
@@ -686,74 +688,96 @@ SPI_PINS = (("PB5", "PB3"),)
 SHIFT_OUT_PS = 25_000
 
 
-def spi_refs(part, logic):
-    """The refs of `part`'s `SCK` and `MOSI` in `logic`, or `None` when it has no such pins."""
-    return next(
-        (
-            [f"#{part}.logic.{name}" for name in names]
-            for names in SPI_PINS
-            if all(f"#{part}.logic.{name}" in logic.signals for name in names)
-        ),
-        None,
-    )
+def spi_refs(part, logic, records):
+    """The refs of the clock and data pins of `part`'s `spi` `records` in `logic`: its SPI
+    master's `SCK` and `MOSI` when their edges carry every record's bits, else the first pair
+    of its pins that do, a clock with a rise inside the first record's window. With no such
+    pair, the first it tried, or `None` when it has none to try."""
+    pins = sorted(ref for ref in logic.signals if ref.startswith(f"#{part}.logic."))
+    known = [[f"#{part}.logic.{name}" for name in names] for names in SPI_PINS]
+    found = [refs for refs in known if all(ref in logic.signals for ref in refs)]
+    start, end = records[0]["start_ps"], records[0]["t_ps"]
+    clocks = [ref for ref in pins if any(start <= t <= end and level == "1" for t, level, _ in logic.signals[ref][1])]
+    pairs = found + [[clock, data] for clock in clocks for data in pins if data != clock and [clock, data] not in found]
+    return next((refs for refs in pairs if spi_mismatch(refs, records, logic) is None), next(iter(pairs), None))
+
+
+def spi_bits(refs, logic, start, end):
+    """The levels the data pin of `refs` holds at each rise of its clock from `start` to `end`."""
+    (_, clock_edges), (data_initial, data_edges) = (logic.signals[ref] for ref in refs)
+    rises = [(t, order) for t, level, order in clock_edges if level == "1"]
+    changes = [(t, order) for t, _, order in data_edges]
+    first, last = bisect.bisect_left(rises, (start,)), bisect.bisect_right(rises, (end, math.inf))
+    bits = []
+    for at in rises[first:last]:
+        n = bisect.bisect_left(changes, at)
+        bits.append(data_edges[n - 1][1] if n else data_initial)
+    return "".join(bits).replace("x", "0").replace("z", "0")
+
+
+def spi_mismatch(refs, records, logic):
+    """The first of `records` whose bits the edges on `refs` do not carry, as `(row, what the
+    edges carry)`, or `None` when they carry every one. The bits before the first whole byte
+    are the row's phase, as a bit-banged record carries them."""
+    for k, row in enumerate(records):
+        bits = spi_bits(refs, logic, row["start_ps"], row["t_ps"])
+        lead = len(bits) % 8
+        phases = f"{lead}/1:{int(bits[:lead], 2):0{(lead + 3) // 4}x}" if lead else ""
+        data = bytes(int(bits[n : n + 8], 2) for n in range(lead, len(bits), 8))
+        count, digest = int(row.get("bytes") or 0), row.get("hash")
+        found = hashlib.sha256(data).hexdigest()[:16]
+        if (row.get("phases") or "") != phases or len(data) != count or found != digest:
+            return k, f"{len(bits)} bits there, {found}"
+    return None
 
 
 def decode_spi_records(part, pin, records, own, other, report):
     """Pairs `part`'s `spi` records that one run holds, sent with `pin` as their `CS` or
-    clock, with the bytes the other run's edges on its `SCK` and `MOSI` carry inside each
+    clock, with the bits the other run's edges on its clock and data pins carry inside each
     record's window, from its `start_ps` to its `t_ps`. `own` and `other` are each a run's
-    `(side, logic)`. A byte is 8 `SCK` rises, `MOSI` read at each, most significant bit first,
-    as a mode 0 master sends it. Each record's byte count and hash must match its window's,
-    or it is a verdict. The edges stay, so another group of the same sender reads them too,
-    and [`drop_spi_edges`] takes them out once every group has. A burst still under way when
-    the run ends has no row yet. So when `pin` falls in the run that holds the records after
-    its last row and stays low to the end, the window from that fall on is left out too.
-    Returns the windows of the paired records, or `None` when they were not paired."""
+    `(side, logic)`. A bit is the data pin's level at a rise of the clock, as a mode 0 master
+    and a shift register's clock take it, and the bits group into bytes most significant
+    first, with the bits before the first whole byte as the row's phase. Each record's phase,
+    byte count and hash must match its window's, or it is a verdict. The edges stay, so
+    another group of the same sender reads them too, and [`drop_spi_edges`] takes them out
+    once every group has. A burst still under way when the run ends has no row yet. So when
+    `pin` falls in the run that holds the records after its last row and stays low to the
+    end, the window from that fall on is left out too. Returns the refs of the clock and data
+    pins and the windows of the paired records, or `None` when they were not paired."""
     (side, own_logic), (other_side, logic) = own, other
-    refs = spi_refs(part, logic)
+    refs = spi_refs(part, logic, records)
     if refs is None:
         return None
-    (_, sck_edges), (mosi_initial, mosi_edges) = (logic.signals[ref] for ref in refs)
     what = f"{LINK} part={part} pin={pin} spi rows"
     names = " and ".join(ref.rsplit(".", 1)[1] for ref in refs)
     report.notes.append(f"{what} of the {side} are compared with the {other_side}'s edges on {names}")
-    rises = [(t, order) for t, level, order in sck_edges if level == "1"]
-    changes = [(t, order) for t, _, order in mosi_edges]
-    windows = []
-    for k, row in enumerate(records):
-        start, end = row["start_ps"], row["t_ps"]
-        windows.append((start, end))
-        first, last = bisect.bisect_left(rises, (start,)), bisect.bisect_right(rises, (end, math.inf))
-        bits = []
-        for at in rises[first:last]:
-            n = bisect.bisect_left(changes, at)
-            bits.append(mosi_edges[n - 1][1] if n else mosi_initial)
-        known = "".join(bits).replace("x", "0").replace("z", "0")
-        data = bytes(int(known[n : n + 8], 2) for n in range(0, len(known) - 7, 8))
-        count, digest = int(row.get("bytes") or 0), row.get("hash")
-        found = hashlib.sha256(data).hexdigest()[:16]
-        if len(bits) % 8 or len(data) != count or found != digest:
-            report.verdict(
-                f"{what} row {k + 1} holds {count} bytes, {digest}, and the {other_side}'s edges carry"
-                f" {len(bits)} bits there, {found}"
-            )
-            return [(row["start_ps"], row["t_ps"]) for row in records]
+    windows = [(row["start_ps"], row["t_ps"]) for row in records]
+    bad = spi_mismatch(refs, records, logic)
+    if bad is not None:
+        k, carry = bad
+        row = records[k]
+        holds = f"{int(row.get('bytes') or 0)} bytes"
+        if row.get("phases"):
+            holds = f"phase {row['phases']} and {holds}"
+        report.verdict(
+            f"{what} row {k + 1} holds {holds}, {row.get('hash')}, and the {other_side}'s edges carry {carry}"
+        )
+        return refs, windows
     latch = own_logic.signals.get(f"#{part}.logic.{pin}") if own_logic is not None else None
     if latch and latch[1] and latch[1][-1][1] == "0" and latch[1][-1][0] > records[-1]["t_ps"]:
         windows.append((latch[1][-1][0], math.inf))
         report.notes.append(f"{what} leave out the burst under way at the end, from {pin} low at {latch[1][-1][0]} ps")
-    return windows
+    return refs, windows
 
 
-def drop_spi_edges(part, windows, own_logic, logic):
-    """Takes the edges inside `part`'s `spi` record `windows` out of both runs, on its `SCK`,
-    `MOSI` and every pin with their edges. The run that holds the records has none on `SCK`
-    there, and on `MOSI` only the last bit of each byte, which the edges reach at another time
-    inside the window. So do the edges on the `DIN` of each shift register those clocks reach,
-    up to [`SHIFT_OUT_PS`] after a window, since a chain passes each bit on through its serial
-    out."""
-    refs = spi_refs(part, logic)
-    # Each shift register those clocks reach, by a `CLK` with the edges of `SCK`.
+def drop_spi_edges(refs, windows, own_logic, logic):
+    """Takes the edges inside a sender's `spi` record `windows` out of both runs, on `refs`,
+    its clock and data pins, and every pin with their edges. The run that holds the records
+    has none on the clock there, and on the data pin only the last bit of each byte or burst,
+    which the edges reach at another time inside the window. So do the edges on the `DIN` of
+    each shift register those clocks reach, up to [`SHIFT_OUT_PS`] after a window, since a
+    chain passes each bit on through its serial out."""
+    # Each shift register those clocks reach, by a `CLK` with the edges of the clock.
     sck = logic.signals[refs[0]]
     chained = [
         ref.rsplit(".", 1)[0] + ".DIN"
