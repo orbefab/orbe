@@ -4,6 +4,7 @@
 # `lint` runs shellcheck on every shell script git tracks or would add, `scripts/main-baseline.test.sh`,
 # `scripts/check-lock.test.sh`, `scripts/site-assemble.test.sh`, `scripts/next-version.test.sh`,
 # `scripts/release-checks.test.sh`, `scripts/block-timing.test.sh`, `scripts/ci-scope.test.sh`,
+# `scripts/ci-budget.test.mjs`,
 # `scripts/site-wrangler.sh check`,
 # `scripts/check-toolchains.sh`,
 # ruff and vulture on every such Python file, knip, `scripts/core-deps.sh`, cargo-machete,
@@ -11,8 +12,8 @@
 # orbe-engine's `runner` on, a check that no Cargo.toml turns that gate on, and clippy on
 # orbe-model, orbe-scene, orbe-session and orbe-wasm for wasm32. `lint --no-rust` runs only the
 # steps before scripts/core-deps.sh: shellcheck, the main-baseline, check-lock, site-assemble,
-# next-version, release-checks, block-timing and ci-scope tests, the wrangler lock check, the toolchain
-# check, ruff, vulture and knip.
+# next-version, release-checks, block-timing, ci-scope and ci-budget tests, the wrangler lock check,
+# the toolchain check, ruff, vulture and knip.
 # `fast` runs `lint`, then `rust`, except when `scripts/ci-scope.sh --worktree origin/main`
 # prints `rust=false` (including uncommitted and untracked edits), in which case it runs only
 # what `lint --no-rust` runs.
@@ -31,7 +32,8 @@
 # QEMU on Linux; it does not run in PR CI or nightly.
 # `engine-circuits` and `engine-wasm` are the steps of `full` beyond `fast` and
 # `web`. `full` runs those steps in the order below, then `web`. The wasm package check runs
-# once, not again in `web`. CI's `block speed` job times every Block, and
+# once, not again in `web`. `engine-wasi` is the WASI half of `engine-wasm`, and
+# `scripts/check-wasm.sh` is the rest, so CI runs the two side by side. CI's `block speed` job times every Block, and
 # `scripts/check-speed.sh` stays a report run by hand.
 # `lint` needs uv, shellcheck, Node 24, pnpm, the repo's Node dependencies, and
 # cargo-machete 0.10.1. uvx fetches ruff 0.17.4 and vulture 2.16. `fast`, `rust`,
@@ -53,7 +55,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 usage() {
-  echo "usage: scripts/check.sh lint [--no-rust]|fast|rust [--pass 1|2] [--partition <spec>]|full|web|viewer|engine-circuits|engine-wasm" >&2
+  echo "usage: scripts/check.sh lint [--no-rust]|fast|rust [--pass 1|2] [--partition <spec>]|full|web|viewer|engine-circuits|engine-wasm|engine-wasi" >&2
   exit 2
 }
 
@@ -90,6 +92,7 @@ lint_tracked() {
   scripts/release-checks.test.sh
   scripts/block-timing.test.sh
   scripts/ci-scope.test.sh
+  node --test --test-reporter=dot scripts/ci-budget.test.mjs
   scripts/site-wrangler.sh check
   scripts/check-toolchains.sh
   # A download cut short through `curl | sh` must run nothing, so the installer does all its
@@ -215,10 +218,14 @@ engine_ignored() {
   rust_tests -p orbe-engine --test circuit --run-ignored only
 }
 
-engine_wasm() {
+engine_wasi() {
   packages/engine/scripts/wasi-check.sh
   packages/scene/scripts/wasi-check.sh
   packages/render/scripts/wasi-check.sh
+}
+
+engine_wasm() {
+  engine_wasi
   scripts/check-wasm.sh "$@"
 }
 
@@ -333,7 +340,7 @@ partition=""
 pass=both
 lint_rust=1
 case "$cmd" in
-  fast | full | web | viewer | engine-circuits | engine-wasm)
+  fast | full | web | viewer | engine-circuits | engine-wasm | engine-wasi)
     [[ $# -eq 0 ]] || usage
     ;;
   lint)
@@ -414,5 +421,6 @@ case "$cmd" in
     engine_python
     ;;
   engine-wasm) engine_wasm ;;
+  engine-wasi) engine_wasi ;;
   *) usage ;;
 esac
