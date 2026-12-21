@@ -1772,11 +1772,6 @@ pub enum Diagnostic {
     ///   started while a pin-change interrupt watched `SCL` or `SDA`, which do not move.
     /// - `records_latch`, with `peripheral` `SPI`: a store moved a latch pin of a bus of shift
     ///   registers that runs as records while a byte shifted, which would latch part of it.
-    /// - `bang_clock_mid_bit`, with `peripheral` `GPIO`: a change other than a port store, such
-    ///   as `pinMode` to an input or a timer's output, reached the clock pin of a bit-banged bus
-    ///   that runs as records after the firmware moved it, unseen, from the level the run last
-    ///   showed, to a drive that would hide that move, as
-    ///   [avr.md](avr.md#bit-banged-spi-records) says. Its targets would miss a clock edge.
     /// - `data_inv`, `sample_num`, `clk_gated`, `wait_arb_cycle`, `amplifier`, `pwdet`,
     ///   `dig_controller`, `rtc_force` and `sarclk_en`, with `peripheral` `SENS`: the store set
     ///   `SARn_DATA_INV` or a nonzero `SARn_SAMPLE_NUM`, cleared `SARn_CLK_GATED`, or left
@@ -4418,10 +4413,6 @@ impl Diagnostic {
                     (_, Setting::Register("records_latch")) => {
                         format!("moved a latch pin while an {peripheral} byte shifted")
                     }
-                    ("GPIO", Setting::Register("bang_clock_mid_bit")) => {
-                        "changed the drive of a bit-banged clock pin in the middle of a bit"
-                            .to_string()
-                    }
                     (_, Setting::Transfer(setting)) => {
                         format!("started a {peripheral} transfer with setting {setting}")
                     }
@@ -4447,9 +4438,6 @@ impl Diagnostic {
                     }
                     (_, Setting::Register("records_latch")) => {
                         "which the model does not run, since the bus runs as records and the shift registers would latch part of the byte; wait for SPIF before moving the latch pin, as SPI.transfer does"
-                    }
-                    ("GPIO", Setting::Register("bang_clock_mid_bit")) => {
-                        "which the model does not run, since the bus runs as records and its shift registers would miss a clock edge the firmware made; finish the bit, returning the clock to the level it idles at, as shiftOut leaves it, before pinMode or analogWrite changes it"
                     }
                     ("GDMA", Setting::Register("reset_while_sending")) => {
                         "which the model does not run; ESP-IDF sets GDMA's reset when it restarts or panics, so the console holds any panic text"

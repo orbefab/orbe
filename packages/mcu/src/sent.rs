@@ -51,6 +51,9 @@ pub struct BangClock {
     /// The chip shows the host its clock rising from the record's end, a rise whose bit the
     /// record already holds, so a target that takes the record shifts nothing at that rise.
     pub shown_rise: bool,
+    /// The data pin moved in the record, so on its edges the data line would have shown a chip
+    /// output driving it. A record whose bits all match the level the line held shows none.
+    pub data_moved: bool,
 }
 
 /// What an I2C master put on the bus in one record, as byte-level events. The record ends at

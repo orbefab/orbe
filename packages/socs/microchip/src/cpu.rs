@@ -1354,12 +1354,6 @@ impl Cpu {
             .set_spi_hold(Some(Box::new(Hold::latching(latch, draws))));
     }
 
-    /// Files a refusal a host found in a pin report of CPU cycle `cycle`, at instruction `pc`,
-    /// where the core sat past it.
-    pub(crate) fn refuse_at(&mut self, what: Refused, cycle: u64, pc: u16) {
-        self.bus.refuse(what, cycle, pc);
-    }
-
     /// The oldest change of the shares [`Cpu::hold_shift_spi`] asked for that the host has not
     /// taken: from an oscillator cycle on, how much more of the time `SCK` and `MOSI` would
     /// each spend high on their edges than at the level they hold, from -1 to 1.

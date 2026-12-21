@@ -619,9 +619,18 @@ impl Edges {
     /// Notes the shortest gap, `gap`, between two edges of the clock of a bit-banged bus that
     /// runs as records, on the line of `sclk`, whose record shows it from `at`. No pad moves
     /// while it runs as records, so each clock on that line and each data line it clocks is
-    /// held to that gap as it would be on the edges, and counts as a line a chip output drove,
-    /// as the edges the record holds would have shown.
-    pub(crate) fn recorded_gap(&mut self, sclk: NetId, gap: Time, at: Time, chips: &[Chip]) {
+    /// held to that gap as it would be on the edges. The clock counts as a line a chip output
+    /// drove, as the edges the record holds would have shown, and each data line does once a
+    /// record's data pin moved, `data_moved`, since a record whose bits all sit at the level the
+    /// line held shows no edge there.
+    pub(crate) fn recorded_gap(
+        &mut self,
+        sclk: NetId,
+        gap: Time,
+        at: Time,
+        data_moved: bool,
+        chips: &[Chip],
+    ) {
         for index in 0..self.watched.len() {
             let watched = &self.watched[index];
             let on = watched.net == sclk
@@ -636,7 +645,7 @@ impl Edges {
             self.check(index, at);
             for other in 0..self.watched.len() {
                 if self.watched[other].clock == Some(index) {
-                    self.watched[other].driven = true;
+                    self.watched[other].driven |= data_moved;
                     self.check(other, at);
                 }
             }

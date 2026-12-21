@@ -1427,6 +1427,7 @@ impl Session {
                     sclk,
                     gap,
                     Time::from_ps(row.record.start.as_ps() + gap.as_ps()),
+                    bang.data_moved,
                     &self.circuit.actives,
                 );
             }

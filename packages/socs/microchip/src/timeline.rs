@@ -27,9 +27,9 @@
 
 use std::collections::VecDeque;
 
-use crate::bang::{Bangs, Collected, MidBit};
+use crate::bang::{Bangs, Collected};
 use crate::periph::spi::HeldByte;
-use crate::{Channel, Cpu, I2cStamp, Level, PIN_COUNT, PinDrive, PinOrigin, Refused, Sent};
+use crate::{Channel, Cpu, I2cStamp, Level, PIN_COUNT, PinDrive, PinOrigin, Sent};
 
 /// Milliseconds a burst waits with no held byte on the bus before it ends with no drive change.
 /// A target takes the bytes no later than this after the last one, and a burst that pauses this
@@ -78,6 +78,8 @@ pub struct SpiBurst {
     pub gap: Option<u64>,
     /// The host sees a bit-banged burst's clock rise at its end, a rise whose bit it holds.
     pub shown_rise: bool,
+    /// A bit-banged burst's data pin moved in it.
+    pub data_moved: bool,
 }
 
 #[derive(Debug)]
@@ -472,18 +474,11 @@ impl Timeline {
             self.drives[pin as usize] = drive;
         }
         let wait = self.idle_wait();
-        if let Some(bangs) = &mut self.bangs
-            && let Some(MidBit { cycle, pc }) =
-                bangs.halt(at, due > 0, wait, &before, &mut self.drives)
-        {
-            // The host would see a clock edge the bits already carry, or miss one.
-            let what = Refused::Setting {
-                peripheral: "GPIO",
-                setting: "bang_clock_mid_bit",
-            };
-            if self.refusal.is_none() {
-                self.cpu.refuse_at(what, cycle, pc);
-                self.refusal = Some(at);
+        if let Some(bangs) = &mut self.bangs {
+            // Each clock drive change a hidden move would hide lands on the next cycle, ahead of
+            // every later change, which all fall past this halt.
+            for (pin, drive) in bangs.halt(at, due > 0, wait, &before, &mut self.drives) {
+                self.pending.insert(0, (at + 1, pin, drive));
             }
         }
         let idle = self.idle_end() == Some(at);
@@ -550,6 +545,7 @@ impl Timeline {
                         bang: None,
                         gap: None,
                         shown_rise: false,
+                        data_moved: false,
                     });
                 }
             }
@@ -635,8 +631,8 @@ impl Timeline {
             let mut changed = false;
             if let Some(bangs) = &mut self.bangs {
                 let gpio = report.origin == PinOrigin::Gpio;
-                let past = (report.cycle, self.cpu.pc());
-                match bangs.collect(at, report.pin, report.drive, gpio, past) {
+                let taken = |pin| self.cpu.peripheral_drives(pin);
+                match bangs.collect(at, report.pin, report.drive, gpio, taken) {
                     Collected::Shown => {}
                     Collected::Held => continue,
                     Collected::Changed => changed = true,
