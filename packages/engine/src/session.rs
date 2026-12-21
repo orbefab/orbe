@@ -380,6 +380,8 @@ pub struct Session {
     /// Records that ended at or before the last accepted step, ordered by end, then by sender
     /// name, then by sequence. Only a recorded session keeps them, for `link.csv`.
     link: Vec<LinkRow>,
+    /// A chip has sent an SPI record, recorded or not.
+    spi_sent: bool,
     /// Pixel writes display parts closed at or before the last accepted step, ordered by time,
     /// then by part name, then in the order each part closed them. Only a recorded session
     /// keeps them, for `display.csv`.
@@ -747,6 +749,7 @@ impl Session {
             serial_forgotten: 0,
             i2c: Vec::new(),
             link: Vec::new(),
+            spi_sent: false,
             display: Vec::new(),
             network: Vec::new(),
             network_forgotten: 0,
@@ -999,6 +1002,8 @@ impl Session {
                 );
             }
         }
+        self.spi_sent |= (records.iter())
+            .any(|row| matches!(row.record.kind, crate::link::RecordKind::Spi { .. }));
         let rows = self.actives.rows();
         let held = self.actives.net_rows();
         if let Some(last) = held.last() {
@@ -1356,20 +1361,45 @@ impl Session {
         crate::coverage::of(&self.circuit)
     }
 
-    /// The bus, `SPI` or `I2C`, that runs as records on chip signal `signal`, an index in
+    /// The bus, `SPI` or `I2C`, that runs as records now on chip signal `signal`, an index in
     /// [`Self::signals`]: an SPI bus's `SCK` or `MOSI` line, whose pins hold their level through
-    /// each byte, or an I2C bus's `SCL` or `SDA` line, which moves no edge. The bus's mode is
-    /// fixed when the run is built, so a wait for a level there has no edges to see.
+    /// each byte, a link of a MAX7219 chain on such a bus, whose `DOUT` moves once a record, or
+    /// an I2C bus's `SCL` or `SDA` line, which moves no edge. A bus runs so only while its
+    /// hardware drives the pins, so a wait for a level there has no edges to see. A sketch that
+    /// moves the same pins by hand moves them as ever.
     pub fn runs_as_records(&self, signal: usize) -> Option<&'static str> {
         let net = self.signal_net(signal)?;
         let actives = &self.circuit.actives;
-        if !crate::mcu::atmega328p::spi_masters_on(actives, net).is_empty() {
+        let cores = self.actives.cores();
+        if !crate::mcu::atmega328p::spi_masters_on(actives, cores, net).is_empty()
+            || (self.spi_records_now()
+                && crate::device::max7219::record_nets(&self.circuit.netlist, actives)
+                    .contains(&net))
+        {
             return Some("SPI");
         }
         (actives.iter().zip(self.actives.cores()))
             .flat_map(|(chip, core)| crate::mcu::i2c_records::record_lines(chip, core))
             .any(|lines| lines.contains(&net))
             .then_some("I2C")
+    }
+
+    /// Whether a part may send SPI records now: an ATmega328P the build armed to send them
+    /// whose SPI master drives its pins, with `SPE` and `MSTR` set, or any other part that
+    /// sends records, such as an ESP32-S3, whose SPI goes as records whenever it runs, or a
+    /// replay of them.
+    pub fn spi_records_now(&self) -> bool {
+        (self.circuit.actives.iter().zip(self.actives.cores())).any(|(chip, core)| match core {
+            active::Core::Mcu(crate::mcu::Mcu::Atmega328p(_)) => {
+                crate::mcu::atmega328p::runs_spi_records(core)
+            }
+            _ => chip.sends,
+        })
+    }
+
+    /// Whether a chip has sent an SPI record so far.
+    pub fn sent_spi_records(&self) -> bool {
+        self.spi_sent
     }
 
     /// The nets of each I2C bus that runs as records now: one the build armed, whose I2C

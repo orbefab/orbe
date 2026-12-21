@@ -144,14 +144,32 @@ impl Open {
         Ok(self.engine.status())
     }
 
+    /// Why a wait for a level on `pin`, chip signal `signal`, cannot be answered now: the
+    /// signal carries a bus that runs as records, whose pins hold their level through each byte.
+    /// `from` is the time the wait has reached, for a bus whose hardware started during it.
+    fn runs_as_records(&self, pin: &str, signal: usize, from: Option<u64>) -> Option<Error> {
+        let bus = self.engine.runs_as_records(signal)?;
+        let since = from.map_or(String::new(), |at| format!(" by t={}", t(at)));
+        Some(Error::new(
+            Code::NoReading,
+            format!(
+                "`{pin}` carries an {bus} bus that runs as records{since}, so its clock and data edges are not simulated"
+            ),
+            "wait for what the bus does instead, such as a screen's pixels or a serial line, or step for a time",
+        ))
+    }
+
+    /// Advances to `to`, or to the first edge of `pin` to its level at or after `from`. A wait
+    /// on a line whose bus starts to run as records on the way ends there with `no_reading`,
+    /// since the bus's hardware holds the line from then on.
     fn advance(
         &mut self,
         to: u64,
         end: u64,
         from: u64,
-        pin: Option<(usize, Level)>,
+        pin: Option<(usize, Level, &str)>,
     ) -> Result<(Status, Option<u64>), Error> {
-        let Some((signal, want)) = pin else {
+        let Some((signal, want, name)) = pin else {
             return Ok((self.advance_for(to)?, None));
         };
         let mut seen = 0;
@@ -172,6 +190,9 @@ impl Open {
                 return Ok((self.engine.status(), Some(at)));
             }
             let now = self.engine.now().as_ps();
+            if let Some(error) = self.runs_as_records(name, signal, Some(now)) {
+                return Err(error);
+            }
             if now >= to || self.engine.status() != Status::Running {
                 return Ok((self.engine.status(), None));
             }
@@ -190,7 +211,7 @@ impl Open {
         to: u64,
         end: u64,
         from: u64,
-        pin: Option<(usize, Level)>,
+        pin: Option<(usize, Level, &str)>,
         found: &mut Vec<Change>,
     ) -> Result<(Status, Option<u64>, bool), Error> {
         if self.light.lamps().is_empty() {
@@ -424,21 +445,16 @@ impl Open {
             self.engine.declare(&[]);
         }
         let pin = until.as_ref().and_then(|(_, _, bound)| match bound {
-            Bound::Level { signal, want, .. } => Some((*signal, *want)),
+            Bound::Level { pin, signal, want } => Some((*signal, *want, pin.as_str())),
             _ => None,
         });
-        // A bus that runs as records holds its pins through each byte, and its mode is fixed
-        // for the run, so a wait for a level on it would never see the byte's edges.
-        if let Some((_, _, Bound::Level { pin, signal, .. })) = until.as_ref()
-            && let Some(bus) = self.engine.runs_as_records(*signal)
+        // A bus that runs as records holds its pins through each byte, so a wait for a level on
+        // it would never see the byte's edges. One whose hardware starts later ends the wait
+        // there, in `advance`.
+        if let Some((signal, _, name)) = pin
+            && let Some(error) = self.runs_as_records(name, signal, None)
         {
-            return Err(fail(Error::new(
-                Code::NoReading,
-                format!(
-                    "`{pin}` carries an {bus} bus that runs as records, so its clock and data edges are not simulated"
-                ),
-                "wait for what the bus does instead, such as a screen's pixels or a serial line, or step for a time",
-            )));
+            return Err(fail(error));
         }
         let from = self.engine.now().as_ps();
         let end = match step {

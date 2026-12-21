@@ -83,6 +83,26 @@ pub trait Mcu: Clone + Send + std::fmt::Debug + 'static {
     fn load(&self) -> u8 {
         0
     }
+    /// For each of up to two lines its host armed to run as records with a load that draws
+    /// from the chip's supply at one level, such as `SCK` and `MOSI` of an ATmega328P's SPI
+    /// master with a board's LED on them, how much more of the time from `from` to `to` the
+    /// line would spend high on its edges than at the level it holds, from -1 to 1. At one
+    /// instant, `to` at `from`, it is the share in force from there. The host draws the mean
+    /// share from the chip's supply from each commit to the next stop, so a share that changes
+    /// inside a byte takes no stop. `from` is at or after the last time [`Mcu::forget_held_shares`] named,
+    /// and `to` at or before the time it reached. A chip that holds no such line gives 0.
+    fn held_shares(&self, _from: Time, _to: Time) -> [f64; 2] {
+        [0.0; 2]
+    }
+    /// Says that the host asks [`Mcu::held_shares`] about no time before `through` again, so
+    /// the chip may drop what it kept for those times.
+    fn forget_held_shares(&mut self, _through: Time) {}
+    /// Whether the lines [`Mcu::held_shares`] gives run as records now, so it may hold a byte
+    /// before its next stop. While they do not, every share is 0. A chip that holds no such
+    /// line says `false`.
+    fn runs_held(&self) -> bool {
+        false
+    }
     /// Its watches' levels from `at` on, in the order the engine built its watches.
     fn input(&mut self, at: Time, levels: &[bool]);
     /// The volts of each of its samples at its stop at `at`, which asked for them, in the order

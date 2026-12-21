@@ -104,6 +104,7 @@ pub(crate) fn chip<C: model::Sheet>(part: PartId, panel: &St7789) -> Chip {
                 cs: pins[CS],
                 sclk: pins[SCLK],
                 pins: Some([CS, SCLK, DIN, DIN, DIN, DIN]),
+                shifts: None,
             }),
             i2c: None,
             duty: Some(pins[BL]),
@@ -116,11 +117,17 @@ pub(crate) fn chip<C: model::Sheet>(part: PartId, panel: &St7789) -> Chip {
                 low,
                 high,
                 band: threshold.guaranteed(),
-                rail_margin: panel
+                volts: false,
+                below: panel
                     .ratings
                     .as_ref()
                     .and_then(|ratings| ratings.rail_margin.as_ref())
                     .map(|margin| margin.si.get()),
+                above: panel
+                    .ratings
+                    .as_ref()
+                    .and_then(|ratings| ratings.rail_margin.as_ref())
+                    .map(|margin| crate::ratings::Ceiling::OverSupply(margin.si.get())),
                 // The controller powers on and off by its own supply watch.
                 floor: Floor::Watch(model::WATCH_VCC),
             }),

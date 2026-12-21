@@ -25,6 +25,9 @@ const TWAR: u16 = 0x00BA;
 const TWCR: u16 = 0x00BC;
 const TWAMR: u16 = 0x00BD;
 const UCSR0C: u16 = 0x00C2;
+/// §18.4, the first and last of the port registers, `PINB` to `PORTD`.
+const PINB: u16 = 0x0023;
+const PORTD: u16 = 0x002B;
 
 /// §23.3.2 `ACSR`.
 const ACD: u8 = 1 << 7;
@@ -72,10 +75,11 @@ impl Bus {
         self.gaps.on = true;
     }
 
-    /// A store to `addr` is one the checks see, so it never runs inside a free run.
+    /// A store to `addr` is one the checks see, so it never runs inside a free run. A port
+    /// register is one while the SPI master holds its bytes on a bus of shift registers.
     #[inline(always)]
     pub(super) fn gap_watched(&self, addr: u16) -> bool {
-        watched(addr) && self.gaps.on
+        (watched(addr) || (self.gaps.latches && (PINB..=PORTD).contains(&addr))) && self.gaps.on
     }
 
     /// A load of `addr` is one [`Self::gap_load`] checks, so it never runs inside a free run:
@@ -284,6 +288,14 @@ impl Bus {
                         cycle,
                         pc,
                     );
+                }
+            }
+            PINB..=PORTD if self.gaps.latches => {
+                // §19.3.1. A MAX7219 or another shift register takes each clock whatever its
+                // `CS` reads, so a latch pin that moves under a held byte latches part of it,
+                // and a record carries only whole bytes. The bus's mode is fixed for the run.
+                if self.spi().is_some_and(|spi| spi.latch_moved(&self.mux)) {
+                    self.refuse(setting("SPI", "records_latch"), cycle, pc);
                 }
             }
             ADCSRB => {

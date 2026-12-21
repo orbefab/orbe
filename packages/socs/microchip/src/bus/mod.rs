@@ -779,6 +779,9 @@ impl Bus {
 
     /// Arms, replaces or disarms the bus the SPI master holds its pins on.
     pub(crate) fn set_spi_hold(&mut self, hold: Option<Box<crate::periph::spi::Hold>>) {
+        self.gaps.latches = hold
+            .as_deref()
+            .is_some_and(crate::periph::spi::Hold::latches);
         if let Some(spi) = self.spi_mut() {
             spi.set_hold(hold);
         }
@@ -792,6 +795,16 @@ impl Bus {
     /// The oldest byte the SPI master shifted with its pins held that the host has not taken.
     pub(crate) fn take_held(&mut self) -> Option<crate::periph::spi::HeldByte> {
         self.spi_mut()?.take_held()
+    }
+
+    /// The oldest change of the held SPI lines' shares the host has not taken.
+    pub(crate) fn take_spi_share(&mut self) -> Option<(u64, [f64; 2])> {
+        self.spi_mut()?.take_share()
+    }
+
+    /// The pin id of the SPI module's `MOSI`.
+    pub(crate) fn spi_mosi(&self) -> Option<u32> {
+        self.spi_pins().map(|(_, mosi, _, _)| u32::from(mosi))
     }
 
     /// The oscillator cycle the held SPI byte under way started at, if one is.
@@ -847,6 +860,10 @@ impl Bus {
     }
 
     /// Whether the TWI drives `SCL` and `SDA`, with `TWEN` set.
+    pub(crate) fn spi_drives_pins(&self) -> bool {
+        self.spi().is_some_and(crate::periph::Spi::drives_pins)
+    }
+
     pub(crate) fn twi_drives_pins(&self) -> bool {
         self.twi().is_some_and(crate::periph::twi::Twi::drives_pins)
     }

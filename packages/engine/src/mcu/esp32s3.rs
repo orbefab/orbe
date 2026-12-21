@@ -195,6 +195,7 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
             .map(|load| draw.current(load).si.get() / DRAW_AT)
             .into(),
         ramp: DRAW_RAMP_PS,
+        held: std::sync::Arc::from([]),
     });
     if let (Some(_), crate::active::Core::Mcu(mcu)) = (&chip.supply, &mut chip.core) {
         mcu.ramp_load(DRAW_RAMP_PS);

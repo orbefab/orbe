@@ -15,6 +15,7 @@ mod kicked_rail;
 mod limits;
 mod link;
 mod live_inputs;
+mod max7219_records;
 mod network;
 mod onewire;
 mod predict;

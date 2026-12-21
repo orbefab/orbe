@@ -61,7 +61,7 @@ impl Covered {
         let part = namer(&self.part);
         match self.kind {
             Covering::SpiRecords => format!(
-                "{part} takes SPI as whole records, so the run solves no edge on its clock and data lines"
+                "{part} takes SPI as whole records while its master's SPI hardware drives the bus, so the run solves no edge on its clock and data lines then"
             ),
             Covering::PulseRecords => format!(
                 "{part} takes its pulse train as whole records, so the run solves no edge on its data line"
@@ -72,7 +72,7 @@ impl Covered {
             Covering::IdleLoads => {
                 let loads: Vec<String> = self.loads.iter().map(namer).collect();
                 format!(
-                    "{part} sends SPI as records, so {} on its SCK and MOSI lines show the pin's idle level while a burst is held",
+                    "{part} sends SPI as records while its SPI hardware drives SCK and MOSI, so {} on those lines show the pin's idle level while a burst is held",
                     loads.join(", ")
                 )
             }
@@ -224,7 +224,7 @@ mod tests {
         };
         assert_eq!(
             covered.message_in(&|r| r.to_string()),
-            "#u1 sends SPI as records, so #r1, #led1 on its SCK and MOSI lines show the pin's idle level while a burst is held"
+            "#u1 sends SPI as records while its SPI hardware drives SCK and MOSI, so #r1, #led1 on those lines show the pin's idle level while a burst is held"
         );
     }
 }

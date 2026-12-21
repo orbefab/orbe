@@ -71,7 +71,9 @@ pub(crate) fn chip(part: PartId, dev: &Sg90) -> Chip {
                 low: dev.input_threshold.fall(),
                 high: dev.input_threshold.rise(),
                 band: dev.input_threshold.guaranteed(),
-                rail_margin: None,
+                volts: false,
+                below: None,
+                above: None,
                 // The model samples its supply at every landing, before it takes the landing's
                 // pulses, and follows none under its floor.
                 floor: Floor::Volts(model::FLOOR_V),

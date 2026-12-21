@@ -442,6 +442,7 @@ fn record_target_on(
                 cs: net(netlist, cs),
                 sclk: net(netlist, sclk),
                 pins: None,
+                shifts: None,
             }),
             ..Takes::default()
         },

@@ -16,6 +16,12 @@
 //! to power-up state, blanks the matrix and draws nothing. Between 2.0 V and the 4.0 V operating
 //! minimum (Electrical Characteristics p. 2), the chip keeps its registers and keeps working.
 //!
+//! Chained parts, each one's `DOUT` on the next one's `DIN`, share `CLK` and `LOAD`, so the chain
+//! is one shift register 16 bits a part long (No-Op Register, p. 10). A part `chain` places
+//! behind the head keeps the 16 bits of every part between it and the head, from a watch on the
+//! head's `DIN`, so it can take a host's SPI record, the bytes the head's `DIN` carries, as its
+//! own clocks would have shifted them: [`Max7219::take_bits`].
+//!
 //! Peak segment current `ISEG` is set by the external resistor `RSET` between `V+` and `ISET`
 //! per Table 11 (p. 11) and `VLED`, scaled by `(V+ - V_ISET) / (5.0 - V_ISET)` when `V+` differs
 //! from 5 V, since the segment current is about 100 times the current into `ISET` (Intensity
@@ -45,7 +51,14 @@ pub const WATCH_DIN: usize = 0;
 pub const WATCH_CLK: usize = 1;
 pub const WATCH_LOAD: usize = 2;
 pub const WATCH_SUPPLY: usize = 3;
+/// A chained part's watch on the head's `DIN`, the line its host clocks the chain's bits in on.
+/// The head has none.
+pub const WATCH_HEAD: usize = 4;
+/// `DIN`, `CLK` and `LOAD`, whose edges it acts on.
 const LOGIC: usize = 3;
+
+/// The most parts a chain may hold, the head among them, so the chain's bits fit a `u128`.
+pub const MAX_CHAIN: u8 = 8;
 
 /// Output order: push-pull `DOUT`, then `ISET` current-sense clamp.
 pub const OUTPUTS: usize = 2;
@@ -154,6 +167,12 @@ struct DrawSpec {
 pub struct Max7219 {
     /// 16-bit serial shift register; bit 15 is `D15` (oldest), bit 0 is `D0` (newest).
     shift: u16,
+    /// How many parts sit between the head's `DIN` and this part's, each one's `DOUT` on the
+    /// next one's `DIN`. 0 for the head.
+    chain: u8,
+    /// The shift registers of the parts before this one in the chain, 16 bits each, the head's
+    /// newest bit at bit 0. Empty for the head.
+    upstream: u128,
     /// Digit 0..7 registers (addresses 0x1..=0x8).
     digits: [u8; 8],
     /// Register 0x9: bit `d` selects Code B decode for digit `d`.
@@ -262,6 +281,7 @@ pub fn iseg(v_vcc: f64, v_iset: f64, vled_v: f64) -> f64 {
 impl Max7219 {
     fn reset_registers(&mut self) {
         self.shift = 0;
+        self.upstream = 0;
         self.digits = [0; 8];
         self.decode_mode = 0;
         self.intensity = 0;
@@ -390,6 +410,46 @@ impl Max7219 {
         bound - (iseg(v_vcc, v_iset, self.vled_v) - self.i_seg_a).abs()
     }
 
+    /// The bits of `upstream` and of this part's register, the chain from its own oldest bit to
+    /// the head's newest, `16 * (chain + 1)` bits wide.
+    fn width(&self) -> u32 {
+        16 * (u32::from(self.chain) + 1)
+    }
+
+    /// Shifts `data` in as a host's SPI record carries it, the bytes the head's `DIN` took on
+    /// the rising edges of `CLK`, most significant bit first, as those clocks would have shifted
+    /// the whole chain. `DOUT` shows `D15` after them, `tDO` past `at`, as after the last
+    /// clock's fall. An unpowered part takes nothing, as it ignores the clocks.
+    pub fn take_bits(&mut self, at: Time, data: &[u8]) {
+        if !self.powered {
+            return;
+        }
+        let behind = 16 * u32::from(self.chain);
+        let width = self.width();
+        let mask = if width >= 128 {
+            u128::MAX
+        } else {
+            (1u128 << width) - 1
+        };
+        let mut chain = (u128::from(self.shift) << behind) | self.upstream;
+        for &byte in data {
+            for bit in (0..8).rev() {
+                chain = ((chain << 1) | u128::from((byte >> bit) & 1)) & mask;
+            }
+        }
+        self.shift = (chain >> behind) as u16;
+        self.upstream = chain & ((1u128 << behind) - 1);
+        let next = (self.shift >> 15) & 1 != 0;
+        if next != self.dout || self.dout_due.is_some() {
+            self.dout_due = Some((Self::later(at, T_DO_PS), next));
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shift(&self) -> u16 {
+        self.shift
+    }
+
     #[cfg(test)]
     pub(crate) fn digits(&self) -> [u8; 8] {
         self.digits
@@ -422,6 +482,11 @@ impl Device for Max7219 {
         if vled_mv <= 0 {
             return Err(Error("vled_mv must be positive"));
         }
+        let chain = params.int("chain").unwrap_or(0);
+        let chain = u8::try_from(chain)
+            .ok()
+            .filter(|&chain| chain < MAX_CHAIN)
+            .ok_or(Error("chain must be 0 to 7"))?;
         let draw = match (
             params.int("shutdown_na"),
             params.int("logic_na"),
@@ -442,6 +507,8 @@ impl Device for Max7219 {
         };
         Ok(Max7219 {
             shift: 0,
+            chain,
+            upstream: 0,
             digits: [0; 8],
             decode_mode: 0,
             intensity: 0,
@@ -536,6 +603,12 @@ impl Device for Max7219 {
         // rise together, the shifted bit is included in the latched 16-bit word.
         if rise(WATCH_CLK) {
             self.shift = (self.shift << 1) | u16::from(now[WATCH_DIN]);
+            // Every part of the chain shifts on the same edge, the head taking its `DIN`.
+            if self.chain > 0 {
+                let behind = 16 * u32::from(self.chain);
+                self.upstream = ((self.upstream << 1) | u128::from(levels.high(WATCH_HEAD)))
+                    & ((1u128 << behind) - 1);
+            }
         }
         if fall(WATCH_CLK) {
             let next = (self.shift >> 15) & 1 != 0;

@@ -137,7 +137,8 @@ fn a_reading_past_the_records_carries_its_note_and_open_counts_them() {
     let sck = run(&mut live, "get @nano.D13");
     assert!(sck.ok(), "{}", sck.text());
     assert!(
-        sck.text().contains("sends SPI as records, so"),
+        sck.text()
+            .contains("sends SPI as records while its SPI hardware drives SCK and MOSI, so"),
         "{}",
         sck.text()
     );
@@ -149,6 +150,8 @@ fn a_reading_past_the_records_carries_its_note_and_open_counts_them() {
 #[test]
 fn a_wait_for_a_level_on_a_bus_that_runs_as_records_is_refused() {
     let (mut live, _) = open("nano-lcd-st7789", |text| text);
+    // The sketch has started its SPI hardware by then.
+    assert!(run(&mut live, "step 100ms").ok());
     let reply = run(&mut live, "step --until @nano.D13 high --timeout 10ms");
     assert!(!reply.ok());
     assert!(
@@ -158,6 +161,42 @@ fn a_wait_for_a_level_on_a_bus_that_runs_as_records_is_refused() {
         "{}",
         reply.text()
     );
+}
+
+/// A wait that starts before the sketch starts its SPI hardware ends with `no_reading` where the
+/// bus goes to records, rather than running to its timeout on a line the records hold still.
+#[test]
+fn a_wait_on_a_bus_whose_spi_hardware_starts_during_it_is_refused_there() {
+    for (lead, wait) in [
+        ("", "step --until @nano.D13 high --timeout 200ms"),
+        ("step 10ms", "step --until @matrix.CLK high --timeout 2s"),
+    ] {
+        let (mut live, _) = open("nano-max7219-scroll", |text| text);
+        if !lead.is_empty() {
+            assert!(run(&mut live, lead).ok());
+        }
+        let reply = run(&mut live, wait);
+        let text = reply.text();
+        assert!(!reply.ok(), "{wait}: {text}");
+        assert!(text.contains("error[no_reading]"), "{wait}: {text}");
+        // The sketch calls `SPI.begin()` at about 66.6 ms, so the wait stops there.
+        assert!(text.contains("runs as records by t=66."), "{wait}: {text}");
+    }
+}
+
+/// A sketch that bit-bangs a bus the wiring could run as records, as LedControl does, moves its
+/// pins as ever: a wait for a level sees the edge, and a reading carries no records note.
+#[test]
+fn a_bus_a_sketch_bit_bangs_keeps_its_edges() {
+    let (mut live, _) = open("nano-max7219-matrix", |text| text);
+    assert!(run(&mut live, "step 60ms").ok());
+    let reply = run(&mut live, "step --until @matrix.CLK high --timeout 200ms");
+    assert!(reply.ok(), "{}", reply.text());
+    assert!(reply.text().contains("66.18"), "{}", reply.text());
+    for pin in ["@nano.D13", "@matrix.CLK"] {
+        let got = run(&mut live, &format!("get {pin}")).text();
+        assert!(!got.contains("note:"), "{pin}: {got}");
+    }
 }
 
 /// The SPI records' note goes on the clock and data lines a display takes as records, and not on

@@ -196,9 +196,30 @@ impl Bridge {
         self.held[0] = true;
     }
 
-    /// Whether [`Bridge::hold_spi`] armed its SPI master.
+    /// Takes each SPI master byte as part of a record, as [`Bridge::hold_spi`] does, for a host
+    /// that knows every part on `SCK` and `MOSI` is a shift register that takes each clock
+    /// whatever its `CS` reads, as a MAX7219 does. `latch` holds the output of each pin on such
+    /// a `CS`, which latches what the register holds as it rises. A burst while one of them is
+    /// low names it as its `CS`, and every other burst names none. A store that moves a latch
+    /// pin while a held byte shifts ends the run, as [`Cpu::hold_shift_spi`] says. `draws` says
+    /// whether `SCK` and `MOSI` each feed a load that draws from the chip's supply at one level,
+    /// whose share of each held byte [`Mcu::held_shares`] then gives.
+    pub fn hold_shift_spi(&mut self, latch: &[usize], draws: [bool; 2]) {
+        let pins: Vec<u32> = latch.iter().map(|&output| DIE[output]).collect();
+        self.timeline.hold_shift_spi(&pins, draws);
+        self.held[0] = true;
+    }
+
+    /// Whether [`Bridge::hold_spi`] or [`Bridge::hold_shift_spi`] armed its SPI master.
     pub fn holds_spi(&self) -> bool {
         self.held[0]
+    }
+
+    /// Whether the SPI master armed by [`Bridge::hold_spi`] or [`Bridge::hold_shift_spi`] drives
+    /// `SCK` and `MOSI` now, so its bytes go as records. With `SPE` or `MSTR` clear they are
+    /// plain port pins, which a sketch can toggle by hand, and move as ever.
+    pub fn runs_spi_records(&self) -> bool {
+        self.held[0] && self.timeline.cpu().spi_drives_pins()
     }
 
     /// Whether [`Bridge::hold_i2c`] armed its TWI.
@@ -320,6 +341,46 @@ impl Mcu for Bridge {
     /// the timeline stops at for it, and 0 while it runs.
     fn load(&self) -> u8 {
         u8::from(self.timeline.held())
+    }
+
+    fn held_shares(&self, from: Time, to: Time) -> [f64; 2] {
+        let (mut level, changes) = self.timeline.shares();
+        let changes = changes
+            .iter()
+            .map(|&(cycle, shares)| (self.time(cycle), shares));
+        if to <= from {
+            return changes
+                .take_while(|&(at, _)| at <= from)
+                .last()
+                .map_or(level, |(_, shares)| shares);
+        }
+        let mut sum = [0.0; 2];
+        let mut since = from;
+        for (at, shares) in changes {
+            if at >= to {
+                break;
+            }
+            if at > from {
+                let span = (at.as_ps() - since.as_ps()) as f64;
+                sum = [sum[0] + level[0] * span, sum[1] + level[1] * span];
+                since = at;
+            }
+            level = shares;
+        }
+        let span = (to.as_ps() - since.as_ps()) as f64;
+        let whole = (to.as_ps() - from.as_ps()) as f64;
+        [
+            (sum[0] + level[0] * span) / whole,
+            (sum[1] + level[1] * span) / whole,
+        ]
+    }
+
+    fn forget_held_shares(&mut self, through: Time) {
+        self.timeline.forget_shares(self.cycle(through));
+    }
+
+    fn runs_held(&self) -> bool {
+        self.runs_spi_records()
     }
 
     /// The port pins' levels in [`PORT_PINS`] order, then `VCC` above the brown-out window

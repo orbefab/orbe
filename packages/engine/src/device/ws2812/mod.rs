@@ -130,11 +130,17 @@ pub(crate) fn chip(part: PartId, chain: &Ws2812) -> Chip {
                 low: threshold.fall(),
                 high: threshold.rise(),
                 band: threshold.guaranteed(),
-                rail_margin: chain
+                volts: false,
+                below: chain
                     .ratings
                     .as_ref()
                     .and_then(|ratings| ratings.rail_margin.as_ref())
                     .map(|margin| margin.si.get()),
+                above: chain
+                    .ratings
+                    .as_ref()
+                    .and_then(|ratings| ratings.rail_margin.as_ref())
+                    .map(|margin| crate::ratings::Ceiling::OverSupply(margin.si.get())),
                 // The chain powers on and off by its own supply watch, so a pixel that powered
                 // up reads on down to its release supply.
                 floor: match chain.min_supply {
