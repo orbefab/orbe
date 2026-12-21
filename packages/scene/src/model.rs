@@ -360,7 +360,7 @@ pub(crate) struct MateDecl {
 impl Part {
     /// The id the part's model and anchors files are named by, and whether those files are
     /// only beside the part file. A part read by id is named by that id, and a store may hold
-    /// its files. A part read by path that writes mechanics is named by its file's `part`.
+    /// its files. A part read by path is named by its file's `part`.
     pub(crate) fn model_id(&self) -> (&str, bool) {
         match &self.mech.model {
             Some(id) => (id, true),
@@ -834,11 +834,9 @@ pub(crate) fn decode_part(
             );
         }
     }
-    if preview::OPEN
-        && (!part.mech.mounts.is_empty()
-            || !part.mech.keepouts.is_empty()
-            || part.mech.fit.is_some())
-        && !is_id(&part.label)
+    // A part read by path names its model and anchors files by its file's `part`, as
+    // `orbe part copy` renames them, so a copy plugs into a breadboard as its catalog part does.
+    if !is_id(&part.label)
         && let Some(id) = root.get("part").and_then(Node::str)
         && is_id(id)
     {
