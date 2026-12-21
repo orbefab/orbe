@@ -19,39 +19,16 @@
 # A name is false only when every changed file is one that job never reads, as the lists
 # below say. Any other file, such as Cargo.toml, .github/workflows/ci.yml, a file under
 # .github/actions/ or a path not named here, sets every name true. Main and the nightly run
-# run every job, whatever this prints. An unknown argument, or a commit git cannot resolve,
-# exits 2.
-set -euo pipefail
-cd "$(dirname "$0")/.."
+# run every job, whatever this prints.
+#
+# It prints nothing and exits 2 on an unknown argument, and whenever a git command fails, such
+# as on a commit git cannot resolve or two commits with no merge base, as a shallow clone can
+# leave them. A caller that reads its lines must fail or run everything then.
+#
+# Sourced, it only defines NAMES and the functions below, which is how scripts/ci-scope.test.sh
+# asks about one path at a time.
 
 NAMES=(rust engine wasm viewer site speed)
-
-mode=commits
-if [[ $# -eq 2 && $1 == --worktree && -n ${2:-} ]]; then
-  mode=worktree
-  if ! base=$(git merge-base "$2" HEAD 2>/dev/null); then
-    echo "ci-scope: cannot resolve merge base of $2 and HEAD" >&2
-    exit 2
-  fi
-  changed_paths() {
-    git diff --name-only --no-renames "$base"
-    git diff --cached --name-only --no-renames "$base"
-    git ls-files --others --exclude-standard
-  }
-elif [[ $# -eq 2 && -n ${1:-} && -n ${2:-} && $1 != -* ]]; then
-  if ! git rev-parse --verify --quiet "$1^{commit}" >/dev/null || ! git rev-parse --verify --quiet "$2^{commit}" >/dev/null; then
-    echo "ci-scope: cannot resolve $1 or $2" >&2
-    exit 2
-  fi
-  base=$1
-  head=$2
-  changed_paths() {
-    git diff --name-only --no-renames "$base...$head"
-  }
-else
-  echo "usage: scripts/ci-scope.sh <base> <head> | --worktree <base>" >&2
-  exit 2
-fi
 
 under() {
   local path=$1 prefix=$2
@@ -117,17 +94,31 @@ node_packages() {
   return 1
 }
 
+# Files cargo or a Rust test finds by name in the whole tree, wherever they are: cargo-machete
+# reads each Cargo.toml, and a test in apps/orbe/tests/skills.rs lists each SKILL.md.
+whole_tree() {
+  case ${1##*/} in
+    Cargo.toml | SKILL.md) return 0 ;;
+  esac
+  return 1
+}
+
 # Files the Rust tests and lint's Rust steps never read.
 free_rust() {
   local path=$1
+  whole_tree "$path" && return 1
   none "$path" || site_own "$path" || web_only "$path" || node_packages "$path" && return 0
   under "$path" scripts && ! rust_script "$path"
 }
 
 # Files the engine circuit checks never read. They build orbe-engine, the crates it runs and
-# orbe-run, and read parts/ for the catalog sweep. Not blocks/.
+# orbe-run, and read parts/ for the catalog sweep, the ESP32-S3 ROM in packages/scene/rom, and
+# scripts/compare-runs.sh, which a pytest runs. Not blocks/.
 free_engine() {
   local path=$1
+  under "$path" packages/scene/rom || [[ $path == scripts/compare-runs.sh ]] && return 1
+  # Cargo loads every workspace manifest, whichever crate it builds.
+  [[ ${path##*/} != Cargo.toml ]] || return 1
   free_rust "$path" || contributor_skills "$path" || [[ $path == docs/registry.md ]] && return 0
   under "$path" apps/orbe || under "$path" blocks || under "$path" skills || under "$path" e2e && return 0
   local crate
@@ -166,6 +157,48 @@ free_speed() {
   under "$path" docs || under "$path" packages/viewer
 }
 
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
+  return 0
+fi
+
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+mode=commits
+if [[ $# -eq 2 && $1 == --worktree && -n ${2:-} ]]; then
+  mode=worktree
+  if ! base=$(git merge-base "$2" HEAD 2>/dev/null); then
+    echo "ci-scope: cannot resolve merge base of $2 and HEAD" >&2
+    exit 2
+  fi
+  # Joined with &&, since errexit is off in a command substitution, where a failure of any
+  # but the last command would be lost.
+  changed_paths() {
+    git diff --name-only --no-renames "$base" &&
+      git diff --cached --name-only --no-renames "$base" &&
+      git ls-files --others --exclude-standard
+  }
+elif [[ $# -eq 2 && -n ${1:-} && -n ${2:-} && $1 != -* ]]; then
+  if ! base=$(git merge-base "$1^{commit}" "$2^{commit}" 2>/dev/null); then
+    echo "ci-scope: cannot resolve merge base of $1 and $2" >&2
+    exit 2
+  fi
+  head=$2
+  changed_paths() {
+    git diff --name-only --no-renames "$base" "$head"
+  }
+else
+  echo "usage: scripts/ci-scope.sh <base> <head> | --worktree <base>" >&2
+  exit 2
+fi
+
+# Read whole before the loop. A process substitution would drop its exit code, and a git
+# failure would then print every name false.
+if ! paths=$(changed_paths); then
+  echo "ci-scope: git could not list the changed files" >&2
+  exit 2
+fi
+
 declare -A need=()
 for name in "${NAMES[@]}"; do
   need[$name]=false
@@ -178,7 +211,7 @@ while IFS= read -r path; do
     [[ ${need[$name]} == false ]] || continue
     "free_$name" "$path" || need[$name]=true
   done
-done < <(changed_paths)
+done <<<"$paths"
 for name in "${NAMES[@]}"; do
   if [[ $mode == worktree && $saw_path -eq 0 ]]; then
     need[$name]=true
