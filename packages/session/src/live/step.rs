@@ -54,6 +54,19 @@ fn keep_edges(stepped: &mut Stepped, mut edges: Vec<Change>, more: usize) {
     stepped.edges.append(&mut edges);
 }
 
+/// Cuts `changes` to `room`, past which it keeps only warnings, and returns how many it left
+/// out. A warning is never left out, since a test reads it and a run that missed it would
+/// read clean.
+fn keep_changes(changes: &mut Vec<Change>, room: usize) -> usize {
+    let mut kept = 0;
+    let before = changes.len();
+    changes.retain(|change| {
+        kept += 1;
+        kept <= room || matches!(change, Change::Diagnostic { .. })
+    });
+    before - changes.len()
+}
+
 /// Adds `more` to `counts`, pin by pin.
 fn add_counts(counts: &mut Vec<EdgeCount>, more: &[EdgeCount]) {
     for edge in more {
@@ -70,8 +83,9 @@ fn add_counts(counts: &mut Vec<EdgeCount>, more: &[EdgeCount]) {
 /// `step` advances in slices this long, so `--until` and a caller see each one.
 /// LED samples and state holds run on [`light::SAMPLE_GRID`], independent of slice boundaries.
 const SLICE: Duration = Duration::from_ms(1);
-/// The most events one `step` lists: serial, LEDs, warnings and the network. A step never
-/// cuts them below this, which only keeps a reply inside what a session sends.
+/// The most events one `step` lists: serial, LEDs and the network. A step never cuts them
+/// below this, which only keeps a reply inside what a session sends. It lists every warning
+/// past this too.
 pub const EVENTS: usize = 10_000;
 /// The most raw pin edges one `step` keeps for `--edges`. Every edge is counted.
 pub const EDGES: usize = 2_000;
@@ -400,14 +414,10 @@ impl Open {
                 ) else {
                     continue;
                 };
-                if stepped.changes.len() < EVENTS {
-                    stepped.changes.push(Change::Diagnostic {
-                        by_ps: d.at().map_or(probe.at().as_ps(), Time::as_ps),
-                        diagnostic: self.diagnostic(d),
-                    });
-                } else {
-                    stepped.more += 1;
-                }
+                stepped.changes.push(Change::Diagnostic {
+                    by_ps: d.at().map_or(probe.at().as_ps(), Time::as_ps),
+                    diagnostic: self.diagnostic(d),
+                });
             }
         }
         drop(probe);
@@ -517,7 +527,7 @@ impl Open {
                     } else {
                         edges_more += 1;
                     }
-                } else if changes.len() < EVENTS {
+                } else if changes.len() < EVENTS || matches!(change, Change::Diagnostic { .. }) {
                     changes.push(change);
                 } else {
                     more += 1;
@@ -671,11 +681,7 @@ impl Open {
             return;
         };
         let room = EVENTS.saturating_sub(held.changes.len());
-        if stepped.changes.len() > room {
-            held.more += stepped.changes.len() - room;
-            stepped.changes.truncate(room);
-        }
-        held.more += stepped.more;
+        held.more += keep_changes(&mut stepped.changes, room) + stepped.more;
         held.changes.append(&mut stepped.changes);
         keep_edges(held, stepped.edges, stepped.edges_more);
         add_counts(&mut held.edge_counts, &stepped.edge_counts);
@@ -731,5 +737,47 @@ impl Open {
             .extend(self.serial.change(&slice.arrived, now.as_ps()));
         slice.changes.extend(self.drain_network());
         slice
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reply::Diagnostic;
+
+    fn serial(n: u64) -> Change {
+        Change::Serial {
+            by_ps: n,
+            sent_at_ps: n,
+            text: "x".into(),
+        }
+    }
+
+    fn warning(n: u64) -> Change {
+        Change::Diagnostic {
+            by_ps: n,
+            diagnostic: Diagnostic {
+                code: "rating.current".into(),
+                json: serde_json::json!({ "code": "rating.current" }),
+                source: String::new(),
+            },
+        }
+    }
+
+    /// A stretch past [`EVENTS`] changes keeps each warning in it, wherever it falls, and
+    /// counts only the other changes it leaves out, as [`Open::hold`] and a step's own list do.
+    #[test]
+    fn a_step_past_its_event_cap_keeps_every_warning() {
+        let mut changes: Vec<Change> = (0..EVENTS as u64 + 500).map(serial).collect();
+        changes.insert(10, warning(10));
+        changes.push(warning(1));
+        changes.insert(EVENTS + 100, warning(2));
+        let left = keep_changes(&mut changes, EVENTS);
+        let warnings = (changes.iter())
+            .filter(|c| matches!(c, Change::Diagnostic { .. }))
+            .count();
+        assert_eq!(warnings, 3);
+        assert_eq!(changes.len(), EVENTS + 2);
+        assert_eq!(left, 501);
     }
 }
