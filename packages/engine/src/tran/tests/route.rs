@@ -239,9 +239,12 @@ fn pulses_whose_high_a_pull_down_holds_under_vih_warn_once_and_latch_nothing() {
     assert_eq!(*limit, LinkLimit::Vih);
     assert!((volts - 5.0 * 10.0 / 35.0).abs() < 1e-6, "{volts}");
     assert!((limit_volts - 3.5).abs() < 1e-9, "{limit_volts}");
-    let message =
-        Diagnostic::ChipLinkLevels(Box::new(levels.clone())).message_with(&|r| r.to_string());
+    let warning = Diagnostic::ChipLinkLevels(Box::new(levels.clone()));
+    let message = warning.message_with(&|r| r.to_string());
     assert!(message.contains("so it ignores the data"), "{message}");
+    // An `accept` covers it by the pixel's pin, not by the sender's, which every pixel on the
+    // line shares.
+    assert_eq!(warning.subjects(), std::slice::from_ref(other));
     // The same trains stepped through the same 25 ohm into the same 10 ohm in full physics.
     let [source, stage] = colour_source(&train);
     let physics = circuit(

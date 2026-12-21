@@ -3320,14 +3320,17 @@ impl Diagnostic {
     }
 
     /// The refs an `accept` entry of its code must name one of to cover it: every chip of
-    /// `chip.unsettled`, or else its first ref of a kind its code can be about, as
-    /// [`Subject::of`] lists them. Empty for a code no entry may name, and for a network warning
-    /// with no station's chip.
+    /// `chip.unsettled`, the taker's pin of `chip.link_levels`, or else its first ref of a kind
+    /// its code can be about, as [`Subject::of`] lists them. Empty for a code no entry may name,
+    /// and for a network warning with no station's chip.
     pub fn subjects(&self) -> Vec<Ref> {
         let code = self.code();
         let mut refs = self.refs().into_iter().filter(|r| Subject::names(code, r));
         match self {
             Diagnostic::ChipUnsettled { .. } => refs.collect(),
+            // The level breaks the taker's input, so an entry on the sender's pin, which every
+            // taker on its line shares, covers none of them.
+            Diagnostic::ChipLinkLevels(levels) => vec![levels.other.clone()],
             _ => refs.next().into_iter().collect(),
         }
     }
