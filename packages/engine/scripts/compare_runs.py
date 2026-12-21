@@ -705,9 +705,11 @@ def decode_spi_records(part, pin, records, own, other, report):
     `(side, logic)`. A byte is 8 `SCK` rises, `MOSI` read at each, most significant bit first,
     as a mode 0 master sends it. Each record's byte count and hash must match its window's,
     or it is a verdict. The edges stay, so another group of the same sender reads them too,
-    and [`drop_spi_edges`] takes them out once every group has. Returns the windows of the
-    paired records, or `None` when they were not paired."""
-    (side, _), (other_side, logic) = own, other
+    and [`drop_spi_edges`] takes them out once every group has. A burst still under way when
+    the run ends has no row yet. So when `pin` falls in the run that holds the records after
+    its last row and stays low to the end, the window from that fall on is left out too.
+    Returns the windows of the paired records, or `None` when they were not paired."""
+    (side, own_logic), (other_side, logic) = own, other
     refs = spi_refs(part, logic)
     if refs is None:
         return None
@@ -736,6 +738,10 @@ def decode_spi_records(part, pin, records, own, other, report):
                 f" {len(bits)} bits there, {found}"
             )
             return [(row["start_ps"], row["t_ps"]) for row in records]
+    latch = own_logic.signals.get(f"#{part}.logic.{pin}") if own_logic is not None else None
+    if latch and latch[1] and latch[1][-1][1] == "0" and latch[1][-1][0] > records[-1]["t_ps"]:
+        windows.append((latch[1][-1][0], math.inf))
+        report.notes.append(f"{what} leave out the burst under way at the end, from {pin} low at {latch[1][-1][0]} ps")
     return windows
 
 

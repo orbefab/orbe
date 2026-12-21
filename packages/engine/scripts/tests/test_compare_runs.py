@@ -1050,6 +1050,40 @@ def test_spi_records_on_two_latch_pins_each_read_the_untouched_edges(tmp_path, c
     assert "pin=PB2 spi rows of the branch" in out
 
 
+def with_latch(vcd, edges):
+    """`vcd` with u1's latch PB2 (`'`), high at t = 0 and then at each of `edges`, `(t, level)`."""
+    vcd = vcd.replace('$var wire 1 " PB3 $end', "$var wire 1 \" PB3 $end\n$var wire 1 ' PB2 $end")
+    vcd = vcd.replace("0&\n$end", "0&\n1'\n$end")
+    split = vcd.index("$end\n", vcd.index("$dumpvars")) + len("$end\n")
+    times, t = {}, 0
+    for line in vcd[split:].split():
+        if line[0] == "#" and line[1:].isdigit():
+            t = int(line[1:])
+        else:
+            times.setdefault(t, []).append(line)
+    for t, level in edges:
+        times.setdefault(t, []).append(f"{level}'")
+    return vcd[:split] + "".join(f"#{t}\n" + "".join(f"{c}\n" for c in times[t]) for t in sorted(times))
+
+
+def test_spi_records_leave_out_a_burst_still_under_way_at_the_end(tmp_path, capsys):
+    # The base's edges carry a third burst that starts after PB2 falls at 1.2 us. The run
+    # ends with PB2 low, before the burst ends, so the branch has no row for it.
+    tail = (1_200_000, b"\xa5")
+    latch = [(1_199_000, "0")]
+    base = write_run(tmp_path / "a", vcd=with_latch(spi_bus([*SPI_BURSTS, tail]), latch))
+    branch = spi_records(write_run(tmp_path / "b", vcd=with_latch(held_bus(SPI_BURSTS), latch)), SPI_BURSTS)
+    code, out = run(capsys, base, branch)
+    assert code == 0, out
+    assert "leave out the burst under way at the end, from PB2 low at 1199000 ps" in out
+    # A burst that ended, PB2 high again, has a row to show for it.
+    latch = [(1_199_000, "0"), (1_300_000, "1")]
+    base = write_run(tmp_path / "c", vcd=with_latch(spi_bus([*SPI_BURSTS, tail]), latch))
+    branch = spi_records(write_run(tmp_path / "d", vcd=with_latch(held_bus(SPI_BURSTS), latch)), SPI_BURSTS)
+    code, out = run(capsys, base, branch)
+    assert code == 1, out
+
+
 def test_a_link_csv_with_no_row_is_no_change(tmp_path, capsys):
     base = write_run(tmp_path / "a")
     branch = spi_records(write_run(tmp_path / "b"), [])
