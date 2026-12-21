@@ -10,11 +10,17 @@
 # ring a quarter turn clockwise and half a turn back, see the session turn @knob.detents and the
 # dial show its value, and tap its glass. Needs Node 24, pnpm, cargo and a Chromium,
 # found as check-viewer-e2e.sh finds it. It never opens a desktop browser. Pass
-# `--renders <dir>` to also save screenshots there. An unknown argument is an error.
-# It runs the orbe cargo just built. cargo metadata names that target directory, so
-# CARGO_TARGET_DIR is the binary under test. scripts/check.sh web runs this.
+# `--renders <dir>` to also save screenshots there. `--suite <name>`, which can repeat, runs
+# only those of headed, world, knob, touch and dial, in that order. An unknown argument is an
+# error. It runs the orbe cargo just built. cargo metadata names that target directory, so
+# CARGO_TARGET_DIR is the binary under test. `--no-build` builds nothing and runs ORBE, an orbe
+# built with the viewer page in it, as CI's Block browser jobs do with the one its web build
+# made. scripts/check.sh web runs this.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+usage="Usage: scripts/check-headed.sh [--renders <dir>] [--suite <name>]... [--no-build]"
+suites=()
+no_build=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --renders)
@@ -24,6 +30,20 @@ while [[ $# -gt 0 ]]; do
       fi
       export ORBE_RENDERS=$2
       shift 2
+      ;;
+    --suite)
+      case ${2:-} in
+        headed | world | knob | touch | dial) suites+=("$2") ;;
+        *)
+          echo "check-headed: --suite needs headed, world, knob, touch or dial" >&2
+          exit 2
+          ;;
+      esac
+      shift 2
+      ;;
+    --no-build)
+      no_build=1
+      shift
       ;;
     *)
       echo "check-headed: unknown argument $1" >&2
@@ -35,23 +55,24 @@ scripts/need-node-deps.sh scripts/check-headed.sh
 # shellcheck source=scripts/check-lock.sh
 source scripts/check-lock.sh
 check_lock "scripts/check-headed.sh" "scripts/check-headed.sh $*"
-pnpm --filter @orbe/viewer-page build >/dev/null
-cargo build -p orbe --locked
-target=$(cargo metadata --format-version 1 --no-deps |
-  sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
-orbe=$target/debug/orbe
-if [[ ! -e $orbe ]]; then
-  echo "No orbe at $orbe. Usage: scripts/check-headed.sh [--renders <dir>]" >&2
+if [[ $no_build -eq 0 ]]; then
+  pnpm --filter @orbe/viewer-page build >/dev/null
+  cargo build -p orbe --locked
+  target=$(cargo metadata --format-version 1 --no-deps |
+    sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
+  orbe=$target/debug/orbe
+else
+  orbe=${ORBE:-}
+fi
+if [[ -z $orbe || ! -e $orbe ]]; then
+  echo "No orbe at $orbe. $usage" >&2
   exit 2
 fi
 export ORBE=$orbe
-export ORBE_E2E=headed
-pnpm exec playwright test 7>&- 9>&-
-export ORBE_E2E=world
-pnpm exec playwright test 7>&- 9>&-
-export ORBE_E2E=knob
-pnpm exec playwright test 7>&- 9>&-
-export ORBE_E2E=touch
-pnpm exec playwright test 7>&- 9>&-
-export ORBE_E2E=dial
-pnpm exec playwright test 7>&- 9>&-
+for suite in headed world knob touch dial; do
+  if [[ ${#suites[@]} -gt 0 && " ${suites[*]} " != *" $suite "* ]]; then
+    continue
+  fi
+  export ORBE_E2E=$suite
+  pnpm exec playwright test 7>&- 9>&-
+done

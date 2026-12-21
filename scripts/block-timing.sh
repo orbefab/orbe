@@ -61,6 +61,9 @@
 # or none in the table with the lowest ruler score, as its card speed would then be a faster
 # runner's.
 #
+# TIMED_NS is the total the timed parts must reach, 1000000000 (1 s) unless set. Its own test,
+# scripts/block-timing.test.sh, lowers it where a case does not depend on it.
+#
 # ORBE is the orbe binary to time. When it is unset, the script builds release orbe. Timing on a
 # shared machine needs it alone, so run it locally through `scripts/queue.sh --quiet`.
 # .github/workflows/block-timing.yml runs it on GitHub's runner, which is how the floors are set.
@@ -81,6 +84,11 @@ RULER_VERSION=0.13.0
 # The commit the tag v0.13.0 names, whose Blocks and parts the ruler plays.
 RULER_COMMIT=190a1d6be7592c3cc2efa16f17a8b385b86af2f9
 RULER_BLOCKS=(nano-button-led devkitc-button-led)
+TIMED_NS=${TIMED_NS:-1000000000}
+if [[ ! $TIMED_NS =~ ^[1-9][0-9]*$ ]]; then
+  echo "block-timing: TIMED_NS is $TIMED_NS, not a count of nanoseconds" >&2
+  exit 2
+fi
 
 usage() { sed -n '5,7p' "$0" | sed 's/^# //' >&2; }
 
@@ -350,7 +358,7 @@ first_line() { awk 'NF { gsub(/[\t|]/, " "); print substr($0, 1, 200); exit }' "
 play() {
   local orbe=$1 scene=$2 name=$3 start took total=0 one=0 command='' i
   times=0 quick_ns='' error=''
-  while ((times < 30 && total < 20000000000)) && ((times < 3 || total < 1000000000)); do
+  while ((times < 30 && total < 20000000000)) && ((times < 3 || total < TIMED_NS)); do
     if ! "$orbe" open --session "$name" "$scene" >"$said" 2>&1; then
       command=open
       break

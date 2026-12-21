@@ -1,28 +1,166 @@
 #!/usr/bin/env bash
-# Prints which slow CI jobs a diff needs to run.
+# Prints which CI jobs a diff needs to run.
 # Usage:
 #   scripts/ci-scope.sh <base> <head>
 #   scripts/ci-scope.sh --worktree <base>
-# Prints `engine=true|false` and `site=true|false`. With two commits, the diff
-# is the changes <head> made since the merge base of the two commits; an empty
-# diff prints `engine=false` and `site=false`. With --worktree, it compares
-# committed, staged, unstaged and untracked files against the merge base of
-# <base> and HEAD; an empty diff prints `engine=true` and `site=true` so a
-# clean checkout runs everything.
+# Prints one `<name>=true|false` line for each of these, in this order:
+#   rust    the Rust tests, and lint's Rust steps: rustfmt, clippy, cargo-machete and
+#           scripts/core-deps.sh
+#   engine  the engine circuit checks, `scripts/check.sh engine-circuits`
+#   wasm    the WASI and wasm package checks, `scripts/check.sh engine-wasm`
+#   viewer  the viewer checks and the Block browser suites
+#   site    the site build and its suites
+#   speed   the Block speed check
+# With two commits, the diff is the changes <head> made since the merge base of the two
+# commits; an empty diff prints every name false. With --worktree, it compares committed,
+# staged, unstaged and untracked files against the merge base of <base> and HEAD; an empty diff
+# prints every name true, so a clean checkout runs everything.
 #
-# Both outputs are `false` when every changed file is README.md, AGENTS.md,
-# under .agents/skills/, under .claude/skills/, under docs/ except
-# docs/engine/diagnostics.md and docs/engine/run-folder.md (read by
-# packages/engine tests), or under .github/
-# except .github/workflows/ci.yml and .github/actions/. Files under apps/site/
-# also skip `engine` (the engine jobs, viewer jobs, and `scripts/check.sh fast`
-# Rust checks), while still setting `site=true` so the site build and tests run.
-# .github/workflows/site.yml and .github/wrangler/, which the site deploy runs,
-# count as files under apps/site/.
-# parts/, blocks/, packages/, apps/orbe/, apps/viewer/, skills/orbe/ and the
-# rest of what the engine, the wasm build, the viewer or the site reads set
-# both `engine=true` and `site=true`. An unknown argument, or a commit git
-# cannot resolve, exits 2.
+# A name is false only when every changed file is one that job never reads, as the lists
+# below say. Any other file, such as Cargo.toml, .github/workflows/ci.yml, a file under
+# .github/actions/ or a path not named here, sets every name true. Main and the nightly run
+# run every job, whatever this prints.
+#
+# It prints nothing and exits 2 on an unknown argument, and whenever a git command fails, such
+# as on a commit git cannot resolve or two commits with no merge base, as a shallow clone can
+# leave them. A caller that reads its lines must fail or run everything then.
+#
+# Sourced, it only defines NAMES and the functions below, which is how scripts/ci-scope.test.sh
+# asks about one path at a time.
+
+NAMES=(rust engine wasm viewer site speed)
+
+under() {
+  local path=$1 prefix=$2
+  [[ $path == "$prefix" || ${path#"$prefix"/} != "$path" ]]
+}
+
+# Read by no job: the top-level notes, the docs no test reads, and .github/ files other
+# than CI, its setup action and the site deploy. docs/engine/ and docs/registry.md are read
+# by Rust tests.
+none() {
+  local path=$1
+  case $path in
+    README.md | AGENTS.md) return 0 ;;
+    .github/workflows/ci.yml | .github/workflows/site.yml) return 1 ;;
+  esac
+  under "$path" docs/engine && return 1
+  [[ $path != docs/registry.md ]] || return 1
+  under "$path" docs && return 0
+  under "$path" .github/actions && return 1
+  under "$path" .github/wrangler && return 1
+  under "$path" .github && return 0
+  return 1
+}
+
+# The site's own source and its deploy, which only the site jobs read.
+site_own() {
+  local path=$1
+  under "$path" apps/site || under "$path" .github/wrangler || [[ $path == .github/workflows/site.yml ]]
+}
+
+# The contributor skills. A Rust test checks their folders and links.
+contributor_skills() {
+  under "$1" .agents || under "$1" .claude
+}
+
+# Files only the Node, Python and browser checks read: the viewer page, the part models'
+# source, the asset step, the brand, the browser suites and their config. e2e/touch/ is
+# read by a Rust test too.
+web_only() {
+  local path=$1
+  case $path in
+    playwright.config.ts | knip.jsonc | ruff.toml) return 0 ;;
+  esac
+  under "$path" e2e/touch && return 1
+  under "$path" apps/viewer || under "$path" packages/cad || under "$path" packages/asset-step ||
+    under "$path" packages/brand || under "$path" e2e
+}
+
+# Scripts a Rust job runs or a Rust test reads. Every other script under scripts/ is shell
+# that lint checks.
+rust_script() {
+  case $1 in
+    scripts/check.sh | scripts/check-lock.sh | scripts/ci-scope.sh | scripts/core-deps.sh | scripts/install.sh) return 0 ;;
+  esac
+  return 1
+}
+
+# The Node packages, which no Rust build or Rust test reads.
+node_packages() {
+  case $1 in
+    package.json | pnpm-lock.yaml | pnpm-workspace.yaml) return 0 ;;
+  esac
+  return 1
+}
+
+# Files cargo or a Rust test finds by name in the whole tree, wherever they are: cargo-machete
+# reads each Cargo.toml, and a test in apps/orbe/tests/skills.rs lists each SKILL.md.
+whole_tree() {
+  case ${1##*/} in
+    Cargo.toml | SKILL.md) return 0 ;;
+  esac
+  return 1
+}
+
+# Files the Rust tests and lint's Rust steps never read.
+free_rust() {
+  local path=$1
+  whole_tree "$path" && return 1
+  none "$path" || site_own "$path" || web_only "$path" || node_packages "$path" && return 0
+  under "$path" scripts && ! rust_script "$path"
+}
+
+# Files the engine circuit checks never read. They build orbe-engine, the crates it runs and
+# orbe-run, and read parts/ for the catalog sweep, the ESP32-S3 ROM in packages/scene/rom, and
+# scripts/compare-runs.sh, which a pytest runs. Not blocks/.
+free_engine() {
+  local path=$1
+  under "$path" packages/scene/rom || [[ $path == scripts/compare-runs.sh ]] && return 1
+  # Cargo loads every workspace manifest, whichever crate it builds.
+  [[ ${path##*/} != Cargo.toml ]] || return 1
+  free_rust "$path" || contributor_skills "$path" || [[ $path == docs/registry.md ]] && return 0
+  under "$path" apps/orbe || under "$path" blocks || under "$path" skills || under "$path" e2e && return 0
+  local crate
+  for crate in scene registry session render wasm viewer; do
+    under "$path" "packages/$crate" && return 0
+  done
+  return 1
+}
+
+# Files the WASI and wasm package checks never read.
+free_wasm() {
+  local path=$1
+  none "$path" || site_own "$path" || web_only "$path" || contributor_skills "$path" && return 0
+  under "$path" skills || [[ $path == docs/registry.md ]]
+}
+
+# Files the viewer checks and the Block browser suites never read.
+free_viewer() {
+  local path=$1
+  none "$path" || site_own "$path" || contributor_skills "$path" || [[ $path == docs/registry.md ]] && return 0
+  under "$path" packages/cad || under "$path" packages/asset-step
+}
+
+# Files the site build and its suites never read. The site uses packages/viewer, not the
+# viewer page in apps/viewer.
+free_site() {
+  local path=$1
+  none "$path" || contributor_skills "$path" || [[ $path == docs/registry.md ]] && return 0
+  under "$path" apps/viewer || under "$path" packages/cad
+}
+
+# Files the Block speed check never reads: it builds release orbe and times every Block.
+free_speed() {
+  local path=$1
+  none "$path" || site_own "$path" || web_only "$path" || node_packages "$path" || contributor_skills "$path" && return 0
+  under "$path" docs || under "$path" packages/viewer
+}
+
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
+  return 0
+fi
+
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -33,76 +171,50 @@ if [[ $# -eq 2 && $1 == --worktree && -n ${2:-} ]]; then
     echo "ci-scope: cannot resolve merge base of $2 and HEAD" >&2
     exit 2
   fi
+  # Joined with &&, since errexit is off in a command substitution, where a failure of any
+  # but the last command would be lost.
   changed_paths() {
-    git diff --name-only --no-renames "$base"
-    git diff --cached --name-only --no-renames "$base"
-    git ls-files --others --exclude-standard
+    git diff --name-only --no-renames "$base" &&
+      git diff --cached --name-only --no-renames "$base" &&
+      git ls-files --others --exclude-standard
   }
 elif [[ $# -eq 2 && -n ${1:-} && -n ${2:-} && $1 != -* ]]; then
-  if ! git rev-parse --verify --quiet "$1^{commit}" >/dev/null || ! git rev-parse --verify --quiet "$2^{commit}" >/dev/null; then
-    echo "ci-scope: cannot resolve $1 or $2" >&2
+  if ! base=$(git merge-base "$1^{commit}" "$2^{commit}" 2>/dev/null); then
+    echo "ci-scope: cannot resolve merge base of $1 and $2" >&2
     exit 2
   fi
-  base=$1
   head=$2
   changed_paths() {
-    git diff --name-only --no-renames "$base...$head"
+    git diff --name-only --no-renames "$base" "$head"
   }
 else
   echo "usage: scripts/ci-scope.sh <base> <head> | --worktree <base>" >&2
   exit 2
 fi
 
-under() {
-  local path=$1 prefix=$2
-  [[ $path == "$prefix" || ${path#"$prefix"/} != "$path" ]]
-}
+# Read whole before the loop. A process substitution would drop its exit code, and a git
+# failure would then print every name false.
+if ! paths=$(changed_paths); then
+  echo "ci-scope: git could not list the changed files" >&2
+  exit 2
+fi
 
-# A file every slow CI job (engine, viewer and site) can skip. ci.yml and
-# .github/actions/ change how CI runs, and two files under docs/engine/ are
-# read by packages/engine tests.
-skippable() {
-  local path=$1
-  case "$path" in
-    README.md | AGENTS.md) return 0 ;;
-    .github/workflows/ci.yml) return 1 ;;
-    docs/engine/diagnostics.md | docs/engine/run-folder.md) return 1 ;;
-  esac
-  under "$path" .github/actions && return 1
-  # site.yml and .github/wrangler/ change how the site deploys.
-  [[ $path != .github/workflows/site.yml ]] || return 1
-  under "$path" .github/wrangler && return 1
-  under "$path" .agents/skills && return 0
-  under "$path" .claude/skills && return 0
-  under "$path" docs && return 0
-  under "$path" .github && return 0
-  return 1
-}
-
-# A file only the site build and its deploy read.
-site_only() {
-  local path=$1
-  under "$path" apps/site || under "$path" .github/wrangler || [[ $path == .github/workflows/site.yml ]]
-}
-
-engine=false
-site=false
+declare -A need=()
+for name in "${NAMES[@]}"; do
+  need[$name]=false
+done
 saw_path=0
 while IFS= read -r path; do
   [[ -n $path ]] || continue
   saw_path=1
-  if skippable "$path"; then
-    continue
+  for name in "${NAMES[@]}"; do
+    [[ ${need[$name]} == false ]] || continue
+    "free_$name" "$path" || need[$name]=true
+  done
+done <<<"$paths"
+for name in "${NAMES[@]}"; do
+  if [[ $mode == worktree && $saw_path -eq 0 ]]; then
+    need[$name]=true
   fi
-  site=true
-  if ! site_only "$path"; then
-    engine=true
-    break
-  fi
-done < <(changed_paths)
-if [[ $mode == worktree && $saw_path -eq 0 ]]; then
-  engine=true
-  site=true
-fi
-echo "engine=$engine"
-echo "site=$site"
+  echo "$name=${need[$name]}"
+done

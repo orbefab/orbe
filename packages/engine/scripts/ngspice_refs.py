@@ -17,7 +17,7 @@ exits 1 if any committed byte differs, or if a skipped example already has
 deck.cir or ngspice.json. For an example with a chip or a relay it also runs release `orbe-run` from cargo's
 target directory, so `CARGO_TARGET_DIR` selects that binary, and exits 1 unless the run's
 logic.vcd reads back as its observations.logic summary. stdout is one
-JSON document.
+JSON document. The examples run side by side, one per CPU, and the report keeps their order.
 
 A part with no kind, an unknown kind, a kind that runs firmware, a part with no
 pins, or a missing pin raises Skip. The example `npn-blinker` raises Skip too,
@@ -38,6 +38,7 @@ directory that contains `free-running` takes reltol=1e-7 and vntol=1e-10. `ne555
 that fixture.
 """
 
+import functools
 import hashlib
 import json
 import math
@@ -46,6 +47,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -203,12 +206,14 @@ def report_examples(targets, check, version):
     if check:
         report["drift"] = []
         report["logic"] = []
-    for example in targets:
-        example = example.resolve()
+    examples = [example.resolve() for example in targets]
+    # Each example runs ngspice in its own temporary folder, so they run side by side. The report
+    # keeps the order of the examples, and an exit is the first one in that order.
+    with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
+        outcomes = list(pool.map(lambda example: outcome(example, check, version), examples))
+    for example, (files, skip, logic) in zip(examples, outcomes, strict=True):
         label = label_of(example)
-        try:
-            files = generate(example, version)
-        except Skip as skip:
+        if skip is not None:
             entry = {"example": label, "reason": str(skip)}
             committed = [n for n in ("deck.cir", "ngspice.json") if (example / n).is_file()]
             if check and committed:
@@ -222,13 +227,27 @@ def report_examples(targets, check, version):
                 if not path.is_file() or path.read_bytes() != text.encode():
                     report["drift"].append(f"{label}/{name}")
             report["checked"].append(label)
-            if has_logic(json.loads((example / "netlist.json").read_bytes())):
-                report["logic"].append({"example": label, "ok": logic_reads_back(example)})
+            if logic is not None:
+                report["logic"].append({"example": label, "ok": logic})
         else:
             for name, text in files.items():
                 write_atomic(example / name, text)
             report["written"].append(label)
     return report
+
+
+def netlist_of(example):
+    return json.loads((example / "netlist.json").read_bytes())
+
+
+def outcome(example, check, version):
+    """The example's files, its Skip, and with `check` whether its logic reads back."""
+    try:
+        files = generate(example, version)
+    except Skip as skip:
+        return None, skip, None
+    logic = logic_reads_back(example) if check and has_logic(netlist_of(example)) else None
+    return files, None, logic
 
 
 def label_of(example):
@@ -270,8 +289,12 @@ def release_orbe_run():
     return runner
 
 
-def logic_reads_back(example):
-    """Runs release `orbe-run` and reads its logic.vcd back as observations.logic."""
+BUILT = threading.Lock()
+
+
+@functools.cache
+def build_orbe_run():
+    """Builds release `orbe-run`, once, for the first example that runs it."""
     subprocess.run(
         [
             "cargo",
@@ -289,6 +312,12 @@ def logic_reads_back(example):
         cwd=ROOT,
         check=True,
     )
+
+
+def logic_reads_back(example):
+    """Runs release `orbe-run` and reads its logic.vcd back as observations.logic."""
+    with BUILT:
+        build_orbe_run()
     runner = release_orbe_run()
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp, "run")

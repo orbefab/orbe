@@ -40,6 +40,12 @@ inputs:
 runs:
   using: composite
   steps:
+    # A job's time depends on the CPU it lands on, so the log names it.
+    - name: Runner CPU
+      shell: bash
+      run: |
+        echo "$(nproc) CPUs: $(lscpu | sed -n 's/^Model name: *//p' | head -n 1)"
+
     - name: Install Node
       if: inputs.node == 'true'
       uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -54,13 +60,14 @@ runs:
         corepack prepare --activate
         pnpm --version
 
+    # Some packages ship a native build for each architecture, so each keeps a store.
     - name: Restore the pnpm store
       id: pnpm-store
       if: inputs.node == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/pnpm-store
-        key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+        key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
 
     - name: Install Node dependencies
       if: inputs.node == 'true'
@@ -73,7 +80,7 @@ runs:
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/pnpm-store
-        key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+        key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
 
     - name: Restore the Playwright cache
       id: playwright
@@ -109,11 +116,15 @@ runs:
         path: ~/.cache/ms-playwright
         key: playwright-${{ inputs.playwright }}-${{ hashFiles('pnpm-lock.yaml') }}
 
+    # The runner images ship rustup. It installs only where an image has none. rustc then
+    # installs the toolchain rust-toolchain.toml pins.
     - name: Install Rust
       if: inputs.rust == 'true'
       shell: bash
       run: |
-        curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
+        if ! command -v rustup >/dev/null && [[ ! -x $HOME/.cargo/bin/rustup ]]; then
+          curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
+        fi
         echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
         export PATH="$HOME/.cargo/bin:$PATH"
         rustc --version

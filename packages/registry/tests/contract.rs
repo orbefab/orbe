@@ -32,7 +32,8 @@ fn errors(validator: &Validator, value: &Value) -> Vec<String> {
 }
 
 /// Every record and the index of the registry built from `src` validate against its schemas.
-fn every_file_validates(src: &std::path::Path) -> usize {
+/// Returns the count of records and of the items the build made.
+fn every_file_validates(src: &std::path::Path) -> (usize, usize) {
     let registry = build(src).unwrap();
     let items = validator(&registry.output, ITEM_SCHEMA);
     let index = validator(&registry.output, INDEX_SCHEMA);
@@ -46,14 +47,14 @@ fn every_file_validates(src: &std::path::Path) -> usize {
             records += 1;
         }
     }
-    records
+    (records, registry.items.len())
 }
 
 #[test]
 fn every_record_and_the_index_validate_against_the_schemas() {
-    let records = every_file_validates(&repo());
-    assert_eq!(records, build(&repo()).unwrap().items.len());
-    assert_eq!(every_file_validates(third_party().path()), 2);
+    let (records, items) = every_file_validates(&repo());
+    assert_eq!(records, items);
+    assert_eq!(every_file_validates(third_party().path()).0, 2);
 }
 
 #[test]

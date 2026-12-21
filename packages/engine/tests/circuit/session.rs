@@ -1396,6 +1396,32 @@ fn notes_reporting(name: &str, found: &[Diagnostic], reporting: &mut Vec<String>
     }
 }
 
+/// An example's name, the diagnostics it reports, and whether it is a transient: a transient's
+/// at its stop, which must match its folder's, and an operating point's from one run.
+fn example_diagnostics(example: &std::path::Path) -> (String, Vec<Diagnostic>, bool) {
+    let name = example.file_name().unwrap().to_string_lossy().into_owned();
+    let bytes = fs::read(example.join("netlist.json")).unwrap();
+    let blobs = common::examples::blobs(example);
+    let netlist = netlist::parse_with(&bytes, &blobs).unwrap();
+    match netlist.analysis() {
+        Analysis::Op => {
+            assert!(
+                matches!(Session::open_json(&bytes, &blobs), Err(Refused::Op)),
+                "{name}"
+            );
+            let results = orbe_engine::simulate(&netlist);
+            let found = results.diagnostics().to_vec();
+            (name, found, false)
+        }
+        Analysis::Transient(transient) => {
+            let stop = transient.stop;
+            drop(netlist);
+            let found = folder_warnings(&name, &bytes, &blobs, stop);
+            (name, found, true)
+        }
+    }
+}
+
 #[ignore = "full tier"]
 #[test]
 fn diagnostics_at_the_stop_match_the_folder() {
@@ -1412,28 +1438,43 @@ fn diagnostics_at_the_stop_match_the_folder() {
             }
         }
     };
-    for example in common::examples::examples() {
-        let name = example.file_name().unwrap().to_string_lossy().into_owned();
-        let bytes = fs::read(example.join("netlist.json")).unwrap();
-        let blobs = common::examples::blobs(&example);
-        let netlist = netlist::parse_with(&bytes, &blobs).unwrap();
-        match netlist.analysis() {
-            Analysis::Op => {
-                assert!(
-                    matches!(Session::open_json(&bytes, &blobs), Err(Refused::Op)),
-                    "{name}"
-                );
-                let results = orbe_engine::simulate(&netlist);
-                notes_reporting(&name, results.diagnostics(), &mut reporting);
-            }
-            Analysis::Transient(transient) => {
-                let stop = transient.stop;
-                drop(netlist);
-                let found = folder_warnings(&name, &bytes, &blobs, stop);
-                mark_transient(&found);
-                notes_reporting(&name, &found, &mut reporting);
-            }
+    // Each example's diagnostics, and whether it is a transient. The examples run side by side,
+    // and their findings are noted in the examples' order.
+    let examples = common::examples::examples();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    let mut found_by_example: Vec<(usize, String, Vec<Diagnostic>, bool)> =
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..threads)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut done = Vec::new();
+                        loop {
+                            let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(example) = examples.get(at) else {
+                                return done;
+                            };
+                            let (name, found, transient) = example_diagnostics(example);
+                            done.push((at, name, found, transient));
+                        }
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .flat_map(|worker| {
+                    worker
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                })
+                .collect()
+        });
+    found_by_example.sort_by_key(|(at, ..)| *at);
+    for (_, name, found, transient) in found_by_example {
+        if transient {
+            mark_transient(&found);
         }
+        notes_reporting(&name, &found, &mut reporting);
     }
     let press = 1_000_000u64;
     let fixtures = [

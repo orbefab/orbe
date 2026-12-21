@@ -46,7 +46,7 @@ fn a_block_installs_into_an_empty_folder_and_checks_there() {
         .iter()
         .map(|card| (card.name.clone(), card.clone()))
         .collect();
-    for id in common::block_ids() {
+    common::in_parallel(&common::block_ids(), |id| {
         let id = id.as_str();
         let project = tempfile::tempdir().unwrap();
         let dir = project.path();
@@ -141,7 +141,7 @@ fn a_block_installs_into_an_empty_folder_and_checks_there() {
             installed,
             "{id}: a second install writes nothing"
         );
-    }
+    });
 }
 
 #[test]

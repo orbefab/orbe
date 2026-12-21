@@ -63,7 +63,8 @@ fn a_third_party_part_and_block_are_the_registry() {
 fn two_builds_write_the_same_bytes() {
     let first = tempfile::tempdir().unwrap();
     let second = tempfile::tempdir().unwrap();
-    build(&repo()).unwrap().write(first.path()).unwrap();
+    let once = build(&repo()).unwrap();
+    once.write(first.path()).unwrap();
     build(&repo()).unwrap().write(second.path()).unwrap();
     let a = written(first.path());
     let b = written(second.path());
@@ -71,7 +72,7 @@ fn two_builds_write_the_same_bytes() {
     for (path, bytes) in &a {
         assert!(&b[path] == bytes, "{path} differs between two builds");
     }
-    assert_eq!(a.len(), build(&repo()).unwrap().report.files);
+    assert_eq!(a.len(), once.report.files);
 }
 
 /// Every row's record and every record's file is in the output, under the URL the row or

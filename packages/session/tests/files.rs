@@ -323,11 +323,11 @@ fn each_folder_with_block_jsonc_is_a_block() {
 
 #[test]
 fn each_block_reads_and_runs_the_same_from_memory() {
-    for block in blocks() {
+    layout::in_parallel(&blocks(), |block| {
         let block = block.as_str();
         let play = block == PLAY_BLOCK;
         reads_and_passes(&same_both_ways(&repo(), block, play), block, play);
-    }
+    });
 }
 
 /// The repo's part folders, as a catalog handed in, each file by `<id>/<path>`.
@@ -348,7 +348,7 @@ fn given_catalog(skip: &str) -> Vec<(String, Vec<u8>)> {
 #[test]
 fn each_block_reads_and_runs_the_same_from_a_given_catalog() {
     let catalog = given_catalog("");
-    for block in blocks() {
+    layout::in_parallel(&blocks(), |block| {
         let block = block.as_str();
         let play = block == PLAY_BLOCK;
         let disk = shown(&repo(), outcome(&Files::disk(), &repo(), block, play));
@@ -359,7 +359,7 @@ fn each_block_reads_and_runs_the_same_from_a_given_catalog() {
             scrub_scene_hash(&disk),
             "{block}"
         );
-    }
+    });
 }
 
 /// `scene_hash` covers the paths of the files that were read. A handed-in catalog and a Block
@@ -400,7 +400,7 @@ fn a_given_catalog_without_a_part_finds_it_missing() {
 fn each_installed_block_reads_and_runs_the_same_from_memory() {
     let tmp = TempDir::new().unwrap();
     let base = tmp.path().canonicalize().unwrap();
-    for block in blocks() {
+    layout::in_parallel(&blocks(), |block| {
         let block = block.as_str();
         let play = block == PLAY_BLOCK;
         install(&base, block);
@@ -413,7 +413,7 @@ fn each_installed_block_reads_and_runs_the_same_from_memory() {
             netlist(&ours),
             "{block}: the installed netlist"
         );
-    }
+    });
 }
 
 /// Part folders `install` wrote, sorted by folder name. A directory with no `part.jsonc` is not one.
@@ -530,7 +530,7 @@ fn finds(block: &str, reading: &str, code: &str, present: bool, lack: &str) {
 fn a_broken_install_finds_the_same_from_memory() {
     let tmp = TempDir::new().unwrap();
     let base = tmp.path().canonicalize().unwrap();
-    for block in blocks() {
+    layout::in_parallel(&blocks(), |block| {
         let block = block.as_str();
         let dir = install(&base, block);
         let broken = break_install(&dir);
@@ -538,7 +538,7 @@ fn a_broken_install_finds_the_same_from_memory() {
         for (code, present, lack) in broken {
             finds(block, &found[0], code, present, lack);
         }
-    }
+    });
 }
 
 fn messages(files: &Files, scene: &Path) -> Vec<String> {
