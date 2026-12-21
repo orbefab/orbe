@@ -1221,9 +1221,11 @@ pub(crate) struct Actives {
 const SNAPSHOTS_PER_STEP: u64 = 4;
 
 /// How far past a commit [`Core::settle_held`] looks for the chip's next stop, in ps. A bus of
-/// shift registers moves its latch pin around each burst, so the stop is that close, and a chip
-/// that sends no byte draws nothing over the look.
-const HELD_LOOK_PS: u64 = 100_000_000_000;
+/// shift registers moves its latch pin around each burst, so within a frame the next stop but
+/// one is tens of microseconds away, or under a millisecond at the SPI's slowest clock. A chip
+/// that sends no byte over the look draws nothing up to its next stop, so the copy never runs
+/// through a sketch's wait between frames.
+const HELD_LOOK_PS: u64 = 2_000_000_000;
 
 struct Ahead {
     core: Core,

@@ -309,6 +309,102 @@ fn at_each_latch(trace: &Trace, net: &str) -> Vec<f64> {
         .collect()
 }
 
+/// The chain on a rail 2 ohm behind its source, held by 10 uF, with a board's LED on `SCK`
+/// through 1 kohm. With `edges`, a capacitor on `SCK` keeps the bus on its edges.
+fn led_on_sck(edges: bool) -> Netlist {
+    let mut parts = vec![
+        resistor("rsrc", "vcc", "rail", 2.0),
+        capacitor("cdec", "rail", 10e-6),
+        resistor("rl", "pb5", "l", 1000.0),
+        led("ledl", "l", "gnd"),
+    ];
+    if edges {
+        parts.push(capacitor("csck", "pb5", 1e-18));
+    }
+    chain_on(
+        ["rail", "rail"],
+        CHAIN,
+        "pb5",
+        &["rail", "l"],
+        &parts,
+        &["l"],
+    )
+}
+
+/// The held LED's draw, advanced in calls that end inside bursts, at each latch and 1 ps either
+/// side of it, on the step about to land, or a stride on, reads the batch run at every row a
+/// call ends on and writes the same run folder, bit for bit.
+#[test]
+fn a_held_led_draw_split_anywhere_reads_the_batch() {
+    use super::session::{Rng, assert_same_folder, batch};
+    use crate::session::State;
+
+    let netlist = led_on_sck(false);
+    let batch = batch(&netlist, BUDGET);
+    let trace = batch.trace().unwrap();
+    assert!(ran_as_records(trace));
+    let latch: Ref = "#u1.logic.PB2".parse().unwrap();
+    let logic = trace.logic().unwrap();
+    let index = logic.signals().iter().position(|s| *s == latch).unwrap();
+    // Each latch, 1 ps either side of it, odd times inside the burst before it, as each word
+    // takes about 2.5 us, and each row.
+    let mut fixed: Vec<u64> = (logic.changes().iter())
+        .filter(|c| c.signal == index && c.at > Time::ZERO)
+        .flat_map(|c| {
+            let at = c.at.as_ps();
+            [1, 0, 1_234_567, 3_700_001, 6_100_003]
+                .map(|before| at.saturating_sub(before))
+                .into_iter()
+                .chain([at + 1])
+        })
+        .filter(|&at| at > 0)
+        .chain((1..=STOP / US).map(|k| k * US))
+        .collect();
+    fixed.sort_unstable();
+    fixed.dedup();
+    assert!(fixed.len() > 20, "{fixed:?}");
+    for seed in [None, Some(7), Some(31)] {
+        let mut session = open(&netlist, Vec::new(), BUDGET);
+        // The fixture's own warnings on the board's unwired pins, which a batch run leaves out.
+        session.warnings.clear();
+        let mut rng = Rng(seed.unwrap_or(1));
+        let mut fixed = fixed.iter().copied().peekable();
+        let mut on_rows = 0;
+        while let State::Running { now, next, .. } = &session.state {
+            let (now, landing) = (now.as_ps(), next.at.as_ps());
+            let to = match seed {
+                None => {
+                    while fixed.next_if(|&at| at <= now).is_some() {}
+                    fixed.next().unwrap_or(STOP)
+                }
+                Some(_) => match rng.below(5) {
+                    0 => landing,
+                    1 => landing - 1,
+                    2 => landing + 1,
+                    3 => now + 1 + rng.below(US),
+                    _ => now + 1 + rng.below(10 * US),
+                },
+            };
+            session.advance_to(Time::from_ps(to.min(STOP)));
+            let probe = session.probe().unwrap();
+            let at = probe.at();
+            if let Ok(k) = trace.time().binary_search(&at) {
+                for (j, value) in probe.values().iter().enumerate() {
+                    assert_eq!(
+                        value.get().to_bits(),
+                        trace.column(j)[k].to_bits(),
+                        "{seed:?}: {} at {at:?}",
+                        trace.columns()[j]
+                    );
+                }
+                on_rows += 1;
+            }
+        }
+        assert!(on_rows > 0, "{seed:?}: no call ended on a row");
+        assert_same_folder(b"", &netlist, &super::session::finish(session), &batch);
+    }
+}
+
 /// A board's own LED on `SCK`, as a Nano's L LED is, draws from the rail at each high of the
 /// clock. While the bus runs as records `SCK` holds low, and the chip's supply draws what the
 /// LED would on the edges by each stop, so a rail 2 ohm behind its source sags as it would, and
@@ -317,23 +413,7 @@ fn at_each_latch(trace: &Trace, net: &str) -> Vec<f64> {
 #[test]
 fn a_board_led_on_sck_draws_from_the_rail_as_its_edges_would() {
     let rail = |edges: bool| {
-        let mut parts = vec![
-            resistor("rsrc", "vcc", "rail", 2.0),
-            capacitor("cdec", "rail", 10e-6),
-            resistor("rl", "pb5", "l", 1000.0),
-            led("ledl", "l", "gnd"),
-        ];
-        if edges {
-            parts.push(capacitor("csck", "pb5", 1e-18));
-        }
-        let run = finish(&chain_on(
-            ["rail", "rail"],
-            CHAIN,
-            "pb5",
-            &["rail", "l"],
-            &parts,
-            &["l"],
-        ));
+        let run = finish(&led_on_sck(edges));
         assert_eq!(ran_as_records(&run.trace), !edges);
         assert_eq!(run.lit, [6, 6]);
         at_each_latch(&run.trace, "rail")
@@ -341,8 +421,10 @@ fn a_board_led_on_sck_draws_from_the_rail_as_its_edges_would() {
     let (records, edges) = (rail(false), rail(true));
     assert_eq!(records.len(), edges.len());
     // With the LED's draw left out the records sit 1 mV to 2 mV over the edges by the later
-    // latches. With it they sit within 40 uV, spread over each stretch to a stop as it is, and a
-    // gray level of the display is about 32 mV of the rail.
+    // latches. With it they sit within 40 uV, spread over each stretch to a stop as it is, since
+    // the capacitor holds the rail to the charge drawn. A gray level of the display is about
+    // 32 mV of the rail. On a rail with no such capacitor the latch reads the current there,
+    // where the mean share still draws and the edges' LED is idle.
     for (k, (a, b)) in records.iter().zip(&edges).enumerate() {
         assert!(
             (a - b).abs() < 40e-6,

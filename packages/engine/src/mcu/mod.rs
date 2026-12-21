@@ -51,12 +51,37 @@ pub(crate) struct Host<M> {
     /// Each change of its load that ended less than `ramp` before the latest one, oldest
     /// first. Empty while it steps.
     changes: Vec<LoadChange>,
-    /// The share of each line it holds as records that its supply draws for, and until when, as
-    /// [`Host::settle_held`] set it. `None` on a chip that draws for no held line.
-    held: Option<([f64; 2], Time)>,
+    /// What its supply draws for the lines it holds as records, as [`Host::settle_held`] set
+    /// it. `None` on a chip that draws for no held line.
+    held: Option<Held>,
     /// A spare copy of the chip, which [`Host::settle_held`] runs ahead, kept so each look reuses
     /// its buffers. It holds nothing of the run, so a copy of the host does not copy it.
     peek: Option<Box<M>>,
+}
+
+/// What a chip's supply draws for the lines it holds as records, from the commit at the stop
+/// where [`Host::settle_held`] last set it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Held {
+    /// The share of each held line its supply draws for.
+    pub(crate) shares: [f64; 2],
+    /// The time the share was found up to: the stop the copy found, the end of its look, or the
+    /// commit itself while the chip idles. The draw holds up to the chip's first stop at or
+    /// after it.
+    pub(crate) end: Time,
+    /// The time of the chip's last stop.
+    pub(crate) stopped: Time,
+}
+
+impl Held {
+    /// Nothing drawn, up to its first stop.
+    pub(crate) fn idle() -> Self {
+        Self {
+            shares: [0.0; 2],
+            end: Time::ZERO,
+            stopped: Time::ZERO,
+        }
+    }
 }
 
 /// A change of the load a chip reports, at the stop where it took effect.
@@ -153,27 +178,41 @@ impl<M: orbe_mcu::Mcu> Host<M> {
         if self.ramp > 0 {
             self.note_load(stop.at);
         }
+        if let Some(held) = &mut self.held {
+            held.stopped = stop.at;
+        }
         Some(stop)
     }
 
-    /// At a commit at `at`, where it reached, sets `held` to the mean share of each held line from
-    /// `at` to the stop a copy run on to `until` finds, or to `until`, and lets the chip drop the
-    /// shares it kept for times before `at`. A stretch with no byte before a stop joins the
-    /// stretch after it, up to the next stop, when it is at most four times as long, as the gap between two bursts of
-    /// one frame is, so the supply does not step from nothing at each burst. A commit before
-    /// the end of the stretch set last keeps its share. While its lines run as no records, as
-    /// with `SPE` clear, it draws nothing held and looks no further, up to the next commit. So
-    /// a first burst after they start to run, with no stop between, draws nothing until then.
+    /// At a commit at `at`, where it reached, lets the chip drop the shares it kept for times
+    /// before `at`. At the chip's first stop at or after the end of the stretch set last, it sets
+    /// `held` to the mean share of each held line from `at` to the stop a copy run on to `until`
+    /// finds, or to `until`. A commit anywhere else keeps the draw, so where a run is split never
+    /// moves it. A stretch with no byte before a stop joins the stretch after it, up to the next
+    /// stop, when it is at most four times as long, as the gap between two bursts of one frame
+    /// is, so the supply does not step from nothing at each burst. A copy that finds no stop and
+    /// no byte by `until` leaves the chip idle, drawing nothing up to its next stop, so the copy
+    /// never runs through a sketch's wait between frames. While its lines run as no records, as
+    /// with `SPE` clear, it draws nothing held and looks no further, up to its next stop. So a
+    /// first burst after they start to run, with no stop between, draws nothing until then.
     fn settle_held(&mut self, at: Time, until: Time) {
-        let Some((_, end)) = self.held else {
+        let Some(held) = self.held else {
             return;
         };
         self.mcu.forget_held_shares(at);
-        if at < end {
+        let stopped = held.stopped;
+        if at < held.end || at != stopped {
             return;
         }
+        let settled = |shares, end| {
+            Some(Held {
+                shares,
+                end,
+                stopped,
+            })
+        };
         if !self.mcu.runs_held() && self.mcu.held_shares(at, at) == [0.0; 2] {
-            self.held = Some(([0.0; 2], at));
+            self.held = settled([0.0; 2], at);
             return;
         }
         let mcu = &self.mcu;
@@ -182,6 +221,10 @@ impl<M: orbe_mcu::Mcu> Host<M> {
         let stop = peek.run_until(until);
         let first = stop.map_or(until, |stop| stop.at);
         let mut shares = peek.held_shares(at, first);
+        if stop.is_none() && shares == [0.0; 2] {
+            self.held = settled(shares, at);
+            return;
+        }
         let mut end = first;
         // A stretch with no byte looks one stop further, so a bus whose bytes go on their edges
         // looks no further than the next edge but one. A copy stopped for a sample waits for its
@@ -197,7 +240,7 @@ impl<M: orbe_mcu::Mcu> Host<M> {
                 (shares, end) = (joined, next);
             }
         }
-        self.held = Some((shares, end));
+        self.held = settled(shares, end);
     }
 
     /// Keeps a change of its load at `at`, a stop, and drops each change whose ramp ended by
@@ -519,7 +562,7 @@ impl Mcu {
 
     #[inline]
     pub(crate) fn held_level(&self) -> [f64; 2] {
-        each!(self, host => host.held.map_or([0.0; 2], |(shares, _)| shares))
+        each!(self, host => host.held.map_or([0.0; 2], |held| held.shares))
     }
 
     pub(crate) fn settle_held(&mut self, at: Time, until: Time) {

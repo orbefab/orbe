@@ -239,7 +239,7 @@ pub(crate) fn hold_spi(netlist: &Netlist, actives: &mut [Chip]) {
                 let draws = [0, 1].map(|line| held.iter().any(|load| load.line() == line));
                 host.mcu.hold_shift_spi(&latch, draws);
                 if draws.contains(&true) {
-                    host.held = Some(([0.0; 2], orbe_model::Time::ZERO));
+                    host.held = Some(super::Held::idle());
                 }
                 let sck = &chip.outputs[Bridge::spi_outputs()[0]];
                 shift_clocks.push(sck.pin);
