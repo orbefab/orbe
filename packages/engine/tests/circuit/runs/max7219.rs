@@ -827,3 +827,61 @@ fn an_undriven_input_keeps_its_start_state_and_a_driven_one_switches_where_a_typ
     assert_eq!(logic("DIN"), orbe_engine::logic::Level::Low);
     assert_eq!(logic("CLK"), orbe_engine::logic::Level::High);
 }
+
+/// A lit part reads `V+` for its segment current at the landing where each `LOAD` rise latches,
+/// and holds it until the next. So a sag between writes leaves the dots as they are, the next
+/// write takes it, and runs that land at other times between writes show the same dots.
+#[test]
+fn a_lit_part_takes_the_rail_at_each_write_wherever_the_run_lands() {
+    let mut wave = SpiWave::new();
+    for word in [0x0C01, 0x0B07, 0x0A06, 0x01FF] {
+        wave.send(&[word], true);
+    }
+    let sag = wave.t + 5_000_000;
+    wave.t = sag + 5_000_000;
+    let held = wave.t;
+    wave.send(&[0x0000], true);
+    let stop = wave.t + 5_000_000;
+    let run = |max_step_ps: u64| {
+        let doc = serde_json::json!({
+            "version": 1,
+            "seed": 0,
+            "analysis": { "transient": { "stop_ps": stop, "max_step_ps": max_step_ps, "grid_ps": max_step_ps } },
+            "ground": "gnd",
+            "nets": ["gnd", "src", "vcc", "din", "clk", "load", "dout", "iset"],
+            "parts": [
+                steps("v_src", "src", 5.0, &[(sag, 4.7)]),
+                resistor("r_src", "src", "vcc", 2.0),
+                steps("v_din", "din", 0.0, &wave.din),
+                steps("v_clk", "clk", 0.0, &wave.clk),
+                steps("v_load", "load", 5.0, &wave.load),
+                resistor("rset", "vcc", "iset", 10_000.0),
+                max7219("u1", "vcc", "din", "clk", "load", "dout", "iset"),
+            ],
+        });
+        let json = serde_json::to_vec(&doc).unwrap();
+        let netlist = orbe_engine::netlist::parse_with(&json, &Blobs::new()).unwrap();
+        let mut session = Session::open(netlist).unwrap();
+        let mut iseg = Vec::new();
+        for t in [sag - 1_000_000, held, stop] {
+            session.advance_to(Time::from_ps(t));
+            let display = session.display(&Name::new("u1").unwrap()).unwrap();
+            let panel = display.panel();
+            iseg.push((
+                panel.settings.get("iseg_10ua").unwrap(),
+                panel.settings.get("dot_ua").unwrap(),
+                display.pixels(),
+            ));
+        }
+        iseg
+    };
+    let coarse = run(10_000_000);
+    let [before, between, after] = &coarse[..] else {
+        unreachable!("three reads");
+    };
+    assert_eq!(between, before, "the sag waits for the next write");
+    let ratio = f64::from(after.0) / f64::from(before.0);
+    assert!((0.91..0.93).contains(&ratio), "{before:?} {after:?}");
+    assert_ne!(after.2, before.2, "the write dims the dots");
+    assert_eq!(run(370_000), coarse);
+}

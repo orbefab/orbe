@@ -97,7 +97,7 @@
     },
     {
       "what": "segment current between writes",
-      "why": "While lit, the simulated ISEG takes V+ at each register write and holds through rail moves under 1%, where the real one follows V+ at once."
+      "why": "While lit, the simulated ISEG takes V+ at each register write and holds it until the next, so brightness follows the rail at writes, not between them."
     },
   ],
 }
