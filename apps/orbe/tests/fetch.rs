@@ -1945,6 +1945,15 @@ const READ_CPU_SECONDS: u64 = 30;
 #[cfg(target_os = "linux")]
 const REFUSE_CPU_SECONDS: u64 = 15;
 
+/// How many times the processor time of a refusal the read of 1000 dependencies may use there.
+/// Both read and check the same index of 10000 rows, so they slow down together on a slower or
+/// busier machine, and the read takes 2.0 to 2.7 times the refusal, idle and with every core
+/// busy. This is 1.5 times the most of that. A read that checks the index once per dependency
+/// again takes about 13 times the refusal, so it fails here on a machine of any speed, where
+/// [`READ_CPU_SECONDS`] stops it only on a machine as slow as the one that measured it.
+#[cfg(target_os = "linux")]
+const READ_PER_REFUSAL: u32 = 4;
+
 /// The wall time [`run_on_cpu`] gives a command. One that runs this long without using up its
 /// processor time is blocked, as on a lock no thread releases, and is killed so the test ends.
 #[cfg(target_os = "linux")]
@@ -1962,6 +1971,8 @@ struct CpuRun {
     asleep: u32,
     /// How many times it was looked at.
     looks: u32,
+    /// The processor time it had used at the last look.
+    cpu: Duration,
 }
 
 /// Runs orbe against `reg` in `dir` with a cache of its own, as [`run_within`] does, but
@@ -2002,7 +2013,7 @@ fn run_on_cpu(dir: &Path, args: &[&str], reg: &Path, cpu_seconds: u64) -> CpuRun
         })
         .expect("set RLIMIT_CPU on orbe, which a lower hard limit this test inherits refuses");
     let started = std::time::Instant::now();
-    let (mut asleep, mut looks, mut blocked) = (0, 0, false);
+    let (mut asleep, mut looks, mut blocked, mut cpu) = (0, 0, false, Duration::ZERO);
     while child.try_wait().unwrap().is_none() {
         if started.elapsed() > Duration::from_secs(WALL_SECONDS) {
             child.kill().unwrap();
@@ -2013,6 +2024,7 @@ fn run_on_cpu(dir: &Path, args: &[&str], reg: &Path, cpu_seconds: u64) -> CpuRun
         if all_asleep(pid.as_raw_nonzero().get()) {
             asleep += 1;
         }
+        cpu = cpu_time(pid.as_raw_nonzero().get()).unwrap_or(cpu);
         thread::sleep(Duration::from_millis(20));
     }
     let output = child.wait_with_output().unwrap();
@@ -2032,7 +2044,19 @@ fn run_on_cpu(dir: &Path, args: &[&str], reg: &Path, cpu_seconds: u64) -> CpuRun
         stderr,
         asleep,
         looks,
+        cpu,
     }
+}
+
+/// The processor time every thread of the process `pid` has used, its `utime` and `stime` in
+/// `/proc`, which Linux gives in hundredths of a second whatever the kernel's tick.
+#[cfg(target_os = "linux")]
+fn cpu_time(pid: i32) -> Option<Duration> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let mut fields = stat.rsplit_once(") ")?.1.split_whitespace().skip(11);
+    let utime: u64 = fields.next()?.parse().ok()?;
+    let stime: u64 = fields.next()?.parse().ok()?;
+    Some(Duration::from_millis((utime + stime) * 10))
 }
 
 /// Whether every thread of the process `pid` is asleep, from the state `/proc` gives each. A
@@ -3187,8 +3211,8 @@ fn a_record_of_many_dependencies_is_read_in_time_or_refused_at_once() {
     let deps: Vec<&str> = deps.iter().map(String::as_str).collect();
     publish_part(&reg, "wide", &part_text("wide"), &deps);
     let project = tempfile::tempdir().unwrap();
-    let run = run_on_cpu(project.path(), &["part", "wide"], &reg, READ_CPU_SECONDS);
-    assert_eq!(run.code, Some(0), "{}{}", run.stdout, run.stderr);
+    let read = run_on_cpu(project.path(), &["part", "wide"], &reg, READ_CPU_SECONDS);
+    assert_eq!(read.code, Some(0), "{}{}", read.stdout, read.stderr);
 
     // Fetching any of these fails with another message, however fast or slow it is, so the
     // message shows the count came before any fetch. The processor budget bounds the work
@@ -3218,6 +3242,12 @@ fn a_record_of_many_dependencies_is_read_in_time_or_refused_at_once() {
             run.looks
         );
         assert!(is_empty(project.path()), "{command}");
+        assert!(
+            read.cpu <= run.cpu * READ_PER_REFUSAL,
+            "`orbe part wide` used {:?} of processor time, more than {READ_PER_REFUSAL} times the {:?} `orbe {command} wider` used",
+            read.cpu,
+            run.cpu
+        );
     }
 }
 
