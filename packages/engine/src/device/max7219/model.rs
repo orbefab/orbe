@@ -25,11 +25,13 @@
 //! Peak segment current `ISEG` is set by the external resistor `RSET` between `V+` and `ISET`
 //! per Table 11 (p. 11) and `VLED`, scaled by `(V+ - V_ISET) / (5.0 - V_ISET)` when `V+` differs
 //! from 5 V, since the segment current is about 100 times the current into `ISET` (Intensity
-//! Control p. 8, Selecting RSET p. 10). While the matrix is lit, the part takes `ISEG` from `V+`
-//! and `V(ISET)` at the instant each `LOAD` rise latches a word, and holds it until the next
-//! latch. A latch is a solver landing, and its samples are read from that landing's solution, so
-//! `ISEG` does not hang on where else the run lands. While the matrix is dark it follows every
-//! sample. Average current per lit dot is `ISEG * duty / scan_digits`, where `duty` is Table 7
+//! Control p. 8, Selecting RSET p. 10). The sheet's `ISEG` follows `V+` and `RSET` with no step.
+//! While the matrix is lit, the part takes `ISEG` from `V+` and `V(ISET)` at the instant each
+//! `LOAD` rise latches a word, and holds it until the next latch, or until the value they give
+//! moves more than [`ISEG_HOLD`] from it, where it takes that value. The engine lands at each of
+//! those instants, a latch at its watch's flip and a move at [`Device::margin`]'s crossing, and
+//! the part reads its samples from that landing's solution, so `ISEG` does not hang on where else
+//! the run lands. While the matrix is dark it follows every sample. Average current per lit dot is `ISEG * duty / scan_digits`, where `duty` is Table 7
 //! `(2 * intensity + 1) / 32` and `scan_digits` is Table 8 `scan_limit + 1` (or `31/32` and `8`
 //! during display test, Table 10).
 
@@ -84,6 +86,16 @@ pub const ISET_DROP_V: f64 = 1.188;
 /// Small series resistance on the `ISET` clamp so `I_ISET = (V_ISET - ISET_DROP_V) / ISET_RES_OHM`
 /// recovers external `RSET = (V_VCC - V_ISET) / I_ISET` exactly from node voltages.
 pub const ISET_RESISTANCE_OHM: f64 = 100.0;
+
+/// How far, as a fraction of the held value, the `ISEG` that `V+` and `V(ISET)` give may move from
+/// the one a lit part holds before the part takes it. The sheet gives no step (pp. 8 and 10), so
+/// this keeps a lit part's `ISEG`, and the draw it sets, within 0.5% of the sheet's between writes,
+/// half the 1% bar, while a rail that ripples less than that between writes moves it only at
+/// writes.
+pub const ISEG_HOLD: f64 = 0.005;
+/// Ampere. The least move that takes a new `ISEG`, so a lit part that holds none, as an open
+/// `ISET` leaves it, still takes one once `RSET` connects.
+const ISEG_HOLD_FLOOR_A: f64 = 1e-6;
 
 /// Reference average dot current for full-scale (`255`) `gray8` frame value: 40 mA full-scale
 /// segment current across 8 scanned digits (`5.0 mA/dot`).
@@ -253,6 +265,19 @@ pub fn table11_iseg(rset_ohm: f64, vled_v: f64) -> f64 {
     i0 + (i1 - i0) * ((g - g0) / (g1 - g0))
 }
 
+/// Peak segment current `ISEG` in amperes at `v_vcc`, `V(VCC) - V(GND)`, and `v_iset`,
+/// `V(ISET) - V(GND)`, for LEDs of `vled_v`: Table 11 (p. 11) at the `RSET` the `ISET` current
+/// gives, scaled by `(V+ - V_ISET) / (5.0 - V_ISET)`. None once `ISET` carries no current.
+pub fn iseg(v_vcc: f64, v_iset: f64, vled_v: f64) -> f64 {
+    let i_iset = (v_iset - ISET_DROP_V) / ISET_RESISTANCE_OHM;
+    if i_iset <= 1e-9 || v_vcc <= v_iset {
+        return 0.0;
+    }
+    let rset_ohm = (v_vcc - v_iset) / i_iset;
+    let scale = ((v_vcc - ISET_DROP_V) / (5.0 - ISET_DROP_V)).max(0.0);
+    table11_iseg(rset_ohm, vled_v) * scale
+}
+
 impl Max7219 {
     fn reset_registers(&mut self) {
         self.shift = 0;
@@ -346,34 +371,43 @@ impl Max7219 {
             _ => cx.broke("command", at),
         }
         self.refresh_frame();
-        if self.frame != before {
-            let mut hash = Sha256::new();
-            hash.update(&self.frame);
-            let mut short = [0u8; 8];
-            short.copy_from_slice(&hash.finish()[..8]);
-            cx.drew(Drawn {
-                x0: 0,
-                y0: 0,
-                x1: WIDTH - 1,
-                y1: HEIGHT - 1,
-                bytes: FRAME_BYTES as u64,
-                hash: short,
-            });
+        self.drew_if_moved(cx, before);
+    }
+
+    /// Writes a `display.csv` row when the frame is no longer `before`.
+    fn drew_if_moved(&self, cx: &mut Cx, before: [u8; FRAME_BYTES]) {
+        if self.frame == before {
+            return;
         }
+        let mut hash = Sha256::new();
+        hash.update(&self.frame);
+        let mut short = [0u8; 8];
+        short.copy_from_slice(&hash.finish()[..8]);
+        cx.drew(Drawn {
+            x0: 0,
+            y0: 0,
+            x1: WIDTH - 1,
+            y1: HEIGHT - 1,
+            bytes: FRAME_BYTES as u64,
+            hash: short,
+        });
     }
 
     /// Sets `ISEG` from `V+` and `V(ISET)`, with no rounding, since the sheet gives a continuous
     /// relation and no step.
     fn update_iset(&mut self, v_vcc: f64, v_iset: f64) {
-        let i_iset = (v_iset - ISET_DROP_V) / ISET_RESISTANCE_OHM;
-        let next_a = if i_iset <= 1e-9 || v_vcc <= v_iset {
-            0.0
-        } else {
-            let rset_ohm = (v_vcc - v_iset) / i_iset;
-            let scale = ((v_vcc - ISET_DROP_V) / (5.0 - ISET_DROP_V)).max(0.0);
-            table11_iseg(rset_ohm, self.vled_v) * scale
-        };
-        self.i_seg_a = next_a;
+        self.i_seg_a = iseg(v_vcc, v_iset, self.vled_v);
+    }
+
+    /// How far `ISEG` at `V+` and `V(ISET)` is from moving a lit part's held value, in amperes:
+    /// [`ISEG_HOLD`] of it, at least [`ISEG_HOLD_FLOOR_A`], less the move. Infinite while dark,
+    /// since a dark part takes every sample.
+    fn held_margin(&self, v_vcc: f64, v_iset: f64) -> f64 {
+        if !self.active() {
+            return f64::INFINITY;
+        }
+        let bound = (ISEG_HOLD * self.i_seg_a).max(ISEG_HOLD_FLOOR_A);
+        bound - (iseg(v_vcc, v_iset, self.vled_v) - self.i_seg_a).abs()
     }
 
     /// The bits of `upstream` and of this part's register, the chain from its own oldest bit to
@@ -587,7 +621,14 @@ impl Device for Max7219 {
         }
     }
 
-    fn sample(&mut self, _cx: &mut Cx, _at: Time, volts: &[f64]) {
+    fn margin(&self, volts: &[f64]) -> f64 {
+        match (volts.get(SAMPLE_VCC), volts.get(SAMPLE_ISET)) {
+            (Some(&v_vcc), Some(&v_iset)) => self.held_margin(v_vcc, v_iset),
+            _ => f64::INFINITY,
+        }
+    }
+
+    fn sample(&mut self, cx: &mut Cx, _at: Time, volts: &[f64]) {
         let (Some(&v_vcc), Some(&v_iset)) = (volts.get(SAMPLE_VCC), volts.get(SAMPLE_ISET)) else {
             panic!(
                 "a max7219 sample carries V+ and ISET, and this one has {} volts",
@@ -608,8 +649,15 @@ impl Device for Max7219 {
             }
             self.i_seg_a = 0.0;
         } else if !self.active() {
-            // A lit matrix holds the `ISEG` of its last latch, so a sample moves only a dark one.
             self.update_iset(v_vcc, v_iset);
+        } else if self.held_margin(v_vcc, v_iset) <= 0.0 {
+            // A lit matrix holds the `ISEG` of its last latch until the rail or `RSET` moves it
+            // past `ISEG_HOLD`, at a landing the engine puts where it does.
+            let before = self.frame;
+            self.update_iset(v_vcc, v_iset);
+            self.refresh_frame();
+            self.drew_if_moved(cx, before);
+            return;
         }
         self.refresh_frame();
     }

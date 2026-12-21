@@ -36,7 +36,7 @@ use crate::ratings::{Ceiling, PinRatings, PinWindow, SupplyMin};
 use crate::watch::{Guaranteed, Signal, Watch};
 
 pub use glass::{dot_brightness, glass};
-pub use model::{HEIGHT, WIDTH};
+pub use model::{HEIGHT, ISEG_HOLD, WIDTH, iseg};
 
 const VCC: usize = 0;
 const GND: usize = 1;

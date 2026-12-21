@@ -1,0 +1,8 @@
+{
+  "covers": "The nano-max7219-matrix Block's circuit cut to 150 ms, with the USB host stepping from 5 V to 4.4 V at 100 ms. The sketch writes its face once in setup, so no write follows the sag. A lit MAX7219 holds the segment current of its last write only while the rail keeps it within 0.5% of the sheet's, so the dots dim and the module's draw falls with the rail. The case's test checks both against the sheet at the sagged rail.",
+  "source": {
+    "kind": "past_escape",
+    "says": "The nano-max7219-matrix Block's scene, as its netlist was on main when the case was added, with its stop cut to 150 ms and usb__host stepped to 4.4 V, the low end of a USB 2.0 port, at 100 ms. A model that took the segment current only at writes held the 5 V current through the sag, 20% over the sheet, and no Block or case had a rail that moved under a lit, rarely written MAX7219."
+  },
+  "warnings": []
+}

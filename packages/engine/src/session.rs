@@ -26,7 +26,7 @@ use crate::active::{self, Actives};
 use crate::chip;
 use crate::inputs::Inputs;
 use crate::lte::{self, Past, Ranges, Stores};
-use crate::mna::Solver;
+use crate::mna::{Solution, Solver};
 use crate::newton::{Circuit, Conditions, Converged, Failure, History, Iterate, Side, newton};
 use crate::observe::{self, Columns};
 use crate::op;
@@ -1821,7 +1821,11 @@ impl Session {
                         Some(&from.levels),
                         undriven,
                     );
-                    let cut = levels != from.levels;
+                    // A core that holds a value read from its samples lands where they move
+                    // it, as a watch lands where it flips.
+                    let actives = &self.actives;
+                    let margin = |x: &Solution| actives.margin(circuit, x);
+                    let cut = levels != from.levels || margin(&converged.iterate.solution) <= 0.0;
                     let (at, converged, levels) = if !cut {
                         (at, converged, levels)
                     } else {
@@ -1830,6 +1834,7 @@ impl Session {
                             &circuit.watches,
                             undriven,
                             &from.levels,
+                            margin,
                             (from.at, &from.iterate.solution),
                             (at, converged),
                             |h| {
