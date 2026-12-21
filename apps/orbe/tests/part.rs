@@ -902,6 +902,112 @@ fn a_null_rating_prints_unrated() {
     assert!(ratings[0]["value"].is_null());
 }
 
+/// Lints `id` placed as its card's breadboard `line` prints it, in `project`. The error names
+/// what failed.
+fn seats_as_printed(
+    parts_dir: &std::path::Path,
+    project: &std::path::Path,
+    id: &str,
+    line: &str,
+) -> Result<(), String> {
+    let Some(after) = line.split("such as ").nth(1) else {
+        return Err(format!("{id}: no `such as ` in `{line}`"));
+    };
+    let Some(snippet) = after.split(", and orbe seats").next() else {
+        return Err(format!("{id}: no `, and orbe seats` in `{line}`"));
+    };
+    let layout_entry: Value = match serde_json::from_str(&format!("{{ {snippet} }}")) {
+        Ok(value) => value,
+        Err(err) => {
+            return Err(format!("{id}: invalid layout snippet `{snippet}`: {err}"));
+        }
+    };
+
+    let board = if line.contains("breadboard-400") {
+        "breadboard-400"
+    } else {
+        "breadboard-830"
+    };
+
+    let card = serde_json::to_value(orbe_scene::card(parts_dir, id).unwrap()).unwrap();
+    let mut part_spec = serde_json::Map::new();
+    part_spec.insert("type".into(), Value::String(id.to_string()));
+    if let Some(params) = card["params"].as_array() {
+        for param in params {
+            if param["required"].as_bool() != Some(true) {
+                continue;
+            }
+            let name = param["name"].as_str().unwrap();
+            let value = match name {
+                "firmware" => Value::String("build/button.ino.hex".into()),
+                "app" => Value::String("build/button.ino.bin".into()),
+                "partitions" => Value::String("build/button.ino.partitions.bin".into()),
+                _ => param["example"].clone(),
+            };
+            assert!(
+                !value.is_null(),
+                "{id}: required param `{name}` has no example in card"
+            );
+            part_spec.insert(name.into(), value);
+        }
+    }
+
+    let part_text = fs::read_to_string(parts_dir.join(id).join("part.jsonc")).unwrap();
+    let has_ground = orbe_scene::names_ground(&part_text);
+    let mut parts = serde_json::Map::new();
+    parts.insert("bb".into(), serde_json::json!({ "type": board }));
+    parts.insert("dut".into(), Value::Object(part_spec));
+    let mut layout = serde_json::Map::new();
+    layout.insert("bb".into(), serde_json::json!({ "at": [0, 0, 0] }));
+    layout.insert("dut".into(), layout_entry);
+    let mut scene = serde_json::Map::new();
+    scene.insert("format".into(), serde_json::json!(1));
+    if !has_ground {
+        parts.insert(
+            "ref_gnd".into(),
+            serde_json::json!({ "type": "resistor-axial", "resistance": "10k" }),
+        );
+        layout.insert("ref_gnd".into(), serde_json::json!({ "at": [200, 0, 0] }));
+        scene.insert("ground".into(), serde_json::json!("ref_gnd.a"));
+    }
+    scene.insert("parts".into(), Value::Object(parts));
+    scene.insert("layout".into(), Value::Object(layout));
+
+    let scene_path = project.join("scene.jsonc");
+    fs::write(&scene_path, serde_json::to_string_pretty(&scene).unwrap()).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_orbe"))
+        .args(["lint", "scene.jsonc", "--json"])
+        .current_dir(project)
+        .output()
+        .unwrap();
+    let lint_out = String::from_utf8(output.stdout).unwrap();
+    let lint_err = String::from_utf8(output.stderr).unwrap();
+    let envelope: Value = serde_json::from_str(&lint_out)
+        .unwrap_or_else(|e| panic!("{id}: bad lint json ({e}): {lint_out}{lint_err}"));
+    if envelope["ok"] != true {
+        return Err(format!("{id}: failed to load ({line})\n  {lint_out}"));
+    }
+    let bad: Vec<&Value> = envelope["data"]["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| {
+            matches!(
+                d["code"].as_str(),
+                Some("scene.unplaced" | "scene.shorted" | "scene.covered_hole" | "scene.overlap")
+            )
+        })
+        .collect();
+    if !bad.is_empty() {
+        return Err(format!(
+            "{id}: lint warnings ({line})\n  {}",
+            serde_json::to_string_pretty(&bad).unwrap()
+        ));
+    }
+    Ok(())
+}
+
 /// Every catalog part whose card prints a breadboard seating line seats as printed on a
 /// breadboard-830 (or the board the card names) with no layout error and no placement warning.
 #[test]
@@ -915,149 +1021,49 @@ fn every_part_card_breadboard_line_seats_as_printed() {
         .collect();
     ids.sort();
 
-    let cache = tempfile::tempdir().unwrap();
     let registry = registry_env::template();
-    let run_part = |args: &[&str]| -> (i32, String, String) {
+    let devkitc_build = repo.join("blocks/devkitc-button-led/build");
+    // Each thread lints in its own project, with its own cache.
+    let new_project = || {
+        let project = common::project("nano-button");
+        fs::copy(
+            devkitc_build.join("button.ino.bin"),
+            project.path().join("build/button.ino.bin"),
+        )
+        .unwrap();
+        fs::copy(
+            devkitc_build.join("button.ino.partitions.bin"),
+            project.path().join("build/button.ino.partitions.bin"),
+        )
+        .unwrap();
+        (project, tempfile::tempdir().unwrap())
+    };
+
+    // Each part's line, when its card prints one, and what failed for it.
+    let seated = common::in_parallel_with(&ids, new_project, |(project, cache), id| {
         let output = Command::new(env!("CARGO_BIN_EXE_orbe"))
-            .args(args)
+            .args(["part", id])
             .env("ORBE_REGISTRY", &registry)
             .env("XDG_CACHE_HOME", cache.path())
             .output()
             .unwrap();
-        (
-            output.status.code().unwrap(),
-            String::from_utf8(output.stdout).unwrap(),
-            String::from_utf8(output.stderr).unwrap(),
-        )
-    };
-
-    let project = common::project("nano-button");
-    let devkitc_build = repo.join("blocks/devkitc-button-led/build");
-    fs::copy(
-        devkitc_build.join("button.ino.bin"),
-        project.path().join("build/button.ino.bin"),
-    )
-    .unwrap();
-    fs::copy(
-        devkitc_build.join("button.ino.partitions.bin"),
-        project.path().join("build/button.ino.partitions.bin"),
-    )
-    .unwrap();
-
+        let code = output.status.code().unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(code, 0, "{id}: {stderr}");
+        let line = stdout
+            .lines()
+            .find(|line| line.starts_with("plugs into a breadboard:"))?;
+        Some(seats_as_printed(&parts_dir, project.path(), id, line).err())
+    });
     let mut checked = Vec::new();
     let mut failures = Vec::new();
-    for id in &ids {
-        let (code, stdout, stderr) = run_part(&["part", id]);
-        assert_eq!(code, 0, "{id}: {stderr}");
-        let Some(line) = stdout
-            .lines()
-            .find(|line| line.starts_with("plugs into a breadboard:"))
-        else {
+    for (id, seated) in ids.iter().zip(seated) {
+        let Some(failure) = seated else {
             continue;
         };
         checked.push(id.as_str());
-
-        let Some(after) = line.split("such as ").nth(1) else {
-            failures.push(format!("{id}: no `such as ` in `{line}`"));
-            continue;
-        };
-        let Some(snippet) = after.split(", and orbe seats").next() else {
-            failures.push(format!("{id}: no `, and orbe seats` in `{line}`"));
-            continue;
-        };
-        let layout_entry: Value = match serde_json::from_str(&format!("{{ {snippet} }}")) {
-            Ok(value) => value,
-            Err(err) => {
-                failures.push(format!("{id}: invalid layout snippet `{snippet}`: {err}"));
-                continue;
-            }
-        };
-
-        let board = if line.contains("breadboard-400") {
-            "breadboard-400"
-        } else {
-            "breadboard-830"
-        };
-
-        let card = serde_json::to_value(orbe_scene::card(&parts_dir, id).unwrap()).unwrap();
-        let mut part_spec = serde_json::Map::new();
-        part_spec.insert("type".into(), Value::String(id.clone()));
-        if let Some(params) = card["params"].as_array() {
-            for param in params {
-                if param["required"].as_bool() != Some(true) {
-                    continue;
-                }
-                let name = param["name"].as_str().unwrap();
-                let value = match name {
-                    "firmware" => Value::String("build/button.ino.hex".into()),
-                    "app" => Value::String("build/button.ino.bin".into()),
-                    "partitions" => Value::String("build/button.ino.partitions.bin".into()),
-                    _ => param["example"].clone(),
-                };
-                assert!(
-                    !value.is_null(),
-                    "{id}: required param `{name}` has no example in card"
-                );
-                part_spec.insert(name.into(), value);
-            }
-        }
-
-        let part_text = fs::read_to_string(parts_dir.join(id).join("part.jsonc")).unwrap();
-        let has_ground = orbe_scene::names_ground(&part_text);
-        let mut parts = serde_json::Map::new();
-        parts.insert("bb".into(), serde_json::json!({ "type": board }));
-        parts.insert("dut".into(), Value::Object(part_spec));
-        let mut layout = serde_json::Map::new();
-        layout.insert("bb".into(), serde_json::json!({ "at": [0, 0, 0] }));
-        layout.insert("dut".into(), layout_entry);
-        let mut scene = serde_json::Map::new();
-        scene.insert("format".into(), serde_json::json!(1));
-        if !has_ground {
-            parts.insert(
-                "ref_gnd".into(),
-                serde_json::json!({ "type": "resistor-axial", "resistance": "10k" }),
-            );
-            layout.insert("ref_gnd".into(), serde_json::json!({ "at": [200, 0, 0] }));
-            scene.insert("ground".into(), serde_json::json!("ref_gnd.a"));
-        }
-        scene.insert("parts".into(), Value::Object(parts));
-        scene.insert("layout".into(), Value::Object(layout));
-
-        let scene_path = project.path().join("scene.jsonc");
-        fs::write(&scene_path, serde_json::to_string_pretty(&scene).unwrap()).unwrap();
-
-        let output = Command::new(env!("CARGO_BIN_EXE_orbe"))
-            .args(["lint", "scene.jsonc", "--json"])
-            .current_dir(project.path())
-            .output()
-            .unwrap();
-        let lint_out = String::from_utf8(output.stdout).unwrap();
-        let lint_err = String::from_utf8(output.stderr).unwrap();
-        let envelope: Value = serde_json::from_str(&lint_out)
-            .unwrap_or_else(|e| panic!("{id}: bad lint json ({e}): {lint_out}{lint_err}"));
-        if envelope["ok"] != true {
-            failures.push(format!("{id}: failed to load ({line})\n  {lint_out}"));
-            continue;
-        }
-        let bad: Vec<&Value> = envelope["data"]["diagnostics"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|d| {
-                matches!(
-                    d["code"].as_str(),
-                    Some(
-                        "scene.unplaced" | "scene.shorted" | "scene.covered_hole" | "scene.overlap"
-                    )
-                )
-            })
-            .collect();
-        if !bad.is_empty() {
-            failures.push(format!(
-                "{id}: lint warnings ({line})\n  {}",
-                serde_json::to_string_pretty(&bad).unwrap()
-            ));
-        }
+        failures.extend(failure);
     }
 
     assert!(

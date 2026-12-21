@@ -272,3 +272,53 @@ fn mirror(from: &Path, to: &Path) {
         }
     }
 }
+
+/// `each` of every item, in the items' order, run on up to four threads at once. A test that
+/// loops over every part or Block spends most of its time waiting on one `orbe` process at a
+/// time, so the items run side by side. The first panic, in the items' order, is the test's.
+pub fn in_parallel<T: Sync, R: Send>(items: &[T], each: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    in_parallel_with(items, || (), |(), item| each(item))
+}
+
+/// [`in_parallel`], where each thread first makes its own `state`, such as a project folder,
+/// and hands it to `each` for every item it runs.
+pub fn in_parallel_with<T: Sync, S, R: Send>(
+    items: &[T],
+    new_state: impl Fn() -> S + Sync,
+    each: impl Fn(&mut S, &T) -> R + Sync,
+) -> Vec<R> {
+    use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .clamp(1, 4);
+    let next = AtomicUsize::new(0);
+    let mut done: Vec<(usize, std::thread::Result<R>)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut done = Vec::new();
+                    let mut state = None;
+                    loop {
+                        let at = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(item) = items.get(at) else {
+                            return done;
+                        };
+                        let result = catch_unwind(AssertUnwindSafe(|| {
+                            each(state.get_or_insert_with(&new_state), item)
+                        }));
+                        done.push((at, result));
+                    }
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().unwrap())
+            .collect()
+    });
+    done.sort_by_key(|(at, _)| *at);
+    done.into_iter()
+        .map(|(_, result)| result.unwrap_or_else(|panic| resume_unwind(panic)))
+        .collect()
+}
