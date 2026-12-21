@@ -54,6 +54,9 @@ pub(crate) struct Host<M> {
     /// The share of each line it holds as records that its supply draws for, and until when, as
     /// [`Host::settle_held`] set it. `None` on a chip that draws for no held line.
     held: Option<([f64; 2], Time)>,
+    /// A spare copy of the chip, which [`Host::settle_held`] runs ahead, kept so each look reuses
+    /// its buffers. It holds nothing of the run, so a copy of the host does not copy it.
+    peek: Option<Box<M>>,
 }
 
 /// A change of the load a chip reports, at the stop where it took effect.
@@ -77,6 +80,7 @@ impl<M: Clone> Clone for Host<M> {
             load: self.load,
             changes: self.changes.clone(),
             held: self.held,
+            peek: None,
         }
     }
 
@@ -115,6 +119,7 @@ impl<M: orbe_mcu::Mcu> Host<M> {
                 load,
                 changes,
                 held,
+                peek: _,
             } = host;
             orbe_mcu::digest(&(nets, pins, records, made, aired, ramp, load, changes, held))
         };
@@ -154,7 +159,7 @@ impl<M: orbe_mcu::Mcu> Host<M> {
     /// At a commit at `at`, where it reached, sets `held` to the mean share of each held line from
     /// `at` to the stop a copy run on to `until` finds, or to `until`, and lets the chip drop the
     /// shares it kept for times before `at`. A stretch with no byte before a stop joins the
-    /// stretch after it when it is at most four times as long, as the gap between two bursts of
+    /// stretch after it, up to the next stop, when it is at most four times as long, as the gap between two bursts of
     /// one frame is, so the supply does not step from nothing at each burst. A commit before
     /// the end of the stretch set last keeps its share. While its lines run as no records, as
     /// with `SPE` clear, it draws nothing held and looks no further, up to the next commit. So
@@ -171,27 +176,26 @@ impl<M: orbe_mcu::Mcu> Host<M> {
             self.held = Some(([0.0; 2], at));
             return;
         }
-        let mut peek = self.mcu.clone();
-        let mut stop = peek.run_until(until);
+        let mcu = &self.mcu;
+        let peek = self.peek.get_or_insert_with(|| Box::new(mcu.clone()));
+        M::clone_from(peek, mcu);
+        let stop = peek.run_until(until);
         let first = stop.map_or(until, |stop| stop.at);
         let mut shares = peek.held_shares(at, first);
         let mut end = first;
-        // The stretch with no byte runs through each stop with none, up to the first that has
-        // one. A copy stopped for a sample waits for its volts, so it looks no further.
-        let mut quiet = first;
-        while shares == [0.0; 2]
+        // A stretch with no byte looks one stop further, so a bus whose bytes go on their edges
+        // looks no further than the next edge but one. A copy stopped for a sample waits for its
+        // volts, so it looks no further.
+        if shares == [0.0; 2]
             && let Some(Stop { sample: false, .. }) = stop
         {
-            stop = peek.run_until(until);
-            let next = stop.map_or(until, |stop| stop.at);
+            let next = peek.run_until(until).map_or(until, |stop| stop.at);
             let joined = peek.held_shares(at, next);
-            if joined != [0.0; 2] {
-                if quiet.as_ps() - at.as_ps() <= (next.as_ps() - quiet.as_ps()) * 4 {
-                    (shares, end) = (joined, next);
-                }
-                break;
+            if joined != [0.0; 2]
+                && first.as_ps() - at.as_ps() <= (next.as_ps() - first.as_ps()) * 4
+            {
+                (shares, end) = (joined, next);
             }
-            quiet = next;
         }
         self.held = Some((shares, end));
     }
@@ -398,6 +402,7 @@ where
         load,
         changes: Vec::new(),
         held: None,
+        peek: None,
     };
     Chip {
         part: Some(part),
