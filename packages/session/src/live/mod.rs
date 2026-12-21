@@ -104,6 +104,8 @@ struct Open {
     /// `rating.supply_low` merges a pin's episodes, so its key cannot tell a new one from one
     /// already listed. See [`Self::list_supply`].
     listed_supply: Vec<SupplyMark>,
+    /// The `near` marks a reply listed, by code and ref.
+    listed_near: BTreeSet<(String, String)>,
     /// The findings when the last step ended, or at `open`. One a step finds at its start but
     /// not here came at an input between them, such as a press's inrush, so it lists in that
     /// step.
@@ -118,6 +120,8 @@ struct Open {
     signals: BTreeMap<String, usize>,
     /// The pin each logic signal is named by in `step`'s changes.
     signal_pins: Vec<String>,
+    /// What the run simplifies, each with the engine refs whose readings it affects.
+    not_checked: Vec<NotChecked>,
     /// The board pins on the net of each pin of an engine part inside a board, such as
     /// `nano.D9` for `#nano__mcu.pin.PB1`.
     pin_names: BTreeMap<String, String>,
@@ -344,6 +348,13 @@ impl Live {
                 .collect(),
             inputs: open.inputs(),
             outputs: open.outputs(),
+            near: open.near(),
+            // An SPI bus runs as records only while its SPI hardware drives the pins, so a run
+            // that never sent one, such as a sketch that bit-bangs the bus, simplified nothing.
+            not_checked: (open.not_checked.iter())
+                .filter(|n| !n.spi || open.engine.sent_spi_records())
+                .map(|n| n.message.clone())
+                .collect(),
         })
     }
 
@@ -463,6 +474,7 @@ impl Live {
             nets: netlist.nets.len(),
             diagnostics: open.diagnostics(&read_probe(&open.engine, &open.refs).map_err(fail)?),
             made_up: netlist.made_up,
+            not_checked: open.not_checked.iter().map(|n| n.message.clone()).collect(),
         };
         self.open = Some(open);
         Ok(data)
@@ -802,6 +814,7 @@ impl Open {
             owed: std::time::Duration::ZERO,
             unlisted: None,
             listed_supply: Vec::new(),
+            listed_near: BTreeSet::new(),
             seen: BTreeSet::new(),
             scene,
             stop_ps: transient.stop_ps,
@@ -809,6 +822,7 @@ impl Open {
             reports,
             signals,
             signal_pins,
+            not_checked: Vec::new(),
             pin_names,
             edges,
             listed: edges,
@@ -823,6 +837,7 @@ impl Open {
             glass: frame::Drawn::default(),
             judged: Vec::new(),
         };
+        open.not_checked = open.simplified();
         open.fingers = open
             .refs
             .parts
@@ -854,6 +869,12 @@ impl Open {
             .parts
             .get(&self.refs.parts[top].ty)
             .is_some_and(|data| !data.strips.is_empty())
+    }
+
+    /// What the run simplifies where the maker's wiring reaches it, as the engine's coverage
+    /// list keeps it.
+    fn simplified(&self) -> Vec<NotChecked> {
+        not_checked_of(&self.engine.coverage(), &self.pin_names)
     }
 
     /// The nets that join two or more of the scene's own parts, a board with holes aside.
@@ -1008,6 +1029,15 @@ impl Open {
         if let Some(accept) = self.accept_of(d) {
             diagnostic.json["accepted"] = accepted_by(accept);
         }
+        // A part's accept of its own design names no fix the maker can make.
+        let by_design = diagnostic.accepted().is_some_and(|by| by["by"] == "part");
+        let margin = crate::reply::margin_json(d.code(), self.card_margin(d)).or_else(|| match d {
+            EngineDiagnostic::NetSlowEdge(edge) => Some(crate::reply::slow_edge_margin(edge)),
+            _ => None,
+        });
+        if !by_design && let Some(margin) = margin {
+            diagnostic.json["margin"] = margin;
+        }
         if radio_without_network(&self.refs, d)
             && let Some(message) = diagnostic.json["message"].as_str()
         {
@@ -1019,6 +1049,135 @@ impl Open {
                 .into();
         }
         diagnostic
+    }
+
+    /// Each held reading close to a limit so far, in scene names.
+    fn near(&self) -> Vec<crate::reply::NearRead> {
+        use orbe_engine::name::Ref;
+        use orbe_engine::near::Limit;
+        let names = &self.pin_names;
+        self.engine
+            .near()
+            .iter()
+            .map(|near| {
+                let part = match &near.subject {
+                    Ref::Pin(part, _)
+                    | Ref::Part(part)
+                    | Ref::Quantity(part, _)
+                    | Ref::Logic(part, _) => Some(part.as_str()),
+                    Ref::Net(_) | Ref::World(_) => None,
+                };
+                let mapped = part.and_then(|part| {
+                    self.refs
+                        .parts
+                        .iter()
+                        .find(|(_, mapped)| mapped.engine.iter().any(|e| e.name == part))
+                });
+                // A reading on a part inside a board, a scene part that runs firmware, stays
+                // inside it: the board's own design sets it, as a module's maker's wiring does not.
+                let top = mapped
+                    .and_then(|(path, _)| path.split_once('.'))
+                    .map(|(top, _)| top);
+                let in_board = top.is_some_and(|top| {
+                    self.refs.parts.iter().any(|(path, mapped)| {
+                        (path == top || path.starts_with(&format!("{top}.")))
+                            && mapped.params.keys().any(|k| k == "firmware" || k == "app")
+                    })
+                });
+                // The pin's net, when the reading is a pin's.
+                let net = match (&near.subject, mapped) {
+                    (Ref::Pin(part, pin), Some((_, mapped))) => mapped
+                        .engine
+                        .iter()
+                        .find(|e| e.name == part.as_str())
+                        .and_then(|e| e.pins.get(pin.as_str())),
+                    _ => None,
+                };
+                // Whether a scene part outside the reading's own top part has a pin on `net`.
+                let wired = |net: &String| {
+                    self.refs.parts.iter().any(|(path, other)| {
+                        !path.contains('.')
+                            && Some(path.as_str()) != top
+                            && other.pins.values().any(|on| on.as_ref() == Some(net))
+                    })
+                };
+                // A board pin's current or power near its rating is the load the maker wired.
+                let loaded =
+                    matches!(near.limit, Limit::Current | Limit::Power) && net.is_some_and(wired);
+                // A board's own reading that a supply the maker wired sets, such as an external
+                // feed into its 5V pin, is the maker's too.
+                let fed = net.is_some_and(|net| {
+                    self.refs.parts.iter().any(|(path, other)| {
+                        Some(path.split('.').next().unwrap_or(path)) != top
+                            && other.engine.iter().any(|e| {
+                                let out = match e.kind.as_str() {
+                                    "voltage_source" => "p",
+                                    "linear_regulator" => "out",
+                                    _ => return false,
+                                };
+                                e.pins.get(out) == Some(net)
+                            })
+                    })
+                });
+                let inside = in_board && !loaded && !fed;
+                // A pin inside a module that no scene part's pin reaches, such as its own
+                // regulator's output, is the module's design.
+                let module = !in_board
+                    && top.is_some()
+                    && net.is_some_and(|net| {
+                        !self.refs.parts.iter().any(|(path, other)| {
+                            !path.contains('.')
+                                && other.pins.values().any(|on| on.as_ref() == Some(net))
+                        })
+                    });
+                let card = mapped.and_then(|(_, mapped)| {
+                    mapped
+                        .margin
+                        .iter()
+                        .find(|m| m.warning == near.limit.code())
+                });
+                crate::reply::NearRead::named(
+                    near,
+                    &|r| scene_name(names, r),
+                    crate::reply::Place {
+                        inside,
+                        module,
+                        board: in_board,
+                    },
+                    card,
+                )
+            })
+            .collect()
+    }
+
+    /// Each near mark no reply listed yet, which it now counts as listed.
+    fn unlisted_near(&mut self) -> Vec<crate::reply::NearRead> {
+        let near = self.near();
+        near.into_iter()
+            .filter(|n| {
+                self.listed_near
+                    .insert((n.code().to_string(), n.at().to_string()))
+            })
+            .collect()
+    }
+
+    /// The `margin` entry for `d`'s code on the card of the part `d` is about, when that card
+    /// gives one.
+    fn card_margin(&self, d: &EngineDiagnostic) -> Option<&orbe_scene::Margin> {
+        use orbe_engine::name::Ref;
+        let part = d.subjects().iter().find_map(|r| match r {
+            Ref::Pin(part, _) | Ref::Part(part) | Ref::Quantity(part, _) | Ref::Logic(part, _) => {
+                Some(part.as_str().to_string())
+            }
+            Ref::Net(_) | Ref::World(_) => None,
+        })?;
+        self.refs
+            .parts
+            .values()
+            .find(|mapped| mapped.engine.iter().any(|e| e.name == part))?
+            .margin
+            .iter()
+            .find(|margin| margin.warning == d.code())
     }
 
     /// The `accept` entry that covers `d`: one with its code that names what `d` is about, its
@@ -1498,7 +1657,9 @@ impl Open {
     }
 
     fn get(&self, r: &Ref) -> Result<Got, Error> {
-        let (target, value) = match self.resolve(r)? {
+        let resolved = self.resolve(r)?;
+        let notes = self.notes_on(&resolved);
+        let (target, value) = match resolved {
             Target::Pin { path, pin, net } => {
                 let value = self.pin(&path, &pin, net.as_deref())?;
                 (format!("{path}.{pin}"), value)
@@ -1633,6 +1794,7 @@ impl Open {
                     return Ok(Got {
                         target: path.clone(),
                         value: Reading::Shown(self.shown_digit(&path)?),
+                        notes,
                     });
                 }
                 let value = self.part(&path)?.ok_or_else(|| {
@@ -1661,7 +1823,52 @@ impl Open {
                 (path, value)
             }
         };
-        Ok(Got { target, value })
+        Ok(Got {
+            target,
+            value,
+            notes,
+        })
+    }
+
+    /// The note of each simplification that affects a reading of `target`: one that names its
+    /// pin's net, or one of its part's engine parts for a reading of the part.
+    fn notes_on(&self, target: &Target) -> Vec<String> {
+        let parts = |path: &str| -> Vec<String> {
+            (self.refs.parts.get(path).into_iter())
+                .flat_map(|part| &part.engine)
+                .filter_map(|engine| Name::new(&engine.name).ok())
+                .map(|name| EngineRef::Part(name).to_string())
+                .collect()
+        };
+        let read: Vec<String> = match target {
+            Target::Pin { net: Some(net), .. } => (Name::new(net).ok())
+                .map(|name| EngineRef::Net(name).to_string())
+                .into_iter()
+                .collect(),
+            Target::Quantity { engine, .. } => (Name::new(engine).ok())
+                .map(|name| EngineRef::Part(name).to_string())
+                .into_iter()
+                .collect(),
+            Target::Part(path) | Target::Brightness { path } => parts(path),
+            _ => Vec::new(),
+        };
+        // An I2C bus runs as records only while its I2C hardware drives the pins, so its note
+        // goes beside a reading only then.
+        let i2c: Vec<String> = if self.not_checked.iter().any(|n| n.i2c) {
+            (self.engine.i2c_records_nets().iter())
+                .map(ToString::to_string)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        // So does an SPI bus, while its SPI hardware drives `SCK` and `MOSI`.
+        let spi = self.engine.spi_records_now();
+        (self.not_checked.iter())
+            .filter(|n| read.iter().any(|r| n.affects.contains(r)))
+            .filter(|n| !n.i2c || read.iter().any(|r| i2c.contains(r)))
+            .filter(|n| !n.spi || spi)
+            .map(|n| n.message.clone())
+            .collect()
     }
 
     /// A column the engine probes, or why the ref has none, such as `i` on a chip.
@@ -2042,9 +2249,10 @@ impl Open {
     fn snapshot(&self) -> Result<Data, Error> {
         let wired = self.wired_nets();
         let mut parts = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
         for top in &self.refs.top {
             let part = &self.refs.parts[top];
-            let pins = part
+            let pins: Vec<(String, Reading)> = part
                 .pins
                 .iter()
                 .filter(|_| part.engine.is_empty() && !self.holed(top))
@@ -2053,10 +2261,28 @@ impl Open {
                     Some((pin.clone(), self.pin(top, pin, Some(net)).ok()?))
                 })
                 .collect();
+            let value = self.part(top)?;
+            // The notes of what it shows: its own reading, and each pin it lists.
+            let mut read = Vec::new();
+            if value.is_some() {
+                read.push(Target::Part(top.clone()));
+            }
+            read.extend(pins.iter().map(|(pin, _)| Target::Pin {
+                path: top.clone(),
+                pin: pin.clone(),
+                net: part.pins.get(pin).cloned().flatten(),
+            }));
+            for target in &read {
+                for note in self.notes_on(target) {
+                    if !notes.contains(&note) {
+                        notes.push(note);
+                    }
+                }
+            }
             parts.push(PartState {
                 name: top.clone(),
                 ty: part.ty.clone(),
-                value: self.part(top)?,
+                value,
                 pins,
             });
         }
@@ -2068,6 +2294,7 @@ impl Open {
             serial,
             serial_held: self.serial.held(),
             diagnostics: self.diagnostics(&read_probe(&self.engine, &self.refs)?),
+            notes,
         }))
     }
 }
@@ -2129,6 +2356,55 @@ fn read_warnings(netlist: &orbe_scene::Netlist) -> Vec<Diagnostic> {
             }
         })
         .collect()
+}
+
+/// Each thing a run of `netlist` simplifies where the maker's wiring reaches it, one sentence
+/// each in scene names, as `open` counts them and a reading's note gives them. It needs no
+/// session, so the build sheet lists them before any test. Empty when the engine refuses the
+/// netlist, such as when the firmware is not built.
+pub fn not_checked(netlist: &orbe_scene::Netlist) -> Vec<String> {
+    let Ok(engine) = orbe_engine::netlist::parse_with(netlist.json.as_bytes(), &netlist.blobs)
+    else {
+        return Vec::new();
+    };
+    let coverage = orbe_engine::coverage::coverage(&engine);
+    let names = pin_names(&netlist.refs);
+    (not_checked_of(&coverage, &names).into_iter())
+        .map(|n| n.message)
+        .collect()
+}
+
+/// `coverage` as the session says it, with refs named by `names`.
+fn not_checked_of(
+    coverage: &[orbe_engine::coverage::Covered],
+    names: &BTreeMap<String, String>,
+) -> Vec<NotChecked> {
+    (coverage.iter())
+        .map(|covered| NotChecked {
+            message: covered.message_in(&|r| scene_name(names, r)),
+            affects: covered.refs().map(ToString::to_string).collect(),
+            i2c: covered.kind == orbe_engine::coverage::Covering::I2cRecords,
+            spi: matches!(
+                covered.kind,
+                orbe_engine::coverage::Covering::SpiRecords
+                    | orbe_engine::coverage::Covering::IdleLoads
+            ),
+        })
+        .collect()
+}
+
+/// One thing the run simplifies, as the session says it.
+struct NotChecked {
+    /// What it simplifies, in scene names.
+    message: String,
+    /// The engine refs, as text, whose readings it affects: nets and parts.
+    affects: BTreeSet<String>,
+    /// An I2C bus that runs as records, which affects a reading only while its I2C hardware
+    /// drives the pins.
+    i2c: bool,
+    /// An SPI bus that runs as records, or a load on one, which affects a reading only while
+    /// an SPI master's hardware drives the pins.
+    spi: bool,
 }
 
 fn scene_name(names: &BTreeMap<String, String>, r: &EngineRef) -> String {

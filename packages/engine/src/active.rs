@@ -10,7 +10,7 @@ use orbe_mcu::{Frame, Phase};
 use orbe_model::air::{Ack, AirFrame, Channel, Signal as Heard};
 use orbe_model::{Draw, Drawn, Drive, Event, Quantity, Shows, Stop, Time, View};
 
-use crate::netlist::{NetId, PartId};
+use crate::netlist::{NetId, Netlist, PartId};
 
 pub(crate) mod duty;
 pub(crate) mod i2c;
@@ -90,6 +90,9 @@ pub(crate) struct Supply {
     pub(crate) conductances: Arc<[f64]>,
     /// Picoseconds a change of load takes, or 0 when the conductance steps at the change.
     pub(crate) ramp: u64,
+    /// The LED loads on the lines its core holds while they run as records, each drawn by its
+    /// line's share in [`Core::held_level`]. Empty on a chip that holds none.
+    pub(crate) held: Arc<[route::HeldLoad]>,
 }
 
 impl Supply {
@@ -108,6 +111,46 @@ impl Supply {
             }
         }
         now
+    }
+
+    /// Stamps what the LED loads on its held lines would draw on their edges past what they
+    /// draw at the levels the lines hold: each line's share of the current its loads draw at
+    /// the level that lights them, linearised at `x`. `shares` are the shares from the core's
+    /// last commit to its next stop, as [`Core::held_level`] gives them, so the supply draws the
+    /// charge the edges would by each stop, such as the latch at the end of a burst, without a
+    /// step at each byte.
+    fn stamp_held(&self, shares: [f64; 2], sys: &mut System, x: &Solution) {
+        let volts = x.voltage(self.vcc) - x.voltage(self.gnd);
+        for load in self.held.iter() {
+            let share = load.signed(&shares);
+            if share == 0.0 {
+                continue;
+            }
+            let (amps, slope) = load.draw(volts);
+            sys.conductance(self.vcc, self.gnd, share * slope);
+            sys.current(self.vcc, self.gnd, share * (amps - slope * volts));
+        }
+    }
+
+    /// Whether the held loads' stamp at `after` is the one at `before` within Newton's bounds,
+    /// as [`draw_settled`] judges a device's draw.
+    fn held_settled(&self, shares: [f64; 2], before: &Solution, after: &Solution) -> bool {
+        let old_v = before.voltage(self.vcc) - before.voltage(self.gnd);
+        let new_v = after.voltage(self.vcc) - after.voltage(self.gnd);
+        self.held.iter().all(|load| {
+            let share = load.signed(&shares);
+            if share == 0.0 {
+                return true;
+            }
+            let (old_i, old_g) = load.draw(old_v);
+            let (new_i, new_g) = load.draw(new_v);
+            let linear = share * (old_i + old_g * (new_v - old_v));
+            let (new_i, old_g, new_g) = (share * new_i, share * old_g, share * new_g);
+            let i_scale = linear.abs().max(new_i.abs());
+            let g_scale = old_g.abs().max(new_g.abs());
+            (linear - new_i).abs() <= 1e-11 * i_scale + 1e-15
+                && (new_g - old_g).abs() <= 1e-5 * g_scale + 1e-12
+        })
     }
 
     /// Whether a change of `core`'s load from `before` to `after` changes the conductance at
@@ -159,6 +202,11 @@ pub(crate) struct SpiTarget {
     /// Package pin indices of `CS`, `SCLK`, and `D0` to `D3` on a netlist part. `None` on a
     /// test-only chip with no netlist part.
     pub(crate) pins: Option<[usize; 6]>,
+    /// For a shift register that shifts on every `SCLK` edge whatever its `CS` reads, as a
+    /// MAX7219 does, how many such registers sit before it in its chain, each one's serial out
+    /// on the next one's `D0`, and 0 for the chain's head. It takes every record on its `SCLK`
+    /// line, and its `CS` pin is a latch. `None` for a target its `CS` frames.
+    pub(crate) shifts: Option<u8>,
 }
 
 /// The record pins of a chip: its SPI target's, and the pin that takes `Duty` records. A chip
@@ -166,6 +214,8 @@ pub(crate) struct SpiTarget {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Takes {
     pub(crate) spi: Option<SpiTarget>,
+    /// Its I2C target's `SCL` and `SDA`, which take `I2c` records.
+    pub(crate) i2c: Option<I2cTake>,
     pub(crate) duty: Option<NetId>,
     /// Package pin index of the `Duty` input on a netlist part (`BLK`).
     pub(crate) duty_pin: Option<usize>,
@@ -178,21 +228,58 @@ pub(crate) struct Takes {
     pub(crate) levels: Option<InputLevels>,
 }
 
-/// The levels a record-taking input reads, as fractions of its own supply over its ground, and
-/// the voltage its rating takes past those rails.
+/// The nets of an I2C target's `SCL` and `SDA`, the watches its engine reads as those, and their
+/// package pin indices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct I2cTake {
+    pub(crate) scl: NetId,
+    pub(crate) sda: NetId,
+    pub(crate) pins: [usize; 2],
+}
+
+/// The levels a record-taking input reads, as fractions of its own supply over its ground or
+/// as volts over its ground, and the voltage its rating takes past those rails.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct InputLevels {
     pub(crate) vcc: NetId,
     pub(crate) gnd: NetId,
-    /// The highest fraction it reads as low: its VIL.
+    /// The highest level it reads as low, its typical falling switch point or its VIL.
     pub(crate) low: f64,
-    /// The fraction it reads as high above: its VIH.
+    /// The level it reads as high above, its typical rising switch point or its VIH.
     pub(crate) high: f64,
-    /// Volt past `VCC` above and past `GND` below that the input's absolute maximum rating
-    /// takes. `None` when the part rates no input voltage.
-    pub(crate) rail_margin: Option<f64>,
+    /// The guaranteed `VIL` and `VIH` when `low` and `high` are where a typical part switches
+    /// inside them. A level the line settles to between the two warns `chip.input_level` as a
+    /// margin case, and the record still lands.
+    pub(crate) band: Option<(f64, f64)>,
+    /// The levels are volts over its ground, as a sheet gives them for an input whose switch
+    /// points do not follow its supply, such as a MAX7219's 0.8 V and 3.5 V. Otherwise they are
+    /// fractions of its supply.
+    pub(crate) volts: bool,
+    /// Volt past `GND` below that the input's absolute maximum rating takes. `None` when the
+    /// part rates none.
+    pub(crate) below: Option<f64>,
+    /// Where the input's absolute maximum rating ends above: past `VCC`, or at a fixed volt over
+    /// `GND`, as a MAX7219's 6 V on its logic inputs is. `None` when the part rates none.
+    pub(crate) above: Option<crate::ratings::Ceiling>,
     /// The supply it reads at, as its model has it.
     pub(crate) floor: Floor,
+}
+
+impl InputLevels {
+    /// Volt over its ground of `level`, one of its levels, with its supply `span` volts.
+    pub(crate) fn at(&self, level: f64, span: f64) -> f64 {
+        if self.volts { level } else { level * span }
+    }
+
+    /// Volt over its ground of its highest low, with its supply `span` volts.
+    pub(crate) fn low_at(&self, span: f64) -> f64 {
+        self.at(self.low, span)
+    }
+
+    /// Volt over its ground of the level it reads as high above, with its supply `span` volts.
+    pub(crate) fn high_at(&self, span: f64) -> f64 {
+        self.at(self.high, span)
+    }
 }
 
 /// The supply a record-taking input reads at: as its model has it, so a record taken and the
@@ -300,6 +387,14 @@ impl Core {
         }
     }
 
+    /// The I2C bus the core hosts as a target, by the watches it reads as SCL and SDA.
+    pub(crate) fn i2c_bus(&self) -> Option<i2c::Bus> {
+        match *self {
+            Core::Device(ref core) => core.i2c_bus(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn drive(&self) -> &[Drive] {
         match *self {
             Core::Device(ref core) => core.drive(),
@@ -337,6 +432,17 @@ impl Core {
             Core::Mcu(_) | Core::Net(_) => false,
             #[cfg(test)]
             Core::Script(_) => false,
+        }
+    }
+
+    /// [`orbe_model::Device::margin`] on `volts`, its samples' volts. Infinite for a core that
+    /// holds nothing between landings.
+    fn margin(&self, volts: &[f64]) -> f64 {
+        match self {
+            Core::Device(core) => core.margin(volts),
+            Core::Mcu(_) | Core::Net(_) => f64::INFINITY,
+            #[cfg(test)]
+            Core::Script(_) => f64::INFINITY,
         }
     }
 
@@ -390,14 +496,6 @@ impl Core {
         }
     }
 
-    /// Puts an ATmega328P's SPI master bursts on their edges while `on`. No other core holds
-    /// its SPI pins.
-    pub(crate) fn spi_edges(&mut self, on: bool) {
-        if let Core::Mcu(Mcu::Atmega328p(host)) = self {
-            host.mcu.spi_edges(on);
-        }
-    }
-
     /// Applies one supply-gate transition to the core.
     pub(crate) fn apply_gate_switch(&mut self, switch: GateSwitch) {
         match switch {
@@ -447,6 +545,28 @@ impl Core {
             Core::Device(_) | Core::Net(_) => 0,
             #[cfg(test)]
             Core::Script(_) => 0,
+        }
+    }
+
+    /// The shares of the lines it holds as records that its supply draws for, from its last
+    /// commit to its next stop, as [`Core::settle_held`] set them. Only a microcontroller
+    /// draws so.
+    pub(crate) fn held_level(&self) -> [f64; 2] {
+        match *self {
+            Core::Mcu(ref mcu) => mcu.held_level(),
+            Core::Device(_) | Core::Net(_) => [0.0; 2],
+            #[cfg(test)]
+            Core::Script(_) => [0.0; 2],
+        }
+    }
+
+    /// At a commit at `at`, sets [`Core::held_level`] to the mean share of each held line from
+    /// `at` to its next stop, which a copy run on from here finds, or to [`HELD_LOOK_PS`] past
+    /// `at` when it stops no sooner. The steps up to that stop then draw what each byte's edges
+    /// would in all, at one level, so the supply moves no more often than the drives do.
+    fn settle_held(&mut self, at: Time) {
+        if let Core::Mcu(ref mut mcu) = *self {
+            mcu.settle_held(at, Time::from_ps(at.as_ps().saturating_add(HELD_LOOK_PS)));
         }
     }
 
@@ -716,7 +836,7 @@ impl Core {
 
 /// The chip of `kind`. With `radio`, the netlist has a network, and a kind with a radio is built
 /// with it.
-pub(crate) fn chip(part: PartId, kind: Active<'_>, radio: bool) -> Chip {
+pub(crate) fn chip(part: PartId, kind: Active<'_>, radio: bool, netlist: &Netlist) -> Chip {
     match kind {
         Active::Atmega328p(mcu) => atmega328p::chip(part, mcu),
         Active::SpiReplay(replay) => spi_replay::chip(part, replay),
@@ -739,7 +859,7 @@ pub(crate) fn chip(part: PartId, kind: Active<'_>, radio: bool) -> Chip {
         Active::Hc595(dev) => hc595::chip(part, dev),
         Active::Ahct125(dev) => ahct125::chip(part, dev),
         Active::HcSr04(dev) => hc_sr04::chip(part, dev),
-        Active::Max7219(dev) => max7219::chip(part, dev),
+        Active::Max7219(dev) => max7219::chip(part, dev, netlist),
         Active::Esp32s3(mcu) => esp32s3::chip(part, mcu, radio),
         Active::Ws2812(chain) => ws2812::chip(part, chain),
         Active::Sg90(dev) => sg90::chip(part, dev),
@@ -931,6 +1051,7 @@ pub(crate) fn supply_watch(chip: &Chip) -> Option<Watch> {
         rise: supply(min),
         fall: supply(release),
         gate: None,
+        guaranteed: None,
     })
 }
 
@@ -951,6 +1072,9 @@ pub(crate) fn stamp(
     debug_assert_eq!(drive.len(), chip.outputs.len());
     if let Some(supply) = &chip.supply {
         sys.conductance(supply.vcc, supply.gnd, supply.conductance(core, at));
+        if !released {
+            supply.stamp_held(core.held_level(), sys, x);
+        }
     }
     if let Some((vcc, gnd)) = chip.draw {
         let volts = x.voltage(vcc) - x.voltage(gnd);
@@ -1012,7 +1136,7 @@ pub(crate) fn stamp(
 
 /// Whether a chip's [`Draw`] stamps the same current and slope at `after` as at `before`
 /// (above `holds_above_v` or at/below 0 V), or stayed within Newton's tolerance and current
-/// mismatch bound inside the fade ramp.
+/// mismatch bound inside the fade ramp, and the LED loads on its held lines did too.
 pub(crate) fn draw_settled(
     chip: &Chip,
     core: &Core,
@@ -1020,6 +1144,12 @@ pub(crate) fn draw_settled(
     before: &Solution,
     after: &Solution,
 ) -> bool {
+    if let Some(supply) = &chip.supply
+        && !released
+        && !supply.held_settled(core.held_level(), before, after)
+    {
+        return false;
+    }
     let Some((vcc, gnd)) = chip.draw else {
         return true;
     };
@@ -1100,6 +1230,13 @@ pub(crate) struct Actives {
 /// committed there was last committed no more than `max_step` before `at`. So between commits
 /// a copy takes at most twice this many.
 const SNAPSHOTS_PER_STEP: u64 = 4;
+
+/// How far past a commit [`Core::settle_held`] looks for the chip's next stop, in ps. A bus of
+/// shift registers moves its latch pin around each burst, so within a frame the next stop but
+/// one is tens of microseconds away, or under a millisecond at the SPI's slowest clock. A chip
+/// that sends no byte over the look draws nothing up to its next stop, so the copy never runs
+/// through a sketch's wait between frames.
+const HELD_LOOK_PS: u64 = 2_000_000_000;
 
 struct Ahead {
     core: Core,
@@ -1343,6 +1480,7 @@ impl Ahead {
             panic!("a copy commits only where it was rewound");
         };
         self.delivered.commit(&mut self.core, at, staged);
+        self.core.settle_held(at);
         committed.clone_from(&self.core);
         self.reach = Reach::Twin(at);
         self.kept = at;
@@ -1444,6 +1582,7 @@ impl Ahead {
             );
         }
         self.delivered.commit(runner, at, staged);
+        runner.settle_held(at);
         committed.clone_from(runner);
         self.kept = at;
         self.drop_snapshots();
@@ -1647,6 +1786,29 @@ impl Actives {
 
     pub(crate) fn cores(&self) -> &[Core] {
         &self.committed
+    }
+
+    /// The least [`orbe_model::Device::margin`] on `x` of each core that tracks its supply, as
+    /// it stands at its last landing, which for such a core is the accepted step. Infinite when
+    /// none holds anything. A step lands where this reaches 0.
+    pub(crate) fn margin(&self, circuit: &Circuit, x: &Solution) -> f64 {
+        let mut least = f64::INFINITY;
+        for (core, chip) in self.committed.iter().zip(&circuit.actives) {
+            if !core.tracks_supply() {
+                continue;
+            }
+            let mut volts = [0.0; 8];
+            let Some(volts) = volts.get_mut(..chip.samples.len()) else {
+                let volts: Vec<f64> = chip.samples.iter().map(|s| s.at(x)).collect();
+                least = least.min(core.margin(&volts));
+                continue;
+            };
+            for (volt, signal) in volts.iter_mut().zip(&chip.samples) {
+                *volt = signal.at(x);
+            }
+            least = least.min(core.margin(volts));
+        }
+        least
     }
 
     /// When active chip `k`'s firmware first read output `output`'s pin since its drive last
@@ -1993,9 +2155,26 @@ impl Actives {
                 ),
                 "a sample, an input, a record or an event at a landing never changes an image"
             );
+            let level = committed.held_level();
             ahead.commit(committed, &mut self.staged);
+            changed |= committed.held_level() != level;
         }
         for answer in answers.into_vec() {
+            // An I2C record's row carries what the targets answered, which it was staged
+            // without.
+            let staged = (self.staged.records.iter_mut().rev())
+                .find(|row| row.sender == answer.sender && row.record.seq == answer.seq);
+            if let Some(LinkRow {
+                record:
+                    Record {
+                        kind: RecordKind::I2c { answer: slot, .. },
+                        ..
+                    },
+                ..
+            }) = staged
+            {
+                *slot = answer.miso.first().copied();
+            }
             let (committed, ahead) = (
                 &mut self.committed[answer.slot],
                 &mut self.ahead[answer.slot],
@@ -2468,6 +2647,11 @@ impl Actives {
                 {
                     answers.open(slot, ahead.delivered.sender, record.seq, spi.reads());
                 }
+                if let RecordKind::I2c { i2c, .. } = &record.kind
+                    && i2c.reads()
+                {
+                    answers.open(slot, ahead.delivered.sender, record.seq, 1);
+                }
                 for (list, chip) in incoming.iter_mut().zip(&circuit.actives) {
                     if !checked.takes(chip.part) {
                         continue;
@@ -2497,21 +2681,6 @@ impl Actives {
     fn record_key<'a>(&'a self, row: &LinkRow) -> (Time, &'a Name, u64) {
         let sender = &self.senders[usize::from(row.sender)];
         (row.record.end, sender, row.record.seq)
-    }
-
-    /// Puts the SPI master of each chip in `slots` on its edges from `at` on while `on`, and back
-    /// on records while not. Each copy commits at `at` first, so both hold the change from
-    /// there, as a supply gate's switch does.
-    pub(crate) fn spi_edges(&mut self, circuit: &Circuit, at: Time, slots: &[usize], on: bool) {
-        for &k in slots {
-            let (committed, ahead) = (&mut self.committed[k], &mut self.ahead[k]);
-            if !matches!(ahead.reach, Reach::Twin(twin) if twin == at) {
-                ahead.rewind(env(circuit, k), committed, at);
-                ahead.commit(committed, &mut self.staged);
-            }
-            committed.spi_edges(on);
-            ahead.core.spi_edges(on);
-        }
     }
 
     /// Applies each supply-gate transition in `switches` at `at`, committing each affected copy

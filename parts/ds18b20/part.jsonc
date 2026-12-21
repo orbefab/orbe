@@ -5,7 +5,7 @@
 {
   "format": 8,
   "part": "ds18b20",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "DS18B20 1-Wire digital thermometer (TO-92)",
   "summary": "1-Wire digital thermometer, -55 to 125 °C, 9 to 12 bits. DQ needs a pull-up. A read returns the last finished conversion, and a 12-bit one takes 750 ms.",
   "tags": ["ds18b20", "temperature", "thermometer", "sensor", "1-wire", "one-wire", "onewire", "dallas", "digital", "to-92", "through-hole"],
@@ -26,11 +26,11 @@
     "pins": { "GND": "GND", "DQ": "DQ", "VDD": "VDD" },
     "low_resistance": { "value": 100.0, "unit": "ohm", "source": { "datasheet": { "doc": "Maxim Integrated DS18B20 datasheet, REV 042208", "at": "p. 9 Figure 10, the DQ pin's pull-down drawn as a 100 ohm MOSFET; p. 19 sink current IL at least 4.0 mA at VI/O = 0.4 V agrees, 0.4 V / 4 mA = 100 ohm", "basis": "typical" } } },
     "input_threshold": {
-      "low": { "value": 0.8, "unit": "V", "source": { "datasheet": { "doc": "Maxim Integrated DS18B20 datasheet, REV 042208", "at": "p. 19 DC Electrical Characteristics, input logic-low VIL at most +0.8 V", "basis": "max" } } },
-      "high": { "value": 2.2, "unit": "V", "source": { "datasheet": { "doc": "Maxim Integrated DS18B20 datasheet, REV 042208", "at": "p. 19 DC Electrical Characteristics, input logic-high VIH at least +2.2 V on local power", "basis": "min" } } },
+      "low": { "value": 0.8, "unit": "V", "source": { "datasheet": { "doc": "Maxim Integrated DS18B20 datasheet, REV 042208", "at": "p. 19 DC Electrical Characteristics, input logic-low VIL at most +0.8 V", "basis": "max" } }, "typical": { "value": 1.5, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.8 V and high of 2.2 V, rising and falling alike." } } } },
+      "high": { "value": 2.2, "unit": "V", "source": { "datasheet": { "doc": "Maxim Integrated DS18B20 datasheet, REV 042208", "at": "p. 19 DC Electrical Characteristics, input logic-high VIH at least +2.2 V on local power", "basis": "min" } }, "typical": { "value": 1.5, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.8 V and high of 2.2 V, rising and falling alike." } } } },
     },
     "ratings": {
-      "supply_min": { "value": 3.0, "unit": "V", "source": { "datasheet": { "doc": "Maxim Integrated DS18B20 datasheet, REV 042208", "at": "p. 19 DC Electrical Characteristics, supply voltage VDD on local power +3.0 V to +5.5 V", "basis": "min" } } },
+      "supply_min": { "value": 3.0, "unit": "V", "source": { "datasheet": { "doc": "Maxim Integrated DS18B20 datasheet, REV 042208", "at": "p. 19 DC Electrical Characteristics, supply voltage VDD on local power +3.0 V to +5.5 V", "basis": "min" } }, "typical": { "value": 3.0, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } } },
       "supply_max": { "value": 5.5, "unit": "V", "source": { "datasheet": { "doc": "Maxim Integrated DS18B20 datasheet, REV 042208", "at": "p. 19 DC Electrical Characteristics, supply voltage VDD on local power +3.0 V to +5.5 V", "basis": "max" } } },
       "supply_voltage": { "value": 6.0, "unit": "V", "source": { "datasheet": { "doc": "Maxim Integrated DS18B20 datasheet, REV 042208", "at": "p. 19 Absolute Maximum Ratings, voltage range on any pin relative to ground -0.5 V to +6.0 V", "basis": "absolute_max" } } },
       "pin_margin": { "value": 0.5, "unit": "V", "source": { "datasheet": { "doc": "Maxim Integrated DS18B20 datasheet, REV 042208", "at": "p. 19 Absolute Maximum Ratings, voltage range on any pin relative to ground -0.5 V to +6.0 V", "basis": "absolute_max" } } },

@@ -153,6 +153,46 @@ impl Report {
     }
 }
 
+/// A scene's findings with each test threshold its `expect` lines came close to.
+fn with_test_near(
+    seen: Option<crate::verdict::Seen>,
+    test_near: &mut Vec<crate::reply::NearRead>,
+) -> Option<crate::verdict::Seen> {
+    let mut seen = seen?;
+    seen.near.append(test_near);
+    Some(seen)
+}
+
+/// Whether another `expect` line holds the same reading from the other side, so that the two
+/// make a range a reading can sit in, such as `@led1.i > 5mA` with `@led1.i < 6mA`, or
+/// `@enc.angle >= 36deg` with `@enc.angle <= 36deg`. A bracket pair is a range the test wants
+/// hit, so neither end counts as a threshold to stay clear of. Two checks that make no range,
+/// such as `@servo.angle < 15deg` and later `@servo.angle > 165deg`, are each a one-sided
+/// threshold.
+fn bracketed(
+    parsed: &[Result<Option<Command>, String>],
+    r: &crate::target::Ref,
+    op: crate::condition::Op,
+    amount: &crate::condition::Amount,
+) -> bool {
+    use crate::condition::{Condition, Op};
+    let below = |op: Op| matches!(op, Op::Lt | Op::Le);
+    let inclusive = |op: Op| matches!(op, Op::Le | Op::Ge);
+    parsed.iter().any(|line| match line {
+        Ok(Some(Command::Expect(Condition::Compare(other, other_op, other_amount))))
+            if other == r && below(*other_op) != below(op) =>
+        {
+            let (low, high) = if below(op) {
+                (other_amount.value, amount.value)
+            } else {
+                (amount.value, other_amount.value)
+            };
+            low < high || (low == high && inclusive(op) && inclusive(*other_op))
+        }
+        _ => false,
+    })
+}
+
 /// Runs a test file's text on a scene in `files` with the default [`TEST_STEP_BUDGET`] wall-time
 /// limit per `step`. Paths in it start from `root`, the project folder above `tests/`.
 pub fn run(files: Files, file: &Path, text: &str, root: &Path) -> Report {
@@ -177,14 +217,16 @@ pub fn run_with(
     let mut seen = Vec::new();
     let mut exercised = Exercised::default();
     let mut expected: Vec<(String, String)> = Vec::new();
+    let mut test_near: Vec<crate::reply::NearRead> = Vec::new();
     let parsed: Vec<_> = text
         .lines()
         .map(|line| Command::parse(line, root).and_then(|c| own_scene(&files, c, root)))
         .collect();
+    let test_name = file.display().to_string();
     for (index, line) in text.lines().enumerate() {
         let line_number = index + 1;
         let line_text = line.trim();
-        let reply = match parsed[index].clone() {
+        let mut reply = match parsed[index].clone() {
             Ok(None) => continue,
             Ok(Some(Command::Play | Command::Pause)) => live.refuse(Error::new(
                 Code::Usage,
@@ -196,7 +238,7 @@ pub fn run_with(
                     checked = true;
                 }
                 if matches!(command, Command::Open(_) | Command::Close) {
-                    seen.extend(live.seen(&expected));
+                    seen.extend(with_test_near(live.seen(&expected), &mut test_near));
                     expected.clear();
                 }
                 exercise(&mut exercised, &command);
@@ -253,6 +295,32 @@ pub fn run_with(
         {
             expected.push((code.clone(), r.path()));
         }
+        // A bracket pair's ends are no thresholds to stay clear of, so the reply drops their
+        // near note too, as the verdict does.
+        if let Data::Checked(check) = &mut reply.data
+            && check.near.is_some()
+            && let Ok(Some(Command::Expect(crate::condition::Condition::Compare(r, op, amount)))) =
+                &parsed[index]
+            && bracketed(&parsed, r, *op, amount)
+        {
+            check.near = None;
+        }
+        if let Data::Checked(check) = &reply.data
+            && let Some(near) = &check.near
+            && let Ok(Some(Command::Expect(crate::condition::Condition::Compare(r, ..)))) =
+                &parsed[index]
+        {
+            test_near.push(crate::reply::NearRead::of_test(
+                &r.path(),
+                &check.expected,
+                near.reading,
+                near.threshold,
+                &near.unit,
+                near.share,
+                reply.t_ps,
+                (&test_name, line_number),
+            ));
+        }
         let fixes_time = matches!(
             parsed[index],
             Ok(Some(Command::Open(_) | Command::Step(Step::Until { .. })))
@@ -269,7 +337,7 @@ pub fn run_with(
             break;
         }
     }
-    seen.extend(live.seen(&expected));
+    seen.extend(with_test_near(live.seen(&expected), &mut test_near));
     let refused = if lines.is_empty() {
         Some(live.refuse(Error::new(
             Code::Usage,
@@ -599,4 +667,61 @@ pub fn shown(path: &Path, cwd: &Path) -> PathBuf {
         .collect();
     up.push(path.strip_prefix(common).unwrap_or(path));
     up
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::condition::Condition;
+
+    /// Whether the `expect` compare on line `number` of `text` is one end of a bracket pair.
+    fn bracket(text: &str, number: usize) -> bool {
+        let parsed: Vec<_> = text
+            .lines()
+            .map(|line| Command::parse(line, Path::new(".")))
+            .collect();
+        let Ok(Some(Command::Expect(Condition::Compare(r, op, amount)))) = &parsed[number - 1]
+        else {
+            panic!("line {number} is no compare");
+        };
+        bracketed(&parsed, r, *op, amount)
+    }
+
+    /// `nano-aa-pack`'s test: its pack voltage checks make ranges across steps, and its servo
+    /// checks, `< 15deg` and later `> 165deg`, make none.
+    #[test]
+    fn a_bracket_pair_is_a_range_and_two_checks_apart_are_not() {
+        let text = "open\nstep 116ms\nexpect @bat.pos > 5.98V\nexpect @bat.pos < 6.00V\n\
+step 100ms\nexpect @bat.pos > 5.84V\nexpect @bat.pos < 5.90V\nstep 300ms\n\
+expect @servo.angle < 15deg\nexpect @bat.pos > 5.98V\nstep 400ms\nexpect @servo.angle > 165deg\n";
+        for line in [3, 4, 6, 7, 10] {
+            assert!(bracket(text, line), "line {line}");
+        }
+        assert!(!bracket(text, 9));
+        assert!(!bracket(text, 12));
+    }
+
+    /// `> 3.1V` and then `< 1V` bound a reading driven high, then low, so neither is a range.
+    #[test]
+    fn a_lower_bound_over_an_upper_one_is_no_bracket() {
+        let text = "open\nstep 2ms\nexpect @r1.a > 3.1V\nstep 5ms\nexpect @r1.a < 1V\n";
+        assert!(!bracket(text, 3));
+        assert!(!bracket(text, 5));
+        let range = "open\nstep 2ms\nexpect @r1.a > 4.6V\nexpect @r1.a < 5.4V\n";
+        assert!(bracket(range, 3));
+        assert!(bracket(range, 4));
+    }
+
+    /// `>= 36deg` with `<= 36deg` pins a value, a range of one point. `> 1V` with `< 1V` holds
+    /// no reading, so each is one-sided.
+    #[test]
+    fn equal_bounds_bracket_only_when_both_take_the_bound() {
+        let pinned = "open\nexpect @enc.angle >= 36deg\nexpect @enc.angle <= 36deg\n";
+        assert!(bracket(pinned, 2));
+        assert!(bracket(pinned, 3));
+        let empty = "open\nexpect @r1.a > 1V\nexpect @r1.a < 1V\n";
+        assert!(!bracket(empty, 2));
+        let half = "open\nexpect @r1.a >= 1V\nexpect @r1.a < 1V\n";
+        assert!(!bracket(half, 2));
+    }
 }

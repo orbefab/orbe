@@ -5,7 +5,7 @@
 {
   "format": 14,
   "part": "hc-sr04",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "title": "HC-SR04 ultrasonic distance sensor",
   "summary": "5 V ultrasonic rangefinder, 2–400 cm. Pulse TRIG high >=10 us; after 200 us, ECHO stays high for the round-trip time (38 ms past 4 m).",
   "tags": ["hc-sr04", "hcsr04", "ultrasonic", "sonar", "distance", "rangefinder", "sensor", "5v", "digital", "through-hole"],
@@ -34,11 +34,11 @@
       "low_resistance": { "value": 100.0, "unit": "ohm", "source": { "estimate": { "note": "Symmetric with high_resistance; 100 ohm CMOS MCU GPIO sink resistance." } } },
     },
     "input_threshold": {
-      "low": { "value": 0.8, "unit": "V", "source": { "estimate": { "note": "ElecFreaks p. 1 specifies a 10 us TTL pulse on TRIG; standard 5 V TTL VIL maximum is 0.8 V." } } },
-      "high": { "value": 2.0, "unit": "V", "source": { "estimate": { "note": "ElecFreaks p. 1 specifies a 10 us TTL pulse on TRIG; standard 5 V TTL VIH minimum is 2.0 V." } } },
+      "low": { "value": 0.8, "unit": "V", "source": { "estimate": { "note": "ElecFreaks p. 1 specifies a 10 us TTL pulse on TRIG; standard 5 V TTL VIL maximum is 0.8 V." } }, "typical": { "value": 1.4, "unit": "V", "source": { "estimate": { "note": "No sheet gives a switch point, so orbe takes the midpoint of the estimated low of 0.8 V and high of 2 V, rising and falling alike." } } } },
+      "high": { "value": 2.0, "unit": "V", "source": { "estimate": { "note": "ElecFreaks p. 1 specifies a 10 us TTL pulse on TRIG; standard 5 V TTL VIH minimum is 2.0 V." } }, "typical": { "value": 1.4, "unit": "V", "source": { "estimate": { "note": "No sheet gives a switch point, so orbe takes the midpoint of the estimated low of 0.8 V and high of 2 V, rising and falling alike." } } } },
     },
     "ratings": {
-      "supply_min": { "value": 4.5, "unit": "V", "source": { "datasheet": { "doc": "Cytron HC-SR04 User's Manual V1.0 (May 2013)", "at": "§4.0 Product Specification and Limitations, p. 6, Operating Voltage 4.50 V min", "basis": "min" } } },
+      "supply_min": { "value": 4.5, "unit": "V", "source": { "datasheet": { "doc": "Cytron HC-SR04 User's Manual V1.0 (May 2013)", "at": "§4.0 Product Specification and Limitations, p. 6, Operating Voltage 4.50 V min", "basis": "min" } }, "typical": { "value": 4.5, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } } },
       "supply_max": { "value": 5.5, "unit": "V", "source": { "datasheet": { "doc": "Cytron HC-SR04 User's Manual V1.0 (May 2013)", "at": "§4.0 Product Specification and Limitations, p. 6, Operating Voltage 5.5 V max", "basis": "max" } } },
     },
   },

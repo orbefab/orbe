@@ -25,6 +25,7 @@ Equal generations mean equal pages only between a state and a copy made before o
 | `supply_powered(levels)` | Initializes state, drives and draw from the watch `levels` when the supply gate switches from released to powered (and again in later settle rounds of that same instant if those watch levels move), so power-up outputs that depend on an input level (such as `OE`) reflect the settled instant with no propagation delay. Does nothing by default. |
 | `input(cx, at, levels)` | Its watches' levels from `at` on. |
 | `sample(cx, at, volts)` | The volts of its samples at a stop that asked for them. A device with `TRACKS_SUPPLY` is also sampled at every accepted step. |
+| `margin(volts)` | For a device with `TRACKS_SUPPLY` that holds a value read from its samples between landings: how far `volts`, its samples' volts on a solution, are from moving it. Above 0 while it holds, at or below 0 once a sample would take them. The run lands at the first picosecond of a step where it reaches 0, as at a watch's flip, and samples the device there. It reads the device as at its last landing. Infinite by default. |
 | `event(cx, at, event)` | An event it declares, with fields the engine has checked against the declaration. |
 | `shows()` | What this device shows, `SHOWS` by default. A device whose params size its screen returns that size, with the same variant and kind. The engine reads this and not the const. |
 | `view()` | What it shows now, the `View` that `shows()` declares. `View::Nothing` by default. |

@@ -58,6 +58,13 @@ struct WireNetlist {
     /// Optional: nets a part's design leaves open, which `net.floating` leaves out.
     #[serde(default)]
     open: Vec<String>,
+    /// Optional: farads the scene's wiring adds to each net the maker wires, for the edge
+    /// check only, which then judges only those nets.
+    #[serde(default)]
+    wiring: Option<BTreeMap<String, f64>>,
+    /// Optional: farads of each chip pin of a part, by part name, for the edge check only.
+    #[serde(default)]
+    pin_capacitance: BTreeMap<String, f64>,
 }
 
 #[derive(Deserialize)]
@@ -297,6 +304,29 @@ fn resolve(wire: WireNetlist, blobs: &Blobs) -> Result<Netlist, Vec<Diagnostic>>
             }),
         }
     }
+    let mut wiring = wire.wiring.as_ref().map(|_| vec![None; nets.len()]);
+    for (name, &farads) in wire.wiring.iter().flatten() {
+        let net = Ref::Net(
+            Name::new(name).unwrap_or_else(|_| Name::new("wiring").expect("a valid name")),
+        );
+        match net_ids.get(name) {
+            Some(&id) if farads.is_finite() && farads >= 0.0 => {
+                if let Some(wiring) = &mut wiring {
+                    wiring[id.index()] = Some(farads);
+                }
+            }
+            Some(_) => out.push(Diagnostic::NetlistValue {
+                part: net,
+                field: "wiring".into(),
+                value: farads,
+                rule: ValueRule::NonNegative,
+            }),
+            None => out.push(Diagnostic::NetlistUnknownNet {
+                pin: net,
+                net: name.clone(),
+            }),
+        }
+    }
     let world = crate::world::json::resolve_world(wire.world, &mut out);
     let shared = Shared {
         seed: wire.seed,
@@ -312,6 +342,42 @@ fn resolve(wire: WireNetlist, blobs: &Blobs) -> Result<Netlist, Vec<Diagnostic>>
         }
     }
 
+    // A part the reader already refused is missing from `parts`, so its capacitance is only
+    // unknown once every part has read.
+    let parts_read = out.is_empty();
+    let mut pin_capacitance = BTreeMap::new();
+    for (name, &farads) in &wire.pin_capacitance {
+        let name = match Name::new(name) {
+            Ok(name) => name,
+            Err(problem) => {
+                out.push(Diagnostic::NetlistName {
+                    path: "pin_capacitance".into(),
+                    name: name.clone(),
+                    problem,
+                });
+                continue;
+            }
+        };
+        let known = parts.iter().any(|part: &Part| part.name == name);
+        if !known && !parts_read {
+            continue;
+        }
+        if !known || !farads.is_finite() || farads < 0.0 {
+            out.push(Diagnostic::NetlistValue {
+                part: Ref::Part(name),
+                field: "pin_capacitance".into(),
+                value: farads,
+                rule: if known {
+                    ValueRule::NonNegative
+                } else {
+                    ValueRule::Unsupported
+                },
+            });
+            continue;
+        }
+        pin_capacitance.insert(name, farads);
+    }
+
     if !out.is_empty() {
         return Err(out);
     }
@@ -323,6 +389,8 @@ fn resolve(wire: WireNetlist, blobs: &Blobs) -> Result<Netlist, Vec<Diagnostic>>
         analysis: analysis.expect("an analysis without diagnostics resolved"),
         nets,
         open,
+        wiring,
+        pin_capacitance,
         parts,
         world,
         link: wire

@@ -224,7 +224,19 @@ A netlist with a `ws2812` adds `leds` after `displays`. It maps each chain's nam
 }
 ```
 
-`observations.json` holds what the run reached. A rejected netlist, an operating point that failed, and a transient that failed at t = 0 write `{}`. A transient that fails after t = 0 writes `end_ps`, `op`, `switches`, `logic`, `displays` and `leds` up to the time it reached, the same keys a run that reaches `stop_ps` writes.
+A transient ends with `near`, every held reading close to a part's limit, sorted by ref and then by limit. A reading is held while it stays within 0.5% of its size, or of its limit's scale when that is larger, for at least 1 ms, and near when its margin to the limit is within 10% of that scale, as [bars.md](bars.md#the-near-band) sets it. Only the safe side counts, since a reading past its limit warns instead. Each entry is the reading's closest held approach:
+
+| Key | Meaning |
+| --- | --- |
+| `code` | The warning the limit raises, such as `rating.supply_low` or `chip.input_level`. |
+| `limit` | `current`, `power`, `voltage_high`, an absolute maximum, `operating_high`, the top of an operating range such as a supply's recommended maximum, `voltage_low`, `supply_min`, `logic_high`, `logic_low`, `edge`, a line's edge against a quarter of its clock's shortest gap, or `i2c_rise`, an I2C line's rise against the I2C specification's limit for its mode. An edge entry is near when it passes but would fail with twice its wiring. |
+| `ref` | The pin, part or quantity, such as `#u1.pin.VCC`. |
+| `reading` and `value` | The held reading and the limit, in `unit`. A logic limit is the guaranteed `VIH` or `VIL` in volts. An edge's reading is its slowest edge's time and its value the limit, in seconds. |
+| `unit` | `A`, `W`, `V`, or `s` for an edge. |
+| `share` | The margin as a share of the scale: the limit, a supply minimum or maximum, the rail margin for a pin's window, or the part's supply for a logic threshold. |
+| `t_ps` | Where that hold began. |
+
+`observations.json` holds what the run reached. A rejected netlist, an operating point that failed, and a transient that failed at t = 0 write `{}`. A transient that fails after t = 0 writes `end_ps`, `op`, `switches`, `logic`, `displays`, `leds` and `near` up to the time it reached, the same keys a run that reaches `stop_ps` writes.
 
 ## traces
 
@@ -421,7 +433,7 @@ t_ps,part,phase,address,read,byte,ack
 
 `packages/engine/scripts/i2c_decode.py` decodes the bus from `logic.vcd` apart from the engine and checks it against this file, as [reference.md](reference.md#i2c) says.
 
-A netlist with a chip that can send records of its own adds `link.csv`. An SPI replay, a pulse replay and an ESP32-S3 can. A `ws2812` with `DOUT` relays the `Pulses` records it takes, and its rows, with `DOUT` as the pin, join the file when it is written. The file holds every record a chip sent, one row per record, as ASCII with `\n` line ends. `index.json` has no key for it, because its header names its columns. `packages/engine/tests/circuits/spi-replay` replays a display panel's start-up, and its file is:
+A netlist with a chip that can send records of its own adds `link.csv`. An SPI replay, a pulse replay, an ESP32-S3 and an ATmega328P whose SPI or I2C bus runs as records can. A `ws2812` with `DOUT` relays the `Pulses` records it takes, and its rows, with `DOUT` as the pin, join the file when it is written. The file holds every record a chip sent, one row per record, as ASCII with `\n` line ends. `index.json` has no key for it, because its header names its columns. `packages/engine/tests/circuits/spi-replay` replays a display panel's start-up, and its file is:
 
 ```text
 t_ps,start_ps,part,pin,kind,cs,phases,bytes,hash,lanes
@@ -435,9 +447,10 @@ t_ps,start_ps,part,pin,kind,cs,phases,bytes,hash,lanes
 ```
 
 - `t_ps` is the record's end and `start_ps` is its start, both in integer picoseconds. `part` is the sender's part name. `pin` names the link on the sender. It is `CS` for a replay's `spi` record. For an ESP32-S3 `spi` row it is the pin its SPI2 chip select is routed to, such as `GPIO12`, or `SPI2` when CS is routed to none of the part's pins. For an RMT `pulses` row it is the pad that carried the channel when the transmission started, such as `GPIO0`.
-- `kind` is `spi`, `pulses` or `duty`. At this version an `spi_replay` and an `esp32s3` write `spi` rows, a `pulses_replay` and an `esp32s3`'s RMT write `pulses` rows, and an `esp32s3` writes `duty` rows from its LEDC.
+- `kind` is `spi`, `pulses`, `duty` or `i2c`. At this version an `spi_replay`, an `esp32s3` and an `atmega328p` write `spi` rows, a `pulses_replay` and an `esp32s3`'s RMT write `pulses` rows, an `esp32s3` writes `duty` rows from its LEDC, and an `atmega328p`'s TWI and an `esp32s3`'s I2C0 and I2C1 write `i2c` rows. An `i2c` row's `pin` is the sender's `SCL` pin, such as `PC5` or `GPIO9`, or the port, `I2C0` or `I2C1`, when it is routed to none of the part's pins.
 - On a `spi` row, `cs` is `held` or `released`, the chip select at the record's end. `phases` lists each phase, space-separated, as `<bits>/<lanes>:<value>`, with the value in lowercase hex, one digit for each four bits or part of four. `bytes` is the data's length, `hash` is the first 8 bytes of the data's SHA-256, in lowercase hex, and `lanes` is how many lanes the data went on, 1, 2 or 4.
 - On a `pulses` row, `phases` is `idle=0` or `idle=1`. The payload is each pulse as one level byte and its time as a little-endian `u64` of picoseconds, and `bytes` and `hash` are its length and hash.
+- On an `i2c` row, `phases` lists the bus events, space-separated, as `S` a START, `W` and two lowercase hex digits a written byte, `R` the start of a read byte, `A` or `N` the master's ACK or NACK, and `P` a STOP. The row ends where a target acts on its last event. The targets' answer to that event follows it, `+` for an ACK or `-` for a NACK after a written byte, such as `W78+`, and the byte they put on `SDA` in two lowercase hex digits after `R`, such as `R5a`. `lanes` is the sender's `SDA` pin, such as `PC4` or `GPIO8`.
 - On a `duty` row, `phases` is `<duty>/<2^resolution>@<hz>`, or `released` when the pin stopped carrying the PWM, and `bytes`, `hash` and `lanes` are empty.
 - Every other cell is empty.
 - Rows are in the order records ended, then by sender part name, then in the order each sender sent them.
@@ -600,6 +613,12 @@ A **verdict** is what the run decides. A verdict that differs is a change, and t
 A **time** is when something happened. That is a signal's edge, a switch's edge, a row's `t_ps` and any other `_ps` column or field, and a diagnostic's `t_ps`. The report gives the most each one moved. A time that moves counts as a change, unless `--time-ps <ps>` allows that much.
 
 A **reading** is a number the run measures. That is each column of `analog.f64`, at every row and at its envelope's minimum and maximum between rows, `op` when the run has no trace, and each decimal or `_ps` value in a diagnostic's `data`. The report lists the readings that moved, worst first, with how far, where, and that as a share of the column's span over the base run. A column whose span is under a millionth of the widest span in its unit, such as the femtovolts an ideal rail wanders, takes that millionth as its span, as the engine's own model tests do. A `data` value's share is of its own size. A reading fails the comparison only when `--bar <share>` is given and it moves by more.
+
+A **near flip** is a reading that turns near or stops being near, by each `near` entry's `code`, `limit` and `ref` in `observations.json`. The report lists every flip on a `near` line. A flip is no verdict change, since a near reading is bench advice and the run stays clean. A run folder written before `near` reads as having none.
+
+A run can carry a bus as records where the other run solves its edges, as an I2C bus that runs as records does. When one run's `link.csv` holds a sender's `i2c` rows and the other run's has none for that sender, the tool decodes the other run's `logic.vcd` edges on the row's `pin` and `lanes` pins, SCL and SDA, into the rows a master's records give, the targets' answers included, each ACK or NACK as SDA reads at a written byte's ninth `SCL` rise and each byte the master reads. It compares those with the records op for op, as verdicts, and their `t_ps` as times. An ESP32-S3's record ends on its 480 MHz tick, and a pad change on its edges lands 1 ps after, so a compare of an S3 run's records against its edges passes `--time-ps 1`. It then takes the decoded transfers' edges, from each START to its STOP, out of every signal whose levels match SCL's or SDA's, so the pins on the bus compare as idle lines. A records line's analog readings still move, since its level is not a held reading.
+
+An ATmega328P's `spi` rows pair the same way. The tool reads `MOSI` (`PB3`) at each `SCK` (`PB5`) rise of the other run's edges inside each record's window, from its `start_ps` to its `t_ps`, most significant bit first, and compares each window's byte count and hash with the row's, as a verdict. It takes those edges out of `SCK`, `MOSI` and every pin with the same edges, and the edges of the `DIN` of each part whose `CLK` has `SCK`'s edges out of both runs, up to 25 ns after each window, since a MAX7219 chain passes each bit on through its `DOUT`. A `link.csv` with no row holds no record, as a missing one does, so a run whose chip could send records and sent none compares with a run that has no file.
 
 `manifest.json` and `netlist.json` are not compared. The report notes when the two runs read different netlists. Two runs of one netlist on one build report no change. `--limit <n>` sets how many times and readings each run lists, 5 by default, and `--warnings` lists each second run's warnings by kind, part and pin, with how many and when the first came.
 

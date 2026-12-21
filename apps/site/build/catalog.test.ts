@@ -69,8 +69,9 @@ describe("modelValues", () => {
         .map((value) => value.path);
       expect(listed, id).toEqual(estimates(file.model, "", []));
       for (const path of estimates(file, "", [])) {
-        // A joint's travel and a value of a part inside this one sit on no card.
-        expect(/^(model|joints|parts)\./.test(path), `${id} ${path}`).toBe(true);
+        // A joint's travel and a value of a part inside this one sit on no card. A breadboard's
+        // `holes.wiring` sits on its card after the model's values, as partCards lists it.
+        expect(/^(model|joints|parts)\./.test(path) || path === "holes.wiring", `${id} ${path}`).toBe(true);
       }
       found += listed.length;
     }
@@ -122,19 +123,38 @@ describe("partCards", () => {
     ]);
     expect(cards.chip).toEqual({ values: [], inner: [] });
   });
+
+  it("lists a breadboard's wiring allowance per strip after its model values", () => {
+    const board = '{ "holes": { "depth": 8, "wiring": { "value": 3.5e-12, "unit": "F", "source": "user" }, "strips": [] } }';
+    const records = [part("board", [], [], board)];
+    const catalog: Catalog = {
+      name: "test",
+      parts: records.map((record) => ({ record })),
+      blocks: [],
+      bytes: () => new TextEncoder().encode(board),
+      record: () => undefined,
+    };
+    expect(partCards(catalog).board?.values).toEqual([{ path: "holes.wiring", value: 3.5e-12, unit: "F", source: "user" }]);
+  });
 });
 
 describe("blockSpeeds", () => {
-  const floors = "# a comment\nfast 2.5\nslow 0.051\n\nedge 1.000\n";
+  const floors =
+    "# a comment\nruler 0.13.0 0.5\nfast 2.4 2.5\nslow 0.045 0.051\n\nedge 0.9 1.000\nnear 0.9 0.996\nunder 0.9 0.994\nfloor 0.9 1.01\n";
 
-  it("keeps the Blocks under real time with their floor", () => {
-    expect(blockSpeeds(floors, ["fast", "slow", "edge", "gone"])).toEqual({ slow: 0.051 });
+  it("keeps the Blocks under real time with their card speed, not their floor", () => {
+    expect(blockSpeeds(floors, ["fast", "slow", "edge", "near", "under", "floor", "gone", "ruler"])).toEqual({
+      slow: 0.051,
+      under: 0.994,
+    });
   });
 
-  it("fails on a line that is not a Block and its floor", () => {
+  it("fails on a line that is not a Block, its floor and its card speed", () => {
     expect(() => blockSpeeds("slow\n", ["slow"])).toThrow("bad speed floor line: slow");
-    expect(() => blockSpeeds("slow fast\n", ["slow"])).toThrow("bad speed floor line");
-    expect(() => blockSpeeds("slow 0.5 0.6\n", ["slow"])).toThrow("bad speed floor line");
+    expect(() => blockSpeeds("slow 0.5\n", ["slow"])).toThrow("bad speed floor line: slow 0.5");
+    expect(() => blockSpeeds("slow fast 0.5\n", ["slow"])).toThrow("bad speed floor line");
+    expect(() => blockSpeeds("slow 0.5 fast\n", ["slow"])).toThrow("bad speed floor line");
+    expect(() => blockSpeeds("slow 0.5 0.6 0.7\n", ["slow"])).toThrow("bad speed floor line");
   });
 
   it("reads the repo's floors, which name every Block under real time", () => {

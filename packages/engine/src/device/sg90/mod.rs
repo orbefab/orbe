@@ -14,7 +14,7 @@ use crate::netlist::json::threshold::{WireThreshold, resolve_threshold};
 use crate::netlist::json::{PinMap, WireValue, resolve_limit, resolve_pins};
 use crate::netlist::{NetId, PartId, Threshold, Value};
 use crate::ratings::{PinRatings, SupplyMin};
-use crate::watch::{Signal, Watch};
+use crate::watch::{Guaranteed, Signal, Watch};
 
 const VCC: usize = 0;
 const GND: usize = 1;
@@ -41,9 +41,12 @@ pub(crate) fn chip(part: PartId, dev: &Sg90) -> Chip {
         part: Some(part),
         outputs: Vec::new(),
         watches: vec![Watch {
-            rise: against(dev.input_threshold.high.si.get()),
-            fall: against(dev.input_threshold.low.si.get()),
+            rise: against(dev.input_threshold.rise()),
+            fall: against(dev.input_threshold.fall()),
             gate: None,
+            guaranteed: Guaranteed::of(&dev.input_threshold, pins[SIGNAL], |low, high| {
+                (against(high), against(low))
+            }),
         }],
         signals: vec![(Sg90::PINS[SIGNAL], 0)],
         samples: vec![Signal {
@@ -57,6 +60,7 @@ pub(crate) fn chip(part: PartId, dev: &Sg90) -> Chip {
         draw: Some((pins[VCC], pins[GND])),
         takes: Takes {
             spi: None,
+            i2c: None,
             duty: None,
             duty_pin: None,
             pulses: Some(pins[SIGNAL]),
@@ -64,9 +68,12 @@ pub(crate) fn chip(part: PartId, dev: &Sg90) -> Chip {
             levels: Some(InputLevels {
                 vcc: pins[VCC],
                 gnd: pins[GND],
-                low: dev.input_threshold.low.si.get(),
-                high: dev.input_threshold.high.si.get(),
-                rail_margin: None,
+                low: dev.input_threshold.fall(),
+                high: dev.input_threshold.rise(),
+                band: dev.input_threshold.guaranteed(),
+                volts: false,
+                below: None,
+                above: None,
                 // The model samples its supply at every landing, before it takes the landing's
                 // pulses, and follows none under its floor.
                 floor: Floor::Volts(model::FLOOR_V),
@@ -74,6 +81,17 @@ pub(crate) fn chip(part: PartId, dev: &Sg90) -> Chip {
         },
         core: Core::Device(Box::new(Native::new(device, Pulse::new(), 0))),
     }
+}
+
+/// Each logic input the band check reads: the pins the chip reads against `input_threshold`.
+pub(crate) fn input_bands(dev: &Sg90) -> Vec<crate::inputs::Band> {
+    crate::inputs::Band::of(
+        [SIGNAL].map(|pin| (Sg90::PINS[pin], dev.pins[pin])),
+        dev.pins[VCC],
+        dev.pins[GND],
+        &dev.input_threshold,
+        false,
+    )
 }
 
 /// The part's minimum operating supply voltage on `VCC` over `GND`, `None` when unrated.

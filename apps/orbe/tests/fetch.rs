@@ -1932,6 +1932,134 @@ fn run_within(
     )
 }
 
+/// The processor time `orbe part` gets in
+/// [`a_record_of_many_dependencies_is_read_in_time_or_refused_at_once`] to read the record of
+/// 1000 dependencies. A debug build uses about 8 seconds of it on an idle machine and about 18
+/// with every core busy, and about 40 when it checks the index once per dependency again.
+#[cfg(target_os = "linux")]
+const READ_CPU_SECONDS: u64 = 30;
+
+/// The processor time a command gets there to refuse the record of 1001 dependencies. Reading
+/// and checking the index takes about 3 seconds of it on an idle machine and 7 to 10 with every
+/// core busy.
+#[cfg(target_os = "linux")]
+const REFUSE_CPU_SECONDS: u64 = 15;
+
+/// The wall time [`run_on_cpu`] gives a command. One that runs this long without using up its
+/// processor time is blocked, as on a lock no thread releases, and is killed so the test ends.
+#[cfg(target_os = "linux")]
+const WALL_SECONDS: u64 = 600;
+
+/// What one command did under [`run_on_cpu`].
+#[cfg(target_os = "linux")]
+struct CpuRun {
+    /// The exit code, `None` when a signal ended it.
+    code: Option<i32>,
+    stdout: String,
+    /// What the command wrote, and what ended it when it was killed.
+    stderr: String,
+    /// How many times every thread of it was found asleep.
+    asleep: u32,
+    /// How many times it was looked at.
+    looks: u32,
+}
+
+/// Runs orbe against `reg` in `dir` with a cache of its own, as [`run_within`] does, but
+/// bounds the processor time it uses rather than the wall time. The limit counts every thread
+/// the command starts, and the kernel kills the command past `cpu_seconds`. Load stretches
+/// processor time far less than wall time, about twice on a machine whose every core is busy.
+/// Every 20 ms the command is looked at in `/proc`, to count how often it sleeps, and it is
+/// killed past [`WALL_SECONDS`] of wall time.
+#[cfg(target_os = "linux")]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the wall limit stops a command that is blocked"
+)]
+fn run_on_cpu(dir: &Path, args: &[&str], reg: &Path, cpu_seconds: u64) -> CpuRun {
+    use rustix::process::{Pid, Resource, Rlimit, prlimit};
+    use std::os::unix::process::ExitStatusExt;
+    let command = format!("orbe {}", args.join(" "));
+    let cache = tempfile::tempdir().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_orbe"))
+        .args(args)
+        .current_dir(dir)
+        .env("ORBE_REGISTRY", file_template(reg))
+        .env("XDG_CACHE_HOME", cache.path())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The hard limit is the soft one, so the kernel kills the command outright at the limit.
+    let limit = Rlimit {
+        current: Some(cpu_seconds),
+        maximum: Some(cpu_seconds),
+    };
+    let pid = Pid::from_child(&child);
+    prlimit(Some(pid), Resource::Cpu, limit)
+        .inspect_err(|_| {
+            child.kill().unwrap();
+            child.wait().unwrap();
+        })
+        .expect("set RLIMIT_CPU on orbe, which a lower hard limit this test inherits refuses");
+    let started = std::time::Instant::now();
+    let (mut asleep, mut looks, mut blocked) = (0, 0, false);
+    while child.try_wait().unwrap().is_none() {
+        if started.elapsed() > Duration::from_secs(WALL_SECONDS) {
+            child.kill().unwrap();
+            blocked = true;
+            break;
+        }
+        looks += 1;
+        if all_asleep(pid.as_raw_nonzero().get()) {
+            asleep += 1;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let output = child.wait_with_output().unwrap();
+    let mut stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    if blocked {
+        stderr.push_str(&format!(
+            "\n`{command}` ran {WALL_SECONDS} s of wall time without using up its processor time, so it was blocked and was killed"
+        ));
+    } else if output.status.signal() == Some(9) {
+        stderr.push_str(&format!(
+            "\n`{command}` ran past {cpu_seconds} s of processor time"
+        ));
+    }
+    CpuRun {
+        code: output.status.code(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr,
+        asleep,
+        looks,
+    }
+}
+
+/// Whether every thread of the process `pid` is asleep, from the state `/proc` gives each. A
+/// thread that waits for a core is running, so a busy machine does not make a process asleep.
+#[cfg(target_os = "linux")]
+fn all_asleep(pid: i32) -> bool {
+    let Ok(tasks) = fs::read_dir(format!("/proc/{pid}/task")) else {
+        return false;
+    };
+    let mut any = false;
+    for task in tasks.flatten() {
+        // A thread that ended since the listing has no state left to read.
+        let Ok(stat) = fs::read_to_string(task.path().join("stat")) else {
+            continue;
+        };
+        // The state follows the thread's name, which ends at the last `)`.
+        let state = stat
+            .rsplit_once(')')
+            .and_then(|(_, rest)| rest.trim_start().chars().next());
+        if state != Some('S') {
+            return false;
+        }
+        any = true;
+    }
+    any
+}
+
 /// Publishes the part `id` at 0.1.0 with `text` as its only file, depending on `deps` at
 /// 0.1.0. The record states no params, ratings or notes, so `orbe part` prints the ones it
 /// reads from the parts this one uses.
@@ -3009,13 +3137,16 @@ fn a_shipped_part_or_block_scene_that_names_another_registry_is_not_written() {
 /// A record that names thousands of dependencies made `orbe part` check the whole index once
 /// per dependency, so time grew with the square of the registry. The index is checked once a
 /// command, a row is found by its id, and a record that names more than 1000 dependencies is
-/// refused before any of them is looked at.
-#[expect(clippy::disallowed_methods, reason = "the clock is the measurement")]
+/// refused before any of them is looked at. Each command gets a budget of processor time
+/// rather than of wall time, so a runner busy with other tests does not fail it, and work that
+/// grows with the square still does.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_record_of_many_dependencies_is_read_in_time_or_refused_at_once() {
     let (_tmp, reg) = cloned_registry();
     publish_part(&reg, "tiny", &part_text("tiny"), &[]);
-    let record = reg.join("tiny@0.1.0.json");
+    let tiny: Value =
+        serde_json::from_slice(&fs::read(reg.join("tiny@0.1.0.json")).unwrap()).unwrap();
     edit_index(&reg, |index| {
         let items = index["items"].as_array_mut().unwrap();
         let row = items
@@ -3023,18 +3154,29 @@ fn a_record_of_many_dependencies_is_read_in_time_or_refused_at_once() {
             .find(|row| row["name"] == "tiny")
             .unwrap()
             .clone();
-        // 1000 parts whose rows all point at tiny's bytes, and 9000 rows nothing fetches.
+        // 1000 parts that each read, 1001 rows whose records are not there, and rows nothing
+        // fetches, 10000 in all.
         for i in 0..10_000 {
-            let name = if i < 1000 {
-                format!("d{i}")
-            } else {
-                format!("f{i}")
+            let name = match i {
+                0..1000 => format!("d{i}"),
+                1000..2001 => format!("gone{i}"),
+                _ => format!("f{i}"),
             };
             let url = format!("{name}@0.1.0.json");
-            if i < 1000 {
-                fs::hard_link(&record, reg.join(&url)).unwrap();
-            }
             let mut row = row.clone();
+            if i < 1000 {
+                // Each names itself in its part.jsonc, as a folder must.
+                let mut record = tiny.clone();
+                record["name"] = json!(name);
+                let text = part_text(&name);
+                put_file(&reg, &mut record, "part.jsonc", text.as_bytes());
+                let folder = BTreeMap::from([("part.jsonc".to_string(), text.into_bytes())]);
+                record["hash"] = json!(folder_hash(&folder));
+                let body = serde_json::to_vec(&record).unwrap();
+                fs::write(reg.join(&url), &body).unwrap();
+                row["sha256"] = json!(sha256_hex(&body));
+                row["bytes"] = json!(body.len());
+            }
             row["name"] = json!(name);
             row["version"] = json!("0.1.0");
             row["url"] = json!(url);
@@ -3045,40 +3187,42 @@ fn a_record_of_many_dependencies_is_read_in_time_or_refused_at_once() {
     let deps: Vec<&str> = deps.iter().map(String::as_str).collect();
     publish_part(&reg, "wide", &part_text("wide"), &deps);
     let project = tempfile::tempdir().unwrap();
-    let started = std::time::Instant::now();
-    let (code, stdout, stderr) = run_within(
-        project.path(),
-        &["part", "wide"],
-        &reg,
-        Duration::from_secs(120),
-    );
-    assert!(code.is_some(), "{stdout}{stderr}");
-    assert!(
-        started.elapsed() < Duration::from_secs(30),
-        "{:?}",
-        started.elapsed()
-    );
+    let run = run_on_cpu(project.path(), &["part", "wide"], &reg, READ_CPU_SECONDS);
+    assert_eq!(run.code, Some(0), "{}{}", run.stdout, run.stderr);
 
-    let mut deps = deps;
-    deps.push("d1000");
+    // Fetching any of these fails with another message, however fast or slow it is, so the
+    // message shows the count came before any fetch. The processor budget bounds the work
+    // done without a fetch, and a command asleep most of the time waits on something it
+    // should not.
+    let deps: Vec<String> = (1000..2001).map(|i| format!("gone{i}")).collect();
+    let deps: Vec<&str> = deps.iter().map(String::as_str).collect();
     publish_part(&reg, "wider", &part_text("wider"), &deps);
     for command in ["part", "add"] {
-        let (code, stdout, stderr) = run_within(
+        let run = run_on_cpu(
             project.path(),
             &[command, "wider"],
             &reg,
-            Duration::from_secs(60),
+            REFUSE_CPU_SECONDS,
         );
-        assert_eq!(code, Some(1), "{command}: {stdout}{stderr}");
+        assert_eq!(run.code, Some(1), "{command}: {}{}", run.stdout, run.stderr);
         assert!(
-            stderr.contains("names 1001 dependencies, and a record names at most 1000"),
-            "{command}: {stderr}"
+            run.stderr
+                .contains("names 1001 dependencies, and a record names at most 1000"),
+            "{command}: {}",
+            run.stderr
+        );
+        assert!(
+            run.asleep * 2 <= run.looks,
+            "`orbe {command} wider` was asleep {} of the {} times it was looked at",
+            run.asleep,
+            run.looks
         );
         assert!(is_empty(project.path()), "{command}");
     }
 }
 
 /// A part file for `id` that places nothing.
+#[cfg(target_os = "linux")]
 fn part_text(id: &str) -> String {
     format!(
         "{{ \"format\": 11, \"part\": \"{id}\", \"version\": \"0.1.0\", \"title\": \"{id}\", \"license\": \"MIT\", \"pins\": {{ \"a\": [1] }} }}\n"

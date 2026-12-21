@@ -265,6 +265,7 @@ impl From<Card> for Item {
             params,
             values: _,
             ratings,
+            margin: _,
             not_simulated,
             docs,
             files,

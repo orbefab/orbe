@@ -52,6 +52,22 @@
     {
       "what": "temperature sensor",
       "why": "A real chip's sensor reads its own die, warmer than the room, and the simulated one reads the scene's world temperature, 25 C when the scene sets none."
+    },
+    {
+      "pins": [
+        "PC4",
+        "PC5"
+      ],
+      "what": "TWI edges",
+      "why": "On a bus of only pull-ups and I2C parts each byte runs as one record; a clock past about 1.6 MHz or a pin-change interrupt on PC4 or PC5 stops the run."
+    },
+    {
+      "pins": [
+        "PC4",
+        "PC5"
+      ],
+      "what": "TWI pin reads",
+      "why": "While the bus runs as records, a sketch or interrupt that reads PC4 or PC5 during a transfer sees the line idle high, where the real pins move with each bit."
     }
   ],
   "params": [
@@ -290,6 +306,12 @@
     },
     {
       "name": "supply_min",
+      "typical": {
+        "estimate": true,
+        "name": "typical",
+        "unit": "V",
+        "value": 1.8
+      },
       "unit": "V",
       "value": 1.8
     }
@@ -302,6 +324,11 @@
   "title": "ATmega328P, PDIP-28",
   "uses": {},
   "values": [
+    {
+      "name": "pin_capacitance",
+      "unit": "F",
+      "value": 1e-11
+    },
     {
       "name": "clock_hz",
       "unit": "Hz",
@@ -373,5 +400,5 @@
       "value": 0.002
     }
   ],
-  "version": "0.2.6"
+  "version": "0.2.7"
 }

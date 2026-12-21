@@ -9,6 +9,7 @@
 
 pub(crate) mod atmega328p;
 pub(crate) mod esp32s3;
+pub(crate) mod i2c_records;
 mod report;
 
 use std::sync::Arc;
@@ -22,7 +23,7 @@ use crate::link::{Record, RecordKind, SpiNets, SpiPinNames};
 use crate::mna::Node;
 use crate::netlist::{NetId, PartId, Threshold};
 use crate::output_stage::OutputStage;
-use crate::watch::{Signal, Watch};
+use crate::watch::{Guaranteed, Signal, Watch};
 
 pub use atmega328p::{Atmega328p, Atmega328pRatings, Bootloader, Firmware, Fuses, Start};
 pub use esp32s3::{Esp32s3, Esp32s3Firmware};
@@ -50,6 +51,37 @@ pub(crate) struct Host<M> {
     /// Each change of its load that ended less than `ramp` before the latest one, oldest
     /// first. Empty while it steps.
     changes: Vec<LoadChange>,
+    /// What its supply draws for the lines it holds as records, as [`Host::settle_held`] set
+    /// it. `None` on a chip that draws for no held line.
+    held: Option<Held>,
+    /// A spare copy of the chip, which [`Host::settle_held`] runs ahead, kept so each look reuses
+    /// its buffers. It holds nothing of the run, so a copy of the host does not copy it.
+    peek: Option<Box<M>>,
+}
+
+/// What a chip's supply draws for the lines it holds as records, from the commit at the stop
+/// where [`Host::settle_held`] last set it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Held {
+    /// The share of each held line its supply draws for.
+    pub(crate) shares: [f64; 2],
+    /// The time the share was found up to: the stop the copy found, the end of its look, or the
+    /// commit itself while the chip idles. The draw holds up to the chip's first stop at or
+    /// after it.
+    pub(crate) end: Time,
+    /// The time of the chip's last stop.
+    pub(crate) stopped: Time,
+}
+
+impl Held {
+    /// Nothing drawn, up to its first stop.
+    pub(crate) fn idle() -> Self {
+        Self {
+            shares: [0.0; 2],
+            end: Time::ZERO,
+            stopped: Time::ZERO,
+        }
+    }
 }
 
 /// A change of the load a chip reports, at the stop where it took effect.
@@ -72,6 +104,8 @@ impl<M: Clone> Clone for Host<M> {
             ramp: self.ramp,
             load: self.load,
             changes: self.changes.clone(),
+            held: self.held,
+            peek: None,
         }
     }
 
@@ -89,6 +123,7 @@ impl<M: Clone> Clone for Host<M> {
         self.ramp = source.ramp;
         self.load = source.load;
         self.changes.clone_from(&source.changes);
+        self.held = source.held;
     }
 }
 
@@ -108,8 +143,10 @@ impl<M: orbe_mcu::Mcu> Host<M> {
                 ramp,
                 load,
                 changes,
+                held,
+                peek: _,
             } = host;
-            orbe_mcu::digest(&(nets, pins, records, made, aired, ramp, load, changes))
+            orbe_mcu::digest(&(nets, pins, records, made, aired, ramp, load, changes, held))
         };
         self.mcu.same_run(&other.mcu) && rest(self) == rest(other)
     }
@@ -141,7 +178,69 @@ impl<M: orbe_mcu::Mcu> Host<M> {
         if self.ramp > 0 {
             self.note_load(stop.at);
         }
+        if let Some(held) = &mut self.held {
+            held.stopped = stop.at;
+        }
         Some(stop)
+    }
+
+    /// At a commit at `at`, where it reached, lets the chip drop the shares it kept for times
+    /// before `at`. At the chip's first stop at or after the end of the stretch set last, it sets
+    /// `held` to the mean share of each held line from `at` to the stop a copy run on to `until`
+    /// finds, or to `until`. A commit anywhere else keeps the draw, so where a run is split never
+    /// moves it. A stretch with no byte before a stop joins the stretch after it, up to the next
+    /// stop, when it is at most four times as long, as the gap between two bursts of one frame
+    /// is, so the supply does not step from nothing at each burst. A copy that finds no stop and
+    /// no byte by `until` leaves the chip idle, drawing nothing up to its next stop, so the copy
+    /// never runs through a sketch's wait between frames. While its lines run as no records, as
+    /// with `SPE` clear, it draws nothing held and looks no further, up to its next stop. So a
+    /// first burst after they start to run, with no stop between, draws nothing until then.
+    fn settle_held(&mut self, at: Time, until: Time) {
+        let Some(held) = self.held else {
+            return;
+        };
+        self.mcu.forget_held_shares(at);
+        let stopped = held.stopped;
+        if at < held.end || at != stopped {
+            return;
+        }
+        let settled = |shares, end| {
+            Some(Held {
+                shares,
+                end,
+                stopped,
+            })
+        };
+        if !self.mcu.runs_held() && self.mcu.held_shares(at, at) == [0.0; 2] {
+            self.held = settled([0.0; 2], at);
+            return;
+        }
+        let mcu = &self.mcu;
+        let peek = self.peek.get_or_insert_with(|| Box::new(mcu.clone()));
+        M::clone_from(peek, mcu);
+        let stop = peek.run_until(until);
+        let first = stop.map_or(until, |stop| stop.at);
+        let mut shares = peek.held_shares(at, first);
+        if stop.is_none() && shares == [0.0; 2] {
+            self.held = settled(shares, at);
+            return;
+        }
+        let mut end = first;
+        // A stretch with no byte looks one stop further, so a bus whose bytes go on their edges
+        // looks no further than the next edge but one. A copy stopped for a sample waits for its
+        // volts, so it looks no further.
+        if shares == [0.0; 2]
+            && let Some(Stop { sample: false, .. }) = stop
+        {
+            let next = peek.run_until(until).map_or(until, |stop| stop.at);
+            let joined = peek.held_shares(at, next);
+            if joined != [0.0; 2]
+                && first.as_ps() - at.as_ps() <= (next.as_ps() - first.as_ps()) * 4
+            {
+                (shares, end) = (joined, next);
+            }
+        }
+        self.held = settled(shares, end);
     }
 
     /// Keeps a change of its load at `at`, a stop, and drops each change whose ramp ended by
@@ -217,6 +316,13 @@ fn record(nets: &[NetId], output_pins: &[&'static str], sent: Sent, seq: u64) ->
             SentKind::Duty { duty, output } => RecordKind::Duty {
                 duty,
                 net: nets[output],
+            },
+            SentKind::I2c { i2c, scl, sda } => RecordKind::I2c {
+                i2c,
+                scl: nets[scl],
+                sda: nets[sda],
+                sda_pin: output_pins[sda],
+                answer: None,
             },
         },
     }
@@ -303,9 +409,10 @@ impl Pads<'_> {
             offset: self.off,
         };
         Watch {
-            rise: against(threshold.high.si.get()),
-            fall: against(threshold.low.si.get()),
+            rise: against(threshold.rise()),
+            fall: against(threshold.fall()),
             gate: Some(powered),
+            guaranteed: Guaranteed::of(threshold, net, |low, high| (against(high), against(low))),
         }
     }
 }
@@ -337,6 +444,8 @@ where
         ramp: 0,
         load,
         changes: Vec::new(),
+        held: None,
+        peek: None,
     };
     Chip {
         part: Some(part),
@@ -449,6 +558,15 @@ impl Mcu {
     #[inline]
     pub(crate) fn load(&self) -> u8 {
         each!(self, host => host.mcu.load())
+    }
+
+    #[inline]
+    pub(crate) fn held_level(&self) -> [f64; 2] {
+        each!(self, host => host.held.map_or([0.0; 2], |held| held.shares))
+    }
+
+    pub(crate) fn settle_held(&mut self, at: Time, until: Time) {
+        each!(self, host => host.settle_held(at, until))
     }
 
     /// Ramps its supply's conductance over `ps` picoseconds at each change of its load from

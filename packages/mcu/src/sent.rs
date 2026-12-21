@@ -17,9 +17,89 @@ pub struct Sent {
 /// again.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SentKind {
-    Spi { spi: Spi, pins: SpiPins },
-    Pulses { pulses: Pulses, output: usize },
-    Duty { duty: Option<Duty>, output: usize },
+    Spi {
+        spi: Spi,
+        pins: SpiPins,
+    },
+    Pulses {
+        pulses: Pulses,
+        output: usize,
+    },
+    Duty {
+        duty: Option<Duty>,
+        output: usize,
+    },
+    /// An I2C master's bus events on its SCL and SDA outputs, up to the point where its targets
+    /// act on the last one.
+    I2c {
+        i2c: I2cSent,
+        scl: usize,
+        sda: usize,
+    },
+}
+
+/// What an I2C master put on the bus in one record, as byte-level events. The record ends at
+/// the instant a pin-level target would act on its last event. `edges` are the level changes a
+/// pin-level bus would have put on SCL and SDA since the record before, in time order, which no
+/// pad makes, so the engine can judge the lines' edges as it judges a bus on its edges.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct I2cSent {
+    pub ops: Vec<I2cOp>,
+    pub edges: Vec<I2cEdge>,
+}
+
+/// A level change of a bus line that runs as records: SCL or SDA, as this master and the
+/// targets' answers would pull it, at the time a pin-level bus would move it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct I2cEdge {
+    pub at: Time,
+    /// SCL, rather than SDA.
+    pub scl: bool,
+    /// The line rose, rather than fell.
+    pub high: bool,
+}
+
+impl I2cSent {
+    /// Whether the master reads an answer at the record's end, the ACK of a byte it wrote or a
+    /// byte it reads. The answer is one byte, whose bits read 1 where no target drives SDA low.
+    pub fn reads(&self) -> bool {
+        matches!(self.ops.last(), Some(I2cOp::Write(_) | I2cOp::Read))
+    }
+}
+
+/// One I2C bus event, as a pin-level target sees it. `Start` is a START or a repeated START, and
+/// it ends at the next event. `Write` ends at the byte's eighth SCL rise, where a target takes
+/// the byte, and its answer is the ACK in bit 0, low for an ACK. `Read` ends at the SCL fall
+/// that starts a byte the master reads, where a target puts its first bit on SDA, and its answer
+/// is the byte. `MasterAck` ends at the SCL rise of the master's ACK after a byte it read, `true`
+/// for an ACK that asks for another byte. `Stop` ends at SDA's rise.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum I2cOp {
+    Start,
+    Write(u8),
+    Read,
+    MasterAck(bool),
+    Stop,
+}
+
+/// What an I2C bus that runs as records holds each transfer to, and when a target's SDA change
+/// lands. A pin-level target moves SDA [`I2cHold::target_hold_ps`] after each SCL fall, so a
+/// transfer whose SCL low is not longer than that breaks the target's hold on its edges, which
+/// records do not show. Such a transfer has no model on a bus whose mode is fixed for the run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct I2cHold {
+    /// Picoseconds, the shortest SCL low a transfer may have.
+    pub min_low_ps: u64,
+    /// Picoseconds after an SCL fall that a target's SDA change lands, as a pin-level target
+    /// drives it.
+    pub target_hold_ps: u64,
+}
+
+impl I2cHold {
+    /// Whether a transfer whose SCL low is `low_ps` runs as records.
+    pub fn allows(&self, low_ps: u64) -> bool {
+        low_ps >= self.min_low_ps
+    }
 }
 
 /// The outputs of an SPI host's CS, SCLK and data pins. `None` for a signal on a pad that is

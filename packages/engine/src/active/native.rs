@@ -85,6 +85,10 @@ pub(crate) trait Hosted: Send + fmt::Debug {
     fn tracks_supply(&self) -> bool {
         false
     }
+    /// [`orbe_model::Device::margin`].
+    fn margin(&self, _volts: &[f64]) -> f64 {
+        f64::INFINITY
+    }
     /// [`orbe_model::Device::angle_at`].
     fn angle_at(&self, _at: Time) -> Option<i32> {
         None
@@ -102,6 +106,10 @@ pub(crate) trait Hosted: Send + fmt::Debug {
     /// The first record its port dropped because a lane sat on another net than its pin, and
     /// that record's sender, an index in the run's senders.
     fn miswired(&self) -> Option<(Time, u16)>;
+    /// The I2C bus its port hosts, when the device is an I2C target.
+    fn i2c_bus(&self) -> Option<super::i2c::Bus> {
+        None
+    }
     fn boxed(&self) -> Box<dyn Hosted>;
     /// Becomes a copy of `source`, a core of the same device.
     fn copy_from(&mut self, source: &dyn Hosted);
@@ -465,6 +473,10 @@ pub(crate) trait Port<D>: Clone + Send + 'static {
     fn miswired(&self) -> Option<(Time, u16)> {
         None
     }
+    /// The I2C bus it hosts, when it is an I2C target's engine.
+    fn i2c_bus(&self) -> Option<super::i2c::Bus> {
+        None
+    }
 }
 
 /// Two host engines on one device, such as an SPI bus and a PWM pin. The first one's pins come
@@ -551,6 +563,10 @@ impl<D, A: Port<D>, B: Port<D>> Port<D> for (A, B) {
 
     fn miswired(&self) -> Option<(Time, u16)> {
         self.0.miswired().or(self.1.miswired())
+    }
+
+    fn i2c_bus(&self) -> Option<super::i2c::Bus> {
+        self.0.i2c_bus().or(self.1.i2c_bus())
     }
 }
 
@@ -794,6 +810,10 @@ impl<D: Device, P: Port<D>> Hosted for Native<D, P> {
         D::TRACKS_SUPPLY
     }
 
+    fn margin(&self, volts: &[f64]) -> f64 {
+        self.dev.device.margin(volts)
+    }
+
     fn angle_at(&self, at: Time) -> Option<i32> {
         self.dev.device.angle_at(at)
     }
@@ -824,6 +844,10 @@ impl<D: Device, P: Port<D>> Hosted for Native<D, P> {
 
     fn miswired(&self) -> Option<(Time, u16)> {
         self.port.miswired()
+    }
+
+    fn i2c_bus(&self) -> Option<super::i2c::Bus> {
+        self.port.i2c_bus()
     }
 
     fn boxed(&self) -> Box<dyn Hosted> {

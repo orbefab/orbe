@@ -16,9 +16,22 @@
 //! to power-up state, blanks the matrix and draws nothing. Between 2.0 V and the 4.0 V operating
 //! minimum (Electrical Characteristics p. 2), the chip keeps its registers and keeps working.
 //!
+//! Chained parts, each one's `DOUT` on the next one's `DIN`, share `CLK` and `LOAD`, so the chain
+//! is one shift register 16 bits a part long (No-Op Register, p. 10). A part `chain` places
+//! behind the head keeps the 16 bits of every part between it and the head, from a watch on the
+//! head's `DIN`, so it can take a host's SPI record, the bytes the head's `DIN` carries, as its
+//! own clocks would have shifted them: [`Max7219::take_bits`].
+//!
 //! Peak segment current `ISEG` is set by the external resistor `RSET` between `V+` and `ISET`
 //! per Table 11 (p. 11) and `VLED`, scaled by `(V+ - V_ISET) / (5.0 - V_ISET)` when `V+` differs
-//! from 5 V. Average current per lit dot is `ISEG * duty / scan_digits`, where `duty` is Table 7
+//! from 5 V, since the segment current is about 100 times the current into `ISET` (Intensity
+//! Control p. 8, Selecting RSET p. 10). The sheet's `ISEG` follows `V+` and `RSET` with no step.
+//! While the matrix is lit, the part takes `ISEG` from `V+` and `V(ISET)` at the instant each
+//! `LOAD` rise latches a word, and holds it until the next latch, or until the value they give
+//! moves more than [`ISEG_HOLD`] from it, where it takes that value. The engine lands at each of
+//! those instants, a latch at its watch's flip and a move at [`Device::margin`]'s crossing, and
+//! the part reads its samples from that landing's solution, so `ISEG` does not hang on where else
+//! the run lands. While the matrix is dark it follows every sample. Average current per lit dot is `ISEG * duty / scan_digits`, where `duty` is Table 7
 //! `(2 * intensity + 1) / 32` and `scan_digits` is Table 8 `scan_limit + 1` (or `31/32` and `8`
 //! during display test, Table 10).
 
@@ -38,7 +51,14 @@ pub const WATCH_DIN: usize = 0;
 pub const WATCH_CLK: usize = 1;
 pub const WATCH_LOAD: usize = 2;
 pub const WATCH_SUPPLY: usize = 3;
+/// A chained part's watch on the head's `DIN`, the line its host clocks the chain's bits in on.
+/// The head has none.
+pub const WATCH_HEAD: usize = 4;
+/// `DIN`, `CLK` and `LOAD`, whose edges it acts on.
 const LOGIC: usize = 3;
+
+/// The most parts a chain may hold, the head among them, so the chain's bits fit a `u128`.
+pub const MAX_CHAIN: u8 = 8;
 
 /// Output order: push-pull `DOUT`, then `ISET` current-sense clamp.
 pub const OUTPUTS: usize = 2;
@@ -57,11 +77,6 @@ pub const RETENTION_VCC_V: f64 = 2.0;
 /// sheet gives no power-on reset level or hysteresis, so the 0.2 V band is a guess.
 pub const RELEASE_VCC_V: f64 = 1.8;
 
-/// How long a logic input must sit between `VIL` and `VIH` while powered before warning
-/// `chip.input_level`: 500 ns is well past normal CMOS and BSS138 level-shifter
-/// edge transitions while catching 3.3 V logic pulses and held indeterminate inputs.
-pub const INDETERMINATE_HOLD_PS: u64 = 500_000;
-
 /// Electrical Characteristics p. 3: Data-Out Propagation Delay `tDO`, 25 ns max (`CL = 50 pF`).
 pub const T_DO_PS: u64 = 25_000;
 
@@ -71,6 +86,16 @@ pub const ISET_DROP_V: f64 = 1.188;
 /// Small series resistance on the `ISET` clamp so `I_ISET = (V_ISET - ISET_DROP_V) / ISET_RES_OHM`
 /// recovers external `RSET = (V_VCC - V_ISET) / I_ISET` exactly from node voltages.
 pub const ISET_RESISTANCE_OHM: f64 = 100.0;
+
+/// How far, as a fraction of the held value, the `ISEG` that `V+` and `V(ISET)` give may move from
+/// the one a lit part holds before the part takes it. The sheet gives no step (pp. 8 and 10), so
+/// this keeps a lit part's `ISEG`, and the draw it sets, within 0.5% of the sheet's between writes,
+/// half the 1% bar, while a rail that ripples less than that between writes moves it only at
+/// writes.
+pub const ISEG_HOLD: f64 = 0.005;
+/// Ampere. The least move that takes a new `ISEG`, so a lit part that holds none, as an open
+/// `ISET` leaves it, still takes one once `RSET` connects.
+const ISEG_HOLD_FLOOR_A: f64 = 1e-6;
 
 /// Reference average dot current for full-scale (`255`) `gray8` frame value: 40 mA full-scale
 /// segment current across 8 scanned digits (`5.0 mA/dot`).
@@ -142,6 +167,12 @@ struct DrawSpec {
 pub struct Max7219 {
     /// 16-bit serial shift register; bit 15 is `D15` (oldest), bit 0 is `D0` (newest).
     shift: u16,
+    /// How many parts sit between the head's `DIN` and this part's, each one's `DOUT` on the
+    /// next one's `DIN`. 0 for the head.
+    chain: u8,
+    /// The shift registers of the parts before this one in the chain, 16 bits each, the head's
+    /// newest bit at bit 0. Empty for the head.
+    upstream: u128,
     /// Digit 0..7 registers (addresses 0x1..=0x8).
     digits: [u8; 8],
     /// Register 0x9: bit `d` selects Code B decode for digit `d`.
@@ -164,6 +195,8 @@ pub struct Max7219 {
     powered: bool,
     /// Last sampled `V(VCC) - V(GND)` in volts.
     supply_v: f64,
+    /// Last sampled `V(ISET) - V(GND)` in volts.
+    iset_v: f64,
     /// Peak segment current `ISEG` in amperes, derived from `RSET` and `VLED`.
     i_seg_a: f64,
     /// Average forward current of each lit dot in amperes (`0.0` when blanked).
@@ -232,9 +265,23 @@ pub fn table11_iseg(rset_ohm: f64, vled_v: f64) -> f64 {
     i0 + (i1 - i0) * ((g - g0) / (g1 - g0))
 }
 
+/// Peak segment current `ISEG` in amperes at `v_vcc`, `V(VCC) - V(GND)`, and `v_iset`,
+/// `V(ISET) - V(GND)`, for LEDs of `vled_v`: Table 11 (p. 11) at the `RSET` the `ISET` current
+/// gives, scaled by `(V+ - V_ISET) / (5.0 - V_ISET)`. None once `ISET` carries no current.
+pub fn iseg(v_vcc: f64, v_iset: f64, vled_v: f64) -> f64 {
+    let i_iset = (v_iset - ISET_DROP_V) / ISET_RESISTANCE_OHM;
+    if i_iset <= 1e-9 || v_vcc <= v_iset {
+        return 0.0;
+    }
+    let rset_ohm = (v_vcc - v_iset) / i_iset;
+    let scale = ((v_vcc - ISET_DROP_V) / (5.0 - ISET_DROP_V)).max(0.0);
+    table11_iseg(rset_ohm, vled_v) * scale
+}
+
 impl Max7219 {
     fn reset_registers(&mut self) {
         self.shift = 0;
+        self.upstream = 0;
         self.digits = [0; 8];
         self.decode_mode = 0;
         self.intensity = 0;
@@ -308,8 +355,11 @@ impl Max7219 {
         let addr = ((self.shift >> 8) & 0x0F) as u8;
         let data = (self.shift & 0xFF) as u8;
         let before = self.frame;
+        // The host reads this landing's samples before its watches, so these are `V+` and
+        // `V(ISET)` at the latch itself.
+        self.update_iset(self.supply_v, self.iset_v);
         match addr {
-            REG_NOOP => return,
+            REG_NOOP => {}
             REG_DIGIT0..=REG_DIGIT7 => {
                 self.digits[usize::from(addr - REG_DIGIT0)] = data;
             }
@@ -318,44 +368,86 @@ impl Max7219 {
             REG_SCAN_LIMIT => self.scan_limit = data & 0x07,
             REG_SHUTDOWN => self.shutdown = (data & 0x01) == 0,
             REG_DISPLAY_TEST => self.display_test = (data & 0x01) != 0,
-            _ => {
-                cx.broke("command", at);
-                return;
-            }
+            _ => cx.broke("command", at),
         }
         self.refresh_frame();
-        if self.frame != before {
-            let mut hash = Sha256::new();
-            hash.update(&self.frame);
-            let mut short = [0u8; 8];
-            short.copy_from_slice(&hash.finish()[..8]);
-            cx.drew(Drawn {
-                x0: 0,
-                y0: 0,
-                x1: WIDTH - 1,
-                y1: HEIGHT - 1,
-                bytes: FRAME_BYTES as u64,
-                hash: short,
-            });
+        self.drew_if_moved(cx, before);
+    }
+
+    /// Writes a `display.csv` row when the frame is no longer `before`.
+    fn drew_if_moved(&self, cx: &mut Cx, before: [u8; FRAME_BYTES]) {
+        if self.frame == before {
+            return;
+        }
+        let mut hash = Sha256::new();
+        hash.update(&self.frame);
+        let mut short = [0u8; 8];
+        short.copy_from_slice(&hash.finish()[..8]);
+        cx.drew(Drawn {
+            x0: 0,
+            y0: 0,
+            x1: WIDTH - 1,
+            y1: HEIGHT - 1,
+            bytes: FRAME_BYTES as u64,
+            hash: short,
+        });
+    }
+
+    /// Sets `ISEG` from `V+` and `V(ISET)`, with no rounding, since the sheet gives a continuous
+    /// relation and no step.
+    fn update_iset(&mut self, v_vcc: f64, v_iset: f64) {
+        self.i_seg_a = iseg(v_vcc, v_iset, self.vled_v);
+    }
+
+    /// How far `ISEG` at `V+` and `V(ISET)` is from moving a lit part's held value, in amperes:
+    /// [`ISEG_HOLD`] of it, at least [`ISEG_HOLD_FLOOR_A`], less the move. Infinite while dark,
+    /// since a dark part takes every sample.
+    fn held_margin(&self, v_vcc: f64, v_iset: f64) -> f64 {
+        if !self.active() {
+            return f64::INFINITY;
+        }
+        let bound = (ISEG_HOLD * self.i_seg_a).max(ISEG_HOLD_FLOOR_A);
+        bound - (iseg(v_vcc, v_iset, self.vled_v) - self.i_seg_a).abs()
+    }
+
+    /// The bits of `upstream` and of this part's register, the chain from its own oldest bit to
+    /// the head's newest, `16 * (chain + 1)` bits wide.
+    fn width(&self) -> u32 {
+        16 * (u32::from(self.chain) + 1)
+    }
+
+    /// Shifts `data` in as a host's SPI record carries it, the bytes the head's `DIN` took on
+    /// the rising edges of `CLK`, most significant bit first, as those clocks would have shifted
+    /// the whole chain. `DOUT` shows `D15` after them, `tDO` past `at`, as after the last
+    /// clock's fall. An unpowered part takes nothing, as it ignores the clocks.
+    pub fn take_bits(&mut self, at: Time, data: &[u8]) {
+        if !self.powered {
+            return;
+        }
+        let behind = 16 * u32::from(self.chain);
+        let width = self.width();
+        let mask = if width >= 128 {
+            u128::MAX
+        } else {
+            (1u128 << width) - 1
+        };
+        let mut chain = (u128::from(self.shift) << behind) | self.upstream;
+        for &byte in data {
+            for bit in (0..8).rev() {
+                chain = ((chain << 1) | u128::from((byte >> bit) & 1)) & mask;
+            }
+        }
+        self.shift = (chain >> behind) as u16;
+        self.upstream = chain & ((1u128 << behind) - 1);
+        let next = (self.shift >> 15) & 1 != 0;
+        if next != self.dout || self.dout_due.is_some() {
+            self.dout_due = Some((Self::later(at, T_DO_PS), next));
         }
     }
 
-    fn update_iset(&mut self, v_vcc: f64, v_iset: f64) {
-        self.supply_v = v_vcc;
-        let i_iset = (v_iset - ISET_DROP_V) / ISET_RESISTANCE_OHM;
-        let next_a = if i_iset <= 1e-9 || v_vcc <= v_iset {
-            0.0
-        } else {
-            let rset_ohm = (v_vcc - v_iset) / i_iset;
-            let scale = ((v_vcc - ISET_DROP_V) / (5.0 - ISET_DROP_V)).max(0.0);
-            table11_iseg(rset_ohm, self.vled_v) * scale
-        };
-        // Quantize to 100 uA with 100 uA deadband so sub-millivolt rail ripple on a bypass
-        // capacitor does not trigger 1 ps redraw stops in Native::follow_draw.
-        let quantized = (next_a * 1e4).round() * 1e-4;
-        if (quantized == 0.0) != (self.i_seg_a == 0.0) || (next_a - self.i_seg_a).abs() >= 1e-4 {
-            self.i_seg_a = quantized;
-        }
+    #[cfg(test)]
+    pub(crate) fn shift(&self) -> u16 {
+        self.shift
     }
 
     #[cfg(test)]
@@ -390,6 +482,11 @@ impl Device for Max7219 {
         if vled_mv <= 0 {
             return Err(Error("vled_mv must be positive"));
         }
+        let chain = params.int("chain").unwrap_or(0);
+        let chain = u8::try_from(chain)
+            .ok()
+            .filter(|&chain| chain < MAX_CHAIN)
+            .ok_or(Error("chain must be 0 to 7"))?;
         let draw = match (
             params.int("shutdown_na"),
             params.int("logic_na"),
@@ -410,6 +507,8 @@ impl Device for Max7219 {
         };
         Ok(Max7219 {
             shift: 0,
+            chain,
+            upstream: 0,
             digits: [0; 8],
             decode_mode: 0,
             intensity: 0,
@@ -421,6 +520,7 @@ impl Device for Max7219 {
             prev: None,
             powered: false,
             supply_v: 0.0,
+            iset_v: 0.0,
             i_seg_a: 0.0,
             dot_a: 0.0,
             lit_dots: 0,
@@ -503,6 +603,12 @@ impl Device for Max7219 {
         // rise together, the shifted bit is included in the latched 16-bit word.
         if rise(WATCH_CLK) {
             self.shift = (self.shift << 1) | u16::from(now[WATCH_DIN]);
+            // Every part of the chain shifts on the same edge, the head taking its `DIN`.
+            if self.chain > 0 {
+                let behind = 16 * u32::from(self.chain);
+                self.upstream = ((self.upstream << 1) | u128::from(levels.high(WATCH_HEAD)))
+                    & ((1u128 << behind) - 1);
+            }
         }
         if fall(WATCH_CLK) {
             let next = (self.shift >> 15) & 1 != 0;
@@ -515,7 +621,14 @@ impl Device for Max7219 {
         }
     }
 
-    fn sample(&mut self, _cx: &mut Cx, _at: Time, volts: &[f64]) {
+    fn margin(&self, volts: &[f64]) -> f64 {
+        match (volts.get(SAMPLE_VCC), volts.get(SAMPLE_ISET)) {
+            (Some(&v_vcc), Some(&v_iset)) => self.held_margin(v_vcc, v_iset),
+            _ => f64::INFINITY,
+        }
+    }
+
+    fn sample(&mut self, cx: &mut Cx, _at: Time, volts: &[f64]) {
         let (Some(&v_vcc), Some(&v_iset)) = (volts.get(SAMPLE_VCC), volts.get(SAMPLE_ISET)) else {
             panic!(
                 "a max7219 sample carries V+ and ISET, and this one has {} volts",
@@ -528,14 +641,23 @@ impl Device for Max7219 {
         } else {
             v_vcc >= RETENTION_VCC_V - 1e-6
         };
+        self.supply_v = v_vcc;
+        self.iset_v = v_iset;
         if !self.powered {
             if was_powered {
                 self.reset_registers();
             }
-            self.supply_v = v_vcc;
             self.i_seg_a = 0.0;
-        } else {
+        } else if !self.active() {
             self.update_iset(v_vcc, v_iset);
+        } else if self.held_margin(v_vcc, v_iset) <= 0.0 {
+            // A lit matrix holds the `ISEG` of its last latch until the rail or `RSET` moves it
+            // past `ISEG_HOLD`, at a landing the engine puts where it does.
+            let before = self.frame;
+            self.update_iset(v_vcc, v_iset);
+            self.refresh_frame();
+            self.drew_if_moved(cx, before);
+            return;
         }
         self.refresh_frame();
     }

@@ -36,6 +36,7 @@ mod source;
 mod summary;
 mod syntax;
 mod units;
+mod wiring;
 
 use std::path::Path;
 
@@ -54,7 +55,7 @@ pub use files::{Files, Kind, MOST_COMMAND_BYTES, MOST_FILE_BYTES, as_command, re
 pub use holes::{holes_text, strip_text};
 pub use listed::{ScenePart, WrittenValue, scene_parts};
 pub use model::{
-    PART_FORMATS, REGISTRY_ONLY, SCENE_FORMATS, STOP_PS, formats_doc, is_id, registry_ref,
+    Margin, PART_FORMATS, REGISTRY_ONLY, SCENE_FORMATS, STOP_PS, formats_doc, is_id, registry_ref,
 };
 pub use name::did_you_mean;
 pub use nesting::{
@@ -73,10 +74,11 @@ pub use project::{
 };
 pub use published::is_published;
 pub use sheet::{
-    BenchNote, BenchPart, Feed, Place, Placed, Sheet, SheetFile, SheetPart, SheetWire, Supply,
-    sheet,
+    BenchNote, BenchPart, Feed, Keeps, Kept, Place, Placed, Sheet, SheetFile, SheetPart, SheetWire,
+    Supply, sheet,
 };
 pub use syntax::read_value;
+pub use wiring::{WIRE_ALLOWANCES, WireAllowance, wire_allowance};
 /// The SI value of `text` in `unit`, using the grammar a scene param uses: `220`, `10k`,
 /// `10kohm`, `4.7 kΩ`, `3.3V`. `unit` is the part file's unit, such as `V`, `ohm` or `1`.
 /// A non-zero number an f64 cannot hold, such as `1e-400` or `1e400`, is an error.

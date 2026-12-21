@@ -4,7 +4,7 @@
 // 8. 19 and 20 are D1 and D2, which I2C joins as SDA, and 15 is D/C#, which I2C reads as SA0.
 // The model is the engine's sh1106 on I2C.
 {
-  "format": 14, "part": "sh1106-oled-132x64", "version": "0.1.0", "title": "OLED panel, 1.3 inch 128 x 64, SH1106", "license": "MIT OR Apache-2.0",
+  "format": 14, "part": "sh1106-oled-132x64", "version": "0.1.1", "title": "OLED panel, 1.3 inch 128 x 64, SH1106", "license": "MIT OR Apache-2.0",
   "summary": "1.3 inch 128 x 64 white OLED panel with an SH1106 controller on the glass and a 30-pin FPC, wired for I2C at address 0x3C. The glass shows RAM columns 2 to 129.",
   "tags": ["oled", "display", "screen", "sh1106", "128x64", "i2c", "1.3"],
   "docs": {
@@ -25,8 +25,8 @@
     "low_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "an open drain pulls SDA to VSS through its resistance alone" } } },
     "low_resistance": { "value": 133.33333333333334, "unit": "ohm", "source": { "closed_form": { "note": "Sino Wealth SH1106 V2.3 page 36, VOLCS 0.4 V maximum at 3 mA on SDA with VDD1 above 2 V, so 0.4 V / 3 mA" } } },
     "input_threshold": {
-      "low": { "value": 0.2, "unit": "1", "source": { "datasheet": { "doc": "Sino Wealth SH1106 V2.3", "at": "page 36, VILC 0.2 VDD1 maximum", "basis": "max" } } },
-      "high": { "value": 0.8, "unit": "1", "source": { "datasheet": { "doc": "Sino Wealth SH1106 V2.3", "at": "page 36, VIHC 0.8 VDD1 minimum", "basis": "min" } } },
+      "low": { "value": 0.2, "unit": "1", "source": { "datasheet": { "doc": "Sino Wealth SH1106 V2.3", "at": "page 36, VILC 0.2 VDD1 maximum", "basis": "max" } }, "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.2 of the supply and high of 0.8 of the supply, rising and falling alike." } } } },
+      "high": { "value": 0.8, "unit": "1", "source": { "datasheet": { "doc": "Sino Wealth SH1106 V2.3", "at": "page 36, VIHC 0.8 VDD1 minimum", "basis": "min" } }, "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.2 of the supply and high of 0.8 of the supply, rising and falling alike." } } } },
     },
     // The panel's logic and DC-DC converter draw together from VDD, as the modules tie VBAT to
     // VDD. The panel sheet gives the converter's current only at 8 V and 2.8 V, so the lit
@@ -42,7 +42,7 @@
     "ratings": {
       "rail_margin": { "value": 0.3, "unit": "V", "source": { "datasheet": { "doc": "Sino Wealth SH1106 V2.3", "at": "page 35, Absolute Maximum Rating, input voltage -0.3 V to VDD1 + 0.3 V", "basis": "absolute_max" } } },
       "supply_voltage": { "value": 3.6, "unit": "V", "source": { "datasheet": { "doc": "Sino Wealth SH1106 V2.3", "at": "page 35, Absolute Maximum Rating, DC supply voltage VDD1 -0.3 V to +3.6 V. The panel specification's section 2 gives 4 V for VDD", "basis": "absolute_max" } } },
-      "supply_min": { "value": 1.65, "unit": "V", "source": { "datasheet": { "doc": "Sino Wealth SH1106 V2.3", "at": "page 35, DC Characteristics, VDD1 operating voltage 1.65 V minimum", "basis": "min" } } },
+      "supply_min": { "value": 1.65, "unit": "V", "source": { "datasheet": { "doc": "Sino Wealth SH1106 V2.3", "at": "page 35, DC Characteristics, VDD1 operating voltage 1.65 V minimum", "basis": "min" } }, "typical": { "value": 1.65, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } } },
     },
     "pins": { "VDD": "VDD", "VSS": "VSS", "SCL": "SCL", "SDA": "SDA", "RES": "RES" },
   },

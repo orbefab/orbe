@@ -168,14 +168,26 @@ fn published_devkitc() -> Vec<u8> {
     .unwrap()
 }
 
-/// The repo's parts with the published DevKitC-1 card in place of its own.
+/// The `"uses": { ... }` of a part file's text.
+fn uses_of(text: &str) -> &str {
+    let start = text.find("\"uses\"").expect("the card has `uses`");
+    let end = start + text[start..].find('}').expect("`uses` closes");
+    &text[start..=end]
+}
+
+/// The repo's parts with the published DevKitC-1 card in place of its own. Its `uses` names
+/// the repo's versions, since a child raised since then is not in the repo at its old version.
 fn catalog_with_published_devkitc() -> Vec<(String, Vec<u8>)> {
     let mut parts = catalog(&repo());
     let card = parts
         .iter_mut()
         .find(|(path, _)| path == "esp32s3-devkitc-1/part.jsonc")
         .expect("the repo has the DevKitC-1");
-    card.1 = published_devkitc();
+    let now = String::from_utf8(card.1.clone()).unwrap();
+    let published = String::from_utf8(published_devkitc()).unwrap();
+    card.1 = published
+        .replacen(uses_of(&published), uses_of(&now), 1)
+        .into_bytes();
     parts
 }
 
@@ -234,6 +246,71 @@ fn the_published_devkitc_card_with_accepted_warnings_still_accepts_its_led() {
         json.contains("accepted rating.supply_low on led.VDD"),
         "the card shows the accept: {json}"
     );
+}
+
+/// The published DevKitC-1 card with its one `accepted_warnings` entry replaced by `entry`, and
+/// the findings the reader gives it alone.
+fn published_devkitc_with(entry: &str) -> Vec<Diagnostic> {
+    let text = String::from_utf8(published_devkitc()).unwrap();
+    let start = text.find(r#""accepted_warnings": ["#).unwrap();
+    let end = start + text[start..].find("],").unwrap();
+    let text = format!(
+        "{}\"accepted_warnings\": [{entry}{}",
+        &text[..start],
+        &text[end..]
+    );
+    findings(&text)
+}
+
+/// The old key reads only in the shape 0.13.0 took. Any other is refused as a key the part does
+/// not have, with the hint to write `accept`.
+fn assert_old_key_refused(entry: &str) {
+    let found = published_devkitc_with(entry);
+    assert!(
+        found
+            .iter()
+            .any(|d| d.message.contains("accepted_warnings") && d.hint.contains("accept")),
+        "{entry} is not refused under the old key: {found:#?}"
+    );
+}
+
+#[test]
+fn the_old_accept_key_takes_its_published_shape() {
+    let found = published_devkitc_with(
+        r#"{ "code": "rating.supply_low", "pin": "led.VDD", "why": "The board's 3.3 V LDO." }"#,
+    );
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+#[test]
+fn the_old_accept_key_refuses_warning_for_code() {
+    assert_old_key_refused(
+        r#"{ "warning": "rating.supply_low", "pin": "led.VDD", "why": "The board's 3.3 V LDO." }"#,
+    );
+}
+
+#[test]
+fn the_old_accept_key_refuses_up_to() {
+    assert_old_key_refused(
+        r#"{ "code": "rating.voltage", "pin": "led.VDD", "why": "The vendor rates it.", "up_to": "5V" }"#,
+    );
+}
+
+#[test]
+fn the_old_accept_key_refuses_both_code_and_warning() {
+    assert_old_key_refused(
+        r#"{ "code": "rating.supply_low", "warning": "rating.supply_low", "pin": "led.VDD", "why": "The board's 3.3 V LDO." }"#,
+    );
+}
+
+#[test]
+fn the_old_accept_key_refuses_an_entry_with_no_why() {
+    assert_old_key_refused(r#"{ "code": "rating.supply_low", "pin": "led.VDD" }"#);
+}
+
+#[test]
+fn the_old_accept_key_refuses_an_empty_list() {
+    assert_old_key_refused("");
 }
 
 /// The repo writes `accept`. Only a card a release already published keeps the old key.

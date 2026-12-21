@@ -126,6 +126,8 @@ pub struct Bridge {
     phases: u64,
     /// When the chip stopped on its refusal, once a stop has given it.
     refused: Option<Time>,
+    /// Whether [`Bridge::hold_spi`] armed its SPI master, and [`Bridge::hold_i2c`] its TWI.
+    held: [bool; 2],
 }
 
 clone_fields!(Bridge {
@@ -134,7 +136,8 @@ clone_fields!(Bridge {
     image,
     levels,
     phases,
-    refused
+    refused,
+    held
 });
 
 impl Bridge {
@@ -160,6 +163,7 @@ impl Bridge {
             levels: Vec::new(),
             phases: 0,
             refused: None,
+            held: [false; 2],
         };
         bridge.refresh();
         bridge
@@ -189,12 +193,58 @@ impl Bridge {
     pub fn hold_spi(&mut self, cs: &[usize], tied: bool) {
         let pins: Vec<u32> = cs.iter().map(|&output| DIE[output]).collect();
         self.timeline.hold_spi(&pins, tied);
+        self.held[0] = true;
     }
 
-    /// Puts every SPI master byte from the next one on its edges while `on`, as for a host that
-    /// waits for a level on `SCK` or `MOSI`.
-    pub fn spi_edges(&mut self, on: bool) {
-        self.timeline.spi_edges(on);
+    /// Takes each SPI master byte as part of a record, as [`Bridge::hold_spi`] does, for a host
+    /// that knows every part on `SCK` and `MOSI` is a shift register that takes each clock
+    /// whatever its `CS` reads, as a MAX7219 does. `latch` holds the output of each pin on such
+    /// a `CS`, which latches what the register holds as it rises. A burst while one of them is
+    /// low names it as its `CS`, and every other burst names none. A store that moves a latch
+    /// pin while a held byte shifts ends the run, as [`Cpu::hold_shift_spi`] says. `draws` says
+    /// whether `SCK` and `MOSI` each feed a load that draws from the chip's supply at one level,
+    /// whose share of each held byte [`Mcu::held_shares`] then gives.
+    pub fn hold_shift_spi(&mut self, latch: &[usize], draws: [bool; 2]) {
+        let pins: Vec<u32> = latch.iter().map(|&output| DIE[output]).collect();
+        self.timeline.hold_shift_spi(&pins, draws);
+        self.held[0] = true;
+    }
+
+    /// Whether [`Bridge::hold_spi`] or [`Bridge::hold_shift_spi`] armed its SPI master.
+    pub fn holds_spi(&self) -> bool {
+        self.held[0]
+    }
+
+    /// Whether the SPI master armed by [`Bridge::hold_spi`] or [`Bridge::hold_shift_spi`] drives
+    /// `SCK` and `MOSI` now, so its bytes go as records. With `SPE` or `MSTR` clear they are
+    /// plain port pins, which a sketch can toggle by hand, and move as ever.
+    pub fn runs_spi_records(&self) -> bool {
+        self.held[0] && self.timeline.cpu().spi_drives_pins()
+    }
+
+    /// Whether [`Bridge::hold_i2c`] armed its TWI.
+    pub fn holds_i2c(&self) -> bool {
+        self.held[1]
+    }
+
+    /// Whether the TWI armed by [`Bridge::hold_i2c`] drives `SCL` and `SDA` now, so the bus runs
+    /// as records. With `TWEN` clear they are plain port pins and move as ever.
+    pub fn runs_i2c_records(&self) -> bool {
+        self.held[1] && self.timeline.cpu().twi_drives_pins()
+    }
+
+    /// Arms the TWI to run its bus as records, held to `hold`, as [`Cpu::hold_i2c`] says.
+    pub fn hold_i2c(&mut self, hold: orbe_mcu::I2cHold) {
+        self.timeline.hold_i2c(Some(hold));
+        self.held[1] = true;
+    }
+
+    /// The outputs of the TWI's `SCL` and `SDA`.
+    pub fn twi_outputs() -> [usize; 2] {
+        [
+            port_index(Pad::Port(Port::C, 5)),
+            port_index(Pad::Port(Port::C, 4)),
+        ]
     }
 
     /// The outputs of the SPI master's `SCK`, `MOSI` and `MISO`.
@@ -293,6 +343,46 @@ impl Mcu for Bridge {
         u8::from(self.timeline.held())
     }
 
+    fn held_shares(&self, from: Time, to: Time) -> [f64; 2] {
+        let (mut level, changes) = self.timeline.shares();
+        let changes = changes
+            .iter()
+            .map(|&(cycle, shares)| (self.time(cycle), shares));
+        if to <= from {
+            return changes
+                .take_while(|&(at, _)| at <= from)
+                .last()
+                .map_or(level, |(_, shares)| shares);
+        }
+        let mut sum = [0.0; 2];
+        let mut since = from;
+        for (at, shares) in changes {
+            if at >= to {
+                break;
+            }
+            if at > from {
+                let span = (at.as_ps() - since.as_ps()) as f64;
+                sum = [sum[0] + level[0] * span, sum[1] + level[1] * span];
+                since = at;
+            }
+            level = shares;
+        }
+        let span = (to.as_ps() - since.as_ps()) as f64;
+        let whole = (to.as_ps() - from.as_ps()) as f64;
+        [
+            (sum[0] + level[0] * span) / whole,
+            (sum[1] + level[1] * span) / whole,
+        ]
+    }
+
+    fn forget_held_shares(&mut self, through: Time) {
+        self.timeline.forget_shares(self.cycle(through));
+    }
+
+    fn runs_held(&self) -> bool {
+        self.runs_spi_records()
+    }
+
     /// The port pins' levels in [`PORT_PINS`] order, then `VCC` above the brown-out window
     /// when the fuses enable it, then `VCC` above `VPOT`. Each comes after the pins, so a
     /// `RESET` that reads low because `VCC` fell to 0 V is already low when the power-on reset
@@ -373,11 +463,41 @@ impl Mcu for Bridge {
         }
     }
 
-    /// The SPI burst that ended at the last stop, as one record.
+    /// The SPI burst that ended at the last stop, as one record, and the TWI's records that
+    /// ended there.
     fn take_sent(&mut self, mut sent: impl FnMut(Sent)) {
         if let Some(burst) = self.timeline.take_burst() {
             sent(self.record(burst));
         }
+        let [scl, sda] = Self::twi_outputs();
+        for out in self.timeline.take_i2c_records() {
+            let at = self.time(out.end);
+            sent(Sent {
+                start: at,
+                end: at,
+                peripheral: "TWI",
+                pin: NAMES[scl],
+                kind: SentKind::I2c {
+                    i2c: orbe_mcu::I2cSent {
+                        ops: out.ops,
+                        edges: (out.edges.iter())
+                            .map(|edge| orbe_mcu::I2cEdge {
+                                at: Time::from_ps(self.time(edge.cycle).as_ps() + edge.after_ps),
+                                scl: edge.scl,
+                                high: edge.high,
+                            })
+                            .collect(),
+                    },
+                    scl,
+                    sda,
+                },
+            });
+        }
+    }
+
+    /// The targets' answer to the TWI's record that reads, in its one byte.
+    fn answered(&mut self, _at: Time, miso: &[u8]) {
+        self.timeline.i2c_answered(miso[0]);
     }
 
     /// The instruction or setting the chip refused, from the stop that gave it. The checks

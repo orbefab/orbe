@@ -9,7 +9,7 @@
 {
   "format": 14,
   "part": "st77916-round-lcd-360",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "title": "Round TFT touch panel, 1.8 inch 360 x 360, ST77916, QSPI",
   "summary": "1.8 inch round 360 x 360 TFT with an ST77916 on QSPI, 32-bit commands, and a 20-pin FPC. Big-endian RGB565; INVON shows true colours. LEDK high lights the backlight.",
   "tags": ["display", "screen", "tft", "lcd", "round", "st77916", "qspi", "360x360", "1.8"],
@@ -44,8 +44,8 @@
       "low_resistance": { "value": 25.0, "unit": "ohm", "source": { "estimate": { "note": "No ST77916 sheet was in hand. 25 ohm is the value of the engine's ST77916 examples; only TE drives, and it stays low" } } },
     },
     "input_threshold": {
-      "low": { "value": 0.3, "unit": "1", "source": { "estimate": { "note": "No ST77916 sheet was in hand. 0.3 of VCI is the value of the engine's ST77916 examples, read only on RESET" } } },
-      "high": { "value": 0.7, "unit": "1", "source": { "estimate": { "note": "No ST77916 sheet was in hand. 0.7 of VCI is the value of the engine's ST77916 examples, read only on RESET" } } },
+      "low": { "value": 0.3, "unit": "1", "source": { "estimate": { "note": "No ST77916 sheet was in hand. 0.3 of VCI is the value of the engine's ST77916 examples, read only on RESET" } }, "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "No sheet gives a switch point, so orbe takes the midpoint of the estimated low of 0.3 of the supply and high of 0.7 of the supply, rising and falling alike." } } } },
+      "high": { "value": 0.7, "unit": "1", "source": { "estimate": { "note": "No ST77916 sheet was in hand. 0.7 of VCI is the value of the engine's ST77916 examples, read only on RESET" } }, "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "No sheet gives a switch point, so orbe takes the midpoint of the estimated low of 0.3 of the supply and high of 0.7 of the supply, rising and falling alike." } } } },
     },
   },
   "readings": { "screen": { "of": "screen" } },

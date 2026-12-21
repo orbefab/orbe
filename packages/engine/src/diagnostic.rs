@@ -97,6 +97,7 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("chip.supply_cycling", Group::BuildProblem),
     ("chip.protocol", Group::BuildProblem),
     ("chip.input_level", Group::Margin),
+    ("net.slow_edge", Group::Margin),
     ("chip.link_miswired", Group::BuildProblem),
     ("chip.link_unsupported", Group::OrbeLimit),
     ("chip.link_levels", Group::BuildProblem),
@@ -165,10 +166,11 @@ impl Subject {
     /// `net.short`, an error that refuses the netlist before anything runs.
     pub fn of(code: &str) -> &'static [Subject] {
         match code {
-            "net.floating" => &[Subject::Net],
+            "net.floating" | "net.slow_edge" => &[Subject::Net],
             "rating.current" | "rating.voltage" => &[Subject::Pin, Subject::Quantity],
             "chip.link_levels"
             | "chip.floating_input"
+            | "chip.input_level"
             | "rating.supply_low"
             | "regulator.current_limit" => &[Subject::Pin],
             "rating.power" => &[Subject::Quantity],
@@ -176,7 +178,6 @@ impl Subject {
             | "chip.unsettled"
             | "chip.supply_cycling"
             | "chip.protocol"
-            | "chip.input_level"
             | "chip.link_miswired"
             | "chip.halted"
             | "chip.watchdog"
@@ -263,6 +264,9 @@ pub enum ValueRule {
     /// A round glass has a width and a height that differ. The circle is about the glass centre,
     /// so the two sides are equal.
     Square,
+    /// A threshold's typical switch point is outside its guaranteed limits, or its typical
+    /// `fall` is above its typical `rise`, or only one of `low` and `high` gives a typical.
+    Typical,
 }
 
 impl ValueRule {
@@ -290,6 +294,7 @@ impl ValueRule {
             ValueRule::Detents => "detents",
             ValueRule::NoHost => "no_host",
             ValueRule::Square => "square",
+            ValueRule::Typical => "typical",
         }
     }
 }
@@ -1256,16 +1261,63 @@ pub enum Diagnostic {
         at: Time,
         rule: ProtocolRule,
     },
-    /// A chip's driven logic input stayed between its `VIL` and `VIH` thresholds longer than a
-    /// normal edge transition while powered, where the datasheet does not guarantee the logic
-    /// level.
+    /// A chip's driven logic input held a level between its guaranteed `VIL` and `VIH` while
+    /// powered, where the sheet does not guarantee which level it reads. It is a margin case:
+    /// the part runs as a typical part, which reads high above its typical rising switch point
+    /// and low at or below its typical falling one, both on its card.
     ///
-    /// Refs are the chip. `t_ps` is the sample that finds the input held there.
+    /// Refs are the pin. A level is held once it stays inside the band, within 1% of the chip's
+    /// supply, for at least 100 ns. It counts when an edge of at least 10% of the supply ends it
+    /// within 100 ns, as a driver's edge does, or when it holds within 0.1% of the supply for
+    /// 10 ms. So an edge passing through the band, or a slow one such as a reset's RC on a soft
+    /// power-up, does not count. `t_ps` is the last sample at the held level, or the sample
+    /// 10 ms into the hold. An
+    /// input that records reach, such as a bus run as records, warns at the record whose level
+    /// sits in the band, by the level the line settles to.
     ///
-    /// Today a `max7219` reports it, for `DIN`, `CLK` or `LOAD` between its 0.8 V `VIL` and
-    /// 3.5 V `VIH` for 500 ns, such as 3.3 V logic driving a 5 V MAX7219 without a level shifter.
-    /// An undriven high-Z pin during an MCU's boot is not flagged. Once per chip.
-    ChipInputLevel { part: Ref, at: Time },
+    /// `data` holds `volts`, the held level over the chip's ground, `low` and `high`, the
+    /// guaranteed `VIL` and `VIH` there in volts, `fall` and `rise`, the typical part's switch
+    /// points in volts, and `reads`, the level the typical part reads, `high`, `low`, or
+    /// `unchanged` between its two switch points. Once per pin.
+    ChipInputLevel(Box<InputLevel>),
+    /// A logic line's slowest edge takes longer than its bus allows, as the edge check counts it
+    /// outside the solver. The solver lands each edge at once, so the run reads the line, and the
+    /// bench may not. It is a margin case.
+    ///
+    /// The edge's time comes from the resistance that drives it, from the net to its line's
+    /// sources through the drive the chips hold then, and the capacitance on the net: each chip
+    /// pin's capacitance from the netlist's `pin_capacitance`, or 10 pF for a chip it does not
+    /// name, and the netlist's `wiring` for the net. Only the lines of a clocked bus are judged.
+    ///
+    /// An I2C line, the clock or data line of a chip's I2C bus, such as an SSD1306's `SCL` and
+    /// `SDA` or a BMP280's `SCK` and `SDI`, or a chip pin named `SCL` and the `SDA` beside it, is
+    /// held to the rise time the I2C specification allows for the mode its clock runs in (NXP
+    /// UM10204, Rev. 7.0, Table 11, `tr`). That is 1000 ns in Standard-mode, up to 100 kHz,
+    /// 300 ns in Fast-mode, up to 400 kHz, and 120 ns in Fast-mode Plus, up to 1 MHz. Its time is the rise from 0.3 to 0.7 of a step,
+    /// 0.847 times the resistance and the capacitance, as the specification measures it. The
+    /// mode is the slowest one the clock's shortest period fits, within 1%.
+    ///
+    /// Every other clocked line, and an I2C line whose clock runs past 1 MHz, takes 1.204 times
+    /// the resistance and the capacitance to reach 0.7 of a step, against a quarter of the
+    /// shortest time between edges of its clock. A clock line, such as an SPI target's `SCK`, is
+    /// held to its own shortest gap, and a data line a chip clocks, such as that target's `SDI`,
+    /// to its clock line's.
+    ///
+    /// A 1-Wire line on a chip pin `DQ`, a single-wire `DATA` line, a latch's `RCLK` or `LOAD`,
+    /// and a clocked data pin such as `SDA` or `DIN` with no clock beside it on its chip, are not
+    /// judged, and the run lists each one as not checked. Other lines no chip clocks, such as a
+    /// parallel LCD's, are not judged either. A line counts only once a chip output on it drives
+    /// a level. When the netlist has a `wiring`, the check judges only the nets it names, which
+    /// the scene reader writes for each net the maker wires, so a line inside one part's design is
+    /// left to that part.
+    ///
+    /// Refs are the net. `t_ps` is the edge or the clock edge at which the line first fails.
+    ///
+    /// `data` holds `seconds`, the edge's time, `limit`, the longest it may take, `rule`, what
+    /// sets that limit, `quarter_gap`, `i2c_standard_mode`, `i2c_fast_mode` or
+    /// `i2c_fast_mode_plus`, `ohms` and `farads`, the resistance and capacitance it comes from,
+    /// and `wiring`, the farads of that capacitance the scene's wiring adds. Once per net.
+    NetSlowEdge(Box<SlowEdge>),
     /// A chip whose CS and SCLK sit on `sender`'s nets dropped an SPI transaction whose data
     /// lanes are not on its own data pins, first at `at`.
     ///
@@ -1324,10 +1376,11 @@ pub enum Diagnostic {
     /// its part gives them, and neither should pass its input rating, when the part rates one. On
     /// an SPI record's clock and data lines the high and low a taker reads are those the line
     /// reaches half a clock period after the other level, as a line of the taker's resistance to
-    /// the line's sources and 25 pF settles. The engine models no pin, input or wire capacitance,
-    /// so 25 pF is a bound on a logic input and a short wire to it, not a part's value. A line
-    /// through 1 kohm and 2 kohm dividers at 8 MHz settles to all but a few percent, and one
-    /// through 1 Mohm reaches almost nothing, so its taker warns at that level, under its VIH, and
+    /// the line's sources settles into the capacitance the edge check counts on the taker's net,
+    /// each chip pin's capacitance the record reaches there and the netlist's `wiring`, as
+    /// [`net.slow_edge`](#netslow_edge) says. The solver itself models no pin, input or wire
+    /// capacitance. A line through 1 kohm and 2 kohm dividers at 8 MHz settles most of the way,
+    /// and one through 1 Mohm reaches almost nothing, so its taker warns at that level, under its VIH, and
     /// takes nothing, as a panel wired that way stays dark on the bench. A taker whose supply is
     /// under what it reads at reads nothing, so only its rating applies. What it reads at is its
     /// model's own powered state. A `ws2812` with a `min_supply` powers up at it and down only
@@ -1711,6 +1764,14 @@ pub enum Diagnostic {
     ///   for fewer sclk cycles than its threshold while a transfer ran.
     /// - `reset_while_sending`, with `peripheral` `I2C0` or `I2C1`: a gate store cleared that
     ///   port's clock bit or set its reset bit while a transfer ran.
+    /// - `records_clock`, with `peripheral` `TWI`, `I2C0` or `I2C1`: a transfer on a bus that runs
+    ///   as records started with an `SCL` low no longer than the 300 ns a target holds `SDA` after
+    ///   `SCL` falls, a clock past about 1.6 MHz, whose edges break the target's hold, as
+    ///   [avr.md](avr.md#i2c-records) says.
+    /// - `records_pin_change`, with `peripheral` `TWI`: a transfer on a bus that runs as records
+    ///   started while a pin-change interrupt watched `SCL` or `SDA`, which do not move.
+    /// - `records_latch`, with `peripheral` `SPI`: a store moved a latch pin of a bus of shift
+    ///   registers that runs as records while a byte shifted, which would latch part of it.
     /// - `data_inv`, `sample_num`, `clk_gated`, `wait_arb_cycle`, `amplifier`, `pwdet`,
     ///   `dig_controller`, `rtc_force` and `sarclk_en`, with `peripheral` `SENS`: the store set
     ///   `SARn_DATA_INV` or a nonzero `SARn_SAMPLE_NUM`, cleared `SARn_CLK_GATED`, or left
@@ -2743,7 +2804,54 @@ pub enum LinkKind {
     Duty,
 }
 
-/// A record level [`Diagnostic::ChipLinkLevels`] found an input would not read.
+/// A line whose edge is too slow for its clock, as `net.slow_edge` reports it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SlowEdge {
+    pub net: Ref,
+    pub at: Time,
+    /// Second, the edge's time as `rule` measures it.
+    pub seconds: f64,
+    /// Second, the longest `rule` allows.
+    pub limit: f64,
+    /// What sets the limit.
+    pub rule: crate::edges::EdgeRule,
+    pub ohms: f64,
+    pub farads: f64,
+    /// Farad of `farads` that the scene's wiring adds.
+    pub wiring: f64,
+}
+
+/// A logic input held between its guaranteed `VIL` and `VIH`, as `chip.input_level` reports it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InputLevel {
+    pub pin: Ref,
+    pub at: Time,
+    /// Volt over the chip's ground.
+    pub volts: f64,
+    /// The guaranteed `VIL`, in volts there.
+    pub low: f64,
+    /// The guaranteed `VIH`, in volts there.
+    pub high: f64,
+    /// Where the typical part reads low, at or below, in volts there.
+    pub fall: f64,
+    /// Where the typical part reads high, above, in volts there.
+    pub rise: f64,
+}
+
+impl InputLevel {
+    /// What the typical part reads at `volts`: `high` past `rise`, `low` at or below `fall`,
+    /// and between them `unchanged`, the level it read before.
+    pub fn reads(&self) -> &'static str {
+        if self.volts > self.rise {
+            "high"
+        } else if self.volts <= self.fall {
+            "low"
+        } else {
+            "unchanged"
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinkLevels {
     pub pin: Ref,
@@ -2959,7 +3067,8 @@ impl Diagnostic {
             Diagnostic::ChipUnsettled { .. } => "chip.unsettled",
             Diagnostic::ChipSupplyCycling { .. } => "chip.supply_cycling",
             Diagnostic::ChipProtocol { .. } => "chip.protocol",
-            Diagnostic::ChipInputLevel { .. } => "chip.input_level",
+            Diagnostic::ChipInputLevel(_) => "chip.input_level",
+            Diagnostic::NetSlowEdge(_) => "net.slow_edge",
             Diagnostic::ChipLinkMiswired { .. } => "chip.link_miswired",
             Diagnostic::ChipLinkUnsupported { .. } => "chip.link_unsupported",
             Diagnostic::ChipLinkLevels(_) => "chip.link_levels",
@@ -3006,7 +3115,8 @@ impl Diagnostic {
             Diagnostic::NetFloating { .. }
             | Diagnostic::NoSupply { .. }
             | Diagnostic::ChipProtocol { .. }
-            | Diagnostic::ChipInputLevel { .. }
+            | Diagnostic::ChipInputLevel(_)
+            | Diagnostic::NetSlowEdge(_)
             | Diagnostic::ChipLinkMiswired { .. }
             | Diagnostic::ChipLinkLevels(_)
             | Diagnostic::ChipFloatingInput { .. }
@@ -3079,7 +3189,6 @@ impl Diagnostic {
             | Diagnostic::ChipUnsettled { at, .. }
             | Diagnostic::ChipSupplyCycling { at, .. }
             | Diagnostic::ChipProtocol { at, .. }
-            | Diagnostic::ChipInputLevel { at, .. }
             | Diagnostic::ChipLinkMiswired { at, .. }
             | Diagnostic::ChipLinkUnsupported { at, .. }
             | Diagnostic::ChipFloatingInput { at, .. }
@@ -3101,6 +3210,8 @@ impl Diagnostic {
             | Diagnostic::TraceRowInterpolated { at, .. } => Some(*at),
             Diagnostic::TraceTooLarge { at, .. } => *at,
             Diagnostic::ChipLinkLevels(levels) => Some(levels.at),
+            Diagnostic::ChipInputLevel(level) => Some(level.at),
+            Diagnostic::NetSlowEdge(edge) => Some(edge.at),
             Diagnostic::RatingCurrent(excursion) | Diagnostic::RatingPower(excursion) => {
                 Some(excursion.first)
             }
@@ -3169,8 +3280,9 @@ impl Diagnostic {
             Diagnostic::ChipSupplyCycling { part, net, .. } => {
                 vec![part.clone(), net.clone()]
             }
+            Diagnostic::ChipInputLevel(level) => vec![level.pin.clone()],
+            Diagnostic::NetSlowEdge(edge) => vec![edge.net.clone()],
             Diagnostic::ChipProtocol { part, .. }
-            | Diagnostic::ChipInputLevel { part, .. }
             | Diagnostic::ChipLinkMiswired { part, .. }
             | Diagnostic::ChipUnsupportedInstruction { part, .. }
             | Diagnostic::ChipUnmappedFetch { part, .. }
@@ -3412,6 +3524,9 @@ impl Diagnostic {
                     }
                     ValueRule::Square => format!(
                         "{part} {field} is {value}; a round glass is a circle about its centre, so its width and height are equal"
+                    ),
+                    ValueRule::Typical => format!(
+                        "{part} {field} is {value}; a typical switch point sits between low and high, with fall at most rise, and low and high each give one"
                     ),
                 }
             }
@@ -3890,11 +4005,41 @@ impl Diagnostic {
                     time(at.as_ps())
                 )
             }
-            Diagnostic::ChipInputLevel { part, at } => {
-                let part = namer(part);
+            Diagnostic::NetSlowEdge(edge) => {
+                let (takes, allows) = match edge.rule {
+                    crate::edges::EdgeRule::QuarterGap => {
+                        ("take", "to reach 0.7 of a step".to_string())
+                    }
+                    crate::edges::EdgeRule::I2c(_) => {
+                        ("rise", "from 0.3 to 0.7 of a step".to_string())
+                    }
+                };
                 format!(
-                    "{part} had a logic input held between VIL and VIH at {}, where the logic level is not guaranteed, the first time",
-                    time(at.as_ps()),
+                    "{} has its slowest edge {takes} {} ns {allows}, through {} ohm into {} pF ({} pF of it wiring), past the {} ns {}, from {}. The run lands each edge at once, and the bench may miss it",
+                    namer(&edge.net),
+                    significant(edge.seconds * 1e9),
+                    significant(edge.ohms),
+                    significant(edge.farads * 1e12),
+                    significant(edge.wiring * 1e12),
+                    significant(edge.limit * 1e9),
+                    edge.rule.allows(),
+                    time(edge.at.as_ps()),
+                )
+            }
+            Diagnostic::ChipInputLevel(level) => {
+                let pin = namer(&level.pin);
+                let reads = match level.reads() {
+                    "unchanged" => "as the level it read before".to_string(),
+                    level => format!("as {level}"),
+                };
+                format!(
+                    "{pin} held {} V at {}, between its guaranteed low of {} V and high of {} V, outside the guarantee. orbe runs a typical part, which reads it {reads}, switching near {} V rising and {} V falling",
+                    significant(level.volts),
+                    time(level.at.as_ps()),
+                    significant(level.low),
+                    significant(level.high),
+                    significant(level.rise),
+                    significant(level.fall),
                 )
             }
             Diagnostic::ChipProtocol {
@@ -4259,6 +4404,15 @@ impl Diagnostic {
                     (_, Setting::Transfer("dma_underflow")) => format!(
                         "started a {peripheral} transfer from PSRAM that GDMA fell behind (dma_underflow)"
                     ),
+                    (_, Setting::Register("records_clock")) => format!(
+                        "started a transfer on {peripheral} whose SCL low is no longer than the 300 ns an I2C target holds SDA after SCL falls, a clock past about 1.6 MHz,"
+                    ),
+                    (_, Setting::Register("records_pin_change")) => format!(
+                        "started a transfer on {peripheral} with a pin change interrupt on SCL or SDA"
+                    ),
+                    (_, Setting::Register("records_latch")) => {
+                        format!("moved a latch pin while an {peripheral} byte shifted")
+                    }
                     (_, Setting::Transfer(setting)) => {
                         format!("started a {peripheral} transfer with setting {setting}")
                     }
@@ -4275,6 +4429,15 @@ impl Diagnostic {
                     }
                     (_, Setting::Transfer("dma_underflow")) => {
                         "which the model does not run, as it does not say what the bus sends after an underflow"
+                    }
+                    (_, Setting::Register("records_clock")) => {
+                        "which the model does not run, since the bus runs as records and a target breaks its hold at this clock; set the bus clock to 1 MHz or slower, such as Wire.setClock(1000000)"
+                    }
+                    (_, Setting::Register("records_pin_change")) => {
+                        "which the model does not run, since the bus runs as records and its pins do not move; clear PCINT12 and PCINT13 in PCMSK1 while the TWI runs, and watch the bus through Wire instead"
+                    }
+                    (_, Setting::Register("records_latch")) => {
+                        "which the model does not run, since the bus runs as records and the shift registers would latch part of the byte; wait for SPIF before moving the latch pin, as SPI.transfer does"
                     }
                     ("GDMA", Setting::Register("reset_while_sending")) => {
                         "which the model does not run; ESP-IDF sets GDMA's reset when it restarts or panics, so the console holds any panic text"
@@ -4736,7 +4899,22 @@ impl Diagnostic {
                 serde_json::json!({ "period_ps": period_ps })
             }
             Diagnostic::ChipProtocol { rule, .. } => serde_json::json!({ "rule": rule }),
-            Diagnostic::ChipInputLevel { .. } => serde_json::json!({}),
+            Diagnostic::NetSlowEdge(edge) => serde_json::json!({
+                "farads": significant(edge.farads),
+                "limit": significant(edge.limit),
+                "ohms": significant(edge.ohms),
+                "rule": edge.rule.key(),
+                "seconds": significant(edge.seconds),
+                "wiring": significant(edge.wiring),
+            }),
+            Diagnostic::ChipInputLevel(level) => serde_json::json!({
+                "fall": significant(level.fall),
+                "high": significant(level.high),
+                "low": significant(level.low),
+                "reads": level.reads(),
+                "rise": significant(level.rise),
+                "volts": significant(level.volts),
+            }),
             Diagnostic::ChipLinkMiswired { sender, .. } => {
                 serde_json::json!({ "sender": sender.as_str() })
             }

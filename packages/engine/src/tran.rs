@@ -308,6 +308,7 @@ impl Record {
             logic: summary,
             displays: None,
             leds: None,
+            near: Vec::new(),
         };
         (observations, trace)
     }

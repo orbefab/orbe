@@ -2,6 +2,12 @@
 //! `DOUT` chaining, digit/control registers, Code B decoder, intensity/scan-limit PWM, and `ISET`
 //! Table 11 current scaling. [`glass`] draws the 8×8 LED matrix. This file is its netlist struct,
 //! JSON wire type, device table row, electrical pin stages, and datasheet ratings.
+//!
+//! A part takes the clocks on its pins, and also an ATmega328P's SPI records once the build
+//! arms its bus to send them, as `crate::mcu::atmega328p::hold_spi` says. It shifts on every
+//! `CLK` edge whatever `LOAD` reads, so it takes every record on its `CLK` line, and `LOAD`
+//! stays a pin whose rise latches. A part chained behind another takes the same record, as
+//! [`model::Max7219::take_bits`] says.
 
 mod glass;
 pub(crate) mod model;
@@ -14,8 +20,9 @@ use orbe_model::{Device, Drive, Fields, Time, Value as FieldValue};
 
 use super::Row;
 use crate::active::native::{Env, Hosting, Native, Port};
-use crate::active::{Chip, Core, Output, Stage};
+use crate::active::{Chip, Core, Floor, InputLevels, Output, SpiTarget, Stage, Takes};
 use crate::diagnostic::{Diagnostic, ValueRule};
+use crate::link::{Answers, LinkRow, RecordKind};
 use crate::mna::Node;
 use crate::netlist::json::ParseCtx;
 use crate::netlist::json::threshold::{WireVoltageThreshold, resolve_voltage_threshold};
@@ -23,13 +30,13 @@ use crate::netlist::json::{
     PinMap, WireRating, WireValue, bounded, resolve_limit, resolve_pins, resolve_rating,
     resolve_value,
 };
-use crate::netlist::{NetId, PartId, Rating, Threshold, Value};
+use crate::netlist::{Model, NetId, Netlist, PartId, Rating, Threshold, Value};
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage_at};
 use crate::ratings::{Ceiling, PinRatings, PinWindow, SupplyMin};
-use crate::watch::{Signal, Watch};
+use crate::watch::{Guaranteed, Signal, Watch};
 
 pub use glass::{dot_brightness, glass};
-pub use model::{HEIGHT, WIDTH};
+pub use model::{HEIGHT, ISEG_HOLD, WIDTH, iseg};
 
 const VCC: usize = 0;
 const GND: usize = 1;
@@ -47,14 +54,27 @@ pub(crate) const DC_PATHS: [(usize, usize); 4] =
 /// threshold) so an exact boundary voltage reads high without chattering on 1-ULP solver rounding.
 const BOUND_INSIDE_V: f64 = 1e-6;
 
+/// The rising and falling switch points, in volts over `GND`, of an input that reads high above
+/// `high` and low at or below `low`: `high` held just inside, and `low` never above it.
+fn switch_volts(low: f64, high: f64) -> (f64, f64) {
+    let rise = high - BOUND_INSIDE_V.min(0.25 * high);
+    (rise, low.min(rise))
+}
+
 /// No events. All inputs arrive on pins.
 pub(crate) const ROW: Row = Row::new(&[]);
 
-/// A port with no pins. The device reads its watches directly.
+/// A port with no pins. The device reads its watches directly, and takes each `Spi` record
+/// routed to it. Routing hands it only the records of a bus the build armed.
 #[derive(Clone, Copy, Debug)]
-struct Quiet;
+struct Shift {
+    /// The part's own `DIN` net.
+    din: NetId,
+    /// Whether it is the chain's head, whose `DIN` a record's data lane must reach.
+    head: bool,
+}
 
-impl<D: Device> Port<D> for Quiet {
+impl Port<model::Max7219> for Shift {
     const PINS: usize = 0;
 
     fn drive(&self, _image: &mut [Drive]) {}
@@ -63,15 +83,156 @@ impl<D: Device> Port<D> for Quiet {
         None
     }
 
-    fn take_due(&mut self, _dev: &mut Hosting<D>, _env: Env<'_>, _at: Time) -> bool {
+    fn take_due(&mut self, _dev: &mut Hosting<model::Max7219>, _env: Env<'_>, _at: Time) -> bool {
         false
     }
 
-    fn input(&mut self, _dev: &mut Hosting<D>, _env: Env<'_>, _at: Time, _levels: &[bool]) {}
+    fn input(
+        &mut self,
+        _dev: &mut Hosting<model::Max7219>,
+        _env: Env<'_>,
+        _at: Time,
+        _levels: &[bool],
+    ) {
+    }
+
+    fn take_records(
+        &mut self,
+        dev: &mut Hosting<model::Max7219>,
+        env: Env<'_>,
+        at: Time,
+        records: &[LinkRow],
+        _answers: &mut Answers,
+    ) {
+        for row in records {
+            let RecordKind::Spi { spi, nets, .. } = &row.record.kind else {
+                continue;
+            };
+            if self.head && nets.data[0] != Some(self.din) {
+                continue;
+            }
+            dev.call(env, at, |device, _cx| device.take_bits(at, &spi.data));
+        }
+    }
 }
 
-pub(crate) fn chip(part: PartId, dev: &Max7219) -> Chip {
+/// Where `part` sits in its chain of MAX7219s, each one's `DOUT` alone on the next one's `DIN`:
+/// how many parts sit before it, and the head's `DIN` net. `None` past [`model::MAX_CHAIN`]
+/// parts, or round a loop.
+pub(crate) fn chain_place(netlist: &Netlist, part: PartId) -> Option<(u8, NetId)> {
+    let pins_of = |id: PartId| max7219(netlist, id).map(|dev| dev.pins);
+    let mut pins = pins_of(part)?;
+    let mut depth = 0u8;
+    loop {
+        // The net holds the `DIN` and one part's `DOUT`, a MAX7219's, and nothing else.
+        let on: Vec<(PartId, usize)> = netlist
+            .parts()
+            .flat_map(|(id, p)| {
+                (p.model.pins().iter().enumerate())
+                    .filter(move |&(_, &net)| net == pins[DIN])
+                    .map(move |(k, _)| (id, k))
+            })
+            .collect();
+        let before = match on.as_slice() {
+            [a, b] => [a, b]
+                .into_iter()
+                .find(|&&(id, k)| k == DOUT && pins_of(id).is_some())
+                .map(|&(id, _)| id),
+            _ => None,
+        };
+        let Some(before) = before else {
+            return Some((depth, pins[DIN]));
+        };
+        depth += 1;
+        if depth >= model::MAX_CHAIN {
+            return None;
+        }
+        pins = pins_of(before)?;
+    }
+}
+
+/// The Max7219 of netlist part `id`, if it is one.
+fn max7219(netlist: &Netlist, id: PartId) -> Option<&Max7219> {
+    match &netlist.part(id).model {
+        Model::Chip(crate::netlist::Chip::Max7219(dev)) => Some(dev),
+        _ => None,
+    }
+}
+
+/// Whether the chain links of `part` keep a record's answer on a bus whose shift registers are
+/// those `on_bus` names. Its `DOUT` net holds nothing but its `DOUT` and, past the chain's
+/// last part, the next part's `DIN`, a part on the bus, and so does the net of its own `DIN`
+/// behind the head. `settles` says whether a link, driven through the `DOUT` stage's ohms,
+/// settles as the edge check asks.
+pub(crate) fn chain_holds(
+    netlist: &Netlist,
+    part: PartId,
+    on_bus: &dyn Fn(PartId) -> bool,
+    settles: &dyn Fn(NetId, f64) -> bool,
+) -> bool {
+    let Some(dev) = max7219(netlist, part) else {
+        return false;
+    };
+    let on = |net: NetId| -> Vec<(PartId, usize)> {
+        netlist
+            .parts()
+            .flat_map(|(id, p)| {
+                (p.model.pins().iter().enumerate())
+                    .filter(move |&(_, &pin)| pin == net)
+                    .map(move |(k, _)| (id, k))
+            })
+            .collect()
+    };
+    let drive = (dev.dout.high_resistance.si.get()).max(dev.dout.low_resistance.si.get());
+    let others: Vec<(PartId, usize)> = on(dev.pins[DOUT])
+        .into_iter()
+        .filter(|&pin| pin != (part, DOUT))
+        .collect();
+    let next_holds = match others.as_slice() {
+        [] => true,
+        &[(next, k)] => {
+            k == DIN
+                && max7219(netlist, next).is_some()
+                && on_bus(next)
+                && settles(dev.pins[DOUT], drive)
+        }
+        _ => false,
+    };
+    let before_holds = match chain_place(netlist, part) {
+        Some((0, _)) => true,
+        Some(_) => on(dev.pins[DIN])
+            .into_iter()
+            .all(|(id, k)| id == part || (k == DOUT && on_bus(id))),
+        None => false,
+    };
+    next_holds && before_holds
+}
+
+/// The nets of each chain link of a MAX7219 that takes records, its `DIN` and `DOUT`, whose
+/// edges a record carries.
+pub(crate) fn record_nets(netlist: &Netlist, actives: &[Chip]) -> Vec<NetId> {
+    actives
+        .iter()
+        .filter(|chip| chip.takes.spi.is_some())
+        .filter_map(|chip| max7219(netlist, chip.part?))
+        .flat_map(|dev| [dev.pins[DIN], dev.pins[DOUT]])
+        .collect()
+}
+
+/// Leaves `chip`, a MAX7219 on no bus that runs as records, on its pins alone. It takes no
+/// record and watches no other part's `DIN`.
+pub(crate) fn keep_edges(chip: &mut Chip) {
+    chip.takes.spi = None;
+    chip.takes.levels = None;
+    chip.watches.truncate(model::WATCH_HEAD);
+}
+
+/// The part's chip. A part chained behind another watches the head's `DIN` too, and every part
+/// in a chain of at most [`model::MAX_CHAIN`] offers to take SPI records, which the build drops
+/// on a bus it does not arm.
+pub(crate) fn chip(part: PartId, dev: &Max7219, netlist: &Netlist) -> Chip {
     let pins = dev.pins;
+    let place = chain_place(netlist, part);
     let stage = |drop: &Value, resistance: &Value| Stage {
         drop: drop.si.get(),
         resistance: resistance.si.get(),
@@ -106,14 +267,16 @@ pub(crate) fn chip(part: PartId, dev: &Max7219) -> Chip {
         terms: vec![(Node::from(pins[pin]), 1.0), (Node::from(pins[GND]), -1.0)],
         offset: volts,
     };
-    let high = dev.input_threshold.high.si.get();
-    let low = dev.input_threshold.low.si.get();
-    let rise_v = high - BOUND_INSIDE_V.min(0.25 * high);
-    let fall_v = low.min(rise_v);
+    let threshold = &dev.input_threshold;
+    let (rise_v, fall_v) = switch_volts(threshold.fall(), threshold.rise());
     let watch = |pin: usize| Watch {
         rise: above_gnd(pin, rise_v),
         fall: above_gnd(pin, fall_v),
         gate: None,
+        guaranteed: Guaranteed::of(threshold, pins[pin], |low, high| {
+            let (rise, fall) = switch_volts(low, high);
+            (above_gnd(pin, rise), above_gnd(pin, fall))
+        }),
     };
     let supply = |offset: f64| Signal {
         terms: vec![(Node::from(pins[VCC]), 1.0), (Node::from(pins[GND]), -1.0)],
@@ -125,7 +288,23 @@ pub(crate) fn chip(part: PartId, dev: &Max7219) -> Chip {
         rise: supply(model::RETENTION_VCC_V - BOUND_INSIDE_V),
         fall: supply(model::RELEASE_VCC_V - BOUND_INSIDE_V),
         gate: None,
+        guaranteed: None,
     });
+    // The head's `DIN` against this part's own switch points, as the head reads it. The head's
+    // own watch there checks its band.
+    if let Some((_, head)) = place.filter(|&(chain, _)| chain > 0) {
+        debug_assert_eq!(watches.len(), model::WATCH_HEAD);
+        let on_head = |volts: f64| Signal {
+            terms: vec![(Node::from(head), 1.0), (Node::from(pins[GND]), -1.0)],
+            offset: volts,
+        };
+        watches.push(Watch {
+            rise: on_head(rise_v),
+            fall: on_head(fall_v),
+            gate: None,
+            guaranteed: None,
+        });
+    }
     let mut signals: Vec<(&'static str, usize)> = watched
         .into_iter()
         .enumerate()
@@ -153,21 +332,71 @@ pub(crate) fn chip(part: PartId, dev: &Max7219) -> Chip {
         sends: false,
         supply: None,
         draw: dev.draw.as_ref().map(|_| (pins[VCC], pins[GND])),
-        takes: crate::active::Takes::default(),
-        core: Core::Device(Box::new(Native::new(device(dev), Quiet, model::OUTPUTS))),
+        takes: Takes {
+            spi: place.map(|(chain, _)| SpiTarget {
+                cs: pins[LOAD],
+                sclk: pins[CLK],
+                pins: Some([LOAD, CLK, DIN, DIN, DIN, DIN]),
+                shifts: Some(chain),
+            }),
+            levels: place.map(|_| InputLevels {
+                vcc: pins[VCC],
+                gnd: pins[GND],
+                low: fall_v,
+                high: rise_v,
+                band: threshold.guaranteed(),
+                volts: true,
+                // DIN, CLK and LOAD take -0.3 V to a fixed 6 V (p. 2 Absolute Maximum Ratings),
+                // as their pin windows do, not a margin past V+.
+                below: dev
+                    .ratings
+                    .as_ref()
+                    .and_then(|ratings| ratings.rail_margin.as_ref())
+                    .map(|margin| margin.si.get()),
+                above: dev
+                    .ratings
+                    .as_ref()
+                    .and_then(|ratings| ratings.input_voltage.as_ref())
+                    .map(|volts| crate::ratings::Ceiling::Fixed(volts.si.get())),
+                floor: Floor::Watch(model::WATCH_SUPPLY),
+            }),
+            ..Takes::default()
+        },
+        core: Core::Device(Box::new(Native::new(
+            device(dev, place.map_or(0, |(chain, _)| chain)),
+            Shift {
+                din: pins[DIN],
+                head: place.is_none_or(|(chain, _)| chain == 0),
+            },
+            model::OUTPUTS,
+        ))),
     }
 }
 
-fn device(dev: &Max7219) -> model::Max7219 {
+fn device(dev: &Max7219, chain: u8) -> model::Max7219 {
     let whole =
         |value: &Value, scale: f64| FieldValue::Int((value.si.get() * scale).round() as i64);
-    let mut fields = vec![("vled_mv", whole(&dev.led_forward_voltage, 1e3))];
+    let mut fields = vec![
+        ("vled_mv", whole(&dev.led_forward_voltage, 1e3)),
+        ("chain", FieldValue::Int(i64::from(chain))),
+    ];
     if let Some(draw) = &dev.draw {
         fields.push(("shutdown_na", whole(&draw.shutdown_current, 1e9)));
         fields.push(("logic_na", whole(&draw.logic_current, 1e9)));
         fields.push(("holds_above_mv", whole(&draw.holds_above, 1e3)));
     }
     model::Max7219::new(&Fields::new(&fields)).expect("parse bounds max7219 params")
+}
+
+/// Each logic input the band check reads: the pins the chip reads against `input_threshold`.
+pub(crate) fn input_bands(dev: &Max7219) -> Vec<crate::inputs::Band> {
+    crate::inputs::Band::of(
+        [DIN, CLK, LOAD].map(|pin| (Max7219::PINS[pin], dev.pins[pin])),
+        dev.pins[VCC],
+        dev.pins[GND],
+        &dev.input_threshold,
+        true,
+    )
 }
 
 /// Voltage ratings on all pins (MAX7219 p. 2 Absolute Maximum Ratings) and supply current rating.

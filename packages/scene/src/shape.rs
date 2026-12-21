@@ -249,6 +249,19 @@ const ACCEPT: Shape = Shape::Obj(
     ],
 );
 
+const MARGIN: Shape = Shape::Obj(
+    "a margin entry",
+    &[
+        ("warning", Shape::Str),
+        ("fix", Shape::Str),
+        ("size", Shape::Word(&["free", "small", "large"])),
+        ("part", Shape::Str),
+        ("odds", Shape::Str),
+        ("source", Shape::Any),
+        ("first_sign", Shape::Str),
+    ],
+);
+
 /// `accept` on a part or on a scene's part.
 pub(crate) const ACCEPTS: Shape = Shape::List(&ACCEPT);
 
@@ -265,6 +278,7 @@ const HOLES: Shape = Shape::Obj(
     "`holes`",
     &[
         ("depth", Shape::Num),
+        ("wiring", VALUE),
         ("strips", Shape::List(&Shape::List(&Shape::Str))),
     ],
 );
@@ -311,6 +325,7 @@ pub(crate) const PART: &[(&str, Shape)] = &[
     ("view", VIEW),
     ("not_simulated", Shape::List(&NOT_SIMULATED)),
     ("accept", ACCEPTS),
+    ("margin", Shape::List(&MARGIN)),
     ("buy", Shape::List(&BUY)),
     ("joins_only", Shape::Bool),
     ("open", Shape::List(&Shape::Str)),

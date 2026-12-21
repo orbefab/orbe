@@ -235,6 +235,8 @@ pub(crate) struct Soc {
     pub(crate) mcpwm: Mcpwm,
     pub(crate) pcnt: Pcnt,
     pub(crate) i2c: [I2c; 2],
+    /// The I2C buses the host armed to run as records.
+    pub(crate) i2c_armed: Option<Box<i2c::Armed>>,
     pub(crate) rmt: Rmt,
     pub(crate) uart: Uarts,
     /// The changes of the LEDC channels' and MCPWM generators' signals that the chip has not
@@ -595,6 +597,7 @@ impl Soc {
             mcpwm: Mcpwm::new(),
             pcnt: Pcnt::new(),
             i2c: [I2c::new(0), I2c::new(1)],
+            i2c_armed: None,
             rmt: Rmt::new(),
             uart: Uarts::new(),
             edges: Vec::new(),
@@ -2273,7 +2276,13 @@ impl Soc {
             base if i2c::index(base).is_some() => {
                 let port = i2c::index(base).expect("an i2c port");
                 self.i2c[port]
-                    .write(now, offset, value, &mut self.gpio)
+                    .write(
+                        now,
+                        offset,
+                        value,
+                        &mut self.gpio,
+                        self.i2c_armed.as_deref(),
+                    )
                     .unwrap_or_else(|setting| {
                         let refused = Refused::Register(i2c::NAMES[port], setting);
                         self.ending = Some(Ending::Refused(refused));

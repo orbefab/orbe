@@ -11,7 +11,7 @@
 {
   "format": 14,
   "part": "esp32s3-qfn56",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "title": "ESP32-S3, QFN-56",
   "summary": "Espressif ESP32-S3, a dual-core Xtensa LX7 microcontroller with Wi-Fi and Bluetooth LE, in a 7 x 7 mm QFN-56.",
   "tags": ["microcontroller", "esp32-s3", "qfn"],
@@ -45,6 +45,8 @@
   },
   "model": {
     "kind": "esp32s3",
+    // What each pin adds to a line's load in the edge check. It never enters the solver.
+    "pin_capacitance": { "value": 2e-12, "unit": "F", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-4, DC Characteristics (3.3 V, 25 °C), p. 65: CIN, pin capacitance, 2 pF typical", "basis": "typical" } } },
     "firmware": { "flash": [{ "offset": 32768 }, { "offset": 65536 }] },
     "output": {
       "high_drop": { "value": 0.0, "unit": "V", "source": { "closed_form": { "note": "the high stage as a resistance from VCC. Table 5-4 footnote 2: VOH is measured with a high-impedance load." } } },
@@ -56,8 +58,8 @@
     "pull_down_resistance": { "value": 45000.0, "unit": "ohm", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-4, RPD, DC Characteristics (3.3 V, 25 C)", "basis": "typical" } } },
     "leakage_resistance": { "value": 66000000.0, "unit": "ohm", "source": { "closed_form": { "note": "Table 5-4: IIH and IIL at most 50 nA, so 3.3 V / 50 nA" } } },
     "input_threshold": {
-      "low": { "value": 0.25, "unit": "1", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-4, VIL at most 0.25 x VDD", "basis": "max" } } },
-      "high": { "value": 0.75, "unit": "1", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-4, VIH at least 0.75 x VDD", "basis": "min" } } }
+      "low": { "value": 0.25, "unit": "1", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-4, VIL at most 0.25 x VDD", "basis": "max" } }, "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.25 of the supply and high of 0.75 of the supply, rising and falling alike." } } } },
+      "high": { "value": 0.75, "unit": "1", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-4, VIH at least 0.75 x VDD", "basis": "min" } }, "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.25 of the supply and high of 0.75 of the supply, rising and falling alike." } } } }
     },
     "draw": {
       "off": { "value": 1e-6, "unit": "A", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-10, Current Consumption in Low-Power Modes, p. 68: Power off, CHIP_PU set to low level and the chip shut down, 1 uA", "basis": "typical" } } },
@@ -96,7 +98,7 @@
       "supply_current": { "value": 1.5, "unit": "A", "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-1, Absolute Maximum Ratings, p. 64: Cumulative IO output current, 1500 mA; VCC and GND carry it here with the chip's own draw", "basis": "absolute_max" } } },
       "rail_margin": { "value": 0.3, "unit": "V", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-4, DC Characteristics (3.3 V, 25 C), p. 65: VIH max VDD + 0.3 V and VIL min -0.3 V (footnote 1: VDD is the power pin of a respective power domain, VDD3P3_RTC, VDD3P3_CPU or VDD_SPI, joined into VCC here); Table 5-1 also gives -0.3 V min on input power pins", "basis": "absolute_max" } } },
       "supply_voltage": { "value": 3.6, "unit": "V", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-1, Absolute Maximum Ratings, p. 64: Input power pins, Allowed input voltage, -0.3 V to 3.6 V", "basis": "absolute_max" } } },
-      "supply_min": { "value": 3.0, "unit": "V", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-2, Recommended Operating Conditions, p. 64: VDD3P3, VDD3P3_RTC, VDD3P3_CPU, VDDA minimum 3.0 V", "basis": "min" } } }
+      "supply_min": { "value": 3.0, "unit": "V", "source": { "datasheet": { "doc": "ESP32-S3 Series Datasheet v2.2", "at": "Table 5-2, Recommended Operating Conditions, p. 64: VDD3P3, VDD3P3_RTC, VDD3P3_CPU, VDDA minimum 3.0 V", "basis": "min" } }, "typical": { "value": 3.0, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } } }
     }
   },
   "not_simulated": [
@@ -117,6 +119,7 @@
     { "what": "supply_current rating", "why": "The sheet's 1.5 A bounds only the real chip's summed IO output current, and the simulated rating also counts the chip's own draw on VCC and GND." },
     { "what": "power-on restart", "why": "A real ESP32-S3 boots again when its supply returns after a brown-out, and the simulation stops the run there instead." },
     { "what": "RMT and SPI2/SPI3 output", "why": "Each RMT train or SPI transfer arrives whole, not as edges; a part that cannot take it stops the run, and one that misreads a level warns and ignores it." },
+    { "what": "I2C0 and I2C1 edges", "why": "While the I2C hardware drives a bus of only pull-ups and I2C parts, each byte runs as one record; a clock past about 1.6 MHz stops the run." },
     { "what": "reset reason at first boot", "why": "A real chip's first boot reports a power-on reset, and the simulated chip's reports ESP_RST_SW; a reset through CHIP_PU reports a power-on reset." },
     { "what": "USB host", "pins": ["GPIO19", "GPIO20"], "why": "A real chip's USB Serial/JTAG port has a host only while a cable is plugged in, and the simulated port always has one attached." },
     { "what": "flash layout", "why": "A real chip boots from the flash offsets its build sets, and the simulated chip reads the partition table at 0x8000 and places the app at 0x10000." },

@@ -63,6 +63,7 @@ impl Cpu {
     pub(super) fn has_news(&self, div: u32, frames: u64) -> bool {
         self.bus.has_pin_reports()
             || self.bus.sample_due().is_some()
+            || self.bus.i2c_record_due().is_some()
             || self.clock_div() != div
             || self.bus.frames() != frames
     }

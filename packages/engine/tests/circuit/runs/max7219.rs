@@ -72,7 +72,10 @@ fn max7219(
             "VCC": vcc, "GND": "gnd", "DIN": din, "CLK": clk,
             "LOAD": load, "DOUT": dout, "ISET": iset,
         },
-        "input_threshold": { "low": val(0.8, "V"), "high": val(3.5, "V") },
+        "input_threshold": {
+            "low": { "value": 0.8, "unit": "V", "typical": val(1.65, "V") },
+            "high": { "value": 3.5, "unit": "V", "typical": val(2.65, "V") },
+        },
         "dout": {
             "high_drop": val(0.0, "V"), "high_resistance": val(1000.0, "ohm"),
             "low_drop": val(0.0, "V"), "low_resistance": val(250.0, "ohm"),
@@ -428,13 +431,18 @@ fn outside_datasheet_supply_and_current_keep_working_and_warn() {
 }
 
 #[test]
-fn exact_vih_3v5_and_vil_0v8_work_while_3v3_logic_warns_input_level() {
-    let run_levels = |v_low: f64, v_high: f64| {
+fn exact_vih_3v5_and_vil_0v8_work_while_3v3_logic_runs_typical_and_warns_each_pin_once() {
+    let run_levels = |v_low: f64, v_high: f64, typical: bool| {
         let mut wave = SpiWave::with_levels(v_low, v_high);
         for word in [0x0C01, 0x0B07, 0x0A0F, 0x01FF] {
             wave.send(&[word], true);
         }
         let stop = wave.t + 10_000_000;
+        let mut chip = max7219("u1", "vcc", "din", "clk", "load", "dout", "iset");
+        if !typical {
+            chip["input_threshold"] =
+                serde_json::json!({ "low": val(0.8, "V"), "high": val(3.5, "V") });
+        }
         let doc = serde_json::json!({
             "version": 1,
             "seed": 0,
@@ -447,7 +455,7 @@ fn exact_vih_3v5_and_vil_0v8_work_while_3v3_logic_warns_input_level() {
                 steps("v_clk", "clk", v_low, &wave.clk),
                 steps("v_load", "load", v_high, &wave.load),
                 resistor("rset", "vcc", "iset", 10_000.0),
-                max7219("u1", "vcc", "din", "clk", "load", "dout", "iset"),
+                chip,
             ],
         });
         let s = run_session(doc);
@@ -456,20 +464,34 @@ fn exact_vih_3v5_and_vil_0v8_work_while_3v3_logic_warns_input_level() {
     };
 
     // Exact datasheet VIH = 3.50 V and VIL = 0.80 V work cleanly with no warnings.
-    let (lit_exact, diags_exact) = run_levels(0.80, 3.50);
+    let (lit_exact, diags_exact) = run_levels(0.80, 3.50, true);
     assert_eq!(lit_exact, 8);
     assert!(diags_exact.is_empty(), "{diags_exact:?}");
 
-    // 3.3 V logic (ESP32-S3 driving a 5 V MAX7219) sits in (0.8 V, 3.5 V), leaves matrix dark,
-    // and warns chip.input_level.
-    let (lit_3v3, diags_3v3) = run_levels(0.0, 3.30);
-    assert_eq!(lit_3v3, 0);
-    assert!(
-        diags_3v3
-            .iter()
-            .any(|d| matches!(d, Diagnostic::ChipInputLevel { .. })),
-        "expected chip.input_level warning at 3.3 V: {diags_3v3:?}"
-    );
+    // 3.3 V logic (ESP32-S3 driving a 5 V MAX7219) sits in (0.8 V, 3.5 V), outside the
+    // guarantee. The typical part switches near 2.65 V, so the matrix lights, and each of
+    // DIN, CLK and LOAD warns chip.input_level once.
+    let (lit_3v3, diags_3v3) = run_levels(0.0, 3.30, true);
+    assert_eq!(lit_3v3, 8);
+    let mut pins: Vec<String> = diags_3v3
+        .iter()
+        .map(|d| match d {
+            Diagnostic::ChipInputLevel(level) => {
+                assert!((level.volts - 3.3).abs() < 1e-3, "{level:?}");
+                assert_eq!((level.low, level.high), (0.8, 3.5));
+                level.pin.to_string()
+            }
+            other => panic!("expected only chip.input_level at 3.3 V: {other:?}"),
+        })
+        .collect();
+    pins.sort();
+    assert_eq!(pins, ["#u1.pin.CLK", "#u1.pin.DIN", "#u1.pin.LOAD"]);
+
+    // A card with no typical switches at its guaranteed limits and checks no band, so 3.3 V
+    // never reads high and the matrix stays dark.
+    let (lit_plain, diags_plain) = run_levels(0.0, 3.30, false);
+    assert_eq!(lit_plain, 0);
+    assert!(diags_plain.is_empty(), "{diags_plain:?}");
 
     // A normal RC edge (10 kohm + 20 pF, ~200 ns across 0.8 V..3.5 V, like a BSS138 level
     // shifter) does not false-alarm on chip.input_level.
@@ -641,4 +663,258 @@ fn operating_point_and_first_sample_drive_dout_and_iset_without_draw() {
         (iset[0] - expected_iset).abs() < 1e-6 && (iset[1] - expected_iset).abs() < 1e-6,
         "ISET trace[0..2] = {iset:?}"
     );
+}
+
+/// A supply held 5% over the part's 4 V minimum for 5 ms is near it, and runs clean. One 15%
+/// over is not near.
+#[test]
+fn a_supply_held_just_over_its_minimum_is_near_and_one_well_clear_is_not() {
+    let near_at = |volts: f64| {
+        let mut chip = max7219("u1", "vcc", "gnd", "gnd", "gnd", "dout", "iset");
+        chip["ratings"]["supply_min"] = val(4.0, "V");
+        let doc = serde_json::json!({
+            "version": 1,
+            "seed": 0,
+            "analysis": { "transient": { "stop_ps": 5_000_000_000u64, "max_step_ps": 100_000_000u64, "grid_ps": 100_000_000u64 } },
+            "ground": "gnd",
+            "nets": ["gnd", "vcc", "dout", "iset"],
+            "parts": [
+                source("v_vcc", "vcc", volts),
+                resistor("rset", "vcc", "iset", 10_000.0),
+                chip,
+            ],
+        });
+        let s = run_session(doc);
+        assert!(s.diagnostics().is_empty(), "{:?}", s.diagnostics());
+        s.near()
+            .into_iter()
+            .filter(|n| n.limit == orbe_engine::near::Limit::SupplyMin)
+            .collect::<Vec<_>>()
+    };
+    let near = near_at(4.2);
+    assert_eq!(near.len(), 1, "{near:?}");
+    assert_eq!(near[0].subject.to_string(), "#u1.pin.VCC");
+    assert!((near[0].reading - 4.2).abs() < 1e-3, "{near:?}");
+    assert_eq!(near[0].value, 4.0);
+    assert!((near[0].share - 0.05).abs() < 1e-3, "{near:?}");
+    assert!(near_at(4.6).is_empty());
+}
+
+/// The `atmega-button` fixture with a sketch that never sets a port, so every pin of the
+/// ATmega stays an input with its pull-up off, and only its leakage holds a pin no other part
+/// drives. PB5 keeps the fixture's LED and 220 ohm to ground, as a Nano's D13 does.
+fn idle_atmega(stop_ps: u64) -> serde_json::Value {
+    let text = std::fs::read_to_string(crate::runs::common::repo(
+        "packages/engine/tests/circuits/atmega-button/netlist.json",
+    ))
+    .unwrap();
+    let mut doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    doc["analysis"]["transient"] = serde_json::json!({
+        "stop_ps": stop_ps, "max_step_ps": 100_000_000u64, "grid_ps": 100_000_000u64
+    });
+    // `ldi`, `ldi`, then `adiw` and `brne` 65,536 times, then `in r16,PIND` on a loop. No port
+    // is ever set.
+    let parts = doc["parts"].as_array_mut().unwrap();
+    for part in parts.iter_mut() {
+        if part["name"] == "u1" {
+            part["firmware"] = ":0C00000080E090E00196F1F709B1FECF1E\n:00000001FF\n".into();
+        }
+    }
+    doc
+}
+
+fn add(doc: &mut serde_json::Value, nets: &[&str], parts: Vec<serde_json::Value>) {
+    let have = doc["nets"].as_array_mut().unwrap();
+    for net in nets {
+        have.push((*net).into());
+    }
+    doc["parts"].as_array_mut().unwrap().extend(parts);
+}
+
+fn switch(name: &str, a: &str, events: &[(u64, &str)]) -> serde_json::Value {
+    let events: Vec<_> = events
+        .iter()
+        .map(|(t, state)| serde_json::json!({ "t_ps": t, "state": state }))
+        .collect();
+    serde_json::json!({
+        "name": name, "kind": "switch", "pins": { "a": a, "b": "gnd" },
+        "on_resistance": val(0.1, "ohm"), "off_resistance": val(1e9, "ohm"),
+        "initial": "open", "events": events, "bounce": null,
+    })
+}
+
+fn input_levels(diagnostics: &[Diagnostic]) -> Vec<String> {
+    let mut pins: Vec<String> = diagnostics
+        .iter()
+        .filter_map(|d| match d {
+            Diagnostic::ChipInputLevel(level) => Some(level.pin.to_string()),
+            _ => None,
+        })
+        .collect();
+    pins.sort();
+    pins
+}
+
+/// A 3.3 V level held in the 5 V matrix's band warns whatever an MCU input on its net does. An
+/// ideal 3.3 V square on DIN shares its net with the ATmega's PD3, and a 4.7 kohm pull-up to
+/// 3.3 V holds CLK, with PD4 on it, until a switch pulls it low, as an I2C line does. Each
+/// warns once. LOAD sits on PB5, held only by the off port's leakage against the LED to
+/// ground, as a Nano's D13 is in its reset, and never warns.
+#[test]
+fn a_level_a_source_or_a_pull_up_holds_warns_with_an_mcu_input_on_its_net() {
+    let mut doc = idle_atmega(12_000_000_000);
+    let square: Vec<(u64, f64)> = (1..=20)
+        .map(|i| (i * 200_000_000, if i % 2 == 1 { 3.3 } else { 0.0 }))
+        .collect();
+    add(
+        &mut doc,
+        &["v33", "dout", "iset"],
+        vec![
+            steps("v_din", "pd3", 0.0, &square),
+            source("v_33", "v33", 3.3),
+            resistor("r_pull", "v33", "pd4", 4_700.0),
+            switch(
+                "sw_clk",
+                "pd4",
+                &[(3_000_000_000, "closed"), (3_400_000_000, "open")],
+            ),
+            resistor("rset", "vcc", "iset", 10_000.0),
+            max7219("m1", "vcc", "pd3", "pd4", "pb5", "dout", "iset"),
+        ],
+    );
+    let s = run_session(doc);
+    assert_eq!(
+        input_levels(&s.diagnostics()),
+        ["#m1.pin.CLK", "#m1.pin.DIN"],
+        "{:?}",
+        s.diagnostics()
+    );
+}
+
+/// An input whose typical part switches inside its band keeps its start state while only an
+/// off port's leakage holds it, though the leakage sits past the typical point: DIN on PD6
+/// reads low throughout. A divider that holds CLK at the same 2.5 V drives it, so the typical
+/// part reads it high.
+#[test]
+fn an_undriven_input_keeps_its_start_state_and_a_driven_one_switches_where_a_typical_part_does() {
+    let mut doc = idle_atmega(2_000_000_000);
+    let mut chip = max7219("m2", "vcc", "pd6", "pd7", "gnd", "dout", "iset");
+    chip["input_threshold"] = serde_json::json!({
+        "low": { "value": 0.8, "unit": "V", "typical": val(2.0, "V") },
+        "high": { "value": 3.5, "unit": "V", "typical": val(2.2, "V") },
+    });
+    add(
+        &mut doc,
+        &["dout", "iset"],
+        vec![
+            resistor("r_top", "vcc", "pd7", 10_000.0),
+            resistor("r_bottom", "pd7", "gnd", 10_000.0),
+            resistor("rset", "vcc", "iset", 10_000.0),
+            chip,
+        ],
+    );
+    let s = run_session(doc);
+    let logic = |signal: &str| {
+        s.level(&orbe_engine::name::Ref::Logic(
+            Name::new("m2").unwrap(),
+            Name::new(signal).unwrap(),
+        ))
+        .unwrap()
+    };
+    let pd6: orbe_engine::name::Ref = "#net.pd6".parse().unwrap();
+    let din = s.probe().unwrap().get(&pd6).unwrap().get();
+    assert!((din - 2.5).abs() < 0.1, "DIN floats at {din} V");
+    assert_eq!(logic("DIN"), orbe_engine::logic::Level::Low);
+    assert_eq!(logic("CLK"), orbe_engine::logic::Level::High);
+}
+
+/// A lit part reads `V+` for its segment current at the landing where each `LOAD` rise latches,
+/// and holds it until the next, or until the rail moves it past `ISEG_HOLD`, where it lands and
+/// takes the rail. Here a source behind 2 ohm and 100 uF sags 5.0 to 4.7 V between writes. The
+/// dots follow the sag in steps of the bound, each within it of the sheet at the present rail,
+/// and runs with steps of 10 us, 1 us and 0.37 us show the same current and dots at every read.
+#[test]
+fn a_lit_part_holds_the_rail_within_the_bound_wherever_the_run_lands() {
+    use orbe_engine::device::max7219::{ISEG_HOLD, iseg};
+    use orbe_engine::name::Ref;
+    let mut wave = SpiWave::new();
+    for word in [0x0C01, 0x0B07, 0x0A06, 0x01FF] {
+        wave.send(&[word], true);
+    }
+    let sag = wave.t + 5_000_000;
+    // Ten time constants of 2 ohm and 100 uF.
+    wave.t = sag + 2_000_000_000;
+    let settled = wave.t;
+    wave.send(&[0x0000], true);
+    let stop = wave.t + 5_000_000;
+    let reads = [
+        sag - 1_000_000,
+        sag + 50_000_000,
+        sag + 250_000_000,
+        settled,
+        stop,
+    ];
+    let run = |max_step_ps: u64| {
+        let doc = serde_json::json!({
+            "version": 1,
+            "seed": 0,
+            "analysis": { "transient": { "stop_ps": stop, "max_step_ps": max_step_ps, "grid_ps": max_step_ps } },
+            "ground": "gnd",
+            "nets": ["gnd", "src", "vcc", "din", "clk", "load", "dout", "iset"],
+            "parts": [
+                steps("v_src", "src", 5.0, &[(sag, 4.7)]),
+                resistor("r_src", "src", "vcc", 2.0),
+                {
+                    "name": "c_bulk",
+                    "kind": "capacitor",
+                    "pins": { "a": "vcc", "b": "gnd" },
+                    "capacitance": val(100e-6, "F"),
+                    "initial": null,
+                },
+                steps("v_din", "din", 0.0, &wave.din),
+                steps("v_clk", "clk", 0.0, &wave.clk),
+                steps("v_load", "load", 5.0, &wave.load),
+                resistor("rset", "vcc", "iset", 10_000.0),
+                max7219("u1", "vcc", "din", "clk", "load", "dout", "iset"),
+            ],
+        });
+        let json = serde_json::to_vec(&doc).unwrap();
+        let netlist = orbe_engine::netlist::parse_with(&json, &Blobs::new()).unwrap();
+        let mut session = Session::open(netlist).unwrap();
+        let (vcc, iset): (Ref, Ref) = ("#net.vcc".parse().unwrap(), "#net.iset".parse().unwrap());
+        let mut seen = Vec::new();
+        for &t in &reads {
+            session.advance_to(Time::from_ps(t));
+            let probe = session.probe().unwrap();
+            let sheet = iseg(
+                probe.get(&vcc).unwrap().get(),
+                probe.get(&iset).unwrap().get(),
+                1.85,
+            );
+            let display = session.display(&Name::new("u1").unwrap()).unwrap();
+            let panel = display.panel();
+            let held = f64::from(panel.settings.get("iseg_10ua").unwrap()) * 1e-5;
+            // The held value rounds to 10 uA in the panel.
+            assert!(
+                (held - sheet).abs() <= ISEG_HOLD * sheet + 5e-6,
+                "{max_step_ps} ps steps at {t} ps: held {held} A, sheet {sheet} A"
+            );
+            seen.push((
+                panel.settings.get("iseg_10ua").unwrap(),
+                panel.settings.get("dot_ua").unwrap(),
+                display.pixels(),
+            ));
+        }
+        seen
+    };
+    let coarse = run(10_000_000);
+    let (before, after) = (&coarse[0], &coarse[3]);
+    let ratio = f64::from(after.0) / f64::from(before.0);
+    assert!((0.91..0.93).contains(&ratio), "{before:?} {after:?}");
+    assert_ne!(
+        after.2, before.2,
+        "the sag dims the dots before the next write"
+    );
+    assert_eq!(run(1_000_000), coarse);
+    assert_eq!(run(370_000), coarse);
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blockLicenseSummary, quantity, ratingName, realTimeText, si } from "./format";
+import { BELOW_REAL_TIME, blockLicenseSummary, quantity, ratingName, realTimeText, si } from "./format";
 
 describe("si", () => {
   it("prints zero in the unit itself", () => {
@@ -64,6 +64,21 @@ describe("realTimeText", () => {
     expect(realTimeText(0.84)).toBe("plays at 0.84x real time");
     expect(realTimeText(0.0512)).toBe("plays at 0.051x real time");
     expect(realTimeText(0.139)).toBe("plays at 0.14x real time");
-    expect(realTimeText(0.4)).toBe("plays at 0.4x real time");
+    expect(realTimeText(0.4)).toBe("plays at 0.40x real time");
+    expect(realTimeText(0.00123)).toBe("plays at 0.0012x real time");
+  });
+
+  it("rounds an exact tie to the even digit, as orbe does", () => {
+    expect(realTimeText(0.125)).toBe("plays at 0.12x real time");
+    expect(realTimeText(0.625)).toBe("plays at 0.62x real time");
+    expect(realTimeText(0.375)).toBe("plays at 0.38x real time");
+    expect(realTimeText(0.0625)).toBe("plays at 0.062x real time");
+    expect(realTimeText(0.0078125)).toBe("plays at 0.0078x real time");
+    expect(realTimeText(0.001953125)).toBe("plays at 0.0020x real time");
+  });
+
+  it("never reads 1x for a speed below real time", () => {
+    expect(realTimeText(0.994)).toBe("plays at 0.99x real time");
+    expect(BELOW_REAL_TIME).toBe(0.995);
   });
 });

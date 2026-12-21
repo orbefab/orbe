@@ -68,6 +68,8 @@ const SCREEN_KINDS: &[&str] = &[
 /// The engine kinds whose glass carries readable character lines and a backlight.
 const TEXT_KINDS: [&str; 2] = ["hd44780_i2c", "hd44780"];
 const WIRE_KINDS: &[&str] = &["jumper", "trace", "contact"];
+/// Meter, the longest wire a hint may give.
+const MAX_WIRE_M: f64 = 10.0;
 /// A live session's stop, investigation 1's 2-hour cap.
 pub const STOP_PS: u64 = 7_200 * 1_000_000_000_000;
 const DEFAULT_MAX_STEP_PS: u64 = 10_000_000_000;
@@ -112,6 +114,10 @@ pub(crate) fn passed(value: &Node) -> Option<&str> {
 pub(crate) struct Wire {
     pub(crate) ends: [Ref; 2],
     pub(crate) span: Span,
+    /// Its kind from the hint, `jumper` when the hint names none.
+    pub(crate) kind: &'static str,
+    /// Meter, the length its hint gives, for the edge check's wiring allowance.
+    pub(crate) length: Option<f64>,
 }
 
 /// What a scene and a part share.
@@ -264,6 +270,8 @@ pub(crate) struct Holes {
     pub(crate) depth: f64,
     /// Each strip's holes, the pins one clip joins.
     pub(crate) strips: Vec<Vec<String>>,
+    /// Farad each strip a net reaches adds to the edge check's wiring allowance.
+    pub(crate) wiring: f64,
 }
 
 /// One warning accepted on one pin, part or quantity, with a reason: on a composite part, a
@@ -303,6 +311,8 @@ pub(crate) struct Part {
     pub(crate) not_simulated: Vec<(String, Vec<String>)>,
     /// Warnings accepted by design on one pin of a child part.
     pub(crate) accept: Vec<Accept>,
+    /// What a maker does about each margin warning this part gives, from `margin`.
+    pub(crate) margin: Vec<Margin>,
     /// Each joint that follows a child's param.
     pub(crate) child_joints: Vec<ChildJoint>,
     pub(crate) joins_only: bool,
@@ -663,6 +673,7 @@ pub(crate) fn decode_part(
         params: Vec::new(),
         not_simulated: Vec::new(),
         accept: Vec::new(),
+        margin: Vec::new(),
         child_joints: Vec::new(),
         joins_only: false,
         open: Vec::new(),
@@ -706,6 +717,7 @@ pub(crate) fn decode_part(
             }
             "not_simulated" => part.not_simulated = decode_not_simulated(value, out),
             "accept" => part.accept = decode_accept(value, false, out),
+            "margin" => part.margin = decode_margin(value, out),
             "buy" => crate::buy::check(value, out),
             "joins_only" => part.joins_only = matches!(value.json, Json::Bool(true)),
             "open" => {
@@ -758,6 +770,12 @@ pub(crate) fn decode_part(
     }
     if let (Some(holes), Some(node)) = (&part.holes, root.get("holes")) {
         check_holes(holes, node, &part, out);
+    }
+    if let Some(node) = root
+        .get("model")
+        .and_then(|model| model.get("pin_capacitance"))
+    {
+        check_pin_capacitance(node, out);
     }
     for (_, pins) in &part.not_simulated {
         for pin in pins {
@@ -1041,9 +1059,9 @@ fn decode_wires(sources: &Sources, node: &Node, out: &mut Findings) -> Vec<Wire>
             out.push(Code::Wires, item.span, "a wire is two pin refs and an optional hint", "such as [\"nano.D2\", \"btn1.a\"] or [\"r1.b\", \"led1.anode\", { \"kind\": \"jumper\" }]".into());
             continue;
         };
-        if let Some(hint) = elements.get(2) {
-            decode_wire_hint(hint, out);
-        }
+        let (kind, length) = elements
+            .get(2)
+            .map_or(("jumper", None), |hint| decode_wire_hint(hint, out));
         let (Some(a), Some(b)) = (decode_ref(&elements[0], out), decode_ref(&elements[1], out))
         else {
             continue;
@@ -1075,12 +1093,17 @@ fn decode_wires(sources: &Sources, node: &Node, out: &mut Findings) -> Vec<Wire>
         wires.push(Wire {
             ends: [a, b],
             span: item.span,
+            kind,
+            length,
         });
     }
     wires
 }
 
-fn decode_wire_hint(hint: &Node, out: &mut Findings) {
+/// The wire's kind, `jumper` when the hint names none or a wrong one, and the length it gives.
+fn decode_wire_hint(hint: &Node, out: &mut Findings) -> (&'static str, Option<f64>) {
+    let mut kind = "jumper";
+    let mut length = None;
     let Some(props) = hint.props() else {
         out.push(
             Code::Wires,
@@ -1088,19 +1111,25 @@ fn decode_wire_hint(hint: &Node, out: &mut Findings) {
             format!("a wire's hint is an object, found {}", hint.what()),
             "such as { \"kind\": \"trace\" }".into(),
         );
-        return;
+        return (kind, length);
     };
     for prop in props {
         match prop.key.as_str() {
             "kind" => match prop.value.str() {
-                Some(kind) if WIRE_KINDS.contains(&kind) => {}
-                Some(kind) => out.push(
+                Some(written) if WIRE_KINDS.contains(&written) => {
+                    kind = WIRE_KINDS
+                        .iter()
+                        .find(|k| **k == written)
+                        .copied()
+                        .unwrap_or(kind);
+                }
+                Some(written) => out.push(
                     Code::Wires,
                     prop.value.span,
-                    format!("`{kind}` is not a wire kind"),
+                    format!("`{written}` is not a wire kind"),
                     format!(
                         "{}the kinds are jumper, trace and contact",
-                        did_you_mean(kind, WIRE_KINDS.iter().copied(), "")
+                        did_you_mean(written, WIRE_KINDS.iter().copied(), "")
                     ),
                 ),
                 None => out.push(
@@ -1120,17 +1149,39 @@ fn decode_wire_hint(hint: &Node, out: &mut Findings) {
                     );
                 }
             }
+            "length" => {
+                let parsed = prop
+                    .value
+                    .str()
+                    .ok_or_else(|| "a wire's length is a string".to_string())
+                    .and_then(|text| crate::units::parse(text, crate::units::Unit::Meter, 0))
+                    .and_then(|meters| {
+                        (meters > 0.0 && meters <= MAX_WIRE_M)
+                            .then_some(meters)
+                            .ok_or_else(|| "a wire's length is over 0 and at most 10 m".into())
+                    });
+                match parsed {
+                    Ok(meters) => length = Some(meters),
+                    Err(why) => out.push(
+                        Code::Wires,
+                        prop.value.span,
+                        why,
+                        "give the length with its unit, such as \"20cm\"".into(),
+                    ),
+                }
+            }
             key => out.push(
                 Code::Wires,
                 prop.key_span,
                 format!("a wire's hint has no key `{key}`"),
                 format!(
-                    "{}its keys are kind and color",
-                    did_you_mean(key, ["kind", "color"], "")
+                    "{}its keys are kind, color and length",
+                    did_you_mean(key, ["kind", "color", "length"], "")
                 ),
             ),
         }
     }
+    (kind, length)
 }
 
 /// Checks every placement, and returns the scene's plugs, mates and mounts. Only a scene plugs,
@@ -1533,6 +1584,29 @@ fn decode_holes(node: &Node) -> Holes {
     Holes {
         depth: node.get("depth").and_then(Node::number).unwrap_or(0.0),
         strips,
+        wiring: node
+            .get("wiring")
+            .filter(|wiring| wiring.get("unit").and_then(Node::str) == Some("F"))
+            .and_then(|wiring| wiring.get("value"))
+            .and_then(Node::number)
+            .filter(|farads| farads.is_finite() && *farads >= 0.0)
+            .unwrap_or(0.0),
+    }
+}
+
+/// A model's `pin_capacitance`, the farads of each chip pin that the edge check counts, is 0 or
+/// more in `F`.
+fn check_pin_capacitance(node: &Node, out: &mut Findings) {
+    let unit = node.get("unit").and_then(Node::str);
+    let value = node.get("value").and_then(Node::number);
+    if unit != Some("F") || value.is_none_or(|v| !v.is_finite() || v < 0.0) {
+        out.push(
+            Code::Syntax,
+            node.span,
+            "a model's `pin_capacitance` is the farads of each chip pin, 0 or more, in \"F\"",
+            "write \"pin_capacitance\": { \"value\": 2e-12, \"unit\": \"F\", \"source\": ... }"
+                .into(),
+        );
     }
 }
 
@@ -1547,6 +1621,18 @@ fn check_holes(holes: &Holes, node: &Node, part: &Part, out: &mut Findings) {
             "`holes` needs a `depth` above 0, how far a leg goes in, in mm",
             "write \"depth\": 8".into(),
         );
+    }
+    if let Some(wiring) = node.get("wiring") {
+        let unit = wiring.get("unit").and_then(Node::str);
+        let value = wiring.get("value").and_then(Node::number);
+        if unit != Some("F") || value.is_none_or(|v| !v.is_finite() || v < 0.0) {
+            out.push(
+                Code::Syntax,
+                wiring.span,
+                "a breadboard's `wiring` is the farads each strip adds, 0 or more, in \"F\"",
+                "write \"wiring\": { \"value\": 3.5e-12, \"unit\": \"F\", \"source\": ... }".into(),
+            );
+        }
     }
     let items = node.get("strips").and_then(Node::items).unwrap_or_default();
     let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
@@ -2368,13 +2454,108 @@ fn decode_not_simulated(node: &Node, out: &mut Findings) -> Vec<(String, Vec<Str
     entries
 }
 
+/// What a maker does about one margin warning a part gives, as its card's `margin` states it.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Margin {
+    /// The warning's code, one in the margin group, such as `chip.input_level`.
+    pub warning: String,
+    /// The fix, in a sentence.
+    pub fix: String,
+    /// `free`, `small` or `large`, as docs/decisions.md's Outside the guarantee defines them.
+    pub size: String,
+    /// The catalog part the fix adds, when it adds one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
+    /// How often the shortcut fails, in words its `source` supports. `None` when no source
+    /// says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub odds: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<serde_json::Value>,
+    /// What a maker sees first when the shortcut fails.
+    pub first_sign: String,
+}
+
+/// Each `margin` entry. An entry needs `warning`, `fix`, `size` and `first_sign`, names a
+/// margin warning, and gives `odds` only with the `source` that supports it.
+fn decode_margin(node: &Node, out: &mut Findings) -> Vec<Margin> {
+    let mut entries = Vec::new();
+    for item in node.items().unwrap_or_default() {
+        if item.props().is_none() {
+            continue;
+        }
+        let text = |key: &str| item.get(key).and_then(Node::str).map(str::to_string);
+        let (Some(warning), Some(fix), Some(size), Some(first_sign)) = (
+            text("warning"),
+            text("fix"),
+            text("size"),
+            text("first_sign"),
+        ) else {
+            out.push(
+                Code::Syntax,
+                item.span,
+                "a margin entry needs `warning`, `fix`, `size` and `first_sign`",
+                "give each, as \"warning\": \"chip.input_level\", \"fix\": \"Buffer DIN.\", \"size\": \"small\", \"first_sign\": \"Wrong dots.\"".into(),
+            );
+            continue;
+        };
+        if orbe_engine::diagnostic::Group::of(&warning)
+            != Some(orbe_engine::diagnostic::Group::Margin)
+        {
+            let span = item.get("warning").map_or(item.span, |n| n.span);
+            out.push(
+                Code::Syntax,
+                span,
+                format!("`{warning}` is not a margin warning"),
+                "name a code docs/engine/diagnostics.md puts in the margin group, such as `chip.input_level`".into(),
+            );
+            continue;
+        }
+        let odds = text("odds");
+        let source = item.get("source").map(Node::to_value);
+        if odds.is_some() != source.is_some() {
+            out.push(
+                Code::Syntax,
+                item.span,
+                "a margin entry gives `odds` and its `source` together",
+                "cite the source the odds rest on, or leave both out, and orbe says it has no data on how often this fails".into(),
+            );
+            continue;
+        }
+        entries.push(Margin {
+            warning,
+            fix,
+            size,
+            part: text("part"),
+            odds,
+            source,
+            first_sign,
+        });
+    }
+    entries
+}
+
 /// A part's `accept` as orbe 0.13.0 published it: the key `accepted_warnings`, and in each
 /// entry `code` for `warning`. A published card keeps its bytes, so the reader takes that
 /// spelling with the meaning it had, the same `accept`. The tree with both renamed, or `None`
-/// when the part does not write the old key or also writes `accept`.
+/// when the part does not write the old key, also writes `accept`, or writes the old key in a
+/// shape 0.13.0 refused. Only a list of entries that each hold exactly `code`, `pin` and `why`
+/// is renamed, so the old key never takes an option added after it, such as `up_to`. Any other
+/// shape stays as written, and the reader refuses the old key with its hint.
 pub(crate) fn published_accept(root: &Node) -> Option<Node> {
     let props = root.props()?;
-    if root.get("accept").is_some() || root.get("accepted_warnings").is_none() {
+    if root.get("accept").is_some() {
+        return None;
+    }
+    let items = root.get("accepted_warnings")?.items()?;
+    let published = |item: &Node| {
+        item.props().is_some_and(|fields| {
+            let mut keys: Vec<&str> = fields.iter().map(|field| field.key.as_str()).collect();
+            keys.sort_unstable();
+            keys == ["code", "pin", "why"]
+        })
+    };
+    if items.is_empty() || !items.iter().all(published) {
         return None;
     }
     let props = props
@@ -2386,10 +2567,7 @@ pub(crate) fn published_accept(root: &Node) -> Option<Node> {
             let mut value = prop.value.clone();
             if let Json::Arr(items) = &mut value.json {
                 for item in items {
-                    let has_warning = item.get("warning").is_some();
-                    if let Json::Obj(fields) = &mut item.json
-                        && !has_warning
-                    {
+                    if let Json::Obj(fields) = &mut item.json {
                         for field in fields.iter_mut().filter(|field| field.key == "code") {
                             field.key = "warning".into();
                         }

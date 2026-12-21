@@ -6,7 +6,7 @@
 {
   "format": 7,
   "part": "bmp280",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "title": "BMP280 temperature and pressure sensor",
   "summary": "Bosch BMP280 barometric pressure and temperature sensor in an 8-pad 2.0 x 2.5 mm LGA. It talks I2C: SDO low is 0x76, SDO high is 0x77.",
   "tags": ["bmp280", "temperature", "thermometer", "pressure", "barometer", "altimeter", "sensor", "i2c", "lga"],
@@ -59,7 +59,8 @@
             "at": "Table 26, Vil_si maximum 0.2 * VDDIO, VDDIO from 1.2 V to 3.6 V",
             "basis": "max"
           }
-        }
+        },
+        "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.2 of the supply and high of 0.8 of the supply, rising and falling alike." } } },
       },
       "high": {
         "value": 0.8,
@@ -70,7 +71,8 @@
             "at": "Table 26, Vih_si minimum 0.8 * VDDIO, VDDIO from 1.2 V to 3.6 V",
             "basis": "min"
           }
-        }
+        },
+        "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.2 of the supply and high of 0.8 of the supply, rising and falling alike." } } },
       }
     },
     "ratings": {
@@ -105,7 +107,8 @@
             "at": "Table 2, supply voltage internal domains VDD, 1.71 V to 3.6 V",
             "basis": "min"
           }
-        }
+        },
+        "typical": { "value": 1.71, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } },
       },
       "io_supply_min": {
         "value": 1.2,
@@ -116,7 +119,8 @@
             "at": "Table 2, supply voltage I/O domain VDDIO, 1.2 V to 3.6 V",
             "basis": "min"
           }
-        }
+        },
+        "typical": { "value": 1.2, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest I/O supply, so orbe takes its guaranteed minimum." } } },
       },
       "temperature": {
         "min": {

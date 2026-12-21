@@ -15,6 +15,7 @@ const SPMCSR: u16 = 0x0057;
 const WDTCSR: u16 = 0x0060;
 const CLKPR: u16 = 0x0061;
 const OSCCAL: u16 = 0x0066;
+const SPDR: u16 = 0x004E;
 const ADCSRB: u16 = 0x007B;
 const ADMUX: u16 = 0x007C;
 const ASSR: u16 = 0x00B6;
@@ -24,6 +25,9 @@ const TWAR: u16 = 0x00BA;
 const TWCR: u16 = 0x00BC;
 const TWAMR: u16 = 0x00BD;
 const UCSR0C: u16 = 0x00C2;
+/// §18.4, the first and last of the port registers, `PINB` to `PORTD`.
+const PINB: u16 = 0x0023;
+const PORTD: u16 = 0x002B;
 
 /// §23.3.2 `ACSR`.
 const ACD: u8 = 1 << 7;
@@ -49,6 +53,7 @@ fn watched(addr: u16) -> bool {
                 | WDTCSR
                 | CLKPR
                 | OSCCAL
+                | SPDR
                 | ADCSRB
                 | ADMUX
                 | ASSR
@@ -70,10 +75,11 @@ impl Bus {
         self.gaps.on = true;
     }
 
-    /// A store to `addr` is one the checks see, so it never runs inside a free run.
+    /// A store to `addr` is one the checks see, so it never runs inside a free run. A port
+    /// register is one while the SPI master holds its bytes on a bus of shift registers.
     #[inline(always)]
     pub(super) fn gap_watched(&self, addr: u16) -> bool {
-        watched(addr) && self.gaps.on
+        (watched(addr) || (self.gaps.latches && (PINB..=PORTD).contains(&addr))) && self.gaps.on
     }
 
     /// A load of `addr` is one [`Self::gap_load`] checks, so it never runs inside a free run:
@@ -269,6 +275,29 @@ impl Bus {
                     self.refuse(setting("AC", name), cycle, pc);
                 }
             }
+            SPDR => {
+                // §19.5. The store starts a byte. On a bus the host armed to run as records,
+                // a byte that cannot be one has no model, since the bus's mode is fixed for
+                // the run.
+                if let Some(what) = self.spi().and_then(|spi| spi.unheld(&self.mux)) {
+                    self.refuse(
+                        Refused::Unsimulated {
+                            peripheral: "SPI",
+                            what,
+                        },
+                        cycle,
+                        pc,
+                    );
+                }
+            }
+            PINB..=PORTD if self.gaps.latches => {
+                // §19.3.1. A MAX7219 or another shift register takes each clock whatever its
+                // `CS` reads, so a latch pin that moves under a held byte latches part of it,
+                // and a record carries only whole bytes. The bus's mode is fixed for the run.
+                if self.spi().is_some_and(|spi| spi.latch_moved(&self.mux)) {
+                    self.refuse(setting("SPI", "records_latch"), cycle, pc);
+                }
+            }
             ADCSRB => {
                 // Table 24-6. `ADTS` 001 starts a conversion on the comparator's `ACI` edge.
                 if value & 0x07 == 0x01 && self.comparator_on() {
@@ -348,6 +377,7 @@ impl Bus {
             TWCR => {
                 self.check_twi_slave(cycle, pc);
                 self.check_twi_hold(value, pc);
+                self.check_twi_records(value, cycle, pc);
             }
             _ => {}
         }
@@ -372,6 +402,42 @@ impl Bus {
                 pc,
             );
         }
+    }
+
+    /// A `TWCR` store that starts a bus action on a bus that runs as records, when SCL's low is
+    /// not longer than a target's data hold, which the target would break on its edges, or an
+    /// interrupt watches `SCL` or `SDA`, which would read edges a record does not have. The bus's
+    /// mode is fixed when the run is built, so such a transfer has no model.
+    fn check_twi_records(&mut self, value: u8, cycle: u64, pc: u16) {
+        const TWINT: u8 = 1 << 7;
+        const TWEN: u8 = 1 << 2;
+        if value & (TWINT | TWEN) != TWINT | TWEN {
+            return;
+        }
+        let cpu_hz = self.cpu_hz();
+        let watched = self.mux.watched();
+        let Some(twi) = self.twi() else {
+            return;
+        };
+        let Some(rec) = twi.records() else {
+            return;
+        };
+        let pins = twi.pin_ids().iter().fold(0u64, |bits, &id| bits | 1 << id);
+        let setting = if !rec.allows(twi.scl_low(), cpu_hz) {
+            "records_clock"
+        } else if watched & pins != 0 {
+            "records_pin_change"
+        } else {
+            return;
+        };
+        self.refuse(
+            Refused::Setting {
+                peripheral: "TWI",
+                setting,
+            },
+            cycle,
+            pc,
+        );
     }
 
     /// A START at a bit rate whose data hold time in the model, `floor(T/16)` cycles with

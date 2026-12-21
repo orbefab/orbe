@@ -111,6 +111,7 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
         rise: supply(s3::OPERATING_SUPPLY_MIN_V - SUPPLY_BOUND_INSIDE_V),
         fall: supply(s3::MIN_SUPPLY_V),
         gate: None,
+        guaranteed: None,
     });
     let mut signals: Vec<(&'static str, usize)> = mcu.names[2..2 + gpio_count]
         .iter()
@@ -194,6 +195,7 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
             .map(|load| draw.current(load).si.get() / DRAW_AT)
             .into(),
         ramp: DRAW_RAMP_PS,
+        held: std::sync::Arc::from([]),
     });
     if let (Some(_), crate::active::Core::Mcu(mcu)) = (&chip.supply, &mut chip.core) {
         mcu.ramp_load(DRAW_RAMP_PS);

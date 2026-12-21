@@ -54,8 +54,54 @@
 //! values its field comments give. Only IDF's master setup runs, and every other setting the
 //! model meets ends the run by name.
 
-use super::clock::{Tick, XTAL};
+use orbe_mcu::{I2cHold, I2cOp};
+
+use super::clock::{TICK_HZ, Tick, XTAL};
 use super::gpio::Gpio;
+
+/// One record of a port whose bus runs as records, ending at `end`, where a pin-level target
+/// acts on its last event.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Out {
+    pub(crate) end: Tick,
+    pub(crate) ops: Vec<I2cOp>,
+    pub(crate) reads: bool,
+    /// The level changes a pin-level bus would have put on SCL and SDA since the record before.
+    pub(crate) edges: Vec<OutEdge>,
+}
+
+/// A level change of SCL or SDA on a bus of records, `after_ps` after tick `at`. This master's
+/// own changes land on a tick, and a target's `I2cHold::target_hold_ps` after the SCL fall that
+/// starts it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OutEdge {
+    pub(crate) at: Tick,
+    pub(crate) after_ps: u64,
+    pub(crate) scl: bool,
+    pub(crate) high: bool,
+}
+
+/// The I2C buses the host armed to run as records, each a pair of `SCL` and `SDA` pads, and how
+/// fast a transfer on one may run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Armed {
+    pub(crate) pads: Vec<(u8, u8)>,
+    pub(crate) hold: I2cHold,
+}
+
+impl Armed {
+    /// Whether a transfer of `timing` has the SCL low the hold allows.
+    fn allows(&self, timing: Timing) -> bool {
+        let ps = u128::from(timing.low * timing.cycle) * 1_000_000_000_000 / u128::from(TICK_HZ);
+        self.hold.allows(u64::try_from(ps).unwrap_or(u64::MAX))
+    }
+}
+
+/// Picoseconds from the chip's start to tick `t`, rounded up as the bridge rounds a tick's time.
+fn ps(t: Tick) -> u64 {
+    let ps = (u128::from(t.0) * 1_000_000_000_000).div_ceil(u128::from(TICK_HZ));
+    u64::try_from(ps).unwrap_or(u64::MAX)
+}
 
 /// Base addresses of I2C0 and I2C1 (`DR_REG_I2C_EXT_BASE`, `DR_REG_I2C1_EXT_BASE`).
 pub(crate) const I2C0: u32 = 0x6001_3000;
@@ -197,6 +243,29 @@ pub(crate) struct I2c {
     /// The level SCL and SDA last read, and the tick that level began. Both idle
     /// released, so a high line is not an edge at the first sample.
     seen: [(bool, Tick); 2],
+    /// The transfer runs as records, on a pair of pads the host armed, and moves no pad.
+    records: bool,
+    /// The level this master puts on SCL while it runs as records.
+    scl_out: bool,
+    /// A START waits for the next record.
+    pending_start: bool,
+    /// The records not taken, and how many of them were reported.
+    outbox: Vec<Out>,
+    reported: usize,
+    /// A record that reads waits for its answer.
+    awaiting: bool,
+    /// The targets' answer to the last record that read.
+    answer: u8,
+    /// The SCL fall of the `Read` record that waits for its answer.
+    read_fall: Option<Tick>,
+    /// Picoseconds after an SCL fall that a target's SDA change lands, while it runs as records.
+    target_hold_ps: u64,
+    /// Whether the targets hold SDA low, while it runs as records.
+    target_low: bool,
+    /// A targets' SDA change, low or released, from the SCL fall at this tick.
+    target_due: Option<(Tick, bool)>,
+    /// The line edges since the last record.
+    edges: Vec<OutEdge>,
 }
 
 /// The lengths a transfer runs with, in cycles of the I2C clock, each the length the hardware
@@ -438,7 +507,159 @@ impl I2c {
             moved: None,
             refused: None,
             seen: [(true, Tick(0)); 2],
+            records: false,
+            scl_out: true,
+            pending_start: false,
+            outbox: Vec::new(),
+            reported: 0,
+            awaiting: false,
+            answer: 0xff,
+            read_fall: None,
+            target_hold_ps: 0,
+            target_low: false,
+            target_due: None,
+            edges: Vec::new(),
         }
+    }
+
+    /// The end of the first record not reported yet.
+    pub(crate) fn unreported_end(&self) -> Option<Tick> {
+        self.outbox.get(self.reported).map(|out| out.end)
+    }
+
+    /// Marks each record that ends at `at` reported, and returns how many of them read.
+    pub(crate) fn report(&mut self, at: Tick) -> usize {
+        let mut reads = 0;
+        while let Some(out) = self.outbox.get(self.reported).filter(|out| out.end == at) {
+            reads += usize::from(out.reads);
+            self.reported += 1;
+        }
+        reads
+    }
+
+    /// Takes the reported records.
+    pub(crate) fn take_records(&mut self) -> Vec<Out> {
+        let n = std::mem::take(&mut self.reported);
+        self.outbox.drain(..n).collect()
+    }
+
+    /// The targets' answer to the record that read.
+    pub(crate) fn answered(&mut self, byte: u8) {
+        debug_assert!(self.awaiting, "an answer for a record that reads");
+        self.awaiting = false;
+        self.answer = byte;
+        // A target puts a read byte's first bit on SDA from the SCL fall that starts it.
+        if let Some(fall) = self.read_fall.take() {
+            self.target_due = Some((fall, byte & 0x80 == 0));
+        }
+    }
+
+    /// Whether this port drives the pads `pads`, `(SCL, SDA)`, now: its signals routed out on
+    /// them through the GPIO matrix.
+    pub(crate) fn drives(&self, gpio: &Gpio, pads: (u8, u8)) -> bool {
+        [gpio.routed(self.scl), gpio.routed(self.sda)] == [Some(pads.0), Some(pads.1)]
+    }
+
+    /// SCL and SDA on a bus of records, high where nothing pulls them low: this master's drive
+    /// and, on SDA, the targets' answer.
+    fn lines(&self) -> [bool; 2] {
+        [self.scl_out, self.sda_out && !self.target_low]
+    }
+
+    /// Keeps each line that changed from `before` as an edge `after_ps` after tick `at`.
+    fn note_lines(&mut self, before: [bool; 2], at: Tick, after_ps: u64) {
+        let after = self.lines();
+        for (k, scl) in [(0, true), (1, false)] {
+            if before[k] != after[k] {
+                self.edges.push(OutEdge {
+                    at,
+                    after_ps,
+                    scl,
+                    high: after[k],
+                });
+            }
+        }
+    }
+
+    /// Lands the targets' SDA change due by tick `now`.
+    fn land_target(&mut self, now: Tick) {
+        let Some((fall, low)) = self.target_due else {
+            return;
+        };
+        if ps(fall) + self.target_hold_ps > ps(now) {
+            return;
+        }
+        self.target_due = None;
+        let before = self.lines();
+        self.target_low = low;
+        self.note_lines(before, fall, self.target_hold_ps);
+    }
+
+    /// What the targets put on SDA from the SCL fall at `fall` that ends `run`'s bit, as a
+    /// pin-level target drives it: the ACK after a byte written, a release after that ACK, and a
+    /// read byte's next bit, or a release after its last.
+    fn target_after_fall(&mut self, run: &Run, fall: Tick) {
+        let low = match (run.slot, run.op) {
+            (Slot::Bit, Op::Write { .. }) if run.bit == 7 => self.answer & 1 == 0,
+            (Slot::Ack, Op::Write { .. }) => false,
+            (Slot::Bit, Op::Read { .. }) if run.bit < 7 => self.answer >> (6 - run.bit) & 1 == 0,
+            (Slot::Bit, Op::Read { .. }) => false,
+            _ => return,
+        };
+        self.target_due = Some((fall, low));
+    }
+
+    /// This port's `(SCL, SDA)` signals.
+    pub(crate) fn signals(&self) -> (u16, u16) {
+        (self.scl, self.sda)
+    }
+
+    fn emit(&mut self, at: Tick, op: I2cOp) {
+        self.land_target(at);
+        if op == I2cOp::Read {
+            self.read_fall = Some(at);
+        }
+        let mut ops = Vec::with_capacity(2);
+        if std::mem::take(&mut self.pending_start) {
+            ops.push(I2cOp::Start);
+        }
+        ops.push(op);
+        let reads = matches!(op, I2cOp::Write(_) | I2cOp::Read);
+        if reads {
+            self.awaiting = true;
+        }
+        self.outbox.push(Out {
+            end: at,
+            ops,
+            reads,
+            edges: std::mem::take(&mut self.edges),
+        });
+    }
+
+    /// SCL as this master reads it. On a bus of records no pad moves, so it reads its own drive
+    /// and the line's released level, as its pad reads it.
+    fn scl_in(&self, gpio: &Gpio) -> Option<bool> {
+        let pad = gpio.input(self.scl);
+        if self.records {
+            pad.map(|high| high && self.scl_out)
+        } else {
+            pad
+        }
+    }
+
+    /// SDA as this master reads it at a sample of `run`. On a bus of records it reads its own
+    /// drive, the targets' answer where they drive it, and the line's released level.
+    fn sda_in(&self, gpio: &Gpio, run: &Run) -> Option<bool> {
+        let pad = gpio.input(self.sda);
+        if !self.records {
+            return pad;
+        }
+        let target = match (run.slot, run.op) {
+            (Slot::Ack, Op::Write { .. }) => self.answer & 1 != 0,
+            (Slot::Bit, Op::Read { .. }) => self.answer >> (7 - run.bit) & 1 != 0,
+            _ => true,
+        };
+        pad.map(|high| high && self.sda_out && target)
     }
 
     fn reg(&self, offset: u32) -> u32 {
@@ -473,13 +694,15 @@ impl I2c {
     }
 
     /// Writes the register at `offset` at `now`. `Ok(false)` for one not kept, which drops the
-    /// write, and `Err` names the setting the model does not run, writing nothing.
+    /// write, and `Err` names the setting the model does not run, writing nothing. A transfer
+    /// it starts on a pair of pads in `armed` runs as records.
     pub(crate) fn write(
         &mut self,
         now: Tick,
         offset: u32,
         value: u32,
         gpio: &mut Gpio,
+        armed: Option<&Armed>,
     ) -> Result<bool, &'static str> {
         let Some(kind) = kind(offset) else {
             return Ok(false);
@@ -538,7 +761,9 @@ impl I2c {
                 };
                 let start = !running && offset == CTR && value & TRANS_START != 0;
                 let op = start
-                    .then(|| Self::startable(&regs, timing, gpio, self.held, self.scl, self.sda))
+                    .then(|| {
+                        Self::startable(&regs, timing, gpio, self.held, (self.scl, self.sda), armed)
+                    })
                     .transpose()?;
                 self.regs = regs;
                 self.timing = timing;
@@ -550,8 +775,11 @@ impl I2c {
                         self.rx = Fifo::EMPTY;
                     }
                 }
-                if let Some(op) = op {
-                    self.start(now, op, gpio);
+                if let Some((op, records)) = op {
+                    if let Some(armed) = armed.filter(|_| records) {
+                        self.target_hold_ps = armed.hold.target_hold_ps;
+                    }
+                    self.start(now, op, gpio, records);
                 }
             }
         }
@@ -564,18 +792,20 @@ impl I2c {
         (offset.is_multiple_of(4) && k < COMMANDS).then_some(k)
     }
 
-    /// The first command of a list that `regs` and `timing` would start, or the setting that
-    /// refuses it. The bus must be IDF's open-drain master on two routed pads, and the timing
-    /// must keep each SDA move inside its SCL level. A list on an idle bus starts with a
-    /// repeated START or a STOP, and one `held` after an END with any command.
+    /// The first command of a list that `regs` and `timing` would start, and whether it runs as
+    /// records, or the setting that refuses it. The bus must be IDF's open-drain master on two
+    /// routed pads, and the timing must keep each SDA move inside its SCL level. A list on an
+    /// idle bus starts with a repeated START or a STOP, and one `held` after an END with any
+    /// command. A list on a pair of pads in `armed` runs as records, and one that runs faster
+    /// than the host judged that bus for has no model, since the bus's mode is fixed for the run.
     fn startable(
         regs: &[u32; WORDS],
         timing: Timing,
         gpio: &Gpio,
         held: bool,
-        scl: u16,
-        sda: u16,
-    ) -> Result<Op, &'static str> {
+        (scl, sda): (u16, u16),
+        armed: Option<&Armed>,
+    ) -> Result<(Op, bool), &'static str> {
         let ctr = word(regs, CTR);
         let pads = [scl, sda].map(|signal| {
             let pad = gpio.routed(signal)?;
@@ -603,17 +833,32 @@ impl I2c {
         if let Some(&(_, setting)) = refused.iter().find(|&&(refused, _)| refused) {
             return Err(setting);
         }
+        let records = match (armed, pads) {
+            (Some(armed), [Some(scl), Some(sda)]) if armed.pads.contains(&(scl, sda)) => {
+                if !armed.allows(timing) {
+                    return Err("records_clock");
+                }
+                true
+            }
+            _ => false,
+        };
         match Op::of(word(regs, COMD0))? {
-            op @ (Op::Rstart | Op::Stop) => Ok(op),
-            op if held => Ok(op),
+            op @ (Op::Rstart | Op::Stop) => Ok((op, records)),
+            op if held => Ok((op, records)),
             _ => Err("opcode"),
         }
     }
 
     /// Starts the command list at `now` with its first command `op`: a repeated START or a STOP
     /// on an idle bus, and any command on one an END holds.
-    fn start(&mut self, now: Tick, op: Op, gpio: &Gpio) {
+    fn start(&mut self, now: Tick, op: Op, gpio: &Gpio, records: bool) {
         let timing = self.timing;
+        if records != self.records {
+            self.records = records;
+            self.scl_out = true;
+            self.target_low = false;
+            self.target_due = None;
+        }
         let after_nack = std::mem::take(&mut self.after_nack);
         self.observe(now, gpio);
         if self.held {
@@ -661,8 +906,8 @@ impl I2c {
     /// SDA still low while SCL is high, it releases SDA after the setup.
     fn start_stop(&mut self, now: Tick, gpio: &Gpio, nack_stop: bool) {
         let timing = self.timing;
-        let scl_high = gpio.input(self.scl) == Some(true);
-        let sda_high = gpio.input(self.sda) == Some(true);
+        let scl_high = self.scl_in(gpio) == Some(true);
+        let sda_high = gpio.input(self.sda) == Some(true) && (!self.records || self.sda_out);
         self.busy = true;
         let mut run = Run {
             cmd: 0,
@@ -709,7 +954,7 @@ impl I2c {
 
     /// The tick of the run's next event: its next step, or the deadline of its wait for SCL.
     pub(crate) fn next_event(&self) -> Option<Tick> {
-        if self.refused.is_some() {
+        if self.refused.is_some() || self.awaiting {
             return None;
         }
         let run = self.run.as_ref()?;
@@ -735,6 +980,7 @@ impl I2c {
     /// Runs every event due at or before `through`, until one waits for its drive to land.
     pub(crate) fn settle(&mut self, through: Tick, gpio: &mut Gpio) {
         while self.moved.is_none()
+            && !self.awaiting
             && let Some(at) = self.next_event().filter(|&at| at <= through)
         {
             if let Err(setting) = self.step(at, gpio) {
@@ -752,7 +998,7 @@ impl I2c {
         self.observe(at, gpio);
         if let Some(mut run) = self.run
             && run.phase == Phase::Rising
-            && gpio.input(self.scl) == Some(true)
+            && self.scl_in(gpio) == Some(true)
         {
             self.high(&mut run, at);
             self.run = Some(run);
@@ -763,6 +1009,9 @@ impl I2c {
     /// on, a level that held for fewer cycles than the filter's threshold is a pulse the hardware
     /// would drop, which the model refuses, since it does not run the filter.
     fn observe(&mut self, at: Tick, gpio: &Gpio) {
+        if self.records {
+            return;
+        }
         let filter = self.reg(FILTER_CFG);
         for (k, signal) in [self.scl, self.sda].into_iter().enumerate() {
             let Some(level) = gpio.input(signal) else {
@@ -784,6 +1033,17 @@ impl I2c {
     /// Puts `level` on `signal` at `at`. A move of a netted pad's drive waits for its halt, and
     /// any other takes effect at once.
     fn drive(&mut self, at: Tick, signal: u16, level: bool, gpio: &mut Gpio) {
+        if self.records {
+            self.land_target(at);
+            let before = self.lines();
+            if signal == self.sda {
+                self.sda_out = level;
+            } else if signal == self.scl {
+                self.scl_out = level;
+            }
+            self.note_lines(before, at, 0);
+            return;
+        }
         if signal == self.sda {
             self.sda_out = level;
         }
@@ -842,7 +1102,7 @@ impl I2c {
             Op::Stop => Slot::Stop,
             Op::Write { n, .. } | Op::Read { n, .. } => {
                 run.left = n;
-                self.byte(run)?;
+                self.byte(run, fall)?;
                 Slot::Bit
             }
         };
@@ -851,11 +1111,14 @@ impl I2c {
     }
 
     /// Starts `run`'s next byte. A write takes it from the TX FIFO.
-    fn byte(&mut self, run: &mut Run) -> Result<(), &'static str> {
+    fn byte(&mut self, run: &mut Run, at: Tick) -> Result<(), &'static str> {
         run.bit = 0;
         run.byte = 0;
         if let Op::Write { .. } = run.op {
             run.byte = self.tx.pop().ok_or("tx_underflow")?;
+        }
+        if self.records && matches!(run.op, Op::Read { .. }) {
+            self.emit(at, I2cOp::Read);
         }
         Ok(())
     }
@@ -868,6 +1131,9 @@ impl I2c {
             Phase::Start(Edge::Sda) => {
                 self.busy = true;
                 self.drive(at, self.sda, false, gpio);
+                if self.records {
+                    self.pending_start = true;
+                }
                 run.phase = Phase::Start(Edge::Scl);
                 run.next = Some(timing.after(at, timing.start_hold));
             }
@@ -898,7 +1164,18 @@ impl I2c {
             Phase::Low { sda_set: true } => {
                 self.drive(at, self.scl, true, gpio);
                 run.release = at;
-                if gpio.input(self.scl) == Some(true) {
+                if self.records {
+                    match (run.slot, run.op) {
+                        (Slot::Bit, Op::Write { .. }) if run.bit == 7 => {
+                            self.emit(at, I2cOp::Write(run.byte));
+                        }
+                        (Slot::Ack, Op::Read { nack, .. }) => {
+                            self.emit(at, I2cOp::MasterAck(!nack));
+                        }
+                        _ => {}
+                    }
+                }
+                if self.scl_in(gpio) == Some(true) {
                     self.high(&mut run, at);
                 } else {
                     run.phase = Phase::Rising;
@@ -917,7 +1194,7 @@ impl I2c {
                 return Ok(());
             }
             Phase::High { sampled: false } => {
-                let sda = gpio.input(self.sda) == Some(true);
+                let sda = self.sda_in(gpio, &run) == Some(true);
                 match (run.slot, run.op) {
                     (Slot::Bit, Op::Read { .. }) => {
                         run.byte = run.byte << 1 | u8::from(sda);
@@ -937,6 +1214,9 @@ impl I2c {
             }
             Phase::High { sampled: true } => {
                 self.drive(at, self.scl, false, gpio);
+                if self.records {
+                    self.target_after_fall(&run, at);
+                }
                 match run.slot {
                     Slot::Bit => {
                         run.bit += 1;
@@ -949,7 +1229,7 @@ impl I2c {
                         if run.left == 0 {
                             self.next_command(&mut run, at)?;
                         } else {
-                            self.byte(&mut run)?;
+                            self.byte(&mut run, at)?;
                             self.clock(&mut run, at, Slot::Bit);
                         }
                     }
@@ -957,6 +1237,9 @@ impl I2c {
             }
             Phase::Stop { released: false } => {
                 self.drive(at, self.sda, true, gpio);
+                if self.records {
+                    self.emit(at, I2cOp::Stop);
+                }
                 run.phase = Phase::Stop { released: true };
                 run.next = Some(timing.after(at, timing.stop_hold));
             }

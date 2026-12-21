@@ -70,6 +70,12 @@ pub struct Netlist {
     nets: Vec<Name>,
     /// Nets a part's design leaves open, which `net.floating` leaves out.
     open: std::collections::BTreeSet<NetId>,
+    /// Farad the scene's wiring adds to each net, by net index, for the edge check only. `None`
+    /// at a net the netlist's `wiring` leaves out, and no list when it has none.
+    wiring: Option<Vec<Option<f64>>>,
+    /// Farad of each chip pin of a part, for the edge check only, by part name. A part it leaves
+    /// out counts the check's own estimate.
+    pin_capacitance: std::collections::BTreeMap<Name, f64>,
     parts: Vec<Part>,
     world: World,
     /// The access point and subnet the air reaches, when the netlist has one.
@@ -91,6 +97,34 @@ impl Netlist {
     /// Whether a part's design leaves `net` open, so `net.floating` leaves it out.
     pub fn is_open(&self, net: NetId) -> bool {
         self.open.contains(&net)
+    }
+
+    /// Farad the scene's wiring adds to `net`: its wires and breadboard strips. The edge
+    /// check alone reads it, never the solver.
+    pub fn wiring(&self, net: NetId) -> f64 {
+        (self.wiring.as_ref())
+            .and_then(|wiring| wiring.get(net.index()).copied().flatten())
+            .unwrap_or(0.0)
+    }
+
+    /// Farad of each chip pin of part `id` as its card gives it, for the edge check only, or
+    /// `None` when the netlist's `pin_capacitance` leaves it out.
+    pub fn pin_farads(&self, id: PartId) -> Option<f64> {
+        self.pin_capacitance.get(&self.part(id).name).copied()
+    }
+
+    /// Sets the farads the scene's wiring adds to `net`, as a netlist's `wiring` does.
+    #[cfg(test)]
+    pub(crate) fn set_wiring(&mut self, net: NetId, farads: f64) {
+        let count = self.nets.len();
+        self.wiring.get_or_insert_with(|| vec![None; count])[net.index()] = Some(farads);
+    }
+
+    /// Whether the edge check judges `net`: every net of a netlist with no `wiring`, or else
+    /// each net its `wiring` names, which the scene reader writes for each net the maker wires.
+    pub fn wired(&self, net: NetId) -> bool {
+        (self.wiring.as_ref())
+            .is_none_or(|wiring| wiring.get(net.index()).is_some_and(Option::is_some))
     }
 
     pub fn analysis(&self) -> &Analysis {
@@ -725,15 +759,56 @@ pub struct TemperatureRange {
     pub max: Value,
 }
 
-/// Where an input reads high and low, as fractions of `V(VCC) - V(GND_8)` over `GND_8`. A low
-/// input reads high above `high`, and a high one reads low at or below `low`. Each is in
-/// `(0, 1)`, and `low` is at most `high`.
+/// Where an input reads high and low, as fractions of `V(VCC) - V(GND_8)` over `GND_8`, or in
+/// volts over ground on a kind that says so. With no `typical`, a low input reads high above
+/// `high`, and a high one reads low at or below `low`. Each fraction is in `(0, 1)`, and `low` is
+/// at most `high`.
+///
+/// With `typical`, `low` and `high` are the sheet's guaranteed `VIL` and `VIH`, and the input
+/// switches where a typical part does: high above `typical.rise` and low at or below
+/// `typical.fall`. A driven input held between `low` and `high` is outside the guarantee, so
+/// it warns `chip.input_level` and reads as the typical part reads it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Threshold {
-    /// Unit `1`.
+    /// Unit `1`, or `V` on a kind that reads volts.
     pub low: Value,
-    /// Unit `1`.
+    /// Unit `1`, or `V` on a kind that reads volts.
     pub high: Value,
+    pub typical: Option<Typical>,
+}
+
+/// Where a typical part's input switches, inside its guaranteed `VIL` to `VIH`:
+/// `low <= fall <= rise <= high`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Typical {
+    /// Where a high input reads low, at or below.
+    pub fall: Value,
+    /// Where a low input reads high, above.
+    pub rise: Value,
+}
+
+impl Threshold {
+    /// Where a low input reads high: the typical part's rising switch point, or `high`.
+    pub fn rise(&self) -> f64 {
+        self.typical
+            .as_ref()
+            .map_or(self.high.si.get(), |t| t.rise.si.get())
+    }
+
+    /// Where a high input reads low: the typical part's falling switch point, or `low`.
+    pub fn fall(&self) -> f64 {
+        self.typical
+            .as_ref()
+            .map_or(self.low.si.get(), |t| t.fall.si.get())
+    }
+
+    /// The guaranteed `VIL` and `VIH`, when the threshold also gives where a typical part
+    /// switches. A threshold with no typical is its own switch points, with no band to check.
+    pub fn guaranteed(&self) -> Option<(f64, f64)> {
+        self.typical
+            .as_ref()
+            .map(|_| (self.low.si.get(), self.high.si.get()))
+    }
 }
 
 /// Seeded contact bounce after each event. The expansion is `bounce::expand`.

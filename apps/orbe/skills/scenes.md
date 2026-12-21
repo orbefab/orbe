@@ -43,7 +43,7 @@ Place every part in `layout` so `orbe lint` reports no `scene.unplaced`, `scene.
 
 `orbe render` draws a running session's 3D view into a PNG, so you can look at the layout yourself. `--view top --labels holes` names the hole each wire end goes into, and `--focus @<ref>` frames one part. `orbe sheet --pictures <folder>` adds a layout and a wiring picture to the sheet.
 
-A wire takes a colour as a third item, as `["bb.a12", "bb.W11", { "color": "#d12b2b" }]`. Use red `#d12b2b` to the + rails and black `#161616` to the - rails.
+A wire takes a colour as a third item, as `["bb.a12", "bb.W11", { "color": "#d12b2b" }]`. Use red `#d12b2b` to the + rails and black `#161616` to the - rails. Give a wire's real `length`, as `{ "length": "60cm" }`, when the maker's wire runs longer than the layout shows. The edge check counts each wire's capacitance, and holds an I2C line to the I2C spec's rise time for its speed. A jumper with no `length` counts its ends' distance in the layout times 1.5, or 10 cm times 1.5 when an end has no place. The site's wire card gives each figure.
 
 Copy a Block's layout. `nano-relay-led` bridges the rails and puts a module beside the board. `uno-button-led` puts a board beside a breadboard. `devkitc-gy-bmp280` seats a sensor next to a DevKitC-1.
 
@@ -128,7 +128,7 @@ An LED's `brightness` is its average current over the last 20 ms, or since t = 0
 | `scene.covered_hole` | A wire end or a lead sits in a hole another part's body covers. Use a clear hole in that strip. |
 | `scene.overlap` | Two placed parts overlap. Move one so their bodies clear. |
 
-A run warns `rating.current`, `rating.power`, `rating.voltage` or `rating.temperature` when a part passes its sheet. `rating.supply_low` is a supply that sat between 0.1 V and its minimum. `regulator.current_limit` is a regulator at its limit. `mosfet.body_diode` is a MOSFET reversed past its body diode's forward voltage. `chip.supply_cycling` is a chip's supply turning it on and off in under 10 us, sixteen times in a row, so add capacitance.
+A run warns `rating.current`, `rating.power`, `rating.voltage` or `rating.temperature` when a part passes its sheet. `rating.supply_low` is a supply that sat between 0.1 V and its minimum. `chip.input_level` is a driven input held between its guaranteed low and high. The part reads it as a typical one would, at the switch points `orbe part` shows. `regulator.current_limit` is a regulator at its limit. `mosfet.body_diode` is a MOSFET reversed past its body diode's forward voltage. `chip.supply_cycling` is a chip's supply turning it on and off in under 10 us, sixteen times in a row, so add capacitance.
 
 ## Not simulated
 

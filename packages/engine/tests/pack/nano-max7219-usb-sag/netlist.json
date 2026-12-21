@@ -1,0 +1,864 @@
+{
+  "analysis": {
+    "transient": {
+      "grid_ps": 1000000000,
+      "max_step_ps": 10000000000,
+      "stop_ps": 150000000000
+    }
+  },
+  "ground": "GND",
+  "nets": [
+    "GND",
+    "matrix__CLK",
+    "matrix__CS",
+    "matrix__DIN",
+    "matrix__DOUT",
+    "matrix__VCC",
+    "matrix__matrix__ISET",
+    "nano__3V3",
+    "nano__A0",
+    "nano__A1",
+    "nano__A2",
+    "nano__A3",
+    "nano__A4",
+    "nano__A5",
+    "nano__A6",
+    "nano__A7",
+    "nano__AREF",
+    "nano__D0",
+    "nano__D1",
+    "nano__D12",
+    "nano__D2",
+    "nano__D3",
+    "nano__D4",
+    "nano__D5",
+    "nano__D6",
+    "nano__D7",
+    "nano__D8",
+    "nano__D9",
+    "nano__RESET",
+    "nano__VIN",
+    "nano__diode__anode",
+    "nano__led_l__anode",
+    "nano__led_pwr__anode",
+    "nano__mcu__PB6",
+    "nano__mcu__PB7",
+    "nano__r_txd__a",
+    "nano__usb_serial__DTR"
+  ],
+  "open": [
+    "matrix__DOUT",
+    "nano__A6",
+    "nano__A7",
+    "nano__AREF"
+  ],
+  "parts": [
+    {
+      "active_current": {
+        "unit": "A",
+        "value": 0.0114
+      },
+      "bootloader": "optiboot",
+      "clock_hz": {
+        "unit": "Hz",
+        "value": 16000000
+      },
+      "firmware": ":100000000C945D000C9485000C9485000C94850084\r\n:100010000C9485000C9485000C9485000C9485004C\r\n:100020000C9485000C9485000C9485000C9485003C\r\n:100030000C9485000C9485000C9485000C9485002C\r\n:100040000C9450010C9485000C9485000C94850050\r\n:100050000C9485000C9485000C9485000C9485000C\r\n:100060000C9485000C94850000000008000201003B\r\n:100070000003040700000000000000000000000072\r\n:10008000250028002B0000000000240027002A0083\r\n:10009000040404040404040402020202020203032E\r\n:1000A0000303030301020408102040800102040836\r\n:1000B0001020010204081020460211241FBECFEFB9\r\n:1000C000D8E0DEBFCDBF11E0A0E0B1E0EAE7F5E0A7\r\n:1000D00002C005900D92A830B107D9F721E0A8E041\r\n:1000E000B1E001C01D92A936B207E1F710E0CDE5FD\r\n:1000F000D0E004C02197FE010E94B502CC35D107A3\r\n:10010000C9F70E94B9010C94BB020C94000090E066\r\n:10011000FC01E859FF4F2491FC01EC55FF4F34914D\r\n:10012000FC01E057FF4FE491EE23C9F0222339F0A0\r\n:10013000233001F1A8F4213019F1223029F1F0E047\r\n:10014000EE0FFF1FE458FF4FA591B4918FB7F894BD\r\n:10015000EC91611126C030953E233C938FBF0895EA\r\n:100160002730A9F02830C9F0243049F78091800069\r\n:100170008F7D03C0809180008F7780938000DFCFD8\r\n:1001800084B58F7784BDDBCF84B58F7DFBCF809125\r\n:10019000B0008F778093B000D2CF8091B0008F7D78\r\n:1001A000F9CF3E2BDACFCF92DF92EF92FF920F93EF\r\n:1001B0001F93CF93DF9300D0CDB7DEB769834A8317\r\n:1001C000880F991F0091670110916801000F111F9E\r\n:1001D000E1E1F1E09F01215131402017310714F492\r\n:1001E0001192F8CF2981FC01EF5EFE4F21838A81B5\r\n:1001F000808360E0809165010E94870010161106DF\r\n:1002000004F501501109F801EF5EFE4FE080D09037\r\n:100210006301C090610188E0F82E6E2D661F66278D\r\n:10022000661F8C2D0E948700EE0C61E08D2D0E94D0\r\n:10023000870060E08D2D0E948700FA94F110EDCFC9\r\n:10024000DDCF61E0809165010F900F90DF91CF913C\r\n:100250001F910F91FF90EF90DF90CF900C9487004B\r\n:10026000EF92FF920F931F93CF937C018C0183E059\r\n:10027000000F111F8A95E1F70F5D1E4FC1E0F801D5\r\n:1002800011928F0140E06C2FC7010E94D300CF5F15\r\n:10029000C930A9F7CF911F910F91FF90EF9008956A\r\n:1002A0001F920F920FB60F9211242F933F938F93AB\r\n:1002B0009F93AF93BF9380910D0190910E01A091F8\r\n:1002C0000F01B091100130910C0123E0230F2D3765\r\n:1002D00058F50196A11DB11D20930C0180930D01CD\r\n:1002E00090930E01A0930F01B0931001809108012B\r\n:1002F00090910901A0910A01B0910B010196A11DF5\r\n:10030000B11D8093080190930901A0930A01B09355\r\n:100310000B01BF91AF919F918F913F912F910F90C2\r\n:100320000FBE0F901F90189526E8230F0296A11D6F\r\n:10033000B11DD2CF90E0FC01EC55FF4F24918057C6\r\n:100340009F4FFC018491882399F090E0880F991FBA\r\n:10035000FC01EA57FF4FA591B491FC01E458FF4F0F\r\n:10036000859194918FB7F894EC91E22BEC938FBF29\r\n:100370000895789484B5826084BD84B5816084BD1D\r\n:1003800085B5826085BD85B5816085BD80916E0033\r\n:10039000816080936E001092810080918100826064\r\n:1003A00080938100809181008160809381008091A1\r\n:1003B00080008160809380008091B1008460809390\r\n:1003C000B1008091B00081608093B00080917A008C\r\n:1003D000846080937A0080917A00826080937A00B2\r\n:1003E00080917A00816080937A0080917A008068A1\r\n:1003F00080937A001092C10080916701909168010A\r\n:100400001816190634F441E06CE090E080E00E9498\r\n:10041000D30080916701909168011816190634F491\r\n:1004200048E06AE090E080E00E94D300809167019C\r\n:10043000909168011816190624F490E080E00E945B\r\n:10044000300180E0E82E81E0F82E01E111E0C1E00A\r\n:10045000F70141917F018091670190916801181621\r\n:1004600019063CF4F801408B6C2F90E080E00E946C\r\n:10047000D3000F5F1F4FCF5FC93051F700E010E08E\r\n:1004800001151105E9F30E940000FACFCF93DF9325\r\n:10049000CBE0D0E0D0936201C09361018DE090E0A9\r\n:1004A00090936401809363018AE090E090936601E9\r\n:1004B0008093650181E090E09093680180936701EB\r\n:1004C0008BE00E949A01809163010E949A018091C1\r\n:1004D00065010E949A0161E0809165010E94870098\r\n:1004E000D0936201C0936101E1E2F1E0119281E0F9\r\n:1004F000E136F807D9F7D0E0C0E08091670190912C\r\n:100500006801C817D90774F540E06FE0CE010E947A\r\n:10051000D3008091670190916801C817D9072CF426\r\n:1005200047E06BE0CE010E94D30040E069E0CE01DD\r\n:100530000E94D3008091670190916801C817D90784\r\n:100540001CF4CE010E9430018091670190916801F6\r\n:10055000C817D9072CF440E06CE0CE010E94D3000C\r\n:100560002196CBCFDF91CF910895EE0FFF1F05901D\r\n:0A057000F491E02D0994F894FFCFF8\r\n:08057A003C42A581A599423C19\r\n:00000001FF\r\n",
+      "fuses": {
+        "extended": 253,
+        "high": 218,
+        "low": 255
+      },
+      "input_threshold": {
+        "high": {
+          "unit": "1",
+          "value": 0.52
+        },
+        "low": {
+          "unit": "1",
+          "value": 0.42
+        }
+      },
+      "kind": "atmega328p",
+      "leakage_resistance": {
+        "unit": "ohm",
+        "value": 5500000
+      },
+      "name": "nano__mcu",
+      "output": {
+        "high_drop": {
+          "unit": "V",
+          "value": 0
+        },
+        "high_resistance": {
+          "unit": "ohm",
+          "value": 25
+        },
+        "low_drop": {
+          "unit": "V",
+          "value": 0
+        },
+        "low_resistance": {
+          "unit": "ohm",
+          "value": 25
+        }
+      },
+      "pins": {
+        "ADC6": "nano__A6",
+        "ADC7": "nano__A7",
+        "AREF": "nano__AREF",
+        "AVCC": "matrix__VCC",
+        "GND_22": "GND",
+        "GND_8": "GND",
+        "PB0": "nano__D8",
+        "PB1": "nano__D9",
+        "PB2": "matrix__CS",
+        "PB3": "matrix__DIN",
+        "PB4": "nano__D12",
+        "PB5": "matrix__CLK",
+        "PB6": "nano__mcu__PB6",
+        "PB7": "nano__mcu__PB7",
+        "PC0": "nano__A0",
+        "PC1": "nano__A1",
+        "PC2": "nano__A2",
+        "PC3": "nano__A3",
+        "PC4": "nano__A4",
+        "PC5": "nano__A5",
+        "PC6": "nano__RESET",
+        "PD0": "nano__D0",
+        "PD1": "nano__D1",
+        "PD2": "nano__D2",
+        "PD3": "nano__D3",
+        "PD4": "nano__D4",
+        "PD5": "nano__D5",
+        "PD6": "nano__D6",
+        "PD7": "nano__D7",
+        "VCC": "matrix__VCC"
+      },
+      "pull_up_resistance": {
+        "unit": "ohm",
+        "value": 35714
+      },
+      "ratings": {
+        "pin_current": {
+          "basis": {
+            "sustained": {
+              "average": "rms",
+              "tau": {
+                "unit": "s",
+                "value": 0.0102
+              }
+            }
+          },
+          "unit": "A",
+          "value": 0.04
+        },
+        "rail_margin": {
+          "unit": "V",
+          "value": 0.5
+        },
+        "reset_voltage": {
+          "unit": "V",
+          "value": 13
+        },
+        "supply_current": {
+          "basis": {
+            "sustained": {
+              "average": "rms",
+              "tau": {
+                "unit": "s",
+                "value": 0.0102
+              }
+            }
+          },
+          "unit": "A",
+          "value": 0.2
+        },
+        "supply_min": {
+          "unit": "V",
+          "value": 1.8
+        },
+        "supply_voltage": {
+          "unit": "V",
+          "value": 6
+        }
+      },
+      "reset_current": {
+        "unit": "A",
+        "value": 0.002
+      },
+      "reset_pull_up_resistance": {
+        "unit": "ohm",
+        "value": 46296
+      },
+      "reset_threshold": {
+        "high": {
+          "unit": "1",
+          "value": 0.44
+        },
+        "low": {
+          "unit": "1",
+          "value": 0.42
+        }
+      },
+      "start": "power_on"
+    },
+    {
+      "kind": "voltage_source",
+      "name": "nano__usb_serial__host_tx",
+      "pins": {
+        "n": "matrix__VCC",
+        "p": "nano__r_txd__a"
+      },
+      "series_resistance": {
+        "unit": "ohm",
+        "value": 300
+      },
+      "voltage": {
+        "events": [],
+        "kind": "serial",
+        "mark": {
+          "unit": "V",
+          "value": 0
+        },
+        "space": {
+          "unit": "V",
+          "value": -5
+        }
+      }
+    },
+    {
+      "kind": "voltage_source",
+      "name": "nano__usb_serial__host_dtr",
+      "pins": {
+        "n": "matrix__VCC",
+        "p": "nano__usb_serial__DTR"
+      },
+      "series_resistance": {
+        "unit": "ohm",
+        "value": 300
+      },
+      "voltage": {
+        "events": [],
+        "initial": {
+          "unit": "V",
+          "value": 0
+        },
+        "kind": "steps"
+      }
+    },
+    {
+      "current_limit": {
+        "unit": "A",
+        "value": 0.0348
+      },
+      "dropout_resistance": {
+        "unit": "ohm",
+        "value": 1
+      },
+      "dropout_voltage": {
+        "unit": "V",
+        "value": 0.7
+      },
+      "ground_current_ratio": {
+        "unit": "1",
+        "value": 0
+      },
+      "kind": "linear_regulator",
+      "line_regulation": {
+        "unit": "1",
+        "value": 0
+      },
+      "name": "nano__usb_serial__rail",
+      "output_resistance": {
+        "unit": "ohm",
+        "value": 1
+      },
+      "output_voltage": {
+        "unit": "V",
+        "value": 3.3
+      },
+      "pins": {
+        "gnd": "GND",
+        "in": "matrix__VCC",
+        "out": "nano__3V3"
+      },
+      "quiescent_current": {
+        "unit": "A",
+        "value": 0
+      },
+      "ratings": {
+        "current": null,
+        "input_voltage": {
+          "unit": "V",
+          "value": 5.3
+        },
+        "power": null
+      }
+    },
+    {
+      "kind": "resistor",
+      "name": "nano__usb_serial__supply",
+      "pins": {
+        "a": "matrix__VCC",
+        "b": "GND"
+      },
+      "ratings": {
+        "power": null
+      },
+      "resistance": {
+        "unit": "ohm",
+        "value": 694.44
+      }
+    },
+    {
+      "kind": "resistor",
+      "name": "nano__usb_serial__core",
+      "pins": {
+        "a": "nano__3V3",
+        "b": "GND"
+      },
+      "ratings": {
+        "power": null
+      },
+      "resistance": {
+        "unit": "ohm",
+        "value": 687.5
+      }
+    },
+    {
+      "current_limit": {
+        "unit": "A",
+        "value": 1.1
+      },
+      "dropout_resistance": {
+        "unit": "ohm",
+        "value": 0.001
+      },
+      "dropout_voltage": {
+        "unit": "V",
+        "value": 1.0992
+      },
+      "ground_current_ratio": {
+        "unit": "1",
+        "value": 0
+      },
+      "kind": "linear_regulator",
+      "line_regulation": {
+        "unit": "1",
+        "value": 4.761904761904762e-05
+      },
+      "name": "nano__regulator",
+      "output_resistance": {
+        "unit": "ohm",
+        "value": 0.00625
+      },
+      "output_voltage": {
+        "unit": "V",
+        "value": 5
+      },
+      "pins": {
+        "gnd": "GND",
+        "in": "nano__VIN",
+        "out": "matrix__VCC"
+      },
+      "quiescent_current": {
+        "unit": "A",
+        "value": 0.005
+      },
+      "ratings": {
+        "current": {
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "tau": {
+                "unit": "s",
+                "value": 0.03
+              }
+            }
+          },
+          "characterized": true,
+          "unit": "A",
+          "value": 1
+        },
+        "input_voltage": {
+          "unit": "V",
+          "value": 15
+        },
+        "power": {
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "tau": {
+                "unit": "s",
+                "value": 0.0102
+              }
+            }
+          },
+          "unit": "W",
+          "value": 1.1111111111111112
+        }
+      }
+    },
+    {
+      "bounce": null,
+      "events": [],
+      "initial": "open",
+      "kind": "switch",
+      "name": "nano__sw_reset",
+      "off_resistance": {
+        "unit": "ohm",
+        "value": 100000000
+      },
+      "on_resistance": {
+        "unit": "ohm",
+        "value": 0.1
+      },
+      "pins": {
+        "a": "nano__RESET",
+        "b": "GND"
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1.5e-11
+      },
+      "initial": {
+        "unit": "V",
+        "value": 0
+      },
+      "kind": "capacitor",
+      "name": "nano__resonator__load_in",
+      "pins": {
+        "a": "nano__mcu__PB6",
+        "b": "GND"
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1.5e-11
+      },
+      "initial": {
+        "unit": "V",
+        "value": 0
+      },
+      "kind": "capacitor",
+      "name": "nano__resonator__load_out",
+      "pins": {
+        "a": "nano__mcu__PB7",
+        "b": "GND"
+      }
+    },
+    {
+      "kind": "resistor",
+      "name": "nano__r_l",
+      "pins": {
+        "a": "matrix__CLK",
+        "b": "nano__led_l__anode"
+      },
+      "ratings": {
+        "power": null
+      },
+      "resistance": {
+        "unit": "ohm",
+        "value": 1000
+      }
+    },
+    {
+      "kind": "resistor",
+      "name": "nano__r_pwr",
+      "pins": {
+        "a": "matrix__VCC",
+        "b": "nano__led_pwr__anode"
+      },
+      "ratings": {
+        "power": null
+      },
+      "resistance": {
+        "unit": "ohm",
+        "value": 1000
+      }
+    },
+    {
+      "emission_coefficient": {
+        "unit": "1",
+        "value": 4.427
+      },
+      "kind": "led",
+      "name": "nano__led_l",
+      "pins": {
+        "anode": "nano__led_l__anode",
+        "cathode": "GND"
+      },
+      "ratings": {
+        "current": {
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "peak": {
+                "unit": "A",
+                "value": 0.185
+              },
+              "tau": {
+                "unit": "s",
+                "value": 0.001
+              }
+            }
+          },
+          "unit": "A",
+          "value": 0.03
+        },
+        "power": {
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "tau": {
+                "unit": "s",
+                "value": 0.0102
+              }
+            }
+          },
+          "unit": "W",
+          "value": 0.075
+        },
+        "reverse_voltage": {
+          "unit": "V",
+          "value": 5
+        }
+      },
+      "saturation_current": {
+        "unit": "A",
+        "value": 6.711e-10
+      },
+      "series_resistance": {
+        "unit": "ohm",
+        "value": 2.115
+      }
+    },
+    {
+      "emission_coefficient": {
+        "unit": "1",
+        "value": 4.427
+      },
+      "kind": "led",
+      "name": "nano__led_pwr",
+      "pins": {
+        "anode": "nano__led_pwr__anode",
+        "cathode": "GND"
+      },
+      "ratings": {
+        "current": {
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "peak": {
+                "unit": "A",
+                "value": 0.185
+              },
+              "tau": {
+                "unit": "s",
+                "value": 0.001
+              }
+            }
+          },
+          "unit": "A",
+          "value": 0.03
+        },
+        "power": {
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "tau": {
+                "unit": "s",
+                "value": 0.0102
+              }
+            }
+          },
+          "unit": "W",
+          "value": 0.075
+        },
+        "reverse_voltage": {
+          "unit": "V",
+          "value": 5
+        }
+      },
+      "saturation_current": {
+        "unit": "A",
+        "value": 6.711e-10
+      },
+      "series_resistance": {
+        "unit": "ohm",
+        "value": 2.115
+      }
+    },
+    {
+      "emission_coefficient": {
+        "unit": "1",
+        "value": 0.97642
+      },
+      "kind": "diode",
+      "name": "nano__diode",
+      "pins": {
+        "anode": "nano__diode__anode",
+        "cathode": "matrix__VCC"
+      },
+      "ratings": {
+        "current": {
+          "basis": {
+            "sustained": {
+              "average": "mean",
+              "peak": {
+                "unit": "A",
+                "value": 5.5
+              },
+              "tau": {
+                "unit": "s",
+                "value": 0.055
+              }
+            }
+          },
+          "unit": "A",
+          "value": 0.5
+        },
+        "power": null
+      },
+      "saturation_current": {
+        "unit": "A",
+        "value": 2.1308e-06
+      },
+      "series_resistance": {
+        "unit": "ohm",
+        "value": 0.091562
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-07
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "nano__c_usb_a",
+      "pins": {
+        "a": "nano__3V3",
+        "b": "GND"
+      }
+    },
+    {
+      "kind": "resistor",
+      "name": "nano__r_txd",
+      "pins": {
+        "a": "nano__r_txd__a",
+        "b": "nano__D0"
+      },
+      "ratings": {
+        "power": null
+      },
+      "resistance": {
+        "unit": "ohm",
+        "value": 1000
+      }
+    },
+    {
+      "kind": "resistor",
+      "name": "nano__r_reset",
+      "pins": {
+        "a": "nano__RESET",
+        "b": "matrix__VCC"
+      },
+      "ratings": {
+        "power": null
+      },
+      "resistance": {
+        "unit": "ohm",
+        "value": 10000
+      }
+    },
+    {
+      "kind": "voltage_source",
+      "name": "usb__host",
+      "pins": {
+        "n": "GND",
+        "p": "nano__diode__anode"
+      },
+      "ratings": {
+        "current": {
+          "basis": "peak",
+          "unit": "A",
+          "value": 0.5
+        }
+      },
+      "voltage": {
+        "kind": "steps",
+        "initial": {
+          "unit": "V",
+          "value": 5
+        },
+        "events": [
+          {
+            "t_ps": 100000000000,
+            "level": {
+              "unit": "V",
+              "value": 4.4
+            }
+          }
+        ]
+      }
+    },
+    {
+      "dout": {
+        "high_drop": {
+          "unit": "V",
+          "value": 0
+        },
+        "high_resistance": {
+          "unit": "ohm",
+          "value": 1000
+        },
+        "low_drop": {
+          "unit": "V",
+          "value": 0
+        },
+        "low_resistance": {
+          "unit": "ohm",
+          "value": 250
+        }
+      },
+      "draw": {
+        "holds_above": {
+          "unit": "V",
+          "value": 4
+        },
+        "logic_current": {
+          "unit": "A",
+          "value": 0.008
+        },
+        "shutdown_current": {
+          "unit": "A",
+          "value": 0.00015
+        }
+      },
+      "input_threshold": {
+        "high": {
+          "typical": {
+            "unit": "V",
+            "value": 2.65
+          },
+          "unit": "V",
+          "value": 3.5
+        },
+        "low": {
+          "typical": {
+            "unit": "V",
+            "value": 1.65
+          },
+          "unit": "V",
+          "value": 0.8
+        }
+      },
+      "kind": "max7219",
+      "led_forward_voltage": {
+        "unit": "V",
+        "value": 1.85
+      },
+      "name": "matrix__matrix",
+      "pins": {
+        "CLK": "matrix__CLK",
+        "DIN": "matrix__DIN",
+        "DOUT": "matrix__DOUT",
+        "GND": "GND",
+        "ISET": "matrix__matrix__ISET",
+        "LOAD": "matrix__CS",
+        "VCC": "matrix__VCC"
+      },
+      "ratings": {
+        "input_voltage": {
+          "unit": "V",
+          "value": 6
+        },
+        "rail_margin": {
+          "unit": "V",
+          "value": 0.3
+        },
+        "supply_current": {
+          "basis": "peak",
+          "unit": "A",
+          "value": 0.5
+        },
+        "supply_min": {
+          "unit": "V",
+          "value": 4
+        },
+        "supply_voltage": {
+          "unit": "V",
+          "value": 6
+        }
+      }
+    },
+    {
+      "kind": "resistor",
+      "name": "matrix__rset",
+      "pins": {
+        "a": "matrix__VCC",
+        "b": "matrix__matrix__ISET"
+      },
+      "ratings": {
+        "power": null
+      },
+      "resistance": {
+        "unit": "ohm",
+        "value": 10000
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-05
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "matrix__c_bulk",
+      "pins": {
+        "a": "matrix__VCC",
+        "b": "GND"
+      },
+      "ratings": {
+        "reverse_voltage": {
+          "unit": "V",
+          "value": 2.4
+        }
+      },
+      "series_resistance": {
+        "unit": "ohm",
+        "value": 3
+      }
+    },
+    {
+      "capacitance": {
+        "unit": "F",
+        "value": 1e-07
+      },
+      "initial": null,
+      "kind": "capacitor",
+      "name": "matrix__c_dec",
+      "pins": {
+        "a": "matrix__VCC",
+        "b": "GND"
+      }
+    }
+  ],
+  "pin_capacitance": {
+    "nano__mcu": 1e-11
+  },
+  "seed": 0,
+  "version": 1,
+  "wiring": {
+    "GND": 1.3412e-11,
+    "matrix__CLK": 8.719e-12,
+    "matrix__CS": 1.2621e-11,
+    "matrix__DIN": 1.2574e-11,
+    "matrix__VCC": 9.408e-12
+  }
+}

@@ -779,6 +779,9 @@ impl Bus {
 
     /// Arms, replaces or disarms the bus the SPI master holds its pins on.
     pub(crate) fn set_spi_hold(&mut self, hold: Option<Box<crate::periph::spi::Hold>>) {
+        self.gaps.latches = hold
+            .as_deref()
+            .is_some_and(crate::periph::spi::Hold::latches);
         if let Some(spi) = self.spi_mut() {
             spi.set_hold(hold);
         }
@@ -789,16 +792,19 @@ impl Bus {
         self.spi_mut()?.take_hold()
     }
 
-    /// Whether the host needs the SPI master's edges from its next byte on.
-    pub(crate) fn set_spi_edges(&mut self, on: bool) {
-        if let Some(spi) = self.spi_mut() {
-            spi.set_edges(on);
-        }
-    }
-
     /// The oldest byte the SPI master shifted with its pins held that the host has not taken.
     pub(crate) fn take_held(&mut self) -> Option<crate::periph::spi::HeldByte> {
         self.spi_mut()?.take_held()
+    }
+
+    /// The oldest change of the held SPI lines' shares the host has not taken.
+    pub(crate) fn take_spi_share(&mut self) -> Option<(u64, [f64; 2])> {
+        self.spi_mut()?.take_share()
+    }
+
+    /// The pin id of the SPI module's `MOSI`.
+    pub(crate) fn spi_mosi(&self) -> Option<u32> {
+        self.spi_pins().map(|(_, mosi, _, _)| u32::from(mosi))
     }
 
     /// The oscillator cycle the held SPI byte under way started at, if one is.
@@ -836,6 +842,55 @@ impl Bus {
         }
     }
 
+    /// Arms, replaces or disarms the TWI's bus as records.
+    pub(crate) fn set_twi_records(&mut self, rec: Option<Box<crate::periph::twi::Records>>) {
+        if let Some(twi) = self.twi_mut() {
+            twi.set_records(rec);
+        }
+    }
+
+    /// The TWI's arming and the records that ended, which a reset carries over.
+    pub(crate) fn take_twi_records(&mut self) -> Option<Box<crate::periph::twi::Records>> {
+        self.twi_mut()?.take_records_across_reset()
+    }
+
+    /// The oscillator cycle of the TWI's first record not taken.
+    pub(crate) fn i2c_record_due(&self) -> Option<u64> {
+        self.twi()?.record_due()
+    }
+
+    /// Whether the TWI drives `SCL` and `SDA`, with `TWEN` set.
+    pub(crate) fn spi_drives_pins(&self) -> bool {
+        self.spi().is_some_and(crate::periph::Spi::drives_pins)
+    }
+
+    pub(crate) fn twi_drives_pins(&self) -> bool {
+        self.twi().is_some_and(crate::periph::twi::Twi::drives_pins)
+    }
+
+    /// The TWI's records that end at or before oscillator cycle `through`.
+    pub(crate) fn take_i2c_records(&mut self, through: u64) -> Vec<crate::periph::twi::I2cOut> {
+        self.twi_mut()
+            .map(|twi| twi.take_records(through))
+            .unwrap_or_default()
+    }
+
+    /// The targets' answer to the TWI's record that reads.
+    pub(crate) fn i2c_answered(&mut self, byte: u8) {
+        if let Some(twi) = self.twi_mut() {
+            twi.answered(byte);
+        }
+        self.note_schedule();
+    }
+
+    fn twi(&self) -> Option<&crate::periph::twi::Twi> {
+        let slot = self.index.twi?;
+        match self.devices.get(usize::from(slot)) {
+            Some(Device::Twi(twi)) => Some(twi),
+            _ => None,
+        }
+    }
+
     fn twi_mut(&mut self) -> Option<&mut crate::periph::twi::Twi> {
         let slot = self.index.twi?;
         match self.devices.get_mut(usize::from(slot)) {
@@ -847,6 +902,14 @@ impl Bus {
     /// The next MISO byte a host master sampled, at that frame's last SCK edge.
     pub(crate) fn take_spi_host_master(&mut self) -> Option<(u8, u64)> {
         self.host_side.master.take_one()
+    }
+
+    fn spi(&self) -> Option<&crate::periph::Spi> {
+        let slot = self.index.spi?;
+        match &self.devices[usize::from(slot)] {
+            Device::Spi(spi) => Some(spi),
+            _ => None,
+        }
     }
 
     fn spi_mut(&mut self) -> Option<&mut crate::periph::Spi> {

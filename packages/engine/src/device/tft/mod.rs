@@ -22,7 +22,7 @@ use crate::netlist::json::ParseCtx;
 use crate::netlist::json::threshold::{WireThreshold, resolve_threshold};
 use crate::netlist::json::{PinMap, WireValue, resolve_limit, resolve_pins};
 use crate::ratings::{Ceiling, PinRatings, PinWindow, SupplyMin};
-use crate::watch::{Signal, Watch};
+use crate::watch::{Guaranteed, Signal, Watch};
 
 mod glass;
 pub(crate) mod model;
@@ -72,11 +72,14 @@ pub(crate) fn chip<C: model::Sheet>(part: PartId, panel: &St7789) -> Chip {
         offset: 0.0,
     };
     let threshold = &panel.input_threshold;
-    let (low, high) = (threshold.low.si.get(), threshold.high.si.get());
+    let (low, high) = (threshold.fall(), threshold.rise());
     let watch = |pin: usize| Watch {
         rise: against(pin, high),
         fall: against(pin, low),
         gate: None,
+        guaranteed: Guaranteed::of(threshold, pins[pin], |low, high| {
+            (against(pin, high), against(pin, low))
+        }),
     };
     let supply = Watch::comparator(Signal {
         terms: vec![(Node::from(pins[VCC]), 1.0), (Node::from(pins[GND]), -1.0)],
@@ -101,7 +104,9 @@ pub(crate) fn chip<C: model::Sheet>(part: PartId, panel: &St7789) -> Chip {
                 cs: pins[CS],
                 sclk: pins[SCLK],
                 pins: Some([CS, SCLK, DIN, DIN, DIN, DIN]),
+                shifts: None,
             }),
+            i2c: None,
             duty: Some(pins[BL]),
             duty_pin: Some(BL),
             pulses: None,
@@ -111,11 +116,18 @@ pub(crate) fn chip<C: model::Sheet>(part: PartId, panel: &St7789) -> Chip {
                 gnd: pins[GND],
                 low,
                 high,
-                rail_margin: panel
+                band: threshold.guaranteed(),
+                volts: false,
+                below: panel
                     .ratings
                     .as_ref()
                     .and_then(|ratings| ratings.rail_margin.as_ref())
                     .map(|margin| margin.si.get()),
+                above: panel
+                    .ratings
+                    .as_ref()
+                    .and_then(|ratings| ratings.rail_margin.as_ref())
+                    .map(|margin| crate::ratings::Ceiling::OverSupply(margin.si.get())),
                 // The controller powers on and off by its own supply watch.
                 floor: Floor::Watch(model::WATCH_VCC),
             }),
@@ -153,6 +165,17 @@ fn port(pins: &[NetId; 8]) -> Port {
         miso: false,
     };
     (spi::Engine::new(bus), duty::Pin)
+}
+
+/// Each logic input the band check reads: the pins the chip reads against `input_threshold`.
+pub(crate) fn input_bands(dev: &St7789) -> Vec<crate::inputs::Band> {
+    crate::inputs::Band::of(
+        [CS, SCLK, DIN, DC, RST].map(|pin| (St7789::PINS[pin], dev.pins[pin])),
+        dev.pins[VCC],
+        dev.pins[GND],
+        &dev.input_threshold,
+        false,
+    )
 }
 
 /// The part's voltage ratings on `VCC` and its logic inputs, `None` when it has no `ratings`

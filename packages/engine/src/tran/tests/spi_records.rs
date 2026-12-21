@@ -56,6 +56,7 @@ fn target(netlist: &Netlist) -> active::Chip {
             cs: net(netlist, "pb2"),
             sclk: net(netlist, "pb5"),
             pins: None,
+            shifts: None,
         },
     )
 }
@@ -515,43 +516,35 @@ fn an_led_load_on_mosi_holds_the_high_the_line_reaches() {
 }
 
 #[test]
-fn a_wait_on_sck_or_mosi_puts_the_bus_on_its_edges_and_a_wait_elsewhere_does_not() {
+fn only_sck_and_mosi_of_a_bus_that_runs_as_records_say_so() {
     let netlist = netlist(SPI_BURST, BURST_STOP, US, &[]);
-    for (pin, on_edges) in [("PB5", true), ("PB3", true), ("PB0", false), ("PB2", false)] {
-        let mut session = session(&netlist);
-        let k = signal(&session, pin);
-        session.watch_edges(Some(k));
-        let (taken, trace, diagnostics) = finish(session, BURST_STOP);
-        assert!(diagnostics.is_empty(), "{pin}: {diagnostics:?}");
-        if on_edges {
-            assert!(taken.is_empty(), "{pin}: {taken:?}");
-            assert_eq!(edges(&trace, "PB5").len(), 16 * 12, "{pin}");
-        } else {
-            assert_eq!(data(&taken), BURST, "{pin}");
+    let mut session = session(&netlist);
+    // Only once the firmware sets `SPE` and `MSTR`, which it has by 10 us. Before that the pins
+    // are plain port pins.
+    for (until, on) in [(0, false), (10 * US, true)] {
+        session.advance_to(Time::from_ps(until));
+        for (pin, records) in [("PB5", on), ("PB3", on), ("PB0", false), ("PB2", false)] {
+            let k = signal(&session, pin);
+            assert_eq!(
+                session.runs_as_records(k),
+                records.then_some("SPI"),
+                "{pin} at {until} ps"
+            );
         }
     }
-}
-
-#[test]
-fn a_released_wait_gives_the_bus_back_to_records() {
-    let netlist = netlist(SPI_BURST, BURST_STOP, US, &[]);
-    let (whole, _, _) = finish(session(&netlist), BURST_STOP);
-    let mut session = session(&netlist);
-    let k = signal(&session, "PB5");
-    session.watch_edges(Some(k));
-    session.watch_edges(None);
-    let (released, _, _) = finish(session, BURST_STOP);
-    assert_eq!(released, whole);
+    // With no target, the bus is not armed and runs on its edges.
+    let unarmed = open(&netlist, Vec::new(), BUDGET);
+    assert_eq!(unarmed.runs_as_records(signal(&unarmed, "PB5")), None);
 }
 
 #[test]
 fn records_and_edges_keep_the_firmware_on_the_same_cycles() {
     let netlist = netlist(SPI_BURST, BURST_STOP, US, &[]);
     let (_, records, _) = finish(session(&netlist), BURST_STOP);
-    let mut session = session(&netlist);
-    let k = signal(&session, "PB5");
-    session.watch_edges(Some(k));
-    let (_, on_edges, _) = finish(session, BURST_STOP);
+    let mut unarmed = open(&netlist, Vec::new(), BUDGET);
+    unarmed.advance_to(Time::from_ps(BURST_STOP));
+    let on_edges = unarmed.outcome(&mut Vec::new()).trace.unwrap();
+    assert_eq!(edges(&on_edges, "PB5").len(), 16 * 12);
     for pin in ["PB0", "PB1", "PB2"] {
         assert_eq!(edges(&records, pin), edges(&on_edges, pin), "{pin}");
     }
@@ -575,16 +568,40 @@ fn a_full_frame_is_one_record() {
     assert_eq!(edges(&trace, "PB0").len(), 1, "the firmware finished");
 }
 
-/// The same frame on the edges, for timing against [`a_full_frame_is_one_record`].
+/// An `st7789` whose bus keeps its edges has its `SCLK` line judged by the edge check as a
+/// clock, and its `DIN` line against that clock, though the panel names neither as a signal.
+/// 1 uF of wiring on each takes each edge past a quarter of the 8 MHz clock's gap, so each warns
+/// `net.slow_edge`.
 #[test]
-#[ignore = "times the fill on its edges, about 2.5 million SCK edges"]
-fn a_full_frame_on_its_edges() {
-    let netlist = netlist(SPI_FILL, FILL_STOP, 100 * US, &[]);
-    let mut session = session(&netlist);
-    let k = signal(&session, "PB5");
-    session.watch_edges(Some(k));
-    let (taken, trace, diagnostics) = finish(session, FILL_STOP);
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert!(taken.is_empty());
-    assert_eq!(edges(&trace, "PB0").len(), 1, "the firmware finished");
+fn a_panels_sclk_and_din_lines_are_judged_against_its_clock() {
+    let panel = r#"{ "name": "lcd1", "kind": "st7789",
+          "pins": { "VCC": "vcc", "GND": "gnd", "CS": "pb2", "SCLK": "pb5", "DIN": "pb3",
+                    "DC": "pb1", "RST": "vcc", "BL": "vcc" },
+          "input_threshold": { "low": { "value": 0.3, "unit": "1" },
+                               "high": { "value": 0.7, "unit": "1" } } }"#;
+    let mut mcu: serde_json::Value =
+        serde_json::from_str(&atmega("vcc", SPI_BURST, MHZ_16, FUSES)).unwrap();
+    mcu["pins"]["PD2"] = "pb5".into();
+    let mut netlist = stepped_board(BURST_STOP, US, &[], &[panel.to_string()], mcu.to_string());
+    for name in ["pb5", "pb3"] {
+        let id = net(&netlist, name);
+        netlist.set_wiring(id, 1e-6);
+    }
+    let mut session = open(&netlist, Vec::new(), BUDGET);
+    session.warnings.clear();
+    session.advance_to(Time::from_ps(BURST_STOP));
+    let mut diagnostics = Vec::new();
+    let trace = session.outcome(&mut diagnostics).trace.unwrap();
+    assert_eq!(
+        edges(&trace, "PB5").len(),
+        16 * 12,
+        "the bus keeps its edges"
+    );
+    let slow: Vec<String> = (diagnostics.iter())
+        .filter_map(|diagnostic| match diagnostic {
+            Diagnostic::NetSlowEdge(edge) => Some(edge.net.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(slow, ["#net.pb5", "#net.pb3"], "{diagnostics:?}");
 }

@@ -7,7 +7,9 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use orbe_engine::diagnostic::{significant_ps, significant_text, sustained_text, while_it_is};
+use orbe_engine::diagnostic::{
+    significant, significant_ps, significant_text, sustained_text, while_it_is,
+};
 use orbe_engine::netlist::Average;
 use orbe_engine::world::Quantity;
 
@@ -244,6 +246,9 @@ pub enum Data {
         diagnostics: Vec<Diagnostic>,
         /// Each world quantity a part reads that the scene does not set.
         made_up: Vec<orbe_scene::MadeUp>,
+        /// What the run simplifies, one sentence each, which `orbe sheet --only bench` lists
+        /// after a test.
+        not_checked: Vec<String>,
     },
     /// The findings `orbe check` reports, for an `open` it refused.
     Invalid(Vec<Finding>),
@@ -441,9 +446,25 @@ impl Diagnostic {
         } else {
             ""
         };
-        format!("{accepted}{severity}[{}] {message}", self.code)
+        let mut text = format!("{accepted}{severity}[{}] {message}", self.code)
             .trim_end()
-            .to_string()
+            .to_string();
+        if let Some(margin) = self.margin() {
+            text.push_str(&format!("\n    fix: {}", fix_text(margin)));
+            if let Some(odds) = margin["odds"].as_str() {
+                text.push_str(&format!("\n    odds: {odds}"));
+            }
+            if let Some(sign) = margin["first_sign"].as_str() {
+                text.push_str(&format!("\n    first sign: {sign}"));
+            }
+        }
+        text
+    }
+
+    /// What a maker does about a margin warning, `{fix, size, part, odds, first_sign}`, as
+    /// [`margin_json`] gives it. `None` for a warning in another group.
+    pub fn margin(&self) -> Option<&Value> {
+        self.json.get("margin").filter(|value| value.is_object())
     }
 
     /// The code's group, which says how a test and the build verdict judge it.
@@ -591,6 +612,297 @@ pub fn hinted_once(found: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// A held reading close to a part's limit, the engine's `near` mark, in scene names and ms:
+/// `{code, limit, ref, reading, value, unit, share, t_ms, message}`, with `fix` and `inside`
+/// beside it. `inside` is true for a reading on a part inside a board, which the build sheet
+/// leaves off its bench list. A reading close to a test's own one-sided threshold takes the
+/// same shape, with `limit` `test` and `test` and `line` naming the `expect` line.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NearRead {
+    pub json: Value,
+}
+
+/// Where a near reading sits, which says who can act on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Place {
+    /// On a part inside a board, which the board's own design sets.
+    pub inside: bool,
+    /// On a pin inside a module that no pin of the scene's parts reaches, such as the output of
+    /// the module's own regulator.
+    pub module: bool,
+    /// On a part inside a board, whether or not the maker's wiring reaches it. The maker cannot
+    /// swap that part, so its fix names the supply or the wiring at the board's pin.
+    pub board: bool,
+}
+
+impl NearRead {
+    /// `near` with its refs named by `namer`. `place` says where its part sits, and `card`
+    /// gives the card's `margin` entry for the code, when it has one.
+    pub fn named(
+        near: &orbe_engine::near::Near,
+        namer: &dyn Fn(&orbe_engine::name::Ref) -> String,
+        place: Place,
+        card: Option<&orbe_scene::Margin>,
+    ) -> NearRead {
+        let mut json = near.json_in(namer);
+        json["message"] = near.message_in(namer).into();
+        json["inside"] = place.inside.into();
+        let code = json["code"].as_str().unwrap_or_default().to_string();
+        let mut fix = if place.module {
+            MODULE_FIX.to_string()
+        } else if place.board {
+            board_fix(near.limit, near.value)
+        } else {
+            near_fix(near.limit, near.value)
+        };
+        if !place.module
+            && !place.board
+            && let Some(margin) = margin_json(&code, card)
+            && card.is_some()
+        {
+            fix.push_str(&format!(" Past it, the fix is: {}", fix_text(&margin)));
+        }
+        json["fix"] = fix.into();
+        in_ms(&mut json);
+        NearRead { json }
+    }
+
+    /// A reading `seen` close to `threshold`, the one-sided threshold of the `expect` on `line`
+    /// of `test`, which reads `label` in `unit`, at `t_ps`, with `share` its margin as a share
+    /// of the threshold.
+    #[allow(clippy::too_many_arguments)]
+    pub fn of_test(
+        label: &str,
+        expected: &str,
+        seen: f64,
+        threshold: f64,
+        unit: &str,
+        share: f64,
+        t_ps: u64,
+        (test, line): (&str, usize),
+    ) -> NearRead {
+        let mut json = json!({
+            "code": "expect",
+            "limit": "test",
+            "ref": label,
+            "reading": significant(seen),
+            "value": significant(threshold),
+            "unit": unit,
+            "share": significant(share),
+            "t_ps": t_ps,
+            "message": format!(
+                "{label} read {} {unit}, within {}% of the test's threshold, `expect {expected}` on {test}:{line}",
+                significant(seen),
+                significant(share * 100.0),
+            ),
+            "inside": false,
+            "fix": format!(
+                "It passes. Check the reading on the bench, since a real part's spread may cross the test's threshold of {} {unit}.",
+                number(threshold)
+            ),
+            "test": test,
+            "line": line,
+        });
+        in_ms(&mut json);
+        NearRead { json }
+    }
+
+    /// Which warning the limit raises, such as `rating.supply_low`, or `expect` for a test's
+    /// own threshold.
+    pub fn code(&self) -> &str {
+        self.json["code"].as_str().unwrap_or_default()
+    }
+
+    /// What it is about, in scene names, such as `matrix.VCC`.
+    pub fn at(&self) -> &str {
+        self.json["ref"].as_str().unwrap_or_default()
+    }
+
+    /// Whether `other` marks the same limit: the same `expect` line of the same test for a
+    /// test's threshold, or the same code, limit and reading for a part's.
+    pub fn same(&self, other: &NearRead) -> bool {
+        ["code", "limit", "ref", "test", "line"]
+            .iter()
+            .all(|key| self.json.get(*key) == other.json.get(*key))
+    }
+
+    /// Whether it is about a part inside a board.
+    pub fn inside(&self) -> bool {
+        self.json["inside"] == true
+    }
+
+    /// `near matrix.VCC held 4.2 V, ...`.
+    pub fn text(&self) -> String {
+        format!("near {}", self.json["message"].as_str().unwrap_or_default())
+    }
+
+    /// The fix, in a sentence.
+    pub fn fix(&self) -> &str {
+        self.json["fix"].as_str().unwrap_or_default()
+    }
+}
+
+/// The fix for a reading on a module's inner pin that no scene pin reaches.
+const MODULE_FIX: &str = "The module's own design sets this reading, and no wiring of the build changes it. Check the module on the bench only if it misbehaves.";
+
+/// What a maker does about a reading close to `limit`, whose value there is `value`. The
+/// reading is in spec, so each says what to check on the bench, then what to change if the
+/// check fails.
+fn near_fix(limit: orbe_engine::near::Limit, value: f64) -> String {
+    use orbe_engine::near::Limit;
+    let at = number(value);
+    match limit {
+        Limit::Current | Limit::Power => {
+            "Lower the load, or use a part rated for more, so the reading stays clear of its rating.".to_string()
+        }
+        Limit::VoltageHigh => format!(
+            "Keep the voltage further under its {at} V rating, with a lower supply or a part rated for more."
+        ),
+        Limit::OperatingHigh => format!(
+            "It runs in spec. Check on the bench that it stays under {at} V, since a supply at the top of its tolerance can pass the part's operating maximum."
+        ),
+        Limit::VoltageLow => format!(
+            "Keep the pin further over its {at} V floor, so nothing pulls it that far under ground."
+        ),
+        Limit::SupplyMin => format!(
+            "It runs in spec. Check on the bench that the supply stays over {at} V under load. If it sags, feed the part from a stiffer supply or with shorter wires."
+        ),
+        Limit::LogicHigh => format!(
+            "It reads high in spec. Check on the bench that the high stays over {at} V, since a weaker driver or a lower supply moves it toward the part's band."
+        ),
+        Limit::LogicLow => format!(
+            "It reads low in spec. Check on the bench that the low stays under {at} V, since a weaker driver or a ground offset moves it toward the part's band."
+        ),
+        Limit::Edge => edge_fix(orbe_engine::edges::EdgeRule::QuarterGap, value, true),
+        Limit::I2cRise => {
+            let rule = orbe_engine::edges::I2cMode::of_rise(value).map_or(
+                orbe_engine::edges::EdgeRule::QuarterGap,
+                orbe_engine::edges::EdgeRule::I2c,
+            );
+            edge_fix(rule, value, true)
+        }
+    }
+}
+
+/// What a maker does about a line whose edge is held to `limit` seconds by `rule`: one that
+/// `passes` only with short wires, or one past its limit.
+pub(crate) fn edge_fix(rule: orbe_engine::edges::EdgeRule, limit: f64, passes: bool) -> String {
+    use orbe_engine::edges::EdgeRule;
+    let at = format!("{} ns", number(limit * 1e9));
+    let first = if passes {
+        format!(
+            "It passes with the wires as built, inside the {at} {}. Keep them short.",
+            rule.allows()
+        )
+    } else {
+        format!(
+            "Shorten the wires until the edge takes at most the {at} {}.",
+            rule.allows()
+        )
+    };
+    let then = match rule {
+        EdgeRule::QuarterGap => {
+            "If the line must run longer, slow its clock, or drive it harder.".to_string()
+        }
+        EdgeRule::I2c(mode) => match mode.slower() {
+            Some(slower) => format!(
+                "If the line must run longer, use a stronger pull-up, or run the bus in {}, which allows {} ns.",
+                slower.name(),
+                number(slower.rise() * 1e9)
+            ),
+            None => "If the line must run longer, use a stronger pull-up.".to_string(),
+        },
+    };
+    format!("{first} {then}")
+}
+
+/// The margin text for `net.slow_edge` on `edge`, which names the limit it was held to.
+pub(crate) fn slow_edge_margin(edge: &orbe_engine::diagnostic::SlowEdge) -> Value {
+    json!({
+        "fix": edge_fix(edge.rule, edge.limit, false),
+        "odds": NO_ODDS,
+        "first_sign": "Missed or garbled bits on the bus, which may come and go with wire length, temperature or the parts on it.",
+    })
+}
+
+/// What orbe says about a margin warning whose part's card gives no `margin` entry for it.
+/// Each holds for any part the code fires on, so it names no part of its own.
+const MARGIN_DEFAULTS: &[(&str, &str, &str)] = &[
+    (
+        "chip.input_level",
+        "Drive the pin at a level the part's sheet guarantees, below its low or above its high, such as through a buffer or level shifter on the part's own supply.",
+        "Missed or wrong data on that pin, which may come and go with temperature, supply or wire length.",
+    ),
+    (
+        "rating.supply_low",
+        "Power the part from a supply at or above the minimum its sheet gives.",
+        "Resets, garbled readings or a part that stops answering, often only while the supply sags under load.",
+    ),
+];
+
+/// What a maker does about a reading close to `limit` on a part inside a board, whose value
+/// there is `value`. The maker cannot change the board's own parts, only the supply or the
+/// wiring at the board's pin, so each fix names those.
+fn board_fix(limit: orbe_engine::near::Limit, value: f64) -> String {
+    use orbe_engine::near::Limit;
+    let at = number(value);
+    match limit {
+        Limit::Current | Limit::Power => {
+            "Draw less from this board pin, such as by moving a load to its own supply, so the reading stays clear of the board's rating.".to_string()
+        }
+        Limit::VoltageHigh | Limit::OperatingHigh => format!(
+            "It runs in spec. Check on the bench that the supply at this board pin stays under {at} V. If it runs higher, feed the pin from a lower supply."
+        ),
+        Limit::VoltageLow => format!(
+            "Keep the board pin further over its {at} V floor, so nothing wired to it pulls it that far under ground."
+        ),
+        Limit::SupplyMin => format!(
+            "It runs in spec. Check on the bench that the supply at this board pin stays over {at} V under load. If it sags, feed the pin from a stiffer supply or with shorter wires."
+        ),
+        Limit::LogicHigh | Limit::LogicLow | Limit::Edge | Limit::I2cRise => {
+            near_fix(limit, value)
+        }
+    }
+}
+
+/// What the warning says when no source gives odds.
+pub const NO_ODDS: &str = "orbe has no data on how often this fails";
+
+/// The margin text for a warning with `code`: the card's `margin` entry for it, or orbe's own
+/// for the code. `None` for a code outside the margin group.
+pub fn margin_json(code: &str, card: Option<&orbe_scene::Margin>) -> Option<Value> {
+    if orbe_engine::diagnostic::Group::of(code) != Some(orbe_engine::diagnostic::Group::Margin) {
+        return None;
+    }
+    if let Some(card) = card {
+        let mut value = json!({
+            "fix": card.fix,
+            "size": card.size,
+            "odds": card.odds.as_deref().unwrap_or(NO_ODDS),
+            "first_sign": card.first_sign,
+        });
+        if let Some(part) = &card.part {
+            value["part"] = part.clone().into();
+        }
+        if let Some(source) = &card.source {
+            value["source"] = source.clone();
+        }
+        return Some(value);
+    }
+    let (_, fix, first_sign) = MARGIN_DEFAULTS.iter().find(|(c, ..)| *c == code)?;
+    Some(json!({ "fix": fix, "odds": NO_ODDS, "first_sign": first_sign }))
+}
+
+/// The fix as a line says it, with its size when the card gives one, such as
+/// `(small) Buffer DIN through ahct125-dip14.`
+pub fn fix_text(margin: &Value) -> String {
+    let fix = margin["fix"].as_str().unwrap_or_default();
+    match margin["size"].as_str() {
+        Some(size) => format!("({size}) {fix}"),
+        None => fix.to_string(),
+    }
+}
+
 /// Diagnostics with the same warning on several copies of a part, such as `matrix.m0` to
 /// `matrix.m3`, as one line: the first one's, with the other copies named after its own, as
 /// in `matrix.m0, and likewise matrix.m1 to m3, draws`. Its numbers are the first one's. One
@@ -662,6 +974,8 @@ fn copies(names: &[String]) -> String {
 pub struct Got {
     pub target: String,
     pub value: Reading,
+    /// The note of each simplification of the run that affects this reading.
+    pub notes: Vec<String>,
 }
 
 /// An LED's state from its average forward current. `lit` is above the part's `lit` reading,
@@ -1011,6 +1325,8 @@ pub struct Stepped {
     /// Each simulated LED at the end of the step, apart from `changes`, so a fade that stays
     /// in one state still shows its brightness.
     pub leds: Vec<LedRead>,
+    /// Each held reading that came close to a limit and no earlier reply listed.
+    pub near: Vec<NearRead>,
 }
 
 impl Stepped {
@@ -1068,6 +1384,14 @@ impl Stepped {
                 "over_ms": ms(led.over_ps),
             })).collect::<Vec<_>>(),
         });
+        if !self.near.is_empty() {
+            value["near"] = self
+                .near
+                .iter()
+                .map(|n| n.json.clone())
+                .collect::<Vec<_>>()
+                .into();
+        }
         if show.edges.is_some() {
             value["edges"] = self
                 .listed(show)
@@ -1157,6 +1481,10 @@ impl Stepped {
         }
         if self.more > 0 {
             let _ = write!(out, "\n  and {} more", self.more);
+        }
+        // A board's own reading is not the maker's to check, so the text leaves it to `--json`.
+        for near in self.near.iter().filter(|n| !n.inside()) {
+            let _ = write!(out, "\n  {}", near.text());
         }
         if show.edges.is_some() {
             for edge in self.listed(show) {
@@ -1258,6 +1586,9 @@ pub struct Snapshot {
     /// The bytes of a character held until the rest arrives, which `serial` leaves out.
     pub serial_held: usize,
     pub diagnostics: Vec<Diagnostic>,
+    /// The note of each simplification of the run that affects a reading it shows, once each.
+    #[serde(default)]
+    pub notes: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1275,6 +1606,22 @@ pub struct Check {
     pub passed: bool,
     pub expected: String,
     pub actual: String,
+    /// A passing compare's reading within 10% of its threshold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub near: Option<TestNear>,
+    /// A failed check's note of each simplification of the run that affects its reading.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+}
+
+/// A passing `expect` compare whose reading sits close to its threshold.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TestNear {
+    pub reading: f64,
+    pub threshold: f64,
+    pub unit: String,
+    /// The margin as a share of the threshold, at most 0.1.
+    pub share: f64,
 }
 
 /// A time or a span, in ms or s, as [`crate::duration::ms_text`] writes it.
@@ -1719,7 +2066,30 @@ impl Reading {
 
 impl Check {
     fn json(&self) -> Value {
-        json!({ "passed": self.passed, "expected": self.expected, "actual": self.actual })
+        let mut value =
+            json!({ "passed": self.passed, "expected": self.expected, "actual": self.actual });
+        if !self.notes.is_empty() {
+            value["notes"] = json!(self.notes);
+        }
+        if let Some(near) = &self.near {
+            value["near"] = json!({
+                "reading": significant(near.reading),
+                "value": significant(near.threshold),
+                "unit": near.unit,
+                "share": significant(near.share),
+            });
+        }
+        value
+    }
+
+    /// `, near its threshold, within 4% of it` for a passing compare close to its threshold.
+    fn near_text(&self) -> String {
+        self.near.as_ref().map_or(String::new(), |near| {
+            format!(
+                ", near its threshold, within {}% of it",
+                significant(near.share * 100.0)
+            )
+        })
     }
 }
 
@@ -1815,6 +2185,7 @@ impl Data {
                 nets,
                 diagnostics,
                 made_up,
+                not_checked,
             } => {
                 let mut body = json!({
                     "scene": scene,
@@ -1835,6 +2206,9 @@ impl Data {
                             })
                         })
                         .collect();
+                }
+                if !not_checked.is_empty() {
+                    body["not_checked"] = json!(not_checked);
                 }
                 body
             }
@@ -1952,11 +2326,17 @@ impl Data {
             } => {
                 json!({ "topic": topic, "payload": payload, "retain": retain, "at_ms": ms(at_ps) })
             }
-            Data::Got(got) => json!({
-                "ref": format!("@{}", got.target),
-                "kind": got.value.kind(),
-                "value": got.value.json(show),
-            }),
+            Data::Got(got) => {
+                let mut body = json!({
+                    "ref": format!("@{}", got.target),
+                    "kind": got.value.kind(),
+                    "value": got.value.json(show),
+                });
+                if !got.notes.is_empty() {
+                    body["notes"] = json!(got.notes);
+                }
+                body
+            }
             Data::Serial { text, held } => json!({ "text": text, "held": held }),
             Data::Stepped(stepped) => stepped.json(show),
             Data::Snapshot(snapshot) => json!({
@@ -1974,6 +2354,7 @@ impl Data {
                 "serial": snapshot.serial,
                 "serial_held": snapshot.serial_held,
                 "diagnostics": snapshot.diagnostics.iter().map(|d| &d.json).collect::<Vec<_>>(),
+                "notes": snapshot.notes,
             }),
             Data::Checked(check) => check.json(),
         })
@@ -1990,6 +2371,7 @@ impl Data {
                 nets,
                 diagnostics,
                 made_up,
+                not_checked,
             } => {
                 let _ = write!(
                     out,
@@ -1999,6 +2381,9 @@ impl Data {
                 );
                 if !made_up.is_empty() {
                     let _ = write!(out, "\n  {}", made_up_note(made_up));
+                }
+                if let Some(line) = not_checked_line(not_checked.len()) {
+                    let _ = write!(out, "\n  {line}");
                 }
                 for line in grouped(&diagnostics.iter().collect::<Vec<_>>())
                     .into_iter()
@@ -2159,14 +2544,19 @@ impl Data {
                     let _ = write!(out, "({held})");
                 }
             }
-            Data::Got(got) => match &got.value {
-                Reading::Screen(screen) => {
-                    let _ = write!(out, "{} {}", got.target, screen.text(show));
+            Data::Got(got) => {
+                match &got.value {
+                    Reading::Screen(screen) => {
+                        let _ = write!(out, "{} {}", got.target, screen.text(show));
+                    }
+                    value => {
+                        let _ = write!(out, "{} {}", got.target, value.text());
+                    }
                 }
-                value => {
-                    let _ = write!(out, "{} {}", got.target, value.text());
+                for note in &got.notes {
+                    let _ = write!(out, "\n  note: {note}");
                 }
-            },
+            }
             Data::Stepped(stepped) => stepped.write_text(&mut out, t_ps, show),
             Data::Snapshot(snapshot) => {
                 let _ = write!(out, "t={}  scene={}", t(t_ps), snapshot.scene);
@@ -2198,6 +2588,9 @@ impl Data {
                 if let Some(held) = held(snapshot.serial_held) {
                     let _ = write!(out, " ({held})");
                 }
+                for note in &snapshot.notes {
+                    let _ = write!(out, "\nnote: {note}");
+                }
                 if snapshot.diagnostics.is_empty() {
                     out.push_str("\ndiagnostics  none");
                 }
@@ -2207,7 +2600,13 @@ impl Data {
                 }
             }
             Data::Checked(check) => {
-                let _ = write!(out, "passed {} ({})", check.expected, check.actual);
+                let _ = write!(
+                    out,
+                    "passed {} ({}){}",
+                    check.expected,
+                    check.actual,
+                    check.near_text()
+                );
             }
         }
         out
@@ -2353,12 +2752,28 @@ impl Reply {
                 "\n  expected: {}\n  actual:   {}",
                 check.expected, check.actual
             );
+            for note in &check.notes {
+                let _ = write!(out, "\n  note: {note}");
+            }
         }
         if !error.hint.is_empty() {
             let _ = write!(out, "\n  hint: {}", error.hint);
         }
         with_crash(out, self.previous_crash.as_deref())
     }
+}
+
+/// The one line a run gives for what it simplifies, such as "3 things not checked in this
+/// scene", with the command that lists them, or `None` when it simplifies nothing.
+pub fn not_checked_line(count: usize) -> Option<String> {
+    let things = match count {
+        0 => return None,
+        1 => "1 thing".to_string(),
+        n => format!("{n} things"),
+    };
+    Some(format!(
+        "{things} not checked in this scene; `orbe sheet --only bench` lists them"
+    ))
 }
 
 /// The line `open` prints for the world quantities parts read that the scene leaves unset,

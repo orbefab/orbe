@@ -41,6 +41,36 @@ pub struct Sheet {
     /// The scene has a `network`, so a board joins one. The image flashed then carries the
     /// maker's Wi-Fi settings, not the scene's.
     pub network: bool,
+    /// Each fix part a card's `margin` names that the build places, the part that keeps
+    /// another in spec.
+    pub keeps: Vec<Keeps>,
+}
+
+/// A fix part the build places, and the parts whose card names it as the fix for a margin
+/// warning.
+#[derive(Clone, Debug, Serialize)]
+pub struct Keeps {
+    /// The fix part's catalog id, such as `ahct125-dip14`.
+    pub part: String,
+    /// The scene parts that are or hold it.
+    pub refs: Vec<String>,
+    /// The scene parts whose card names it, that are or hold that card's part, each with the
+    /// pins whose signal the fix part carries.
+    pub keeps: Vec<Kept>,
+    /// The warning it keeps away, such as `chip.input_level`.
+    pub warning: String,
+    /// The card's fix, in a sentence.
+    pub fix: String,
+}
+
+/// A scene part a fix part keeps in spec, and the pins whose signal it carries, such as
+/// `matrix` with `DIN` and `CLK`.
+#[derive(Clone, Debug, Serialize)]
+pub struct Kept {
+    #[serde(rename = "ref")]
+    pub r#ref: String,
+    /// Its own pins, by name.
+    pub pins: Vec<String>,
 }
 
 /// One part to buy, at one value. A part the scene writes at several values, such as
@@ -243,7 +273,116 @@ pub fn sheet(files: &Files, scene: &Path) -> Result<Sheet, Vec<Diagnostic>> {
         files,
         unbuilt,
         network: netlist.refs.network.is_some(),
+        keeps: keeps(&netlist),
     })
+}
+
+/// Each fix part a card's `margin` names that some scene part is or holds, by fix part and
+/// warning, in the order the cards name them. A fix part keeps a pin only when the pin is one
+/// the warning watches, a typical part's input, and the pin's net holds one of the outputs the
+/// fix part drives, such as a buffer's `Y1`. Its supply, ground and enable pins carry no
+/// signal. A buffer placed off the signal's path, or one that carries only some pins, keeps no
+/// more than it carries.
+fn keeps(netlist: &crate::Netlist) -> Vec<Keeps> {
+    let top = |path: &str| path.split('.').next().unwrap_or(path).to_string();
+    let Ok(engine) = orbe_engine::netlist::parse_with(netlist.json.as_bytes(), &netlist.blobs)
+    else {
+        return Vec::new();
+    };
+    let banded: BTreeSet<(String, &str)> = orbe_engine::banded_pins(&engine).into_iter().collect();
+    let is_banded = |part: &str, pin: &str| banded.contains(&(part.to_string(), pin));
+    let outputs: BTreeSet<(String, &str)> = orbe_engine::output_pins(&engine).into_iter().collect();
+    let is_output = |part: &str, pin: &str| outputs.contains(&(part.to_string(), pin));
+    let mut found: Vec<Keeps> = Vec::new();
+    for (path, mapped) in &netlist.refs.parts {
+        let watched: BTreeSet<&String> = mapped
+            .engine
+            .iter()
+            .flat_map(|part| {
+                part.pins
+                    .iter()
+                    .filter(|(pin, _)| is_banded(&part.name, pin))
+                    .map(|(_, net)| net)
+            })
+            .collect();
+        for margin in &mapped.margin {
+            let Some(fix) = &margin.part else {
+                continue;
+            };
+            let fixes: Vec<(&String, &crate::circuit::MapPart)> = netlist
+                .refs
+                .parts
+                .iter()
+                .filter(|(_, other)| other.ty == *fix)
+                .collect();
+            let carried: BTreeSet<&String> = fixes
+                .iter()
+                .flat_map(|(_, other)| &other.engine)
+                .flat_map(|part| {
+                    part.pins
+                        .iter()
+                        .filter(|(pin, _)| is_output(&part.name, pin))
+                        .map(|(_, net)| net)
+                })
+                .filter(|net| watched.contains(net))
+                .collect();
+            let owner = top(path);
+            let Some(scene_part) = netlist.refs.parts.get(&owner) else {
+                continue;
+            };
+            let pins: Vec<String> = scene_part
+                .pins
+                .iter()
+                .filter(|(_, net)| net.as_ref().is_some_and(|net| carried.contains(net)))
+                .map(|(pin, _)| pin.clone())
+                .collect();
+            if pins.is_empty() {
+                continue;
+            }
+            let mut refs: Vec<String> = fixes
+                .iter()
+                .filter(|(_, other)| {
+                    other.engine.iter().any(|part| {
+                        part.pins
+                            .iter()
+                            .any(|(pin, net)| is_output(&part.name, pin) && carried.contains(net))
+                    })
+                })
+                .map(|(other, _)| top(other))
+                .collect();
+            refs.dedup();
+            match found
+                .iter_mut()
+                .find(|k| k.part == *fix && k.warning == margin.warning)
+            {
+                Some(entry) => {
+                    for r in refs {
+                        if !entry.refs.contains(&r) {
+                            entry.refs.push(r);
+                        }
+                    }
+                    match entry.keeps.iter_mut().find(|kept| kept.r#ref == owner) {
+                        Some(kept) => {
+                            for pin in pins {
+                                if !kept.pins.contains(&pin) {
+                                    kept.pins.push(pin);
+                                }
+                            }
+                        }
+                        None => entry.keeps.push(Kept { r#ref: owner, pins }),
+                    }
+                }
+                None => found.push(Keeps {
+                    part: fix.clone(),
+                    refs,
+                    keeps: vec![Kept { r#ref: owner, pins }],
+                    warning: margin.warning.clone(),
+                    fix: margin.fix.clone(),
+                }),
+            }
+        }
+    }
+    found
 }
 
 /// Each part file's tree, by the label a scene or a part names it by.

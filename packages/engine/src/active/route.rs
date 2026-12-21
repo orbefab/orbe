@@ -12,14 +12,17 @@
 //!
 //! An SPI target whose CS is on another net than the record's, such as a CS the firmware drives
 //! as a GPIO, takes the record while its CS reads low at the record's end, and not while it
-//! reads high. A CS between its VIL and VIH warns `chip.link_levels` and takes nothing.
+//! reads high. A CS between its VIL and VIH warns `chip.link_levels` and takes nothing. A shift
+//! register that shifts on every clock whatever its CS reads, such as a MAX7219, takes every
+//! record on its clock line, and its CS is a latch whose edges the run solves.
 //!
 //! Each record that passes is then held to the levels it implies. The sender's high and low,
 //! from its output stage through the line's resistors and LED loads to the rails as the
 //! solution holds them at the record's end, should each read as that level at every taker's
 //! input, within the input's rating. On an SPI clock or data line the level a taker reads is
-//! the one the line reaches half a clock period after the other level, with [`LINE_FARADS`] at
-//! each taker, since the line must settle inside that half period for the taker to read it.
+//! the one the line reaches half a clock period after the other level, into the capacitance of
+//! the chip pins on the taker's net and of its wiring, as the edge check counts them in
+//! `crate::edges`, since the line must settle inside that half period for the taker to read it.
 //! A level that fails warns `chip.link_levels`, which names the net, the level and the limit,
 //! and the run goes on. A taker that would not read a level as sent, past its
 //! VIH or VIL, does not take the record, as the part ignores data it cannot read. Nor does a
@@ -43,23 +46,15 @@ use std::borrow::Cow;
 use orbe_model::{Miso, Time};
 
 use crate::active::{Floor, InputLevels, Output, Takes};
-use crate::diagnostic::{Diagnostic, LinkKind, LinkLevel, LinkLevels, LinkLimit};
+use crate::diagnostic::{Diagnostic, InputLevel, LinkKind, LinkLevel, LinkLevels, LinkLimit};
 use crate::link::{Record, RecordKind};
 use crate::mna::Solution;
 use crate::name::{Name, Ref};
 use crate::netlist::{Model, NetId, Netlist, PartId};
 use crate::newton::{Circuit, Side};
+use crate::ratings::Ceiling;
 use crate::semiconductor::junction::Shockley;
 use crate::watch::Levels;
-
-/// Farad, the most capacitance a record line's taker is taken to hold, for how fast the line
-/// settles. The engine models no pin, input or wire capacitance, so this is a bound, not a
-/// part's value: a CMOS logic input, its package pin and a breadboard wire to it come to a
-/// few pF up to some tens of pF, and the bound sits at the top of that. A line that settles
-/// inside half a clock period with it settles on any short wiring, and one that does not may
-/// not settle on the bench either, so a taker that would not reach its VIH or VIL by then does
-/// not take the record, and warns.
-pub(crate) const LINE_FARADS: f64 = 25e-12;
 
 /// Which signal an active line carries.
 #[derive(Clone, Copy)]
@@ -170,6 +165,9 @@ pub(crate) struct Routing {
     lines: Vec<Vec<NetId>>,
     /// Netlist parts that take `Spi` records, with package pin indices `[CS, SCLK, D0..D3]`.
     spi_targets: Vec<(PartId, [usize; 6])>,
+    /// The SPI targets that shift on every clock whatever their `CS` reads, which no `CS`
+    /// frames.
+    shifters: Vec<PartId>,
     /// Netlist parts that take `Pulses` records, with their `Pulses` input package pin index.
     pulses_targets: Vec<(PartId, usize)>,
     /// What each netlist part that takes records reads on its record inputs.
@@ -197,6 +195,7 @@ impl Routing {
         }
         let (line_of, lines) = lines(&circuit.netlist, &fixed_rails);
         let mut spi_targets = Vec::new();
+        let mut shifters = Vec::new();
         let mut pulses_targets = Vec::new();
         let mut levels = Vec::new();
         let mut duty_targets = Vec::new();
@@ -209,6 +208,9 @@ impl Routing {
                 && let Some(pins) = target.pins
             {
                 spi_targets.push((part, pins));
+                if target.shifts.is_some() {
+                    shifters.push(part);
+                }
             }
             if let Some(pin) = chip.takes.pulses_pin {
                 pulses_targets.push((part, pin));
@@ -235,6 +237,7 @@ impl Routing {
             line_of,
             lines,
             spi_targets,
+            shifters,
             pulses_targets,
             levels,
             duty_targets,
@@ -280,6 +283,11 @@ impl Routing {
             }
             return checked;
         }
+        // An I2C record runs only on a bus the build armed, whose lines hold nothing but the
+        // sender's pins, its targets' and pull-ups, as `crate::mcu::i2c_records` says.
+        if let RecordKind::I2c { .. } = &record.kind {
+            return checked;
+        }
         checked.fault = self.check_lines(netlist, sender, record, at, landed, &mut checked);
         if checked.fault.is_some() {
             checked.levels.clear();
@@ -293,7 +301,8 @@ impl Routing {
     /// Refuses each SPI target on `record`'s `SCLK` line whose `CS` is off the record's own
     /// `CS` line, such as one a GPIO drives while the host drives no `CS` of its own, unless
     /// its `CS` reads low at `landed`, as a target on the bench takes the clocks only while
-    /// selected. A `CS` that reads neither low nor high also warns `chip.link_levels`.
+    /// selected. A `CS` that reads neither low nor high also warns `chip.link_levels`. A shift
+    /// register takes the clocks whatever its `CS` reads, so none frames it.
     fn frame_by_cs(
         &self,
         netlist: &Netlist,
@@ -315,6 +324,7 @@ impl Routing {
             let cs = wired[target[0]];
             if self.line(wired[target[1]]) != self.line(sclk)
                 || nets.cs.is_some_and(|own| self.line(own) == self.line(cs))
+                || self.shifters.contains(&part)
             {
                 continue;
             }
@@ -325,11 +335,11 @@ impl Routing {
             let input = &taker.input;
             let span = taker.span(x);
             let volts = x.voltage(cs) - x.voltage(input.gnd);
-            if volts <= input.low * span {
+            if volts <= input.low_at(span) {
                 continue;
             }
             checked.refuse(part);
-            if volts <= input.high * span {
+            if volts <= input.high_at(span) {
                 let sent = Sent {
                     sender,
                     pin: sclk_pin,
@@ -351,7 +361,7 @@ impl Routing {
                     level: LinkLevel::Low,
                     volts,
                     limit: LinkLimit::Vil,
-                    limit_volts: input.low * span,
+                    limit_volts: input.low_at(span),
                 }));
                 checked.levels.push((cs, LinkLevel::Low, diagnostic));
             }
@@ -371,7 +381,7 @@ impl Routing {
     ) -> Option<Diagnostic> {
         let clock_hz = match &record.kind {
             RecordKind::Spi { spi, .. } => Some(spi.clock_hz),
-            RecordKind::Pulses { .. } | RecordKind::Duty { .. } => None,
+            RecordKind::Pulses { .. } | RecordKind::Duty { .. } | RecordKind::I2c { .. } => None,
         };
         let mut lane = |pin: &'static str, net: NetId, line: Line, through: bool| {
             self.check_line(
@@ -394,6 +404,9 @@ impl Routing {
         };
         match &record.kind {
             RecordKind::Duty { .. } => unreachable!("a duty record's line is not restricted"),
+            RecordKind::I2c { .. } => {
+                unreachable!("an I2C record's lines are armed when the run is built")
+            }
             RecordKind::Pulses { net, .. } => lane(record.pin, *net, Line::Pulses, true),
             RecordKind::Spi { spi, nets, pins } => {
                 let read = if spi.miso == Miso::None { 1 } else { 2 };
@@ -440,6 +453,10 @@ impl Routing {
     ) -> Option<Cow<'a, Record>> {
         let same = |a: NetId, b: NetId| a == b || self.line(a) == self.line(b);
         match &record.kind {
+            RecordKind::I2c { scl, sda, .. } => {
+                let take = takes.i2c?;
+                (same(take.scl, *scl) && same(take.sda, *sda)).then_some(Cow::Borrowed(record))
+            }
             RecordKind::Duty { net, .. } => {
                 let own = takes.duty.filter(|&own| same(own, *net))?;
                 if own == *net {
@@ -630,6 +647,22 @@ impl Routing {
                     )
                 });
                 let k = nets.binary_search(&net).expect("the net is on its line");
+                // Farad on the taker's net: each chip pin the record reaches there, the
+                // sender's among them, and the net's wiring.
+                let farads = {
+                    let mut parts: Vec<PartId> = (self.net_pins[net.index()].iter())
+                        .filter(|&&(other, pin)| {
+                            other == sent.sender || self.takes(other, pin, sent.line)
+                        })
+                        .map(|&(other, _)| other)
+                        .collect();
+                    parts.sort_unstable();
+                    parts.dedup();
+                    let pins: f64 = (parts.iter())
+                        .map(|&part| netlist.pin_farads(part).unwrap_or(crate::edges::PIN_FARADS))
+                        .sum();
+                    pins + netlist.wiring(net)
+                };
                 let (dc_high, dc_low) = (high.volts[k] - gnd, low.volts[k] - gnd);
                 // What the line reaches half a clock period after the other level, through the
                 // stage that drives it.
@@ -638,7 +671,7 @@ impl Routing {
                         return 1.0;
                     };
                     let half = 0.5 / f64::from(hz);
-                    1.0 - libm::exp(-half / (ohm * LINE_FARADS))
+                    1.0 - libm::exp(-half / (ohm * farads))
                 };
                 let (rise, fall) = (settle(high), settle(low));
                 let seen_high = if rise < 1.0 {
@@ -654,27 +687,62 @@ impl Routing {
                 let (high, low) = (dc_high, dc_low);
                 let (reads_high, reads_low) = (reads && sent.high, reads && sent.low);
                 let breaks = [
-                    (reads_high && seen_high <= input.high * span).then_some((
+                    (reads_high && seen_high <= input.high_at(span)).then_some((
                         LinkLevel::High,
                         seen_high,
                         LinkLimit::Vih,
-                        input.high * span,
+                        input.high_at(span),
                     )),
                     input
-                        .rail_margin
-                        .filter(|&margin| sent.high && high > span + margin)
-                        .map(|margin| (LinkLevel::High, high, LinkLimit::Max, span + margin)),
-                    (reads_low && seen_low > input.low * span).then_some((
+                        .above
+                        .map(|ceiling| match ceiling {
+                            Ceiling::OverSupply(margin) => span + margin,
+                            Ceiling::Fixed(volts) => volts,
+                        })
+                        .filter(|&max| sent.high && high > max)
+                        .map(|max| (LinkLevel::High, high, LinkLimit::Max, max)),
+                    (reads_low && seen_low > input.low_at(span)).then_some((
                         LinkLevel::Low,
                         seen_low,
                         LinkLimit::Vil,
-                        input.low * span,
+                        input.low_at(span),
                     )),
                     input
-                        .rail_margin
+                        .below
                         .filter(|&margin| sent.low && low < -margin)
                         .map(|margin| (LinkLevel::Low, low, LinkLimit::Min, -margin)),
                 ];
+                // A level the typical part reads but the sheet does not guarantee is a margin
+                // case: the record lands, and the pin warns once.
+                if let Some((vil, vih)) = input.band {
+                    let held = [
+                        (reads_high
+                            && seen_high > input.high_at(span)
+                            && seen_high < input.at(vih, span))
+                        .then_some(seen_high),
+                        (reads_low
+                            && seen_low <= input.low_at(span)
+                            && seen_low > input.at(vil, span))
+                        .then_some(seen_low),
+                    ];
+                    if let Some(volts) = held.into_iter().flatten().next() {
+                        let level = if volts > input.high_at(span) {
+                            LinkLevel::High
+                        } else {
+                            LinkLevel::Low
+                        };
+                        let diagnostic = Diagnostic::ChipInputLevel(Box::new(InputLevel {
+                            pin: pin_ref(netlist, part, pin),
+                            at: sent.at,
+                            volts,
+                            low: input.at(vil, span),
+                            high: input.at(vih, span),
+                            fall: input.low_at(span),
+                            rise: input.high_at(span),
+                        }));
+                        checked.levels.push((net, level, diagnostic));
+                    }
+                }
                 for (level, volts, limit, limit_volts) in breaks.into_iter().flatten() {
                     if matches!(limit, LinkLimit::Vih | LinkLimit::Vil) {
                         refuse(checked, part);
@@ -943,7 +1011,81 @@ struct Solved {
     ohms: Vec<f64>,
 }
 
+/// An LED load on a line a chip holds at one level while it runs as records, such as a board's
+/// LED on an SPI master's `SCK`, as the chip's supply sees it. On the edges the pin spends part
+/// of the time at the other level, where the load draws from the supply through the chip's own
+/// stage, or draws nothing where the held level lights it. The supply draws that difference,
+/// by the share of the time the chip gives for the line.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct HeldLoad {
+    /// The line's index in the shares [`super::Core::held_level`] gives.
+    line: usize,
+    /// The LED, with its resistor, its series resistance and the chip's stage that lights it,
+    /// from the supply over its ground.
+    branch: LedBranch,
+    /// Volt that stage drops.
+    drop: f64,
+    /// 1 when the pin's high lights it, -1 when its low does.
+    sign: f64,
+}
+
+impl HeldLoad {
+    /// The load `load` on the pin of `output`, held as line `line`, when one of the pin's
+    /// levels lights it: an LED that conducts from the pin to its ground, or from its supply to
+    /// the pin. `None` for an LED that neither level lights, or a resistor whose value changes.
+    pub(crate) fn new(
+        netlist: &Netlist,
+        load: &LedLoad,
+        output: &Output,
+        line: usize,
+    ) -> Option<HeldLoad> {
+        let Model::Led(led) = &netlist.part(load.led).model else {
+            return None;
+        };
+        let Model::Resistor(resistor) = &netlist.part(load.resistor).model else {
+            return None;
+        };
+        let crate::world::Param::Fixed(ohm) = &resistor.resistance else {
+            return None;
+        };
+        // Its cathode on the rail conducts toward it.
+        let toward = led.pins[1] == load.to;
+        let (stage, sign) = match (load.to == output.gnd, load.to == output.vcc) {
+            (true, _) if toward => (&output.high, 1.0),
+            (_, true) if !toward => (&output.low, -1.0),
+            _ => return None,
+        };
+        Some(HeldLoad {
+            line,
+            branch: LedBranch {
+                law: led.law(),
+                ohm: stage.resistance + ohm.si.get() + led.series_resistance.si.get(),
+                forward: true,
+                rail: 0.0,
+            },
+            drop: stage.drop,
+            sign,
+        })
+    }
+
+    /// The line's index in the held shares.
+    pub(crate) fn line(&self) -> usize {
+        self.line
+    }
+
+    /// Its line's share in `shares`, signed so the supply draws that share of [`Self::draw`].
+    pub(crate) fn signed(&self, shares: &[f64]) -> f64 {
+        shares.get(self.line).copied().unwrap_or(0.0) * self.sign
+    }
+
+    /// Ampere it draws while lit with the supply `volts` over its ground, and its slope.
+    pub(crate) fn draw(&self, volts: f64) -> (f64, f64) {
+        self.branch.draw(volts - self.drop)
+    }
+}
+
 /// An LED load as the pin's net sees it: its resistor, then its LED to a rail.
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct LedBranch {
     law: Shockley,
     /// Ohm, its resistor and its LED's series resistance.

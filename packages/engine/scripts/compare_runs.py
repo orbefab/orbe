@@ -9,7 +9,8 @@ change. A reading is a number the run measures. That is an analog column of
 `traces/analog.f64` and its envelope, the operating point when the run has no trace, and the
 decimal values inside a warning. The report gives each reading's worst deviation, as a share
 of its span. A time is when an edge, a row or a warning happened.
-`docs/engine/run-folder.md#comparing-two-runs` says what each file adds.
+A bus one run carries as records and the other as edges compares by decoding the edges into
+records. `docs/engine/run-folder.md#comparing-two-runs` says what each file adds.
 
 When <base> or <branch> holds a run folder's files, both must, and each is one run. Otherwise
 each run folder under <base> is paired with the folder at the same path under <branch>.
@@ -20,7 +21,9 @@ error or input the tool cannot read in full, which it names on stderr.
 """
 
 import argparse
+import bisect
 import csv
+import hashlib
 import io
 import json
 import math
@@ -534,6 +537,7 @@ class Report:
         self.readings = []  # (share, line)
         self.notes = []
         self.warnings = []
+        self.near = []
         self.compared = None
 
     def verdict(self, text):
@@ -559,7 +563,12 @@ def compare(base, branch, label):
     report = Report(label)
     gaps = not (base.engine and branch.engine)
     compared = []
+    base_tables, branch_tables = base.tables(), branch.tables()
+    base_logic, branch_logic = base.logic(), branch.logic()
+    explained = decode_records((base_tables, base_logic), (branch_tables, branch_logic), report)
     for name in sorted(set(base.files) ^ set(branch.files)):
+        if name in explained:
+            continue
         side = "base" if name in base.files else "branch"
         report.gap(gaps, f"{name} is only in the {side}")
     if base.engine and branch.engine:
@@ -585,12 +594,10 @@ def compare(base, branch, label):
     if base_traces is not None and branch_traces is not None:
         if compare_analog(base_traces, branch_traces, report, gaps):
             compared.append("traces/analog.f64")
-    base_logic, branch_logic = base.logic(), branch.logic()
     if base_logic is not None and branch_logic is not None:
         ends = (end_of_run(base_observations, base_traces), end_of_run(branch_observations, branch_traces))
         if compare_logic(base_logic, branch_logic, report, gaps, ends):
             compared.append("traces/logic.vcd")
-    base_tables, branch_tables = base.tables(), branch.tables()
     for name in sorted(set(base_tables) & set(branch_tables)):
         if compare_table(name, base_tables[name], branch_tables[name], report, gaps):
             compared.append(name)
@@ -610,6 +617,274 @@ def compare(base, branch, label):
         report.compared = compared
     report.warnings = summarize(branch_diagnostics or [])
     return report
+
+
+LINK = "traces/link.csv"
+
+
+def decode_records(base, branch, report):
+    """Pairs each sender's `link.csv` records that one run holds with the edges the other run
+    gives on the same pins, for each kind in DECODERS. `base` and `branch` are each a run's
+    `(tables, logic)`. The edges decode to rows, which are compared with the records op for
+    op, their times with `--time-ps`. The paired records leave the run's `link.csv`, and the
+    decoded edges, on the pins whose edges match the sender's, leave the other run's
+    `logic.vcd`, so what is left compares as before. Returns the files one run holds only
+    because of the paired records, or that hold no record."""
+    explained = set()
+    sides = (("base", base), ("branch", branch))
+    for (side, (tables, own_logic)), (other_side, (other_tables, logic)) in (sides, sides[::-1]):
+        if LINK not in tables or logic is None:
+            continue
+        header, rows = tables[LINK]
+        # A `link.csv` with no row holds no record, as no file does. A chip whose bus could
+        # run as records writes one though it never sends.
+        if not rows and LINK not in other_tables:
+            explained.add(LINK)
+            continue
+        others = other_tables.get(LINK, (header, []))[1]
+        groups = {}
+        for row in rows:
+            if row.get("kind") in DECODERS or row.get("kind") == "spi":
+                groups.setdefault((row.get("part"), row.get("pin"), row.get("kind"), row.get("lanes")), []).append(row)
+        paired = set()
+        # Each sender's `spi` windows, from every group, which leave the edges only once every
+        # group of the sender has read them, since its groups share `SCK` and `MOSI`.
+        spi_windows = {}
+        for (part, pin, kind, lanes), records in sorted(groups.items(), key=repr):
+            if any((o.get("part"), o.get("pin"), o.get("kind")) == (part, pin, kind) for o in others):
+                continue
+            if kind == "spi":
+                windows = decode_spi_records(part, pin, records, (side, own_logic), (other_side, logic), report)
+                if windows is not None:
+                    paired.update(id(row) for row in records)
+                    spi_windows.setdefault(part, []).extend(windows)
+                continue
+            refs = [f"#{part}.logic.{name}" for name in (pin, lanes)]
+            if not all(ref in logic.signals for ref in refs):
+                continue
+            decoded, windows = DECODERS[kind](*(logic.signals[ref] for ref in refs))
+            what = f"{LINK} part={part} pin={pin} {kind} rows"
+            report.notes.append(f"{what} of the {side} are compared with the {other_side}'s edges on {pin} and {lanes}")
+            compare_decoded(what, other_side, records, decoded, report)
+            paired.update(id(row) for row in records)
+            drop_edges(logic, refs, windows)
+        for part, windows in sorted(spi_windows.items()):
+            drop_spi_edges(part, windows, own_logic, logic)
+        if paired:
+            tables[LINK] = (header, [row for row in rows if id(row) not in paired])
+            if LINK not in other_tables and not tables[LINK][1]:
+                explained.add(LINK)
+    return explained
+
+
+# The pins of a sender's SPI master, `SCK` and `MOSI`, by the pins its signals name. An
+# ATmega328P's are `PB5` and `PB3`.
+SPI_PINS = (("PB5", "PB3"),)
+
+# How long after a record's end a shift register's serial out may still move, in ps. A
+# MAX7219's `tDO` is 25 ns.
+SHIFT_OUT_PS = 25_000
+
+
+def spi_refs(part, logic):
+    """The refs of `part`'s `SCK` and `MOSI` in `logic`, or `None` when it has no such pins."""
+    return next(
+        (
+            [f"#{part}.logic.{name}" for name in names]
+            for names in SPI_PINS
+            if all(f"#{part}.logic.{name}" in logic.signals for name in names)
+        ),
+        None,
+    )
+
+
+def decode_spi_records(part, pin, records, own, other, report):
+    """Pairs `part`'s `spi` records that one run holds, sent with `pin` as their `CS` or
+    clock, with the bytes the other run's edges on its `SCK` and `MOSI` carry inside each
+    record's window, from its `start_ps` to its `t_ps`. `own` and `other` are each a run's
+    `(side, logic)`. A byte is 8 `SCK` rises, `MOSI` read at each, most significant bit first,
+    as a mode 0 master sends it. Each record's byte count and hash must match its window's,
+    or it is a verdict. The edges stay, so another group of the same sender reads them too,
+    and [`drop_spi_edges`] takes them out once every group has. A burst still under way when
+    the run ends has no row yet. So when `pin` falls in the run that holds the records after
+    its last row and stays low to the end, the window from that fall on is left out too.
+    Returns the windows of the paired records, or `None` when they were not paired."""
+    (side, own_logic), (other_side, logic) = own, other
+    refs = spi_refs(part, logic)
+    if refs is None:
+        return None
+    (_, sck_edges), (mosi_initial, mosi_edges) = (logic.signals[ref] for ref in refs)
+    what = f"{LINK} part={part} pin={pin} spi rows"
+    names = " and ".join(ref.rsplit(".", 1)[1] for ref in refs)
+    report.notes.append(f"{what} of the {side} are compared with the {other_side}'s edges on {names}")
+    rises = [(t, order) for t, level, order in sck_edges if level == "1"]
+    changes = [(t, order) for t, _, order in mosi_edges]
+    windows = []
+    for k, row in enumerate(records):
+        start, end = row["start_ps"], row["t_ps"]
+        windows.append((start, end))
+        first, last = bisect.bisect_left(rises, (start,)), bisect.bisect_right(rises, (end, math.inf))
+        bits = []
+        for at in rises[first:last]:
+            n = bisect.bisect_left(changes, at)
+            bits.append(mosi_edges[n - 1][1] if n else mosi_initial)
+        known = "".join(bits).replace("x", "0").replace("z", "0")
+        data = bytes(int(known[n : n + 8], 2) for n in range(0, len(known) - 7, 8))
+        count, digest = int(row.get("bytes") or 0), row.get("hash")
+        found = hashlib.sha256(data).hexdigest()[:16]
+        if len(bits) % 8 or len(data) != count or found != digest:
+            report.verdict(
+                f"{what} row {k + 1} holds {count} bytes, {digest}, and the {other_side}'s edges carry"
+                f" {len(bits)} bits there, {found}"
+            )
+            return [(row["start_ps"], row["t_ps"]) for row in records]
+    latch = own_logic.signals.get(f"#{part}.logic.{pin}") if own_logic is not None else None
+    if latch and latch[1] and latch[1][-1][1] == "0" and latch[1][-1][0] > records[-1]["t_ps"]:
+        windows.append((latch[1][-1][0], math.inf))
+        report.notes.append(f"{what} leave out the burst under way at the end, from {pin} low at {latch[1][-1][0]} ps")
+    return windows
+
+
+def drop_spi_edges(part, windows, own_logic, logic):
+    """Takes the edges inside `part`'s `spi` record `windows` out of both runs, on its `SCK`,
+    `MOSI` and every pin with their edges. The run that holds the records has none on `SCK`
+    there, and on `MOSI` only the last bit of each byte, which the edges reach at another time
+    inside the window. So do the edges on the `DIN` of each shift register those clocks reach,
+    up to [`SHIFT_OUT_PS`] after a window, since a chain passes each bit on through its serial
+    out."""
+    refs = spi_refs(part, logic)
+    # Each shift register those clocks reach, by a `CLK` with the edges of `SCK`.
+    sck = logic.signals[refs[0]]
+    chained = [
+        ref.rsplit(".", 1)[0] + ".DIN"
+        for ref, signal in logic.signals.items()
+        if ref.endswith(".logic.CLK") and signal[0] == sck[0] and same_edges(signal[1], sck[1])
+    ]
+    drop_edges(logic, refs, windows)
+    if own_logic is not None and all(ref in own_logic.signals for ref in refs):
+        drop_edges(own_logic, refs, windows)
+    late = [(start, end + SHIFT_OUT_PS) for start, end in windows]
+    for run in (logic, own_logic):
+        for ref in chained:
+            if ref in run.signals and ref not in refs:
+                initial, edges = run.signals[ref]
+                run.signals[ref] = (initial, [edge for edge in edges if not inside(edge[0], late)])
+
+
+def compare_decoded(what, other_side, records, decoded, report):
+    ops = [row.get("phases") for row in records]
+    found = [phases for _, phases in decoded]
+    if ops != found:
+        k = next((k for k, (a, b) in enumerate(zip(ops, found, strict=False)) if a != b), min(len(ops), len(found)))
+        was = found[k] if k < len(found) else "nothing"
+        now = ops[k] if k < len(ops) else "nothing"
+        report.verdict(
+            f"{what} have {len(ops)} records, and the {other_side}'s edges decode to {len(found)},"
+            f" first apart at row {k + 1}, {now} against {was}"
+        )
+        return
+    moved = max((abs(row["t_ps"] - t) for row, (t, _) in zip(records, decoded, strict=True)), default=0)
+    report.time(moved, f"{what} against the decoded edges")
+
+
+def drop_edges(logic, refs, windows):
+    """Takes out of `logic` the edges inside `windows` on `refs` and on every signal whose
+    level and edges match one of them, which is a pin on the same line."""
+    lines = [logic.signals[ref] for ref in refs]
+    for ref, (initial, edges) in list(logic.signals.items()):
+        if not any(initial == start and same_edges(edges, line) for start, line in lines):
+            continue
+        logic.signals[ref] = (initial, [edge for edge in edges if not inside(edge[0], windows)])
+
+
+def same_edges(a, b):
+    return len(a) == len(b) and all(x[:2] == y[:2] for x, y in zip(a, b, strict=True))
+
+
+def inside(t, windows):
+    return any(start <= t <= end for start, end in windows)
+
+
+def decode_i2c(scl, sda):
+    """An I2C bus's edges as the rows a master's `i2c` records give, `[(t_ps, phases)]`,
+    and the windows from each START to its STOP, `[(start_ps, end_ps)]`. `scl` and `sda` are
+    each `(initial level, edges)`. A START joins the row of the event after it. A written byte
+    ends at its 8th SCL rise, a read byte starts at the SCL fall that begins it, the master's
+    ACK or NACK ends at the 9th SCL rise of a read byte, and a STOP ends at its SDA rise. The
+    targets' answer joins the row it answers, as the records write it: `+` or `-` for the ACK
+    or NACK SDA reads at a written byte's 9th SCL rise, and after `R` the byte SDA reads at the
+    read byte's 8 rises."""
+    (clock, scl_edges), (data, sda_edges) = scl, sda
+    events = sorted(
+        [(t, order, "scl", level) for t, level, order in scl_edges]
+        + [(t, order, "sda", level) for t, level, order in sda_edges]
+    )
+    rows, windows, ops = [], [], []
+    busy = None  # when the transfer under way began
+    bit = byte = 0
+    address = reading = read_next = False
+    asked = None  # the row whose answer the bits under way carry
+
+    def answer(text):
+        nonlocal asked
+        if asked is not None:
+            t, phases = rows[asked]
+            rows[asked] = (t, phases + text)
+        asked = None
+
+    for t, _, line, level in events:
+        if line == "sda":
+            data = level
+            if clock != "1":
+                continue
+            if level == "0":
+                busy = t if busy is None else busy
+                ops.append("S")
+                asked = None
+                bit = byte = 0
+                address, reading, read_next = True, False, False
+            elif busy is not None:
+                rows.append((t, " ".join([*ops, "P"])))
+                windows.append((busy, t))
+                ops, busy, asked = [], None, None
+            continue
+        clock = level
+        if busy is None:
+            continue
+        if level == "1":
+            bit += 1
+            if bit <= 8:
+                byte = byte * 2 + (data == "1")
+                if bit == 8 and reading:
+                    answer(f"{byte:02x}")
+                elif bit == 8:
+                    rows.append((t, " ".join([*ops, f"W{byte:02x}"])))
+                    ops, asked = [], len(rows) - 1
+            elif bit == 9:
+                ack = data == "0"
+                if not reading:
+                    answer("+" if ack else "-")
+                if reading:
+                    rows.append((t, " ".join([*ops, "A" if ack else "N"])))
+                    ops = []
+                    read_next = ack
+                elif address:
+                    read_next = ack and bool(byte & 1)
+                address = False
+        elif bit == 9:
+            bit = byte = 0
+            reading, read_next = read_next, False
+            if reading:
+                rows.append((t, " ".join([*ops, "R"])))
+                ops, asked = [], len(rows) - 1
+    if busy is not None:
+        windows.append((busy, math.inf))
+    return rows, windows
+
+
+# Each records kind whose rows a run's edges decode to, by its `kind` in `link.csv`. A
+# decoder takes the signals named by the row's `pin` and `lanes` cells.
+DECODERS = {"i2c": decode_i2c}
 
 
 def end_of_run(observations, traces):
@@ -690,6 +965,10 @@ def compare_observations(base, branch, report, has_vcd, has_trace, gaps):
     """Compares each key both files hold. Returns whether any value was compared."""
     compared = False
     for key in sorted(set(base) | set(branch)):
+        if key == "near":
+            # A reading near a limit is no verdict. A run from before `near` reads as none.
+            near_flips(base.get("near") or [], branch.get("near") or [], report)
+            continue
         if key not in base or key not in branch:
             side = "base" if key in base else "branch"
             if gaps:
@@ -730,6 +1009,25 @@ def compare_observations(base, branch, report, has_vcd, has_trace, gaps):
             if old != new:
                 report.verdict(f"observations {key} differs")
     return compared
+
+
+def near_flips(old, new, report):
+    """Each reading that turned near, or stopped being near, by its code, limit and ref."""
+
+    def keyed(entries):
+        return {(e.get("code"), e.get("limit"), e.get("ref")): e for e in entries if isinstance(e, dict)}
+
+    was, now = keyed(old), keyed(new)
+    for key in sorted(set(was) | set(now), key=lambda k: tuple(str(part) for part in k)):
+        code, limit, ref = key
+        if key in now and key not in was:
+            e = now[key]
+            held = f"{number(e.get('reading'))} {e.get('unit')} against {number(e.get('value'))}"
+            report.near.append(f"{ref} now near its {limit} limit ({code}), {held}")
+        elif key in was and key not in now:
+            e = was[key]
+            held = f"{number(e.get('reading'))} {e.get('unit')} against {number(e.get('value'))}"
+            report.near.append(f"{ref} no longer near its {limit} limit ({code}), was {held}")
 
 
 def ends(observations):
@@ -1078,6 +1376,7 @@ def show(report, args):
         lines.append(f"  reading  {text}")
     if len(ranked) > args.limit:
         lines.append(f"  reading  and {len(ranked) - args.limit} more")
+    lines += [f"  near     {text}" for text in report.near]
     if report.compared is not None:
         lines.append(f"  compared {', '.join(report.compared)}")
     lines += [f"  note     {text}" for text in report.notes]

@@ -32,12 +32,16 @@ pub(crate) struct Circuit {
     gate_states: Vec<Option<usize>>,
     /// Every chip a netlist part builds, sorted by part, which is the order of the logic refs.
     logic: Vec<(PartId, Slot)>,
+    /// Which nets something holds at a level, for the band check and the inputs that read
+    /// against their guaranteed band while nothing does.
+    pub(crate) drivers: crate::inputs::Drivers,
     /// Parts whose stamp reads the Newton iterate, in part order.
     nonlinear_parts: Vec<PartId>,
-    /// Active slots whose device stamps a [`Draw`], in active slot order.
+    /// Active slots whose device stamps a [`Draw`], or whose supply draws for the LED loads on
+    /// the lines its core holds, in active slot order.
     draw_actives: Vec<usize>,
-    /// No part's stamp reads the iterate, and no active chip draws through a [`Draw`], so one
-    /// Newton call stamps one system.
+    /// No part's stamp reads the iterate, and no active chip draws through a [`Draw`] or for
+    /// its held lines' LED loads, so one Newton call stamps one system.
     ///
     /// [`Draw`]: orbe_model::Draw
     pub(crate) linear: bool,
@@ -71,11 +75,13 @@ impl Circuit {
             } else if let Model::Chip(chip) = &part.model
                 && let chip::Kind::Active(kind) = chip::kind(chip)
             {
-                actives.push(active::chip(id, kind, radio));
+                actives.push(active::chip(id, kind, radio, &netlist));
             }
         }
         actives.extend(extra);
         crate::mcu::atmega328p::hold_spi(&netlist, &mut actives);
+        crate::mcu::i2c_records::take_i2c(&netlist, &mut actives);
+        crate::mcu::i2c_records::hold_i2c(&netlist, &mut actives);
         let link = netlist.link();
         actives.extend(
             netlist
@@ -110,7 +116,10 @@ impl Circuit {
         let draw_actives: Vec<usize> = actives
             .iter()
             .enumerate()
-            .filter_map(|(k, chip)| chip.draw.is_some().then_some(k))
+            .filter_map(|(k, chip)| {
+                let held = chip.supply.as_ref().is_some_and(|s| !s.held.is_empty());
+                (chip.draw.is_some() || held).then_some(k)
+            })
             .collect();
         let linear = nonlinear_parts.is_empty() && draw_actives.is_empty();
         let passives = layout.chips().len();
@@ -123,7 +132,9 @@ impl Circuit {
         for (g, &(k, _)) in gated.iter().enumerate() {
             gate_states[k] = Some(passives + g);
         }
+        let drivers = crate::inputs::Drivers::new(&netlist, &actives);
         let mut circuit = Circuit {
+            drivers,
             netlist,
             layout,
             watches: Watches::new(Vec::new()),

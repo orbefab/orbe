@@ -31,6 +31,7 @@ fn held_then(mut held: Stepped, data: Data) -> Data {
     keep_edges(&mut held, own.edges, own.edges_more);
     add_counts(&mut held.edge_counts, &own.edge_counts);
     held.leds = own.leds;
+    held.near.append(&mut own.near);
     held.met = own.met;
     held.check = own.check;
     Data::Stepped(held)
@@ -143,14 +144,32 @@ impl Open {
         Ok(self.engine.status())
     }
 
+    /// Why a wait for a level on `pin`, chip signal `signal`, cannot be answered now: the
+    /// signal carries a bus that runs as records, whose pins hold their level through each byte.
+    /// `from` is the time the wait has reached, for a bus whose hardware started during it.
+    fn runs_as_records(&self, pin: &str, signal: usize, from: Option<u64>) -> Option<Error> {
+        let bus = self.engine.runs_as_records(signal)?;
+        let since = from.map_or(String::new(), |at| format!(" by t={}", t(at)));
+        Some(Error::new(
+            Code::NoReading,
+            format!(
+                "`{pin}` carries an {bus} bus that runs as records{since}, so its clock and data edges are not simulated"
+            ),
+            "wait for what the bus does instead, such as a screen's pixels or a serial line, or step for a time",
+        ))
+    }
+
+    /// Advances to `to`, or to the first edge of `pin` to its level at or after `from`. A wait
+    /// on a line whose bus starts to run as records on the way ends there with `no_reading`,
+    /// since the bus's hardware holds the line from then on.
     fn advance(
         &mut self,
         to: u64,
         end: u64,
         from: u64,
-        pin: Option<(usize, Level)>,
+        pin: Option<(usize, Level, &str)>,
     ) -> Result<(Status, Option<u64>), Error> {
-        let Some((signal, want)) = pin else {
+        let Some((signal, want, name)) = pin else {
             return Ok((self.advance_for(to)?, None));
         };
         let mut seen = 0;
@@ -171,6 +190,9 @@ impl Open {
                 return Ok((self.engine.status(), Some(at)));
             }
             let now = self.engine.now().as_ps();
+            if let Some(error) = self.runs_as_records(name, signal, Some(now)) {
+                return Err(error);
+            }
             if now >= to || self.engine.status() != Status::Running {
                 return Ok((self.engine.status(), None));
             }
@@ -189,7 +211,7 @@ impl Open {
         to: u64,
         end: u64,
         from: u64,
-        pin: Option<(usize, Level)>,
+        pin: Option<(usize, Level, &str)>,
         found: &mut Vec<Change>,
     ) -> Result<(Status, Option<u64>, bool), Error> {
         if self.light.lamps().is_empty() {
@@ -282,6 +304,8 @@ impl Open {
                     passed,
                     expected: condition.to_string(),
                     actual,
+                    near: None,
+                    notes: Vec::new(),
                 })
             }
         };
@@ -421,12 +445,16 @@ impl Open {
             self.engine.declare(&[]);
         }
         let pin = until.as_ref().and_then(|(_, _, bound)| match bound {
-            Bound::Level { signal, want, .. } => Some((*signal, *want)),
+            Bound::Level { pin, signal, want } => Some((*signal, *want, pin.as_str())),
             _ => None,
         });
-        // A wait for a level on an SPI bus that sends records needs that bus's edges.
-        if let Some((signal, _)) = pin {
-            self.engine.watch_edges(Some(signal));
+        // A bus that runs as records holds its pins through each byte, so a wait for a level on
+        // it would never see the byte's edges. One whose hardware starts later ends the wait
+        // there, in `advance`.
+        if let Some((signal, _, name)) = pin
+            && let Some(error) = self.runs_as_records(name, signal, None)
+        {
+            return Err(fail(error));
         }
         let from = self.engine.now().as_ps();
         let end = match step {
@@ -452,9 +480,6 @@ impl Open {
         let probe = match read_probe(&self.engine, &self.refs) {
             Ok(probe) => probe,
             Err(error) => {
-                if pin.is_some() {
-                    self.engine.watch_edges(None);
-                }
                 return Err(fail(error));
             }
         };
@@ -568,9 +593,6 @@ impl Open {
             }
         }
         self.seen = seen;
-        if pin.is_some() {
-            self.engine.watch_edges(None);
-        }
         let ended = match fault {
             Some(error) => Err(error),
             None => self.step_end(
@@ -601,6 +623,7 @@ impl Open {
             edge_counts: counts,
             check,
             leds,
+            near: self.unlisted_near(),
         });
         if let Some(error) = fault {
             return Err(failed(error, data));

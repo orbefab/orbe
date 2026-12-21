@@ -5,7 +5,7 @@
 {
   "format": 14,
   "part": "hd44780-1602",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "title": "Character LCD panel, 16 x 2, HD44780, parallel",
   "summary": "Blue 16 x 2 character LCD with an HD44780U controller on its own 4-bit or 8-bit parallel bus: the panel inside the lcd1602 module.",
   "tags": ["lcd", "1602", "16x2", "hd44780", "parallel", "display", "screen"],
@@ -59,11 +59,13 @@
         "value": 0.12,
         "unit": "1",
         "source": { "datasheet": { "doc": "Hitachi HD44780U (ADE-207-272)", "at": "p. 51, DC Characteristics at VCC = 4.5 to 5.5 V, VIL1 0.6 V maximum, as a fraction of a 5 V VCC", "basis": "max" } },
+        "typical": { "value": 0.28, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.12 of the supply and high of 0.44 of the supply, rising and falling alike." } } },
       },
       "high": {
         "value": 0.44,
         "unit": "1",
         "source": { "datasheet": { "doc": "Hitachi HD44780U (ADE-207-272)", "at": "p. 51, DC Characteristics at VCC = 4.5 to 5.5 V, VIH1 2.2 V minimum, as a fraction of a 5 V VCC", "basis": "min" } },
+        "typical": { "value": 0.28, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.12 of the supply and high of 0.44 of the supply, rising and falling alike." } } },
       },
     },
     "lcd_voltage": {

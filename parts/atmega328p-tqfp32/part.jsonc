@@ -2,7 +2,7 @@
 // packages/engine/tests/circuits/atmega-board-button/netlist.json, part `mcu`. The ratings
 // cite DS40002061B §29.1 directly, and `active_current` and `reset_current` cite its pages.
 {
-  "format": 14, "part": "atmega328p-tqfp32", "version": "0.2.6", "title": "ATmega328P, TQFP-32", "license": "MIT OR Apache-2.0",
+  "format": 14, "part": "atmega328p-tqfp32", "version": "0.2.7", "title": "ATmega328P, TQFP-32", "license": "MIT OR Apache-2.0",
   "summary": "ATmega328P-AU in a 7 x 7 mm TQFP-32: an 8-bit AVR microcontroller with 32 KB of flash. The dot marks the lead-1 corner.",
   "tags": ["microcontroller", "avr", "tqfp"],
   "docs": {
@@ -34,6 +34,8 @@
   },
   "model": {
     "kind": "atmega328p",
+    // What each pin adds to a line's load in the edge check. It never enters the solver.
+    "pin_capacitance": { "value": 1e-11, "unit": "F", "source": { "datasheet": { "doc": "DS40002061B", "at": "Table 29-14, Two-wire Serial Bus Requirements, p. 317: Ci, capacitance for each I/O pin, 10 pF maximum. The sheet gives no typical value, so orbe uses this maximum", "basis": "max" } } },
     "clock_hz": { "value": 16000000, "unit": "Hz", "source": { "datasheet": { "doc": "avr-1.8.6 boards.txt", "at": "f_cpu 16000000, the resonator CSTCE16M0V53-R0 frequency the runtime programs", "basis": "nominal" } } },
     // Low 0xFF and extended 0xFD are what boards.txt burns on the Uno and the Nano: the low-power
     // crystal with SUT 11, whose start from reset is 16K CK + 14 CK + 65 ms (Table 9-4), and
@@ -67,7 +69,7 @@
       "rail_margin": { "value": 0.5, "unit": "V", "source": { "datasheet": { "doc": "DS40002061B", "at": "§29.1 Absolute Maximum Ratings, page 308: Voltage on any Pin except RESET with respect to Ground, -0.5 V to VCC + 0.5 V", "basis": "absolute_max" } } },
       "reset_voltage": { "value": 13.0, "unit": "V", "source": { "datasheet": { "doc": "DS40002061B", "at": "§29.1 Absolute Maximum Ratings, page 308: Voltage on RESET with respect to Ground, -0.5 V to +13.0 V", "basis": "absolute_max" } } },
       "supply_voltage": { "value": 6.0, "unit": "V", "source": { "datasheet": { "doc": "DS40002061B", "at": "§29.1 Absolute Maximum Ratings, page 308: Maximum Operating Voltage, 6.0 V", "basis": "absolute_max" } } },
-      "supply_min": { "value": 1.8, "unit": "V", "source": { "datasheet": { "doc": "DS40002061B", "at": "§29.2 DC Characteristics, page 308: VCC operating voltage 1.8 V to 5.5 V", "basis": "min" } } },
+      "supply_min": { "value": 1.8, "unit": "V", "source": { "datasheet": { "doc": "DS40002061B", "at": "§29.2 DC Characteristics, page 308: VCC operating voltage 1.8 V to 5.5 V", "basis": "min" } }, "typical": { "value": 1.8, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum. The clock raises that minimum. Figure 29-1 of DS40002061B, the safe operating area, gives 1.8 V up to 4 MHz, 2.7 V at 10 MHz and 4.5 V at 20 MHz, linear in between. So orbe checks 3.78 V at this card's 16 MHz clock_hz. It takes the guaranteed 1.8 V base as typical, the lowest supply the sheet names at any clock." } } } },
     },
   },
   "not_simulated": [
@@ -78,5 +80,7 @@
     { "what": "brown-out level", "why": "A real chip's brown-out level follows its extended fuse, and the simulated chip always resets below a typical 2.7 V." },
     { "what": "EEPROM contents", "why": "A real chip keeps its EEPROM through power cycles and uploads, and the simulated EEPROM starts erased, every byte 0xFF, in each run." },
     { "what": "temperature sensor", "why": "A real chip's sensor reads its own die, warmer than the room, and the simulated one reads the scene's world temperature, 25 C when the scene sets none." },
+    { "what": "TWI edges", "pins": ["PC4", "PC5"], "why": "On a bus of only pull-ups and I2C parts each byte runs as one record; a clock past about 1.6 MHz or a pin-change interrupt on PC4 or PC5 stops the run." },
+    { "what": "TWI pin reads", "pins": ["PC4", "PC5"], "why": "While the bus runs as records, a sketch or interrupt that reads PC4 or PC5 during a transfer sees the line idle high, where the real pins move with each bit." },
   ],
 }

@@ -5,8 +5,10 @@ use crate::netlist::Analysis;
 use crate::netlist::Netlist;
 
 pub mod blob;
+pub mod coverage;
 pub mod diagnostic;
 pub mod display;
+pub mod edges;
 pub mod finite;
 pub(crate) mod i2c;
 pub(crate) mod leds;
@@ -29,6 +31,7 @@ mod ladder;
 mod lte;
 pub mod mcu;
 mod mna;
+pub mod near;
 mod newton;
 mod observe;
 mod op;
@@ -56,6 +59,7 @@ use crate::tran::Rows;
 
 pub use crate::ratings::SupplyMark;
 pub use crate::serial::SerialByte;
+pub use inputs::{banded_pins, output_pins};
 pub use ratings::{rated, rated_quantities};
 pub use session::{
     Applied, DeviceEvent, Display, EdgeCursor, Input, Leds, MqttPublishReject, NetworkReject,

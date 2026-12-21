@@ -38,6 +38,10 @@ pub struct Card {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub values: Vec<CardValue>,
     pub ratings: Vec<Rating>,
+    /// What a maker does about each margin warning the part gives, from its `margin`. Empty on
+    /// a card read from a registry record, which carries none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub margin: Vec<crate::model::Margin>,
     pub not_simulated: Vec<NotSimulated>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub docs: Option<Vec<Doc>>,
@@ -213,11 +217,13 @@ pub struct Choice {
 /// One value of a part's engine model, by its dotted path in the model, such as
 /// `rail.dropout_voltage`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CardValue {
     pub name: String,
     pub value: f64,
     pub unit: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "Value"))]
     pub source: Option<Value>,
 }
 
@@ -272,6 +278,11 @@ pub struct Rating {
     /// sheet characterizes.
     #[serde(default, skip_serializing_if = "skip_false")]
     pub characterized: bool,
+    /// Where a typical part sits, beside a guaranteed limit a margin warning reads, such as the
+    /// supply a typical part works down to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "CardValue"))]
+    pub typical: Option<CardValue>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -317,6 +328,10 @@ pub struct Buy {
 pub struct Holes {
     pub depth: f64,
     pub strips: Vec<Vec<String>>,
+    /// What each strip a net reaches adds to the edge check's wiring allowance, in farads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "CardValue"))]
+    pub wiring: Option<CardValue>,
 }
 
 /// A light threshold: `lit` or `dim` while `of` is above `above`.
@@ -591,6 +606,34 @@ pub fn missing_fields(cards: &[Card]) -> Missing {
     }
 }
 
+/// The units `si_amount` sets a prefix on, which a part file may also write with a prefix.
+const PREFIXED_UNITS: &[&str] = &["s", "A", "V", "ohm", "F", "W", "Hz", "H", "m", "g"];
+
+/// `value` in `unit` as the same amount in its base unit, when `unit` is a prefix and one of
+/// [`PREFIXED_UNITS`], such as `ps` or `mm`. Any other unit, `m` and `Hz` among them, is its
+/// own base.
+fn base_unit(value: f64, unit: &str) -> (f64, &str) {
+    if PREFIXED_UNITS.contains(&unit) {
+        return (value, unit);
+    }
+    for (prefix, scale) in [
+        ("M", 1e6),
+        ("k", 1e3),
+        ("m", 1e-3),
+        ("u", 1e-6),
+        ("µ", 1e-6),
+        ("n", 1e-9),
+        ("p", 1e-12),
+    ] {
+        if let Some(base) = unit.strip_prefix(prefix)
+            && PREFIXED_UNITS.contains(&base)
+        {
+            return (value * scale, base);
+        }
+    }
+    (value, unit)
+}
+
 pub fn si_amount(value: f64, unit: &str) -> String {
     // A prefix on a compound unit, such as `nkg*m^2`, reads as a different unit.
     if unit.contains(['*', '/', '^']) || unit == "1" {
@@ -617,6 +660,9 @@ pub fn si_amount(value: f64, unit: &str) -> String {
     if value == 0.0 {
         return format!("0 {unit}");
     }
+    // A unit that already has a prefix, such as `ps`, reads in its base unit, so 3800 ps prints
+    // as `3.8 ns` and not `3.8 kps`.
+    let (value, unit) = base_unit(value, unit);
     let (scale, prefix) = [
         (1e6, "M"),
         (1e3, "k"),
@@ -718,17 +764,30 @@ pub fn param_sentence(param: &Param) -> String {
     text
 }
 
-/// What `orbe part` prints after a rating's value: how the datasheet means it, such as `, peak`
+/// What `orbe part` prints after a rating's value: the typical part's value when the card gives
+/// one, such as `, typical 4.5 V est.`, then how the datasheet means it, such as `, peak`
 /// or `, mean with a 54.5 ms time constant, peak 5.5 A`, then ` (characterized load)` when the
 /// sheet states no absolute maximum. Empty when it says neither.
 pub fn rating_note(rating: &Rating) -> String {
+    let typical = rating
+        .typical
+        .as_ref()
+        .map(|typical| {
+            let est = if is_estimate(typical.source.as_ref()) {
+                " est."
+            } else {
+                ""
+            };
+            format!(", typical {}{est}", si_amount(typical.value, &typical.unit))
+        })
+        .unwrap_or_default();
     let basis = rating.basis.as_ref().map(basis_text).unwrap_or_default();
     let note = if rating.characterized {
         " (characterized load)"
     } else {
         ""
     };
-    format!("{basis}{note}")
+    format!("{typical}{basis}{note}")
 }
 
 /// `, peak`, `, mean with a 54.5 ms time constant`, or that and `, peak 5.5 A`, from a
@@ -775,6 +834,11 @@ pub fn rating_sources(rating: &Rating) -> Vec<(&'static str, &Value)> {
         && let Some(source) = &rating.source
     {
         found.push(("", source));
+    }
+    if let Some(typical) = &rating.typical
+        && let Some(source) = &typical.source
+    {
+        found.push(("typical", source));
     }
     if let Some(sustained) = rating
         .basis
@@ -838,6 +902,7 @@ fn build<'a>(
             .collect(),
         values: model_values(tree),
         ratings,
+        margin: margins(tree),
         not_simulated: gaps(tree),
         docs: docs(tree),
         files: card_files(id, &license, files)?,
@@ -1193,6 +1258,12 @@ fn model_values(tree: &Node) -> Vec<CardValue> {
                 unit: unit.to_string(),
                 source: Some(source.to_value()),
             });
+            if let Some(typical) = node.get("typical").and_then(typical_value) {
+                out.push(CardValue {
+                    name: format!("{path}.typical"),
+                    ..typical
+                });
+            }
             return;
         }
         if let Some(props) = node.props() {
@@ -1218,6 +1289,17 @@ fn model_values(tree: &Node) -> Vec<CardValue> {
         walk(model, "", &mut out);
     }
     out
+}
+
+/// A limit's `typical`, `{ "value", "unit", "source" }`: where a typical part sits beside the
+/// guaranteed limit a margin warning reads. Its name is left for the caller.
+fn typical_value(node: &Node) -> Option<CardValue> {
+    Some(CardValue {
+        name: String::new(),
+        value: node.get("value").and_then(Node::number)?,
+        unit: node.get("unit").and_then(Node::str)?.to_string(),
+        source: node.get("source").map(Node::to_value),
+    })
 }
 
 fn own_ratings(tree: &Node) -> Vec<Rating> {
@@ -1284,6 +1366,7 @@ fn rating_value(name: String, node: &Node) -> Option<Rating> {
             source: None,
             basis: None,
             characterized: false,
+            typical: None,
         });
     }
     let value_node = node.get("value")?;
@@ -1307,7 +1390,36 @@ fn rating_value(name: String, node: &Node) -> Option<Rating> {
         source: node.get("source").map(Node::to_value),
         basis: node.get("basis").map(Node::to_value),
         characterized,
+        typical: node
+            .get("typical")
+            .and_then(typical_value)
+            .map(|typical| CardValue {
+                name: "typical".into(),
+                ..typical
+            }),
     })
+}
+
+/// The part file's `margin` entries that give each text a margin entry needs. `orbe check`
+/// reports the others.
+fn margins(tree: &Node) -> Vec<crate::model::Margin> {
+    tree.get("margin")
+        .and_then(Node::items)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|item| {
+            let text = |key: &str| item.get(key).and_then(Node::str).map(str::to_string);
+            Some(crate::model::Margin {
+                warning: text("warning")?,
+                fix: text("fix")?,
+                size: text("size")?,
+                part: text("part"),
+                odds: text("odds"),
+                source: item.get("source").map(Node::to_value),
+                first_sign: text("first_sign")?,
+            })
+        })
+        .collect()
 }
 
 fn gaps(tree: &Node) -> Vec<NotSimulated> {
@@ -1458,9 +1570,18 @@ fn holes(tree: &Node) -> Option<Holes> {
                 .collect()
         })
         .collect();
+    let wiring = holes.get("wiring").and_then(|wiring| {
+        Some(CardValue {
+            name: "wiring".into(),
+            value: wiring.get("value")?.number()?,
+            unit: wiring.get("unit")?.str()?.to_string(),
+            source: wiring.get("source").map(Node::to_value),
+        })
+    });
     Some(Holes {
         depth: holes.get("depth")?.number()?,
         strips,
+        wiring,
     })
 }
 
@@ -1511,6 +1632,20 @@ mod tests {
         assert_eq!(si_amount(1.8e-7, "kg*m^2"), "1.8e-7 kg*m^2");
         assert_eq!(si_amount(0.000_169_9, "N*m"), "1.699e-4 N*m");
         assert_eq!(si_amount(0.007_723, "V*s/rad"), "0.007723 V*s/rad");
+    }
+
+    #[test]
+    fn an_amount_in_a_prefixed_unit_takes_its_prefix_from_the_base_unit() {
+        assert_eq!(si_amount(3800.0, "ps"), "3.8 ns");
+        assert_eq!(si_amount(500_000.0, "ps"), "500 ns");
+        assert_eq!(si_amount(300.0, "ps"), "300 ps");
+        assert_eq!(si_amount(2.54, "mm"), "2.54 mm");
+        assert_eq!(si_amount(1500.0, "mm"), "1.5 m");
+        assert_eq!(si_amount(20.0, "ms"), "20 ms");
+        assert_eq!(si_amount(1500.0, "ms"), "1.5 s");
+        assert_eq!(si_amount(16e6, "Hz"), "16 MHz");
+        assert_eq!(si_amount(0.5, "m"), "500 mm");
+        assert_eq!(si_amount(0.0, "ps"), "0 ps");
     }
 
     #[test]

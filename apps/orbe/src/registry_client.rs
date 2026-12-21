@@ -863,6 +863,7 @@ fn part_card(
             let breadboard = breadboard(client, catalog, &card)?;
             let facts = part_reads(client, catalog, &card.name)?;
             card.values = facts.values.clone();
+            card.margin = facts.margin.clone();
             let read = facts
                 .reads
                 .as_ref()
@@ -1000,6 +1001,12 @@ fn card_json(
                 .map(|strip| orbe_scene::strip_text(strip, ""))
                 .collect::<Vec<_>>(),
         });
+        // What each strip adds to the edge check, with its basis, as the text always gives it.
+        if let Some(wiring) = &holes.wiring {
+            let mut one = serde_json::to_value(wiring).expect("a value serializes");
+            mark_estimates(&mut one, true);
+            data["holes"]["wiring"] = one;
+        }
     }
     if let Some(line) = breadboard {
         data["breadboard"] = json!(line);
@@ -1016,6 +1023,8 @@ struct PartFacts {
     reads: Option<orbe_session::Reads>,
     /// The part's own engine values, from its `part.jsonc`.
     values: Vec<orbe_scene::CardValue>,
+    /// The part's own `margin` entries, from its `part.jsonc`.
+    margin: Vec<orbe_scene::Margin>,
     /// One entry per direct dependency that states a rating with a number. A part id used
     /// many times is one entry. A rating with no number is left off, and so is a child that
     /// then has none. `orbe part` on that child still prints an unrated line.
@@ -1110,6 +1119,7 @@ fn facts_from(
         return Ok(PartFacts {
             reads: None,
             values: Vec::new(),
+            margin: Vec::new(),
             child_ratings: Vec::new(),
             child_notes: Vec::new(),
         });
@@ -1143,6 +1153,7 @@ fn facts_from(
     Ok(PartFacts {
         reads: Some(reads),
         values: card.values.clone(),
+        margin: card.margin.clone(),
         child_ratings,
         child_notes,
     })
@@ -1937,6 +1948,7 @@ fn card_of(part: orbe_registry::PartItem) -> Result<Card, Fail> {
         pins,
         params,
         values: Vec::new(),
+        margin: Vec::new(),
         ratings,
         not_simulated,
         docs,
@@ -3668,14 +3680,18 @@ mod tests {
             estimates(&file, "", &mut in_file);
             let mut on_card = Vec::new();
             estimates(
-                &serde_json::json!({ "values": card.values, "ratings": card.ratings }),
+                &serde_json::json!({
+                    "values": card.values,
+                    "ratings": card.ratings,
+                    "holes": card.holes,
+                }),
                 "",
                 &mut on_card,
             );
             // A model of identical bodies, such as a display's segments, shows their ratings
             // once.
             for (path, note) in &in_file {
-                if path.starts_with(".model.") {
+                if path.starts_with(".model.") || path.starts_with(".holes.") {
                     assert!(
                         on_card.iter().any(|(_, shown)| shown == note),
                         "{}: {path} is an estimate the card does not show",
@@ -3692,6 +3708,7 @@ mod tests {
             let facts = super::PartFacts {
                 reads: None,
                 values: Vec::new(),
+                margin: Vec::new(),
                 child_ratings: Vec::new(),
                 child_notes: Vec::new(),
             };

@@ -6,7 +6,7 @@
 {
   "format": 13,
   "part": "bme280",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "BME280 humidity, pressure and temperature sensor",
   "summary": "Bosch BME280 humidity, barometric pressure and temperature sensor in an 8-pad 2.5 x 2.5 mm LGA. It talks I2C: SDO low is 0x76, SDO high is 0x77.",
   "tags": ["bme280", "humidity", "hygrometer", "temperature", "thermometer", "pressure", "barometer", "altimeter", "sensor", "i2c", "lga"],
@@ -59,7 +59,8 @@
             "at": "Table 32 (page 35), Vil_si maximum 20 % of VDDIO, VDDIO from 1.2 V to 3.6 V",
             "basis": "max"
           }
-        }
+        },
+        "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.2 of the supply and high of 0.8 of the supply, rising and falling alike." } } },
       },
       "high": {
         "value": 0.8,
@@ -70,7 +71,8 @@
             "at": "Table 32 (page 35), Vih_si minimum 80 % of VDDIO, VDDIO from 1.2 V to 3.6 V",
             "basis": "min"
           }
-        }
+        },
+        "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.2 of the supply and high of 0.8 of the supply, rising and falling alike." } } },
       }
     },
     "ratings": {
@@ -105,7 +107,8 @@
             "at": "Table 1 (page 8), supply voltage internal domains VDD, 1.71 V to 3.6 V",
             "basis": "min"
           }
-        }
+        },
+        "typical": { "value": 1.71, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } },
       },
       "io_supply_min": {
         "value": 1.2,
@@ -116,7 +119,8 @@
             "at": "Table 1 (page 8), supply voltage I/O domain VDDIO, 1.2 V to 3.6 V",
             "basis": "min"
           }
-        }
+        },
+        "typical": { "value": 1.2, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest I/O supply, so orbe takes its guaranteed minimum." } } },
       },
       "temperature": {
         "min": {

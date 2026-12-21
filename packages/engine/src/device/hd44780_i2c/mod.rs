@@ -27,7 +27,7 @@ use crate::netlist::json::{
 };
 use crate::netlist::{NetId, PartId, Threshold, Value};
 use crate::ratings::{PinRatings, rail_margin_pins};
-use crate::watch::{Signal, Watch};
+use crate::watch::{Guaranteed, Signal, Watch};
 
 const VCC: usize = 0;
 const GND: usize = 1;
@@ -65,9 +65,12 @@ pub(crate) fn chip(part: PartId, dev: &Hd44780I2c) -> Chip {
         offset: 0.0,
     };
     let watch = |pin: usize| Watch {
-        rise: against(pin, dev.input_threshold.high.si.get()),
-        fall: against(pin, dev.input_threshold.low.si.get()),
+        rise: against(pin, dev.input_threshold.rise()),
+        fall: against(pin, dev.input_threshold.fall()),
         gate: None,
+        guaranteed: Guaranteed::of(&dev.input_threshold, pins[pin], |low, high| {
+            (against(pin, high), against(pin, low))
+        }),
     };
     let supply = |volts: f64| {
         Watch::comparator(Signal {
@@ -134,6 +137,17 @@ fn device(backlight_jumper: bool, draw: Option<&LcdDraw>) -> model::Hd44780I2c {
         fields.push(("holds_above_mv", whole(&draw.holds_above, 1e3)));
     }
     model::Hd44780I2c::new(&Fields::new(&fields)).expect("parse bounds the draw")
+}
+
+/// Each logic input the band check reads: the pins the chip reads against `input_threshold`.
+pub(crate) fn input_bands(dev: &Hd44780I2c) -> Vec<crate::inputs::Band> {
+    crate::inputs::Band::of(
+        [SCL, SDA].map(|pin| (Hd44780I2c::PINS[pin], dev.pins[pin])),
+        dev.pins[VCC],
+        dev.pins[GND],
+        &dev.input_threshold,
+        false,
+    )
 }
 
 /// The part's voltage ratings on `VCC`, `SCL` and `SDA`, `None` when it has no `ratings` object.

@@ -74,6 +74,18 @@ fn a_rating_says_how_the_sheet_means_it() {
 }
 
 #[test]
+fn a_rating_with_a_typical_value_gives_it_first() {
+    let ratings = lines("hc-sr501")["ratings"].clone();
+    assert!(
+        ratings
+            .as_array()
+            .unwrap()
+            .contains(&json!(", typical 4.5 V est.")),
+        "{ratings}"
+    );
+}
+
+#[test]
 fn a_record_from_before_bool_and_ranges_still_reads() {
     let record = json!({
         "params": [{ "name": "resistance", "unit": "ohm", "required": true, "above": 0, "example": 220 }],

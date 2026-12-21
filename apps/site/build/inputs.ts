@@ -137,6 +137,7 @@ async function assemble(install: boolean): Promise<SiteData> {
     partScene(id: string, block: unknown): string;
     sceneParts(block: unknown): string;
     partText(record: string): string;
+    wireCard(): string;
   };
   orbeWasm.initSync({ module: readFileSync(join(wasm, "orbe_wasm_bg.wasm")) });
 
@@ -149,6 +150,7 @@ async function assemble(install: boolean): Promise<SiteData> {
   const views = partViews(catalog, (id, files) => orbeWasm.partScene(id, open(files)));
   const scenes = blockScenes(catalog, (files) => orbeWasm.sceneParts(open(files)));
   const described = partTexts(catalog, (record) => orbeWasm.partText(record));
+  const wires = JSON.parse(orbeWasm.wireCard()) as SiteData["wires"];
 
   rmSync(PUBLIC, { recursive: true, force: true });
   cpSync(join(REPO, "packages/brand/website/public"), PUBLIC, { recursive: true });
@@ -188,14 +190,14 @@ async function assemble(install: boolean): Promise<SiteData> {
   console.log(`site: ${catalog.parts.length} parts and ${catalog.blocks.length} Blocks from ${catalog.name}, sources ${readdirSync(sources).join(", ")}`);
   console.log(`site: install lines ${install ? "shown" : "hidden, the CLI is coming"}; orbe-wasm ${engine.version} from ${commit ?? "no commit"}`);
   if (commit === null || commit.endsWith("-dirty")) console.warn("site: warning: orbe-wasm was not built from a clean commit. Deploy a build of a clean checkout.");
-  // A card shows the speed of a Block below real time from the floors on this commit, which CI
-  // measures, so no published record carries it.
+  // A card shows the speed of a Block below real time from the floors file on this commit, which
+  // CI measures, so no published record carries it.
   const floors = readFileSync(join(REPO, "scripts/block-speed-floors"), "utf8");
   const speeds = blockSpeeds(
     floors,
     catalog.blocks.map(({ record }) => record.name),
   );
-  return siteData(catalog, { registry: catalog.name, engine: { version: engine.version, commit } }, shown, scenes, described, pictures, speeds);
+  return siteData(catalog, { registry: catalog.name, engine: { version: engine.version, commit } }, shown, scenes, described, pictures, speeds, wires);
 }
 
 /** `install` is ORBE_SITE_INSTALL=1: install lines show. The footer links the repo either way. */

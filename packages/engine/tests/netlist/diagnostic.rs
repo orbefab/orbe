@@ -3,9 +3,9 @@ use orbe_model::Time;
 use orbe_engine::blob::{Role, Sha256, Source};
 use orbe_engine::diagnostic::{
     AnalysisRule, BlobRule, BodyDiodeExcursion, CurrentLimitExcursion, Diagnostic, Excursion,
-    FirmwareRule, LinkKind, LinkLevel, LinkLevels, LinkLimit, ProtocolRule, ScheduleRule, Severity,
-    Solve, SupplyExcursion, TemperatureExcursion, ValueRule, VoltageExcursion, WaveformRule,
-    WorldRule,
+    FirmwareRule, InputLevel, LinkKind, LinkLevel, LinkLevels, LinkLimit, ProtocolRule,
+    ScheduleRule, Severity, SlowEdge, Solve, SupplyExcursion, TemperatureExcursion, ValueRule,
+    VoltageExcursion, WaveformRule, WorldRule,
 };
 use orbe_engine::name::{Name, NameError, Ref};
 use orbe_engine::netlist::{Average, Basis};
@@ -158,10 +158,25 @@ fn samples() -> Vec<Diagnostic> {
             at: Time::from_ps(4_000),
             rule: ProtocolRule::PixelFormat,
         },
-        Diagnostic::ChipInputLevel {
-            part: part("m1"),
+        Diagnostic::ChipInputLevel(Box::new(InputLevel {
+            pin: Ref::Pin(name("m1"), name("DIN")),
             at: Time::from_ps(4_500),
-        },
+            volts: 3.3,
+            low: 0.8,
+            high: 3.5,
+            fall: 1.65,
+            rise: 2.65,
+        })),
+        Diagnostic::NetSlowEdge(Box::new(SlowEdge {
+            net: Ref::Net(name("sda")),
+            at: Time::from_ps(5_000),
+            seconds: 380e-9,
+            limit: 300e-9,
+            rule: orbe_engine::edges::EdgeRule::I2c(orbe_engine::edges::I2cMode::Fast),
+            ohms: 4700.0,
+            farads: 67e-12,
+            wiring: 47e-12,
+        })),
         Diagnostic::ChipLinkMiswired {
             part: part("lcd1"),
             at: Time::from_ps(6_000),
@@ -667,6 +682,8 @@ fn refs_and_time_follow_the_variant() {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(4_000)));
         } else if code == "chip.input_level" {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(4_500)));
+        } else if code == "net.slow_edge" {
+            assert_eq!(diagnostic.at(), Some(Time::from_ps(5_000)));
         } else if code == "chip.link_miswired" {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(6_000)));
         } else if code == "chip.link_unsupported" {

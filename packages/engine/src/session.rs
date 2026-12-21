@@ -26,7 +26,7 @@ use crate::active::{self, Actives};
 use crate::chip;
 use crate::inputs::Inputs;
 use crate::lte::{self, Past, Ranges, Stores};
-use crate::mna::Solver;
+use crate::mna::{Solution, Solver};
 use crate::newton::{Circuit, Conditions, Converged, Failure, History, Iterate, Side, newton};
 use crate::observe::{self, Columns};
 use crate::op;
@@ -357,8 +357,6 @@ pub struct Session {
     signals: Vec<Ref>,
     /// The level of each signal at `now`, in the order of `signals`.
     logic: Vec<Level>,
-    /// The active slots whose SPI master [`Session::watch_edges`] put on its edges.
-    spi_edges: Vec<usize>,
     /// Chip-signal changes on accepted steps when the session records nothing, in signal order
     /// within one time. The levels at t = 0 are not changes. A recorded session leaves this
     /// empty and reads the recorder's changes, which `logic.vcd` is written from.
@@ -382,6 +380,8 @@ pub struct Session {
     /// Records that ended at or before the last accepted step, ordered by end, then by sender
     /// name, then by sequence. Only a recorded session keeps them, for `link.csv`.
     link: Vec<LinkRow>,
+    /// A chip has sent an SPI record, recorded or not.
+    spi_sent: bool,
     /// Pixel writes display parts closed at or before the last accepted step, ordered by time,
     /// then by part name, then in the order each part closed them. Only a recorded session
     /// keeps them, for `display.csv`.
@@ -418,6 +418,10 @@ pub struct Session {
     /// The digital inputs a firmware read with nothing driving them, checked on each accepted
     /// step.
     inputs: Inputs,
+    /// The edge check of each logic line, noted at each accepted step's signal changes.
+    edge_check: crate::edges::Edges,
+    /// Which inputs read against their guaranteed band, for the drives and contacts last asked.
+    undriven: crate::inputs::UndrivenMemo,
     /// The start of each restart's solve, learned from the restarts before it.
     pub(crate) predictor: predict::Predictor,
     /// Where each input [`Session::declare`] declared will land, with how many land there,
@@ -668,6 +672,7 @@ impl Session {
         .map_err(fail)?;
         let signals = circuit.logic_refs();
         let logic = circuit.logic_levels(&start.chips, &start.levels);
+        let edge_check = crate::edges::Edges::new(&circuit.netlist, &circuit.actives, &signals);
         let integrals = vec![0.0; columns.refs().len()];
         let mut actives = Actives::new(&circuit, cores, &start.levels);
         if rows.is_some() {
@@ -686,7 +691,12 @@ impl Session {
         );
         ratings.seed_supplies(&row);
         ratings.seed_temperatures(&row, circuit.netlist.world());
-        let inputs = Inputs::new(&circuit.netlist, &circuit.actives, &columns);
+        let inputs = Inputs::new(
+            &circuit.netlist,
+            &circuit.actives,
+            &circuit.drivers,
+            &columns,
+        );
         let record = rows
             .map(|rows| Record::start(transient, &columns, rows, &row, &signals, &logic))
             .transpose()
@@ -731,7 +741,7 @@ impl Session {
             solver,
             signals,
             logic,
-            spi_edges: Vec::new(),
+            edge_check,
             edges: Vec::new(),
             edges_forgotten: 0,
             integrals,
@@ -739,6 +749,7 @@ impl Session {
             serial_forgotten: 0,
             i2c: Vec::new(),
             link: Vec::new(),
+            spi_sent: false,
             display: Vec::new(),
             network: Vec::new(),
             network_forgotten: 0,
@@ -754,6 +765,7 @@ impl Session {
             ratings,
             across,
             inputs,
+            undriven: Default::default(),
             predictor,
             declared: BTreeMap::new(),
             state: State::TAKEN,
@@ -847,9 +859,20 @@ impl Session {
                 .temperatures(self.circuit.netlist.world(), None, None),
         );
         found.extend_from_slice(self.inputs.findings());
+        found.extend_from_slice(self.edge_check.findings());
         found.extend(self.actives.warnings(&self.circuit, self.accepted()));
         crate::run_folder::sort_diagnostics(&mut found);
         found
+    }
+
+    /// Each held reading within the near band of a part's limit through the last accepted step,
+    /// by subject then limit: a rating, a supply minimum or a logic input's guaranteed level.
+    pub fn near(&self) -> Vec<crate::near::Near> {
+        let mut near = self.ratings.near();
+        near.extend(self.inputs.near());
+        near.extend(self.edge_check.near());
+        crate::near::sort(&mut near);
+        near
     }
 
     /// Each `rating.*` warning through `probe`, and each sustained rating over now there, as
@@ -964,7 +987,23 @@ impl Session {
         let through = self.serial_through().max(self.delivered);
         self.delivered = through;
         self.serial.extend(self.actives.deliver(through));
-        let records = self.actives.records();
+        let mut records = self.actives.records();
+        // An I2C bus that runs as records moves no edge, and its records carry the edges its
+        // lines would have made, which the edge check judges as it judges a bus on its edges.
+        for row in &mut records {
+            if let crate::link::RecordKind::I2c { i2c, scl, sda, .. } = &mut row.record.kind {
+                let edges = std::mem::take(&mut i2c.edges);
+                self.edge_check.recorded(
+                    &edges,
+                    [*scl, *sda],
+                    &self.circuit.netlist,
+                    &self.circuit.actives,
+                    self.actives.cores(),
+                );
+            }
+        }
+        self.spi_sent |= (records.iter())
+            .any(|row| matches!(row.record.kind, crate::link::RecordKind::Spi { .. }));
         let rows = self.actives.rows();
         let held = self.actives.net_rows();
         if let Some(last) = held.last() {
@@ -1316,36 +1355,62 @@ impl Session {
         &self.signals
     }
 
-    /// Puts each SPI master burst on the net of chip signal `signal`, an index in
-    /// [`Self::signals`], on its edges from the last accepted step on, as a wait for a level
-    /// there needs. `None` puts them back on records. A master that sends no records, or whose
-    /// `SCK` and `MOSI` are not on that net, stays as it is.
-    pub fn watch_edges(&mut self, signal: Option<usize>) {
-        let State::Running { now, .. } = &self.state else {
-            return;
-        };
-        let now = *now;
-        let want = signal
-            .and_then(|k| self.signal_net(k))
-            .map(|net| crate::mcu::atmega328p::spi_masters_on(&self.circuit.actives, net))
-            .unwrap_or_default();
-        if want == self.spi_edges {
-            return;
+    /// What the run simplifies, so it can say what it did not check, as
+    /// [`crate::coverage`] lists it.
+    pub fn coverage(&self) -> Vec<crate::coverage::Covered> {
+        crate::coverage::of(&self.circuit)
+    }
+
+    /// The bus, `SPI` or `I2C`, that runs as records now on chip signal `signal`, an index in
+    /// [`Self::signals`]: an SPI bus's `SCK` or `MOSI` line, whose pins hold their level through
+    /// each byte, a link of a MAX7219 chain on such a bus, whose `DOUT` moves once a record, or
+    /// an I2C bus's `SCL` or `SDA` line, which moves no edge. A bus runs so only while its
+    /// hardware drives the pins, so a wait for a level there has no edges to see. A sketch that
+    /// moves the same pins by hand moves them as ever.
+    pub fn runs_as_records(&self, signal: usize) -> Option<&'static str> {
+        let net = self.signal_net(signal)?;
+        let actives = &self.circuit.actives;
+        let cores = self.actives.cores();
+        if !crate::mcu::atmega328p::spi_masters_on(actives, cores, net).is_empty()
+            || (self.spi_records_now()
+                && crate::device::max7219::record_nets(&self.circuit.netlist, actives)
+                    .contains(&net))
+        {
+            return Some("SPI");
         }
-        let accepted = self.accepted();
-        let (off, on): (Vec<usize>, Vec<usize>) = (
-            (self.spi_edges.iter().copied())
-                .filter(|k| !want.contains(k))
-                .collect(),
-            want.iter()
-                .copied()
-                .filter(|k| !self.spi_edges.contains(k))
-                .collect(),
-        );
-        self.actives.spi_edges(&self.circuit, accepted, &off, false);
-        self.actives.spi_edges(&self.circuit, accepted, &on, true);
-        self.spi_edges = want;
-        let _ = self.resettle(now);
+        (actives.iter().zip(self.actives.cores()))
+            .flat_map(|(chip, core)| crate::mcu::i2c_records::record_lines(chip, core))
+            .any(|lines| lines.contains(&net))
+            .then_some("I2C")
+    }
+
+    /// Whether a part may send SPI records now: an ATmega328P the build armed to send them
+    /// whose SPI master drives its pins, with `SPE` and `MSTR` set, or any other part that
+    /// sends records, such as an ESP32-S3, whose SPI goes as records whenever it runs, or a
+    /// replay of them.
+    pub fn spi_records_now(&self) -> bool {
+        (self.circuit.actives.iter().zip(self.actives.cores())).any(|(chip, core)| match core {
+            active::Core::Mcu(crate::mcu::Mcu::Atmega328p(_)) => {
+                crate::mcu::atmega328p::runs_spi_records(core)
+            }
+            _ => chip.sends,
+        })
+    }
+
+    /// Whether a chip has sent an SPI record so far.
+    pub fn sent_spi_records(&self) -> bool {
+        self.spi_sent
+    }
+
+    /// The nets of each I2C bus that runs as records now: one the build armed, whose I2C
+    /// hardware drives its pins.
+    pub fn i2c_records_nets(&self) -> Vec<Ref> {
+        let netlist = &self.circuit.netlist;
+        (self.circuit.actives.iter().zip(self.actives.cores()))
+            .flat_map(|(chip, core)| crate::mcu::i2c_records::record_lines(chip, core))
+            .flatten()
+            .map(|net| Ref::Net(netlist.net_name(net).clone()))
+            .collect()
     }
 
     /// The net of chip signal `signal`, the part's pin of that name.
@@ -1484,6 +1549,7 @@ impl Session {
     /// the TWI phases when a chip has a TWI, and the records when a chip can send records of its
     /// own.
     pub(crate) fn outcome(self, diagnostics: &mut Vec<Diagnostic>) -> Outcome {
+        let near = self.near();
         let (State::Ended { at, row, end }, Some(record)) = (self.state, self.record) else {
             unreachable!("a recorded run finishes once it has ended");
         };
@@ -1494,9 +1560,13 @@ impl Session {
                 .temperatures(self.circuit.netlist.world(), None, None),
         );
         diagnostics.extend_from_slice(self.inputs.findings());
+        diagnostics.extend_from_slice(self.edge_check.findings());
         diagnostics.extend(self.actives.warnings(&self.circuit, at));
         let (mut observations, mut trace) =
             record.finish(&self.circuit.netlist, at, &row, diagnostics);
+        if let Observations::Transient { near: seen, .. } = &mut observations {
+            *seen = near;
+        }
         let usarts = self.actives.usarts();
         if !usarts.is_empty() {
             trace.attach_serial(Delivered::new(usarts.to_vec(), self.serial));
@@ -1743,17 +1813,28 @@ impl Session {
                         continue;
                     }
                     self.stats.landing_iterations += solved;
-                    let levels = circuit
-                        .watches
-                        .levels(&converged.iterate.solution, Some(&from.levels));
-                    let cut = levels != from.levels;
+                    // A drive or a contact changes only where a step starts, so one set of
+                    // undriven inputs holds for the whole step.
+                    let undriven = self.undriven.get(circuit, at, cores);
+                    let levels = circuit.watches.levels(
+                        &converged.iterate.solution,
+                        Some(&from.levels),
+                        undriven,
+                    );
+                    // A core that holds a value read from its samples lands where they move
+                    // it, as a watch lands where it flips.
+                    let actives = &self.actives;
+                    let margin = |x: &Solution| actives.margin(circuit, x);
+                    let cut = levels != from.levels || margin(&converged.iterate.solution) <= 0.0;
                     let (at, converged, levels) = if !cut {
                         (at, converged, levels)
                     } else {
                         let solves = self.solver.solves.total();
                         let located = watch::locate(
                             &circuit.watches,
+                            undriven,
                             &from.levels,
+                            margin,
                             (from.at, &from.iterate.solution),
                             (at, converged),
                             |h| {
@@ -1773,9 +1854,11 @@ impl Session {
                         let (located, converged) = located.map_err(|(probe, failure)| {
                             probe_failure(circuit, from.at, probe, failure)
                         })?;
-                        let levels = circuit
-                            .watches
-                            .levels(&converged.iterate.solution, Some(&from.levels));
+                        let levels = circuit.watches.levels(
+                            &converged.iterate.solution,
+                            Some(&from.levels),
+                            undriven,
+                        );
                         (located, converged, levels)
                     };
                     // The row holds the chip states it was solved with.
@@ -1888,16 +1971,18 @@ impl Session {
                 &mut rows,
             );
         });
-        self.stats.rating_probes += rows.probes;
-        self.stats.rating_iterations += rows.iterations;
         self.inputs.sample(
             landing.at,
             &landing.row,
             &self.circuit.netlist,
             &self.circuit.actives,
+            &self.circuit.drivers,
             self.actives.cores(),
             |k, output| self.actives.read(k, output),
+            &mut rows,
         );
+        self.stats.rating_probes += rows.probes;
+        self.stats.rating_iterations += rows.iterations;
         // A refused step ends on the accepted row, so it is not counted. The count is before
         // the restart solve, so a failed restart still includes the landing it ends on.
         let left = accepted.restart_row.as_ref().unwrap_or(&accepted.row);
@@ -2036,6 +2121,20 @@ impl Session {
         let recorded = next.levels.with_flips(&before, &levels);
         let logic = circuit.logic_levels(&next.chips, &recorded);
         debug_assert_eq!(logic.len(), self.logic.len());
+        let changed: Vec<usize> = (self.logic.iter().zip(&logic).enumerate())
+            .filter(|(_, (was, is))| was != is)
+            .map(|(signal, _)| signal)
+            .collect();
+        if !changed.is_empty() {
+            self.edge_check.changed(
+                at,
+                &changed,
+                &circuit.netlist,
+                &circuit.actives,
+                self.actives.cores(),
+                &next.iterate.solution,
+            );
+        }
         if self.record.is_none() {
             for (signal, (&was, &is)) in self.logic.iter().zip(&logic).enumerate() {
                 if was != is {

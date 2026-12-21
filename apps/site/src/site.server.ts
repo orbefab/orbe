@@ -99,6 +99,9 @@ export const home = () => {
 
 const pictures = new Set(data.pictures.parts);
 
+/** The wire card: each wire kind's allowance for the edge check. */
+export const wires = () => data.wires;
+
 export const parts = (): Listed[] =>
   [...data.parts]
     .filter((item) => item.listed !== false)

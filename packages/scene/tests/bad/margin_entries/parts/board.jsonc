@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "title": "Pulled button",
+  "parts": {
+    "sw": { "type": "tactile-switch-6mm" },
+    "r": { "type": "resistor-axial", "resistance": "10k" },
+  },
+  "pins": { "a": "sw.a", "b": "sw.b", "gnd": "r.b" },
+  "margin": [
+    { "warning": "chip.input_level", "fix": "Buffer it.", "size": "small", "first_sign": "Wrong dots." },
+    { "warning": "chip.input_level", "fix": "Buffer it.", "size": "small" },
+    { "warning": "rating.current", "fix": "Lower it.", "size": "free", "first_sign": "Heat." },
+    { "warning": "rating.supply_low", "fix": "Raise it.", "size": "free", "odds": "1 in 10", "first_sign": "Resets." },
+    { "warning": "rating.supply_low", "fix": "Raise it.", "size": "huge", "first_sign": "Resets." },
+  ],
+}
