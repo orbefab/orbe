@@ -10,9 +10,13 @@ use std::fs;
 use live::{common, failed, orbe, project, ps, replies, replies_in};
 
 /// Every Block's tests pass where it sits in the repo, reading the `parts/` beside `blocks/`.
+///
+/// This checks verdicts, not speed, so a step gets longer than the default 120 s on a busy
+/// machine. The CI profile kills a test at 300 s, so a step that hangs still ends as `orbe`'s own
+/// timeout, with the line it stopped at.
 fn block_passes(id: &str) {
     let block = format!("blocks/{id}");
-    let run = orbe(&common::repo(), &["test", &block]);
+    let run = orbe(&common::repo(), &["test", "--step-timeout", "200s", &block]);
     assert!(
         run.stdout.contains("1 passed, 0 failed\n"),
         "{id}: {}{}",
