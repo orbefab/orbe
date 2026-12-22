@@ -261,6 +261,28 @@ impl Ways {
     }
 }
 
+/// Whether a source feeds `net` through steps under `ohm` each. A chip's output is no source.
+pub(crate) fn fed_under(netlist: &Netlist, net: NetId, ohm: f64) -> bool {
+    let ways = Ways::new(netlist, |_| 0);
+    let ground: Vec<bool> = netlist.nets().map(|(id, _)| id.is_ground()).collect();
+    let mut seen = BTreeSet::from([net.index()]);
+    let mut queue = VecDeque::from([net.index()]);
+    while let Some(net) = queue.pop_front() {
+        if ground[net] {
+            continue;
+        }
+        if ways.sources.iter().any(|&(fed, _)| fed == net) {
+            return true;
+        }
+        for way in &ways.upstream[net] {
+            if way.ohm < ohm && seen.insert(way.to) {
+                queue.push_back(way.to);
+            }
+        }
+    }
+    false
+}
+
 /// Gives the nets that a net feeds inside a scene part, by the part's name, itself the first.
 pub(crate) fn fed_inside(netlist: &Netlist) -> impl Fn(&str, NetId) -> Vec<NetId> {
     let tops: BTreeSet<String> = (netlist.parts())

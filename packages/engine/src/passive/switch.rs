@@ -29,7 +29,7 @@ use crate::mna::{Probe, Stamp, Unknowns};
 use crate::name::Quantity;
 use crate::netlist::json::ParseCtx;
 use crate::netlist::{Conduction, Kind};
-use crate::newton::Side;
+use crate::newton::{History, Side};
 
 fn conductance(switch: &Switch, contact: Contact) -> f64 {
     1.0 / switch.resistance(contact).si.get()
@@ -238,7 +238,11 @@ impl Kind for Switch {
             .conditions
             .side()
             .contact(&self.schedule, stamp.conditions.at);
-        stamp.conductance(self.pins[0], self.pins[1], conductance(self, contact));
+        let g = match (stamp.conditions.history, contact) {
+            (History::Leaky, Contact::Open) => 0.0,
+            _ => conductance(self, contact),
+        };
+        stamp.conductance(self.pins[0], self.pins[1], g);
     }
     fn reads_iterate(&self) -> bool {
         false

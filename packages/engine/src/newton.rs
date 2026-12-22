@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use orbe_model::Time;
 
 use crate::netlist::{Contact, Model, Netlist, PartId, Schedule, Waveform};
@@ -328,7 +330,7 @@ impl Conditions<'_> {
     pub(crate) fn side(&self) -> Side {
         match self.history {
             History::Restart { .. } => Side::After,
-            History::Start | History::Step(_) => Side::Before,
+            History::Start | History::Leaky | History::Empty(_) | History::Step(_) => Side::Before,
         }
     }
 
@@ -385,6 +387,12 @@ pub(crate) enum History<'h> {
     /// t = 0. A capacitor with `initial` is held there, and any other is open. An inductor is a
     /// short.
     Start,
+    /// [`Start`](Self::Start) with every open contact passing nothing, and
+    /// [`BLEED`](crate::power_on::BLEED) across each [`Capacitor`](crate::passive::Capacitor)
+    /// with no `initial`. It shows which of them only leakage charges.
+    Leaky,
+    /// [`Start`](Self::Start) with each of these capacitors held at 0 V.
+    Empty(&'h BTreeSet<PartId>),
     /// Just after a switch edge, a source jump or a chip drive change at `at`. Every capacitor is
     /// held at its voltage in `previous`, every inductor at its current there, and every contact
     /// and source is after the changes at or before `at`. The solve is algebraic. Its capacitor
@@ -694,6 +702,11 @@ fn nonlinear_settled(
     true
 }
 
+/// Ampere. What rounding can lose of the currents that meet in a circuit of a few amperes, which
+/// a double holds to about 1e-16 of their size.
+#[cfg(debug_assertions)]
+const ROUNDED_AMPS: f64 = 1e-14;
+
 /// Confirms in debug builds that the skipped confirmation solve would have converged immediately
 /// with every nonlinear device equation and every unknown within tolerance.
 #[cfg(debug_assertions)]
@@ -736,12 +749,33 @@ fn debug_check_settled(
             part.name
         );
     }
-    let (row, ratio) = worst_row(layout, settled.solution.components(), &solution);
-    assert!(
-        ratio <= 1.0,
-        "debug check: skipped Newton iteration moved {} by ratio {ratio}",
-        layout.describe(&circuit.netlist, row)
-    );
+    // Two boards that share no ground hold each other only through leakage, so the last digit of
+    // the milliamps inside one moves all of it by microvolts, and no iteration settles it closer.
+    // A net may move as far as `ROUNDED_AMPS` into it does.
+    let rounding = |row: usize| {
+        let mut check = solver.scratch();
+        let system = check.reset(layout, conditions.gmin);
+        stamp(circuit, system, conditions, settled);
+        system.current(
+            crate::mna::Node::Ground,
+            crate::mna::Node::Row(row),
+            ROUNDED_AMPS,
+        );
+        let pushed = check
+            .solve(false)
+            .expect("debug check: settled linear step must solve cleanly");
+        #[cfg(test)]
+        crate::mna::SOLVES.with(|solves| solves.set(saved_solves));
+        (pushed.get(row) - solution.get(row)).abs()
+    };
+    for (row, ratio) in row_ratios(layout, settled.solution.components(), &solution) {
+        let moved = (solution.get(row) - settled.solution.get(row)).abs();
+        assert!(
+            ratio <= 1.0 || (layout.is_node_row(row) && moved <= rounding(row)),
+            "debug check: skipped Newton iteration moved {} by ratio {ratio}",
+            layout.describe(&circuit.netlist, row)
+        );
+    }
 }
 
 /// Stamps every part and every active chip into `system`, linearised at `iterate`.
@@ -777,16 +811,25 @@ fn stamp_parts(circuit: &Circuit, system: &mut System, conditions: &Conditions, 
 /// for 10 uF at 1 ps, far below one ulp of a volt.
 fn worst_row(layout: &Layout, old: &[f64], new: &Solution) -> (usize, f64) {
     let mut worst = (0, 0.0);
-    let rows = old.iter().zip(new.components()).zip(layout.floors());
-    for (row, ((&before, &after), &floor)) in rows.enumerate() {
-        let Some(floor) = floor else {
-            continue;
-        };
-        let tolerance = RELTOL * before.abs().max(after.abs()) + floor;
-        let ratio = (after - before).abs() / tolerance;
+    for (row, ratio) in row_ratios(layout, old, new) {
         if ratio > worst.1 {
             worst = (row, ratio);
         }
     }
     worst
+}
+
+/// Each row with a tolerance, and how far `new` moved it from `old` over that tolerance.
+#[inline]
+fn row_ratios<'r>(
+    layout: &'r Layout,
+    old: &'r [f64],
+    new: &'r Solution,
+) -> impl Iterator<Item = (usize, f64)> + 'r {
+    let rows = old.iter().zip(new.components()).zip(layout.floors());
+    rows.enumerate()
+        .filter_map(|(row, ((&before, &after), &floor))| {
+            let tolerance = RELTOL * before.abs().max(after.abs()) + floor?;
+            Some((row, (after - before).abs() / tolerance))
+        })
 }

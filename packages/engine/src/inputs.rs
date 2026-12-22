@@ -201,6 +201,41 @@ impl Drivers {
         }
     }
 
+    /// Whether a part with no contact and no drive of its own, such as a resistor, joins `net`
+    /// to ground, or to `or` when given.
+    pub(crate) fn always_held(&self, net: NetId, or: Option<NetId>) -> bool {
+        reaches(&mut self.joined.clone(), net, or)
+    }
+
+    /// Whether switch `k` of the netlist's, in part order, is closed on the step that ends at
+    /// `at`. `None` past the last.
+    pub(crate) fn closed(&self, k: usize, netlist: &Netlist, at: Time) -> Option<bool> {
+        let &(id, _) = self.switches.get(k)?;
+        Some(closed(netlist, id, (at, Side::Before)))
+    }
+
+    /// Whether each net of `nets` reaches ground, or the net it comes with, on the step that ends
+    /// at `at`, through a part, a closed contact or an output's drive or pull. A chip `released` names has no power, and its
+    /// pins hold their nets near its ground through its own protection.
+    pub(crate) fn held(
+        &self,
+        at: Time,
+        netlist: &Netlist,
+        actives: &[active::Chip],
+        cores: &[active::Core],
+        released: impl Fn(usize) -> bool,
+        nets: impl Iterator<Item = (NetId, Option<NetId>)>,
+    ) -> Vec<bool> {
+        let [mut joined, _] = self.at((at, Side::Before), netlist, actives, cores);
+        for (_, chip) in actives.iter().enumerate().filter(|&(k, _)| released(k)) {
+            for out in &chip.outputs {
+                unite(&mut joined, out.pin.index(), out.gnd.index());
+            }
+        }
+        nets.map(|(net, or)| reaches(&mut joined, net, or))
+            .collect()
+    }
+
     /// The two graphs at `at`, with the contacts closed on its `side` and the drives `cores`
     /// hold.
     fn at(
@@ -290,6 +325,12 @@ impl Drivers {
         }
         crate::watch::Undriven(undriven)
     }
+}
+
+/// Whether `joined` joins `net` to ground, or to `or` when given.
+fn reaches(joined: &mut [usize], net: NetId, or: Option<NetId>) -> bool {
+    let root = find(joined, net.index());
+    root == find(joined, 0) || or.is_some_and(|or| root == find(joined, or.index()))
 }
 
 /// Whether switch `id` is closed at `at`: on the step that ends there, or from there on.

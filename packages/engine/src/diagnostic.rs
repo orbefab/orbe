@@ -63,6 +63,17 @@ impl Group {
             .find(|(c, _)| *c == code)
             .map(|(_, group)| *group)
     }
+
+    /// The group of a warning of `code` that broke `rule`. A rule of `net.undriven` sets its own.
+    pub fn of_rule(code: &str, rule: Option<&str>) -> Option<Group> {
+        match (code, rule) {
+            ("net.undriven", Some(rule)) => UndrivenRule::ALL
+                .into_iter()
+                .find(|each| each.name() == rule)
+                .map(UndrivenRule::group),
+            _ => Group::of(code),
+        }
+    }
 }
 
 /// Each code with its group: the engine's codes, then the scene's lint codes, which the scene
@@ -85,6 +96,7 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("netlist.world", Group::Input),
     ("netlist.waveform", Group::Input),
     ("net.floating", Group::BuildProblem),
+    ("net.undriven", Group::BuildProblem),
     ("scene.no_supply", Group::BuildProblem),
     ("net.short", Group::BuildProblem),
     ("solver.singular", Group::Solver),
@@ -129,6 +141,7 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("regulator.current_limit", Group::BuildProblem),
     ("rating.temperature", Group::BuildProblem),
     ("mosfet.body_diode", Group::OrbeLimit),
+    ("capacitor.power_on_surge", Group::OrbeLimit),
     ("network.http", Group::BuildProblem),
     ("network.tls", Group::BuildProblem),
     ("network.dns", Group::BuildProblem),
@@ -153,6 +166,7 @@ pub const GROUPS: &[(&str, Group)] = &[
 pub fn rules(code: &str) -> Vec<&'static str> {
     match code {
         "chip.protocol" => ProtocolRule::ALL.map(ProtocolRule::name).to_vec(),
+        "net.undriven" => UndrivenRule::ALL.map(UndrivenRule::name).to_vec(),
         "net.slow_edge" => crate::edges::EdgeRule::ALL
             .map(crate::edges::EdgeRule::key)
             .to_vec(),
@@ -187,6 +201,7 @@ impl Subject {
             "chip.link_levels"
             | "chip.floating_input"
             | "chip.input_level"
+            | "net.undriven"
             | "rating.supply_low"
             | "rating.supply_reversed"
             | "regulator.current_limit"
@@ -1427,6 +1442,33 @@ pub enum Diagnostic {
     /// `i2c_fast_mode_plus`, `ohms` and `farads`, the resistance and capacitance it comes from,
     /// and `wiring`, the farads of that capacitance the scene's wiring adds. Once per net.
     NetSlowEdge(Box<SlowEdge>),
+    /// A pin acted on its net's level while nothing drove the net.
+    ///
+    /// Refs are the pin and its net. `t_ps` is when nothing first drove the net in the stretch
+    /// this names for a gate, and when the pin was first read for the other rules.
+    ///
+    /// `data` holds `rule`, `over_ps`, how long nothing had driven the net, `volts`, the level the
+    /// run shows there over ground, `amps`, the most the transistor carried in the run or null,
+    /// and `clock`, the pin that clocked the level in or null.
+    ///
+    /// Nothing drives a net while its only paths to ground, or from a gate to its own source, are
+    /// the leakage of chips' pins that are off and of open contacts. A resistor, a pull-up, a zener, a transistor, a closed contact, a
+    /// source and a pin that drives high or low each count as a drive, and so does a chip with no
+    /// power. The level the run shows there is what leakage leaves, which a bench does not repeat.
+    ///
+    /// - `gate`: a MOSFET's gate for at least 1 ms, while its drain and source stand 0.5 V apart or
+    ///   it carries 1 mA. An MCU's pins are off while it resets and boots, so a gate with no
+    ///   resistor on it stands so at each power-on. It is a build problem.
+    /// - `gate_light_load`: the same, for a MOSFET that never carries more than 40 mA in the run, or
+    ///   whose gate has a capacitor that holds its level. It is a margin warning.
+    /// - `clocked_input`: a 74HC595's `SER` or a MAX7219's `DIN` as its clock shifts a bit in, once
+    ///   the sketch has started and the latch pin latches that bit. It is a build problem.
+    /// - `analog_read`: an analog pin a firmware measures after nothing drove it for 1 ms. A sketch
+    ///   may do so on purpose, to seed `random`. It is a margin warning.
+    ///
+    /// Once per pin and rule. A net with no DC path at all warns [`net.floating`](#netfloating)
+    /// and not this.
+    NetUndriven(Box<UndrivenNet>),
     /// A chip whose CS and SCLK sit on `sender`'s nets dropped an SPI transaction whose data
     /// lanes are not on its own data pins, first at `at`.
     ///
@@ -2864,6 +2906,23 @@ pub enum Diagnostic {
     /// external `diode` from source to drain (for `nmos`) or drain to source (for `pmos`) if the
     /// circuit relies on the body diode path.
     MosfetBodyDiode(BodyDiodeExcursion),
+    /// A capacitor placed in the scene starts the run charged, so what it draws as a supply
+    /// charges it from empty is not in the run.
+    ///
+    /// Refs are the capacitor. `t_ps` is null, because the start holds for the whole run.
+    ///
+    /// `data` holds `volts`, what it starts at, and `farads`, its capacitance. A run starts with
+    /// each capacitor that has no `initial` charged to where the supplies leave it. A real one
+    /// starts empty, and one of more than 47 uF takes a surge that can pull a supply down or
+    /// restart a board. This names each such capacitor that a source feeds through steps of less
+    /// than 100 ohm each and that is not inside a board or a module. With `"initial": "0V"` it
+    /// starts empty, the run charges it, and this does not warn.
+    ///
+    /// A capacitor that only an open contact's or an off transistor's leakage would charge starts
+    /// empty on its own, so the surge when the contact closes is in the run. The check asks the
+    /// operating point again with open contacts passing nothing and 1 nS across each capacitor. One
+    /// that keeps less than a tenth of its voltage there starts at 0 V.
+    CapacitorPowerOnSurge { part: Ref, farads: f64, volts: f64 },
     /// An HTTP request got 404 or 405, which no route matched, or 400, 408, 417 or 501, which the
     /// router refused before a route could answer. Once per method, host and path.
     ///
@@ -3218,6 +3277,63 @@ pub struct BodyDiodeExcursion {
     pub over_ps: Option<u64>,
 }
 
+/// How a pin acted on a net nothing drove.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UndrivenRule {
+    /// A MOSFET's gate.
+    Gate,
+    /// The gate of a MOSFET that carries little, or that a capacitor holds.
+    GateLightLoad,
+    /// A data pin its chip clocked in.
+    ClockedInput,
+    /// An analog pin the firmware measured.
+    AnalogRead,
+}
+
+impl UndrivenRule {
+    pub const ALL: [UndrivenRule; 4] = [
+        UndrivenRule::Gate,
+        UndrivenRule::GateLightLoad,
+        UndrivenRule::ClockedInput,
+        UndrivenRule::AnalogRead,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            UndrivenRule::Gate => "gate",
+            UndrivenRule::GateLightLoad => "gate_light_load",
+            UndrivenRule::ClockedInput => "clocked_input",
+            UndrivenRule::AnalogRead => "analog_read",
+        }
+    }
+
+    pub fn group(self) -> Group {
+        match self {
+            UndrivenRule::Gate | UndrivenRule::ClockedInput => Group::BuildProblem,
+            UndrivenRule::GateLightLoad | UndrivenRule::AnalogRead => Group::Margin,
+        }
+    }
+}
+
+/// One pin that acted on a net nothing drove.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UndrivenNet {
+    pub rule: UndrivenRule,
+    /// `#<part>.pin.<pin>`.
+    pub pin: Ref,
+    pub net: Ref,
+    /// When nothing first drove a gate's net, or when the pin was first read.
+    pub at: Time,
+    /// How long nothing had driven the net.
+    pub over_ps: u64,
+    /// The net's level over ground.
+    pub volts: f64,
+    /// The most a gate's transistor carried in the run, in A.
+    pub amps: Option<f64>,
+    /// The pin that clocked the level in.
+    pub clock: Option<Ref>,
+}
+
 impl Diagnostic {
     pub fn code(&self) -> &'static str {
         match self {
@@ -3253,6 +3369,7 @@ impl Diagnostic {
             Diagnostic::ChipSupplyLow { .. } => "chip.supply_low",
             Diagnostic::ChipInputLevel(_) => "chip.input_level",
             Diagnostic::NetSlowEdge(_) => "net.slow_edge",
+            Diagnostic::NetUndriven(_) => "net.undriven",
             Diagnostic::ChipLinkMiswired { .. } => "chip.link_miswired",
             Diagnostic::ChipLinkUnsupported { .. } => "chip.link_unsupported",
             Diagnostic::ChipLinkLevels(_) => "chip.link_levels",
@@ -3282,6 +3399,7 @@ impl Diagnostic {
             Diagnostic::RegulatorCurrentLimit(_) => "regulator.current_limit",
             Diagnostic::RatingTemperature(_) => "rating.temperature",
             Diagnostic::MosfetBodyDiode(_) => "mosfet.body_diode",
+            Diagnostic::CapacitorPowerOnSurge { .. } => "capacitor.power_on_surge",
             Diagnostic::NetworkHttp { .. } => "network.http",
             Diagnostic::NetworkTls { .. } => "network.tls",
             Diagnostic::NetworkDns { .. } => "network.dns",
@@ -3290,9 +3408,9 @@ impl Diagnostic {
         }
     }
 
-    /// The code's group, from [`GROUPS`].
+    /// The code's group, from [`GROUPS`], or its rule's own.
     pub fn group(&self) -> Group {
-        Group::of(self.code()).expect("GROUPS names every engine code")
+        Group::of_rule(self.code(), self.rule()).expect("GROUPS names every engine code")
     }
 
     /// The rule of its code this warning broke, one of [`rules`] its code has. `None` for a code
@@ -3301,6 +3419,7 @@ impl Diagnostic {
         match self {
             Diagnostic::ChipProtocol { rule, .. } => Some(rule.name()),
             Diagnostic::NetSlowEdge(edge) => Some(edge.rule.key()),
+            Diagnostic::NetUndriven(undriven) => Some(undriven.rule.name()),
             _ => None,
         }
     }
@@ -3314,6 +3433,8 @@ impl Diagnostic {
             | Diagnostic::ChipSupplyLow { .. }
             | Diagnostic::ChipInputLevel(_)
             | Diagnostic::NetSlowEdge(_)
+            | Diagnostic::NetUndriven(_)
+            | Diagnostic::CapacitorPowerOnSurge { .. }
             | Diagnostic::ChipLinkMiswired { .. }
             | Diagnostic::ChipLinkLevels(_)
             | Diagnostic::ChipFloatingInput { .. }
@@ -3412,6 +3533,7 @@ impl Diagnostic {
             Diagnostic::ChipLinkLevels(levels) => Some(levels.at),
             Diagnostic::ChipInputLevel(level) => Some(level.at),
             Diagnostic::NetSlowEdge(edge) => Some(edge.at),
+            Diagnostic::NetUndriven(undriven) => Some(undriven.at),
             Diagnostic::RatingCurrent(excursion) | Diagnostic::RatingPower(excursion) => {
                 Some(excursion.first)
             }
@@ -3443,6 +3565,7 @@ impl Diagnostic {
             | Diagnostic::NetlistWaveform { .. }
             | Diagnostic::NetlistWorld { .. }
             | Diagnostic::NetFloating { .. }
+            | Diagnostic::CapacitorPowerOnSurge { .. }
             | Diagnostic::NoSupply { .. }
             | Diagnostic::NetShort { .. } => None,
         }
@@ -3483,6 +3606,8 @@ impl Diagnostic {
             }
             Diagnostic::ChipInputLevel(level) => vec![level.pin.clone()],
             Diagnostic::NetSlowEdge(edge) => vec![edge.net.clone()],
+            Diagnostic::NetUndriven(undriven) => vec![undriven.pin.clone(), undriven.net.clone()],
+            Diagnostic::CapacitorPowerOnSurge { part, .. } => vec![part.clone()],
             Diagnostic::ChipProtocol { part, .. }
             | Diagnostic::ChipUnmodeledFeature { part, .. }
             | Diagnostic::ChipSupplyLow { part, .. }
@@ -4822,6 +4947,17 @@ impl Diagnostic {
             Diagnostic::RegulatorCurrentLimit(excursion) => regulator_limit(excursion, namer, time),
             Diagnostic::RatingTemperature(excursion) => outside_temperature(excursion, namer, time),
             Diagnostic::MosfetBodyDiode(excursion) => mosfet_body_diode(excursion, namer, time),
+            Diagnostic::NetUndriven(undriven) => undriven_net(undriven, namer, time),
+            Diagnostic::CapacitorPowerOnSurge {
+                part,
+                farads,
+                volts,
+            } => format!(
+                "{} is {} uF and starts the run charged to {} V, so the surge that charges it at power-on is not checked; give it \"initial\": \"0V\" to check it",
+                namer(part),
+                significant_text(farads * 1e6),
+                significant_text(*volts),
+            ),
             Diagnostic::NetworkHttp {
                 at,
                 method,
@@ -5001,6 +5137,17 @@ impl Diagnostic {
                 serde_json::json!({ "feature": feature })
             }
             Diagnostic::ChipSupplyLow { work, .. } => serde_json::json!({ "work": work }),
+            Diagnostic::NetUndriven(undriven) => serde_json::json!({
+                "amps": undriven.amps,
+                "clock": undriven.clock,
+                "over_ps": undriven.over_ps,
+                "rule": undriven.rule.name(),
+                "volts": undriven.volts,
+            }),
+            Diagnostic::CapacitorPowerOnSurge { farads, volts, .. } => serde_json::json!({
+                "farads": farads,
+                "volts": volts,
+            }),
             Diagnostic::NetSlowEdge(edge) => serde_json::json!({
                 "farads": edge.farads,
                 "limit": edge.limit,
@@ -5598,6 +5745,46 @@ fn regulator_limit(
         significant_text(*voltage),
         for_time(time, *over_ps),
     )
+}
+
+fn undriven_net(
+    undriven: &UndrivenNet,
+    namer: &dyn Fn(&Ref) -> String,
+    time: &dyn Fn(u64) -> String,
+) -> String {
+    let pin = namer(&undriven.pin);
+    let net = namer(&undriven.net);
+    // A board pin and its net often share a scene name.
+    let on = if net == pin {
+        String::new()
+    } else {
+        format!(" on {net}")
+    };
+    let at = time(undriven.at.as_ps());
+    let over = time(undriven.over_ps);
+    let volts = significant_text(undriven.volts);
+    match undriven.rule {
+        UndrivenRule::Gate | UndrivenRule::GateLightLoad => {
+            let carried = undriven.amps.map_or(String::new(), |amps| {
+                format!(
+                    "; its transistor carried up to {} A in this run",
+                    significant_text(amps)
+                )
+            });
+            format!(
+                "nothing drives the gate {pin}{on} for {over} from {at}, and the {volts} V the run shows there is not a real level{carried}"
+            )
+        }
+        UndrivenRule::ClockedInput => {
+            let clock = undriven.clock.as_ref().map(namer).unwrap_or_default();
+            format!(
+                "{clock} clocked {pin} in at {at}{on} with nothing driving it for {over} by then, and the {volts} V the run shows there is not a real level"
+            )
+        }
+        UndrivenRule::AnalogRead => format!(
+            "the firmware measured {pin}{on} at {at} with nothing driving it for {over} by then, and the {volts} V the run shows there is not a real level"
+        ),
+    }
 }
 
 fn mosfet_body_diode(

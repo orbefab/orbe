@@ -1090,6 +1090,7 @@ impl Open {
         let by_design = diagnostic.accepted().is_some_and(|by| by["by"] == "part");
         let margin = crate::reply::margin_json(d.code(), self.card_margin(d)).or_else(|| match d {
             EngineDiagnostic::NetSlowEdge(edge) => Some(crate::reply::slow_edge_margin(edge)),
+            EngineDiagnostic::NetUndriven(undriven) => crate::reply::undriven_margin(undriven.rule),
             _ => None,
         });
         if !by_design && let Some(margin) = margin {

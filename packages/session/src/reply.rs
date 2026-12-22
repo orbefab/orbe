@@ -478,7 +478,7 @@ impl Diagnostic {
 
     /// The code's group, which says how a test and the build verdict judge it.
     pub fn group(&self) -> Option<orbe_engine::diagnostic::Group> {
-        orbe_engine::diagnostic::Group::of(&self.code)
+        orbe_engine::diagnostic::Group::of_rule(&self.code, self.rule())
     }
 
     /// The rule of its code it broke, such as `init_wait` for `chip.protocol`. `None` for a code
@@ -964,6 +964,24 @@ pub fn margin_json(code: &str, card: Option<&orbe_scene::Margin>) -> Option<Valu
         return Some(value);
     }
     let (_, fix, first_sign) = MARGIN_DEFAULTS.iter().find(|(c, ..)| *c == code)?;
+    Some(json!({ "fix": fix, "odds": NO_ODDS, "first_sign": first_sign }))
+}
+
+/// The margin text for a `net.undriven` that broke `rule`. `None` for a rule that is a build
+/// problem.
+pub(crate) fn undriven_margin(rule: orbe_engine::diagnostic::UndrivenRule) -> Option<Value> {
+    use orbe_engine::diagnostic::UndrivenRule;
+    let (fix, first_sign) = match rule {
+        UndrivenRule::GateLightLoad => (
+            "Put a resistor, such as 10 kohm, from the gate to the level that turns the transistor off.",
+            "A load that comes on or flickers while nothing drives the gate, such as at power-on.",
+        ),
+        UndrivenRule::AnalogRead => (
+            "Wire the pin to what the sketch measures. Accept the warning where the sketch wants noise, such as to seed `random`.",
+            "Readings that drift, and change when a hand comes near.",
+        ),
+        UndrivenRule::Gate | UndrivenRule::ClockedInput => return None,
+    };
     Some(json!({ "fix": fix, "odds": NO_ODDS, "first_sign": first_sign }))
 }
 
