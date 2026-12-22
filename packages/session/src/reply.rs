@@ -1829,14 +1829,14 @@ pub(crate) fn current_beside(amperes: f64, other: f64) -> String {
 }
 
 /// [`current_beside`] for a current that more than one threshold bounds. One under 1 nA shows
-/// in full beside a threshold as small, where `0 A` would hide the difference.
+/// in full beside a threshold of a few nA or less, where `0 A` would hide the difference.
 pub(crate) fn current_beside_all(amperes: f64, others: &[f64]) -> String {
     let digits = (others.iter())
         .map(|&other| digits_beside(amperes, other))
         .fold(3, usize::max);
     if amperes != 0.0
         && amperes.abs() < NO_CURRENT
-        && (others.iter()).any(|&other| other != amperes && other.abs() < NO_CURRENT)
+        && (others.iter()).any(|&other| other != amperes && other.abs() < 10.0 * NO_CURRENT)
     {
         return format!("{} nA", number_to(amperes / 1e-9, digits));
     }
@@ -3010,6 +3010,9 @@ mod tests {
         assert_eq!(current_beside(5e-10, 0.0), "0.5 nA");
         assert_eq!(current_beside(5e-10, 0.002), "0 A");
         assert_eq!(current_beside(0.0, 0.0), "0 A");
+        assert_eq!(current_beside(9.999e-10, 1e-9), "0.9999 nA");
+        assert_eq!(current_beside(-9.999e-10, -1e-9), "-0.9999 nA");
+        assert_eq!(current_beside(9.9996e-10, 1.00004e-9), "0.99996 nA");
         assert_eq!(current_beside_all(0.0019999, &[0.002, 1e-5]), "1.9999 mA");
     }
 
