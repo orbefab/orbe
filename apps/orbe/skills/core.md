@@ -18,7 +18,7 @@ orbe simulates a circuit and the firmware on its microcontroller. This text is f
 
 | Change | Check with | What a clean check does not establish |
 | --- | --- | --- |
-| Scene or layout | `orbe check`, then `orbe lint`. `orbe nets` lists each net and its pins. | Wire paths over part bodies, or what the firmware does |
+| Scene or layout | `orbe check`, then `orbe lint`. `orbe nets` lists each net and its pins. | What the firmware does |
 | Firmware | Rebuild, `orbe open`, then `step`, `get` and `expect`, or `orbe test` | The layout, or a pin or peripheral listed as not simulated |
 | Live demo | `orbe open --headed`. Add `--no-browser` only in a script, a remote shell or an app with its own viewer. | The layout, unless you can see the page |
 
