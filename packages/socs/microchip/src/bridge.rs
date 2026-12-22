@@ -95,7 +95,8 @@ const MOSI: Pad = Pad::Port(Port::B, 3);
 const MISO: Pad = Pad::Port(Port::B, 4);
 
 /// The output of `SS`, which the SPI master needs held (DS40002061B §19.3.2): as an input, a low
-/// level on it clears `MSTR`. So `SPI.begin()` makes it an output at one level, used or not.
+/// level on it clears `MSTR`. So `SPI.begin()` takes it high and then turns the master on, used
+/// or not.
 const SS: usize = 11;
 const _: () = assert!(DIE[SS] == Port::B.pin_id(2));
 
@@ -151,8 +152,9 @@ struct Drove {
     ss: Option<Drive>,
     /// The SPI ran as master at some stop.
     master: bool,
-    /// `SS` changed level while the SPI ran as master, so the sketch selects a target with it.
-    ss_moved: bool,
+    /// It took `SS` from one level to the other, or low while the SPI did not run as master, so
+    /// the pin does more than hold the master on.
+    ss_used: bool,
 }
 
 clone_fields!(Bridge {
@@ -437,8 +439,8 @@ impl Bridge {
         let master = self.cpu().spi_drives_pins();
         self.drove.master |= master;
         let ss = self.image[SS];
-        if matches!(ss, Drive::High | Drive::Low) {
-            self.drove.ss_moved |= master && self.drove.ss.is_some_and(|was| was != ss);
+        if matches!(ss, Drive::High | Drive::Low) && self.drove.ss != Some(ss) {
+            self.drove.ss_used |= self.drove.ss.is_some() || ss == Drive::Low && !master;
             self.drove.ss = Some(ss);
         }
     }
@@ -482,7 +484,7 @@ impl Mcu for Bridge {
     fn drove(&self, output: usize) -> bool {
         // Turning the master on moves no pin, so it may be on only since the last stop.
         let master = self.drove.master || self.cpu().spi_drives_pins();
-        let held = output == SS && master && !self.drove.ss_moved;
+        let held = output == SS && master && !self.drove.ss_used;
         self.drove.pins >> output & 1 == 1 && !held
     }
 

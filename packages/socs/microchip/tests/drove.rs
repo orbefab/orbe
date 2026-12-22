@@ -58,3 +58,25 @@ fn a_held_ss_is_not_the_sketchs_and_a_moved_one_is() {
     let no_spi = [sbi(PORTB_IO, 2), sbi(DDRB_IO, 2), spin()];
     assert_eq!(drove(&no_spi), (vec![2], vec![2]));
 }
+
+/// A sketch that drives `SS` low before it turns the master on, or after it turns it off, uses
+/// the pin for itself. One that takes it low while the master runs only holds it. As
+/// `SPI.begin()` does, the sketch makes `SCK` an output once the master is on.
+#[test]
+fn ss_driven_while_the_master_is_off_is_the_sketchs() {
+    let on = [ldi(16, MASTER), out(16, SPCR_IO), sbi(DDRB_IO, 5)];
+    let begin = [&[sbi(PORTB_IO, 2), sbi(DDRB_IO, 2)], on.as_slice()].concat();
+    let end = [ldi(16, 0), out(16, SPCR_IO)];
+    let low = [sbi(DDRB_IO, 2)];
+    let blink = [sbi(DDRB_IO, 2), sbi(PORTB_IO, 2)];
+    let ss = |parts: &[&[u16]]| {
+        let (drove, _) = drove(&[parts.concat(), vec![spin()]].concat());
+        drove.contains(&2)
+    };
+    assert!(ss(&[&low, &on]));
+    assert!(ss(&[&blink, &begin]));
+    assert!(ss(&[&begin, &end, &[cbi(PORTB_IO, 2)]]));
+    assert!(!ss(&[&begin, &end]));
+    assert!(!ss(&[&on, &low]));
+    assert!(!ss(&[&on, &low, &end]));
+}
