@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { applySerial, EMPTY_SERIAL, SERIAL_HOLD, SERIAL_TRIMMED, serialReplay, serialShown } from "./serial";
+import { applyPorts, applySerial, EMPTY_SERIAL, EMPTY_VIEWS, SERIAL_HOLD, SERIAL_TRIMMED, serialReplay, serialShown } from "./serial";
 
 describe("applySerial", () => {
   test("bytes append once and in order", () => {
@@ -66,7 +66,24 @@ describe("applySerial", () => {
     const view = applySerial(EMPTY_SERIAL, { from: 1000, text: tail, replace: true, trimmed: true });
     expect(view).toEqual({ text: tail, end: 1100, trimmed: true });
     expect(serialShown(view)).toBe(`${SERIAL_TRIMMED}\n${tail}`);
-    expect(serialReplay(view)).toEqual({ from: 1000, text: tail, replace: true, trimmed: true });
+    expect(serialReplay(new Map([["left USART0", view]]))).toEqual([
+      { ref: "left", port: "USART0", from: 1000, text: tail, replace: true, trimmed: true },
+    ]);
     expect(applySerial(view, { from: 0, text: "", replace: true })).toEqual(EMPTY_SERIAL);
   });
+});
+
+test("two boards that print at once keep a text each, in the order they first printed", () => {
+  const right = { ref: "right", port: "USART0" };
+  const left = { ref: "left", port: "USART0" };
+  const first = applyPorts(EMPTY_VIEWS, [{ ...right, from: 0, text: "wor" }]);
+  const second = applyPorts(first, [
+    { ...left, from: 0, text: "hello" },
+    { ...right, from: 3, text: "ld" },
+  ]);
+  expect([...second].map(([port, view]) => [port, view.text])).toEqual([
+    ["right USART0", "world"],
+    ["left USART0", "hello"],
+  ]);
+  expect(serialReplay(EMPTY_VIEWS)).toBeUndefined();
 });

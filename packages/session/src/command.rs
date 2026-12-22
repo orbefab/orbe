@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use orbe_engine::world::Quantity;
 
-use crate::condition::Condition;
+use crate::condition::{Condition, names_serial};
 use crate::duration::Duration;
 use crate::target::Ref;
 
@@ -29,8 +29,9 @@ pub enum Command {
     /// `get <ref> --out <file>` of a screen: `Get`, with each pixel, so the client can write
     /// the image.
     GetPixels(Ref),
-    /// `get serial`: the serial text the session keeps.
-    GetSerial,
+    /// `get serial`: the text the session keeps of each serial port, or of the ports of one
+    /// part, as `get @left.serial` asks.
+    GetSerial(Option<Ref>),
     /// A world quantity the scene declares, such as `light`, read by `get light` or `get @world.light`.
     GetWorld(Quantity),
     /// `get network`, or a path below it such as `network.http.count`. `topic` is the topic
@@ -146,8 +147,8 @@ pub const COMMANDS: &[Spec] = &[
     },
     Spec {
         name: "get",
-        usage: "get <ref> | get <quantity> | get serial | get network[.<path>] | get network.mqtt <topic> | get network.mqtt.retained <topic>",
-        about: "Reads one part, pin or quantity now, the serial text, or the network, such as `get network.http.last.body`. `network.mqtt <topic>` is the topic's last payload, and `network.mqtt.retained <topic>` is the one each new subscriber is given. A screen prints a summary. `--out <file>` writes it as PNG, `.screen` or `.rgb565` by the file's name, or writes the serial text, and `--art` prints a screen as text.",
+        usage: "get <ref> | get <quantity> | get serial | get <ref>.serial | get network[.<path>] | get network.mqtt <topic> | get network.mqtt.retained <topic>",
+        about: "Reads one part, pin or quantity now, the text each serial port sent, one board's own as `@left.serial`, or the network, such as `get network.http.last.body`. `network.mqtt <topic>` is the topic's last payload, and `network.mqtt.retained <topic>` is the one each new subscriber is given. A screen prints a summary. `--out <file>` writes it as PNG, `.screen` or `.rgb565` by the file's name, or writes the serial text, and `--art` prints a screen as text.",
         parse: |args, _| parse_get(args),
     },
     Spec {
@@ -235,7 +236,8 @@ fn parse_get(args: &[String]) -> Result<Command, String> {
             path: one.clone(),
             topic: None,
         }),
-        [one] if one == "serial" => Ok(Command::GetSerial),
+        [one] if one == "serial" => Ok(Command::GetSerial(None)),
+        [one] if names_serial(one) => Ref::parse(one).map(|r| Command::GetSerial(Some(r))),
         [one] => {
             if let Some(quantity) = Quantity::parse(one) {
                 return Ok(Command::GetWorld(quantity));

@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use orbe_session::viewer::{self as messages, Feed, TICK};
+use orbe_session::viewer::{self as messages, Feed, PortText, TICK};
 use orbe_session::{
     Code, Command, Data, Error, Files, Live, NetworkLines, Pace, Reply, STEP_BUDGET, Sample,
     StepTimeoutHint, below_real_time, test_step_budget,
@@ -161,15 +161,14 @@ impl Watchers {
     fn frame(
         &mut self,
         sample: Sample,
-        serial: &str,
-        start: u64,
+        serial: &[PortText<'_>],
         network: &NetworkLines,
         pace: Option<Pace>,
     ) {
         if self.viewers.is_empty() {
             return;
         }
-        let frames = self.feed.burst(sample, serial, start, network, pace);
+        let frames = self.feed.burst(sample, serial, network, pace);
         self.send_all(frames);
     }
 
@@ -282,13 +281,7 @@ impl Held {
                 if watchers.due()
                     && let Some(sample) = progress.sample()
                 {
-                    watchers.frame(
-                        sample,
-                        progress.serial(),
-                        progress.serial_start(),
-                        &progress.network(),
-                        None,
-                    );
+                    watchers.frame(sample, &progress.serial(), &progress.network(), None);
                 }
                 // `close` ends the session. A hang-up leaves it where the step stopped.
                 if closing.load(Ordering::Relaxed) {
@@ -475,13 +468,7 @@ impl Held {
             return;
         }
         if let Some(sample) = live.sample() {
-            watchers.frame(
-                sample,
-                live.serial(),
-                live.serial_start(),
-                &live.network(),
-                pace,
-            );
+            watchers.frame(sample, &live.serial(), &live.network(), pace);
         }
     }
 

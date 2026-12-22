@@ -29,10 +29,11 @@ pub enum Condition {
     TextBlank(Ref),
     /// `@disp.digit 8`, or `@disp.digit blank` when no segment a–g is lit.
     Digit(Ref, String),
-    /// `serial contains "pressed"`.
-    SerialContains(Needle),
-    /// `serial not contains "error"`: no serial text so far contains it.
-    SerialLacks(Needle),
+    /// `serial contains "pressed"`: the text one port sent contains it. `@left.serial contains
+    /// "pressed"` reads the ports of that part alone.
+    SerialContains(Option<Ref>, Needle),
+    /// `serial not contains "error"`: no port's text so far contains it.
+    SerialLacks(Option<Ref>, Needle),
     /// `warning rating.voltage @lcd.VCC`: that code fired on that pin, part or quantity. A code
     /// that checks several rules names one, as `warning chip.protocol init_wait @lcd.display`.
     Warning {
@@ -335,6 +336,12 @@ fn digit_word(word: &str) -> bool {
     word == "blank" || (word.len() == 1 && word.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Whether `r` names what a part sent, such as `@left.serial`. `serial` is no part's or pin's
+/// name.
+pub(crate) fn names_serial(r: &str) -> bool {
+    r.starts_with('@') && r.ends_with(".serial")
+}
+
 impl Condition {
     /// The ref it reads, when it reads one.
     pub fn target(&self) -> Option<&Ref> {
@@ -350,9 +357,11 @@ impl Condition {
             | Condition::Digit(r, _)
             | Condition::Wifi(r, _)
             | Condition::WifiIp(r, _)
+            | Condition::SerialContains(Some(r), _)
+            | Condition::SerialLacks(Some(r), _)
             | Condition::Warning { on: r, .. } => Some(r),
-            Condition::SerialContains(_)
-            | Condition::SerialLacks(_)
+            Condition::SerialContains(None, _)
+            | Condition::SerialLacks(None, _)
             | Condition::NoDiagnostics
             | Condition::NetworkContains(_)
             | Condition::NetworkLacks(_)
@@ -402,10 +411,20 @@ impl Condition {
             ["warning", ..] => Err(
                 "`warning` needs a code and a pin, part or quantity, such as `warning rating.voltage @lcd.VCC`".to_string(),
             ),
-            ["serial", "contains", text] => Ok(Condition::SerialContains(Needle::parse(text)?)),
-            ["serial", "not", "contains", text] => {
-                Ok(Condition::SerialLacks(Needle::parse(text)?))
+            ["serial", "contains", text] => {
+                Ok(Condition::SerialContains(None, Needle::parse(text)?))
             }
+            ["serial", "not", "contains", text] => {
+                Ok(Condition::SerialLacks(None, Needle::parse(text)?))
+            }
+            [r, "contains", text] if names_serial(r) => Ok(Condition::SerialContains(
+                Some(Ref::parse(r)?),
+                Needle::parse(text)?,
+            )),
+            [r, "not", "contains", text] if names_serial(r) => Ok(Condition::SerialLacks(
+                Some(Ref::parse(r)?),
+                Needle::parse(text)?,
+            )),
             ["network", "contains", text] => Ok(Condition::NetworkContains(Needle::parse(text)?)),
             ["network", "not", "contains", text] => {
                 Ok(Condition::NetworkLacks(Needle::parse(text)?))
@@ -531,8 +550,16 @@ impl fmt::Display for Condition {
             Condition::TextLine(r, row, text) => write!(f, "{r} line {row} {text:?}"),
             Condition::TextBlank(r) => write!(f, "{r} blank"),
             Condition::Digit(r, digit) => write!(f, "{r} {digit}"),
-            Condition::SerialContains(text) => write!(f, "serial contains {:?}", text.as_str()),
-            Condition::SerialLacks(text) => {
+            Condition::SerialContains(Some(r), text) => {
+                write!(f, "{r} contains {:?}", text.as_str())
+            }
+            Condition::SerialContains(None, text) => {
+                write!(f, "serial contains {:?}", text.as_str())
+            }
+            Condition::SerialLacks(Some(r), text) => {
+                write!(f, "{r} not contains {:?}", text.as_str())
+            }
+            Condition::SerialLacks(None, text) => {
                 write!(f, "serial not contains {:?}", text.as_str())
             }
             Condition::Warning { code, rule, on } => match rule {

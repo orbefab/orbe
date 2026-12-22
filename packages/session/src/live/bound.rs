@@ -15,7 +15,9 @@ use crate::reply::{
     Check, Code, Data, Diagnostic, Error, Level, Light, Reading, current_beside,
     current_beside_all, number_beside,
 };
-use crate::target::{Target, lcd_engine, one_engine, rgb_reading, screen_reading, text_reading};
+use crate::target::{
+    Ref, Target, lcd_engine, one_engine, rgb_reading, screen_reading, text_reading,
+};
 
 /// What a condition reads, resolved against the open scene.
 pub(super) enum Bound {
@@ -128,8 +130,15 @@ pub(super) enum Bound {
         engine: String,
         want: bool,
     },
-    SerialContains(String),
-    SerialLacks(String),
+    /// `on` lists the ports it reads, by their place in the session's.
+    SerialContains {
+        on: Vec<usize>,
+        needle: String,
+    },
+    SerialLacks {
+        on: Vec<usize>,
+        needle: String,
+    },
     /// `warning <code> @<name>`: a warning with that code, about that rule when the code has
     /// rules, on `name` or on a part inside it.
     Warning {
@@ -168,6 +177,43 @@ pub(super) enum Bound {
 }
 
 impl Open {
+    /// The serial ports `r` names, such as `@left.serial`, or every port of the scene without
+    /// one.
+    pub(super) fn serial_ports(&self, r: Option<&Ref>) -> Result<Vec<usize>, Error> {
+        let Some(r) = r else {
+            return Ok(self.serial.all());
+        };
+        let path = r.path();
+        let path = path.strip_suffix(".serial").unwrap_or(&path);
+        let on = self.serial.of(path);
+        if !on.is_empty() {
+            return Ok(on);
+        }
+        let have: Vec<String> = self
+            .serial
+            .parts()
+            .iter()
+            .map(|part| format!("`@{part}.serial`"))
+            .collect();
+        let hint = match have.as_slice() {
+            [] => "no part of the scene has one".to_string(),
+            have => format!("read {}", have.join(" or ")),
+        };
+        Err(if self.refs.parts.contains_key(path) {
+            Error::new(
+                Code::NoReading,
+                format!("`{path}` has no serial port"),
+                hint,
+            )
+        } else {
+            Error::new(
+                Code::UnknownRef,
+                format!("{r}: the scene has no part `{path}`"),
+                hint,
+            )
+        })
+    }
+
     /// What `condition` checks in this scene. `line` is the command it came in, `expect` or
     /// `step --until`, for a hint that gives the line to write.
     pub(super) fn bind(&self, condition: &Condition, line: &str) -> Result<Bound, Error> {
@@ -255,8 +301,14 @@ impl Open {
                     ));
                 }
             },
-            Condition::SerialContains(text) => Bound::SerialContains(text.as_str().to_string()),
-            Condition::SerialLacks(text) => Bound::SerialLacks(text.as_str().to_string()),
+            Condition::SerialContains(r, text) => Bound::SerialContains {
+                on: self.serial_ports(r.as_ref())?,
+                needle: text.as_str().to_string(),
+            },
+            Condition::SerialLacks(r, text) => Bound::SerialLacks {
+                on: self.serial_ports(r.as_ref())?,
+                needle: text.as_str().to_string(),
+            },
             Condition::Shows(r, file) if file.ends_with(".rgb565") => {
                 let (label, engines) = self.screen_target(r)?;
                 let pixels = self.colour_picture(file)?;
@@ -943,9 +995,8 @@ impl Open {
                     format!("{label} {}", if on { "lit" } else { "off" }),
                 )
             }
-            Bound::SerialContains(text) => {
-                let found = self.serial.contains(text);
-                let mut actual = self.serial.actual();
+            Bound::SerialContains { on, needle } => {
+                let (found, mut actual) = self.serial.contains(on, needle);
                 if !found {
                     let _ = write!(
                         actual,
@@ -955,7 +1006,10 @@ impl Open {
                 }
                 (found, actual)
             }
-            Bound::SerialLacks(text) => (!self.serial.contains(text), self.serial.actual()),
+            Bound::SerialLacks { on, needle } => {
+                let (found, actual) = self.serial.contains(on, needle);
+                (!found, actual)
+            }
             Bound::Digit { path, want } => {
                 let shown = self.shown_digit(path)?;
                 (shown == *want, format!("{path}.digit is {shown}"))

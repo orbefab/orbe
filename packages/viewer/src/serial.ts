@@ -4,10 +4,10 @@ export const SERIAL_HOLD = 4096;
 /** Shown above the kept bytes when earlier output was dropped. */
 export const SERIAL_TRIMMED = "earlier output trimmed";
 
-/** The serial text a page shows, and how far it has read. */
+/** The text of one serial port a page shows, and how far it has read. */
 export interface SerialView {
   readonly text: string;
-  /** UTF-8 bytes of the session's serial text this view has caught up to. */
+  /** UTF-8 bytes of the port's text this view has caught up to. */
   readonly end: number;
   /** True when `text` leaves out earlier bytes, so the strip says {@link SERIAL_TRIMMED}. */
   readonly trimmed: boolean;
@@ -15,8 +15,17 @@ export interface SerialView {
 
 export const EMPTY_SERIAL: SerialView = { text: "", end: 0, trimmed: false };
 
-/** `serial` on a frame. `text` is at most {@link SERIAL_HOLD} bytes. */
+/** Each serial port that has sent, by {@link portKey}, in the order they first did. */
+export type SerialViews = ReadonlyMap<string, SerialView>;
+
+export const EMPTY_VIEWS: SerialViews = new Map();
+
+/** What one port sent, in a frame's `serial`. `text` is at most {@link SERIAL_HOLD} bytes. */
 export interface SerialUpdate {
+  /** The scene's part, such as `left`. */
+  readonly ref: string;
+  /** The port on its chip, such as `USART0`. */
+  readonly port: string;
   readonly from: number;
   readonly text: string;
   /** True when `text` is not an append onto bytes already shown at `from`. */
@@ -25,10 +34,22 @@ export interface SerialUpdate {
   readonly trimmed?: boolean;
 }
 
-/** Applies one frame's serial update. A `from` other than `view.end`, or `replace`, drops what
+/** What a page calls a port, such as `left USART0`. */
+export function portKey(update: SerialUpdate): string {
+  return `${update.ref} ${update.port}`;
+}
+
+/** Applies each port's update in a frame to that port's own text. */
+export function applyPorts(views: SerialViews, updates: readonly SerialUpdate[]): SerialViews {
+  const next = new Map(views);
+  for (const update of updates) next.set(portKey(update), applySerial(next.get(portKey(update)) ?? EMPTY_SERIAL, update));
+  return next;
+}
+
+/** Applies one port's update. A `from` other than `view.end`, or `replace`, drops what
  * the page shows and keeps `text`. The page then holds at most {@link SERIAL_HOLD} bytes, and
  * `trimmed` is set when that cut, or the frame, left earlier bytes out. */
-export function applySerial(view: SerialView, update: SerialUpdate): SerialView {
+export function applySerial(view: SerialView, update: Omit<SerialUpdate, "ref" | "port">): SerialView {
   const added = utf8Length(update.text);
   const replace = update.replace === true || update.from !== view.end;
   let text = replace ? update.text : view.text + update.text;
@@ -46,16 +67,17 @@ export function serialShown(view: SerialView): string {
   return view.trimmed ? `${SERIAL_TRIMMED}\n${view.text}` : view.text;
 }
 
-/** The `serial` a late listener should see: the bytes this page still holds, as one replace.
- * Absent when it holds none. */
-export function serialReplay(view: SerialView): SerialUpdate | undefined {
-  if (view.text === "") return undefined;
-  const update: SerialUpdate = {
-    from: view.end - utf8Length(view.text),
-    text: view.text,
-    replace: true,
-  };
-  return view.trimmed ? { ...update, trimmed: true } : update;
+/** The `serial` a late listener should see: the bytes this page still holds of each port, as one
+ * replace each. Absent when it holds none. */
+export function serialReplay(views: SerialViews): SerialUpdate[] | undefined {
+  const updates = [...views]
+    .filter(([, view]) => view.text !== "")
+    .map(([key, view]) => {
+      const [ref = "", port = ""] = key.split(" ");
+      const from = view.end - utf8Length(view.text);
+      return { ref, port, from, text: view.text, replace: true, ...(view.trimmed ? { trimmed: true } : {}) };
+    });
+  return updates.length === 0 ? undefined : updates;
 }
 
 function utf8Length(text: string): number {

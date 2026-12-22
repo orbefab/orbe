@@ -10,7 +10,7 @@ use orbe_engine::{EdgeCursor, Status, SupplyMark};
 
 use super::bound::Bound;
 use super::light;
-use super::serial::Arrived;
+use super::serial::Batch;
 use super::{Key, Open, Outcome, fail, failed, key, level, read_probe, t};
 use crate::command::Step;
 use crate::condition::Condition;
@@ -105,7 +105,7 @@ const SLICE: Duration = Duration::from_ms(1);
 /// past this too.
 pub const EVENTS: usize = 10_000;
 /// How many of [`EVENTS`] one warning `play` holds takes the room of. A line of serial takes
-/// about 80 bytes of a reply, and a warning with its fix up to about 1,500.
+/// about 110 bytes of a reply, and a warning with its fix up to about 1,500.
 const WARNING_ROOM: usize = 20;
 /// The most raw pin edges one `step` keeps for `--edges`. Every edge is counted.
 pub const EDGES: usize = 2_000;
@@ -131,7 +131,7 @@ impl Progress<'_> {
 #[derive(Default)]
 struct Slice {
     changes: Vec<Change>,
-    arrived: Arrived,
+    arrived: Batch,
 }
 
 /// What a step that ran reports at its end: the check of its `until`, each LED's light, and
@@ -275,9 +275,9 @@ impl Open {
         let by_ps = self.engine.now().as_ps();
         Ok(match bound {
             Bound::Level { .. } => None,
-            Bound::SerialContains(text) => self
+            Bound::SerialContains { on, needle } => self
                 .serial
-                .met(&slice.arrived, text)
+                .met(&slice.arrived, on, needle)
                 .map(|sent_at_ps| Met::Serial { by_ps, sent_at_ps }),
             _ => self.observe(bound)?.0.then_some(Met::By(by_ps)),
         })
@@ -765,14 +765,13 @@ impl Open {
             self.engine.forget_edges(next);
         }
         if let Some((bytes, next)) = self.engine.serial_since(self.serial.cursor) {
-            let timed: Vec<(u8, u64)> = bytes.iter().map(|b| (b.byte, b.at.as_ps())).collect();
+            slice.arrived = self.serial.arrive(bytes, ended);
             self.serial.cursor = next;
             self.engine.forget_serial(next);
-            slice.arrived = self.serial.arrive(timed.into_iter(), ended);
         }
         slice
             .changes
-            .extend(self.serial.change(&slice.arrived, now.as_ps()));
+            .extend(self.serial.changes(&slice.arrived, now.as_ps()));
         slice.changes.extend(self.drain_network());
         slice
     }
@@ -787,6 +786,9 @@ mod tests {
         Change::Serial {
             by_ps: n,
             sent_at_ps: n,
+            part: "nano".into(),
+            port: "USART0".into(),
+            name: None,
             text: "x".into(),
         }
     }
@@ -845,7 +847,7 @@ mod tests {
         assert!(longest <= EVENTS, "{longest}");
         assert_eq!(left as u64, (LINES + 2) * TICKS + 1 - held.len() as u64);
         let sent = serde_json::to_string(&held).unwrap().len();
-        assert!(sent < 1 << 20, "{sent} bytes");
+        assert!(sent < 2 << 20, "{sent} bytes");
     }
 
     /// Warnings take their room from the other changes, so a stretch full of both is no longer
@@ -866,6 +868,6 @@ mod tests {
             sent(&full),
             sent(&plain)
         );
-        assert!(sent(&plain) < 1 << 20, "{}", sent(&plain));
+        assert!(sent(&plain) < 2 << 20, "{}", sent(&plain));
     }
 }

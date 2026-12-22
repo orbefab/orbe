@@ -328,15 +328,18 @@ expect warning net.floating @u2
 
     // Powered chip `u1` toggled PB5 and printed clean serial; unpowered `u2` contributed nothing.
     let mid_snap = replies[18];
-    assert_eq!(mid_snap["data"]["serial"], "boot\ntick", "{mid_snap}");
-    assert_eq!(mid_snap["data"]["serial_held"], 0, "{mid_snap}");
+    assert_eq!(
+        mid_snap["data"]["serial"],
+        serde_json::json!([{ "refs": ["u1"], "port": "USART0", "text": "boot\ntick", "held": 0 }]),
+        "{mid_snap}"
+    );
 
     let end_snap = replies[29];
     assert!(
         end_snap["t_ms"].as_f64().unwrap() > 1000.0,
         "run should exceed 1 s: {end_snap}"
     );
-    let end_lines: Vec<&str> = end_snap["data"]["serial"]
+    let end_lines: Vec<&str> = end_snap["data"]["serial"][0]["text"]
         .as_str()
         .unwrap()
         .lines()
@@ -346,7 +349,11 @@ expect warning net.floating @u2
         end_lines.iter().all(|&line| line == "tick"),
         "expected only clean u1 ticks with no u2 serial or reboot: {end_snap}"
     );
-    assert_eq!(end_snap["data"]["serial_held"], 0, "{end_snap}");
+    assert_eq!(
+        end_snap["data"]["serial"].as_array().unwrap().len(),
+        1,
+        "{end_snap}"
+    );
 
     // 3 (exhaustive). Neither `u2.PB5` nor `u2.PD1` (UART TX) ever rises across the entire 1.1 s.
     for pin in ["@u2.PB5", "@u2.PD1"] {

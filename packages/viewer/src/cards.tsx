@@ -8,7 +8,7 @@ import type { Ref, SceneMessage } from "./protocol";
 import { findPins, fmt, frameReadings, gotField, PART_FIELDS, PIN_ROWS, pinsToOffer, type Probe, PROBE_COLOURS, probeValue, rangeText } from "./readings";
 import { instanceAt } from "./refs";
 import { applyNetwork, EMPTY_NETWORK, lineTime, NETWORK_TRIMMED, type NetworkView } from "./network";
-import { applySerial, EMPTY_SERIAL, serialShown, type SerialView } from "./serial";
+import { applyPorts, EMPTY_VIEWS, serialShown, type SerialView, type SerialViews } from "./serial";
 import type { SessionSource } from "./session";
 
 /** A count of what arrived while its card was out of sight. */
@@ -420,29 +420,46 @@ function PinOffer({ refName, pins, repin }: { refName: Ref; pins: readonly strin
   );
 }
 
-/** UART text the firmware printed. The session keeps one text for every port. */
+/** What the firmware printed, the text of each serial port on its own. A port is named once a
+ * second one has sent. */
 export function SerialBody({ source }: { source: SessionSource }) {
-  const [view, setView] = useState<SerialView>(EMPTY_SERIAL);
-  const box = useRef<HTMLPreElement>(null);
+  const [views, setViews] = useState<SerialViews>(EMPTY_VIEWS);
   useEffect(
     () =>
       source.subscribe((message) => {
-        if (message.type === "scene") setView(EMPTY_SERIAL);
+        if (message.type === "scene") setViews(EMPTY_VIEWS);
         if (message.type === "frame" && message.serial !== undefined) {
-          const update = message.serial;
-          setView((current) => applySerial(current, update));
+          const updates = message.serial;
+          setViews((current) => applyPorts(current, updates));
         }
       }),
     [source],
   );
+  const sent = [...views].filter(([, view]) => view.text !== "");
+  return (
+    <div className="flex h-full flex-col text-[12px] leading-[1.45] text-orbe-fg" data-testid="serial">
+      {sent.length === 0 ? <p className="m-0 px-3 py-2 font-orbe-mono text-orbe-muted">No serial output yet.</p> : null}
+      {sent.map(([port, view]) => (
+        <SerialPort key={port} name={sent.length > 1 ? port : null} view={view} />
+      ))}
+    </div>
+  );
+}
+
+/** One port's text, scrolled to its end, under its name when it has one. */
+function SerialPort({ name, view }: { name: string | null; view: SerialView }) {
+  const box = useRef<HTMLPreElement>(null);
   useEffect(() => {
     const node = box.current;
     if (node !== null) node.scrollTop = node.scrollHeight;
   }, [view.text, view.trimmed]);
   return (
-    <pre className="m-0 h-full overflow-auto whitespace-pre-wrap break-all px-3 py-2 font-orbe-mono text-[12px] leading-[1.45] text-orbe-fg" data-testid="serial" ref={box}>
-      {view.text === "" ? <span className="text-orbe-muted">No serial output yet.</span> : serialShown(view)}
-    </pre>
+    <section className="flex min-h-0 flex-1 flex-col" aria-label={name ?? undefined}>
+      {name === null ? null : <h3 className="m-0 px-3 pt-2 font-orbe-mono text-[11px] font-normal text-orbe-muted">{name}</h3>}
+      <pre className="m-0 min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-all px-3 py-2 font-orbe-mono" ref={box}>
+        {serialShown(view)}
+      </pre>
+    </section>
   );
 }
 

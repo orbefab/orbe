@@ -4,6 +4,7 @@
 //! and a batch run of the same touches print the same lines, and a page that joins the scene
 //! learns which controller a finger on the panel's glass presses.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use orbe_engine::run_folder::render;
@@ -40,9 +41,13 @@ fn touch_lines(text: &str) -> Vec<&str> {
 }
 
 /// The serial text the snapshot shows now.
+/// What the port the sketch prints to shows. The boot ROM prints to another.
 fn serial(live: &mut Live) -> String {
     match ok(live, "snapshot") {
-        Data::Snapshot(snapshot) => snapshot.serial,
+        Data::Snapshot(snapshot) => (snapshot.serial.iter())
+            .find(|port| port.text.contains("touch "))
+            .map(|port| port.text.clone())
+            .unwrap_or_default(),
         other => panic!("a snapshot is {other:?}"),
     }
 }
@@ -110,11 +115,16 @@ fn a_live_touch_prints_what_a_batch_run_of_the_same_touches_prints() {
     );
     let csv = String::from_utf8(folder.file("traces/serial.csv").unwrap().to_vec()).unwrap();
     // Rows are `t_ps,part,usart,byte`, a byte in decimal.
-    let batch: String = csv
-        .lines()
-        .skip(1)
-        .map(|row| char::from(row.split(',').nth(3).unwrap().parse::<u8>().unwrap()))
-        .collect();
+    let mut ports: BTreeMap<&str, String> = BTreeMap::new();
+    for row in csv.lines().skip(1) {
+        let mut columns = row.split(',').skip(2);
+        let port = ports.entry(columns.next().unwrap()).or_default();
+        port.push(char::from(columns.next().unwrap().parse::<u8>().unwrap()));
+    }
+    let batch = (ports.values())
+        .find(|text| text.contains("touch "))
+        .cloned()
+        .unwrap_or_default();
     assert_eq!(touch_lines(&batch), PRINTED);
     // The snapshot shows the last lines of the same text.
     let shown: Vec<&str> = shown.lines().collect();
