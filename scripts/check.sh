@@ -35,8 +35,9 @@
 # once, not again in `web`. `engine-wasi` is the WASI half of `engine-wasm`, and
 # `scripts/check-wasm.sh` is the rest, so CI runs the two side by side. CI's `block speed` job times every Block, and
 # `scripts/check-speed.sh` stays a report run by hand.
-# `lint` needs uv, shellcheck, Node 24, pnpm, the repo's Node dependencies, and
-# cargo-machete 0.10.1. uvx fetches ruff 0.17.4 and vulture 2.16. `fast`, `rust`,
+# `lint` needs uv, shellcheck, Node 24, pnpm, the repo's Node dependencies, python3, rustup's
+# wasm32-unknown-unknown target and cargo-machete 0.10.1. `lint`, `fast` and `full` look for
+# them all before they wait for a slot or run anything. uvx fetches ruff 0.17.4 and vulture 2.16. `fast`, `rust`,
 # `full` and `engine-circuits` need cargo-nextest too.
 # `viewer` needs Node 24, pnpm, the repo's Node dependencies, cargo, a Chromium as
 # scripts/check-viewer-e2e.sh finds it, and the wasm-bindgen CLI that scripts/wasm.sh names.
@@ -48,7 +49,10 @@
 # the wasm32-wasip1 target and that wasm-bindgen CLI.
 # Outside CI, each tier runs as a build job of the shared per-user check lock
 # (`scripts/check-lock.sh`), with 4 cargo jobs and 4 nextest threads unless `CARGO_BUILD_JOBS` or
-# `NEXTEST_TEST_THREADS` is set.
+# `NEXTEST_TEST_THREADS` is set. `viewer` and `web` hold no slot themselves. Each script they run
+# takes one to build and frees it before it drives a browser.
+# Before a push, run `lint` and the tests of the crates you changed once. `fast`, `rust`, `web`
+# and `full` repeat what CI runs, so run them only to chase a CI failure or where CI cannot.
 # Run a single cargo or nextest command outside these tiers through `scripts/queue.sh`, which
 # takes the same lock.
 set -euo pipefail
@@ -74,10 +78,6 @@ rust_tests() {
 }
 
 lint_tracked() {
-  if ! command -v shellcheck >/dev/null 2>&1; then
-    echo "scripts/check.sh: shellcheck is not installed. Install it (apt install shellcheck) and re-run." >&2
-    exit 1
-  fi
   local -a scripts py
   mapfile -t scripts < <(git ls-files --cached --others --exclude-standard '*.sh')
   if [[ ${#scripts[@]} -eq 0 ]]; then
@@ -127,35 +127,42 @@ lint_tracked() {
     printf '%s\n' "$remaining"
     exit 3
   fi
-  if ! command -v pnpm >/dev/null 2>&1; then
-    echo "scripts/check.sh: pnpm is not installed. Install Node 24 and pnpm, then run: pnpm install --frozen-lockfile" >&2
-    exit 1
-  fi
-  if [[ ! -x node_modules/.bin/knip ]]; then
-    echo "scripts/check.sh: knip is not installed. Run: pnpm install --frozen-lockfile" >&2
-    exit 1
-  fi
   node_modules/.bin/knip --no-progress
 }
 
-need_machete() {
-  local got
-  if ! got=$(cargo machete --version 2>/dev/null); then
-    echo "scripts/check.sh: cargo-machete 0.10.1 is not installed." >&2
-    echo "Install the 0.10.1 binary from https://github.com/bnjbvr/cargo-machete/releases/tag/v0.10.1" >&2
-    exit 1
+# Names every tool lint needs that is missing, and how to install it, then exits 1.
+# need_lint_tools <1 with the Rust steps, 0 without>
+need_lint_tools() {
+  local missing=0 got
+  lacks() {
+    echo "scripts/check.sh: $1" >&2
+    missing=1
+  }
+  command -v shellcheck >/dev/null 2>&1 ||
+    lacks "shellcheck is not installed. Install it: apt install shellcheck"
+  command -v uvx >/dev/null 2>&1 ||
+    lacks "uv is not installed. Install it: https://docs.astral.sh/uv/getting-started/installation/"
+  if ! command -v node >/dev/null 2>&1 || ! command -v pnpm >/dev/null 2>&1; then
+    lacks "Node 24 or pnpm is not installed. Install both, then run: pnpm install --frozen-lockfile"
+  elif [[ ! -f node_modules/.modules.yaml || ! -x node_modules/.bin/knip ]]; then
+    lacks "Node dependencies are missing. Run: pnpm install --frozen-lockfile"
   fi
-  if [[ $got != 0.10.1 ]]; then
-    echo "scripts/check.sh: cargo-machete 0.10.1 is required (found ${got})." >&2
-    echo "Install the 0.10.1 binary from https://github.com/bnjbvr/cargo-machete/releases/tag/v0.10.1" >&2
-    exit 1
+  if [[ $1 -eq 1 ]]; then
+    command -v python3 >/dev/null 2>&1 ||
+      lacks "python3 is not installed. Install it: apt install python3"
+    got=$(cargo machete --version 2>/dev/null) || got=none
+    [[ $got == 0.10.1 ]] ||
+      lacks "cargo-machete 0.10.1 is required (found ${got}). Install the 0.10.1 binary from https://github.com/bnjbvr/cargo-machete/releases/tag/v0.10.1"
+    if command -v rustup >/dev/null 2>&1 && ! rustup target list --installed | grep -qx wasm32-unknown-unknown; then
+      lacks "rustup has no wasm32-unknown-unknown target. Run: rustup target add wasm32-unknown-unknown"
+    fi
   fi
+  [[ $missing -eq 0 ]] || exit 1
 }
 
 lint() {
   lint_tracked
   scripts/core-deps.sh
-  need_machete
   cargo machete --skip-target-dir
   cargo fmt --all --check
   cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -200,7 +207,6 @@ rust_changed() {
 }
 
 fast_all() {
-  need_nextest
   lint
   rust both
 }
@@ -316,11 +322,13 @@ full() {
     engine_python
     engine_wasm "$wasm"
   )
+  # Each script of `web` takes a slot of its own.
+  check_lock_release
   web
 }
 
 viewer() {
-  scripts/check-viewer.sh
+  scripts/queue.sh scripts/check-viewer.sh
   scripts/check-viewer-e2e.sh
   scripts/check-block.sh
   scripts/check-headed.sh
@@ -392,7 +400,23 @@ take_lock() {
   [[ $lint_rust -eq 1 ]] || label+=" --no-rust"
   check_lock "scripts/check.sh" "$label" build
 }
-take_lock
+# What is missing shows before the wait for a slot.
+case "$cmd" in
+  lint) need_lint_tools "$lint_rust" ;;
+  fast | full)
+    if [[ $cmd == full ]] || rust_changed; then
+      need_nextest
+      need_lint_tools 1
+    else
+      need_lint_tools 0
+    fi
+    ;;
+  rust | engine-circuits) need_nextest ;;
+  viewer | web) scripts/need-node-deps.sh scripts/check.sh ;;
+esac
+if [[ $cmd != viewer && $cmd != web ]]; then
+  take_lock
+fi
 
 case "$cmd" in
   lint)
@@ -404,7 +428,6 @@ case "$cmd" in
     ;;
   fast) fast ;;
   rust)
-    need_nextest
     if [[ -n $partition ]]; then
       rust "$pass" --partition "$partition"
     else
@@ -415,7 +438,6 @@ case "$cmd" in
   web) web ;;
   viewer) viewer ;;
   engine-circuits)
-    need_nextest
     blobs=$(packages/engine/scripts/blobs.sh)
     engine_ignored
     engine_python
