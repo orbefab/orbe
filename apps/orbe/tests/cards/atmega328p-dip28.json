@@ -74,6 +74,7 @@
       "why": "While the bus runs as records, a sketch or interrupt that reads PC4 or PC5 during a transfer sees the line idle high, where the real pins move with each bit."
     }
   ],
+  "notices": [],
   "params": [
     {
       "example": "example.hex",

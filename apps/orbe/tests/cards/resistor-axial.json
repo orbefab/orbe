@@ -33,6 +33,7 @@
       "why": "A real resistor's value drifts with temperature, and the simulated one keeps its value."
     }
   ],
+  "notices": [],
   "params": [
     {
       "above": 0,

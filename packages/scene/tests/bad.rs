@@ -34,6 +34,7 @@ const CODES: &[&str] = &[
     "part_missing",
     "firmware_missing",
     "scene.network",
+    "project_file",
 ];
 
 fn run(case: &Path) -> (Vec<(String, String, String)>, String) {

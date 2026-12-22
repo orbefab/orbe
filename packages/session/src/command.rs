@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use orbe_engine::world::Quantity;
+use orbe_scene::word;
 
 use crate::condition::{Condition, names_serial};
 use crate::duration::Duration;
@@ -221,6 +222,13 @@ fn none(args: &[String], command: Command) -> Result<Command, String> {
     }
 }
 
+/// The quantity `@world.light` names, `light`.
+fn world_name(text: &str) -> Option<&str> {
+    text.strip_prefix('@')?
+        .strip_prefix(word::WORLD)?
+        .strip_prefix('.')
+}
+
 fn parse_get(args: &[String]) -> Result<Command, String> {
     match args {
         [path, topic] if path == "network.mqtt" || path == "network.mqtt.retained" => {
@@ -232,17 +240,17 @@ fn parse_get(args: &[String]) -> Result<Command, String> {
         [path] if path == "network.mqtt.retained" => {
             Err("takes a topic, such as `network.mqtt.retained cmd/relay`".into())
         }
-        [one] if one == "network" || one.starts_with("network.") => Ok(Command::GetNetwork {
+        [one] if one == word::NETWORK || one.starts_with("network.") => Ok(Command::GetNetwork {
             path: one.clone(),
             topic: None,
         }),
-        [one] if one == "serial" => Ok(Command::GetSerial(None)),
+        [one] if one == word::SERIAL => Ok(Command::GetSerial(None)),
         [one] if names_serial(one) => Ref::parse(one).map(|r| Command::GetSerial(Some(r))),
         [one] => {
             if let Some(quantity) = Quantity::parse(one) {
                 return Ok(Command::GetWorld(quantity));
             }
-            if let Some(name) = one.strip_prefix("@world.")
+            if let Some(name) = world_name(one)
                 && let Some(quantity) = Quantity::parse(name)
             {
                 return Ok(Command::GetWorld(quantity));
@@ -324,7 +332,7 @@ fn parse_set(args: &[String]) -> Result<Command, String> {
                 .into(),
         );
     };
-    let world = name.strip_prefix("@world.");
+    let world = world_name(name);
     if let Some(r) = name.strip_prefix('@').filter(|_| world.is_none()) {
         let target = Ref::parse(name)?;
         if !r.contains('.') {

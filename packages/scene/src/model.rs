@@ -590,7 +590,7 @@ pub(crate) fn name_ok(
                 Code::Name,
                 span,
                 format!("{what} `{name}` {reason}"),
-                crate::name::hint(&reason),
+                crate::name::hint(name, &reason),
             );
             false
         }
@@ -715,7 +715,7 @@ pub(crate) fn decode_part(
             "pins" => part.pins = decode_pins(value, out),
             "model" => part.model = Some(value.clone()),
             "readings" => {
-                decode_names(value, "reading", out);
+                decode_reading_names(value, out);
             }
             "not_simulated" => part.not_simulated = decode_not_simulated(value, out),
             "accept" => part.accept = decode_accept(value, false, out),
@@ -891,7 +891,7 @@ fn decode_instances(node: &Node, out: &mut Findings) -> Vec<Instance> {
     };
     let mut instances = Vec::new();
     for prop in props {
-        name_ok(&prop.key, prop.key_span, NameKind::Part, "part name", out);
+        name_ok(&prop.key, prop.key_span, NameKind::Below, "part name", out);
         let Some(fields) = prop.value.props() else {
             schema(out, &prop.value, "an object with a `type`");
             continue;
@@ -1683,7 +1683,7 @@ fn decode_nets(node: &Node, out: &mut Findings) -> Vec<(String, Span, Ref)> {
     };
     let mut nets = Vec::new();
     for prop in props {
-        if name_ok(&prop.key, prop.key_span, NameKind::Name, "net name", out)
+        if name_ok(&prop.key, prop.key_span, NameKind::Apart, "net name", out)
             && let Some(r) = decode_ref(&prop.value, out)
         {
             nets.push((prop.key.clone(), prop.key_span, r));
@@ -2424,9 +2424,9 @@ fn check_text_and_backlight_kind(
     }
 }
 
-fn decode_names(node: &Node, what: &str, out: &mut Findings) {
+fn decode_reading_names(node: &Node, out: &mut Findings) {
     for prop in node.props().unwrap_or_default() {
-        name_ok(&prop.key, prop.key_span, NameKind::Name, what, out);
+        name_ok(&prop.key, prop.key_span, NameKind::Reading, "reading", out);
     }
 }
 
@@ -2838,7 +2838,7 @@ fn decode_params(node: &Node, part: &Part, out: &mut Findings) -> Vec<ParamDecl>
             );
             continue;
         }
-        name_ok(&prop.key, prop.key_span, NameKind::Name, "param", out);
+        name_ok(&prop.key, prop.key_span, NameKind::Below, "param", out);
         if prop.value.props().is_none() {
             continue;
         }
@@ -3781,7 +3781,13 @@ fn decode_bodies(model: &Node, part: &Part, out: &mut Findings) -> Vec<Body> {
     }
     let mut bodies = Vec::new();
     for prop in props {
-        if !name_ok(&prop.key, prop.key_span, NameKind::Name, "engine part", out) {
+        if !name_ok(
+            &prop.key,
+            prop.key_span,
+            NameKind::Below,
+            "engine part",
+            out,
+        ) {
             continue;
         }
         if let Some(pin) = part

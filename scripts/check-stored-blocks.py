@@ -3,15 +3,18 @@
 
 scripts/check-stored-blocks.py [--since VERSION] ORBE CATALOG
 
-A 1.x release reads every project written for 1.0.0 and later, so each release
-installs every Block version published since then and checks it with its own
-binary. Each Block goes through `orbe add` from CATALOG, a folder
-scripts/registry.sh wrote, so it lands with the part versions its record pins.
-No test is replayed. A row that needs an orbe newer than ORBE is left out, as a
-dry run gives the next version to new rows. --since defaults to 1.0.0.
+A 1.x release reads every project written with 1.0.0 and later. So each release
+takes every Block version an orbe from then on installed, and checks it with its
+own binary. That is each Block as orbe 1.0.0 installs it, published before or
+with that release, and each version published after it. Each goes through `orbe
+add` from CATALOG, a folder scripts/registry.sh wrote, so it lands with the part
+versions its record pins. No test is replayed. A row that needs an orbe newer
+than ORBE is left out, as a dry run gives the next version to new rows. --since
+defaults to 1.0.0.
 
-Exit 0 when every Block checks, or there is none. Exit 1 with the output of
-each that does not.
+Exit 0 when every Block checks, and with an ORBE older than --since, which has
+nothing to check. Exit 1 with the output of each Block that does not check, when
+there is no Block to check, or when a Block's row names no `orbe`.
 """
 
 import argparse
@@ -27,6 +30,16 @@ from pathlib import Path
 
 def numbers(version: str) -> tuple[int, ...]:
     return tuple(int(n) for n in version.split("."))
+
+
+def installed(blocks: list[dict], since: tuple[int, ...], this: tuple[int, ...]) -> list[dict]:
+    """The rows of `blocks` that some orbe from `since` to `this` installs."""
+    at_since: dict[str, dict] = {}
+    for row in blocks:
+        best = at_since.get(row["name"])
+        if numbers(row["orbe"]) <= since and (best is None or numbers(best["version"]) < numbers(row["version"])):
+            at_since[row["name"]] = row
+    return [row for row in blocks if row is at_since.get(row["name"]) or since < numbers(row["orbe"]) <= this]
 
 
 def view(catalog: Path, index: dict, block: dict, out: Path) -> None:
@@ -69,11 +82,22 @@ def main() -> int:
     said = subprocess.run([orbe, "--version"], text=True, capture_output=True, check=True).stdout
     this = numbers(said.split()[1])
     index = json.loads((catalog / "index.json").read_text())
-    blocks = [row for row in index["items"] if row["type"] == "block" and args.since <= numbers(row["orbe"]) <= this]
     since = ".".join(str(n) for n in args.since)
-    if not blocks:
-        print(f"the catalog stores no Block published since {since}")
+    if this < args.since:
+        print(f"orbe {said.split()[1]} is older than {since}, so there is no Block to check yet")
         return 0
+    stored = [row for row in index["items"] if row["type"] == "block"]
+    unnamed = [f"{row['name']}@{row['version']}" for row in stored if "orbe" not in row]
+    if unnamed:
+        print(
+            f"the index row of {', '.join(unnamed)} names no `orbe`, the oldest orbe that reads it. "
+            "scripts/registry.sh writes it, so pass a catalog that script built"
+        )
+        return 1
+    blocks = installed(stored, args.since, this)
+    if not blocks:
+        print(f"the catalog stores no Block that orbe {since} or newer installs, so nothing was checked")
+        return 1
 
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
         results = list(pool.map(lambda block: check(orbe, catalog, index, block), blocks))
@@ -85,7 +109,7 @@ def main() -> int:
         else:
             failed += 1
             print(f"{name} does not check\n{wrong}")
-    print(f"{len(blocks) - failed} of {len(blocks)} Blocks published since {since} check with orbe {said.split()[1]}")
+    print(f"{len(blocks) - failed} of {len(blocks)} Blocks installed since {since} check with orbe {said.split()[1]}")
     return 1 if failed else 0
 
 

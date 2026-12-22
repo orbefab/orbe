@@ -228,7 +228,7 @@ fn decode_aps(node: &Node, out: &mut Findings) -> Option<Option<AccessPoint>> {
 }
 
 fn decode_ap(name: &str, name_span: Span, node: &Node, out: &mut Findings) -> Option<AccessPoint> {
-    if crate::name::problem(name, crate::name::NameKind::Name).is_some() {
+    if crate::name::problem(name, crate::name::NameKind::Apart).is_some() {
         out.push(
             Code::Network,
             name_span,

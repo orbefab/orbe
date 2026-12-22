@@ -184,7 +184,9 @@ impl Open {
             return Ok(self.serial.all());
         };
         let path = r.path();
-        let path = path.strip_suffix(".serial").unwrap_or(&path);
+        let path = (path.strip_suffix(orbe_scene::word::SERIAL))
+            .and_then(|path| path.strip_suffix('.'))
+            .unwrap_or(&path);
         let on = self.serial.of(path);
         if !on.is_empty() {
             return Ok(on);
@@ -236,12 +238,12 @@ impl Open {
                 }
             }
             Condition::NetworkContains(text) => {
-                self.get_network("network", None)
+                self.get_network(orbe_scene::word::NETWORK, None)
                     .map_err(|failed| failed.error)?;
                 Bound::NetworkContains(text.as_str().to_string())
             }
             Condition::NetworkLacks(text) => {
-                self.get_network("network", None)
+                self.get_network(orbe_scene::word::NETWORK, None)
                     .map_err(|failed| failed.error)?;
                 Bound::NetworkLacks(text.as_str().to_string())
             }
