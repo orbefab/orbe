@@ -215,8 +215,9 @@ impl Drivers {
     }
 
     /// Whether each net of `nets` reaches ground, or the net it comes with, on the step that ends
-    /// at `at`, through a part, a closed contact or an output's drive or pull. A chip `released` names has no power, and its
-    /// pins hold their nets near its ground through its own protection.
+    /// at `at`, through a part, a closed contact or an output's drive or pull. A chip `released`
+    /// names has no power, and its pins hold their nets near its ground through its own
+    /// protection.
     pub(crate) fn held(
         &self,
         at: Time,

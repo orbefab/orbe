@@ -529,12 +529,12 @@ impl Mcu for Bridge {
         self.cpu().pin_read_at(pin).map(|cycle| self.time(cycle))
     }
 
-    /// ADC0 to ADC7, `AVCC`, and `AREF`, each against the analog GND. The §24.8 sensor reads
-    /// the world's temperature when the scene declares one, and its 25 °C default when not.
     fn sampling(&self) -> u32 {
         self.timeline.sampling().map_or(0, |channel| 1 << channel)
     }
 
+    /// ADC0 to ADC7, `AVCC`, and `AREF`, each against the analog GND. The §24.8 sensor reads
+    /// the world's temperature when the scene declares one, and its 25 °C default when not.
     fn sample(&mut self, _at: Time, volts: &[f64], world: &Readings) {
         if let Some(celsius) = world.get(Quantity::Temperature) {
             self.timeline.set_temperature_c(celsius as f32);

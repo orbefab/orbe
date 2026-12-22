@@ -132,7 +132,7 @@ fn a_gate_something_holds_is_quiet() {
     parts[0]["pins"]["source"] = "neg".into();
     parts[1] = resistor("load", "pos", "d", 10.0);
     parts.push(json!({
-        "name": "pack", "kind": "voltage_source", "pins": { "pos": "pos", "neg": "neg" },
+        "name": "pack", "kind": "voltage_source", "pins": { "p": "pos", "n": "neg" },
         "voltage": val(6.0, "V"), "ratings": { "current": null }
     }));
     parts.push(resistor("hold", "pd2", "neg", 100e3));
