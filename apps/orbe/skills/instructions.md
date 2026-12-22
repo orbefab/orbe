@@ -9,7 +9,7 @@ Copy every hole from `orbe facts`, never from memory or from `scene.jsonc`.
 ```console
 $ orbe facts
 ...
-  bottom + rail: nano.5V, used at columns 11 to 20, on both halves of the board
+  bottom + rail: nano.5V, used at columns 11 to 20
 ...
   bands: red red brown gold with four, or red red black black brown with five
   either way round is right
@@ -21,7 +21,7 @@ $ orbe facts
 ```
 
 - Column 1 is on the left and row a at the bottom, on the page as in every picture. A real board prints no `W` or `X`, so write "bottom + rail". Any hole of a rail will do.
-- `on both halves of the board` marks a rail that crosses the middle. Some full-size boards cut their rails there, so have the reader check theirs, and bridge the gap if it is cut.
+- A rail of a full-size board that says `on both halves of the board` crosses the middle. Some boards cut their rails there, so have the reader check theirs, and bridge the gap if it is cut.
 - A shop line says when its link shows another value than the build needs. Pass that on.
 
 ## Pictures
