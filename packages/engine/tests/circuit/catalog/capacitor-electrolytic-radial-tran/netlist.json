@@ -3,9 +3,9 @@
   "seed": 0,
   "analysis": {
     "transient": {
-      "stop_ps": 50000000000,
-      "max_step_ps": 500000000,
-      "grid_ps": 500000000
+      "stop_ps": 500000000000,
+      "max_step_ps": 5000000000,
+      "grid_ps": 5000000000
     }
   },
   "ground": "gnd",
@@ -32,7 +32,7 @@
           "value": 5.0,
           "unit": "V"
         },
-        "at_ps": 5000000000
+        "at_ps": 50000000000
       }
     },
     {
@@ -68,7 +68,7 @@
         }
       },
       "capacitance": {
-        "value": 1e-05,
+        "value": 0.0001,
         "unit": "F"
       },
       "initial": null

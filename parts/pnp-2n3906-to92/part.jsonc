@@ -33,6 +33,7 @@
       "power": { "value": 0.625, "unit": "W", "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "onsemi 2N3906/D, Rev. 4", "at": "MAXIMUM RATINGS, PD at TA = 25 C, 625 mW", "basis": "absolute_max" } } },
     },
   },
+  "marks": [{ "what": "flat face", "toward": [0, -1, 0] }],
   "not_simulated": [
     { "what": "beta roll-off", "why": "A real 2N3906's gain falls near 100 mA, and the simulated one keeps its gain, so it needs less base current there." },
     { "what": "switching times", "why": "A real saturated 2N3906 takes up to about 225 ns to turn off, and the simulated one has no storage time." },

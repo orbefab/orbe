@@ -93,6 +93,12 @@ impl Camera {
     }
 
     /// Where `p` lands in an image `w` by `h`, in pixels, or `None` behind the camera.
+    /// The depth [`nearest`] gives a thing at `p`.
+    pub(crate) fn depth(&self, p: V3) -> f64 {
+        let c = self.clip(p.f32());
+        c[2] / c[3]
+    }
+
     pub(crate) fn project(&self, p: V3, w: usize, h: usize) -> Option<(f64, f64)> {
         let c = self.clip(p.f32());
         if c[3] <= 0.0 {
@@ -120,15 +126,32 @@ pub(crate) fn look_at(eye: V3, target: V3, up: V3) -> M4 {
     ])
 }
 
+/// The paper of a picture for a page.
+pub(crate) const PAPER: &str = "#f4f4f5";
+
 /// The viewer's dark stage: the page, the floor and its grid lines.
 pub(crate) struct Stage {
     background: [f32; 3],
     mat: [f32; 3],
     line: [f32; 3],
     major: [f32; 3],
+    /// The scene casts its shadow on the floor.
+    shadow: bool,
 }
 
 impl Stage {
+    /// One flat paper white, for a picture on a page that is read or printed.
+    pub(crate) fn paper() -> Stage {
+        let paper = hex_linear(PAPER);
+        Stage {
+            background: paper,
+            mat: paper,
+            line: paper,
+            major: paper,
+            shadow: false,
+        }
+    }
+
     pub(crate) fn dark() -> Stage {
         let line = hex_linear("#2c3036");
         Stage {
@@ -136,6 +159,7 @@ impl Stage {
             mat: hex_linear("#202327"),
             line,
             major: line.map(|c| c + (1.0 - c) * 0.025),
+            shadow: true,
         }
     }
 }
@@ -186,12 +210,52 @@ const BAND: usize = 16;
 const STRIP: usize = 8;
 const SHADOW_SIZE: usize = 2048;
 
-/// The meshes' triangles in screen space, cut at the near plane: the opaque ones, or the
-/// see-through ones.
-fn setup(meshes: &[Mesh], cam: &Camera, w: usize, h: usize, opaque: bool) -> Vec<Tri> {
+fn opaque(mesh: &Mesh) -> bool {
+    mesh.mat.opacity >= 1.0
+}
+
+/// The depth and the mesh nearest the camera at each pixel of a picture `w` by `h`, the mesh by
+/// its place in `meshes`, among the opaque ones.
+pub(crate) fn nearest(
+    meshes: &[Mesh],
+    cam: &Camera,
+    w: usize,
+    h: usize,
+) -> Vec<(f32, Option<u32>)> {
+    let mut seen = vec![(f32::INFINITY, None); w * h];
+    for tri in setup(meshes, cam, w, h, opaque) {
+        raster_tri(&tri, w, 0, h, |x, y, z, _, _| {
+            let at = &mut seen[y * w + x];
+            if z < at.0 {
+                *at = (z, Some(tri.mesh));
+            }
+        });
+    }
+    seen
+}
+
+/// The pixels of a picture `w` by `h` that `mesh` would cover with nothing before it.
+pub(crate) fn covered(mesh: &Mesh, cam: &Camera, w: usize, h: usize) -> Vec<usize> {
+    let mut pixels = Vec::new();
+    for tri in setup(std::slice::from_ref(mesh), cam, w, h, opaque) {
+        raster_tri(&tri, w, 0, h, |x, y, _, _, _| pixels.push(y * w + x));
+    }
+    pixels.sort_unstable();
+    pixels.dedup();
+    pixels
+}
+
+/// The triangles in screen space, cut at the near plane, of the meshes `keep` takes.
+fn setup(
+    meshes: &[Mesh],
+    cam: &Camera,
+    w: usize,
+    h: usize,
+    keep: impl Fn(&Mesh) -> bool,
+) -> Vec<Tri> {
     let mut out = Vec::new();
     for (mi, mesh) in meshes.iter().enumerate() {
-        if (mesh.mat.opacity < 1.0) == opaque {
+        if !keep(mesh) {
             continue;
         }
         let clip: Vec<[f64; 4]> = mesh.pos.iter().map(|p| cam.clip(*p)).collect();
@@ -422,7 +486,9 @@ fn shadow_map(drawn: &Drawn, threads: usize) -> ShadowMap {
             far: distance * 2.0,
         },
     );
-    let tris = setup(&drawn.meshes, &cam, SHADOW_SIZE, SHADOW_SIZE, true);
+    let tris = setup(&drawn.meshes, &cam, SHADOW_SIZE, SHADOW_SIZE, |m| {
+        opaque(m) && m.casts
+    });
     let bins = bins(&tris, SHADOW_SIZE);
     let mut depth = vec![f32::INFINITY; SHADOW_SIZE * SHADOW_SIZE];
     par_chunks(&mut depth, BAND * SHADOW_SIZE, threads, |band, rows| {
@@ -664,9 +730,9 @@ pub(crate) fn render(drawn: &Drawn, cam: &Camera, s: &Settings) -> Vec<u8> {
         }),
         panels: panels(),
     };
-    let tris = setup(&drawn.meshes, cam, w, h, true);
+    let tris = setup(&drawn.meshes, cam, w, h, opaque);
     let tbins = bins(&tris, h);
-    let mut glass = setup(&drawn.meshes, cam, w, h, false);
+    let mut glass = setup(&drawn.meshes, cam, w, h, |m| !opaque(m));
     // Far to near, so each see-through face lands over those behind it.
     glass.sort_by(|a, b| {
         let za = a.z[0] + a.z[1] + a.z[2];
@@ -724,7 +790,7 @@ pub(crate) fn render(drawn: &Drawn, cam: &Camera, s: &Settings) -> Vec<u8> {
                     libm::sqrt(u * u + v * v)
                 } as f32;
                 let fade = smoothstep(0.45, 1.0, d);
-                let shadow = if fade < 1.0 {
+                let shadow = if stage.shadow && fade < 1.0 {
                     1.0 - sm.lit(v3(p.x, floor.y + 0.3, p.z))
                 } else {
                     0.0

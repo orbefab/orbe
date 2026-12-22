@@ -36,7 +36,8 @@ fn help_lists_every_command_and_each_command_prints_its_usage() {
         .map(|l| l.split_whitespace().next().unwrap())
         .collect();
     let mut want = vec![
-        "check", "lint", "nets", "add", "sheet", "part", "search", "blocks", "outdated", "update",
+        "check", "lint", "nets", "add", "draw", "facts", "pack", "sheet", "part", "search",
+        "blocks", "outdated", "update",
     ];
     want.extend(orbe_session::COMMANDS.iter().map(|s| s.name));
     want.extend(["render", "show", "test", "skills", "registry", "help"]);

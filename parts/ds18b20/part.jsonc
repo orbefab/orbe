@@ -40,6 +40,7 @@
       },
     },
   },
+  "marks": [{ "what": "flat face", "toward": [0, -1, 0] }],
   "not_simulated": [
     { "what": "parasite power", "why": "A real DS18B20 can run from DQ with VDD grounded, and the simulated one does not answer that way and warns." },
     { "what": "accuracy and drift", "why": "A real DS18B20 reads within 0.5 C from -10 to 85 C and 2 C elsewhere, and the simulated one reads the world's value exactly." },

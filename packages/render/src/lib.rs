@@ -9,6 +9,7 @@
 // Pixel and colour arithmetic reads best indexed by channel.
 #![allow(clippy::needless_range_loop)]
 
+pub mod aim;
 mod camera;
 mod draw;
 mod label;
@@ -432,6 +433,8 @@ mod tests {
             mat: draw::Material::plastic([0.5; 3], 0.5),
             printed: true,
             of: None,
+            wire: None,
+            casts: true,
         };
         cut(&mut mesh, 1.0);
         assert!(mesh.pos.iter().all(|p| p[1] <= 1.0));
@@ -479,6 +482,8 @@ mod tests {
                 posed: b,
                 top: Some(top),
             }),
+            wire: None,
+            casts: true,
         }
     }
 

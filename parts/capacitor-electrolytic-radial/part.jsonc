@@ -16,7 +16,7 @@
   ],
   "pins": { "pos": [1], "neg": [2] },
   "params": {
-    "capacitance": { "unit": "F", "required": true, "example": 1e-5, "min_exclusive": 0, "sets": "/capacitance" },
+    "capacitance": { "unit": "F", "required": true, "example": 1e-4, "min_exclusive": 0, "sets": "/capacitance" },
     "initial": { "unit": "V", "default": null, "sets": "/initial" },
   },
   "model": {
@@ -50,6 +50,7 @@
       }
     }
   },
+  "marks": [{ "what": "stripe", "pin": "neg" }],
   "not_simulated": [
     { "what": "power-on surge", "why": "Without `\"initial\": \"0V\"` it starts a run charged, so what it draws at power-on is not in the run." },
     { "what": "voltage rating", "why": "A real electrolytic can fail past its working voltage, and the simulation warns only when it is reversed by more than 1 V." },

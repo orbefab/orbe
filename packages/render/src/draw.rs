@@ -79,6 +79,10 @@ pub(crate) struct Mesh {
     pub(crate) printed: bool,
     /// Where a part's mesh sits, for the framing and the labels. None for a wire's.
     pub(crate) of: Option<Of>,
+    /// The wire a tube or a housing belongs to, by its place in the session's wires.
+    pub(crate) wire: Option<usize>,
+    /// It casts a shadow.
+    pub(crate) casts: bool,
 }
 
 /// Where a part's mesh sits.
@@ -124,6 +128,12 @@ impl Drawn {
         }
         framed.extend(self.wire_boxes.iter().copied());
         framed
+    }
+
+    /// The box of every mesh as it stands, for how near and how far a camera must see.
+    pub(crate) fn extent(&self) -> Vec<Box3> {
+        let posed = self.meshes.iter().filter_map(|m| m.of.map(|of| of.posed));
+        posed.chain(self.wire_boxes.iter().copied()).collect()
     }
 
     /// Each top-level instance's ref with the box of the meshes it and every instance under it
@@ -577,6 +587,8 @@ pub(crate) fn draw(
                         posed,
                         top: top_of[index],
                     }),
+                    wire: None,
+                    casts: true,
                 });
             }
         }
@@ -599,7 +611,8 @@ pub(crate) fn draw(
     // The wires, as the viewer's `WireMesh` draws them.
     let mut ends = Vec::new();
     let mut wire_boxes = Vec::new();
-    for wire in built["wires"].as_array().into_iter().flatten() {
+    for (index, wire) in (built["wires"].as_array().into_iter().flatten()).enumerate() {
+        let first = meshes.len();
         let points: Vec<V3> = wire["points"]
             .as_array()
             .into_iter()
@@ -631,6 +644,9 @@ pub(crate) fn draw(
             ));
             let top = at + axis * (crate::wire::HOUSING - crate::wire::INSERT);
             ends.push((top, names.get(k).copied().unwrap_or("").to_string(), colour));
+        }
+        for mesh in &mut meshes[first..] {
+            mesh.wire = Some(index);
         }
     }
     let boxes: Vec<Box3> = built["boxes"]

@@ -23,7 +23,8 @@ pub struct Sheet {
     pub parts: Vec<SheetPart>,
     /// Where each scene part sits, in the scene's order.
     pub placed: Vec<Placed>,
-    /// Each wire the scene runs, in the scene's order.
+    /// Each wire the scene writes, in the scene's order. [`Sheet::split_wires`] tells those a
+    /// hand runs.
     pub wires: Vec<SheetWire>,
     /// Each part that supplies the build.
     pub supplies: Vec<Supply>,
@@ -44,6 +45,17 @@ pub struct Sheet {
     /// Each fix part a card's `margin` names that the build places, the part that keeps
     /// another in spec.
     pub keeps: Vec<Keeps>,
+}
+
+/// Wires, each with its place in the scene's `wires`.
+type Numbered<'a> = Vec<(usize, &'a SheetWire)>;
+
+impl Sheet {
+    /// The wires a hand runs, and those that stand for pins that touch or copper that joins
+    /// them.
+    pub fn split_wires(&self) -> (Numbered<'_>, Numbered<'_>) {
+        (self.wires.iter().enumerate()).partition(|(_, wire)| wire.jumper)
+    }
 }
 
 /// A fix part the build places, and the parts whose card names it as the fix for a margin
@@ -127,9 +139,12 @@ pub enum Place {
     Free,
 }
 
-/// One wire the scene runs, with the scene pins each end reaches.
+/// One wire the scene writes, with the scene pins each end reaches.
 #[derive(Clone, Debug, Serialize)]
 pub struct SheetWire {
+    /// A hand runs it, so it is no contact and no trace.
+    #[serde(skip)]
+    pub jumper: bool,
     pub from: String,
     pub to: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -223,6 +238,15 @@ const SUPPLY_KINDS: [&str; 9] = [
 /// The build sheet's facts for `scene`. A scene whose only errors are firmware not built yet
 /// still gives them, with those errors in [`Sheet::unbuilt`]. Any other error is the `Err`.
 pub fn sheet(files: &Files, scene: &Path) -> Result<Sheet, Vec<Diagnostic>> {
+    sheet_with(files, scene, |_, _, _| ()).map(|(sheet, ())| sheet)
+}
+
+/// The sheet, and what `then` reads from the same netlist and part files.
+pub(crate) fn sheet_with<T>(
+    files: &Files,
+    scene: &Path,
+    then: impl FnOnce(&Netlist, &BTreeMap<String, Node>, &Sheet) -> T,
+) -> Result<(Sheet, T), Vec<Diagnostic>> {
     let mut findings = Findings::default();
     let project = match project::load(files, scene, &mut findings) {
         Ok(project) => project,
@@ -267,7 +291,7 @@ pub fn sheet(files: &Files, scene: &Path) -> Result<Sheet, Vec<Diagnostic>> {
                 .collect()
         })
         .unwrap_or_default();
-    Ok(Sheet {
+    let sheet = Sheet {
         parts: parts_list(&netlist, &trees, &values),
         placed: placed(&project, &netlist),
         wires: wires(&netlist, &trees),
@@ -279,7 +303,9 @@ pub fn sheet(files: &Files, scene: &Path) -> Result<Sheet, Vec<Diagnostic>> {
         unbuilt,
         network: netlist.refs.network.is_some(),
         keeps: keeps(&netlist),
-    })
+    };
+    let more = then(&netlist, &trees, &sheet);
+    Ok((sheet, more))
 }
 
 /// Each fix part a card's `margin` names that some scene part is or holds, by fix part and
@@ -408,7 +434,7 @@ fn trees(project: &Project<'_>) -> BTreeMap<String, Node> {
     trees
 }
 
-fn text(node: &Node, key: &str) -> Option<String> {
+pub(crate) fn text(node: &Node, key: &str) -> Option<String> {
     node.get(key).and_then(Node::str).map(str::to_string)
 }
 
@@ -574,12 +600,14 @@ fn wires(netlist: &Netlist, trees: &BTreeMap<String, Node>) -> Vec<SheetWire> {
         .and_then(Node::items)
         .into_iter()
         .flatten()
-        .filter_map(|wire| {
+        .zip(&netlist.view.wires)
+        .filter_map(|(wire, view)| {
             let items = wire.items()?;
             let from = items.first()?.str()?.trim_start_matches('@').to_string();
             let to = items.get(1)?.str()?.trim_start_matches('@').to_string();
             let color = items.get(2).and_then(|style| text(style, "color"));
             Some(SheetWire {
+                jumper: view.kind == "jumper",
                 from_pins: reaches(netlist, &from),
                 to_pins: reaches(netlist, &to),
                 net: net_of(&from).or_else(|| net_of(&to)),
