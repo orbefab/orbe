@@ -192,7 +192,7 @@ pub fn sketch(rom: &Rom, name: &str, nets: &[u8], inputs: &[Input], ms: u64) -> 
 }
 
 /// Steps of up to 4 ms at random, as a scheduler that lands anywhere would take them.
-fn random_steps(seed: u64) -> impl FnMut() -> u64 {
+pub fn random_steps(seed: u64) -> impl FnMut() -> u64 {
     let mut state = seed;
     move || {
         // Steele and Vigna's SplitMix64.

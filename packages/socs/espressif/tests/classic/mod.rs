@@ -2,9 +2,11 @@
 
 mod analog;
 mod counts;
+mod i2c;
 mod pulses;
 pub mod run;
 mod symbols;
+pub mod wired;
 
 use std::path::PathBuf;
 

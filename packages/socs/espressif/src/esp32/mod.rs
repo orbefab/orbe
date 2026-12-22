@@ -11,10 +11,12 @@
 mod adc;
 mod analog;
 mod blocks;
+mod buses;
 mod cores;
 mod dport;
 mod efuse;
 mod flash;
+mod i2c;
 mod kept;
 mod ledc;
 mod matrix;

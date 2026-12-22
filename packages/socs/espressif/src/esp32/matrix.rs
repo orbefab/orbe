@@ -27,6 +27,8 @@ const RTC_CORE: u32 = 46;
 /// `ETS_RMT_INTR_SOURCE` and `ETS_PCNT_INTR_SOURCE`.
 const RMT: u32 = 47;
 const PCNT: u32 = 48;
+/// `ETS_I2C_EXT0_INTR_SOURCE` and the one after it.
+const I2C: u32 = 49;
 
 /// `DPORT_CPU_INTR_FROM_CPU_0_REG` to `3`.
 const FROM_CPU: std::ops::Range<u32> = 0x0dc..0x0ec;
@@ -53,6 +55,7 @@ pub(crate) struct Levels {
     pub(crate) rtc: bool,
     pub(crate) rmt: bool,
     pub(crate) pcnt: bool,
+    pub(crate) i2c: [bool; 2],
 }
 
 #[derive(Clone, Debug)]
@@ -86,6 +89,8 @@ impl Matrix {
             (levels.rtc, RTC_CORE),
             (levels.rmt, RMT),
             (levels.pcnt, PCNT),
+            (levels.i2c[0], I2C),
+            (levels.i2c[1], I2C + 1),
         ] {
             sources |= u128::from(line) << source;
         }

@@ -29,6 +29,7 @@
 //! after reset ESP32 datasheet v5.3, table IO_MUX.
 
 use super::blocks::Refused;
+use super::i2c;
 use crate::s3::PadDrive;
 
 pub(crate) const GPIO: u32 = 0x3ff4_4000;
@@ -98,7 +99,7 @@ pub(crate) const RMT_SIGNAL: u8 = 87;
 pub(crate) const RMT_INPUT: u8 = 83;
 /// The first of each run of peripheral outputs the model has, with how many there are.
 /// `components/soc/esp32/include/soc/gpio_sig_map.h`.
-const MODELED: [(u8, u8); 7] = [
+const MODELED: [(u8, u8); 9] = [
     (14, 1),
     (17, 1),
     (198, 1),
@@ -106,6 +107,8 @@ const MODELED: [(u8, u8); 7] = [
     (RMT_SIGNAL, 8),
     (MOTOR_SIGNALS[0], 6),
     (MOTOR_SIGNALS[1], 6),
+    (i2c::SIGNALS[0][0], 2),
+    (i2c::SIGNALS[1][0], 2),
 ];
 /// Each UART's TXD pad on IO_MUX with its function, and its RXD pad's.
 const UART_TXD: [(usize, u32); 3] = [(1, 0), (10, 4), (17, 4)];
@@ -297,7 +300,7 @@ impl Pins {
         for word in 0..RTC_WORDS.len() {
             pins.take_rtc_pulls(word);
         }
-        for signal in UART_SIGNALS {
+        for signal in UART_SIGNALS.into_iter().chain(i2c::SIGNALS.concat()) {
             pins.signals[usize::from(signal)] = true;
         }
         (0..PADS).for_each(|pad| pins.take_source(pad));
@@ -410,6 +413,11 @@ impl Pins {
             pad if (pad as usize) < PADS => Ok(pad as usize),
             _ => Err(false),
         }
+    }
+
+    /// Whether a pad gives peripheral input `signal` its level.
+    pub(crate) fn gives(&self, signal: u8) -> bool {
+        self.given(signal).is_ok()
     }
 
     /// The level of peripheral input `signal`, low where nothing gives it one.

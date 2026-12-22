@@ -48,7 +48,7 @@ void loop() {
     case 'z': esp_sleep_enable_timer_wakeup(100000); esp_deep_sleep_start(); break;
     case 'l': esp_sleep_enable_timer_wakeup(100000); esp_light_sleep_start(); break;
     case 'a': scan(); break;
-    case 'w': Wire.begin(); Wire.beginTransmission(0x3c); Wire.endTransmission(); break;
+    case 'w': Wire.begin((uint8_t)0x3c); break;
     case 's': SPI.begin(); SPI.transfer(0x55); break;
     default: delay(1); return;
   }

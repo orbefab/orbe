@@ -13,9 +13,11 @@ use orbe_xtensa::{Bus, Cause, Cycle, Exit, Unimplemented, Width};
 use super::adc::{self, Adc};
 use super::analog::{self, Analog};
 use super::blocks::{self, Refused};
+use super::buses::{self, Buses};
 use super::dport::{self, Dport};
 use super::efuse::{self, Efuse, Revision};
 use super::flash::{self, Flash};
+use super::i2c;
 use super::kept::{self, Kept};
 use super::matrix::{Levels, Matrix};
 use super::memory::{self, Memory, Place};
@@ -111,6 +113,9 @@ pub(crate) struct Soc {
     /// The tick of the UARTs' next step.
     uart_next: Tick,
     outputs: Outputs,
+    buses: Buses,
+    /// The tick through which every part but the buses has run.
+    parts: Tick,
     /// The pads with a net, and what the run was last told each drives.
     pads: u64,
     shown: [PadDrive; 40],
@@ -170,6 +175,8 @@ impl Soc {
             uarts: [0, 1, 2].map(|index| Uart::new(index, RESET_CLOCKS)),
             uart_next: NEVER,
             outputs: Outputs::new(RESET_CLOCKS),
+            buses: Buses::new(RESET_CLOCK.apb()),
+            parts: Tick(0),
             pads: nets.iter().fold(0, |pads, pad| pads | 1 << pad),
             changes: VecDeque::new(),
             promised: NEVER,
@@ -212,6 +219,7 @@ impl Soc {
             uart.reset();
         });
         self.outputs = Outputs::new(RESET_CLOCKS);
+        self.buses = Buses::new(RESET_CLOCK.apb());
         self.watch(now);
         self.kept.reset(rtc);
         self.rtc.reset_core(now);
@@ -278,6 +286,7 @@ impl Soc {
             uart.reclock(now, clocks);
         }
         self.outputs.reclock(now, clocks)?;
+        self.buses.reclock(now, clocks.apb);
         self.follow(now);
         self.route(now);
         Ok(())
@@ -300,23 +309,27 @@ impl Soc {
         self.asks = true;
     }
 
-    /// Carries the levels of the UARTs and the pads to each other at `now`, and notes each new
-    /// drive of a pad with a net.
+    /// Carries the levels of the parts and the pads to each other at `now`, and notes each new
+    /// drive of a pad with a net. A step of a bus may come at a tick the other parts have passed,
+    /// and they take its levels at theirs.
     fn route(&mut self, now: Tick) {
+        let parts = now.max(self.parts);
         for (uart, signal) in self.uarts.iter().zip(UART_SIGNALS) {
             self.pins.set_signal(signal, uart.txd());
         }
         for (index, uart) in self.uarts.iter_mut().enumerate() {
-            uart.note(now, self.pins.rxd(index));
+            uart.note(parts, self.pins.rxd(index));
         }
-        self.outputs.hear(&self.pins, now);
+        self.outputs.hear(&self.pins, parts);
+        self.buses.hear(&self.pins, now);
         let next = self.uarts.iter().filter_map(Uart::next_event).min();
         self.uart_next = next.unwrap_or(NEVER);
         for pad in pins::pads(self.pads) {
             let drive = self.pins.drive(pad as u8);
             if std::mem::replace(&mut self.shown[pad], drive) != drive {
                 let (at, pad) = (now, pad as u8);
-                self.changes.push_back(PadChange { at, pad, drive });
+                let after = self.changes.partition_point(|change| change.at <= at);
+                self.changes.insert(after, PadChange { at, pad, drive });
                 self.asks = true;
             }
         }
@@ -330,8 +343,10 @@ impl Soc {
 
     /// Looks again at which waveforms reach a pad that something watches.
     fn watch(&mut self, now: Tick) {
-        let seen = self.pads | self.pins.heard(self.outputs.inputs());
+        let inputs = self.outputs.inputs() | buses::INPUTS;
+        let seen = self.pads | self.pins.heard(inputs);
         self.outputs.watch(&mut self.pins, seen, now);
+        self.buses.watch(&self.pins, now);
         self.recall();
         self.route(now);
     }
@@ -344,10 +359,22 @@ impl Soc {
 
     /// Runs the peripherals' own steps through `now`.
     fn run_parts(&mut self, now: Tick) {
+        self.run_buses_to(now, now);
+    }
+
+    /// Runs the peripherals' own steps through `now`, and the buses' through `end` or to the first
+    /// change of a pad the run has yet to tell of.
+    fn run_buses_to(&mut self, now: Tick, end: Tick) {
         loop {
-            let at = self.uart_next.min(self.outputs.next);
+            let bus = self.buses.next;
+            let waits = || self.changes.front().is_some_and(|change| change.at <= bus);
+            let bus = if bus > end || waits() { NEVER } else { bus };
+            let at = self.uart_next.min(self.outputs.next).min(bus);
             if at > now {
                 break;
+            }
+            if bus == at {
+                self.buses.step(&mut self.pins);
             }
             if self.outputs.next == at {
                 self.follow(at);
@@ -359,6 +386,7 @@ impl Soc {
             }
             self.route(at);
         }
+        self.parts = self.parts.max(now);
     }
 
     /// The next tick at which a peripheral may change a pad with a net.
@@ -370,7 +398,8 @@ impl Soc {
         let sending = (self.uarts.iter().zip(UART_SIGNALS)).filter(|&(_, signal)| reaches(signal));
         let uarts = sending.filter_map(|(uart, _)| uart.next_edge()).min();
         let outputs = self.outputs.next_change(&self.pins, self.pads);
-        uarts.unwrap_or(NEVER).min(outputs)
+        let buses = self.buses.next_change(&self.pins, self.pads);
+        uarts.unwrap_or(NEVER).min(outputs).min(buses)
     }
 
     /// The next tick at which a pad with a net may change, for a run that goes no further.
@@ -382,9 +411,9 @@ impl Soc {
     /// Sets the level of `pad`'s net from `at` on, or from the last tick a part of the chip saw.
     pub(crate) fn input(&mut self, at: Tick, pad: u8, level: bool) {
         self.latest = self.latest.max(at);
-        self.run_parts(self.latest);
+        self.run_buses_to(self.latest, at);
         self.pins.set_net(pad, level);
-        self.route(self.latest);
+        self.route(at);
     }
 
     pub(crate) fn drive(&self, pad: u8) -> PadDrive {
@@ -439,13 +468,15 @@ impl Soc {
             rtc: self.rtc.line(),
             rmt,
             pcnt,
+            i2c: self.buses.lines(),
         }
     }
 
     /// The first core cycle at which an interrupt line may move by itself.
     fn next_event(&self) -> Option<Cycle> {
         let timers = self.timers.iter().filter_map(Group::next_event);
-        let parts = Some(self.uart_next.min(self.outputs.next)).filter(|&at| at < NEVER);
+        let parts = self.uart_next.min(self.outputs.next).min(self.buses.next);
+        let parts = Some(parts).filter(|&at| at < NEVER);
         let first = timers.chain(self.rtc.next_event()).chain(parts).min()?;
         Some(self.clock.cycle_after(first))
     }
@@ -593,6 +624,10 @@ impl Soc {
                 self.runs(block, clock)?;
                 self.outputs.read(now, block, offset).transpose()?
             }
+            block if let Some(clock) = buses::clock(block) => {
+                self.bus(block, clock, offset)?;
+                self.buses.read(block, offset)
+            }
             sha::BASE if self.dport.sha_runs() => self.sha.read(offset),
             sha::BASE => return Err(SHA_OFF),
             flash::SPI1 => self.flash.read_spi1(offset),
@@ -685,6 +720,12 @@ impl Soc {
                 }
                 told(stored)
             }
+            block if let Some(clock) = buses::clock(block) => {
+                self.bus(block, clock, offset)?;
+                let stored = self.buses.write(now, block, offset, value);
+                self.recall();
+                told(stored)
+            }
             sha::BASE if self.dport.sha_runs() => self.sha.write(offset, value).map(Ok),
             sha::BASE => return refused(SHA_OFF),
             flash::SPI1 => self.write_spi1(now, offset, value),
@@ -741,6 +782,14 @@ impl Soc {
         }
     }
 
+    /// Checks a use of `offset` in the bus controller at `base`.
+    fn bus(&self, base: u32, bit: u32, offset: u32) -> Result<(), Refused> {
+        if i2c::BASES.contains(&base) && offset == i2c::SLAVE_ADDR {
+            return Err(Refused::Setting(blocks::part(base), i2c::SLAVE));
+        }
+        self.runs(base, bit)
+    }
+
     /// The timer group at `base`, while it runs.
     fn group(&self, base: u32) -> Result<usize, Refused> {
         let group = usize::from(base == timers::BASES[1]);
@@ -782,6 +831,16 @@ impl Soc {
                     return Err(Refused::Setting(blocks::part(base), what));
                 }
                 self.outputs.rest(base);
+            }
+        }
+        for (bit, base) in buses::CLOCKS {
+            if self.dport.in_reset() & 1 << bit != 0 {
+                self.buses.reset(base);
+                self.buses.show(&mut self.pins);
+                self.route(now);
+            } else if !self.dport.runs(bit) && self.buses.runs(base) {
+                let what = "its clock turned off in the middle of a transfer";
+                return Err(Refused::Setting(blocks::part(base), what));
             }
         }
         Ok(())
@@ -964,10 +1023,12 @@ impl Bus for CoreBus<'_> {
         blocks::register(addr).is_some_and(|register| !quiet(register)) || self.watches(addr)
     }
 
-    /// A read of a UART's FIFO takes a byte from it.
+    /// A read of a UART's or an I2C controller's FIFO takes a byte from it.
     fn load_moves_lines(&self, addr: u32) -> bool {
-        blocks::register(addr).is_some_and(|register| {
-            register & 0xfff == uart::FIFO && uart::BASES.contains(&(register & !0xfff))
+        blocks::register(addr).is_some_and(|register| match register & 0xfff {
+            uart::FIFO => uart::BASES.contains(&(register & !0xfff)),
+            i2c::DATA => i2c::BASES.contains(&(register & !0xfff)),
+            _ => false,
         })
     }
 
