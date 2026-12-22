@@ -32,7 +32,7 @@ impl Bench {
             Time::ZERO,
             Levels::from_slice(&[true, true, false, on, on]),
         );
-        assert_eq!(cx.broken(), None);
+        assert_eq!(cx.first_unmodeled(), None);
     }
 
     fn cx(&self) -> Cx {
@@ -50,7 +50,8 @@ impl Bench {
         self.dev.write(&mut cx, at, reg);
         self.dev.write(&mut cx, at, byte);
         self.dev.stop(&mut cx, at);
-        cx.broken().map(|(rule, _)| rule)
+        assert_eq!(cx.broken(), None, "it checks no protocol rule");
+        cx.first_unmodeled().map(|(feature, _)| feature)
     }
 
     /// A pointer write, then a repeated start and `count` bytes from `reg` on.
@@ -253,8 +254,8 @@ fn each_unmodelled_feature_warns_its_rule() {
 }
 
 #[test]
-fn a_read_of_the_fifo_or_the_dmp_memory_warns_its_rule() {
-    for (reg, rule) in [(0x74, "fifo"), (0x6D, "dmp"), (0x6F, "dmp")] {
+fn a_read_of_the_fifo_or_the_dmp_memory_warns_its_feature() {
+    for (reg, feature) in [(0x74, "fifo"), (0x6D, "dmp"), (0x6F, "dmp")] {
         let mut bench = Bench::new();
         let mut cx = bench.cx();
         let at = Time::ZERO;
@@ -264,8 +265,8 @@ fn a_read_of_the_fifo_or_the_dmp_memory_warns_its_rule() {
         bench.dev.read(&mut cx, at);
         bench.dev.stop(&mut cx, at);
         assert_eq!(
-            cx.broken().map(|(rule, _)| rule),
-            Some(rule),
+            cx.first_unmodeled().map(|(feature, _)| feature),
+            Some(feature),
             "read of {reg:#04x}"
         );
     }

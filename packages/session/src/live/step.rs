@@ -90,6 +90,7 @@ fn add_counts(counts: &mut Vec<EdgeCount>, more: &[EdgeCount]) {
             Some(count) => {
                 count.count += edge.count;
                 count.level = edge.level;
+                count.unwired |= edge.unwired;
             }
             None => counts.push(edge.clone()),
         }
@@ -369,6 +370,17 @@ impl Open {
         })
     }
 
+    /// The LED fact a check that waited for light on it needs, when it holds so far.
+    pub(super) fn light_facts(&self, bound: &Bound) -> Vec<String> {
+        let Bound::Light { index, want, part } = bound else {
+            return Vec::new();
+        };
+        let life = self.light.life(*index);
+        (crate::verdict::reversed(part, &[&life]).into_iter())
+            .filter(|_| *want != Light::Off)
+            .collect()
+    }
+
     pub(super) fn stop_name(&self) -> String {
         if self.stop_ps == orbe_scene::STOP_PS {
             "2-hour".into()
@@ -499,7 +511,7 @@ impl Open {
                         ),
                         format!(
                             "the session has {} left; step at most that",
-                            t(self.stop_ps - from)
+                            crate::duration::ms_text(self.stop_ps - from)
                         ),
                     ))
                 })?,
@@ -539,6 +551,7 @@ impl Open {
                             pin: pin.clone(),
                             count: 1,
                             level: *level,
+                            unwired: false,
                         }],
                     );
                     if edges.len() < EDGES {
@@ -622,6 +635,9 @@ impl Open {
             }
         }
         self.seen = seen;
+        for count in &mut counts {
+            count.unwired = (self.unwired.iter()).any(|pin| pin.driven && pin.name == count.pin);
+        }
         let ended = match fault {
             Some(error) => Err(error),
             None => self.step_end(
@@ -711,6 +727,9 @@ impl Open {
     /// leave out until time moves past it. Serial text is dated by `now`, when the session
     /// read it.
     fn drain(&mut self, ended: bool) -> Slice {
+        for pin in self.unwired.iter_mut().filter(|pin| !pin.driven) {
+            pin.driven = self.engine.drives(pin.signal) == Some(true);
+        }
         let now = self.engine.now();
         let mut slice = Slice::default();
         if let Some((edges, _)) = self.engine.edges_since(self.edges) {

@@ -195,7 +195,7 @@ pub(crate) fn input_bands(dev: &Hd44780) -> Vec<crate::inputs::Band> {
 pub(crate) fn pin_ratings(dev: &Hd44780) -> Option<PinRatings> {
     let ratings = dev.ratings.as_ref()?;
     let si = |value: &Option<Value>| value.as_ref().map(|value| value.si.get());
-    // `operating_voltage` already warns `low_supply` on a bus cycle under the module's
+    // `operating_voltage` already warns `chip.supply_low` on a bus cycle under the module's
     // minimum, so the part carries no `supply_min`.
     Some(rail_margin_pins(
         (Hd44780::PINS[VDD], dev.pins[VDD]),

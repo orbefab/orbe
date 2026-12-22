@@ -126,7 +126,7 @@ fn set_turns_the_knob_and_the_next_step_reads_it() {
     let json = live.run(&command("get @pot1.position")).json();
     assert_eq!(
         json["data"],
-        json!({ "ref": "@pot1.position", "kind": "param", "value": 0.8 })
+        json!({ "refs": ["pot1.position"], "kind": "param", "value": 0.8 })
     );
     let again = live.run(&command("set @pot1.position 0.8"));
     assert!(again.ok(), "{}", again.text());
@@ -224,7 +224,7 @@ fn a_page_sees_the_knob_and_turns_it_like_set() {
         r#"{"id": 2, "cmd": "set", "ref": "@pot1.position", "value": 0.8}"#,
     );
     assert!(turned.ok(), "{}", turned.text());
-    assert_eq!(message["reply"]["data"]["ref"], "@pot1.position");
+    assert_eq!(message["reply"]["data"]["refs"][0], "pot1.position");
     assert_eq!(feed.now(&live, None)[0]["params"], json!([0.8]));
     for _ in 0..8 {
         assert!(live.tick(TICK).is_some());

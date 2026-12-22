@@ -540,7 +540,7 @@ impl<S: Sensor> Bosch<S> {
             self.filter_p = None;
         }
         if byte & 1 == 1 {
-            cx.broke("spi3w", at);
+            cx.unmodeled("spi3w", at);
         }
     }
 }

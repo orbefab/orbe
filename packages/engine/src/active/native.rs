@@ -11,7 +11,7 @@ use orbe_model::{
 };
 
 use crate::device::{LiveInputs, NO_INPUTS};
-use crate::diagnostic::ProtocolRule;
+use crate::diagnostic::{Feature, LowSupplyWork, ProtocolRule};
 use crate::link::{Answers, LinkRow, Record};
 use crate::world::World;
 
@@ -103,6 +103,10 @@ pub(crate) trait Hosted: Send + fmt::Debug {
     fn keep_shown(&mut self);
     /// Each rule its port or its device saw broken, at the first time.
     fn broke(&self) -> Vec<(ProtocolRule, Time)>;
+    /// Each feature its device has and does not run that the firmware used, at the first time.
+    fn unmodeled(&self) -> Vec<(Feature, Time)>;
+    /// The first work its device did under the part's minimum supply.
+    fn supply_low(&self) -> Option<(LowSupplyWork, Time)>;
     /// The first record its port dropped because a lane sat on another net than its pin, and
     /// that record's sender, an index in the run's senders.
     fn miswired(&self) -> Option<(Time, u16)>;
@@ -187,6 +191,11 @@ pub(crate) struct Hosting<D> {
     device: D,
     /// The first time a call broke each rule, by [`ProtocolRule::index`].
     broke: [Option<Time>; ProtocolRule::ALL.len()],
+    /// The first time a call used each feature the model does not run, by [`Feature::index`].
+    unmodeled: [Option<Time>; Feature::ALL.len()],
+    /// The first time a call worked under the part's minimum supply. A part does one kind of
+    /// such work.
+    supply_low: Option<(LowSupplyWork, Time)>,
     /// Shared with every copy, so a copy copies a pointer.
     shown: History,
     /// When the LED chain last latched since power-on or the last power loss. Kept separate from
@@ -212,6 +221,8 @@ impl<D: Device> Clone for Hosting<D> {
         Hosting {
             device: self.device.clone(),
             broke: self.broke,
+            unmodeled: self.unmodeled,
+            supply_low: self.supply_low,
             shown: self.shown.clone(),
             latched: self.latched,
             keep: self.keep,
@@ -226,6 +237,8 @@ impl<D: Device> Clone for Hosting<D> {
     fn clone_from(&mut self, source: &Self) {
         self.device.copy_from(&source.device);
         self.broke = source.broke;
+        self.unmodeled = source.unmodeled;
+        self.supply_low = source.supply_low;
         if !self.shown.same(&source.shown) {
             self.shown = source.shown.clone();
         }
@@ -248,6 +261,8 @@ impl<D: Device> Hosting<D> {
         Hosting {
             device,
             broke: [None; ProtocolRule::ALL.len()],
+            unmodeled: [None; Feature::ALL.len()],
+            supply_low: None,
             shown: History::default(),
             latched: None,
             keep: false,
@@ -339,6 +354,8 @@ impl<D: Device> Hosting<D> {
     #[inline]
     fn read(&mut self, at: Time, cx: Cx) {
         if cx.broken().is_some()
+            || cx.first_unmodeled().is_some()
+            || cx.first_supply_low().is_some()
             || cx.shown()
             || cx.drawn().is_some()
             || cx.queued().is_some()
@@ -355,6 +372,18 @@ impl<D: Device> Hosting<D> {
                 panic!("a device broke rule {name}, which the engine does not know")
             });
             self.broke[rule.index()].get_or_insert(when);
+        }
+        if let Some((name, when)) = cx.first_unmodeled() {
+            let feature = Feature::named(name).unwrap_or_else(|| {
+                panic!("a device used feature {name}, which the engine does not know")
+            });
+            self.unmodeled[feature.index()].get_or_insert(when);
+        }
+        if let Some((name, when)) = cx.first_supply_low() {
+            let work = LowSupplyWork::named(name).unwrap_or_else(|| {
+                panic!("a device did work {name}, which the engine does not know")
+            });
+            self.supply_low.get_or_insert((work, when));
         }
         if cx.shown() {
             let View::Leds(bytes) = self.device.view() else {
@@ -846,6 +875,18 @@ impl<D: Device, P: Port<D>> Hosted for Native<D, P> {
                 .filter_map(|(rule, at)| at.map(|at| (rule, at))),
         );
         found
+    }
+
+    fn unmodeled(&self) -> Vec<(Feature, Time)> {
+        Feature::ALL
+            .into_iter()
+            .zip(self.dev.unmodeled)
+            .filter_map(|(feature, at)| at.map(|at| (feature, at)))
+            .collect()
+    }
+
+    fn supply_low(&self) -> Option<(LowSupplyWork, Time)> {
+        self.dev.supply_low
     }
 
     fn miswired(&self) -> Option<(Time, u16)> {

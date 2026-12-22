@@ -15,7 +15,7 @@
 //! 0.12 s per 60° at 4.8 V and 0.10 s per 60° at 6 V. Between those two voltages the speed is
 //! the straight line through the two figures. Below 4.8 V it is the 4.8 V figure times the
 //! supply over 4.8 V. Below 4.5 V, the low end of the range the Nano's 5 V pin can read,
-//! the first sample is rule `supply`. At 6 V and above it holds
+//! the first sample is `chip.supply_low`. At 6 V and above it holds
 //! the 6 V speed. SunFounder's SF0180 electrical specification, for the SG90 they sell, gives
 //! 5 mA stopped, 140 mA running with no load and 520 mA stalled, at 4.8 V. Stall is not a
 //! state here: nothing loads the shaft.
@@ -50,7 +50,7 @@ const SPEED_RATED: i64 = 500_000;
 const SPEED_FAST: i64 = 600_000;
 /// The 4.8 V figure, millivolts. Below it the speed is that figure times the supply over it.
 const RATED_MV: i32 = 4_800;
-/// Below this, and at or above the floor, rule `supply` fires. The Nano part states that
+/// Below this, and at or above the floor, `chip.supply_low` fires. The Nano part states that
 /// its 5 V pin can read from about 4.5 V to 5.0 V, so a pin in that range does not warn.
 const WARN_BELOW_MV: i32 = 4_500;
 /// The 6 V figure, millivolts. At and above it the speed holds.
@@ -326,10 +326,10 @@ impl Device for Sg90 {
             self.probe = None;
             // The rail came back once the moving draw dropped, so that draw pulled it under
             // the floor. The shaft stays. The draw is the hold, because the supply is up.
-            // One call reports one rule, so the slow-range warning waits for the next sample.
+            // The slow-range warning waits for the next sample.
             cx.broke("supply_sag", at);
         } else if (FLOOR_MV..WARN_BELOW_MV).contains(&mv) {
-            cx.broke("supply", at);
+            cx.supply_low("move", at);
         }
     }
 
@@ -576,7 +576,7 @@ mod tests {
         let mut dev = servo();
         let mut cx = Cx::default();
         dev.sample(&mut cx, Time::ZERO, &[3.0]);
-        assert_eq!(cx.broken().map(|broken| broken.0), Some("supply"));
+        assert_eq!(cx.first_supply_low().map(|low| low.0), Some("move"));
         pulse(&mut dev, MS, 500);
         assert!(run(&mut dev, MS + 192 * MS).is_none());
         assert_eq!(degrees(&dev), 30.0);
@@ -607,7 +607,7 @@ mod tests {
         let mut dev = servo();
         let mut cx = Cx::default();
         dev.sample(&mut cx, Time::ZERO, &[3.0]);
-        assert_eq!(cx.broken().map(|broken| broken.0), Some("supply"));
+        assert_eq!(cx.first_supply_low().map(|low| low.0), Some("move"));
         pulse(&mut dev, MS, 500);
         assert!(dev.moving);
     }
@@ -745,7 +745,7 @@ mod tests {
         assert!(stop.sample);
         let mut cx = Cx::default();
         slow.sample(&mut cx, stop.at, &[3.05]);
-        assert_eq!(cx.broken().map(|broken| broken.0), Some("supply"));
+        assert_eq!(cx.first_supply_low().map(|low| low.0), Some("move"));
         assert!(run(&mut slow, MS + 100 * MS).is_none());
         let expected = 90.0 + (Sg90::speed_mdeg_s(3_050) as f64 / 1_000.0) * 0.1;
         assert!(

@@ -3,9 +3,9 @@ use orbe_model::Time;
 use orbe_engine::blob::{Role, Sha256, Source};
 use orbe_engine::diagnostic::{
     AnalysisRule, BlobRule, BodyDiodeExcursion, CurrentLimitExcursion, Diagnostic, Excursion,
-    FirmwareRule, InputLevel, LinkKind, LinkLevel, LinkLevels, LinkLimit, ProtocolRule,
-    ScheduleRule, Severity, SlowEdge, Solve, SupplyExcursion, TemperatureExcursion, ValueRule,
-    VoltageExcursion, WaveformRule, WorldRule,
+    Feature, FirmwareRule, InputLevel, LinkKind, LinkLevel, LinkLevels, LinkLimit, LowSupplyWork,
+    ProtocolRule, ScheduleRule, Severity, SlowEdge, Solve, SupplyExcursion, TemperatureExcursion,
+    ValueRule, VoltageExcursion, WaveformRule, WorldRule,
 };
 use orbe_engine::name::{Name, NameError, Ref};
 use orbe_engine::netlist::{Average, Basis};
@@ -156,7 +156,17 @@ fn samples() -> Vec<Diagnostic> {
         Diagnostic::ChipProtocol {
             part: part("lcd1"),
             at: Time::from_ps(4_000),
-            rule: ProtocolRule::PixelFormat,
+            rule: ProtocolRule::Command,
+        },
+        Diagnostic::ChipUnmodeledFeature {
+            part: part("lcd1"),
+            at: Time::from_ps(4_100),
+            feature: Feature::PixelFormat,
+        },
+        Diagnostic::ChipSupplyLow {
+            part: part("srv1"),
+            at: Time::from_ps(4_200),
+            work: LowSupplyWork::Move,
         },
         Diagnostic::ChipInputLevel(Box::new(InputLevel {
             pin: Ref::Pin(name("m1"), name("DIN")),
@@ -688,6 +698,10 @@ fn refs_and_time_follow_the_variant() {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(6_000)));
         } else if code == "chip.link_unsupported" {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(7_000)));
+        } else if code == "chip.unmodeled_feature" {
+            assert_eq!(diagnostic.at(), Some(Time::from_ps(4_100)));
+        } else if code == "chip.supply_low" {
+            assert_eq!(diagnostic.at(), Some(Time::from_ps(4_200)));
         } else if code == "chip.link_levels" {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(7_500)));
         } else if code == "rating.supply_low" {
@@ -832,7 +846,7 @@ fn refs_and_time_follow_the_variant() {
     let protocol = serde_json::to_string(by_code(&found, "chip.protocol")).unwrap();
     assert_eq!(
         protocol,
-        r##"{"code":"chip.protocol","severity":"warning","refs":["#lcd1"],"t_ps":4000,"message":"#lcd1 dropped a transfer that broke rule pixel_format at 4000 ps, the first time","data":{"rule":"pixel_format"}}"##
+        r##"{"code":"chip.protocol","severity":"warning","refs":["#lcd1"],"t_ps":4000,"message":"#lcd1 dropped a transfer that broke rule command at 4000 ps, the first time","data":{"rule":"command"}}"##
     );
     let miswired = serde_json::to_string(by_code(&found, "chip.link_miswired")).unwrap();
     assert_eq!(

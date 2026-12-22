@@ -15,7 +15,7 @@ A diagnostic is one JSON object. The fields are written in this order.
 
 The run sorts diagnostics by `t_ps`, then `code`, then `refs`, then the JSON bytes of the whole object. A `null` time sorts before a number, so every input finding precedes a solver finding.
 
-A session's `diagnostics()` returns the warnings found so far, and once the session ends they are that list's. While it runs, a `Pulses` record still in flight is not yet counted, as the rustdoc of `Session::diagnostics` in [session.rs](../../packages/engine/src/session.rs) says. The folder's warnings are `net.floating`, `scene.no_supply`, `trace.row_interpolated`, `rating.current`, `rating.power`, `rating.voltage`, `rating.supply_low`, `rating.temperature`, `regulator.current_limit`, `mosfet.body_diode`, `chip.protocol`, `chip.input_level`, `chip.link_miswired`, `chip.link_levels`, `chip.floating_input`, `chip.unmodeled_register`, `chip.restart`, `network.http`, `network.tls`, `network.dns` and `network.join`. `diagnostics()` returns all but `trace.row_interpolated`. It leaves out `trace.row_interpolated`, because that warning names a grid row whose probe failed twice, and only a recorded trace defines those rows. An open session has no grid. The accepted steps do not depend on the grid, and neither do the warnings `diagnostics()` returns. Every other code on this page is an error. The error that ends a run is `fault` on the session, and `diagnostics()` does not return it. [rating.current](#ratingcurrent) says when the samples are taken.
+A session's `diagnostics()` returns the warnings found so far, and once the session ends they are that list's. While it runs, a `Pulses` record still in flight is not yet counted, as the rustdoc of `Session::diagnostics` in [session.rs](../../packages/engine/src/session.rs) says. The folder's warnings are `net.floating`, `scene.no_supply`, `trace.row_interpolated`, `rating.current`, `rating.power`, `rating.voltage`, `rating.supply_low`, `rating.temperature`, `regulator.current_limit`, `mosfet.body_diode`, `chip.protocol`, `chip.unmodeled_feature`, `chip.supply_low`, `chip.input_level`, `chip.link_miswired`, `chip.link_levels`, `chip.floating_input`, `chip.unmodeled_register`, `chip.restart`, `network.http`, `network.tls`, `network.dns` and `network.join`. `diagnostics()` returns all but `trace.row_interpolated`. It leaves out `trace.row_interpolated`, because that warning names a grid row whose probe failed twice, and only a recorded trace defines those rows. An open session has no grid. The accepted steps do not depend on the grid, and neither do the warnings `diagnostics()` returns. Every other code on this page is an error. The error that ends a run is `fault` on the session, and `diagnostics()` does not return it. [rating.current](#ratingcurrent) says when the samples are taken.
 
 A run whose diagnostics are all warnings still writes the operating point. A run with an error writes the observations it reached, as [run-folder.md](run-folder.md#observationsjson) says. That is `{}` when nothing solved, as at t = 0. A transient keeps its grid rows before the error, and its last accepted step is the last row. Its observations end there. A warning found before that error is kept, including a rating sampled on any accepted step before it.
 
@@ -371,28 +371,23 @@ Refs are the chip, then its supply net. `t_ps` is the accepted step that closes 
 
 Severity `warning`. Group `build_problem`. `data` holds `rule`.
 
-A chip saw `rule` broken, first at `at`.
+The firmware or the wiring broke `rule` of a chip's protocol, first at `at`. What the chip has and orbe does not run is [`chip.unmodeled_feature`](#chipunmodeled_feature) instead.
 
-Refs are the chip. `t_ps` is the first time that rule fired. A dropped SPI transaction uses the end of that transaction.
+Refs are the chip. `t_ps` is the first time that rule fired. A dropped SPI transaction uses the end of that transaction. The run reports each rule once per part. An `accept` entry and an `expect warning` name the rule beside the code.
 
-A chip that takes `Spi` records drops one that breaks its protocol, and the run reports each rule once per part, at its first time. An `st77916` has two rules, which [netlist.md](netlist.md#st77916) describes. An `st7789`, an `ili9341` and a `gc9a01` break `command` with a register command the next command cuts short, a window whose start is past its end, a pixel past its frame memory, `PTLON`, `IDMON`, or a `MADCTL` that sets the refresh order bit ML or MH, and run what they can of each. An `ili9341` also breaks `command` with `RAMWRC` in Sleep In, and those pixels are not written. An `st7789` also breaks `command` with an `LCMCTRL` that flips the gate scan. The other two have no `LCMCTRL`. Each breaks `pixel_format` as an `st77916` does, `read` with a command that reads it back, which answers nothing, and `scroll` with a `VSCRSADD` that would move the picture. Each also has rules `timing` and `bus`. [netlist.md](netlist.md#st7789) describes the shared rules, and [ILI9341](netlist.md#ili9341) and [GC9A01](netlist.md#gc9a01) where a row differs. An `ssd1306` breaks `command` with a command the datasheet does not list, addressing mode 3, a multiplex ratio below 15, or a control byte with any of its low six bits set, and also has rules `scroll` and `read`, which [netlist.md](netlist.md#ssd1306) describes. An `sh1106` breaks `command` with a command its sheet does not list, such as an SSD1306's `21h`, `22h` or a scroll command, but for `20h`, `8Dh` and `2Eh`, which stock libraries send and which pass quietly, a byte after `ADh` other than `8Ah` or `8Bh`, a data byte at a column past 131, or a control byte with any of its low six bits set, and also has rule `read`, which [netlist.md](netlist.md#sh1106) describes. A `cst816` has one more. Rule `sda_while_scl_high` means an `SDA` change came due while `SCL` was high, so the target left `SDA` where it was and went idle. A release it refused waits for the next `SCL` fall. A release while the part is in reset is not this rule. [engine.md](engine.md#i2c-targets) describes the hold. A `ws2812` has one more. Rule `bit` means a high, or a low after a high that was in a window, fell outside the chain's bit times, so that bit was dropped. [engine.md](engine.md#records) has the windows. A `dht22` has one more. Rule `interval` means a start came inside the sensor's 2 s warm-up, or within 2 s of the last start it answered, so the sensor did not answer it. [netlist.md](netlist.md#dht22) has the times.
+An `st7789`, an `ili9341` and a `gc9a01` break `command` with a register command the next command cuts short, a window whose start is past its end, or a pixel past its frame memory, and run what they can of each. An `ili9341` also breaks `command` with `RAMWRC` in Sleep In, and those pixels are not written. [netlist.md](netlist.md#st7789) describes the shared rules, and [ILI9341](netlist.md#ili9341) and [GC9A01](netlist.md#gc9a01) where a row differs. An `ssd1306` breaks `command` with a command the datasheet does not list, addressing mode 3, a multiplex ratio below 15, or a control byte with any of its low six bits set ([netlist.md](netlist.md#ssd1306)). An `sh1106` breaks `command` with a command its sheet does not list, such as an SSD1306's `21h`, `22h` or a scroll command, but for `20h`, `8Dh` and `2Eh`, which stock libraries send and which pass quietly, a byte after `ADh` other than `8Ah` or `8Bh`, a data byte at a column past 131, or a control byte with any of its low six bits set ([netlist.md](netlist.md#sh1106)). [engine.md](engine.md#i2c-targets) describes the hold `sda_while_scl_high` checks, [engine.md](engine.md#records) has the windows of `bit`, and [netlist.md](netlist.md#dht22) has the times of `interval`.
 
 | `rule` | What broke |
 | --- | --- |
 | `command` | Its command word is cut short by a release of `CS` or followed by phases, its opcode is not the one that command takes, its data lanes after the word do not match that opcode, a transaction with phases comes while a command is open, or its register command is short of bytes or out of range. A continuation whose data lanes do not match drops that transaction's data, and a release still closes the open command. Opcode 0x02 writes a register on one lane. Opcode 0x32 writes pixels on four lanes, and only `RAMWR` and `RAMWRC` take it. |
-| `pixel_format` | It starts a pixel write while the pixel format is not 16 bits a pixel. |
 | `sda_while_scl_high` | An I2C target's `SDA` change came due while `SCL` was high. The target goes idle. A refused release waits for the next `SCL` fall. A release in reset is not this rule. |
 | `bit` | A `ws2812` high was in neither the T0H window, 220 ns to 400 ns, nor the T1H window, 580 ns to 1 µs. That bit is dropped, and its time is the fall that ended the high. The chain reports the first one. |
 | `interval` | A `dht22` start came within 2 s of power-on or of the last start it answered. The sensor does not answer it, and its time is the end of the start's low. |
 | `spi` | A `bmp280` or `bme280` saw `CSB` low, so it is in SPI mode and does not answer on I2C. The time is the first sample that read `CSB` low. |
-| `spi3w` | A `bmp280` or `bme280` took a `config` write with `spi3w_en` set. 3-wire SPI is not modelled, and the time is that write. |
 | `config_in_normal` | A `bmp280` or `bme280` ignored a write to `config` (0xF5) that would change it while `ctrl_meas` was in normal mode (BST-BMP280-DS001 §4.3.5, BST-BME280-DS001 §5.4.6). The message cites the BMP280 sheet on both. Write sleep mode to `ctrl_meas` (0xF4) before `config`. A write that leaves `config` unchanged, or a write in sleep or forced mode, stays silent. The time is the first such write. |
-| `supply` | An `sg90` supply was at least 3.0 V and below 4.5 V. The shaft keeps moving. Below 4.8 V the speed is the 4.8 V figure times the supply over 4.8 V. 4.5 V is the low end of the range the Nano's 5 V pin can read, so a pin in that range does not warn. Below 3.0 V the shaft does not follow and the draw is none, and a supply that returns above 3.0 V follows the next pulse. The part reports the first sample in the slow range. A supply pulled under 3.0 V by the moving draw is `supply_sag` instead. |
 | `supply_sag` | An `sg90` tried to move and the supply under that moving draw was under 3.0 V. The shaft holds. The message says the supply sags under the servo's moving draw. The draw is the 5 mA hold once the rail has recovered, so a read does not sit on the collapsed current for a solver step. A supply that stays under 3.0 V with the moving draw already dropped draws none and does not raise this rule. A real SG90 browns out and jitters there, because its controller resets. The model holds the shaft instead of buzzing. |
-| `scroll` | An `ssd1306` took a scroll command, `26h`, `27h`, `29h`, `2Ah`, `2Fh` or `A3h`, which it does not run. |
-| `read` | A master read from an `ssd1306` or an `sh1106`, which has no status byte here. It answers 0xFF bytes. |
 | `timing` | An `st7789`, an `ili9341` or a `gc9a01` took a command inside a wait its sheet sets. On an `st7789` that is within 5 ms of a reset ending, of `SWRESET`, `SLPIN` or `SLPOUT`, an `SLPOUT` within 120 ms of a reset ending or of `SWRESET` in sleep, or an `SLPIN` or `SWRESET` within 120 ms of `SLPOUT`. An `ili9341` uses the same 5 ms and 120 ms, and the 120 ms after `SWRESET` applies when that reset was sent while awake. A `gc9a01` has the 5 ms and 120 ms on `SLPIN` and `SLPOUT` only, not after power-on or `RST` rising, and `01h` is not a reset. The command still runs. |
-| `bus` | An `st7789`, an `ili9341` or a `gc9a01` took a transaction it cannot read on 4-wire SPI: a phase or data on more than one lane, or phases that are not whole bytes, as 9-bit SPI's are. It drops the transaction. Or it was clocked on its pins with no record, eight `SCLK` rises while `CS` reads low, powered and out of reset, as a bit-banged byte is. It reads no byte from pin edges, so it shows nothing of them. |
+| `bus` | An `st7789`, an `ili9341` or a `gc9a01` took a transaction it cannot read on 4-wire SPI: a phase or data on more than one lane, or phases that are not whole bytes, as 9-bit SPI's are. It drops the transaction. |
 | `bus_width` | An `hd44780_i2c` received an 8-bit command or a function set selecting the 8-bit bus (`DL = 1`), which the PCF8574 backpack cannot drive. |
 | `font` | An `hd44780_i2c` or `hd44780` received a function set selecting one line of the 5x10 font (`N = 0`, `F = 1`), which is not supported on a 16x2 glass. With two lines `F` is don't care. |
 | `enable_cycle` | An `hd44780` `E` rose sooner after its last rise than `tcycE`, 500 ns from 4.5 V and 1000 ns below (ADE-207-272 pp. 52, 49). The cycle still runs. |
@@ -400,18 +395,47 @@ A chip that takes `Spi` records drops one that breaks its protocol, and the run 
 | `setup` | An `hd44780` `RS` or `RW` moved less than `tAS` before `E` rose, 40 ns or 60 ns, or a write's data less than `tDSW` before `E` fell, 80 ns or 195 ns. The cycle still runs. |
 | `hold` | An `hd44780` `RS` or `RW` moved less than `tAH` after `E` fell or while `E` was high, 10 ns or 20 ns, or a write's data less than `tH` after `E` fell, 10 ns. The cycle still runs. |
 | `contrast` | An `hd44780` had its display on with `VDD - V0` under its `lcd_voltage`, so its glass shows no characters. Its time is the first such moment. |
-| `parasite_power` | A `ds18b20` saw a 1-Wire reset with `VDD` at or below 0.1 V over `GND`. It does not answer, since parasite power is not modelled. |
 | `converting` | A `ds18b20` took Read Scratchpad during a temperature conversion and answered the last finished reading. The conversion runs on. |
-| `fifo` | An `mpu6050` took a register access that turns on or reads its FIFO: a write of `FIFO_EN` in `USER_CTRL` or of any bit of the `FIFO_EN` register, or a write or read of `FIFO_R_W`. The FIFO is not modelled and stays empty. |
-| `dmp` | An `mpu6050` took a register access that turns on, loads or reads its digital motion processor: a write that sets bit 7 of `USER_CTRL`, the DMP's enable, or a write or read of the DMP's memory registers 0x6D to 0x70. The DMP is not modelled. |
-| `aux_i2c` | An `mpu6050` took a write that sets `I2C_MST_EN` in `USER_CTRL` or `I2C_BYPASS_EN` in `INT_PIN_CFG`. The auxiliary I2C bus is not modelled. |
-| `interrupt` | An `mpu6050` took a write that sets a bit of `INT_ENABLE`, `FSYNC_INT_EN` in `INT_PIN_CFG`, or `EXT_SYNC_SET` in `CONFIG`. The `INT` pin and FSYNC are not modelled, and `INT` stays undriven. |
-| `low_power` | An `mpu6050` took a write that sets `CYCLE` with `SLEEP` clear in `PWR_MGMT_1`, or any bit of `PWR_MGMT_2`. Low-power cycling and axis standby are not modelled, and every axis keeps sampling. |
-| `self_test` | An `mpu6050` took a write that sets a self-test bit of `GYRO_CONFIG` or `ACCEL_CONFIG`. Self-test is not modelled, and the axes read their inputs. |
 | `init_busy` | An `hd44780_i2c` or `hd44780` received a command or data write inside its HD44780U internal reset's busy time, 10 ms after `VCC` reaches 4.5 V (ADE-207-272 p. 23), or the whole 40 ms wait after `VCC` reaches 2.7 V below it (Figs. 23–24). The controller drops the write, and the message says so. Its time is the first such `E` falling edge. |
 | `init_wait` | An `hd44780_i2c` or `hd44780` received a command or data write after its internal reset's busy time and before its power-on reset wait elapsed, 15 ms after `VCC` reaches 4.5 V (Figs. 23–24). The controller runs the write, and the message says it ran early. Its time is the first such `E` falling edge. |
-| `low_supply` | An `hd44780` started a bus cycle, an `E` rise, with `V(VDD) - V(VSS)` under its `operating_voltage`, the module's minimum operating supply, and at or above the controller's 2.7 V. The cycle still runs as the controller runs at that supply. Its time is the first such rise. |
 | `trigger_width` | An `hc_sr04` saw a `TRIG` high pulse shorter than its 10 us minimum and ignored it. |
+
+## chip.unmodeled_feature
+
+Severity `warning`. Group `orbe_limit`. `data` holds `feature`.
+
+The firmware used `feature`, which the part has and orbe does not run, first at `at`. The part goes on without it and the run does not end. Nothing says the build is wrong, only that this run cannot show what the feature does.
+
+Refs are the part. `t_ps` is the first time the firmware used that feature. The run reports each feature once per part.
+
+| `feature` | What the firmware did, and what the part does instead |
+| --- | --- |
+| `pixel_format` | A TFT controller or an `st77916` started a pixel write while its pixel format is not 16 bits a pixel. It draws none of those pixels. |
+| `scroll` | An `ssd1306` took a scroll command, `26h`, `27h`, `29h`, `2Ah`, `2Fh` or `A3h`, or a TFT controller took a `VSCRSADD` that would move the picture. The picture stays still. |
+| `read` | A master read from an `ssd1306` or an `sh1106`, which answers 0xFF bytes, or a TFT controller took a command that reads it back, which answers nothing. |
+| `panel_mode` | A TFT controller took `PTLON`, `IDMON`, or a `MADCTL` that sets the refresh order bit ML or MH, or an `st7789` took an `LCMCTRL` that flips the gate scan. The picture shows without it. |
+| `bit_bang` | An `st7789`, an `ili9341` or a `gc9a01` was clocked on its pins with no record, eight `SCLK` rises while `CS` reads low, powered and out of reset, as a bit-banged byte is. It reads no byte from pin edges, so it shows nothing of them. |
+| `spi3w` | A `bmp280` or `bme280` took a `config` write with `spi3w_en` set. The time is that write. |
+| `parasite_power` | A `ds18b20` saw a 1-Wire reset with `VDD` at or below 0.1 V over `GND`. It does not answer. |
+| `fifo` | An `mpu6050` took a register access that turns on or reads its FIFO: a write of `FIFO_EN` in `USER_CTRL` or of any bit of the `FIFO_EN` register, or a write or read of `FIFO_R_W`. The FIFO stays empty. |
+| `dmp` | An `mpu6050` took a register access that turns on, loads or reads its digital motion processor: a write that sets bit 7 of `USER_CTRL`, the DMP's enable, or a write or read of the DMP's memory registers 0x6D to 0x70. |
+| `aux_i2c` | An `mpu6050` took a write that sets `I2C_MST_EN` in `USER_CTRL` or `I2C_BYPASS_EN` in `INT_PIN_CFG`. |
+| `interrupt` | An `mpu6050` took a write that sets a bit of `INT_ENABLE`, `FSYNC_INT_EN` in `INT_PIN_CFG`, or `EXT_SYNC_SET` in `CONFIG`. `INT` stays undriven. |
+| `low_power` | An `mpu6050` took a write that sets `CYCLE` with `SLEEP` clear in `PWR_MGMT_1`, or any bit of `PWR_MGMT_2`. Every axis keeps sampling. |
+| `self_test` | An `mpu6050` took a write that sets a self-test bit of `GYRO_CONFIG` or `ACCEL_CONFIG`. The axes read their inputs. |
+
+## chip.supply_low
+
+Severity `warning`. Group `margin`. `data` holds `work`.
+
+A part worked on a supply under its minimum operating voltage, first at `at`.
+
+Refs are the part. `t_ps` is the first such moment. The run reports each `work` once per part.
+
+| `work` | What the part did |
+| --- | --- |
+| `move` | An `sg90` ran on at least 3.0 V and below 4.5 V. The shaft keeps moving. Below 4.8 V the speed is the 4.8 V figure times the supply over 4.8 V. 4.5 V is the low end of the range the Nano's 5 V pin can read, so a pin in that range does not warn. Below 3.0 V the shaft does not follow and the draw is none, and a supply that returns above 3.0 V follows the next pulse. The part reports the first sample in the slow range. A supply pulled under 3.0 V by the moving draw is [`chip.protocol`](#chipprotocol) rule `supply_sag` instead. |
+| `bus_cycle` | An `hd44780` started a bus cycle, an `E` rise, with `V(VDD) - V(VSS)` under its `operating_voltage`, the module's minimum operating supply, and at or above the controller's 2.7 V. The cycle still runs as the controller runs at that supply. Its time is the first such rise. |
 
 ## chip.input_level
 
@@ -1097,6 +1121,8 @@ The scene reader's lint codes come last. [Groups](#groups) says what each group 
 | `chip.unsettled` | `build_problem` |
 | `chip.supply_cycling` | `build_problem` |
 | `chip.protocol` | `build_problem` |
+| `chip.unmodeled_feature` | `orbe_limit` |
+| `chip.supply_low` | `margin` |
 | `chip.input_level` | `margin` |
 | `net.slow_edge` | `margin` |
 | `chip.link_miswired` | `build_problem` |

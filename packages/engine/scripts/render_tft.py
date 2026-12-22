@@ -19,7 +19,8 @@ memory it must end with, and `diagnostics.json`, the warnings it must give.
 byte, and `traces/display-<part>.png` must decode to the expected glass pixel for pixel.
 `observations.json`'s `displays` entry must name that file and its SHA-256, and its size, flags,
 settings and stored register count must equal the controller's. `diagnostics.json` must hold the
-expected warnings and no other, each a `chip.protocol` on the part with its rule and first
+expected warnings and no other, each a `chip.protocol` on the part with
+its rule, or a `chip.unmodeled_feature` with its feature, and its first
 time. The check fails when the expected rows are none, and when the expected frame memory is
 blank.
 
@@ -61,7 +62,8 @@ The shared behavior below is the ST7789V sheet, and a row below names where its 
   end breaks rule `command` and keeps the window. An end past the frame memory is kept, and the
   pixels that land past it break rule `command`.
 - `RAMWR` starts at the window's corner and `RAMWRC` goes on from the last pixel, while COLMOD's
-  low three bits are 5. Otherwise they break rule `pixel_format` and their bytes do nothing.
+  low three bits are 5. Otherwise they use feature `pixel_format`, which is not modelled, and
+  their bytes do nothing.
   The column counter steps first on every chip, as the tables named above have it, and the wrap
   is those tables' wrap. MV exchanges column and row, then MX mirrors the frame memory column
   and MY its row (ST7789V Figure 33). Each of LCMCTRL's XMY, XBGR, XMX and XMV that differs from
@@ -70,14 +72,15 @@ The shared behavior below is the ST7789V sheet, and a row below names where its 
   6.2.23 mark it available, and those chips write.
 - A pixel write that took bytes since its last row makes one at each release of chip select and
   when it closes, with its window and the first 16 hex digits of the SHA-256 of those bytes.
-- A read command breaks rule `read`. `VSCRSADD` breaks rule `scroll` when its start differs
-  from `VSCRDEF`'s top fixed area. `PTLON`, `IDMON` and a MADCTL with ML or MH set break rule
-  `command`. A command the
-  model does not run is stored, and a reset forgets them.
+- A read command uses feature `read`, which is not modelled. `VSCRSADD` uses feature `scroll`
+  when its start differs from `VSCRDEF`'s top fixed area. `PTLON`, `IDMON`, a MADCTL with ML or
+  MH set and an LCMCTRL that flips XGS use feature `panel_mode`. A command the model does not run
+  is stored, and a reset forgets them.
 - The glass is lit when the display is on, the controller is awake and `RST` is high. Each pixel
   is RGB565, each channel widened by repeating its top bits. The effective BGR bit swaps red
   and blue, and INVON, flipped by LCMCTRL's XINV, inverts each channel. A dark glass is black.
-- A transaction or input breaks at most one rule, its first, and each rule keeps its first time.
+- A transaction or input breaks at most one rule and uses at most one feature that is not
+  modelled, its first of each, and each keeps its first time.
 """
 
 import argparse
@@ -182,6 +185,7 @@ class Controller:
         self.rows = []
         self.broken = {}
         self.first = None
+        self.first_feature = None
 
     def after_reset(self, at):
         self.command_at = at + self.table.reset_command
@@ -198,11 +202,18 @@ class Controller:
         if self.first is None:
             self.first = rule
 
+    def unmodeled(self, feature):
+        if self.first_feature is None:
+            self.first_feature = feature
+
     def settle(self, at):
         """Ends the call at `at`: its first rule, if any, keeps its first time."""
         if self.first is not None:
             self.broken.setdefault(self.first, at)
+        if self.first_feature is not None:
+            self.broken.setdefault(self.first_feature, at)
         self.first = None
+        self.first_feature = None
 
     def reach(self, at):
         if self.wake is not None and self.wake <= at:
@@ -301,7 +312,7 @@ class Controller:
             self.register(command, list(regs.vsp.to_bytes(2, "big")))
         elif command in (0x2C, 0x3C):
             if regs.colmod & 0x07 != 0x05:
-                self.broke("pixel_format")
+                self.unmodeled("pixel_format")
                 self.open = {"kind": "skip"}
                 return
             # ILI9341 V1.11 8.2.34 marks 3Ch unavailable in Sleep In. The bytes are not written.
@@ -315,11 +326,11 @@ class Controller:
             window = list(regs.window)
             self.open = {"kind": "pixels", "window": window, "madctl": self.madctl(), "data": bytearray(), "half": None}
         elif command in table.reads:
-            self.broke("read")
+            self.unmodeled("read")
             self.open = {"kind": "skip"}
         elif command != 0x00 or not table.nop:
             if command in (0x12, 0x39):
-                self.broke("command")
+                self.unmodeled("panel_mode")
             regs.stored.add(command)
             self.open = {"kind": "skip"}
 
@@ -402,20 +413,20 @@ class Controller:
         elif command == 0x36:
             regs.madctl = data[0]
             if data[0] & (ML | MH):
-                self.broke("command")
+                self.unmodeled("panel_mode")
         elif command == 0x3A:
             regs.colmod = data[0]
         elif command == 0xC0:
             regs.lcmctrl = data[0]
             reset = 0 if self.table.lcmctrl is None else self.table.lcmctrl
             if (data[0] ^ reset) & XGS:
-                self.broke("command")
+                self.unmodeled("panel_mode")
         elif command == 0x33:
             regs.tfa = data[0] << 8 | data[1]
         elif command == 0x37:
             regs.vsp = data[0] << 8 | data[1]
             if regs.vsp != regs.tfa:
-                self.broke("scroll")
+                self.unmodeled("scroll")
 
     def state(self):
         regs = self.regs
@@ -572,9 +583,27 @@ def expected_csv(part, rows):
     return text.getvalue()
 
 
+# What a controller has and the model does not run. Any other name is a rule the host broke.
+UNMODELED = {"pixel_format", "read", "scroll", "panel_mode"}
+
+
+def warned(diagnostic):
+    """The rule or feature a warning names."""
+    data = diagnostic.get("data", {})
+    return data.get("feature") if diagnostic["code"] == "chip.unmodeled_feature" else data.get("rule")
+
+
 def expected_diagnostics(part, broken):
     return sorted(
-        ({"code": "chip.protocol", "refs": [f"#{part}"], "t_ps": at, "rule": rule} for rule, at in broken.items()),
+        (
+            {
+                "code": "chip.unmodeled_feature" if rule in UNMODELED else "chip.protocol",
+                "refs": [f"#{part}"],
+                "t_ps": at,
+                "rule": rule,
+            }
+            for rule, at in broken.items()
+        ),
         key=lambda d: (d["t_ps"], d["rule"]),
     )
 
@@ -632,10 +661,7 @@ def compare(part, rendered, run_csv, run_frame, run_png, entry, diagnostics):
         if entry.get(key) != value:
             problems.append(f"{key} is {entry.get(key)}, not {value}")
     got = sorted(
-        (
-            {"code": d["code"], "refs": d["refs"], "t_ps": d["t_ps"], "rule": d.get("data", {}).get("rule")}
-            for d in diagnostics
-        ),
+        ({"code": d["code"], "refs": d["refs"], "t_ps": d["t_ps"], "rule": warned(d)} for d in diagnostics),
         key=lambda d: (d["t_ps"], str(d["rule"])),
     )
     want = expected_diagnostics(part, rendered.broken)

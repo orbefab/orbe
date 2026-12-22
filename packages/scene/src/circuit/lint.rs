@@ -104,6 +104,11 @@ impl Scope<'_, '_> {
                 || at.children.values().any(|&child| self.simulates(child)))
     }
 
+    /// Whether a wire of the scene, or a contact with another part, reaches a pin of `inst`.
+    fn is_wired(&self, inst: usize, part: &Part) -> bool {
+        (part.pins.iter()).any(|pin| self.wired.contains(&self.pin_root(inst, &pin.name)))
+    }
+
     /// A board holds its own supply and a chip, so it runs with nothing wired to it. A chip
     /// left out for its missing firmware is still the board's.
     fn runs_alone(&self, instance: &Instance) -> bool {
@@ -1200,22 +1205,30 @@ fn unconnected(s: &Scope, out: &mut Findings) {
     }
 }
 
+/// A part in the circuit that nothing simulates. A part that only joins wires, such as a pin
+/// header, says so with `joins_only` in its part file. A part whose card says why it is not
+/// simulated still leaves the build unchecked once a wire reaches it, so it warns too, and one
+/// no wire reaches stays quiet. A part inside another warns when it is one of the project's own,
+/// since a catalog board's card already says what the board leaves out.
 fn no_model(s: &Scope, out: &mut Findings) {
     for &(instance, id, part) in &s.tops {
+        if s.circuit.insts[id].dropped.is_some() {
+            continue;
+        }
+        if s.simulates(id) {
+            own_parts_inside(s, id, instance, out);
+            continue;
+        }
         // A printed case has no pins. A warning here would be noise beside the fit check.
-        if s.circuit.insts[id].dropped.is_some()
-            || part.joins_only
-            || part.pins.is_empty()
-            || !part.not_simulated.is_empty()
-            || s.simulates(id)
-        {
+        if part.joins_only || part.pins.is_empty() {
             continue;
         }
         let name = &instance.name;
-        let wired = part
-            .pins
-            .iter()
-            .any(|pin| s.wired.contains(&s.pin_root(id, &pin.name)));
+        let wired = s.is_wired(id, part);
+        let note = part.not_simulated.first().map(|(why, _)| why.as_str());
+        if !wired && note.is_some() {
+            continue;
+        }
         let hint = match (wired, &instance.ty) {
             (false, _) => format!(
                 "use a part with a model if `{name}` should act in the circuit, or add \"not_simulated\": \"<why>\" to `{name}` to keep it for drawing only"
@@ -1225,17 +1238,60 @@ fn no_model(s: &Scope, out: &mut Findings) {
             ),
             (true, _) => format!("use a part with a model if `{name}` should act in the circuit"),
         };
-        out.push_about(
-            Code::Lint(Lint::NoModel),
-            instance.name_span,
-            format!(
-                "`{name}` is a {}, which has no engine model and no `not_simulated` reason, so the simulation runs nothing for it and its pins only join the wires that reach them",
-                part.label
-            ),
-            hint,
-            vec![format!("#{}", s.circuit.insts[id].flat())],
-        );
+        push_no_model(s, id, instance, (name, part), note, hint, out);
     }
+}
+
+/// [`no_model`] for each of the project's own parts inside `id`, a part that simulates another
+/// part of it.
+fn own_parts_inside(s: &Scope, id: usize, top: &Instance, out: &mut Findings) {
+    for &child in s.circuit.insts[id].children.values() {
+        if s.simulates(child) {
+            own_parts_inside(s, child, top, out);
+            continue;
+        }
+        let inst = &s.circuit.insts[child];
+        let Some(part) = s.circuit.part(child) else {
+            continue;
+        };
+        if !inst.own
+            || inst.dropped.is_some()
+            || part.joins_only
+            || part.pins.is_empty()
+            || !s.is_wired(child, part)
+        {
+            continue;
+        }
+        let name = inst.dotted();
+        let note = part.not_simulated.first().map(|(why, _)| why.as_str());
+        let hint = format!(
+            "use a part with a model if `{name}` should act in the circuit, or add \"joins_only\": true to its part file if it only joins wires"
+        );
+        push_no_model(s, child, top, (&name, part), note, hint, out);
+    }
+}
+
+fn push_no_model(
+    s: &Scope,
+    id: usize,
+    top: &Instance,
+    (name, part): (&str, &Part),
+    note: Option<&str>,
+    hint: String,
+    out: &mut Findings,
+) {
+    let note = note.map(|why| format!(". Its card says: {why}"));
+    out.push_about(
+        Code::Lint(Lint::NoModel),
+        top.name_span,
+        format!(
+            "`{name}` is a {}, which has no engine model, so the simulation runs nothing for it and its pins only join the wires that reach them{}",
+            part.label,
+            note.unwrap_or_default()
+        ),
+        hint,
+        vec![format!("#{}", s.circuit.insts[id].flat())],
+    );
 }
 
 fn floating(s: &Scope, out: &mut Findings) {

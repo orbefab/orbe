@@ -11,7 +11,7 @@ use crate::command::{Command, Step};
 use crate::duration::Duration as Simulated;
 use crate::live::{Live, StepTimeoutHint, TEST_STEP_BUDGET};
 use crate::reply::{Code, Data, Error, Reply};
-use crate::verdict::{Exercised, Seen};
+use crate::verdict::{Asked, Exercised, Seen};
 
 /// Progress of a running `step` line inside a test file.
 #[derive(Clone, Copy, Debug)]
@@ -64,7 +64,7 @@ impl Report {
     }
 
     /// Each build problem its scenes showed that no `accept` covers and no `expect warning`
-    /// line asked for, one per code and name. A failed line's own reply already prints its
+    /// line asked for, one per code, rule and name. A failed line's own reply already prints its
     /// fault, so a fault is left out.
     pub fn problems(&self) -> Vec<&crate::reply::Diagnostic> {
         let fault = self.failure().is_some_and(|line| {
@@ -73,7 +73,7 @@ impl Report {
                 .as_ref()
                 .is_some_and(|e| e.code == Code::Faulted || e.code == Code::Stopped)
         });
-        let mut shown: Vec<(&str, String, &str)> = Vec::new();
+        let mut shown: Vec<(&str, &str, String, &str)> = Vec::new();
         let mut out = Vec::new();
         for d in self.seen.iter().flat_map(|seen| &seen.warnings) {
             if crate::verdict::kind(d) != crate::verdict::Kind::Problem
@@ -83,6 +83,7 @@ impl Report {
             }
             let key = (
                 d.code.as_str(),
+                d.about(),
                 d.json["refs"].to_string(),
                 d.source.as_str(),
             );
@@ -216,7 +217,7 @@ pub fn run_with(
     let mut checked = false;
     let mut seen = Vec::new();
     let mut exercised = Exercised::default();
-    let mut expected: Vec<(String, String)> = Vec::new();
+    let mut expected: Vec<Asked> = Vec::new();
     let mut test_near: Vec<crate::reply::NearRead> = Vec::new();
     let parsed: Vec<_> = text
         .lines()
@@ -290,10 +291,17 @@ pub fn run_with(
         }
         let ok = reply.ok();
         if ok
-            && let Ok(Some(Command::Expect(crate::condition::Condition::Warning(code, r)))) =
-                &parsed[index]
+            && let Ok(Some(Command::Expect(crate::condition::Condition::Warning {
+                code,
+                rule,
+                on,
+            }))) = &parsed[index]
         {
-            expected.push((code.clone(), r.path()));
+            expected.push(Asked {
+                code: code.clone(),
+                rule: rule.clone(),
+                name: on.path(),
+            });
         }
         // A bracket pair's ends are no thresholds to stay clear of, so the reply drops their
         // near note too, as the verdict does.
@@ -368,8 +376,11 @@ pub fn run_with(
 
 /// Notes what `command` drives or reads, by scene name.
 fn exercise(exercised: &mut Exercised, command: &Command) {
-    let read =
-        |condition: &crate::condition::Condition| condition.target().map(|r| r.top().to_string());
+    // An `expect warning` names a part and reads nothing on it.
+    let read = |condition: &crate::condition::Condition| match condition {
+        crate::condition::Condition::Warning { .. } => None,
+        condition => condition.target().map(|r| r.top().to_string()),
+    };
     match command {
         Command::Press(r) | Command::Release(r) => {
             exercised.driven.insert(r.top().to_string());

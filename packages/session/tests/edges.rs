@@ -399,7 +399,7 @@ fn oled_near(length: Option<&'static str>) -> Vec<(String, f64)> {
                 read.text()
             );
             let seconds = read.json["reading"].as_f64().unwrap();
-            (read.json["ref"].as_str().unwrap().to_string(), seconds)
+            (read.json["refs"][0].as_str().unwrap().to_string(), seconds)
         })
         .collect()
 }

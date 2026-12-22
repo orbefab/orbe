@@ -1405,6 +1405,26 @@ impl Session {
             .then_some("I2C")
     }
 
+    /// Whether the chip drives signal `signal`'s pin high or low now, through its output stage
+    /// and not a pull-up. `None` for a signal no chip that runs firmware has an output on.
+    pub fn drives(&self, signal: usize) -> Option<bool> {
+        let Ref::Logic(part, _) = self.signals.get(signal)? else {
+            return None;
+        };
+        let net = self.signal_net(signal)?;
+        let (chip, core) = (self.circuit.actives.iter().zip(self.actives.cores()))
+            .find(|(chip, _)| active::name(&self.circuit, chip) == *part)?;
+        if !matches!(core, active::Core::Mcu(_)) {
+            return None;
+        }
+        let output = chip.outputs.iter().position(|output| output.pin == net)?;
+        let drive = *core.drive().get(output)?;
+        Some(matches!(
+            drive,
+            orbe_model::Drive::High | orbe_model::Drive::Low
+        ))
+    }
+
     /// Whether a part may send SPI records now: an ATmega328P the build armed to send them
     /// whose SPI master drives its pins, with `SPE` and `MSTR` set, or any other part that
     /// sends records, such as an ESP32-S3, whose SPI goes as records whenever it runs, or a
@@ -1444,6 +1464,15 @@ impl Session {
     /// Whether a chip has sent an SPI record from its SPI hardware so far.
     pub fn sent_spi_records(&self) -> bool {
         self.spi_sent
+    }
+
+    /// Each chip that runs firmware whose program has not run so far, since the run ended inside
+    /// its reset, its bootloader or its system start-up.
+    pub fn never_started(&self) -> Vec<Ref> {
+        (self.circuit.actives.iter().zip(self.actives.cores()))
+            .filter(|(_, core)| matches!(core, active::Core::Mcu(mcu) if !mcu.started()))
+            .map(|(chip, _)| Ref::Part(active::name(&self.circuit, chip)))
+            .collect()
     }
 
     /// Whether an ATmega328P runs a bit-banged bus as records now: one the build armed whose

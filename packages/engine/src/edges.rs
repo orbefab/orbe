@@ -149,6 +149,14 @@ pub enum EdgeRule {
 }
 
 impl EdgeRule {
+    /// Every rule, the I2C modes slowest first.
+    pub const ALL: [EdgeRule; 4] = [
+        EdgeRule::QuarterGap,
+        EdgeRule::I2c(I2cMode::Standard),
+        EdgeRule::I2c(I2cMode::Fast),
+        EdgeRule::I2c(I2cMode::FastPlus),
+    ];
+
     /// Time constants of the edge's time it judges.
     pub fn time_constants(self) -> f64 {
         match self {

@@ -7,7 +7,7 @@ use super::model::{
 };
 use crate::active::native::{Env, Hosted, Native};
 use crate::active::{duty, spi};
-use crate::diagnostic::ProtocolRule;
+use crate::diagnostic::{Feature, ProtocolRule};
 use crate::link::{Answers, LinkRow, Record, RecordKind, SpiNets};
 use crate::netlist::NetId;
 use crate::world::World;
@@ -148,6 +148,10 @@ impl<C: Sheet> Host<C> {
             .into_iter()
             .map(|(rule, _)| rule)
             .collect()
+    }
+
+    fn unmodeled(&self) -> Vec<(Feature, Time)> {
+        self.native.unmodeled()
     }
 
     fn broke_at(&self, rule: ProtocolRule) -> Option<Time> {
@@ -514,25 +518,26 @@ fn rst_low_resets_the_registers_and_keeps_the_frame_memory() {
 }
 
 #[test]
-fn a_read_command_breaks_read_and_its_bytes_are_skipped() {
+fn a_read_command_is_not_modeled_and_its_bytes_are_skipped() {
     let mut core = ready();
     core.command(ms(140), 0x04, &[MADCTL, 0x60]);
-    assert_eq!(core.broke(), [ProtocolRule::Read]);
+    assert_eq!(core.unmodeled(), [(Feature::Read, ms(140))]);
+    assert_eq!(core.broke(), []);
     assert_eq!(core.panel().settings.get("madctl"), Some(0));
 }
 
 #[test]
-fn a_scroll_that_moves_the_picture_breaks_scroll() {
+fn a_scroll_that_moves_the_picture_is_not_modeled() {
     let mut core = ready();
     core.command(ms(140), VSCRDEF, &[0, 0, 1, 0x40, 0, 0]);
     core.command(ms(140), VSCRSADD, &[0, 0]);
     assert_eq!(
-        core.broke(),
+        core.unmodeled(),
         [],
         "a start at the top fixed area scrolls nothing"
     );
     core.command(ms(141), VSCRSADD, &[0, 10]);
-    assert_eq!(core.broke_at(ProtocolRule::Scroll), Some(ms(141)));
+    assert_eq!(core.unmodeled(), [(Feature::Scroll, ms(141))]);
     assert_eq!(core.panel().registers, 2);
 }
 
@@ -541,21 +546,21 @@ fn pixels_at_the_reset_pixel_format_are_dropped() {
     let mut core = Core::new(false);
     core.set(Time::ZERO, false, true, true);
     fill(&mut core, ms(10), [0, 0, 0, 0], &[1, 2]);
-    assert_eq!(core.broke(), [ProtocolRule::PixelFormat]);
+    assert_eq!(core.unmodeled(), [(Feature::PixelFormat, ms(10))]);
     assert_eq!(pixel(&core.frame(), 0, 0), [0, 0]);
     assert_eq!(core.rows, []);
 }
 
 /// ML and MH change the order the glass refreshes in, which the model does not run. Each is
-/// stored, moves no pixel, and breaks `command`.
+/// stored, moves no pixel, and says so.
 #[test]
-fn a_madctl_refresh_order_bit_is_stored_moves_no_pixel_and_breaks_command() {
+fn a_madctl_refresh_order_bit_is_stored_moves_no_pixel_and_is_not_modeled() {
     for bit in [ML, MH] {
         let mut core = ready();
         core.command(ms(140), MADCTL, &[bit]);
         assert_eq!(
-            core.broke_at(ProtocolRule::Command),
-            Some(ms(140)),
+            core.unmodeled(),
+            [(Feature::PanelMode, ms(140))],
             "{bit:#04x}"
         );
         assert_eq!(core.panel().settings.get("madctl"), Some(u32::from(bit)));
@@ -567,10 +572,10 @@ fn a_madctl_refresh_order_bit_is_stored_moves_no_pixel_and_breaks_command() {
 }
 
 /// LCMCTRL's `XMV` flips MV while it differs from its reset value, so a MADCTL of 0 exchanges.
-/// `XBGR` stays in the settings for the glass. `XGS` flips the gate scan, which breaks
-/// `command`.
+/// `XBGR` stays in the settings for the glass. `XGS` flips the gate scan, which the
+/// model does not run.
 #[test]
-fn lcmctrl_flips_madctl_and_an_xgs_breaks_command() {
+fn lcmctrl_flips_madctl_and_an_xgs_is_not_modeled() {
     let mut core = ready();
     core.command(ms(140), LCMCTRL, &[0x2c ^ 0x02 ^ 0x20]);
     fill(&mut core, ms(140), [0, 0, 1, 0], &[1, 1, 2, 2]);
@@ -579,7 +584,8 @@ fn lcmctrl_flips_madctl_and_an_xgs_breaks_command() {
     assert_eq!(core.panel().settings.get("lcmctrl"), Some(0x0e));
     assert_eq!(core.broke(), []);
     core.command(ms(141), LCMCTRL, &[0x2d]);
-    assert_eq!(core.broke(), [ProtocolRule::Command]);
+    assert_eq!(core.unmodeled(), [(Feature::PanelMode, ms(141))]);
+    assert_eq!(core.broke(), []);
 }
 
 /// The stock TFT_eSPI start writes LCMCTRL `0Ch`, which flips the colour order: its MADCTL
@@ -639,24 +645,23 @@ fn a_phase_that_is_not_whole_bytes_breaks_bus_and_runs_nothing() {
 }
 
 /// A byte clocked on the pins with `CS` low, as bit-banged SPI or a host that is not sending
-/// records clocks it, reaches the panel as no record. It cannot read those bits, so it breaks
-/// `bus` once, at the eighth rise, and the glass keeps what it had.
+/// records clocks it, reaches the panel as no record. The model cannot read those bits, so
+/// it says `bit_bang` once, at the eighth rise, and the glass keeps what it had.
 #[test]
-fn a_byte_clocked_on_the_pins_with_cs_low_breaks_bus_once() {
+fn a_byte_clocked_on_the_pins_with_cs_low_is_not_modeled() {
     let mut core = ready();
     let before = core.frame();
     core.clocks(ms(140), false, 7);
-    assert_eq!(core.broke(), []);
+    assert_eq!(core.unmodeled(), []);
     core.clocks(ms(141), false, 1);
-    assert_eq!(core.broke_at(ProtocolRule::Bus), Some(ms(141)));
     core.clocks(ms(142), false, 64);
-    assert_eq!(core.broke(), [ProtocolRule::Bus]);
-    assert_eq!(core.broke_at(ProtocolRule::Bus), Some(ms(141)));
+    assert_eq!(core.unmodeled(), [(Feature::BitBang, ms(141))]);
+    assert_eq!(core.broke(), []);
     assert_eq!(core.frame(), before);
 }
 
 /// Clocks with `CS` high are for another target, a record between clocks is the byte they
-/// carried, and `CS` rising starts the count again, so none of these break `bus`.
+/// carried, and `CS` rising starts the count again, so none of these count.
 #[test]
 fn clocks_with_cs_high_or_a_record_between_them_break_nothing() {
     let mut core = ready();
@@ -666,7 +671,7 @@ fn clocks_with_cs_high_or_a_record_between_them_break_nothing() {
     core.clocks(ms(143), false, 7);
     core.command(ms(144), INVON, &[]);
     core.clocks(ms(145), false, 7);
-    assert_eq!(core.broke(), []);
+    assert_eq!(core.unmodeled(), []);
     assert!(core.panel().inverted);
 }
 
@@ -677,7 +682,7 @@ fn clocks_while_unpowered_or_in_reset_break_nothing() {
     core.clocks(ms(1), false, 16);
     core.set(ms(2), false, false, true);
     core.clocks(ms(3), false, 16);
-    assert_eq!(core.broke(), []);
+    assert_eq!(core.unmodeled(), []);
 }
 
 /// An Arduino write on the S3 or an AVR is full duplex, so its record reads MISO, here a lane
@@ -1057,7 +1062,7 @@ fn a_gc9a01_powers_on_with_column_end_013f_and_a_reset_restores_66h() {
     core.command(ms(3), RAMWR, &[]);
     core.data(ms(3), &[0x00, 0x1f], Cs::Released);
     assert_eq!(pixel(&core.frame(), 0, 0), [0, 0]);
-    assert!(core.broke().contains(&ProtocolRule::PixelFormat));
+    assert_eq!(core.unmodeled(), [(Feature::PixelFormat, ms(3))]);
 }
 
 #[test]

@@ -107,7 +107,7 @@ pub fn change<'a>(reply: &'a Value, kind: &str, reference: &str) -> &'a Value {
         .as_array()
         .unwrap()
         .iter()
-        .find(|c| c["kind"] == kind && c["ref"] == reference)
+        .find(|c| c["kind"] == kind && c["refs"][0] == reference)
         .unwrap_or_else(|| panic!("no {kind} change on {reference}: {reply}"))
 }
 

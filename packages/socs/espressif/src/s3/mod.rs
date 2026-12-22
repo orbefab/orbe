@@ -543,6 +543,11 @@ impl Esp32s3 {
         }
     }
 
+    /// Whether FreeRTOS runs its tick on either core.
+    pub(crate) fn os_ticks(&self) -> bool {
+        self.soc.systimer.os_ticks()
+    }
+
     /// Resets the chip as a `CHIP_PU` low-to-high chip reset does: clears cores, SRAM, RTC memory
     /// and all internal peripherals, preserves external SPI flash contents (with MMU entries
     /// invalidated and remapped by the boot path), and sets `RTC_CNTL_RESET_STATE_REG` to

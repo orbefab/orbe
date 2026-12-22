@@ -28,12 +28,114 @@ pub struct Seen {
     /// What the run simplified, one sentence each.
     #[serde(default)]
     pub not_checked: Vec<String>,
+    /// How long the scene ran, in simulated ps.
+    pub ran_ps: u64,
+    /// Each board whose sketch never started, by scene name.
+    #[serde(default)]
+    pub not_started: Vec<String>,
+    /// Each of the scene's own LEDs, with the voltage it saw.
+    #[serde(default)]
+    pub leds: Vec<LedSeen>,
+    /// Each board pin the sketch drove with nothing wired to it, such as `nano.D8`.
+    #[serde(default)]
+    pub unwired: Vec<String>,
+}
+
+/// What one of the scene's LEDs saw over a run.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LedSeen {
+    pub name: String,
+    /// It was lit, or carried forward current, or had forward voltage across it at some point.
+    pub forward: bool,
+    /// The largest reverse voltage across it, in V, 0 when it saw none.
+    pub reverse: f64,
+}
+
+/// The least reverse voltage that says an LED sat backwards, in V, well over what leakage and
+/// wiring leave across one that is off.
+const REVERSED: f64 = 1.0;
+
+/// `led1 never lit, and every voltage across it was reverse, up to 4.76 V`, or `None` for an
+/// LED some run lit or gave forward voltage.
+pub fn reversed(led: &str, runs: &[&LedSeen]) -> Option<String> {
+    let reverse = runs.iter().map(|run| run.reverse).fold(0.0, f64::max);
+    (!runs.iter().any(|run| run.forward) && reverse >= REVERSED).then(|| {
+        format!(
+            "{led} never lit, and every voltage across it was reverse, up to {} V",
+            crate::reply::number(reverse)
+        )
+    })
+}
+
+/// Something the runs saw that breaks no limit and that a maker needs to know, stated with no
+/// cause.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Fact {
+    /// `led_reversed` or `pin_unwired`.
+    pub kind: &'static str,
+    pub refs: Vec<String>,
+    pub message: String,
+}
+
+/// The facts of every run of one scene: each LED that no run lit and that only ever saw
+/// reverse voltage, then the board pins the sketch drove with nothing wired to them.
+pub fn facts(runs: &[&Seen]) -> Vec<Fact> {
+    let mut found = Vec::new();
+    let mut names: Vec<&str> = Vec::new();
+    for led in runs.iter().flat_map(|seen| &seen.leds) {
+        if !names.contains(&led.name.as_str()) {
+            names.push(&led.name);
+        }
+    }
+    for name in names {
+        let saw: Vec<&LedSeen> = runs
+            .iter()
+            .flat_map(|seen| seen.leds.iter().filter(|led| led.name == name))
+            .collect();
+        if let Some(message) = reversed(name, &saw) {
+            found.push(Fact {
+                kind: "led_reversed",
+                refs: vec![name.to_string()],
+                message,
+            });
+        }
+    }
+    let mut pins: Vec<String> = Vec::new();
+    for pin in runs.iter().flat_map(|seen| &seen.unwired) {
+        if !pins.contains(pin) {
+            pins.push(pin.clone());
+        }
+    }
+    if !pins.is_empty() {
+        found.push(Fact {
+            kind: "pin_unwired",
+            message: format!(
+                "the sketch drove {}, with nothing wired to {}",
+                listed(&pins, "and"),
+                if pins.len() == 1 { "it" } else { "them" }
+            ),
+            refs: pins,
+        });
+    }
+    found
+}
+
+/// `a`, `a or b`, or `a, b or c`, with `word` before the last.
+pub fn listed<S: AsRef<str>>(items: &[S], word: &str) -> String {
+    let items: Vec<&str> = items.iter().map(AsRef::as_ref).collect();
+    match items.as_slice() {
+        [] => String::new(),
+        [one] => (*one).to_string(),
+        [rest @ .., last] => format!("{} {word} {last}", rest.join(", ")),
+    }
 }
 
 /// One `accept` entry of the scene or of a part in it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Accept {
     pub warning: String,
+    /// The rule of the warning it accepts, for a warning that checks several.
+    pub rule: Option<String>,
     /// The pin, part or quantity it names, from the scene, such as `board.led.VDD`.
     pub name: String,
     pub why: String,
@@ -44,15 +146,29 @@ pub struct Accept {
 }
 
 impl Accept {
-    /// `rating.voltage on lcd.VCC`, with its bound.
+    /// `rating.voltage on lcd.VCC` or `chip.protocol config_in_normal on mod.u`, with its bound.
     pub fn text(&self) -> String {
         let bound = self
             .up_to
             .as_ref()
             .map(|up_to| format!(" up to {up_to}"))
             .unwrap_or_default();
-        format!("{} on {}{bound}", self.warning, self.name)
+        let rule = self
+            .rule
+            .as_ref()
+            .map(|rule| format!(" {rule}"))
+            .unwrap_or_default();
+        format!("{}{rule} on {}{bound}", self.warning, self.name)
     }
+}
+
+/// A warning an `expect warning` line asked for and found.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Asked {
+    pub code: String,
+    pub rule: Option<String>,
+    /// The pin, part or quantity it names, from the scene, such as `lcd.VCC`.
+    pub name: String,
 }
 
 /// How the verdict files one warning.
@@ -70,16 +186,18 @@ pub enum Kind {
     NotChecked,
 }
 
-/// Where `d` goes in the verdict. A bad input to the engine is a problem too.
+/// Where `d` goes in the verdict. A bad input to the engine is a problem too. An orbe limit
+/// stays one when an `expect warning` asked for it: the run still did not check that.
 pub fn kind(d: &Diagnostic) -> Kind {
     let group = d.group();
-    if d.expected() {
+    if group == Some(Group::OrbeLimit) {
+        Kind::NotChecked
+    } else if d.expected() {
         Kind::Expected
     } else if d.accepted().is_some() {
         Kind::Accepted
     } else {
         match group {
-            Some(Group::OrbeLimit) => Kind::NotChecked,
             Some(Group::Margin) => Kind::Bench,
             _ => Kind::Problem,
         }
@@ -124,7 +242,10 @@ pub fn counts(warnings: &[Diagnostic]) -> String {
         } else {
             d.source.as_str()
         };
-        let key = (kind(d), format!("{}{} {source}", d.code, d.json["refs"]));
+        let key = (
+            kind(d),
+            format!("{} {}{} {source}", d.code, d.about(), d.json["refs"]),
+        );
         if !seen.contains(&key) {
             seen.push(key);
         }

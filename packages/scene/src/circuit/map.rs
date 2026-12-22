@@ -34,6 +34,9 @@ pub struct RefMap {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MapAccept {
     pub warning: String,
+    /// The rule of the warning it accepts, such as `config_in_normal` for `chip.protocol`.
+    /// `None` for a warning that checks one thing.
+    pub rule: Option<String>,
     /// The id or path of the part whose file holds it, for a part's own. `None` for the
     /// scene's.
     pub part: Option<String>,
@@ -60,6 +63,10 @@ pub struct MapPart {
     pub readings: BTreeMap<String, Reading>,
     /// Hole pin names, when this part is a board other parts plug into.
     pub holes: Vec<String>,
+    /// The engine nets a part that is not simulated is wired to, such as the resistor from a
+    /// board's TX pin to its USB serial chip. Empty for a simulated part, whose `pins` say so,
+    /// and for one that only joins what is wired to it, such as a header.
+    pub left_out_on: BTreeSet<String>,
     /// What a maker does about each margin warning this part gives, from its file's `margin`.
     pub margin: Vec<crate::model::Margin>,
     /// Each param its part file declares, by name. A part with children hands its own params
@@ -227,6 +234,13 @@ impl Circuit<'_> {
                 for pin in &file.pins {
                     let net = self.pin_net(inst, &pin.name, nets);
                     part.pins.insert(pin.name.clone(), net);
+                    if self.insts[inst].dropped.is_some()
+                        && !file.joins_only
+                        && let Some(&key) = self.keys.get(&(inst, pin.name.clone()))
+                    {
+                        let root = self.find(key);
+                        part.left_out_on.extend(nets.get(&root).cloned());
+                    }
                 }
                 if self.insts[inst].dropped.is_none() && self.built.contains_key(&inst) {
                     for body in &file.bodies {
@@ -421,6 +435,7 @@ impl Circuit<'_> {
     ) -> MapAccept {
         MapAccept {
             warning: entry.warning.clone(),
+            rule: entry.rule.clone(),
             part,
             name: format!("{}.{}", self.insts[inst].dotted(), entry.pin.text),
             refs,

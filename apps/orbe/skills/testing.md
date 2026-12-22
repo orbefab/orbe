@@ -6,7 +6,7 @@ Load this to write a test file, to read the build verdict or accept a warning, t
 
 A test is `tests/<name>.test`. Each line is a live command without `orbe`. `#` starts a comment. `"..."` holds spaces. Inside quotes only `\"` and `\\` escape, so a test cannot name a line ending. To tell lines apart, print text only one line has, such as `led=on`. `open` alone opens `scene.jsonc`.
 
-`orbe test` runs every `tests/*.test`, each in a fresh session, and stops a file at its first failed line. `orbe test -v` prints each command and its reply. A session from `orbe open` keeps running, untouched. `orbe test` ignores `ORBE_SESSION`. A failure prints the line, what was expected and what it saw.
+`orbe test` runs every `tests/*.test`, each in a fresh session, and stops a file at its first failed line. `orbe test -v` prints each command and its reply. It leaves a session from `orbe open` running and ignores `ORBE_SESSION`.
 
 `--json`, `--session`, `--help` or `-h` on a line is `usage`, except where the command reads text, as [Sessions](#sessions) says. A test refuses `play` and `pause`.
 
@@ -34,17 +34,19 @@ A test is `tests/<name>.test`. Each line is a live command without `orbe`. `#` s
 `orbe test` judges each warning a test saw by its group.
 
 - A build problem, such as a floating input, a protocol error or a part past its rating, fails the test unless the scene accepts it or the test expects it.
-- A margin warning passes. The part runs as a typical one, and the warning prints the fix, the odds and the first sign of trouble.
-- An orbe limit, something orbe does not run, passes as not fully checked. A run one ends prints `STOPPED (orbe cannot run this)` and exits 1.
+- A margin warning passes. The warning prints the fix, the odds and the first sign of trouble.
+- An orbe limit, something orbe does not run or model, passes as not fully checked, `expect no diagnostics` too. A run one ends prints `STOPPED (orbe cannot run this)` and exits 1.
 - A solver error ends the run and fails it.
 
-A test that provokes a warning on purpose asks for it with `expect warning <code> @<pin>`. It covers that test only.
+A test that provokes a warning on purpose has `expect warning <code> @<pin>`, for that test only. `chip.protocol` and `net.slow_edge` take the rule the message names after the code, and an accept takes it as `"rule"`.
 
 A choice the maker made is accepted on the scene's part, as `"accept": [{ "warning": "rating.voltage", "pin": "VCC", "why": "<the maker's reason>", "up_to": "5.25V" }]`. `pin` is what the warning prints after the part's name, such as `D13` or `red.i`. It never covers a pin the scene wires to it. A reading past `up_to` is a problem again. An accepted warning prints `accepted` and passes `expect no diagnostics`.
 
-`orbe test` ends with one verdict per scene. `clean` means no failed or timed-out test, problem, scene accept, expected or margin warning, orbe limit or edited catalog part. A board's own accept, shown on its card, stays clean. An `exercise` line names inputs no test drove and parts no `expect` read. The last line names the orbe version and hashes of the catalog version, scene, parts and firmware. `orbe sheet` opens with the last verdict. `orbe check` and `orbe close` print a count.
+`orbe test` ends with one verdict per scene. `clean` means an `expect` read every part that can be read, and there is no failed or timed-out test, problem, scene accept, expected or margin warning, orbe limit or edited catalog part. `led1 never checked` names an unread part. An input no test drove and a board's own accept, shown on its card, stay clean.
 
-A reading held within 10% of a limit of a part you place, or a board part you feed, prints `near` in `step` and the verdict and stays clean. So does a passing `expect` within 10% of its threshold, unless another makes a range with it. `orbe sheet` lists each and each margin warning with its fix.
+`not fully checked` says orbe left something out, such as a wired part with no model, or a sketch the run was too short to start. Tell the user what those lines name. A `seen` line is a fact that breaks no limit, such as an LED that only saw reverse voltage. A `project` line names a part from outside a catalog, with how many of its values are estimates. The last line gives the hashes it judged. `orbe sheet` opens with the last verdict. In `--json`, `data.verdicts` holds each fact as a field.
+
+A reading held within 10% of a limit of a part you place, or a board part you feed, prints `near` in `step` and the verdict and stays clean. So does a passing `expect` within 10% of its threshold, unless another makes a range with it. `orbe sheet` gives their fixes.
 
 ## Time
 
@@ -97,28 +99,21 @@ A command sent while a `step` runs waits for it. Ctrl-C during a long `step` sto
 
 With `--json`, a command prints `{"ok": true, "data": {...}}` or `{"ok": false, "error": {"code", "message", "hint"}}`. A live command adds `session`, `t_ms`, the session's time in ms, and `state`, which is `paused`, `playing`, `stopped`, `faulted` or `closed`. A failed `check` or `open` lists each finding in `data.diagnostics`.
 
-A flag such as `--json` counts wherever the command reads no text. A word where it reads text is that text, even one that starts with `-`. That is the one word right after `contains`, an LCD line's text, an MQTT topic and payload a command needs, and a `set` value. So `orbe expect serial contains --json` looks for `--json`, `orbe expect serial contains -- --json` looks for `--` and prints JSON, and `orbe expect serial contains contains --json` looks for `contains` and prints JSON. `orbe get network.mqtt` reads the whole broker without a topic, so a flag after it is a flag. Put a topic that starts with `-` after `--`. A lone `--` anywhere else ends the flags, `step`'s `--until` and `--timeout` too. Flags before the command's first word always stay flags.
+A flag such as `--json` counts wherever the command reads no text. A word where it reads text is that text, even one that starts with `-`. That is the one word right after `contains`, an LCD line's text, an MQTT topic and payload a command needs, and a `set` value. So `orbe expect serial contains --json` looks for `--json`, and `orbe expect serial contains -- --json` looks for `--` and prints JSON. `orbe get network.mqtt` reads the whole broker without a topic, so a flag after it is a flag. Put a topic that starts with `-` after `--`. A lone `--` anywhere else ends the flags, `step`'s `--until` and `--timeout` too. Flags before the command's first word always stay flags.
 
 ## The page
 
-Run `orbe open --headed` once when someone will watch the page, such as a user who asks to see the circuit or works with you as you go, whether or not you changed the layout. Skip it when the user does not want the page or nobody watches the run, such as a script or a scheduled job. Later edits reload in place with `orbe open`.
+Run `orbe open --headed` once when someone will watch the page, such as a user who asks to see the circuit or works with you as you go, whether or not you changed the layout. Skip it when the user does not want the page or nobody watches, as in a script. Later edits reload in place with `orbe open`.
 
-`orbe open --headed` opens the scene and a 3D page in the default browser. When a viewer is already connected, it prints the address and opens no other tab. `orbe show` opens the page on a session that runs. `--no-browser` prints the address and opens no browser, for a script, a remote shell or an app with its own viewer. A person watches it and clicks its buttons. A click is `press`, and letting go is `release`. While paused, a click changes no pin.
+`orbe open --headed` opens the scene and a 3D page in the default browser. With a viewer connected, it only prints the address. `orbe show` opens the page on a session that runs. `--no-browser` prints the address and opens no browser, for a script, a remote shell or an app with its own viewer. A click on a button is `press`, and letting go is `release`. While paused, a click changes no pin.
 
-Only this machine can open the page. From another, run `ssh -L <port>:127.0.0.1:<port>` and open `http://127.0.0.1:<port>/` with the same `#t=` key.
+From another machine, run `ssh -L <port>:127.0.0.1:<port>` and open `http://127.0.0.1:<port>/` with the same `#t=` key.
 
 `orbe play` runs time at real speed and uses the CPU. `orbe pause`, or the next `orbe step`, lists what changed while playing, including what the user did on the page.
 
 The page's glow is the mean current since the last frame, so a PWM-dimmed LED glows at its average. With no `layout`, the page puts the parts in a row.
 
-`set` turns a knob or another live param while the session runs, and the next `step` solves with it. This wiper feeds A0, and D13 lights over half scale.
-
-```bash
-# turn the knob to 0.8 and let the sketch read it
-orbe set @pot1.position 0.8
-orbe step 100ms
-orbe expect @led1 lit
-```
+`orbe set @pot1.position 0.8` turns a knob or another live param while the session runs, and the next `step` solves with it.
 
 ## Errors
 

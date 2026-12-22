@@ -569,7 +569,11 @@ fn parasite_power_warns_only_when_vdd_is_at_or_below_unpowered_floor() {
     // VDD <= 0.1 V (vdd_present == false) + 1-Wire reset -> no presence, warns parasite_power.
     dev.input(&mut cx, Time::ZERO, Levels::from_slice(&[true, false]));
     assert!(!dev.reset(&mut cx, Time::from_ps(MS)));
-    assert_eq!(cx.broken(), Some(("parasite_power", Time::from_ps(MS))));
+    assert_eq!(
+        cx.first_unmodeled(),
+        Some(("parasite_power", Time::from_ps(MS)))
+    );
+    assert_eq!(cx.broken(), None);
 
     // 0.1 V < VDD < 3.0 V (vdd_present == true, powered == false) -> no presence, no parasite warning.
     let mut cx_low = world_temp(25.0);
@@ -580,6 +584,7 @@ fn parasite_power_warns_only_when_vdd_is_at_or_below_unpowered_floor() {
     );
     assert!(!dev.reset(&mut cx_low, Time::from_ps(3 * MS)));
     assert_eq!(cx_low.broken(), None);
+    assert_eq!(cx_low.first_unmodeled(), None);
 
     // Out-of-range serial param is refused.
     assert!(Ds18b20::new(&Fields::new(&[("serial", Value::Int(-1))])).is_err());

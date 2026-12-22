@@ -96,6 +96,8 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("chip.unsettled", Group::BuildProblem),
     ("chip.supply_cycling", Group::BuildProblem),
     ("chip.protocol", Group::BuildProblem),
+    ("chip.unmodeled_feature", Group::OrbeLimit),
+    ("chip.supply_low", Group::Margin),
     ("chip.input_level", Group::Margin),
     ("net.slow_edge", Group::Margin),
     ("chip.link_miswired", Group::BuildProblem),
@@ -144,6 +146,19 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("scene.moving_wire", Group::Lint),
 ];
 
+/// The rules `code` checks, for a code an `accept` can name that checks more than one. An
+/// `accept` entry and an `expect warning` on such a code name the one rule they mean, so neither
+/// covers a warning about another. Empty for every other code.
+pub fn rules(code: &str) -> Vec<&'static str> {
+    match code {
+        "chip.protocol" => ProtocolRule::ALL.map(ProtocolRule::name).to_vec(),
+        "net.slow_edge" => crate::edges::EdgeRule::ALL
+            .map(crate::edges::EdgeRule::key)
+            .to_vec(),
+        _ => Vec::new(),
+    }
+}
+
 /// What an `accept` entry names to cover a warning: the ref the warning is about, which is its
 /// first ref of a kind its code can be about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -178,6 +193,7 @@ impl Subject {
             | "chip.unsettled"
             | "chip.supply_cycling"
             | "chip.protocol"
+            | "chip.supply_low"
             | "chip.link_miswired"
             | "chip.halted"
             | "chip.watchdog"
@@ -494,12 +510,10 @@ pub enum WaveformRule {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProtocolRule {
-    /// A command the model does not run: a command word cut short by a release of CS, phases
+    /// A command the chip cannot take: a command word cut short by a release of CS, phases
     /// past the command word, an opcode other than the one that command takes, data lanes that
     /// do not match that opcode, too few parameter bytes, or a window past the panel.
     Command,
-    /// Pixels while the pixel format is not 16 bits.
-    PixelFormat,
     /// An I2C target's SDA change came due while SCL was high, so SDA stayed.
     SdaWhileSclHigh,
     /// A bit whose high or low sat outside the timing windows.
@@ -509,19 +523,11 @@ pub enum ProtocolRule {
     Interval,
     /// `CSB` was low, so the part is in SPI mode and does not answer on I2C.
     Spi,
-    /// `spi3w_en` was set. 3-wire SPI is not modelled.
-    Spi3w,
     /// A `config` (0xF5) write arrived in normal mode and would have changed `config`, so it was
     /// ignored (BST-BMP280-DS001 §4.3.5).
     ConfigInNormal,
-    /// The supply is up, and under 4.5 V. The shaft still moves, slower than at 4.8 V.
-    Supply,
     /// The moving draw pulled an SG90's supply under 3.0 V. The shaft holds.
     SupplySag,
-    /// A scroll command, which the model does not run. The picture stays still.
-    Scroll,
-    /// A read transfer from a target that answers none.
-    Read,
     /// An HD44780 operation attempted in 8-bit bus mode over a 4-bit PCF8574 backpack.
     BusWidth,
     /// A 5×10 font selection on a 5×8 character LCD.
@@ -545,35 +551,11 @@ pub enum ProtocolRule {
     /// An HD44780 command or data write arrived inside its internal reset's busy time (10 ms
     /// after VCC reaches 4.5 V, or the 40 ms wait below it), and was dropped.
     InitBusy,
-    /// An HD44780 module ran a bus cycle with its supply under the module's minimum operating
-    /// voltage.
-    LowSupply,
-    /// A 1-Wire sensor saw a bus reset with `VDD` at or below 0.1 V (parasite power), which is
-    /// not modelled, and did not answer.
-    ParasitePower,
     /// A 1-Wire temperature sensor answered `Read Scratchpad [BEh]` with stale data while a
     /// `Convert T [44h]` conversion was still running.
     Converting,
     /// An ultrasonic sensor saw a `TRIG` high pulse shorter than its 10 us minimum and ignored it.
     TriggerWidth,
-    /// An `mpu6050` took a register access that turns on or reads its FIFO, which is not
-    /// modelled.
-    Fifo,
-    /// An `mpu6050` took a register access that turns on, loads or reads its digital motion
-    /// processor, which is not modelled.
-    Dmp,
-    /// An `mpu6050` took a write that turns on its auxiliary I2C master or bypass, which is not
-    /// modelled.
-    AuxI2c,
-    /// An `mpu6050` took a write that turns on an interrupt or FSYNC, which is not modelled. Its
-    /// INT pin stays undriven.
-    Interrupt,
-    /// An `mpu6050` took a write that turns on low-power cycling or puts an axis in standby, which
-    /// is not modelled. Every axis keeps sampling.
-    LowPower,
-    /// An `mpu6050` took a write that turns on a self-test, which is not modelled. The axes read
-    /// their inputs.
-    SelfTest,
     /// A TFT controller took a command inside a wait its sheet sets after a reset, `SWRESET`,
     /// `SLPIN` or `SLPOUT`. The command still runs.
     Timing,
@@ -583,19 +565,14 @@ pub enum ProtocolRule {
 }
 
 impl ProtocolRule {
-    pub(crate) const ALL: [ProtocolRule; 33] = [
+    pub(crate) const ALL: [ProtocolRule; 20] = [
         ProtocolRule::Command,
-        ProtocolRule::PixelFormat,
         ProtocolRule::SdaWhileSclHigh,
         ProtocolRule::Bit,
         ProtocolRule::Interval,
         ProtocolRule::Spi,
-        ProtocolRule::Spi3w,
         ProtocolRule::ConfigInNormal,
-        ProtocolRule::Supply,
         ProtocolRule::SupplySag,
-        ProtocolRule::Scroll,
-        ProtocolRule::Read,
         ProtocolRule::BusWidth,
         ProtocolRule::Font,
         ProtocolRule::InitWait,
@@ -605,16 +582,8 @@ impl ProtocolRule {
         ProtocolRule::Hold,
         ProtocolRule::Contrast,
         ProtocolRule::InitBusy,
-        ProtocolRule::LowSupply,
-        ProtocolRule::ParasitePower,
         ProtocolRule::Converting,
         ProtocolRule::TriggerWidth,
-        ProtocolRule::Fifo,
-        ProtocolRule::Dmp,
-        ProtocolRule::AuxI2c,
-        ProtocolRule::Interrupt,
-        ProtocolRule::LowPower,
-        ProtocolRule::SelfTest,
         ProtocolRule::Timing,
         ProtocolRule::Bus,
     ];
@@ -624,42 +593,157 @@ impl ProtocolRule {
         self as usize
     }
 
-    /// The rule a device names in `Cx::broke`, by its name in `diagnostics.json`.
+    /// Its name in `diagnostics.json`, in an `accept` entry and in an `expect warning`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            ProtocolRule::Command => "command",
+            ProtocolRule::SdaWhileSclHigh => "sda_while_scl_high",
+            ProtocolRule::Bit => "bit",
+            ProtocolRule::Interval => "interval",
+            ProtocolRule::Spi => "spi",
+            ProtocolRule::ConfigInNormal => "config_in_normal",
+            ProtocolRule::SupplySag => "supply_sag",
+            ProtocolRule::BusWidth => "bus_width",
+            ProtocolRule::Font => "font",
+            ProtocolRule::InitWait => "init_wait",
+            ProtocolRule::EnableCycle => "enable_cycle",
+            ProtocolRule::EnableWidth => "enable_width",
+            ProtocolRule::Setup => "setup",
+            ProtocolRule::Hold => "hold",
+            ProtocolRule::Contrast => "contrast",
+            ProtocolRule::InitBusy => "init_busy",
+            ProtocolRule::Converting => "converting",
+            ProtocolRule::TriggerWidth => "trigger_width",
+            ProtocolRule::Timing => "timing",
+            ProtocolRule::Bus => "bus",
+        }
+    }
+
+    /// The rule a device names in `Cx::broke`, by its [`name`](Self::name).
     pub(crate) fn named(name: &str) -> Option<ProtocolRule> {
+        ProtocolRule::ALL
+            .into_iter()
+            .find(|rule| rule.name() == name)
+    }
+}
+
+/// What a part has and its model does not run. The part goes on without it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Feature {
+    /// Pixels while a screen's pixel format is not 16 bits.
+    PixelFormat,
+    /// A `bmp280` or `bme280` took `spi3w_en`, 3-wire SPI.
+    Spi3w,
+    /// A scroll command. The picture stays still.
+    Scroll,
+    /// A read from a screen, which answers none.
+    Read,
+    /// A TFT's partial or idle mode, refresh order bit or flipped gate scan.
+    PanelMode,
+    /// A byte clocked into a TFT on its pins with no SPI record.
+    BitBang,
+    /// A `ds18b20` saw a bus reset with `VDD` at or below 0.1 V, parasite power.
+    ParasitePower,
+    /// An `mpu6050`'s FIFO.
+    Fifo,
+    /// An `mpu6050`'s digital motion processor.
+    Dmp,
+    /// An `mpu6050`'s auxiliary I2C master or bypass.
+    AuxI2c,
+    /// An `mpu6050`'s interrupts and FSYNC. Its INT pin stays undriven.
+    Interrupt,
+    /// An `mpu6050`'s low-power cycling or an axis in standby. Every axis keeps sampling.
+    LowPower,
+    /// An `mpu6050`'s self-test. The axes read their inputs.
+    SelfTest,
+}
+
+impl Feature {
+    pub(crate) const ALL: [Feature; 13] = [
+        Feature::PixelFormat,
+        Feature::Spi3w,
+        Feature::Scroll,
+        Feature::Read,
+        Feature::PanelMode,
+        Feature::BitBang,
+        Feature::ParasitePower,
+        Feature::Fifo,
+        Feature::Dmp,
+        Feature::AuxI2c,
+        Feature::Interrupt,
+        Feature::LowPower,
+        Feature::SelfTest,
+    ];
+
+    /// Its place in [`ALL`](Self::ALL).
+    pub(crate) const fn index(self) -> usize {
+        self as usize
+    }
+
+    /// The feature a device names in `Cx::unmodeled`, by its name in `diagnostics.json`.
+    pub(crate) fn named(name: &str) -> Option<Feature> {
+        Feature::ALL
+            .into_iter()
+            .find(|feature| rule_text(feature) == name)
+    }
+
+    /// What the firmware did, and what the model does instead.
+    fn what(self) -> &'static str {
+        match self {
+            Feature::PixelFormat => {
+                "started a pixel write in a pixel format other than 16 bits, so it draws none of it"
+            }
+            Feature::Spi3w => "was set to 3-wire SPI",
+            Feature::Scroll => "took a scroll command, so its picture stays still",
+            Feature::Read => "took a read, so what it answers is not its own data",
+            Feature::PanelMode => {
+                "took a command for a panel mode, which is partial mode, idle mode, a refresh order or a gate scan, so its picture does not show that mode"
+            }
+            Feature::BitBang => {
+                "was clocked on its pins with no SPI peripheral, so it shows nothing of those bits"
+            }
+            Feature::ParasitePower => {
+                "saw a 1-Wire reset with VDD at or below 0.1 V, which is parasite power, so it did not answer"
+            }
+            Feature::Fifo => {
+                "took a register access that turns on or reads its FIFO, so the FIFO stays empty. The data registers from 0x3B are modelled"
+            }
+            Feature::Dmp => {
+                "took a register access that turns on, loads or reads its digital motion processor. The data registers from 0x3B are modelled"
+            }
+            Feature::AuxI2c => {
+                "took a register write that turns on its auxiliary I2C master or bypass"
+            }
+            Feature::Interrupt => {
+                "took a register write that turns on an interrupt or FSYNC, so INT stays undriven"
+            }
+            Feature::LowPower => {
+                "took a register write that turns on low-power cycling or axis standby, so every axis keeps sampling"
+            }
+            Feature::SelfTest => {
+                "took a register write that turns on a self-test, so the axes read their inputs without the self-test response"
+            }
+        }
+    }
+}
+
+/// What a part did on a supply under its minimum operating voltage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LowSupplyWork {
+    /// An `sg90` followed its pulse between 3.0 V and 4.5 V, slower than at 4.8 V.
+    Move,
+    /// An `hd44780` ran a bus cycle under its module's minimum.
+    BusCycle,
+}
+
+impl LowSupplyWork {
+    /// The work a device names in `Cx::supply_low`, by its name in `diagnostics.json`.
+    pub(crate) fn named(name: &str) -> Option<LowSupplyWork> {
         match name {
-            "command" => Some(ProtocolRule::Command),
-            "pixel_format" => Some(ProtocolRule::PixelFormat),
-            "sda_while_scl_high" => Some(ProtocolRule::SdaWhileSclHigh),
-            "bit" => Some(ProtocolRule::Bit),
-            "interval" => Some(ProtocolRule::Interval),
-            "spi" => Some(ProtocolRule::Spi),
-            "spi3w" => Some(ProtocolRule::Spi3w),
-            "config_in_normal" => Some(ProtocolRule::ConfigInNormal),
-            "supply" => Some(ProtocolRule::Supply),
-            "supply_sag" => Some(ProtocolRule::SupplySag),
-            "scroll" => Some(ProtocolRule::Scroll),
-            "read" => Some(ProtocolRule::Read),
-            "bus_width" => Some(ProtocolRule::BusWidth),
-            "font" => Some(ProtocolRule::Font),
-            "init_wait" => Some(ProtocolRule::InitWait),
-            "enable_cycle" => Some(ProtocolRule::EnableCycle),
-            "enable_width" => Some(ProtocolRule::EnableWidth),
-            "setup" => Some(ProtocolRule::Setup),
-            "hold" => Some(ProtocolRule::Hold),
-            "contrast" => Some(ProtocolRule::Contrast),
-            "init_busy" => Some(ProtocolRule::InitBusy),
-            "low_supply" => Some(ProtocolRule::LowSupply),
-            "parasite_power" => Some(ProtocolRule::ParasitePower),
-            "converting" => Some(ProtocolRule::Converting),
-            "trigger_width" => Some(ProtocolRule::TriggerWidth),
-            "fifo" => Some(ProtocolRule::Fifo),
-            "dmp" => Some(ProtocolRule::Dmp),
-            "aux_i2c" => Some(ProtocolRule::AuxI2c),
-            "interrupt" => Some(ProtocolRule::Interrupt),
-            "low_power" => Some(ProtocolRule::LowPower),
-            "self_test" => Some(ProtocolRule::SelfTest),
-            "timing" => Some(ProtocolRule::Timing),
-            "bus" => Some(ProtocolRule::Bus),
+            "move" => Some(LowSupplyWork::Move),
+            "bus_cycle" => Some(LowSupplyWork::BusCycle),
             _ => None,
         }
     }
@@ -1187,56 +1271,39 @@ pub enum Diagnostic {
         at: Time,
         period_ps: u64,
     },
-    /// A chip saw `rule` broken, first at `at`.
+    /// The firmware or the wiring broke `rule` of a chip's protocol, first at `at`. What the chip
+    /// has and orbe does not run is [`chip.unmodeled_feature`](#chipunmodeled_feature) instead.
     ///
     /// Refs are the chip. `t_ps` is the first time that rule fired. A dropped SPI transaction uses
-    /// the end of that transaction.
+    /// the end of that transaction. The run reports each rule once per part. An `accept` entry and
+    /// an `expect warning` name the rule beside the code.
     ///
-    /// A chip that takes `Spi` records drops one that breaks its protocol, and the run reports each
-    /// rule once per part, at its first time. An `st77916` has two rules, which
-    /// [netlist.md](netlist.md#st77916) describes. An `st7789`, an `ili9341` and a `gc9a01` break
-    /// `command` with a register command the next command cuts short, a window whose start is past
-    /// its end, a pixel past its frame memory, `PTLON`, `IDMON`, or a `MADCTL` that sets the
-    /// refresh order bit ML or MH, and run what they can of each. An `ili9341` also breaks
-    /// `command` with `RAMWRC` in Sleep In, and those pixels are not written. An `st7789` also
-    /// breaks `command` with an `LCMCTRL` that flips the gate scan. The other two have no
-    /// `LCMCTRL`. Each breaks `pixel_format` as an `st77916` does, `read` with a command that reads
-    /// it back, which answers nothing, and `scroll` with a `VSCRSADD` that would move the picture.
-    /// Each also has rules `timing` and `bus`. [netlist.md](netlist.md#st7789) describes the shared
+    /// An `st7789`, an `ili9341` and a `gc9a01` break `command` with a register command the next
+    /// command cuts short, a window whose start is past its end, or a pixel past its frame memory,
+    /// and run what they can of each. An `ili9341` also breaks `command` with `RAMWRC` in Sleep In,
+    /// and those pixels are not written. [netlist.md](netlist.md#st7789) describes the shared
     /// rules, and [ILI9341](netlist.md#ili9341) and [GC9A01](netlist.md#gc9a01) where a row
     /// differs. An `ssd1306` breaks `command` with a command the datasheet does not list,
     /// addressing mode 3, a multiplex ratio below 15, or a control byte with any of its low six
-    /// bits set, and also has rules `scroll` and `read`, which [netlist.md](netlist.md#ssd1306)
-    /// describes. An `sh1106` breaks `command` with a command its sheet does not list, such as an
-    /// SSD1306's `21h`, `22h` or a scroll command, but for `20h`, `8Dh` and `2Eh`, which stock
-    /// libraries send and which pass quietly, a byte after `ADh` other than `8Ah` or `8Bh`, a data
-    /// byte at a column past 131, or a control byte with any of its low six bits set, and also has
-    /// rule `read`, which [netlist.md](netlist.md#sh1106) describes. A `cst816` has one more. Rule
-    /// `sda_while_scl_high` means an `SDA` change came due while `SCL` was high, so the target left
-    /// `SDA` where it was and went idle. A release it refused waits for the next `SCL` fall. A
-    /// release while the part is in reset is not this rule. [engine.md](engine.md#i2c-targets)
-    /// describes the hold. A `ws2812` has one more. Rule `bit` means a high, or a low after a high
-    /// that was in a window, fell outside the chain's bit times, so that bit was dropped.
-    /// [engine.md](engine.md#records) has the windows. A `dht22` has one more. Rule `interval`
-    /// means a start came inside the sensor's 2 s warm-up, or within 2 s of the last start it
-    /// answered, so the sensor did not answer it. [netlist.md](netlist.md#dht22) has the times.
+    /// bits set ([netlist.md](netlist.md#ssd1306)). An `sh1106` breaks `command` with a command its
+    /// sheet does not list, such as an SSD1306's `21h`, `22h` or a scroll command, but for `20h`,
+    /// `8Dh` and `2Eh`, which stock libraries send and which pass quietly, a byte after `ADh` other
+    /// than `8Ah` or `8Bh`, a data byte at a column past 131, or a control byte with any of its low
+    /// six bits set ([netlist.md](netlist.md#sh1106)). [engine.md](engine.md#i2c-targets) describes
+    /// the hold `sda_while_scl_high` checks, [engine.md](engine.md#records) has the windows of
+    /// `bit`, and [netlist.md](netlist.md#dht22) has the times of `interval`.
     ///
     /// | `rule` | What broke |
     /// | --- | --- |
     /// | `command` | Its command word is cut short by a release of `CS` or followed by phases, its opcode is not the one that command takes, its data lanes after the word do not match that opcode, a transaction with phases comes while a command is open, or its register command is short of bytes or out of range. A continuation whose data lanes do not match drops that transaction's data, and a release still closes the open command. Opcode 0x02 writes a register on one lane. Opcode 0x32 writes pixels on four lanes, and only `RAMWR` and `RAMWRC` take it. |
-    /// | `pixel_format` | It starts a pixel write while the pixel format is not 16 bits a pixel. |
     /// | `sda_while_scl_high` | An I2C target's `SDA` change came due while `SCL` was high. The target goes idle. A refused release waits for the next `SCL` fall. A release in reset is not this rule. |
     /// | `bit` | A `ws2812` high was in neither the T0H window, 220 ns to 400 ns, nor the T1H window, 580 ns to 1 µs. That bit is dropped, and its time is the fall that ended the high. The chain reports the first one. |
     /// | `interval` | A `dht22` start came within 2 s of power-on or of the last start it answered. The sensor does not answer it, and its time is the end of the start's low. |
     /// | `spi` | A `bmp280` or `bme280` saw `CSB` low, so it is in SPI mode and does not answer on I2C. The time is the first sample that read `CSB` low. |
-    /// | `spi3w` | A `bmp280` or `bme280` took a `config` write with `spi3w_en` set. 3-wire SPI is not modelled, and the time is that write. |
     /// | `config_in_normal` | A `bmp280` or `bme280` ignored a write to `config` (0xF5) that would change it while `ctrl_meas` was in normal mode (BST-BMP280-DS001 §4.3.5, BST-BME280-DS001 §5.4.6). The message cites the BMP280 sheet on both. Write sleep mode to `ctrl_meas` (0xF4) before `config`. A write that leaves `config` unchanged, or a write in sleep or forced mode, stays silent. The time is the first such write. |
-    /// | `supply` | An `sg90` supply was at least 3.0 V and below 4.5 V. The shaft keeps moving. Below 4.8 V the speed is the 4.8 V figure times the supply over 4.8 V. 4.5 V is the low end of the range the Nano's 5 V pin can read, so a pin in that range does not warn. Below 3.0 V the shaft does not follow and the draw is none, and a supply that returns above 3.0 V follows the next pulse. The part reports the first sample in the slow range. A supply pulled under 3.0 V by the moving draw is `supply_sag` instead. |
     /// | `supply_sag` | An `sg90` tried to move and the supply under that moving draw was under 3.0 V. The shaft holds. The message says the supply sags under the servo's moving draw. The draw is the 5 mA hold once the rail has recovered, so a read does not sit on the collapsed current for a solver step. A supply that stays under 3.0 V with the moving draw already dropped draws none and does not raise this rule. A real SG90 browns out and jitters there, because its controller resets. The model holds the shaft instead of buzzing. |
-    /// | `scroll` | An `ssd1306` took a scroll command, `26h`, `27h`, `29h`, `2Ah`, `2Fh` or `A3h`, which it does not run. |
-    /// | `read` | A master read from an `ssd1306` or an `sh1106`, which has no status byte here. It answers 0xFF bytes. |
     /// | `timing` | An `st7789`, an `ili9341` or a `gc9a01` took a command inside a wait its sheet sets. On an `st7789` that is within 5 ms of a reset ending, of `SWRESET`, `SLPIN` or `SLPOUT`, an `SLPOUT` within 120 ms of a reset ending or of `SWRESET` in sleep, or an `SLPIN` or `SWRESET` within 120 ms of `SLPOUT`. An `ili9341` uses the same 5 ms and 120 ms, and the 120 ms after `SWRESET` applies when that reset was sent while awake. A `gc9a01` has the 5 ms and 120 ms on `SLPIN` and `SLPOUT` only, not after power-on or `RST` rising, and `01h` is not a reset. The command still runs. |
-    /// | `bus` | An `st7789`, an `ili9341` or a `gc9a01` took a transaction it cannot read on 4-wire SPI: a phase or data on more than one lane, or phases that are not whole bytes, as 9-bit SPI's are. It drops the transaction. Or it was clocked on its pins with no record, eight `SCLK` rises while `CS` reads low, powered and out of reset, as a bit-banged byte is. It reads no byte from pin edges, so it shows nothing of them. |
+    /// | `bus` | An `st7789`, an `ili9341` or a `gc9a01` took a transaction it cannot read on 4-wire SPI: a phase or data on more than one lane, or phases that are not whole bytes, as 9-bit SPI's are. It drops the transaction. |
     /// | `bus_width` | An `hd44780_i2c` received an 8-bit command or a function set selecting the 8-bit bus (`DL = 1`), which the PCF8574 backpack cannot drive. |
     /// | `font` | An `hd44780_i2c` or `hd44780` received a function set selecting one line of the 5x10 font (`N = 0`, `F = 1`), which is not supported on a 16x2 glass. With two lines `F` is don't care. |
     /// | `enable_cycle` | An `hd44780` `E` rose sooner after its last rise than `tcycE`, 500 ns from 4.5 V and 1000 ns below (ADE-207-272 pp. 52, 49). The cycle still runs. |
@@ -1244,22 +1311,55 @@ pub enum Diagnostic {
     /// | `setup` | An `hd44780` `RS` or `RW` moved less than `tAS` before `E` rose, 40 ns or 60 ns, or a write's data less than `tDSW` before `E` fell, 80 ns or 195 ns. The cycle still runs. |
     /// | `hold` | An `hd44780` `RS` or `RW` moved less than `tAH` after `E` fell or while `E` was high, 10 ns or 20 ns, or a write's data less than `tH` after `E` fell, 10 ns. The cycle still runs. |
     /// | `contrast` | An `hd44780` had its display on with `VDD - V0` under its `lcd_voltage`, so its glass shows no characters. Its time is the first such moment. |
-    /// | `parasite_power` | A `ds18b20` saw a 1-Wire reset with `VDD` at or below 0.1 V over `GND`. It does not answer, since parasite power is not modelled. |
     /// | `converting` | A `ds18b20` took Read Scratchpad during a temperature conversion and answered the last finished reading. The conversion runs on. |
-    /// | `fifo` | An `mpu6050` took a register access that turns on or reads its FIFO: a write of `FIFO_EN` in `USER_CTRL` or of any bit of the `FIFO_EN` register, or a write or read of `FIFO_R_W`. The FIFO is not modelled and stays empty. |
-    /// | `dmp` | An `mpu6050` took a register access that turns on, loads or reads its digital motion processor: a write that sets bit 7 of `USER_CTRL`, the DMP's enable, or a write or read of the DMP's memory registers 0x6D to 0x70. The DMP is not modelled. |
-    /// | `aux_i2c` | An `mpu6050` took a write that sets `I2C_MST_EN` in `USER_CTRL` or `I2C_BYPASS_EN` in `INT_PIN_CFG`. The auxiliary I2C bus is not modelled. |
-    /// | `interrupt` | An `mpu6050` took a write that sets a bit of `INT_ENABLE`, `FSYNC_INT_EN` in `INT_PIN_CFG`, or `EXT_SYNC_SET` in `CONFIG`. The `INT` pin and FSYNC are not modelled, and `INT` stays undriven. |
-    /// | `low_power` | An `mpu6050` took a write that sets `CYCLE` with `SLEEP` clear in `PWR_MGMT_1`, or any bit of `PWR_MGMT_2`. Low-power cycling and axis standby are not modelled, and every axis keeps sampling. |
-    /// | `self_test` | An `mpu6050` took a write that sets a self-test bit of `GYRO_CONFIG` or `ACCEL_CONFIG`. Self-test is not modelled, and the axes read their inputs. |
     /// | `init_busy` | An `hd44780_i2c` or `hd44780` received a command or data write inside its HD44780U internal reset's busy time, 10 ms after `VCC` reaches 4.5 V (ADE-207-272 p. 23), or the whole 40 ms wait after `VCC` reaches 2.7 V below it (Figs. 23–24). The controller drops the write, and the message says so. Its time is the first such `E` falling edge. |
     /// | `init_wait` | An `hd44780_i2c` or `hd44780` received a command or data write after its internal reset's busy time and before its power-on reset wait elapsed, 15 ms after `VCC` reaches 4.5 V (Figs. 23–24). The controller runs the write, and the message says it ran early. Its time is the first such `E` falling edge. |
-    /// | `low_supply` | An `hd44780` started a bus cycle, an `E` rise, with `V(VDD) - V(VSS)` under its `operating_voltage`, the module's minimum operating supply, and at or above the controller's 2.7 V. The cycle still runs as the controller runs at that supply. Its time is the first such rise. |
     /// | `trigger_width` | An `hc_sr04` saw a `TRIG` high pulse shorter than its 10 us minimum and ignored it. |
     ChipProtocol {
         part: Ref,
         at: Time,
         rule: ProtocolRule,
+    },
+    /// The firmware used `feature`, which the part has and orbe does not run, first at `at`. The
+    /// part goes on without it and the run does not end. Nothing says the build is wrong, only that
+    /// this run cannot show what the feature does.
+    ///
+    /// Refs are the part. `t_ps` is the first time the firmware used that feature. The run reports
+    /// each feature once per part.
+    ///
+    /// | `feature` | What the firmware did, and what the part does instead |
+    /// | --- | --- |
+    /// | `pixel_format` | A TFT controller or an `st77916` started a pixel write while its pixel format is not 16 bits a pixel. It draws none of those pixels. |
+    /// | `scroll` | An `ssd1306` took a scroll command, `26h`, `27h`, `29h`, `2Ah`, `2Fh` or `A3h`, or a TFT controller took a `VSCRSADD` that would move the picture. The picture stays still. |
+    /// | `read` | A master read from an `ssd1306` or an `sh1106`, which answers 0xFF bytes, or a TFT controller took a command that reads it back, which answers nothing. |
+    /// | `panel_mode` | A TFT controller took `PTLON`, `IDMON`, or a `MADCTL` that sets the refresh order bit ML or MH, or an `st7789` took an `LCMCTRL` that flips the gate scan. The picture shows without it. |
+    /// | `bit_bang` | An `st7789`, an `ili9341` or a `gc9a01` was clocked on its pins with no record, eight `SCLK` rises while `CS` reads low, powered and out of reset, as a bit-banged byte is. It reads no byte from pin edges, so it shows nothing of them. |
+    /// | `spi3w` | A `bmp280` or `bme280` took a `config` write with `spi3w_en` set. The time is that write. |
+    /// | `parasite_power` | A `ds18b20` saw a 1-Wire reset with `VDD` at or below 0.1 V over `GND`. It does not answer. |
+    /// | `fifo` | An `mpu6050` took a register access that turns on or reads its FIFO: a write of `FIFO_EN` in `USER_CTRL` or of any bit of the `FIFO_EN` register, or a write or read of `FIFO_R_W`. The FIFO stays empty. |
+    /// | `dmp` | An `mpu6050` took a register access that turns on, loads or reads its digital motion processor: a write that sets bit 7 of `USER_CTRL`, the DMP's enable, or a write or read of the DMP's memory registers 0x6D to 0x70. |
+    /// | `aux_i2c` | An `mpu6050` took a write that sets `I2C_MST_EN` in `USER_CTRL` or `I2C_BYPASS_EN` in `INT_PIN_CFG`. |
+    /// | `interrupt` | An `mpu6050` took a write that sets a bit of `INT_ENABLE`, `FSYNC_INT_EN` in `INT_PIN_CFG`, or `EXT_SYNC_SET` in `CONFIG`. `INT` stays undriven. |
+    /// | `low_power` | An `mpu6050` took a write that sets `CYCLE` with `SLEEP` clear in `PWR_MGMT_1`, or any bit of `PWR_MGMT_2`. Every axis keeps sampling. |
+    /// | `self_test` | An `mpu6050` took a write that sets a self-test bit of `GYRO_CONFIG` or `ACCEL_CONFIG`. The axes read their inputs. |
+    ChipUnmodeledFeature {
+        part: Ref,
+        at: Time,
+        feature: Feature,
+    },
+    /// A part worked on a supply under its minimum operating voltage, first at `at`.
+    ///
+    /// Refs are the part. `t_ps` is the first such moment. The run reports each `work` once per
+    /// part.
+    ///
+    /// | `work` | What the part did |
+    /// | --- | --- |
+    /// | `move` | An `sg90` ran on at least 3.0 V and below 4.5 V. The shaft keeps moving. Below 4.8 V the speed is the 4.8 V figure times the supply over 4.8 V. 4.5 V is the low end of the range the Nano's 5 V pin can read, so a pin in that range does not warn. Below 3.0 V the shaft does not follow and the draw is none, and a supply that returns above 3.0 V follows the next pulse. The part reports the first sample in the slow range. A supply pulled under 3.0 V by the moving draw is [`chip.protocol`](#chipprotocol) rule `supply_sag` instead. |
+    /// | `bus_cycle` | An `hd44780` started a bus cycle, an `E` rise, with `V(VDD) - V(VSS)` under its `operating_voltage`, the module's minimum operating supply, and at or above the controller's 2.7 V. The cycle still runs as the controller runs at that supply. Its time is the first such rise. |
+    ChipSupplyLow {
+        part: Ref,
+        at: Time,
+        work: LowSupplyWork,
     },
     /// A chip's driven logic input held a level between its guaranteed `VIL` and `VIH` while
     /// powered, where the sheet does not guarantee which level it reads. It is a margin case:
@@ -3072,6 +3172,8 @@ impl Diagnostic {
             Diagnostic::ChipUnsettled { .. } => "chip.unsettled",
             Diagnostic::ChipSupplyCycling { .. } => "chip.supply_cycling",
             Diagnostic::ChipProtocol { .. } => "chip.protocol",
+            Diagnostic::ChipUnmodeledFeature { .. } => "chip.unmodeled_feature",
+            Diagnostic::ChipSupplyLow { .. } => "chip.supply_low",
             Diagnostic::ChipInputLevel(_) => "chip.input_level",
             Diagnostic::NetSlowEdge(_) => "net.slow_edge",
             Diagnostic::ChipLinkMiswired { .. } => "chip.link_miswired",
@@ -3115,11 +3217,23 @@ impl Diagnostic {
         Group::of(self.code()).expect("GROUPS names every engine code")
     }
 
+    /// The rule of its code this warning broke, one of [`rules`] its code has. `None` for a code
+    /// with no rules.
+    pub fn rule(&self) -> Option<&'static str> {
+        match self {
+            Diagnostic::ChipProtocol { rule, .. } => Some(rule.name()),
+            Diagnostic::NetSlowEdge(edge) => Some(edge.rule.key()),
+            _ => None,
+        }
+    }
+
     pub fn severity(&self) -> Severity {
         match self {
             Diagnostic::NetFloating { .. }
             | Diagnostic::NoSupply { .. }
             | Diagnostic::ChipProtocol { .. }
+            | Diagnostic::ChipUnmodeledFeature { .. }
+            | Diagnostic::ChipSupplyLow { .. }
             | Diagnostic::ChipInputLevel(_)
             | Diagnostic::NetSlowEdge(_)
             | Diagnostic::ChipLinkMiswired { .. }
@@ -3194,6 +3308,8 @@ impl Diagnostic {
             | Diagnostic::ChipUnsettled { at, .. }
             | Diagnostic::ChipSupplyCycling { at, .. }
             | Diagnostic::ChipProtocol { at, .. }
+            | Diagnostic::ChipUnmodeledFeature { at, .. }
+            | Diagnostic::ChipSupplyLow { at, .. }
             | Diagnostic::ChipLinkMiswired { at, .. }
             | Diagnostic::ChipLinkUnsupported { at, .. }
             | Diagnostic::ChipFloatingInput { at, .. }
@@ -3288,6 +3404,8 @@ impl Diagnostic {
             Diagnostic::ChipInputLevel(level) => vec![level.pin.clone()],
             Diagnostic::NetSlowEdge(edge) => vec![edge.net.clone()],
             Diagnostic::ChipProtocol { part, .. }
+            | Diagnostic::ChipUnmodeledFeature { part, .. }
+            | Diagnostic::ChipSupplyLow { part, .. }
             | Diagnostic::ChipLinkMiswired { part, .. }
             | Diagnostic::ChipUnsupportedInstruction { part, .. }
             | Diagnostic::ChipUnmappedFetch { part, .. }
@@ -3884,18 +4002,6 @@ impl Diagnostic {
             Diagnostic::ChipProtocol {
                 part,
                 at,
-                rule: ProtocolRule::Spi3w,
-            } => {
-                let part = namer(part);
-                format!(
-                    "{part} was set to 3-wire SPI, which is not modelled, breaking rule {} at {}, the first time",
-                    rule_text(&ProtocolRule::Spi3w),
-                    time(at.as_ps())
-                )
-            }
-            Diagnostic::ChipProtocol {
-                part,
-                at,
                 rule: ProtocolRule::ConfigInNormal,
             } => {
                 let part = namer(part);
@@ -3908,18 +4014,6 @@ impl Diagnostic {
             Diagnostic::ChipProtocol {
                 part,
                 at,
-                rule: ProtocolRule::Supply,
-            } => {
-                let part = namer(part);
-                format!(
-                    "{part} is below 4.5 V at {}, so it moves slower, breaking rule {}, the first time",
-                    time(at.as_ps()),
-                    rule_text(&ProtocolRule::Supply)
-                )
-            }
-            Diagnostic::ChipProtocol {
-                part,
-                at,
                 rule: ProtocolRule::SupplySag,
             } => {
                 let part = namer(part);
@@ -3927,30 +4021,6 @@ impl Diagnostic {
                     "{part} supply sags under the servo's moving draw at {}, so the shaft holds, breaking rule {}, the first time",
                     time(at.as_ps()),
                     rule_text(&ProtocolRule::SupplySag)
-                )
-            }
-            Diagnostic::ChipProtocol {
-                part,
-                at,
-                rule: ProtocolRule::Scroll,
-            } => {
-                let part = namer(part);
-                format!(
-                    "{part} did not run a scroll command, breaking rule {} at {}, the first time",
-                    rule_text(&ProtocolRule::Scroll),
-                    time(at.as_ps())
-                )
-            }
-            Diagnostic::ChipProtocol {
-                part,
-                at,
-                rule: ProtocolRule::Read,
-            } => {
-                let part = namer(part);
-                format!(
-                    "{part} answered a read with 0xFF bytes, breaking rule {} at {}, the first time",
-                    rule_text(&ProtocolRule::Read),
-                    time(at.as_ps())
                 )
             }
             Diagnostic::ChipProtocol {
@@ -3998,18 +4068,6 @@ impl Diagnostic {
                 format!(
                     "{part} dropped a write that came inside the HD44780U internal reset's busy time (10 ms after VCC reaches 4.5 V, or the 40 ms wait after 2.7 V below it), breaking rule {} at {}, the first time",
                     rule_text(&ProtocolRule::InitBusy),
-                    time(at.as_ps())
-                )
-            }
-            Diagnostic::ChipProtocol {
-                part,
-                at,
-                rule: ProtocolRule::LowSupply,
-            } => {
-                let part = namer(part);
-                format!(
-                    "{part} ran a bus cycle with its supply under the module's minimum operating voltage, outside its sheet, breaking rule {} at {}, the first time",
-                    rule_text(&ProtocolRule::LowSupply),
                     time(at.as_ps())
                 )
             }
@@ -4095,96 +4153,12 @@ impl Diagnostic {
             Diagnostic::ChipProtocol {
                 part,
                 at,
-                rule: ProtocolRule::ParasitePower,
-            } => {
-                let part = namer(part);
-                format!(
-                    "{part} saw a 1-Wire reset with VDD at or below 0.1 V and did not answer; parasite power is not modelled, breaking rule {} at {}, the first time",
-                    rule_text(&ProtocolRule::ParasitePower),
-                    time(at.as_ps())
-                )
-            }
-            Diagnostic::ChipProtocol {
-                part,
-                at,
                 rule: ProtocolRule::Converting,
             } => {
                 let part = namer(part);
                 format!(
                     "{part} answered Read Scratchpad with stale data while a temperature conversion was in progress, breaking rule {} at {}, the first time",
                     rule_text(&ProtocolRule::Converting),
-                    time(at.as_ps())
-                )
-            }
-            Diagnostic::ChipProtocol {
-                part,
-                at,
-                rule: rule @ ProtocolRule::Fifo,
-            } => {
-                let part = namer(part);
-                format!(
-                    "{part} took a register access that turns on or reads its FIFO, which is not modelled; read the data registers from 0x3B instead, breaking rule {} at {}, the first time",
-                    rule_text(rule),
-                    time(at.as_ps())
-                )
-            }
-            Diagnostic::ChipProtocol {
-                part,
-                at,
-                rule: rule @ ProtocolRule::Dmp,
-            } => {
-                let part = namer(part);
-                format!(
-                    "{part} took a register access that turns on, loads or reads its digital motion processor, which is not modelled; read the data registers from 0x3B instead, breaking rule {} at {}, the first time",
-                    rule_text(rule),
-                    time(at.as_ps())
-                )
-            }
-            Diagnostic::ChipProtocol {
-                part,
-                at,
-                rule: rule @ ProtocolRule::AuxI2c,
-            } => {
-                let part = namer(part);
-                format!(
-                    "{part} took a register write that turns on its auxiliary I2C master or bypass, which is not modelled, breaking rule {} at {}, the first time",
-                    rule_text(rule),
-                    time(at.as_ps())
-                )
-            }
-            Diagnostic::ChipProtocol {
-                part,
-                at,
-                rule: rule @ ProtocolRule::Interrupt,
-            } => {
-                let part = namer(part);
-                format!(
-                    "{part} took a register write that turns on an interrupt or FSYNC, which is not modelled, so INT stays undriven; poll the data registers instead, breaking rule {} at {}, the first time",
-                    rule_text(rule),
-                    time(at.as_ps())
-                )
-            }
-            Diagnostic::ChipProtocol {
-                part,
-                at,
-                rule: rule @ ProtocolRule::LowPower,
-            } => {
-                let part = namer(part);
-                format!(
-                    "{part} took a register write that turns on low-power cycling or axis standby, which is not modelled, so every axis keeps sampling, breaking rule {} at {}, the first time",
-                    rule_text(rule),
-                    time(at.as_ps())
-                )
-            }
-            Diagnostic::ChipProtocol {
-                part,
-                at,
-                rule: rule @ ProtocolRule::SelfTest,
-            } => {
-                let part = namer(part);
-                format!(
-                    "{part} took a register write that turns on a self-test, which is not modelled, so the axes read their inputs without the self-test response, breaking rule {} at {}, the first time",
-                    rule_text(rule),
                     time(at.as_ps())
                 )
             }
@@ -4209,6 +4183,28 @@ impl Diagnostic {
                 format!(
                     "{part} ran a command that came inside a wait its datasheet sets, earlier than the sheet allows, breaking rule {} at {}, the first time",
                     rule_text(&ProtocolRule::Timing),
+                    time(at.as_ps())
+                )
+            }
+            Diagnostic::ChipUnmodeledFeature { part, at, feature } => format!(
+                "{} {}. orbe does not model this, feature {}, first at {}",
+                namer(part),
+                feature.what(),
+                rule_text(feature),
+                time(at.as_ps()),
+            ),
+            Diagnostic::ChipSupplyLow { part, at, work } => {
+                let what = match work {
+                    LowSupplyWork::Move => {
+                        "had its supply under 4.5 V, where it moves slower than at 4.8 V,"
+                    }
+                    LowSupplyWork::BusCycle => {
+                        "ran a bus cycle with its supply under the module's minimum operating voltage"
+                    }
+                };
+                format!(
+                    "{} {what} at {}, the first time",
+                    namer(part),
                     time(at.as_ps())
                 )
             }
@@ -4914,6 +4910,10 @@ impl Diagnostic {
                 serde_json::json!({ "period_ps": period_ps })
             }
             Diagnostic::ChipProtocol { rule, .. } => serde_json::json!({ "rule": rule }),
+            Diagnostic::ChipUnmodeledFeature { feature, .. } => {
+                serde_json::json!({ "feature": feature })
+            }
+            Diagnostic::ChipSupplyLow { work, .. } => serde_json::json!({ "work": work }),
             Diagnostic::NetSlowEdge(edge) => serde_json::json!({
                 "farads": significant(edge.farads),
                 "limit": significant(edge.limit),
@@ -5165,8 +5165,8 @@ fn symbol_text(symbol: &Option<String>) -> String {
         .unwrap_or_default()
 }
 
-/// The rule as `data.rule` names it.
-fn rule_text(rule: &ProtocolRule) -> String {
+/// A rule or a feature as `data` names it.
+fn rule_text(rule: &impl Serialize) -> String {
     serde_json::to_value(rule)
         .ok()
         .and_then(|name| name.as_str().map(str::to_string))
@@ -5551,6 +5551,13 @@ mod tests {
             assert_eq!(ProtocolRule::named(&rule_text(&rule)), Some(rule));
         }
         assert_eq!(ProtocolRule::named("glitch"), None);
+        for (index, feature) in Feature::ALL.into_iter().enumerate() {
+            assert_eq!(Feature::named(&rule_text(&feature)), Some(feature));
+            assert_eq!(feature.index(), index);
+        }
+        for work in [LowSupplyWork::Move, LowSupplyWork::BusCycle] {
+            assert_eq!(LowSupplyWork::named(&rule_text(&work)), Some(work));
+        }
     }
 
     #[test]

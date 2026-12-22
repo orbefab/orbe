@@ -88,8 +88,8 @@ expect warning chip.link_levels @lcd.CS\nexpect warning rating.voltage @lcd\n";
     assert_ne!(run.code, 0, "{}{}", run.stdout, run.stderr);
     for line in [
         "  problem      warning[chip.link_levels] nano.D11 sent an SPI record",
-        "  accepted     chip.link_levels on nano.D11 in the scene, raised by no test. 5 V host\n",
-        "  accepted     chip.link_levels on lcd.CLK in the scene. 5 V host\n",
+        "  accepted     chip.link_levels on nano.D11 in the scene, raised by no test. Reason given: 5 V host\n",
+        "  accepted     chip.link_levels on lcd.CLK in the scene. Seen: nano.D13 sent an SPI record",
     ] {
         assert!(run.stdout.contains(line), "{line}\n{}", run.stdout);
     }
@@ -159,7 +159,7 @@ fn two_panels_on_one_5v_bus_each_warn_and_take_their_own_accept() {
                 run.stdout
             );
             let covers = format!(
-                "  accepted     chip.link_levels on {accepted}.{pin} in the scene. 5 V host\n"
+                "  accepted     chip.link_levels on {accepted}.{pin} in the scene. Seen: nano."
             );
             assert!(run.stdout.contains(&covers), "{covers}\n{}", run.stdout);
         }

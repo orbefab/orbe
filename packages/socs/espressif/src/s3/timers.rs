@@ -208,6 +208,13 @@ impl Systimer {
     }
 
     /// Bit `k` is alarm `k`'s interrupt line.
+    /// Whether ESP-IDF's FreeRTOS tick is on: its interrupt is alarm 0 on the PRO CPU and alarm 1
+    /// on the APP CPU (`components/esp_hw_support/include/esp_private/systimer.h`,
+    /// `SYSTIMER_ALARM_OS_TICK_CORE0`). `esp_timer` takes alarm 2, before the scheduler starts.
+    pub(crate) fn os_ticks(&self) -> bool {
+        self.int_ena & 0b11 != 0
+    }
+
     pub(crate) fn lines(&self) -> u32 {
         self.int_raw & self.int_ena
     }

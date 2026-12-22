@@ -78,7 +78,14 @@ pub struct Bridge {
     /// `CHIP_PU` released and the boot strap on GPIO0 not read yet. The first run after the
     /// release reads it, once the power-on pull-up has landed.
     strap_pending: bool,
+    /// Its program had started before the last `CHIP_PU` reset or supply loss.
+    ran: bool,
 }
+
+/// How long after its reset the chip counts as past its system start-up without a FreeRTOS tick
+/// to say so, as a program with no FreeRTOS runs. A stock Arduino or ESP-IDF program starts its
+/// tick about 9 ms after the reset.
+const START_UP: u64 = 20_000_000_000;
 
 impl Clone for Bridge {
     fn clone(&self) -> Self {
@@ -99,6 +106,7 @@ impl Clone for Bridge {
             power: self.power,
             load: self.load,
             strap_pending: self.strap_pending,
+            ran: self.ran,
         }
     }
 
@@ -122,6 +130,7 @@ impl Clone for Bridge {
             power,
             load,
             strap_pending,
+            ran,
         } = self;
         chip.copy_from(&source.chip);
         gpios.clone_from(&source.gpios);
@@ -141,6 +150,7 @@ impl Clone for Bridge {
         *power = source.power;
         *load = source.load;
         *strap_pending = source.strap_pending;
+        *ran = source.ran;
     }
 }
 
@@ -250,6 +260,7 @@ impl Bridge {
             power: Power::Init,
             load: 0,
             strap_pending: false,
+            ran: false,
         };
         bridge.refresh();
         bridge.redraw();
@@ -745,6 +756,18 @@ impl Mcu for Bridge {
         self.load
     }
 
+    /// Once FreeRTOS runs its tick, which starts just before `setup()` or `app_main`.
+    fn started(&self) -> bool {
+        let up = match self.power {
+            Power::On { origin } => self
+                .served
+                .is_some_and(|at| at.as_ps().saturating_sub(origin.as_ps()) >= START_UP),
+            Power::Init => false,
+            _ => return self.ran,
+        };
+        self.ran || up || self.chip.os_ticks()
+    }
+
     /// Its ADC pads' voltages, in `sampled` order, and the scene's ambient temperature.
     fn sample(&mut self, _at: Time, volts: &[f64], world: &Readings) {
         let sampled = &self.sampled;
@@ -827,6 +850,7 @@ impl Mcu for Bridge {
                 self.chip.input(self.to_tick(at), changed);
             }
             (Power::On { origin }, false, _) => {
+                self.ran = self.started();
                 self.power = Power::Lost {
                     origin,
                     lost_at: at,
@@ -836,6 +860,7 @@ impl Mcu for Bridge {
                     .then_some((Time::from_ps(at.as_ps() + 1), Held::PowerDown));
             }
             (Power::On { origin }, true, false) => {
+                self.ran = self.started();
                 self.archive_before_reset(at);
                 self.chip.reset_chip_pu();
                 self.power = Power::ResetHeld {

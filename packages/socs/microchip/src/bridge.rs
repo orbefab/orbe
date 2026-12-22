@@ -437,6 +437,10 @@ impl Mcu for Bridge {
         u8::from(self.timeline.held())
     }
 
+    fn started(&self) -> bool {
+        self.cpu().started()
+    }
+
     fn held_shares(&self, from: Time, to: Time) -> [f64; 2] {
         let [spi, bang] = [self.timeline.shares(), self.timeline.bang_shares()]
             .map(|(level, changes)| self.mean_share(level, changes, from, to));

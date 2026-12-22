@@ -38,7 +38,7 @@ fn an_until_met_by_an_edge_ends_1ps_past_it_where_reads_show_it() {
     let json = replies_in(&dir);
     let step = &json[1];
     assert_eq!(step["ok"], true, "{step}");
-    let edge = change(step, "edge", "@nano.D13");
+    let edge = change(step, "edge", "nano.D13");
     assert_eq!(edge["level"], "high");
     assert_eq!(met_at(step), ps(&edge["at_ms"]));
     assert_eq!(met_at(step), 76_093_500_000);
@@ -49,9 +49,8 @@ fn an_until_met_by_an_edge_ends_1ps_past_it_where_reads_show_it() {
     let run = orbe(dir.path(), &["test", "-v"]);
     assert_eq!(run.code, 0, "{}", run.stdout);
     assert!(
-        run.stdout.contains(
-            "  t=76.093500001ms (from 0s), @nano.D13 high at 76.0935ms (reads show it from 76.093500001ms)\n"
-        ),
+        run.stdout
+            .contains("  t=76.1ms (from 0s), @nano.D13 high at 76.1ms\n"),
         "{}",
         run.stdout
     );
@@ -69,7 +68,7 @@ fn an_until_met_by_an_edge_at_its_start_moves_past_it() {
     assert_eq!(met_at(until), 76_093_500_000);
     assert_eq!(ps(&until["t_ms"]), 76_093_500_001u64, "{until}");
     assert!(
-        edges(until, "@nano.D13").is_empty(),
+        edges(until, "nano.D13").is_empty(),
         "the step before listed it: {until}"
     );
     assert_eq!(json[4]["data"]["value"]["level"], "high", "{}", json[4]);
@@ -91,7 +90,7 @@ fn a_press_then_an_until_on_its_pin_agrees_with_expect() {
 #[test]
 fn a_pin_condition_meets_at_the_edge_on_its_net_whatever_the_part_order_or_label() {
     let first = replies(PRESS_THEN_D13);
-    let edge_at = ps(&change(&first[3], "edge", "@nano.D13")["at_ms"]);
+    let edge_at = ps(&change(&first[3], "edge", "nano.D13")["at_ms"]);
     assert_eq!(met_at(&first[3]), edge_at);
 
     let dir = project(PRESS_THEN_D13);
@@ -109,11 +108,11 @@ fn a_pin_condition_meets_at_the_edge_on_its_net_whatever_the_part_order_or_label
     assert_eq!(reordered[0]["data"]["parts"][5], "nano");
     assert_eq!(met_at(&reordered[3]), edge_at, "{}", reordered[3]);
     assert_eq!(
-        ps(&change(&reordered[3], "edge", "@nano.D13")["at_ms"]),
+        ps(&change(&reordered[3], "edge", "nano.D13")["at_ms"]),
         edge_at,
         "an edge keeps its chip pin's name"
     );
-    change(&reordered[3], "edge", "@nano.D2");
+    change(&reordered[3], "edge", "nano.D2");
 
     let other_label =
         replies("open\nstep 100ms\npress @btn1\nstep --until @r1.a high --timeout 50ms\n");
@@ -133,7 +132,7 @@ fn two_chip_pins_on_one_net_keep_their_own_names() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|c| (ps(&c["at_ms"]), c["ref"].as_str().unwrap()))
+        .map(|c| (ps(&c["at_ms"]), c["refs"][0].as_str().unwrap()))
         .collect();
     let mut unique = edges.clone();
     unique.dedup();
@@ -184,7 +183,7 @@ fn a_failed_step_shows_the_changes_it_saw() {
     let run = orbe(dir.path(), &["test", "--json"]);
     let entry = &run.json()["data"]["tests"][0];
     assert_eq!(
-        entry["data"]["edge_counts"][0]["ref"], "@nano.D2",
+        entry["data"]["edge_counts"][0]["refs"][0], "nano.D2",
         "{entry}"
     );
 }
@@ -193,7 +192,7 @@ fn a_failed_step_shows_the_changes_it_saw() {
 fn an_led_change_is_labeled_as_sampled_at_the_slice_end() {
     let json = replies("open\nstep 76ms\npress @btn1\nstep 5ms\n");
     // The session is older than 20 ms, so the average over the last 20 ms passes `dim` first.
-    let led = change(&json[3], "led", "@led1");
+    let led = change(&json[3], "led", "led1");
     assert_eq!(led["state"], "dim", "{led}");
     assert_eq!(ps(&led["by_ms"]), 79_000_000_000u64, "{led}");
     assert!(led["at_ms"].is_null(), "{led}");
@@ -324,8 +323,8 @@ fn serial_is_decoded_as_utf8() {
     );
 }
 
-/// A printed amount is rounded to 4 significant digits, so a condition on it reads back,
-/// and its failure prints the same amount.
+/// A printed amount is rounded to three digits, and a condition compares the full number. So a
+/// check on the amount passes, or its failure prints the digits that tell the two apart.
 #[test]
 fn every_number_a_reply_prints_reads_back_in_a_condition() {
     let dir = project("open\nget @led1.i\n");
@@ -342,9 +341,10 @@ fn every_number_a_reply_prints_reads_back_in_a_condition() {
         let run = orbe(dir.path(), &["test"]);
         assert!(
             run.code == 0
-                || run
-                    .stdout
-                    .contains(&format!("actual:   led1.i = {printed}\n")),
+                || (run.stdout.contains("actual:   led1.i = ")
+                    && !run
+                        .stdout
+                        .contains(&format!("actual:   led1.i = {printed}\n"))),
             "{}",
             run.stdout
         );
@@ -389,7 +389,7 @@ fn edges(reply: &Value, reference: &str) -> Vec<(u64, String)> {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|c| c["ref"] == reference)
+        .filter(|c| c["refs"][0] == reference)
         .map(|c| (ps(&c["at_ms"]), c["level"].as_str().unwrap().to_string()))
         .collect()
 }
@@ -424,7 +424,7 @@ fn an_until_whose_edge_ends_its_timeout_says_reads_show_it_after() {
     assert_eq!(met_at(until), 76_093_500_000);
     assert_eq!(ps(&until["t_ms"]), 76_093_500_000u64);
     assert_eq!(
-        edges(until, "@nano.D13"),
+        edges(until, "nano.D13"),
         [(76_093_500_000, "high".to_string())]
     );
     assert_eq!(
@@ -432,7 +432,7 @@ fn an_until_whose_edge_ends_its_timeout_says_reads_show_it_after() {
         "a read at now shows the circuit just before the edge"
     );
     assert!(
-        edges(&json[3], "@nano.D13").is_empty(),
+        edges(&json[3], "nano.D13").is_empty(),
         "the next step does not list it again: {}",
         json[3]
     );
@@ -441,7 +441,7 @@ fn an_until_whose_edge_ends_its_timeout_says_reads_show_it_after() {
     let run = orbe(dir.path(), &["test", "-v"]);
     assert!(
         run.stdout.contains(
-            "  t=76.0935ms (from 0s), @nano.D13 high at 76.0935ms (reads show it after 76.0935ms)\n    edges  nano.D13 1 (now high); `--edges` lists them\n"
+            "  t=76.1ms (from 0s), @nano.D13 high at 76.1ms (reads show it after that)\n    edges  nano.D13 1 (now high); `--edges` lists them\n"
         ),
         "{}",
         run.stdout
@@ -484,7 +484,7 @@ fn a_serial_time_is_one_an_expect_of_the_text_passes_at() {
     let run = orbe(dir.path(), &["test", "-v"]);
     assert!(
         run.stdout.contains(
-            "  t=67.3245ms (from 66.3245ms), serial contains \"é\" by 67.3245ms (last byte sent from 66.272875ms)\n"
+            "  t=67.3ms (from 66.3ms), serial contains \"é\" by 67.3ms (last byte sent from 66.3ms)\n"
         ),
         "{}",
         run.stdout
@@ -507,7 +507,7 @@ fn a_serial_time_is_one_an_expect_of_the_text_passes_at() {
     let run = orbe(dir.path(), &["test", "-v"]);
     assert!(
         run.stdout
-            .contains("\n    by 66.3745ms serial \"é\" (last byte sent from 66.272875ms)"),
+            .contains("\n    by 66.4ms serial \"é\" (last byte sent from 66.3ms)"),
         "{}",
         run.stdout
     );

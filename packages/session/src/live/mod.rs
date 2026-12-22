@@ -30,7 +30,7 @@ use orbe_scene::{Files, MapAccept, MapParam, RefMap, View};
 
 use crate::command::{Command, ParamSet, Step, Touch, WorldSet};
 use crate::condition::Unit;
-use crate::duration::Duration;
+use crate::duration::{Duration, ms_text};
 use crate::reply::{
     Code, Colors, Data, Diagnostic, Error, Finding, Got, LcdText, Level, PartState, Reading, Reply,
     Screen, Snapshot, State, Stepped,
@@ -144,6 +144,8 @@ struct Open {
     files: Files,
     /// What the network did, as lines, and each board's link.
     network: network::Log,
+    /// Each pin of a board that nothing outside or on the board is wired to.
+    unwired: Vec<Unwired>,
     /// How the network's lines name each board and the access point.
     network_names: network::Names,
     /// Each screen channel's last glass, by what it was drawn from, so a sample draws a glass
@@ -152,6 +154,16 @@ struct Open {
     /// The warnings the reader gave before the run that a test judges, such as
     /// `scene.shorted`, from [`read_warnings`].
     judged: Vec<Diagnostic>,
+}
+
+/// A pin of a board that reaches its chip and nothing else.
+struct Unwired {
+    /// Its scene name, such as `nano.D8`.
+    name: String,
+    /// The chip signal that reads it, by its index in the engine's signals.
+    signal: usize,
+    /// The sketch drove it high or low at the end of some slice.
+    driven: bool,
 }
 
 /// Each touch controller's finger, by engine part.
@@ -305,9 +317,8 @@ impl Live {
     }
 
     /// What the open scene showed so far, for the build verdict, with each warning an
-    /// `expect warning` line asked for marked `expected`. `expected` holds each such line's
-    /// code and name. `None` when no scene is open.
-    pub fn seen(&self, expected: &[(String, String)]) -> Option<crate::verdict::Seen> {
+    /// `expect warning` line asked for marked `expected`. `None` when no scene is open.
+    pub fn seen(&self, expected: &[crate::verdict::Asked]) -> Option<crate::verdict::Seen> {
         let open = self.open.as_ref()?;
         let found = match read_probe(&open.engine, &open.refs) {
             Ok(probe) => open.findings(&probe),
@@ -322,10 +333,11 @@ impl Live {
             .into_iter()
             .filter(|d| !d.notice())
             .map(|mut d| {
-                if expected
-                    .iter()
-                    .any(|(code, name)| d.code == *code && bound::on_name(&d, name))
-                {
+                if expected.iter().any(|asked| {
+                    d.code == asked.code
+                        && d.rule() == asked.rule.as_deref()
+                        && bound::on_name(&d, &asked.name)
+                }) {
                     d.json["expected"] = true.into();
                 }
                 d
@@ -340,6 +352,7 @@ impl Live {
                 .iter()
                 .map(|accept| crate::verdict::Accept {
                     warning: accept.warning.clone(),
+                    rule: accept.rule.clone(),
                     name: accept.name.clone(),
                     why: accept.why.clone(),
                     part: accept.part.clone(),
@@ -359,6 +372,13 @@ impl Live {
                 .filter(|n| !n.bang || open.engine.sent_bang_records())
                 .map(|n| n.message.clone())
                 .collect(),
+            ran_ps: open.engine.now().as_ps(),
+            not_started: open.not_started(),
+            leds: (0..open.light.lamps().len())
+                .map(|index| open.light.life(index))
+                .filter(|led| !led.name.contains('.'))
+                .collect(),
+            unwired: open.driven_unwired(),
         })
     }
 
@@ -528,7 +548,7 @@ fn shorter_stop(json: &str, stop: Duration, variable: &str) -> Result<u64, Error
             format!("{variable}={stop} is longer than the 2-hour stop"),
             format!(
                 "set {variable} to at most {}, or unset it",
-                t(orbe_scene::STOP_PS)
+                ms_text(orbe_scene::STOP_PS)
             ),
         );
     }
@@ -536,9 +556,9 @@ fn shorter_stop(json: &str, stop: Duration, variable: &str) -> Result<u64, Error
         return refuse(
             format!(
                 "{variable}={stop} is shorter than {}, the shortest stop the engine runs for this scene",
-                t(least)
+                ms_text(least)
             ),
-            format!("set {variable} to at least {}, or unset it", t(least)),
+            format!("set {variable} to at least {}, or unset it", ms_text(least)),
         );
     }
     Ok(stop.as_ps())
@@ -685,7 +705,7 @@ fn level(level: EngineLevel) -> Level {
 
 /// A time in ms or s, as replies give it.
 fn t(ps: u64) -> String {
-    crate::duration::ms_text(ps)
+    crate::duration::shown(ps)
 }
 
 fn rejected(rejected: Rejected, target: &str) -> Error {
@@ -803,6 +823,7 @@ impl Open {
             }
         }
         let (signals, signal_pins) = signals(&engine, &refs);
+        let unwired = unwired(&engine, &refs, &view, &signal_pins);
         let pin_names = pin_names(&refs);
         let edges = engine.edge_cursor();
         let contacts = frame::contacts(json);
@@ -844,6 +865,7 @@ impl Open {
             tone,
             files,
             network,
+            unwired,
             network_names,
             glass: frame::Drawn::default(),
             judged: Vec::new(),
@@ -996,6 +1018,27 @@ impl Open {
             .collect()
     }
 
+    /// Each board of the scene whose sketch has not started.
+    fn not_started(&self) -> Vec<String> {
+        let mut boards = Vec::new();
+        for chip in self.engine.never_started() {
+            let name = scene_name(&self.pin_names, &chip);
+            let top = name.split('.').next().unwrap_or(&name).to_string();
+            if !boards.contains(&top) {
+                boards.push(top);
+            }
+        }
+        boards
+    }
+
+    /// Each scene pin of a board that its sketch drove and that nothing is wired to.
+    fn driven_unwired(&self) -> Vec<String> {
+        (self.unwired.iter())
+            .filter(|pin| pin.driven)
+            .map(|pin| pin.name.clone())
+            .collect()
+    }
+
     /// The engine's diagnostics, the fault, and each rating through the probe. A rating the
     /// engine found on an accepted step is the probe's copy, so the time it is still over runs
     /// to now, not to the last accepted step. A rating over now is the probe's too.
@@ -1067,9 +1110,18 @@ impl Open {
         use orbe_engine::name::Ref;
         use orbe_engine::near::Limit;
         let names = &self.pin_names;
+        // An LED that only ever saw reverse voltage says so as a fact, so its reading is no
+        // margin to keep.
+        let backwards = |near: &orbe_engine::near::Near| {
+            let Ref::Quantity(..) = &near.subject else {
+                return false;
+            };
+            near.limit == Limit::VoltageLow && self.light.backwards(&near.subject)
+        };
         self.engine
             .near()
             .iter()
+            .filter(|near| !backwards(near))
             .map(|near| {
                 let part = match &near.subject {
                     Ref::Pin(part, _)
@@ -1165,10 +1217,7 @@ impl Open {
     fn unlisted_near(&mut self) -> Vec<crate::reply::NearRead> {
         let near = self.near();
         near.into_iter()
-            .filter(|n| {
-                self.listed_near
-                    .insert((n.code().to_string(), n.at().to_string()))
-            })
+            .filter(|n| self.listed_near.insert((n.code().to_string(), n.at())))
             .collect()
     }
 
@@ -1200,6 +1249,7 @@ impl Open {
         let network = d.code().starts_with("network.") && d.refs().is_empty();
         self.refs.accepts.iter().find(|accept| {
             accept.warning == d.code()
+                && accept.rule.as_deref() == d.rule()
                 && (network || subjects.iter().any(|r| accept.refs.contains(r)))
                 && accept.up_to.as_ref().is_none_or(|(most, _)| {
                     d.bounded().is_some_and(|reading| reading.abs() <= *most)
@@ -2313,8 +2363,6 @@ impl Open {
     }
 }
 
-/// An engine ref by its scene name: a pin as [`pin_names`] names it, or as its scene part's
-/// path and the pin, a net by its scene name, and a quantity after its part's path.
 /// Who accepted a warning and why, as a diagnostic's `accepted` holds it.
 fn accepted_by(accept: &MapAccept) -> serde_json::Value {
     let mut by = serde_json::json!({
@@ -2322,6 +2370,9 @@ fn accepted_by(accept: &MapAccept) -> serde_json::Value {
         "name": accept.name,
         "why": accept.why,
     });
+    if let Some(rule) = &accept.rule {
+        by["rule"] = rule.clone().into();
+    }
     if let Some(part) = &accept.part {
         by["part"] = part.clone().into();
     }
@@ -2436,6 +2487,8 @@ impl NotChecked {
     }
 }
 
+/// An engine ref by its scene name: a pin as [`pin_names`] names it, or as its scene part's
+/// path and the pin, a net by its scene name, and a quantity after its part's path.
 fn scene_name(names: &BTreeMap<String, String>, r: &EngineRef) -> String {
     if let Some(scene) = names.get(&r.to_string()) {
         return scene.clone();
@@ -2566,6 +2619,59 @@ fn signals(engine: &Session, refs: &RefMap) -> (BTreeMap<String, usize>, Vec<Str
         });
     }
     (by_net, names)
+}
+
+/// Each scene pin of a board whose net holds one engine pin, its chip's own, and no other scene
+/// part's pin, a breadboard's hole aside.
+fn unwired(engine: &Session, refs: &RefMap, view: &View, signal_pins: &[String]) -> Vec<Unwired> {
+    let mut on_net: BTreeMap<&str, usize> = BTreeMap::new();
+    for net in (refs.parts.values())
+        .flat_map(|part| &part.engine)
+        .flat_map(|engine| engine.pins.values())
+    {
+        *on_net.entry(net).or_default() += 1;
+    }
+    let holed = |top: &str| {
+        (view.parts.get(&refs.parts[top].ty)).is_some_and(|data| !data.strips.is_empty())
+    };
+    let mut found = Vec::new();
+    for (signal, name) in signal_pins.iter().enumerate() {
+        let Some((top, pin)) = name.split_once('.') else {
+            continue;
+        };
+        let Some(Some(net)) = refs.parts.get(top).and_then(|part| part.pins.get(pin)) else {
+            continue;
+        };
+        let reached = refs.top.iter().any(|other| {
+            other != top
+                && !holed(other)
+                && refs.parts[other].pins.values().flatten().any(|n| n == net)
+        });
+        // A part on the board that is not simulated counts too, such as the resistor from the
+        // TX pin to the USB serial chip.
+        let left_out = refs.parts.values().any(|p| p.left_out_on.contains(net));
+        // A simulated part of the board's own counts, though its model may not use the pin.
+        let on_board = refs.parts.iter().any(|(path, part)| {
+            path.starts_with(&format!("{top}."))
+                && !part.engine.is_empty()
+                && !board(refs, path)
+                && part.pins.values().flatten().any(|n| n == net)
+        });
+        if on_net.get(net.as_str()) == Some(&1)
+            && !reached
+            && !on_board
+            && !left_out
+            && board(refs, top)
+            && engine.drives(signal).is_some()
+        {
+            found.push(Unwired {
+                name: name.clone(),
+                signal,
+                driven: false,
+            });
+        }
+    }
+    found
 }
 
 #[cfg(test)]
@@ -2849,7 +2955,7 @@ mod tests {
             held.text(),
             "\
 t=50ms (from 50ms), @led1 off at 50ms
-  brightness led1 off 307.5 nA over 20ms"
+  brightness led1 off 308 nA over 20ms"
         );
 
         let unmet = step(&mut live, "--until @led1 lit");

@@ -5,12 +5,16 @@ use std::fmt::Write;
 use std::io;
 use std::path::Path;
 
+use orbe_engine::diagnostic::Group;
 use orbe_engine::display::widen;
 use orbe_engine::name::Ref as EngineRef;
 
 use super::{Open, Outcome, engine_name, fail, failed, quantity, read_probe, t, unit_of};
 use crate::condition::{Condition, Op, Rgb, State as Want, Unit};
-use crate::reply::{Check, Code, Data, Diagnostic, Error, Level, Light, Reading, current, number};
+use crate::reply::{
+    Check, Code, Data, Diagnostic, Error, Level, Light, Reading, current, current_beside,
+    number_beside,
+};
 use crate::target::{Target, lcd_engine, one_engine, rgb_reading, screen_reading, text_reading};
 
 /// What a condition reads, resolved against the open scene.
@@ -126,9 +130,11 @@ pub(super) enum Bound {
     },
     SerialContains(String),
     SerialLacks(String),
-    /// `warning <code> @<name>`: a warning with that code on `name` or on a part inside it.
+    /// `warning <code> @<name>`: a warning with that code, about that rule when the code has
+    /// rules, on `name` or on a part inside it.
     Warning {
         code: String,
+        rule: Option<String>,
         name: String,
     },
     NoDiagnostics,
@@ -214,7 +220,7 @@ impl Open {
                     contains: *contains,
                 }
             }
-            Condition::Warning(code, r) => {
+            Condition::Warning { code, rule, on: r } => {
                 if !self.refs.parts.contains_key(r.top()) {
                     return Err(Error::new(
                         Code::UnknownRef,
@@ -222,8 +228,12 @@ impl Open {
                         "name a pin, a part or a quantity of the scene, such as `warning rating.voltage @lcd.VCC`",
                     ));
                 }
+                if rule.is_none() {
+                    self.needs_rule(code, r)?;
+                }
                 Bound::Warning {
                     code: code.clone(),
+                    rule: rule.clone(),
                     name: r.path(),
                 }
             }
@@ -695,7 +705,7 @@ impl Open {
                     op.holds(glow.amperes, *value),
                     format!(
                         "{label} = {} over {}",
-                        current(glow.amperes),
+                        current_beside(glow.amperes, *value),
                         t(glow.over_ps)
                     ),
                 )
@@ -709,7 +719,7 @@ impl Open {
                 let seen = self.matrix_brightness(path);
                 (
                     op.holds(seen, *value),
-                    format!("{label} = {}", current(seen)),
+                    format!("{label} = {}", current_beside(seen, *value)),
                 )
             }
             Bound::Hertz {
@@ -719,7 +729,10 @@ impl Open {
                 value,
             } => {
                 let hz = self.tone.hz(*index, self.engine.now().as_ps());
-                (op.holds(hz, *value), format!("{label} = {} Hz", number(hz)))
+                (
+                    op.holds(hz, *value),
+                    format!("{label} = {} Hz", number_beside(hz, *value)),
+                )
             }
             Bound::Contact {
                 label,
@@ -750,8 +763,8 @@ impl Open {
                     format!(
                         "{label} = {}",
                         match unit {
-                            Unit::Ampere => current(seen),
-                            _ => format!("{} {}", number(seen), unit.as_str()),
+                            Unit::Ampere => current_beside(seen, *value),
+                            _ => format!("{} {}", number_beside(seen, *value), unit.as_str()),
                         }
                     ),
                 )
@@ -765,7 +778,7 @@ impl Open {
                 let seen = self.angle_of(engine);
                 (
                     op.holds(seen, *value),
-                    format!("{label} = {} deg", number(seen)),
+                    format!("{label} = {} deg", number_beside(seen, *value)),
                 )
             }
             Bound::Color {
@@ -1009,19 +1022,22 @@ impl Open {
                 ),
                 None => (false, format!("nothing published on {topic:?} yet")),
             },
-            Bound::Warning { code, name } => {
+            Bound::Warning { code, rule, name } => {
                 let found: Vec<Diagnostic> = self
                     .diagnostics(&read_probe(&self.engine, &self.refs)?)
                     .into_iter()
                     .filter(|d| d.code == *code && !d.notice())
+                    .filter(|d| rule.as_deref().is_none_or(|rule| d.rule() == Some(rule)))
                     .collect();
                 let on: Vec<&Diagnostic> = found.iter().filter(|d| on_name(d, name)).collect();
                 let matched = !on.is_empty();
                 let actual = if matched {
                     on.iter().map(|d| d.text()).collect::<Vec<_>>().join("; ")
                 } else if found.is_empty() {
+                    let of = rule.as_ref().map(|rule| format!(" rule {rule}"));
                     format!(
-                        "no {code} warning; a chip warning can show up to {} late",
+                        "no {code}{} warning; a chip warning can show up to {} late",
+                        of.unwrap_or_default(),
                         t(self.max_step_ps)
                     )
                 } else {
@@ -1034,25 +1050,62 @@ impl Open {
                 (matched, actual)
             }
             Bound::NoDiagnostics => {
-                let found: Vec<String> = self
+                // An orbe limit says nothing of the build, so it fails no test. The verdict
+                // lists it as not fully checked.
+                let (limits, found): (Vec<Diagnostic>, Vec<Diagnostic>) = self
                     .diagnostics(&read_probe(&self.engine, &self.refs)?)
                     .into_iter()
                     .filter(|d| d.runtime() && d.accepted().is_none())
-                    .map(|d| d.text())
-                    .collect();
-                (
-                    found.is_empty(),
-                    if found.is_empty() {
-                        format!(
-                            "no diagnostics; a chip warning can show up to {} late",
-                            t(self.max_step_ps)
-                        )
-                    } else {
-                        found.join("; ")
-                    },
-                )
+                    .partition(|d| d.group() == Some(Group::OrbeLimit));
+                let text = |found: &[Diagnostic]| {
+                    (found.iter().map(Diagnostic::text).collect::<Vec<_>>()).join("; ")
+                };
+                let late = t(self.max_step_ps);
+                let actual = if !found.is_empty() {
+                    text(&found)
+                } else if limits.is_empty() {
+                    format!("no diagnostics; a chip warning can show up to {late} late")
+                } else {
+                    format!("only what orbe did not check: {}", text(&limits))
+                };
+                (found.is_empty(), actual)
             }
         })
+    }
+
+    /// Refuses an `expect warning` that names no rule when `code` checks several, with the line
+    /// to write for each rule that fired on `r`, or the rules `code` has when none did.
+    fn needs_rule(&self, code: &str, r: &crate::target::Ref) -> Result<(), Error> {
+        let rules = orbe_engine::diagnostic::rules(code);
+        if rules.is_empty() {
+            return Ok(());
+        }
+        let name = r.path();
+        let mut fired: Vec<String> = Vec::new();
+        for d in self.diagnostics(&read_probe(&self.engine, &self.refs)?) {
+            if d.code == code
+                && !d.notice()
+                && on_name(&d, &name)
+                && let Some(rule) = d.rule()
+            {
+                let line = format!("`expect warning {code} {rule} {r}`");
+                if !fired.contains(&line) {
+                    fired.push(line);
+                }
+            }
+        }
+        Err(Error::new(
+            Code::Usage,
+            format!("`{code}` checks several rules, and this line names none"),
+            if fired.is_empty() {
+                format!(
+                    "none fired on {r} so far; write `expect warning {code} <rule> {r}`, with one of {}",
+                    rules.join(", ")
+                )
+            } else {
+                format!("write {}", fired.join(" and "))
+            },
+        ))
     }
 
     /// The label and the engine name of the board's chip `@board.wifi` or `@board.wifi.ip`
@@ -1101,7 +1154,7 @@ impl Open {
         };
         // A failed check names what the run simplified on its reading. A passing one needs no
         // note.
-        let notes = match condition {
+        let mut notes = match condition {
             _ if passed => Vec::new(),
             Condition::State(r, _)
             | Condition::Compare(r, ..)
@@ -1111,6 +1164,9 @@ impl Open {
                 .unwrap_or_default(),
             _ => Vec::new(),
         };
+        if !passed {
+            notes.extend(self.light_facts(&bound));
+        }
         let check = Check {
             passed,
             expected: condition.to_string(),

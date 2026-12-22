@@ -460,7 +460,9 @@ impl Default for Inputs {
 /// world. The host fills it before every call and reads it after.
 ///
 /// [`world`](Cx::world) reads a quantity the device declares. [`broke`](Cx::broke) names a rule
-/// and the time. The first call wins. [`show`](Cx::show) says what an LED chain shows changed.
+/// of the device's protocol and the time, [`unmodeled`](Cx::unmodeled) a feature the model does
+/// not run, and [`supply_low`](Cx::supply_low) work done under the part's minimum supply. The
+/// first call of each wins. [`show`](Cx::show) says what an LED chain shows changed.
 /// [`drew`](Cx::drew) is a pixel write a screen closed. [`pulses`](Cx::pulses) queues a train
 /// on an open-drain line. [`replayed`](Cx::replayed) says the call replays a record, and
 /// [`pass`](Cx::pass) hands a replayed edge on to the device's output.
@@ -469,6 +471,8 @@ pub struct Cx {
     world: Readings,
     inputs: Inputs,
     broken: Option<(&'static str, Time)>,
+    unmodeled: Option<(&'static str, Time)>,
+    supply_low: Option<(&'static str, Time)>,
     shown: bool,
     drawn: Option<Drawn>,
     queued: Option<(Time, Pulses)>,
@@ -537,6 +541,24 @@ impl Cx {
         }
     }
 
+    /// The firmware used `feature` at `at`, which the part has and the model does not run. A
+    /// later call in this same `Cx` changes nothing. The host knows each feature by name and
+    /// stops on one it does not know.
+    pub fn unmodeled(&mut self, feature: &'static str, at: Time) {
+        if self.unmodeled.is_none() {
+            self.unmodeled = Some((feature, at));
+        }
+    }
+
+    /// The part did `work` at `at` on a supply under its minimum operating voltage. A later call
+    /// in this same `Cx` changes nothing. The host knows each kind of work by name and stops on
+    /// one it does not know.
+    pub fn supply_low(&mut self, work: &'static str, at: Time) {
+        if self.supply_low.is_none() {
+            self.supply_low = Some((work, at));
+        }
+    }
+
     /// What the device shows changed during this call. The host reads [`Device::view`] after
     /// it, at the call's time. A device that shows nothing never calls this.
     pub fn show(&mut self) {
@@ -577,6 +599,16 @@ impl Cx {
     /// The first rule named in this call, and its time.
     pub fn broken(&self) -> Option<(&'static str, Time)> {
         self.broken
+    }
+
+    /// The first feature the model does not run named in this call, and its time.
+    pub fn first_unmodeled(&self) -> Option<(&'static str, Time)> {
+        self.unmodeled
+    }
+
+    /// The first work under the minimum supply named in this call, and its time.
+    pub fn first_supply_low(&self) -> Option<(&'static str, Time)> {
+        self.supply_low
     }
 
     /// Whether this call ran [`show`](Self::show).
@@ -677,6 +709,12 @@ mod tests {
         assert!(!cx.shown());
         cx.broke("bit", Time::from_ps(3));
         cx.broke("other", Time::from_ps(4));
+        assert_eq!(cx.broken(), Some(("bit", Time::from_ps(3))));
+        cx.unmodeled("fifo", Time::from_ps(5));
+        cx.unmodeled("dmp", Time::from_ps(6));
+        assert_eq!(cx.first_unmodeled(), Some(("fifo", Time::from_ps(5))));
+        cx.supply_low("move", Time::from_ps(7));
+        assert_eq!(cx.first_supply_low(), Some(("move", Time::from_ps(7))));
         assert_eq!(cx.broken(), Some(("bit", Time::from_ps(3))));
         cx.show();
         assert!(cx.shown());

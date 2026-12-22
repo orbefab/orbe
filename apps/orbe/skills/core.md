@@ -105,7 +105,7 @@ t=104ms (from 100ms), @led1 lit by 104ms
 $ orbe test
 PASS tests/button.test (scene.jsonc)
 1 passed, 0 failed
-Build scene.jsonc: clean
+Build scene.jsonc: clean, 154ms simulated
 ...
 $ orbe close
 closed at t=104ms; this session saw no warnings

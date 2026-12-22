@@ -489,7 +489,7 @@ fn assert_play_then_step(reply: &Reply) {
     let edge = |level: &str| {
         edges
             .iter()
-            .find(|e| e["ref"] == "@nano.D2" && e["level"] == level)
+            .find(|e| e["refs"][0] == "nano.D2" && e["level"] == level)
             .unwrap_or_else(|| panic!("D2 {level} missing: {edges:?}"))["at_ms"]
             .as_f64()
             .unwrap()
@@ -497,18 +497,21 @@ fn assert_play_then_step(reply: &Reply) {
     let changes = body["data"]["changes"].as_array().unwrap();
     let lit = changes
         .iter()
-        .find(|c| c["kind"] == "led" && c["ref"] == "@led1" && c["state"] == "lit")
+        .find(|c| c["kind"] == "led" && c["refs"][0] == "led1" && c["state"] == "lit")
         .unwrap_or_else(|| panic!("led1 lit missing: {changes:?}"))["by_ms"]
         .as_f64()
         .unwrap();
     let (high, low) = (edge("high"), edge("low"));
     assert!(high < lit && lit < low, "{high} {lit} {low}");
-    // A change's brightness is rounded to 4 significant digits, as `get` gives it.
-    for change in changes.iter().filter(|c| c["kind"] == "led") {
-        let brightness = change["brightness"].as_f64().unwrap();
-        let rounded: f64 = format!("{brightness:.3e}").parse().unwrap();
-        assert_eq!(brightness, rounded, "{change}");
-    }
+    // JSON gives a change's brightness in full. Only text rounds it.
+    assert!(
+        changes.iter().filter(|c| c["kind"] == "led").any(|change| {
+            let brightness = change["brightness"].as_f64().unwrap();
+            let rounded: f64 = format!("{brightness:.2e}").parse().unwrap();
+            brightness != rounded
+        }),
+        "{changes:?}"
+    );
 }
 
 #[test]
