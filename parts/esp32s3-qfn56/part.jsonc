@@ -102,7 +102,7 @@
     }
   },
   "not_simulated": [
-    { "what": "Bluetooth, I2S, CAN and touch pins", "why": "The real chip has all four, and a sketch that uses one stops the run with chip.unsupported_setting, which names it." },
+    { "what": "Bluetooth, I2S, CAN, touch pins and deep sleep", "why": "The real chip has all five, and a sketch that uses one stops the run with chip.unsupported_setting, which names it." },
     { "what": "clamp diodes", "why": "A real GPIO's protection diodes conduct when it is pulled past VCC or GND, and the simulated pin draws no clamp current." },
     { "what": "LNA_IN", "pins": ["LNA_IN"], "why": "The real chip's radio works through this pin, and the simulated radio reaches the netlist's network without it, so this pin does nothing." },
     { "what": "download boot", "pins": ["GPIO0", "CHIP_PU"], "why": "GPIO0 low as CHIP_PU releases starts the real chip's ROM download boot, and the simulation stops with chip.unsupported_setting." },
