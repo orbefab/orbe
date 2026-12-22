@@ -5,8 +5,6 @@
 #include <esp_sleep.h>
 #include <esp_system.h>
 #include <hal/wdt_hal.h>
-#include <soc/rtc_io_reg.h>
-#include <soc/sens_reg.h>
 
 const esp_partition_t *spiffs() {
   return esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, NULL);
@@ -55,7 +53,6 @@ void loop() {
     case 'z': esp_sleep_enable_timer_wakeup(100000); esp_deep_sleep_start(); break;
     case 'Z': esp_deep_sleep_start(); break;
     case 'l': esp_sleep_enable_timer_wakeup(100000); esp_light_sleep_start(); break;
-    case 'h': REG_SET_BIT(SENS_SAR_TOUCH_CTRL1_REG, SENS_XPD_HALL_FORCE); break;
     case 't': Serial.println(touchRead(32)); break;
     case 'T': Serial.println(touchRead(33)); break;
     default: delay(1); return;

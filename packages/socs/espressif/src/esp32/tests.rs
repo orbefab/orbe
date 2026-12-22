@@ -1,6 +1,7 @@
-use orbe_xtensa::{Cycle, Width};
+use orbe_xtensa::{Bus, Cycle, Width};
 
 use super::rom::Rom;
+use super::soc::{CoreBus, Step};
 use super::*;
 
 /// Both CPUs start here. The PRO CPU starts the APP CPU, waits for its word at `0x3ffb_0000`,
@@ -187,4 +188,28 @@ fn no_watchdog_is_due_as_the_chip_leaves_a_reset() {
             }
         }
     }
+}
+
+#[test]
+fn the_setup_of_the_psram_is_named() {
+    let mut chip = chip(HANG);
+    let mut store = |value| {
+        let step = Step {
+            core: CoreId::Pro,
+            start: Cycle(0),
+            other_sleeps: false,
+            watched: None,
+        };
+        // `SPI_EXT3_REG` of SPI0, where the ROM stores 3 and IDF's PSRAM driver 1.
+        let stored = CoreBus::new(&mut chip.soc, step).store(
+            Cycle(0),
+            flash::SPI0 + flash::EXT3,
+            Width::Word,
+            value,
+        );
+        stored.map_err(|_| chip.soc.fault.take().unwrap().to_string())
+    };
+    assert_eq!(store(3), Ok(()));
+    let told = store(1).unwrap_err();
+    assert!(told.starts_with("the external RAM (PSRAM)"), "{told}");
 }

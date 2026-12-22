@@ -49,6 +49,7 @@ const fn but(address: u32, reset: u32, bits: u32, what: &'static str) -> Row {
 const ROWS: &[Row] = &[
     // DPORT: the memories' clock gates, the radio's clocks and resets, the CPUs' PC recorders and the
     // interrupts of a flash access with the cache off, which the model refuses itself.
+    free(0x3ff0_008c, 0x1),
     free(0x3ff0_0094, 0x3),
     free(0x3ff0_00a0, 0xffff_ffff),
     free(0x3ff0_00a4, 0x1),
@@ -60,13 +61,25 @@ const ROWS: &[Row] = &[
     free(0x3ff0_05a0, 0),
     // GPIO_SD: the sigma-delta outputs' clock, whose channels no row keeps.
     free(0x3ff4_4f24, 0),
-    // RTC_CNTL: wait times, words software keeps, regulators and power domains.
+    // The radio's power, which IDF sets before each sleep. No header gives a value at reset.
+    free(0x3ff4_50f0, 0),
+    free(0x3ff4_6090, 0),
+    // RTC_CNTL: wait times, words software keeps, regulators and power domains, and what a sleep
+    // or the ULP coprocessor starts from.
+    free(0x3ff4_8004, 0),
+    free(0x3ff4_8008, 0),
     free(0x3ff4_801c, 0x2814_0403),
+    free(0x3ff4_8024, 0x1416_0a08),
+    free(0x3ff4_8028, 0x1020_0a08),
+    free(0x3ff4_802c, 0x1214_8001),
     free(0x3ff4_8030, 0x0080_0000),
+    free(0x3ff4_8038, 0x6000),
     free(0x3ff4_804c, 0),
     free(0x3ff4_8050, 0),
     free(0x3ff4_8054, 0),
     free(0x3ff4_8058, 0),
+    free(0x3ff4_8060, 0),
+    free(0x3ff4_8064, 0),
     free(0x3ff4_8074, 0x02a0_0000),
     free(0x3ff4_8078, 0),
     free(0x3ff4_807c, 0xa900_2400),
@@ -78,7 +91,11 @@ const ROWS: &[Row] = &[
     free(0x3ff4_80b4, 0),
     free(0x3ff4_80b8, 0),
     free(0x3ff4_80bc, 0),
+    but(0x3ff4_80c8, 0, 0x0003_ffff, "a hold of the pads"),
     free(0x3ff4_80d4, 0x13ff_0000),
+    // The ROM's check of RTC memory, `set_rtc_memory_crc`, which IDF starts on the way into a deep
+    // sleep alone.
+    but(0x3ff4_8100, 0, u32::MAX, "a deep sleep"),
     // SENS, where a conversion starts at registers no row keeps.
     free(0x3ff4_8800, 0x0007_0902),
     free(0x3ff4_880c, 0x0020_000a),
@@ -86,9 +103,13 @@ const ROWS: &[Row] = &[
     free(0x3ff4_8890, 0x0007_0902),
     // I2S0, as far as the bootloader's random numbers and IDF's start use it.
     but(0x3ff4_f008, 0x0003_0300, 1 << 4, "sending"),
+    free(0x3ff4_f0a4, 0xa),
     free(0x3ff4_f0a8, 0),
     free(0x3ff4_f0ac, 0x4),
     free(0x3ff4_f0b0, 0x0041_0186),
+    // The rest of the radio's power.
+    free(0x3ff5_ccd4, 0),
+    free(0x3ff5_d054, 0),
     // SYSCON: the crystal's divider, REF_TICK's, and the ADC's digital controller.
     free(SYSCLK_CONF, 0x2000),
     free(XTAL_TICK_CONF, 39),

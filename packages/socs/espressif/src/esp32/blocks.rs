@@ -34,6 +34,8 @@ impl fmt::Display for Refused {
 /// Each part from the address it starts at, which runs to the next one's.
 const PARTS: &[(u32, &str)] = &[
     (0x3ff0_0000, "the system registers (DPORT)"),
+    (0x3ff0_00d4, "Bluetooth"),
+    (0x3ff0_00dc, "the system registers (DPORT)"),
     (0x3ff0_1000, "the AES accelerator"),
     (0x3ff0_2000, "the RSA accelerator"),
     (0x3ff0_3000, "the SHA accelerator"),
@@ -57,6 +59,9 @@ const PARTS: &[(u32, &str)] = &[
     (0x3ff4_8400, "the RTC pins (RTC_IO)"),
     (0x3ff4_8490, "the touch pads"),
     (0x3ff4_8494, "the RTC pins (RTC_IO)"),
+    (0x3ff4_84b4, "the touch pads"),
+    (0x3ff4_84bc, "the wake from sleep by a pin (RTC_IO)"),
+    (0x3ff4_84c0, "the RTC pins (RTC_IO)"),
     (0x3ff4_8800, "the ADC (SENS)"),
     (0x3ff4_884c, "the temperature sensor (SENS)"),
     (0x3ff4_8850, "the ADC (SENS)"),
@@ -149,6 +154,10 @@ mod tests {
         assert!(unkept(0x3ff4_8858).to_string().contains("touch"));
         assert!(named(0x3ff4_889c).contains("the DAC"));
         assert!(named(0x3ff0_0000).contains("DPORT"));
+        // `DPORT_BT_LPCK_DIV_FRAC_REG`, and GPIO32's and GPIO33's touch pads.
+        assert!(named(0x3ff0_00d8).contains("Bluetooth"));
+        assert!(named(0x3ff4_84b4).contains("touch"));
+        assert!(named(0x3ff4_84b8).contains("touch"));
         assert!(named(0x3ff7_ffff).contains("radio"));
     }
 

@@ -172,7 +172,7 @@ fn a_part_no_model_runs_is_named() {
         (b'd', "the DAC"),
         (b'i', "I2S0"),
         (b'c', "CAN (TWAI)"),
-        (b'z', "the sleep settings (RTC_CNTL)"),
+        (b'z', "a deep sleep"),
         (b'l', "a light sleep"),
         (b'a', "the ADC"),
         (b'w', "I2C0"),
@@ -245,6 +245,24 @@ fn a_boot_into_a_flash_that_still_erases_goes_as_the_rom_says() {
         assert!(seen.text(0).contains(says), "{}", seen.text(0));
         assert_eq!(seen.causes(), vec!["0x9 (RTCWDT_SYS_RESET)"; resets]);
         assert_eq!(seen.app(), ["ready 7 ffffffff"]);
+    });
+}
+
+#[test]
+fn a_sleep_the_ulp_and_each_touch_pad_name_themselves() {
+    on_both_roms(|rom| {
+        let booted = mishaps(rom);
+        for (letter, part) in [
+            (b'z', "a deep sleep"),
+            (b'Z', "a deep sleep"),
+            (b'l', "a light sleep"),
+            (b'u', "the ULP coprocessor"),
+            (b't', "the touch pads"),
+            (b'T', "the touch pads"),
+        ] {
+            let fault = mishap(&booted, letter, 200).fault().expect(part);
+            assert!(fault.contains(part), "{part}: {fault}");
+        }
     });
 }
 

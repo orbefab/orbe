@@ -53,6 +53,9 @@ const MEM_RX_STATUS: u32 = 0x60;
 const DATE: u32 = 0x78;
 const ID: u32 = 0x7c;
 
+/// `UART_FORCE_XOFF`.
+const FORCE_XOFF: u32 = 1 << 3;
+
 const FULL: u32 = 1 << 0;
 const EMPTY: u32 = 1 << 1;
 const PARITY_ERR: u32 = 1 << 2;
@@ -522,9 +525,11 @@ impl Uart {
             }
             CONF1 if value & RX_FLOW_EN != 0 => return refused("hardware flow control"),
             CONF1 => self.conf1 = value,
-            FLOW_CONF if value != 0 => {
-                return refused("software flow control (a light sleep uses it)");
+            // Only IDF's entry to a light sleep holds the transmitter back this way.
+            FLOW_CONF if value & FORCE_XOFF != 0 => {
+                return Some(Err(Refused::Setting("the RTC controller", "a light sleep")));
             }
+            FLOW_CONF if value != 0 => return refused("software flow control"),
             FLOW_CONF => {}
             IDLE_CONF => self.idle_conf = value,
             RS485_CONF if value & !DL1_EN != 0 => return refused("RS-485"),

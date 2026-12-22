@@ -718,7 +718,9 @@ impl Pins {
                 return refused(pad.analog.1);
             }
             if value & pad.mux_sel != 0 {
-                return refused("a pin given to the RTC, as the ADC, touch and the ULP take it");
+                return refused(
+                    "a pin given to the RTC, as touch, the ULP and a wake from sleep take it",
+                );
             }
             if value & pad.hold != 0 {
                 return refused("a hold of a pin");
@@ -880,7 +882,7 @@ mod tests {
         assert!(refusal(pins.write_rtc(0x84, 1 << 18)).contains("the DAC"));
         assert!(refusal(pins.write_rtc(0x94, 1 << 20)).contains("a touch pad"));
         assert!(refusal(pins.write_rtc(0x94, 1 << 19)).contains("given to the RTC"));
-        assert!(refusal(pins.write_rtc(0x80, 1 << 29)).contains("the ADC"));
+        assert!(refusal(pins.write_rtc(0x80, 1 << 29)).contains("from sleep"));
         assert_eq!(pins.write_rtc(0x80, 1 << 23), Some(Ok(())), "a plain input");
         assert!(refusal(pins.write_rtc(0x74, 1)).contains("hold"));
         assert!(refusal(pins.write_rtc(0x78, 1 << 31)).contains("the Hall sensor"));

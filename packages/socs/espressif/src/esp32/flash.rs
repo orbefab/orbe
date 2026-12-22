@@ -54,7 +54,7 @@ const CACHE_FCTRL: u32 = 0x50;
 const W0: u32 = 0x80;
 /// The controller's state machine, idle since every command is done at its store.
 const EXT2: u32 = 0xf8;
-const EXT3: u32 = 0xfc;
+pub(crate) const EXT3: u32 = 0xfc;
 
 /// The registers the model keeps, with what they hold at reset. The rest of the block is the
 /// SPI slave, PSRAM and DMA.
@@ -413,6 +413,11 @@ fn slot(offset: u32) -> Option<usize> {
 /// The refusal of an access to where PSRAM would be.
 pub(crate) const NO_PSRAM: Refused =
     Refused::Setting("the external RAM (PSRAM)", "an access to it");
+
+/// What IDF first stores to SPI0's `SPI_EXT3_REG` as it sets the PSRAM up, where the ROM stores 3.
+/// `esp_psram_impl_enable`, `components/esp_psram/esp32/esp_psram_impl_quad.c`.
+pub(crate) const PSRAM_EXT3: u32 = 1;
+pub(crate) const PSRAM_START: Refused = Refused::Setting("the external RAM (PSRAM)", "its setup");
 
 #[cfg(test)]
 mod tests {

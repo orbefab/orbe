@@ -46,6 +46,8 @@ const UPDATE: u32 = 1 << 31;
 const TIME_VALID: u32 = 1 << 30;
 /// `RTC_CNTL_SLEEP_EN`.
 const SLEEP_EN: u32 = 1 << 31;
+/// `RTC_CNTL_ULP_CP_SLP_TIMER_EN`, which starts the ULP coprocessor.
+const ULP_TIMER_EN: u32 = 1 << 24;
 const STATE0_RESET: u32 = 0x3 << 20;
 /// `RTC_CNTL_BBPLL_FORCE_PD`.
 const BBPLL_FORCE_PD: u32 = 1 << 10;
@@ -261,6 +263,9 @@ impl Rtc {
             }
             TIME_UPDATE => {}
             STATE0 if value & SLEEP_EN != 0 => steer.sleep = true,
+            STATE0 if value & ULP_TIMER_EN != 0 => {
+                return Some(Err(Refused::Setting("the ULP coprocessor", "a run")));
+            }
             STATE0 if value != STATE0_RESET => {
                 return refused("a wake of the ULP coprocessor or the touch pads by its timer");
             }

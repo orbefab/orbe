@@ -679,6 +679,9 @@ impl Soc {
             sha::BASE if self.dport.sha_runs() => self.sha.write(offset, value).map(Ok),
             sha::BASE => return refused(SHA_OFF),
             flash::SPI1 => self.write_spi1(now, offset, value),
+            flash::SPI0 if offset == flash::EXT3 && value == flash::PSRAM_EXT3 => {
+                return refused(flash::PSRAM_START);
+            }
             flash::SPI0 => self
                 .flash
                 .write_spi0(offset, value)
