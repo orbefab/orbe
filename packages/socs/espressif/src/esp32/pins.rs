@@ -8,8 +8,8 @@
 //! of their own, so the model refuses them here.
 //!
 //! The pads with an RTC side take their pulls from RTC_IO and the others theirs from IO_MUX. The
-//! model refuses the RTC functions of a pad, which are the ADC, the DAC, touch and the ULP's
-//! pins, and a hold.
+//! model refuses the RTC functions of a pad, which are the DAC, touch and the ULP's pins, and a
+//! hold. The ADC reads a pad whatever has it.
 //!
 //! A pad reads the level its net last had. One with no net reads what it drives, else its pull,
 //! else low. With both pulls it keeps its last level. A pad whose input is off reads 0.
@@ -682,7 +682,7 @@ impl Pins {
                 return refused(pad.analog.1);
             }
             if value & pad.mux_sel != 0 {
-                return refused("a pin given to the RTC, as the ADC, touch and the ULP take it");
+                return refused("a pin given to the RTC, as touch and the ULP take it");
             }
             if value & pad.hold != 0 {
                 return refused("a hold of a pin");
@@ -804,7 +804,7 @@ mod tests {
         assert!(refusal(pins.write_rtc(0x84, 1 << 18)).contains("the DAC"));
         assert!(refusal(pins.write_rtc(0x94, 1 << 20)).contains("a touch pad"));
         assert!(refusal(pins.write_rtc(0x94, 1 << 19)).contains("given to the RTC"));
-        assert!(refusal(pins.write_rtc(0x80, 1 << 29)).contains("the ADC"));
+        assert!(refusal(pins.write_rtc(0x80, 1 << 29)).contains("given to the RTC"));
         assert_eq!(pins.write_rtc(0x80, 1 << 23), Some(Ok(())), "a plain input");
         assert!(refusal(pins.write_rtc(0x74, 1)).contains("hold"));
         assert!(refusal(pins.write_rtc(0x78, 1 << 31)).contains("the Hall sensor"));

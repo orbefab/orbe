@@ -2,10 +2,11 @@
 //!
 //! A chip's revision is three bits: `CHIP_VER_REV1` and `CHIP_VER_REV2` in block 0, and bit 31
 //! of `SYSCON_DATE_REG`, which is not an eFuse. The model burns those, the package, a MAC address,
-//! `CK8M_FREQ` and `CONSOLE_DEBUG_DISABLE`, and leaves every other bit 0. So the flash is on its
-//! default pins, both CPUs run, and no key, custom MAC or ADC calibration is there. The ROM finds
+//! `CK8M_FREQ`, `ADC_VREF` and `CONSOLE_DEBUG_DISABLE`, and leaves every other bit 0. So the flash
+//! is on its default pins, both CPUs run, and no key or custom MAC is there. The ROM finds
 //! the crystal's rate from `CK8M_FREQ`, the 8 MHz oscillator's rate in 100 kHz. The model holds the
-//! rate it runs that oscillator at, where a real chip holds what its factory measured. The last one
+//! rate it runs that oscillator at, and the nominal reference voltage of the ADC, where a real chip
+//! holds what its factory measured. It holds no two points of the ADC, as most chips do. The last one
 //! keeps the ROM's BASIC away, as in the summary IDF's `espefuse` page shows.
 //!
 //! A read command changes nothing the registers show. Its bit stays set for [`READ_TIME`], since
@@ -39,6 +40,13 @@ const REV1: u32 = 1 << 15;
 const PACKAGE_SHIFT: u32 = 9;
 /// `EFUSE_RD_CHIP_VER_REV2` in `EFUSE_BLK0_RDATA5_REG`.
 const REV2: u32 = 1 << 20;
+
+/// The ADC's reference voltage.
+pub(crate) const VREF_MV: u32 = 1100;
+/// `EFUSE_RD_ADC_VREF` in `EFUSE_BLK0_RDATA4_REG`: how far the reference lies from 1100 mV in steps
+/// of 7 mV, with the sign in its top bit. All zeros would say that nothing was burned, so this is
+/// a step of 0 with the sign set.
+const ADC_VREF: u32 = 0x10 << 8;
 
 /// `EFUSE_RD_CONSOLE_DEBUG_DISABLE` in `EFUSE_BLK0_RDATA6_REG`.
 const CONSOLE_DEBUG_DISABLE: u32 = 1 << 2;
@@ -104,7 +112,7 @@ impl Efuse {
             0x08 => u32::from_be_bytes([0, crc8(&MAC), a, b]),
             0x0c => REV1 | u32::from(v3) << PACKAGE_SHIFT,
             0x14 => u32::from(v3) * REV2,
-            0x10 => (FAST_HZ / 100_000) as u32,
+            0x10 => ADC_VREF | (FAST_HZ / 100_000) as u32,
             0x18 => CONSOLE_DEBUG_DISABLE,
             // The rest of block 0, and blocks 1 to 3.
             0x00..0x18 | 0x38..0x98 => 0,

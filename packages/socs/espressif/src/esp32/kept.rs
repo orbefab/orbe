@@ -1,11 +1,12 @@
 //! Registers that hold what a store left and change nothing the model shows: power and wait
-//! times of the RTC, clock gates of the memories, the ADC settings the bootloader feeds the
-//! random number generator with, and the words software keeps in the RTC controller.
+//! times of the RTC, clock gates of the memories, the settings of the ADC's digital controller,
+//! which the bootloader feeds the random number generator with, and the words software keeps in
+//! the RTC controller.
 //!
 //! Each has the bits that would change something the model does not show. A store that sets one
 //! of them ends the run.
 //!
-//! IDF v5.5.5, `components/soc/esp32/register/soc/{dport,rtc_cntl,sens,syscon,i2s}_reg.h`.
+//! IDF v5.5.5, `components/soc/esp32/register/soc/{dport,rtc_cntl,syscon,i2s}_reg.h`.
 
 use super::blocks::Refused;
 
@@ -79,11 +80,6 @@ const ROWS: &[Row] = &[
     free(0x3ff4_80b8, 0),
     free(0x3ff4_80bc, 0),
     free(0x3ff4_80d4, 0x13ff_0000),
-    // SENS, where a conversion starts at registers no row keeps.
-    free(0x3ff4_8800, 0x0007_0902),
-    free(0x3ff4_880c, 0x0020_000a),
-    but(0x3ff4_882c, 0xf, 0x300, "the ULP coprocessor"),
-    free(0x3ff4_8890, 0x0007_0902),
     // I2S0, as far as the bootloader's random numbers and IDF's start use it.
     but(0x3ff4_f008, 0x0003_0300, 1 << 4, "sending"),
     free(0x3ff4_f0a8, 0),
@@ -93,12 +89,7 @@ const ROWS: &[Row] = &[
     free(SYSCLK_CONF, 0x2000),
     free(XTAL_TICK_CONF, 39),
     free(PLL_TICK_CONF, 79),
-    but(
-        0x3ff6_6010,
-        0x007f_8240,
-        0x3,
-        "a scan of the digital controller",
-    ),
+    but(0x3ff6_6010, 0x007f_8240, 0x3, "a scan"),
     free(0x3ff6_6018, 0x0208_ff08),
     free(0x3ff6_602c, 0x0f0f_0f0f),
     free(0x3ff6_6030, 0x0f0f_0f0f),
@@ -171,8 +162,11 @@ mod tests {
         kept.reset(true);
         assert_eq!(read(&kept), [0, 0x2000]);
         assert_eq!(
-            kept.write(0x3ff4_882c, 1 << 9).unwrap(),
-            Err(Refused::Setting("the ADC (SENS)", "the ULP coprocessor"))
+            kept.write(0x3ff6_6010, 1 << 1).unwrap(),
+            Err(Refused::Setting(
+                "the ADC's continuous mode, which runs through I2S0 (SYSCON)",
+                "a scan"
+            ))
         );
         assert_eq!(kept.read(0x3ff4_8854), None);
     }

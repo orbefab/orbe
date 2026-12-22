@@ -16,9 +16,9 @@
 //! `components/esp_rom/esp32/include/esp32/rom/rtc.h`.
 
 use super::blocks::Refused;
-use super::timers::WDT_KEY;
+use super::timers::{FAST_HZ, WDT_KEY};
 use super::watchdog::{Act, Watchdog};
-use crate::s3::clock::TICK_HZ;
+use crate::s3::clock::{TICK_HZ, XTAL};
 use crate::s3::{CoreId, Tick};
 
 pub(crate) const BASE: u32 = 0x3ff4_8000;
@@ -55,6 +55,10 @@ const WDT_INT: u32 = 1 << 3;
 const BROWN_OUT_INT: u32 = 1 << 7;
 /// `RTC_CNTL_ANA_CLK_RTC_SEL`, 0 for the RC oscillator.
 const SLOW_SEL: u32 = 0x3 << 30;
+/// `RTC_CNTL_FAST_CLK_RTC_SEL`, 0 for the crystal over 4 and 1 for the 8 MHz oscillator, and
+/// `RTC_CNTL_CK8M_DIV_SEL`, that oscillator's divider less one.
+const FAST_SEL: u32 = 1 << 29;
+const FAST_DIV_SHIFT: u32 = 12;
 const SOC_CLK_SEL: u32 = 0x3 << 27;
 const CLK_CONF_RESET: u32 = 0x2210;
 const WDT_EN: u32 = 1 << 31;
@@ -163,6 +167,16 @@ impl Rtc {
     /// `RTC_CNTL_SOC_CLK_SEL`: 0 the crystal, 1 the PLL, 2 the 8 MHz oscillator, 3 the audio PLL.
     pub(crate) fn cpu_clock(&self) -> u32 {
         (self.clk_conf & SOC_CLK_SEL) >> 27
+    }
+
+    /// The rate of `RTC_FAST_CLK`'s source, and its divider.
+    pub(crate) fn fast_clock(&self) -> (u64, u64) {
+        if self.clk_conf & FAST_SEL == 0 {
+            (TICK_HZ / XTAL, 4)
+        } else {
+            let divider = self.clk_conf >> FAST_DIV_SHIFT & 0x7;
+            (FAST_HZ, u64::from(divider) + 1)
+        }
     }
 
     /// Whether the CPU's PLL has its power.
