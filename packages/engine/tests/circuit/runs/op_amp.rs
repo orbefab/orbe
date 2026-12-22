@@ -204,17 +204,17 @@ fn an_input_above_the_common_mode_range_warns_and_the_stage_still_compares() {
         "{both:?}"
     );
     assert!(out > 4.5, "{out}");
-    let Diagnostic::RatingVoltage(VoltageExcursion {
+    let Diagnostic::RatingVoltage(excursion) = &both[1] else {
+        unreachable!();
+    };
+    let VoltageExcursion {
         low,
         high,
         peak,
         first,
         over_ps,
         ..
-    }) = &both[1]
-    else {
-        unreachable!();
-    };
+    } = excursion.as_ref();
     assert_eq!(low, &None);
     assert_eq!(high, &Some(3.5));
     assert_eq!(peak, &4.0);

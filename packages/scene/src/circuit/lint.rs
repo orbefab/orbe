@@ -1,7 +1,8 @@
 //! The lint rules: what a scene that checks is likely to have wrong or left unclear. Each rule
 //! reads the checked circuit and pushes warnings. None of them blocks.
 
-use orbe_engine::netlist::{Conduction, Model, Netlist};
+use orbe_engine::netlist::{Conduction, Model, NetId, Netlist};
+use orbe_engine::{Lack, OpenPower};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -38,7 +39,7 @@ const CHIP_RULES: [fn(&Scope, &mut Findings); 1] = [floating];
 /// The rules whose warnings a test judges, a build problem or an orbe limit, which every read
 /// of a scene runs, so `orbe check` and `orbe test` see them as `orbe lint` does. They read no
 /// layout.
-const JUDGED_RULES: [fn(&Scope, &mut Findings); 2] = [shorted, no_model];
+const JUDGED_RULES: [fn(&Scope, &mut Findings); 3] = [shorted, no_model, unpowered];
 
 /// [`JUDGED_RULES`] that read the chips' models, which wait for a missing firmware as
 /// [`CHIP_RULES`] do.
@@ -87,6 +88,18 @@ struct Scope<'c, 'p> {
 impl Scope<'_, '_> {
     fn pin_root(&self, inst: usize, pin: &str) -> usize {
         self.root[self.circuit.keys[&(inst, pin.to_string())]]
+    }
+
+    /// Whether `root` is the root pin of the engine's net `net`.
+    fn on_net(&self, root: usize, net: NetId) -> bool {
+        let name = self.nets.get(&root);
+        name.is_some_and(|name| self.engine.net_name(net).as_str() == name)
+    }
+
+    /// The refs of a warning about `pin` of `inst`: the pin itself, as an `accept` entry on it
+    /// covers it.
+    fn pin_refs(&self, inst: usize, pin: &str) -> Vec<String> {
+        vec![format!("#{}.pin.{pin}", self.circuit.insts[inst].flat())]
     }
 
     fn net_root(&self, name: &str) -> Option<usize> {
@@ -214,12 +227,14 @@ impl<'p> Circuit<'p> {
         (root, wired, tops)
     }
 
-    /// [`JUDGED_RULES`], and [`JUDGED_CHIP_RULES`] unless a chip waits for its firmware.
+    /// [`JUDGED_RULES`], and [`JUDGED_CHIP_RULES`] unless a chip waits for its firmware. What
+    /// [`doubtful_power`] finds goes to `doubts`.
     pub(super) fn judged_lint(
         &mut self,
         nets: &BTreeMap<usize, String>,
         engine: &Netlist,
         out: &mut Findings,
+        doubts: &mut Findings,
     ) {
         let (root, wired, tops) = self.lint_base();
         let scope = Scope {
@@ -240,6 +255,7 @@ impl<'p> Circuit<'p> {
         for rule in JUDGED_RULES {
             rule(&scope, out);
         }
+        doubtful_power(&scope, doubts);
         if scope.without_firmware.is_empty() {
             for rule in JUDGED_CHIP_RULES {
                 rule(&scope, out);
@@ -1164,32 +1180,238 @@ fn moving_wire(s: &Scope, out: &mut Findings) {
 }
 
 /// A part with at most this many nets, such as a resistor, an LED or a transistor, uses each of
-/// them, so an open one is likely a mistake. A board leaves most of its pins open.
+/// them, so an open one is likely a mistake. A board leaves most of its pins open, so on one
+/// with more nets only its supply and ground pins count, [`unpowered`] and [`doubtful_power`].
 const FEW_NETS: usize = 3;
 
+/// The scene parts with a supply or a ground no wire feeds, from the netlist. A chip left out for
+/// its missing firmware may feed or ground anything, so its part and the nets it is on count as
+/// wired. With them, the nets a part with no engine model sits on, which may do the same.
+fn open_power(s: &Scope) -> (Vec<OpenPower>, BTreeSet<NetId>) {
+    let ids: BTreeMap<&str, NetId> = s
+        .engine
+        .nets()
+        .map(|(id, name)| (name.as_str(), id))
+        .collect();
+    let unbuilt = |name: &str| {
+        s.without_firmware
+            .iter()
+            .any(|flat| s.top_named(flat).name == name)
+    };
+    let mut pins: BTreeMap<String, BTreeSet<NetId>> = BTreeMap::new();
+    let mut unknown = BTreeSet::new();
+    for &(instance, id, part) in &s.tops {
+        if part.holes.is_some() || part.joins_only {
+            continue;
+        }
+        let nets = part.pins.iter().filter_map(|pin| {
+            let key = s.circuit.keys.get(&(id, pin.name.clone()))?;
+            ids.get(s.nets.get(&s.root[*key])?.as_str()).copied()
+        });
+        if s.simulates(id) && !unbuilt(&instance.name) {
+            pins.entry(instance.name.clone()).or_default().extend(nets);
+        } else {
+            unknown.extend(nets);
+        }
+    }
+    let mut open = orbe_engine::open_power(s.engine, &pins, &unknown);
+    open.retain(|part| !unbuilt(&part.part));
+    (open, unknown)
+}
+
+/// The nets of a part's own simulated pins, each by its root pin and the first pin on it.
+fn own_nets<'p>(s: &Scope<'_, 'p>, id: usize, part: &'p Part) -> Vec<(usize, &'p str)> {
+    let mut nets: Vec<(usize, &str)> = Vec::new();
+    for pin in &part.pins {
+        let key = s.circuit.keys[&(id, pin.name.clone())];
+        let root = s.root[key];
+        if !s.circuit.unsimulated.contains_key(&key) && nets.iter().all(|(r, _)| *r != root) {
+            nets.push((root, &pin.name));
+        }
+    }
+    nets
+}
+
+/// The pins of `id` on `nets` to name, and whether a wire reaches them. A wired pin comes before
+/// a bare one. A pin that is the part's own supply or ground, which `power` lists by engine ref,
+/// comes before a signal pin a wire puts on the same net.
+fn pins_on<'p>(
+    s: &Scope<'_, 'p>,
+    (id, part): (usize, &'p Part),
+    nets: &BTreeSet<NetId>,
+    power: &BTreeSet<String>,
+) -> Option<(bool, Vec<&'p str>)> {
+    let pins = part.pins.iter().filter_map(|pin| {
+        let key = s.circuit.keys[&(id, pin.name.clone())];
+        let on = nets.iter().any(|&net| s.on_net(s.root[key], net));
+        let mut inside = vec![(s.circuit.insts[id].flat(), pin.name.clone())];
+        if on {
+            let joined = s.circuit.joined_inside[key];
+            s.circuit.engine_pins_on(id, joined, &mut inside);
+        }
+        let own = (inside.iter()).any(|(part, pin)| power.contains(&format!("#{part}.pin.{pin}")));
+        let rank = (!s.wired.contains(&s.root[key]), !own);
+        (on && !s.circuit.unsimulated.contains_key(&key)).then_some((rank, pin.name.as_str()))
+    });
+    let pins: Vec<((bool, bool), &str)> = pins.collect();
+    let best = pins.iter().map(|&(rank, _)| rank).min()?;
+    let named = pins.into_iter().filter(|&(rank, _)| rank == best);
+    Some((!best.0, named.map(|(_, pin)| pin).collect()))
+}
+
+/// A part with a supply or a ground pin that nothing outside the part joins, or with no source of
+/// any kind on the way, which does nothing on a bench.
+fn unpowered(s: &Scope, out: &mut Findings) {
+    power_wires(s, true, out);
+}
+
+/// A supply or ground pin orbe finds no way from, though one may be there, a battery with one
+/// lead loose, and two circuits that share a signal and no ground orbe finds. None fails a test.
+fn doubtful_power(s: &Scope, out: &mut Findings) {
+    power_wires(s, false, out);
+}
+
+fn power_wires(s: &Scope, certain: bool, out: &mut Findings) {
+    let (open, unknown) = open_power(s);
+    let [supplies, grounds] = orbe_engine::power_refs(s.engine);
+    let code = Code::Lint(Lint::Unconnected);
+    let top = |name: &str| {
+        let mut tops = s.tops.iter().filter(|(instance, ..)| instance.name == name);
+        *tops.next().expect("an engine part sits in a scene part")
+    };
+    let mut said = BTreeSet::new();
+    for open in open.iter().filter(|open| open.certain == certain) {
+        let (instance, id, part) = top(&open.part);
+        let name = &instance.name;
+        let nets = own_nets(s, id, part);
+        let bare = nets.iter().all(|(root, _)| !s.wired.contains(root));
+        if bare && s.runs_alone(instance) {
+            continue;
+        }
+        let power = match open.lack {
+            Lack::Supply => &supplies,
+            Lack::Ground | Lack::Lead { .. } => &grounds,
+        };
+        let Some((wired, pins)) = pins_on(s, (id, part), &open.nets, power) else {
+            continue;
+        };
+        let pin = pins[0];
+        let (what, to) = match open.lack {
+            Lack::Supply => ("supply", "<a supply's pin>"),
+            Lack::Ground | Lack::Lead { plus: false } => ("ground", "<part>.GND"),
+            Lack::Lead { plus: true } => ("supply", "<part>.VCC"),
+        };
+        let at = format!("[\"{name}.{pin}\", \"{to}\"]");
+        let (message, hint) = if bare {
+            // One line says it for every pin.
+            if !said.insert(name) {
+                continue;
+            }
+            (
+                format!("nothing is wired to `{name}`"),
+                format!(
+                    "wire it, as [\"{name}.{pin}\", \"<part>.<pin>\"], or remove it from \"parts\""
+                ),
+            )
+        } else if wired && !certain && !matches!(open.lack, Lack::Lead { .. }) {
+            (
+                format!("orbe finds no {what} within 1 kohm of `{name}.{pin}`"),
+                match open.on_supply {
+                    true => {
+                        format!("take `{name}.{pin}` off the supply it is on, and wire it, as {at}")
+                    }
+                    false => format!("wire it, as {at}"),
+                },
+            )
+        } else if wired && certain {
+            (
+                match open.lack {
+                    Lack::Supply => {
+                        format!("`{name}.{pin}` is wired, and no supply reaches that wire")
+                    }
+                    _ => format!("`{name}.{pin}` is wired, and that wire does not reach ground"),
+                },
+                format!("wire it, as {at}"),
+            )
+        } else {
+            (
+                format!("`{name}` has no wire on {}", pins.join(" or ")),
+                match open.lack {
+                    Lack::Lead { plus: true } => format!("wire it to what it powers, as {at}"),
+                    _ => format!("wire it, as {at}"),
+                },
+            )
+        };
+        out.push_about(code, instance.name_span, message, hint, s.pin_refs(id, pin));
+    }
+    if certain {
+        return;
+    }
+    for split in orbe_engine::split_grounds(s.engine, &unknown) {
+        // One missing wire says one thing.
+        if (open.iter()).any(|open| [&split.part, &split.source].contains(&&open.part)) {
+            continue;
+        }
+        let pin = |name: &str, net: NetId, power: &BTreeSet<String>| {
+            let (_, id, part) = top(name);
+            pins_on(s, (id, part), &BTreeSet::from([net]), power).map(|(_, pins)| pins[0])
+        };
+        let (name, source) = (&split.part, &split.source);
+        let (instance, id, _) = top(name);
+        let Some(ground) = pin(name, split.ground, &grounds) else {
+            continue;
+        };
+        let signal = pin(name, split.signal, &BTreeSet::new())
+            .map_or_else(|| format!("`{name}`"), |pin| format!("`{name}.{pin}`"));
+        let back = pin(source, split.back, &grounds)
+            .map_or_else(|| "<part>.GND".to_string(), |pin| format!("{source}.{pin}"));
+        out.push_about(
+            code,
+            instance.name_span,
+            format!(
+                "{signal} is wired to a circuit that `{source}` powers, and orbe finds no wire that joins their grounds"
+            ),
+            format!("join their grounds, as [\"{name}.{ground}\", \"{back}\"]"),
+            s.pin_refs(id, ground),
+        );
+    }
+}
+
 fn unconnected(s: &Scope, out: &mut Findings) {
+    let mut open: BTreeMap<String, BTreeSet<NetId>> = BTreeMap::new();
+    for found in open_power(s).0 {
+        open.entry(found.part).or_default().extend(found.nets);
+    }
     for &(instance, id, part) in &s.tops {
         if s.circuit.insts[id].dropped.is_some() {
             continue;
         }
-        let mut nets: Vec<(usize, &str)> = Vec::new();
-        for pin in &part.pins {
-            let key = s.circuit.keys[&(id, pin.name.clone())];
-            let root = s.root[key];
-            if !s.circuit.unsimulated.contains_key(&key) && nets.iter().all(|(r, _)| *r != root) {
-                nets.push((root, &pin.name));
-            }
-        }
-        let open: Vec<&str> = nets
+        let nets = own_nets(s, id, part);
+        let name = &instance.name;
+        let few = nets.len() <= FEW_NETS;
+        // [`unpowered`] and [`doubtful_power`] name these.
+        let said = |root: usize| {
+            open.get(name)
+                .is_some_and(|ids| ids.iter().any(|&id| s.on_net(root, id)))
+        };
+        let alone: Vec<(usize, &str)> = nets
             .iter()
             .filter(|(root, _)| !s.wired.contains(root))
-            .map(|(_, pin)| *pin)
+            .copied()
             .collect();
-        let Some(first) = open.first() else {
+        let bare = alone.len() == nets.len();
+        if bare && open.contains_key(name) {
+            continue;
+        }
+        let alone: Vec<&str> = alone
+            .into_iter()
+            .filter(|&(root, _)| bare || (few && !said(root)))
+            .map(|(_, pin)| pin)
+            .collect();
+        let Some(first) = alone.first() else {
             continue;
         };
-        let name = &instance.name;
-        let (message, hint) = if open.len() == nets.len() {
+        let (message, hint) = if bare {
             if s.runs_alone(instance) {
                 continue;
             }
@@ -1199,15 +1421,13 @@ fn unconnected(s: &Scope, out: &mut Findings) {
                     "wire it, as [\"{name}.{first}\", \"<part>.<pin>\"], or remove it from \"parts\""
                 ),
             )
-        } else if nets.len() <= FEW_NETS {
+        } else {
             (
-                format!("`{name}` has no wire on {}", and_list(&open)),
+                format!("`{name}` has no wire on {}", and_list(&alone)),
                 format!(
                     "wire it, as [\"{name}.{first}\", \"<part>.<pin>\"], or leave it open if the circuit means it, as a pot's third pin when the pot is a variable resistor"
                 ),
             )
-        } else {
-            continue;
         };
         out.push(
             Code::Lint(Lint::Unconnected),

@@ -103,8 +103,8 @@ fn a_nano_with_a_gy_bmp280_keeps_the_bus_on_its_edges() {
     let netlist = parse(&serde_json::to_vec(&json).unwrap()).unwrap();
     assert!(!armed(&netlist));
     let edges = [
-        ("#bmp__u.pin.SDI", 66_544_187_500, 228_681_437_500.0),
-        ("#bmp__u.pin.SCK", 66_547_812_500, 227_951_437_500.0),
+        ("#bmp__u__sensor.pin.SDI", 66_544_187_500, 228_681_437_500.0),
+        ("#bmp__u__sensor.pin.SCK", 66_547_812_500, 227_951_437_500.0),
     ];
     assert_edges(&over(&netlist), &edges);
 }

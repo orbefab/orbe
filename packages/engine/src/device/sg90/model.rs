@@ -25,7 +25,7 @@
 //! AA51880. Its sheet gives no operating supply range, no UVLO and no restart level. The 2.3 V
 //! figure is VREG minimum, the regulator output at Vcc 4.8 V. Below 3.0 V the shaft does not
 //! follow and the draw is none. 3.0 V is the bottom of the operating range 4tronix lists for
-//! an SG90, 3.0 V to 7.2 V, the lowest such minimum among the cited sheets. A supply that
+//! an SG90, the lowest such minimum among the cited sheets. A supply that
 //! returns above 3.0 V follows the next pulse. When the moving draw itself pulls the supply
 //! under 3.0 V, the shaft holds and the part warns that the supply sags under that draw. A
 //! real SG90 browns out and jitters there, because the controller resets and tries again. The
@@ -55,7 +55,7 @@ const RATED_MV: i32 = 4_800;
 const WARN_BELOW_MV: i32 = 4_500;
 /// The 6 V figure, millivolts. At and above it the speed holds.
 const FAST_MV: i32 = 6_000;
-/// Below this the shaft does not follow and the draw is none. 4tronix lists 3.0 V to 7.2 V.
+/// Below this the shaft does not follow and the draw is none. 4tronix lists 3.0 V.
 const FLOOR_MV: i32 = 3_000;
 /// Volt. The least supply a sample reads as [`FLOOR_MV`], since it rounds to the millivolt. A
 /// pulse that ends under it is not followed.

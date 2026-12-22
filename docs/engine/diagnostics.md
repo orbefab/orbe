@@ -15,7 +15,7 @@ A diagnostic is one JSON object. The fields are written in this order.
 
 The run sorts diagnostics by `t_ps`, then `code`, then `refs`, then the JSON bytes of the whole object. A `null` time sorts before a number, so every input finding precedes a solver finding.
 
-A session's `diagnostics()` returns the warnings found so far, and once the session ends they are that list's. While it runs, a `Pulses` record still in flight is not yet counted, as the rustdoc of `Session::diagnostics` in [session.rs](../../packages/engine/src/session.rs) says. The folder's warnings are `net.floating`, `scene.no_supply`, `trace.row_interpolated`, `rating.current`, `rating.power`, `rating.voltage`, `rating.supply_low`, `rating.temperature`, `regulator.current_limit`, `mosfet.body_diode`, `chip.protocol`, `chip.unmodeled_feature`, `chip.supply_low`, `chip.input_level`, `chip.link_miswired`, `chip.link_levels`, `chip.floating_input`, `chip.unmodeled_register`, `chip.restart`, `network.http`, `network.tls`, `network.dns` and `network.join`. `diagnostics()` returns all but `trace.row_interpolated`. It leaves out `trace.row_interpolated`, because that warning names a grid row whose probe failed twice, and only a recorded trace defines those rows. An open session has no grid. The accepted steps do not depend on the grid, and neither do the warnings `diagnostics()` returns. Every other code on this page is an error. The error that ends a run is `fault` on the session, and `diagnostics()` does not return it. [rating.current](#ratingcurrent) says when the samples are taken.
+A session's `diagnostics()` returns the warnings found so far, and once the session ends they are that list's. While it runs, a `Pulses` record still in flight is not yet counted, as the rustdoc of `Session::diagnostics` in [session.rs](../../packages/engine/src/session.rs) says. The folder's warnings are `net.floating`, `scene.no_supply`, `trace.row_interpolated`, `rating.current`, `rating.power`, `rating.voltage`, `rating.supply_low`, `rating.supply_reversed`, `rating.temperature`, `regulator.current_limit`, `mosfet.body_diode`, `chip.protocol`, `chip.unmodeled_feature`, `chip.supply_low`, `chip.input_level`, `chip.link_miswired`, `chip.link_levels`, `chip.floating_input`, `chip.unmodeled_register`, `chip.restart`, `network.http`, `network.tls`, `network.dns` and `network.join`. `diagnostics()` returns all but `trace.row_interpolated`. It leaves out `trace.row_interpolated`, because that warning names a grid row whose probe failed twice, and only a recorded trace defines those rows. An open session has no grid. The accepted steps do not depend on the grid, and neither do the warnings `diagnostics()` returns. Every other code on this page is an error. The error that ends a run is `fault` on the session, and `diagnostics()` does not return it. [rating.current](#ratingcurrent) says when the samples are taken.
 
 A run whose diagnostics are all warnings still writes the operating point. A run with an error writes the observations it reached, as [run-folder.md](run-folder.md#observationsjson) says. That is `{}` when nothing solved, as at t = 0. A transient keeps its grid rows before the error, and its last accepted step is the last row. Its observations end there. A warning found before that error is kept, including a rating sampled on any accepted step before it.
 
@@ -34,9 +34,9 @@ Each code has a group. It says who can act on the finding, and so how a test and
 | `input` | The netlist is not one this engine runs. | The run never starts. |
 | `lint` | A layout rule of the scene reader's that only `orbe lint` reports. | No verdict reads it. |
 
-The table at the end of the page gives every code's group, the scene reader's lint codes included. The reader's `scene.shorted` and `scene.led_no_resistor` are build problems and `scene.no_model` an orbe limit, so `orbe check` and every test report them as well as `orbe lint`.
+The table at the end of the page gives every code's group, the scene reader's lint codes included. The reader's `scene.shorted`, `scene.led_no_resistor` and `scene.unconnected` are build problems and `scene.no_model` an orbe limit, so `orbe check` and every test report them as well as `orbe lint`. They report `scene.unconnected` where nothing outside a part joins its supply or ground pin, or nothing joins its supply to a source. A supply or a ground that orbe only finds no way to is a warning in `orbe lint` and a `seen` line in a test, and any other open pin is a warning in `orbe lint` alone.
 
-An `accept` entry covers a warning by what the warning is about, its first ref of a kind its code can be about. `rating.current` and `rating.voltage` are about a pin on a chip and about `i` or `v` on a two-terminal part. `rating.supply_low`, `regulator.current_limit` and `chip.floating_input` are about a pin, and `chip.link_levels` about the taker's pin, whose input the level breaks, so an entry on the sender's pin covers no taker on its line, `rating.power` about a quantity, and `net.floating` about a net. Every other build problem and margin code is about a part, and a network warning that names no station is about the scene's network. `Subject::of` in [diagnostic.rs](../../packages/engine/src/diagnostic.rs) holds the list. Each rating names the code and ref it raises, and `orbe_engine::rated` lists them for a netlist. A test places every catalog part and accepts each rating by the name its warning prints. `net.short` refuses the netlist before a run, so nothing accepts it. `up_to` bounds a rating's peak, or the current a regulator gives at its limit.
+An `accept` entry covers a warning by what the warning is about, its first ref of a kind its code can be about. `rating.current` and `rating.voltage` are about a pin on a chip and about `i` or `v` on a two-terminal part. `rating.supply_low`, `rating.supply_reversed`, `regulator.current_limit`, `chip.floating_input` and `scene.unconnected` are about a pin, and `chip.link_levels` about the taker's pin, whose input the level breaks, so an entry on the sender's pin covers no taker on its line, `rating.power` about a quantity, and `net.floating` about a net. Every other build problem and margin code is about a part, and a network warning that names no station is about the scene's network. `Subject::of` in [diagnostic.rs](../../packages/engine/src/diagnostic.rs) holds the list. Each rating names the code and ref it raises, and `orbe_engine::rated` lists them for a netlist. A test places every catalog part and accepts each rating by the name its warning prints. `net.short` refuses the netlist before a run, so nothing accepts it. `up_to` bounds a rating's peak, or the current a regulator gives at its limit.
 
 ## Codes
 
@@ -854,7 +854,7 @@ A quantity is over when its magnitude, rounded to 3 significant digits, is above
 
 Each current and power rating has a basis, which its part takes from the datasheet, as [netlist.md](netlist.md) says. A peak rating is checked on each accepted step. A sustained rating, with a time constant `tau` and an average, RMS or mean, bounds the heat a held value makes. A transient checks it against a first-order filter of the samples, which starts at 0 as a cold part does: of their squares, read back as the root, for RMS, and of their magnitudes for mean. Each step's value holds until the next, as above. A value `x` held from cold reads `x * sqrt(1 - exp(-t / tau))` through an RMS filter and `x * (1 - exp(-t / tau))` through a mean one. So a load at `k` times the rating crosses after `tau * ln(k^2 / (k^2 - 1))` for RMS and `tau * ln(k / (k - 1))` for mean, and is [over now](#over-now) before that unless the rating has a peak limit. A sustained rating's `peak` is a second check on the same quantity: a sample over it warns at once as a peak rating, while the filter bounds the heat. A pulse much shorter than `tau` counts by its share of it. An operating point has no duration, so its value fills the filter: one over its rating warns at once, and the reading is its value. Between two samples the filter moves in closed form, so `t_ps` is the picosecond its reading crossed the rating, with no solve. `peak` is the largest reading, `sample` the value at the step where it peaked, and `over_ps` the time the reading was over, each crossing back under found the same way.
 
-A rating that names no basis takes its kind's. A power rating is a mean with a 10.2 ms time constant. A voltage source's `current` and an `atmega328p`'s `pin_current` and `supply_current` are RMS with 10.2 ms. Every other current rating is a peak.
+A rating that names no basis takes its kind's. A power rating is a mean with a 10.2 ms time constant. A voltage source's `current` and an `atmega328p`'s `pin_current` and `supply_current` are RMS with 10.2 ms, and so is a relay's `contact_current`. Every other current rating is a peak.
 
 An `atmega328p`'s `pin_current` and `supply_current` are DC ratings. DS40002061B §29.1 gives 40 mA and 200 mA as DC currents and gives no pulse rating, and a supply's rating is the current it delivers steadily. What a DC current rating guards against is heat, in the output transistors, the metal and the bond wires, and electromigration, which follows the mean current. Heat follows `i^2` over time, so these are RMS. RMS is never below the mean, so it covers electromigration too.
 
@@ -918,9 +918,9 @@ The 9 V LED example is a steady overload. It reports `#led1.p` over its 0.075 W 
 
 Severity `warning`. Group `build_problem`. `data` holds `high`, `low`, `over_ps`, `peak` and `peak_ps`.
 
-A chip pin's voltage left its rated window.
+A pin's voltage left its rated window.
 
-Refs is the chip pin, `#<part>.pin.<pin>`. `t_ps` is the first time the pin is outside its window, 0 for the operating point.
+Refs is the pin, `#<part>.pin.<pin>`. On a transistor or a relay's contact the pin it is over comes second, such as `#q1.pin.collector` and `#q1.pin.emitter`. `t_ps` is the first time the pin is outside its window, 0 for the operating point.
 
 A voltage window is checked on each accepted step: a pin past a rail conducts into its clamp at once. A pin is outside its window when its voltage, rounded to 3 significant digits, sits below the rounded floor or above the rounded ceiling. Equal is inside.
 
@@ -966,9 +966,13 @@ A `dc_motor` with `ratings.voltage` checks `#<part>.v` against `-limit` to `+lim
 
 A capacitor with `ratings.reverse_voltage` uses the same code on pin `a`. The floor is that rating below pin `b`, and there is no ceiling. The message calls pin `b` the chip's ground. A capacitor with no `ratings` object, or with `reverse_voltage` null, is not checked. A forward voltage is not checked. A voltage exactly on the floor is inside. A reverse rating of 0 warns on any reverse voltage, and 0 V is inside.
 
-A `linear_regulator` uses the same code on pin `in`. The floor is -0.3 V over pin `gnd`, and there is no ceiling. The message calls `gnd` the chip's ground. A voltage exactly on -0.3 V is inside. The model has no diode from `out` to `in`, so a reversed input stays at the voltage the circuit drives and the warning is what names it.
-
 An `analog_temp_sensor` checks `vs` over `gnd` using the same code. When `ratings.supply_max` is set, a supply above it (up to `ratings.supply_voltage`, when set) warns, naming the maximum operating supply. When `ratings.supply_voltage` is set, exceeding it warns as a ceiling. A supply below `ratings.supply_min` is [`rating.supply_low`](#ratingsupply_low). A `ds18b20` checks `VDD` over `GND` the same way, as `#<part>.pin.VDD` against `ratings.supply_max`, and checks `VDD` and `DQ` against the window from `ratings.pin_margin` below `GND` to `ratings.supply_voltage` above it. An `hc_sr501` checks `VCC` over `GND` against `ratings.supply_max` the same way, as `#<part>.pin.VCC`. An `ahct125` checks `VCC` over `GND` against `ratings.supply_max` the same way, as `#<part>.pin.VCC`, up to `ratings.supply_voltage`.
+
+A supply pin below its ground is [`rating.supply_reversed`](#ratingsupply_reversed), and its `low` here is that floor.
+
+A transistor rates each pair of its pins. A bipolar transistor has `ratings.collector_emitter_voltage`, `ratings.collector_base_voltage` and `ratings.emitter_base_voltage`, and a MOSFET `ratings.drain_source_voltage`, `ratings.gate_source_voltage` and `ratings.drain_gate_voltage`. Each limit is the voltage the pair blocks, so an `npn`'s collector warns above it and a `pnp`'s below its negative, and a gate warns on both sides. One accepted step past it counts, so the kick of a coil with no diode warns. The models conduct no breakdown current, so `peak` is higher than a real transistor lets it go, and once a transistor's collector or drain is past its limit, its other pairs do not warn. While a MOSFET on one of the pair's nets is reverse-biased past its body diode, the pair is not checked, because the model has no such diode and [`mosfet.body_diode`](#mosfetbody_diode) says so.
+
+A relay's open contact warns when it holds more than `ratings.contact_voltage` for 1 ms, on `no` or `nc` over `com`. A shorter kick as a contact opens on a coil is an arc on a real contact, which the model does not have.
 
 ## rating.supply_low
 
@@ -983,6 +987,20 @@ All warning episodes for one supply pin merge into one warning per run, naming t
 `data` holds `limit`, `over_ps`, `peak_ps`, and `voltage`, unrounded, plus `clock_hz` when the minimum depends on the clock frequency. `limit` is the part's declared `ratings.supply_min` (or `ratings.io_supply_min` on the `VDDIO` of a `bmp280` or `bme280` and `mpu6050`'s `VLOGIC`, or the safe-operating-area minimum at `clock_hz` on `atmega328p`). `voltage` is `V(pin) - V(ground)` at `peak_ps`, the supply voltage the rail held continuously for at least 1 us most recently while strictly above the unpowered floor and below the minimum (for an operating point or when no warning episode lasted 1 us, the operating-point sample or the episode's upper bound), so nanosecond single-clock dips inside a longer low-supply episode do not replace the voltage the rail held. `over_ps` is `null` for an operating point, and sums the time spent below the minimum across warning episodes in the run.
 
 A supply voltage at or below 0.1 V over the chip's ground is treated as unpowered (switched off or disconnected) and stays silent, and a supply at or above the minimum (once both voltages are rounded to 3 significant digits) stays silent. A clean passage through the band from off to in range or from in range to off is a normal power cycle and stays silent; a sag that leaves and returns above the minimum, a visit that enters from off and falls back to off without reaching the minimum, or a rail in the band when the run starts or ends warns `rating.supply_low` while the part keeps running as its model already behaves.
+
+## rating.supply_reversed
+
+Severity `warning`. Group `build_problem`. `data` holds `blocked`, `low`, `over_ps`, `peak_ps`, `rated` and `voltage`.
+
+A supply pin sat below its ground, as it does when the two are swapped.
+
+Refs is the supply pin, `#<part>.pin.<pin>`. It is a chip's, an op-amp's `vcc`, a temperature sensor's `vs` or a linear regulator's `in`. A module with none of these, such as a relay module, is judged by its own supply pin, as `#relay.pin.VCC`, when a diode, an LED or a transistor in it works one way round only. `t_ps` is the first time the pin is below its floor, 0 for the operating point.
+
+The floor is the lowest voltage the part rates on that pin, and -0.3 V over its ground when the part rates none. It is checked on each accepted step, as [`rating.voltage`](#ratingvoltage) checks a pin. A supply between the floor and 0.1 V is off, and does not warn. A part whose supply and ground share a net has no supply here.
+
+A chip whose two supply wires are swapped has every signal under its ground pin, so this one warning stands for the rest. It covers the other supply pins of the same chip and of the chips behind the same input of its scene part, so a module's regulator input stands for the chip behind it, and a ring of LEDs gives one warning. It covers a [`rating.voltage`](#ratingvoltage) under the ground of such a chip, or across a capacitor on that supply, and between two pins of a transistor there that are no further apart than the reversal. It covers a pin only when every reading outside its window fell while the supply was reversed. A pin over its ceiling, a chip on another supply, a coil's kick and a pin that went outside again later each give their own warning.
+
+`data` holds `blocked`, `low`, `over_ps`, `peak_ps`, `rated` and `voltage`, unrounded. `low` is the floor, `rated` whether the part rates it, and `voltage` the lowest voltage the pin reached, at `peak_ps`. `blocked` is true for a module with a diode in series with its supply pin, an `hc_sr501`. No current passes there, so the message says the part does not work.
 
 ## regulator.current_limit
 
@@ -1151,6 +1169,7 @@ The scene reader's lint codes come last. [Groups](#groups) says what each group 
 | `rating.power` | `build_problem` |
 | `rating.voltage` | `build_problem` |
 | `rating.supply_low` | `margin` |
+| `rating.supply_reversed` | `build_problem` |
 | `regulator.current_limit` | `build_problem` |
 | `rating.temperature` | `build_problem` |
 | `mosfet.body_diode` | `orbe_limit` |
@@ -1163,7 +1182,7 @@ The scene reader's lint codes come last. [Groups](#groups) says what each group 
 | `scene.led_no_resistor` | `build_problem` |
 | `scene.no_model` | `orbe_limit` |
 | `scene.unplaced` | `lint` |
-| `scene.unconnected` | `lint` |
+| `scene.unconnected` | `build_problem` |
 | `scene.covered_hole` | `lint` |
 | `scene.overlap` | `lint` |
 | `scene.keepout` | `lint` |

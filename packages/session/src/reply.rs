@@ -253,7 +253,8 @@ pub enum Data {
         /// open, such as an I2C bus whose I2C hardware the firmware has yet to start.
         once_records: Vec<String>,
     },
-    /// The findings `orbe check` reports, for an `open` it refused.
+    /// The findings `orbe check` reports, for an `open` it refused, or the build problems and
+    /// doubts it reports, for a scene the engine could not start.
     Invalid(Vec<Finding>),
     Closed {
         at_ps: u64,
@@ -368,6 +369,9 @@ pub struct Finding {
     pub column: usize,
     pub message: String,
     pub hint: String,
+    /// It is a warning the reader gave, not why it refused the scene.
+    #[serde(default)]
+    pub warning: bool,
 }
 
 impl Finding {
@@ -379,6 +383,7 @@ impl Finding {
             column: d.column,
             message: d.message,
             hint: d.hint,
+            warning: d.code.severity() == "warning",
         }
     }
 }
@@ -388,8 +393,14 @@ impl fmt::Display for Finding {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{}:{}:{}: error[{}]: {}\n  hint: {}",
-            self.file, self.line, self.column, self.code, self.message, self.hint
+            "{}:{}:{}: {}[{}]: {}\n  hint: {}",
+            self.file,
+            self.line,
+            self.column,
+            if self.warning { "warning" } else { "error" },
+            self.code,
+            self.message,
+            self.hint
         )
     }
 }

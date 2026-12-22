@@ -92,6 +92,10 @@
       }
     },
     "ratings": {
+      "drain_source_voltage": { "value": 100, "unit": "V", "source": { "datasheet": { "doc": "Infineon IRF9540NPbF, Rev. 2.1, 2026-07-17", "at": "page 1, V(BR)DSS, -100 V, the least drain voltage it blocks. The kind stores the magnitude.", "basis": "min" } } },
+      "gate_source_voltage": { "value": 20, "unit": "V", "source": { "datasheet": { "doc": "Infineon IRF9540NPbF, Rev. 2.1, 2026-07-17", "at": "Absolute maximum ratings, VGS, 20 V either way", "basis": "absolute_max" } } },
+      // The sheet gives no drain-gate limit.
+      "drain_gate_voltage": null,
       "current": {
         "value": 23,
         "unit": "A",
@@ -136,7 +140,7 @@
     },
     {
       "what": "breakdown",
-      "why": "A real IRF9540N breaks down past 100 V drain or 20 V gate, and the simulation does not check those limits."
+      "why": "A real IRF9540N avalanches past its drain limit and holds the voltage there. The simulated one lets it rise, so a coil's kick reads higher."
     },
     {
       "what": "temperature",

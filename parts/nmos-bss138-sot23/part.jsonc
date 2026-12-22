@@ -1,7 +1,7 @@
 {
   "format": 14,
   "part": "nmos-bss138-sot23",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "title": "BSS138 N-channel MOSFET, SOT-23",
   "license": "MIT OR Apache-2.0",
   "summary": "onsemi BSS138 N-channel logic-level MOSFET in SOT-23, for 50 V and 0.22 A. The dot marks lead 1.",
@@ -91,6 +91,10 @@
       },
     },
     "ratings": {
+      "drain_source_voltage": { "value": 50, "unit": "V", "source": { "datasheet": { "doc": "onsemi BSS138/D, Rev. 7, April 2024", "at": "Absolute Maximum Ratings, VDSS, 50 V", "basis": "absolute_max" } } },
+      "gate_source_voltage": { "value": 20, "unit": "V", "source": { "datasheet": { "doc": "onsemi BSS138/D, Rev. 7, April 2024", "at": "Absolute Maximum Ratings, VGSS, 20 V either way", "basis": "absolute_max" } } },
+      // The sheet gives no drain-gate limit.
+      "drain_gate_voltage": null,
       "current": {
         "value": 0.22,
         "unit": "A",
@@ -123,7 +127,7 @@
     { "what": "drain and source resistance", "why": "A real BSS138's on-resistance is about 0.7 ohm, and the simulated one is lower, about 0.36 ohm, at a 10 V gate." },
     { "what": "subthreshold conduction", "why": "A real BSS138 leaks a little current just below its threshold, and the simulated one passes almost nothing below 1.3 V on the gate." },
     { "what": "voltage-dependent capacitances", "why": "A real BSS138's capacitances change with voltage, and the simulated ones are fixed, so gate charge is approximate." },
-    { "what": "breakdown", "why": "A real BSS138 breaks down past 50 V drain or 20 V gate, and the simulation does not check those limits." },
+    { "what": "breakdown", "why": "A real BSS138 breaks down past its limits and holds the voltage there. The simulated one lets it rise, so a coil's kick reads higher." },
     { "what": "temperature", "why": "A real BSS138 changes with temperature, and the simulated one keeps its 25 C fit." },
   ],
 }

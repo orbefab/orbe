@@ -617,6 +617,11 @@ impl Circuit<'_> {
                     let inside = self.joined_inside[key];
                     let mut pins = Vec::new();
                     self.engine_pins_on(cur, inside, &mut pins);
+                    // A module with no chip is judged by its own pins, and an open pin is the
+                    // part's own.
+                    if ["rating.supply_reversed", "scene.unconnected"].contains(&code) {
+                        refs.insert(format!("#{flat}.pin.{last}"));
+                    }
                     for (part, pin) in pins {
                         refs.insert(match subject {
                             Subject::Part => format!("#{part}"),
@@ -642,7 +647,12 @@ impl Circuit<'_> {
 
     /// Each engine pin, as its engine part and pin, on the net `inside` as the parts join it,
     /// that `inst` or a part inside it writes.
-    fn engine_pins_on(&self, inst: usize, inside: usize, out: &mut Vec<(String, String)>) {
+    pub(super) fn engine_pins_on(
+        &self,
+        inst: usize,
+        inside: usize,
+        out: &mut Vec<(String, String)>,
+    ) {
         if self.insts[inst].dropped.is_some() {
             return;
         }
@@ -686,7 +696,7 @@ impl Circuit<'_> {
         }
     }
 
-    fn pin_net(
+    pub(super) fn pin_net(
         &mut self,
         inst: usize,
         pin: &str,

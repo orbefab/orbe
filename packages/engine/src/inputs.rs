@@ -742,8 +742,8 @@ impl Inputs {
             .iter()
             .flat_map(|watched| {
                 [
-                    watched.high.near(Limit::LogicHigh, &watched.pin),
-                    watched.low.near(Limit::LogicLow, &watched.pin),
+                    watched.high.near(Limit::LogicHigh, (&watched.pin, None)),
+                    watched.low.near(Limit::LogicLow, (&watched.pin, None)),
                 ]
             })
             .flatten()

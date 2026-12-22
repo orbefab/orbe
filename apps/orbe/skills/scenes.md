@@ -41,9 +41,9 @@ A param is a number with an optional prefix and a unit, such as `"10k"`, `"100n"
 
 Place every part in `layout` so `orbe lint` reports no `scene.unplaced`, `scene.overlap` or `scene.covered_hole`. On a bad seating, `orbe check` hints a hole and a rotation that fit.
 
-`orbe render` draws a running session's 3D view into a PNG, so you can look at the layout yourself. `--view top --labels holes` names the hole each wire end goes into, and `--focus @<ref>` frames one part. `orbe draw` draws the parts and wires you name with no session.
+`orbe render` draws a session's 3D view into a PNG. `--view top --labels holes` names the hole each wire end goes into, and `--focus @<ref>` frames one part. `orbe draw` draws the parts and wires you name with no session.
 
-A wire takes a colour as a third item, as `["bb.a12", "bb.W11", { "color": "#d12b2b" }]`. Use red `#d12b2b` to the + rails and black `#161616` to the - rails. Give a wire's real `length`, as `{ "length": "60cm" }`, when the maker's wire runs longer than the layout shows. The edge check counts each wire's capacitance, and holds an I2C line to the I2C spec's rise time for its speed. A jumper with no `length` counts its ends' distance in the layout times 1.5, or 10 cm times 1.5 when an end has no place. The site's wire card gives each figure.
+A wire takes a colour as a third item, as `["bb.a12", "bb.W11", { "color": "#d12b2b" }]`. Use red `#d12b2b` to the + rails and black `#161616` to the - rails. Give a wire's real `length`, as `{ "length": "60cm" }`, when the maker's wire runs longer than the layout shows. A wire drops no voltage at any length. The edge check counts each wire's capacitance, and holds an I2C line to the I2C spec's rise time for its speed. A jumper with no `length` counts its ends' distance in the layout times 1.5, or 10 cm times 1.5 when an end has no place.
 
 Copy a Block's layout. `nano-relay-led` bridges the rails and puts a module beside the board. `uno-button-led` puts a board beside a breadboard. `devkitc-gy-bmp280` seats a sensor next to a DevKitC-1.
 
@@ -115,20 +115,20 @@ An LED's `brightness` is its average current over the last 20 ms, or since t = 0
 
 ## Warnings
 
-`orbe lint` prints each `warning[<code>]` with a `hint:`. Warnings never fail it. `orbe check` and `orbe lint` also print `scene.no_supply` when a chip that runs firmware has no supply. The chip stays off, as on the bench. They print `scene.shorted` and `scene.led_no_resistor`, which fail a test as build problems, and `scene.no_model`, an orbe limit. `orbe open` and `orbe snapshot` list these three with `net.floating` and `scene.no_supply`, and `expect warning` finds them.
+`orbe lint` prints each `warning[<code>]` with a `hint:`. Warnings never fail it. `orbe check` and `orbe lint` also print `scene.no_supply` when a chip that runs firmware has no supply. The chip stays off. They print `scene.shorted`, `scene.led_no_resistor` and an open supply or ground pin's `scene.unconnected`, which fail a test as build problems, and `scene.no_model`, an orbe limit. `orbe open` and `orbe snapshot` list these with `net.floating` and `scene.no_supply`, and `expect warning` finds them.
 
 | Code | What it means, and what to do |
 | --- | --- |
 | `scene.led_no_resistor` | An LED joins two driven nets with no series resistor. Put one in series. |
 | `scene.no_model` | A part has no engine model and no `"joins_only": true`. Use one with a model, or tell the user. |
-| `scene.unconnected` | Nothing is wired to a part, or a small part has an open net. Wire it, or leave it if meant. |
+| `scene.unconnected` | A part's supply or ground pin has no wire, or its rail no source. Wire it. In lint alone, orbe found no way to one, a part has no wire, or a small part an open pin. |
 | `net.floating` | A net has no DC path to ground. Fix it when a part reads that net. |
 | `scene.unplaced` | A part has no `layout`, or `at` puts a leg in a hole it does not join. Seat it with `on`. |
 | `scene.shorted` | Two pins of one part share a strip. Turn the part a quarter turn. |
 | `scene.covered_hole` | A wire end or a lead sits in a hole another part's body covers. Use a clear hole in that strip. |
 | `scene.overlap` | Two placed parts overlap. Move one so their bodies clear. |
 
-A run warns `rating.current`, `rating.power`, `rating.voltage` or `rating.temperature` when a part passes its sheet. `rating.supply_low` is a supply that sat between 0.1 V and its minimum. `chip.input_level` is a driven input held between its guaranteed low and high. The part reads it as a typical one would, at the switch points `orbe part` shows. `regulator.current_limit` is a regulator at its limit. `mosfet.body_diode` is a MOSFET reversed past its body diode's forward voltage. `chip.supply_cycling` is a chip's supply turning it on and off in under 10 us, sixteen times in a row, so add capacitance.
+A run warns `rating.current`, `rating.power`, `rating.voltage` or `rating.temperature` when a part passes its sheet. `rating.supply_low` is a supply that sat between 0.1 V and its minimum. `rating.supply_reversed` is a supply pin below ground. Swap its wires. `chip.input_level` is a driven input held between its guaranteed low and high. The part switches at the typical points `orbe part` shows. `regulator.current_limit` is a regulator at its limit. `mosfet.body_diode` is a MOSFET reversed past its body diode's voltage. `chip.supply_cycling` is a chip's supply turning it on and off in under 10 us, sixteen times in a row, so add capacitance.
 
 ## Not simulated
 
