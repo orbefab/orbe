@@ -445,7 +445,6 @@ jobs:
         env:
           ORBE: ${{ github.workspace }}/.scratch/orbe/orbe
           SUITES: ${{ matrix.suites }}
-          DEBUG: pw:browser
         run: |
           chmod +x "$ORBE"
           args=()
@@ -453,20 +452,6 @@ jobs:
             args+=(--suite "$suite")
           done
           scripts/check-headed.sh --no-build "${args[@]}"
-
-      - name: Memory and kernel log
-        if: failure()
-        run: |
-          free -m
-          sudo dmesg | tail -n 60
-
-      - name: Upload the failed checks' traces
-        if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: live-traces-${{ strategy.job-index }}
-          path: test-results
-          retention-days: 1
 
   site:
     name: site ${{ matrix.shard }}
