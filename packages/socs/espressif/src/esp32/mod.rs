@@ -200,9 +200,10 @@ impl Esp32 {
     /// Resets the chip where the cores stand.
     fn reset(&mut self, cause: ResetCause) {
         let at = self.cores.reached();
-        self.resets.push((self.tick(), cause));
+        let now = self.tick();
         let recorded = [CoreId::Pro, CoreId::App].map(|id| self.cores.pc(id));
-        self.soc.reset(cause, at);
+        let cause = self.soc.reset(cause, at);
+        self.resets.push((now, cause));
         self.soc.dport.recorded = recorded;
         self.cores.reset(&self.soc, at);
     }

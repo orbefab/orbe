@@ -185,8 +185,16 @@ impl Soc {
 
     /// Resets what `cause` resets, from cycle `at` on. SRAM and the RTC domain keep what they
     /// hold through every reset but the RTC watchdog's last stage and power-on.
-    pub(crate) fn reset(&mut self, cause: ResetCause, at: Cycle) {
+    ///
+    /// Every watchdog that has run out by then is part of this one reset, and none is due as the
+    /// chip leaves it. Returns the reset's cause, which is `cause` unless the RTC watchdog resets
+    /// the RTC domain too.
+    pub(crate) fn reset(&mut self, cause: ResetCause, at: Cycle) -> ResetCause {
         let now = self.stamp(at);
+        let cause = match self.rtc.resets_at() {
+            Some((due, ResetCause::RtcWatchdogRtc)) if due <= now => ResetCause::RtcWatchdogRtc,
+            _ => cause,
+        };
         self.clock.switch(at.max(self.clock_since), RESET_CLOCK);
         self.clock_since = at.max(self.clock_since);
         self.dport = Dport::default();
@@ -206,7 +214,7 @@ impl Soc {
         self.outputs = Outputs::new(RESET_CLOCKS);
         self.watch(now);
         self.kept.reset(rtc);
-        self.rtc.reset_core();
+        self.rtc.reset_core(now);
         if rtc {
             self.rtc = Rtc::new(now);
             self.memory.clear_rtc();
@@ -214,6 +222,7 @@ impl Soc {
         for id in [CoreId::Pro, CoreId::App] {
             self.rtc.note_reset(id, cause);
         }
+        cause
     }
 
     /// The clock the registers select for the CPUs.

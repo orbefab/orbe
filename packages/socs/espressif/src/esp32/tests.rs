@@ -1,4 +1,4 @@
-use orbe_xtensa::Width;
+use orbe_xtensa::{Cycle, Width};
 
 use super::rom::Rom;
 use super::*;
@@ -121,4 +121,70 @@ fn a_boot_that_hangs_resets_the_same_however_the_run_splits() {
     }
     split.run_until(Tick(2 * TICK_HZ));
     assert_eq!(split.resets(), whole.resets());
+}
+
+/// A chip that hangs, with these stages of the RTC watchdog on from power-on: `3` resets the
+/// system and `4` the RTC domain too.
+fn guarded(stages: [u32; 4], hold: u32) -> Esp32 {
+    let mut chip = chip(HANG);
+    let config = (0..4).fold(1 << 31, |config, at| config | stages[at] << (28 - 3 * at));
+    let holds = (0x90..=0x9c).step_by(4).map(|offset| (offset, hold));
+    for (offset, value) in holds.chain([(0x8c, config)]) {
+        let stored = chip.soc.rtc.write(Tick(0), offset, value);
+        stored.expect("a register").expect("a setting that runs");
+    }
+    chip
+}
+
+#[test]
+fn a_stage_of_the_rtc_watchdog_that_reset_the_system_gives_way_to_the_next() {
+    use ResetCause::{RtcWatchdog, RtcWatchdogRtc, Timer0Watchdog};
+    // Each stage holds 1500 cycles of the 150 kHz clock.
+    let hold = TICK_HZ / 100;
+    let mut once = guarded([3, 0, 0, 0], 1500);
+    assert_eq!(once.run_until(Tick(3 * hold)), None);
+    assert_eq!(once.resets(), [(Tick(hold), RtcWatchdog)]);
+
+    let mut each = guarded([3; 4], 1500);
+    assert_eq!(each.run_until(Tick(6 * hold)), None);
+    let times: Vec<_> = each.resets().iter().map(|&(at, _)| at.0 / hold).collect();
+    assert_eq!(times, [1, 2, 3, 4, 5, 6], "a hold apart");
+    let mut split = guarded([3; 4], 1500);
+    for limit in (0..=6 * hold).step_by(777_777) {
+        assert_eq!(split.run_until(Tick(limit)), None);
+    }
+    split.run_until(Tick(6 * hold));
+    assert_eq!(split.resets(), each.resets());
+
+    // Timer group 0's watchdog runs out at the same tick, and the chip resets once.
+    let both = Tick(312_000_000);
+    for (stage, cause) in [(3, Timer0Watchdog), (4, RtcWatchdogRtc)] {
+        let mut one = guarded([stage, 0, 0, 0], 97_500);
+        assert_eq!(one.run_until(Tick(both.0 + hold)), None);
+        assert_eq!(one.resets(), [(both, cause)]);
+    }
+}
+
+#[test]
+fn no_watchdog_is_due_as_the_chip_leaves_a_reset() {
+    use ResetCause::*;
+    for cause in [
+        Software,
+        Timer0Watchdog,
+        Timer1Watchdog,
+        RtcWatchdog,
+        RtcWatchdogRtc,
+    ] {
+        for stage in [3, 4] {
+            for hold in [0, 1, 7] {
+                let mut chip = guarded([stage; 4], hold);
+                let at = Cycle(1_000_000);
+                chip.soc.settle(at);
+                assert!(chip.soc.resets_at().unwrap().0 <= chip.soc.time(at));
+                chip.soc.reset(cause, at);
+                let next = chip.soc.resets_at().unwrap().0;
+                assert!(next > chip.soc.time(at), "{cause:?}, {stage}, {hold}");
+            }
+        }
+    }
 }

@@ -3,7 +3,8 @@
 //! A running watchdog counts each stage's hold in turn from stage 0, and after stage 3 stage 0
 //! again. A feed, or a write that starts it, counts stage 0 again. A hold written below the
 //! count runs out at the write. A stage that resets the chip stays run out until
-//! [`super::Esp32::run_until`] acts on it, which is at the first step that starts after it.
+//! [`super::Esp32::run_until`] acts on it, which is at the first step that starts after it. A
+//! watchdog the reset leaves on then counts its next stage.
 //!
 //! ESP32 TRM v5.5, chapter 19, Watchdog Timers.
 
@@ -114,6 +115,14 @@ impl Watchdog {
             end = self.ends();
         }
         raised
+    }
+
+    /// Starts the next stage at `now`, to which the watchdog has settled, if the current one
+    /// resets the chip and has run out. The next reset is then a count after `now` at the least.
+    pub(crate) fn pass_reset(&mut self, now: Tick) {
+        if self.resets_at().is_some_and(|(at, _)| at <= now) {
+            (self.stage, self.spent, self.since) = ((self.stage + 1) % 4, 0, now);
+        }
     }
 
     /// When the next stage that does `wanted` runs out, unless one before it resets the chip.

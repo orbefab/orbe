@@ -143,8 +143,12 @@ impl Rtc {
         rtc
     }
 
-    /// A reset of the digital core, which puts the CPU back on the crystal.
-    pub(crate) fn reset_core(&mut self) {
+    /// A reset of the digital core at `now`, which puts the CPU back on the crystal. The
+    /// watchdog counts on. A stage of it that has run out took part in the reset, and gives way
+    /// to the next.
+    pub(crate) fn reset_core(&mut self, now: Tick) {
+        self.settle(now);
+        self.dog.pass_reset(now);
         self.clk_conf &= !SOC_CLK_SEL;
     }
 
