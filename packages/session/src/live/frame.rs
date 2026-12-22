@@ -361,6 +361,20 @@ impl Live {
             .unwrap_or_default()
     }
 
+    /// Whether a scene is open.
+    pub fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    /// The URL of each part model the open scene's `scene` message names, read without building
+    /// that message, whose wire search takes a while.
+    pub fn model_urls(&self) -> impl Iterator<Item = &str> {
+        self.open
+            .iter()
+            .flat_map(|open| open.view.parts.values())
+            .filter_map(|part| part.model.as_deref())
+    }
+
     /// The `scene` message for the open scene.
     pub fn scene(&self) -> Option<Value> {
         let open = self.open.as_ref()?;

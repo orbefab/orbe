@@ -151,6 +151,20 @@ fn the_scene_message_names_each_channel() {
 }
 
 #[test]
+fn the_model_urls_are_those_the_scene_message_names() {
+    let live = opened();
+    let scene = live.scene().unwrap();
+    let named: Vec<&str> = scene["parts"]
+        .as_object()
+        .unwrap()
+        .values()
+        .filter_map(|part| part["model"].as_str())
+        .collect();
+    assert!(!named.is_empty());
+    assert_eq!(live.model_urls().collect::<Vec<_>>(), named);
+}
+
+#[test]
 fn a_frame_shows_a_press_after_it_lands_and_skips_a_repeat() {
     let mut live = opened();
     let mut frames = Feed::default();

@@ -414,7 +414,7 @@ impl Held {
 
     /// Starts the listener on the first call, and gives the page's URL.
     fn show(&mut self, page: Option<&Path>) -> Reply {
-        if self.live.scene().is_none() {
+        if !self.live.is_open() {
             return self
                 .live
                 .refuse(Error::new(Code::NoSession, "no scene is open", ""));
@@ -471,6 +471,9 @@ impl Held {
 
     fn frame(&mut self, pace: Option<Pace>) {
         let Held { live, watchers, .. } = self;
+        if watchers.viewers.is_empty() {
+            return;
+        }
         if let Some(sample) = live.sample() {
             watchers.frame(
                 sample,
@@ -485,16 +488,11 @@ impl Held {
     /// The part models the scene message names, each read from the open scene's folder.
     fn models_from_scene(&mut self) {
         let folder = self.scene.as_ref().and_then(|(_, real)| real.parent());
-        let parts = self.live.scene().map(|scene| scene["parts"].clone());
         let mut models = self.models.lock().unwrap();
         models.clear();
-        let (Some(folder), Some(serde_json::Value::Object(parts))) = (folder, parts) else {
-            return;
-        };
-        for part in parts.values() {
-            if let Some(url) = part["model"].as_str() {
-                models.insert(url.to_string(), folder.to_path_buf());
-            }
+        let Some(folder) = folder else { return };
+        for url in self.live.model_urls() {
+            models.insert(url.to_string(), folder.to_path_buf());
         }
     }
 
@@ -889,7 +887,7 @@ fn serve(
                 // nothing, as it would have on the first try. A scene that was already open
                 // stays: a refused open leaves that session as it was.
                 if reply.error.is_some()
-                    && held.live.scene().is_none()
+                    && !held.live.is_open()
                     && matches!(
                         &job.request,
                         Ok(Request {
