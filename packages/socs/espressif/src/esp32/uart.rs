@@ -82,8 +82,19 @@ const RX_FLOW_EN: u32 = 1 << 23;
 const RX_TOUT_EN: u32 = 1 << 31;
 /// `UART_DL1_EN`, a stop bit more.
 const DL1_EN: u32 = 1 << 2;
-/// The bits of `UART_MEM_CONF_REG` for the FIFOs' sizes and the high bits of their thresholds.
+/// `UART_GLITCH_FILT`, which only baud rate detection uses, and its reset value.
+const GLITCH_FILT: u32 = 0xff00;
+const AUTOBAUD_RESET: u32 = 0x1000;
+/// `UART_MEM_CONF_REG` at reset, which gives each FIFO 128 bytes.
 const MEM_CONF_RESET: u32 = 0x88;
+/// `UART_TX_SIZE` and `UART_RX_SIZE`.
+const SIZES: u32 = 0x7f8;
+const MEM_PD: u32 = 1 << 0;
+/// Where the three high bits of the thresholds for `RXFIFO_FULL`, `TXFIFO_EMPTY` and
+/// `RXFIFO_TOUT` lie in `UART_MEM_CONF_REG`, over the seven that lie in `UART_CONF1_REG`.
+const FULL_HIGH: u32 = 25;
+const EMPTY_HIGH: u32 = 28;
+const TOUT_HIGH: u32 = 18;
 
 const DEPTH: usize = 128;
 
@@ -149,6 +160,8 @@ pub(crate) struct Uart {
     clkdiv: u32,
     conf0: u32,
     conf1: u32,
+    autobaud: u32,
+    mem_conf: u32,
     idle_conf: u32,
     rs485_conf: u32,
     /// The registers from `SLEEP_CONF` to `AT_CMD_CHAR` that only hold a value.
@@ -180,6 +193,8 @@ impl Uart {
             clkdiv: 0x2b6,
             conf0: 0x0800_001c,
             conf1: 0x6060,
+            autobaud: AUTOBAUD_RESET,
+            mem_conf: MEM_CONF_RESET,
             idle_conf: 0x00a4_0100,
             rs485_conf: 0,
             held: [0xf0, 0, 0, 0, 0, 0, 0, 0],
@@ -407,6 +422,9 @@ impl Uart {
     }
 
     fn take(&mut self, byte: u8) {
+        if self.conf0 & RXFIFO_RST != 0 {
+            return;
+        }
         if self.rx.len() >= DEPTH {
             self.raw |= OVF;
             return;
@@ -417,7 +435,7 @@ impl Uart {
 
     /// Arms the timeout from the end of a byte.
     fn arm(&mut self, from: Tick) {
-        let units = u64::from(self.conf1 >> 24 & 0x7f);
+        let units = self.threshold(24, TOUT_HIGH) as u64;
         let halves = if self.conf0 & TICK_REF_ALWAYS_ON != 0 {
             16 * units
         } else {
@@ -427,9 +445,15 @@ impl Uart {
         self.times_out = armed.then(|| self.frame(from).at(halves));
     }
 
+    /// The threshold with its low bits at `low` in `UART_CONF1_REG` and its high ones at `high` in
+    /// `UART_MEM_CONF_REG`.
+    fn threshold(&self, low: u32, high: u32) -> usize {
+        ((self.mem_conf >> high & 0x7) << 7 | self.conf1 >> low & 0x7f) as usize
+    }
+
     fn pending(&self) -> u32 {
-        let full = self.rx.len() > (self.conf1 & 0x7f) as usize;
-        let empty = self.tx.len() <= (self.conf1 >> 8 & 0x7f) as usize;
+        let full = self.rx.len() > self.threshold(0, FULL_HIGH);
+        let empty = self.tx.len() <= self.threshold(8, EMPTY_HIGH);
         self.raw | if full { FULL } else { 0 } | if empty { EMPTY } else { 0 }
     }
 
@@ -462,7 +486,7 @@ impl Uart {
             INT_ENA => self.enabled,
             INT_CLR | FLOW_CONF => 0,
             CLKDIV => self.clkdiv,
-            AUTOBAUD => 0x1000,
+            AUTOBAUD => self.autobaud,
             STATUS => {
                 // `UART_ST_UTX_OUT` is 0 at rest. The model gives 1 through a byte.
                 let busy = u32::from(self.sending.is_some()) << 24;
@@ -474,7 +498,7 @@ impl Uart {
             CONF1 => self.conf1,
             IDLE_CONF => self.idle_conf,
             RS485_CONF => self.rs485_conf,
-            MEM_CONF => MEM_CONF_RESET,
+            MEM_CONF => self.mem_conf,
             MEM_RX_STATUS => (self.rx_pointers[0] as u32) << 13 | (self.rx_pointers[1] as u32) << 2,
             DATE => 0x1512_2500,
             ID => 0x500,
@@ -498,7 +522,7 @@ impl Uart {
                 if self.clkdiv & 0xf_ffff == 0 {
                     return refused("a byte sent with a divider of 0");
                 }
-                if self.tx.len() < DEPTH {
+                if self.tx.len() < DEPTH && self.conf0 & TXFIFO_RST == 0 {
                     self.tx.push_back(value as u8);
                 }
                 self.start(now);
@@ -513,7 +537,7 @@ impl Uart {
             }
             CLKDIV => self.clkdiv = value,
             AUTOBAUD if value & 1 != 0 => return refused("baud rate detection"),
-            AUTOBAUD => {}
+            AUTOBAUD => self.autobaud = value & GLITCH_FILT,
             CONF0 => {
                 let what = match value {
                     _ if value & IRDA_EN != 0 => "IrDA",
@@ -534,10 +558,11 @@ impl Uart {
             IDLE_CONF => self.idle_conf = value,
             RS485_CONF if value & !DL1_EN != 0 => return refused("RS-485"),
             RS485_CONF => self.rs485_conf = value,
-            MEM_CONF if value != MEM_CONF_RESET => {
+            MEM_CONF if (value ^ MEM_CONF_RESET) & SIZES != 0 => {
                 return refused("a FIFO of other than 128 bytes");
             }
-            MEM_CONF => {}
+            MEM_CONF if value & MEM_PD != 0 => return refused("a FIFO with its power off"),
+            MEM_CONF => self.mem_conf = value,
             _ => return None,
         }
         Some(Ok(()))
@@ -676,6 +701,45 @@ mod tests {
     }
 
     #[test]
+    fn a_threshold_has_its_high_bits_in_the_memory_register() {
+        let mut uart = uart();
+        write(&mut uart, 0, CONF1, RX_TOUT_EN);
+        write(&mut uart, 0, FIFO, 0x00);
+        uart.note(Tick(0), false);
+        run(&mut uart, 600);
+        assert_ne!(uart.read(INT_RAW).unwrap() & FULL, 0, "a byte over 0");
+        let high = 1 << FULL_HIGH | 1 << EMPTY_HIGH | 1 << TOUT_HIGH;
+        write(&mut uart, 600, MEM_CONF, MEM_CONF_RESET | high);
+        assert_eq!(uart.read(MEM_CONF), Some(MEM_CONF_RESET | high));
+        for _ in 0..DEPTH {
+            write(&mut uart, 600, FIFO, 0x00);
+        }
+        assert_eq!(uart.read(INT_RAW).unwrap() & (FULL | EMPTY), EMPTY);
+        assert_eq!(uart.threshold(24, TOUT_HIGH), 128);
+        let mut refused = |value| uart.write(Tick(600), MEM_CONF, value).unwrap().is_err();
+        assert!(refused(0x90) && refused(MEM_CONF_RESET | MEM_PD));
+    }
+
+    #[test]
+    fn a_fifo_held_in_reset_takes_nothing() {
+        let mut uart = uart();
+        let conf0 = uart.read(CONF0).unwrap();
+        write(&mut uart, 0, CONF0, conf0 | RXFIFO_RST);
+        write(&mut uart, 0, FIFO, 0x55);
+        uart.note(Tick(0), uart.txd());
+        run(&mut uart, 5_000);
+        assert_eq!(uart.read(STATUS).unwrap() & 0xff, 0, "it got no byte");
+        write(&mut uart, 5_000, CONF0, conf0 | TXFIFO_RST);
+        write(&mut uart, 5_000, FIFO, 0x55);
+        assert_eq!(uart.next_event(), None, "it sends no byte");
+        write(&mut uart, 5_000, CONF0, conf0);
+        write(&mut uart, 5_000, FIFO, 0x55);
+        uart.note(Tick(5_000), uart.txd());
+        run(&mut uart, 10_000);
+        assert_eq!(uart.read(FIFO), Some(0x55));
+    }
+
+    #[test]
     fn a_line_held_low_is_a_break() {
         let mut uart = uart();
         uart.note(Tick(0), false);
@@ -717,6 +781,9 @@ mod tests {
         assert!(refusal(RS485_CONF, 1).contains("RS-485"));
         assert!(refusal(AUTOBAUD, 1).contains("baud rate detection"));
         assert!(refusal(INT_ENA, 1 << 18).contains("a character"));
+        assert_eq!(uart.read(AUTOBAUD), Some(AUTOBAUD_RESET));
+        write(&mut uart, 0, AUTOBAUD, 0x0800);
+        assert_eq!(uart.read(AUTOBAUD), Some(0x0800), "the filter alone");
         write(&mut uart, 0, FIFO, 0);
         assert!(uart.write(Tick(0), CLKDIV, 9).unwrap().is_err());
     }
