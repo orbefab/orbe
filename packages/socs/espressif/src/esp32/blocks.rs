@@ -12,6 +12,8 @@ pub enum Refused {
     Register(&'static str, u32),
     /// A part of the chip, and what it was set to do.
     Setting(&'static str, &'static str),
+    /// A store that takes this pad away from the flash.
+    FlashPin(u8),
 }
 
 impl fmt::Display for Refused {
@@ -21,6 +23,10 @@ impl fmt::Display for Refused {
                 write!(f, "register {address:#010x} of {part} is not simulated")
             }
             Refused::Setting(part, what) => write!(f, "{part}: {what} is not simulated"),
+            Refused::FlashPin(pad) => write!(
+                f,
+                "GPIO{pad} was given another use, but the flash the sketch runs from uses it"
+            ),
         }
     }
 }

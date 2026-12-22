@@ -11,6 +11,13 @@
 //! model refuses the RTC functions of a pad, which are the ADC, the DAC, touch and the ULP's
 //! pins, and a hold.
 //!
+//! GPIO6 to GPIO11 carry the flash. A store that takes one of them from it ends the run, since the
+//! chip then fetches no more code. A pad carries the flash on IO_MUX's function 1, or on the GPIO
+//! function with its SPI signal and no other setting of the matrix, as IDF's bootloader leaves
+//! all but the clock. The flash's own two data lines need their input on too. The model takes all
+//! six pads as the flash's in the two-line modes as well, where GPIO9 and GPIO10 are its HOLD and
+//! WP pins.
+//!
 //! A pad reads the level its net last had. One with no net reads what it drives, else its pull,
 //! else low. With both pulls it keeps its last level. A pad whose input is off reads 0.
 //!
@@ -103,6 +110,15 @@ const MODELED: [(u8, u8); 7] = [
 /// Each UART's TXD pad on IO_MUX with its function, and its RXD pad's.
 const UART_TXD: [(usize, u32); 3] = [(1, 0), (10, 4), (17, 4)];
 const UART_RXD: [(usize, u32); 3] = [(3, 0), (9, 4), (16, 4)];
+
+/// The pads that carry the flash, each with its SPI signal, which has one index in both
+/// directions: the clock, Q, D, HD, WP and CS0. `FLASH_CLK_IO` and its fellows in
+/// `components/bootloader_support/bootloader_flash/include/bootloader_flash_config.h`.
+const FLASH: [(usize, u32); 6] = [(6, 0), (7, 1), (8, 2), (9, 3), (10, 4), (11, 5)];
+/// The pads of Q and D, which carry the data in every mode.
+const FLASH_DATA: u64 = 1 << 7 | 1 << 8;
+/// The IO_MUX function that gives a pad to SPI0 and SPI1, `MSPI_FUNC_NUM`.
+const FLASH_FUNCTION: u32 = 1;
 
 /// One pad's part of an RTC_IO register.
 struct RtcPad {
@@ -435,6 +451,18 @@ impl Pins {
         }
     }
 
+    /// Whether `pad` carries the flash.
+    fn carries_flash(&self, pad: usize) -> bool {
+        let Some(&(_, signal)) = FLASH.iter().find(|&&(at, _)| at == pad) else {
+            return false;
+        };
+        let given = match self.function(pad) {
+            FLASH_FUNCTION => true,
+            _ => self.is_gpio(pad) && self.out_sel[pad] == signal,
+        };
+        given && (FLASH_DATA >> pad & 1 == 0 || self.mux[pad] & FUN_IE != 0)
+    }
+
     /// The level the pad's output gives it, while its output is on.
     fn output(&self, pad: usize) -> Option<bool> {
         if OUTPUTS >> pad & 1 == 0 {
@@ -607,7 +635,11 @@ impl Pins {
                     return refused("an input passed on to another pin");
                 }
                 let pad = (offset - 0x530) as usize / 4;
+                let flash = self.carries_flash(pad);
                 self.out_sel[pad] = value & 0xfff;
+                if flash && !self.carries_flash(pad) {
+                    return Some(Err(Refused::FlashPin(pad as u8)));
+                }
                 self.take_source(pad);
                 1 << pad
             }
@@ -642,7 +674,11 @@ impl Pins {
             return Some(Err(Refused::Setting("the pin functions (IO_MUX)", what)));
         }
         let before = self.input(pad);
+        let flash = self.carries_flash(pad);
         self.mux[pad] = value;
+        if flash && !self.carries_flash(pad) {
+            return Some(Err(Refused::FlashPin(pad as u8)));
+        }
         self.take_source(pad);
         self.latch(pad, before);
         self.refresh(1 << pad);
@@ -795,6 +831,46 @@ mod tests {
         assert_eq!(pins.lines(), [true, false], "a level stands");
         pins.set_net(4, true);
         assert_eq!(pins.lines(), [false; 2]);
+    }
+
+    #[test]
+    fn a_pad_the_flash_uses_stays_the_flashs() {
+        // As IDF's bootloader leaves them: the clock on IO_MUX and the others on the matrix.
+        let mut booted = Pins::new();
+        let gpio = 2 << MCU_SEL_SHIFT | FUN_IE;
+        booted.write_mux(mux(6), 1 << MCU_SEL_SHIFT | FUN_IE);
+        for (pad, signal) in &FLASH[1..] {
+            booted.write_mux(mux(*pad as u8), 1 << MCU_SEL_SHIFT | FUN_IE);
+            write(&mut booted, 0x530 + 4 * *pad as u32, *signal);
+            booted.write_mux(mux(*pad as u8), gpio).unwrap().unwrap();
+        }
+        for (pad, signal) in FLASH {
+            let out_sel = 0x530 + 4 * pad as u32;
+            let taken = Some(Err(Refused::FlashPin(pad as u8)));
+            // The same setting again, a pull, a drive strength, an output bit and an enable.
+            let mut pins = booted.clone();
+            let kept = pins.read_mux(mux(pad as u8)).unwrap();
+            for value in [kept, kept | FUN_PU, kept | 3 << 10] {
+                assert_eq!(pins.write_mux(mux(pad as u8), value), Some(Ok(())));
+            }
+            write(&mut pins, 0x08, 1 << pad);
+            write(&mut pins, 0x28, 1 << pad);
+            if pad == 6 {
+                write(&mut pins, out_sel, OUT_SEL_GPIO);
+                assert_eq!(pins.write_mux(mux(6), gpio), taken);
+                continue;
+            }
+            write(&mut pins, out_sel, signal);
+            for value in [OUT_SEL_GPIO, signal | OEN_SEL, signal | OUT_INV] {
+                assert_eq!(pins.clone().write(out_sel, value), taken);
+            }
+            let input_off = pins.write_mux(mux(pad as u8), kept & !FUN_IE);
+            assert_eq!(input_off == taken, pad == 7 || pad == 8);
+        }
+        let told = Refused::FlashPin(6).to_string();
+        assert!(told.contains("GPIO6") && told.contains("flash"), "{told}");
+        let mut pins = Pins::new();
+        assert_eq!(pins.write_mux(mux(7), gpio), Some(Ok(())), "not yet its");
     }
 
     #[test]

@@ -3,10 +3,10 @@
 
 mod classic;
 
-use orbe_espressif::esp32::Tick;
+use orbe_espressif::esp32::{Esp32, Tick};
 
-use classic::run::{Frame, Input, MS, on_both_roms, run, sketch, split};
-use classic::{ROMS, chip, flash};
+use classic::run::{Frame, Input, MS, Seen, on_both_roms, run, sketch, split};
+use classic::{ROMS, Rom, chip, flash};
 
 /// What the ROM prints before it starts the bootloader, and the bootloader nothing after it.
 const START: &str = "\r\n\r\nrst:0x1 (POWERON_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)\r\n\
@@ -185,6 +185,35 @@ fn a_part_no_model_runs_is_named() {
         assert!(fault.contains(part), "{part}: {fault}");
         assert_eq!(seen.text(0), "", "{part}: nothing after the fault");
     }
+}
+
+/// The mishaps sketch once it is ready, and what follows a letter it hears then.
+fn mishap(booted: &Esp32, letter: u8, ms: u64) -> Seen {
+    let input = UART0.send(3, Tick(160 * MS), &[letter]);
+    run(&mut booted.clone(), &input, Tick(ms * MS))
+}
+
+fn mishaps(rom: &Rom) -> Esp32 {
+    let mut booted = chip(rom, flash("mishaps"), &[3]);
+    let ready = run(&mut booted, &[], Tick(150 * MS));
+    assert_eq!(ready.app(), ["ready 1 ffffffff"], "{}", rom.name);
+    booted
+}
+
+#[test]
+fn a_pin_taken_from_the_flash_ends_the_run_by_name() {
+    on_both_roms(|rom| {
+        let booted = mishaps(rom);
+        for (letter, pad) in [(b'f', "GPIO6 "), (b'F', "GPIO9 ")] {
+            let seen = mishap(&booted, letter, 200);
+            let fault = seen.fault().expect(pad);
+            assert!(fault.contains(pad) && fault.contains("flash"), "{fault}");
+            assert_eq!(seen.text(0), "", "nothing after the fault");
+        }
+        let read = mishap(&booted, b'r', 200);
+        assert_eq!(read.fault(), None);
+        assert_eq!(read.text(0), "GPIO11 1\nr done\n");
+    });
 }
 
 #[test]
