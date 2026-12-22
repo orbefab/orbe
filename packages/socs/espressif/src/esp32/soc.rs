@@ -556,7 +556,8 @@ impl Soc {
         Ok(())
     }
 
-    /// The register at `addr`, a multiple of 4.
+    /// The register at `addr`, a multiple of 4. Out of line, so a load from memory stays short.
+    #[inline(never)]
     fn read_register(&mut self, now: Tick, addr: u32) -> Result<u32, Refused> {
         let offset = addr & 0xfff;
         self.run_parts(now);
@@ -609,7 +610,8 @@ impl Soc {
         .ok_or_else(|| blocks::unkept(addr))
     }
 
-    /// A store to the register at `addr`, a multiple of 4.
+    /// A store to the register at `addr`, a multiple of 4. Out of line, as a load of one is.
+    #[inline(never)]
     fn write_register(
         &mut self,
         _step: &Step,
