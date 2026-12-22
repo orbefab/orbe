@@ -195,6 +195,9 @@ fn bare(name: &str) -> &str {
     name.trim_start_matches('@')
 }
 
+/// What a white wire draws as, in linear light.
+const WHITE_WIRE: f32 = 0.6;
+
 /// Drops the meshes `shot` leaves out and pales the ones it fades.
 fn keep(drawn: &mut Drawn, shot: &Shot, names: &[String]) {
     let paper = hex_linear(raster::PAPER);
@@ -209,6 +212,10 @@ fn keep(drawn: &mut Drawn, shot: &Shot, names: &[String]) {
             return false;
         };
         mesh.casts = top.is_some_and(|top| shot.boards.iter().any(|board| board == top));
+        // A white wire on a white board shows no edge, so it draws a light grey.
+        if mesh.wire.is_some() && mesh.mat.base.iter().all(|&c| c > 0.6) {
+            mesh.mat.base = [WHITE_WIRE; 3];
+        }
         if strength < 1.0 {
             for (base, paper) in mesh.mat.base.iter_mut().zip(paper) {
                 *base = *base * strength + paper * (1.0 - strength);

@@ -105,7 +105,16 @@ fn text(scene: &Path, facts: &Facts, verdict: &[String], sketches: &[Option<Sket
     wires_text(&mut out, facts);
     power_text(&mut out, facts);
     for (program, sketch) in facts.programs.iter().zip(sketches) {
-        program_text(&mut out, program, sketch.as_ref(), facts.sheet.network);
+        let part = (facts.parts.iter())
+            .find(|row| row.uses.iter().any(|part| part.r#ref == program.r#ref))
+            .map_or("", |row| row.part.as_str());
+        program_text(
+            &mut out,
+            part,
+            program,
+            sketch.as_ref(),
+            facts.sheet.network,
+        );
     }
     let look: Vec<(&PartRow, &orbe_scene::Look)> = (facts.parts.iter())
         .flat_map(|row| row.look.iter().map(move |look| (row, look)))
@@ -147,6 +156,14 @@ fn board_text(out: &mut String, board: &Board) {
             out,
             "  The scene and its pictures turn it by {} degrees.",
             board.turn
+        );
+    }
+    if !board.rails_without_sign.is_empty() {
+        let _ = writeln!(
+            out,
+            "  Each of the rows {} is a rail, and this copy of the part does not say which is + or -. `orbe update {}` writes a newer copy when there is one.",
+            board.rails_without_sign.join(", "),
+            board.part
         );
     }
     for rail in &board.rails {
@@ -379,7 +396,13 @@ fn power_text(out: &mut String, facts: &Facts) {
     }
 }
 
-fn program_text(out: &mut String, program: &Program, sketch: Option<&Sketch>, network: bool) {
+fn program_text(
+    out: &mut String,
+    part: &str,
+    program: &Program,
+    sketch: Option<&Sketch>,
+    network: bool,
+) {
     let files: Vec<String> = (program.files.iter())
         .map(|(param, path)| format!("{param} {path}"))
         .collect();
@@ -387,7 +410,7 @@ fn program_text(out: &mut String, program: &Program, sketch: Option<&Sketch>, ne
     let Some(load) = &program.load else {
         let _ = writeln!(
             out,
-            "  the part's file does not say how a program goes into it"
+            "  this copy of `{part}` does not say how a program goes into it. `orbe update {part}` writes a newer copy when there is one"
         );
         return;
     };

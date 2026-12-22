@@ -130,6 +130,9 @@ pub struct Board {
     /// The first and last row of each run of holes a column joins, such as `a` and `e`.
     pub joined: Vec<[String; 2]>,
     pub rails: Vec<Rail>,
+    /// The rows whose holes one strip joins, and which its file gives no `+` or `-`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rails_without_sign: Vec<String>,
     pub buy: Vec<Shop>,
 }
 
@@ -370,6 +373,22 @@ fn row_column(hole: &str) -> Option<(&str, u32)> {
     Some((row, column.parse().ok()?))
 }
 
+/// The rows of `data` that one strip runs along and `board` gives no sign. A project's older copy
+/// of a breadboard has them.
+fn unsigned_rails(data: &PartData, board: &BoardPart) -> Vec<String> {
+    let rows: BTreeSet<&str> = (data.strips.iter())
+        .filter_map(|strip| {
+            let mut rows = strip
+                .iter()
+                .map(|hole| row_column(hole).map(|(row, _)| row));
+            let row = rows.next()??;
+            (strip.len() > 1 && rows.all(|other| other == Some(row))).then_some(row)
+        })
+        .filter(|row| !board.rails.contains_key(*row))
+        .collect();
+    rows.into_iter().map(str::to_string).collect()
+}
+
 /// `v` turned by a layout's `rotate`: about X, then Y, then Z.
 fn turned(v: [f64; 3], rotate: [f64; 3]) -> [f64; 3] {
     let [(sx, cx), (sy, cy), (sz, cz)] = rotate.map(|d| libm::sincos(d.to_radians()));
@@ -437,6 +456,9 @@ impl<'a> Reader<'a> {
                     turn: board.placement.map_or(0.0, |p| p.rotate[2]),
                     joined: self.data(instance).map(joined).unwrap_or_default(),
                     rails: self.rails(instance, board),
+                    rails_without_sign: (self.data(instance))
+                        .map(|data| unsigned_rails(data, board))
+                        .unwrap_or_default(),
                     buy: shops(&instance.part),
                 })
             })

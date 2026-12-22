@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use orbe_render::aim::{Over, Scene, Shot, Shown, Side, Tag};
-use orbe_scene::{Facts, Files, Leg};
+use orbe_scene::{Facts, Files, Leg, Sits};
 use serde_json::{Value, json};
 
 #[derive(clap::Args, Debug)]
@@ -192,6 +192,12 @@ impl<'a> Layout<'a> {
 
     fn is_board(&self, name: &str) -> bool {
         self.facts.boards.iter().any(|board| board.r#ref == name)
+    }
+
+    /// Whether `name` hangs on another part by its plug, as a cable does.
+    fn plugs_in(&self, name: &str) -> bool {
+        (self.facts.parts.iter().flat_map(|row| &row.uses))
+            .any(|part| part.r#ref == name && matches!(part.sits, Sits::PlugsInto { .. }))
     }
 
     /// A hole's place in the world, in mm, +Y up.
@@ -528,8 +534,12 @@ impl Plan {
         };
         let framed: Vec<&Item> = match &self.crop {
             Some(crop) => crop.iter().collect(),
+            // A cable runs off a picture of the whole scene, so what it feeds shows larger.
             None => (self.show.iter())
-                .filter(|item| !matches!(item, Item::Part(part) if layout.is_board(part)))
+                .filter(|item| {
+                    !matches!(item, Item::Part(part) if layout.is_board(part)
+                        || (!self.named && layout.plugs_in(part)))
+                })
                 .collect(),
         };
         let mut frame = Vec::new();

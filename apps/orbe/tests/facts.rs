@@ -8,8 +8,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::Value;
 
@@ -227,23 +225,15 @@ fn rebuild(block: &str) -> Result<usize, String> {
 fn the_facts_of_every_block_rebuild_its_circuit() {
     let blocks = blocks();
     assert!(blocks.len() >= 42, "{blocks:?}");
-    let next = AtomicUsize::new(0);
-    let wrong = Mutex::new(Vec::new());
-    std::thread::scope(|threads| {
-        for _ in 0..4 {
-            threads.spawn(|| {
-                while let Some(block) = blocks.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    match rebuild(block) {
-                        // The knob has its screen and its chip on one board, and no wire.
-                        Ok(pins) if pins > 0 || block == "knob-dial" => {}
-                        Ok(_) => wrong.lock().unwrap().push(format!("{block}: no pin")),
-                        Err(error) => wrong.lock().unwrap().push(error),
-                    }
-                }
-            });
-        }
-    });
-    let wrong = wrong.into_inner().unwrap();
+    let wrong: Vec<String> = (common::in_parallel(&blocks, |block| match rebuild(block) {
+        // The knob has its screen and its chip on one board, and no wire.
+        Ok(0) if block != "knob-dial" => Some(format!("{block}: no pin")),
+        Ok(_) => None,
+        Err(error) => Some(error),
+    })
+    .into_iter())
+    .flatten()
+    .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
@@ -293,6 +283,45 @@ fn the_facts_say_which_tab_is_live_and_when_a_link_shows_another_value() {
         text.contains("q1's metal tab is live: it is joined to its drain pin, wired to "),
         "{text}"
     );
+}
+
+/// A project keeps the copy it added, so an older one says what it lacks and what brings it.
+#[test]
+fn an_older_copy_of_a_part_says_what_it_lacks() {
+    let dir = tempfile::tempdir().unwrap();
+    let block = dir.path().join("blocks/nano-button-led");
+    let from = common::repo().join("blocks/nano-button-led");
+    fs::create_dir_all(block.join("build")).unwrap();
+    for file in ["scene.jsonc", "block.jsonc"] {
+        fs::copy(from.join(file), block.join(file)).unwrap();
+    }
+    for file in fs::read_dir(from.join("build")).unwrap() {
+        let file = file.unwrap();
+        fs::copy(file.path(), block.join("build").join(file.file_name())).unwrap();
+    }
+    common::link_parts(dir.path());
+    for (part, key) in [
+        ("breadboard-400", "\"rails\":"),
+        ("nano-board", "\"load\":"),
+    ] {
+        let path = dir.path().join("parts").join(part).join("part.jsonc");
+        let text = fs::read_to_string(&path).unwrap();
+        let kept: Vec<&str> = (text.lines())
+            .filter(|line| !line.trim_start().starts_with(key))
+            .collect();
+        assert!(kept.len() < text.lines().count(), "{part} has no {key}");
+        // The file is a hard link to this repo's own.
+        fs::remove_file(&path).unwrap();
+        fs::write(&path, kept.join("\n")).unwrap();
+    }
+    let run = orbe(&block, &["facts"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    for says in [
+        "Each of the rows W, X, Y, Z is a rail, and this copy of the part does not say which is + or -. `orbe update breadboard-400`",
+        "this copy of `nano-board` does not say how a program goes into it. `orbe update nano-board`",
+    ] {
+        assert!(run.stdout.contains(says), "no `{says}`:\n{}", run.stdout);
+    }
 }
 
 /// `orbe draw --json` in the Block `block`, into a folder of its own.
