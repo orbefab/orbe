@@ -3,9 +3,11 @@
 // an array of `[path, Uint8Array]` in the layout `Block.add` reads, then each command as the JSON
 // text a viewer sends on `orbe show`'s WebSocket. The Worker posts back the JSON text of each
 // message that WebSocket sends: `scene`, `frame` and `reply`, and `closed` when the Block does not
-// open. While `play` runs it ticks every `tickMs()` of wall time, and it is the only clock. A Block
-// whose chips need a file orbe carries, such as the ESP32-S3 ROM, opens once the Worker has read
-// that file, which the package ships beside it.
+// open. In a browser it first posts `{"type":"loading"}` for each piece of the engine that
+// arrives, so a page can tell a slow line from a dead one. While `play` runs it ticks every
+// `tickMs()` of wall time, and it is the only clock. A Block whose chips need a file orbe carries,
+// such as the ESP32-S3 ROM, opens once the Worker has read that file, which the package ships
+// beside it.
 import init, { Block, Session, giveBuiltIn, tickMs } from "./orbe_wasm.js";
 
 const pending = [];
@@ -31,7 +33,14 @@ try {
       if (!response.ok) throw new Error(`${name} answered ${response.status}`);
       return new Uint8Array(await response.arrayBuffer());
     };
-    await init();
+    const engine = await fetch(new URL("./orbe_wasm_bg.wasm", import.meta.url));
+    // The copy counts what arrives. `init` compiles the response itself as it streams in.
+    const arriving = engine.ok ? engine.clone().body?.getReader() : undefined;
+    const count = async () => {
+      while (!(await arriving.read()).done) post('{"type":"loading"}');
+    };
+    if (arriving !== undefined) count().catch(() => {});
+    await init({ module_or_path: engine });
   }
 } catch (error) {
   failed = `the simulator did not load: ${error?.message ?? error}`;

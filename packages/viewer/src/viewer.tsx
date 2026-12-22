@@ -582,7 +582,7 @@ function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, s
       <div className="pointer-events-none absolute z-20 flex flex-col items-end" ref={setPadBox} style={{ right: gutter, bottom: phone ? 52 : 56 }}>
         {pad}
       </div>
-      <div className="pointer-events-none absolute z-20 flex items-center gap-2" ref={bottom} style={{ left: gutter, right: gutter, bottom: gutter }}>
+      <div className="@container pointer-events-none absolute z-20 flex items-center gap-2" ref={bottom} style={{ left: gutter, right: gutter, bottom: gutter }}>
         <div className="min-w-0 flex-1">{hide ? null : <ChipRow desk={desk} dispatch={dispatch} folds={phone ? NO_FOLDS : folds} networked={networked} phone={phone} settable={settable} unread={unread} />}</div>
         {bar}
       </div>
@@ -594,8 +594,8 @@ export interface ViewerProps {
   readonly source: SessionSource;
   /** Called once the canvas has its renderer, scene and camera. */
   readonly onCreated?: (state: RootState) => void;
-  /** Called each time a scene's parts and wires are built, so a page can take a picture it showed
-   * meanwhile away. */
+  /** Called each time a scene's parts and wires are built. A page that shows a picture until then
+   * holds the viewer `inert` under it, which turns its keys off too. */
   readonly onSceneBuilt?: () => void;
   /** A wheel scrolls the page, and zooms only with Ctrl or ⌘. One finger scrolls the page,
    * unless it lands on a dial, a glass or a button. Two fingers orbit and zoom. The site starts
@@ -804,6 +804,8 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pr
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      // A page that covers the view while it loads holds it inert, and its keys with it.
+      if (box?.closest("[inert]") != null) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, textarea, select, [contenteditable=true]") != null || event.ctrlKey || event.metaKey || event.altKey) return;
       const key = event.key.toLowerCase();
@@ -820,7 +822,7 @@ export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pr
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pad, preview, probing]);
+  }, [box, pad, preview, probing]);
 
   // The pointer last used, so the page says tap or click.
   useEffect(() => {

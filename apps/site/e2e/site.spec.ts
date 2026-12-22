@@ -588,23 +588,39 @@ test.describe("landing", () => {
   });
 });
 
-/** Opens the start page in a browser that says a graphics card draws its 3D. */
-async function openWithCard(context: BrowserContext, base: string): Promise<Page> {
-  await context.addInitScript(() => {
+/** Opens the start page in a browser that says a graphics card draws its 3D, and that it has a
+ * mouse or none. */
+async function openWithCard(context: BrowserContext, base: string, { mouse = true, at = "" } = {}): Promise<{ page: Page; circuit: string[] }> {
+  await context.addInitScript((mouse) => {
     const real = WebGL2RenderingContext.prototype.getParameter;
     WebGL2RenderingContext.prototype.getParameter = function (name: number) {
       const UNMASKED_RENDERER_WEBGL = 0x9246;
       return name === UNMASKED_RENDERER_WEBGL ? "A graphics card" : real.call(this, name);
     };
-  });
+    const media = window.matchMedia.bind(window);
+    window.matchMedia = (query) => media(query === "(hover: hover) and (pointer: fine)" ? (mouse ? "all" : "not all") : query);
+  }, mouse);
   const page = await context.newPage();
-  await page.goto(`${base}/orbe/`);
-  return page;
+  // What only the circuit loads.
+  const circuit: string[] = [];
+  page.on("request", (request) => {
+    if (/\/live-|\/orbe-wasm\/|\/orbe\/r\//.test(request.url())) circuit.push(request.url());
+  });
+  await page.goto(`${base}/orbe/${at}`);
+  return { page, circuit };
 }
 
-test("the start page's Block plays by itself with a graphics card, and Hold to press lights its LED", async ({ browser, host }) => {
+/** Says the tab is hidden, or shown again, as the browser does when another tab covers it. */
+function setHidden(page: Page, hidden: boolean): Promise<void> {
+  return page.evaluate((hidden) => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: hidden ? "hidden" : "visible" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+}
+
+test("the start page's Block plays by itself with a graphics card and a mouse, and Hold to press lights its LED", async ({ browser, host }) => {
   const context = await browser.newContext({ viewport: VIEW });
-  const page = await openWithCard(context, host.base);
+  const { page } = await openWithCard(context, host.base);
   const player = page.getByTestId("home-player");
   await expect(player).toHaveAttribute("data-player", "live", { timeout: 60_000 });
   await expect(player.getByRole("img")).toHaveCount(0);
@@ -615,23 +631,103 @@ test("the start page's Block plays by itself with a graphics card, and Hold to p
   await page.mouse.up();
   await waitGlow(page, false);
 
-  // It waits off screen, and goes on where it was.
-  const state = () => page.evaluate(() => document.querySelector('[data-testid="home-player"]')?.textContent?.includes("playing"));
-  expect(await state()).toBe(true);
+  // It waits off screen and in a hidden tab, and goes on where it was.
+  await waitState(page, "playing");
   await page.locator("#privacy").scrollIntoViewIfNeeded();
-  await expect.poll(state).toBe(false);
+  await waitState(page, "paused");
   await player.scrollIntoViewIfNeeded();
-  await expect.poll(state).toBe(true);
+  await waitState(page, "playing");
+  await setHidden(page, true);
+  await waitState(page, "paused");
+  await setHidden(page, false);
+  await waitState(page, "playing");
   await context.close();
 });
 
-test("the start page's Block waits for a click when the visitor asks for less motion", async ({ browser, host }) => {
-  const context = await browser.newContext({ reducedMotion: "reduce" });
-  const page = await openWithCard(context, host.base);
+test("the start page's Block waits for a click with no mouse, or when the visitor asks for less motion", async ({ browser, host }) => {
+  for (const [mouse, reducedMotion] of [
+    [false, "no-preference"],
+    [true, "reduce"],
+  ] as const) {
+    const context = await browser.newContext({ reducedMotion });
+    const { page, circuit } = await openWithCard(context, host.base, { mouse });
+    const player = page.getByTestId("home-player");
+    await expect(player).toHaveAttribute("data-player", "play");
+    await page.waitForLoadState("networkidle");
+    await expect(player).toHaveAttribute("data-player", "play");
+    expect(circuit).toEqual([]);
+    await player.getByRole("button", { name: "Play it here" }).click();
+    await expect(player).toHaveAttribute("data-player", /loading|live/);
+    await context.close();
+  }
+});
+
+test("the start page's Block loads nothing until the stage comes into view", async ({ browser, host }) => {
+  const context = await browser.newContext({ viewport: VIEW });
+  const { page, circuit } = await openWithCard(context, host.base, { at: "#privacy" });
   const player = page.getByTestId("home-player");
   await expect(player).toHaveAttribute("data-player", "play");
-  await expect(page.locator("canvas")).toHaveCount(0);
+  await page.waitForLoadState("networkidle");
+  await expect(player).toHaveAttribute("data-player", "play");
+  expect(circuit).toEqual([]);
+  await player.scrollIntoViewIfNeeded();
+  await expect(player).toHaveAttribute("data-player", /loading|live/);
+  await context.close();
+});
+
+test("the start page's picture covers a Block that loads, and a file that never comes ends in the picture", async ({ browser, host }) => {
+  const context = await browser.newContext({ viewport: VIEW });
+  let answer = () => {};
+  const index = new Promise<void>((done) => (answer = done));
+  await context.route("**/orbe/r/index.json", async (route) => {
+    await index;
+    await route.continue();
+  });
+  await context.route("**/orbe-wasm/orbe_wasm_bg.wasm", () => {});
+  const page = await context.newPage();
+  let files = 0;
+  page.on("requestfinished", (request) => {
+    if (request.url().includes("/orbe/r/files/")) files += 1;
+  });
+  await page.clock.install();
+  await page.goto(`${host.base}/orbe/`);
+  const player = page.getByTestId("home-player");
+  const stage = page.getByTestId("home-stage");
   await player.getByRole("button", { name: "Play it here" }).click();
+  await expect(player).toHaveAttribute("data-player", "loading");
+  await expect(stage.getByTestId("viewer")).toBeAttached();
+  await expect(stage.locator("button").first()).toBeAttached();
+
+  // Every point of the stage is the picture, and none of the viewer's controls takes the focus.
+  const reached = await stage.evaluate((stage) => {
+    const { left, top, width, height } = stage.getBoundingClientRect();
+    const seen = new Set<string>();
+    for (let x = 0.02; x < 1; x += 0.04) {
+      for (let y = 0.02; y < 1; y += 0.04) seen.add(document.elementFromPoint(left + x * width, top + y * height)?.tagName ?? "nothing");
+    }
+    const focused = [...stage.querySelectorAll("button")].filter((button) => {
+      button.focus();
+      return document.activeElement === button;
+    });
+    return { seen: [...seen], focused: focused.length };
+  });
+  expect(reached).toEqual({ seen: ["IMG"], focused: 0 });
+
+  // Files that still arrive start the wait again.
+  await page.clock.fastForward(20_000);
+  answer();
+  await expect.poll(() => files).toBeGreaterThan(20);
+  await page.clock.fastForward(20_000);
+  await expect(player).toHaveAttribute("data-player", "loading");
+
+  await page.clock.fastForward(30_000);
+  await expect(player).toHaveAttribute("data-player", "failed");
+  await expect(player.getByRole("img")).toBeVisible();
+  await expect(player).toContainText("The circuit did not load, so this is a picture.");
+  await expect(stage.getByTestId("viewer")).toHaveCount(0);
+
+  await context.unrouteAll({ behavior: "ignoreErrors" });
+  await player.getByRole("button", { name: "Try again" }).click();
   await expect(player).toHaveAttribute("data-player", /loading|live/);
   await context.close();
 });
@@ -1116,6 +1212,24 @@ test.describe("nano-button-led", () => {
     await waitGlow(page, false);
     await page.mouse.up();
     expect(await ledGlow(page)).toBeLessThan(0.05);
+  });
+
+  test("a hidden tab pauses the Block, and one the person paused stays paused", async () => {
+    await waitState(page, "playing");
+    await setHidden(page, true);
+    await waitState(page, "paused");
+    await setHidden(page, false);
+    await waitState(page, "playing");
+    await page.getByTestId("play").click();
+    await waitState(page, "paused");
+    await setHidden(page, true);
+    await setHidden(page, false);
+    const time = (await page.getByTestId("time").textContent()) ?? "";
+    await page.waitForTimeout(300);
+    await expect(page.getByTestId("state")).toHaveText("paused");
+    await expect(page.getByTestId("time")).toHaveText(time);
+    await page.getByTestId("play").click();
+    await waitState(page, "playing");
   });
 
   test("an untrusted script click, with no key or pointer before it, presses briefly", async () => {
