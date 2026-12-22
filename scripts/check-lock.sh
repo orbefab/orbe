@@ -220,8 +220,9 @@ check_lock_browser() {
   esac
   _check_lock_note waiting
   exec 4>>"${_check_lock_prefix}.browser"
-  # This job holds nothing while it waits, so a quiet job waits only for the suite that runs. If it took the
-  # turn and then waited for that quiet job, a suite inside a light job could keep both for ever.
+  # This job holds nothing while it waits, so a quiet job waits only for the suite that runs. If it
+  # took the turn and then waited for that quiet job, a suite inside a light job could keep both for
+  # ever.
   until flock -n -x 4; do
     if [[ -n ${_check_lock_owner:-} ]]; then
       rm -f "${_check_lock_prefix}.jobs/${BASHPID}"
