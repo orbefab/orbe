@@ -647,7 +647,12 @@ impl Circuit<'_> {
 
     /// Each engine pin, as its engine part and pin, on the net `inside` as the parts join it,
     /// that `inst` or a part inside it writes.
-    fn engine_pins_on(&self, inst: usize, inside: usize, out: &mut Vec<(String, String)>) {
+    pub(super) fn engine_pins_on(
+        &self,
+        inst: usize,
+        inside: usize,
+        out: &mut Vec<(String, String)>,
+    ) {
         if self.insts[inst].dropped.is_some() {
             return;
         }

@@ -60,14 +60,15 @@ use crate::tran::Rows;
 pub use crate::ratings::SupplyMark;
 pub use crate::serial::SerialByte;
 pub use inputs::{banded_pins, output_pins};
-pub use ratings::{rated, rated_quantities};
+pub use ratings::{power_refs, rated, rated_quantities};
 pub use session::{
     Applied, DeviceEvent, Display, EdgeCursor, Input, Leds, MqttPublishReject, NetworkReject,
     NetworkRow, Planned, Probe, Refused, Rejected, Serial, SerialCursor, Session, Setting, Status,
     WorldApplied, WorldChange,
 };
 pub use topology::{
-    OpenPower, SplitGround, Unsupplied, floating_nets, open_power, split_grounds, unsupplied_chips,
+    Lack, OpenPower, SplitGround, Unsupplied, floating_nets, open_power, split_grounds,
+    unsupplied_chips,
 };
 
 /// What a run's steps and solves cost, counted exactly. No number is written into the run

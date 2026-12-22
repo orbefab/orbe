@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 use std::num::NonZeroU64;
 use std::sync::Arc;
 
@@ -478,6 +478,11 @@ struct Window {
     /// The floor is printed beside the ceiling and a [`Role::Reversed`] window on the same pin
     /// judges it, so one reversed supply gives one warning.
     floor_elsewhere: bool,
+    /// When it was last outside.
+    until: Time,
+    /// It was once over its ceiling and its ground, or outside while its chip had its supply,
+    /// which no reversed supply causes.
+    own_fault: bool,
     /// How long the voltage stays outside before it counts, 0 to count at once.
     hold_ps: u64,
     /// The spell outside not yet held for `hold_ps`.
@@ -512,8 +517,9 @@ enum Role {
         blocked: bool,
         /// The floor is the part's own, not [`REVERSED_SUPPLY_V`].
         rated: bool,
-        /// The maker wires the pin's net, which a chip behind a module's regulator does not have.
-        wired: bool,
+        /// The pin's net and those it feeds inside its scene part, as through a module's
+        /// regulator.
+        feeds: Arc<[usize]>,
     },
 }
 
@@ -845,7 +851,7 @@ pub(crate) struct PowerPins {
 }
 
 /// The supply and ground pins of a chip, an op-amp, a temperature sensor or a linear regulator.
-/// `None` for a part with none. A pin that shares its ground's net is no supply.
+/// `None` for a part with no ground. A pin that shares its ground's net is no supply.
 pub(crate) fn power_pins(model: &Model) -> Option<PowerPins> {
     let (mut supplies, ground) = match model {
         Model::Chip(chip) => {
@@ -875,7 +881,7 @@ pub(crate) fn power_pins(model: &Model) -> Option<PowerPins> {
         _ => return None,
     };
     supplies.retain(|&(_, net, gnd)| net != gnd);
-    (!supplies.is_empty()).then_some(PowerPins { supplies, ground })
+    Some(PowerPins { supplies, ground })
 }
 
 /// [`power_pins`] of a chip whose part rates nothing, by its kind's own names for them.
@@ -892,7 +898,30 @@ fn unrated_power_pins(model: &Model) -> Option<PowerPins> {
         .filter(|&(_, net)| net != ground)
         .map(|(name, net)| (name, net, ground))
         .collect();
-    (!supplies.is_empty()).then_some(PowerPins { supplies, ground })
+    Some(PowerPins { supplies, ground })
+}
+
+/// Every supply pin and every ground pin of `netlist`'s parts, each as `#<part>.pin.<pin>`.
+pub fn power_refs(netlist: &Netlist) -> [BTreeSet<String>; 2] {
+    let mut refs = [BTreeSet::new(), BTreeSet::new()];
+    for (_, part) in netlist.parts() {
+        let Some(power) = power_pins(&part.model) else {
+            continue;
+        };
+        let ground = part.model.pin_names().iter().zip(part.model.pins());
+        let ground =
+            ground.filter(|&(name, &net)| net == power.ground && GROUND_PINS.contains(name));
+        let supplies = power.supplies.iter().map(|(name, ..)| *name);
+        refs[0].extend(supplies.map(|name| format!("#{}.pin.{name}", part.name.as_str())));
+        refs[1].extend(ground.map(|(name, _)| format!("#{}.pin.{name}", part.name.as_str())));
+    }
+    for (part, module) in netlist.modules() {
+        let pin = |name: &str| format!("#{}.pin.{name}", part.as_str());
+        let supplies = module.supplies.iter().flatten();
+        refs[0].extend(supplies.map(|(name, _)| pin(name.as_str())));
+        refs[1].extend(GROUND_PINS.iter().map(|name| pin(name)));
+    }
+    refs
 }
 
 /// The names a chip kind gives its ground pin.
@@ -925,6 +954,11 @@ fn polarized(model: &Model) -> bool {
 /// [`REVERSED_SUPPLY_V`] elsewhere. A module with no chip is judged by its own pins, when a part
 /// of it works one way round only. Resistors, pots and switches work either way.
 fn reversed_supplies(netlist: &Netlist, columns: &Columns, windows: &mut Vec<Window>) {
+    let fed_inside = crate::topology::fed_inside(netlist);
+    let feeds = |part: &str, net| -> Arc<[usize]> {
+        let fed = fed_inside(part, net).into_iter();
+        fed.map(|net| columns.net(net)).collect()
+    };
     let rated = |op: &chip::OpAmp| op.max_supply.is_some() || op.min_supply.is_some();
     for (_, part) in netlist.parts() {
         let Some(power) = power_pins(&part.model) else {
@@ -956,7 +990,7 @@ fn reversed_supplies(netlist: &Netlist, columns: &Columns, windows: &mut Vec<Win
             let role = Role::Reversed {
                 blocked,
                 rated: own,
-                wired: netlist.wired(net),
+                feeds: feeds(scene_part(&part.name), net),
             };
             let [net, gnd] = [net, gnd].map(|net| columns.net(net));
             windows.push(Window {
@@ -984,7 +1018,7 @@ fn reversed_supplies(netlist: &Netlist, columns: &Columns, windows: &mut Vec<Win
                 role: Role::Reversed {
                     blocked: false,
                     rated: false,
-                    wired: netlist.wired(*net),
+                    feeds: feeds(name.as_str(), *net),
                 },
                 ..Window::new(
                     Ref::Pin(name.clone(), pin.clone()),
@@ -1803,14 +1837,11 @@ impl Ratings {
                 RatingKind::Power => Diagnostic::RatingPower(Box::new(excursion)),
             })
         });
-        let reversals = self.reversals();
         let voltages = self
             .windows
             .iter()
             .enumerate()
-            .filter(|&(k, window)| {
-                !self.after_breakdown(window) && !self.behind_reversal(&reversals, k)
-            })
+            .filter(|&(k, window)| !self.after_breakdown(window) && !self.behind_reversal(k))
             .filter_map(|(_, window)| window.finding());
         let supplies = self
             .supplies
@@ -1866,46 +1897,55 @@ impl Ratings {
         })
     }
 
-    /// The one reversed supply each scene part warns of, as the index of its window, by the
-    /// part's name. It is the first to go under its ground, and of those that go together the one
-    /// the maker wired, so a module's regulator input comes before the chip behind it, and a ring
-    /// of LEDs on one pin gives one.
-    fn reversals(&self) -> BTreeMap<&str, usize> {
-        let mut first: BTreeMap<&str, ((Time, bool), usize)> = BTreeMap::new();
-        for (k, window) in self.windows.iter().enumerate() {
-            let (Role::Reversed { wired, .. }, Some(own), Ref::Pin(part, _)) =
-                (&window.role, &window.excursion, &window.pin)
-            else {
-                continue;
-            };
-            let rank = (own.first, !wired);
-            let kept = first.entry(scene_part(part)).or_insert((rank, k));
-            if rank < kept.0 {
-                *kept = (rank, k);
-            }
-        }
-        first.into_iter().map(|(part, (_, k))| (part, k)).collect()
-    }
-
-    /// Whether window `k` went over because its scene part's supply is reversed. The part's
-    /// ground is then the upper rail, so each signal at the lower one reads under it, and so does
-    /// a transistor's base on its input. The supply's own warning names the fault, once.
-    fn behind_reversal(&self, reversals: &BTreeMap<&str, usize>, k: usize) -> bool {
+    /// Whether window `k` was outside only because a supply is reversed, which that supply's own
+    /// warning says. It was outside only while the supply was under its ground, on the same chip
+    /// or behind the same input of its scene part, and in the way a reversal causes: another
+    /// supply pin reversed with it, a pin under the ground of a chip with no supply, or a pair of
+    /// a transistor's pins no further apart than the reversal. One window that saw more than that
+    /// is not silenced.
+    fn behind_reversal(&self, k: usize) -> bool {
         let window = &self.windows[k];
         let (Some(own), Ref::Pin(part, _)) = (&window.excursion, &window.pin) else {
             return false;
         };
-        let Some(&reversed) = reversals.get(scene_part(part)) else {
-            return false;
-        };
-        let since = |k: usize| self.windows[k].excursion.as_ref().map(|e| e.first);
-        match window.role {
-            Role::Reversed { .. } => reversed != k,
-            // A relay's contacts switch another circuit, and they hold for a while first.
-            Role::Rated => since(reversed) <= Some(own.first),
-            Role::Between { .. } => window.hold_ps == 0 && since(reversed) <= Some(own.first),
-            Role::Operating => false,
-        }
+        self.windows.iter().enumerate().any(|(r, reversed)| {
+            let (Role::Reversed { feeds, .. }, Some(cause), Ref::Pin(chip, _)) =
+                (&reversed.role, &reversed.excursion, &reversed.pin)
+            else {
+                return false;
+            };
+            let spell = reversed.until.as_ps() - cause.first.as_ps();
+            let during = cause.over_ps.is_none_or(|over| over == spell)
+                && cause.first <= own.first
+                && window.until <= reversed.until;
+            if r == k || !during || scene_part(chip) != scene_part(part) {
+                return false;
+            }
+            match &window.role {
+                // Of two that each silence the other, the first one warns.
+                Role::Reversed { feeds: back, .. } => {
+                    let mutual = (chip == part || back.contains(&reversed.column))
+                        && (cause.first, reversed.until) == (own.first, window.until);
+                    (chip == part || feeds.contains(&window.column))
+                        && window.gnd == reversed.gnd
+                        && (r < k || !mutual)
+                }
+                // A capacitor across the supply has none of its own.
+                Role::Rated => {
+                    let across = feeds.contains(&window.column) && window.gnd == reversed.gnd;
+                    (chip == part || feeds.contains(&window.vcc) || across) && !window.own_fault
+                }
+                // A relay's contacts switch another circuit, and they hold for a while first.
+                Role::Between { .. } => {
+                    window.hold_ps == 0
+                        && [window.column, window.gnd]
+                            .iter()
+                            .any(|net| feeds.contains(net) || *net == reversed.gnd)
+                        && !exceeds_rounded(own.peak.abs(), significant(cause.peak.abs()))
+                }
+                Role::Operating => false,
+            }
+        })
     }
 
     /// Each held reading within the near band of its limit, on its safe side, through the last
@@ -2445,6 +2485,8 @@ impl Window {
             flips: Flips::default(),
             role: Role::Rated,
             floor_elsewhere: false,
+            until: Time::ZERO,
+            own_fault: false,
             hold_ps: 0,
             spell: None,
             near: WindowNear::default(),
@@ -2583,6 +2625,18 @@ impl Rated for Window {
             counted.and_then(|excursion| excursion.over_ps.as_mut()),
         );
         self.over = over;
+        if over {
+            self.until = step.at;
+            let supply = row[self.vcc].get() - row[self.gnd].get();
+            // A ceiling set over the supply falls under ground with it, which is no over-voltage.
+            let over_ground = match self.above {
+                Some(Ceiling::OverSupply(margin)) => exceeds_rounded(reading.v, margin.max(0.0)),
+                _ => reading.above,
+            };
+            self.own_fault |= over_ground || supply > SUPPLY_UNPOWERED_V;
+        } else if was {
+            self.until = change.unwrap_or(step.at);
+        }
         if !over {
             self.settle(change.unwrap_or(step.at));
             self.spell = None;

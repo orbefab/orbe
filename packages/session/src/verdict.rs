@@ -52,6 +52,9 @@ pub struct Seen {
     /// Each board pin the sketch drove with nothing wired to it, such as `nano.D8`.
     #[serde(default)]
     pub unwired: Vec<String>,
+    /// Each supply or ground the wiring leaves in doubt, as its pin and what `orbe lint` says.
+    #[serde(default)]
+    pub doubts: Vec<(Vec<String>, String)>,
 }
 
 /// What one of the scene's LEDs saw over a run.
@@ -84,14 +87,15 @@ pub fn reversed(led: &str, runs: &[&LedSeen]) -> Option<String> {
 /// cause.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Fact {
-    /// `led_reversed` or `pin_unwired`.
+    /// `led_reversed`, `pin_unwired` or `power_doubt`.
     pub kind: &'static str,
     pub refs: Vec<String>,
     pub message: String,
 }
 
 /// The facts of every run of one scene: each LED that no run lit and that only ever saw
-/// reverse voltage, then the board pins the sketch drove with nothing wired to them.
+/// reverse voltage, then the board pins the sketch drove with nothing wired to them, then each
+/// supply or ground the wiring leaves in doubt.
 pub fn facts(runs: &[&Seen]) -> Vec<Fact> {
     let mut found = Vec::new();
     let mut names: Vec<&str> = Vec::new();
@@ -129,6 +133,17 @@ pub fn facts(runs: &[&Seen]) -> Vec<Fact> {
             ),
             refs: pins,
         });
+    }
+    let mut told: Vec<&str> = Vec::new();
+    for (refs, message) in runs.iter().flat_map(|seen| &seen.doubts) {
+        if !told.contains(&message.as_str()) {
+            told.push(message);
+            found.push(Fact {
+                kind: "power_doubt",
+                refs: refs.clone(),
+                message: message.clone(),
+            });
+        }
     }
     found
 }

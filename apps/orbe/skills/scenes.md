@@ -121,7 +121,7 @@ An LED's `brightness` is its average current over the last 20 ms, or since t = 0
 | --- | --- |
 | `scene.led_no_resistor` | An LED joins two driven nets with no series resistor. Put one in series. |
 | `scene.no_model` | A part has no engine model and no `"joins_only": true`. Use one with a model, or tell the user. |
-| `scene.unconnected` | A part's supply or ground has no wire to a source. Wire it. In lint alone, nothing is wired to a part, or a small part has an open pin. |
+| `scene.unconnected` | A part's supply or ground pin has no wire, or its rail no source. Wire it. In lint alone, orbe found no way to one, a part has no wire, or a small part an open pin. |
 | `net.floating` | A net has no DC path to ground. Fix it when a part reads that net. |
 | `scene.unplaced` | A part has no `layout`, or `at` puts a leg in a hole it does not join. Seat it with `on`. |
 | `scene.shorted` | Two pins of one part share a strip. Turn the part a quarter turn. |

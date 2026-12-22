@@ -1,5 +1,6 @@
-//! A supply or ground wire left out, or the two swapped, is a problem in `orbe test`, and a
-//! build powered in any sound way is not.
+//! A supply or ground wire left out, or the two swapped, is a problem in `orbe test`. Where orbe
+//! only finds no way from a supply or ground pin, the verdict says so in a `seen` line, and a
+//! build powered in any sound way has neither.
 
 mod live;
 #[path = "registry_env.rs"]
@@ -74,6 +75,54 @@ fn problems(dir: &TempDir) -> Vec<String> {
     found
 }
 
+/// The facts of the verdict's `seen` lines on a build with no problem.
+fn seen(dir: &TempDir) -> Vec<String> {
+    let run = orbe(dir.path(), &["test"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    (run.stdout.lines())
+        .filter_map(|line| line.trim_start().strip_prefix("seen "))
+        .map(|fact| fact.trim().to_string())
+        .collect()
+}
+
+const SUPPLY: &str = r#"{ "format": 1, "pins": { "pos": [1], "neg": [2] },
+    "params": { "voltage": { "unit": "V", "required": true, "sets": "/voltage" } },
+    "model": { "kind": "voltage_source", "pins": { "p": "pos", "n": "neg" } } }"#;
+
+/// A source at `initial` volts that steps to each of `events`, by its time in ms.
+fn steps(initial: f64, events: &[(u64, f64)]) -> String {
+    let level = |v: f64| format!(r#"{{ "value": {v}, "unit": "V", "source": "user" }}"#);
+    let events: Vec<String> = (events.iter())
+        .map(|&(ms, v)| {
+            let at = ms * 1_000_000_000;
+            format!(r#"{{ "t_ps": {at}, "level": {} }}"#, level(v))
+        })
+        .collect();
+    format!(
+        r#"{{ "format": 1, "pins": {{ "pos": [1], "neg": [2] }}, "model": {{ "kind": "voltage_source", "pins": {{ "p": "pos", "n": "neg" }}, "voltage": {{ "kind": "steps", "initial": {}, "events": [{}] }} }} }}"#,
+        level(initial),
+        events.join(", ")
+    )
+}
+
+/// `parts` and `wires` with no board, the ground at `ground`, and `files` beside the scene. A
+/// `./supply` takes a voltage. The test runs 10 ms.
+fn bench(parts: &str, wires: &str, ground: &str, files: &[(&str, &str)]) -> TempDir {
+    let dir = project(&format!("open\nstep 10ms\nexpect @{ground} < 1V\n"));
+    for (id, text) in [("supply", SUPPLY)].iter().chain(files) {
+        fs::create_dir_all(dir.path().join(id)).unwrap();
+        fs::write(dir.path().join(id).join("part.jsonc"), text).unwrap();
+    }
+    fs::write(
+        dir.path().join("scene.jsonc"),
+        format!(
+            r#"{{ "format": 1, "parts": {{ {parts} }}, "wires": [{wires}], "ground": "{ground}" }}"#
+        ),
+    )
+    .unwrap();
+    dir
+}
+
 /// Each case's scene, by what it is.
 type Cases = Vec<(&'static str, TempDir)>;
 
@@ -118,13 +167,61 @@ fn a_missing_supply_or_ground_wire_is_a_problem() {
             ),
             "`lcd` has no wire on GND",
         ),
+        // The battery feeds VIN, and nothing joins its other end to the board.
+        (
+            nano(
+                false,
+                r#", "bat": { "type": "barrel-jack-dc21", "voltage": 9 }"#,
+                r#"["bat.center", "nano.VIN"]"#,
+            ),
+            "`nano` has no wire on GND",
+        ),
+    ];
+    for (dir, want) in cases {
+        assert_eq!(problems(&dir), [format!("scene.unconnected: {want}")]);
+    }
+    // Its supply sits on a rail of the board that feeds an LED chip too, and its own load joins that
+    // rail to its ground. Each signal then sits under its ground pin.
+    let lcd = block(
+        "devkitc-lcd-st7789",
+        &[(r##"["bb.j1", "bb.g24", { "color": "#161616" }],"##, "")],
+    );
+    let found = problems(&lcd);
+    let want = "scene.unconnected: `lcd` has no wire on GND";
+    assert!(found.iter().any(|line| line == want), "{found:?}");
+}
+
+/// The parts of a rail that nothing joins to a source, not even a signal, are problems too.
+#[test]
+fn a_rail_with_no_source_at_all_is_a_problem() {
+    let dir = nano(
+        true,
+        r#", "u": { "type": "tmp36" }, "w": { "type": "tmp36" }"#,
+        r#"["u.VS", "w.VS"], ["u.GND", "nano.GND"], ["w.GND", "nano.GND"]"#,
+    );
+    assert_eq!(
+        problems(&dir),
+        [
+            "scene.unconnected: `u.VS` is wired, and no supply reaches that wire",
+            "scene.unconnected: `w.VS` is wired, and no supply reaches that wire",
+        ]
+    );
+}
+
+/// What orbe reads from the wiring alone may be wrong, so it fails no test. `orbe lint` warns,
+/// `orbe check` does not, and the verdict states it.
+#[test]
+fn a_doubtful_supply_or_ground_is_a_seen_line_and_a_lint() {
+    let bmp = r#", "u": { "type": "gy-bmp280" }"#;
+    let i2c = r#"["nano.A4", "u.SDA"], ["nano.A5", "u.SCL"]"#;
+    let cases = [
         // The rail both modules share has no wire to the board.
         (
             block(
                 "nano-relay-led",
                 &[(r##"["bb.W20", "bb.Y20", { "color": "#d12b2b" }],"##, "")],
             ),
-            "`relay.VCC` is wired, and no supply reaches that wire",
+            "orbe finds no supply within 1 kohm of `relay.VCC`",
         ),
         // The pull-up from the sensors' supply to their data line feeds nothing.
         (
@@ -132,7 +229,7 @@ fn a_missing_supply_or_ground_wire_is_a_problem() {
                 "nano-ds18b20",
                 &[(r##"["bb.j22", "bb.Y22", { "color": "#d12b2b" }],"##, "")],
             ),
-            "`s2.VDD` is wired, and no supply reaches that wire",
+            "orbe finds no supply within 1 kohm of `s2.VDD`",
         ),
         // The trimmer between the two rails grounds nothing.
         (
@@ -140,7 +237,7 @@ fn a_missing_supply_or_ground_wire_is_a_problem() {
                 "nano-lcd1602",
                 &[(r##"["bb.a14", "bb.X13", { "color": "#161616" }],"##, "")],
             ),
-            "`lcd.VSS` is wired, and that wire does not reach ground",
+            "orbe finds no ground within 1 kohm of `lcd.VSS`",
         ),
         (
             block(
@@ -155,23 +252,204 @@ fn a_missing_supply_or_ground_wire_is_a_problem() {
                 "nano-dc-motor-mosfet",
                 &[(r##"["bb.j12", "bb.Z13", { "color": "#161616" }],"##, "")],
             ),
-            "`nano.D9` is wired to a circuit that `bat` powers, and no wire joins the ground of the two",
+            "`nano.D9` is wired to a circuit that `bat` powers, and orbe finds no wire that joins their grounds",
         ),
-        // The battery feeds VIN, and nothing joins its other end to the board.
+        (
+            block(
+                "nano-dc-motor-mosfet",
+                &[(r##"["bat.pos", "bb.Y29", { "color": "#d12b2b" }],"##, "")],
+            ),
+            "`bat` has no wire on pos",
+        ),
         (
             nano(
-                false,
-                r#", "bat": { "type": "barrel-jack-dc21", "voltage": 9 }"#,
-                r#"["bat.center", "nano.VIN"]"#,
+                true,
+                bmp,
+                &format!(r#"["nano.5V", "u.VCC"], ["nano.5V", "u.GND"], {i2c}"#),
             ),
-            "`nano` has no wire on GND",
+            "orbe finds no ground within 1 kohm of `u.GND`",
+        ),
+        (
+            nano(
+                true,
+                r#", "u": { "type": "relay-module-1ch" }"#,
+                r#"["nano.5V", "u.VCC"], ["nano.5V", "u.GND"], ["nano.D2", "u.IN"]"#,
+            ),
+            "orbe finds no ground within 1 kohm of `u.GND`",
+        ),
+        (
+            nano(
+                true,
+                r#", "u": { "type": "relay-module-1ch" }, "r": { "type": "resistor-axial", "resistance": "100k" }"#,
+                r#"["nano.5V", "r.a"], ["r.b", "u.VCC"], ["u.GND", "nano.GND"], ["nano.D2", "u.IN"]"#,
+            ),
+            "orbe finds no supply within 1 kohm of `u.VCC`",
+        ),
+        // A pin on the plus lead of a second supply, whose minus lead reaches no ground of its own.
+        (
+            nano(
+                true,
+                r#", "bat": { "type": "barrel-jack-dc21", "voltage": 5 }, "r": { "type": "resistor-axial", "resistance": "330" }, "led": { "type": "led-5mm" }"#,
+                r#"["nano.D2", "r.a"], ["r.b", "led.anode"], ["led.cathode", "bat.sleeve"], ["bat.center", "r.a"]"#,
+            ),
+            "`nano.D2` is wired to a circuit that `bat` powers, and orbe finds no wire that joins their grounds",
+        ),
+        // The scene's ground names the loose lead, which is no wire.
+        (
+            bench(
+                r#""c1": { "type": "./supply", "voltage": 3 }, "c2": { "type": "./supply", "voltage": 5 }, "u": { "type": "tmp36" }"#,
+                r#"["c1.pos", "c2.neg"], ["c2.pos", "u.VS"], ["c2.neg", "u.GND"]"#,
+                "c1.neg",
+                &[],
+            ),
+            "`c1` has no wire on neg",
+        ),
+        // The signal pin on the ground's own wire is not the one to name.
+        (
+            nano(
+                true,
+                r#", "u": { "type": "relay-module-1ch" }"#,
+                r#"["nano.5V", "u.VCC"], ["u.IN", "u.GND"], ["u.IN", "nano.3V3"]"#,
+            ),
+            "orbe finds no ground within 1 kohm of `u.GND`",
         ),
     ];
-    // The LCD's lines sit under its floating ground, which `rating.voltage` says as well.
     for (dir, want) in cases {
-        let mut found = problems(&dir);
-        found.retain(|line| !line.starts_with("rating.voltage: lcd."));
-        assert_eq!(found, [format!("scene.unconnected: {want}")]);
+        let run = orbe(dir.path(), &["test"]);
+        assert!(
+            run.stdout.contains(&format!("  seen         {want}\n")),
+            "{want}: {}",
+            run.stdout
+        );
+        assert!(!run.stdout.contains("scene.unconnected"), "{}", run.stdout);
+        let lint = orbe(dir.path(), &["lint", "scene.jsonc"]);
+        assert!(
+            lint.stdout
+                .contains(&format!("warning[scene.unconnected]: {want}\n")),
+            "{want}: {}",
+            lint.stdout
+        );
+        let check = orbe(dir.path(), &["check", "scene.jsonc"]);
+        assert!(!check.stdout.contains("scene.unconnected"), "{want}");
+    }
+}
+
+/// No hint joins two supplies: a loose battery lead goes to what the battery powers, and a
+/// ground pin on a supply's wire moves off it.
+#[test]
+fn a_hint_never_joins_two_supplies() {
+    let bat = block(
+        "nano-dc-motor-mosfet",
+        &[(r##"["bat.pos", "bb.Y29", { "color": "#d12b2b" }],"##, "")],
+    );
+    let ground = nano(
+        true,
+        r#", "u": { "type": "hc-sr04" }"#,
+        r#"["nano.5V", "u.VCC"], ["nano.5V", "u.GND"], ["nano.D9", "u.TRIG"], ["nano.D10", "u.ECHO"]"#,
+    );
+    for (dir, hint) in [
+        (
+            bat,
+            r#"hint: wire it to what it powers, as ["bat.pos", "<part>.VCC"]"#,
+        ),
+        (
+            ground,
+            r#"hint: take `u.GND` off the supply it is on, and wire it, as ["u.GND", "<part>.GND"]"#,
+        ),
+    ] {
+        let lint = orbe(dir.path(), &["lint", "scene.jsonc"]);
+        assert!(lint.stdout.contains(hint), "{hint}: {}", lint.stdout);
+    }
+}
+
+/// The missing ground stops the engine at the start, and the test still names it, first.
+#[test]
+fn a_run_that_cannot_start_names_the_wire_left_out() {
+    let dir = block(
+        "nano-ultrasonic",
+        &[(r##"["bb.j27", "bb.Z27", { "color": "#161616" }],"##, "")],
+    );
+    let run = orbe(dir.path(), &["test"]);
+    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+    let named = (run.stdout)
+        .find("warning[scene.unconnected]: `us` has no wire on GND")
+        .unwrap_or_else(|| panic!("{}", run.stdout));
+    let error = run.stdout.find("error[chip.unsettled]").unwrap();
+    assert!(named < error, "{}", run.stdout);
+    assert!(
+        run.stdout
+            .contains("hint: fix the warnings above, then run `open` again"),
+        "{}",
+        run.stdout
+    );
+    assert!(!run.stdout.contains("report this"), "{}", run.stdout);
+}
+
+/// A shift register on a supply that is backwards from 1 ms to 2 ms, with its data pin at 12 V
+/// from 5 ms on.
+#[test]
+fn a_reversal_that_ended_hides_no_later_fault() {
+    let dir = bench(
+        r#""v1": { "type": "./rev" }, "s": { "type": "./late" }, "u": { "type": "hc595-dip16" }"#,
+        r#"["v1.pos", "u.VCC"], ["v1.neg", "u.GND"], ["s.pos", "u.SER"], ["s.neg", "v1.neg"], ["u.SRCLK", "v1.neg"], ["u.RCLK", "v1.neg"], ["u.OE", "v1.neg"], ["u.SRCLR", "v1.pos"]"#,
+        "v1.neg",
+        &[
+            ("rev", &steps(5.0, &[(1, -1.0), (2, 5.0)])),
+            ("late", &steps(0.0, &[(5, 12.0)])),
+        ],
+    );
+    let found = problems(&dir);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(
+        found
+            .iter()
+            .any(|line| line.starts_with("rating.voltage: u.SER reaches 12 V")),
+        "{found:?}"
+    );
+}
+
+const TWO_CHIPS: &str = r#"{ "format": 1,
+    "parts": { "sr": { "type": "hc595-dip16" }, "op": { "type": "lm358-dip8" }, "q": { "type": "nmos-irlz44n-to220" }, "l": { "type": "relay-srd-05vdc-sl-c" } },
+    "wires": [["VCC1", "sr.VCC"], ["GND", "sr.GND"], ["GND", "sr.SER"], ["GND", "sr.SRCLK"], ["GND", "sr.RCLK"], ["GND", "sr.OE"], ["GND", "sr.SRCLR"],
+        ["VCC2", "op.VCC"], ["GND", "op.GND"], ["GND", "op.IN1_P"], ["op.IN1_N", "op.OUT1"], ["GND", "op.IN2_P"], ["op.IN2_N", "op.OUT2"],
+        ["COIL", "l.coil_a"], ["l.coil_b", "q.drain"], ["q.source", "GND"], ["GATE", "q.gate"]],
+    "pins": { "VCC1": [1], "VCC2": [2], "GND": [3], "COIL": [4], "GATE": [5] } }"#;
+
+/// One supply of a module is backwards. Its other chip at 40 V and the kick of its coil with no
+/// diode are faults of their own, and so is 12 V on a board's pin beside a reversed VIN.
+#[test]
+fn a_reversed_supply_hides_no_fault_it_did_not_cause() {
+    let module = bench(
+        r#""v1": { "type": "./supply", "voltage": 5 }, "v2": { "type": "./supply", "voltage": 40 }, "v3": { "type": "./supply", "voltage": 5 }, "g": { "type": "./gate" }, "u": { "type": "./two" }"#,
+        r#"["v1.neg", "u.VCC1"], ["v1.pos", "u.GND"], ["v2.pos", "u.VCC2"], ["v2.neg", "u.GND"], ["v3.pos", "u.COIL"], ["v3.neg", "u.GND"], ["g.pos", "u.GATE"], ["g.neg", "u.GND"]"#,
+        "v1.pos",
+        &[("two", TWO_CHIPS), ("gate", &steps(5.0, &[(5, 0.0)]))],
+    );
+    let found = problems(&module);
+    for want in [
+        "rating.supply_reversed: u.VCC1 supply is reversed",
+        "rating.voltage: u.VCC2 reaches 40 V",
+        "rating.voltage: u.q.drain reaches",
+    ] {
+        assert!(
+            found.iter().any(|line| line.starts_with(want)),
+            "{want}: {found:?}"
+        );
+    }
+    let board = nano(
+        true,
+        r#", "bat": { "type": "barrel-jack-dc21", "voltage": 9 }, "jack": { "type": "barrel-jack-dc21", "voltage": 12 }"#,
+        r#"["bat.center", "nano.GND"], ["bat.sleeve", "nano.VIN"], ["jack.center", "nano.D2"], ["jack.sleeve", "nano.GND"]"#,
+    );
+    let found = problems(&board);
+    for want in [
+        "rating.supply_reversed: nano.VIN supply is reversed",
+        "rating.voltage: nano.D2 reaches 12 V",
+    ] {
+        assert!(
+            found.iter().any(|line| line.starts_with(want)),
+            "{want}: {found:?}"
+        );
     }
 }
 
@@ -214,6 +492,7 @@ fn a_sound_build_is_quiet_however_it_is_powered() {
     let jack = r#", "jack": { "type": "barrel-jack-dc21", "voltage": 9 }"#;
     let sonar = r#", "u": { "type": "hc-sr04" }"#;
     let echo = r#"["nano.D9", "u.TRIG"], ["nano.D10", "u.ECHO"]"#;
+    let tmp = r#", "u": { "type": "tmp36" }"#;
     let cases: Cases = vec![
         ("a Nano on USB", nano(true, "", "")),
         (
@@ -256,10 +535,87 @@ fn a_sound_build_is_quiet_however_it_is_powered() {
                 r#"["nano.5V", "relay.VCC"], ["nano.GND", "relay.GND"], ["nano.D2", "relay.IN"], ["jack.center", "relay.COM"], ["relay.NO", "r.a"], ["r.b", "led.anode"], ["led.cathode", "jack.sleeve"], ["jack.sleeve", "nano.GND"]"#,
             ),
         ),
+        (
+            "a sensor whose ground returns through a 100 ohm shunt",
+            nano(
+                true,
+                &format!(r#"{tmp}, "r": {{ "type": "resistor-axial", "resistance": "100" }}"#),
+                r#"["nano.5V", "u.VS"], ["u.GND", "r.a"], ["r.b", "nano.GND"], ["nano.A0", "u.VOUT"]"#,
+            ),
+        ),
+        (
+            "a sensor on its own supply behind a 100 ohm shunt",
+            nano(
+                true,
+                &format!(
+                    r#"{tmp}, "r": {{ "type": "resistor-axial", "resistance": "100" }}, "jack": {{ "type": "barrel-jack-dc21", "voltage": 5 }}"#
+                ),
+                r#"["jack.center", "u.VS"], ["u.GND", "jack.sleeve"], ["jack.sleeve", "r.a"], ["r.b", "nano.GND"], ["nano.A0", "u.VOUT"]"#,
+            ),
+        ),
+        (
+            "a sensor powered from a pin through 10 ohm",
+            nano(
+                true,
+                &format!(r#"{tmp}, "r": {{ "type": "resistor-axial", "resistance": "10" }}"#),
+                r#"["nano.D7", "r.a"], ["r.b", "u.VS"], ["u.GND", "nano.GND"], ["nano.A0", "u.VOUT"]"#,
+            ),
+        ),
+        (
+            "a sensor powered from a pin through a diode",
+            nano(
+                true,
+                &format!(r#"{tmp}, "d": {{ "type": "diode-1n4007" }}"#),
+                r#"["nano.D7", "d.anode"], ["d.cathode", "u.VS"], ["u.GND", "nano.GND"], ["nano.A0", "u.VOUT"]"#,
+            ),
+        ),
+        (
+            "a sensor whose ground a pin switches through 22 ohm",
+            nano(
+                true,
+                &format!(r#"{tmp}, "r": {{ "type": "resistor-axial", "resistance": "22" }}"#),
+                r#"["nano.5V", "u.VS"], ["u.GND", "r.a"], ["r.b", "nano.D7"], ["nano.A0", "u.VOUT"]"#,
+            ),
+        ),
+        (
+            "a sensor whose ground an op-amp holds at half the supply",
+            bench(
+                r#""v1": { "type": "./supply", "voltage": 9 }, "op": { "type": "lm358-dip8" }, "ra": { "type": "resistor-axial", "resistance": "10k" }, "rb": { "type": "resistor-axial", "resistance": "10k" }, "rl": { "type": "resistor-axial", "resistance": "100k" }, "u": { "type": "tmp36" }"#,
+                r#"["v1.pos", "op.VCC"], ["v1.neg", "op.GND"], ["v1.pos", "ra.a"], ["ra.b", "rb.a"], ["rb.b", "v1.neg"], ["ra.b", "op.IN1_P"], ["op.OUT1", "op.IN1_N"], ["op.IN2_P", "v1.neg"], ["op.OUT2", "op.IN2_N"], ["v1.pos", "u.VS"], ["u.GND", "op.OUT1"], ["u.VOUT", "rl.a"], ["rl.b", "op.OUT1"]"#,
+                "v1.neg",
+                &[],
+            ),
+        ),
+        (
+            "a regulator whose ground two resistors raise",
+            bench(
+                r#""v1": { "type": "./supply", "voltage": 12 }, "reg": { "type": "lm7805-to220" }, "r1": { "type": "resistor-axial", "resistance": "470" }, "r2": { "type": "resistor-axial", "resistance": "220" }, "rl": { "type": "resistor-axial", "resistance": "1k" }"#,
+                r#"["v1.pos", "reg.IN"], ["reg.OUT", "r1.a"], ["r1.b", "reg.GND"], ["reg.GND", "r2.a"], ["r2.b", "v1.neg"], ["reg.OUT", "rl.a"], ["rl.b", "v1.neg"]"#,
+                "v1.neg",
+                &[],
+            ),
+        ),
+        (
+            "a pack of two cells with its centre tap unused",
+            bench(
+                r#""pack": { "type": "./pack" }, "reg": { "type": "lm7805-to220" }, "u": { "type": "tmp36" }, "rl": { "type": "resistor-axial", "resistance": "100k" }"#,
+                r#"["pack.pos", "reg.IN"], ["pack.neg", "reg.GND"], ["reg.OUT", "u.VS"], ["pack.neg", "u.GND"], ["u.VOUT", "rl.a"], ["rl.b", "pack.neg"]"#,
+                "pack.neg",
+                &[(
+                    "pack",
+                    r#"{ "format": 1, "parts": { "c1": { "type": "battery-aa-4x-cell" }, "c2": { "type": "battery-aa-4x-cell" } }, "wires": [["neg", "c1.neg"], ["c1.pos", "mid"], ["mid", "c2.neg"], ["c2.pos", "pos"]], "pins": { "pos": [1], "mid": [2], "neg": [3] } }"#,
+                )],
+            ),
+        ),
     ];
     for (what, dir) in cases {
         let found = problems(&dir);
         assert!(found.is_empty(), "{what}: {found:?}");
+        let doubts: Vec<String> = seen(&dir)
+            .into_iter()
+            .filter(|fact| fact.contains("orbe finds no") || fact.contains("has no wire on"))
+            .collect();
+        assert!(doubts.is_empty(), "{what}: {doubts:?}");
     }
 }
 
@@ -289,7 +645,7 @@ fn a_scene_accepts_an_open_supply_pin() {
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout.contains(
-            "accepted     scene.unconnected on u.VCC in the scene. It is off for this test.\n"
+            "accepted     scene.unconnected on u.VCC in the scene. Seen: `u` has no wire on VCC. Reason given: It is off for this test.\n"
         ),
         "{}",
         run.stdout

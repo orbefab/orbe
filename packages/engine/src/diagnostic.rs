@@ -2750,11 +2750,15 @@ pub enum Diagnostic {
     /// [`rating.voltage`](#ratingvoltage) checks a pin. A supply between the floor and 0.1 V is
     /// off, and does not warn. A part whose supply and ground share a net has no supply here.
     ///
-    /// Each part of the scene warns once, on the pin that went under first, and of those that went
-    /// together on the one the scene wires. A module's regulator input comes before the chip behind
-    /// it, and a ring of LEDs gives one warning. From then on no pin of that part gives
-    /// [`rating.voltage`](#ratingvoltage), since a part with its two supply wires swapped has every
-    /// signal under its ground pin.
+    /// A chip whose two supply wires are swapped has every signal under its ground pin, so this one
+    /// warning stands for the rest. It covers the other supply pins of the same chip and of the chips
+    /// behind the same input of its scene part, so a module's regulator input stands for the chip
+    /// behind it, and a ring of LEDs gives one warning. It covers a [`rating.voltage`](#ratingvoltage)
+    /// under the ground of such a chip, or across a capacitor on that supply, and between two pins of
+    /// a transistor there that are no further apart than the reversal. It covers a pin only when every
+    /// reading outside its window fell while the supply was reversed. A pin over its ceiling, a chip
+    /// on another supply, a coil's kick and a pin that went outside again later each give their own
+    /// warning.
     ///
     /// `data` holds `blocked`, `low`, `over_ps`, `peak_ps`, `rated` and `voltage`, unrounded. `low`
     /// is the floor, `rated` whether the part rates it, and `voltage` the lowest voltage the pin reached, at `peak_ps`. `blocked` is true for a

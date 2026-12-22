@@ -295,6 +295,9 @@ pub struct Netlist {
     /// The warnings `orbe check` prints on a scene that reads, such as `scene.no_supply`,
     /// sorted as [`crate::read`] sorts findings.
     pub warnings: Vec<crate::Diagnostic>,
+    /// The `scene.unconnected` warnings `orbe lint` alone prints about a supply or a ground, as
+    /// the wiring does not settle them. A test states each as a fact.
+    pub doubts: Vec<crate::Diagnostic>,
     /// Each world quantity a part's model reads that the scene does not set, in table order.
     /// The netlist holds the table's default for it.
     pub made_up: Vec<MadeUp>,
@@ -384,7 +387,7 @@ pub(crate) fn compile(
     circuit.check_flat_names();
     circuit.report_long();
     let ground = circuit.ground(scene, &mut nets);
-    let netlist = circuit.write(scene, &nets, ground)?;
+    let mut netlist = circuit.write(scene, &nets, ground)?;
     // Only a scene with no other finding, since a part or a wire that failed may be its supply.
     let supply = circuit.out.is_empty();
     if supply || lint.is_some() {
@@ -394,10 +397,13 @@ pub(crate) fn compile(
         if supply {
             circuit.check_supply(&nets, &engine, warnings);
         }
-        circuit.judged_lint(&nets, &engine, warnings);
+        let mut doubts = Findings::default();
+        circuit.judged_lint(&nets, &engine, warnings, &mut doubts);
         if let Some(lint) = lint {
             circuit.lint(&nets, &engine, lint);
+            lint.extend_from(&doubts.copied_since(0));
         }
+        netlist.doubts = doubts.into_diagnostics(&project.sources);
     }
     Some(netlist)
 }
@@ -2025,6 +2031,7 @@ impl<'p> Circuit<'p> {
             view,
             blobs: std::mem::take(&mut self.blobs),
             warnings: Vec::new(),
+            doubts: Vec::new(),
             made_up,
             seats,
             sources: self
