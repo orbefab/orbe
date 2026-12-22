@@ -668,6 +668,8 @@ impl Soc {
                 let index = self.uart(block)?;
                 let stored = self.uarts[index].write(now, offset, value);
                 self.route(now);
+                // A new baud rate may bring the next edge nearer.
+                self.recall();
                 told(stored)
             }
             block if let Some(clock) = outputs::clock(block) => {
@@ -774,9 +776,12 @@ impl Soc {
                 self.outputs.reset(base, self.part_clocks());
                 self.follow(now);
                 self.route(now);
-            } else if !self.dport.runs(bit) && self.outputs.counts(base) {
-                let what = "its clock turned off while it counts, sends or receives";
-                return Err(Refused::Setting(blocks::part(base), what));
+            } else if !self.dport.runs(bit) {
+                if self.outputs.counts(base) {
+                    let what = "its clock turned off while it counts, sends or receives";
+                    return Err(Refused::Setting(blocks::part(base), what));
+                }
+                self.outputs.rest(base);
             }
         }
         Ok(())

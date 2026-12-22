@@ -245,6 +245,14 @@ impl Outputs {
         }
     }
 
+    /// Drops what the part at `base` still does as its clock turns off, once nothing in it counts,
+    /// sends or receives for a sketch.
+    pub(crate) fn rest(&mut self, base: u32) {
+        if base == rmt::BASE {
+            self.rmt.rest();
+        }
+    }
+
     /// Whether a timer of the part at `base` counts, or a channel sends or receives.
     pub(crate) fn counts(&self, base: u32) -> bool {
         match motor::BASES.iter().position(|&at| at == base) {

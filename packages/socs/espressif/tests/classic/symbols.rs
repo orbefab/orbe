@@ -135,3 +135,20 @@ fn a_run_with_the_rmt_is_the_same_however_it_is_split() {
         scope.spawn(|| split("symbols", &[], &runs(), 250));
     });
 }
+
+#[test]
+fn a_receiver_ends_idle_or_in_the_middle_of_a_run() {
+    // GPIO4 falls for 2 ms at a time, 40 ms apart.
+    let low = |n: u64| {
+        let from = (160 + 40 * n) * MS;
+        [(Tick(from), 4, false), (Tick(from + 2 * MS), 4, true)]
+    };
+    let inputs = [vec![(Tick(MS), 4, true)], (0..6).flat_map(low).collect()].concat();
+    on_both_roms(|rom| {
+        let app = sketch(rom, "receivers", &[4], &inputs, 400).app();
+        let ends = ["idle: 0 1", "inside a run: 1"];
+        let told = [&ends[..], &ends, &["sends: 1 1 1", "read 1, 1: 0/2000 1/0"]].concat();
+        assert_eq!(app, told);
+    });
+    split("receivers", &[4], &inputs, 300);
+}

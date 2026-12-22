@@ -301,3 +301,49 @@ fn an_empty_flash_loops_as_a_real_board_does() {
         }
     }
 }
+
+#[test]
+fn a_baud_rate_changes_while_bytes_go_out_and_come_in() {
+    const US: u64 = MS / 1000;
+    let slow = Frame {
+        baud: 9_600,
+        ..UART0
+    };
+    let fast = Frame {
+        baud: 19_200,
+        ..UART0
+    };
+    // 0.5 ms low reads as f0 at 9600 baud. With the rate doubled in its third bit, all but the
+    // last two bits are low.
+    let mut inputs = vec![
+        (Tick(MS), 16, true),
+        (Tick(150 * MS), 16, false),
+        (Tick(150 * MS + 500 * US), 16, true),
+    ];
+    inputs.extend(fast.send(16, Tick(200 * MS), b"cd"));
+    on_both_roms(|rom| {
+        let seen = sketch(rom, "baud", &[1, 16, 17], &inputs, 260);
+        let pad = seen.edges(1);
+        let after = |line: &str| {
+            let sent: String = seen.sent[0].iter().map(|&(_, byte)| byte as char).collect();
+            seen.sent[0][sent.rfind(line).expect(line) - 1].0
+        };
+        // `Serial.begin` clears the FIFO, so a message ends with the byte on its way out.
+        let app = [
+            "a at 9600",
+            "aat 115200",
+            "listening",
+            "heard 1: c0",
+            "heard 2: 63 64",
+        ];
+        assert_eq!(seen.app(), app);
+        let read = |frame: Frame, line: &str, end: &str| {
+            let before = pad.iter().filter(|&&(at, _)| at <= after(end));
+            let edges: Vec<_> = before.copied().collect();
+            String::from_utf8(frame.read(&edges, after(line))).unwrap()
+        };
+        assert_eq!(read(slow, "at 9600", "aat"), "at 9600\r\n");
+        assert_eq!(read(UART0, "at 115200", "listening"), "at 115200\r\n");
+    });
+    split("baud", &[1, 16, 17], &inputs, 230);
+}

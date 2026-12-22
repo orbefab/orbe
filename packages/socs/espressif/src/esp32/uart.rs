@@ -6,6 +6,10 @@
 //! 1 MHz `REF_TICK`, which IDF uses to keep a baud rate through a change of the CPU clock. A
 //! clock change during a byte stretches the rest of it, as it does on the chip.
 //!
+//! A new divider during a byte sets the length of its bits from then on. No source says what it
+//! does to the bit under way. The model takes that bit's count of source clocks to end at the new
+//! length, or at the next clock if it is past it.
+//!
 //! A start bit begins at the FIFO write while the line is idle, and at the end of the last stop
 //! bit otherwise. After the FIFO runs dry the next byte waits `TX_IDLE_NUM` bits. The receiver
 //! starts a byte on a fall of RXD and samples the middle of each bit. A byte enters the FIFO at
@@ -128,6 +132,19 @@ impl Frame {
         self.origin = now.0 as i64 - clocks * clock as i64;
         self.clock = clock;
     }
+
+    /// Gives the bits from the one under way at `now` on the length `bit`. What comes `next` half
+    /// bits after the start comes no earlier than the next source clock.
+    fn redivide(&mut self, now: Tick, bit: u64, next: u64) {
+        let clocks = (now.0 as i64 - self.origin) / self.clock as i64;
+        let start = |length: u64, bits: u64| (length * bits / 16) as i64;
+        let begun = |&bits: &u64| start(self.bit, bits) <= clocks;
+        let bits = (0..=next / 2).rev().find(begun).unwrap_or(0);
+        let gone = start(bit, bits) + clocks - start(self.bit, bits);
+        let gone = gone.min((bit * next / 32) as i64 - 1);
+        self.origin += (clocks - gone) * self.clock as i64;
+        self.bit = bit;
+    }
 }
 
 /// A byte on its way out.
@@ -142,6 +159,17 @@ struct Sending {
     next: u8,
     /// Half bits from the start to the end of the stop bits.
     halves: u64,
+}
+
+impl Sending {
+    /// The half bits from the start to its next bit, or to the end of the stop bits.
+    fn next_halves(&self) -> u64 {
+        if self.next < self.bits {
+            2 * u64::from(self.next)
+        } else {
+            self.halves
+        }
+    }
 }
 
 /// A byte on its way in.
@@ -314,13 +342,27 @@ impl Uart {
         });
     }
 
+    /// Takes a new divider at `now`, for the bytes under way too.
+    fn divide(&mut self, now: Tick, clkdiv: u32) {
+        if clkdiv == self.clkdiv {
+            return;
+        }
+        self.clkdiv = clkdiv;
+        let bit = self.frame(now).bit;
+        if let Some(sending) = &mut self.sending {
+            let next = sending.next_halves();
+            sending.frame.redivide(now, bit, next);
+        }
+        if let Some(taking) = &mut self.taking {
+            let next = 2 * u64::from(taking.next) + 1;
+            taking.frame.redivide(now, bit, next);
+        }
+    }
+
     /// The next tick at which TXD may change.
     pub(crate) fn next_edge(&self) -> Option<Tick> {
         match &self.sending {
-            Some(sending) if sending.next < sending.bits => {
-                Some(sending.frame.at(2 * u64::from(sending.next)))
-            }
-            Some(sending) => Some(sending.frame.at(sending.halves)),
+            Some(sending) => Some(sending.frame.at(sending.next_halves())),
             None => (!self.tx.is_empty()).then_some(self.rests),
         }
     }
@@ -532,10 +574,10 @@ impl Uart {
             }
             INT_ENA => self.enabled = value,
             INT_CLR => self.raw &= !value,
-            CLKDIV if value != self.clkdiv && self.sending.is_some() => {
-                return refused("a baud rate change while a byte is on its way out");
+            CLKDIV if value & 0xf_ffff == 0 && self.sending.is_some() => {
+                return refused("a divider of 0 while a byte is on its way out");
             }
-            CLKDIV => self.clkdiv = value,
+            CLKDIV => self.divide(now, value),
             AUTOBAUD if value & 1 != 0 => return refused("baud rate detection"),
             AUTOBAUD => self.autobaud = value & GLITCH_FILT,
             CONF0 => {
@@ -770,6 +812,28 @@ mod tests {
     }
 
     #[test]
+    fn a_new_divider_sets_the_bits_still_to_come() {
+        // A bit of 60 ticks, then of 120 from 30 ticks into the first data bit.
+        let mut slower = uart();
+        write(&mut slower, 0, FIFO, 0x55);
+        slower.note(Tick(0), slower.txd());
+        let mut changes = run(&mut slower, 90);
+        write(&mut slower, 90, CLKDIV, 20);
+        changes.extend(run(&mut slower, 5_000));
+        assert_eq!(changes[..3], [(60, true), (180, false), (300, true)]);
+        assert_eq!(slower.take_sent(), [(Tick(180 + 8 * 120), 0x55)]);
+        assert_eq!(slower.read(FIFO), Some(0x55), "the receiver follows");
+        // The bit under way is past the new length of 12 ticks, so it ends at the next clock.
+        let mut faster = uart();
+        write(&mut faster, 0, FIFO, 0x55);
+        let mut changes = run(&mut faster, 93);
+        write(&mut faster, 93, CLKDIV, 2);
+        changes.extend(run(&mut faster, 5_000));
+        assert_eq!(changes[..3], [(60, true), (96, false), (108, true)]);
+        assert_eq!(faster.take_sent(), [(Tick(96 + 8 * 12), 0x55)]);
+    }
+
+    #[test]
     fn what_it_does_not_do_is_refused_by_name() {
         let mut uart = uart();
         let mut refusal = |offset, value| {
@@ -785,6 +849,6 @@ mod tests {
         write(&mut uart, 0, AUTOBAUD, 0x0800);
         assert_eq!(uart.read(AUTOBAUD), Some(0x0800), "the filter alone");
         write(&mut uart, 0, FIFO, 0);
-        assert!(uart.write(Tick(0), CLKDIV, 9).unwrap().is_err());
+        assert!(uart.write(Tick(0), CLKDIV, 0).unwrap().is_err());
     }
 }

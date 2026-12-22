@@ -13,9 +13,12 @@
 //! A receive starts at the first edge, and stores the time from each edge to the next. After
 //! `IDLE_THRES` clocks with no edge it stores an end mark and raises `RX_END`. Past the end of
 //! its memory it stores nothing more and raises `ERR`, which stays until the write pointer is
-//! reset. The filter drops a pulse shorter than `RX_FILTER_THRES` APB clocks. As IDF's
-//! `rmt_isr_handle_rx_done` says of this chip, a receiver once on cannot be turned off, so it
-//! goes on to the next run, and IDF ignores that one.
+//! reset. The filter drops a pulse shorter than `RX_FILTER_THRES` APB clocks.
+//!
+//! A store that clears `RX_EN` ends a receiver that waits for its first edge. A run already under
+//! way goes on to its end and raises `RX_END`, since IDF's `rmt_isr_handle_rx_done` says of this
+//! chip that the receiver cannot be disabled once it is enabled, and ignores that run. A change of
+//! the clock, or the clock off, drops such a run.
 //!
 //! The manual leaves these open, and the model takes the plain reading: a send starts at the
 //! store that asks for it, a start while the channel sends does nothing, `TX_THR_EVENT` rises as
@@ -119,6 +122,8 @@ struct Receiving {
     sees: u64,
     /// The channel clock of the last edge of a run.
     last: Option<u64>,
+    /// `RX_EN` was cleared inside this run, which is its last.
+    ends: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -199,16 +204,20 @@ impl Channel {
         if clocked && self.busy() {
             return Err(CLOCK_CHANGE);
         }
+        if clocked {
+            self.receive = self.receive.filter(|receive| !receive.ends);
+        }
         if clocked && let Some(receive) = &mut self.receive {
             receive.origin = now;
         }
         Ok(())
     }
 
-    /// Whether it sends, or is inside a run it receives.
+    /// Whether it sends, or is inside a run it receives with `RX_EN` still set.
     fn busy(&self) -> bool {
-        let receives =
-            |receive: Receiving| receive.last.is_some() || receive.input != receive.level;
+        let receives = |receive: Receiving| {
+            !receive.ends && (receive.last.is_some() || receive.input != receive.level)
+        };
         self.send.is_some() || self.receive.is_some_and(receives)
     }
 }
@@ -264,6 +273,20 @@ impl Rmt {
 
     pub(crate) fn interrupt(&self) -> bool {
         self.raw & self.int_ena != 0
+    }
+
+    /// Notes which channels' receivers are on.
+    fn listen(&mut self) {
+        let on = |(index, channel): (usize, &Channel)| u8::from(channel.receive.is_some()) << index;
+        self.listening = self.channels.iter().enumerate().map(on).sum();
+    }
+
+    /// Drops the runs that go on with `RX_EN` clear, as the block's clock turns off.
+    pub(crate) fn rest(&mut self) {
+        for channel in &mut self.channels {
+            channel.receive = channel.receive.filter(|receive| !receive.ends);
+        }
+        self.listen();
     }
 
     /// The channels whose receiver is on, one bit each.
@@ -413,6 +436,10 @@ impl Rmt {
             return;
         }
         receive.last = None;
+        if receive.ends {
+            channel.receive = None;
+            self.listen();
+        }
         self.store_entry(index, level);
         // The next run starts on a word of its own.
         let channel = &mut self.channels[index];
@@ -497,7 +524,9 @@ impl Rmt {
                 let channel = &mut self.channels[index(CONF) / 2];
                 let clocked = (channel.conf0 ^ value) & DIV_CNT != 0;
                 channel.conf0 = value;
-                return Some(channel.restart_clock(now, clocked));
+                let followed = channel.restart_clock(now, clocked);
+                self.listen();
+                return Some(followed);
             }
             CONF..STATUS => {
                 let index = index(CONF) / 2;
@@ -539,9 +568,17 @@ impl Rmt {
                 level: input,
                 sees: 0,
                 last: None,
+                ends: false,
             });
-            self.listening |= 1 << index;
         }
+        if let Some(receive) = &mut channel.receive {
+            receive.ends = value & RX_EN == 0;
+            if receive.ends && receive.last.is_none() {
+                channel.receive = None;
+            }
+        }
+        self.listen();
+        let channel = &self.channels[index];
         if value & TX_START != 0 && channel.send.is_none() {
             if channel.conf0 & CARRIER_EN != 0 {
                 return Err(Refused::Setting(PART, "a carrier on what a channel sends"));
@@ -673,6 +710,37 @@ mod tests {
         store(&mut rmt, 2_000 * US, conf, APB_CLOCK | MEM_WR_RST);
         store(&mut rmt, 2_000 * US, INT_CLR, !0);
         assert_eq!(load(&rmt, INT_RAW), 0);
+    }
+
+    #[test]
+    fn a_receiver_turned_off_ends_at_once_or_with_its_run() {
+        let conf = CONF + 4;
+        let on = || {
+            let mut rmt = rmt();
+            channel(&mut rmt, 0, 80, 100);
+            store(&mut rmt, 0, conf, APB_CLOCK | RX_EN);
+            rmt
+        };
+        const US: u64 = 480;
+        let mut waits = on();
+        store(&mut waits, 5 * US, conf, APB_CLOCK);
+        waits.note(0, Tick(6 * US), true);
+        assert_eq!((waits.listening(), waits.next()), (0, None));
+
+        let mut run = on();
+        run.note(0, Tick(10 * US), true);
+        run.settle(Tick(15 * US));
+        assert!(run.busy());
+        store(&mut run, 15 * US, conf, APB_CLOCK);
+        assert!(!run.busy(), "nobody waits for it");
+        let mut other = run.clone();
+        run.note(0, Tick(20 * US), false);
+        run.settle(Tick(120 * US));
+        assert_eq!((load(&run, INT_RAW), run.listening()), (RX_END, 0));
+        assert_eq!(load(&run, 0x800), 0x0000_800a);
+
+        store(&mut other, 20 * US, CONF, 8 | 1 << MEM_SIZE_SHIFT);
+        assert_eq!((other.listening(), other.next()), (0, None));
     }
 
     #[test]

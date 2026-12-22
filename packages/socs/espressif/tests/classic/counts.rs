@@ -87,3 +87,14 @@ fn a_run_with_the_counter_is_the_same_however_it_is_split() {
         scope.spawn(|| split("counter", &[18], &[], 110));
     });
 }
+
+#[test]
+fn steps_of_2_past_either_end_of_16_bits_meet_the_limit() {
+    on_both_roms(|rom| {
+        let app = sketch(rom, "limits", &[], &[], 400).app();
+        // The step past the limit starts the count again from 0, with one call for each end.
+        let up = "32766, 0, 6: 0 low and 1 high";
+        let down = "-32766, 0, -6: 1 low and 1 high";
+        assert_eq!(app, [up, down, up, down, "done"]);
+    });
+}

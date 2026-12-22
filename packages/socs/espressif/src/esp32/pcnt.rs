@@ -122,22 +122,23 @@ impl Unit {
 
     /// Moves the counter by `step`, and returns the events that raise the interrupt.
     fn moves(&mut self, step: i16) -> u32 {
-        let from = self.count;
-        let to = from.wrapping_add(step);
-        let [thres0, thres1] = self.marks(0);
-        let [high, low] = self.marks(1);
+        let from = i32::from(self.count);
+        // Past an end of the counter's 16 bits lies a limit, whatever the step.
+        let to = from + i32::from(step);
+        let [thres0, thres1] = self.marks(0).map(i32::from);
+        let [high, low] = self.marks(1).map(i32::from);
         let mut events = if to == thres0 { THRES0 } else { 0 };
         events |= if to == thres1 { THRES1 } else { 0 };
-        self.count = to;
-        if step > 0 && to >= high {
+        self.count = if step > 0 && to >= high {
             events |= H_LIM;
-            self.count = 0;
+            0
         } else if step < 0 && to <= low {
             events |= L_LIM;
-            self.count = 0;
-        } else if to == 0 {
-            events |= ZERO;
-        }
+            0
+        } else {
+            events |= if to == 0 { ZERO } else { 0 };
+            to as i16
+        };
         let mode = match self.count {
             0 => u32::from(from < 0),
             count if count < 0 => 2,
@@ -412,6 +413,26 @@ mod tests {
         ];
         assert_eq!(down, [0; 4].map(|_| edge(&mut pcnt)));
         assert_eq!(load(&pcnt, INT_RAW), 1 << 6);
+    }
+
+    #[test]
+    fn a_step_of_2_past_either_end_of_16_bits_meets_the_limit() {
+        for (high, low) in [(i16::MAX, i16::MIN), (i16::MAX, -i16::MAX)] {
+            let mut unit = unit(0, 0).units[6];
+            unit.marks[1] = u32::from(low as u16) << 16 | u32::from(high as u16);
+            for (from, step, event) in [
+                (high - 1, 2, H_LIM),
+                (high - 2, 2, H_LIM),
+                (low + 1, -2, L_LIM),
+                (low + 2, -2, L_LIM),
+            ] {
+                unit.count = from;
+                assert_eq!(unit.moves(step), event, "{from} and {step}");
+                assert_eq!(unit.count, 0);
+            }
+            (unit.count, unit.status) = (high - 3, 0);
+            assert_eq!((unit.moves(2), unit.count), (0, high - 1));
+        }
     }
 
     #[test]
