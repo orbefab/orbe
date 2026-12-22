@@ -349,8 +349,8 @@ interface DeskProps {
   networked: boolean;
   /** The scene has something to set, so the Inputs chip shows. */
   settable: boolean;
-  /** A part was pressed while paused. */
-  waiting: boolean;
+  /** The session's time, in ps, when a part was last pressed while paused, or null. */
+  waiting: number | null;
   /** The part Hold to press drives, or null for no such button. */
   hold: Hold | null;
   bar: ReactNode;
@@ -598,6 +598,9 @@ export interface ViewerProps {
    * unless it lands on a dial, a glass or a button. Two fingers orbit and zoom. The site starts
    * with every card closed. The viewer's own page leaves this off. */
   readonly pageScroll?: boolean;
+  /** The session's time, in ps, when a control of the page's own last pressed a part while the
+   * session was paused, or null. The viewer sees its own presses. */
+  readonly pressedAt?: number | null;
 }
 
 const HINT_MS = 1600;
@@ -607,7 +610,7 @@ const KEYS = new Set(["t", "h", "f", "p", "escape"]);
 /** Draws the session's scene and its frames, sends presses, `set`, `play`, `pause` and `get`
  * back, and floats the cards over it. `T` toggles the top view, `H` the scene alone, `F` frames
  * the scene and `P` the probe. */
-export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
+export function Viewer({ source, onCreated, pageScroll = false, pressedAt = null }: ViewerProps) {
   const surface: Surface = pageScroll ? "site" : "cli";
   const stage = useStageTheme();
   const [box, setBox] = useState<HTMLDivElement | null>(null);
@@ -657,7 +660,10 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
   const [networked, setNetworked] = useState(false);
   const [warned, setWarned] = useState<Ref | null>(null);
   const warnedMark = useRef<HTMLDivElement>(null);
-  const [waiting, setWaiting] = useState(false);
+  const [waiting, setWaiting] = useState<number | null>(null);
+  useEffect(() => {
+    if (pressedAt !== null) setWaiting(pressedAt);
+  }, [pressedAt]);
 
   const onBuilt = useCallback(
     (next: DrawnScene) => {
@@ -675,7 +681,7 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
         setSendErrors((errors) => [...errors, line]);
       };
       // The press lands, and nothing moves until time runs.
-      if (command.cmd === "press" && frame.current?.state === "paused") setWaiting(true);
+      if (command.cmd === "press" && frame.current?.state === "paused") setWaiting(frame.current.t_ps);
       return source.send(command).then(
         (reply) => {
           if (!reply.ok && reportRefusal) fail(errorText(reply.error));
@@ -701,7 +707,7 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
           setUnread({});
           setNetworked(false);
           setWarned(null);
-          setWaiting(false);
+          setWaiting(null);
           setScene(message);
         } else if (message.type === "frame") {
           const peaks = ledPeak.current;
@@ -715,7 +721,6 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
           frame.current = message;
           setLive(true);
           setWarned(message.warning?.ref ?? null);
-          if (message.state !== "paused") setWaiting(false);
           const printed = (message.serial ?? []).filter((port) => port.text !== "");
           if (printed.length > 0) dispatch({ type: "printed" });
           // What arrived while its card was out of sight.
@@ -893,7 +898,7 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
     />
   );
   // The site's page has a Hold to press of its own under the stage.
-  const hold = useMemo(() => (scene === null || pageScroll ? null : holdOf(scene, desk.selected)), [scene, pageScroll, desk.selected]);
+  const hold = useMemo(() => (scene === null || pageScroll ? null : holdOf(scene)), [scene, pageScroll]);
   const padView = desk.pad ? <CameraPadView pad={pad} top={mode === "top"} /> : null;
   return (
     <div

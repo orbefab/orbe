@@ -1566,7 +1566,7 @@ fn a_printed_part_draws_see_through_and_a_jumper_inside_it_routes_as_if_it_were_
     assert!(solid.instances.iter().all(|i| !i.printed));
     // The case still frames the camera.
     assert_eq!(printed.boxes.len(), open.boxes.len() + 1);
-    assert_eq!(printed.wires[0].colour, super::wire::PALETTE[0]);
+    assert_eq!(printed.wires[0].colour, orbe_scene::jumper_colour(0));
 }
 
 #[test]

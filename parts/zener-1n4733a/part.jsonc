@@ -1,7 +1,7 @@
 {
   "format": 5,
   "part": "zener-1n4733a",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "title": "Zener diode, 1N4733A, 5.1 V",
   "summary": "5.1 V, 1 W zener diode in DO-41, with its leads bent to 10.16 mm (0.4 inch) for a breadboard. The band marks the cathode.",
   "tags": ["diode", "zener", "5.1v", "clamp", "shunt", "through-hole"],
@@ -27,6 +27,7 @@
       "power": { "value": 1.0, "unit": "W", "basis": { "sustained": { "average": "mean", "tau": { "value": 0.067, "unit": "s", "source": { "closed_form": { "note": "The model dissipates 8.45 W at the 890 mA IZSM. One 8.3 ms square surge of that, from cold, reaches the 1 W rating on a mean with this time constant." } } } } }, "source": { "datasheet": { "doc": "onsemi 1N4728A to 1N4758A, 1N4736AT/D, August 2021, Rev. 10", "at": "Absolute Maximum Ratings, PD 1.0 W at TL at or below 50 C with the lead length 3/8 inch from the case, derate 6.67 mW/C above 50 C. No pulse width is stated", "basis": "absolute_max" } } },
     },
   },
+  "marks": [{ "what": "stripe", "pin": "cathode" }],
   "not_simulated": [
     { "what": "temperature and the zener voltage's temperature coefficient", "why": "A real zener's voltage shifts with temperature, and the simulated one keeps its 25 C curve." },
     { "what": "junction capacitance", "why": "A real zener has junction capacitance, and the simulated one has none, so its voltage changes at once." },

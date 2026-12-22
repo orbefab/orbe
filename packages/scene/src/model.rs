@@ -776,6 +776,20 @@ pub(crate) fn decode_part(
     if let (Some(holes), Some(node)) = (&part.holes, root.get("holes")) {
         check_holes(holes, node, &part, out);
     }
+    if let Some(node) = root.get("marks") {
+        check_marks(node, &part, out);
+    }
+    if let Some(node) = root.get("load")
+        && node.props().is_some()
+        && (node.get("fqbn").is_none() || node.get("arduino_ide").is_none())
+    {
+        out.push(
+            Code::Syntax,
+            node.span,
+            "`load` needs `fqbn` and `arduino_ide`, the board as arduino-cli and the Arduino IDE name it",
+            "write \"load\": { \"fqbn\": \"arduino:avr:nano\", \"arduino_ide\": \"Arduino Nano\" }".into(),
+        );
+    }
     if let Some(node) = root
         .get("model")
         .and_then(|model| model.get("pin_capacitance"))
@@ -1637,6 +1651,20 @@ fn check_holes(holes: &Holes, node: &Node, part: &Part, out: &mut Findings) {
             );
         }
     }
+    for rail in node.get("rails").and_then(Node::props).unwrap_or_default() {
+        let is_row = |hole: &String| {
+            hole.strip_prefix(rail.key.as_str())
+                .is_some_and(|n| n.parse::<u32>().is_ok())
+        };
+        if !holes.strips.iter().flatten().any(is_row) {
+            out.push(
+                Code::Syntax,
+                rail.key_span,
+                format!("`rails` names the row `{}`, which no strip holds", rail.key),
+                "name each rail by the letter of its holes, as \"W\": \"+\"".into(),
+            );
+        }
+    }
     let items = node.get("strips").and_then(Node::items).unwrap_or_default();
     let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
     for (index, (strip, written)) in holes.strips.iter().zip(items).enumerate() {
@@ -1670,6 +1698,60 @@ fn check_holes(holes: &Holes, node: &Node, part: &Part, out: &mut Findings) {
                     written.span,
                     format!("`{hole}` is in strips {} and {}", first + 1, index + 1),
                     "a hole sits in one strip".into(),
+                );
+            }
+        }
+    }
+}
+
+/// Each mark says `what` the eye sees, and where: by one of the part's pins, by a socket inside
+/// it, or facing `toward` a way in the part's own frame.
+fn check_marks(node: &Node, part: &Part, out: &mut Findings) {
+    for item in node.items().unwrap_or_default() {
+        if item.props().is_none() {
+            continue;
+        }
+        let (pin, socket, toward) = (item.get("pin"), item.get("socket"), item.get("toward"));
+        let places = [pin, socket, toward].into_iter().flatten().count();
+        if item.get("what").is_none() || places != 1 {
+            out.push(
+                Code::Syntax,
+                item.span,
+                "a mark has `what` the eye sees, and one of the `pin` it is by, the `socket` it is by, or the way it faces `toward`",
+                "write { \"what\": \"stripe\", \"pin\": \"cathode\" } or { \"what\": \"flat face\", \"toward\": [0, -1, 0] }".into(),
+            );
+        }
+        if let Some(name) = pin.and_then(Node::str)
+            && part.pin(name).is_none()
+        {
+            out.push(
+                Code::UnknownPin,
+                item.span,
+                format!("a mark is by `{name}`, which is not a pin of this part"),
+                format!("its pins: {}", part.pin_list()),
+            );
+        }
+        if let Some(name) = socket.and_then(Node::str)
+            && !part.comp.parts.iter().any(|child| child.name == name)
+        {
+            out.push(
+                Code::Syntax,
+                item.span,
+                format!("a mark is by the socket `{name}`, which is not in `parts`"),
+                "name the socket as `parts` does".into(),
+            );
+        }
+        if let Some(way) = toward {
+            let way: Option<Vec<f64>> = way
+                .items()
+                .map(|items| items.iter().filter_map(Node::number).collect());
+            let long = way.as_deref().map(|w| w.iter().map(|v| v * v).sum::<f64>());
+            if way.is_some_and(|w| w.len() != 3) || long.is_some_and(|l| (l - 1.0).abs() > 1e-6) {
+                out.push(
+                    Code::Syntax,
+                    item.span,
+                    "`toward` is a unit vector in the part's own frame",
+                    "write three numbers, such as [0, -1, 0]".into(),
                 );
             }
         }

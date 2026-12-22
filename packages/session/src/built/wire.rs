@@ -39,11 +39,6 @@ const RUN: usize = 8;
 /// The densest Block takes a quarter of it.
 const MOST_PAIRS: usize = 10_000_000;
 
-/// The colours a jumper takes in turn when the scene sets none.
-pub(crate) const PALETTE: [&str; 6] = [
-    "#ff8a1e", "#f2d21b", "#2f9e44", "#2f5fd0", "#7b3ff0", "#f4f4f4",
-];
-
 /// How an arch differs from the plain one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Shape {

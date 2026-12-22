@@ -882,7 +882,8 @@ fn fresh(scene: &Path) -> Result<(Value, Vec<String>), String> {
         .map_err(|unread| format!("No test record, since {}.", unread.message))?;
     let Some(Project { root, .. }) = project else {
         return Err(
-            "No test record, since the scene is in no project with `orbe.jsonc`. Run `orbe test` for its verdict.".to_string(),
+            "No test record, since `orbe test` keeps one only in a project with `orbe.jsonc`."
+                .to_string(),
         );
     };
     let path = record_path(&root, scene);

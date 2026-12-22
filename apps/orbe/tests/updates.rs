@@ -991,6 +991,8 @@ fn every_command_refuses_a_project_file_it_cannot_read() {
             &["check", "scene.jsonc"][..],
             &["lint", "scene.jsonc"],
             &["nets", "scene.jsonc"],
+            &["facts", "scene.jsonc"],
+            &["draw", "scene.jsonc", "--out", "drawn.png"],
             &["sheet", "scene.jsonc"],
             &["open", "scene.jsonc"],
             &["test"],
