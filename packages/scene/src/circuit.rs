@@ -30,6 +30,7 @@ pub(crate) use lint::NEED_FIRMWARE;
 mod map;
 mod mate;
 mod mount;
+mod part_files;
 mod plug;
 mod supply;
 mod view;

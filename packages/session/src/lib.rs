@@ -26,7 +26,7 @@ pub const EXIT_IO: u8 = 3;
 /// The session's process is gone.
 pub const EXIT_LOST: u8 = 4;
 
-pub use built::{ModelGeometry, ModelTree, Primitive, TreeNode, model_geometry};
+pub use built::{ModelGeometry, ModelTree, Primitive, TreeNode, model_geometry, model_size};
 pub use command::{
     COMMANDS, Command, ParamSet, Spec, Step, Touch, UNTIL_TIMEOUT, WorldSet, spec, takes_text,
 };

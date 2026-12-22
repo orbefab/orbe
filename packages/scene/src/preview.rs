@@ -6,7 +6,8 @@
 //! release it is launched or deleted.
 //! - a part's `mounts`, `keepouts` and `fit` and a layout's `mount` ([`crate::mechanics`]),
 //!   and so a Block's folder of its own part, which `orbe-registry` takes only with the gate
-//!   open. Milestone "Release 4. Mechanics".
+//!   open. Its milestone is the mechanics release, which comes after motors and
+//!   battery power.
 //! - the screen kinds the engine draws that `SCREEN_KINDS` in `model.rs` does not list yet,
 //!   `ili9341` and `gc9a01`. Milestone "Release 3. The classic ESP32".
 //!

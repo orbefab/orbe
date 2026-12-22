@@ -40,6 +40,12 @@ pub const SKILLS: &[Skill] = &[
         text: include_str!("../skills/scenes.md"),
     },
     Skill {
+        name: "parts",
+        about: "Load to make a part orbe does not have, or to change one: sources, values, the 3D model and the proof.",
+        boards: &[],
+        text: include_str!("../skills/parts.md"),
+    },
+    Skill {
         name: "testing",
         about: "Load for a test file, when a step or a set lands, a session, the page, or a session error.",
         boards: &[],
@@ -435,7 +441,8 @@ mod tests {
             | Lint::LedNoResistor
             | Lint::Shorted
             | Lint::CoveredHole
-            | Lint::Overlap => Some(Code::Lint(lint).as_str()),
+            | Lint::Overlap
+            | Lint::PartFile => Some(Code::Lint(lint).as_str()),
             // These read a part format no release reads yet, so the skill lists them when it does.
             Lint::Keepout | Lint::Fit | Lint::FitUnchecked | Lint::MovingWire => None,
         };
@@ -448,6 +455,7 @@ mod tests {
             Lint::Shorted,
             Lint::CoveredHole,
             Lint::Overlap,
+            Lint::PartFile,
         ]
         .into_iter()
         .filter_map(code)

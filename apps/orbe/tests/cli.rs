@@ -564,7 +564,14 @@ fn a_registry_id_reads_the_orbefab_registry_only() {
     assert!(stdout.is_empty(), "{stdout}");
     assert_eq!(
         stderr,
-        "error[usage]: this orbe reads the @orbefab registry only\n  hint: orbe add led-5mm\n"
+        "error[usage]: this orbe reads the @orbefab registry only\n  hint: orbe add led-5mm. a part of your own needs no add, and a scene names its folder, as \"type\": \"./led-5mm\"\n"
+    );
+    let (_, _, stderr) = orbe_in(dir.path(), &["add", "@orbefab/led-5mm"]);
+    assert!(stderr.ends_with("\n  hint: orbe add led-5mm\n"), "{stderr}");
+    let (_, _, stderr) = orbe_in(dir.path(), &["part", "@me/soil"]);
+    assert!(
+        stderr.ends_with("\n  hint: orbe part soil, or orbe part ./soil for a part of your own\n"),
+        "{stderr}"
     );
     assert!(!dir.path().join("parts").exists());
 }
@@ -605,7 +612,7 @@ fn a_registry_id_in_a_scene_fails_check() {
         text.replace("\"type\": \"led-5mm\"", "\"type\": \"@acme/led-5mm\""),
     )
     .unwrap();
-    let expected = "scene.jsonc:10:23: error[scene.type]: this orbe reads the @orbefab registry only\n  hint: name the part by its id, as \"type\": \"led-5mm\"\n1 error in scene.jsonc\n";
+    let expected = "scene.jsonc:10:23: error[scene.type]: this orbe reads the @orbefab registry only\n  hint: name the part by its id, as \"type\": \"led-5mm\", or a part of your own by its folder, as \"type\": \"./led-5mm\"\n1 error in scene.jsonc\n";
     let (output, stdout, _) = orbe_in(project.path(), &["check", "scene.jsonc"]);
     assert_eq!(output.status.code(), Some(1), "{stdout}");
     assert_eq!(stdout, expected);

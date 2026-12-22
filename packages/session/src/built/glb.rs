@@ -3,12 +3,10 @@
 //! part frame in mm, so its one root node must carry only glTF's -90 degree turn about X, which
 //! the viewer drops, and its body is the root's children scaled from m to mm.
 
+use orbe_scene::{glb_chunks, glb_root};
 use serde_json::Value;
 
 use super::math::{Aabb, M4, V3};
-
-/// How far the root's turn may sit from glTF's -90 degrees about X.
-const TURN_TOLERANCE: f64 = 1e-6;
 
 /// The most levels of nodes a model may nest, so walking it cannot run out of stack. A catalog
 /// model nests three.
@@ -111,11 +109,6 @@ type Extra = (String, Aabb, (usize, usize));
 
 fn mesh_index(mesh: u64) -> usize {
     usize::try_from(mesh).unwrap_or(usize::MAX)
-}
-
-fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
-    let word = bytes.get(at..at.checked_add(4)?)?;
-    Some(u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
 }
 
 /// `value` as an index into a list. One too large for this machine's `usize` becomes
@@ -274,81 +267,15 @@ pub(crate) fn read(url: &str, bytes: &[u8]) -> Result<Model, String> {
 }
 
 fn read_glb(bytes: &[u8]) -> Result<Model, String> {
-    let (json, bin) = chunks(bytes)?;
+    let (json, bin) = glb_chunks(bytes)?;
     tree(&json, bin)
-}
-
-/// A GLB's JSON and its binary chunk, or why they cannot be read.
-fn chunks(bytes: &[u8]) -> Result<(Value, &[u8]), String> {
-    if bytes.get(0..4) != Some(b"glTF") {
-        return Err("not a GLB".into());
-    }
-    const ENDS_IN_JSON: &str = "the GLB ends in its JSON";
-    const ENDS_IN_DATA: &str = "the GLB ends in its data";
-    let json_length = u32_at(bytes, 12).ok_or("the GLB ends in its header")?;
-    let json_end = usize::try_from(json_length)
-        .ok()
-        .and_then(|length| length.checked_add(20))
-        .ok_or(ENDS_IN_JSON)?;
-    let json_bytes = bytes.get(20..json_end).ok_or(ENDS_IN_JSON)?;
-    let json: Value = serde_json::from_slice(json_bytes).map_err(|e| e.to_string())?;
-    let bin = match u32_at(bytes, json_end) {
-        Some(length) => {
-            let bin_start = json_end.checked_add(8).ok_or(ENDS_IN_DATA)?;
-            let bin_end = usize::try_from(length)
-                .ok()
-                .and_then(|length| length.checked_add(bin_start))
-                .ok_or(ENDS_IN_DATA)?;
-            bytes.get(bin_start..bin_end).ok_or(ENDS_IN_DATA)?
-        }
-        None => &[],
-    };
-    Ok((json, bin))
 }
 
 /// The model the nodes of a GLB's `json` draw, with `bin` its data.
 fn tree(json: &Value, bin: &[u8]) -> Result<Model, String> {
     let written: &[Value] = json["nodes"].as_array().map_or(&[], Vec::as_slice);
     let scene = &json["scenes"][index(&json["scene"]).unwrap_or(0)];
-    let roots: Vec<usize> = scene["nodes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(index)
-        .collect();
-    let [root] = roots[..] else {
-        return Err(format!(
-            "the GLB has {} root nodes, and the viewer takes one",
-            roots.len()
-        ));
-    };
-    let root_node = written.get(root).ok_or("the GLB's root node is missing")?;
-    let turn = std::f64::consts::FRAC_1_SQRT_2;
-    let only_turn = if root_node.get("matrix").is_some() {
-        let want = M4::compose([0.0; 3], [-turn, 0.0, 0.0, turn], [1.0; 3]);
-        local(root_node)
-            .0
-            .iter()
-            .zip(want.0)
-            .all(|(a, b)| (a - b).abs() < TURN_TOLERANCE)
-    } else {
-        let q = numbers(&root_node["rotation"], [0.0, 0.0, 0.0, 1.0]);
-        let t = numbers(&root_node["translation"], [0.0; 3]);
-        let s = numbers(&root_node["scale"], [1.0; 3]);
-        q.iter()
-            .zip([-turn, 0.0, 0.0, turn])
-            .all(|(a, b)| (a - b).abs() < TURN_TOLERANCE)
-            && t.iter().map(|v| v * v).sum::<f64>() == 0.0
-            && s == [1.0; 3]
-    };
-    if !only_turn {
-        return Err("the GLB's root must carry exactly glTF's -90 degree turn about X".into());
-    }
-    if root_node.get("mesh").is_some() {
-        return Err(
-            "the GLB's root node has a mesh, and the viewer draws only the root's children".into(),
-        );
-    }
+    let root = glb_root(json)?;
 
     // GLTFLoader names the scene first, then each node as it reaches it, the root first and then
     // each node before its children. Each mesh it then names as it loads it, after every node.
@@ -533,7 +460,7 @@ pub(crate) fn read_geometry(url: &str, bytes: &[u8]) -> Result<Geometry, String>
 }
 
 fn geometry(bytes: &[u8]) -> Result<Geometry, String> {
-    let (json, bin) = chunks(bytes)?;
+    let (json, bin) = glb_chunks(bytes)?;
     let model = tree(&json, bin)?;
     let mut read = 0;
     let mut primitives: std::collections::BTreeMap<_, Primitive> =

@@ -54,7 +54,8 @@ struct Choice {
 }
 
 /// One line on how `id` plugs into a breadboard, or `None` when `load` has no such part.
-/// `load` returns the part and the boards the line tries, including each immediate child.
+/// `load` returns the part and the boards the line tries, including each immediate child. With
+/// no board to try, the line says so.
 pub fn breadboard_line(id: &str, load: &dyn Fn(&str) -> Option<PlugPart>) -> Option<String> {
     let value = part_value(id, load)?;
     if value.get("holes").is_some_and(Value::is_object) {
@@ -72,10 +73,12 @@ pub fn breadboard_line(id: &str, load: &dyn Fn(&str) -> Option<PlugPart>) -> Opt
                 .into(),
         );
     }
+    let mut tried = false;
     for board_id in ["breadboard-400", "breadboard-830"] {
         let Some(board) = board(board_id, load) else {
             continue;
         };
+        tried = true;
         let holes = hole_order(&board);
         for &degrees in &QUARTERS {
             for &hole in &holes {
@@ -93,7 +96,10 @@ pub fn breadboard_line(id: &str, load: &dyn Fn(&str) -> Option<PlugPart>) -> Opt
             }
         }
     }
-    Some(if short {
+    Some(if !tried {
+        "the project has no breadboard, so orbe did not try the leads in its holes. `orbe add breadboard-400` adds one"
+            .into()
+    } else if short {
         "does not plug into a breadboard: two legs in one strip short".into()
     } else {
         "does not plug into a breadboard: its leads do not land in the holes of one breadboard"

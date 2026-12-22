@@ -18,6 +18,7 @@ mod circuit;
 mod diagnostic;
 mod facts;
 mod files;
+mod glb;
 mod holes;
 mod listed;
 mod mechanics;
@@ -58,6 +59,7 @@ pub use facts::{
     Shop, Sits, SupplyFact, Tab, Touch, Use, Way, WireSide, facts, jumper_colour,
 };
 pub use files::{Files, Kind, MOST_COMMAND_BYTES, MOST_FILE_BYTES, as_command, read_file};
+pub use glb::{glb_chunks, glb_root};
 pub use holes::{holes_text, strip_text};
 pub use listed::{ScenePart, WrittenValue, scene_parts};
 pub use model::{

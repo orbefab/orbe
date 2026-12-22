@@ -412,6 +412,13 @@
     }
   ],
   "license": "MIT OR Apache-2.0",
+  "model": {
+    "size_mm": [
+      43.2,
+      18.0,
+      1.6
+    ]
+  },
   "name": "nano-board",
   "not_simulated": [
     {

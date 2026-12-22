@@ -23,6 +23,13 @@
     }
   ],
   "license": "MIT OR Apache-2.0",
+  "model": {
+    "size_mm": [
+      34.7,
+      7.9,
+      7.1
+    ]
+  },
   "name": "atmega328p-dip28",
   "not_simulated": [
     {

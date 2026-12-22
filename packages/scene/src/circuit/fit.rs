@@ -24,13 +24,13 @@
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
-use std::f64::consts::FRAC_1_SQRT_2;
 
 use serde_json::Value;
 
-use super::footprint::{Aabb, Mat4, NodeBox, four, three};
+use super::footprint::{Aabb, Mat4, NodeBox};
 use super::frame::Frame;
 use super::plug::turn;
+use crate::glb::only_turn;
 
 /// A clash this deep or shallower, in mm, is a touch. A face that touches a box on the clock case
 /// overshoots it by float noise under 1e-6 mm, and a 0.1 mm cut is still found.
@@ -70,11 +70,6 @@ const LEAF: usize = 8;
 /// How far from zero, as a share of the sum of its terms' sizes, the side of a shadow's edge its
 /// middle is on must land to be trusted. Rounding moves it by under 1e-15 of that.
 const SIGN_TOLERANCE: f64 = 1e-14;
-
-/// glTF's -90 degree turn about X to +Y up, the one transform the root node may carry.
-const TURN: [f64; 4] = [-FRAC_1_SQRT_2, 0.0, 0.0, FRAC_1_SQRT_2];
-/// How far each of the root's numbers may sit from [`TURN`], as the viewer allows.
-const TURN_TOLERANCE: f64 = 1e-6;
 
 /// One triangle of a mesh, in mm.
 #[derive(Clone, Copy)]
@@ -2024,44 +2019,6 @@ fn push_children(
     }
 }
 
-/// Whether a root node carries glTF's turn to +Y up and nothing else, as the viewer checks it.
-fn only_turn(node: &Value) -> bool {
-    if let Some(matrix) = node.get("matrix") {
-        // The same turn as a column-major matrix: X stays, Y takes Z, Z takes -Y.
-        let want = [
-            1.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
-        ];
-        let Some(items) = matrix.as_array().filter(|items| items.len() == 16) else {
-            return false;
-        };
-        return items
-            .iter()
-            .zip(want)
-            .enumerate()
-            .all(|(index, (item, want))| {
-                item.as_f64().is_some_and(|value| {
-                    if (12..15).contains(&index) {
-                        value == 0.0
-                    } else {
-                        (value - want).abs() < TURN_TOLERANCE
-                    }
-                })
-            });
-    }
-    let turned = node.get("rotation").and_then(four).is_some_and(|q| {
-        q.iter()
-            .zip(TURN)
-            .all(|(got, want)| (got - want).abs() < TURN_TOLERANCE)
-    });
-    let unshifted = node
-        .get("translation")
-        .is_none_or(|shift| three(shift).is_some_and(|shift| shift.iter().all(|v| *v == 0.0)));
-    let unscaled = node
-        .get("scale")
-        .is_none_or(|scale| three(scale).is_some_and(|scale| scale.iter().all(|v| *v == 1.0)));
-    turned && unshifted && unscaled
-}
-
 fn glb_parts(glb: &[u8]) -> Option<(Value, &[u8])> {
     if glb.len() < 20 || &glb[..4] != b"glTF" || &glb[16..20] != b"JSON" {
         return None;
@@ -2336,6 +2293,7 @@ fn view_span(json: &Value, bin: &[u8], acc: &Value, packed: usize) -> Option<Spa
 // These tests read the mechanics keys, which only the preview gate opens.
 #[cfg(all(test, feature = "preview"))]
 mod tests {
+    use std::f64::consts::FRAC_1_SQRT_2;
     use std::path::Path;
     #[cfg(not(target_arch = "wasm32"))]
     use std::path::PathBuf;
@@ -2346,6 +2304,7 @@ mod tests {
     use super::*;
     use crate::diagnostic::{Code, Lint};
     use crate::files::Files;
+    use crate::glb::TURN;
 
     fn here() -> Frame {
         Frame::of([0.0; 3], [0.0; 3])

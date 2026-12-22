@@ -52,11 +52,14 @@ struct PartRead {
     /// How many of their values give a source, and how many of those an estimate.
     values: usize,
     estimates: usize,
+    /// Whether one of them has an engine `model`, whose values need a source. A module that only
+    /// joins catalog parts has none.
+    modelled: bool,
 }
 
-/// How many values the part file `text` gives with a source, and how many of those rest on an
-/// estimate.
-fn sourced(text: &str) -> (usize, usize) {
+/// How many values the part file `text` gives with a source, how many of those rest on an
+/// estimate, and whether it has an engine `model`.
+fn sourced(text: &str) -> (usize, usize, bool) {
     fn count(value: &Value, found: &mut (usize, usize)) {
         match value {
             Value::Object(map) => {
@@ -71,10 +74,12 @@ fn sourced(text: &str) -> (usize, usize) {
         }
     }
     let mut found = (0, 0);
+    let mut modelled = false;
     if let Ok(file) = jsonc_parser::parse_to_serde_value::<Value>(text, &Default::default()) {
         count(&file, &mut found);
+        modelled = file.get("model").is_some();
     }
-    found
+    (found.0, found.1, modelled)
 }
 
 /// `path` from `folder`, a scene's folder. The reader names a file outside it by its whole path.
@@ -117,17 +122,19 @@ fn parts_read(files: &[(String, String)]) -> Vec<PartRead> {
         let outer = (own.match_indices('/').map(|(end, _)| &own[..end]))
             .find(|up| dirs.contains(*up))
             .unwrap_or(&own);
-        let (values, estimates) = sourced(text);
+        let (values, estimates, modelled) = sourced(text);
         match parts.iter_mut().find(|part| part.dir == outer) {
             Some(part) => {
                 part.values += values;
                 part.estimates += estimates;
+                part.modelled |= modelled;
             }
             None => parts.push(PartRead {
                 dir: outer.to_string(),
                 in_parts: id_in_parts(outer).map(str::to_string),
                 values,
                 estimates,
+                modelled,
             }),
         }
     }
@@ -141,6 +148,7 @@ struct ProjectPart {
     path: String,
     values: usize,
     estimates: usize,
+    modelled: bool,
 }
 
 impl ProjectPart {
@@ -150,8 +158,10 @@ impl ProjectPart {
             path,
             values,
             estimates,
+            modelled,
         } = self;
         match (values, estimates) {
+            (0, _) if !modelled => format!("{path}, with no engine model of its own"),
             (0, _) => format!("{path}, no value in it gives a source"),
             (_, 0) => format!("{path}, none of its {values} values is an estimate"),
             (1, _) => format!("{path}, its one value is an estimate"),
@@ -579,6 +589,7 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
             },
             values: part.values,
             estimates: part.estimates,
+            modelled: part.modelled,
         })
         .collect();
     project_parts.sort_by(|a, b| a.path.cmp(&b.path));

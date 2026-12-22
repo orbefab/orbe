@@ -23,7 +23,8 @@ use crate::name::and_list;
 use crate::source::{FileId, Span};
 use crate::syntax::{self, Node};
 
-const RULES: [fn(&Scope, &mut Findings); 6] = [
+const RULES: [fn(&Scope, &mut Findings); 7] = [
+    |s, out| s.circuit.part_files(out),
     unplaced,
     covered_hole,
     overlap,

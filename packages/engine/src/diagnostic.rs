@@ -158,6 +158,7 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("scene.fit", Group::Lint),
     ("scene.fit_unchecked", Group::Lint),
     ("scene.moving_wire", Group::Lint),
+    ("scene.part_file", Group::Lint),
 ];
 
 /// The rules `code` checks, for a code an `accept` can name that checks more than one. An
