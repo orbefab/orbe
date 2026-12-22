@@ -40,7 +40,7 @@ $ orbe draw --out wires.png --show w1-w4 --fade parts --number w1-w4 --number-fr
 ...
 ```
 
-With no `--show` the picture holds the whole scene, so `orbe draw --out done.png --view angle --no-labels` shows the finished build. With `--number`, the wires in a picture and in the table beside it carry the same numbers, and `--number-from` carries on from the last picture. `--view angle` shows which way a part faces, which a picture from above does not. `--crop` frames a few parts close. The command names a wire that another thing hides and a label it left out. Look at each picture before you use it.
+With no `--show` the picture holds the whole scene, so `orbe draw --out done.png --view angle --no-labels` shows the finished build. With `--number`, the wires in a picture and in the table beside it carry the same numbers, and `--number-from` carries on from the last picture. `--view angle` shows which way a part faces, which a picture from above does not. `--crop` frames a few parts close. The command names a wire that another thing hides and a label it left out. Labels keep their size in pixels, so the default 720 shows them small. `--width 540` reads well in print and on a phone, and 400 suits a whole board on a phone. Look at each picture before you use it.
 
 ## The page
 
@@ -48,7 +48,7 @@ With no `--show` the picture holds the whole scene, so `orbe draw --out done.png
 
 What helps a person build it right the first time:
 
-- Build in parts, with a test after each. Power and the board first, then one thing that lights or prints, then the rest.
+- Build in parts, with a test after each. Power and the board first, then one thing that lights or prints, then the rest. To draw or test the build as one step leaves it, copy the scene to `step2.jsonc` and leave out the lines of what comes later. `orbe draw step2.jsonc --out step2.png` draws it, and a test in `tests/` that starts with `open step2.jsonc` runs it. Its wires are numbered anew.
 - At each test, say what to expect. Give the voltage at a hole a meter can reach. `orbe open`, `orbe step 100ms` and `orbe get @bb.a12` read one.
 - Say when USB and a battery go in and when they come out. No wire moves with power on. Before the first power, a meter that beeps steadily between a + rail and its - rail has found a short.
 - Give each hole in words beside the picture, with the part or the wire's two ends in the same line.

@@ -390,7 +390,7 @@ fn a_wifi_sketch_in_a_scene_without_network_stops_with_a_hint_to_add_one() {
     let run = runtime.orbe(&root, &["step", "2s"]);
     assert_ne!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
-        said(&run).contains("the sketch started the radio and the scene has no `network`; add `network` to scene.jsonc"),
+        said(&run).contains("the sketch started the radio and the scene has no `network`. for Wi-Fi, add `network` to scene.jsonc, as `orbe skills get wifi` shows. Bluetooth is not simulated"),
         "{}{}",
         run.stdout,
         run.stderr
@@ -400,7 +400,7 @@ fn a_wifi_sketch_in_a_scene_without_network_stops_with_a_hint_to_add_one() {
         run.stdout.contains("the Wi-Fi and Bluetooth radio, at 0x")
             && run
                 .stdout
-                .contains("which runs only when the scene has `network`"),
+                .contains("whose Wi-Fi runs only when the scene has `network` and whose Bluetooth is not simulated"),
         "{}",
         run.stdout
     );
