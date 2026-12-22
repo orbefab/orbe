@@ -279,6 +279,14 @@ impl Files {
         utf8(self.read(path)?)
     }
 
+    /// The name of the folder that holds the file at `path`. `None` where the files have no
+    /// folder above it, as a set in memory has none above its top.
+    pub fn folder(&self, path: &Path) -> Option<String> {
+        let real = self.real(path).ok()?;
+        let name = real.parent()?.file_name()?;
+        Some(name.to_string_lossy().into_owned())
+    }
+
     /// The path with every link resolved, and with no `.` or `..`. An error when nothing is
     /// there.
     pub(crate) fn real(&self, path: &Path) -> io::Result<PathBuf> {

@@ -39,7 +39,7 @@ A param is a number with an optional prefix and a unit, such as `"10k"`, `"100n"
 
 ## Layout
 
-Place every part in `layout` so `orbe lint` reports no `scene.unplaced`, `scene.overlap` or `scene.covered_hole`. On a bad seating, `orbe check` hints a hole and a rotation that fit. `orbe lint` does not check wire paths over part bodies, so keep wires off them.
+Place every part in `layout` so `orbe lint` reports no `scene.unplaced`, `scene.overlap` or `scene.covered_hole`. On a bad seating, `orbe check` hints a hole and a rotation that fit.
 
 `orbe render` draws a running session's 3D view into a PNG, so you can look at the layout yourself. `--view top --labels holes` names the hole each wire end goes into, and `--focus @<ref>` frames one part. `orbe sheet --pictures <folder>` adds a layout and a wiring picture to the sheet.
 

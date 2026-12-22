@@ -1086,8 +1086,8 @@ test.describe("viewer page", () => {
 
   test("at 700 px with every card open, the rail raised longest ago folds and the board clears both rails", async ({ browser, host }) => {
     const context = await browser.newContext({ viewport: { width: 700, height: 768 } });
-    const left = ["serial", "warnings", "network", "output"];
-    const right = ["part", "probes", "inputs"];
+    const left = ["serial", "warnings", "network"];
+    const right = ["part", "probes"];
     await context.addInitScript(
       (desk) => window.localStorage.setItem("orbe-viewer-desk-cli", desk),
       JSON.stringify({ cards: Object.fromEntries([...left, ...right].map((card) => [card, "open"])), raised: [...left, ...right], selected: "@nano" }),
@@ -1108,7 +1108,7 @@ test.describe("viewer page", () => {
       // A tap on a folded title brings its rail back and folds the other.
       await page.getByRole("button", { name: "Unfold Serial" }).click();
       await expect(page.locator('[data-card="serial"]')).toHaveAttribute("data-state", "open");
-      await expect(page.locator('[data-card="inputs"]')).toHaveAttribute("data-state", "folded");
+      await expect(page.locator('[data-card="probes"]')).toHaveAttribute("data-state", "folded");
     } finally {
       await context.close();
     }
@@ -1116,8 +1116,8 @@ test.describe("viewer page", () => {
 
   test("a live resize from 1440 to 700 px with every card and the pad open lands where a fresh load at 700 px does, and no width flips the rails back and forth", async ({ browser, host }) => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-    const left = ["serial", "warnings", "network", "output"];
-    const right = ["part", "probes", "inputs"];
+    const left = ["serial", "warnings", "network"];
+    const right = ["part", "probes"];
     await context.addInitScript(
       (desk) => window.localStorage.setItem("orbe-viewer-desk-cli", desk),
       JSON.stringify({ cards: Object.fromEntries([...left, ...right].map((card) => [card, "open"])), raised: [...left, ...right], selected: "@nano", pad: true }),
@@ -1175,8 +1175,8 @@ test.describe("viewer page", () => {
 
   test("F pressed as an orbit drag ends frames the scene and holds it there, so a later resize frames it afresh", async ({ browser, host }) => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-    const left = ["serial", "warnings", "network", "output"];
-    const right = ["part", "probes", "inputs"];
+    const left = ["serial", "warnings", "network"];
+    const right = ["part", "probes"];
     await context.addInitScript(
       (desk) => window.localStorage.setItem("orbe-viewer-desk-cli", desk),
       JSON.stringify({ cards: Object.fromEntries([...left, ...right].map((card) => [card, "open"])), raised: [...left, ...right], selected: "@nano", pad: true }),
@@ -1259,7 +1259,7 @@ test.describe("viewer page", () => {
     test(`each camera pad button, on a ${how}, moves the camera as its label says in 3D and in the top view, and throws nothing`, async ({ browser, host }) => {
       const touch = how === "tap";
       const context = await browser.newContext(touch ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : { viewport: VIEW });
-      const cards = Object.fromEntries(["part", "probes", "inputs", "serial", "warnings", "network", "output"].map((card) => [card, "closed"]));
+      const cards = Object.fromEntries(["part", "probes", "inputs", "serial", "warnings", "network"].map((card) => [card, "closed"]));
       await context.addInitScript((desk) => window.localStorage.setItem("orbe-viewer-desk-cli", desk), JSON.stringify({ cards, raised: [], pad: true }));
       const page = await context.newPage();
       const errors: string[] = [];

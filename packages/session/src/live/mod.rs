@@ -59,7 +59,7 @@ pub use light::BRIGHTNESS_WINDOW;
 
 #[cfg(test)]
 pub(crate) use frame::WorldName;
-pub use frame::{Channels, FrameState, Glass, Pace, Sample};
+pub use frame::{Channels, FrameState, Glass, OpenWarning, Pace, Sample};
 #[cfg(test)]
 pub(crate) use frame::{FrameMemory, Source};
 pub(crate) use frame::{LiveParam, WorldQuantity};

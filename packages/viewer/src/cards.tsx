@@ -519,16 +519,6 @@ export function WarningsBody({ source }: { source: SessionSource }) {
   );
 }
 
-/** A panel with no data source yet, labelled as such. */
-export function Placeholder({ why }: { why: string }) {
-  return (
-    <div className="flex flex-col gap-1 px-3 py-2 text-[12px]">
-      <span className="text-orbe-muted">{why}</span>
-      <span className="mt-1 w-fit rounded border border-dashed border-orbe-line px-1.5 py-0.5 text-[11px] text-orbe-muted">nothing sends this to the page yet</span>
-    </div>
-  );
-}
-
 /** How often a tip reads `get` while the session plays, in ms of wall time. */
 const TIP_READ_MS = 150;
 
