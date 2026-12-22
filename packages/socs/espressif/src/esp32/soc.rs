@@ -195,7 +195,7 @@ impl Soc {
         self.clock.switch(at.max(self.clock_since), RESET_CLOCK);
         self.clock_since = at.max(self.clock_since);
         self.dport = Dport::default();
-        self.flash.reset();
+        self.flash.reset(now);
         self.sha = Sha::default();
         self.analog = Analog::default();
         self.rng.reclock(now, RESET_CLOCK.apb());
@@ -476,10 +476,13 @@ impl Soc {
         if !self.dport.reads_flash(core, addr) {
             return Err(self.stop(Why::CacheOff(addr)));
         }
-        if self.flash.is_busy(self.tick(cycle)) {
+        let now = self.tick(cycle);
+        let deaf = self.flash.is_deaf(now);
+        if self.flash.is_busy(now) && !deaf {
             return Err(self.stop(FlashRefusal::Busy(None)));
         }
         match self.flash.word(core, addr) {
+            Some(_) if deaf => Ok(u32::MAX),
             Some(word) => Ok(word),
             None => Err(self.stop(Why::Unmapped(addr))),
         }
@@ -793,6 +796,9 @@ impl Soc {
                     self.steer = true;
                     self.core_resets[id as usize] = true;
                     self.rtc.note_reset(id, ResetCause::SoftwareCpu);
+                    if id == CoreId::Pro {
+                        self.flash.restart(now);
+                    }
                 }
             }
             if steer.system {

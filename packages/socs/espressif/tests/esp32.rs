@@ -230,6 +230,25 @@ fn a_stack_overflow_prints_the_tasks_name_and_restarts_the_chip() {
 }
 
 #[test]
+fn a_boot_into_a_flash_that_still_erases_goes_as_the_rom_says() {
+    // The erase takes 40 ms and the reset comes 5 ms into it. Revision 0's ROM gives up until
+    // the RTC watchdog comes round to that stage again, and revision 3's reads on until the
+    // flash answers.
+    on_both_roms(|rom| {
+        let seen = mishap(&mishaps(rom), b'e', 1_100);
+        assert_eq!(seen.fault(), None, "{}", rom.name);
+        let (says, resets) = if rom.name == ROMS[0].name {
+            ("flash read err, 1000\r\nets_main.c 371 \r\n", 2)
+        } else {
+            ("invalid header: 0xffffffff\r\n", 1)
+        };
+        assert!(seen.text(0).contains(says), "{}", seen.text(0));
+        assert_eq!(seen.causes(), vec!["0x9 (RTCWDT_SYS_RESET)"; resets]);
+        assert_eq!(seen.app(), ["ready 7 ffffffff"]);
+    });
+}
+
+#[test]
 fn a_run_is_the_same_each_time_and_however_it_is_split() {
     std::thread::scope(|scope| {
         scope.spawn(|| split("echo", &PADS, &words(Tick(200 * MS)), 230));

@@ -7,6 +7,13 @@
 //! manufacturer's ID at `0x10`, the one byte the bootloader reads there. Program and erase take
 //! the typical times `s3/spi1.rs` gives.
 //!
+//! The flash has no reset line, so a program or an erase goes on through a reset of the chip.
+//! Until it ends, the flash answers only a status read to the ROM and the bootloader that then
+//! start, and ignores every other command. A read finds its data lines high, as their pull-ups
+//! hold them. A command to a busy flash with no reset in between ends the run. The bytes change
+//! at the command that starts a program or an erase, so [`Flash::image`] never holds a half
+//! erased sector: a supply that fails in the middle of one is not modeled.
+//!
 //! Classic SPI1 differs from the S3's in where its registers lie and in the address phase: an
 //! address of `n` bits sits in the top `n` bits of `SPI_ADDR_REG`, with any mode bits of a fast
 //! read after the 24 address bits. The fixed commands take 24 bits in the low end, and the
@@ -132,6 +139,8 @@ pub(crate) struct Flash {
     cache_fctrl: u32,
     buffer: [u8; BUFFER],
     maps: Vec<u32>,
+    /// A reset came while the flash was busy, and it may still be.
+    cut: bool,
 }
 
 impl Flash {
@@ -154,12 +163,19 @@ impl Flash {
             cache_fctrl: 0,
             buffer: [0; BUFFER],
             maps: vec![0; 2 * TABLE_LEN],
+            cut: false,
         })
     }
 
-    /// Resets the controllers. The flash chip has no reset line, so it keeps its state, and the
-    /// maps keep their entries, which the ROM writes at each start.
-    pub(crate) fn reset(&mut self) {
+    /// Notes that the code that knew what the flash is doing at `now` starts over.
+    pub(crate) fn restart(&mut self, now: Tick) {
+        self.cut = self.is_busy(now);
+    }
+
+    /// Resets the controllers at `now`. The flash chip has no reset line, so it keeps its state,
+    /// and the maps keep their entries, which the ROM writes at each start.
+    pub(crate) fn reset(&mut self, now: Tick) {
+        self.restart(now);
         self.regs = [KEPT.map(|(_, reset)| reset); 2];
         self.cache_fctrl = 0;
         self.buffer = [0; BUFFER];
@@ -174,6 +190,12 @@ impl Flash {
     #[inline]
     pub(crate) fn is_busy(&self, now: Tick) -> bool {
         self.chip.is_busy(now)
+    }
+
+    /// Whether the flash is still busy with what it did when the chip reset, so it ignores all
+    /// but a status read.
+    pub(crate) fn is_deaf(&self, now: Tick) -> bool {
+        self.cut && self.is_busy(now)
     }
 
     /// The word at `addr`, a multiple of 4 in either window, as `core` sees it, or `None`
@@ -268,6 +290,7 @@ impl Flash {
                 self.regs[0][slot(RD_STATUS).expect("kept")] = status[0].into();
                 Ok(false)
             }
+            WRSR | DP | RES | HPM if self.is_deaf(now) => Ok(false),
             WRSR => Err(FlashRefusal::StatusWrite(0x01)),
             PP => self.send(now, 0x02, 0, addr, 0, 0..len, 0..0),
             SE => self.send(now, 0x20, 0, addr, 0, 0..0, 0..0),
@@ -361,6 +384,12 @@ impl Flash {
         miso: usize,
     ) -> Result<(Vec<u8>, bool), FlashRefusal> {
         self.chip.settle(now);
+        self.cut &= self.is_busy(now);
+        match command {
+            0x05 | 0x35 | 0x15 => {}
+            _ if self.is_deaf(now) => return Ok((vec![0xff; miso], false)),
+            _ => {}
+        }
         match command {
             0x9f | 0x5a if self.chip.is_busy(now) => Err(FlashRefusal::Busy(Some(command))),
             0x9f => {
@@ -453,6 +482,37 @@ mod tests {
             run(&mut flash, T_SE, 0, WRSR),
             Err(FlashRefusal::StatusWrite(0x01))
         );
+    }
+
+    #[test]
+    fn a_flash_busy_since_before_a_reset_ignores_all_but_a_status_read() {
+        let mut flash = flash();
+        let at = |ms: u64| Tick(ms * T_SE / 40);
+        flash.write_spi1(at(0), CMD, WREN);
+        flash.write_spi1(at(0), ADDR, 0x1000);
+        assert_eq!(flash.write_spi1(at(0), CMD, SE), Some(Ok(true)));
+        let mut busy = flash.clone();
+        let refused = Some(Err(FlashRefusal::Busy(Some(0xab))));
+        assert_eq!(busy.write_spi1(at(5), CMD, RES), refused);
+
+        flash.reset(at(5));
+        for command in [RES, WREN, WRSR, SE, CE, RDID] {
+            assert_eq!(flash.write_spi1(at(6), CMD, command), Some(Ok(false)));
+        }
+        assert_eq!(flash.buffer[..3], [0xff; 3], "no ID");
+        flash.write_spi1(at(6), ADDR, 4 << 24 | 0x2000);
+        assert_eq!(flash.write_spi1(at(6), CMD, READ), Some(Ok(false)));
+        assert_eq!(flash.buffer[..4], [0xff; 4], "no bytes");
+        flash.write_spi1(at(39), CMD, RDSR);
+        assert_eq!(flash.read_spi1(RD_STATUS), Some(0x3), "still busy");
+
+        flash.write_spi1(at(40), CMD, READ);
+        assert_eq!(flash.buffer[..4], [0x20; 4], "it reads again");
+        assert_eq!(flash.image()[0x1000..0x2000], [0xff; 0x1000]);
+        // The next erase has seen no reset, so a command to it ends the run again.
+        flash.write_spi1(at(40), CMD, WREN);
+        assert_eq!(flash.write_spi1(at(40), CMD, SE), Some(Ok(true)));
+        assert_eq!(flash.write_spi1(at(41), CMD, RES), refused);
     }
 
     #[test]
