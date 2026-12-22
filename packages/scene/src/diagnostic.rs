@@ -41,6 +41,8 @@ pub enum Code {
     EngineModel,
     /// A project file that exists could not be read.
     Io,
+    /// `orbe.jsonc` does not read, or asks for a newer orbe.
+    ProjectFile,
     /// The engine refused a value the reader wrote, and no param set it. The engine's own code.
     Engine(&'static str),
     Lint(Lint),
@@ -102,6 +104,7 @@ impl Code {
             Code::PartFormat => "part_format",
             Code::EngineModel => "engine_model",
             Code::Io => "io_error",
+            Code::ProjectFile => "project_file",
             Code::Engine(code) => code,
             Code::Lint(Lint::Unplaced) => "scene.unplaced",
             Code::Lint(Lint::Unconnected) => "scene.unconnected",
@@ -210,6 +213,13 @@ impl Findings {
             hint,
             refs,
         });
+    }
+
+    /// The first finding pushed, with its span, its line and its message.
+    pub(crate) fn first(&self, sources: &Sources) -> Option<(Span, usize, &str)> {
+        let first = self.0.first()?;
+        let (line, _) = sources.line_col(first.span);
+        Some((first.span, line, &first.message))
     }
 
     pub(crate) fn len(&self) -> usize {

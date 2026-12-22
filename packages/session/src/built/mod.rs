@@ -1076,7 +1076,7 @@ impl<'v> Builder<'v> {
                     colour: wire
                         .color
                         .clone()
-                        .unwrap_or_else(|| wire::PALETTE[index % wire::PALETTE.len()].into()),
+                        .unwrap_or_else(|| orbe_scene::jumper_colour(index).into()),
                     between: wire.ends.clone(),
                 }),
                 Err(why) => self

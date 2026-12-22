@@ -590,7 +590,7 @@ pub(crate) fn name_ok(
                 Code::Name,
                 span,
                 format!("{what} `{name}` {reason}"),
-                crate::name::hint(&reason),
+                crate::name::hint(name, &reason),
             );
             false
         }
@@ -715,7 +715,7 @@ pub(crate) fn decode_part(
             "pins" => part.pins = decode_pins(value, out),
             "model" => part.model = Some(value.clone()),
             "readings" => {
-                decode_names(value, "reading", out);
+                decode_reading_names(value, out);
             }
             "not_simulated" => part.not_simulated = decode_not_simulated(value, out),
             "accept" => part.accept = decode_accept(value, false, out),
@@ -775,6 +775,20 @@ pub(crate) fn decode_part(
     }
     if let (Some(holes), Some(node)) = (&part.holes, root.get("holes")) {
         check_holes(holes, node, &part, out);
+    }
+    if let Some(node) = root.get("marks") {
+        check_marks(node, &part, out);
+    }
+    if let Some(node) = root.get("load")
+        && node.props().is_some()
+        && (node.get("fqbn").is_none() || node.get("arduino_ide").is_none())
+    {
+        out.push(
+            Code::Syntax,
+            node.span,
+            "`load` needs `fqbn` and `arduino_ide`, the board as arduino-cli and the Arduino IDE name it",
+            "write \"load\": { \"fqbn\": \"arduino:avr:nano\", \"arduino_ide\": \"Arduino Nano\" }".into(),
+        );
     }
     if let Some(node) = root
         .get("model")
@@ -891,7 +905,7 @@ fn decode_instances(node: &Node, out: &mut Findings) -> Vec<Instance> {
     };
     let mut instances = Vec::new();
     for prop in props {
-        name_ok(&prop.key, prop.key_span, NameKind::Part, "part name", out);
+        name_ok(&prop.key, prop.key_span, NameKind::Below, "part name", out);
         let Some(fields) = prop.value.props() else {
             schema(out, &prop.value, "an object with a `type`");
             continue;
@@ -1645,6 +1659,20 @@ fn check_holes(holes: &Holes, node: &Node, part: &Part, out: &mut Findings) {
             );
         }
     }
+    for rail in node.get("rails").and_then(Node::props).unwrap_or_default() {
+        let is_row = |hole: &String| {
+            hole.strip_prefix(rail.key.as_str())
+                .is_some_and(|n| n.parse::<u32>().is_ok())
+        };
+        if !holes.strips.iter().flatten().any(is_row) {
+            out.push(
+                Code::Syntax,
+                rail.key_span,
+                format!("`rails` names the row `{}`, which no strip holds", rail.key),
+                "name each rail by the letter of its holes, as \"W\": \"+\"".into(),
+            );
+        }
+    }
     let items = node.get("strips").and_then(Node::items).unwrap_or_default();
     let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
     for (index, (strip, written)) in holes.strips.iter().zip(items).enumerate() {
@@ -1684,6 +1712,60 @@ fn check_holes(holes: &Holes, node: &Node, part: &Part, out: &mut Findings) {
     }
 }
 
+/// Each mark says `what` the eye sees, and where: by one of the part's pins, by a socket inside
+/// it, or facing `toward` a way in the part's own frame.
+fn check_marks(node: &Node, part: &Part, out: &mut Findings) {
+    for item in node.items().unwrap_or_default() {
+        if item.props().is_none() {
+            continue;
+        }
+        let (pin, socket, toward) = (item.get("pin"), item.get("socket"), item.get("toward"));
+        let places = [pin, socket, toward].into_iter().flatten().count();
+        if item.get("what").is_none() || places != 1 {
+            out.push(
+                Code::Syntax,
+                item.span,
+                "a mark has `what` the eye sees, and one of the `pin` it is by, the `socket` it is by, or the way it faces `toward`",
+                "write { \"what\": \"stripe\", \"pin\": \"cathode\" } or { \"what\": \"flat face\", \"toward\": [0, -1, 0] }".into(),
+            );
+        }
+        if let Some(name) = pin.and_then(Node::str)
+            && part.pin(name).is_none()
+        {
+            out.push(
+                Code::UnknownPin,
+                item.span,
+                format!("a mark is by `{name}`, which is not a pin of this part"),
+                format!("its pins: {}", part.pin_list()),
+            );
+        }
+        if let Some(name) = socket.and_then(Node::str)
+            && !part.comp.parts.iter().any(|child| child.name == name)
+        {
+            out.push(
+                Code::Syntax,
+                item.span,
+                format!("a mark is by the socket `{name}`, which is not in `parts`"),
+                "name the socket as `parts` does".into(),
+            );
+        }
+        if let Some(way) = toward {
+            let way: Option<Vec<f64>> = way
+                .items()
+                .map(|items| items.iter().filter_map(Node::number).collect());
+            let long = way.as_deref().map(|w| w.iter().map(|v| v * v).sum::<f64>());
+            if way.is_some_and(|w| w.len() != 3) || long.is_some_and(|l| (l - 1.0).abs() > 1e-6) {
+                out.push(
+                    Code::Syntax,
+                    item.span,
+                    "`toward` is a unit vector in the part's own frame",
+                    "write three numbers, such as [0, -1, 0]".into(),
+                );
+            }
+        }
+    }
+}
+
 fn decode_nets(node: &Node, out: &mut Findings) -> Vec<(String, Span, Ref)> {
     let Some(props) = node.props() else {
         schema(out, node, "an object of net names to pin refs");
@@ -1691,7 +1773,7 @@ fn decode_nets(node: &Node, out: &mut Findings) -> Vec<(String, Span, Ref)> {
     };
     let mut nets = Vec::new();
     for prop in props {
-        if name_ok(&prop.key, prop.key_span, NameKind::Name, "net name", out)
+        if name_ok(&prop.key, prop.key_span, NameKind::Apart, "net name", out)
             && let Some(r) = decode_ref(&prop.value, out)
         {
             nets.push((prop.key.clone(), prop.key_span, r));
@@ -2432,9 +2514,9 @@ fn check_text_and_backlight_kind(
     }
 }
 
-fn decode_names(node: &Node, what: &str, out: &mut Findings) {
+fn decode_reading_names(node: &Node, out: &mut Findings) {
     for prop in node.props().unwrap_or_default() {
-        name_ok(&prop.key, prop.key_span, NameKind::Name, what, out);
+        name_ok(&prop.key, prop.key_span, NameKind::Reading, "reading", out);
     }
 }
 
@@ -2846,7 +2928,7 @@ fn decode_params(node: &Node, part: &Part, out: &mut Findings) -> Vec<ParamDecl>
             );
             continue;
         }
-        name_ok(&prop.key, prop.key_span, NameKind::Name, "param", out);
+        name_ok(&prop.key, prop.key_span, NameKind::Below, "param", out);
         if prop.value.props().is_none() {
             continue;
         }
@@ -3805,7 +3887,13 @@ fn decode_bodies(model: &Node, part: &Part, out: &mut Findings) -> Vec<Body> {
     }
     let mut bodies = Vec::new();
     for prop in props {
-        if !name_ok(&prop.key, prop.key_span, NameKind::Name, "engine part", out) {
+        if !name_ok(
+            &prop.key,
+            prop.key_span,
+            NameKind::Below,
+            "engine part",
+            out,
+        ) {
             continue;
         }
         if let Some(pin) = part

@@ -406,6 +406,8 @@ fn install(
     let mut there = Vec::new();
     let mut other = Vec::new();
     let mut unlisted = Vec::new();
+    let mut other_version = Vec::new();
+    let mut notices: Vec<Notice> = Vec::new();
     let mut taken_on: Vec<TakenOn> = Vec::new();
     let mut wanted = Vec::new();
     for (row, (id, pinned)) in chosen.iter().zip(specs) {
@@ -424,22 +426,33 @@ fn install(
             .project
             .as_ref()
             .and_then(|project| project.parts.get(id));
+        let copy = root.join("parts").join(id);
         let have = match listed {
             Some(entry) => Some(entry.version.clone()),
-            None => read_version(&root.join("parts").join(id)),
+            None => read_version(&copy),
         };
         let same = have.as_ref() == Some(&row.version);
         if listed.is_none()
             && let Some(have) = &have
-            && (same || pinned.is_none())
             && let Some(hash) = published_copy(client, catalog, root, id, have)?
         {
-            taken_on.push(TakenOn {
-                id: id.clone(),
-                version: have.clone(),
-                hash,
-            });
+            if same || pinned.is_none() {
+                notices.extend(catalog.notices_on_copy(id, have, &copy));
+                taken_on.push(TakenOn {
+                    id: id.clone(),
+                    version: have.clone(),
+                    hash,
+                });
+            } else {
+                other.push(format!(
+                    "parts/{id} is {id} {have} as published, not {}, and {} does not list it",
+                    row.version,
+                    project_file::NAME
+                ));
+                other_version.push((id.clone(), row.version.clone()));
+            }
         } else if same && listed.is_some() {
+            notices.extend(catalog.notices_on_copy(id, &row.version, &copy));
             there.push(format!(
                 "parts/{id} is already {id} {}, {}",
                 row.version,
@@ -471,6 +484,19 @@ fn install(
                 unlisted[0],
                 unlisted.join(" ")
             );
+        } else if !other_version.is_empty() {
+            let bare: Vec<String> = other_version.iter().map(|(id, _)| id.clone()).collect();
+            let asked: Vec<String> = (other_version.iter())
+                .map(|(id, version)| format!("{id}@{version}"))
+                .collect();
+            let folders: Vec<String> = bare.iter().map(|id| format!("parts/{id}")).collect();
+            failed.message.push_str(". nothing was written");
+            failed.hint = format!(
+                "`{}` records it as it is. to have the version asked for, remove {} and run `{}`",
+                command(dir, &bare),
+                name_list(&folders),
+                command(dir, &asked)
+            );
         } else if !pinned {
             failed.hint = format!(
                 "{}, or run `orbe update` for its newest version",
@@ -482,14 +508,17 @@ fn install(
     if wanted.is_empty() {
         let mut lines = there.clone();
         if taken_on.is_empty() {
+            lines.extend(notices.iter().map(Notice::line));
             lines.push("nothing was written".into());
+            let data = with_notices(json!({ "wrote": [], "already": there }), &notices);
             return Ok(Done {
                 text: ended(lines),
-                json: json!({ "ok": true, "data": { "wrote": [], "already": there } }),
+                json: json!({ "ok": true, "data": data }),
             });
         }
         let (versions, hashes) = TakenOn::records(&taken_on);
         lines.extend(taken_on.iter().map(|part| part.line(catalog, diff)));
+        lines.extend(notices.iter().map(Notice::line));
         if diff {
             lines.push(format!(
                 "nothing was written; run `{}` to write it",
@@ -498,9 +527,13 @@ fn install(
         } else {
             lines.push(record(catalog, opened, None, &versions, &hashes)?);
         }
+        let data = with_notices(
+            json!({ "wrote": [], "already": there, "recorded": versions }),
+            &notices,
+        );
         return Ok(Done {
             text: ended(lines),
-            json: json!({ "ok": true, "data": { "wrote": [], "already": there, "recorded": versions } }),
+            json: json!({ "ok": true, "data": data }),
         });
     }
     let wanted_rows: Vec<&Row> = chosen
@@ -534,22 +567,35 @@ fn install(
     refuse_large(&client.index_url, &forest, &versions, Size::default())?;
     refuse_nesting(&client.index_url, root, &forest, &versions, &[], &write_ids)?;
     let hashes = copy_hashes(&write_ids, &versions, &forest)?;
+    let mut lines = there.clone();
+    lines.extend(taken_on.iter().map(|part| part.line(catalog, diff)));
+    lines.extend(notices.iter().map(Notice::line));
+    // What is wrong with each part to write, said beside it.
+    let mut written = |id: &str, lines: &mut Vec<String>| {
+        let version = &versions[id];
+        let on = catalog.notices(id, version, &inner_fetched(id, version, &forest));
+        lines.extend(on.iter().map(Notice::line));
+        notices.extend(on);
+    };
     if diff {
-        let mut lines = there.clone();
-        lines.extend(taken_on.iter().map(|part| part.line(catalog, diff)));
         for id in &write_ids {
             let files = layout(id, &versions[id], &forest)?;
             lines.push(format!("parts/{id}: new, {} {}", id, versions[id]));
             lines.extend(new_files(&format!("parts/{id}/"), &files));
+            written(id, &mut lines);
         }
         lines.push(record_line(opened, &versions));
         lines.push(format!(
             "nothing was written; run `{}` to write it",
             add_again(dir, specs)
         ));
+        let data = with_notices(
+            json!({ "wrote": [], "would_write": write_ids, "already": there }),
+            &notices,
+        );
         return Ok(Done {
             text: ended(lines),
-            json: json!({ "ok": true, "data": { "wrote": [], "would_write": write_ids, "already": there } }),
+            json: json!({ "ok": true, "data": data }),
         });
     }
     place_all(root, dir, &write_ids, &versions, &forest)?;
@@ -562,11 +608,9 @@ fn install(
         .iter()
         .map(|id| json!({ "id": id, "version": versions[id], "path": format!("parts/{id}") }))
         .collect();
-    let mut lines = there.clone();
-    lines.extend(taken_on.iter().map(|part| part.line(catalog, diff)));
     for (id, pinned) in &wanted {
         lines.push(format!("wrote parts/{id} {}", versions[id]));
-        lines.extend(notice_line(catalog, id, &versions[id]));
+        written(id, &mut lines);
         if pinned.is_none()
             && let Some(note) = newer_note(catalog.index, id, &versions[id])
         {
@@ -574,9 +618,13 @@ fn install(
         }
     }
     lines.push(wrote_file);
+    let data = with_notices(
+        json!({ "wrote": wrote, "already": there, "recorded": taken_versions, "project_file": project_file::NAME }),
+        &notices,
+    );
     Ok(Done {
         text: ended(lines),
-        json: json!({ "ok": true, "data": { "wrote": wrote, "already": there, "recorded": taken_versions, "project_file": project_file::NAME } }),
+        json: json!({ "ok": true, "data": data }),
     })
 }
 
@@ -884,6 +932,12 @@ fn install_block(
     refuse_large(&client.index_url, &forest, &placed, block_size)?;
     refuse_nesting(&client.index_url, root, &forest, &placed, &owned, &[])?;
     let hashes = copy_hashes(&part_ids, &versions, &forest)?;
+    // What is wrong with the Block comes first, then what is wrong with each part it installs.
+    let mut notices = catalog.notices(&row.name, &row.version, &Inner::new());
+    for id in &part_ids {
+        let inner = inner_fetched(id, &versions[id], &forest);
+        notices.extend(catalog.notices(id, &versions[id], &inner));
+    }
     if diff {
         let mut lines = Vec::new();
         for (rel, bytes) in &owned {
@@ -905,14 +959,19 @@ fn install_block(
             lines.push(format!("parts/{id}: new, {} {}", id, versions[id]));
             lines.extend(new_files(&format!("parts/{id}/"), &files));
         }
+        lines.extend(notices.iter().map(Notice::line));
         lines.push(record_line(opened, &placed));
         lines.push(format!(
             "nothing was written; run `{}` to write it",
             command(dir, std::slice::from_ref(&block.head.name))
         ));
+        let data = with_notices(
+            json!({ "block": block.head.name, "wrote": [], "would_write": part_ids }),
+            &notices,
+        );
         return Ok(Done {
             text: ended(lines),
-            json: json!({ "ok": true, "data": { "block": block.head.name, "wrote": [], "would_write": part_ids } }),
+            json: json!({ "ok": true, "data": data }),
         });
     }
     place_all(root, dir, &part_ids, &versions, &forest)?;
@@ -950,20 +1009,22 @@ fn install_block(
         lines.push(format!("wrote parts/{id} {version}"));
         wrote.push(json!({ "id": id, "version": version, "path": format!("parts/{id}") }));
     }
+    lines.extend(notices.iter().map(Notice::line));
     lines.push(record(catalog, opened, Some(row), &placed, &hashes)?);
     let next = next_command(dir);
     lines.push(format!("installed the Block `{}`. {next}", block.head.name));
+    let data = with_notices(
+        json!({
+            "block": block.head.name,
+            "files": { "written": written, "kept": kept_paths },
+            "wrote": wrote,
+            "next": next,
+        }),
+        &notices,
+    );
     Ok(Done {
         text: ended(lines),
-        json: json!({
-            "ok": true,
-            "data": {
-                "block": block.head.name,
-                "files": { "written": written, "kept": kept_paths },
-                "wrote": wrote,
-                "next": next,
-            }
-        }),
+        json: json!({ "ok": true, "data": data }),
     })
 }
 
@@ -997,6 +1058,8 @@ fn part_card(
     match item {
         Item::Part(part) => {
             require_same(&url, &part.head.name, &part.head.version, row)?;
+            let inner = inner_recorded(client, catalog, &part.head.registry_dependencies)?;
+            let notices = catalog.notices(&row.name, &row.version, &inner);
             let file = format!("{}.glb", row.name);
             let glb = (part.head.files.iter())
                 .find(|one| one.path == file)
@@ -1024,7 +1087,7 @@ fn part_card(
             if let Some(reads) = facts.reads.as_ref() {
                 attach_reads(&mut data, reads);
             }
-            let mut text = part::text(
+            let text = part::text(
                 &card,
                 &model,
                 breadboard.as_deref(),
@@ -1033,25 +1096,30 @@ fn part_card(
                 &facts.child_notes,
                 more,
             );
-            if let Some(line) = notice_line(catalog, &row.name, &row.version) {
-                data["notice"] = json!(row.notice);
-                text = format!("{line}\n{text}");
-            }
             Ok(Done {
-                text,
-                json: json!({ "ok": true, "data": data }),
+                text: after_notices(&notices, &text),
+                json: json!({ "ok": true, "data": with_notices(data, &notices) }),
             })
         }
         Item::Block(block) => {
             require_same(&url, &block.head.name, &block.head.version, row)?;
+            let inner = inner_recorded(client, catalog, &block.head.registry_dependencies)?;
+            let notices = catalog.notices(&row.name, &row.version, &inner);
             let card = block_card_of(*block)?;
             let data = serde_json::to_value(&card).expect("a card serializes");
             Ok(Done {
-                text: part::block_text(&card),
-                json: json!({ "ok": true, "data": data }),
+                text: after_notices(&notices, &part::block_text(&card)),
+                json: json!({ "ok": true, "data": with_notices(data, &notices) }),
             })
         }
     }
+}
+
+/// A card's text with each notice above it.
+fn after_notices(notices: &[Notice], text: &str) -> String {
+    let mut lines: Vec<String> = notices.iter().map(Notice::line).collect();
+    lines.push(text.to_string());
+    lines.join("\n")
 }
 
 /// Marks each object in `value` whose `source` is an estimate with `"estimate": true`, a
@@ -1758,14 +1826,98 @@ fn near_names(name: &str, ids: &[String]) -> Vec<String> {
     scored.into_iter().map(|(_, id)| id).collect()
 }
 
-/// What the index says is wrong with `id` at `version`, as a line that names both.
-fn notice_line(catalog: &Catalog, id: &str, version: &str) -> Option<String> {
-    let notice = notice(catalog, id, version)?;
-    Some(format!("notice on {id} {version}: {notice}"))
+/// What the index says is wrong with a version a command names. The text and the `--json` of
+/// every command print it from here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Notice {
+    id: String,
+    version: String,
+    /// The part or Block that holds it, for a part inside one.
+    inside: Option<String>,
+    text: String,
 }
 
-fn notice<'a>(catalog: &Catalog<'a>, id: &str, version: &str) -> Option<&'a str> {
-    catalog.rows.get(id)?.get(version)?.notice.as_deref()
+impl Notice {
+    fn line(&self) -> String {
+        let Notice {
+            id, version, text, ..
+        } = self;
+        match &self.inside {
+            Some(holder) => format!("notice on {id} {version}, inside {holder}: {text}"),
+            None => format!("notice on {id} {version}: {text}"),
+        }
+    }
+
+    fn json(&self) -> Value {
+        json!({ "id": self.id, "version": self.version, "inside": self.inside, "notice": self.text })
+    }
+}
+
+/// `data` with `notices`, the same ones the text prints.
+fn with_notices(mut data: Value, notices: &[Notice]) -> Value {
+    data["notices"] = notices.iter().map(Notice::json).collect();
+    data
+}
+
+/// The parts inside a part, at any depth, each with its version.
+type Inner = BTreeSet<(String, String)>;
+
+/// The parts inside `id` at `version`, as `forest` fetched them.
+fn inner_fetched(id: &str, version: &str, forest: &Forest) -> Inner {
+    let mut inner = Inner::new();
+    let mut queue = vec![(id.to_string(), version.to_string())];
+    while let Some((id, version)) = queue.pop() {
+        let node = (forest.nodes.get(&id)).and_then(|versions| versions.get(&version));
+        for (dep, version) in node.iter().flat_map(|node| &node.uses) {
+            let dep = (dep.clone(), version.to_string());
+            if inner.insert(dep.clone()) {
+                queue.push(dep);
+            }
+        }
+    }
+    inner
+}
+
+/// The parts inside the copy in `folder`, whose `parts/` holds each with its version. None when
+/// the folder does not read, which whatever hashes or shows it says.
+fn inner_copied(folder: &Path) -> Inner {
+    let files = project_file::copy_files(folder).unwrap_or_default();
+    files
+        .iter()
+        .filter_map(|(rel, bytes)| {
+            let (above, id) = rel.strip_suffix("/part.jsonc")?.rsplit_once('/')?;
+            let nested = above == "parts" || above.ends_with("/parts");
+            let version = nested.then(|| version_in(bytes)).flatten()?;
+            Some((id.to_string(), version))
+        })
+        .collect()
+}
+
+/// The parts `deps` name and the parts inside those, as their records name them. It reads no
+/// record when the index holds no notice, since only a notice needs them.
+fn inner_recorded(
+    client: &mut Client,
+    catalog: &Catalog,
+    deps: &[orbe_registry::Dependency],
+) -> Result<Inner, Fail> {
+    let mut inner = Inner::new();
+    if catalog.index.items.iter().all(|row| row.notice.is_none()) {
+        return Ok(inner);
+    }
+    let mut queue: Vec<(String, Version)> =
+        deps.iter().map(|d| (d.id.clone(), d.version)).collect();
+    while let Some((id, version)) = queue.pop() {
+        if inner.len() > orbe_scene::MOST_INSIDE || !inner.insert((id.clone(), version.to_string()))
+        {
+            continue;
+        }
+        let row = catalog.at(&id, version)?;
+        if let (_, Item::Part(part)) = client.record(row)? {
+            let deps = part.head.registry_dependencies.iter();
+            queue.extend(deps.map(|dep| (dep.id.clone(), dep.version)));
+        }
+    }
+    Ok(inner)
 }
 
 /// The oldest orbe that reads `project`: the newest `orbe` among what the file says already,
@@ -1805,6 +1957,28 @@ struct Catalog<'a> {
 }
 
 impl<'a> Catalog<'a> {
+    /// The notice on `id` at `version`, then one for each part in `inner`, the parts inside it.
+    fn notices(&self, id: &str, version: &str, inner: &Inner) -> Vec<Notice> {
+        let on = |part: &str, version: &str, inside: Option<&str>| {
+            let text = self.rows.get(part)?.get(version)?.notice.clone()?;
+            Some(Notice {
+                id: part.to_string(),
+                version: version.to_string(),
+                inside: inside.map(str::to_string),
+                text,
+            })
+        };
+        let inside = inner
+            .iter()
+            .filter_map(|(part, version)| on(part, version, Some(id)));
+        on(id, version, None).into_iter().chain(inside).collect()
+    }
+
+    /// [`Catalog::notices`] on the copy of `id` in `folder`.
+    fn notices_on_copy(&self, id: &str, version: &str, folder: &Path) -> Vec<Notice> {
+        self.notices(id, version, &inner_copied(folder))
+    }
+
     /// `index` has passed `orbe_registry::validate_index`, as [`Client::index`] checks.
     fn new(index: &'a Index) -> Catalog<'a> {
         let mut best: BTreeMap<String, &Row> = BTreeMap::new();
@@ -2205,11 +2379,12 @@ fn already(root: &Path, id: &str) -> Option<String> {
 }
 
 fn read_version(dir: &Path) -> Option<String> {
-    let bytes = orbe_scene::read_file(&dir.join("part.jsonc")).ok()?;
-    let text = String::from_utf8(bytes).ok()?;
-    let value =
-        jsonc_parser::parse_to_serde_value::<Value>(&text, &jsonc_parser::ParseOptions::default())
-            .ok()?;
+    version_in(&orbe_scene::read_file(&dir.join("part.jsonc")).ok()?)
+}
+
+/// The version a part file gives.
+fn version_in(bytes: &[u8]) -> Option<String> {
+    let value = jsonc_value(bytes)?;
     let version = value.get("version")?.as_str()?;
     Version::parse(version).map(|version| version.to_string())
 }

@@ -214,7 +214,7 @@ impl ScreenImage {
 }
 
 /// `bytes` in base64 with padding, RFC 4648 section 4.
-fn base64(bytes: &[u8]) -> String {
+pub fn base64(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
@@ -615,9 +615,9 @@ impl Feed {
     /// The `frame` message for `sample`, or `None` when it shows what the last one did and
     /// `serial` is still the text the previous frame ended on and no network line is new. An
     /// LED's current is its mean since the last frame, or its present current when no time
-    /// passed. `serial` is the text of each of the session's serial ports. `network` is every network line since `open`. The frame carries at most
-    /// [`SERIAL_FRAME`] unread bytes of each port and [`NETWORK_FRAME`] unread lines. [`Feed::burst`] sends
-    /// the rest.
+    /// passed. `serial` is the text of each of the session's serial ports. `network` is every
+    /// network line since `open`. The frame carries at most [`SERIAL_FRAME`] unread bytes of
+    /// each port and [`NETWORK_FRAME`] unread lines. [`Feed::burst`] sends the rest.
     pub fn frame(
         &mut self,
         sample: Sample,
@@ -677,7 +677,8 @@ impl Feed {
 }
 
 /// Each screen of `sample` whose pixels differ from the ones `last` holds, or every screen when
-/// there is no last sample to tell. A new light alone sends no pixels. `None` when the scene has no screen or none changed.
+/// there is no last sample to tell. A new light alone sends no pixels. `None` when the scene has
+/// no screen or none changed.
 fn screens(last: Option<&Sample>, sample: &Sample) -> Option<Vec<Option<ScreenImage>>> {
     let before = last
         .map(|last| &last.screens)
@@ -696,10 +697,10 @@ fn screens(last: Option<&Sample>, sample: &Sample) -> Option<Vec<Option<ScreenIm
 
 /// The text of `port` a frame should carry. `start` is where its text starts, which the session
 /// records as it trims, and `end` is the absolute index of the next byte to send. What is new is
-/// the text past `end`. Nothing here is decided by comparing the
-/// two strings: a repeated line is also a prefix of itself, so the shortest matching drop is
-/// not the drop that happened. When `end` falls outside the retained text, bytes the viewer
-/// never received are already gone, and this frame replaces the page with the tail and says so.
+/// the text past `end`. Nothing here is decided by comparing the two strings: a repeated line is
+/// also a prefix of itself, so the shortest matching drop is not the drop that happened. When
+/// `end` falls outside the retained text, bytes the viewer never received are already gone, and
+/// this frame replaces the page with the tail and says so.
 fn serial_update(sent: &mut Sent, port: &PortText<'_>) -> Option<SerialText> {
     let Sent { end, opened } = sent;
     let &PortText { text, start, .. } = port;

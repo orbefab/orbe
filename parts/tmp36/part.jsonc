@@ -156,6 +156,7 @@
       },
     },
   },
+  "marks": [{ "what": "flat face", "toward": [0, -1, 0] }],
   "not_simulated": [
     {
       "what": "accuracy and nonlinearity",

@@ -1,0 +1,7 @@
+scene.syntax strip.jsonc:8:26 | `rails` names the row `k`, which no strip holds
+scene.syntax strip.jsonc:11:5 | a mark has `what` the eye sees
+scene.unknown_pin strip.jsonc:12:5 | a mark is by `h3`, which is not a pin of this part
+scene.syntax strip.jsonc:13:5 | `toward` is a unit vector
+scene.syntax strip.jsonc:14:5 | one of the `pin` it is by
+scene.syntax strip.jsonc:15:5 | a mark is by the socket `j2`, which is not in `parts`
+scene.syntax strip.jsonc:17:11 | `load` needs `fqbn` and `arduino_ide`

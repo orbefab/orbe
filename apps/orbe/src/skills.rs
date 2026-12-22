@@ -51,6 +51,12 @@ pub const SKILLS: &[Skill] = &[
         boards: &[],
         text: include_str!("../skills/testing.md"),
     },
+    Skill {
+        name: "instructions",
+        about: "Load to write build instructions, a page with pictures a person builds the real circuit from.",
+        boards: &[],
+        text: include_str!("../skills/instructions.md"),
+    },
 ];
 
 pub fn find(name: &str) -> Option<&'static Skill> {

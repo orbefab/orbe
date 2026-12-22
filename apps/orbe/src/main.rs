@@ -1,5 +1,7 @@
 //! `orbe`, the CLI. `orbe check` type-checks a scene, and `orbe lint` checks it, then warns of
-//! what is likely wrong or unclear. `orbe nets` prints each net and the pins on it. `orbe sheet`
+//! what is likely wrong or unclear. `orbe nets` prints each net and the pins on it. `orbe facts`
+//! prints what a person needs to build the circuit, `orbe draw` one picture aimed at what it
+//! names, and `orbe pack` puts a page and its pictures in one file. `orbe sheet`
 //! prints a build sheet from the scene. `orbe add`
 //! downloads a part or a Block from the registry and writes it into the project. `orbe part`
 //! prints one part or one Block, `orbe search` finds either, and `orbe blocks` lists the Blocks.
@@ -29,9 +31,12 @@ macro_rules! eprintln {
 
 mod count;
 mod diff;
+mod draw;
+mod facts;
 #[cfg(unix)]
 mod live;
 mod out;
+mod pack;
 mod part;
 #[cfg(unix)]
 mod png;
@@ -111,14 +116,34 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Prints what a hand needs to build the scene: the hole of each leg and how to tell the
+    /// legs apart, each wire with both ends and its colour, the rails, the power, and how to
+    /// load the program. `orbe skills get instructions` says how to write a page from it.
+    #[command(display_order = 4)]
+    Facts {
+        /// The scene file, such as scene.jsonc. scene.jsonc when omitted.
+        scene: Option<PathBuf>,
+        /// Print one JSON envelope instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Draws one picture of the scene at rest, aimed at the parts, wires and holes you name, for
+    /// a page someone builds from. It prints the joints it drew, what it left out, and each wire
+    /// something else hides. The names are those `orbe facts` prints.
+    #[command(display_order = 4)]
+    Draw(draw::Aim),
+    /// Puts an HTML page's style and pictures inside it, so one file opens with no network,
+    /// prints, and can be sent. `--start <folder>` writes a first page and its style to edit.
+    #[command(display_order = 4)]
+    Pack(pack::Pack),
     /// Prints a Markdown build sheet from the scene: the parts list with buy links, the wiring,
-    /// the power, the bench checklist and the build steps.
+    /// the power and the bench checklist. `orbe facts` is what to write build instructions from.
     #[command(display_order = 4)]
     Sheet {
         /// The scene file, such as scene.jsonc. scene.jsonc when omitted.
         scene: Option<PathBuf>,
-        /// Print one section only.
-        #[arg(long, value_enum, value_name = "SECTION")]
+        /// Print one section only: parts, wiring, power or bench.
+        #[arg(long, value_name = "SECTION", value_parser = sheet::section)]
         only: Option<sheet::Section>,
         /// Draw the layout and the wiring as PNG pictures into this folder, and link them.
         #[arg(long, value_name = "FOLDER")]
@@ -506,6 +531,9 @@ fn run() -> ExitCode {
                 let (scene, net) = scene_and_net(words);
                 nets(&scene_or_default(scene), net.as_deref(), all, json)
             }
+            Command::Facts { scene, json } => facts::facts(&scene_or_default(scene), json),
+            Command::Draw(aim) => draw::draw(&scene_or_default(aim.scene.clone()), &aim),
+            Command::Pack(pack) => pack::pack(&pack),
             Command::Sheet {
                 scene,
                 only,
@@ -2189,6 +2217,19 @@ pub(crate) fn io_exit(message: &str, json: bool) -> ExitCode {
         eprintln!("error[io_error]: {message}");
     }
     ExitCode::from(IO)
+}
+
+/// A flag's value the command cannot take.
+pub(crate) fn usage_exit(message: &str, json: bool) -> ExitCode {
+    if json {
+        print_json(&json!({
+            "ok": false,
+            "error": { "code": "usage", "message": message }
+        }));
+    } else {
+        eprintln!("error[usage]: {message}");
+    }
+    ExitCode::from(USAGE)
 }
 
 fn print_json(value: &Value) {

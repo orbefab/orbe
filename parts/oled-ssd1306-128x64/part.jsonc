@@ -102,7 +102,8 @@
     },
     {
       "what": "the supply jumper and the header order",
-      "why": "Real modules also come with VCC first on the header, and this model has GND first and always uses its 3.3 V regulator, so check the board in hand."
+      "why": "Real modules also come with VCC first on the header, and this model has GND first and always uses its 3.3 V regulator, so check the board in hand.",
+      "look": true
     },
     {
       "what": "the rail capacitors",

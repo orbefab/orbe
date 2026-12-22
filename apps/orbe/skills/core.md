@@ -139,3 +139,4 @@ An error prints `error[<code>]: <message>` and usually a `hint:`. Do what the hi
 | `orbe skills get parts` | A part orbe does not have, or a part you change |
 | `orbe skills get testing` | A test file, when a step or a set lands, a session, the page, or a session error |
 | `orbe skills get wifi` | A board on Wi-Fi, the scene's `network`, its servers and what they saw |
+| `orbe skills get instructions` | Build instructions, with pictures, for a person to build the real circuit |

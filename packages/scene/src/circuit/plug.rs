@@ -327,15 +327,6 @@ fn remedy(
 }
 
 impl Remedy {
-    /// Whether the part seats at another turn than `now`, the one that failed.
-    fn turns_from(&self, now: f64) -> bool {
-        match self {
-            Remedy::Turn(_) => true,
-            Remedy::Elsewhere { turn, .. } => (turn - half_turns(now)).abs() > 1e-9,
-            Remedy::Nothing => false,
-        }
-    }
-
     fn hint(&self, part: &str, pin: &str, board: &str, from: &str) -> String {
         match self {
             Remedy::Turn(turn) => format!(
@@ -543,9 +534,9 @@ impl Circuit<'_> {
         if off > 0 {
             let remedy = remedy();
             let hint = hint(&remedy);
-            // A turn that seats the part is one mistake, so it is one finding. Without one, each
-            // leg says where it landed.
-            if off > 1 && remedy.turns_from(plug.turn) {
+            // A part one turn or one hole away from a fit is one mistake, so it is one finding.
+            // With no fit to offer, each leg says where it landed.
+            if off > 1 && !matches!(remedy, Remedy::Nothing) {
                 self.out.push(
                     Code::Layout,
                     plug.span,

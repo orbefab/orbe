@@ -16,6 +16,7 @@ mod buy;
 mod catalog;
 mod circuit;
 mod diagnostic;
+mod facts;
 mod files;
 mod glb;
 mod holes;
@@ -29,6 +30,7 @@ mod outline;
 mod params;
 mod preview;
 mod project;
+mod project_file;
 mod published;
 mod reuse;
 mod shape;
@@ -52,6 +54,10 @@ pub use circuit::{
     Netlist, PartData, PinWhy, Placement, Pose, Press, Reading, Readings, RefMap, View, Wire,
 };
 pub use diagnostic::{Code, Diagnostic, Lint};
+pub use facts::{
+    Bands, Board, Face, FactWire, Facts, Leg, Load, Look, Net, PartRow, PinMark, Program, Rail,
+    Shop, Sits, SupplyFact, Tab, Touch, Use, Way, WireSide, facts, jumper_colour,
+};
 pub use files::{Files, Kind, MOST_COMMAND_BYTES, MOST_FILE_BYTES, as_command, read_file};
 pub use glb::{glb_chunks, glb_root};
 pub use holes::{holes_text, strip_text};
@@ -59,7 +65,7 @@ pub use listed::{ScenePart, WrittenValue, scene_parts};
 pub use model::{
     Margin, PART_FORMATS, REGISTRY_ONLY, SCENE_FORMATS, STOP_PS, formats_doc, is_id, registry_ref,
 };
-pub use name::did_you_mean;
+pub use name::{SESSION_WORDS, did_you_mean, word};
 pub use nesting::{
     DEEPEST, MOST_INSIDE, MOST_PLACED, nesting_problem, scene_too_many, too_deep, too_many,
 };
@@ -71,8 +77,12 @@ pub use outline::{
 pub use params::on_step;
 pub use preview::OPEN as PREVIEW;
 pub use project::{
-    BLOCK, PROJECT_FILE, REGISTRY, UPDATE, hash_files, hex, is_registry_name, nesting, part_file,
-    project_file_refusal, project_root, scene_root, shell_word, this_orbe,
+    BLOCK, REGISTRY, hash_files, hex, is_registry_name, nesting, part_file, project_root,
+    scene_root, shell_word,
+};
+pub use project_file::{
+    PROJECT_FILE, PROJECT_FORMAT, ProjectFile, ProjectFileUnread, ProjectPart, UPDATE,
+    project_file, this_orbe,
 };
 pub use published::is_published;
 pub use shape::NEWER_MAY_READ;

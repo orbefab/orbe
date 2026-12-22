@@ -39,7 +39,7 @@ function shown(first: FrameMessage, props: Partial<Parameters<typeof PlayBar>[0]
   document.body.append(host);
   const root = createRoot(host);
   roots.push(root);
-  act(() => root.render(<PlayBar hold={null} nodeRef={() => {}} onWarning={onWarning} project={undefined} send={(command) => void sent.push(command)} source={source} waiting={false} {...props} />));
+  act(() => root.render(<PlayBar hold={null} nodeRef={() => {}} onWarning={onWarning} project={undefined} send={(command) => void sent.push(command)} source={source} waiting={null} {...props} />));
   return { at: (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`), sent, onWarning };
 }
 
@@ -71,9 +71,11 @@ test("a stopped run shows the fault with its hint", () => {
 });
 
 test("a press while paused says what to press, and the note goes once time runs", () => {
-  expect(shown(frame({}), { waiting: true }).at("paused-press")?.textContent).toBe("Paused. Press Play first.");
+  expect(shown(frame({}), { waiting: 0 }).at("paused-press")?.textContent).toBe("Paused. Press Play first.");
   expect(shown(frame({})).at("paused-press")).toBeNull();
-  expect(shown(frame({ state: "playing" }), { waiting: true }).at("paused-press")).toBeNull();
+  expect(shown(frame({ state: "playing" }), { waiting: 0 }).at("paused-press")).toBeNull();
+  // A step so short that no frame of it says "playing" still moved time.
+  expect(shown(frame({ t_ps: 1_000_000 }), { waiting: 0 }).at("paused-press")).toBeNull();
 });
 
 test("the project's name shows, and a scene with no folder shows none", () => {
@@ -91,10 +93,9 @@ test("Hold to press presses its part while held and releases it after", () => {
   expect(sent).toEqual([{ cmd: "press", ref: "@btn1" }, { cmd: "release", ref: "@btn1" }]);
 });
 
-test("Hold to press drives the scene's own first button, or the selected one, and never a board's reset", () => {
+test("Hold to press drives the scene's own first button, and never a board's reset", () => {
   const scene = (...paths: string[]) => ({ built: { instances: paths.map((path) => ({ path, pressable: path !== "nano" }) as BuiltInstance) } }) as unknown as SceneMessage;
-  expect(holdOf(scene("nano", "nano.sw_reset"), null)).toBeNull();
-  expect(holdOf(scene("nano", "nano.sw_reset", "btn1"), null)).toEqual({ ref: "@btn1", named: false });
-  expect(holdOf(scene("btn1", "btn2"), null)).toEqual({ ref: "@btn1", named: true });
-  expect(holdOf(scene("btn1", "btn2"), "@btn2")).toEqual({ ref: "@btn2", named: true });
+  expect(holdOf(scene("nano", "nano.sw_reset"))).toBeNull();
+  expect(holdOf(scene("nano", "nano.sw_reset", "btn1"))).toEqual({ ref: "@btn1", named: false });
+  expect(holdOf(scene("btn1", "btn2"))).toEqual({ ref: "@btn1", named: true });
 });

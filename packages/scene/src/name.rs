@@ -5,21 +5,50 @@ const RESERVED: &[&str] = &[
     "i", "v", "p", "ib", "ic", "id", "iin", "iout", "rpm", "pin", "logic", "usart", "net",
 ];
 
-/// Words that mean something of their own in a test or a command, such as `@left.serial` for
-/// what a board prints, so no part or pin takes one.
-const COMMAND_WORDS: &[&str] = &["serial", "network", "world"];
+/// The words a session gives a meaning of its own on any part, such as `@left.serial` for what
+/// a board prints. The session reads each by its name here, so a word it reads is a word no part
+/// takes.
+pub mod word {
+    /// What a part's serial ports sent, `@left.serial`.
+    pub const SERIAL: &str = "serial";
+    /// The scene's network, `network.http.count`.
+    pub const NETWORK: &str = "network";
+    /// A quantity around the scene, `@world.light`.
+    pub const WORLD: &str = "world";
+    /// A board's Wi-Fi link, `@board.wifi`.
+    pub const WIFI: &str = "wifi";
+    /// Kept for a board's Bluetooth link.
+    pub const BLUETOOTH: &str = "bluetooth";
+    /// The digit a display shows, `@disp.digit`, from the reading a part file gives that name.
+    pub const DIGIT: &str = "digit";
+}
+
+/// Every word in [`word`]. No part, no part or engine part inside one, no pin and no param takes
+/// one. A reading takes `digit` alone, which is how a part states it.
+pub const SESSION_WORDS: &[&str] = &[
+    word::SERIAL,
+    word::NETWORK,
+    word::WORLD,
+    word::WIFI,
+    word::BLUETOOTH,
+    word::DIGIT,
+];
 
 /// Keys an instance or a part file uses, or keeps for later, so no param takes one.
 pub(crate) const PARAM_RESERVED: &[&str] = &["label", "note", "name", "id", "mount", "orbe"];
 
 /// A pin name or label may start with a digit, such as `5V`, because a ref segment is not an
 /// engine name. A pin may also be `+` or `-`, as a buzzer's sheet marks its pins. Every other
-/// name starts with a letter. A part name and a pin also leave [`COMMAND_WORDS`] alone.
+/// name starts with a letter. A name a ref reaches through a part leaves [`SESSION_WORDS`]
+/// alone.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NameKind {
-    Name,
-    Part,
+    /// A name no ref reaches through a part, such as a net's or a mount's.
+    Apart,
+    /// A part, an engine part or a param.
+    Below,
     Pin,
+    Reading,
 }
 
 /// Why `name` breaks the rule, or `None` when it keeps it.
@@ -55,7 +84,12 @@ pub(crate) fn problem(name: &str, kind: NameKind) -> Option<String> {
             "is reserved, because a ref such as `@led1.{name}` uses it"
         ));
     }
-    if kind != NameKind::Name && COMMAND_WORDS.contains(&name) {
+    let kept = match kind {
+        NameKind::Apart => false,
+        NameKind::Below | NameKind::Pin => SESSION_WORDS.contains(&name),
+        NameKind::Reading => SESSION_WORDS.contains(&name) && name != word::DIGIT,
+    };
+    if kept {
         return Some(format!(
             "is reserved, because `{name}` is a word of its own in a test"
         ));
@@ -76,12 +110,12 @@ pub(crate) fn closest<'a>(
         .map(|(_, c)| c)
 }
 
-/// What to write instead, for the reason `problem` gave.
-pub(crate) fn hint(reason: &str) -> String {
+/// What to write instead of `name`, for the reason `problem` gave.
+pub(crate) fn hint(name: &str, reason: &str) -> String {
     if reason.contains("__") {
         "use a single underscore, because `__` joins flat names".into()
     } else if reason.contains("reserved") {
-        "pick another name".into()
+        format!("write another name, such as `{name}1`")
     } else if reason.starts_with("contains `") {
         "use letters, digits and underscores".into()
     } else if reason.contains("empty") {

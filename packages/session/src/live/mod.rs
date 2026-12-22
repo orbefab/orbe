@@ -1709,7 +1709,7 @@ impl Open {
         }
         let above = self.refs.parts[path]
             .readings
-            .get("digit")
+            .get(orbe_scene::word::DIGIT)
             .and_then(|reading| reading.above.as_ref())
             .filter(|above| above.unit == "A")
             .map_or(self.light.lamps()[indices[0]].dim, |above| above.value);

@@ -11,12 +11,12 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::Version;
 use crate::diagnostic::{Code, Diagnostic, Findings};
 use crate::files::{Files, Kind, utf8};
 use crate::model::{Comp, ParamKind, Part, Scene, TypeRef, decode_part, decode_scene};
+use crate::project_file::{self, PROJECT_FILE, ProjectFileUnread};
 use crate::source::{FileId, Sources, Span, display};
-use crate::syntax::{self, Node};
+use crate::syntax;
 
 /// The name of the official registry, the one this repo's `parts/` publishes to. A client maps
 /// the name to a URL when it fetches.
@@ -96,51 +96,6 @@ fn block_parts(files: &Files, root: &Path) -> Option<PathBuf> {
     let parts = registry.join("parts");
     let source = files.kind_inside(&registry.join(REGISTRY_FILE), registry) == Some(Kind::File);
     (source && !matches!(files.reach_inside(&parts, registry), Ok(None))).then_some(parts)
-}
-
-/// The file that marks a project's root. `orbe add` writes it in the folder it runs in when
-/// no folder above holds one.
-pub const PROJECT_FILE: &str = "orbe.jsonc";
-
-/// The command that installs the newest orbe, which a refusal of a newer project gives.
-pub const UPDATE: &str = "curl -fsSL https://orbefab.com/orbe/install.sh | sh";
-
-/// The version of this orbe.
-pub fn this_orbe() -> Version {
-    Version::parse(env!("CARGO_PKG_VERSION")).expect("the package version is three numbers")
-}
-
-/// Why no command goes on with the project whose `orbe.jsonc` reads as `file`, with where and
-/// how to fix it. Its `orbe`, the oldest orbe that reads the project, comes before any other
-/// key, since a newer orbe may have written the rest. `None` when this orbe will do.
-fn project_refusal(file: &Node) -> Option<(Code, Span, String, &'static str)> {
-    let value = |key: &str| file.get(key);
-    if let Some(node) = value("orbe")
-        && let Some(need) = node.str().and_then(Version::parse)
-        && need > this_orbe()
-    {
-        let message = format!(
-            "this project needs orbe {need} or newer, and this is orbe {}",
-            this_orbe()
-        );
-        return Some((Code::Format, node.span, message, UPDATE));
-    }
-    let catalogs = file.props()?.iter().find(|prop| prop.key == "catalogs")?;
-    Some((
-        Code::Syntax,
-        catalogs.key_span,
-        format!("{PROJECT_FILE} has the key `catalogs`, which orbe does not read"),
-        "remove `catalogs` and its value from orbe.jsonc, and keep the rest",
-    ))
-}
-
-/// [`project_refusal`] for the text of `orbe.jsonc`, its message and its hint. `None` too for a
-/// text that does not parse, which its reader says.
-pub fn project_file_refusal(text: &str) -> Option<(String, &'static str)> {
-    let mut sources = Sources::new(Path::new(""));
-    let file = sources.add(Path::new(PROJECT_FILE), text.to_string());
-    let node = syntax::parse(&sources, file, &mut Findings::default())?;
-    project_refusal(&node).map(|(_, _, message, hint)| (message, hint))
 }
 
 /// The project root above `dir`: the nearest folder, `dir` first, that holds `orbe.jsonc`.
@@ -427,22 +382,15 @@ impl<'a> Loader<'a> {
         }
     }
 
-    /// Refuses the project when [`project_refusal`] does, before the scene is read, so no other
-    /// finding tells its maker to take out what this orbe does not know. The list of parts in
-    /// that file is not read here, and neither is a file that does not parse.
+    /// Refuses a project whose `orbe.jsonc` does not read, before the scene is read, so no other
+    /// finding tells its maker to take out what this orbe does not know.
     fn refuse_project_file(&mut self, root: &Path) -> bool {
-        let path = root.join(PROJECT_FILE);
-        let Ok(Some(bytes)) = self.files.read_inside(&path, root) else {
+        let Err(refusal) = project_file::read(self.files, root, &mut self.sources) else {
             return false;
         };
-        let file = self
-            .sources
-            .add(&path, String::from_utf8_lossy(&bytes).into_owned());
-        let node = syntax::parse(&self.sources, file, &mut Findings::default());
-        let Some((code, span, message, hint)) = node.as_ref().and_then(project_refusal) else {
-            return false;
-        };
-        self.out.push(code, span, message, hint.into());
+        let ProjectFileUnread { message, hint } = refusal.unread;
+        self.out
+            .push(Code::ProjectFile, refusal.span, message, hint);
         true
     }
 

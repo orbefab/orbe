@@ -483,6 +483,7 @@
       "why": "The real CH340G blinks the TX and RX LEDs with USB serial traffic, and the simulated board leaves them out."
     }
   ],
+  "notices": [],
   "params": [
     {
       "example": "example.hex",

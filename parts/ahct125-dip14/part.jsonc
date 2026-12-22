@@ -48,6 +48,7 @@
       "Y3": "Y3", "A3": "A3", "OE3": "OE3", "Y4": "Y4", "A4": "A4", "OE4": "OE4", "VCC": "VCC"
     }
   },
+  "marks": [{ "what": "notch", "toward": [-1, 0, 0] }],
   "not_simulated": [
     { "what": "input switch point", "why": "A real 74AHCT125 input switches at one level between 0.8 V and 2 V, and the simulated one holds its level until an input crosses the far end." },
     { "what": "supply current", "why": "A real 74AHCT125 draws up to 1.5 mA more for each input held at 3.4 V, and the simulated one draws only what its outputs source." },

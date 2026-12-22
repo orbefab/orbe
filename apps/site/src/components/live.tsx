@@ -29,6 +29,7 @@ export function BlockView({
   press: Ref | null;
 }) {
   const [source, setSource] = useState<SessionSource | null>(null);
+  const [pressedAt, setPressedAt] = useState<number | null>(null);
   useEffect(() => {
     const base = new URL(wasm, document.baseURI);
     const opened = workerSource(
@@ -39,9 +40,12 @@ export function BlockView({
     let button: Ref | null = null;
     let held = false;
     let want = false;
+    // The session's time while it is paused, so the viewer can say a press waits for Play.
+    let pausedAt: number | null = null;
     const pressButton = () => {
       if (button === null || held) return;
       held = true;
+      if (pausedAt !== null) setPressedAt(pausedAt);
       opened.send({ cmd: "press", ref: button }).catch(() => {
         held = false;
       });
@@ -64,12 +68,15 @@ export function BlockView({
         // A new scene follows an open, which restarts the session and drops a held press.
         button = press;
         held = false;
+        pausedAt = null;
+        setPressedAt(null);
         if (!started) {
           started = true;
           opened.send({ cmd: "play" }).catch(() => {});
         }
         if (want) pressButton();
       }
+      if (message.type === "frame") pausedAt = message.state === "paused" ? message.t_ps : null;
       if (message.type === "frame" && performance.getEntriesByName(`orbe:first-frame:${id}`).length === 0) {
         performance.mark(`orbe:first-frame:${id}`);
       }
@@ -83,7 +90,7 @@ export function BlockView({
       opened.close();
     };
   }, [hold, id, press, registry, wasm]);
-  return source === null ? null : <Viewer onCreated={expose} pageScroll source={source} />;
+  return source === null ? null : <Viewer onCreated={expose} pageScroll pressedAt={pressedAt} source={source} />;
 }
 
 /** A source that shows one scene and runs nothing. */

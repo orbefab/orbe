@@ -22,7 +22,7 @@ Before a push, run `scripts/check.sh lint` and the tests of the crates you chang
 | [`apps/site`](../apps/site/) | The homepage at orbefab.com/orbe: the parts catalog, the Blocks live in 3D, and the registry. [`docs/site.md`](site.md) says how to build, check and deploy it. |
 | [`packages/scene`](../packages/scene/) | `orbe-scene` reads and checks scenes and part files and turns them into a netlist. |
 | [`packages/session`](../packages/session/) | `orbe-session` is a live session. |
-| [`packages/render`](../packages/render/) | `orbe-render` draws a scene as the viewer shows it, on the CPU, into a PNG, for `orbe render` and `orbe sheet --pictures`. Only `orbe` uses it, so the site's WASM never holds it, and `scripts/core-deps.sh` fails when another crate depends on it. |
+| [`packages/render`](../packages/render/) | `orbe-render` draws a scene as the viewer shows it, on the CPU, into a PNG, for `orbe render`, `orbe draw` and `orbe sheet --pictures`. Only `orbe` uses it, so the site's WASM never holds it, and `scripts/core-deps.sh` fails when another crate depends on it. |
 | [`packages/wasm`](../packages/wasm/) | `orbe-wasm` runs a Block live in a browser Web Worker. [`docs/wasm.md`](wasm.md) says how to build and load it. |
 | [`packages/registry`](../packages/registry/) | `orbe-registry` builds a registry of parts and Blocks for `orbe registry build`. [`docs/registry.md`](registry.md) is the contract a client reads it by. |
 | [`packages/engine`](../packages/engine/) | The simulation engine in Rust: the netlist and run folder, the circuit solver, and its test circuits and firmware. [`docs/engine`](engine/README.md) says how it fits together. |

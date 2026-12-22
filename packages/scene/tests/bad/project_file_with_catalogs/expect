@@ -1,1 +1,1 @@
-scene.syntax orbe.jsonc:1:16 | orbe.jsonc has the key `catalogs`, which orbe does not read | remove `catalogs` and its value from orbe.jsonc, and keep the rest
+project_file orbe.jsonc:1:16 | orbe.jsonc has the key `catalogs`, which orbe does not read | remove `catalogs` and its value from orbe.jsonc, and keep the rest
