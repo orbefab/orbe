@@ -324,7 +324,7 @@ impl Live {
     pub fn seen(&self, expected: &[crate::verdict::Asked]) -> Option<crate::verdict::Seen> {
         let open = self.open.as_ref()?;
         let (inputs, driven) = open.inputs();
-        let (outputs, read) = open.outputs();
+        let (outputs, module_lights, read) = open.outputs();
         let found = match read_probe(&open.engine, &open.refs) {
             Ok(probe) => open.findings(&probe),
             Err(_) => {
@@ -367,6 +367,7 @@ impl Live {
             inputs,
             driven,
             outputs,
+            module_lights,
             read,
             near: open.near(),
             // An SPI bus runs as records only while its SPI hardware drives the pins, so a run

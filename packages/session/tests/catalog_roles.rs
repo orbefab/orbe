@@ -101,7 +101,7 @@ fn of_each<T: Send>(check: impl Fn(&str, &Value) -> T + Sync) -> BTreeMap<String
 /// Every other part is an input, or only other parts see what it does.
 #[test]
 fn a_test_reads_each_part_that_lights_shows_moves_or_sounds() {
-    let outputs = of_each(|id, part| {
+    let found = of_each(|id, part| {
         let (dir, files) = scene_of(id, part, &[], &json!([]));
         let report = test::run(
             files,
@@ -110,23 +110,30 @@ fn a_test_reads_each_part_that_lights_shows_moves_or_sounds() {
             &dir,
         );
         let seen = report.seen.first();
-        seen.unwrap_or_else(|| panic!("{id}: {report:#?}"))
-            .outputs
-            .clone()
+        let seen = seen.unwrap_or_else(|| panic!("{id}: {report:#?}"));
+        let lights: Vec<String> = seen.module_lights.keys().cloned().collect();
+        [seen.outputs.clone(), lights]
     });
-    let shown: Vec<String> = (outputs.iter())
-        .filter(|(_, outputs)| !outputs.is_empty())
-        .map(|(id, outputs)| format!("{id}: {}", outputs.join(" ")))
-        .collect();
+    let [shown, lights] = [0, 1].map(|list| -> Vec<String> {
+        (found.iter())
+            .filter(|(_, lists)| !lists[list].is_empty())
+            .map(|(id, lists)| format!("{id}: {}", lists[list].join(" ")))
+            .collect()
+    });
     assert_eq!(shown, SHOWN, "{shown:#?}");
+    assert_eq!(lights, MODULE_LIGHTS, "{lights:#?}");
 }
 
-const SHOWN: [&str; 43] = [
+/// Each light on a catalog module that says the module has power or repeats its input, so no
+/// test has to read it. A light that is what its module is for belongs in [`SHOWN`], and
+/// `find_outputs` in `src/live/exercise.rs` has to tell it apart first.
+const MODULE_LIGHTS: [&str; 2] = ["gy-521: x.led", "relay-module-1ch: x.led"];
+
+const SHOWN: [&str; 42] = [
     "buzzer-12mm: x",
     "dc-motor-rf300fa: x",
     "display-7seg-ca: x.seg_a x.seg_b x.seg_c x.seg_d x.seg_dp x.seg_e x.seg_f x.seg_g",
     "display-7seg-cc: x.seg_a x.seg_b x.seg_c x.seg_d x.seg_dp x.seg_e x.seg_f x.seg_g",
-    "gy-521: x.led",
     "hd44780-1602: x",
     "hd44780-1602-i2c: x",
     "lcd-st7789-240x240: x",
@@ -154,7 +161,7 @@ const SHOWN: [&str; 43] = [
     "neopixel-stick-8: x.px1 x.px2 x.px3 x.px4 x.px5 x.px6 x.px7 x.px8",
     "oled-sh1106-128x64: x",
     "oled-ssd1306-128x64: x",
-    "relay-module-1ch: x x.led",
+    "relay-module-1ch: x",
     "relay-srd-05vdc-sl-c: x",
     "servo-sg90: x",
     "sh1106-oled-132x64: x",

@@ -808,6 +808,52 @@ fn each_colour_of_an_rgb_led_has_to_be_read() {
     assert_eq!(first(&record(&dir)), "clean, 50ms simulated");
 }
 
+/// The power light of a catalog module needs no read, wherever the module sits. A light in a
+/// module of the project's own does, whether the scene names it by path or it sits in `parts/`
+/// with no record in `orbe.jsonc`.
+#[test]
+fn a_modules_own_light_counts_only_in_a_project_module() {
+    let test = "open\nstep 50ms\nexpect @psu.center > 4V\n";
+    let on = |name: &str| format!(r#"["psu.center", "{name}.VCC"], ["{name}.GND", "psu.sleeve"]"#);
+    let dir = bench(r#""imu": { "type": "gy-521" }"#, &on("imu"), test);
+    assert_eq!(first(&record(&dir)), "clean, 50ms simulated");
+    fs::write(
+        dir.path().join("tests/a.test"),
+        format!("{test}expect @imu.led dim\n"),
+    )
+    .unwrap();
+    assert_eq!(first(&record(&dir)), "clean, 50ms simulated");
+
+    let dir = bench(
+        r#""a": { "type": "./lamp" }, "b": { "type": "mine" }, "c": { "type": "./holder" }"#,
+        &["a", "b", "c"].map(on).join(", "),
+        test,
+    );
+    let lamp = r#", "parts": { "r": { "type": "resistor-axial", "resistance": "1k" }, "d": { "type": "led-5mm" } },
+        "wires": [["VCC", "r.a"], ["r.b", "d.anode"], ["d.cathode", "GND"]]"#;
+    let holder = r#", "parts": { "imu": { "type": "gy-521" } },
+        "wires": [["VCC", "imu.VCC"], ["GND", "imu.GND"]]"#;
+    own_part(&dir, "lamp", &["VCC", "GND"], lamp);
+    own_part(&dir, "parts/mine", &["VCC", "GND"], lamp);
+    own_part(&dir, "holder", &["VCC", "GND"], holder);
+    // The hash is not the copy's, so the verdict names it as edited, still a catalog part.
+    fs::write(
+        dir.path().join("orbe.jsonc"),
+        format!(
+            r#"{{ "format": 1, "parts": {{ "gy-521": {{ "version": "0.0.1", "hash": "sha256:{}" }} }} }}"#,
+            "0".repeat(64)
+        ),
+    )
+    .unwrap();
+    assert_eq!(record(&dir)["unread"], serde_json::json!(["a.d", "b.d"]));
+    fs::write(
+        dir.path().join("tests/a.test"),
+        format!("{test}expect @a.d lit\nexpect @b.d lit\n"),
+    )
+    .unwrap();
+    assert_eq!(record(&dir)["unread"], serde_json::json!([]));
+}
+
 /// An encoder's angle is what a person gives it, so no `expect` has to read it.
 #[test]
 fn an_encoder_a_test_turned_needs_no_read() {

@@ -1,6 +1,8 @@
 //! The build verdict `orbe test` ends with: each warning its tests saw, judged by its group,
 //! with what the tests drove and read.
 
+use std::collections::BTreeMap;
+
 use orbe_engine::diagnostic::Group;
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +27,11 @@ pub struct Seen {
     /// `led1`, `rgb.green` or `servo`. A catalog board's screen and addressable LEDs count once
     /// the sketch wrote to them, and its other LEDs never do.
     pub outputs: Vec<String>,
+    /// Each LED on a module the scene names by id, such as `imu.led`, with that id. On a
+    /// catalog module it says the module has power or repeats its input, so it is no output. On
+    /// one the project keeps in `parts/` itself, it is.
+    #[serde(default)]
+    pub module_lights: BTreeMap<String, String>,
     /// Those an `expect` or a `step --until` read. A pin's voltage reads no part.
     #[serde(default)]
     pub read: Vec<String>,

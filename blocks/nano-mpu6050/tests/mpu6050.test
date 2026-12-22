@@ -6,8 +6,6 @@ expect serial contains "ax=0.00 ay=0.00 az=1.00 g gx=0.0 gy=0.0 gz=0.0 deg/s t=2
 expect @imu.VCC >= 4.5V
 expect @imu.SDA > 3V
 expect @imu.u.VDD > 3.2V
-# The module's power LED glows at 1.6 mA, under the 2 mA orbe calls lit.
-expect @imu.led dim
 set @imu.accel_x 0.5
 set @imu.accel_y -0.25
 set @imu.accel_z 0.87

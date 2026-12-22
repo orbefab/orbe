@@ -522,10 +522,6 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
         .into_iter()
         .filter(|i| !driven.contains(*i))
         .collect();
-    let unread: Vec<&str> = (outputs.iter().copied())
-        .filter(|output| !read.contains(output))
-        .collect();
-    let unread_names = judge::unread_names(&unread, &outputs);
     let path = Path::new(scene);
     let mut files: Vec<PathBuf> = mine.iter().map(|(r, _)| r.file.clone()).collect();
     files.dedup();
@@ -551,6 +547,19 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
     // With no `orbe.jsonc`, nothing says where one came from.
     let recorded =
         |id: &String| root.as_os_str().is_empty() || pinned.iter().any(|(pinned, _)| pinned == id);
+    // A light on a module the project made is an output. One on a catalog module is not.
+    let ours = |id: &String| {
+        (judged.as_ref()).is_some_and(|j| !j.catalog_parts.contains(id) || !recorded(id))
+    };
+    for (light, module) in mine.iter().flat_map(|(_, seen)| &seen.module_lights) {
+        if ours(module) && !outputs.contains(&light.as_str()) {
+            outputs.push(light);
+        }
+    }
+    let unread: Vec<&str> = (outputs.iter().copied())
+        .filter(|output| !read.contains(output))
+        .collect();
+    let unread_names = judge::unread_names(&unread, &outputs);
     let mut project_parts: Vec<ProjectPart> = (judged.iter().flat_map(|j| &j.parts_read))
         .filter(|part| !part.in_parts.as_ref().is_some_and(recorded))
         .map(|part| ProjectPart {

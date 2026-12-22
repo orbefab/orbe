@@ -20,6 +20,8 @@ pub(super) struct Output {
     /// It sits on a catalog board, with the generation of its frame memory at the open when it
     /// is a screen. It counts once the sketch wrote to it, since a build may leave it unused.
     board: Option<Option<u64>>,
+    /// The id of the module it is an LED on, when the scene or a part names that module by id.
+    light_of: Option<String>,
 }
 
 /// Something a test drives, by its shortest scene name and what it moves.
@@ -174,6 +176,7 @@ impl Open {
                             .iter()
                             .any(|e| e.name == body.name)
                     });
+                    let mut light_of = None;
                     if kind == Role::Light {
                         let several = around(path)
                             .nth(1)
@@ -186,12 +189,18 @@ impl Open {
                         {
                             continue;
                         }
+                        // The lamps of a display or an RGB LED are what that part is for.
+                        light_of = (around(path).nth(1).filter(|_| several.is_none()))
+                            .map(|up| &refs.parts[up])
+                            .filter(|module| !module.own)
+                            .map(|module| module.ty.clone());
                     }
                     outputs.push(Output {
                         name: read_name(refs, path, &body.name, kind),
                         engine: body.name.clone(),
                         kind,
                         board: on_board.then(|| self.generation(kind, &body.name)),
+                        light_of,
                     });
                 }
             }
@@ -219,22 +228,26 @@ impl Open {
         }
     }
 
-    /// Each output that counts now, and those among them the lines read.
-    pub(super) fn outputs(&self) -> (Vec<String>, Vec<String>) {
+    /// Each output that counts now, each LED on a module named by id with that id, and those
+    /// among both the lines read.
+    pub(super) fn outputs(&self) -> (Vec<String>, BTreeMap<String, String>, Vec<String>) {
         let (mut names, mut read) = (Vec::new(), BTreeSet::new());
+        let mut lights = BTreeMap::new();
         let mut unread = BTreeSet::new();
         for output in &self.outputs {
             if (output.board).is_some_and(|at_open| !self.written(output, at_open)) {
                 continue;
             }
-            if !names.contains(&output.name) {
+            if let Some(module) = &output.light_of {
+                lights.insert(output.name.clone(), module.clone());
+            } else if !names.contains(&output.name) {
                 names.push(output.name.clone());
             }
             let was_read = self.exercised.read.contains(&output.engine);
             if was_read { &mut read } else { &mut unread }.insert(output.name.clone());
         }
         let read = read.difference(&unread).cloned().collect();
-        (names, read)
+        (names, lights, read)
     }
 
     /// Each switch and touch controller among the scene's own parts, each live param, and
