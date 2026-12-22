@@ -4,8 +4,8 @@ use orbe_engine::blob::{Role, Sha256, Source};
 use orbe_engine::diagnostic::{
     AnalysisRule, BlobRule, BodyDiodeExcursion, CurrentLimitExcursion, Diagnostic, Excursion,
     Feature, FirmwareRule, InputLevel, LinkKind, LinkLevel, LinkLevels, LinkLimit, LowSupplyWork,
-    ProtocolRule, ScheduleRule, Severity, SlowEdge, Solve, SupplyExcursion, TemperatureExcursion,
-    ValueRule, VoltageExcursion, WaveformRule, WorldRule,
+    ProtocolRule, ReversedExcursion, ScheduleRule, Severity, SlowEdge, Solve, SupplyExcursion,
+    TemperatureExcursion, ValueRule, VoltageExcursion, WaveformRule, WorldRule,
 };
 use orbe_engine::name::{Name, NameError, Ref};
 use orbe_engine::netlist::{Average, Basis};
@@ -220,6 +220,16 @@ fn samples() -> Vec<Diagnostic> {
             first: Time::from_ps(8_500),
             over_ps: Some(2_000),
         }),
+        Diagnostic::RatingSupplyReversed(ReversedExcursion {
+            pin: Ref::Pin(name("u1"), name("VCC")),
+            floor: -0.3,
+            voltage: -4.76,
+            peak_at: Time::from_ps(8_900),
+            first: Time::from_ps(8_700),
+            over_ps: Some(2_000),
+            rated: true,
+            blocked: false,
+        }),
         Diagnostic::RegulatorCurrentLimit(CurrentLimitExcursion {
             pin: Ref::Pin(name("u1"), name("out")),
             limit: 0.03,
@@ -432,7 +442,8 @@ fn other_samples() -> Vec<Diagnostic> {
             from: Time::from_ps(4_000),
             to: Time::from_ps(6_000),
         },
-        Diagnostic::RatingVoltage(VoltageExcursion {
+        Diagnostic::RatingVoltage(Box::new(VoltageExcursion {
+            over: None,
             pin: Ref::Pin(name("u1"), name("PC0")),
             low: Some(-0.5),
             high: Some(5.5),
@@ -441,7 +452,7 @@ fn other_samples() -> Vec<Diagnostic> {
             first: Time::ZERO,
             over_ps: None,
             operating: false,
-        }),
+        })),
         Diagnostic::RatingTemperature(TemperatureExcursion {
             part: u1(),
             low: -40.0,
@@ -706,6 +717,8 @@ fn refs_and_time_follow_the_variant() {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(7_500)));
         } else if code == "rating.supply_low" {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(8_500)));
+        } else if code == "rating.supply_reversed" {
+            assert_eq!(diagnostic.at(), Some(Time::from_ps(8_700)));
         } else if code == "regulator.current_limit" {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(8_000)));
         } else if code == "mosfet.body_diode" {

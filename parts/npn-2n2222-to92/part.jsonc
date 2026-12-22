@@ -1,7 +1,7 @@
 {
   "format": 14,
   "part": "npn-2n2222-to92",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "title": "NPN transistor, 2N2222A (TO-92)",
   "summary": "General-purpose NPN transistor for switching up to 600 mA, in plastic TO-92, with its leads formed to 2.54 mm (0.1 inch) for a breadboard.",
   "tags": ["transistor", "bjt", "npn", "switch", "amplifier", "through-hole"],
@@ -24,6 +24,9 @@
     "base_emitter_capacitance": { "value": 2.5e-11, "unit": "F", "source": { "datasheet": { "doc": "onsemi P2N2222A/D, Rev. 7", "at": "SMALL-SIGNAL CHARACTERISTICS, Cibo at VEB = 0.5 V, IC = 0, f = 1.0 MHz", "basis": "max" } } },
     "base_collector_capacitance": { "value": 8e-12, "unit": "F", "source": { "datasheet": { "doc": "onsemi P2N2222A/D, Rev. 7", "at": "SMALL-SIGNAL CHARACTERISTICS, Cobo at VCB = 10 V, IE = 0, f = 1.0 MHz", "basis": "max" } } },
     "ratings": {
+      "collector_emitter_voltage": { "value": 40, "unit": "V", "source": { "datasheet": { "doc": "onsemi P2N2222A/D, Rev. 7", "at": "MAXIMUM RATINGS, VCEO, 40 V", "basis": "absolute_max" } } },
+      "collector_base_voltage": { "value": 75, "unit": "V", "source": { "datasheet": { "doc": "onsemi P2N2222A/D, Rev. 7", "at": "MAXIMUM RATINGS, VCBO, 75 V", "basis": "absolute_max" } } },
+      "emitter_base_voltage": { "value": 6, "unit": "V", "source": { "datasheet": { "doc": "onsemi P2N2222A/D, Rev. 7", "at": "MAXIMUM RATINGS, VEBO, 6.0 V", "basis": "absolute_max" } } },
       "current": { "value": 0.6, "unit": "A", "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "onsemi P2N2222A/D, Rev. 7", "at": "MAXIMUM RATINGS, IC continuous, 600 mA", "basis": "absolute_max" } } },
       "power": { "value": 0.625, "unit": "W", "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "onsemi P2N2222A/D, Rev. 7", "at": "MAXIMUM RATINGS, PD at TA = 25 C, 625 mW", "basis": "absolute_max" } } },
     },
@@ -31,7 +34,7 @@
   "not_simulated": [
     { "what": "low-current beta", "why": "A real 2N2222's gain falls below about 1 mA, and the simulated one keeps its gain, so it needs less base current there." },
     { "what": "switching times", "why": "A real saturated transistor takes time to turn off, and the simulated one has no storage time." },
-    { "what": "breakdown", "why": "A real 2N2222 breaks down past 40 V collector-emitter or 6 V emitter-base, and the simulation does not check those limits." },
+    { "what": "breakdown", "why": "A real 2N2222 breaks down past its limits and holds the voltage there. The simulated one lets it rise, so a coil's kick reads higher." },
     { "what": "temperature", "why": "A real 2N2222 changes with temperature, and the simulated one keeps its 25 C fit." },
   ],
 }

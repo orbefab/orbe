@@ -10,6 +10,7 @@ mod inrush;
 mod junction;
 mod led_forward;
 mod pack;
+mod pin_limits;
 mod potentiometer;
 mod power;
 mod rating_times;

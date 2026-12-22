@@ -4,8 +4,9 @@ use crate::netlist::NetId;
 use crate::netlist::Rating;
 use crate::netlist::Value;
 use crate::netlist::json::PinMap;
-use crate::netlist::json::WireJunctionRatings;
+use crate::netlist::json::WireRating;
 use crate::netlist::json::WireValue;
+use crate::netlist::json::resolve_limit;
 use crate::netlist::json::resolve_pins;
 use crate::netlist::json::resolve_rating;
 use crate::netlist::json::resolve_value;
@@ -16,7 +17,7 @@ use orbe_model::Time;
 
 use crate::element::{Observed, OwnedCapacitor, OwnedInductor, StoreEnd, Update};
 use crate::mna::{GMIN, Node, Probe, Stamp, Unknowns};
-use crate::name::Quantity;
+use crate::name::{Quantity, Ref};
 use crate::netlist::json::ParseCtx;
 use crate::netlist::{Conduction, Kind};
 use crate::newton::Side;
@@ -1304,12 +1305,22 @@ pub struct Bjt {
     pub max_current: Option<Rating>,
     /// Watt, greater than 0. `None` is an explicit `"power": null`.
     pub max_power: Option<Rating>,
+    /// The most voltage each pair of pins holds, by [`Bjt::PAIRS`].
+    pub pair_limits: [Option<Value>; 3],
     /// The junction laws and gains, made from the fields above.
     params: Params,
 }
 
 impl Bjt {
     pub const PINS: [&'static str; 3] = ["collector", "base", "emitter"];
+    /// Each pair of pins as the indexes in [`Self::PINS`] of the pin a sheet names first and of
+    /// the pin it is over, with its key under `ratings`. Each limit is the magnitude of the
+    /// voltage the junctions block: the first pin positive in an `npn`, negative in a `pnp`.
+    pub const PAIRS: [(usize, usize, &'static str); 3] = [
+        (0, 2, "ratings.collector_emitter_voltage"),
+        (0, 1, "ratings.collector_base_voltage"),
+        (2, 1, "ratings.emitter_base_voltage"),
+    ];
 }
 
 /// A [`Bjt`] as an `npn`.
@@ -1360,10 +1371,21 @@ pub struct Mosfet {
     pub max_current: Option<Rating>,
     /// Watt, greater than 0. `None` is an explicit `"power": null`.
     pub max_power: Option<Rating>,
+    /// The most voltage each pair of pins holds, by [`Mosfet::PAIRS`].
+    pub pair_limits: [Option<Value>; 3],
 }
 
 impl Mosfet {
     pub const PINS: [&'static str; 3] = ["drain", "gate", "source"];
+    /// Each pair of pins as the indexes in [`Self::PINS`] of the pin a sheet names first and of
+    /// the pin it is over, with its key under `ratings`. A drain's limit is the magnitude of the
+    /// voltage the channel blocks: the drain positive in an `nmos`, negative in a `pmos`. The
+    /// gate's over the source holds either way.
+    pub const PAIRS: [(usize, usize, &'static str); 3] = [
+        (0, 2, "ratings.drain_source_voltage"),
+        (1, 2, "ratings.gate_source_voltage"),
+        (0, 1, "ratings.drain_gate_voltage"),
+    ];
 }
 
 /// A [`Mosfet`] as an `nmos`.
@@ -1409,7 +1431,24 @@ pub(crate) struct WireBjt {
     /// Absent on a BJT written before it had one.
     #[serde(default)]
     forward_knee_current: Option<WireValue>,
-    ratings: WireJunctionRatings,
+    ratings: WireBjtRatings,
+}
+
+/// The current and the power are required, as a number or `null`. A pair of pins with no key
+/// has no limit, as one of `null` has none.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireBjtRatings {
+    #[serde(deserialize_with = "Option::deserialize")]
+    current: Option<WireRating>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    power: Option<WireRating>,
+    #[serde(default)]
+    collector_emitter_voltage: Option<WireValue>,
+    #[serde(default)]
+    collector_base_voltage: Option<WireValue>,
+    #[serde(default)]
+    emitter_base_voltage: Option<WireValue>,
 }
 
 #[derive(Deserialize)]
@@ -1426,7 +1465,37 @@ pub(crate) struct WireMosfet {
     /// Absent on a MOSFET written before it had one.
     #[serde(default)]
     body_diode_forward_voltage: Option<WireValue>,
-    ratings: WireJunctionRatings,
+    ratings: WireMosfetRatings,
+}
+
+/// As [`WireBjtRatings`].
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireMosfetRatings {
+    #[serde(deserialize_with = "Option::deserialize")]
+    current: Option<WireRating>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    power: Option<WireRating>,
+    #[serde(default)]
+    drain_source_voltage: Option<WireValue>,
+    #[serde(default)]
+    gate_source_voltage: Option<WireValue>,
+    #[serde(default)]
+    drain_gate_voltage: Option<WireValue>,
+}
+
+/// The limit of each pair of pins in `pairs`, whose keys are in the order of `values`.
+fn resolve_pairs(
+    part: &Ref,
+    pairs: [(usize, usize, &'static str); 3],
+    values: [Option<WireValue>; 3],
+    out: &mut Vec<Diagnostic>,
+) -> Option<[Option<Value>; 3]> {
+    let [first, second, third] = values;
+    let mut limit = |k: usize, value| resolve_limit(part, pairs[k].2, "V", value, out);
+    let limits = [limit(0, first), limit(1, second), limit(2, third)];
+    let [first, second, third] = limits;
+    Some([first?, second?, third?])
 }
 
 fn resolve_bjt(ctx: ParseCtx<'_>, wire: WireBjt) -> Option<Bjt> {
@@ -1466,6 +1535,16 @@ fn resolve_bjt(ctx: ParseCtx<'_>, wire: WireBjt) -> Option<Bjt> {
     let ratings = wire.ratings;
     let max_current = resolve_rating(part_ref, "ratings.current", "A", ratings.current, out);
     let max_power = resolve_rating(part_ref, "ratings.power", "W", ratings.power, out);
+    let pair_limits = resolve_pairs(
+        part_ref,
+        Bjt::PAIRS,
+        [
+            ratings.collector_emitter_voltage,
+            ratings.collector_base_voltage,
+            ratings.emitter_base_voltage,
+        ],
+        out,
+    );
     let mut faults = Vec::new();
     if let Some(is) = &is {
         for (field, n) in [("forward_emission", &nf), ("reverse_emission", &nr)] {
@@ -1511,6 +1590,7 @@ fn resolve_bjt(ctx: ParseCtx<'_>, wire: WireBjt) -> Option<Bjt> {
         forward_knee_current: ikf,
         max_current: max_current?,
         max_power: max_power?,
+        pair_limits: pair_limits?,
         params,
     })
 }
@@ -1590,6 +1670,16 @@ pub(crate) fn resolve_mosfet(ctx: ParseCtx<'_>, wire: WireMosfet) -> Option<Mosf
     let ratings = wire.ratings;
     let max_current = resolve_rating(part_ref, "ratings.current", "A", ratings.current, out);
     let max_power = resolve_rating(part_ref, "ratings.power", "W", ratings.power, out);
+    let pair_limits = resolve_pairs(
+        part_ref,
+        Mosfet::PAIRS,
+        [
+            ratings.drain_source_voltage,
+            ratings.gate_source_voltage,
+            ratings.drain_gate_voltage,
+        ],
+        out,
+    );
     Some(Mosfet {
         pins: pins?,
         transconductance_parameter: kp?,
@@ -1601,6 +1691,7 @@ pub(crate) fn resolve_mosfet(ctx: ParseCtx<'_>, wire: WireMosfet) -> Option<Mosf
         body_diode_forward_voltage: body_diode_forward_voltage?,
         max_current: max_current?,
         max_power: max_power?,
+        pair_limits: pair_limits?,
     })
 }
 

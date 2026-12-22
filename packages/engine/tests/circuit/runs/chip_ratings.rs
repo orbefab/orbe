@@ -91,7 +91,7 @@ fn windows(found: &[Diagnostic]) -> Vec<&VoltageExcursion> {
     found
         .iter()
         .filter_map(|d| match d {
-            Diagnostic::RatingVoltage(excursion) => Some(excursion),
+            Diagnostic::RatingVoltage(excursion) => Some(excursion.as_ref()),
             _ => None,
         })
         .collect()

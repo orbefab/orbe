@@ -104,6 +104,8 @@ pub struct Near {
     pub limit: Limit,
     /// The pin or quantity the reading is of, as the warning past the limit names it.
     pub subject: Ref,
+    /// The pin the reading is over, for a limit between two pins of a part.
+    pub over: Option<Ref>,
     /// The reading, in the limit's unit.
     pub reading: f64,
     /// The limit's value there, in its unit.
@@ -149,8 +151,12 @@ impl Near {
             Limit::LogicLow => "under its guaranteed low of",
             Limit::Edge | Limit::I2cRise => "under its limit of",
         };
+        let over = self
+            .over
+            .as_ref()
+            .map_or_else(String::new, |over| format!(" over {}", namer(over)));
         format!(
-            "{} held {reading} {unit}, within {}% of the limit, {side} {value} {unit}",
+            "{} held {reading} {unit}{over}, within {}% of the limit, {side} {value} {unit}",
             namer(&self.subject),
             significant(self.share * 100.0),
         )
@@ -158,7 +164,7 @@ impl Near {
 
     /// The JSON a run folder and a session carry, with `ref` named by `namer` and full numbers.
     pub fn json_in(&self, namer: &dyn Fn(&Ref) -> String) -> serde_json::Value {
-        serde_json::json!({
+        let mut json = serde_json::json!({
             "code": self.limit.code(),
             "limit": self.limit,
             "ref": namer(&self.subject),
@@ -167,16 +173,25 @@ impl Near {
             "unit": self.limit.unit(),
             "share": self.share,
             "t_ps": self.at.as_ps(),
-        })
+        });
+        if let Some(over) = &self.over {
+            json["over"] = namer(over).into();
+        }
+        json
     }
 }
 
-/// `{ "code", "limit", "ref", "reading", "value", "unit", "share", "t_ps" }`, by engine names.
+/// `{ "code", "limit", "ref", "reading", "value", "unit", "share", "t_ps" }`, by engine names,
+/// with `over` when the reading is over another pin of the part.
 impl Serialize for Near {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.json_in(&|r| r.to_string()).serialize(serializer)
     }
 }
+
+/// The pin or quantity a limit bounds, and the pin the reading is over when that is not the
+/// part's own ground.
+pub(crate) type Reading<'a> = (&'a Ref, Option<&'a Ref>);
 
 /// The closest a reading came to one limit in its held spans so far.
 #[derive(Clone, Debug, Default)]
@@ -244,11 +259,12 @@ impl Approach {
     }
 
     /// The near mark, when the closest held reading is within [`NEAR_SHARE`].
-    pub(crate) fn near(&self, limit: Limit, subject: &Ref) -> Option<Near> {
+    pub(crate) fn near(&self, limit: Limit, (subject, over): Reading) -> Option<Near> {
         let best = self.best?;
         (best.share <= NEAR_SHARE).then(|| Near {
             limit,
             subject: subject.clone(),
+            over: over.cloned(),
             reading: best.reading,
             value: best.value,
             share: best.share,
@@ -263,7 +279,7 @@ impl Approach {
 /// middle, and the ceiling's only for one over it, each by more than [`MIDDLE_SHARE`] of the
 /// middle. A DevKitC's 3.3 V module supply between its 3.0 V minimum and 3.6 V maximum is
 /// near neither.
-pub(crate) fn split(limits: &[(Limit, &Ref, &Approach)]) -> Vec<Near> {
+pub(crate) fn split(limits: &[(Limit, Reading, &Approach)]) -> Vec<Near> {
     limits
         .iter()
         .filter_map(|&(limit, subject, approach)| {
@@ -325,6 +341,7 @@ mod tests {
         let near = |limit, reading, value| Near {
             limit,
             subject: Ref::Net(crate::name::Name::new("vcc").unwrap()),
+            over: None,
             reading,
             value,
             share: 0.0000692,
@@ -360,7 +377,7 @@ mod tests {
         }
         let near = a.near(
             Limit::SupplyMin,
-            &Ref::Net(crate::name::Name::new("vcc").unwrap()),
+            (&Ref::Net(crate::name::Name::new("vcc").unwrap()), None),
         );
         let near = near.expect("near");
         assert!((near.share - 0.25 / 4.5).abs() < 1e-12);
@@ -377,7 +394,7 @@ mod tests {
         assert!(
             a.near(
                 Limit::SupplyMin,
-                &Ref::Net(crate::name::Name::new("vcc").unwrap())
+                (&Ref::Net(crate::name::Name::new("vcc").unwrap()), None)
             )
             .is_none()
         );
@@ -397,9 +414,9 @@ mod tests {
         let (min, max) = (held(reading, 3.0, 3.0), held(reading, 3.6, 3.6));
         let alone = held(reading, 3.6, 3.6);
         let found = split(&[
-            (Limit::SupplyMin, &pin, &min),
-            (Limit::VoltageHigh, &pin, &max),
-            (Limit::VoltageHigh, &other, &alone),
+            (Limit::SupplyMin, (&pin, None), &min),
+            (Limit::VoltageHigh, (&pin, None), &max),
+            (Limit::VoltageHigh, (&other, None), &alone),
         ]);
         found
             .iter()
@@ -426,12 +443,12 @@ mod tests {
         let pin = Ref::Net(crate::name::Name::new("vcc").unwrap());
         let (min, max) = (held(4.9, 4.5, 4.5), held(4.9, 5.5, 5.5));
         let found = split(&[
-            (Limit::SupplyMin, &pin, &min),
-            (Limit::OperatingHigh, &pin, &max),
+            (Limit::SupplyMin, (&pin, None), &min),
+            (Limit::OperatingHigh, (&pin, None), &max),
         ]);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].limit, Limit::SupplyMin);
-        let other = split(&[(Limit::SupplyMin, &pin, &held(4.9, 4.5, 4.5))]);
+        let other = split(&[(Limit::SupplyMin, (&pin, None), &held(4.9, 4.5, 4.5))]);
         assert_eq!(found, other);
     }
 
@@ -444,7 +461,7 @@ mod tests {
         assert!(
             a.near(
                 Limit::SupplyMin,
-                &Ref::Net(crate::name::Name::new("vcc").unwrap())
+                (&Ref::Net(crate::name::Name::new("vcc").unwrap()), None)
             )
             .is_none()
         );

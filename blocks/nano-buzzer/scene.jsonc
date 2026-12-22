@@ -1,7 +1,8 @@
 // A passive buzzer on D8 of a Nano plays two notes, built on a half-size breadboard.
 // The Nano straddles the center channel over columns 1 to 15. D8 is column 5 on the f to j side.
-// 5V is a12 and GND is a14. The coil wants 3 V to 5 V peak. A 2N2222 switches it from the 5 V
-// rail through 10 ohm, so the coil sees about 3.5 V and D8 only drives the base.
+// 5V is a12 and GND is column 12 on the f to j side. The coil wants 3 V to 5 V peak. A 2N2222 switches it from the 5 V
+// rail through 10 ohm, so the coil sees about 3.5 V and D8 only drives the base. A 1N4007 across
+// the coil carries its current when the transistor turns off, as the buzzer's sheet draws it.
 {
   "format": 4,
   "parts": {
@@ -12,21 +13,25 @@
     "rb": { "type": "resistor-axial", "resistance": "1k" },
     "q1": { "type": "npn-2n2222-to92" },
     "bz1": { "type": "buzzer-12mm" },
+    "d1": { "type": "diode-1n4007" },
   },
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } },
     "usb": { "mate": "nano.usb" },
     "rs": { "on": { "a": "bb.f18" } }, // b in f22, the buzzer's + strip
-    "bz1": { "on": { "+": "bb.i22" } }, // - about three columns along, in column 25
-    "q1": { "on": { "collector": "bb.f25" } }, // base in f26, emitter in f27
+    "bz1": { "on": { "+": "bb.j22" } }, // - about three columns along, in column 25
+    "d1": { "on": { "anode": "bb.g26" }, "rotate": [0, 0, 180] }, // cathode in g22, the buzzer's + strip
+    "q1": { "on": { "collector": "bb.h26" } }, // base in h27, emitter in h28
     "rb": { "on": { "a": "bb.d22" } }, // b in d26, across the channel from the base
   },
   "nets": { "GND": "nano.GND" },
   "wires": [
     ["bb.a12", "bb.j18", { "color": "#d12b2b" }], // 5V to rs.a
     ["bb.j5", "bb.a22"], // D8 to rb.a's strip
-    ["bb.a26", "bb.j26"], // rb.b's strip to q1.base
-    ["bb.j27", "bb.a14", { "color": "#161616" }], // q1.emitter to GND
+    ["bb.f25", "bb.f26"], // the buzzer's - to the collector's strip
+    ["bb.a26", "bb.j27"], // rb.b's strip to q1.base
+    ["bb.j12", "bb.X13", { "color": "#161616" }], // GND to the - rail
+    ["bb.j28", "bb.X28", { "color": "#161616" }], // q1.emitter to the - rail
   ],
 }

@@ -13,8 +13,8 @@ use orbe_model::Time;
 
 use super::catalog::WirePart;
 use super::{
-    Analysis, Average, Basis, Event, IntValue, MIN_GAP_PS, NetId, Netlist, Part, Rating, Transient,
-    Value,
+    Analysis, Average, Basis, Event, IntValue, MIN_GAP_PS, Module, NetId, Netlist, Part, Rating,
+    Transient, Value,
 };
 use crate::blob::{Blobs, Sha256};
 use crate::diagnostic::{AnalysisRule, Diagnostic, ScheduleRule, ValueRule};
@@ -65,6 +65,17 @@ struct WireNetlist {
     /// Optional: farads of each chip pin of a part, by part name, for the edge check only.
     #[serde(default)]
     pin_capacitance: BTreeMap<String, f64>,
+    /// Optional: the supply and ground pins of each scene part whose engine parts have none.
+    #[serde(default)]
+    modules: BTreeMap<String, WireModule>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireModule {
+    supplies: Vec<BTreeMap<String, String>>,
+    #[serde(default)]
+    ground: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -378,6 +389,8 @@ fn resolve(wire: WireNetlist, blobs: &Blobs) -> Result<Netlist, Vec<Diagnostic>>
         pin_capacitance.insert(name, farads);
     }
 
+    let modules = resolve_modules(wire.modules, &net_ids, &mut out);
+
     if !out.is_empty() {
         return Err(out);
     }
@@ -391,6 +404,7 @@ fn resolve(wire: WireNetlist, blobs: &Blobs) -> Result<Netlist, Vec<Diagnostic>>
         open,
         wiring,
         pin_capacitance,
+        modules,
         parts,
         world,
         link: wire
@@ -400,6 +414,73 @@ fn resolve(wire: WireNetlist, blobs: &Blobs) -> Result<Netlist, Vec<Diagnostic>>
             .unwrap_or_default(),
         network: wire.network.map(|network| network.0),
     })
+}
+
+fn resolve_modules(
+    wire: BTreeMap<String, WireModule>,
+    nets: &BTreeMap<String, NetId>,
+    out: &mut Vec<Diagnostic>,
+) -> BTreeMap<Name, Module> {
+    let mut named = |path: String, name: String| match Name::new(&name) {
+        Ok(name) => Some(name),
+        Err(problem) => {
+            out.push(Diagnostic::NetlistName {
+                path,
+                name,
+                problem,
+            });
+            None
+        }
+    };
+    let mut named_modules = Vec::new();
+    for (name, module) in wire {
+        let path = format!("modules.{name}");
+        let Some(name) = named("modules".into(), name) else {
+            continue;
+        };
+        let supplies: Vec<Vec<(Name, String)>> = module
+            .supplies
+            .into_iter()
+            .map(|group| {
+                group
+                    .into_iter()
+                    .filter_map(|(pin, net)| Some((named(path.clone(), pin)?, net)))
+                    .collect()
+            })
+            .collect();
+        named_modules.push((name, supplies, module.ground));
+    }
+    let mut modules = BTreeMap::new();
+    for (name, supplies, ground) in named_modules {
+        let mut net_of = |pin: Option<&Name>, net: String| {
+            let found = nets.get(&net).copied();
+            if found.is_none() {
+                let pin = pin.map_or_else(
+                    || Ref::Part(name.clone()),
+                    |pin| Ref::Pin(name.clone(), pin.clone()),
+                );
+                out.push(Diagnostic::NetlistUnknownNet { pin, net });
+            }
+            found
+        };
+        let module = Module {
+            supplies: supplies
+                .into_iter()
+                .map(|group| {
+                    group
+                        .into_iter()
+                        .filter_map(|(pin, net)| {
+                            let net = net_of(Some(&pin), net)?;
+                            Some((pin, net))
+                        })
+                        .collect()
+                })
+                .collect(),
+            ground: ground.and_then(|net| net_of(None, net)),
+        };
+        modules.insert(name, module);
+    }
+    modules
 }
 
 fn resolve_analysis(wire: &WireAnalysis, out: &mut Vec<Diagnostic>) -> Option<Analysis> {

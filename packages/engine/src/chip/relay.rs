@@ -11,6 +11,7 @@ use crate::netlist::json::AMPERE;
 use crate::netlist::json::PinMap;
 use crate::netlist::json::WireRating;
 use crate::netlist::json::WireValue;
+use crate::netlist::json::resolve_limit;
 use crate::netlist::json::resolve_pins;
 use crate::netlist::json::resolve_rating;
 use crate::netlist::json::resolve_value;
@@ -96,6 +97,21 @@ pub(crate) fn react(levels: &[bool]) -> State {
     State { contact }
 }
 
+/// Ampere from `com` into `no` and into `nc`, whose contact sits `volts` under `com`, as
+/// [`stamp`] stamps each. The open one passes only its leakage.
+pub(crate) fn contact_current(relay: &Relay, state: State, pin: usize, volts: f64) -> f64 {
+    let closed = match state.contact {
+        Contact::Closed => Relay::NO,
+        Contact::Open => Relay::NC,
+    };
+    let resistance = if pin == closed {
+        &relay.on_resistance
+    } else {
+        &relay.off_resistance
+    };
+    volts / resistance.si.get()
+}
+
 pub(crate) fn levels(state: State) -> [Level; 1] {
     [Level::from_bool(state.contact == Contact::Closed)]
 }
@@ -125,6 +141,11 @@ pub struct Relay {
     pub max_current: Option<Rating>,
     /// Watt on the coil. `None` when the part states no coil-power rating.
     pub max_power: Option<Rating>,
+    /// Ampere through the closed contact. `None` when the part states no contact current.
+    pub max_contact_current: Option<Rating>,
+    /// Volt either way between `com` and an open contact. `None` when the part states no contact
+    /// voltage.
+    pub max_contact_voltage: Option<Value>,
 }
 
 impl Relay {
@@ -158,6 +179,10 @@ struct WireRelayRatings {
     current: Option<WireRating>,
     #[serde(default)]
     power: Option<WireRating>,
+    #[serde(default)]
+    contact_current: Option<WireRating>,
+    #[serde(default)]
+    contact_voltage: Option<WireValue>,
 }
 
 pub(crate) fn resolve_relay(ctx: ParseCtx<'_>, wire: WireRelay) -> Option<Relay> {
@@ -185,6 +210,20 @@ pub(crate) fn resolve_relay(ctx: ParseCtx<'_>, wire: WireRelay) -> Option<Relay>
         out,
     );
     let max_power = resolve_rating(part_ref, "ratings.power", "W", wire.ratings.power, out);
+    let max_contact_current = resolve_rating(
+        part_ref,
+        "ratings.contact_current",
+        AMPERE,
+        wire.ratings.contact_current,
+        out,
+    );
+    let max_contact_voltage = resolve_limit(
+        part_ref,
+        "ratings.contact_voltage",
+        "V",
+        wire.ratings.contact_voltage,
+        out,
+    );
     if let (Some(pull), Some(drop)) = (&pull_in_current, &drop_out_current)
         && drop.si.get() >= pull.si.get()
     {
@@ -206,6 +245,8 @@ pub(crate) fn resolve_relay(ctx: ParseCtx<'_>, wire: WireRelay) -> Option<Relay>
         off_resistance: off_resistance?,
         max_current: max_current?,
         max_power: max_power?,
+        max_contact_current: max_contact_current?,
+        max_contact_voltage: max_contact_voltage?,
     })
 }
 

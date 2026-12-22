@@ -1,7 +1,7 @@
 {
   "format": 14,
   "part": "pmos-fdn340p-sot23",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "title": "FDN340P P-channel MOSFET, SOT-23",
   "license": "MIT OR Apache-2.0",
   "summary": "onsemi FDN340P P-channel MOSFET in SOT-23. Lead 1 is the gate, lead 2 the source and lead 3 the drain. The dot marks lead 1.",
@@ -91,6 +91,10 @@
       },
     },
     "ratings": {
+      "drain_source_voltage": { "value": 20, "unit": "V", "source": { "datasheet": { "doc": "onsemi FDN340P/D, Rev. 9, May 2025", "at": "Absolute Maximum Ratings, VDSS, -20 V. The kind stores the magnitude.", "basis": "absolute_max" } } },
+      "gate_source_voltage": { "value": 8, "unit": "V", "source": { "datasheet": { "doc": "onsemi FDN340P/D, Rev. 9, May 2025", "at": "Absolute Maximum Ratings, VGSS, 8 V either way", "basis": "absolute_max" } } },
+      // The sheet gives no drain-gate limit.
+      "drain_gate_voltage": null,
       "current": {
         "value": 2.0,
         "unit": "A",
@@ -123,7 +127,7 @@
     { "what": "drain and source resistance", "why": "A real FDN340P's on-resistance is about 82 mohm, and the simulated one is higher, about 0.14 ohm, at a 2.5 V gate." },
     { "what": "subthreshold conduction", "why": "A real FDN340P leaks a little current just below its threshold, and the simulated one passes almost nothing below 0.8 V of gate drive." },
     { "what": "voltage-dependent capacitances", "why": "A real FDN340P's capacitances change with voltage, and the simulated ones are fixed, so gate charge is approximate." },
-    { "what": "breakdown", "why": "A real FDN340P breaks down past 20 V drain or 8 V gate, and the simulation does not check those limits." },
+    { "what": "breakdown", "why": "A real FDN340P breaks down past its limits and holds the voltage there. The simulated one lets it rise, so a coil's kick reads higher." },
     { "what": "temperature", "why": "A real FDN340P changes with temperature, and the simulated one keeps its 25 C fit." },
   ],
 }
