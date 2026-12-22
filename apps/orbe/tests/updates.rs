@@ -556,6 +556,36 @@ fn part_copy_makes_a_part_of_the_projects_own() {
         stdout.starts_with("scene.jsonc: ok, 3 scene parts"),
         "{stdout}"
     );
+    // On a breadboard, the copy's legs go into its holes as the catalog part's do, by the
+    // anchors file the copy renamed.
+    registry.ok(dir.path(), &["add", "breadboard-400"]);
+    fs::write(
+        dir.path().join("scene.jsonc"),
+        r#"{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "bat": { "type": "battery-aa-4x" },
+    "r1": { "type": "resistor-axial", "resistance": "390" },
+    "d1": { "type": "./my-led" }
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "bat": { "at": [0, -60, 0] },
+    "r1": { "on": { "a": "bb.d25" } },
+    "d1": { "on": { "anode": "bb.c29" } }
+  },
+  "wires": [["bat.pos", "bb.a25"], ["bb.a30", "bat.neg"]],
+  "ground": "bat.neg"
+}
+"#,
+    )
+    .unwrap();
+    let stdout = registry.ok(dir.path(), &["check"]);
+    assert!(
+        stdout.starts_with("scene.jsonc: ok, 4 scene parts"),
+        "{stdout}"
+    );
     let stdout = registry.ok(dir.path(), &["part", "./my-led"]);
     assert!(
         stdout.starts_with(

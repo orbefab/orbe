@@ -119,15 +119,18 @@ impl Taker {
     }
 }
 
-/// Each level a taker would not read, or its rating would not take, with the taker's net.
-pub(crate) type LevelWarnings = Vec<(NetId, LinkLevel, Diagnostic)>;
+/// A taker's input and the level it warns at: its net, the level, then its part and pin.
+pub(crate) type TakerLevel = (NetId, LinkLevel, PartId, usize);
+
+/// Each level a taker would not read, or its rating would not take, with the input it reaches.
+pub(crate) type LevelWarnings = Vec<(TakerLevel, Diagnostic)>;
 
 /// What [`Routing::check`] found on a record's lines.
 #[derive(Default)]
 pub(crate) struct Checked {
     /// The pin on a line that would miss the record, which ends the run.
     pub(crate) fault: Option<Diagnostic>,
-    /// Each level a taker would not read, or its rating would not take, with the taker's net.
+    /// Each level a taker would not read, or its rating would not take, with the input it reaches.
     pub(crate) levels: LevelWarnings,
     /// The takers that would not read a level as sent, and the SPI targets framed by their
     /// own `CS` that it does not select. They do not take the record.
@@ -363,7 +366,8 @@ impl Routing {
                     limit: LinkLimit::Vil,
                     limit_volts: input.low_at(span),
                 }));
-                checked.levels.push((cs, LinkLevel::Low, diagnostic));
+                let input = (cs, LinkLevel::Low, part, target[0]);
+                checked.levels.push((input, diagnostic));
             }
         }
     }
@@ -742,7 +746,7 @@ impl Routing {
                             fall: input.low_at(span),
                             rise: input.high_at(span),
                         }));
-                        checked.levels.push((net, level, diagnostic));
+                        checked.levels.push(((net, level, part, pin), diagnostic));
                     }
                 }
                 for (level, volts, limit, limit_volts) in breaks.into_iter().flatten() {
@@ -761,7 +765,7 @@ impl Routing {
                         limit,
                         limit_volts,
                     }));
-                    checked.levels.push((net, level, diagnostic));
+                    checked.levels.push(((net, level, part, pin), diagnostic));
                 }
             }
         }

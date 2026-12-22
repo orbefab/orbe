@@ -1,7 +1,7 @@
 {
   "format": 1,
   "part": "tactile-switch-ntc013",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "title": "Tactile switch, NTC013, 4.2 x 3.2",
   "summary": "N&H Technology NTC013 SMT tact switch, 4.2 x 3.2 x 2.5 mm, with a 160 gf press.",
   "tags": ["switch", "button", "tactile", "smt"],
@@ -43,7 +43,11 @@
     },
     "initial": "open",
     "events": [],
-    "bounce": null
+    "bounce": null,
+    "ratings": {
+      "current": { "value": 0.05, "unit": "A", "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet rates a steady resistive load and gives no pulse rating, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "N&H Technology NTC013 series, drawing 20170417", "at": "Rating (max) DC16V 50mA", "basis": "max" } } },
+      "voltage": { "value": 16.0, "unit": "V", "source": { "datasheet": { "doc": "N&H Technology NTC013 series, drawing 20170417", "at": "Rating (max) DC16V 50mA", "basis": "max" } } }
+    }
   },
   "controls": { "press": { "input": "contact", "joint": "plunger" } },
   "joints": {
@@ -62,9 +66,5 @@
         }
       }
     }
-  },
-  "not_simulated": [{
-    "what": "contact rating",
-    "why": "The real switch's contact is rated for 16 V and 50 mA, and the simulation does not check that limit."
-  }]
+  }
 }

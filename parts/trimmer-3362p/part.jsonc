@@ -1,7 +1,7 @@
 {
   "format": 4,
   "part": "trimmer-3362p",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "title": "Trimmer potentiometer, 1/4 inch square (3362P)",
   "summary": "Single-turn cermet trimmer potentiometer with three pins in a triangle, set once with a screwdriver. Set its resistance, the value printed on top (103 is 10k).",
   "tags": ["potentiometer", "trimmer", "trimpot", "variable resistor", "voltage divider", "threshold", "analog", "through-hole"],
@@ -16,12 +16,15 @@
     "resistance": { "unit": "ohm", "required": true, "example": 10000, "min_exclusive": 0, "sets": "/resistance" },
     "position": { "unit": "1", "default": 0.5, "min_exclusive": 0, "max_exclusive": 1, "sets": "/position", "live": true },
   },
-  "model": { "kind": "potentiometer" },
+  "model": {
+    "kind": "potentiometer",
+    "ratings": { "voltage": { "value": 300.0, "unit": "V", "source": { "datasheet": { "doc": "Bourns 3362", "at": "REV. 03/25, Environmental Characteristics, Power Rating (300 volts max.)", "basis": "max" } } } },
+  },
   "joints": {
     "rotor": { "node": "rotor", "turn": [0, 0, -1], "range": { "value": 260, "unit": "deg" }, "by": "position" },
   },
   "not_simulated": [
-    { "what": "power rating", "why": "A real trimmer can burn out past 0.5 W, and the simulated one has no power limit, so it never warns." },
+    { "what": "power rating", "why": "A real trimmer can burn out past 0.5 W, and the simulation checks only its 300 V limit across the track." },
     { "what": "tolerance and end resistance", "why": "A real 3362P strays up to 10% from its value and keeps some resistance at its ends, and the simulated one is exact end to end." },
   ],
 }

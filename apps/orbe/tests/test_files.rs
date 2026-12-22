@@ -804,6 +804,12 @@ fn a_slow_test_step_hits_step_timeout_and_the_remaining_tests_still_run() {
         "{}",
         run.stdout
     );
+    // The verdict counts it as timed out, not failed, and does not read clean.
+    assert!(
+        run.stdout.contains("Build scene.jsonc: 1 timed out test\n"),
+        "{}",
+        run.stdout
+    );
 
     // Same timeout with explicit `--step-timeout` and `--json`.
     let json_run = orbe(dir.path(), &["test", "--step-timeout", "200ms", "--json"]);
@@ -826,6 +832,14 @@ fn a_slow_test_step_hits_step_timeout_and_the_remaining_tests_still_run() {
     assert!(msg.contains("of the 3s asked"), "{msg}");
     assert_eq!(tests[1]["file"], "tests/b_after.test");
     assert_eq!(tests[1]["ok"], true);
+    let verdict = &envelope["data"]["verdicts"][0];
+    assert_eq!(verdict["clean"], false, "{verdict}");
+    assert_eq!(verdict["failed"], 0, "{verdict}");
+    assert_eq!(verdict["timed_out"], 1, "{verdict}");
+    assert_eq!(
+        verdict["lines"][0], "Build scene.jsonc: 1 timed out test",
+        "{verdict}"
+    );
 }
 
 #[test]

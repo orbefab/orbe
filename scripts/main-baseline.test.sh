@@ -72,7 +72,7 @@ dir=$("$repo/scripts/main-baseline.sh" "$c1" 2>/dev/null)
 [[ -x $dir/orbe && -x $dir/orbe-run ]] || fail "no orbe or orbe-run in $dir"
 grep -q 'circuits/x/manifest.json' "$dir/run-hashes" || fail "no manifest in $dir/run-hashes"
 grep -qx "runner $c1" "$dir/run-hashes" || fail "the manifest was not made by the orbe-run of $c1"
-[[ $(cat "$dir/orbe-test/a") == "orbe test -v blocks/a" ]] || fail "no orbe test output for blocks/a"
+[[ $(cat "$dir/orbe-test/a") == "orbe test -v --step-timeout 600s blocks/a" ]] || fail "no orbe test output for blocks/a"
 [[ -f $dir/orbe-test/b ]] || fail "no orbe test output for blocks/b"
 [[ $(cat "$dir/netlists/a.json") == '{"scene": "blocks/a/scene.jsonc"}' ]] || fail "no netlist for blocks/a"
 [[ -f $dir/netlists/b.json && -f $dir/blobs/0000 ]] || fail "no netlist for blocks/b or no blobs"

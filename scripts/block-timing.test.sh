@@ -8,7 +8,7 @@
 # or a ruler that fails, cannot be downloaded or cannot be fetched stops it. A slower machine
 # passes and a slower engine fails. Speeds have four significant digits. --floors scales each
 # table to the slowest ruler, raises a floor to 0.9 of the highest table, and takes the card speed
-# from the slowest runner's table, which must time every Block with a floor. It times a stand-in
+# from the slowest runner's CPU, one of whose tables must time every Block with a floor. It times a stand-in
 # orbe whose steps sleep, in a small folder of two Blocks, and the same stand-in as the ruler.
 # The first case times until the timed parts add up to 1 s, as a real check does. The others
 # need only the quickest of 3 times, so TIMED_NS lowers that total to keep the test short.
@@ -214,15 +214,16 @@ grep -q "cannot fetch [0-9a-f]*, the commit of orbe $version whose Blocks the ru
 [[ ! -s $work/opened && ! -s $work/tested ]] || fail "a Block was timed after the ruler's commit failed"
 rm -rf "$repo/.scratch"
 
-# A machine half as fast as the floors' plays the ruler and the Block at half speed, and passes.
-# An engine half as fast plays the Block alone at half speed, and fails.
+# A slower machine, each step sleeping 0.01 s more in place of 0.005 s, plays the ruler and the
+# Block slower alike, and passes. A slower engine plays the Block alone that much slower, about
+# 0.6 of the ruler's pace with the 3 ms every step sleeps, and fails the 0.75 bar.
 scaled="# floors\nruler $version 20\na 20 20\nb 20 20\n"
 ruler='nano-button-led 0.005\ndevkitc-button-led 0.005\n'
 [[ $(timing "$scaled" "${ruler//0.005/0.01}a 0.01\nb 0.01\n" '') == 0 ]] ||
-  fail "a machine half as fast failed: $(cat "$work/log") $(cat "$work/table")"
-[[ $(timing "$scaled" "${ruler}a 0.005\nb 0.01 0.01\n" '') == 1 ]] || fail "an engine half as fast passed"
+  fail "a slower machine failed: $(cat "$work/log") $(cat "$work/table")"
+[[ $(timing "$scaled" "${ruler}a 0.005\nb 0.01 0.01\n" '') == 1 ]] || fail "a slower engine passed"
 [[ $(row a) == "1 passed ok" && $(row b) == "2 passed slow" ]] ||
-  fail "a Block at the ruler's pace and one at half read $(row a), $(row b)"
+  fail "a Block at the ruler's pace and a slower one read $(row a), $(row b)"
 
 [[ $(timing '# floors\na 0.1 0.1\nb 50 50\n'"ruler $version 100\n" 'a 0.11\n' '') == 0 ]] ||
   fail "a Block above a low floor failed: $(cat "$work/log")"
@@ -256,8 +257,15 @@ printf '# floors\nruler %s 5\na 1 1\nb 1 1\nc 1 1\n' "$version" >"$work/floors"
 code=0
 FLOORS=$work/floors "$repo/scripts/block-timing.sh" --floors "$work/t1" "$work/t2" >"$work/set" 2>"$work/log" || code=$?
 [[ $code == 1 && ! -s $work/set ]] || fail "--floors took a card speed from a faster runner: $code $(cat "$work/set")"
-grep -q "$work/t2, the table with the lowest ruler score, has no speed for c, which has a floor" "$work/log" ||
+grep -q "$work/t2, the table with the lowest ruler score, and every other table from its CPU have no speed for c, which has a floor" "$work/log" ||
   fail "--floors did not name the Block and the table: $(cat "$work/log")"
+# Another table from the slowest runner's CPU that timed c gives its card speed, the one with the
+# lowest ruler score among those that did.
+table slow 10.01 'a\t1\tpassed\t0.1\t0.1\t21\nb\t1\tpassed\t0.1\t4\t0.19\nc\t1\tpassed\t0.1\t1\t1.4\n' >"$work/t4"
+FLOORS=$work/floors "$repo/scripts/block-timing.sh" --floors "$work/t1" "$work/t2" "$work/t4" >"$work/set" 2>"$work/log" ||
+  fail "--floors stopped though another table from the slowest CPU timed c: $(cat "$work/log")"
+grep -qx 'c [0-9.]* 1.400' "$work/set" || fail "--floors took c's card speed from another CPU: $(cat "$work/set")"
+grep -qx 'a [0-9.]* 22.00' "$work/set" || fail "--floors took a's card speed from a table with a higher ruler: $(cat "$work/set")"
 grep -v '^# ruler' "$work/t1" >"$work/t3"
 code=0
 FLOORS=$work/floors "$repo/scripts/block-timing.sh" --floors "$work/t3" >"$work/set" 2>"$work/log" || code=$?

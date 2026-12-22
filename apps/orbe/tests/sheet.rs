@@ -486,7 +486,8 @@ fn a_part_with_values_takes_a_row_for_each_value() {
         rows,
         [
             (vec!["r_led"], 470.0),
-            (vec!["r_top", "r_bot"], 10000.0),
+            (vec!["r_top", "r_bot", "r_pd"], 10000.0),
+            (vec!["r_g"], 220.0),
             (vec!["r_load"], 25.0)
         ]
     );

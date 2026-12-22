@@ -847,7 +847,7 @@ fn refs_and_time_follow_the_variant() {
     let levels = serde_json::to_string(by_code(&found, "chip.link_levels")).unwrap();
     assert_eq!(
         levels,
-        r##"{"code":"chip.link_levels","severity":"warning","refs":["#u1.pin.GPIO38","#led.pin.DIN","#net.led_din"],"t_ps":7500,"message":"#u1.pin.GPIO38 sent a pulse record from RMT at 7500 ps, but #led.pin.DIN on #net.led_din sees its high at 1.25 V, at or under the 2.31 V it reads as high, so it ignores the data, as the part ignores a level it cannot read; warned once per net and level","data":{"kind":"pulses","level":"high","limit":"vih","limit_volts":2.31,"peripheral":"RMT","volts":1.25}}"##
+        r##"{"code":"chip.link_levels","severity":"warning","refs":["#u1.pin.GPIO38","#led.pin.DIN","#net.led_din"],"t_ps":7500,"message":"#u1.pin.GPIO38 sent a pulse record from RMT at 7500 ps, but #led.pin.DIN on #net.led_din sees its high at 1.25 V, at or under the 2.31 V it reads as high, so it ignores the data, as the part ignores a level it cannot read; warned once per input and level","data":{"kind":"pulses","level":"high","limit":"vih","limit_volts":2.31,"peripheral":"RMT","volts":1.25}}"##
     );
     let waveform = serde_json::to_string(by_code(&found, "netlist.waveform")).unwrap();
     assert!(

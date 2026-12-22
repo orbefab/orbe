@@ -40,9 +40,9 @@ A test is `tests/<name>.test`. Each line is a live command without `orbe`. `#` s
 
 A test that provokes a warning on purpose asks for it with `expect warning <code> @<pin>`. It covers that test only.
 
-A choice the maker made is accepted on the scene's part, as `"accept": [{ "warning": "rating.voltage", "pin": "VCC", "why": "<the maker's reason>", "up_to": "5.25V" }]`. `pin` is what the warning prints after the part's name, such as `D13` or `red.i`. It never covers a pin the scene wires to it. A reading past `up_to` is a problem again. An accepted warning prints marked `accepted` and passes `expect no diagnostics`.
+A choice the maker made is accepted on the scene's part, as `"accept": [{ "warning": "rating.voltage", "pin": "VCC", "why": "<the maker's reason>", "up_to": "5.25V" }]`. `pin` is what the warning prints after the part's name, such as `D13` or `red.i`. It never covers a pin the scene wires to it. A reading past `up_to` is a problem again. An accepted warning prints `accepted` and passes `expect no diagnostics`.
 
-`orbe test` ends with one verdict per scene. `clean` means no failed test, problem, scene accept, expected or margin warning, orbe limit or edited catalog part. A board's own accept, which its card shows, stays clean. An `exercise` line names the inputs no test drove and the parts no `expect` read. The last line names the orbe version and hashes of the scene, parts and firmware. `orbe sheet` opens with the last verdict. `orbe check` and `orbe close` print a one-line count.
+`orbe test` ends with one verdict per scene. `clean` means no failed or timed-out test, problem, scene accept, expected or margin warning, orbe limit or edited catalog part. A board's own accept, shown on its card, stays clean. An `exercise` line names inputs no test drove and parts no `expect` read. The last line names the orbe version and hashes of the catalog version, scene, parts and firmware. `orbe sheet` opens with the last verdict. `orbe check` and `orbe close` print a count.
 
 A reading held within 10% of a limit of a part you place, or a board part you feed, prints `near` in `step` and the verdict and stays clean. So does a passing `expect` within 10% of its threshold, unless another makes a range with it. `orbe sheet` lists each and each margin warning with its fix.
 

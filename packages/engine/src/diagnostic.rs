@@ -1360,12 +1360,12 @@ pub enum Diagnostic {
     /// with on `net`, through the resistors on the line, breaks that input's `limit`. An input
     /// that would not read the level as sent, past its VIH or VIL, does not take the record,
     /// as the part ignores data it cannot read. One past its rating still takes it while it is
-    /// powered. The run goes on. Once per net and level, at the first such record.
+    /// powered. The run goes on. Once per input and level, at the first such record.
     ///
     /// Refs are the sender's pin, the taker's pin, then `#net.<name>`, the taker's net. `t_ps` is
-    /// the end of the first record that breaks the limit. The run goes on. It warns once per net
-    /// and level: the first record whose high, or whose low, breaks a taker's limit on that net
-    /// warns, and later ones on that net and level do not.
+    /// the end of the first record that breaks the limit. The run goes on. It warns once per
+    /// input and level: the first record whose high, or whose low, breaks a taker's limit warns,
+    /// and later ones at that input and level do not. Two takers on one net each warn.
     ///
     /// A record that passes `chip.link_unsupported`, and every `Duty` record, is held to the levels
     /// it implies. The engine solves the record's line twice, once with the sender's pin driving
@@ -3325,14 +3325,17 @@ impl Diagnostic {
     }
 
     /// The refs an `accept` entry of its code must name one of to cover it: every chip of
-    /// `chip.unsettled`, or else its first ref of a kind its code can be about, as
-    /// [`Subject::of`] lists them. Empty for a code no entry may name, and for a network warning
-    /// with no station's chip.
+    /// `chip.unsettled`, the taker's pin of `chip.link_levels`, or else its first ref of a kind
+    /// its code can be about, as [`Subject::of`] lists them. Empty for a code no entry may name,
+    /// and for a network warning with no station's chip.
     pub fn subjects(&self) -> Vec<Ref> {
         let code = self.code();
         let mut refs = self.refs().into_iter().filter(|r| Subject::names(code, r));
         match self {
             Diagnostic::ChipUnsettled { .. } => refs.collect(),
+            // The level breaks the taker's input, so an entry on the sender's pin, which every
+            // taker on its line shares, covers none of them.
+            Diagnostic::ChipLinkLevels(levels) => vec![levels.other.clone()],
             _ => refs.next().into_iter().collect(),
         }
     }
@@ -4323,7 +4326,7 @@ impl Diagnostic {
                     format!(" on {net}")
                 };
                 format!(
-                    "{pin} sent {record} from {peripheral} at {}, but {other}{on} sees its {level} at {volts} V, {breaks}, {then}; warned once per net and level",
+                    "{pin} sent {record} from {peripheral} at {}, but {other}{on} sees its {level} at {volts} V, {breaks}, {then}; warned once per input and level",
                     time(at.as_ps())
                 )
             }

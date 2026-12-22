@@ -94,18 +94,33 @@ impl Runtime {
     /// spawns, and waits until the thread has worked [`STARTED`] since.
     pub fn spawn_started(&self, cwd: &Path, args: &[&str]) -> Child {
         let pid = self.daemon();
-        // The first look has nothing to compare with, so each later one spans a poll.
+        // The first look has nothing to compare with, so each later one spans a poll. A thread
+        // asleep with no processor time across a poll waits for its next command.
         let last = Cell::new((Duration::MAX, '?'));
-        wait_until("the session waits for a command", || {
-            let now = serving(pid);
-            let waits = now == (last.get().0, 'S');
-            last.set(now);
-            gone(pid) || waits
-        });
+        let waits = || {
+            serving(pid).is_none_or(|now| {
+                let waits = now == (last.get().0, 'S');
+                last.set(now);
+                waits
+            })
+        };
+        wait_until("the session waits for a command", waits);
         let before = last.get().0;
         let child = self.spawn(cwd, args);
-        wait_until("the session runs the command", || {
-            gone(pid) || serving(pid).0 >= before + STARTED
+        last.set((Duration::MAX, '?'));
+        wait_until("the session works 20 ms on the command", || {
+            let Some((worked, _)) = serving(pid) else {
+                return true;
+            };
+            if worked >= before + STARTED {
+                return true;
+            }
+            assert!(
+                worked == before || !waits(),
+                "the command ended after {:?} of processor time, before the session worked {STARTED:?} on it",
+                worked - before
+            );
+            false
         });
         child
     }
@@ -223,20 +238,25 @@ pub fn wait_scheduled(pid: u32) {
 const STARTED: Duration = Duration::from_millis(20);
 
 /// The processor time the first thread of `pid` has worked, and its state, `S` while it
-/// sleeps.
-fn serving(pid: u32) -> (Duration, char) {
+/// sleeps, or `None` once the process is gone. A live thread whose `schedstat` cannot be read,
+/// as on a kernel built without `CONFIG_SCHED_INFO`, stops the test, since its time would read 0.
+fn serving(pid: u32) -> Option<(Duration, char)> {
     let task = format!("/proc/{pid}/task/{pid}");
-    let schedstat = fs::read_to_string(format!("{task}/schedstat")).unwrap_or_default();
-    let ns = schedstat
-        .split_whitespace()
-        .next()
-        .and_then(|ns| ns.parse().ok());
-    let stat = fs::read_to_string(format!("{task}/stat")).unwrap_or_default();
+    let stat = fs::read_to_string(format!("{task}/stat")).ok()?;
     let state = stat
         .rsplit(") ")
         .next()
         .and_then(|rest| rest.chars().next());
-    (Duration::from_nanos(ns.unwrap_or(0)), state.unwrap_or('?'))
+    let ns = fs::read_to_string(format!("{task}/schedstat"))
+        .ok()
+        .and_then(|text| text.split_whitespace().next()?.parse().ok());
+    if gone(pid) {
+        return None;
+    }
+    let ns = ns.unwrap_or_else(|| {
+        panic!("cannot read the processor time in {task}/schedstat, which needs a kernel with CONFIG_SCHED_INFO")
+    });
+    Some((Duration::from_nanos(ns), state.unwrap_or('?')))
 }
 
 pub fn wait_until(what: &str, done: impl Fn() -> bool) {

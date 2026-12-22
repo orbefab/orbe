@@ -659,7 +659,8 @@ def decode_records(base, branch, report):
                 records = held_only(records, theirs)
                 if not records:
                     continue
-                found = decode_spi_records(part, pin, records, (side, own_logic), (other_side, logic), report)
+                sent = [row for row in rows if (row.get("part"), row.get("kind")) == (part, "spi")]
+                found = decode_spi_records(part, pin, records, sent, (side, own_logic), (other_side, logic), report)
                 if found is not None:
                     refs, windows = found
                     paired.update(id(row) for row in records)
@@ -771,7 +772,7 @@ def spi_mismatch(refs, records, logic):
     return None
 
 
-def decode_spi_records(part, pin, records, own, other, report):
+def decode_spi_records(part, pin, records, sent, own, other, report):
     """Pairs `part`'s `spi` records that one run holds, sent with `pin` as their `CS` or
     clock, with the bits the other run's edges on its clock and data pins carry inside each
     record's window, from its `start_ps` to its `t_ps`. `own` and `other` are each a run's
@@ -782,8 +783,10 @@ def decode_spi_records(part, pin, records, own, other, report):
     another group of the same sender reads them too, and [`drop_spi_edges`] takes them out
     once every group has. A burst still under way when the run ends has no row yet. So when
     `pin` falls in the run that holds the records after its last row and stays low to the
-    end, the window from that fall on is left out too. Returns the refs of the clock and data
-    pins and the windows of the paired records, or `None` when they were not paired."""
+    end, the window from that fall on is left out too. `sent` is every `spi` row of `part` in
+    that run, whatever its `pin`, since a gap between two rows of this group can hold a row of
+    another, such as a one-bit row whose `pin` is the clock. Returns the refs of the clock and
+    data pins and the windows of the paired records, or `None` when they were not paired."""
     (side, own_logic), (other_side, logic) = own, other
     refs = spi_refs(part, logic, records)
     if refs is None:
@@ -809,15 +812,22 @@ def decode_spi_records(part, pin, records, own, other, report):
     # So a burst's rows leave gaps: from `pin`'s fall to the first row, when the data moved
     # before the first bit, and from a held row to the next row or `pin`'s rise. The edges
     # there carry no bit, only the clock's fall and the data's moves.
+    # The run that holds the records shows a move the core made on the bus before `pin` fell,
+    # such as its clock settling to its idle level, at the halt that fall lands at. So that gap
+    # reaches back to that run's last edge on the bus before the fall.
     edges = latch[1] if latch else []
     falls = [t for t, level, _ in edges if level == "0"]
     rises = [t for t, level, _ in edges if level == "1"]
+    own = own_logic.signals if own_logic is not None else {}
+    bus = sorted(t for ref in refs if ref in own for t, _, _ in own[ref][1])
     gaps = []
     for k, row in enumerate(records):
         before = records[k - 1]["t_ps"] if k else -math.inf
         n = bisect.bisect_left(falls, row["start_ps"])
         if n and before < falls[n - 1]:
-            gaps.append((falls[n - 1], row["start_ps"]))
+            moved = bisect.bisect_left(bus, falls[n - 1])
+            start = max(before, bus[moved - 1]) if moved else falls[n - 1]
+            gaps.append((start, row["start_ps"]))
         if row.get("cs") == "held":
             n = bisect.bisect_right(rises, row["t_ps"])
             after = records[k + 1]["start_ps"] if k + 1 < len(records) else math.inf
@@ -825,7 +835,7 @@ def decode_spi_records(part, pin, records, own, other, report):
             if end < math.inf:
                 gaps.append((row["t_ps"], end))
     for start, end in gaps:
-        bits = spi_bits(refs, logic, start + 1, end - 1)
+        bits = "".join(spi_bits(refs, logic, a + 1, b - 1) for a, b in outside(start, end, sent))
         if bits:
             report.verdict(
                 f"{what} have no row for the {len(bits)} bits the {other_side}'s edges carry"
@@ -836,6 +846,21 @@ def decode_spi_records(part, pin, records, own, other, report):
         windows.append((latch[1][-1][0], math.inf))
         report.notes.append(f"{what} leave out the burst under way at the end, from {pin} low at {latch[1][-1][0]} ps")
     return refs, windows
+
+
+def outside(start, end, rows):
+    """The pieces of the window from `start` to `end` that no row of `rows` covers, from its
+    `start_ps` to its `t_ps`."""
+    pieces = []
+    for row in sorted(rows, key=lambda row: row["start_ps"]):
+        if row["t_ps"] <= start or row["start_ps"] >= end:
+            continue
+        if row["start_ps"] > start:
+            pieces.append((start, row["start_ps"]))
+        start = max(start, row["t_ps"])
+    if start < end:
+        pieces.append((start, end))
+    return pieces
 
 
 def drop_spi_edges(refs, windows, own_logic, logic):

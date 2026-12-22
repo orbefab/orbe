@@ -923,7 +923,7 @@ fn each_rule_warns_where_the_scene_goes_wrong() {
         "warning[scene.unconnected]: nothing is wired to `led2`",
         "warning[scene.unconnected]: `r8` has no wire on b",
         "warning[scene.unplaced]: `led2` has no position",
-        "warning[scene.led_no_resistor]: nothing limits the current through `led1`: it joins `GND` and `nano__D13` with no resistor in series",
+        "warning[scene.led_no_resistor]: nothing limits the current through `led1`: it joins `GND` and `nano.D13` with no resistor in series",
     ] {
         assert!(run.stdout.contains(line), "no `{line}` in\n{}", run.stdout);
     }
@@ -1140,7 +1140,7 @@ fn an_led_on_a_transistor_switch_warns_with_no_collector_resistor() {
         run.stdout
     );
     assert!(run.stdout.contains(
-        "nothing limits the current through `held_on`: it joins `GND` and `nano__5V` with no resistor in series"
+        "nothing limits the current through `held_on`: it joins `GND` and `nano.5V` with no resistor in series"
     ), "{}", run.stdout);
 }
 
@@ -1279,7 +1279,7 @@ fn a_relay_contact_into_an_led_warns_without_a_series_resistor() {
     );
     assert!(
         run.stdout.contains(
-            "nothing limits the current through `led1`: it joins `GND` and `nano__5V` with no resistor in series"
+            "nothing limits the current through `led1`: it joins `GND` and `nano.5V` with no resistor in series"
         ),
         "{}",
         run.stdout
@@ -1325,7 +1325,7 @@ fn a_relay_contact_into_an_led_warns_without_a_series_resistor() {
         );
         assert!(
             run.stdout.contains(
-                "nothing limits the current through `led1`: it joins `GND` and `nano__5V` with no resistor in series"
+                "nothing limits the current through `led1`: it joins `GND` and `nano.5V` with no resistor in series"
             ),
             "{supply}->{load}: {}",
             run.stdout

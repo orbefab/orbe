@@ -427,7 +427,8 @@ fn a_tantalum_on_nano_vin_stays_quiet_near_zero_and_warns_when_reversed() {
     );
 }
 
-/// A button on 5V through 22 ohm puts 0.989 W on a 0.25 W resistor while it is pressed.
+/// A button on 5V through 22 ohm puts 0.989 W on a 0.25 W resistor while it is pressed. Its
+/// 212 mA is over the button's 50 mA rating too.
 fn pressed_overload(test: &str) -> tempfile::TempDir {
     let dir = project(test);
     fs::write(
@@ -467,6 +468,13 @@ fn rating_changes(step: &serde_json::Value) -> Vec<(String, String, u64, serde_j
         .collect()
 }
 
+/// The rating warnings a step lists on `r1`, past the button's own.
+fn r1_changes(step: &serde_json::Value) -> Vec<(String, String, u64, serde_json::Value)> {
+    let mut changes = rating_changes(step);
+    changes.retain(|(_, part, _, _)| part.starts_with("r1."));
+    changes
+}
+
 /// Pressed at 100 ms, once the Nano's 66 ms start from reset is over and it draws its running
 /// current, the resistor is over its rating now. Its mean with a 10.2 ms time constant of
 /// 0.98942630 W rounds above 0.25 W only after `tau * ln(0.98942630 / (0.98942630 - 0.2505))`,
@@ -487,7 +495,7 @@ fn an_overload_that_starts_mid_run_is_over_now_before_its_window_warns() {
     ));
     let pressed = ps(&replies[3]["data"]["landed_ms"]);
     assert!((100 * MS..100 * MS + 1_000).contains(&pressed), "{pressed}");
-    let [(code, part, t_ps, now)] = rating_changes(&replies[4]).try_into().unwrap();
+    let [(code, part, t_ps, now)] = r1_changes(&replies[4]).try_into().unwrap();
     assert_eq!((code.as_str(), part.as_str()), ("rating.power", "r1.p"));
     assert_eq!(t_ps, pressed);
     assert_eq!(now["now"], true, "{now}");
@@ -501,7 +509,7 @@ fn an_overload_that_starts_mid_run_is_over_now_before_its_window_warns() {
     let held = ps(&now["held_ms"]);
     assert!(held.abs_diff(1_972_000_000) < 20_000_000, "{held}");
 
-    let [(code, part, t_ps, window)] = rating_changes(&replies[5]).try_into().unwrap();
+    let [(code, part, t_ps, window)] = r1_changes(&replies[5]).try_into().unwrap();
     assert_eq!((code.as_str(), part.as_str()), ("rating.power", "r1.p"));
     assert_eq!(window["now"], false, "{window}");
     assert!(

@@ -33,7 +33,7 @@ use crate::mcu::{self, Mcu, atmega328p, esp32s3};
 use native::{Env, Hosted};
 
 use crate::device::Declared;
-use crate::diagnostic::{Diagnostic, LinkLevel};
+use crate::diagnostic::Diagnostic;
 use crate::display::Rectangle;
 use crate::i2c::I2cRow;
 use crate::link::{Answers, LinkRow, Record, RecordKind};
@@ -1211,8 +1211,8 @@ pub(crate) struct Actives {
     routing: route::Routing,
     /// The first record-routing fault reached, which ends the run at its landing.
     routing_fault: Option<(Time, Diagnostic)>,
-    /// The first `chip.link_levels` warning on each taker's net for each level.
-    link_levels: BTreeMap<(NetId, LinkLevel), Diagnostic>,
+    /// The first warning of each code a record's level gave each taker's input, for each level.
+    link_levels: BTreeMap<(route::TakerLevel, &'static str), Diagnostic>,
     /// The solution and the watch levels at the last landing, which the levels of a `Pulses`
     /// record still in flight when the run ends are read on. Kept only when a record line has
     /// takers with levels.
@@ -1924,10 +1924,12 @@ impl Actives {
         found
     }
 
-    /// Keeps each `chip.link_levels` warning whose net and level has none yet.
+    /// Keeps each warning whose input has none of its code at its level yet.
     fn warn_levels(&mut self, levels: route::LevelWarnings) {
-        for (net, level, diagnostic) in levels {
-            self.link_levels.entry((net, level)).or_insert(diagnostic);
+        for (input, diagnostic) in levels {
+            self.link_levels
+                .entry((input, diagnostic.code()))
+                .or_insert(diagnostic);
         }
     }
 

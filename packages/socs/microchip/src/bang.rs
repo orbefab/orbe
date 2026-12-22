@@ -7,9 +7,10 @@
 //! cycle, as a solve of both pins at that cycle reads it.
 //!
 //! A store moves a held pin only from high to low or back, with its port bit, while the clock
-//! and data pins are both outputs. Anything else is a drive change as ever: a pin turned into
-//! an input, taken by a peripheral, or a clock that moves while the data pin is an input, whose
-//! level only the host knows. The core still runs every instruction on its cycle, and reads
+//! and data pins are both outputs of their port, which no peripheral drives. Anything else is a
+//! drive change as ever: a pin turned into an input, taken by a peripheral, or a move of one pin
+//! while the other is an input, whose level only the host knows, or a peripheral's output, such
+//! as a timer's on the data pin. The core still runs every instruction on its cycle, and reads
 //! its own output on `PINx` and in its pin-change and external interrupts, as it does on the
 //! edges.
 //!
@@ -238,7 +239,9 @@ impl Bangs {
 
     /// Takes the core's report of `pin` at oscillator cycle `at` to `drive`, `gpio` when a port
     /// store made it. `cycle` is the report's CPU cycle and `pc` the instruction the core sits
-    /// at past it, which a refusal of the change names.
+    /// at past it, which a refusal of the change names. A store moves the pin unseen only while
+    /// its bus runs, as [`Bangs::running`] says with the same `taken`, so the capture and what
+    /// the host is told runs as records agree.
     pub(crate) fn collect(
         &mut self,
         at: u64,
@@ -246,6 +249,7 @@ impl Bangs {
         drive: PinDrive,
         gpio: bool,
         (cycle, pc): (u64, u16),
+        taken: impl Fn(u32) -> bool,
     ) -> Collected {
         let Some(held) = self.index(pin) else {
             return Collected::Shown;
@@ -255,9 +259,19 @@ impl Bangs {
             // A report of the level alone, which an output's drive already gives.
             return Collected::Held;
         }
-        let clock_of = self.buses.iter().find(|bus| bus.clock == held);
-        let data_level = clock_of.is_none_or(|bus| level(self.pins[bus.data].tail).is_some());
-        let captured = gpio && level(tail).is_some() && level(drive).is_some() && data_level;
+        let bus = (self.buses.iter())
+            .find(|bus| bus.clock == held || bus.data == held)
+            .expect("a held pin is on a bus");
+        let other = if bus.clock == held {
+            bus.data
+        } else {
+            bus.clock
+        };
+        let free = level(self.pins[other].tail).is_some()
+            && [bus.clock, bus.data]
+                .iter()
+                .all(|&k| !taken(self.pins[k].pin));
+        let captured = gpio && level(tail).is_some() && level(drive).is_some() && free;
         self.pins[held].tail = drive;
         self.queue.push_back(Event {
             at,

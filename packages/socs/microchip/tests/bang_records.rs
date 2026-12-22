@@ -3,7 +3,7 @@
 //! records, while both pins show the host the levels they held before. Each record carries the
 //! bits the edges give, read at each rise of the clock, and every other pin keeps its cycles.
 
-use crate::common::{cbi, ldi, out, sbi, spin};
+use crate::common::{cbi, ldi, out, sbi, spin, sts};
 
 use orbe_mcu::{BangClock, Fault, Mcu, Sent, SentKind, Setting, SpiPins};
 use orbe_microchip::{Bootloader, Bridge, FuseBytes, Pad, Port, SPI_IDLE_MS, port_index};
@@ -470,6 +470,41 @@ fn a_clock_that_stops_being_an_output_mid_bit_is_refused() {
         ),
         "{fault:?}"
     );
+}
+
+/// A data pin a timer drives, as `analogWrite` leaves it, keeps its bus on its edges: the clock's
+/// stores show as ever, and the bus does not run as records.
+#[test]
+fn a_bus_whose_data_pin_a_timer_drives_goes_on_its_edges() {
+    let mut words = Vec::new();
+    B.setup(&mut words, false);
+    // Timer1 in 8-bit phase-correct PWM, `OC1A` (`PB1`, the data pin) at a quarter duty.
+    words.extend(sts_words(16, 0x40, OCR1AL));
+    words.extend(sts_words(16, 0x81, TCCR1A));
+    words.extend(sts_words(16, 0x01, TCCR1B));
+    B.shift(&mut words, 0xA5, false, false);
+    words.push(spin());
+    let mut bridge = armed(&words);
+    let mut stops = 0;
+    while let Some(_stop) = bridge.run_until(Time::from_ps(40 * CYCLE_PS)) {
+        stops += 1;
+    }
+    assert!(stops > 0);
+    assert!(bridge.bang_running().is_empty());
+    let (held, bridge) = run(armed(&words), 1_000, 1_000);
+    assert!(bridge.fault().is_none());
+    assert!(held.records.is_empty(), "{:?}", held.records);
+    assert_eq!(changes(&held, B.pad(B.clock)), 16);
+}
+
+const TCCR1A: u16 = 0x80;
+const TCCR1B: u16 = 0x81;
+const OCR1AL: u16 = 0x88;
+
+/// `ldi r<reg>, value` then `sts addr, r<reg>`.
+fn sts_words(reg: u16, value: u16, addr: u16) -> [u16; 3] {
+    let [a, b] = sts(reg, addr);
+    [ldi(reg, value), a, b]
 }
 
 /// While the data pin is an input the host alone knows its level, so the clock moves on its

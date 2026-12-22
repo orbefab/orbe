@@ -1,13 +1,13 @@
 {
   "format": 4,
   "part": "potentiometer-wh148",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "title": "Potentiometer, 16 mm rotary (WH148)",
   "summary": "Linear rotary potentiometer with a knob and three pins on 5 mm. Set its resistance, the value printed on the can (B10K is 10k).",
   "tags": ["potentiometer", "pot", "knob", "dial", "rotary", "variable resistor", "voltage divider", "input", "analog", "through-hole"],
   "license": "MIT OR Apache-2.0",
-  "docs": { "WH148 rotary potentiometer": null },
-  "real": { "generic": true, "maker": null, "number": "WH148", "datasheet": "WH148 rotary potentiometer" },
+  "docs": { "KLS KLS4-WH148": "https://www.rcscomponents.kiev.ua/datasheets/kls4-wh148-datasheet.pdf" },
+  "real": { "generic": true, "maker": null, "number": "WH148", "datasheet": "KLS KLS4-WH148" },
   "buy": [
     { "seller": "HandsOn Tech", "url": "https://handsontec.com/index.php/product/10k-single-turn-wh148-potentiometer/", "checked": "2026-12-17" }
   ],
@@ -16,12 +16,15 @@
     "resistance": { "unit": "ohm", "required": true, "example": 10000, "min_exclusive": 0, "sets": "/resistance" },
     "position": { "unit": "1", "default": 0.5, "min_exclusive": 0, "max_exclusive": 1, "sets": "/position", "live": true },
   },
-  "model": { "kind": "potentiometer" },
+  "model": {
+    "kind": "potentiometer",
+    "ratings": { "voltage": { "value": 200.0, "unit": "V", "source": { "datasheet": { "doc": "KLS KLS4-WH148", "at": "p1 Max. operating voltage: Curve B: 200 V", "basis": "max" } } } },
+  },
   "joints": {
     "knob": { "node": "shaft", "turn": [0, 0, -1], "range": { "value": 300, "unit": "deg" }, "by": "position" },
   },
   "not_simulated": [
-    { "what": "power rating", "why": "A real potentiometer can burn out past its power limit, and the simulated one has none, so it never warns." },
+    { "what": "power rating", "why": "A real WH148 can burn out past 0.125 W, and the simulation checks only its 200 V limit across the track." },
     { "what": "tolerance and end resistance", "why": "A real potentiometer strays from its marked value and keeps some resistance at its ends, and the simulated one is exact end to end." },
   ],
 }

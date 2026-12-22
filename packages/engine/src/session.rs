@@ -384,6 +384,8 @@ pub struct Session {
     spi_sent: bool,
     /// Whether a chip has sent a bit-banged bus's record so far.
     bang_sent: bool,
+    /// Whether a chip has sent an I2C record so far.
+    i2c_sent: bool,
     /// How many of the records staged since the last delivery gave the edge check their clock's
     /// gap.
     gaps_noted: usize,
@@ -756,6 +758,7 @@ impl Session {
             link: Vec::new(),
             spi_sent: false,
             bang_sent: false,
+            i2c_sent: false,
             gaps_noted: 0,
             display: Vec::new(),
             network: Vec::new(),
@@ -1012,9 +1015,13 @@ impl Session {
             }
         }
         for row in &records {
-            if let crate::link::RecordKind::Spi { bang, .. } = &row.record.kind {
-                self.spi_sent |= bang.is_none();
-                self.bang_sent |= bang.is_some();
+            match &row.record.kind {
+                crate::link::RecordKind::Spi { bang, .. } => {
+                    self.spi_sent |= bang.is_none();
+                    self.bang_sent |= bang.is_some();
+                }
+                crate::link::RecordKind::I2c { .. } => self.i2c_sent = true,
+                _ => {}
             }
         }
         let rows = self.actives.rows();
@@ -1451,6 +1458,11 @@ impl Session {
     /// Whether a chip has sent the bits its firmware shifts out on port pins as a record so far.
     pub fn sent_bang_records(&self) -> bool {
         self.bang_sent
+    }
+
+    /// Whether a chip has sent an I2C record so far.
+    pub fn sent_i2c_records(&self) -> bool {
+        self.i2c_sent
     }
 
     /// The nets of each I2C bus that runs as records now: one the build armed, whose I2C

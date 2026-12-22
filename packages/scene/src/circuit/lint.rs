@@ -1544,7 +1544,7 @@ fn led_no_resistor(s: &Scope, out: &mut Findings) {
             .iter()
             .copied()
             .filter(|&net| is_driver(net))
-            .map(|net| format!("`{}`", names[net]))
+            .map(|net| format!("`{}`", names[net].replace("__", ".")))
             .collect();
         if ends.len() < 2 {
             continue;

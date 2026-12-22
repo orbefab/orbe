@@ -313,16 +313,39 @@ fn the_old_accept_key_refuses_an_empty_list() {
     assert_old_key_refused("");
 }
 
-/// The repo writes `accept`. Only a card a release already published keeps the old key.
+/// The repo writes `accept`: in parts, Blocks and their scenes, the registry and every test input.
+/// Only a card a release already published keeps the old key.
 #[test]
-fn no_repo_part_writes_the_old_accept_key() {
-    for (path, bytes) in catalog(&repo()) {
-        if path.ends_with("/part.jsonc") {
-            let text = String::from_utf8(bytes).unwrap();
-            assert!(
-                !text.contains("accepted_warnings"),
-                "parts/{path} writes `accepted_warnings`; write `accept` with `warning`"
-            );
+fn no_repo_file_writes_the_old_accept_key() {
+    let root = repo().canonicalize().unwrap();
+    let published = root.join("packages/scene/tests/fixtures/published-0.13.0");
+    let mut files = Vec::new();
+    json_files(&root, &published, &mut files);
+    assert!(files.iter().any(|path| path.ends_with("registry.jsonc")));
+    assert!(files.iter().any(|path| path.ends_with("scene.jsonc")));
+    for path in files {
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(
+            !text.contains("accepted_warnings"),
+            "{} writes `accepted_warnings`; write `accept` with `warning`",
+            path.strip_prefix(&root).unwrap().display()
+        );
+    }
+}
+
+/// Every `.json` and `.jsonc` file under `dir`, past build output, installed packages, hidden
+/// folders and the published cards in `skip`.
+fn json_files(dir: &Path, skip: &Path, files: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy();
+        if path.is_dir() {
+            if !name.starts_with('.') && name != "target" && name != "node_modules" && path != skip
+            {
+                json_files(&path, skip, files);
+            }
+        } else if name.ends_with(".json") || name.ends_with(".jsonc") {
+            files.push(path);
         }
     }
 }

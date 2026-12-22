@@ -1,6 +1,8 @@
 // A 9 V PP3 battery beside a breadboard feeds an LM7805 5 V regulator, a green LED,
-// the Nano's VIN pin, and a 10k/10k divider into A0. Pressing btn1 switches a 25 ohm
-// cement load resistor across the 9 V rail, demonstrating the battery's 1.7 ohm sag. No USB
+// the Nano's VIN pin, and a 10k/10k divider into A0. Pressing btn1 lifts the gate of q1, an
+// IRLZ44N on the low side of a 25 ohm cement load resistor across the 9 V rail, demonstrating
+// the battery's 1.7 ohm sag. The button's contacts are rated for 50 mA, so it carries only the
+// gate's charge through r_g and its 0.9 mA pull-down, and q1 carries the load's 330 mA. No USB
 // cable is plugged in, so the battery is the Nano's only supply, through VIN and its regulator.
 {
   "format": 1,
@@ -15,25 +17,31 @@
     "r_bot": { "type": "resistor-axial", "resistance": "10k" },
     "btn1": { "type": "tactile-switch-6mm" },
     "r_load": { "type": "resistor-sqp15", "resistance": "25" },
+    "q1": { "type": "nmos-irlz44n-to220" },
+    "r_pd": { "type": "resistor-axial", "resistance": "10k" }, // holds q1's gate low while btn1 is open
+    "r_g": { "type": "resistor-axial", "resistance": "220" }, // keeps the gate's charging current under 41 mA
   },
   "layout": {
     "bb": { "at": [0, 0, 0] },
     "nano": { "on": { "D13": "bb.d1" } },
     "bat": { "at": [108, -22.86, 0] }, // connector faces -X, aligned with W29/X29 with room for the jumper plugs
-    "r_load": { "at": [-3, 42, 0] }, // cement power resistor beside +Y; leads at x = -29 and +23, clear of its box at both ends
+    "r_load": { "at": [-3, -62, 6.25], "rotate": [90, 0, 0] }, // cement power resistor on its side beside -Y; leads toward the board at x = -29 and +23, clear of its box at both ends
     "reg": { "on": { "IN": "bb.g18" } }, // IN g18, GND g19, OUT g20
     "r_led": { "on": { "a": "bb.h20" } }, // b lands in h24
     "led1": { "on": { "anode": "bb.g24" } }, // cathode lands in g25
     "r_top": { "on": { "a": "bb.c16" } }, // b lands in c20
     "r_bot": { "on": { "a": "bb.b20" } }, // b lands in b24
     "btn1": { "on": { "a": "bb.f29" }, "rotate": [0, 0, 90] }, // a in f29/e29, b in f27/e27
+    "r_pd": { "on": { "a": "bb.b27" }, "rotate": [0, 0, -90] }, // b in X27, the GND rail
+    "q1": { "on": { "gate": "bb.e23" }, "rotate": [0, 0, 180] }, // drain in e22, source in e21
+    "r_g": { "on": { "a": "bb.c23" } }, // b lands in c27, btn1.b's strip
   },
   "nets": { "GND": "nano.GND" },
   "wires": [
     ["bb.a14", "bb.X14", { "color": "#161616" }], // Nano GND to - rail
     ["bb.X15", "bb.Z15", { "color": "#161616" }], // bridge - rails
     ["bb.a15", "bb.W15", { "color": "#d12b2b" }], // Nano VIN to +9V rail
-    ["bb.W17", "bb.Y17", { "color": "#d12b2b" }], // bridge +9V rails
+    ["bb.W1", "bb.Y1", { "color": "#d12b2b" }], // bridge +9V rails
     ["bat.pos", "bb.W29", { "color": "#d12b2b" }], // battery + to +9V rail
     ["bat.neg", "bb.X29", { "color": "#161616" }], // battery - to GND rail
     ["bb.a16", "bb.W16", { "color": "#d12b2b" }], // r_top.a to +9V rail
@@ -43,7 +51,8 @@
     ["bb.j19", "bb.Z19", { "color": "#161616" }], // reg.GND to GND rail
     ["bb.j25", "bb.Z25", { "color": "#161616" }], // led1.cathode to GND rail
     ["bb.a29", "bb.W28", { "color": "#d12b2b" }], // btn1.a to +9V rail
-    ["bb.j27", "r_load.b", { "color": "#e07b24" }], // btn1.b clear of r_load's +X end
-    ["r_load.a", "bb.Z2", { "color": "#161616" }], // left end of load resistor clear of r_load's -X end to GND
+    ["r_load.b", "bb.a22", { "color": "#2e6fd1" }], // load to q1.drain
+    ["bb.a21", "bb.X20", { "color": "#161616" }], // q1.source to GND rail
+    ["r_load.a", "bb.W2", { "color": "#d12b2b" }], // left end of load resistor, clear of r_load's -X end, to the +9V rail
   ],
 }

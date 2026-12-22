@@ -636,7 +636,8 @@ impl Timeline {
             if let Some(bangs) = &mut self.bangs {
                 let gpio = report.origin == PinOrigin::Gpio;
                 let past = (report.cycle, self.cpu.pc());
-                match bangs.collect(at, report.pin, report.drive, gpio, past) {
+                let taken = |pin| self.cpu.peripheral_drives(pin);
+                match bangs.collect(at, report.pin, report.drive, gpio, past, taken) {
                     Collected::Shown => {}
                     Collected::Held => continue,
                     Collected::Changed => changed = true,

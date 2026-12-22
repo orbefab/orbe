@@ -142,9 +142,11 @@ check_lock_release_slot
 # run-hashes.sh built the scene resolver beside orbe-run.
 resolve=$CARGO_TARGET_DIR/release/examples/netlist
 mkdir -p "$tmp/netlists" "$tmp/blobs"
+# This reads the output, not the speed, so a step gets longer than the default 120 s on a busy
+# machine.
 for block in "$src"/blocks/*/scene.jsonc; do
   name=$(basename "$(dirname "$block")")
-  (cd "$src" && "$tmp/orbe" test -v "blocks/$name") >"$tmp/orbe-test/$name"
+  (cd "$src" && "$tmp/orbe" test -v --step-timeout 600s "blocks/$name") >"$tmp/orbe-test/$name"
   (cd "$src" && "$resolve" --blobs "$tmp/blobs" "blocks/$name/scene.jsonc") >"$tmp/netlists/$name.json"
 done
 

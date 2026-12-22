@@ -905,7 +905,7 @@ fn a_half_duty_on_a_pulled_down_blk_warns_once_and_the_panel_ignores_it() {
     assert_eq!(warned["t_ps"], 675_000);
     assert_eq!(
         warned["message"],
-        "#u1.pin.GPIO21 sent a duty record from LEDC at 675000 ps, but #lcd1.pin.BLK on #net.gpio21 sees its high at 1.25 V, at or under the 2.31 V it reads as high, so it ignores the duty, as the part ignores a level it cannot read; warned once per net and level"
+        "#u1.pin.GPIO21 sent a duty record from LEDC at 675000 ps, but #lcd1.pin.BLK on #net.gpio21 sees its high at 1.25 V, at or under the 2.31 V it reads as high, so it ignores the duty, as the part ignores a level it cannot read; warned once per input and level"
     );
     let codes: Vec<String> = diagnostics(&doc)
         .into_iter()
