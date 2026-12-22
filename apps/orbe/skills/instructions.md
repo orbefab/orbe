@@ -33,6 +33,7 @@ leds.png: 720 by 394
   led1: anode in c29, cathode in c30
 Pale: nano
 Left out: usb, btn1, r2, w1-w6
+Left off the edges, with no room at this width: the column numbers but each fifth.
 $ orbe draw --out wires.png --show w1-w4 --fade parts --number w1-w4 --number-from 3
 ...
   w1 orange: a12 to bottom + rail at 11, number 3
