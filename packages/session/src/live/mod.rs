@@ -159,6 +159,8 @@ struct Open {
     /// The warnings the reader gave before the run that a test judges, such as
     /// `scene.shorted`, from [`read_warnings`].
     judged: Vec<Diagnostic>,
+    /// The supplies and grounds the reader is in doubt about, each as its pin and the message.
+    doubts: Vec<(Vec<String>, String)>,
 }
 
 /// A pin of a board that reaches its chip and nothing else.
@@ -384,6 +386,7 @@ impl Live {
             not_started: open.not_started(),
             leds: open.leds_seen(),
             unwired: open.driven_unwired(),
+            doubts: open.doubts.clone(),
         })
     }
 
@@ -486,6 +489,14 @@ impl Live {
         }
         let judged = read_warnings(&netlist);
         let wire_pins = netlist.wire_pins();
+        // What the build already shows, which may be why the engine cannot start.
+        let shows = |w: &&orbe_scene::Diagnostic| {
+            Group::of(w.code.as_str()) == Some(Group::BuildProblem)
+                && netlist.accept_of(w).is_none()
+        };
+        let doubts: Vec<_> = (netlist.doubts.iter().filter(shows)).cloned().collect();
+        let mut found: Vec<_> = (netlist.warnings.iter().filter(shows)).cloned().collect();
+        found.extend(doubts.iter().cloned());
         let mut open = Open::new(
             &netlist.json,
             &netlist.blobs,
@@ -493,8 +504,19 @@ impl Live {
             netlist.view,
             shown.clone(),
             self.files.clone(),
-        )?;
+        )
+        .map_err(|mut refused| {
+            if !found.is_empty() {
+                refused.error.hint = "fix the warnings above, then run `open` again".to_string();
+                refused.data = Data::Invalid(placed(dir, found));
+            }
+            refused
+        })?;
         open.judged = judged;
+        open.doubts = doubts
+            .into_iter()
+            .map(|w| (scene_refs(&w.refs), w.message))
+            .collect();
         open.wire_pins = wire_pins;
         let data = Data::Opened {
             scene: shown,
@@ -569,18 +591,19 @@ fn shorter_stop(json: &str, stop: Duration, variable: &str) -> Result<u64, Error
     Ok(stop.as_ps())
 }
 
+/// `found`, each by its file's path from here.
+fn placed(dir: &Path, found: Vec<orbe_scene::Diagnostic>) -> Vec<Finding> {
+    let placed = found.into_iter().map(|d| orbe_scene::Diagnostic {
+        file: dir.join(&d.file).display().to_string(),
+        ..d
+    });
+    placed.map(Finding::new).collect()
+}
+
 /// `orbe check`'s findings as one refusal. The code is [`Code::for_findings`]. One finding
 /// keeps its own message and hint.
 fn refused(dir: &Path, scene: &str, found: Vec<orbe_scene::Diagnostic>) -> Box<Failed> {
-    let placed: Vec<Finding> = found
-        .into_iter()
-        .map(|d| {
-            Finding::new(orbe_scene::Diagnostic {
-                file: dir.join(&d.file).display().to_string(),
-                ..d
-            })
-        })
-        .collect();
+    let placed = placed(dir, found);
     let code = Code::for_findings(placed.iter().map(|d| d.code.as_str()));
     let error = match placed.as_slice() {
         [one] => Error::new(code, one.message.clone(), one.hint.clone()),
@@ -878,6 +901,7 @@ impl Open {
             network_names,
             glass: frame::Drawn::default(),
             judged: Vec::new(),
+            doubts: Vec::new(),
         };
         open.not_checked = open.simplified();
         open.inputs = open.find_inputs();
@@ -2371,12 +2395,26 @@ fn accepted_by(accept: &MapAccept) -> serde_json::Value {
     by
 }
 
+/// The engine refs of a warning of the reader's, as the scene names them.
+fn scene_refs(refs: &[String]) -> Vec<String> {
+    let named = refs.iter().map(|r| {
+        let name = r.trim_start_matches('#');
+        // A pin's ref is `<part>.pin.<pin>`, and a scene names it `<part>.<pin>`.
+        match name.split_once(".pin.") {
+            Some((part, pin)) => format!("{}.{pin}", part.replace("__", ".")),
+            None => name.replace("__", "."),
+        }
+    });
+    let mut named: Vec<String> = named.collect();
+    named.dedup();
+    named
+}
+
 /// The warnings the reader gives before a run that a test judges, a build problem or an orbe
 /// limit such as `scene.shorted` or `scene.no_model`, as a session shows a warning, each marked
 /// `accepted` when an `accept` entry covers it. `scene.no_supply` is left out, since the engine
 /// raises it too.
 fn read_warnings(netlist: &orbe_scene::Netlist) -> Vec<Diagnostic> {
-    use orbe_engine::diagnostic::Group;
     netlist
         .warnings
         .iter()
@@ -2389,12 +2427,7 @@ fn read_warnings(netlist: &orbe_scene::Netlist) -> Vec<Diagnostic> {
                 )
         })
         .map(|w| {
-            let mut refs: Vec<String> = w
-                .refs
-                .iter()
-                .map(|r| r.trim_start_matches('#').replace("__", "."))
-                .collect();
-            refs.dedup();
+            let refs = scene_refs(&w.refs);
             let mut json = serde_json::json!({
                 "code": w.code.as_str(),
                 "severity": "warning",

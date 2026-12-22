@@ -1878,6 +1878,46 @@ fn a_lead_alone_in_a_breadboard_strip_warns_unconnected() {
     assert!(unconnected_messages(&run).is_empty(), "{}", run.stdout);
 }
 
+/// A sensor or a chip with many pins warns on a supply or ground pin with no wire, and on a
+/// ground pin whose wire leads nowhere but back through its own outputs. Its other open pins stay
+/// quiet, and so does a chip whose ground a board's GPIO holds, and a Nano's own `VIN` on USB.
+#[test]
+fn a_chip_with_no_power_wire_warns_unconnected() {
+    let sonar = |wires: &str| {
+        format!(
+            r#"{{ "format": 4, "parts": {{ "nano": {{ "type": "nano-board", "firmware": "build/button.ino.hex" }}, "usb": {{ "type": "usb-cable-mini-b" }}, "u": {{ "type": "hc-sr04" }} }}, "nets": {{ "GND": "nano.GND" }}, "layout": {{ "nano": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "nano.usb" }} }}, "wires": [["nano.D9", "u.TRIG"], ["nano.D10", "u.ECHO"]{wires}] }}
+"#
+        )
+    };
+    let shift = |wires: &str| {
+        format!(
+            r#"{{ "format": 4, "parts": {{ "nano": {{ "type": "nano-board", "firmware": "build/button.ino.hex" }}, "usb": {{ "type": "usb-cable-mini-b" }}, "u": {{ "type": "hc595-dip16" }}, "hdr": {{ "type": "pin-header-2x3" }}, "r": {{ "type": "resistor-axial", "resistance": "220" }}, "led": {{ "type": "led-5mm" }} }}, "nets": {{ "GND": "nano.GND" }}, "layout": {{ "nano": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "nano.usb" }} }}, "wires": [["nano.5V", "u.VCC"], ["nano.D8", "u.SER"], ["nano.D9", "u.SRCLK"], ["nano.D10", "u.RCLK"], ["nano.GND", "u.OE"], ["nano.5V", "u.SRCLR"], ["u.QA", "r.a"], ["r.b", "led.anode"], ["led.cathode", "nano.GND"]{wires}] }}
+"#
+        )
+    };
+    let power = r#", ["nano.5V", "u.VCC"]"#;
+    let ground = r#", ["nano.GND", "u.GND"]"#;
+    for (scene, want) in [
+        (sonar(ground), vec!["`u` has no wire on VCC"]),
+        (sonar(power), vec!["`u` has no wire on GND"]),
+        (sonar(&format!("{power}{ground}")), vec![]),
+        (sonar(&format!(r#"{power}, ["nano.D7", "u.GND"]"#)), vec![]),
+        (shift(""), vec!["`u` has no wire on GND"]),
+        (
+            shift(r#", ["u.GND", "hdr.1"]"#),
+            vec!["`u.GND` is wired, and that wire does not reach ground"],
+        ),
+        (shift(r#", ["u.GND", "nano.GND"]"#), vec![]),
+    ] {
+        let dir = project(&scene);
+        let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        let mut found = unconnected_messages(&run);
+        found.retain(|message| message != "nothing is wired to `hdr`");
+        assert_eq!(found, want, "{scene}{}", run.stdout);
+    }
+}
+
 /// Two boards with no firmware built yet share one hint, so `lint` prints it once, after the
 /// last error that gives it.
 #[test]

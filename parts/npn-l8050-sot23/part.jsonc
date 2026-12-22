@@ -1,7 +1,7 @@
 {
   "format": 14,
   "part": "npn-l8050-sot23",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "title": "NPN transistor, L8050 (SOT-23)",
   "summary": "Leshan L8050QLT1G NPN transistor in SOT-23, marked 1YC, for up to 800 mA.",
   "tags": ["transistor", "bjt", "npn", "switch", "sot-23"],
@@ -105,6 +105,9 @@
       }
     },
     "ratings": {
+      "collector_emitter_voltage": { "value": 25, "unit": "V", "source": { "datasheet": { "doc": "Leshan Radio L8050QLT1G Rev.D Jun. 2023", "at": "MAXIMUM RATINGS, VCEO, 25 V", "basis": "absolute_max" } } },
+      "collector_base_voltage": { "value": 40, "unit": "V", "source": { "datasheet": { "doc": "Leshan Radio L8050QLT1G Rev.D Jun. 2023", "at": "MAXIMUM RATINGS, VCBO, 40 V", "basis": "absolute_max" } } },
+      "emitter_base_voltage": { "value": 5, "unit": "V", "source": { "datasheet": { "doc": "Leshan Radio L8050QLT1G Rev.D Jun. 2023", "at": "MAXIMUM RATINGS, VEBO, 5 V", "basis": "absolute_max" } } },
       "current": {
         "value": 0.8,
         "unit": "A",
@@ -134,7 +137,7 @@
   "not_simulated": [
     { "what": "beta roll-off", "why": "A real L8050's gain falls at high and low current, and the simulated one keeps a fixed gain." },
     { "what": "switching times", "why": "A real saturated transistor takes time to turn off, and the simulated one has no storage time." },
-    { "what": "breakdown", "why": "A real L8050 breaks down past 25 V collector-emitter, 40 V collector-base or 5 V emitter-base, and the simulation does not check those limits." },
+    { "what": "breakdown", "why": "A real L8050 breaks down past its limits and holds the voltage there. The simulated one lets it rise, so a coil's kick reads higher." },
     { "what": "temperature", "why": "A real L8050 changes with temperature, and the simulated one keeps its 25 C fit." }
   ]
 }

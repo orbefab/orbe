@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value};
 
 use orbe_engine::diagnostic::{Group, Subject};
-use orbe_engine::netlist::{MIN_GAP_PS, engine_kinds};
+use orbe_engine::netlist::{MIN_GAP_PS, engine_kinds, pair_limits};
 use orbe_engine::world::Quantity;
 
 use crate::diagnostic::{Code, Findings, Reported};
@@ -3830,6 +3830,29 @@ fn check_sources(node: &Node, pointer: &str, out: &mut Findings) {
     }
 }
 
+/// A transistor states the most voltage each pair of its pins holds, or `null` where its sheet
+/// gives none, so a pair with no limit is one the part's author looked for.
+fn check_pair_limits(kind: &str, node: &Node, out: &mut Findings) {
+    let ratings = node.get("ratings");
+    for limit in pair_limits(kind) {
+        let key = limit.key;
+        if ratings.is_some_and(|ratings| ratings.get(key).is_some()) {
+            continue;
+        }
+        out.push(
+            Code::Syntax,
+            ratings.unwrap_or(node).span,
+            format!(
+                "`ratings` of an engine `{kind}` needs `{key}`, the most voltage its `{}` holds over its `{}`",
+                limit.pin, limit.over
+            ),
+            format!(
+                "write the sheet's absolute maximum as a positive number, such as \"{key}\": {{ \"value\": 40, \"unit\": \"V\", \"source\": ... }}, or \"{key}\": null when the sheet gives none"
+            ),
+        );
+    }
+}
+
 fn decode_body(name: Option<String>, node: &Node, part: &Part, out: &mut Findings) -> Option<Body> {
     let Some(kind_node) = node.get("kind") else {
         schema(out, node, "an engine part with a `kind`");
@@ -3879,6 +3902,7 @@ fn decode_body(name: Option<String>, node: &Node, part: &Part, out: &mut Finding
         engine_pins
     };
     check_sources(node, "", out);
+    check_pair_limits(kind, node, out);
     let map = node.get("pins").and_then(Node::props).unwrap_or_default();
     for entry in map {
         if no_dout && entry.key == "DOUT" {

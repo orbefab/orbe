@@ -123,17 +123,17 @@ fn a_reversed_adapter_on_nano_vin_warns_unless_a_series_diode_holds_it() {
             "",
             r#"["jack.center", "nano.GND"], ["jack.sleeve", "nano.VIN"]"#,
         ),
-        "open\nstep 20ms\nsnapshot\nget @nano.VIN\nexpect @nano.VIN < 0V\nexpect warning rating.voltage @nano.VIN\n",
+        "open\nstep 20ms\nsnapshot\nget @nano.VIN\nexpect @nano.VIN < 0V\nexpect warning rating.supply_reversed @nano.VIN\n",
     );
     assert_eq!(bare.code, 0, "{}{}", bare.stdout, bare.stderr);
     assert!(bare.stdout.contains("nano.VIN -9"), "{}", bare.stdout);
     assert!(
-        bare.stdout.contains("warning[rating.voltage]"),
+        bare.stdout.contains("warning[rating.supply_reversed]"),
         "{}",
         bare.stdout
     );
     assert!(
-        bare.stdout.contains("] nano.VIN reaches"),
+        bare.stdout.contains("] nano.VIN supply is reversed"),
         "{}",
         bare.stdout
     );
@@ -410,7 +410,7 @@ fn a_tantalum_on_nano_vin_stays_quiet_near_zero_and_warns_when_reversed() {
             r#", "jack": { "type": "barrel-jack-dc21", "voltage": 3 }"#,
             r#"["jack.center", "nano.GND"], ["jack.sleeve", "nano.VIN"], ["c1.pos", "nano.VIN"], ["c1.neg", "nano.GND"]"#,
         ),
-        "expect warning rating.voltage @c1.pos\nexpect warning rating.voltage @nano.VIN\n",
+        "expect warning rating.voltage @c1.pos\nexpect warning rating.supply_reversed @nano.VIN\n",
     );
     assert_eq!(reversed.code, 0, "{}{}", reversed.stdout, reversed.stderr);
     let vin = labeled(&reversed.stdout, "nano.VIN");
@@ -1643,7 +1643,7 @@ fn a_bmp280_on_nano_3v3_sharing_i2c_with_5v_lcd_does_not_warn_on_vdd() {
 #[test]
 fn an_unpowered_bmp280_holds_the_bus_and_the_sketch_never_reads() {
     let dir = project(&format!(
-        "open\nstep 500ms\nexpect serial contains \"BMP280 test\"\nexpect @mod.VCC < 1.71V\nexpect @mod.SCL < 2V\nsnapshot\n{I2C_LINES_WARN}"
+        "open\nstep 500ms\nexpect serial contains \"BMP280 test\"\nexpect @mod.VCC < 1.71V\nexpect @mod.SCL < 2V\nsnapshot\nexpect warning scene.unconnected @mod.VCC\n{I2C_LINES_WARN}"
     ));
     bmp_scene(
         dir.path(),
@@ -1716,7 +1716,7 @@ fn a_bmp280_back_powered_through_oled_pullups_warns_supply_low_and_powered_stays
     let back_powered = setup(
         false,
         &format!(
-            "open\nstep 1500ms\nexpect warning rating.supply_low @mod\nsnapshot\n{I2C_LINES_WARN}"
+            "open\nstep 1500ms\nexpect warning rating.supply_low @mod\nexpect warning scene.unconnected @mod.VCC\nsnapshot\n{I2C_LINES_WARN}"
         ),
     );
     let run = orbe(back_powered.path(), &["test", "-v"]);

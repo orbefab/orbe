@@ -91,7 +91,7 @@ fn a_bmp280_past_85_c_warns_once_and_keeps_its_range() {
     let (found, _) = run("bmp280", "110", 1);
     assert_eq!(
         found,
-        ["#u1 sits at 110 degC, outside its -40 degC to 85 degC operating temperature"]
+        ["#u1__sensor sits at 110 degC, outside its -40 degC to 85 degC operating temperature"]
     );
     for inside in ["85", "-40", "70"] {
         let (found, all) = run("bmp280", inside, 1);
@@ -112,7 +112,7 @@ fn a_world_that_leaves_and_returns_warns_once_with_its_time_outside() {
     assert_eq!(found.len(), 1, "{all:?}");
     let d = found[0];
     assert_eq!(d["t_ps"], 1_000_000_000u64);
-    assert_eq!(d["refs"], serde_json::json!(["#u1"]));
+    assert_eq!(d["refs"], serde_json::json!(["#u1__sensor"]));
     assert_eq!(d["data"]["peak"], 120.0);
     assert_eq!(d["data"]["peak_ps"], 2_000_000_000u64);
     assert_eq!(d["data"]["low"], -40.0);

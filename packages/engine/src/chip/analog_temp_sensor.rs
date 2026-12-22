@@ -578,16 +578,18 @@ mod tests {
     }
 
     #[test]
-    fn unpowered_gives_zero_output_zero_draw_and_no_warning() {
+    fn unpowered_gives_zero_output_and_zero_draw_and_only_a_reversed_supply_warns() {
         for supply in [-5.0, 0.0, 0.05, crate::ratings::SUPPLY_UNPOWERED_V] {
             let netlist =
                 netlist::parse(tmp36_netlist(supply, 25.0, Some(10_000.0)).as_bytes()).unwrap();
             let results = crate::simulate(&netlist);
-            assert!(
-                results.diagnostics().is_empty(),
-                "supply={supply} warned: {:?}",
-                results.diagnostics()
-            );
+            let codes: Vec<&str> = results.diagnostics().iter().map(|d| d.code()).collect();
+            let want: &[&str] = if supply < 0.0 {
+                &["rating.supply_reversed"]
+            } else {
+                &[]
+            };
+            assert_eq!(codes, want, "supply={supply}");
             let op = op_of(&results);
             let vout = op.values[&"#net.vout".parse::<Ref>().unwrap()].get();
             let iin = op.values[&"#u1.iin".parse::<Ref>().unwrap()].get();
@@ -817,7 +819,7 @@ mod tests {
         assert!(text.contains("outside its 7 V ceiling"), "{msg}");
         assert!(!text.contains("-0.3"), "{msg}");
 
-        // Reversed supply: 0 V output, 0 A supply draw, and no invented floor warning.
+        // Reversed supply: 0 V output, 0 A supply draw, and one warning that says so.
         let rev = netlist::parse(tmp36_netlist(-5.0, 25.0, None).as_bytes()).unwrap();
         let results = crate::simulate(&rev);
         let op = op_of(&results);
@@ -825,11 +827,8 @@ mod tests {
         let iin = op.values[&"#u1.iin".parse::<Ref>().unwrap()].get();
         assert!(vout.abs() < 1e-12, "reversed vout={vout}");
         assert!(iin.abs() < 1e-12, "reversed iin={iin}");
-        assert!(
-            results.diagnostics().is_empty(),
-            "reversed warned: {:?}",
-            results.diagnostics()
-        );
+        let codes: Vec<_> = results.diagnostics().iter().map(Diagnostic::code).collect();
+        assert_eq!(codes, vec!["rating.supply_reversed"]);
     }
 
     #[test]

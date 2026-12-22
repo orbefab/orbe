@@ -763,6 +763,7 @@ impl Edges {
                 (seconds <= value && long > value).then(|| Near {
                     limit: kind,
                     subject: Ref::Net(watched.name.clone()),
+                    over: None,
                     reading: seconds,
                     value,
                     share: (value - seconds) / value,

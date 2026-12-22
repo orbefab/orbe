@@ -396,6 +396,11 @@ impl Waveform {
         &self.shape
     }
 
+    /// One level at every time, as a battery holds.
+    pub(crate) fn is_steady(&self) -> bool {
+        self.as_steps().is_some_and(|steps| steps.events.is_empty())
+    }
+
     pub(crate) fn as_steps(&self) -> Option<&Schedule<Value>> {
         match &self.shape {
             Shape::Steps(schedule) => Some(schedule),

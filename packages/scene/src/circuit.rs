@@ -46,6 +46,12 @@ pub use view::{
 const ROOT: usize = 0;
 const NAME_LIMIT: usize = 64;
 
+/// The names a part file gives a supply pin, for a module with no chip to judge. The pins of one
+/// group stand in for each other.
+const MODULE_SUPPLIES: [&[&str]; 3] = [&["VCC", "VDD", "VIN", "5V", "3V3"], &["LV"], &["HV"]];
+/// The names a part file gives a ground pin.
+const MODULE_GROUNDS: [&str; 2] = ["GND", "VSS"];
+
 /// A pin of `part` the scene can name as its ground: `GND`, else the pin its `ground` names.
 fn ground_pin_of(part: &Part) -> Option<String> {
     if part.pin("GND").is_some() {
@@ -260,6 +266,20 @@ struct Written {
     fields: Value,
 }
 
+impl Written {
+    fn states_power(&self) -> bool {
+        let kind = self.fields["kind"].as_str();
+        kind.is_some_and(orbe_engine::netlist::states_power)
+    }
+
+    fn nets(&self) -> impl Iterator<Item = &str> {
+        let pins = self.fields["pins"].as_object();
+        pins.into_iter()
+            .flat_map(Map::values)
+            .filter_map(Value::as_str)
+    }
+}
+
 /// What the reader made of a scene that reads.
 pub struct Netlist {
     /// Netlist v1, pretty-printed.
@@ -276,6 +296,9 @@ pub struct Netlist {
     /// The warnings `orbe check` prints on a scene that reads, such as `scene.no_supply`,
     /// sorted as [`crate::read`] sorts findings.
     pub warnings: Vec<crate::Diagnostic>,
+    /// The `scene.unconnected` warnings `orbe lint` alone prints about a supply or a ground, as
+    /// the wiring does not settle them. A test states each as a fact.
+    pub doubts: Vec<crate::Diagnostic>,
     /// Each world quantity a part's model reads that the scene does not set, in table order.
     /// The netlist holds the table's default for it.
     pub made_up: Vec<MadeUp>,
@@ -365,7 +388,7 @@ pub(crate) fn compile(
     circuit.check_flat_names();
     circuit.report_long();
     let ground = circuit.ground(scene, &mut nets);
-    let netlist = circuit.write(scene, &nets, ground)?;
+    let mut netlist = circuit.write(scene, &nets, ground)?;
     // Only a scene with no other finding, since a part or a wire that failed may be its supply.
     let supply = circuit.out.is_empty();
     if supply || lint.is_some() {
@@ -375,10 +398,13 @@ pub(crate) fn compile(
         if supply {
             circuit.check_supply(&nets, &engine, warnings);
         }
-        circuit.judged_lint(&nets, &engine, warnings);
+        let mut doubts = Findings::default();
+        circuit.judged_lint(&nets, &engine, warnings, &mut doubts);
         if let Some(lint) = lint {
             circuit.lint(&nets, &engine, lint);
+            lint.extend_from(&doubts.copied_since(0));
         }
+        netlist.doubts = doubts.into_diagnostics(&project.sources);
     }
     Some(netlist)
 }
@@ -1705,6 +1731,53 @@ impl<'p> Circuit<'p> {
         Some("GND".to_string())
     }
 
+    /// The supply and ground pins of each scene part made of engine parts that have none, such as
+    /// a relay module, by the names its part file gives them. The engine judges such a part by
+    /// them. A pin no engine part of its sits on is left out.
+    fn modules(&mut self, nets: &BTreeMap<usize, String>, parts: &[Written]) -> Map<String, Value> {
+        let mut out = Map::new();
+        let tops: Vec<(String, usize)> = self.insts[ROOT]
+            .children
+            .iter()
+            .map(|(name, &inst)| (name.clone(), inst))
+            .collect();
+        for (name, inst) in tops {
+            let inside = format!("{name}__");
+            let mut own = parts
+                .iter()
+                .filter(|part| part.name == name || part.name.starts_with(&inside))
+                .peekable();
+            if own.peek().is_none() || own.clone().any(|part| part.states_power()) {
+                continue;
+            }
+            let on: BTreeSet<&str> = own.flat_map(Written::nets).collect();
+            let pin = |this: &mut Self, pin: &str| {
+                let net = this.pin_net(inst, pin, nets)?;
+                on.contains(net.as_str()).then_some(net)
+            };
+            let mut supplies = Vec::new();
+            for group in MODULE_SUPPLIES {
+                let group: Map<String, Value> = group
+                    .iter()
+                    .filter_map(|name| Some(((*name).to_string(), pin(self, name)?.into())))
+                    .collect();
+                if !group.is_empty() {
+                    supplies.push(Value::Object(group));
+                }
+            }
+            if supplies.is_empty() {
+                continue;
+            }
+            let ground = MODULE_GROUNDS.iter().find_map(|name| pin(self, name));
+            let mut module = json!({ "supplies": supplies });
+            if let Some(ground) = ground {
+                module["ground"] = ground.into();
+            }
+            out.insert(name, module);
+        }
+        out
+    }
+
     /// Writes netlist v1 and has the engine check it, even when the reader has findings, so
     /// one run reports both. A part the engine's schema refuses is left out with the finding
     /// that says why, and the rest are checked again.
@@ -1824,6 +1897,10 @@ impl<'p> Circuit<'p> {
         let open = self.quiet_floating(nets);
         if !open.is_empty() {
             head["open"] = json!(open);
+        }
+        let modules = self.modules(nets, &parts);
+        if !modules.is_empty() {
+            head["modules"] = Value::Object(modules);
         }
         head["wiring"] = json!(self.wiring(scene, nets));
         if !pin_capacitance.is_empty() {
@@ -1955,6 +2032,7 @@ impl<'p> Circuit<'p> {
             view,
             blobs: std::mem::take(&mut self.blobs),
             warnings: Vec::new(),
+            doubts: Vec::new(),
             made_up,
             seats,
             sources: self

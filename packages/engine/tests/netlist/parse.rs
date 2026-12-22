@@ -301,6 +301,34 @@ fn open_nets_do_not_float() {
     assert_eq!(refused[0].code(), "netlist.unknown_net");
 }
 
+/// The nets a module's `supplies` and `ground` name must be nets of the file, and each that is
+/// not is named where it stands.
+#[test]
+fn a_modules_pins_name_nets() {
+    let text = |supply: &str, ground: &str| {
+        format!(
+            r#"{{
+          "version": 1,
+          "seed": 0,
+          "analysis": {{ "op": {{}} }},
+          "ground": "gnd",
+          "nets": ["gnd", "v5"],
+          "modules": {{ "relay": {{ "supplies": [{{ "VCC": "{supply}" }}], "ground": "{ground}" }} }},
+          "parts": [
+            {{ "name": "relay__r1", "kind": "resistor", "pins": {{ "a": "v5", "b": "gnd" }},
+              "resistance": {{ "value": 1000.0, "unit": "ohm" }}, "ratings": {{ "power": null }} }}
+          ]
+        }}"#
+        )
+    };
+    netlist::parse(text("v5", "gnd").as_bytes()).unwrap();
+    for (supply, ground) in [("nowhere", "gnd"), ("v5", "nowhere")] {
+        let refused = netlist::parse(text(supply, ground).as_bytes()).unwrap_err();
+        let codes: Vec<&str> = refused.iter().map(|d| d.code()).collect();
+        assert_eq!(codes, ["netlist.unknown_net"]);
+    }
+}
+
 #[test]
 fn pin_capacitance_names_a_part_and_holds_farads() {
     let with = |map: &str| {
