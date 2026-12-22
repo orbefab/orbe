@@ -140,7 +140,7 @@ describe("partCards", () => {
 
   it("lists a switch's bounce time after its model values, and no other fact", () => {
     const button =
-      '{ "model": { "kind": "switch", "bounce": null }, "facts": { "bounce_time": { "value": 2, "unit": "ms", "source": "user" }, "pretravel": { "value": 0.25, "unit": "mm", "source": "user" } } }';
+      '{ "params": { "bounce": { "unit": "s", "default": "2ms" } }, "model": { "kind": "switch", "bounce": null }, "facts": { "bounce_time": { "value": 2, "unit": "ms", "source": "user" }, "pretravel": { "value": 0.25, "unit": "mm", "source": "user" } } }';
     const catalog: Catalog = {
       name: "test",
       parts: [{ record: part("button", [], [], button) }],
@@ -149,6 +149,25 @@ describe("partCards", () => {
       record: () => undefined,
     };
     expect(partCards(catalog).button?.values).toEqual([{ path: "bounce_time", value: 2, unit: "ms", source: "user" }]);
+  });
+
+  it("lists the bounce time of the switch inside a module that its bounce setting reaches", () => {
+    const files: Record<string, string> = {
+      button: '{ "params": { "window": { "unit": "s", "default": "2ms" } }, "facts": { "bounce_time": { "value": 2, "unit": "ms", "source": "user" } } }',
+      module: '{ "params": { "bounce": { "default": "2ms" } }, "parts": { "r1": { "type": "resistor" }, "sw": { "type": "button", "window": { "param": "bounce" } } } }',
+      board: '{ "parts": { "sw": { "type": "button" } } }',
+    };
+    const records = [part("button", [], [], files.button), part("module", ["resistor", "button"], [], files.module), part("board", ["button"], [], files.board)];
+    const catalog: Catalog = {
+      name: "test",
+      parts: records.map((record) => ({ record })),
+      blocks: [],
+      bytes: (sha256) => new TextEncoder().encode(files[sha256]),
+      record: (name) => records.find((record) => record.name === name),
+    };
+    const cards = partCards(catalog);
+    expect(cards.module?.values).toEqual([{ path: "bounce_time", value: 2, unit: "ms", source: "user" }]);
+    expect(cards.board?.values).toEqual([]);
   });
 });
 

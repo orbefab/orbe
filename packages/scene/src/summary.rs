@@ -900,7 +900,7 @@ fn build<'a>(
             .iter()
             .filter_map(|prop| param(tree, &prop.key, tree_of))
             .collect(),
-        values: model_values(tree),
+        values: model_values(tree, tree_of),
         ratings,
         margin: margins(tree),
         not_simulated: gaps(tree),
@@ -1140,20 +1140,37 @@ fn param<'t>(
         apply_default(&mut param, own);
         return Some(param);
     }
-    let child = tree.get("parts")?.props()?.iter().find_map(|inst| {
-        let key = inst
-            .value
-            .props()?
-            .iter()
-            .find(|prop| passed(&prop.value) == Some(name))?;
-        Some((inst.value.get("type")?.str()?, key.key.clone()))
-    })?;
-    let mut inner = param(tree_of(child.0)?, &child.1, tree_of)?;
+    let (child, key) = passed_to(tree, name)?;
+    let mut inner = param(tree_of(child)?, key, tree_of)?;
     inner.name = name.to_string();
     if !matches!(own, OwnDefault::Inherit) {
         apply_default(&mut inner, own);
     }
     Some(inner)
+}
+
+/// The first part inside `tree` that takes its param `name`, with the param it takes it as.
+fn passed_to<'t>(tree: &'t Node, name: &str) -> Option<(&'t str, &'t str)> {
+    tree.get("parts")?.props()?.iter().find_map(|inst| {
+        let props = inst.value.props()?;
+        let prop = props.iter().find(|p| passed(&p.value) == Some(name))?;
+        Some((inst.value.get("type")?.str()?, prop.key.as_str()))
+    })
+}
+
+/// The bounce time the default of `tree`'s param `name` rests on: its own `bounce_time` fact, or
+/// the one of the switch inside it that takes the param.
+fn bounce_time<'t>(
+    tree: &'t Node,
+    name: &str,
+    tree_of: &dyn Fn(&str) -> Option<&'t Node>,
+) -> Option<&'t Node> {
+    tree.get("params")?.get(name)?;
+    let own = (tree.get("facts")).and_then(|facts| facts.get("bounce_time"));
+    own.or_else(|| {
+        let (child, key) = passed_to(tree, name)?;
+        bounce_time(tree_of(child)?, key, tree_of)
+    })
 }
 
 fn apply_default(param: &mut Param, own: OwnDefault) {
@@ -1244,9 +1261,9 @@ fn shared_ratings<'a>(
 }
 
 /// Each `{ "value", "unit", "source" }` in the part's `model` outside `ratings`, by its dotted
-/// path, in file order. A model of several bodies names each value after its body. A switch's
-/// `bounce_time` fact comes last, since its `bounce` param's default rests on it.
-fn model_values(tree: &Node) -> Vec<CardValue> {
+/// path, in file order. A model of several bodies names each value after its body. The
+/// [`bounce_time`] of a part with a `bounce` param comes last.
+fn model_values<'t>(tree: &'t Node, tree_of: &dyn Fn(&str) -> Option<&'t Node>) -> Vec<CardValue> {
     fn walk(node: &Node, path: &str, out: &mut Vec<CardValue>) {
         if let (Some(value), Some(unit), Some(source)) = (
             node.get("value").and_then(Node::number),
@@ -1289,8 +1306,7 @@ fn model_values(tree: &Node) -> Vec<CardValue> {
     if let Some(model) = tree.get("model") {
         walk(model, "", &mut out);
     }
-    let bounce = (tree.get("facts")).and_then(|facts| facts.get("bounce_time"));
-    if let Some(bounce) = bounce {
+    if let Some(bounce) = bounce_time(tree, "bounce", tree_of) {
         walk(bounce, "bounce_time", &mut out);
     }
     out

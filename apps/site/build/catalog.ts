@@ -136,13 +136,40 @@ export function modelValues(model: unknown): PartValue[] {
   return values;
 }
 
+/** What a card reads of a `part.jsonc`. */
+interface PartFile {
+  readonly model?: unknown;
+  readonly holes?: unknown;
+  readonly facts?: { readonly bounce_time?: unknown };
+  readonly params?: Readonly<Record<string, unknown>>;
+  readonly parts?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+}
+
 /** Each part's model values and the notes of each part inside it, by part id. */
 export function partCards(catalog: Catalog): Record<string, PartCard> {
   const decoder = new TextDecoder("utf-8", { fatal: true });
   const cards: Record<string, PartCard> = {};
-  for (const { record } of catalog.parts) {
+  const read = (record: ItemRecord): PartFile => {
     const file = record.files.find((entry) => entry.path === "part.jsonc");
-    const part = file === undefined ? {} : (parseJsonc(decoder.decode(catalog.bytes(file.sha256))) as { model?: unknown; holes?: unknown; facts?: unknown });
+    return file === undefined ? {} : (parseJsonc(decoder.decode(catalog.bytes(file.sha256))) as PartFile);
+  };
+  // The bounce time the default of the part's param `name` rests on: its own `bounce_time` fact,
+  // or the one of the switch inside it that takes the param, as `orbe part` finds it.
+  const bounceTime = (record: ItemRecord, name: string): readonly PartValue[] => {
+    const part = read(record);
+    if (part.params?.[name] === undefined) return [];
+    if (part.facts?.bounce_time !== undefined) return modelValues({ bounce_time: part.facts.bounce_time });
+    for (const { type, ...given } of Object.values(part.parts ?? {})) {
+      const taken = Object.entries(given).find(([, value]) => (value as { param?: unknown } | null)?.param === name);
+      if (taken === undefined) continue;
+      const dependency = record.registryDependencies.find((each) => dependencyId(each) === type);
+      const child = dependency === undefined ? undefined : catalog.record(dependencyId(dependency), dependency.slice(dependencyId(dependency).length + 1));
+      return child === undefined ? [] : bounceTime(child, taken[0]);
+    }
+    return [];
+  };
+  for (const { record } of catalog.parts) {
+    const part = read(record);
     const inner: InnerNotes[] = [];
     const seen = new Set([record.name]);
     const visit = (dependencies: readonly string[]) => {
@@ -158,7 +185,7 @@ export function partCards(catalog: Catalog): Record<string, PartCard> {
     };
     visit(record.registryDependencies);
     const wiring = modelValues({ holes: part.holes }).filter((value) => value.path === "holes.wiring");
-    const bounce = modelValues(part.facts).filter((value) => value.path === "bounce_time");
+    const bounce = bounceTime(record, "bounce");
     cards[record.name] = { values: [...modelValues(part.model), ...wiring, ...bounce], inner };
   }
   return cards;
