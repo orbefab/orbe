@@ -124,7 +124,8 @@
   "not_simulated": [
     {
       "what": "board silkscreen and header pin order variants",
-      "why": "Real 8x8 modules come with other header orders and rotations, and this model has the common FC-16 order, so check the board in hand."
+      "why": "Real 8x8 modules come with other header orders and rotations, and this model has the common FC-16 order, so check the board in hand.",
+      "look": true
     },
   ],
 }

@@ -223,6 +223,15 @@ const SUPPLY_KINDS: [&str; 9] = [
 /// The build sheet's facts for `scene`. A scene whose only errors are firmware not built yet
 /// still gives them, with those errors in [`Sheet::unbuilt`]. Any other error is the `Err`.
 pub fn sheet(files: &Files, scene: &Path) -> Result<Sheet, Vec<Diagnostic>> {
+    sheet_with(files, scene, |_, _, _| ()).map(|(sheet, ())| sheet)
+}
+
+/// The sheet, and what `then` reads from the same netlist and part files.
+pub(crate) fn sheet_with<T>(
+    files: &Files,
+    scene: &Path,
+    then: impl FnOnce(&Netlist, &BTreeMap<String, Node>, &Sheet) -> T,
+) -> Result<(Sheet, T), Vec<Diagnostic>> {
     let mut findings = Findings::default();
     let project = match project::load(files, scene, &mut findings) {
         Ok(project) => project,
@@ -267,7 +276,7 @@ pub fn sheet(files: &Files, scene: &Path) -> Result<Sheet, Vec<Diagnostic>> {
                 .collect()
         })
         .unwrap_or_default();
-    Ok(Sheet {
+    let sheet = Sheet {
         parts: parts_list(&netlist, &trees, &values),
         placed: placed(&project, &netlist),
         wires: wires(&netlist, &trees),
@@ -279,7 +288,9 @@ pub fn sheet(files: &Files, scene: &Path) -> Result<Sheet, Vec<Diagnostic>> {
         unbuilt,
         network: netlist.refs.network.is_some(),
         keeps: keeps(&netlist),
-    })
+    };
+    let more = then(&netlist, &trees, &sheet);
+    Ok((sheet, more))
 }
 
 /// Each fix part a card's `margin` names that some scene part is or holds, by fix part and
@@ -408,7 +419,7 @@ fn trees(project: &Project<'_>) -> BTreeMap<String, Node> {
     trees
 }
 
-fn text(node: &Node, key: &str) -> Option<String> {
+pub(crate) fn text(node: &Node, key: &str) -> Option<String> {
     node.get(key).and_then(Node::str).map(str::to_string)
 }
 

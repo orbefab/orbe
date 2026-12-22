@@ -290,6 +290,7 @@
       "why": "The ESP32-S3-DevKitC-1 schematic feeds the onboard SK68XXMINI-HS from the 3.3 V SGM2212 regulator, below the LED datasheet's 3.7 V VDD minimum."
     }
   ],
+  "load": { "fqbn": "esp32:esp32:esp32s3", "arduino_ide": "ESP32S3 Dev Module", "if_it_fails": "Hold BOOT, press and let go of RST, then let go of BOOT and upload again. Press RST after the upload." },
   "not_simulated": [
     { "what": "GPIO35, GPIO36 and GPIO37", "pins": ["GPIO35", "GPIO36", "GPIO37"], "why": "On the real octal-PSRAM module these pins belong to the PSRAM, so the simulation leaves them unconnected though the header brings them out." },
     { "what": "the USB diodes D1 and D7", "why": "The real board feeds 5V from either USB port through a Schottky, and the simulated one joins both straight, so two cables stop the run with solver.singular." },

@@ -51,6 +51,7 @@
       "QHp": "QHp", "SRCLR": "SRCLR", "SRCLK": "SRCLK", "RCLK": "RCLK", "OE": "OE", "SER": "SER", "QA": "QA", "VCC": "VCC"
     }
   },
+  "marks": [{ "what": "notch", "toward": [-1, 0, 0] }],
   "not_simulated": [
     { "what": "power-on state", "why": "A real 74HC595 powers on with random register contents, and the simulated one starts cleared." },
     { "what": "supply ceiling", "why": "A real 74HC595 can fail above its 6 V supply limit, and the simulated one has no upper supply limit, so a high supply does not warn." },

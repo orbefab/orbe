@@ -16,6 +16,7 @@ mod buy;
 mod catalog;
 mod circuit;
 mod diagnostic;
+mod facts;
 mod files;
 mod holes;
 mod listed;
@@ -51,6 +52,10 @@ pub use circuit::{
     Netlist, PartData, PinWhy, Placement, Pose, Press, Reading, Readings, RefMap, View, Wire,
 };
 pub use diagnostic::{Code, Diagnostic, Lint};
+pub use facts::{
+    Bands, Board, Face, FactWire, Facts, Leg, Load, Look, Net, PartRow, PinMark, Program, Rail,
+    Shop, Sits, SupplyFact, Tab, Use, Way, WireSide, facts, jumper_colour,
+};
 pub use files::{Files, Kind, MOST_COMMAND_BYTES, MOST_FILE_BYTES, as_command, read_file};
 pub use holes::{holes_text, strip_text};
 pub use listed::{ScenePart, WrittenValue, scene_parts};

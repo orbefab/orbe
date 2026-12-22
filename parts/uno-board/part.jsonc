@@ -380,6 +380,7 @@
   },
   // Nothing on the board drives AREF. A scene that leaves the pin open is the board as designed.
   "open": ["AREF"],
+  "load": { "fqbn": "arduino:avr:uno", "arduino_ide": "Arduino Uno" },
   "not_simulated": [
     { "what": "VIN", "pins": ["VIN"], "why": "The real Uno feeds VIN and its 5 V regulator from the barrel jack, and the simulated board runs from USB, so this pin is unpowered." },
     { "what": "Q1", "why": "A 0.1286 ohm resistor stands in for Q1, the always-on USB switch, so Q1's own current, power and gate voltage are not read." },

@@ -1,7 +1,7 @@
 {
   "format": 14,
   "part": "nmos-irlz44n-to220",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "N-channel MOSFET, IRLZ44N (TO-220)",
   "summary": "55 V, 47 A logic-level N-channel power MOSFET in TO-220. A 5 V pin turns it fully on, at 0.025 ohm at most, for motors and lamps.",
   "tags": ["transistor", "mosfet", "nmos", "switch", "power", "motor", "logic-level", "through-hole"],
@@ -26,6 +26,7 @@
       "power": { "value": 2.419, "unit": "W", "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "closed_form": { "note": "with no heat sink: (TJ maximum 175 C minus TA 25 C) over RthJA 62 C/W, from the Absolute Maximum Ratings and Thermal Resistance tables of IRLZ44NPbF. The 110 W PD rating needs the case held at 25 C" } } },
     },
   },
+  "marks": [{ "what": "printed face", "toward": [0, -1, 0] }],
   "not_simulated": [
     { "what": "body diode", "why": "A real IRLZ44N has a body diode from source to drain, and the simulated one has none, so add a diode if a circuit needs that path." },
     { "what": "drain and source resistance", "why": "A real IRLZ44N's on-resistance at a 5 V gate is up to 0.025 ohm, and the simulated one is lower, about 0.012 ohm." },
