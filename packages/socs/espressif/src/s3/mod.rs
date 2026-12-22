@@ -52,7 +52,7 @@ mod image;
 mod keys;
 mod ledc;
 mod matrix;
-mod mcpwm;
+pub(crate) mod mcpwm;
 mod pcnt;
 mod psram;
 mod rmt;

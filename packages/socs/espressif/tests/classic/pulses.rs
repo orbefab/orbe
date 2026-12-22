@@ -156,6 +156,41 @@ fn servos_hold_and_change_their_pulse() {
     });
 }
 
+/// `edges` after `from` ms, with each level turned over.
+fn inverse(edges: &[(Tick, bool)], from: u64) -> Vec<(Tick, bool)> {
+    let late = edges.iter().filter(|edge| edge.0.0 > from * MS);
+    late.map(|&(at, level)| (at, !level)).collect()
+}
+
+#[test]
+fn both_motor_pwms_drive_their_pads() {
+    on_both_roms(|rom| {
+        let seen = sketch(rom, "motor", &[18, 25, 26], &[], 230);
+        assert_eq!(seen.app(), ["started", "changed"]);
+        // The sketch's counts are 1 us and 0.1 us, and a new compare value waits for 0.
+        const US: u64 = TICK_HZ / 1_000_000;
+        let widths = |pad| {
+            let pulses = pulses(&seen.edges(pad), 0, 230);
+            let mut widths: Vec<_> = pulses.iter().map(|p| (p.high, p.period)).collect();
+            widths.dedup();
+            widths
+        };
+        assert_eq!(
+            widths(18),
+            [(1500 * US, 20_000 * US), (2000 * US, 20_000 * US)]
+        );
+        assert_eq!(widths(25), [(10 * US, 50 * US), (35 * US, 50 * US)]);
+        let high = seen.edges(25);
+        let low = seen.edges(26);
+        let late: Vec<_> = low
+            .iter()
+            .filter(|edge| edge.0.0 > 120 * MS)
+            .copied()
+            .collect();
+        assert_eq!(inverse(&high, 120), late);
+    });
+}
+
 #[test]
 fn a_sketch_reads_its_own_pwm() {
     on_both_roms(|rom| {
@@ -170,6 +205,7 @@ fn a_run_with_pwm_is_the_same_however_it_is_split() {
     std::thread::scope(|scope| {
         scope.spawn(|| split("pwm", &PWM, &[], 230));
         scope.spawn(|| split("fade", &[2, 4], &[], 200));
+        scope.spawn(|| split("motor", &[18, 25], &[], 200));
         scope.spawn(|| split("pwmread", &[5], &[], 200));
     });
 }

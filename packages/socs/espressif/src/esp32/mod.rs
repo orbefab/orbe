@@ -18,6 +18,8 @@ mod kept;
 mod ledc;
 mod matrix;
 mod memory;
+mod motor;
+mod outputs;
 mod pins;
 mod rom;
 mod rtc;

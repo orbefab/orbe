@@ -84,9 +84,18 @@ const INT_ENA_OTHERS: u32 = 1 << 14 | 1 << 16 | 1 << 17;
 pub(crate) const UART_SIGNALS: [u8; 3] = [14, 17, 198];
 /// `LEDC_HS_SIG_OUT0_IDX`. The other 7 high-speed channels and the 8 low-speed ones follow it.
 pub(crate) const LEDC_SIGNAL: u8 = 71;
+/// `PWM0_OUT0A_IDX` and `PWM1_OUT0A_IDX`, each with the unit's other five outputs after it.
+pub(crate) const MOTOR_SIGNALS: [u8; 2] = [32, 108];
 /// The first of each run of peripheral outputs the model has, with how many there are.
 /// `components/soc/esp32/include/soc/gpio_sig_map.h`.
-const MODELED: [(u8, u8); 4] = [(14, 1), (17, 1), (198, 1), (LEDC_SIGNAL, 16)];
+const MODELED: [(u8, u8); 6] = [
+    (14, 1),
+    (17, 1),
+    (198, 1),
+    (LEDC_SIGNAL, 16),
+    (MOTOR_SIGNALS[0], 6),
+    (MOTOR_SIGNALS[1], 6),
+];
 /// Each UART's TXD pad on IO_MUX with its function, and its RXD pad's.
 const UART_TXD: [(usize, u32); 3] = [(1, 0), (10, 4), (17, 4)];
 const UART_RXD: [(usize, u32); 3] = [(3, 0), (9, 4), (16, 4)];

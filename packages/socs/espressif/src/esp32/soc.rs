@@ -16,10 +16,11 @@ use super::dport::{self, Dport};
 use super::efuse::{self, Efuse, Revision};
 use super::flash::{self, Flash};
 use super::kept::{self, Kept};
-use super::ledc::{self, Ledc};
 use super::matrix::{Levels, Matrix};
 use super::memory::{self, Memory, Place};
-use super::pins::{self, LEDC_SIGNAL, Pins, UART_SIGNALS};
+use super::motor;
+use super::outputs::{self, NEVER, Outputs};
+use super::pins::{self, Pins, UART_SIGNALS};
 use super::rom::Rom;
 use super::rtc::{self, ResetCause, Rtc};
 use super::sha::{self, Sha};
@@ -108,17 +109,9 @@ pub(crate) struct Soc {
     pins: Pins,
     matrix: Matrix,
     pub(crate) uarts: [Uart; 3],
-    ledc: Ledc,
-    /// The tick of the UARTs' next step, and of the LED PWM's.
+    /// The tick of the UARTs' next step.
     uart_next: Tick,
-    ledc_next: Tick,
-    /// Whether the LED PWM's interrupt line is high.
-    ledc_line: bool,
-    /// The LED PWM's channels that reach a pad whose every change something sees, and those that
-    /// reach only pads nothing watches. The model works the second kind out when a sketch reads
-    /// the pads.
-    watched: u32,
-    unwatched: u32,
+    outputs: Outputs,
     /// The pads with a net, and what the run was last told each drives.
     pads: u64,
     shown: [PadDrive; 40],
@@ -175,12 +168,8 @@ impl Soc {
             pins,
             matrix: Matrix::default(),
             uarts: [0, 1, 2].map(|index| Uart::new(index, RESET_CLOCKS)),
-            ledc: Ledc::new(RESET_CLOCKS),
             uart_next: NEVER,
-            ledc_next: NEVER,
-            ledc_line: false,
-            watched: 0,
-            unwatched: 0,
+            outputs: Outputs::new(RESET_CLOCKS),
             pads: nets.iter().fold(0, |pads, pad| pads | 1 << pad),
             changes: VecDeque::new(),
             promised: NEVER,
@@ -214,7 +203,7 @@ impl Soc {
             uart.reclock(now, RESET_CLOCKS);
             uart.reset();
         });
-        self.ledc = Ledc::new(RESET_CLOCKS);
+        self.outputs = Outputs::new(RESET_CLOCKS);
         self.watch(now);
         self.kept.reset(rtc);
         self.rtc.reset_core();
@@ -267,13 +256,19 @@ impl Soc {
     /// Follows a store that may have changed the CPU clock, from the store's cycle on.
     fn reclock(&mut self, cycle: Cycle, now: Tick) -> Result<(), Why> {
         let source = self.source()?;
+        for (unit, base) in motor::BASES.into_iter().enumerate() {
+            if source != self.clock.source && self.outputs.motor.counts(unit) {
+                let what = "a change of the CPU clock while a timer counts";
+                return Err(Refused::Setting(blocks::part(base), what).into());
+            }
+        }
         self.switch(source, cycle, now);
         let clocks = self.part_clocks();
         for uart in &mut self.uarts {
             uart.reclock(now, clocks);
         }
-        self.ledc.reclock(now, clocks);
-        self.follow_ledc(now);
+        self.outputs.ledc.reclock(now, clocks);
+        self.follow(now);
         self.route(now);
         Ok(())
     }
@@ -316,54 +311,35 @@ impl Soc {
         }
     }
 
-    /// Brings the LED PWM to `now`, and the pads that something watches with it.
-    fn follow_ledc(&mut self, now: Tick) {
-        self.ledc.settle(now);
-        self.show_ledc(self.watched, now);
-        self.ledc_line = self.ledc.interrupt(now);
-        self.ledc_next = self.ledc.next(now, self.watched).unwrap_or(NEVER);
-        // The run goes to the change it was told of, so it returns to look for an earlier one.
-        self.asks |= self.next_change() < self.promised;
+    /// Brings the waveforms to `now`, on the pads that something watches.
+    fn follow(&mut self, now: Tick) {
+        self.outputs.follow(&mut self.pins, now);
+        self.recall();
     }
 
-    /// Puts the level each of `channels` has at `now` on its pads. The LED PWM is settled there.
-    fn show_ledc(&mut self, channels: u32, now: Tick) {
-        for index in pins::pads(channels.into()) {
-            let level = self.ledc.level(index, now);
-            self.pins.set_signal(LEDC_SIGNAL + index as u8, level);
-        }
-    }
-
-    /// Brings the pads nothing watches to `now`, before a sketch reads them.
-    fn catch_up(&mut self, now: Tick) {
-        if self.unwatched != 0 {
-            self.ledc.settle(now);
-            self.show_ledc(self.unwatched, now);
-        }
-    }
-
-    /// Looks again at which peripheral outputs reach a pad that something watches.
+    /// Looks again at which waveforms reach a pad that something watches.
     fn watch(&mut self, now: Tick) {
         let seen = self.pads | self.pins.heard();
-        (self.watched, self.unwatched) = (0, 0);
-        for index in 0..ledc::CHANNELS {
-            let pads = self.pins.route(LEDC_SIGNAL + index as u8);
-            self.watched |= u32::from(pads & seen != 0) << index;
-            self.unwatched |= u32::from(pads != 0 && pads & seen == 0) << index;
-        }
-        self.follow_ledc(now);
+        self.outputs.watch(&mut self.pins, seen, now);
+        self.recall();
         self.route(now);
+    }
+
+    /// Calls the cores back for a change nearer than the one the run was told of, since it goes
+    /// that far.
+    fn recall(&mut self) {
+        self.asks |= self.next_change() < self.promised;
     }
 
     /// Runs the peripherals' own steps through `now`.
     fn run_parts(&mut self, now: Tick) {
         loop {
-            let at = self.uart_next.min(self.ledc_next);
+            let at = self.uart_next.min(self.outputs.next);
             if at > now {
                 break;
             }
-            if self.ledc_next == at {
-                self.follow_ledc(at);
+            if self.outputs.next == at {
+                self.follow(at);
             }
             for uart in &mut self.uarts {
                 if uart.next_event().is_some_and(|next| next <= at) {
@@ -382,10 +358,8 @@ impl Soc {
         let reaches = |signal| self.pins.route(signal) & self.pads != 0;
         let sending = (self.uarts.iter().zip(UART_SIGNALS)).filter(|&(_, signal)| reaches(signal));
         let uarts = sending.filter_map(|(uart, _)| uart.next_edge()).min();
-        let mut channels = pins::pads(self.watched.into());
-        let ledc = channels.any(|index| reaches(LEDC_SIGNAL + index as u8));
-        let ledc = if ledc { self.ledc_next } else { NEVER };
-        uarts.unwrap_or(NEVER).min(ledc)
+        let outputs = self.outputs.next_change(&self.pins, self.pads);
+        uarts.unwrap_or(NEVER).min(outputs)
     }
 
     /// The next tick at which a pad with a net may change, for a run that goes no further.
@@ -449,7 +423,7 @@ impl Soc {
             timers: self.timers.each_ref().map(Group::lines),
             gpio: self.pins.lines(),
             uarts: self.uarts.each_ref().map(Uart::interrupts),
-            ledc: self.ledc_line,
+            ledc: self.outputs.ledc_line,
             rtc: self.rtc.line(),
         }
     }
@@ -457,7 +431,7 @@ impl Soc {
     /// The first core cycle at which an interrupt line may move by itself.
     fn next_event(&self) -> Option<Cycle> {
         let timers = self.timers.iter().filter_map(Group::next_event);
-        let parts = Some(self.uart_next.min(self.ledc_next)).filter(|&at| at < NEVER);
+        let parts = Some(self.uart_next.min(self.outputs.next)).filter(|&at| at < NEVER);
         let first = timers.chain(self.rtc.next_event()).chain(parts).min()?;
         Some(self.clock.cycle_after(first))
     }
@@ -586,7 +560,7 @@ impl Soc {
                 self.matrix.read(offset, &self.levels())
             }),
             pins::GPIO => {
-                self.catch_up(now);
+                self.outputs.catch_up(&mut self.pins, now);
                 self.pins.read(offset)
             }
             pins::IO_MUX => self.pins.read_mux(offset),
@@ -597,10 +571,9 @@ impl Soc {
                 self.route(now);
                 word
             }
-            ledc::BASE => {
-                self.runs(ledc::BASE, LEDC)?;
-                self.ledc.settle(now);
-                self.ledc.read(now, offset)
+            block if let Some(clock) = outputs::clock(block) => {
+                self.runs(block, clock)?;
+                self.outputs.read(now, block, offset)
             }
             sha::BASE if self.dport.sha_runs() => self.sha.read(offset),
             sha::BASE => return Err(SHA_OFF),
@@ -653,8 +626,7 @@ impl Soc {
             }
             // A store that may give a pad to another signal, or something to watch it.
             pins::GPIO | pins::IO_MUX => {
-                self.ledc.settle(now);
-                self.show_ledc(u32::MAX >> (32 - ledc::CHANNELS), now);
+                self.outputs.show_all(&mut self.pins, now);
                 let stored = if addr & !0xfff == pins::GPIO {
                     self.pins.write(offset, value)
                 } else {
@@ -678,10 +650,11 @@ impl Soc {
                 self.route(now);
                 told(stored)
             }
-            ledc::BASE => {
-                self.runs(ledc::BASE, LEDC)?;
-                let stored = self.ledc.write(now, offset, value);
-                self.follow_ledc(now);
+            block if let Some(clock) = outputs::clock(block) => {
+                self.runs(block, clock)?;
+                let pll = matches!(self.clock.source, Source::Pll(_));
+                let stored = self.outputs.write(now, block, offset, value, pll);
+                self.follow(now);
                 self.route(now);
                 told(stored)
             }
@@ -757,13 +730,15 @@ impl Soc {
                 self.route(now);
             }
         }
-        if self.dport.in_reset() & 1 << LEDC != 0 {
-            self.ledc = Ledc::new(self.part_clocks());
-            self.follow_ledc(now);
-            self.route(now);
-        } else if !self.dport.runs(LEDC) && self.ledc.counts() {
-            let what = "a timer that counts with its clock off";
-            return Err(Refused::Setting(blocks::part(ledc::BASE), what));
+        for (bit, base) in outputs::CLOCKS {
+            if self.dport.in_reset() & 1 << bit != 0 {
+                self.outputs.reset(base, self.part_clocks());
+                self.follow(now);
+                self.route(now);
+            } else if !self.dport.runs(bit) && self.outputs.counts(base) {
+                let what = "a timer that counts with its clock off";
+                return Err(Refused::Setting(blocks::part(base), what));
+            }
         }
         Ok(())
     }
@@ -844,12 +819,6 @@ const UARTS: [u32; 3] = [2, 5, 23];
 
 /// Each timer group's bit in `DPORT_PERIP_CLK_EN_REG`.
 const TIMER_GROUPS: [u32; 2] = [13, 15];
-
-/// The LED PWM's bit in `DPORT_PERIP_CLK_EN_REG`.
-const LEDC: u32 = 11;
-
-/// The tick of a step nothing waits for.
-const NEVER: Tick = Tick(u64::MAX);
 
 const OFF: &str = "a use with its clock off or in reset";
 const SHA_OFF: Refused = Refused::Setting("the SHA accelerator", OFF);
