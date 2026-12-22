@@ -41,7 +41,8 @@ fn a_step_reports_each_slice_and_ends_where_an_unwatched_step_does() {
         times,
         (101..=105).map(|ms| ms * 1_000_000_000).collect::<Vec<_>>()
     );
-    assert!(seen[4].1.starts_with("lit i="), "{seen:?}");
+    // The press has the LED on in the last slice, 5 ms into the 20 ms its brightness covers.
+    assert!(seen[4].1.starts_with("dim i=11.3 mA"), "{seen:?}");
 
     let mut plain = pressed_at_100ms();
     assert_eq!(reply, plain.run(&command("step 5ms")));

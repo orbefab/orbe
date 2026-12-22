@@ -287,9 +287,9 @@ fn max_bounces_without_bounce_is_a_finding() {
     assert_eq!((found[0].line, found[0].column), (7, 76));
     assert_eq!(
         found[0].message,
-        "`btn1.max_bounces` has no effect while `bounce` is off; set `bounce` too"
+        "`btn1.max_bounces` has no effect while `btn1.bounce` is null, which turns `bounce` off"
     );
-    assert!(found[0].hint.contains("\"1ms\""), "{}", found[0].hint);
+    assert!(found[0].hint.contains("`btn1.bounce`"), "{}", found[0].hint);
 }
 
 /// `"bounce": null` turns a switch's bounce off, on the switch and through a part that passes
@@ -315,7 +315,7 @@ fn a_null_bounce_turns_a_bouncing_switch_off() {
         );
         fs::write(
             via.path().join("parts/bouncy.jsonc"),
-            "{\n  \"format\": 1,\n  \"params\": { \"bounce\": { \"unit\": \"s\", \"default\": \"1ms\" } },\n  \"parts\": { \"sw\": { \"type\": \"tactile-switch-6mm\", \"bounce\": { \"param\": \"bounce\" } } },\n  \"pins\": { \"a\": \"sw.a\", \"b\": \"sw.b\" }\n}\n",
+            "{\n  \"format\": 1,\n  \"params\": { \"bounce\": { \"default\": \"1ms\" } },\n  \"parts\": { \"sw\": { \"type\": \"tactile-switch-6mm\", \"bounce\": { \"param\": \"bounce\" } } },\n  \"pins\": { \"a\": \"sw.a\", \"b\": \"sw.b\" }\n}\n",
         )
         .unwrap();
         let netlist = orbe_scene::read(&Files::disk(), &via.path().join("scene.jsonc"))

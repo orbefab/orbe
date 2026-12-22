@@ -3,7 +3,7 @@
   "pins": { "a": [1], "b": [2] },
   "params": {
     "resistance": { "unit": "ohm", "required": true, "min_exclusive": 0, "sets": "/resistance" },
-    "power": { "unit": "W", "default": "0.25", "sets": "/ratings/power" },
+    "rated": { "bool": true, "default": true, "sets": "/ratings/power" },
   },
   "model": { "kind": "resistor", "ratings": null },
 }

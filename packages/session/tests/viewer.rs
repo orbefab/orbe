@@ -500,13 +500,17 @@ fn assert_play_then_step(reply: &Reply) {
     assert_eq!(body["data"]["from_ms"], 0.0);
     assert!(body["data"].get("playing").is_none(), "{body}");
     let edges = body["data"]["edges"].as_array().unwrap();
+    // The button bounces, so the press is its first rise and the release its last fall.
     let edge = |level: &str| {
-        edges
-            .iter()
-            .find(|e| e["refs"][0] == "nano.D2" && e["level"] == level)
-            .unwrap_or_else(|| panic!("D2 {level} missing: {edges:?}"))["at_ms"]
-            .as_f64()
-            .unwrap()
+        let mut at = (edges.iter())
+            .filter(|e| e["refs"][0] == "nano.D2" && e["level"] == level)
+            .map(|e| e["at_ms"].as_f64().unwrap());
+        let found = if level == "high" {
+            at.next()
+        } else {
+            at.last()
+        };
+        found.unwrap_or_else(|| panic!("D2 {level} missing: {edges:?}"))
     };
     let changes = body["data"]["changes"].as_array().unwrap();
     let lit = changes

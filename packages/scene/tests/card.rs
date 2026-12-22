@@ -395,7 +395,7 @@ fn a_null_rating_stays_on_the_card_and_a_number_default_keeps_its_unit() {
         serde_json::to_value(max_bounces).unwrap()["default"],
         serde_json::json!(2)
     );
-    assert_eq!(param_sentence(bounce), "a value in s, 5ms by default");
+    assert_eq!(param_sentence(bounce), "a value in s, \"5ms\" by default");
     assert_eq!(param_sentence(max_bounces), "a number, 2 by default");
 }
 
