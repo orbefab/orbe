@@ -524,6 +524,8 @@ test.describe("live session", () => {
         const opened = orbe("open", `${BURNING}/scene.jsonc`, "--session", name);
         expect(opened.ok, JSON.stringify(opened.error)).toBe(true);
         expect(orbe("step", "100ms").ok).toBe(true);
+        // Two pages drawn in software starve each other, so the first stops drawing meanwhile.
+        await page.goto("about:blank");
         const late = await context.newPage();
         await late.goto(session.url ?? "");
         await late.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@led9") !== undefined, null, { timeout: 30_000 });
@@ -559,6 +561,8 @@ test.describe("live session", () => {
         expect(orbe("pause").ok).toBe(true);
       } finally {
         await context.close();
+        await page.goto(session.url ?? "");
+        await page.waitForSelector('[data-testid="state"]', { timeout: 30_000 });
         rmSync(join(REPO, BURNING), { recursive: true, force: true });
       }
     });
