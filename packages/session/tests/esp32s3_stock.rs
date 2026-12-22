@@ -1657,8 +1657,11 @@ fn a_stock_log_line_reads_once_with_the_cable_in_j2() {
         r#"step --until serial contains "ready" --timeout 1s"#,
     );
     run(&mut live, path, "expect no diagnostics");
-    let serial = live.serial()[0].text.to_string();
-    assert_eq!(log_lines(&serial), (1, 1), "{serial:?}");
+    let sent: Vec<_> = (live.serial().iter())
+        .filter(|port| !port.text.is_empty())
+        .map(|port| (port.port, log_lines(port.text)))
+        .collect();
+    assert_eq!(sent, [("UART0", (1, 1))]);
 
     let (chip, ports) = log_ports(path);
     assert_eq!(chip["usb_host"], false, "nothing is in J4");

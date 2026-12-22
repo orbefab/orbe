@@ -1080,8 +1080,9 @@ fn deep_choice(arms: usize) -> (Option<Vec<orbe_scene::Diagnostic>>, std::time::
         "bits": { "default": "eight", "choices": { "eight": { "sets": { "/events/0/phases/0/bits": 8 } }, "four": { "sets": { "/events/0/phases/0/bits": 4 } } } },
     });
     let project = spi_with(&deep, "\"bits\": \"four\"");
+    let files = Files::disk().with_test_kinds();
     let started = std::time::Instant::now();
-    let found = orbe_scene::read(&Files::disk(), &project.path().join("scene.jsonc")).err();
+    let found = orbe_scene::read(&files, &project.path().join("scene.jsonc")).err();
     (found, started.elapsed())
 }
 
@@ -1118,9 +1119,12 @@ fn choice_params_on_one_way_are_checked_in_time_that_follows_their_arms() {
         serde_json::json!({ "default": "nine", "choices": { "nine": { "sets": { "/events/0/t_ps": 9 } } } }),
     );
     let project = spi_with(&Value::Object(one_prefix), "\"n\": \"nine\"");
-    let found = orbe_scene::read(&Files::disk(), &project.path().join("scene.jsonc"))
-        .err()
-        .unwrap();
+    let found = orbe_scene::read(
+        &Files::disk().with_test_kinds(),
+        &project.path().join("scene.jsonc"),
+    )
+    .err()
+    .unwrap();
     assert_eq!(found.len(), 19, "{found:#?}");
     assert!(
         found
