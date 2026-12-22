@@ -32,7 +32,7 @@ cleanup() {
 trap cleanup EXIT
 
 fail() {
-  echo "scripts/check-lock.test.sh: $*" >&2
+  { echo "scripts/check-lock.test.sh: $*" >&3; } 2>/dev/null || echo "scripts/check-lock.test.sh: $*" >&2
   exit 1
 }
 
@@ -47,14 +47,14 @@ export XDG_CACHE_HOME=$work/cache
 log=$XDG_CACHE_HOME/orbe/queue.log
 lock=$work/check-${UID:-$(id -u)}.lock
 
-# A job notes its start and its environment, waits until told to stop, and notes its end.
+# A job notes its environment, then its start, waits until told to stop, and notes its end.
 cat >"$work/job" <<'EOF'
 #!/usr/bin/env bash
-touch "$W/start.$1"
 echo "${CARGO_BUILD_JOBS:-}|${NEXTEST_TEST_THREADS:-}|${ORBE_VIEWER_PORT:-}|${ORBE_CHECK_LOCK_HELD:-}" >"$W/env.$1"
 if command -v taskset >/dev/null 2>&1; then
   taskset -cp $$ | sed 's/.*: //' >"$W/cpus.$1"
 fi
+touch "$W/start.$1"
 until [[ -e $W/stop.$1 || -e $W/stop.all ]]; do sleep 0.05; done
 touch "$W/end.$1"
 EOF
@@ -171,6 +171,8 @@ wait_for_line() {
 log_lines() {
   local a=$work/a pid code n
   worktree "$a"
+  # A build job that runs unpinned says so, which the other tests read.
+  exec 3>&2 2>"$work/err.log_lines"
   # The exit code is the command's, and it reads the caller's input.
   code=0
   # shellcheck disable=SC2016 # the command expands its own variable
@@ -236,6 +238,7 @@ EOS
     -e 's/^_check_lock_log_lines=.*/_check_lock_log_lines=5/' "$a/scripts/check-lock.sh"
   "$a/scripts/queue.sh" --light true last
   [[ $(wc -l <"$log") == 6 && $(tail -n 1 "$log") == *"true last" ]] || fail "the log was not shortened: $(cat "$log")"
+  exec 2>&3 3>&-
   XDG_CACHE_HOME=/dev/null "$a/scripts/queue.sh" --light true 2>"$work/err.nolog" ||
     fail "a job failed without its log"
   [[ ! -s $work/err.nolog ]] || fail "a job without its log said: $(cat "$work/err.nolog")"
