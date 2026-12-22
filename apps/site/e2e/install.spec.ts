@@ -25,7 +25,7 @@ test("the start page shows each command and the Block's scene", async ({ browser
   await expect(page.getByTestId("cli-coming")).toHaveCount(0);
   const body = await page.locator("main").innerText();
   expect(body).toContain("For Linux x86_64, Linux arm64 and macOS arm64.");
-  expect(body).toContain("Paste this to your agent, after what you want to build. The command prints how to use the orbe you installed.");
+  expect(body).toContain("Tell your agent what you want to build, then paste this. The command prints how to use the orbe you installed.");
   expect(body).toContain("A Block is a small circuit that works: a scene file, its firmware and its tests. In an empty folder, orbe add copies one in.");
   expect(body).toContain("See the scene file, which describes the circuit");
   expect(body).toContain("Runs the firmware and the Block's tests.");

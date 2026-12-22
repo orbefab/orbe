@@ -349,7 +349,7 @@ pub(crate) fn build(view: &View, channels: &Channels, params: &[LiveParam]) -> B
     let models = view
         .models
         .iter()
-        .map(|(url, bytes)| (url.as_str(), glb::read(url, &bytes.0)))
+        .map(|(url, bytes)| (url.as_str(), glb::read(file_of(url), &bytes.0)))
         .collect();
     let builder = Builder {
         view,
@@ -428,6 +428,11 @@ pub(crate) fn four_bands(ohms: f64) -> Option<[&'static str; 4]> {
     Some([tens, ones, multiplier, GOLD])
 }
 
+/// The path from the project's folder of the model the page loads at `url`.
+fn file_of(url: &str) -> &str {
+    url.trim_start_matches('/')
+}
+
 /// The value `instance` gives `name`, its own param or a child's as `"x.position"`.
 fn param_value<'i>(instance: &'i Instance, name: &str) -> Option<&'i Value> {
     match name.split_once('.') {
@@ -457,7 +462,7 @@ impl<'v> Builder<'v> {
             return Ok(None);
         };
         match self.models.get(url.as_str()) {
-            None => Err(format!("model {url} is not loaded")),
+            None => Err(format!("model {} is not loaded", file_of(url))),
             Some(Err(why)) => Err(why.clone()),
             Some(Ok(model)) => Ok(Some(model)),
         }

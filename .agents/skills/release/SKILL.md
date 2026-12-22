@@ -29,7 +29,7 @@ scripts/release-checks.sh origin/main
 
 ## Before the tag
 
-1. Read what the tag will ship. Every new part, Block and skill has to work end to end, and work that is not ready stays unwired, with no scene key, Block, skill or README line. Each unwired feature whose GitHub milestone is this release is launched or deleted before the tag.
+1. Read what the tag will ship. Every new part, Block and skill has to work end to end, and work that is not ready stays unwired, with no scene key, Block, skill or README line. Each unwired feature whose GitHub milestone is this release is launched or deleted before the tag. Update [docs/limits.md](../../../docs/limits.md) when a limit goes away.
 
 ```sh
 git diff --stat vPREV..main -- parts blocks apps/orbe/skills skills README.md registry.jsonc

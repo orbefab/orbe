@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 import buildPage from "../build-page.png";
 import { HomePlayer } from "../components/home-player";
+import { WHAT_IT_CHECKS } from "../llms";
 import { at } from "../paths";
-import { LISTS, PROMISE, TELL_AGENT } from "../promise";
 import { STARTER } from "../starter";
 import { CliComing, Install } from "./layout";
 
@@ -16,6 +16,11 @@ export interface Home {
   /** The starter Block's scene.jsonc, the file the third step shows. */
   readonly scene: string;
 }
+
+/** What a person pastes into their agent. README.md gives the same. */
+const TELL_AGENT = "Use orbe to design and test this. Run `orbe skills get core` first.";
+
+const LINK = "text-foreground underline decoration-input underline-offset-[3px] hover:text-brand hover:decoration-brand";
 
 const STEP = "grid grid-cols-1 gap-2 border-border border-t py-7 sm:grid-cols-[4rem_minmax(0,1fr)] sm:gap-x-4";
 
@@ -127,10 +132,10 @@ export function HomePage({ home }: { home: Home }) {
         <Step n="02" title="Tell your agent">
           {__ORBE_SITE_INSTALL__ ? (
             <>
-              <Install lines={[TELL_AGENT]} wrap />
               <p className="text-muted-foreground">
-                Paste this to your agent, after what you want to build. The command prints how to use the orbe you installed.
+                Tell your agent what you want to build, then paste this. The command prints how to use the orbe you installed.
               </p>
+              <Install lines={[TELL_AGENT]} wrap />
             </>
           ) : (
             <CliComing />
@@ -259,29 +264,18 @@ function BuildPage() {
   );
 }
 
-/** What orbe promises, and the three lists of where that stops. README.md says the same. */
+/** What orbe checks. README.md and llms.txt say the same. */
 function Checks() {
   return (
     <section className="mt-14 border-border border-t pt-7" id="what-orbe-checks">
       <h2 className="font-medium text-xl">What orbe checks</h2>
-      <p className="mt-3 max-w-[44rem] leading-relaxed" data-testid="promise">
-        {PROMISE}
+      <p className="mt-3 max-w-[44rem] leading-relaxed">
+        {WHAT_IT_CHECKS}{" "}
+        <a className={LINK} href={at.parts}>
+          Parts
+        </a>{" "}
+        lists them all.
       </p>
-      <div className="mt-7 grid gap-x-8 gap-y-7 md:grid-cols-3">
-        {LISTS.map(({ title, items }) => (
-          <div key={title}>
-            <h3 className="flex items-center gap-2 font-medium">
-              <span className="inline-block size-[0.45rem] bg-brand" />
-              {title}
-            </h3>
-            <ul className="mt-2 grid list-disc gap-2 pl-4 text-[0.9375rem] text-muted-foreground leading-normal">
-              {items.map((item) => (
-                <li key={item}>{item}</li>
-              ))}
-            </ul>
-          </div>
-        ))}
-      </div>
     </section>
   );
 }
@@ -335,7 +329,6 @@ function Privacy() {
 }
 
 export function NotFoundPage() {
-  const link = "text-foreground underline decoration-input underline-offset-[3px] hover:text-brand hover:decoration-brand";
   return (
     <>
       <div className="flex items-center gap-4">
@@ -345,15 +338,15 @@ export function NotFoundPage() {
       <h1 className="mt-6 font-display font-normal text-[clamp(2.75rem,8vw,5.5rem)] leading-[0.98] tracking-[-0.04em]">Page not found.</h1>
       <p className="mt-5 max-w-xl text-lg text-muted-foreground">
         Try{" "}
-        <a className={link} href={at.home}>
+        <a className={LINK} href={at.home}>
           Get orbe
         </a>
         ,{" "}
-        <a className={link} href={at.blocks}>
+        <a className={LINK} href={at.blocks}>
           the Blocks
         </a>{" "}
         or{" "}
-        <a className={link} href={at.parts}>
+        <a className={LINK} href={at.parts}>
           the parts
         </a>
         .

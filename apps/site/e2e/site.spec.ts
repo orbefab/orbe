@@ -26,7 +26,7 @@ import {
 
 import worker from "../redirect.js";
 import { blockLicenseSummary } from "../src/format";
-import { LISTS, PROMISE } from "../src/promise";
+import { LIMITS, WHAT_IT_CHECKS } from "../src/llms";
 import { PART_SECTIONS } from "../src/sections";
 
 const INSTALL = /orbe add|cargo install|orbefab\.com\/orbe\/install\.sh/;
@@ -519,13 +519,10 @@ test.describe("landing", () => {
     }
   });
 
-  test("the start page says what orbe checks, runs and leaves to the bench", async () => {
-    await expect(page.getByTestId("promise")).toHaveText(PROMISE);
+  test("the start page says what orbe checks and links the parts", async () => {
     const checks = page.locator("#what-orbe-checks");
-    for (const { title, items } of LISTS) {
-      await expect(checks.getByRole("heading", { name: title })).toBeVisible();
-      for (const item of items) await expect(checks.getByText(item, { exact: true })).toBeVisible();
-    }
+    await expect(checks.locator("p")).toHaveText(`${WHAT_IT_CHECKS} Parts lists them all.`);
+    await expect(checks.getByRole("link", { name: "Parts" })).toHaveAttribute("href", "/orbe/parts/");
   });
 
   // This browser draws 3D on the processor, so the Block waits for a click.
@@ -562,6 +559,7 @@ test.describe("landing", () => {
     expect(footer).toContain("Open source under MIT or Apache-2.0.");
     expect(footer).not.toContain("unless a file says otherwise");
     expect(footer).not.toContain("not affiliated");
+    await expect(page.locator(`footer a[href="${LIMITS.href}"]`)).toHaveText(LIMITS.title);
     await expect(page.locator('footer a[href="https://github.com/orbefab/orbe/releases"]')).toHaveText("Releases");
     await expect(page.locator('footer a[href="https://github.com/orbefab/orbe"]')).toHaveText("GitHub");
     await expect(page.locator('footer a[href="/brand"]')).toHaveText("Brand");
@@ -660,7 +658,7 @@ test("the start page shows its Block's picture with no WebGL 2 and with no scrip
   await still.goto(`${host.base}/orbe/`);
   await expect(still.getByTestId("home-player").getByRole("img")).toBeVisible();
   await expect(still.getByTestId("home-player").getByRole("button")).toHaveCount(0);
-  await expect(still.getByTestId("promise")).toHaveText(PROMISE);
+  await expect(still.locator("#what-orbe-checks")).toContainText(WHAT_IT_CHECKS);
   await plain.close();
 
   const context = await browser.newContext();

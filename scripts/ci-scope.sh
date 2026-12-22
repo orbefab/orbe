@@ -37,7 +37,7 @@ under() {
 
 # Read by no job: the top-level notes, the docs no test reads, and .github/ files other
 # than CI, its setup action and the site deploy. docs/engine/ and docs/registry.md are read
-# by Rust tests. README.md is here too, and free_site makes the one exception for it.
+# by Rust tests.
 none() {
   local path=$1
   case $path in
@@ -144,10 +144,9 @@ free_viewer() {
 }
 
 # Files the site build and its suites never read. The site uses packages/viewer, not the
-# viewer page in apps/viewer. A site test holds README.md to the site's own words.
+# viewer page in apps/viewer.
 free_site() {
   local path=$1
-  [[ $path != README.md ]] || return 1
   none "$path" || contributor_skills "$path" || [[ $path == docs/registry.md ]] && return 0
   under "$path" apps/viewer || under "$path" packages/cad
 }

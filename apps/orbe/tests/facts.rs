@@ -622,7 +622,11 @@ fn a_part_whose_3d_file_is_wrong_is_not_said_to_have_no_place() {
     fs::write(own.join("resistor-axial.glb"), "no model").unwrap();
     let run = orbe(dir.path(), &["draw", "--out", "a.png"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    for says in ["Not drawn, since a 3D file is wrong: r1\n", "not a GLB"] {
+    for says in [
+        "Not drawn, since a 3D file is wrong: r1\n",
+        "@r1: own/resistor-axial.glb: ",
+        "not a GLB",
+    ] {
         assert!(run.stdout.contains(says), "no `{says}`:\n{}", run.stdout);
     }
     assert!(!run.stdout.contains("no place"), "{}", run.stdout);

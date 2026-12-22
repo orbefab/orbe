@@ -44,10 +44,8 @@ case_paths() {
 }
 
 all_f="rust=f engine=f wasm=f viewer=f site=f speed=f"
-site_f="rust=f engine=f wasm=f viewer=f site=T speed=f"
 all_t="rust=T engine=T wasm=T viewer=T site=T speed=T"
-case_paths "$site_f" README.md
-case_paths "$all_f" AGENTS.md docs/decisions.md .github/workflows/release.yml
+case_paths "$all_f" README.md AGENTS.md docs/decisions.md .github/workflows/release.yml
 case_paths "$all_t" Cargo.toml
 case_paths "$all_t" .github/workflows/ci.yml
 case_paths "$all_t" .github/actions/setup/action.yml
@@ -96,7 +94,7 @@ got=$(cd "$scratch" && scripts/ci-scope.sh --worktree main | short)
 }
 echo x >"$scratch/README.md"
 got=$(cd "$scratch" && scripts/ci-scope.sh --worktree main | short)
-[[ $got == "$site_f" ]] || {
+[[ $got == "$all_f" ]] || {
   echo "ci-scope.test: an untracked README.md gave $got" >&2
   failed=1
 }

@@ -3,6 +3,7 @@ import { useRouterState } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { CopyButton } from "../components/copy-button";
 import { ThemeToggle } from "../components/theme-toggle";
+import { LIMITS } from "../llms";
 import { at, sitePath } from "../paths";
 
 type Section = "blocks" | "parts" | "get";
@@ -86,6 +87,7 @@ export function Footer({ className = "mt-24" }: { className?: string }) {
             <FooterLink href={at.home}>Get orbe</FooterLink>
             <FooterLink href={at.blocks}>Blocks</FooterLink>
             <FooterLink href={at.parts}>Parts</FooterLink>
+            <FooterLink href={LIMITS.href}>{LIMITS.title}</FooterLink>
             <FooterLink href="https://github.com/orbefab/orbe/releases">Releases</FooterLink>
             <FooterLink href="https://github.com/orbefab/orbe">GitHub</FooterLink>
           </ul>

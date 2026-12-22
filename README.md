@@ -6,35 +6,9 @@ orbe runs your firmware on simulated Arduino and ESP32-S3 boards, so your agent 
 
 ## What orbe checks
 
-orbe runs your firmware on simulated parts and checks your build against each part's datasheet. For the parts and conditions it models, it checks firmware, wiring, power and ratings, and says what failed and why. When a part runs outside its guaranteed range, orbe shows what a typical part does and warns. Past a part's absolute maximum, it warns that the real part may be damaged. Results are for typical parts at room temperature. orbe tells you what it simplified or did not check: on each part's card, next to any result it affects, and on the build sheet before you buy. Parts lists, wiring guides and power summaries orbe writes come from the scene it tested.
+orbe runs your firmware on simulated parts and checks the build against each part's datasheet. It checks the firmware, the wiring, the power and the parts' limits, and says what failed and why. It runs Arduino Nano and Uno boards, and ESP32-S3 boards and devices, with Wi-Fi on the ESP32-S3. [Parts](https://orbefab.com/orbe/parts/) lists them all.
 
-### What orbe runs
-
-- Your sketch, compiled for an Arduino Nano, an Arduino Uno, an ESP32-S3 DevKitC-1 or a Guition JC3636K718 round knob display.
-- The circuit around it, with its voltages, currents and power.
-- Buttons, knobs, LEDs, screens, sensors, servos, motors and relays, with the usual Arduino libraries.
-- Wi-Fi on the ESP32-S3, with web and MQTT servers your scene describes.
-- Tests your agent writes, so it sees when a change breaks the build.
-
-### What it does not simulate
-
-- Bluetooth, on any board.
-- I2S sound, CAN, touch pins and deep sleep on the ESP32-S3.
-- The classic ESP32, or any board not named here.
-- Your real network or the internet.
-- Batteries running down.
-- Heat. A part over its power rating gets a warning, and nothing in orbe warms up.
-- A case, and whether the build fits in it.
-
-### What to check on the bench
-
-- Which leg is which on the parts you bought, since copies differ.
-- The voltage on each power rail, before you connect the rest.
-- Each warning and each reading near a limit that orbe lists.
-- The upload to the real board, and your own Wi-Fi.
-- How warm the parts get, and how long the batteries last.
-
-`orbe search <words>` finds a part or a Block, and [Parts](https://orbefab.com/orbe/parts/) and [Blocks](https://orbefab.com/orbe/blocks/) show them all.
+`orbe search <words>` finds a part or a [Block](https://orbefab.com/orbe/blocks/).
 
 ## Install
 
@@ -63,19 +37,21 @@ orbe close
 
 ## Give it to your agent
 
-Paste this to your agent, after what you want to build:
+Tell your agent what you want to build, then paste this. The command prints how to use the orbe you installed.
 
 ```text
 Use orbe to design and test this. Run `orbe skills get core` first.
 ```
 
-The command prints how to use the `orbe` you installed. To install a small skill that tells your agents to run it:
+To install a small skill that tells your agents to run that command:
 
 ```sh
 npx skills add orbefab/orbe
 ```
 
-## Contribute
+## Docs and contributing
+
+[What orbe does not simulate yet](docs/limits.md) says what is left to check on the real build.
 
 [docs/contributing.md](docs/contributing.md) says how to build `orbe` from source, run the checks, and find your way around the repo.
 
