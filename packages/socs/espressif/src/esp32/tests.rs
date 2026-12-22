@@ -46,7 +46,8 @@ fn bytes(hex: &str) -> Vec<u8> {
 }
 
 fn chip(code: &str) -> Esp32 {
-    Esp32::from_soc(Soc::new(Rom::with_reset_code(&bytes(code))))
+    let flash = Flash::new(vec![0xff; 1 << 22].into()).unwrap();
+    Esp32::from_soc(Soc::new(Rom::with_reset_code(&bytes(code)), flash))
 }
 
 fn word(chip: &Esp32, addr: u32) -> u32 {

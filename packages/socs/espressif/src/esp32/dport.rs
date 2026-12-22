@@ -1,12 +1,18 @@
-//! DPORT, the classic chip's system registers. Here: the APP CPU's reset, clock and stall.
+//! DPORT, the classic chip's system registers: the APP CPU's reset, clock and stall, each CPU's
+//! cache control, and the clocks and resets of the crypto blocks.
 //!
 //! The APP CPU leaves reset when `APPCPU_RESETTING` falls, and runs while its clock is on and
 //! neither `APPCPU_RUNSTALL` nor the RTC's stall fields hold it. Once it has run, a store that
 //! gates its clock is refused, since no source says what a gated core keeps.
 //!
+//! The caches hold nothing here, so a flush is done at once and the cache's state machine is
+//! always idle. A CPU reads flash only while its cache is on and the window's bus is not masked.
+//!
 //! IDF v5.5.5, `components/soc/esp32/register/soc/dport_reg.h`.
 
 use super::blocks::Refused;
+use super::flash;
+use crate::s3::CoreId;
 
 pub(crate) const BASE: u32 = 0x3ff0_0000;
 
@@ -81,6 +87,110 @@ impl AppCpu {
     }
 }
 
+const PERI_CLK_EN: u32 = 0x01c;
+const PERI_RST_EN: u32 = 0x020;
+/// `DPORT_PERI_EN_SHA`.
+const SHA: u32 = 1 << 1;
+/// The resets that hold the SHA block: its own, secure boot's and the digital signature's.
+const SHA_HOLDS: u32 = SHA | 1 << 3 | 1 << 4;
+
+/// `DPORT_PRO_CACHE_CTRL_REG` and `DPORT_APP_CACHE_CTRL_REG`, each with its `CTRL1` a word on.
+const CACHE_CTRL: [u32; 2] = [0x040, 0x058];
+/// `DPORT_PRO_DCACHE_DBUG0_REG` and `DPORT_APP_DCACHE_DBUG0_REG`.
+const CACHE_STATE: [u32; 2] = [0x3f0, 0x418];
+/// `DPORT_PRO_CACHE_STATE` 1, idle, in bits 7 to 18.
+const IDLE: u32 = 1 << 7;
+const CACHE_ENABLE: u32 = 1 << 3;
+const FLUSH_ENA: u32 = 1 << 4;
+const FLUSH_DONE: u32 = 1 << 5;
+/// `CACHE_MASK_IRAM0` and `CACHE_MASK_DROM0` in `CTRL1`.
+const MASK_CODE: u32 = 1 << 0;
+const MASK_DATA: u32 = 1 << 4;
+/// `CMMU_FLASH_PAGE_MODE` in `CTRL1`, 0 for 64 KB pages.
+const FLASH_PAGE_MODE: u32 = 0x3 << 9;
+
+/// Every DPORT register the model keeps.
+#[derive(Clone, Debug)]
+pub(crate) struct Dport {
+    pub(crate) app: AppCpu,
+    /// Each CPU's `CACHE_CTRL` and `CACHE_CTRL1`.
+    caches: [[u32; 2]; 2],
+    crypto_clocks: u32,
+    crypto_resets: u32,
+}
+
+impl Default for Dport {
+    fn default() -> Dport {
+        Dport {
+            app: AppCpu::default(),
+            caches: [[FLUSH_ENA, 0x8ff]; 2],
+            crypto_clocks: 0,
+            crypto_resets: 0,
+        }
+    }
+}
+
+impl Dport {
+    /// Whether `core` reads the flash window that holds `addr`.
+    pub(crate) fn reads_flash(&self, core: CoreId, addr: u32) -> bool {
+        let [ctrl, ctrl1] = self.caches[core as usize];
+        let mask = if flash::DATA.contains(&addr) {
+            MASK_DATA
+        } else {
+            MASK_CODE
+        };
+        ctrl & CACHE_ENABLE != 0 && ctrl1 & mask == 0
+    }
+
+    /// Whether the SHA block has its clock and is out of reset.
+    pub(crate) fn sha_runs(&self) -> bool {
+        self.crypto_clocks & SHA != 0 && !self.sha_reset()
+    }
+
+    pub(crate) fn sha_reset(&self) -> bool {
+        self.crypto_resets & SHA_HOLDS != 0
+    }
+
+    fn cache(offset: u32) -> Option<(usize, usize)> {
+        let core = CACHE_CTRL.iter().position(|&at| offset & !4 == at & !4)?;
+        let word = offset.checked_sub(CACHE_CTRL[core])? / 4;
+        (word < 2).then_some((core, word as usize))
+    }
+
+    pub(crate) fn read(&self, offset: u32) -> Option<u32> {
+        if let Some((core, word)) = Self::cache(offset) {
+            return Some(self.caches[core][word]);
+        }
+        match offset {
+            PERI_CLK_EN => Some(self.crypto_clocks),
+            PERI_RST_EN => Some(self.crypto_resets),
+            _ if CACHE_STATE.contains(&offset) => Some(IDLE),
+            _ => self.app.read(offset),
+        }
+    }
+
+    pub(crate) fn write(&mut self, offset: u32, value: u32) -> Option<Result<Steer, Refused>> {
+        if let Some((core, word)) = Self::cache(offset) {
+            if word == 1 && value & FLASH_PAGE_MODE != 0 {
+                let what = "a flash page of less than 64 KB";
+                return Some(Err(Refused::Setting("the flash map", what)));
+            }
+            self.caches[core][word] = match word {
+                0 if value & FLUSH_ENA != 0 => value | FLUSH_DONE,
+                0 => value & !FLUSH_DONE,
+                _ => value,
+            };
+            return Some(Ok(Steer::default()));
+        }
+        match offset {
+            PERI_CLK_EN => self.crypto_clocks = value,
+            PERI_RST_EN => self.crypto_resets = value,
+            _ => return self.app.write(offset, value),
+        }
+        Some(Ok(Steer::default()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,5 +208,22 @@ mod tests {
         assert_eq!(app.write(APPCPU_CTRL_C, 1), steer(true, false));
         assert!(matches!(app.write(APPCPU_CTRL_B, 0), Some(Err(_))));
         assert_eq!(app.write(0x40, 0), None);
+    }
+
+    #[test]
+    fn a_cpu_reads_flash_through_its_own_open_cache() {
+        let mut dport = Dport::default();
+        let mut write = |offset, value| {
+            dport.write(offset, value).unwrap().unwrap();
+            [CoreId::Pro, CoreId::App].map(|core| dport.reads_flash(core, 0x400d_0000))
+        };
+        assert_eq!(write(0x044, 0x8fe), [false, false], "off");
+        assert_eq!(write(0x040, CACHE_ENABLE), [true, false]);
+        assert_eq!(write(0x058, CACHE_ENABLE), [true, false], "masked");
+        assert_eq!(write(0x05c, 0x8fe), [true, true]);
+        assert!(!dport.reads_flash(CoreId::Pro, 0x3f40_0000), "masked");
+        dport.write(0x040, FLUSH_ENA);
+        assert_eq!(dport.read(0x040), Some(FLUSH_ENA | FLUSH_DONE));
+        assert_eq!(dport.read(0x048), None);
     }
 }

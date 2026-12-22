@@ -20,9 +20,7 @@ impl fmt::Display for Refused {
             Refused::Register(part, address) => {
                 write!(f, "register {address:#010x} of {part} is not simulated")
             }
-            Refused::Setting(part, what) => {
-                write!(f, "{what} on {part} is not simulated")
-            }
+            Refused::Setting(part, what) => write!(f, "{part}: {what} is not simulated"),
         }
     }
 }

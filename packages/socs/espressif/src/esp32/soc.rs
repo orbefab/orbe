@@ -9,12 +9,14 @@
 use orbe_xtensa::{Bus, Cause, Cycle, Exit, Unimplemented, Width};
 
 use super::blocks::{self, Refused};
-use super::dport::{self, AppCpu};
+use super::dport::{self, Dport};
+use super::flash::{self, Flash};
 use super::memory::{self, Memory, Place};
 use super::rom::Rom;
 use super::rtc::{self, ResetCause, Rtc};
+use super::sha::{self, Sha};
 use crate::s3::clock::{CpuClock, Source};
-use crate::s3::{CoreId, Tick};
+use crate::s3::{CoreId, FlashRefusal, Tick};
 
 /// Why a run ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +25,13 @@ pub enum Why {
     Refused(Refused),
     /// It reached for this address, where the chip has no memory and no register.
     NoAnswer(u32),
+    /// It sent the flash a command the model does not run, or read the flash while a program or
+    /// an erase was under way.
+    Flash(FlashRefusal),
+    /// It read this address in flash while its cache was off.
+    CacheOff(u32),
+    /// It read this address in a flash window, where its map has no page.
+    Unmapped(u32),
     /// Its next instruction needs behavior the core does not model.
     Core(Unimplemented),
     /// It hit a data breakpoint at this address.
@@ -35,12 +44,28 @@ impl From<Refused> for Why {
     }
 }
 
+impl From<FlashRefusal> for Why {
+    fn from(refusal: FlashRefusal) -> Why {
+        Why::Flash(refusal)
+    }
+}
+
 impl std::fmt::Display for Why {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Why::Refused(refused) => refused.fmt(f),
             Why::NoAnswer(address) => {
                 write!(f, "no memory and no register answers at {address:#010x}")
+            }
+            Why::Flash(refusal) => write!(f, "the flash does not run this: {refusal:?}"),
+            Why::CacheOff(address) => {
+                write!(
+                    f,
+                    "flash read at {address:#010x} while the CPU's cache is off"
+                )
+            }
+            Why::Unmapped(address) => {
+                write!(f, "flash read at {address:#010x}, where no page is mapped")
             }
             Why::Core(missing) => missing.fmt(f),
             Why::Watchpoint(address) => write!(f, "a data breakpoint hit at {address:#010x}"),
@@ -52,7 +77,9 @@ impl std::fmt::Display for Why {
 pub(crate) struct Soc {
     pub(crate) memory: Memory,
     pub(crate) clock: CpuClock,
-    app: AppCpu,
+    dport: Dport,
+    pub(crate) flash: Flash,
+    sha: Sha,
     pub(crate) rtc: Rtc,
     /// The latest tick a peripheral saw. A later access is never earlier.
     latest: Tick,
@@ -83,11 +110,13 @@ pub(crate) struct Step {
 
 impl Soc {
     /// The chip's parts at power-on.
-    pub(crate) fn new(rom: Rom) -> Soc {
+    pub(crate) fn new(rom: Rom, flash: Flash) -> Soc {
         Soc {
             memory: Memory::new(rom),
             clock: CpuClock::new(Source::Xtal(1)),
-            app: AppCpu::default(),
+            dport: Dport::default(),
+            flash,
+            sha: Sha::default(),
             rtc: Rtc::new(),
             latest: Tick(0),
             steer: false,
@@ -101,7 +130,9 @@ impl Soc {
     /// Resets what `cause` resets, from cycle `at` on. SRAM and the RTC domain keep what they
     /// hold through every reset but the RTC watchdog's last stage and power-on.
     pub(crate) fn reset(&mut self, cause: ResetCause, _at: Cycle) {
-        self.app = AppCpu::default();
+        self.dport = Dport::default();
+        self.flash.reset();
+        self.sha = Sha::default();
         if cause == ResetCause::RtcWatchdogRtc {
             self.rtc = Rtc::new();
             self.memory.clear_rtc();
@@ -113,12 +144,17 @@ impl Soc {
 
     /// Whether something holds `id`.
     pub(crate) fn held(&self, id: CoreId) -> bool {
-        self.rtc.stalled(id) || (id == CoreId::App && !self.app.runs())
+        self.rtc.stalled(id) || (id == CoreId::App && !self.dport.app.runs())
     }
 
     /// The tick of core cycle `cycle` for a peripheral, never before the latest one given.
+    fn tick(&self, cycle: Cycle) -> Tick {
+        self.clock.tick(cycle).max(self.latest)
+    }
+
+    /// [`Soc::tick`] for an access that later ones may not come before.
     fn stamp(&mut self, cycle: Cycle) -> Tick {
-        self.latest = self.clock.tick(cycle).max(self.latest);
+        self.latest = self.tick(cycle);
         self.latest
     }
 
@@ -130,6 +166,7 @@ impl Soc {
     /// An access where nothing answers.
     fn absent(&mut self, addr: u32, cause: Cause) -> Exit {
         match addr >> 29 {
+            _ if flash::PSRAM.contains(&addr) => self.stop(flash::NO_PSRAM),
             1..=3 => self.stop(Why::NoAnswer(addr)),
             _ => Exit::Fault(cause),
         }
@@ -146,7 +183,21 @@ impl Soc {
         Ok(place)
     }
 
-    fn fetch(&mut self, core: CoreId, addr: u32) -> Result<u32, Exit> {
+    /// The word at `addr` in a flash window, as `core` reads it.
+    fn flash_word(&mut self, core: CoreId, cycle: Cycle, addr: u32) -> Result<u32, Exit> {
+        if !self.dport.reads_flash(core, addr) {
+            return Err(self.stop(Why::CacheOff(addr)));
+        }
+        if self.flash.is_busy(self.tick(cycle)) {
+            return Err(self.stop(FlashRefusal::Busy(None)));
+        }
+        match self.flash.word(core, addr) {
+            Some(word) => Ok(word),
+            None => Err(self.stop(Why::Unmapped(addr))),
+        }
+    }
+
+    fn fetch(&mut self, core: CoreId, cycle: Cycle, addr: u32) -> Result<u32, Exit> {
         if let Some(place) = self.place(core, addr)?
             && let Some(word) = self.memory.fetch(place)
         {
@@ -154,6 +205,9 @@ impl Soc {
         }
         if memory::ROM.contains(&addr) {
             return Ok(self.memory.rom(addr, Width::Word).expect("a ROM word"));
+        }
+        if flash::CODE.contains(&addr) {
+            return self.flash_word(core, cycle, addr);
         }
         Err(self.absent(addr, Cause::InstFetchProhibited))
     }
@@ -165,19 +219,16 @@ impl Soc {
         if let Some(value) = self.memory.rom(addr, width) {
             return Ok(value);
         }
+        if flash::DATA.contains(&addr) || flash::CODE.contains(&addr) {
+            let word = self.flash_word(core, cycle, addr & !3)?;
+            return Ok(part(word, addr, width));
+        }
         let Some(register) = blocks::register(addr) else {
             return Err(self.absent(addr, Cause::LoadProhibited));
         };
         let now = self.stamp(cycle);
         match self.read_register(now, register & !3) {
-            Ok(word) => {
-                let value = word >> (8 * (register & 3));
-                Ok(match width {
-                    Width::Byte => value & 0xff,
-                    Width::Half => value & 0xffff,
-                    Width::Word => value,
-                })
-            }
+            Ok(word) => Ok(part(word, register, width)),
             Err(refused) => Err(self.stop(refused)),
         }
     }
@@ -202,8 +253,8 @@ impl Soc {
             return Err(self.stop(refused));
         }
         let now = self.stamp(cycle);
-        if let Err(refused) = self.write_register(step, now, register, value) {
-            return Err(self.stop(refused));
+        if let Err(why) = self.write_register(step, now, register, value) {
+            return Err(self.stop(why));
         }
         self.steer |= step.other_sleeps && !quiet(register);
         Ok(())
@@ -213,7 +264,12 @@ impl Soc {
     fn read_register(&mut self, _now: Tick, addr: u32) -> Result<u32, Refused> {
         let offset = addr & 0xfff;
         match addr & !0xfff {
-            dport::BASE => self.app.read(offset),
+            _ if flash::TABLES.contains(&addr) => Some(self.flash.read_map(addr)),
+            dport::BASE => self.dport.read(offset),
+            sha::BASE if self.dport.sha_runs() => self.sha.read(offset),
+            sha::BASE => return Err(SHA_OFF),
+            flash::SPI1 => self.flash.read_spi1(offset),
+            flash::SPI0 => self.flash.read_spi0(offset),
             rtc::BASE => self.rtc.read(offset),
             _ => None,
         }
@@ -224,22 +280,50 @@ impl Soc {
     fn write_register(
         &mut self,
         _step: &Step,
-        _now: Tick,
+        now: Tick,
         addr: u32,
         value: u32,
-    ) -> Result<(), Refused> {
+    ) -> Result<(), Why> {
         let offset = addr & 0xfff;
+        let refused = |refused| Err(Why::Refused(refused));
         match addr & !0xfff {
+            _ if flash::TABLES.contains(&addr) => {
+                self.flash.write_map(addr, value);
+                self.memory.code.moved();
+                Some(Ok(()))
+            }
             dport::BASE => self.write_dport(offset, value),
+            sha::BASE if self.dport.sha_runs() => self.sha.write(offset, value).map(Ok),
+            sha::BASE => return refused(SHA_OFF),
+            flash::SPI1 => self.write_spi1(now, offset, value),
+            flash::SPI0 => self
+                .flash
+                .write_spi0(offset, value)
+                .map(|ran| ran.map_err(Why::Flash)),
             rtc::BASE => self.write_rtc(offset, value),
             _ => None,
         }
-        .unwrap_or_else(|| Err(blocks::unkept(addr)))
+        .unwrap_or_else(|| refused(blocks::unkept(addr)))
     }
 
-    fn write_dport(&mut self, offset: u32, value: u32) -> Option<Result<(), Refused>> {
-        let steer = self.app.write(offset, value)?;
-        Some(steer.map(|steer| {
+    fn write_spi1(&mut self, now: Tick, offset: u32, value: u32) -> Option<Result<(), Why>> {
+        Some(match self.flash.write_spi1(now, offset, value)? {
+            Ok(changed) => {
+                if changed {
+                    self.memory.code.moved();
+                }
+                Ok(())
+            }
+            Err(refusal) => Err(refusal.into()),
+        })
+    }
+
+    fn write_dport(&mut self, offset: u32, value: u32) -> Option<Result<(), Why>> {
+        let steer = self.dport.write(offset, value)?;
+        if self.dport.sha_reset() {
+            self.sha = Sha::default();
+        }
+        Some(steer.map_err(Why::Refused).map(|steer| {
             self.steer |= steer.hold || steer.reset;
             if steer.reset {
                 self.core_resets[CoreId::App as usize] = true;
@@ -248,9 +332,9 @@ impl Soc {
         }))
     }
 
-    fn write_rtc(&mut self, offset: u32, value: u32) -> Option<Result<(), Refused>> {
+    fn write_rtc(&mut self, offset: u32, value: u32) -> Option<Result<(), Why>> {
         let steer = self.rtc.write(offset, value)?;
-        Some(steer.map(|steer| {
+        Some(steer.map_err(Why::Refused).map(|steer| {
             self.steer |= steer.hold;
             for id in [CoreId::Pro, CoreId::App] {
                 if steer.cpu[id as usize] {
@@ -267,10 +351,22 @@ impl Soc {
     }
 }
 
+const SHA_OFF: Refused = Refused::Setting("the SHA accelerator", "a use with its clock off");
+
+/// The bytes of `word` that a load of `width` at `addr` reads.
+fn part(word: u32, addr: u32, width: Width) -> u32 {
+    let value = word >> (8 * (addr & 3));
+    match width {
+        Width::Byte => value & 0xff,
+        Width::Half => value & 0xffff,
+        Width::Word => value,
+    }
+}
+
 /// Whether a store to this register moves no interrupt line, starts nothing and changes nothing
 /// the other core reads, so it wakes no parked core.
-fn quiet(_register: u32) -> bool {
-    false
+fn quiet(register: u32) -> bool {
+    register & !0xfff == sha::BASE
 }
 
 /// Whether an access at `addr` may move an interrupt line, which no memory's does.
@@ -305,8 +401,8 @@ impl Bus for CoreBus<'_> {
         memory::on_instruction_bus(addr)
     }
 
-    fn fetch(&mut self, _now: Cycle, addr: u32) -> Result<u32, Exit> {
-        self.soc.fetch(self.step.core, addr)
+    fn fetch(&mut self, now: Cycle, addr: u32) -> Result<u32, Exit> {
+        self.soc.fetch(self.step.core, now, addr)
     }
 
     fn load(&mut self, now: Cycle, addr: u32, width: Width) -> Result<u32, Exit> {

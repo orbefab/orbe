@@ -12,27 +12,34 @@
 mod blocks;
 mod cores;
 mod dport;
+mod flash;
 mod memory;
 mod rom;
 mod rtc;
+mod sha;
 mod soc;
+
+use std::sync::Arc;
 
 use orbe_xtensa::Stop;
 
 use cores::{Cores, Early};
+use flash::Flash;
 use soc::Soc;
 
 pub use blocks::Refused;
 pub use rtc::ResetCause;
 pub use soc::Why;
 
-pub use crate::s3::{CoreId, TICK_HZ, Tick};
+pub use crate::s3::{CoreId, FlashRefusal, TICK_HZ, Tick};
 
 /// What a chip starts from.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Boot<'a> {
     /// Espressif's ROM ELF for the chip's revision.
     pub rom: &'a [u8],
+    /// The whole flash: 1, 2, 4, 8 or 16 MB, with the bootloader at `0x1000`.
+    pub flash: Arc<[u8]>,
 }
 
 /// Why the run ended: the core and the PC of the instruction that ended it.
@@ -73,7 +80,8 @@ pub struct Esp32 {
 impl Esp32 {
     /// The chip as its supply comes up, or what is wrong with what it starts from.
     pub fn power_on(boot: &Boot) -> Result<Esp32, String> {
-        Ok(Esp32::from_soc(Soc::new(rom::Rom::load(boot.rom)?)))
+        let flash = Flash::new(boot.flash.clone())?;
+        Ok(Esp32::from_soc(Soc::new(rom::Rom::load(boot.rom)?, flash)))
     }
 
     fn from_soc(soc: Soc) -> Esp32 {
@@ -94,6 +102,11 @@ impl Esp32 {
     /// which starts the ROM over.
     pub fn resets(&self) -> &[(Tick, ResetCause)] {
         &self.resets
+    }
+
+    /// The flash's bytes as the sketch has left them, which a later power-on can start from.
+    pub fn flash(&self) -> Vec<u8> {
+        self.soc.flash.image()
     }
 
     /// Runs through `limit`, or to the first halt before it.

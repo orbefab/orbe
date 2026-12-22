@@ -10,7 +10,11 @@ use classic::ROMS;
 #[test]
 fn both_roms_load_and_run_to_the_first_register_nothing_keeps() {
     for rom in ROMS {
-        let mut chip = Esp32::power_on(&Boot { rom: &rom.bytes() }).unwrap();
+        let mut chip = Esp32::power_on(&Boot {
+            rom: &rom.bytes(),
+            flash: vec![0xff; 1 << 22].into(),
+        })
+        .unwrap();
         let halt = chip.run_until(Tick(480_000_000));
         let Some(Halt::Fault(_, fault)) = halt else {
             panic!("{halt:?}");

@@ -235,7 +235,7 @@ impl Spi1 {
         self.busy_until.is_some_and(|until| now < until)
     }
 
-    fn settle(&mut self, now: Tick) {
+    pub(crate) fn settle(&mut self, now: Tick) {
         if let Some(until) = self.busy_until
             && now >= until
         {
@@ -602,7 +602,7 @@ impl Spi1 {
     /// Runs `command` in user mode, returning its MISO bytes (`miso_len` of them) and whether
     /// flash contents changed.
     #[allow(clippy::too_many_arguments)]
-    fn transact(
+    pub(crate) fn transact(
         &mut self,
         now: Tick,
         command: u8,
