@@ -111,10 +111,15 @@ pub(crate) fn register(addr: u32) -> Option<u32> {
     }
 }
 
+/// The part of the chip a register belongs to.
+pub(crate) fn part(address: u32) -> &'static str {
+    let next = PARTS.partition_point(|&(start, _)| start <= address);
+    PARTS[next.max(1) - 1].1
+}
+
 /// The refusal of a register no model keeps.
 pub(crate) fn unkept(address: u32) -> Refused {
-    let next = PARTS.partition_point(|&(start, _)| start <= address);
-    Refused::Register(PARTS[next.max(1) - 1].1, address)
+    Refused::Register(part(address), address)
 }
 
 #[cfg(test)]

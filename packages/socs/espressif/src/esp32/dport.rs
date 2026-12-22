@@ -1,5 +1,5 @@
 //! DPORT, the classic chip's system registers: the APP CPU's reset, clock and stall, each CPU's
-//! cache control, and the clocks and resets of the crypto blocks.
+//! cache control, the CPUs' PLL rate, and the clocks and resets of the peripherals.
 //!
 //! The APP CPU leaves reset when `APPCPU_RESETTING` falls, and runs while its clock is on and
 //! neither `APPCPU_RUNSTALL` nor the RTC's stall fields hold it. Once it has run, a store that
@@ -7,6 +7,12 @@
 //!
 //! The caches hold nothing here, so a flush is done at once and the cache's state machine is
 //! always idle. A CPU reads flash only while its cache is on and the window's bus is not masked.
+//!
+//! A peripheral answers while its clock bit is set and its reset bit clear. No source says what
+//! it returns otherwise, so the model refuses that. A set reset bit resets its registers. The
+//! clock bits of the flash controllers, the watchdogs, the eFuses and the UARTs' memory gate
+//! nothing, since IDF leaves them clear and uses what is behind them (`esp_perip_clk_init`,
+//! `components/esp_system/port/soc/esp32/clk.c`).
 //!
 //! IDF v5.5.5, `components/soc/esp32/register/soc/dport_reg.h`.
 
@@ -109,7 +115,12 @@ const MASK_DATA: u32 = 1 << 4;
 /// `CMMU_FLASH_PAGE_MODE` in `CTRL1`, 0 for 64 KB pages.
 const FLASH_PAGE_MODE: u32 = 0x3 << 9;
 
-/// Every DPORT register the model keeps.
+const CPU_PER_CONF: u32 = 0x03c;
+const PERIP_CLK_EN: u32 = 0x0c0;
+const PERIP_RST_EN: u32 = 0x0c4;
+const PERIP_CLK_EN_RESET: u32 = 0xf9c1_e06f;
+
+/// Every DPORT register the model keeps, [`super::kept`]'s apart.
 #[derive(Clone, Debug)]
 pub(crate) struct Dport {
     pub(crate) app: AppCpu,
@@ -117,6 +128,9 @@ pub(crate) struct Dport {
     caches: [[u32; 2]; 2],
     crypto_clocks: u32,
     crypto_resets: u32,
+    cpu_per_conf: u32,
+    clocks: u32,
+    resets: u32,
 }
 
 impl Default for Dport {
@@ -126,6 +140,9 @@ impl Default for Dport {
             caches: [[FLUSH_ENA, 0x8ff]; 2],
             crypto_clocks: 0,
             crypto_resets: 0,
+            cpu_per_conf: 0,
+            clocks: PERIP_CLK_EN_RESET,
+            resets: 0,
         }
     }
 }
@@ -151,6 +168,22 @@ impl Dport {
         self.crypto_resets & SHA_HOLDS != 0
     }
 
+    /// Whether the peripheral of `bit` in `DPORT_PERIP_CLK_EN_REG` has its clock and is out of
+    /// reset.
+    pub(crate) fn runs(&self, bit: u32) -> bool {
+        self.clocks & !self.resets & 1 << bit != 0
+    }
+
+    /// The peripherals a set bit of `DPORT_PERIP_RST_EN_REG` holds in reset.
+    pub(crate) fn in_reset(&self) -> u32 {
+        self.resets
+    }
+
+    /// `DPORT_CPUPERIOD_SEL`: the PLL's rate for the CPU, 0 for 80 MHz, 1 for 160 and 2 for 240.
+    pub(crate) fn cpu_period(&self) -> u32 {
+        self.cpu_per_conf & 0x3
+    }
+
     fn cache(offset: u32) -> Option<(usize, usize)> {
         let core = CACHE_CTRL.iter().position(|&at| offset & !4 == at & !4)?;
         let word = offset.checked_sub(CACHE_CTRL[core])? / 4;
@@ -164,6 +197,9 @@ impl Dport {
         match offset {
             PERI_CLK_EN => Some(self.crypto_clocks),
             PERI_RST_EN => Some(self.crypto_resets),
+            CPU_PER_CONF => Some(self.cpu_per_conf),
+            PERIP_CLK_EN => Some(self.clocks),
+            PERIP_RST_EN => Some(self.resets),
             _ if CACHE_STATE.contains(&offset) => Some(IDLE),
             _ => self.app.read(offset),
         }
@@ -185,6 +221,9 @@ impl Dport {
         match offset {
             PERI_CLK_EN => self.crypto_clocks = value,
             PERI_RST_EN => self.crypto_resets = value,
+            CPU_PER_CONF => self.cpu_per_conf = value,
+            PERIP_CLK_EN => self.clocks = value,
+            PERIP_RST_EN => self.resets = value,
             _ => return self.app.write(offset, value),
         }
         Some(Ok(Steer::default()))
@@ -208,6 +247,17 @@ mod tests {
         assert_eq!(app.write(APPCPU_CTRL_C, 1), steer(true, false));
         assert!(matches!(app.write(APPCPU_CTRL_B, 0), Some(Err(_))));
         assert_eq!(app.write(0x40, 0), None);
+    }
+
+    #[test]
+    fn a_peripheral_runs_on_its_clock_out_of_reset() {
+        let mut dport = Dport::default();
+        assert!(dport.runs(13) && !dport.runs(7));
+        dport.write(PERIP_RST_EN, 1 << 13).unwrap().unwrap();
+        assert!(!dport.runs(13));
+        dport.write(PERIP_RST_EN, 0).unwrap().unwrap();
+        dport.write(PERIP_CLK_EN, 1 << 7).unwrap().unwrap();
+        assert!(!dport.runs(13) && dport.runs(7));
     }
 
     #[test]

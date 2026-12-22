@@ -8,13 +8,16 @@
 
 use orbe_xtensa::{Bus, Cause, Cycle, Exit, Unimplemented, Width};
 
+use super::analog::{self, Analog};
 use super::blocks::{self, Refused};
 use super::dport::{self, Dport};
 use super::flash::{self, Flash};
+use super::kept::{self, Kept};
 use super::memory::{self, Memory, Place};
 use super::rom::Rom;
 use super::rtc::{self, ResetCause, Rtc};
 use super::sha::{self, Sha};
+use super::timers::{self, Group};
 use crate::s3::clock::{CpuClock, Source};
 use crate::s3::{CoreId, FlashRefusal, Tick};
 
@@ -81,6 +84,11 @@ pub(crate) struct Soc {
     pub(crate) flash: Flash,
     sha: Sha,
     pub(crate) rtc: Rtc,
+    kept: Kept,
+    analog: Analog,
+    timers: [Group; 2],
+    /// The cycle of the clock's last change.
+    clock_since: Cycle,
     /// The latest tick a peripheral saw. A later access is never earlier.
     latest: Tick,
     /// The step just run may have changed what a core may do or what the other core sees. The
@@ -113,11 +121,15 @@ impl Soc {
     pub(crate) fn new(rom: Rom, flash: Flash) -> Soc {
         Soc {
             memory: Memory::new(rom),
-            clock: CpuClock::new(Source::Xtal(1)),
+            clock: CpuClock::new(RESET_CLOCK),
             dport: Dport::default(),
             flash,
             sha: Sha::default(),
-            rtc: Rtc::new(),
+            rtc: Rtc::new(Tick(0)),
+            kept: Kept::new(),
+            analog: Analog::default(),
+            timers: [0, 1].map(|index| Group::new(index, Tick(0), RESET_CLOCK.apb())),
+            clock_since: Cycle(0),
             latest: Tick(0),
             steer: false,
             core_resets: [false; 2],
@@ -129,12 +141,20 @@ impl Soc {
 
     /// Resets what `cause` resets, from cycle `at` on. SRAM and the RTC domain keep what they
     /// hold through every reset but the RTC watchdog's last stage and power-on.
-    pub(crate) fn reset(&mut self, cause: ResetCause, _at: Cycle) {
+    pub(crate) fn reset(&mut self, cause: ResetCause, at: Cycle) {
+        let now = self.stamp(at);
+        self.clock.switch(at.max(self.clock_since), RESET_CLOCK);
+        self.clock_since = at.max(self.clock_since);
         self.dport = Dport::default();
         self.flash.reset();
         self.sha = Sha::default();
-        if cause == ResetCause::RtcWatchdogRtc {
-            self.rtc = Rtc::new();
+        self.analog = Analog::default();
+        self.timers = [0, 1].map(|index| Group::new(index, now, RESET_CLOCK.apb()));
+        let rtc = cause == ResetCause::RtcWatchdogRtc;
+        self.kept.reset(rtc);
+        self.rtc.reset_core();
+        if rtc {
+            self.rtc = Rtc::new(now);
             self.memory.clear_rtc();
         }
         for id in [CoreId::Pro, CoreId::App] {
@@ -142,20 +162,89 @@ impl Soc {
         }
     }
 
+    /// The clock the registers select for the CPUs.
+    fn source(&self) -> Result<Source, Refused> {
+        let refused = |what| Err(Refused::Setting("the CPU clock", what));
+        match (
+            self.rtc.cpu_clock(),
+            self.dport.cpu_period(),
+            self.analog.pll(),
+        ) {
+            (0, ..) => {
+                let divider = self.kept.read(kept::SYSCLK_CONF).expect("a kept register") & 0x3ff;
+                Ok(Source::Xtal(divider + 1))
+            }
+            (1, ..) if !self.rtc.pll_powered() => refused("the PLL with its power off"),
+            (1, 0, Some(320)) => Ok(Source::Pll(80)),
+            (1, 1, Some(320)) => Ok(Source::Pll(160)),
+            (1, 2, Some(480)) => Ok(Source::Pll(240)),
+            (1, ..) => refused("a rate the PLL's setting does not give"),
+            (2, ..) => refused("the 8 MHz oscillator"),
+            _ => refused("the audio PLL"),
+        }
+    }
+
+    /// Follows a store that may have changed the CPU clock, from the store's cycle on.
+    fn reclock(&mut self, cycle: Cycle, now: Tick) -> Result<(), Why> {
+        let source = self.source()?;
+        if source == self.clock.source {
+            return Ok(());
+        }
+        let since = cycle.max(self.clock_since);
+        if source.apb() != self.clock.source.apb() {
+            for group in &mut self.timers {
+                group.reclock(now, source.apb());
+            }
+        }
+        self.clock.switch(since, source);
+        self.clock_since = since;
+        self.steer = true;
+        self.asks = true;
+        Ok(())
+    }
+
+    /// The first tick at which a watchdog resets the chip, if nothing feeds it.
+    pub(crate) fn resets_at(&self) -> Option<(Tick, ResetCause)> {
+        let timers = self.timers.iter().filter_map(Group::resets_at);
+        timers.chain(self.rtc.resets_at()).min_by_key(|&(at, _)| at)
+    }
+
     /// Whether something holds `id`.
     pub(crate) fn held(&self, id: CoreId) -> bool {
         self.rtc.stalled(id) || (id == CoreId::App && !self.dport.app.runs())
     }
 
-    /// The tick of core cycle `cycle` for a peripheral, never before the latest one given.
+    /// The tick of core cycle `cycle`. A core may stand a few cycles before the other's store
+    /// that changed the clock, which is the change's tick.
+    pub(crate) fn time(&self, cycle: Cycle) -> Tick {
+        self.clock.tick(cycle.max(self.clock_since))
+    }
+
+    /// [`Soc::time`] for a peripheral, never before the latest one given.
     fn tick(&self, cycle: Cycle) -> Tick {
-        self.clock.tick(cycle).max(self.latest)
+        self.time(cycle).max(self.latest)
     }
 
     /// [`Soc::tick`] for an access that later ones may not come before.
     fn stamp(&mut self, cycle: Cycle) -> Tick {
         self.latest = self.tick(cycle);
         self.latest
+    }
+
+    /// Brings what counts by itself to core cycle `cycle`.
+    fn settle(&mut self, cycle: Cycle) {
+        let now = self.tick(cycle);
+        for group in &mut self.timers {
+            group.settle(now);
+        }
+        self.rtc.settle(now);
+    }
+
+    /// The first core cycle at which an interrupt line may move by itself.
+    fn next_event(&self) -> Option<Cycle> {
+        let timers = self.timers.iter().filter_map(Group::next_event);
+        let first = timers.chain(self.rtc.next_event()).min()?;
+        Some(self.clock.cycle_after(first))
     }
 
     fn stop(&mut self, why: impl Into<Why>) -> Exit {
@@ -253,15 +342,25 @@ impl Soc {
             return Err(self.stop(refused));
         }
         let now = self.stamp(cycle);
-        if let Err(why) = self.write_register(step, now, register, value) {
+        let guards = has_watchdog(register);
+        let before = guards.then(|| self.resets_at()).flatten();
+        let mut stored = self.write_register(step, now, register, value);
+        if CLOCKS.contains(&register) {
+            stored = stored.and_then(|()| self.reclock(cycle, now));
+        }
+        if let Err(why) = stored {
             return Err(self.stop(why));
+        }
+        // The run goes to the next watchdog reset, so it returns to look for an earlier one.
+        if guards && let Some((at, _)) = self.resets_at() {
+            self.asks |= before.is_none_or(|(was, _)| at < was);
         }
         self.steer |= step.other_sleeps && !quiet(register);
         Ok(())
     }
 
     /// The register at `addr`, a multiple of 4.
-    fn read_register(&mut self, _now: Tick, addr: u32) -> Result<u32, Refused> {
+    fn read_register(&mut self, now: Tick, addr: u32) -> Result<u32, Refused> {
         let offset = addr & 0xfff;
         match addr & !0xfff {
             _ if flash::TABLES.contains(&addr) => Some(self.flash.read_map(addr)),
@@ -270,9 +369,15 @@ impl Soc {
             sha::BASE => return Err(SHA_OFF),
             flash::SPI1 => self.flash.read_spi1(offset),
             flash::SPI0 => self.flash.read_spi0(offset),
-            rtc::BASE => self.rtc.read(offset),
+            rtc::BASE if offset < 0x400 => self.rtc.read(now, offset),
+            analog::BASE => self.analog.read(offset),
+            block if timers::BASES.contains(&block) => {
+                let group = self.group(block)?;
+                self.timers[group].read(now, offset)
+            }
             _ => None,
         }
+        .or_else(|| self.kept.read(addr))
         .ok_or_else(|| blocks::unkept(addr))
     }
 
@@ -292,7 +397,7 @@ impl Soc {
                 self.memory.code.moved();
                 Some(Ok(()))
             }
-            dport::BASE => self.write_dport(offset, value),
+            dport::BASE => self.write_dport(now, offset, value),
             sha::BASE if self.dport.sha_runs() => self.sha.write(offset, value).map(Ok),
             sha::BASE => return refused(SHA_OFF),
             flash::SPI1 => self.write_spi1(now, offset, value),
@@ -300,9 +405,15 @@ impl Soc {
                 .flash
                 .write_spi0(offset, value)
                 .map(|ran| ran.map_err(Why::Flash)),
-            rtc::BASE => self.write_rtc(offset, value),
+            rtc::BASE if offset < 0x400 => self.write_rtc(now, offset, value),
+            analog::BASE => told(self.analog.write(offset, value)),
+            block if timers::BASES.contains(&block) => {
+                let group = self.group(block)?;
+                told(self.timers[group].write(now, offset, value))
+            }
             _ => None,
         }
+        .or_else(|| told(self.kept.write(addr, value)))
         .unwrap_or_else(|| refused(blocks::unkept(addr)))
     }
 
@@ -318,8 +429,35 @@ impl Soc {
         })
     }
 
-    fn write_dport(&mut self, offset: u32, value: u32) -> Option<Result<(), Why>> {
+    /// The timer group at `base`, while it has its clock and is out of reset.
+    fn group(&self, base: u32) -> Result<usize, Refused> {
+        let group = usize::from(base == timers::BASES[1]);
+        if self.dport.runs(TIMER_GROUPS[group]) {
+            Ok(group)
+        } else {
+            Err(Refused::Setting(blocks::part(base), OFF))
+        }
+    }
+
+    /// Resets the peripherals whose reset bit is set, and refuses to stop a timer that counts.
+    fn follow_resets(&mut self, now: Tick) -> Result<(), Refused> {
+        for (index, bit) in TIMER_GROUPS.into_iter().enumerate() {
+            if self.dport.in_reset() & 1 << bit != 0 {
+                self.timers[index] = Group::new(index, now, self.clock.source.apb());
+                self.timers[index].hold(now);
+            } else if !self.dport.runs(bit) && self.timers[index].counts() {
+                let what = "a timer that counts with the group's clock off";
+                return Err(Refused::Setting(blocks::part(timers::BASES[index]), what));
+            }
+        }
+        Ok(())
+    }
+
+    fn write_dport(&mut self, now: Tick, offset: u32, value: u32) -> Option<Result<(), Why>> {
         let steer = self.dport.write(offset, value)?;
+        if let Err(refused) = self.follow_resets(now) {
+            return Some(Err(refused.into()));
+        }
         if self.dport.sha_reset() {
             self.sha = Sha::default();
         }
@@ -332,8 +470,17 @@ impl Soc {
         }))
     }
 
-    fn write_rtc(&mut self, offset: u32, value: u32) -> Option<Result<(), Why>> {
-        let steer = self.rtc.write(offset, value)?;
+    fn write_rtc(&mut self, now: Tick, offset: u32, value: u32) -> Option<Result<(), Why>> {
+        let steer = self.rtc.write(now, offset, value)?;
+        if matches!(steer, Ok(steer) if steer.sleep) {
+            let deep = self.kept.read(kept::DIG_PWC).expect("a kept register") >> 31 != 0;
+            let what = if deep {
+                "a deep sleep"
+            } else {
+                "a light sleep"
+            };
+            return Some(Err(Refused::Setting("the RTC controller", what).into()));
+        }
         Some(steer.map_err(Why::Refused).map(|steer| {
             self.steer |= steer.hold;
             for id in [CoreId::Pro, CoreId::App] {
@@ -351,7 +498,28 @@ impl Soc {
     }
 }
 
-const SHA_OFF: Refused = Refused::Setting("the SHA accelerator", "a use with its clock off");
+/// The clock at every reset, the crystal's.
+const RESET_CLOCK: Source = Source::Xtal(1);
+
+/// The registers a CPU clock depends on: `DPORT_CPU_PER_CONF_REG`, `RTC_CNTL_OPTIONS0_REG`,
+/// `RTC_CNTL_CLK_CONF_REG`, the analog bus's command and `SYSCON_SYSCLK_CONF_REG`.
+const CLOCKS: [u32; 5] = [
+    dport::BASE + 0x3c,
+    rtc::BASE,
+    rtc::BASE + 0x70,
+    analog::BASE + 0x10,
+    kept::SYSCLK_CONF,
+];
+
+/// Each timer group's bit in `DPORT_PERIP_CLK_EN_REG`.
+const TIMER_GROUPS: [u32; 2] = [13, 15];
+
+const OFF: &str = "a use with its clock off or in reset";
+const SHA_OFF: Refused = Refused::Setting("the SHA accelerator", OFF);
+
+fn told(kept: Option<Result<(), Refused>>) -> Option<Result<(), Why>> {
+    kept.map(|kept| kept.map_err(Why::Refused))
+}
 
 /// The bytes of `word` that a load of `width` at `addr` reads.
 fn part(word: u32, addr: u32, width: Width) -> u32 {
@@ -366,12 +534,17 @@ fn part(word: u32, addr: u32, width: Width) -> u32 {
 /// Whether a store to this register moves no interrupt line, starts nothing and changes nothing
 /// the other core reads, so it wakes no parked core.
 fn quiet(register: u32) -> bool {
-    register & !0xfff == sha::BASE
+    match register & !0xfff {
+        sha::BASE => true,
+        block if timers::BASES.contains(&block) => timers::quiet(register & 0xfff),
+        _ => false,
+    }
 }
 
-/// Whether an access at `addr` may move an interrupt line, which no memory's does.
-fn moves_lines(addr: u32) -> bool {
-    blocks::register(addr).is_some()
+/// Whether a store to this register may bring a watchdog's reset nearer.
+fn has_watchdog(register: u32) -> bool {
+    let block = register & !0xfff;
+    matches!(block, rtc::BASE | dport::BASE) || timers::BASES.contains(&block)
 }
 
 /// What one core sees of the chip.
@@ -425,6 +598,7 @@ impl Bus for CoreBus<'_> {
 
     fn interrupts(&mut self, now: Cycle) -> u32 {
         self.step.start = now;
+        self.soc.settle(now);
         0
     }
 
@@ -433,7 +607,7 @@ impl Bus for CoreBus<'_> {
     }
 
     fn access_moves_lines(&self, addr: u32) -> bool {
-        (moves_lines(addr) && !quiet(addr)) || self.watches(addr)
+        blocks::register(addr).is_some_and(|register| !quiet(register)) || self.watches(addr)
     }
 
     fn load_moves_lines(&self, _addr: u32) -> bool {
@@ -441,7 +615,7 @@ impl Bus for CoreBus<'_> {
     }
 
     fn next_event(&mut self, _now: Cycle) -> Option<Cycle> {
-        None
+        self.soc.next_event()
     }
 
     fn yields(&self) -> bool {

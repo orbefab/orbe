@@ -1,20 +1,67 @@
-//! RTC_CNTL, the RTC controller: resets, their causes, and the RTC's stall of each CPU.
+//! RTC_CNTL, the RTC controller: resets, their causes, the RTC's stall of each CPU, the RTC
+//! timer, the RTC watchdog and the choice of the clocks.
 //!
 //! A CPU stalls while its two fields read `0x86` together: 2 in `RTC_CNTL_OPTIONS0_REG` and
 //! `0x21` in `RTC_CNTL_SW_CPU_STALL_REG`. The reset bits of `RTC_CNTL_OPTIONS0_REG` act when
 //! they are written and read 0.
 //!
+//! The RTC runs on its 150 kHz RC oscillator, at its nominal rate, and the model refuses the
+//! others. The RTC timer counts it from power-on, through every reset but the RTC domain's. A
+//! store to the update register latches the count at the clock's next edge. The watchdog counts
+//! the same clock, and guards the boot from power-on.
+//!
+//! A store that puts the chip to sleep is refused.
+//!
 //! IDF v5.5.5, `components/soc/esp32/register/soc/rtc_cntl_reg.h` and
 //! `components/esp_rom/esp32/include/esp32/rom/rtc.h`.
 
 use super::blocks::Refused;
-use crate::s3::CoreId;
+use super::timers::WDT_KEY;
+use super::watchdog::{Act, Watchdog};
+use crate::s3::clock::TICK_HZ;
+use crate::s3::{CoreId, Tick};
 
 pub(crate) const BASE: u32 = 0x3ff4_8000;
 
+/// Ticks per cycle of the RTC's 150 kHz RC oscillator, `SOC_CLK_RC_SLOW_FREQ_APPROX`.
+pub(crate) const SLOW: u64 = TICK_HZ / 150_000;
+
 const OPTIONS0: u32 = 0x00;
+const TIME_UPDATE: u32 = 0x0c;
+const TIME0: u32 = 0x10;
+const TIME1: u32 = 0x14;
+const STATE0: u32 = 0x18;
 const RESET_STATE: u32 = 0x34;
+const INT_ENA: u32 = 0x3c;
+const INT_ST: u32 = 0x44;
+const INT_CLR: u32 = 0x48;
+const CLK_CONF: u32 = 0x70;
+const WDT_CONFIG0: u32 = 0x8c;
+const WDT_FEED: u32 = 0xa0;
+const WDT_WPROTECT: u32 = 0xa4;
 const SW_CPU_STALL: u32 = 0xac;
+
+const UPDATE: u32 = 1 << 31;
+const TIME_VALID: u32 = 1 << 30;
+/// `RTC_CNTL_SLEEP_EN`.
+const SLEEP_EN: u32 = 1 << 31;
+const STATE0_RESET: u32 = 0x3 << 20;
+/// `RTC_CNTL_BBPLL_FORCE_PD`.
+const BBPLL_FORCE_PD: u32 = 1 << 10;
+/// `RTC_CNTL_WDT_INT_ENA` and its fellows.
+const WDT_INT: u32 = 1 << 3;
+/// `RTC_CNTL_BROWN_OUT_INT_ENA`. The supply never browns out here.
+const BROWN_OUT_INT: u32 = 1 << 7;
+/// `RTC_CNTL_ANA_CLK_RTC_SEL`, 0 for the RC oscillator.
+const SLOW_SEL: u32 = 0x3 << 30;
+const SOC_CLK_SEL: u32 = 0x3 << 27;
+const CLK_CONF_RESET: u32 = 0x2210;
+const WDT_EN: u32 = 1 << 31;
+const WDT_EDGE_INT_EN: u32 = 1 << 18;
+const WDT_LEVEL_INT_EN: u32 = 1 << 17;
+const WDT_FLASHBOOT: u32 = 1 << 10;
+
+const PART: &str = "the RTC controller";
 
 const OPTIONS0_RESET: u32 = 0x1c49_2000;
 const SW_SYS_RST: u32 = 1 << 31;
@@ -37,13 +84,8 @@ pub enum ResetCause {
     Timer1Watchdog = 8,
     /// A stage of the RTC watchdog that resets the system.
     RtcWatchdog = 9,
-    /// A stage of a timer group's watchdog that resets one CPU: group 0's the PRO CPU, and group
-    /// 1's the APP CPU.
-    TimerWatchdogCpu = 11,
     /// `RTC_CNTL_SW_PROCPU_RST` or `RTC_CNTL_SW_APPCPU_RST`, as `ESP.restart()` uses them.
     SoftwareCpu = 12,
-    /// A stage of the RTC watchdog that resets a CPU.
-    RtcWatchdogCpu = 13,
     /// The PRO CPU reset the APP CPU through DPORT.
     AppCpu = 14,
     /// A stage of the RTC watchdog that resets the RTC domain with everything else.
@@ -58,6 +100,8 @@ pub(crate) struct Steer {
     pub(crate) cpu: [bool; 2],
     /// A stall field changed.
     pub(crate) hold: bool,
+    /// The chip goes to sleep.
+    pub(crate) sleep: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -65,15 +109,42 @@ pub(crate) struct Rtc {
     options0: u32,
     sw_cpu_stall: u32,
     causes: [ResetCause; 2],
+    clk_conf: u32,
+    /// The reset of the domain, from which its timer counts.
+    since: Tick,
+    /// The timer's count at the last update, and when it shows.
+    latched: (u64, Tick),
+    dog: Watchdog,
+    wdt_config0: u32,
+    unlocked: u32,
+    enabled: u32,
+    raw: u32,
 }
 
 impl Rtc {
-    pub(crate) fn new() -> Rtc {
-        Rtc {
+    /// The controller after a reset of its domain at `now`.
+    pub(crate) fn new(now: Tick) -> Rtc {
+        let mut rtc = Rtc {
             options0: OPTIONS0_RESET,
             sw_cpu_stall: 0,
             causes: [ResetCause::PowerOn; 2],
-        }
+            clk_conf: CLK_CONF_RESET,
+            since: now,
+            latched: (0, Tick(u64::MAX)),
+            dog: Watchdog::new(SLOW, [128_000, 80_000, 0xfff, 0xfff]),
+            wdt_config0: 0x4c80,
+            unlocked: WDT_KEY,
+            enabled: 0,
+            raw: 0,
+        };
+        let acts = Rtc::acts(rtc.wdt_config0).expect("the reset value");
+        rtc.dog.run(now, acts);
+        rtc
+    }
+
+    /// A reset of the digital core, which puts the CPU back on the crystal.
+    pub(crate) fn reset_core(&mut self) {
+        self.clk_conf &= !SOC_CLK_SEL;
     }
 
     pub(crate) fn note_reset(&mut self, id: CoreId, cause: ResetCause) {
@@ -88,16 +159,89 @@ impl Rtc {
         (self.options0 >> low) & 0x3 == 0x2 && (self.sw_cpu_stall >> high) & 0x3f == 0x21
     }
 
-    pub(crate) fn read(&self, offset: u32) -> Option<u32> {
+    /// `RTC_CNTL_SOC_CLK_SEL`: 0 the crystal, 1 the PLL, 2 the 8 MHz oscillator, 3 the audio PLL.
+    pub(crate) fn cpu_clock(&self) -> u32 {
+        (self.clk_conf & SOC_CLK_SEL) >> 27
+    }
+
+    /// Whether the CPU's PLL has its power.
+    pub(crate) fn pll_powered(&self) -> bool {
+        self.options0 & BBPLL_FORCE_PD == 0
+    }
+
+    fn acts(config: u32) -> Result<Option<[Act; 4]>, Refused> {
+        let mut acts = [Act::Nothing; 4];
+        for (stage, act) in acts.iter_mut().enumerate() {
+            *act = match (config >> (28 - 3 * stage)) & 0x7 {
+                0 => Act::Nothing,
+                1 => Act::Interrupt,
+                3 => Act::Reset(ResetCause::RtcWatchdog),
+                4 => Act::Reset(ResetCause::RtcWatchdogRtc),
+                _ if config & WDT_EN == 0 => Act::Nothing,
+                _ => {
+                    let what = "a watchdog stage that resets one CPU";
+                    return Err(Refused::Setting(PART, what));
+                }
+            };
+        }
+        let flashboot = config & WDT_FLASHBOOT != 0;
+        if flashboot {
+            acts[0] = Act::Reset(ResetCause::RtcWatchdogRtc);
+        }
+        Ok((config & WDT_EN != 0 || flashboot).then_some(acts))
+    }
+
+    pub(crate) fn settle(&mut self, now: Tick) {
+        if self.dog.settle(now) {
+            self.raw |= WDT_INT;
+        }
+    }
+
+    /// Whether its interrupt line is high.
+    pub(crate) fn line(&self) -> bool {
+        self.raw & self.enabled != 0 && self.wdt_config0 & WDT_LEVEL_INT_EN != 0
+    }
+
+    /// When its line may rise next.
+    pub(crate) fn next_event(&self) -> Option<Tick> {
+        let waits = self.enabled & WDT_INT != 0;
+        self.dog.interrupts_at().filter(|_| waits)
+    }
+
+    pub(crate) fn resets_at(&self) -> Option<(Tick, ResetCause)> {
+        self.dog.resets_at()
+    }
+
+    pub(crate) fn read(&mut self, now: Tick, offset: u32) -> Option<u32> {
+        self.settle(now);
+        let (count, shows) = self.latched;
         Some(match offset {
             OPTIONS0 => self.options0,
+            TIME_UPDATE => u32::from(shows <= now) * TIME_VALID,
+            TIME0 => count as u32,
+            TIME1 => (count >> 32) as u32 & 0xffff,
+            STATE0 => STATE0_RESET,
             RESET_STATE => STAT_VECTOR_SEL | (self.causes[1] as u32) << 6 | self.causes[0] as u32,
+            INT_ENA => self.enabled,
+            INT_ST => u32::from(self.line()) * WDT_INT,
+            INT_CLR | WDT_FEED => 0,
+            CLK_CONF => self.clk_conf,
+            WDT_CONFIG0 => self.wdt_config0,
+            0x90..=0x9c => self.dog.holds[(offset - 0x90) as usize / 4],
+            WDT_WPROTECT => self.unlocked,
             SW_CPU_STALL => self.sw_cpu_stall,
             _ => return None,
         })
     }
 
-    pub(crate) fn write(&mut self, offset: u32, value: u32) -> Option<Result<Steer, Refused>> {
+    pub(crate) fn write(
+        &mut self,
+        now: Tick,
+        offset: u32,
+        value: u32,
+    ) -> Option<Result<Steer, Refused>> {
+        self.settle(now);
+        let refused = |what| Some(Err(Refused::Setting(PART, what)));
         let before = [CoreId::Pro, CoreId::App].map(|id| self.stalled(id));
         let mut steer = Steer::default();
         match offset {
@@ -106,13 +250,43 @@ impl Rtc {
                 steer.cpu = [SW_PROCPU_RST, SW_APPCPU_RST].map(|bit| value & bit != 0);
                 self.options0 = value & !(SW_SYS_RST | SW_PROCPU_RST | SW_APPCPU_RST);
             }
+            TIME_UPDATE if value & UPDATE != 0 => {
+                let edge = Tick((now.0 / SLOW + 1) * SLOW);
+                self.latched = ((edge.0 - self.since.0) / SLOW, edge);
+            }
+            TIME_UPDATE => {}
+            STATE0 if value & SLEEP_EN != 0 => steer.sleep = true,
+            STATE0 if value != STATE0_RESET => {
+                return refused("a wake of the ULP coprocessor or the touch pads by its timer");
+            }
+            STATE0 => {}
             RESET_STATE if value & STAT_VECTOR_SEL != STAT_VECTOR_SEL => {
-                return Some(Err(Refused::Setting(
-                    "the RTC controller",
-                    "a reset vector in RTC memory",
-                )));
+                return refused("a reset vector in RTC memory");
             }
             RESET_STATE => {}
+            INT_ENA if value & !(WDT_INT | BROWN_OUT_INT) != 0 => {
+                return refused("an interrupt other than the watchdog's and the brown-out's");
+            }
+            INT_ENA => self.enabled = value,
+            INT_CLR => self.raw &= !value,
+            CLK_CONF if value & SLOW_SEL != 0 => {
+                return refused("a slow clock other than the 150 kHz oscillator");
+            }
+            CLK_CONF => self.clk_conf = value,
+            WDT_CONFIG0..=WDT_FEED if self.unlocked != WDT_KEY => {}
+            WDT_CONFIG0 if value & WDT_EDGE_INT_EN != 0 => {
+                return refused("the watchdog's edge interrupt");
+            }
+            WDT_CONFIG0 => {
+                match Rtc::acts(value) {
+                    Ok(acts) => self.dog.run(now, acts),
+                    Err(refused) => return Some(Err(refused)),
+                }
+                self.wdt_config0 = value;
+            }
+            0x90..=0x9c => self.dog.holds[(offset - 0x90) as usize / 4] = value,
+            WDT_FEED => self.dog.feed(now),
+            WDT_WPROTECT => self.unlocked = value,
             SW_CPU_STALL => self.sw_cpu_stall = value,
             _ => return None,
         }
@@ -127,27 +301,57 @@ mod tests {
 
     #[test]
     fn a_cpu_stalls_on_its_own_two_fields() {
-        let mut rtc = Rtc::new();
-        rtc.write(OPTIONS0, OPTIONS0_RESET | 2 << 2)
+        let mut rtc = Rtc::new(Tick(0));
+        rtc.write(Tick(0), OPTIONS0, OPTIONS0_RESET | 2 << 2)
             .unwrap()
             .unwrap();
         assert!(!rtc.stalled(CoreId::Pro), "one field alone");
-        let steer = rtc.write(SW_CPU_STALL, 0x21 << 26).unwrap().unwrap();
+        let steer = rtc
+            .write(Tick(0), SW_CPU_STALL, 0x21 << 26)
+            .unwrap()
+            .unwrap();
         assert!(steer.hold && rtc.stalled(CoreId::Pro));
         assert!(!rtc.stalled(CoreId::App));
-        rtc.write(OPTIONS0, OPTIONS0_RESET | 2).unwrap().unwrap();
-        rtc.write(SW_CPU_STALL, 0x21 << 20).unwrap().unwrap();
+        rtc.write(Tick(0), OPTIONS0, OPTIONS0_RESET | 2)
+            .unwrap()
+            .unwrap();
+        rtc.write(Tick(0), SW_CPU_STALL, 0x21 << 20)
+            .unwrap()
+            .unwrap();
         assert!(rtc.stalled(CoreId::App) && !rtc.stalled(CoreId::Pro));
     }
 
     #[test]
     fn a_reset_bit_acts_once_and_reads_0() {
-        let mut rtc = Rtc::new();
-        let steer = rtc.write(OPTIONS0, OPTIONS0_RESET | SW_APPCPU_RST);
+        let mut rtc = Rtc::new(Tick(0));
+        let steer = rtc.write(Tick(0), OPTIONS0, OPTIONS0_RESET | SW_APPCPU_RST);
         assert_eq!(steer.unwrap().unwrap().cpu, [false, true]);
-        assert_eq!(rtc.read(OPTIONS0), Some(OPTIONS0_RESET));
-        assert_eq!(rtc.read(RESET_STATE), Some(0x3041), "power-on");
+        assert_eq!(rtc.read(Tick(0), OPTIONS0), Some(OPTIONS0_RESET));
+        assert_eq!(rtc.read(Tick(0), RESET_STATE), Some(0x3041), "power-on");
         rtc.note_reset(CoreId::Pro, ResetCause::SoftwareCpu);
-        assert_eq!(rtc.read(RESET_STATE), Some(0x304c));
+        assert_eq!(rtc.read(Tick(0), RESET_STATE), Some(0x304c));
+    }
+
+    #[test]
+    fn the_timer_shows_at_the_next_edge_of_the_slow_clock() {
+        let mut rtc = Rtc::new(Tick(0));
+        rtc.write(Tick(10 * SLOW + 1), TIME_UPDATE, UPDATE);
+        assert_eq!(rtc.read(Tick(11 * SLOW - 1), TIME_UPDATE), Some(0));
+        assert_eq!(rtc.read(Tick(11 * SLOW), TIME_UPDATE), Some(TIME_VALID));
+        assert_eq!(rtc.read(Tick(20 * SLOW), TIME0), Some(11));
+    }
+
+    #[test]
+    fn the_watchdog_guards_the_boot_and_the_sleep_bit_asks() {
+        let mut rtc = Rtc::new(Tick(0));
+        let guard = Some((Tick(128_000 * SLOW), ResetCause::RtcWatchdogRtc));
+        assert_eq!(rtc.resets_at(), guard);
+        let mut write = |offset, value| rtc.write(Tick(0), offset, value).unwrap();
+        write(WDT_CONFIG0, 0).unwrap();
+        assert!(write(STATE0, STATE0_RESET | SLEEP_EN).unwrap().sleep);
+        assert!(write(INT_ENA, 1 << 8).is_err());
+        assert!(write(CLK_CONF, CLK_CONF_RESET | 1 << 30).is_err());
+        assert!(write(WDT_CONFIG0, WDT_EN | 2 << 28).is_err());
+        assert_eq!(rtc.resets_at(), None);
     }
 }

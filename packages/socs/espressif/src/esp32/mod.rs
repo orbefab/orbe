@@ -9,15 +9,19 @@
 //! The chip takes the S3's timeline, flash and core order from [`crate::s3`] where they fit.
 //! A part of the chip no model runs ends the run with an error that names it.
 
+mod analog;
 mod blocks;
 mod cores;
 mod dport;
 mod flash;
+mod kept;
 mod memory;
 mod rom;
 mod rtc;
 mod sha;
 mod soc;
+mod timers;
+mod watchdog;
 
 use std::sync::Arc;
 
@@ -95,7 +99,7 @@ impl Esp32 {
 
     /// The tick through which the chip has run.
     pub fn tick(&self) -> Tick {
-        self.soc.clock.tick(self.cores.reached())
+        self.soc.time(self.cores.reached())
     }
 
     /// The resets so far, power-on apart: each reset of the whole chip, and each of the PRO CPU,
@@ -110,9 +114,23 @@ impl Esp32 {
     }
 
     /// Runs through `limit`, or to the first halt before it.
+    ///
+    /// The cores run to the next watchdog reset at the most, and return after a store that asks
+    /// for a reset, changes the clock or brings a reset nearer. Where they return depends on the
+    /// steps alone, so a run split at any limits is the same run.
     pub fn run_until(&mut self, limit: Tick) -> Option<Halt> {
-        while self.fault.is_none() && self.tick() <= limit {
-            let until = self.soc.clock.cycle_after(Tick(limit.0 + 1));
+        while self.fault.is_none() {
+            let reset = self.soc.resets_at();
+            let reached = self.tick().min(limit);
+            if let Some((_, cause)) = reset.filter(|&(at, _)| at <= reached) {
+                self.reset(cause);
+                continue;
+            }
+            if self.tick() > limit {
+                break;
+            }
+            let end = reset.map_or(limit.0 + 1, |(at, _)| at.0.min(limit.0 + 1));
+            let until = self.soc.clock.cycle_after(Tick(end));
             let early = self.cores.run_until(&mut self.soc, until);
             let now = self.tick();
             if let Some(Early::Stopped(core, stop)) = early {

@@ -89,3 +89,29 @@ fn the_pro_cpu_starts_the_app_cpu_and_an_unkept_register_ends_the_run() {
         assert_eq!(word(&split, 0x3ffb_0004), word(&whole, 0x3ffb_0004));
     }
 }
+
+/// `j .`, so nothing feeds the watchdogs that guard the boot.
+const HANG: &str = "06ffff";
+
+#[test]
+fn a_boot_that_hangs_resets_the_same_however_the_run_splits() {
+    let mut whole = chip(HANG);
+    assert_eq!(whole.run_until(Tick(2 * TICK_HZ)), None);
+    // Timer group 0's stage 0 holds 26,000,000 crystal cycles. Its reset leaves the RTC watchdog
+    // counting, whose stage 0 holds 128,000 cycles of the 150 kHz clock. A reset waits for the
+    // end of the 12 tick CPU cycle it falls in.
+    use ResetCause::{RtcWatchdogRtc, Timer0Watchdog};
+    let resets = [
+        (Tick(312_000_000), Timer0Watchdog),
+        (Tick(409_600_008), RtcWatchdogRtc),
+        (Tick(721_600_008), Timer0Watchdog),
+        (Tick(819_200_016), RtcWatchdogRtc),
+    ];
+    assert_eq!(whole.resets(), resets);
+    let mut split = chip(HANG);
+    for limit in (0..=2 * TICK_HZ).step_by(7_777_777) {
+        assert_eq!(split.run_until(Tick(limit)), None);
+    }
+    split.run_until(Tick(2 * TICK_HZ));
+    assert_eq!(split.resets(), whole.resets());
+}
