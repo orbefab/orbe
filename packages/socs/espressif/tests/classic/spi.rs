@@ -3,53 +3,52 @@
 use super::run::{MS, on_both_roms, random_steps};
 use super::wired::{Device, Put, Wired, wire, wire_split};
 use super::{ROMS, chip, flash};
-use orbe_espressif::esp32::Tick;
+use orbe_espressif::esp32::{Esp32, Tick};
 
-/// Answers each byte with the one before it, and the first with 0x5a, or the first ones with
-/// `answers`.
-struct Echo {
-    cs: u8,
+/// What an SPI device does with the bytes it gets.
+pub trait Bytes {
+    /// CS fell.
+    fn select(&mut self) {}
+    /// SCK rose while CS was high.
+    fn clock_unselected(&mut self) {}
+    /// The byte to give while the next one comes.
+    fn next(&mut self) -> u8;
+    fn take(&mut self, byte: u8);
+}
+
+/// A device on four pads.
+pub struct Port<B> {
     sck: u8,
-    mosi: u8,
     miso: u8,
+    mosi: u8,
+    cs: u8,
     mode: u8,
+    pub bytes: B,
     /// How long after SCK moves its MISO does.
     delay: u64,
     selected: bool,
-    clock: bool,
     data: bool,
     bits: u8,
     taken: u8,
     given: u8,
-    answers: Vec<u8>,
-    /// The bytes it got while each fall of CS lasted.
-    got: Vec<Vec<u8>>,
 }
 
-impl Echo {
-    fn new([sck, miso, mosi, cs]: [u8; 4], mode: u8) -> Echo {
-        Echo {
-            cs,
+impl<B: Bytes> Port<B> {
+    pub fn new([sck, miso, mosi, cs]: [u8; 4], mode: u8, bytes: B) -> Port<B> {
+        Port {
             sck,
-            mosi,
             miso,
+            mosi,
+            cs,
             mode,
+            bytes,
             delay: 3,
             selected: false,
-            clock: false,
             data: false,
             bits: 0,
             taken: 0,
             given: 0,
-            answers: vec![0x5a],
-            got: Vec::new(),
         }
-    }
-
-    /// The next byte to give.
-    fn next(&self) -> u8 {
-        let sent = self.got.last().map_or(0, Vec::len);
-        self.answers.get(sent).copied().unwrap_or(self.taken)
     }
 
     fn give(&self, at: Tick) -> Vec<Put> {
@@ -58,7 +57,7 @@ impl Echo {
     }
 }
 
-impl Device for Echo {
+impl<B: Bytes> Device for Port<B> {
     fn see(&mut self, at: Tick, pad: u8, level: bool) -> Vec<Put> {
         let late = self.mode & 1 != 0;
         if pad == self.mosi {
@@ -69,20 +68,22 @@ impl Device for Echo {
                 return vec![(Tick(at.0 + self.delay), self.miso, None)];
             }
             self.bits = 0;
-            self.got.push(Vec::new());
+            self.bytes.select();
             if !late {
-                self.given = self.next();
+                self.given = self.bytes.next();
                 return self.give(at);
             }
         } else if pad == self.sck {
-            self.clock = level;
             let idle = self.mode & 2 != 0;
             if !self.selected {
+                if level {
+                    self.bytes.clock_unselected();
+                }
                 return Vec::new();
             }
             if (level != idle) == late {
                 self.given = if self.bits == 0 {
-                    self.next()
+                    self.bytes.next()
                 } else {
                     self.given << 1
                 };
@@ -92,11 +93,41 @@ impl Device for Echo {
             self.bits += 1;
             if self.bits == 8 {
                 self.bits = 0;
-                self.got.last_mut().unwrap().push(self.taken);
+                self.bytes.take(self.taken);
             }
         }
         Vec::new()
     }
+}
+
+/// Answers each byte with the one before it, and the first with 0x5a, or the first ones with
+/// `answers`.
+pub struct Echo {
+    answers: Vec<u8>,
+    /// The bytes it got while each fall of CS lasted.
+    pub got: Vec<Vec<u8>>,
+}
+
+impl Bytes for Echo {
+    fn select(&mut self) {
+        self.got.push(Vec::new());
+    }
+
+    fn next(&mut self) -> u8 {
+        let got = self.got.last().expect("a fall of CS");
+        let last = got.last().copied().unwrap_or(0);
+        self.answers.get(got.len()).copied().unwrap_or(last)
+    }
+
+    fn take(&mut self, byte: u8) {
+        self.got.last_mut().expect("a fall of CS").push(byte);
+    }
+}
+
+pub fn echo(pads: [u8; 4], mode: u8, answers: &[u8]) -> Port<Echo> {
+    let got = Vec::new();
+    let answers = answers.into();
+    Port::new(pads, mode, Echo { answers, got })
 }
 
 /// Ticks per APB clock.
@@ -143,20 +174,29 @@ fn clocks(run: &Wired, sck: u8, cs: u8) -> Vec<Clocks> {
     all
 }
 
+const NETS: [u8; 15] = [5, 4, 16, 17, 18, 19, 23, 14, 12, 13, 15, 25, 26, 27, 33];
+
+/// Runs the sketch that talks to a device in each mode, and then to two on the other bus.
+fn talk(chip: &mut Esp32) -> (Wired, Vec<Vec<Vec<u8>>>) {
+    let mut devices: Vec<Port<Echo>> = [(5, 0), (4, 1), (16, 2), (17, 3)]
+        .map(|(cs, mode)| echo([18, 19, 23, cs], mode, &[0x5a]))
+        .into();
+    devices.push(echo([14, 12, 13, 15], 0, &[0x5a]));
+    devices.push(echo([25, 26, 27, 33], 0, &[0x5a]));
+    let mut all: Vec<&mut dyn Device> = Vec::new();
+    all.extend(devices.iter_mut().map(|device| device as &mut dyn Device));
+    let run = wire(chip, &NETS, &mut all, 150);
+    let got = |device: Port<Echo>| {
+        let got = device.bytes.got.into_iter();
+        got.filter(|got| !got.is_empty()).collect()
+    };
+    (run, devices.into_iter().map(got).collect())
+}
+
 #[test]
 fn spi_talks_in_each_mode_at_each_speed() {
     on_both_roms(|rom| {
-        let mut devices: Vec<Echo> = [(5, 0), (4, 1), (16, 2), (17, 3)]
-            .map(|(cs, mode)| Echo::new([18, 19, 23, cs], mode))
-            .into();
-        devices.push(Echo::new([14, 12, 13, 15], 0));
-        devices.push(Echo::new([25, 26, 27, 33], 0));
-        let nets = [5, 4, 16, 17, 18, 19, 23, 14, 12, 13, 15, 25, 26, 27, 33];
-        let mut all: Vec<&mut dyn Device> = Vec::new();
-        all.extend(devices.iter_mut().map(|device| device as &mut dyn Device));
-        let chip = &mut chip(rom, flash("spi"), &nets);
-        let run = wire(chip, &nets, &mut all, 150);
-
+        let (run, got) = talk(&mut chip(rom, flash("spi"), &NETS));
         let mut lines: Vec<String> = Vec::new();
         for mode in 0..4 {
             lines.push(format!("mode {mode} order 1: 5a a512 34deadbe"));
@@ -186,26 +226,16 @@ fn spi_talks_in_each_mode_at_each_speed() {
                 .map(u8::reverse_bits)
                 .into(),
         ];
-        let got = |device: &Echo| -> Vec<Vec<u8>> {
-            device
-                .got
-                .iter()
-                .filter(|got| !got.is_empty())
-                .cloned()
-                .collect()
-        };
-        for device in &devices[1..4] {
-            assert_eq!(got(device), modes, "mode {}", device.mode);
-        }
+        assert!(got[1..4].iter().all(|got| *got == modes), "{got:02x?}");
         let mut writes = vec![0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77];
         writes.extend(&sent[..5]);
         writes.extend([1, 2, 3, 4, 5, 6, 0xc0, 0xde, 0xc0, 0xde, 0xc0, 0xde]);
         let mut first: Vec<Vec<u8>> = modes.into();
         first.extend(vec![sent.clone(); 7]);
         first.push(writes);
-        assert_eq!(got(&devices[0]), first);
-        assert_eq!(got(&devices[4]), [&sent[..3]]);
-        assert_eq!(got(&devices[5]), [&sent[..3]]);
+        assert_eq!(got[0], first);
+        assert_eq!(got[4], [&sent[..3]]);
+        assert_eq!(got[5], [&sent[..3]]);
 
         // SCK in APB clocks: the two halves, and the longer one high where the count is odd.
         let speeds = &clocks(&run, 18, 5)[2..9];
@@ -237,20 +267,17 @@ fn spi_talks_in_each_mode_at_each_speed() {
 
 const DMA_NETS: [u8; 9] = [14, 12, 13, 15, 25, 26, 27, 33, 32];
 
-fn long_blocks(
-    chip: &mut orbe_espressif::esp32::Esp32,
-    step: impl FnMut() -> u64,
-) -> (Wired, [Vec<Vec<u8>>; 3]) {
+fn long_blocks(chip: &mut Esp32, step: impl FnMut() -> u64) -> (Wired, [Vec<Vec<u8>>; 3]) {
     let mut devices = [
-        Echo::new([14, 12, 13, 15], 0),
-        Echo::new([25, 26, 27, 33], 0),
-        Echo::new([25, 26, 27, 32], 0),
+        echo([14, 12, 13, 15], 0, &[0x5a]),
+        echo([25, 26, 27, 33], 0, &[0x5a]),
+        echo([25, 26, 27, 32], 0, &[0x5a]),
     ];
-    devices[1].answers = vec![0, 0, 0, 0, 0, 0xef, 0x40, 0x18, 0x77];
-    devices[2].answers = vec![0, 0, 0, 0, 0xef, 0x40, 0x18, 0x77];
+    devices[1].bytes.answers = vec![0, 0, 0, 0, 0, 0xef, 0x40, 0x18, 0x77];
+    devices[2].bytes.answers = vec![0, 0, 0, 0, 0xef, 0x40, 0x18, 0x77];
     let mut all = devices.each_mut().map(|device| device as &mut dyn Device);
     let run = wire_split(chip, &DMA_NETS, &mut all, Tick(120 * MS), step);
-    (run, devices.map(|device| device.got))
+    (run, devices.map(|device| device.bytes.got))
 }
 
 #[test]
@@ -291,4 +318,35 @@ fn long_blocks_go_the_same_in_any_steps() {
         let split = long_blocks(&mut start.clone(), random_steps(seed));
         assert!(whole == split, "with steps from seed {seed}");
     }
+}
+
+/// The changes of `pads` in `run`.
+fn on(run: &Wired, pads: &[u8]) -> Vec<(Tick, u8, bool)> {
+    let changes = run.changes.iter().copied();
+    changes.filter(|change| pads.contains(&change.1)).collect()
+}
+
+#[test]
+fn a_transfer_told_whole_comes_out_as_its_edges_do() {
+    let mut start = chip(&ROMS[1], flash("spi"), &NETS);
+    let edges = talk(&mut start.clone());
+    start.tell_transfers(true);
+    let whole = talk(&mut start);
+    assert_eq!(whole.0.seen.app(), edges.0.seen.app());
+    assert!(whole.0.seen.sent == edges.0.seen.sent, "the prints' times");
+    assert_eq!(whole.1, edges.1);
+    let selects = [5, 4, 16, 17, 15, 33];
+    assert_eq!(on(&whole.0, &selects), on(&edges.0, &selects));
+    assert!(on(&whole.0, &[18]).len() < 20, "SCK rests");
+
+    let mut start = chip(&ROMS[1], flash("spidma"), &DMA_NETS);
+    let edges = long_blocks(&mut start.clone(), || u64::MAX);
+    start.tell_transfers(true);
+    let whole = long_blocks(&mut start.clone(), || u64::MAX);
+    assert_eq!(whole.0.seen.app(), edges.0.seen.app());
+    assert!(whole.0.seen.sent == edges.0.seen.sent, "the prints' times");
+    assert!(whole.1 == edges.1, "what the devices got");
+    assert_eq!(on(&whole.0, &[15, 33, 32]), on(&edges.0, &[15, 33, 32]));
+    let split = long_blocks(&mut start, random_steps(3));
+    assert!(whole == split, "with steps from a seed");
 }

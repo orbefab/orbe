@@ -33,6 +33,10 @@
 //! - The DMA reads each 64 bytes as their first bit goes out, and stores what a transfer read at
 //!   the transfer's end.
 //!
+//! Where the caller asks for it, a transfer is told whole as its first clock starts, and its SCK and
+//! MOSI rest while it lasts. MISO is then what the caller answers, read as early as the chip does,
+//! and the DMA reads its whole list at the start.
+//!
 //! A transfer takes its settings and the buffer as they are when it starts. The model refuses the
 //! controller as a slave, two and four data lines, MOSI and MISO on one line, and the settings
 //! IDF's and Arduino's drivers leave alone.
@@ -230,6 +234,38 @@ enum Sink {
 /// Clocks of a transfer, from one to before another.
 type Clocks = std::ops::Range<u64>;
 
+/// The pads a controller's lines are on. CS0 to CS2 are its own, which most sketches leave alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpiPads {
+    pub sck: Option<u8>,
+    pub mosi: Option<u8>,
+    pub miso: Option<u8>,
+    pub cs: [Option<u8>; 3],
+}
+
+/// One transfer of SPI2 or SPI3, told whole as its first clock starts. [`crate::esp32::Esp32::answer`] gives
+/// what comes back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Transfer {
+    pub pads: SpiPads,
+    /// When its first clock starts, and when the controller is done.
+    pub first: Tick,
+    pub end: Tick,
+    /// The ticks of a clock.
+    pub period: u64,
+    /// The level of SCK at rest, and in the first part of each clock.
+    pub idle: bool,
+    pub starts: bool,
+    pub clocks: u64,
+    /// MOSI in each clock from the first on, the first of eight in a byte's high bit.
+    pub out: Vec<u8>,
+    /// The clocks in which it reads MISO.
+    pub reads: std::ops::Range<u64>,
+    /// How long before the end of a clock it reads MISO. Past a whole clock it reads the bit
+    /// before.
+    pub early: u64,
+}
+
 /// A transfer under way.
 #[derive(Clone, Debug)]
 struct Run {
@@ -261,6 +297,14 @@ struct Run {
     /// The bits read so far, eight to a byte.
     got: Vec<u8>,
     bits: u64,
+    /// What is told of it in place of its edges, and the answer.
+    told: Option<(Transfer, Option<Vec<u8>>)>,
+}
+
+/// Bit `n` of `bytes`, the first in the first byte's high bit.
+fn bit(bytes: &[u8], n: u64) -> Option<bool> {
+    let byte = bytes.get((n / 8) as usize)?;
+    Some(byte >> (7 - n % 8) & 1 != 0)
 }
 
 impl Run {
@@ -288,6 +332,9 @@ impl Run {
 
     /// The level of MOSI in clock `n`, or `None` where it keeps the last.
     fn mosi(&self, n: u64) -> Option<bool> {
+        if let Some((told, _)) = &self.told {
+            return bit(&told.out, n);
+        }
         if n < self.heads {
             return Some(self.head >> (127 - n) & 1 != 0);
         }
@@ -315,6 +362,8 @@ impl Run {
     fn edge(&self, now: Tick) -> Tick {
         if now < self.begin {
             self.begin
+        } else if self.told.is_some() {
+            self.end
         } else if now < self.first {
             self.first
         } else {
@@ -326,8 +375,33 @@ impl Run {
         }
     }
 
+    /// Every level of MOSI, `last` where it keeps the one it had, with the list all read now.
+    fn all_out(&mut self, memory: &Memory, mut last: bool) -> Vec<u8> {
+        let mut out = vec![0; self.clocks.div_ceil(8) as usize];
+        for n in 0..self.clocks {
+            if self.list.is_some() && n == self.refill && n < self.writes.end {
+                self.fill(memory);
+            }
+            last = self.mosi(n).unwrap_or(last);
+            out[(n / 8) as usize] |= u8::from(last) << (7 - n % 8);
+        }
+        out
+    }
+
+    /// The level of MISO that is read for clock `n`, where it is known as a whole. `miso` is the
+    /// one from before the first clock.
+    fn answered(&self, n: u64, miso: bool) -> Option<bool> {
+        let (_, answer) = self.told.as_ref()?;
+        let answer = answer.as_ref().expect("an answer before a transfer ends");
+        let n = n.checked_sub(self.early / self.period);
+        Some(n.map_or(miso, |n| bit(answer, n).unwrap_or(true)))
+    }
+
     /// Reads each bit due by `now` from a line that was at `miso` since the last.
     fn sample(&mut self, now: Tick, miso: bool) {
+        if self.told.is_some() && now < self.end {
+            return;
+        }
         let count = self.reads.end - self.reads.start;
         // The clocks whose reading on the pad is due by now.
         let ended = (now.0 + self.early).saturating_sub(self.first.0) / self.period;
@@ -341,10 +415,20 @@ impl Run {
             } else {
                 7 - bit % 8
             };
-            *self.got.last_mut().expect("a byte begun") |= u8::from(miso) << shift;
+            let level = self.answered(self.reads.start + bit, miso).unwrap_or(miso);
+            *self.got.last_mut().expect("a byte begun") |= u8::from(level) << shift;
         }
         self.bits = self.bits.max(due);
     }
+}
+
+/// What a transfer takes from the rest of the chip as it starts.
+pub(crate) struct Around<'a> {
+    pub(crate) memory: &'a Memory,
+    /// Whether MISO comes through the GPIO matrix.
+    pub(crate) matrix: bool,
+    /// Whether the DMA has its clock and a channel for this controller.
+    pub(crate) dma: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -362,6 +446,8 @@ pub(crate) struct Spi {
     miso: bool,
     /// Whether anything sees each edge of the outputs.
     seen: bool,
+    /// The pads of its lines, where the next transfers are told whole.
+    whole: Option<SpiPads>,
     /// The tick of the last step.
     at: Tick,
     run: Option<Run>,
@@ -394,6 +480,7 @@ impl Spi {
             kept: false,
             miso: false,
             seen: false,
+            whole: None,
             at: Tick(0),
             run: None,
         }
@@ -404,6 +491,7 @@ impl Spi {
         *self = Spi {
             miso: self.miso,
             seen: self.seen,
+            whole: self.whole,
             at: self.at,
             ..Spi::new(self.index, self.clock)
         };
@@ -453,8 +541,26 @@ impl Spi {
         run.end.min(run.refills()).min(edge)
     }
 
-    /// Whether something sees the outputs from `now` on.
-    pub(crate) fn watch(&mut self, now: Tick, seen: bool) {
+    /// The start of the first clock of the transfer that waits for its answer.
+    pub(crate) fn waits(&self) -> Option<Tick> {
+        let run = self.run.as_ref()?;
+        matches!(run.told, Some((_, None))).then_some(run.first)
+    }
+
+    pub(crate) fn transfer(&self) -> Option<&Transfer> {
+        Some(&self.run.as_ref()?.told.as_ref()?.0)
+    }
+
+    /// Takes the levels of MISO in each clock, as [`Transfer::out`] has them.
+    pub(crate) fn answer(&mut self, miso: &[u8]) {
+        let told = self.run.as_mut().and_then(|run| run.told.as_mut());
+        told.expect("a transfer to answer").1 = Some(miso.into());
+    }
+
+    /// Whether something sees the outputs from `now` on. With `whole`, its pads, the next transfers
+    /// are told whole.
+    pub(crate) fn watch(&mut self, now: Tick, seen: bool, whole: Option<SpiPads>) {
+        self.whole = whole;
         if seen && !self.seen {
             self.at = self.at.max(now);
             self.put();
@@ -480,7 +586,9 @@ impl Spi {
         if let Some(run) = &self.run {
             active |= self.at >= run.begin;
             self.out[0] = run.idle;
-            if let Some((n, late)) = run.under_way(self.at) {
+            if run.told.is_some() && self.at < run.end {
+                // Its lines rest.
+            } else if let Some((n, late)) = run.under_way(self.at) {
                 self.out[0] = run.starts ^ late;
                 self.out[1] = run.mosi(n).unwrap_or(self.out[1]);
             } else if self.at >= run.first {
@@ -605,15 +713,12 @@ impl Spi {
         u64::from(self.reg(register) & 0xff_ffff) + 1
     }
 
-    /// Starts a transfer at `now`. `matrix` says MISO comes through the GPIO matrix, and `dma`
-    /// that the DMA has its clock and a channel for this controller.
-    fn start(
-        &mut self,
-        now: Tick,
-        memory: &Memory,
-        matrix: bool,
-        dma: bool,
-    ) -> Result<(), Refused> {
+    fn start(&mut self, now: Tick, around: &Around<'_>) -> Result<(), Refused> {
+        let &Around {
+            memory,
+            matrix,
+            dma,
+        } = around;
         if let Some(what) = self.unmodeled() {
             return self.refused(what);
         }
@@ -746,8 +851,24 @@ impl Spi {
             early: delay + fixed * self.clock,
             got: Vec::new(),
             bits: 0,
+            told: None,
         };
-        if run.list.is_some() {
+        if let Some(pads) = self.whole {
+            let out = run.all_out(memory, self.out[1]);
+            let told = Transfer {
+                pads,
+                first: run.first,
+                end: run.end,
+                period,
+                idle: run.idle,
+                starts,
+                clocks,
+                out,
+                reads: run.reads.clone(),
+                early: run.early,
+            };
+            run.told = Some((told, None));
+        } else if run.list.is_some() {
             run.fill(memory);
         }
         self.at = now;
@@ -772,15 +893,13 @@ impl Spi {
         now: Tick,
         offset: u32,
         value: u32,
-        memory: &Memory,
-        matrix: bool,
-        dma: bool,
+        around: &Around<'_>,
     ) -> Option<Result<(), Refused>> {
         let word = offset as usize / 4;
         match offset {
             CMD if value & !USR != 0 => return Some(self.refused("a command of the flash")),
             CMD if value & USR != 0 && self.run.is_none() => {
-                return Some(self.start(now, memory, matrix, dma));
+                return Some(self.start(now, around));
             }
             SLAVE if value & SLAVE_MODE != 0 => return Some(self.refused(AS_A_SLAVE)),
             SLAVE => {

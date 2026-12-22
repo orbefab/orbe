@@ -9,7 +9,7 @@ use super::i2c::{self, I2c};
 use super::memory::Memory;
 use super::outputs::NEVER;
 use super::pins::Pins;
-use super::spi::{self, Spi};
+use super::spi::{self, Around, Spi, SpiPads, Transfer};
 use crate::s3::Tick;
 
 /// Each part's bit in `DPORT_PERIP_CLK_EN_REG`, with its base.
@@ -62,12 +62,29 @@ pub(crate) struct Reach<'a> {
     pub(crate) dma: [bool; 2],
 }
 
+/// The pads of SPI controller `index`, or `None` where its lines are inverted or on several pads.
+fn lines(pins: &Pins, index: usize) -> Option<SpiPads> {
+    let [sck, mosi, cs @ ..] = spi::OUTPUTS[index];
+    Some(SpiPads {
+        sck: pins.plain_output(sck)?,
+        mosi: pins.plain_output(mosi)?,
+        miso: pins.plain_input(spi::MISO[index])?,
+        cs: [
+            pins.plain_output(cs[0])?,
+            pins.plain_output(cs[1])?,
+            pins.plain_output(cs[2])?,
+        ],
+    })
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Buses {
     i2c: [I2c; 2],
     spi: [Spi; 2],
     /// The controllers a pad gives a level to, one bit each, I2C's first.
     listening: u8,
+    /// The caller asks for each SPI transfer whole.
+    pub(crate) whole: bool,
     /// The tick of the next step.
     pub(crate) next: Tick,
     /// The tick of the last step or level.
@@ -81,6 +98,7 @@ impl Buses {
             i2c: [0, 1].map(|index| I2c::new(index, clock)),
             spi: [0, 1].map(|index| Spi::new(index, clock)),
             listening: 0,
+            whole: false,
             next: NEVER,
             at: Tick(0),
         }
@@ -111,13 +129,16 @@ impl Buses {
         }
     }
 
-    /// Looks again at which inputs a pad gives a level to, and takes every level. `seen` has the
-    /// pads whose every change something sees.
-    pub(crate) fn watch(&mut self, pins: &mut Pins, seen: u64, now: Tick) {
+    /// Looks again at which inputs a pad gives a level to, and takes every level. `nets` has the
+    /// pads with a net, and `heard` those whose every change a part of the chip sees.
+    pub(crate) fn watch(&mut self, pins: &mut Pins, nets: u64, heard: u64, now: Tick) {
         self.at = self.at.max(now);
-        for (spi, signals) in self.spi.iter_mut().zip(spi::OUTPUTS) {
-            let reaches = signals.iter().any(|&line| pins.route(line) & seen != 0);
-            spi.watch(self.at, reaches);
+        for (index, spi) in self.spi.iter_mut().enumerate() {
+            let signals = spi::OUTPUTS[index];
+            let reaches = |pads| signals.iter().any(|&line| pins.route(line) & pads != 0);
+            let whole = self.whole && !reaches(heard);
+            let whole = whole.then(|| lines(pins, index)).flatten();
+            spi.watch(self.at, reaches(nets | heard), whole);
         }
         self.listening = 0b1111;
         self.hear(pins, now);
@@ -127,6 +148,21 @@ impl Buses {
         self.listening = given.fold(0, |bits, (n, given)| bits | u8::from(given) << n);
         self.show(pins);
         self.plan();
+    }
+
+    /// The first tick at which an SPI transfer waits for its answer, and its controller.
+    pub(crate) fn waits(&self) -> Option<(Tick, usize)> {
+        let spi = self.spi.iter().enumerate();
+        spi.filter_map(|(index, spi)| Some((spi.waits()?, index)))
+            .min()
+    }
+
+    pub(crate) fn transfer(&self, index: usize) -> Option<&Transfer> {
+        self.spi[index].transfer()
+    }
+
+    pub(crate) fn answer(&mut self, index: usize, miso: &[u8]) {
+        self.spi[index].answer(miso);
     }
 
     /// Takes the levels of the inputs at `now`.
@@ -212,9 +248,12 @@ impl Buses {
         let stored = match Part::at(base) {
             Part::I2c(index) => self.i2c[index].write(now, offset, value),
             Part::Spi(index) => {
-                let matrix = reach.pins.through_matrix(spi::MISO[index]);
-                let (memory, dma) = (reach.memory, reach.dma[index]);
-                self.spi[index].write(now, offset, value, memory, matrix, dma)
+                let around = Around {
+                    memory: reach.memory,
+                    matrix: reach.pins.through_matrix(spi::MISO[index]),
+                    dma: reach.dma[index],
+                };
+                self.spi[index].write(now, offset, value, &around)
             }
         };
         self.show(reach.pins);

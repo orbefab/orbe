@@ -113,7 +113,7 @@ pub(crate) struct Soc {
     /// The tick of the UARTs' next step.
     uart_next: Tick,
     outputs: Outputs,
-    buses: Buses,
+    pub(crate) buses: Buses,
     /// The tick through which every part but the buses has run.
     parts: Tick,
     /// The pads with a net, and what the run was last told each drives.
@@ -219,7 +219,9 @@ impl Soc {
             uart.reset();
         });
         self.outputs = Outputs::new(RESET_CLOCKS);
+        let whole = self.buses.whole;
         self.buses = Buses::new(RESET_CLOCK.apb());
+        self.buses.whole = whole;
         self.watch(now);
         self.kept.reset(rtc);
         self.rtc.reset_core(now);
@@ -344,9 +346,9 @@ impl Soc {
     /// Looks again at which waveforms reach a pad that something watches.
     fn watch(&mut self, now: Tick) {
         let inputs = self.outputs.inputs() | buses::INPUTS;
-        let seen = self.pads | self.pins.heard(inputs);
-        self.outputs.watch(&mut self.pins, seen, now);
-        self.buses.watch(&mut self.pins, seen, now);
+        let heard = self.pins.heard(inputs);
+        self.outputs.watch(&mut self.pins, self.pads | heard, now);
+        self.buses.watch(&mut self.pins, self.pads, heard, now);
         self.recall();
         self.route(now);
     }
@@ -367,7 +369,10 @@ impl Soc {
     fn run_buses_to(&mut self, now: Tick, end: Tick) {
         loop {
             let bus = self.buses.next;
-            let waits = || self.changes.front().is_some_and(|change| change.at <= bus);
+            let waits = || {
+                let asks = self.buses.waits().is_some_and(|(at, _)| at < bus);
+                asks || self.changes.front().is_some_and(|change| change.at <= bus)
+            };
             let bus = if bus > end || waits() { NEVER } else { bus };
             let at = self.uart_next.min(self.outputs.next).min(bus);
             if at > now {
@@ -389,23 +394,30 @@ impl Soc {
         self.parts = self.parts.max(now);
     }
 
-    /// The next tick at which a peripheral may change a pad with a net.
+    /// The next tick at which a peripheral may change a pad with a net, or tell of a transfer.
     fn next_change(&self) -> Tick {
+        let told = self.buses.waits().map_or(NEVER, |(at, _)| at);
         if self.pads == 0 {
-            return NEVER;
+            return told;
         }
         let reaches = |signal| self.pins.route(signal) & self.pads != 0;
         let sending = (self.uarts.iter().zip(UART_SIGNALS)).filter(|&(_, signal)| reaches(signal));
         let uarts = sending.filter_map(|(uart, _)| uart.next_edge()).min();
         let outputs = self.outputs.next_change(&self.pins, self.pads);
         let buses = self.buses.next_change(&self.pins, self.pads);
-        uarts.unwrap_or(NEVER).min(outputs).min(buses)
+        uarts.unwrap_or(NEVER).min(outputs).min(buses).min(told)
     }
 
     /// The next tick at which a pad with a net may change, for a run that goes no further.
     pub(crate) fn promise(&mut self) -> Tick {
         self.promised = self.next_change();
         self.promised
+    }
+
+    /// Has each SPI transfer told whole, or no longer.
+    pub(crate) fn tell_transfers(&mut self, whole: bool) {
+        self.buses.whole = whole;
+        self.watch(self.latest);
     }
 
     /// Sets the level of `pad`'s net from `at` on, or from the last tick a part of the chip saw.

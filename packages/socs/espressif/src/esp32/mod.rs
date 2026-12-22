@@ -47,6 +47,7 @@ pub use blocks::Refused;
 pub use efuse::Revision;
 pub use rtc::ResetCause;
 pub use soc::{PadChange, Why};
+pub use spi::{SpiPads, Transfer};
 
 pub use crate::s3::{CoreId, FlashRefusal, PadDrive, TICK_HZ, Tick};
 
@@ -88,6 +89,9 @@ pub enum Halt {
     /// The ADC began a conversion of this pad at this tick. [`Esp32::sample`] gives it the pad's
     /// voltage, and the run halts here again until it does.
     Sample(Tick, u8),
+    /// SPI2 or SPI3, 0 or 1, begins the first clock of a transfer that [`Esp32::transfer`] has whole.
+    /// [`Esp32::answer`] gives it what comes back, and the run halts here again until it does.
+    Transfer(Tick, usize),
     /// The chip did something the model does not, at this tick. It runs no further.
     Fault(Tick, Fault),
 }
@@ -156,6 +160,25 @@ impl Esp32 {
         self.soc.adc.sample(pad, volts);
     }
 
+    /// Has the run halt once at each transfer of SPI2 and SPI3 in place of at every edge of SCK
+    /// and MOSI, which rest while it lasts. It is off at first. A transfer still shows its edges
+    /// where a part of the chip watches one of its pads, or a line of its is inverted or on
+    /// several pads. One under way goes on as it began.
+    pub fn tell_transfers(&mut self, whole: bool) {
+        self.soc.tell_transfers(whole);
+    }
+
+    /// The transfer of SPI2 or SPI3, 0 or 1, that a [`Halt::Transfer`] told of, until it ends.
+    pub fn transfer(&self, spi: usize) -> Option<&Transfer> {
+        self.soc.buses.transfer(spi)
+    }
+
+    /// Answers the transfer a [`Halt::Transfer`] told of with the level of MISO in each of its
+    /// clocks, as [`Transfer::out`] has MOSI's. A clock past the end of `miso` is high.
+    pub fn answer(&mut self, spi: usize, miso: &[u8]) {
+        self.soc.buses.answer(spi, miso);
+    }
+
     /// The bytes UART `uart` has sent since the last call, each with the end of its stop bits.
     pub fn take_sent(&mut self, uart: usize) -> Vec<(Tick, u8)> {
         self.soc.uarts[uart].take_sent()
@@ -171,20 +194,25 @@ impl Esp32 {
         loop {
             self.soc.settle(self.cores.reached());
             let sample = self.soc.adc.waits().filter(|&(at, _)| at <= limit);
-            let until = sample.map_or(limit, |(at, _)| at);
+            let reached = self.tick().min(limit);
+            let transfer = self.soc.buses.waits().filter(|&(at, _)| at <= reached);
+            let waits = [sample.map(|(at, _)| at), transfer.map(|(at, _)| at)];
+            let until = waits.into_iter().flatten().min().unwrap_or(limit);
             if let Some(change) = self.soc.changes.front().filter(|change| change.at <= until) {
                 let change = *change;
                 self.soc.changes.pop_front();
                 return Some(Halt::Change(change));
             }
-            if let Some((at, pad)) = sample {
+            if let Some((at, pad)) = sample.filter(|&(at, _)| at == until) {
                 return Some(Halt::Sample(at, pad));
+            }
+            if let Some((at, spi)) = transfer {
+                return Some(Halt::Transfer(at, spi));
             }
             if self.fault.is_some() {
                 break;
             }
             let reset = self.soc.resets_at();
-            let reached = self.tick().min(limit);
             if let Some((_, cause)) = reset.filter(|&(at, _)| at <= reached) {
                 self.reset(cause);
                 continue;

@@ -435,6 +435,28 @@ impl Pins {
         level ^ inverted
     }
 
+    /// The one pad that puts out peripheral output `signal` as it is, if any has it, or `None`
+    /// where it is inverted, off or on several pads.
+    pub(crate) fn plain_output(&self, signal: u8) -> Option<Option<u8>> {
+        let given = self.route(signal);
+        let pad = given.trailing_zeros() as usize;
+        match given.count_ones() {
+            0 => Some(None),
+            1 if self.output(pad) == Some(self.signals[usize::from(signal)]) => {
+                Some(Some(pad as u8))
+            }
+            _ => None,
+        }
+    }
+
+    /// The pad that gives a peripheral input its level as it is, if any, or `None` where it is
+    /// inverted.
+    pub(crate) fn plain_input(&self, signal: u8) -> Option<Option<u8>> {
+        let sel = self.in_sel[usize::from(signal)];
+        let inverted = sel & SIG_IN_SEL != 0 && sel & IN_INV != 0;
+        (!inverted).then(|| self.given(signal).ok().map(|pad| pad as u8))
+    }
+
     /// Whether peripheral input `signal` comes through the matrix.
     pub(crate) fn through_matrix(&self, signal: u8) -> bool {
         self.in_sel[usize::from(signal)] & SIG_IN_SEL != 0
