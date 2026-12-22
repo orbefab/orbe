@@ -58,12 +58,14 @@ pub(crate) enum DriveSource {
     },
 }
 
-/// A pad change. `at` is the cycle the level took effect, before the synchronizer.
+/// A pad change. `at` is the cycle the level took effect, before the synchronizer. When `inside`,
+/// it came after that cycle's start, so what the chip sampled on the cycle read the old level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PadEdge {
     pub pin: u8,
     pub level: Level,
     pub at: u64,
+    pub inside: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -252,6 +254,7 @@ impl PinMux {
                 pin: 0,
                 level: Level::Released,
                 at: 0,
+                inside: false,
             }; EDGE_CAP],
             edge_len: 0,
             reset_pin: false,
@@ -402,12 +405,23 @@ impl PinMux {
     /// A host report is not emitted for the drive itself. Clearing `DDR` later
     /// reports the level the pin settles to. An output the host also drives
     /// keeps the MCU level.
-    pub(crate) fn drive(&mut self, pin: u32, level: Level, ctx: &mut Ctx<'_>, at: u64) {
+    pub(crate) fn drive(
+        &mut self,
+        pin: u32,
+        level: Level,
+        ctx: &mut Ctx<'_>,
+        at: u64,
+        inside: bool,
+    ) {
         let Some((port, bit)) = Port::from_pin(pin) else {
             return;
         };
         self.ports[port.index()].wires[usize::from(bit)].host = level;
+        let from = usize::from(self.edge_len);
         self.reconcile(port, ctx, None, at, false, true);
+        for edge in &mut self.edges[from..usize::from(self.edge_len)] {
+            edge.inside = inside;
+        }
     }
 
     /// Table 14-7. While `mask` bits are set, those pads are open-drain TWI
@@ -766,7 +780,12 @@ impl PinMux {
         if usize::from(self.edge_len) >= EDGE_CAP {
             return;
         }
-        self.edges[usize::from(self.edge_len)] = PadEdge { pin, level, at };
+        self.edges[usize::from(self.edge_len)] = PadEdge {
+            pin,
+            level,
+            at,
+            inside: false,
+        };
         self.edge_len += 1;
     }
 
@@ -905,6 +924,7 @@ mod tests {
                 pin: 5,
                 level: Level::High,
                 at: 3,
+                inside: false,
             }]
         );
         assert!(pins.is_empty(), "the host drive is not a model report");

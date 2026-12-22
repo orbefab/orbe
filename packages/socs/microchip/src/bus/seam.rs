@@ -31,6 +31,16 @@ impl Bus {
         }
     }
 
+    /// The ADC channel the conversion under way is on. `None` for an internal input.
+    pub(crate) fn sampling(&self) -> Option<u8> {
+        let adc = self.adc()?;
+        match adc.latched_sense().0 {
+            Sense::Pin(pin) => (0..8u8).find(|&channel| adc.channel_pin(channel) == Some(pin)),
+            Sense::Only(channel) | Sense::Mux(channel) => (channel < 8).then_some(channel),
+            _ => None,
+        }
+    }
+
     /// The volts at the waiting sample-and-hold, in microvolts: ADC0 to ADC7, `AVCC`, and
     /// `AREF`. The code is published at completion, as a stored sample is.
     pub(crate) fn answer_sample(&mut self, channels: [i32; 8], avcc: i32, aref: i32) {

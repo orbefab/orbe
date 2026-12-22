@@ -8,7 +8,7 @@ use super::active::{US, capacitor, resistor, volts};
 use super::avr::stepped_board;
 use super::fixtures::open;
 use super::max7219_records::{at_each_latch, edge_count, led, max7219_on, rated_atmega_on, source};
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Diagnostic, Group, UndrivenRule};
 use crate::display::lit_count;
 use crate::name::{Name, Ref};
 use crate::netlist::Netlist;
@@ -20,6 +20,8 @@ const HC595: &str = include_str!("../../../tests/firmware/hc595_bang.hex");
 const HC595_SPI: &str = include_str!("../../../tests/firmware/hc595_spi.hex");
 const HC595_PULLUP: &str = include_str!("../../../tests/firmware/hc595_pullup.hex");
 const HC595_IDLE_HIGH: &str = include_str!("../../../tests/firmware/hc595_idle_high.hex");
+const HC595_NO_SER: &str = include_str!("../../../tests/firmware/hc595_no_ser.hex");
+const HC595_READBACK: &str = include_str!("../../../tests/firmware/hc595_readback.hex");
 
 /// Long enough for [`CHAIN`]'s five frames.
 const CHAIN_STOP: u64 = 200 * US;
@@ -298,13 +300,26 @@ fn hc595(vcc: &str, srclk: &str, qhp: &str, nets: &[&str], parts: &[String]) -> 
     hc595_running(HC595, HC595_STOP, vcc, srclk, qhp, nets, parts)
 }
 
-/// [`hc595`] with the chip running `firmware` to `stop`.
+/// [`hc595`] with the chip running `firmware` to `stop`. `qhp` is a net of its own or one of the
+/// chip's port pins, such as `pb4`.
 fn hc595_running(
     firmware: &str,
     stop: u64,
     vcc: &str,
     srclk: &str,
     qhp: &str,
+    nets: &[&str],
+    parts: &[String],
+) -> Netlist {
+    let mcu = rated_atmega_on("vcc", firmware);
+    hc595_on(mcu, stop, [vcc, srclk, qhp], nets, parts)
+}
+
+/// [`hc595_running`] on the chip `mcu`, with the register's supply, clock and `QHp` nets.
+fn hc595_on(
+    mcu: String,
+    stop: u64,
+    [vcc, srclk, qhp]: [&str; 3],
     nets: &[&str],
     parts: &[String],
 ) -> Netlist {
@@ -316,10 +331,11 @@ fn hc595_running(
         all.push(resistor(&format!("r{net}"), net, "half", 10e3));
     }
     all.extend_from_slice(parts);
-    let mut named = vec!["half", qhp];
+    let mut named = vec!["half"];
+    named.extend((!qhp.starts_with('p')).then_some(qhp));
     named.extend(OUTPUTS);
     named.extend_from_slice(nets);
-    let mut netlist = stepped_board(stop, US, &named, &all, rated_atmega_on("vcc", firmware));
+    let mut netlist = stepped_board(stop, US, &named, &all, mcu);
     wire(&mut netlist, &[], &[]);
     netlist
 }
@@ -351,6 +367,42 @@ fn ends_on_0x0f(levels: &[Vec<f64>]) -> bool {
         let last = *rows.last().unwrap();
         if k >= 4 { last > 4.5 } else { last < 0.5 }
     })
+}
+
+/// A sketch that never makes `SER`'s pin an output clocks in the bits it leaves to nothing. The
+/// ones it leaves to the pull-up are driven.
+#[test]
+fn a_shift_register_that_latches_bits_nothing_drove_warns_once() {
+    let running = |firmware, parts: &[String]| {
+        // From power-on, with the shortest start from reset, 1,038 cycles.
+        let mut mcu: serde_json::Value =
+            serde_json::from_str(&rated_atmega_on("vcc", firmware)).unwrap();
+        mcu["start"] = "power_on".into();
+        mcu["fuses"]["low"] = 0xEE.into();
+        let nets = ["vcc", "pb4", "qhp"];
+        let netlist = hc595_on(mcu.to_string(), HC595_STOP, nets, &[], parts);
+        let (_, warnings, _) = outputs(&netlist);
+        (warnings.into_iter())
+            .filter(|warning| warning.code() == "net.undriven")
+            .collect::<Vec<_>>()
+    };
+    let found = running(HC595_NO_SER, &[]);
+    let [Diagnostic::NetUndriven(undriven)] = &found[..] else {
+        panic!("{found:?}");
+    };
+    assert_eq!(undriven.rule, UndrivenRule::ClockedInput);
+    assert_eq!(undriven.pin.to_string(), "#sr.pin.SER");
+    assert_eq!(undriven.net.to_string(), "#net.pb3");
+    assert_eq!(
+        undriven.clock.as_ref().unwrap().to_string(),
+        "#sr.pin.SRCLK"
+    );
+    assert_eq!(found[0].group(), Group::BuildProblem);
+
+    // A resistor on the line drives it, and so does a sketch that sets its pins as outputs.
+    let pull_down = resistor("rser", "pb3", "gnd", 10e3);
+    assert_eq!(running(HC595_NO_SER, &[pull_down]), []);
+    assert_eq!(running(HC595, &[]), []);
 }
 
 /// A 74HC595 takes the sketch's bits as records and drives its outputs as on the edges, through
@@ -566,4 +618,34 @@ fn a_clock_that_idles_high_after_it_became_an_output_reads_as_its_edges() {
     let mut shown = register(&levels);
     shown.dedup();
     assert_eq!(shown, [0x00, 0x01, 0xA5, 0x4B, 0x0F]);
+}
+
+/// A 74HC595 gives each byte back on `QH'` while the next one shifts in. `QH'` answers a clock
+/// rise 17 ns after it, less than a cycle. Modes 0 and 3 sample on the rise, before the answer,
+/// so 0xC1 and 0x35 come back whole. Modes 1 and 2 sample on the fall, after it, so they read
+/// from bit 6 on. The last bit of mode 1 is then bit 7 of the next byte sent, 0 both times. In
+/// mode 2 `MOSI` moves to the next bit on the rise that shifts it in, so the register holds bit 0
+/// twice, which is 1 both times. An unused diode on the clock is a part no fast path takes.
+#[test]
+fn hardware_spi_reads_a_74hc595_back_in_every_mode() {
+    let diode = serde_json::json!({
+        "name": "d1", "kind": "diode", "pins": { "anode": "gnd", "cathode": "pb5" },
+        "saturation_current": { "value": 1e-14, "unit": "A" },
+        "emission_coefficient": { "value": 1.0, "unit": "1" },
+        "series_resistance": { "value": 1.0, "unit": "ohm" },
+        "ratings": { "current": null, "power": null },
+    });
+    for parts in [vec![], vec![diode.to_string()]] {
+        let netlist = hc595_running(HC595_READBACK, 600 * US, "vcc", "pb5", "pb4", &[], &parts);
+        let mut session = open(&netlist, Vec::new(), BUDGET);
+        session.advance_to(Time::from_ps(600 * US));
+        let (bytes, _) = (session.serial_since(Default::default())).expect("no byte was dropped");
+        let read: Vec<u8> = bytes.iter().map(|byte| byte.byte).collect();
+        assert_eq!(
+            read,
+            [0xC1, 0x35, 0x82, 0x6A, 0x83, 0x6B, 0xC1, 0x35],
+            "modes 0 to 3, with {} parts more",
+            parts.len()
+        );
+    }
 }

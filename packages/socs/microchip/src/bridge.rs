@@ -506,14 +506,15 @@ impl Mcu for Bridge {
     /// when the fuses enable it, then `VCC` above `VPOT`. Each comes after the pins, so a
     /// `RESET` that reads low because `VCC` fell to 0 V is already low when the power-on reset
     /// clears its flag.
-    fn input(&mut self, _at: Time, levels: &[bool]) {
+    fn input(&mut self, at: Time, levels: &[bool]) {
+        let inside = self.time(self.cycle(at)) < at;
         let brown_out = self.cpu().brown_out_window().is_some();
         for (k, &level) in levels.iter().enumerate() {
             if self.levels.get(k) == Some(&level) {
                 continue;
             }
             match DIE.get(k) {
-                Some(&pin) => self.timeline.set_pad(pin, level),
+                Some(&pin) => self.timeline.set_pad_inside(pin, level, inside),
                 None if brown_out && k == DIE.len() => self.timeline.set_brown_out(!level),
                 None => self.timeline.set_power_on_reset(!level),
             }
@@ -530,6 +531,10 @@ impl Mcu for Bridge {
 
     /// ADC0 to ADC7, `AVCC`, and `AREF`, each against the analog GND. The §24.8 sensor reads
     /// the world's temperature when the scene declares one, and its 25 °C default when not.
+    fn sampling(&self) -> u32 {
+        self.timeline.sampling().map_or(0, |channel| 1 << channel)
+    }
+
     fn sample(&mut self, _at: Time, volts: &[f64], world: &Readings) {
         if let Some(celsius) = world.get(Quantity::Temperature) {
             self.timeline.set_temperature_c(celsius as f32);
