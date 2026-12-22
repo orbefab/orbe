@@ -194,7 +194,8 @@ export interface FrameMessage {
   /** How many diagnostics the session has, warnings and the fault. */
   readonly diagnostics: number;
   /** The diagnostic that faulted the session, as `orbe snapshot` prints it, such as
-   * `error[solver.convergence] Newton did not converge ...`. Absent unless `state` is `faulted`. */
+   * `error[solver.convergence] Newton did not converge ...`, then the `hint:` line a refused
+   * command prints. Absent unless `state` is `faulted`. */
   readonly fault?: string;
   /** The shaft angle in degrees, per `channels.horns`. Absent when the scene has no servo. */
   readonly horn_deg?: readonly number[];
@@ -235,6 +236,8 @@ export interface FrameMessage {
   readonly switches: readonly (0 | 1)[];
   readonly t_ps: number;
   readonly type: "frame";
+  /** The newest warning nothing accepted. Absent while there is none. */
+  readonly warning?: OpenWarning;
   /** Each value per the scene's `world`: the value from `t_ps` on, or from where the quantity's
    * last `set` lands when that is later, so a `set` shows while paused. Absent when the scene
    * declares none. */
@@ -312,6 +315,16 @@ export interface NetworkText {
   readonly trimmed?: boolean;
 }
 
+/** The newest warning nothing accepted, and how many there are. */
+export interface OpenWarning {
+  /** How many warnings nothing accepted the session has, this one too. */
+  readonly count: number;
+  /** What it says, with no code, such as `led1.i averages 54 mA ...`. */
+  readonly message: string;
+  /** The part or pin it names first, such as `@led1.i`. Absent when it names none. */
+  readonly ref?: Ref;
+}
+
 /** The value a viewer sends in `set` for a part's live param: a number in the param's unit, a
  * boolean for a `bool` param, or the text a person typed for the session to parse as `orbe set`
  * does. */
@@ -362,6 +375,9 @@ export type SceneMessage = View & {
    * frame's `params` follows. A page shows a slider for each and poses any joint `by` it. Absent
    * when the scene has none. */
   readonly params?: readonly LiveParam[];
+  /** The project's name, the folder that holds the scene file. Absent for a scene with no
+   * folder, such as a Block a page runs itself. */
+  readonly project?: string;
   readonly session: string;
   readonly type: "scene";
   /** Each world quantity the scene declares, in table order, which each frame's `world` follows.

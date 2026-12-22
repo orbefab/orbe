@@ -269,9 +269,6 @@ export function InputsBody({ scene, source, send }: { scene: SceneMessage; sourc
   const world = useMemo(() => (scene.world ?? []).map(worldControl), [scene]);
   const params = useMemo(() => (scene.params ?? []).map(paramControl), [scene]);
   const groups = useMemo(() => groupParamControls(params), [params]);
-  if (world.length === 0 && params.length === 0) {
-    return <p className="m-0 p-2 text-[12px] text-orbe-muted">This scene declares no world quantity and no live param.</p>;
-  }
   const off = frame?.state === "stopped" || frame?.state === "faulted";
   return (
     <div className="flex flex-col gap-2.5 p-2" data-testid="inputs">

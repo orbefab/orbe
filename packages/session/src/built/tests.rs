@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::glb::{self, Model};
 use super::math::{Aabb, M4, V3};
 use super::refs::{LeadAt, lead_ref, leads_of};
-use super::wire::route;
+use super::wire::{routes, routes_within};
 use super::{
     Built, BuiltLead, BuiltTurn, GlowDrive, Hang, LAYOUT_GAP_MM, WireEnd, build, four_bands,
 };
@@ -1547,21 +1547,14 @@ fn cased(case: bool, fit: Option<&'static str>) -> Built {
 
 #[test]
 fn a_printed_part_draws_see_through_and_a_jumper_inside_it_routes_as_if_it_were_not_there() {
-    let top = |built: &Built| {
-        built.wires[0]
-            .points
-            .iter()
-            .map(|point| point[1])
-            .fold(f64::NEG_INFINITY, f64::max)
-    };
     let open = cased(false, None);
     let solid = cased(true, None);
     let printed = cased(true, Some("mesh"));
     for built in [&open, &solid, &printed] {
         assert!(built.errors.is_empty(), "{:?}", built.errors);
     }
-    assert!(top(&solid) > 50.0);
-    assert_eq!(top(&printed), top(&open));
+    assert_ne!(solid.wires[0].points, open.wires[0].points);
+    assert_eq!(printed.wires[0].points, open.wires[0].points);
     assert_eq!(
         printed
             .instances
@@ -1632,7 +1625,13 @@ fn four_bands_have_no_code_outside_their_range() {
     }
 }
 
+const UP: V3 = [0.0, 1.0, 0.0];
 const DOWN: V3 = [0.0, -1.0, 0.0];
+
+/// A wire's two ends, whose leads both point along `axis`.
+fn between(from: V3, to: V3, axis: V3) -> [WireEnd; 2] {
+    [from, to].map(|at| WireEnd { at, axis })
+}
 
 fn board_box() -> Aabb {
     Aabb {
@@ -1641,21 +1640,128 @@ fn board_box() -> Aabb {
     }
 }
 
+/// The points of `wire` between its plugs, which its first and last point are inside.
+fn open_part(wire: &[V3]) -> &[V3] {
+    &wire[1..wire.len() - 1]
+}
+
+fn gap(a: V3, b: V3) -> f64 {
+    (0..3)
+        .map(|k| (a[k] - b[k]) * (a[k] - b[k]))
+        .sum::<f64>()
+        .sqrt()
+}
+
+/// How near two wires come, by points every 0.02 mm or so along each of their pieces.
+fn nearest(a: &[V3], b: &[V3]) -> f64 {
+    let fine = |wire: &[V3]| -> Vec<V3> {
+        open_part(wire)
+            .windows(2)
+            .flat_map(|p| {
+                let (from, to) = (p[0], p[1]);
+                (0..20).map(move |k| {
+                    let t = f64::from(k) / 20.0;
+                    [0, 1, 2].map(|axis| from[axis] + (to[axis] - from[axis]) * t)
+                })
+            })
+            .collect()
+    };
+    let (a, b) = (fine(a), fine(b));
+    a.iter()
+        .flat_map(|p| b.iter().map(|q| gap(*p, *q)))
+        .fold(f64::INFINITY, f64::min)
+}
+
+#[test]
+fn a_wire_with_nothing_in_its_way_is_one_plain_arch() {
+    let ends = between([-15.0, 0.0, 0.0], [15.0, 0.0, 0.0], UP);
+    let wire = &routes(&[ends], &[])[0];
+    let arch = open_part(wire);
+    // It rises to its middle and falls again, in the plane of its two leads.
+    let top = arch.len() / 2;
+    assert!(arch[..top].windows(2).all(|p| p[0][1] < p[1][1]));
+    assert!(arch[top..].windows(2).all(|p| p[0][1] > p[1][1]));
+    assert!(arch.iter().all(|p| p[2].abs() < 1e-9));
+}
+
+#[test]
+fn a_wire_goes_around_a_box_in_its_way() {
+    for (low, high) in [
+        ([-4.0, 0.0, -4.0], [4.0, 30.0, 4.0]),
+        ([-4.0, 0.0, -30.0], [4.0, 20.0, 30.0]),
+    ] {
+        let block = Aabb {
+            min: low,
+            max: high,
+        };
+        let ends = between([-15.0, 0.0, 0.0], [15.0, 0.0, 0.0], UP);
+        let inside = |wire: &[V3]| {
+            wire.iter()
+                .any(|p| (0..3).all(|k| block.min[k] < p[k] && p[k] < block.max[k]))
+        };
+        assert!(inside(&routes(&[ends], &[])[0]), "the box is in the way");
+        assert!(!inside(&routes(&[ends], &[block])[0]));
+    }
+}
+
+#[test]
+fn no_two_wires_run_through_each_other() {
+    // Four that cross at one place, and a row of plugs side by side to a row in reverse.
+    let crossed = [0.0_f64, 0.7, 1.4, 2.1].map(|k| {
+        let (x, z) = (15.0 * (1.0 - k), 15.0 * (1.0 - (1.4 - k).abs()));
+        between([x, 0.0, z], [-x, 0.0, -z], UP)
+    });
+    let reversed: Vec<[WireEnd; 2]> = (0..4)
+        .map(|k| {
+            let x = 2.54 * f64::from(k);
+            between([x, 0.0, 0.0], [7.62 - x, 0.0, 30.0], UP)
+        })
+        .collect();
+    for ends in [&crossed[..], &reversed] {
+        let wires = routes(ends, &[]);
+        for (k, a) in wires.iter().enumerate() {
+            for b in &wires[..k] {
+                // A wire is 1 mm thick.
+                assert!(nearest(a, b) > 1.0, "{}", nearest(a, b));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_search_that_has_run_out_gives_each_wire_the_plain_arch() {
+    let over = between([-30.0, 0.0, 0.0], [30.0, 0.0, 0.0], UP);
+    let across = between([0.0, 0.0, -30.0], [0.0, 0.0, 30.0], UP);
+    let alone = |ends| routes(&[ends], &[]).remove(0);
+    assert_eq!(
+        routes_within(&[over, across], &[board_box()], 0),
+        [alone(over), alone(across)]
+    );
+}
+
+#[test]
+fn the_same_wires_take_the_same_points_to_the_bit() {
+    let ends: Vec<[WireEnd; 2]> = (0..12)
+        .map(|k| {
+            let k = f64::from(k);
+            between([2.54 * k, 0.0, 0.0], [30.0 - 2.0 * k, 0.0, 25.0 - k], UP)
+        })
+        .collect();
+    let bits = || -> Vec<u64> {
+        routes(&ends, &[board_box()])
+            .iter()
+            .flatten()
+            .flatten()
+            .map(|x| x.to_bits())
+            .collect()
+    };
+    assert_eq!(bits(), bits());
+}
+
 #[test]
 fn a_wire_between_two_downward_leads_hangs_below_every_box_it_passes_under() {
-    let points = route(
-        [
-            WireEnd {
-                at: [-15.0, -8.0, 7.0],
-                axis: DOWN,
-            },
-            WireEnd {
-                at: [15.0, -8.0, -7.0],
-                axis: DOWN,
-            },
-        ],
-        &[board_box()],
-    );
+    let ends = between([-15.0, -8.0, 7.0], [15.0, -8.0, -7.0], DOWN);
+    let points = &routes(&[ends], &[board_box()])[0];
     let under: Vec<&V3> = points.iter().filter(|p| p[0].abs() < 12.0).collect();
     assert!(!under.is_empty());
     for point in under {
@@ -1666,20 +1772,8 @@ fn a_wire_between_two_downward_leads_hangs_below_every_box_it_passes_under() {
 
 #[test]
 fn a_wire_between_two_upward_ends_arches_over_the_boxes() {
-    let up = [0.0, 1.0, 0.0];
-    let points = route(
-        [
-            WireEnd {
-                at: [-30.0, 0.0, 0.0],
-                axis: up,
-            },
-            WireEnd {
-                at: [30.0, 0.0, 0.0],
-                axis: up,
-            },
-        ],
-        &[board_box()],
-    );
+    let ends = between([-30.0, 0.0, 0.0], [30.0, 0.0, 0.0], UP);
+    let points = &routes(&[ends], &[board_box()])[0];
     for point in points.iter().filter(|p| p[0].abs() < 18.0) {
         assert!(point[1] > board_box().max[1], "{point:?}");
     }

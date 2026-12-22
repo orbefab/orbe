@@ -1050,8 +1050,8 @@ impl<'v> Builder<'v> {
             })
             .collect();
 
-        // A part hung under another keeps its own box, and wires route through a see-through
-        // part.
+        // A part hung under another keeps its own box. A wire goes around the box of each mesh,
+        // so it may pass between an LED's legs, and it runs through a see-through part.
         let is_top = |k: usize| self.groups[k].top;
         let see_through = |k: usize| self.out[k].printed;
         let mut boxes: Vec<Bounds> = Vec::new();
@@ -1063,33 +1063,30 @@ impl<'v> Builder<'v> {
                 boxes.push(Bounds::of(&area));
             }
             if !see_through(index) {
-                let area = self.box_of(index, &at, &|k| is_top(k) || see_through(k));
-                if !area.is_empty() {
-                    solid.push(area);
-                }
+                self.boxes_under(index, &at, &|k| is_top(k) || see_through(k), &mut solid);
             }
         }
         let jumpers = view.wires.iter().filter(|wire| wire.kind == "jumper");
         let mut wires = Vec::new();
         for (index, wire) in jumpers.enumerate() {
             match self.wire_ends(&world, &wire.ends) {
-                Ok(ends) => {
-                    let points = wire::route(ends, &solid);
-                    let colour = wire
+                Ok(ends) => wires.push(BuiltWire {
+                    points: Vec::new(),
+                    ends,
+                    colour: wire
                         .color
                         .clone()
-                        .unwrap_or_else(|| wire::PALETTE[index % wire::PALETTE.len()].into());
-                    wires.push(BuiltWire {
-                        points,
-                        ends,
-                        colour,
-                        between: wire.ends.clone(),
-                    });
-                }
+                        .unwrap_or_else(|| wire::PALETTE[index % wire::PALETTE.len()].into()),
+                    between: wire.ends.clone(),
+                }),
                 Err(why) => self
                     .errors
                     .push(format!("wire {}: {why}", wire.ends.join(" - "))),
             }
+        }
+        let ends: Vec<[WireEnd; 2]> = wires.iter().map(|wire| wire.ends).collect();
+        for (wire, points) in wires.iter_mut().zip(wire::routes(&ends, &solid)) {
+            wire.points = points;
         }
         boxes.extend(wires.iter().map(|wire| wire::wire_box(&wire.points)));
         Built {

@@ -22,6 +22,7 @@ export function ChipRow({
   phone,
   folds,
   networked,
+  settable,
   unread,
 }: {
   desk: Desk;
@@ -31,6 +32,8 @@ export function ChipRow({
   /** The session has sent a network line. Until then the Network chip stays out of the row,
    * unless its card is open or folded. */
   networked: boolean;
+  /** The scene has something to set. Without it there is no Inputs chip. */
+  settable: boolean;
   unread: Readonly<Partial<Record<CardId, number>>>;
 }) {
   return (
@@ -44,6 +47,7 @@ export function ChipRow({
       {CHIPS.map((card) => {
         const on = pressed(desk, card, phone, folds);
         if (card === "network" && !networked && desk.cards.network === "closed") return null;
+        if (card === "inputs" && !settable) return null;
         return (
           <button
             aria-pressed={on}
