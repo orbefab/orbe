@@ -4,6 +4,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Arc;
 
 use orbe_engine::Status;
@@ -13,7 +14,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::{Live, Open, Progress, read_probe};
-use crate::reply::{Code, Error, Level};
+use crate::reply::{Code, Diagnostic, Error, Level};
 use crate::target::{
     QUANTITIES, angle_reading, one_engine, rgb_reading, screen_reading, touch_engine,
 };
@@ -216,6 +217,42 @@ pub enum FrameState {
     Stepping,
 }
 
+/// The newest warning nothing accepted, and how many there are.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct OpenWarning {
+    /// How many warnings nothing accepted the session has, this one too.
+    pub count: usize,
+    /// What it says, with no code, such as `led1.i averages 54 mA ...`.
+    pub message: String,
+    /// The part or pin it names first, such as `@led1.i`. Absent when it names none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, schemars(with = "Option<crate::Ref>"))]
+    pub r#ref: Option<String>,
+}
+
+impl OpenWarning {
+    /// The one of `found` with the latest time. A warning the scene or a part accepted is left
+    /// out, and so are a reading over now that is not a warning yet and the fault.
+    fn newest(found: &[Diagnostic]) -> Option<OpenWarning> {
+        let open = found
+            .iter()
+            .filter(|d| d.accepted().is_none() && !d.notice() && d.json["severity"] != "error");
+        // A warning from the scene alone has no time, so any the run found is newer.
+        let at = |d: &Diagnostic| d.json["t_ms"].as_f64().unwrap_or(-1.0);
+        let count = open.clone().count();
+        let newest = open.max_by(|a, b| at(a).total_cmp(&at(b)))?;
+        Some(OpenWarning {
+            count,
+            message: newest.message().to_string(),
+            r#ref: newest.json["refs"][0]
+                .as_str()
+                .filter(|name| !name.is_empty())
+                .map(|name| format!("@{name}")),
+        })
+    }
+}
+
 /// The circuit at one time, as a frame shows it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sample {
@@ -237,7 +274,9 @@ pub struct Sample {
     /// Each live param's value, as `world` holds a quantity's, in the scene message's order.
     pub params: Vec<f64>,
     pub diagnostics: usize,
-    /// The fault's diagnostic as `orbe snapshot` prints it, once the session faulted.
+    pub warning: Option<OpenWarning>,
+    /// The fault's diagnostic as `orbe snapshot` prints it, with the hint a command refused for
+    /// it prints, once the session faulted.
     pub fault: Option<String>,
 }
 
@@ -359,6 +398,7 @@ impl Live {
             .collect();
         Some(viewer::scene_message(
             &self.name,
+            self.files.folder(Path::new(&open.scene)).as_deref(),
             &open.channels.names,
             &world,
             &params,
@@ -665,6 +705,7 @@ impl Open {
     fn sample(&self) -> Option<Sample> {
         let probe = read_probe(&self.engine, &self.refs).ok()?;
         let bound = &self.channels;
+        let found = self.diagnostics(&probe);
         Some(Sample {
             t_ps: self.engine.now().as_ps(),
             state: match self.engine.status() {
@@ -742,11 +783,18 @@ impl Open {
                         .get()
                 })
                 .collect(),
-            diagnostics: self.findings(&probe).len(),
-            fault: self
-                .engine
-                .fault()
-                .map(|fault| self.diagnostic(fault).text()),
+            diagnostics: found.len(),
+            warning: OpenWarning::newest(&found),
+            fault: self.engine.fault().map(|fault| {
+                // The hint names the session's commands. A person reads it beside a terminal,
+                // which takes them as `orbe`'s.
+                let hint = self
+                    .faulted()
+                    .hint
+                    .replace("`snapshot`", "`orbe snapshot`")
+                    .replace("then `open`", "then run `orbe open`");
+                format!("{}\n  hint: {hint}", self.diagnostic(fault).text())
+            }),
         })
     }
 }

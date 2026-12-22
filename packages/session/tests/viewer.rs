@@ -821,6 +821,71 @@ fn catalog() -> Vec<(String, Vec<u8>)> {
     files
 }
 
+/// An LED on the Nano's 5 V through 47 ohm, too little for it, which `accept` accepts or not, run for 100 ms.
+fn burning(accept: &str) -> Live {
+    let own = |path: &str| {
+        (
+            format!("lamp/{path}"),
+            std::fs::read(first_target().join(path)).unwrap(),
+        )
+    };
+    let scene = format!(
+        r#"{{
+      "format": 4,
+      "parts": {{
+        "nano": {{ "type": "nano-board", "firmware": "build/button.ino.hex" }},
+        "usb": {{ "type": "usb-cable-mini-b" }},
+        "led1": {{ "type": "led-5mm"{accept} }},
+        "r1": {{ "type": "resistor-axial", "resistance": "47" }},
+      }},
+      "layout": {{ "nano": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "nano.usb" }} }},
+      "wires": [["r1.a", "nano.5V"], ["r1.b", "led1.anode"], ["led1.cathode", "nano.GND"]],
+    }}"#
+    );
+    let files = Files::memory([
+        own("block.jsonc"),
+        own("build/button.ino.hex"),
+        ("lamp/scene.jsonc".to_string(), scene.into_bytes()),
+    ])
+    .with_catalog(catalog());
+    let mut live = Live::new("t", files);
+    let open = live.run(&Command::Open(PathBuf::from("lamp/scene.jsonc")));
+    assert!(open.ok(), "{}", open.text());
+    let step = live.run(&command("step 100ms"));
+    assert!(step.ok(), "{}", step.text());
+    live
+}
+
+#[test]
+fn a_viewer_that_joins_after_a_warning_gets_it_with_the_part_it_names() {
+    let live = burning("");
+    let mut feed = Feed::default();
+    let joined = feed.join(&live);
+    let warning = &joined[1]["warning"];
+    // The LED's current is over its rating, and so is its power.
+    assert_eq!(warning["count"], 2, "{warning}");
+    assert!(
+        warning["ref"].as_str().unwrap().starts_with("@led1"),
+        "{warning}"
+    );
+    assert_eq!(joined[0]["project"], "lamp");
+}
+
+#[test]
+fn a_warning_the_scene_accepts_is_never_the_one_a_frame_names() {
+    let accept = |code: &str, pin: &str| {
+        format!(r#"{{ "warning": "{code}", "pin": "{pin}", "why": "it burns on purpose" }}"#)
+    };
+    let live = burning(&format!(
+        r#", "accept": [{}, {}]"#,
+        accept("rating.current", "i"),
+        accept("rating.power", "p"),
+    ));
+    let frame = Feed::default().now(&live, None).into_iter().next().unwrap();
+    assert!(frame["diagnostics"].as_u64().unwrap() >= 1);
+    assert!(frame.get("warning").is_none(), "{frame}");
+}
+
 /// A Nano driving a 1e300 F capacitor from D13 faults as it opens. Its frame says `faulted` and
 /// carries the fault as `snapshot` prints it, and a session that runs has no fault in its frame.
 #[test]
@@ -855,9 +920,15 @@ fn a_faulted_session_s_frame_carries_the_fault() {
     let fault = frame["fault"].as_str().expect("a fault in the frame");
     assert_eq!(frame["state"], "faulted");
     assert!(fault.starts_with("error["), "{fault}");
+    let (diagnostic, hint) = fault.split_once("\n  hint: ").expect("a hint");
     assert!(
-        snapshot.lines().any(|line| line == fault),
-        "{fault}\nis not a line of\n{snapshot}"
+        snapshot.contains(diagnostic),
+        "{diagnostic}\nis not in\n{snapshot}"
+    );
+    // The hint is the one the terminal prints for a command the fault refuses.
+    assert_eq!(
+        hint,
+        "run `orbe snapshot` to see the diagnostics, fix the scene or firmware, then run `orbe open` again"
     );
 
     let running = Feed::default()

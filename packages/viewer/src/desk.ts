@@ -5,7 +5,7 @@
 
 import type { Ref } from "./protocol";
 
-export type CardId = "part" | "probes" | "inputs" | "serial" | "warnings" | "network" | "output";
+export type CardId = "part" | "probes" | "inputs" | "serial" | "warnings" | "network";
 export type Rail = "left" | "right";
 /** A folded card shows only its title bar. */
 export type CardState = "closed" | "open" | "folded";
@@ -30,13 +30,12 @@ export const CARDS: Readonly<Record<CardId, CardInfo>> = {
   serial: { title: "Serial", rail: "left", chip: true, stream: true },
   warnings: { title: "Warnings", rail: "left", chip: true, stream: false },
   network: { title: "Network", rail: "left", chip: true, stream: true },
-  output: { title: "Output", rail: "left", chip: true, stream: true },
 };
 
 export const CARD_IDS = Object.keys(CARDS) as readonly CardId[];
 
-/** The chips along the bottom, in their order. */
-export const CHIPS: readonly CardId[] = ["serial", "inputs", "probes", "warnings", "network", "output"];
+/** The chips along the bottom, in their order. Warnings comes early, so a phone shows it whole. */
+export const CHIPS: readonly CardId[] = ["serial", "warnings", "inputs", "probes", "network"];
 
 export interface Desk {
   readonly cards: Readonly<Record<CardId, CardState>>;
@@ -48,6 +47,9 @@ export interface Desk {
   readonly raised: readonly CardId[];
   /** The camera pad is open, rather than folded into the view bar. */
   readonly pad: boolean;
+  /** Serial opens by itself when the sketch first prints, until the person opens, folds, moves or
+   * closes it. */
+  readonly serialWaits: boolean;
   /** Only the 3D view shows. The rest of the value is kept, so turning it off restores it. */
   readonly sceneOnly: boolean;
   /** The part the Part card reads, such as `@ldr`. */
@@ -69,19 +71,20 @@ export type DeskAction =
   | { readonly type: "swap"; readonly card: CardId }
   | { readonly type: "pad"; readonly open: boolean }
   | { readonly type: "sceneOnly"; readonly on: boolean }
+  /** The sketch printed. Opens Serial under the cards already raised while it waits for that. */
+  | { readonly type: "printed" }
   /** Selects a part and raises the Part card, or with null closes it. */
   | { readonly type: "select"; readonly part: Ref | null };
 
-/** The CLI page opens Serial the first time. The site's stage starts with every card closed and
- * the pad folded. */
+/** Every card closed and the pad folded. On the CLI page Serial waits for the sketch to print. */
 export function defaultDesk(surface: Surface): Desk {
-  const serial = surface === "cli";
   return {
-    cards: record((card) => (serial && card === "serial" ? "open" : "closed")),
+    cards: record(() => "closed"),
     rail: record((card) => CARDS[card].rail),
     order: CARD_IDS,
-    raised: serial ? ["serial"] : [],
+    raised: [],
     pad: false,
+    serialWaits: surface === "cli",
     sceneOnly: false,
     selected: null,
   };
@@ -93,7 +96,8 @@ function record<T>(of: (card: CardId) => T): Record<CardId, T> {
 
 const isCard = (value: unknown): value is CardId => typeof value === "string" && value in CARDS;
 
-/** The desk saved as `text`, or the surface's default for what is missing or not a desk. */
+/** The desk saved as `text`, or the surface's default for what is missing or not a desk. A Serial
+ * card that opened by itself is closed again, since this sketch has printed nothing yet. */
 export function readDesk(text: string | null, surface: Surface): Desk {
   const base = defaultDesk(surface);
   let saved: unknown;
@@ -116,6 +120,8 @@ export function readDesk(text: string | null, surface: Surface): Desk {
   const selected = typeof value.selected === "string" && value.selected.startsWith("@") ? (value.selected as Ref) : null;
   const cards = field("cards", isState, (card) => base.cards[card]);
   if (selected === null) cards.part = "closed";
+  const serialWaits = value.serialWaits === true;
+  if (serialWaits) cards.serial = "closed";
   const order = unique((Array.isArray(value.order) ? value.order : []).filter(isCard));
   const raised = unique((Array.isArray(value.raised) ? value.raised : []).filter(isCard)).filter((card) => cards[card] !== "closed");
   return {
@@ -125,6 +131,7 @@ export function readDesk(text: string | null, surface: Surface): Desk {
     // A card that is open but was never raised counts as raised longest ago.
     raised: [...CARD_IDS.filter((card) => cards[card] !== "closed" && !raised.includes(card)), ...raised],
     pad: value.pad === true,
+    serialWaits,
     sceneOnly: value.sceneOnly === true,
     selected,
   };
@@ -145,6 +152,12 @@ const raise = (desk: Desk, card: CardId): Desk => ({
 });
 
 export function deskReducer(desk: Desk, action: DeskAction): Desk {
+  const next = reduced(desk, action);
+  // Any action on the Serial card is the person's own, which it keeps from then on.
+  return "card" in action && action.card === "serial" ? { ...next, serialWaits: false } : next;
+}
+
+function reduced(desk: Desk, action: DeskAction): Desk {
   switch (action.type) {
     case "raise":
       return raise(desk, action.card);
@@ -166,6 +179,9 @@ export function deskReducer(desk: Desk, action: DeskAction): Desk {
       return desk.pad === action.open ? desk : { ...desk, pad: action.open };
     case "sceneOnly":
       return desk.sceneOnly === action.on ? desk : { ...desk, sceneOnly: action.on };
+    case "printed":
+      if (!desk.serialWaits || desk.cards.serial !== "closed") return desk;
+      return { ...withCard(desk, "serial", "open"), raised: ["serial", ...desk.raised] };
     case "select":
       if (action.part === null) return desk.selected === null ? desk : { ...withCard(desk, "part", "closed"), selected: null };
       return raise({ ...desk, selected: action.part }, "part");
@@ -209,6 +225,9 @@ export function crowded(desk: Desk, between: number, rail: number): ReadonlySet<
   const latest = (cards: readonly CardId[]) => Math.max(...cards.map((card) => desk.raised.lastIndexOf(card)));
   return new Set(latest(left) > latest(right) ? right : left);
 }
+
+/** `desk` as a scene with nothing to set shows it: with no Inputs card. */
+export const withoutInputs = (desk: Desk): Desk => (desk.cards.inputs === "closed" ? desk : withCard(desk, "inputs", "closed"));
 
 /** The one card a phone shows: the latest raised that is not closed. */
 export function phoneCard(desk: Desk): CardId | null {

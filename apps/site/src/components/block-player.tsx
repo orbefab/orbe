@@ -1,5 +1,5 @@
-import { lazy, type KeyboardEvent, type PointerEvent, Suspense, useEffect, useRef, useState } from "react";
-import { holdGesture, type HoldGesture } from "./hold-gesture";
+import { HoldButton } from "@orbe/viewer/hold-button";
+import { lazy, Suspense, useRef, useState } from "react";
 import type { ButtonHold } from "./live";
 import { Stage } from "./stage";
 
@@ -15,75 +15,6 @@ export interface BlockPlayerProps {
   readonly wasm: string;
   /** Fill the frame: the stage grows, and the summary and hold control sit under it. */
   readonly fill?: boolean;
-}
-
-/** Holds the circuit's button while a pointer, Space or Enter is down on this control, and
- * releases when that gesture ends, the control blurs, the window blurs, or the page is hidden. */
-function PressControl({ hold }: { hold: { readonly current: ButtonHold | null } }) {
-  const gesture = useRef<HoldGesture | null>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  if (gesture.current === null) {
-    gesture.current = holdGesture({
-      press: () => hold.current?.press(),
-      release: () => hold.current?.release(),
-    });
-  }
-
-  useEffect(() => {
-    const current = gesture.current;
-    if (current === null) return;
-    const onWindowBlur = () => current.drop();
-    const onVisibility = () => {
-      if (document.visibilityState === "hidden") current.drop();
-    };
-    // keyup and pointerup can land on another element after this control blurs.
-    const onKeyUp = (event: globalThis.KeyboardEvent) => current.keyUp(event.key);
-    const onPointerUp = (event: globalThis.PointerEvent) => {
-      const target = event.target;
-      current.pointerEnd(event.pointerId, target instanceof Node && (button.current?.contains(target) ?? false));
-    };
-    window.addEventListener("blur", onWindowBlur);
-    document.addEventListener("visibilitychange", onVisibility);
-    window.addEventListener("keyup", onKeyUp);
-    window.addEventListener("pointerup", onPointerUp);
-    window.addEventListener("pointercancel", onPointerUp);
-    return () => {
-      window.removeEventListener("blur", onWindowBlur);
-      document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("keyup", onKeyUp);
-      window.removeEventListener("pointerup", onPointerUp);
-      window.removeEventListener("pointercancel", onPointerUp);
-      current.drop();
-    };
-  }, [hold]);
-
-  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    if (event.key !== " " && event.key !== "Enter") return;
-    event.preventDefault();
-    gesture.current?.keyDown(event.key, event.repeat);
-  };
-  const onPointerDown = (event: PointerEvent<HTMLButtonElement>) => {
-    gesture.current?.pointerDown(event.pointerId, event.button);
-  };
-  const onPointerLeave = (event: PointerEvent<HTMLButtonElement>) => {
-    gesture.current?.pointerLeave(event.pointerId);
-  };
-
-  return (
-    <button
-      className="mt-3 touch-none border border-border px-3 py-1.5 text-sm hover:border-foreground focus-visible:[outline:2px_solid_var(--brand)] focus-visible:outline-offset-2"
-      data-testid="hold-to-press"
-      ref={button}
-      onBlur={() => gesture.current?.drop()}
-      onClick={() => gesture.current?.click()}
-      onKeyDown={onKeyDown}
-      onPointerDown={onPointerDown}
-      onPointerLeave={onPointerLeave}
-      type="button"
-    >
-      Hold to press
-    </button>
-  );
 }
 
 /** One Block live in 3D. The line under the stage is the Block's summary. Hold to press drives
@@ -112,7 +43,10 @@ export function BlockPlayer({ name, summary: rawSummary, hold: press, registry, 
       )}
       {pressable ? (
         <div className={fill ? "shrink-0 px-3 pb-3" : undefined} key={name}>
-          <PressControl hold={hold} />
+          <HoldButton
+            className="mt-3 border border-border px-3 py-1.5 text-sm hover:border-foreground focus-visible:[outline:2px_solid_var(--brand)] focus-visible:outline-offset-2"
+            target={{ press: () => hold.current?.press(), release: () => hold.current?.release() }}
+          />
         </div>
       ) : null}
     </div>
