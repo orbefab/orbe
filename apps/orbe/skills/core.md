@@ -98,17 +98,17 @@ t=100ms (from 0s)
 $ orbe press @btn1
 pressed btn1 at t=100ms; reads show it after t=100ms
 $ orbe step --until @led1 lit --timeout 50ms
-t=104ms (from 100ms), @led1 lit by 104ms
+t=106ms (from 100ms), @led1 lit by 106ms
 ...
-  edges  nano.D2 1 (now high), nano.D13 1 (now high); `--edges` lists them
+  edges  nano.D2 3 (now high), nano.D13 3 (now high); `--edges` lists them
 ...
 $ orbe test
 PASS tests/button.test (scene.jsonc)
 1 passed, 0 failed
-Build scene.jsonc: clean, 154ms simulated
+Build scene.jsonc: clean, 156ms simulated
 ...
 $ orbe close
-closed at t=104ms; this session saw no warnings
+closed at t=106ms; this session saw no warnings
 ```
 
 A ref starts with `@`. `@led1` is a part (`lit`, `dim` or `off`, plus `i`, `v` and `p`). `@led1.i` is one quantity of a part, the `<ref>.<quantity>` form. `@nano.D13` is a pin (`high` or `low` only when a chip pin is on that net, plus the voltage). A ref can name a part inside a part, as `@nano.mcu.PB5`, a pin of the chip that `orbe part nano-board` lists as `mcu`. Quote `<` and `>` in a shell, as `orbe expect @led1.i '>' 5mA`. Time moves only in `step` or `play`. A read is from just before that time, so step after an input. `step --until` waits 10s unless you pass `--timeout`.

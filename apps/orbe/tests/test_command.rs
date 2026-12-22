@@ -438,7 +438,7 @@ fn pressed_overload(test: &str) -> tempfile::TempDir {
   "parts": {
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
     "usb": { "type": "usb-cable-mini-b" },
-    "btn1": { "type": "tactile-switch-6mm" },
+    "btn1": { "type": "tactile-switch-6mm", "bounce": null },
     "r1": { "type": "resistor-axial", "resistance": "22" }
   },
   "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } },
@@ -621,20 +621,20 @@ fn each_command_replies_in_text() {
 
     let until = block(4);
     assert_eq!(until[0], "6> step --until @led1 lit --timeout 50ms");
-    assert_eq!(until[1], "  t=104ms (from 100ms), @led1 lit by 104ms");
+    assert_eq!(until[1], "  t=106ms (from 100ms), @led1 lit by 106ms");
     assert!(
         until[2].contains("by 103ms led1 dim") && until[2].contains(" mA"),
         "{}",
         until[2]
     );
     assert!(
-        until[4].contains("by 104ms led1 lit") && until[4].contains(" mA"),
+        until[4].contains("by 106ms led1 lit") && until[4].contains(" mA"),
         "{}",
         until[4]
     );
     assert_eq!(
         until[5],
-        "    edges  nano.D2 1 (now high), nano.D13 1 (now high); `--edges` lists them"
+        "    edges  nano.D2 3 (now high), nano.D13 3 (now high); `--edges` lists them"
     );
 
     assert_eq!(
@@ -654,7 +654,7 @@ fn each_command_replies_in_text() {
 
     let snapshot = block(7);
     assert_eq!(snapshot[0], "9> snapshot");
-    assert_eq!(snapshot[1], "  t=104ms  scene=scene.jsonc");
+    assert_eq!(snapshot[1], "  t=106ms  scene=scene.jsonc");
     assert_eq!(
         snapshot[2],
         "  nano  nano-board          5V=high  D13=high  D2=high  GND=0V"
@@ -687,7 +687,7 @@ fn each_command_replies_in_text() {
         block(8),
         [
             "10> release @btn1",
-            "  released btn1 at t=104ms; reads show it after t=104ms"
+            "  released btn1 at t=106ms; reads show it after t=106ms"
         ]
     );
     let step = block(9);
@@ -695,18 +695,18 @@ fn each_command_replies_in_text() {
         step[..3],
         [
             "11> step 50ms",
-            "  t=154ms (from 104ms)",
-            "    by 123ms led1 dim, brightness=568 µA over 20ms"
+            "  t=156ms (from 106ms)",
+            "    by 127ms led1 dim, brightness=937 µA over 20ms"
         ]
     );
     assert!(
-        step.iter().any(|line| line.contains("by 126ms led1 off")),
+        step.iter().any(|line| line.contains("by 131ms led1 off")),
         "{}",
         step.join("\n")
     );
     assert!(
         step.iter()
-            .any(|line| line.starts_with("    edges  nano.D2 1 (now low), nano.D13 1 (now low)")),
+            .any(|line| line.starts_with("    edges  nano.D2 3 (now low), nano.D13 3 (now low)")),
         "{}",
         step.join("\n")
     );
@@ -721,7 +721,7 @@ fn each_command_replies_in_text() {
         block(11)[..2],
         [
             "13> close",
-            "  closed at t=154ms; this session saw no warnings"
+            "  closed at t=156ms; this session saw no warnings"
         ]
     );
     let summary: Vec<&str> = run
@@ -735,7 +735,7 @@ fn each_command_replies_in_text() {
         [
             "PASS tests/a.test (scene.jsonc)",
             "1 passed, 0 failed",
-            "Build scene.jsonc: clean, 154ms simulated"
+            "Build scene.jsonc: clean, 156ms simulated"
         ]
     );
 }
@@ -802,9 +802,9 @@ fn each_command_replies_with_one_json_envelope() {
         serde_json::json!({ "refs": ["btn1"], "landed_ms": 100.0 })
     );
 
-    assert_eq!(ps(&until["t_ms"]), 104_000_000_000u64);
+    assert_eq!(ps(&until["t_ms"]), 106_000_000_000u64);
     assert_eq!(ps(&until["data"]["from_ms"]), 100_000_000_000u64);
-    assert_eq!(ps(&until["data"]["met_by_ms"]), 104_000_000_000u64);
+    assert_eq!(ps(&until["data"]["met_by_ms"]), 106_000_000_000u64);
     assert_eq!(until["data"]["check"]["passed"], true);
     let edges = until["data"]["edges"].as_array().unwrap();
     assert_eq!(
@@ -834,7 +834,7 @@ fn each_command_replies_with_one_json_envelope() {
     assert_eq!(snapshot["data"]["serial"], "");
     assert_eq!(snapshot["data"]["diagnostics"].as_array().unwrap().len(), 0);
 
-    assert_eq!(ps(&release["data"]["landed_ms"]), 104_000_000_000u64);
+    assert_eq!(ps(&release["data"]["landed_ms"]), 106_000_000_000u64);
     assert_eq!(step2["data"]["edges"][0]["level"], "low");
     assert_eq!(
         clean["data"]["actual"],
@@ -842,7 +842,7 @@ fn each_command_replies_with_one_json_envelope() {
     );
     assert_eq!(
         close["data"],
-        serde_json::json!({ "closed": true, "at_ms": 154.0, "saw": "no warnings" })
+        serde_json::json!({ "closed": true, "at_ms": 156.0, "saw": "no warnings" })
     );
     assert_eq!(
         (close["state"].as_str(), Some(ps(&close["t_ms"]))),
