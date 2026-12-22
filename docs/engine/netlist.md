@@ -944,7 +944,7 @@ An ATmega328P has no `i`, `v`, or `p`. Its logic signals are its watched pins, d
 
 ### SPI replay
 
-`kind` is `spi_replay`, an SPI host that replays a list of transactions. It is an active chip with no clock of its own, and its records are the transactions, as [engine.md](engine.md#records) says. Pins are `VCC`, `GND`, `CS`, `SCLK` and `D0` to `D3`. Every pin is required.
+`kind` is `spi_replay`, an SPI host that replays a list of transactions. The engine's own tests use it, and no part file can name it. It is an active chip with no clock of its own, and its records are the transactions, as [engine.md](engine.md#records) says. Pins are `VCC`, `GND`, `CS`, `SCLK` and `D0` to `D3`. Every pin is required.
 
 `packages/engine/tests/circuits/spi-replay` replays a display panel's start-up on a 3.3 V supply at 40 MHz. Each register write is the opcode 0x02 and a 24-bit address that holds the command in its middle byte, all on one lane, then the parameters on one lane. The pixel write is the opcode 0x32 and the address 0x002C00 on one lane, then two bytes on four lanes with CS held, then two more bytes alone, which continue it. The part below shows that pixel write's two events, and the example's other five are the register writes around it:
 
@@ -1657,7 +1657,7 @@ A break is `netlist.value` with the field, and a wrong unit is `netlist.unit` wi
 
 ### Pulses replay
 
-`kind` is `pulses_replay`, a pin that replays a list of timed levels. It is an active chip with no clock of its own, and its records are the trains, as [engine.md](engine.md#records) says. Pins are `VCC`, `GND` and `OUT`. Every pin is required.
+`kind` is `pulses_replay`, a pin that replays a list of timed levels. The engine's own tests use it, and no part file can name it. It is an active chip with no clock of its own, and its records are the trains, as [engine.md](engine.md#records) says. Pins are `VCC`, `GND` and `OUT`. Every pin is required.
 
 `OUT` drives `idle` for the whole run. High is `output.high_drop` under `VCC` behind `output.high_resistance`, and low is `output.low_drop` over `GND` behind `output.low_resistance`. The drops are sources, so source stepping scales them. The bits are in the record. No trace that reads the pin shows them.
 

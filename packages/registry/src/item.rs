@@ -380,6 +380,7 @@ impl Item {
             sha256: crate::sha256(bytes),
             bytes: bytes.len() as u64,
             listed,
+            notice: None,
             orbe: None,
         }
     }
@@ -466,6 +467,11 @@ pub struct Row {
     #[schemars(pattern(pattern::SHA256))]
     pub sha256: String,
     pub bytes: u64,
+    /// What is wrong with this version, such as a rating the sheet does not give. `orbe
+    /// outdated`, `orbe update` and `orbe part` print it. The record stays as it was served.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[schemars(with = "String", length(min = 1))]
+    pub notice: Option<String>,
     /// The orbe this record needs, such as `0.2.0`: the release that published it, or a newer
     /// one a record it depends on needs. Absent when the registry was built from a working
     /// tree: every orbe may try the record, and the part reader still refuses a format it does

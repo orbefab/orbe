@@ -5,12 +5,20 @@ const RESERVED: &[&str] = &[
     "i", "v", "p", "ib", "ic", "id", "iin", "iout", "rpm", "pin", "logic", "usart", "net",
 ];
 
+/// Words that mean something of their own in a test or a command, such as `@left.serial` for
+/// what a board prints, so no part or pin takes one.
+const COMMAND_WORDS: &[&str] = &["serial", "network", "world"];
+
+/// Keys an instance or a part file uses, or keeps for later, so no param takes one.
+pub(crate) const PARAM_RESERVED: &[&str] = &["label", "note", "name", "id", "mount", "orbe"];
+
 /// A pin name or label may start with a digit, such as `5V`, because a ref segment is not an
 /// engine name. A pin may also be `+` or `-`, as a buzzer's sheet marks its pins. Every other
-/// name starts with a letter.
+/// name starts with a letter. A part name and a pin also leave [`COMMAND_WORDS`] alone.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NameKind {
     Name,
+    Part,
     Pin,
 }
 
@@ -22,7 +30,7 @@ pub(crate) fn problem(name: &str, kind: NameKind) -> Option<String> {
     if kind == NameKind::Pin && matches!(name, "+" | "-") {
         return None;
     }
-    if kind == NameKind::Name && !first.is_ascii_alphabetic() {
+    if kind != NameKind::Pin && !first.is_ascii_alphabetic() {
         return Some("does not start with a letter".into());
     }
     if !first.is_ascii_alphanumeric() {
@@ -45,6 +53,11 @@ pub(crate) fn problem(name: &str, kind: NameKind) -> Option<String> {
     if RESERVED.contains(&name) {
         return Some(format!(
             "is reserved, because a ref such as `@led1.{name}` uses it"
+        ));
+    }
+    if kind != NameKind::Name && COMMAND_WORDS.contains(&name) {
+        return Some(format!(
+            "is reserved, because `{name}` is a word of its own in a test"
         ));
     }
     None

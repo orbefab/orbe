@@ -69,10 +69,11 @@ pub use outline::{
 pub use params::on_step;
 pub use preview::OPEN as PREVIEW;
 pub use project::{
-    BLOCK, PROJECT_FILE, REGISTRY, hash_files, hex, is_registry_name, nesting, part_file,
-    project_root, scene_root, shell_word,
+    BLOCK, PROJECT_FILE, REGISTRY, UPDATE, hash_files, hex, is_registry_name, nesting, part_file,
+    project_file_refusal, project_root, scene_root, shell_word, this_orbe,
 };
 pub use published::is_published;
+pub use shape::NEWER_MAY_READ;
 pub use sheet::{
     BenchNote, BenchPart, Feed, Keeps, Kept, Place, Placed, Sheet, SheetFile, SheetPart, SheetWire,
     Supply, sheet,

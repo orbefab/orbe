@@ -49,7 +49,7 @@ const MAX_BYTES: u64 = 64 * 1024 * 1024;
 const BUDGET: u64 = budget::MOST_BYTES;
 const REDIRECTS: usize = 3;
 /// What `orbe add` prints when a fetched part is newer than this binary reads.
-const UPDATE: &str = "curl -fsSL https://orbefab.com/orbe/install.sh | sh";
+const UPDATE: &str = orbe_scene::UPDATE;
 /// How many registry URLs are fetched at once. An `https` URL is fetched by running `curl`.
 const FETCH_LIMIT: usize = 8;
 
@@ -171,15 +171,13 @@ fn open_at(dir: Option<&Path>, above: bool) -> Result<Opened, Fail> {
         let shown = orbe_session::test::shown(&root, &cwd);
         (!shown.as_os_str().is_empty()).then_some(shown)
     };
-    let project = project_file::read(&root).map_err(|message| {
-        fail(
-            "project_file",
-            message,
-            format!("fix {} by hand, or remove it", project_file::NAME),
-            FAILED,
-        )
-    })?;
+    let project = read_project(&root)?;
     Ok(Opened { root, at, project })
+}
+
+fn read_project(root: &Path) -> Result<Option<project_file::Project>, Fail> {
+    project_file::read(root)
+        .map_err(|unread| fail("project_file", unread.message, unread.hint, FAILED))
 }
 
 pub fn show_part(id: &str, more: part::More) -> Outcome {
@@ -396,34 +394,77 @@ fn install(
         return install_block(client, catalog, opened, chosen[0], diff);
     }
     // A part already there at the version asked for is reported, and nothing is written for
-    // it. One there at another version stops the command.
+    // it. One `orbe.jsonc` does not list, such as one an older orbe wrote, is recorded when its
+    // files are a published version's. One there at another version stops the command.
     let mut there = Vec::new();
     let mut other = Vec::new();
+    let mut unlisted = Vec::new();
+    let mut taken_on: Vec<TakenOn> = Vec::new();
     let mut wanted = Vec::new();
     for (row, (id, pinned)) in chosen.iter().zip(specs) {
         // Only a folder can be the copy asked for. A file or a link there is in the way.
         let folder =
             fs::symlink_metadata(root.join("parts").join(id)).is_ok_and(|meta| meta.is_dir());
-        match already(root, id) {
-            None => wanted.push((id.clone(), *pinned)),
-            Some(line) if !folder => other.push(line),
-            Some(line) => match installed_version(root, id, opened.project.as_ref()) {
-                Some(have) if have == row.version => there.push(format!(
-                    "parts/{id} is already {id} {have}, {}",
-                    if pinned.is_some() {
-                        "the version asked for"
-                    } else {
-                        "the newest"
-                    }
-                )),
-                _ => other.push(line),
-            },
+        let Some(line) = already(root, id) else {
+            wanted.push((id.clone(), *pinned));
+            continue;
+        };
+        if !folder {
+            other.push(line);
+            continue;
+        }
+        let listed = opened
+            .project
+            .as_ref()
+            .and_then(|project| project.parts.get(id));
+        let have = match listed {
+            Some(entry) => Some(entry.version.clone()),
+            None => read_version(&root.join("parts").join(id)),
+        };
+        let same = have.as_ref() == Some(&row.version);
+        if listed.is_none()
+            && let Some(have) = &have
+            && (same || pinned.is_none())
+            && let Some(hash) = published_copy(client, catalog, root, id, have)?
+        {
+            taken_on.push(TakenOn {
+                id: id.clone(),
+                version: have.clone(),
+                hash,
+            });
+        } else if same && listed.is_some() {
+            there.push(format!(
+                "parts/{id} is already {id} {}, {}",
+                row.version,
+                if pinned.is_some() {
+                    "the version asked for"
+                } else {
+                    "the newest"
+                }
+            ));
+        } else {
+            if listed.is_none() {
+                unlisted.push(id.clone());
+            }
+            other.push(line);
         }
     }
     if !other.is_empty() {
         let pinned = specs.iter().any(|(_, version)| version.is_some());
         let mut failed = part_exists(dir, &spec_names(specs), &other);
-        if !pinned {
+        if !unlisted.is_empty() {
+            failed.message = format!(
+                "{}\n{} is not in {}, and its files are no version this registry has. nothing was written",
+                failed.message,
+                unlisted.join(", "),
+                project_file::NAME
+            );
+            failed.hint = format!(
+                "keep it as a part of your own with `orbe part copy {} <new-name>`, or replace it with the newest version with `orbe update --force {}`",
+                unlisted[0],
+                unlisted.join(" ")
+            );
+        } else if !pinned {
             failed.hint = format!(
                 "{}, or run `orbe update` for its newest version",
                 failed.hint
@@ -433,10 +474,26 @@ fn install(
     }
     if wanted.is_empty() {
         let mut lines = there.clone();
-        lines.push("nothing was written".into());
+        if taken_on.is_empty() {
+            lines.push("nothing was written".into());
+            return Ok(Done {
+                text: ended(lines),
+                json: json!({ "ok": true, "data": { "wrote": [], "already": there } }),
+            });
+        }
+        let (versions, hashes) = TakenOn::records(&taken_on);
+        lines.extend(taken_on.iter().map(|part| part.line(catalog, diff)));
+        if diff {
+            lines.push(format!(
+                "nothing was written; run `{}` to write it",
+                add_again(dir, specs)
+            ));
+        } else {
+            lines.push(record(catalog, opened, None, &versions, &hashes)?);
+        }
         return Ok(Done {
             text: ended(lines),
-            json: json!({ "ok": true, "data": { "wrote": [], "already": there } }),
+            json: json!({ "ok": true, "data": { "wrote": [], "already": there, "recorded": versions } }),
         });
     }
     let wanted_rows: Vec<&Row> = chosen
@@ -472,6 +529,7 @@ fn install(
     let hashes = copy_hashes(&write_ids, &versions, &forest)?;
     if diff {
         let mut lines = there.clone();
+        lines.extend(taken_on.iter().map(|part| part.line(catalog, diff)));
         for id in &write_ids {
             let files = layout(id, &versions[id], &forest)?;
             lines.push(format!("parts/{id}: new, {} {}", id, versions[id]));
@@ -488,14 +546,20 @@ fn install(
         });
     }
     place_all(root, dir, &write_ids, &versions, &forest)?;
-    let wrote_file = record(opened, &versions, &hashes)?;
+    let (mut recorded, mut recorded_hashes) = TakenOn::records(&taken_on);
+    let taken_versions = recorded.clone();
+    recorded.extend(versions.clone());
+    recorded_hashes.extend(hashes);
+    let wrote_file = record(catalog, opened, None, &recorded, &recorded_hashes)?;
     let wrote: Vec<Value> = write_ids
         .iter()
         .map(|id| json!({ "id": id, "version": versions[id], "path": format!("parts/{id}") }))
         .collect();
     let mut lines = there.clone();
+    lines.extend(taken_on.iter().map(|part| part.line(catalog, diff)));
     for (id, pinned) in &wanted {
         lines.push(format!("wrote parts/{id} {}", versions[id]));
+        lines.extend(notice_line(catalog, id, &versions[id]));
         if pinned.is_none()
             && let Some(note) = newer_note(catalog.index, id, &versions[id])
         {
@@ -505,21 +569,85 @@ fn install(
     lines.push(wrote_file);
     Ok(Done {
         text: ended(lines),
-        json: json!({ "ok": true, "data": { "wrote": wrote, "already": there, "project_file": project_file::NAME } }),
+        json: json!({ "ok": true, "data": { "wrote": wrote, "already": there, "recorded": taken_versions, "project_file": project_file::NAME } }),
     })
 }
 
-/// The version of the copy at `parts/<id>/`: the one `orbe.jsonc` records, else its own
-/// `part.jsonc`'s.
-fn installed_version(
+/// A copy in `parts/` that `orbe.jsonc` does not list and whose files are a published
+/// version's, which `orbe add` records in place of writing it again.
+struct TakenOn {
+    id: String,
+    version: String,
+    hash: String,
+}
+
+impl TakenOn {
+    /// The versions and the hashes [`record`] takes.
+    fn records(parts: &[TakenOn]) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
+        let by = |value: fn(&TakenOn) -> &String| {
+            parts
+                .iter()
+                .map(|part| (part.id.clone(), value(part).clone()))
+                .collect()
+        };
+        (by(|part| &part.version), by(|part| &part.hash))
+    }
+
+    fn line(&self, catalog: &Catalog, diff: bool) -> String {
+        let TakenOn { id, version, .. } = self;
+        let records = if diff { "would record" } else { "now records" };
+        let mut line = format!(
+            "parts/{id} is {id} {version} as published, and {} {records} it",
+            project_file::NAME
+        );
+        if let Some(row) = catalog.best.get(id)
+            && Version::parse(&row.version) > Version::parse(version)
+        {
+            line.push_str(&format!(
+                "; {} is newer, and `orbe update {id}` writes it",
+                row.version
+            ));
+        }
+        line
+    }
+}
+
+/// The hash of the copy at `parts/<id>/` when its files are those of `id` at `version` as this
+/// registry serves it. `None` when they differ, or it serves no such version to this orbe.
+fn published_copy(
+    client: &mut Client,
+    catalog: &Catalog,
     root: &Path,
     id: &str,
-    project: Option<&project_file::Project>,
-) -> Option<String> {
-    project
-        .and_then(|project| project.parts.get(id))
-        .map(|entry| entry.version.clone())
-        .or_else(|| read_version(&root.join("parts").join(id)))
+    version: &str,
+) -> Result<Option<String>, Fail> {
+    let served = catalog
+        .rows
+        .get(id)
+        .and_then(|versions| versions.get(version));
+    let Some(row) = served.filter(|row| readable(row)) else {
+        return Ok(None);
+    };
+    let mut forest = Forest {
+        nodes: BTreeMap::new(),
+    };
+    let mut room = orbe_scene::MOST_INSIDE + 1;
+    let found = fetch_part(
+        client,
+        catalog,
+        id,
+        Version::parse(&row.version),
+        &mut Vec::new(),
+        &mut room,
+        &mut forest,
+    )?;
+    let versions = BTreeMap::from([(id.to_string(), found)]);
+    refuse_unreadable(&forest)?;
+    refuse_large(&client.index_url, &forest, &versions, Size::default())?;
+    let published = copy_hashes(&[id.to_string()], &versions, &forest)?.remove(id);
+    let folder = root.join("parts").join(id);
+    let have = project_file::copy_hash(&folder).map_err(|error| io_at(&folder, error))?;
+    Ok(published.filter(|hash| *hash == have))
 }
 
 /// The `orbe add` that writes `specs`, each as it was named.
@@ -588,8 +716,10 @@ fn verb_at(opened: &Opened, verb: &str) -> String {
 
 /// Records each part written, at its version and hash, in `orbe.jsonc`, written in the
 /// project's folder when it holds none yet. The line says so.
-pub(crate) fn record(
+fn record(
+    catalog: &Catalog,
     opened: &Opened,
+    block: Option<&Row>,
     versions: &BTreeMap<String, String>,
     hashes: &BTreeMap<String, String>,
 ) -> Result<String, Fail> {
@@ -606,6 +736,7 @@ pub(crate) fn record(
             },
         );
     }
+    project.orbe = Some(oldest_orbe(catalog, &project, block));
     let shown = match &opened.at {
         Some(at) => at.join(project_file::NAME).display().to_string(),
         None => project_file::NAME.to_string(),
@@ -812,7 +943,7 @@ fn install_block(
         lines.push(format!("wrote parts/{id} {version}"));
         wrote.push(json!({ "id": id, "version": version, "path": format!("parts/{id}") }));
     }
-    lines.push(record(opened, &placed, &hashes)?);
+    lines.push(record(catalog, opened, Some(row), &placed, &hashes)?);
     let next = next_command(dir);
     lines.push(format!("installed the Block `{}`. {next}", block.head.name));
     Ok(Done {
@@ -873,15 +1004,20 @@ fn part_card(
             if let Some(reads) = facts.reads.as_ref() {
                 attach_reads(&mut data, reads);
             }
+            let mut text = part::text(
+                &card,
+                breadboard.as_deref(),
+                &read,
+                &facts.child_ratings,
+                &facts.child_notes,
+                more,
+            );
+            if let Some(line) = notice_line(catalog, &row.name, &row.version) {
+                data["notice"] = json!(row.notice);
+                text = format!("{line}\n{text}");
+            }
             Ok(Done {
-                text: part::text(
-                    &card,
-                    breadboard.as_deref(),
-                    &read,
-                    &facts.child_ratings,
-                    &facts.child_notes,
-                    more,
-                ),
+                text,
                 json: json!({ "ok": true, "data": data }),
             })
         }
@@ -1598,15 +1734,37 @@ fn near_names(name: &str, ids: &[String]) -> Vec<String> {
     scored.into_iter().map(|(_, id)| id).collect()
 }
 
-fn this_orbe() -> Version {
-    Version::parse(env!("CARGO_PKG_VERSION")).expect("the package version is three numbers")
+/// What the index says is wrong with `id` at `version`, as a line that names both.
+fn notice_line(catalog: &Catalog, id: &str, version: &str) -> Option<String> {
+    let notice = notice(catalog, id, version)?;
+    Some(format!("notice on {id} {version}: {notice}"))
+}
+
+fn notice<'a>(catalog: &Catalog<'a>, id: &str, version: &str) -> Option<&'a str> {
+    catalog.rows.get(id)?.get(version)?.notice.as_deref()
+}
+
+/// The oldest orbe that reads `project`: the newest `orbe` among what the file says already,
+/// the index rows of its parts and `block`, the Block just installed. This orbe when none
+/// says, as with a registry built from a working tree.
+fn oldest_orbe(catalog: &Catalog, project: &project_file::Project, block: Option<&Row>) -> Version {
+    let rows = project
+        .parts
+        .iter()
+        .filter_map(|(id, entry)| catalog.rows.get(id.as_str())?.get(entry.version.as_str()));
+    rows.copied()
+        .chain(block)
+        .filter_map(|row| row.orbe.as_deref().and_then(Version::parse))
+        .chain(project.orbe)
+        .max()
+        .unwrap_or_else(orbe_scene::this_orbe)
 }
 
 /// A row with no `orbe` is one every orbe may try. A row that names a newer orbe is skipped.
 fn readable(row: &Row) -> bool {
     match &row.orbe {
         None => true,
-        Some(orbe) => Version::parse(orbe).is_some_and(|need| need <= this_orbe()),
+        Some(orbe) => Version::parse(orbe).is_some_and(|need| need <= orbe_scene::this_orbe()),
     }
 }
 

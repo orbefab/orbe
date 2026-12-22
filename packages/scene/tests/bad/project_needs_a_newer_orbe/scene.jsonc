@@ -1,0 +1,10 @@
+// The scene is not read, so its unknown key is not an error either.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
+  },
+  "boards": 2,
+  "wires": [["nano.D13", "nano.GND"]],
+}

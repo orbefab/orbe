@@ -180,12 +180,10 @@ impl Judged {
         orbe_scene::hash_files(std::iter::once(("key", text.as_bytes())))
     }
 
-    fn line(&self, catalogs: &[String], pinned: &[(String, String)]) -> String {
-        let catalog = match (catalogs.is_empty(), pinned_hash(pinned)) {
-            (true, _) => String::new(),
-            (false, None) => format!(", catalog {}", catalogs.join(" and ")),
-            (false, Some(hash)) => format!(", catalog {} {}", catalogs.join(" and "), short(&hash)),
-        };
+    fn line(&self, pinned: &[(String, String)]) -> String {
+        let catalog = pinned_hash(pinned)
+            .map(|hash| format!(", catalog {} {}", orbe_scene::REGISTRY, short(&hash)))
+            .unwrap_or_default();
         format!(
             "orbe {}{catalog}, scene {}, parts {}, firmware {}",
             crate::VERSION,
@@ -299,7 +297,6 @@ fn judged(scene: &Path, tests: &[(String, PathBuf)]) -> Option<Judged> {
 #[derive(Default)]
 struct Project {
     root: PathBuf,
-    catalogs: Vec<String>,
     /// Each part whose copy in `parts/` differs from the one published, with its version.
     edited: Vec<(String, String)>,
     /// Each part `orbe.jsonc` pins, with its version.
@@ -328,7 +325,6 @@ fn project(scene: &Path, used: &BTreeSet<String>) -> Option<Project> {
         .collect();
     Some(Project {
         root,
-        catalogs: file.catalogs,
         edited,
         pinned,
     })
@@ -539,7 +535,6 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
         .unwrap_or_default();
     let Project {
         root,
-        catalogs,
         edited,
         pinned,
     } = project(path, &used).unwrap_or_default();
@@ -729,7 +724,7 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
         lines.push(format!("  project      {}", part.text()));
     }
     if let Some(judged) = &judged {
-        lines.push(format!("  {}", judged.line(&catalogs, &pinned)));
+        lines.push(format!("  {}", judged.line(&pinned)));
     }
     let of = |kind: Kind| -> Vec<Value> {
         (filed.iter().filter(|f| f.kind == kind))
@@ -743,7 +738,7 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
         "key": judged.as_ref().map(Judged::key),
         "tests": tests.iter().map(|(name, _)| name).collect::<Vec<_>>(),
         "catalog": {
-            "names": catalogs,
+            "names": if pinned.is_empty() { vec![] } else { vec![orbe_scene::REGISTRY] },
             "parts": (pinned.iter())
                 .map(|(id, version)| (id.clone(), Value::from(version.as_str())))
                 .collect::<serde_json::Map<String, Value>>(),

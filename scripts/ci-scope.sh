@@ -81,7 +81,8 @@ web_only() {
 # that lint checks.
 rust_script() {
   case $1 in
-    scripts/check.sh | scripts/check-lock.sh | scripts/ci-scope.sh | scripts/core-deps.sh | scripts/install.sh) return 0 ;;
+    scripts/check.sh | scripts/check-lock.sh | scripts/check-stored-blocks.py | scripts/ci-scope.sh) return 0 ;;
+    scripts/core-deps.sh | scripts/install.sh) return 0 ;;
   esac
   return 1
 }

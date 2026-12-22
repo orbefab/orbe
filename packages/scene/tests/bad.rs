@@ -38,9 +38,12 @@ const CODES: &[&str] = &[
 
 fn run(case: &Path) -> (Vec<(String, String, String)>, String) {
     let project = common::overlaid(case);
-    let diagnostics = orbe_scene::read(&Files::disk(), &project.path().join("scene.jsonc"))
-        .err()
-        .unwrap_or_default();
+    let diagnostics = orbe_scene::read(
+        &Files::disk().with_test_kinds(),
+        &project.path().join("scene.jsonc"),
+    )
+    .err()
+    .unwrap_or_default();
     let found = diagnostics
         .iter()
         .map(|d| {

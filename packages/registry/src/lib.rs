@@ -234,6 +234,30 @@ struct Manifest {
     /// Part ids search and the parts list leave out. Absent offers every part.
     #[serde(default)]
     unlisted: Vec<String>,
+    /// What is wrong with a published version, by `<id>@<version>`.
+    #[serde(default)]
+    notices: Notices,
+}
+
+/// What is wrong with a published version, by `<id>@<version>`, as `registry.jsonc` holds it.
+pub type Notices = BTreeMap<String, String>;
+
+/// The notices `src`'s `registry.jsonc` gives.
+pub fn notices(src: &Path) -> Result<Notices, Error> {
+    Ok(manifest(src)?.notices)
+}
+
+/// Gives each index row its notice, and takes it from a row `notices` does not name. Each name
+/// no row has comes back, since a notice nobody sees is a mistake at a release. A working tree
+/// holds only the newest version, so there it is not.
+pub fn set_notices(index: &mut Index, notices: &Notices) -> Vec<String> {
+    let mut left: BTreeSet<&String> = notices.keys().collect();
+    for row in &mut index.items {
+        let at = item::address(&row.name, &row.version);
+        left.remove(&at);
+        row.notice = notices.get(&at).cloned();
+    }
+    left.into_iter().cloned().collect()
 }
 
 fn manifest(src: &Path) -> Result<Manifest, Error> {
@@ -267,6 +291,17 @@ fn manifest(src: &Path) -> Result<Manifest, Error> {
             path.display(),
             manifest.name
         )));
+    }
+    for (at, text) in &manifest.notices {
+        let named = at
+            .split_once('@')
+            .is_some_and(|(id, version)| is_item_id(id) && Version::parse(version).is_some());
+        if !named || text.trim().is_empty() {
+            return Err(Error::Invalid(format!(
+                "{} gives a notice for `{at}`, and a notice is a sentence for one version, such as \"lamp@1.2.0\": \"1.2.0 rates the current at 2 A. The sheet says 0.2 A.\"",
+                path.display()
+            )));
+        }
     }
     if let Some(homepage) = &manifest.homepage
         && !homepage.starts_with("https://")
@@ -404,13 +439,14 @@ pub fn build(src: &Path) -> Result<Registry, Error> {
         validate_record(&item.head().files, Some(folder), &item.head().hash)
             .map_err(Error::Invalid)?;
     }
-    let index = Index {
+    let mut index = Index {
         schema: INDEX_SCHEMA.to_string(),
         format: Format,
         name: manifest.name,
         homepage: manifest.homepage,
         items: rows,
     };
+    set_notices(&mut index, &manifest.notices);
     validate_index(&index).map_err(Error::Invalid)?;
     output.insert(format!("{INDEX}.json"), json(&index));
     output.insert(ITEM_SCHEMA.to_string(), json(&schema::<Item>()));

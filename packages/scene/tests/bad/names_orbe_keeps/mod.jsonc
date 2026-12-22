@@ -1,0 +1,11 @@
+{
+  "format": 14,
+  "part": "mod",
+  "version": "0.1.0",
+  "title": "Module",
+  "license": "MIT",
+  "pins": { "a": [1], "network": [2] },
+  "params": { "label": { "unit": "1" }, "mount": { "unit": "ohm" } },
+  "parts": { "world": { "type": "resistor-axial", "resistance": "220" } },
+  "wires": [["a", "world.a"], ["network", "world.b"]],
+}

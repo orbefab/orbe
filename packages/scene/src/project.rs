@@ -11,11 +11,12 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
+use crate::Version;
 use crate::diagnostic::{Code, Diagnostic, Findings};
 use crate::files::{Files, Kind, utf8};
 use crate::model::{Comp, ParamKind, Part, Scene, TypeRef, decode_part, decode_scene};
 use crate::source::{FileId, Sources, Span, display};
-use crate::syntax;
+use crate::syntax::{self, Node};
 
 /// The name of the official registry, the one this repo's `parts/` publishes to. A client maps
 /// the name to a URL when it fetches.
@@ -100,6 +101,47 @@ fn block_parts(files: &Files, root: &Path) -> Option<PathBuf> {
 /// The file that marks a project's root. `orbe add` writes it in the folder it runs in when
 /// no folder above holds one.
 pub const PROJECT_FILE: &str = "orbe.jsonc";
+
+/// The command that installs the newest orbe, which a refusal of a newer project gives.
+pub const UPDATE: &str = "curl -fsSL https://orbefab.com/orbe/install.sh | sh";
+
+/// The version of this orbe.
+pub fn this_orbe() -> Version {
+    Version::parse(env!("CARGO_PKG_VERSION")).expect("the package version is three numbers")
+}
+
+/// Why no command goes on with the project whose `orbe.jsonc` reads as `file`, with where and
+/// how to fix it. Its `orbe`, the oldest orbe that reads the project, comes before any other
+/// key, since a newer orbe may have written the rest. `None` when this orbe will do.
+fn project_refusal(file: &Node) -> Option<(Code, Span, String, &'static str)> {
+    let value = |key: &str| file.get(key);
+    if let Some(node) = value("orbe")
+        && let Some(need) = node.str().and_then(Version::parse)
+        && need > this_orbe()
+    {
+        let message = format!(
+            "this project needs orbe {need} or newer, and this is orbe {}",
+            this_orbe()
+        );
+        return Some((Code::Format, node.span, message, UPDATE));
+    }
+    let catalogs = file.props()?.iter().find(|prop| prop.key == "catalogs")?;
+    Some((
+        Code::Syntax,
+        catalogs.key_span,
+        format!("{PROJECT_FILE} has the key `catalogs`, which orbe does not read"),
+        "remove `catalogs` and its value from orbe.jsonc, and keep the rest",
+    ))
+}
+
+/// [`project_refusal`] for the text of `orbe.jsonc`, its message and its hint. `None` too for a
+/// text that does not parse, which its reader says.
+pub fn project_file_refusal(text: &str) -> Option<(String, &'static str)> {
+    let mut sources = Sources::new(Path::new(""));
+    let file = sources.add(Path::new(PROJECT_FILE), text.to_string());
+    let node = syntax::parse(&sources, file, &mut Findings::default())?;
+    project_refusal(&node).map(|(_, _, message, hint)| (message, hint))
+}
 
 /// The project root above `dir`: the nearest folder, `dir` first, that holds `orbe.jsonc`.
 /// `None` when no folder above holds one. The folders above a project are trusted as named,
@@ -288,6 +330,9 @@ pub(crate) fn load<'f>(
     let scene_path = loader.scene_path.clone();
     let root = loader.sources.root().to_path_buf();
     let store = loader.store;
+    if store == Store::Copies && loader.refuse_project_file(&root) {
+        return Err(loader.sources);
+    }
     let scene = loader
         .read_scene(&scene_path)
         .and_then(|file| parse_scene(&loader.sources, file, loader.out));
@@ -363,11 +408,13 @@ impl<'a> Loader<'a> {
         let add = add_command(hint_at.as_deref());
         let scene_path = in_real_folder(files, scene_path);
         let root = scene_root(files, scene_path.parent().unwrap_or(Path::new(".")));
+        let mut sources = Sources::new(&root);
+        sources.test_kinds = files.test_kinds();
         Loader {
             files,
             store: Store::of(files, &root),
             out,
-            sources: Sources::new(&root),
+            sources,
             scene_path: scene_path.clone(),
             parts: Vec::new(),
             loaded: BTreeMap::new(),
@@ -378,6 +425,25 @@ impl<'a> Loader<'a> {
             hint_at,
             parts_unreadable: false,
         }
+    }
+
+    /// Refuses the project when [`project_refusal`] does, before the scene is read, so no other
+    /// finding tells its maker to take out what this orbe does not know. The list of parts in
+    /// that file is not read here, and neither is a file that does not parse.
+    fn refuse_project_file(&mut self, root: &Path) -> bool {
+        let path = root.join(PROJECT_FILE);
+        let Ok(Some(bytes)) = self.files.read_inside(&path, root) else {
+            return false;
+        };
+        let file = self
+            .sources
+            .add(&path, String::from_utf8_lossy(&bytes).into_owned());
+        let node = syntax::parse(&self.sources, file, &mut Findings::default());
+        let Some((code, span, message, hint)) = node.as_ref().and_then(project_refusal) else {
+            return false;
+        };
+        self.out.push(code, span, message, hint.into());
+        true
     }
 
     /// The scene, read inside the project's folder. A scene that is a link out of it does not
@@ -1358,7 +1424,7 @@ mod example {
     #[test]
     fn an_example_file_outside_the_folder_is_refused() {
         let text = lamp(
-            r#""note": { "file": "txt", "as": "text", "required": true, "example": "../x", "sets": "/note" }"#,
+            r#""memo": { "file": "txt", "as": "text", "required": true, "example": "../x", "sets": "/note" }"#,
             r#"{ "kind": "resistor", "ratings": { "power": null }, "note": "" }"#,
         );
         let found = part_diagnostics("lamp", &text);

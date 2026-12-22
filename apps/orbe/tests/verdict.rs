@@ -327,7 +327,7 @@ fn the_verdict_names_the_catalog_versions_it_judged() {
     let dir = nano_project("", "nano.VIN", "", "", SETTLE);
     let pins = |jack: &str| {
         format!(
-            r#"{{ "format": 1, "catalogs": ["@orbefab"], "parts": {{
+            r#"{{ "format": 1, "orbe": "0.1.0", "parts": {{
   "barrel-jack-dc21": {{ "version": "{jack}", "hash": "sha256:{zero}" }},
   "nano-board": {{ "version": "0.3.5", "hash": "sha256:{zero}" }},
   "led-5mm": {{ "version": "0.3.4", "hash": "sha256:{zero}" }}

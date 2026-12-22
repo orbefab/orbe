@@ -15,9 +15,11 @@ use serde_json::{Value, json};
 use super::{
     Bytes, Catalog, Client, Done, FAILED, Fail, Forest, Opened, Outcome, UPDATE, USAGE,
     attach_reads, card_json, clear_staging, copy_hashes, ended, facts_from, fail, fetch_part,
-    io_at, join_rel, jsonc_value, layout, needs_newer, open_project, read_version, record,
-    refuse_large, refuse_nesting, refuse_unreadable, remove_path, unknown, write_new,
+    io_at, join_rel, jsonc_value, layout, needs_newer, notice, notice_line, open_project,
+    read_project, read_version, record, refuse_large, refuse_nesting, refuse_unreadable,
+    remove_path, unknown, write_new,
 };
+use crate::count::{self, Cmd};
 use crate::{diff, part, project_file};
 
 /// `orbe outdated`: each part `orbe.jsonc` lists with a newer version, each copy edited since
@@ -59,6 +61,7 @@ pub fn outdated(dir: Option<&Path>) -> Outcome {
             if !said.is_empty() {
                 lines.push(format!("{id} {}: {}", entry.version, said.join("; ")));
             }
+            lines.extend(notice_line(&catalog, id, &entry.version));
             rows.push(json!({
                 "id": id,
                 "version": entry.version,
@@ -68,6 +71,7 @@ pub fn outdated(dir: Option<&Path>) -> Outcome {
                     Some(Newer::Readable(version) | Newer::NeedsOrbe(version)) => json!(version),
                     None => Value::Null,
                 },
+                "notice": notice(&catalog, id, &entry.version),
                 "needs_newer_orbe": matches!(newest, Some(Newer::NeedsOrbe(_))),
             }));
             match (&newest, state) {
@@ -136,6 +140,16 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
         let mut lines = Vec::new();
         let mut skipped = Vec::new();
         let mut targets: Vec<(String, Option<project_file::Entry>, State)> = Vec::new();
+        // What is wrong with a copy as it is comes first, since it is why to replace it.
+        let mut notices = serde_json::Map::new();
+        for (id, entry) in &project.parts {
+            if (ids.is_empty() || ids.contains(id))
+                && let Some(text) = notice(&catalog, id, &entry.version)
+            {
+                lines.extend(notice_line(&catalog, id, &entry.version));
+                notices.insert(id.clone(), json!(text));
+            }
+        }
         if ids.is_empty() {
             for (id, entry) in &project.parts {
                 let state = state_of(&root, id, entry)?;
@@ -239,7 +253,7 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
                     project_file::NAME
                 ),
                 format!(
-                    "look at parts/{id}, or run `orbe update --diff {id}`, then run `orbe update --force {id}` to replace it with the newest version"
+                    "`orbe add {id}` records it when its files are a published version's. otherwise run `orbe update --diff {id}`, then `orbe update --force {id}` to replace it with the newest version"
                 ),
                 FAILED,
             ));
@@ -278,7 +292,7 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
             writes.push((id, entry, state, row.version.clone()));
         }
         if writes.is_empty() {
-            if lines.is_empty() {
+            if lines.len() == notices.len() {
                 lines.push(format!(
                     "every part {} lists is the newest",
                     project_file::NAME
@@ -287,7 +301,7 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
             lines.push("nothing was written".into());
             return Ok(Done {
                 text: ended(lines),
-                json: json!({ "ok": true, "data": { "wrote": [], "skipped": skipped } }),
+                json: json!({ "ok": true, "data": { "wrote": [], "skipped": skipped, "notices": notices } }),
             });
         }
 
@@ -406,7 +420,7 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
             ));
             return Ok(Done {
                 text: ended(lines),
-                json: json!({ "ok": true, "data": { "wrote": [], "would_write": write_ids, "skipped": skipped } }),
+                json: json!({ "ok": true, "data": { "wrote": [], "would_write": write_ids, "skipped": skipped, "notices": notices } }),
             });
         }
 
@@ -422,16 +436,17 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
                 (_, None) => format!("replaced parts/{id} with {version}"),
             };
             lines.push(from);
+            lines.extend(notice_line(&catalog, id, version));
             wrote.push(json!({ "id": id, "version": version, "path": format!("parts/{id}") }));
         }
         let opened = Opened {
             project: Some(project),
             ..opened
         };
-        lines.push(record(&opened, &versions, &hashes)?);
+        lines.push(record(&catalog, &opened, None, &versions, &hashes)?);
         Ok(Done {
             text: ended(lines),
-            json: json!({ "ok": true, "data": { "wrote": wrote, "skipped": skipped, "project_file": project_file::NAME } }),
+            json: json!({ "ok": true, "data": { "wrote": wrote, "skipped": skipped, "notices": notices, "project_file": project_file::NAME } }),
         })
     })();
     outcome(result)
@@ -590,18 +605,7 @@ pub(super) fn local_card(id: &str, more: part::More) -> Result<Option<Done>, Fai
             Ok(None)
         };
     }
-    let project = if own {
-        None
-    } else {
-        project_file::read(&root).map_err(|message| {
-            fail(
-                "project_file",
-                message,
-                format!("fix {} by hand, or remove it", project_file::NAME),
-                FAILED,
-            )
-        })?
-    };
+    let project = if own { None } else { read_project(&root)? };
     let entry = project.as_ref().and_then(|project| project.parts.get(id));
     let card_id = if own { own_id(&folder) } else { id.to_string() };
     let folders = local_folders(&root, &folder, &card_id)?;
@@ -665,6 +669,24 @@ pub(super) fn local_card(id: &str, more: part::More) -> Result<Option<Done>, Fai
         Some((edited, _)) => json!(edited),
         None => Value::Null,
     };
+    // Only the registry's index says what is wrong with a published version, so a copy of one
+    // reads it too. A copy still reads with no registry to ask, and says so.
+    if let Some(entry) = entry {
+        count::command(Cmd::Part);
+        match Client::new().index() {
+            Ok(index) => {
+                let catalog = Catalog::new(&index);
+                if let Some(text) = notice(&catalog, id, &entry.version) {
+                    data["notice"] = json!(text);
+                }
+                head.extend(notice_line(&catalog, id, &entry.version));
+            }
+            Err(_) => head.push(format!(
+                "the registry did not answer, so a notice on {id} {} would not show here",
+                entry.version
+            )),
+        }
+    }
     let text = part::text(
         &card,
         breadboard.as_deref(),

@@ -11,7 +11,7 @@ use orbe_engine::world::Quantity;
 
 use crate::diagnostic::{Code, Findings, Reported};
 use crate::mechanics::{self, Mechanics, Mount};
-use crate::name::{NameKind, and_list, did_you_mean, problem};
+use crate::name::{NameKind, PARAM_RESERVED, and_list, did_you_mean, problem};
 use crate::params::{Cover, Step, cover, dotted, pointer_of, step, tokens, within};
 use crate::preview;
 use crate::shape::{self, ParamShape, schema, unknown_key};
@@ -757,6 +757,9 @@ pub(crate) fn decode_part(
     }
     if let Some(model) = part.model.clone() {
         part.bodies = decode_bodies(&model, &part, out);
+        if !sources.test_kinds {
+            refuse_test_kinds(&model, out);
+        }
         check_sets(&mut part, &model, out);
     }
     check_live(&part, out);
@@ -888,7 +891,7 @@ fn decode_instances(node: &Node, out: &mut Findings) -> Vec<Instance> {
     };
     let mut instances = Vec::new();
     for prop in props {
-        name_ok(&prop.key, prop.key_span, NameKind::Name, "part name", out);
+        name_ok(&prop.key, prop.key_span, NameKind::Part, "part name", out);
         let Some(fields) = prop.value.props() else {
             schema(out, &prop.value, "an object with a `type`");
             continue;
@@ -2820,6 +2823,21 @@ fn decode_params(node: &Node, part: &Part, out: &mut Findings) -> Vec<ParamDecl>
             );
             continue;
         }
+        if PARAM_RESERVED.contains(&prop.key.as_str()) {
+            out.push(
+                Code::Param,
+                prop.key_span,
+                format!(
+                    "no param may be named `{}`; orbe keeps that key for itself",
+                    prop.key
+                ),
+                format!(
+                    "name it after what it sets, such as `rom_id` in place of `id`; the reserved names are {}",
+                    PARAM_RESERVED.join(", ")
+                ),
+            );
+            continue;
+        }
         name_ok(&prop.key, prop.key_span, NameKind::Name, "param", out);
         if prop.value.props().is_none() {
             continue;
@@ -3725,6 +3743,28 @@ fn decode_choices(node: &Node) -> Vec<(String, Vec<(String, Node)>)> {
             )
         })
         .collect()
+}
+
+/// The engine kinds that replay a list of records. orbe's own tests drive a pin or a bus with
+/// one, and no part is one, so a part file cannot name them.
+const TEST_KINDS: &[&str] = &["spi_replay", "pulses_replay"];
+
+fn refuse_test_kinds(model: &Node, out: &mut Findings) {
+    let named = model.props().unwrap_or_default();
+    let nodes = std::iter::once(model).chain(named.iter().map(|prop| &prop.value));
+    for kind in nodes.filter_map(|node| node.get("kind")) {
+        if kind.str().is_some_and(|name| TEST_KINDS.contains(&name)) {
+            out.push(
+                Code::EngineModel,
+                kind.span,
+                format!(
+                    "the engine model `{}` is for orbe's own tests, and a part file cannot name it",
+                    kind.str().unwrap_or_default()
+                ),
+                "give the part the engine model of what it is".into(),
+            );
+        }
+    }
 }
 
 fn decode_bodies(model: &Node, part: &Part, out: &mut Findings) -> Vec<Body> {

@@ -1,0 +1,5 @@
+scene.name mod.jsonc:7:23 | is reserved, because `network` is a word of its own in a test | pick another name
+scene.param mod.jsonc:8:15 | no param may be named `label`; orbe keeps that key for itself | label, note, name, id, mount, orbe
+scene.param mod.jsonc:8:41 | no param may be named `mount`; orbe keeps that key for itself | label, note, name, id, mount, orbe
+scene.name mod.jsonc:9:14 | is reserved, because `world` is a word of its own in a test | pick another name
+scene.name scene.jsonc:5:5 | is reserved, because `serial` is a word of its own in a test | pick another name

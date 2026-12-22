@@ -1,0 +1,1 @@
+scene.syntax scene.jsonc:9:3 | a scene has no key `boards` | wires, layout, ground, nets, sim, world, network
