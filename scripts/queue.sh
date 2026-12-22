@@ -37,9 +37,9 @@
 # A check script takes the lock itself, so run it without this one. Inside this one it skips the
 # classes already held, and a browser suite then keeps the build slot while it drives the
 # browser. A check script that times speed exits 2 inside a default or light call, so run such a
-# script on its own or with --quiet. Like the check scripts, it
-# skips locking in CI or where flock is not installed. A build job runs unpinned where
-# taskset is not installed or the machine has fewer CPUs than the slots need.
+# script on its own or with --quiet. Like the check scripts, it skips locking in CI or where
+# flock is not installed. A build job runs unpinned where taskset is not installed or the machine
+# has fewer CPUs than the slots need.
 set -euo pipefail
 
 usage() {

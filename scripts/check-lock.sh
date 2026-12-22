@@ -11,9 +11,9 @@
 #          so two viewer suites can serve at once. It waits only for a slot and for quiet jobs.
 #          Where taskset(1) is not installed, or the job may use fewer CPUs than the slots
 #          need, it runs unpinned and says so once.
-#   light  A run of something already built, such as `orbe run`, `orbe test` or `orbe-run`, a
-#          dev server, or a browser check whose build is done. Any number run at once, beside
-#          builds. It waits only for quiet jobs.
+#   light  A run of something already built, such as `orbe run`, `orbe test`, `orbe-run` or a
+#          dev server. Any number run at once, beside builds. It waits only for quiet jobs. One
+#          that drives a browser also waits for the browser suite ahead of it.
 #   quiet  Anything that times speed. It closes a gate so no new job of any class starts, waits
 #          for the running ones to finish, then runs alone, with every core.
 #
@@ -57,14 +57,13 @@
 # shared for light and build and exclusive for quiet. A build job also holds `.slot1` or
 # `.slot2` on FD 7, and pins the process that took it with `taskset -p`, so all it starts
 # later runs on the slot's cores. The one browser suite holds `.browser` on FD 4. A light or
-# build job takes `.gate` shared on its way in, and
-# a quiet job takes it exclusively while it waits, so new jobs queue behind it. Child
-# processes inherit FD 9 and FD 7 and keep the lock until they all exit, so a command that can
-# leave a server or a browser behind runs with `4>&- 7>&- 9>&-`. Each job writes its class, start
-# time, command and worktree to `.jobs/<pid>`, and a waiting job prints those of the running
-# ones. A job that waits for a slot writes when it asked and its worktree to `.waiting/<pid>`,
-# and removes it once it has one. Scripts from before `.waiting` write none and take any free
-# slot, so they run beside these.
+# build job takes `.gate` shared on its way in, and a quiet job takes it exclusively while it
+# waits, so new jobs queue behind it. Child processes inherit these and keep the lock until they
+# all exit, so a command that can leave a server or a browser behind runs with
+# `4>&- 7>&- 9>&-`. Each job writes its class, start time, command and worktree to
+# `.jobs/<pid>`, and a waiting job prints those of the running ones. A job that waits for a slot
+# writes when it asked and its worktree to `.waiting/<pid>`, and removes it once it has one.
+# Scripts from before `.waiting` and `.browser` wait for neither, so they run beside these.
 #
 # Scripts from before the classes take `.lock` exclusively and write `.holder`. They still run
 # alone: they wait for every job of every class, and no job starts while one runs. A light or
