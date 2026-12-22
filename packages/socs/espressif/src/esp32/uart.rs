@@ -13,11 +13,16 @@
 //! timeout is raised: 8 bits for each unit on the APB clock, and an eighth of a bit on
 //! `REF_TICK`, as `uart_ll_set_rx_tout` takes them.
 //!
+//! `TXFIFO_EMPTY` stands while the TX FIFO holds no more than `TXFIFO_EMPTY_THRHD` bytes. The
+//! manual says fewer, but Arduino runs with a threshold of 0 and waits for this interrupt in each
+//! print of over 128 bytes, and Espressif's QEMU compares the same way.
+//!
 //! The model refuses flow control, RS-485, IrDA, a break, baud rate detection and a FIFO larger
 //! than 128 bytes.
 //!
 //! ESP32 TRM v5.5, chapter 13, and IDF v5.5.5, `components/soc/esp32/register/soc/uart_reg.h`
-//! and `components/hal/esp32/include/hal/uart_ll.h`.
+//! and `components/hal/esp32/include/hal/uart_ll.h`. `hw/char/esp32_uart.c` of
+//! <https://github.com/espressif/qemu>.
 
 use std::collections::VecDeque;
 
@@ -421,7 +426,7 @@ impl Uart {
 
     fn pending(&self) -> u32 {
         let full = self.rx.len() > (self.conf1 & 0x7f) as usize;
-        let empty = self.tx.len() < (self.conf1 >> 8 & 0x7f) as usize;
+        let empty = self.tx.len() <= (self.conf1 >> 8 & 0x7f) as usize;
         self.raw | if full { FULL } else { 0 } | if empty { EMPTY } else { 0 }
     }
 
@@ -647,6 +652,22 @@ mod tests {
         assert!(uart.interrupts());
         write(&mut uart, 2_000, INT_CLR, TOUT);
         assert!(!uart.interrupts());
+    }
+
+    #[test]
+    fn an_empty_fifo_interrupts_at_a_threshold_of_0() {
+        let mut uart = uart();
+        write(&mut uart, 0, CONF1, 0x60);
+        write(&mut uart, 0, INT_ENA, EMPTY);
+        assert!(uart.interrupts());
+        for _ in 0..3 {
+            write(&mut uart, 0, FIFO, 0x55);
+        }
+        assert!(!uart.interrupts(), "one byte on its way and two that wait");
+        run(&mut uart, 600);
+        assert!(!uart.interrupts());
+        run(&mut uart, 1_200);
+        assert!(uart.interrupts(), "the last byte left the FIFO");
     }
 
     #[test]
