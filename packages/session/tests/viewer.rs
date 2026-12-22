@@ -48,8 +48,7 @@ fn frames_read_after_every_slice_change_no_reply() {
             let reply = watched.run_with(&command(line), &mut |progress| {
                 sent.extend(frames.frame(
                     progress.sample().unwrap(),
-                    progress.serial(),
-                    progress.serial_start(),
+                    &progress.serial(),
                     &progress.network(),
                     None,
                 ));
@@ -57,8 +56,7 @@ fn frames_read_after_every_slice_change_no_reply() {
             });
             sent.extend(frames.frame(
                 watched.sample().unwrap(),
-                watched.serial(),
-                watched.serial_start(),
+                &watched.serial(),
                 &watched.network(),
                 None,
             ));
@@ -101,8 +99,7 @@ fn a_frame_inside_a_step_says_stepping() {
     let stepped = live.run_with(&command("step 5ms"), &mut |progress| {
         inside.extend(frames.frame(
             progress.sample().unwrap(),
-            progress.serial(),
-            progress.serial_start(),
+            &progress.serial(),
             &progress.network(),
             None,
         ));
@@ -116,8 +113,7 @@ fn a_frame_inside_a_step_says_stepping() {
     );
     let after = frames.frame(
         live.sample().unwrap(),
-        live.serial(),
-        live.serial_start(),
+        &live.serial(),
         &live.network(),
         None,
     );
@@ -171,8 +167,7 @@ fn a_frame_shows_a_press_after_it_lands_and_skips_a_repeat() {
     let first = frames
         .frame(
             live.sample().unwrap(),
-            live.serial(),
-            live.serial_start(),
+            &live.serial(),
             &live.network(),
             None,
         )
@@ -190,8 +185,7 @@ fn a_frame_shows_a_press_after_it_lands_and_skips_a_repeat() {
         frames
             .frame(
                 live.sample().unwrap(),
-                live.serial(),
-                live.serial_start(),
+                &live.serial(),
                 &live.network(),
                 None
             )
@@ -201,8 +195,7 @@ fn a_frame_shows_a_press_after_it_lands_and_skips_a_repeat() {
     assert!(live.run(&command("press @btn1")).ok());
     let at_landing = frames.frame(
         live.sample().unwrap(),
-        live.serial(),
-        live.serial_start(),
+        &live.serial(),
         &live.network(),
         None,
     );
@@ -214,8 +207,7 @@ fn a_frame_shows_a_press_after_it_lands_and_skips_a_repeat() {
     let after = frames
         .frame(
             live.sample().unwrap(),
-            live.serial(),
-            live.serial_start(),
+            &live.serial(),
             &live.network(),
             None,
         )
@@ -283,8 +275,7 @@ fn a_paused_set_shows_on_the_next_frame_and_moves_the_divider_once_time_runs() {
     let first = frames
         .frame(
             live.sample().unwrap(),
-            live.serial(),
-            live.serial_start(),
+            &live.serial(),
             &live.network(),
             None,
         )
@@ -302,8 +293,7 @@ fn a_paused_set_shows_on_the_next_frame_and_moves_the_divider_once_time_runs() {
     let paused = frames
         .frame(
             live.sample().unwrap(),
-            live.serial(),
-            live.serial_start(),
+            &live.serial(),
             &live.network(),
             None,
         )
@@ -318,8 +308,7 @@ fn a_paused_set_shows_on_the_next_frame_and_moves_the_divider_once_time_runs() {
     let after = frames
         .frame(
             live.sample().unwrap(),
-            live.serial(),
-            live.serial_start(),
+            &live.serial(),
             &live.network(),
             None,
         )
@@ -360,8 +349,7 @@ fn a_change_the_scene_schedules_shows_only_once_time_reaches_it() {
             frames
                 .frame(
                     live.sample().unwrap(),
-                    live.serial(),
-                    live.serial_start(),
+                    &live.serial(),
                     &live.network(),
                     None,
                 )
@@ -994,7 +982,7 @@ fn parse_at(line: &str, root: &Path) -> Command {
 
 /// Appends a frame's serial onto `text`. `replace` starts the text over.
 fn take_serial(text: &mut String, end: &mut usize, frame: &Value) {
-    let Some(serial) = frame.get("serial") else {
+    let Some(serial) = frame.get("serial").map(|ports| &ports[0]) else {
         return;
     };
     let from = serial["from"].as_u64().unwrap() as usize;
@@ -1032,8 +1020,7 @@ fn a_comparator_s_serial_reaches_each_frame_once_and_in_order() {
         let reply = live.run_with(&parse_at(line, &root), &mut |progress| {
             frames.extend(feed.burst(
                 progress.sample().unwrap(),
-                progress.serial(),
-                progress.serial_start(),
+                &progress.serial(),
                 &progress.network(),
                 None,
             ));
@@ -1042,8 +1029,7 @@ fn a_comparator_s_serial_reaches_each_frame_once_and_in_order() {
         assert!(reply.ok(), "{line}: {}", reply.text());
         frames.extend(feed.burst(
             live.sample().unwrap(),
-            live.serial(),
-            live.serial_start(),
+            &live.serial(),
             &live.network(),
             None,
         ));
@@ -1055,13 +1041,13 @@ fn a_comparator_s_serial_reaches_each_frame_once_and_in_order() {
         assert!(
             frame
                 .get("serial")
-                .and_then(|serial| serial.get("replace"))
+                .and_then(|serial| serial[0].get("replace"))
                 .is_none(),
             "an append-only run does not replace: {frame}"
         );
         take_serial(&mut text, &mut end, frame);
     }
-    assert_eq!(text, live.serial());
+    assert_eq!(text, live.serial()[0].text);
     assert_eq!(text.matches("light 1").count(), 1, "{text:?}");
     assert_eq!(text.matches("dark 2").count(), 1, "{text:?}");
     assert_eq!(text.matches("light 3").count(), 1, "{text:?}");
@@ -1077,17 +1063,19 @@ fn a_comparator_s_serial_reaches_each_frame_once_and_in_order() {
         .iter()
         .find(|frame| frame["type"] == "frame")
         .unwrap();
-    assert_eq!(opening["serial"]["replace"], true, "{opening}");
+    assert_eq!(opening["serial"][0]["replace"], true, "{opening}");
     assert!(
-        !opening["serial"]["text"].as_str().unwrap().contains("dark"),
+        !opening["serial"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("dark"),
         "{opening}"
     );
 
     let stepped = live.run_with(&parse_at("step 116ms", &root), &mut |progress| {
         fresh_frames.extend(feed.burst(
             progress.sample().unwrap(),
-            progress.serial(),
-            progress.serial_start(),
+            &progress.serial(),
             &progress.network(),
             None,
         ));
@@ -1096,8 +1084,7 @@ fn a_comparator_s_serial_reaches_each_frame_once_and_in_order() {
     assert!(stepped.ok(), "{}", stepped.text());
     fresh_frames.extend(feed.burst(
         live.sample().unwrap(),
-        live.serial(),
-        live.serial_start(),
+        &live.serial(),
         &live.network(),
         None,
     ));
@@ -1107,7 +1094,7 @@ fn a_comparator_s_serial_reaches_each_frame_once_and_in_order() {
     for frame in &fresh_frames {
         take_serial(&mut fresh, &mut at, frame);
     }
-    assert_eq!(fresh, live.serial());
+    assert_eq!(fresh, live.serial()[0].text);
     assert!(fresh.contains("light 1"), "{fresh:?}");
     assert!(!fresh.contains("dark"), "{fresh:?}");
 }
@@ -1122,7 +1109,7 @@ fn a_second_viewer_joins_mid_run_and_sees_the_current_log() {
     assert!(opened.ok(), "{}", opened.text());
     let stepped = live.run(&parse_at("step 80ms", &root));
     assert!(stepped.ok(), "{}", stepped.text());
-    let log = live.serial().to_string();
+    let log = live.serial()[0].text.to_string();
     assert!(log.contains("light"), "{log:?}");
 
     let mut feed = Feed::default();
@@ -1133,7 +1120,7 @@ fn a_second_viewer_joins_mid_run_and_sees_the_current_log() {
             .iter()
             .find(|message| message["type"] == "frame")
             .expect("a joiner gets a frame");
-        let serial = &frame["serial"];
+        let serial = &frame["serial"][0];
         let text = serial["text"].as_str().unwrap();
         assert_eq!(serial["replace"], true, "{serial}");
         assert!(log.ends_with(text), "{serial}");
@@ -1254,7 +1241,7 @@ fn a_screen_with_no_new_frame_draws_no_pixels() {
     assert!(live.run(&parse_at("step 300ms", &root)).ok());
     let drawn = live.sample().unwrap();
     let frame = feed
-        .frame(drawn.clone(), "", 0, &NetworkLines::default(), None)
+        .frame(drawn.clone(), &[], &NetworkLines::default(), None)
         .unwrap();
     assert_eq!(frame["screens"][0]["lit"], true, "{frame}");
     assert_eq!(frame["screen_light"], json!([1.0]));
@@ -1270,7 +1257,7 @@ fn a_screen_with_no_new_frame_draws_no_pixels() {
     ));
     assert_eq!(drawn.screens, still.screens);
     let frame = feed
-        .frame(still, "", 0, &NetworkLines::default(), None)
+        .frame(still, &[], &NetworkLines::default(), None)
         .unwrap();
     assert!(frame.get("screens").is_none(), "{frame}");
 }
@@ -1291,13 +1278,7 @@ fn a_frame_carries_the_servo_s_horn_angle() {
     let mut horn = |live: &mut Live, line: &str| {
         assert!(live.run(&parse_at(line, &root)).ok());
         let frame = feed
-            .frame(
-                live.sample().unwrap(),
-                "",
-                0,
-                &NetworkLines::default(),
-                None,
-            )
+            .frame(live.sample().unwrap(), &[], &NetworkLines::default(), None)
             .unwrap();
         frame["horn_deg"][0]
             .as_f64()

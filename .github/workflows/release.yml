@@ -11,7 +11,10 @@
 # Blocks published onto the catalog.tar.gz of the newest published release, with
 # scripts/registry.sh. The draft carries it, and the Site workflow deploys the catalog of the
 # newest published release, so a deploy never rebuilds a record. Before any release has one, it
-# starts the catalog again from the tag.
+# starts the catalog again from the tag. The job then takes every Block version orbe 1.0.0
+# or newer installed from that catalog, each with the part versions it was published with, and
+# runs `orbe check` on it with this release's orbe. It replays no test, and no Block to check
+# fails it.
 #
 # Each target installs its archive with scripts/install.sh --tarball, then runs every
 # Block's tests with that installed binary, one Block per CPU at a time, so each release
@@ -287,6 +290,10 @@ jobs:
           tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$RUNNER_TEMP/catalog" -cf - . |
             gzip -n >.scratch/release/catalog.tar.gz
           echo "catalog.tar.gz holds $(tar -tzf .scratch/release/catalog.tar.gz | grep -c '@.*\.json$') records"
+
+      # A project written for any 1.x release still reads in this one.
+      - name: Check every Block installed since 1.0.0 with its stored parts
+        run: scripts/check-stored-blocks.py target/debug/orbe "$RUNNER_TEMP/catalog"
 
       - name: Upload the catalog
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

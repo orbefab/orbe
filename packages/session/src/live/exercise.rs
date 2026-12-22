@@ -369,8 +369,8 @@ impl Open {
                 .collect(),
             Bound::Level { .. }
             | Bound::Backlight { .. }
-            | Bound::SerialContains(_)
-            | Bound::SerialLacks(_)
+            | Bound::SerialContains { .. }
+            | Bound::SerialLacks { .. }
             | Bound::Warning { .. }
             | Bound::NoDiagnostics
             | Bound::Wifi { .. }

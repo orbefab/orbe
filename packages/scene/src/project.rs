@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 use crate::diagnostic::{Code, Diagnostic, Findings};
 use crate::files::{Files, Kind, utf8};
 use crate::model::{Comp, ParamKind, Part, Scene, TypeRef, decode_part, decode_scene};
+use crate::project_file::{self, PROJECT_FILE, ProjectFileUnread};
 use crate::source::{FileId, Sources, Span, display};
 use crate::syntax;
 
@@ -96,10 +97,6 @@ fn block_parts(files: &Files, root: &Path) -> Option<PathBuf> {
     let source = files.kind_inside(&registry.join(REGISTRY_FILE), registry) == Some(Kind::File);
     (source && !matches!(files.reach_inside(&parts, registry), Ok(None))).then_some(parts)
 }
-
-/// The file that marks a project's root. `orbe add` writes it in the folder it runs in when
-/// no folder above holds one.
-pub const PROJECT_FILE: &str = "orbe.jsonc";
 
 /// The project root above `dir`: the nearest folder, `dir` first, that holds `orbe.jsonc`.
 /// `None` when no folder above holds one. The folders above a project are trusted as named,
@@ -288,6 +285,9 @@ pub(crate) fn load<'f>(
     let scene_path = loader.scene_path.clone();
     let root = loader.sources.root().to_path_buf();
     let store = loader.store;
+    if store == Store::Copies && loader.refuse_project_file(&root) {
+        return Err(loader.sources);
+    }
     let scene = loader
         .read_scene(&scene_path)
         .and_then(|file| parse_scene(&loader.sources, file, loader.out));
@@ -363,11 +363,13 @@ impl<'a> Loader<'a> {
         let add = add_command(hint_at.as_deref());
         let scene_path = in_real_folder(files, scene_path);
         let root = scene_root(files, scene_path.parent().unwrap_or(Path::new(".")));
+        let mut sources = Sources::new(&root);
+        sources.test_kinds = files.test_kinds();
         Loader {
             files,
             store: Store::of(files, &root),
             out,
-            sources: Sources::new(&root),
+            sources,
             scene_path: scene_path.clone(),
             parts: Vec::new(),
             loaded: BTreeMap::new(),
@@ -378,6 +380,18 @@ impl<'a> Loader<'a> {
             hint_at,
             parts_unreadable: false,
         }
+    }
+
+    /// Refuses a project whose `orbe.jsonc` does not read, before the scene is read, so no other
+    /// finding tells its maker to take out what this orbe does not know.
+    fn refuse_project_file(&mut self, root: &Path) -> bool {
+        let Err(refusal) = project_file::read(self.files, root, &mut self.sources) else {
+            return false;
+        };
+        let ProjectFileUnread { message, hint } = refusal.unread;
+        self.out
+            .push(Code::ProjectFile, refusal.span, message, hint);
+        true
     }
 
     /// The scene, read inside the project's folder. A scene that is a link out of it does not
@@ -1358,7 +1372,7 @@ mod example {
     #[test]
     fn an_example_file_outside_the_folder_is_refused() {
         let text = lamp(
-            r#""note": { "file": "txt", "as": "text", "required": true, "example": "../x", "sets": "/note" }"#,
+            r#""memo": { "file": "txt", "as": "text", "required": true, "example": "../x", "sets": "/note" }"#,
             r#"{ "kind": "resistor", "ratings": { "power": null }, "note": "" }"#,
         );
         let found = part_diagnostics("lamp", &text);

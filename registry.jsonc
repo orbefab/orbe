@@ -4,6 +4,8 @@
   "format": 1,
   "name": "@orbefab",
   "homepage": "https://orbefab.com/orbe",
+  // A notice for a version already published goes in "notices", as "<id>@<version>": "one
+  // sentence". `orbe outdated`, `orbe update` and `orbe part` print it.
   // Part ids that `orbe search` and the site's parts list leave out. The parts stay in the
   // registry, including as the parts inside a board. A part file's `listed` field is ignored.
   "unlisted": [

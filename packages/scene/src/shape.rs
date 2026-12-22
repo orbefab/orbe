@@ -456,6 +456,10 @@ fn quoted(words: &[&str]) -> String {
     }
 }
 
+/// What a hint adds where a file holds a name this orbe does not know. A later orbe may know
+/// it, so nobody deletes what a newer project needs.
+pub const NEWER_MAY_READ: &str = "a newer orbe may read it";
+
 /// A key `what` does not have, with the closest of its `keys` when one is near.
 pub(crate) fn unknown_key(out: &mut Findings, prop: &Prop, keys: &[&str], what: &str) {
     let hint = did_you_mean(&prop.key, keys.iter().copied(), "");
@@ -463,7 +467,7 @@ pub(crate) fn unknown_key(out: &mut Findings, prop: &Prop, keys: &[&str], what: 
         Code::Syntax,
         prop.key_span,
         format!("{what} has no key `{}`", prop.key),
-        format!("{hint}its keys are {}", keys.join(", ")),
+        format!("{hint}its keys are {}; {NEWER_MAY_READ}", keys.join(", ")),
     );
 }
 

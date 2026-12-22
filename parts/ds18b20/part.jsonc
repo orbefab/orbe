@@ -1,7 +1,7 @@
 // The sensor is the engine's ds18b20 device on a 1-Wire bus. DQ is open drain, so the bus needs a
 // pull-up, about 4.7 kohm to VDD. Each sensor answers the bus's ROM search with its own 64-bit
 // ROM: family 0x28, a 48-bit serial and a CRC. The serial comes from the part's name in the
-// scene unless the `serial` param sets it, so two sensors on one bus differ by default.
+// scene unless the `rom_serial` param sets it, so two sensors on one bus differ by default.
 {
   "format": 8,
   "part": "ds18b20",
@@ -19,7 +19,7 @@
   ],
   "pins": { "GND": [1], "DQ": [2], "VDD": [3] },
   "params": {
-    "serial": { "unit": "1", "default": null, "min_exclusive": -1, "max_exclusive": 281474976710656, "sets": "/serial" },
+    "rom_serial": { "unit": "1", "default": null, "min_exclusive": -1, "max_exclusive": 281474976710656, "sets": "/serial" },
   },
   "model": {
     "kind": "ds18b20",

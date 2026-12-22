@@ -13,6 +13,7 @@ use crate::model::{Comp, ParamDecl, ParamKind, Part, PinDef, Ref, Scene, passed}
 use crate::name::did_you_mean;
 use crate::params::{Arg, Cover, blocked, convert, cover, dotted, set, within};
 use crate::project::{Owner, Project, Store};
+use crate::shape::NEWER_MAY_READ;
 use crate::source::Span;
 use crate::syntax::Node;
 use crate::units::Unit;
@@ -80,7 +81,7 @@ fn unknown_param_hint(label: &str, key: &str, names: &[&str], value: &Node) -> S
         format!("its params: {}", names.join(", "))
     };
     let Some(word) = plain_word(value) else {
-        return format!("{close}{known}");
+        return format!("{close}{known}; {NEWER_MAY_READ}");
     };
     let takes = if names.is_empty() {
         format!("{label} has no params")

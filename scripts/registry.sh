@@ -110,4 +110,4 @@ check_lock "scripts/registry.sh" "scripts/registry.sh"
 cargo build -p orbe -p orbe-registry --bin publish --locked
 target=$(cargo metadata --format-version 1 --no-deps |
   sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
-"$target/debug/publish" "${stored_args[@]}" --version "$version" "$work/tree" "$out"
+"$target/debug/publish" "${stored_args[@]}" --version "$version" --source . "$work/tree" "$out"

@@ -106,14 +106,15 @@ fn the_hello_app_plays_and_its_console_starts_as_the_boards() {
         let Data::Snapshot(snapshot) = run(&mut live, project.path(), "snapshot") else {
             panic!("snapshot gave no snapshot");
         };
-        serial = snapshot.serial;
+        serial = snapshot
+            .serial
+            .first()
+            .map_or(String::new(), |port| port.text.clone());
         if serial.lines().count() > 1 {
             break;
         }
     }
-    // hello_world logs to both UART0 (115200 baud) and USB Serial/JTAG; UART0's first byte ('I')
-    // finishes its stop bit before the USB host finishes reading the first Full-Speed packet.
+    // hello_world logs to both UART0 and USB Serial/JTAG, and each keeps its own text.
     let got = serial.lines().next().unwrap_or_default();
-    let got = got.strip_prefix('I').unwrap_or(got);
     assert_eq!(masked(got), first, "the console so far: {serial:?}");
 }

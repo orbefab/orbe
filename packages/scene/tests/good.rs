@@ -23,7 +23,10 @@ fn every_good_fixture_reads_with_its_values() {
             .and_then(|n| n.parse().ok())
             .unwrap_or_else(|| panic!("{name}: the first line is `<n> engine parts`"));
         let project = common::overlaid(&case);
-        let netlist = match orbe_scene::read(&Files::disk(), &project.path().join("scene.jsonc")) {
+        let netlist = match orbe_scene::read(
+            &Files::disk().with_test_kinds(),
+            &project.path().join("scene.jsonc"),
+        ) {
             Ok(netlist) => netlist,
             Err(found) => {
                 failures.push(format!("{name}: {found:#?}"));

@@ -1,0 +1,13 @@
+// The Nano is one hole off at the right turn, so 15 of its 30 legs miss. That is one mistake.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "nano": { "on": { "D13": "bb.a1" }, "rotate": [0, 0, 0] },
+  },
+  "wires": [["bb.a10", "bb.a30"]],
+}

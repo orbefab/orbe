@@ -1,3 +1,4 @@
+//! No part file may name an engine kind that only orbe's own tests use.
 //! A part file may name a screen kind only when the part reader lists it, or in a build with
 //! the preview gate open. `ili9341` and `gc9a01` stay in the engine for its own tests.
 
@@ -27,6 +28,34 @@ fn panel(kind: &str) -> String {
   "readings": {{ "screen": {{ "of": "screen" }} }}
 }}"#
     )
+}
+
+#[test]
+fn a_part_that_names_a_replay_is_refused() {
+    for kind in ["spi_replay", "pulses_replay"] {
+        for model in [
+            format!(r#"{{ "kind": "{kind}" }}"#),
+            format!(r#"{{ "host": {{ "kind": "{kind}" }} }}"#),
+        ] {
+            let text = panel("x").replace(r#"{ "kind": "x" }"#, &model);
+            let found = findings("panel", &text);
+            let refused: Vec<_> = found
+                .iter()
+                .filter(|d| d.code == Code::EngineModel)
+                .map(|d| (d.message.clone(), d.hint.as_str()))
+                .collect();
+            assert_eq!(
+                refused,
+                [(
+                    format!(
+                        "the engine model `{kind}` is for orbe's own tests, and a part file cannot name it"
+                    ),
+                    "give the part the engine model of what it is"
+                )],
+                "{found:#?}"
+            );
+        }
+    }
 }
 
 /// The screen kinds the engine draws that no launched part may name.
