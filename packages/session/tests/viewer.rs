@@ -508,7 +508,7 @@ fn assert_play_then_step(reply: &Reply) {
         let found = if level == "high" {
             at.next()
         } else {
-            at.last()
+            at.next_back()
         };
         found.unwrap_or_else(|| panic!("D2 {level} missing: {edges:?}"))
     };
