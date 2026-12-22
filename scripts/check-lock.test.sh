@@ -8,10 +8,12 @@
 # CPUs and a light job on all of them, or each build job runs unpinned and says so where
 # taskset is missing or the machine has too few CPUs; a script that frees its slot gets its
 # CPUs back; a nested call skips what it holds, and a quiet call inside a build job exits 2.
-# Three parts run beside those, each with lock files of its own, and alone as
-# `scripts/check-lock.test.sh turns`, `log_lines` or `browsers`. The first proves whose turn a
-# free slot is when two worktrees wait. The second proves the job log, for jobs that end, fail and
-# are killed. The third proves that one browser suite runs at a time, beside builds and light jobs.
+# Five parts run beside those, each with lock files of its own, and alone as
+# `scripts/check-lock.test.sh turns`, `log_lines`, `browsers`, `signals` or `leftovers`. The first
+# proves whose turn a free slot is when two worktrees wait. The second proves the job log, for jobs
+# that end, fail and are killed. The third proves that one browser suite runs at a time, beside
+# builds and light jobs. The fourth proves that queue.sh takes a signal and ends as its command
+# would. The fifth proves that what a killed job leaves holds nobody up once its pid is reused.
 # Each job is a short wait on a file in place of real work. The test takes its own lock files,
 # so it never waits behind a real job.
 set -euo pipefail
@@ -170,8 +172,19 @@ wait_for_line() {
   fail "no log line matches '$1': $(cat "$log" 2>&1)"
 }
 
+# later_line DIR REGEX: jobs of DIR run until one logs a line of a killed job that matches.
+later_line() {
+  local _
+  for _ in $(seq 20); do
+    "$1/scripts/queue.sh" --light true
+    grep -Eqs -- "$2" "$log" && return 0
+    sleep 0.1
+  done
+  fail "no job logged a line that matches '$2': $(cat "$log" 2>&1)"
+}
+
 log_lines() {
-  local a=$work/a pid code n
+  local a=$work/a pid code n got
   worktree "$a"
   # A build job that runs unpinned says so, which the other tests read.
   exec 3>&2 2>"$work/err.log_lines"
@@ -190,13 +203,12 @@ log_lines() {
   wait "$pid" || code=$?
   [[ $code -eq 143 ]] || fail "a job ended by SIGTERM exited $code, not 143"
   wait_for_line $'\tlight\t'"$a"$'\t[0-9]+\t[0-9]+\t143\tqueue.sh --light .*/job t1$'
-  # A killed job writes nothing. The next job logs it.
+  # A killed job writes nothing. A later job logs it.
   repo=$a start k1
   pid=$!
   started k1
   { kill -KILL "$pid" && wait "$pid"; } 2>/dev/null || true
-  "$a/scripts/queue.sh" --light true
-  wait_for_line $'\tbuild\t'"$a"$'\t[0-9]+\t-\tkilled\tqueue.sh .*/job k1$'
+  later_line "$a" $'\tbuild\t'"$a"$'\t[0-9]+\t-\tkilled\tqueue.sh .*/job k1$'
   # A script that sources the lock logs its exit code and runs its cleanup. One that SIGTERM ends
   # while a command runs reads `killed`.
   cat >"$work/script" <<'EOS'
@@ -225,6 +237,22 @@ EOS
   { kill -TERM "$pid" && wait "$pid"; } 2>/dev/null || true
   [[ -e $work/cleaned.s2 ]] || fail "a script that SIGTERM ended did not clean up"
   wait_for_line $'\tkilled\tscript s2$'
+  # One that ends well and leaves a server reads 0.
+  bash "$work/script" "$a" s3 bash -c 'sleep 2 4>&- 7>&- 9>&- & exit 0'
+  wait_for_line $'\t0\tscript s3$'
+  # shellcheck disable=SC2016 # the script expands its own variables
+  bash -c 'cd "$1"; source scripts/check-lock.sh; check_lock s4 "script s4" light
+    sleep 2 4>&- 7>&- 9>&- & exit 0' _ "$a"
+  wait_for_line $'\t0\tscript s4$'
+  # A script may use any descriptor below 10 that the lock does not, and its job still counts as alive.
+  # shellcheck disable=SC2016 # the script expands its own variables
+  bash -c 'cd "$1"; source scripts/check-lock.sh; check_lock s5 "script s5" light
+    exec 3>/dev/null 5>/dev/null 8>/dev/null
+    env -u ORBE_CHECK_LOCK_HELD "$1/scripts/queue.sh" --light true' _ "$a" 2>/dev/null || true
+  wait_for_line $'\t0\tscript s5$'
+  if grep -q $'\tkilled\tscript s5$' "$log"; then
+    fail "a running script was logged as killed"
+  fi
   [[ $(grep -c $'\tscript s1$' "$log") == 1 ]] || fail "a script that took two slots has more than one line"
   # Jobs that end together each add a whole line.
   for n in $(seq 12); do
@@ -244,16 +272,30 @@ EOS
   XDG_CACHE_HOME=/dev/null "$a/scripts/queue.sh" --light true 2>"$work/err.nolog" ||
     fail "a job failed without its log"
   [[ ! -s $work/err.nolog ]] || fail "a job without its log said: $(cat "$work/err.nolog")"
+  # Without a home there is no log, and none goes to the root folder.
+  got=$(cd "$a" && env -u HOME -u XDG_CACHE_HOME bash -xc 'source scripts/check-lock.sh
+    check_lock home "home" light' 2>&1) || fail "a job without a home failed: $got"
+  [[ $got != *" /.cache"* ]] || fail "a job without a home logs to /.cache"
 }
 
 browsers() {
-  local a=$work/a b=$work/b code
+  local a=$work/a b=$work/b code pid
   worktree "$a"
   worktree "$b"
   # One suite runs, at a lower priority. Builds and light jobs run beside it.
   repo=$a start s1 --browser
   started s1
   [[ $(cat "$work/nice.s1") == 10 ]] || fail "a browser suite ran at nice $(cat "$work/nice.s1"), not 10"
+  # A leading `--` lets a command's name start with a dash.
+  mkdir "$work/bin"
+  printf '#!/bin/sh\nexit 6\n' >"$work/bin/-dash"
+  chmod +x "$work/bin/-dash"
+  code=0
+  PATH=$work/bin:$PATH ORBE_CHECK_BROWSER_HELD=1 "$a/scripts/queue.sh" --browser -- -dash || code=$?
+  [[ $code -eq 6 ]] || fail "--browser -- -dash exited $code, not 6"
+  code=0
+  "$b/scripts/queue.sh" --light "$b/scripts/queue.sh" --browser bash -c 'exit 5' 2>"$work/err.light" &
+  pid=$!
   repo=$a start b1
   repo=$b start b2
   repo=$b start l1 --light
@@ -272,6 +314,9 @@ browsers() {
   repo=$b start q1 --quiet
   waiting q1 "quiet: no new job starts now"
   stop s1
+  # One inside a light job took its turn too, and its exit code came through.
+  wait "$pid" || code=$?
+  [[ $code -eq 5 ]] || fail "a browser suite inside a light job exited $code, not 5: $(cat "$work/err.light")"
   started q1
   waiting s2
   stop q1
@@ -307,15 +352,174 @@ EOS
   said inside "inside a queue.sh --browser job"
 }
 
-# With a part's name, this run is that part. Without one, it starts both beside the rest.
+# ended_by CODE COMMAND...: runs COMMAND in a process group of its own, as a terminal would, and
+# prints how it ended, `signal N` or `exit N`. With SIGNAL set, it sends that once $READY exists,
+# to the group, or to the one process with ALONE set.
+ended_by() {
+  python3 - "$@" <<'EOS'
+import os, signal, subprocess, sys, time
+
+# A shell starts a background job with SIGINT ignored, and this test runs as one.
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+job = subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL, start_new_session=True)
+name = os.environ.get("SIGNAL")
+if name:
+    until = time.time() + 10
+    while not os.path.exists(os.environ["READY"]) and time.time() < until:
+        time.sleep(0.02)
+    time.sleep(0.2)
+    send = os.kill if os.environ.get("ALONE") else os.killpg
+    send(job.pid, signal.Signals["SIG" + name])
+try:
+    code = job.wait(8)
+except subprocess.TimeoutExpired:
+    os.killpg(job.pid, signal.SIGKILL)
+    sys.exit(print("hung"))
+print(f"signal {-code}" if code < 0 else f"exit {code}")
+EOS
+}
+
+signals() {
+  local a=$work/a q got name alone n
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "scripts/check-lock.test.sh: python3 is not installed, so the signals part did not run" >&2
+    return 0
+  fi
+  worktree "$a"
+  q=$a/scripts/queue.sh
+  # expect WANT COMMAND...: the command ends as WANT, on its own and through queue.sh.
+  expect() {
+    got=$(ended_by "${@:2}")
+    [[ $got == "$1" ]] || fail "'${*:2}' ended by $got, not $1"
+    [[ -z ${READY:-} ]] || rm -f "$READY"
+    got=$(ended_by "$q" --light "${@:2}")
+    [[ $got == "$1" ]] || fail "queue.sh with '${*:2}' ended by $got, not $1"
+  }
+  # A code over 128 stays a code, and a signal stays a signal.
+  # shellcheck disable=SC2016 # the command expands its own pid
+  {
+    expect "exit 130" bash -c 'exit 130'
+    expect "exit 255" bash -c 'exit 255'
+    expect "signal 2" bash -c 'kill -INT $$'
+    expect "signal 9" bash -c 'kill -KILL $$'
+  }
+  # Ctrl-C ends a loop around it, and one signal reaches the command once, whether the group got it
+  # or queue.sh alone. The command notes each it gets, and ends with 7 a moment after the first.
+  cat >"$work/count" <<'EOS'
+#!/usr/bin/env python3
+import os, signal, sys, time
+
+got = []
+for name in ("INT", "TERM", "HUP", "USR1"):
+    signal.signal(signal.Signals["SIG" + name], lambda number, _: got.append(number))
+open(os.environ["READY"], "w").close()
+until = time.time() + 6
+while not got and time.time() < until:
+    time.sleep(0.01)
+time.sleep(0.4)
+sys.exit(7 if len(got) == 1 else 40 + len(got))
+EOS
+  export SIGNAL READY ALONE
+  for name in INT TERM HUP USR1; do
+    for alone in "" 1; do
+      SIGNAL=$name READY=$work/ready.$name$alone ALONE=$alone \
+        expect "exit 7" python3 "$work/count" &
+      pids+=($!)
+      parts+=($!)
+    done
+  done
+  # shellcheck disable=SC2016 # the loop expands its own variables
+  for n in "" 1; do
+    SIGNAL=INT READY=$work/ready.loop$n ALONE="" \
+      ended_by bash -c 'for i in 1 2; do
+        "$0" --light bash -c '\'': >"$READY"; echo x >>"$READY.runs"; exec sleep 3'\''
+      done' "$q" >"$work/loop$n" &
+    pids+=($!)
+    parts+=($!)
+  done
+  for n in "${parts[@]}"; do
+    wait "$n"
+  done
+  parts=()
+  for n in "" 1; do
+    [[ $(cat "$work/loop$n") == "signal 2" && $(wc -l <"$work/ready.loop$n.runs") == 1 ]] ||
+      fail "Ctrl-C in a loop around queue.sh: $(cat "$work/loop$n"), $(wc -l <"$work/ready.loop$n.runs") runs"
+  done
+  wait_for_line $'\t130\tqueue.sh --light bash -c :'
+  # A SIGINT to a job that still waits for a slot ends it, and its command never runs.
+  repo=$a start h1
+  repo=$a start h2
+  started h1
+  started h2
+  got=$(SIGNAL=INT READY=$work/start.h2 ALONE=1 ended_by "$q" touch "$work/ran" 2>/dev/null)
+  [[ $got == "signal 2" && ! -e $work/ran ]] || fail "a waiting job that got SIGINT ended by $got"
+  stop h1
+  stop h2
+  # A script that sources the lock reads `killed`, though its command is gone by then too.
+  cat >"$work/script" <<'EOS'
+cd "$1" && source scripts/check-lock.sh
+check_lock script "script $2" light
+touch "$READY"
+sleep 3
+EOS
+  for name in INT TERM; do
+    SIGNAL=$name READY=$work/ready.script ALONE="" ended_by bash "$work/script" "$a" "$name" >"$work/ended" 2>/dev/null
+    rm -f "$work/ready.script"
+    [[ $(cat "$work/ended") == signal* ]] || fail "a script that SIG$name ended: $(cat "$work/ended")"
+    wait_for_line $'\tkilled\tscript '"$name"'$'
+  done
+  if grep -q $'\t255\tqueue.sh --light bash -c :' "$log"; then
+    fail "a job that Ctrl-C ended was logged as 255"
+  fi
+}
+
+leftovers() {
+  local a=$work/a b=$work/b p=${lock%.lock} other stuck
+  worktree "$a" "s/^_check_lock_turn_s=.*/_check_lock_turn_s=2/"
+  worktree "$b" "s/^_check_lock_turn_s=.*/_check_lock_turn_s=2/"
+  sleep 60 &
+  other=$!
+  mkdir -p "$p.jobs" "$p.waiting"
+  # A build job and a waiting one were killed long ago, and a process that is not a job has the pid.
+  printf 'build slot 2\t1\told job\t%s\tbuild\t0\n' "$b" >"$p.jobs/$other"
+  repo=$a start a1
+  started a1
+  printf 'waiting\t1\told wait\t%s\tbuild\t-\n' "$b" >"$p.waiting/$other"
+  timeout 20 "$a/scripts/queue.sh" true 2>"$work/err.a2" || fail "a killed job's files kept a build out"
+  if grep -q "letting a job" "$work/err.a2"; then
+    fail "a build let a killed job go first: $(cat "$work/err.a2")"
+  fi
+  [[ ! -e $p.jobs/$other && ! -e $p.waiting/$other ]] || fail "a killed job's files stayed"
+  wait_for_line $'\tbuild\t'"$b"$'\t0\t-\tkilled\told job$'
+  wait_for_line $'\tbuild\t'"$b"$'\t-\t-\tkilled\told wait$'
+  # A script from before the worktree field left the same, and a stopped job waits ahead.
+  repo=$a start a3
+  started a3
+  repo=$b start b1
+  stuck=$!
+  waiting b1 "build: waiting for a free build slot"
+  kill -STOP "$stuck"
+  printf 'build slot 2\t1\told script\n' >"$p.jobs/$other"
+  stop a3
+  repo=$a start a4
+  started a4
+  stop a4
+  # A waiting job that is killed leaves a line too.
+  { kill -KILL "$stuck" && wait "$stuck"; } 2>/dev/null || true
+  later_line "$a" $'\tbuild\t'"$b"$'\t-\t-\tkilled\tqueue.sh .*/job b1$'
+  { kill "$other" && wait "$other"; } 2>/dev/null || true
+  stop a1
+}
+
+# With a part's name, this run is that part. Without one, it starts all of them beside the rest.
+parts=()
 case ${1:-} in
-  turns | log_lines | browsers)
+  turns | log_lines | browsers | signals | leftovers)
     "$1"
     exit 0
     ;;
 esac
-parts=()
-for part in turns log_lines browsers; do
+for part in turns log_lines browsers signals leftovers; do
   scripts/check-lock.test.sh "$part" &
   parts+=($!)
   pids+=($!)

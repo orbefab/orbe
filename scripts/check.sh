@@ -63,14 +63,14 @@ usage() {
   exit 2
 }
 
-need_nextest() {
+has_nextest() {
   if command -v cargo-nextest >/dev/null 2>&1; then
     return 0
   fi
   local version
   version=$(awk -F '"' '/^nextest-version[[:space:]]*=/ { print $2; exit }' .config/nextest.toml)
   echo "scripts/check.sh: cargo-nextest is not installed. Install it (cargo install cargo-nextest --version ${version} --locked) and re-run." >&2
-  exit 1
+  return 1
 }
 
 rust_tests() {
@@ -131,9 +131,10 @@ lint_tracked() {
 }
 
 # Names every tool lint needs that is missing, and how to install it, then exits 1.
-# need_lint_tools <1 with the Rust steps, 0 without>
+# need_lint_tools <1 with the Rust steps, 0 without> [nextest]
 need_lint_tools() {
   local missing=0 got
+  [[ ${2:-} != nextest ]] || has_nextest || missing=1
   lacks() {
     echo "scripts/check.sh: $1" >&2
     missing=1
@@ -405,13 +406,12 @@ case "$cmd" in
   lint) need_lint_tools "$lint_rust" ;;
   fast | full)
     if [[ $cmd == full ]] || rust_changed; then
-      need_nextest
-      need_lint_tools 1
+      need_lint_tools 1 nextest
     else
       need_lint_tools 0
     fi
     ;;
-  rust | engine-circuits) need_nextest ;;
+  rust | engine-circuits) has_nextest || exit 1 ;;
   viewer | web) scripts/need-node-deps.sh scripts/check.sh ;;
 esac
 if [[ $cmd != viewer && $cmd != web ]]; then
