@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use orbe_render::aim::{Over, Scene, Shot, Shown, Side, Tag};
+use orbe_render::aim::{Over, Ruled, Scene, Shot, Shown, Side, Tag};
 use orbe_scene::{Facts, Files, Leg, Sits};
 use serde_json::{Value, json};
 
@@ -876,11 +876,15 @@ impl Told {
                 .collect(),
             unplaced: plan.unplaced.iter().cloned().collect(),
             unruled: [
-                (shown.rows_fit, "the row letters"),
-                (shown.columns_fit, "the column numbers but each fifth"),
+                (shown.rows != Ruled::Every).then_some("the row letters"),
+                match shown.columns {
+                    Ruled::Every => None,
+                    Ruled::Fifths => Some("the column numbers but each fifth"),
+                    Ruled::Nothing => Some("the column numbers"),
+                },
             ]
             .into_iter()
-            .filter_map(|(fit, what)| (!fit).then_some(what))
+            .flatten()
             .collect(),
             notes,
         }

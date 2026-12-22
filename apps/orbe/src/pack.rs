@@ -274,14 +274,16 @@ fn kind(bytes: &[u8]) -> Option<&'static str> {
 }
 
 impl Packer {
-    fn read(&self, address: &str) -> Result<Vec<u8>, String> {
+    /// The file at `address`, as the page or a style file in the folder `from` names it.
+    fn read(&self, address: &str, from: &Path) -> Result<Vec<u8>, String> {
         let path = local_path(address);
         let cannot = |e| {
             format!(
                 "cannot read `{path}`, which the page names: {e}. Draw it, or drop it from the page"
             )
         };
-        let file = self.folder.join(&path).canonicalize().map_err(cannot)?;
+        let file = self.folder.join(from).join(&path);
+        let file = file.canonicalize().map_err(cannot)?;
         if !file.starts_with(&self.folder) {
             return Err(format!(
                 "`{path}` is outside the page's folder. Copy it beside the page and name it there"
@@ -291,7 +293,7 @@ impl Packer {
     }
 
     /// `address` as a `data:` address that holds the file. One that needs no file stays.
-    fn inside(&mut self, address: &str) -> Result<String, String> {
+    fn inside(&mut self, address: &str, from: &Path) -> Result<String, String> {
         let address = address.trim();
         match scheme(address) {
             Some("data") => return Ok(address.to_string()),
@@ -305,7 +307,7 @@ impl Packer {
             }
             None => {}
         }
-        let bytes = self.read(address)?;
+        let bytes = self.read(address, from)?;
         let Some(kind) = kind(&bytes) else {
             return Err(format!(
                 "`{address}` is no picture orbe knows. It takes PNG, JPEG, GIF, WebP, AVIF and SVG"
@@ -317,8 +319,9 @@ impl Packer {
         Ok(format!("data:{kind};base64,{}", base64(&bytes)))
     }
 
-    /// `css` with each file a `url()` names inside it.
-    fn css(&mut self, css: &str) -> Result<String, String> {
+    /// `css` with each file a `url()` names inside it, read from the folder `from`, as a browser
+    /// reads it.
+    fn css(&mut self, css: &str, from: &Path) -> Result<String, String> {
         // Inside an <svg> a browser reads the tags in a <style>, and this one could reload.
         if find_word(css, "<meta").is_some() {
             return Err("the style holds a `<meta`, which is no style".into());
@@ -344,9 +347,9 @@ impl Packer {
                         .into(),
                 );
             }
-            let from = next + "url(".len();
-            out.push_str(&rest[..from]);
-            rest = &rest[from..];
+            let open = next + "url(".len();
+            out.push_str(&rest[..open]);
+            rest = &rest[open..];
             let inner = rest.trim_start();
             let (address, after) = match inner.chars().next() {
                 Some(quote @ ('"' | '\'')) => {
@@ -358,7 +361,7 @@ impl Packer {
                     (inner[..end].trim_end(), &inner[end..])
                 }
             };
-            let _ = write!(out, "\"{}\"", self.inside(address)?);
+            let _ = write!(out, "\"{}\"", self.inside(address, from)?);
             rest = after;
         }
         out.push_str(rest);
@@ -393,7 +396,7 @@ impl Packer {
             out.push_str(&self.tag(&name, written, &attributes)?);
             if name == "style" {
                 let close = find_word(rest, "</style").unwrap_or(rest.len());
-                out.push_str(&self.css(&rest[..close])?);
+                out.push_str(&self.css(&rest[..close], Path::new(""))?);
                 rest = &rest[close..];
             }
         }
@@ -414,6 +417,11 @@ impl Packer {
         };
         if name == "script" {
             return Err("the page has a `<script>`, and a packed page runs none. Drop it".into());
+        }
+        if let ("base", Some(href)) = (name, get("href")) {
+            return Err(format!(
+                "a <base> has `href=\"{href}\"`, which moves every link of the page, and a packed page takes none. Drop it, and write the full address in each link"
+            ));
         }
         if name == "link" {
             let rel = get("rel").unwrap_or("").to_ascii_lowercase();
@@ -443,14 +451,20 @@ impl Packer {
                 ));
             }
             let new = match (name, attribute.name.as_str()) {
-                (_, "style") if value.contains("url(") => self.css(value)?.replace('"', "'"),
+                (_, "style") => {
+                    let css = self.css(value, Path::new(""))?;
+                    if css == *value {
+                        continue;
+                    }
+                    css.replace('"', "'")
+                }
                 (_, "srcset") => {
                     return Err(format!(
                         "a <{name}> has `srcset`, which names several files. Name one picture in `src`"
                     ));
                 }
                 ("img" | "input", "src") | ("link" | "image" | "use", "href" | "xlink:href") => {
-                    self.inside(value)?
+                    self.inside(value, Path::new(""))?
                 }
                 (_, "src" | "poster") | ("object", "data") => {
                     if scheme(value) == Some("data") {
@@ -487,13 +501,16 @@ impl Packer {
         if !local_path(href).to_ascii_lowercase().ends_with(".css") {
             return Err(format!("the style `{href}` is no .css file"));
         }
-        let bytes = self.read(href)?;
+        let bytes = self.read(href, Path::new(""))?;
         let css = String::from_utf8(bytes).map_err(|_| format!("`{href}` is not UTF-8 text"))?;
         self.styles += 1;
         let media = media
             .map(|media| format!(" media=\"{media}\""))
             .unwrap_or_default();
-        Ok(format!("<style{media}>\n{}</style>", self.css(&css)?))
+        let path = local_path(href);
+        let folder = Path::new(&path).parent().unwrap_or(Path::new(""));
+        let css = self.css(&css, folder)?;
+        Ok(format!("<style{media}>\n{css}</style>"))
     }
 }
 
@@ -549,8 +566,50 @@ mod tests {
         assert!(out.contains("/* url(gone.png) */"), "{out}");
         assert_eq!(out.matches("</style>").count(), 1, "{out}");
         assert_eq!((packer.pictures, packer.styles), (1, 1));
-        let (out, _) = packed("<p style=\"background: url(a.png)\">x</p>").unwrap();
-        assert!(out.contains("url('data:image/png;base64,"), "{out}");
+    }
+
+    #[test]
+    fn a_style_attribute_is_read_as_a_style_file_is() {
+        for url in ["url(a.png)", "URL(a.png)", "Url( 'a.png' )"] {
+            let (out, packer) = packed(&format!("<p style=\"background: {url}\">x</p>")).unwrap();
+            assert!(out.contains("('data:image/png;base64,"), "{url}: {out}");
+            assert_eq!(packer.pictures, 1);
+        }
+        for (url, says) in [
+            ("URL(https://example.com/a.png)", "on a network"),
+            ("URL(../a.png)", "`../a.png`"),
+        ] {
+            let error = packed(&format!("<p style=\"background: {url}\">x</p>"));
+            let error = error.map(|(out, _)| out).unwrap_err();
+            assert!(error.contains(says), "{url}: {error}");
+        }
+        let plain = "<p style='font-family: \"A B\", serif'>x</p>";
+        assert_eq!(packed(plain).unwrap().0, plain);
+    }
+
+    /// As a browser reads it. The page's folder is still the limit.
+    #[test]
+    fn a_style_file_names_its_pictures_from_its_own_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("page");
+        fs::create_dir_all(folder.join("css/img")).unwrap();
+        for picture in ["page/top.png", "page/css/img/own.png", "out.png"] {
+            fs::write(dir.path().join(picture), PNG).unwrap();
+        }
+        let page = folder.join("page.html");
+        fs::write(&page, "<link rel=stylesheet href=\"css/style.css\">").unwrap();
+        let pack = |url: &str| {
+            let css = format!("p {{ background: url({url}) }}");
+            fs::write(folder.join("css/style.css"), css).unwrap();
+            pack_page(&page, &dir.path().join("one.html"))
+        };
+        for url in ["img/own.png", "../top.png"] {
+            pack(url).unwrap_or_else(|error| panic!("{url}: {error}"));
+        }
+        let error = pack("top.png").unwrap_err();
+        assert!(error.contains("cannot read `top.png`"), "{error}");
+        let error = pack("../../out.png").unwrap_err();
+        assert!(error.contains("outside the page's folder"), "{error}");
     }
 
     #[test]
@@ -650,6 +709,10 @@ mod tests {
                 "<meta",
             ),
             (
+                "<BASE target=_blank href=\"https://example.com/docs/\">",
+                "a <base> has `href=\"https://example.com/docs/\"`",
+            ),
+            (
                 "<img src=\"a.png\" onerror=\"fetch('https://example.com')\">",
                 "`onerror`",
             ),
@@ -658,6 +721,7 @@ mod tests {
             assert!(error.contains(says), "{page}: {error}");
         }
         assert!(packed("<meta charset=utf-8><meta name=viewport content=x>").is_ok());
+        assert!(packed("<base target=_blank>").is_ok());
     }
 
     /// The policy comes first of all, since a browser holds only what follows it to it.

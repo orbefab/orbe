@@ -522,6 +522,23 @@ fn a_contact_is_told_of_apart_from_the_wires() {
     assert_eq!(built.root("r1.b"), built.root("bat.neg"));
     assert_ne!(built.root("r1.a"), built.root("r1.b"));
 
+    let sheet = orbe(dir.path(), &["sheet", "--only", "wiring"]).stdout;
+    let (touching, wires) = sheet.split_once("| From | To |").expect(&sheet);
+    assert!(wires.contains("| `bat.pos` | `bb1.e30` |"), "{sheet}");
+    assert!(!wires.contains("`r1.a` | `bb1.a30`"), "{sheet}");
+    assert!(touching.contains("- `r1.a` touches `bb1.a30`"), "{sheet}");
+    let sheet = orbe(dir.path(), &["sheet", "--only", "wiring", "--json"]).stdout;
+    let sheet: Value = serde_json::from_str(&sheet).unwrap();
+    let from = |key: &str| -> Vec<Value> {
+        let list = sheet["data"]["wiring"][key].as_array();
+        list.into_iter()
+            .flatten()
+            .map(|w| w["from"].clone())
+            .collect()
+    };
+    assert_eq!(from("wires"), ["bat.pos", "bat.neg"]);
+    assert_eq!(from("touching"), ["r1.a", "r1.b"]);
+
     let run = orbe(dir.path(), &["draw", "--out", "a.png", "--number", "w1"]);
     assert_eq!(run.code, 2, "{}{}", run.stdout, run.stderr);
     assert!(
@@ -675,6 +692,30 @@ fn a_part_on_loose_wires_says_what_marks_its_pins_or_that_orbe_does_not_know() {
     assert!(!text.contains("orbe does not say"), "{text}");
 }
 
+/// One longest leg of four says nothing of the other three.
+#[test]
+fn a_part_with_one_pin_marked_says_that_the_others_are_not() {
+    for part in ["led-5mm-rgb-cc", "led-5mm-rgb-ca"] {
+        let dir = folder(&format!(
+            r#"{{
+              "format": 4,
+              "parts": {{ "bat": {{ "type": "battery-9v" }}, "rgb": {{ "type": "{part}" }} }},
+              "ground": "bat.neg",
+              "wires": [["bat.neg", "rgb.COM"]],
+            }}"#
+        ));
+        let run = orbe(dir.path(), &["facts"]);
+        let says = "rgb: in no board; COM is the longest leg; orbe does not say what marks its other pins on the real part\n";
+        assert!(run.stdout.contains(says), "{}{}", run.stdout, run.stderr);
+        // Each of a battery's two wires has its mark.
+        assert!(
+            run.stdout.contains("neg is the black wire\n"),
+            "{}",
+            run.stdout
+        );
+    }
+}
+
 /// `orbe test` keeps its record in a project, so running it again elsewhere brings none.
 #[test]
 fn a_folder_with_no_project_says_that_a_test_keeps_no_record_there() {
@@ -690,16 +731,22 @@ fn a_folder_with_no_project_says_that_a_test_keeps_no_record_there() {
 
 #[test]
 fn letters_that_do_not_fit_beside_a_picture_are_told_of() {
-    let said = |width: &str| {
+    let said = |block: &str, width: &str| {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("a.png");
         let args = ["draw", "--out", out.to_str().unwrap(), "--width", width];
-        printed("nano-button-led", &args)
+        printed(block, &args)
     };
-    let narrow = said("250");
+    let narrow = said("nano-button-led", "250");
     assert!(
         narrow.contains("Left off the edges, with no room at this width: the row letters, and the column numbers but each fifth."),
         "{narrow}"
     );
-    assert!(!said("900").contains("Left off the edges"));
+    assert!(!said("nano-button-led", "900").contains("Left off the edges"));
+    // 63 columns leave no room for each fifth either.
+    for (width, left) in [("200", "."), ("320", " but each fifth.")] {
+        let text = said("nano-lcd1602", width);
+        let says = format!("at this width: the row letters, and the column numbers{left}\n");
+        assert!(text.contains(&says), "{width}: {text}");
+    }
 }

@@ -59,9 +59,29 @@ pub struct Shown {
     pub placed: Vec<Placed>,
     /// Each full wire another thing in the picture lies over.
     pub hidden: Vec<Hidden>,
-    /// Whether every column's number and every row's letter had room on the picture's edges.
-    pub columns_fit: bool,
-    pub rows_fit: bool,
+    /// Which columns' numbers and which rows' letters had room on the picture's edges.
+    pub columns: Ruled,
+    pub rows: Ruled,
+}
+
+/// Which names of a ruler had room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ruled {
+    Every,
+    /// The number 1 and each fifth.
+    Fifths,
+    Nothing,
+}
+
+impl Ruled {
+    fn shows(self, name: &str) -> bool {
+        let fifth = |n: u32| n == 1 || n.is_multiple_of(5);
+        match self {
+            Ruled::Every => true,
+            Ruled::Fifths => name.parse().is_ok_and(fifth),
+            Ruled::Nothing => false,
+        }
+    }
 }
 
 /// Where a label is.
@@ -166,11 +186,11 @@ impl Scene {
             w: width as i64,
             h: height as i64,
         };
-        let [mut columns_fit, mut rows_fit] = [true, true];
+        let [mut columns, mut rows] = [Ruled::Every; 2];
         let mut area = [2, 2, width as i64 - 2, height as i64 - 2];
         if ruled {
             area = [RULER + 2, 2, width as i64 - 2, height as i64 - RULER - 2];
-            [columns_fit, rows_fit] = ink.rulers(&cam, shot);
+            [columns, rows] = ink.rulers(&cam, shot);
         }
         let (mut placed, no_room) = ink.tags(&cam, &shot.tags, area);
         let nearest = raster::nearest(&drawn.meshes, &cam, width, height);
@@ -190,8 +210,8 @@ impl Scene {
             height,
             no_room,
             placed,
-            columns_fit,
-            rows_fit,
+            columns,
+            rows,
             hidden: hidden(&drawn, shot, &names, &cam, &nearest, (width, height)),
         }
     }
@@ -528,8 +548,8 @@ impl Ink {
 
     /// A board's column numbers and row letters along two edges, each in line with its holes,
     /// so a hole can be counted in a close crop. The columns run along the bottom, or down the
-    /// left on a board a quarter turned. Gives whether each column and each row had room.
-    fn rulers(&mut self, cam: &Camera, shot: &Shot) -> [bool; 2] {
+    /// left on a board a quarter turned. Gives which columns and which rows had room.
+    fn rulers(&mut self, cam: &Camera, shot: &Shot) -> [Ruled; 2] {
         let (w, h) = (self.w, self.h);
         self.fill([0, 0, RULER, h], PAGE);
         self.fill([0, h - RULER, w, h], PAGE);
@@ -552,35 +572,37 @@ impl Ink {
         } else {
             (rows, columns)
         };
-        // Every name where they fit, else each fifth number.
-        let pitch = |list: &[(String, P)], of: fn(P) -> i64| {
-            (list.windows(2))
-                .map(|two| (of(two[1].1) - of(two[0].1)).abs())
-                .filter(|&d| d > 0)
-                .min()
-                .unwrap_or(99)
+        // Every name where each stays clear of the next, else each fifth number where those do.
+        // `long` is what a name takes along its edge. The two halves of a cut rail share a place.
+        let fit = |list: &[(String, P)], of: fn(P) -> i64, long: fn(&str) -> i64| {
+            let clear = |ruled: &Ruled| {
+                let shown: Vec<_> = list.iter().filter(|(name, _)| ruled.shows(name)).collect();
+                (list.is_empty() || !shown.is_empty())
+                    && shown.windows(2).all(|two| {
+                        let apart = (of(two[1].1) - of(two[0].1)).abs();
+                        apart == 0 || apart * 2 >= long(&two[0].0) + long(&two[1].0) + 8
+                    })
+            };
+            let most = [Ruled::Every, Ruled::Fifths].into_iter().find(clear);
+            most.unwrap_or(Ruled::Nothing)
         };
-        let shows = |name: &str, fits: bool| {
-            fits || (name.parse::<u32>()).is_ok_and(|n| n == 1 || n.is_multiple_of(5))
-        };
-        let along_fits = pitch(&along, |p| p.0) >= 21;
+        let wide = |name: &str| letters(name).len() as i64 * SMALL.3;
+        let along_fit = fit(&along, |p| p.0, wide);
         for (name, (x, _)) in &along {
-            if *x > RULER + 6 && *x < w - 8 && shows(name, along_fits) {
-                let wide = letters(name).len() as i64 * SMALL.3;
-                self.text(x - wide / 2, h - 21, name, SMALL);
+            if *x > RULER + 6 && *x < w - 8 && along_fit.shows(name) {
+                self.text(x - wide(name) / 2, h - 21, name, SMALL);
             }
         }
-        let down_fits = pitch(&down, |p| p.1) >= 14;
+        let down_fit = fit(&down, |p| p.1, |_| 10);
         for (name, (_, y)) in &down {
-            if *y > 6 && *y < h - RULER - 4 && shows(name, down_fits) {
-                let wide = letters(name).len() as i64 * SMALL.3;
-                self.text(((RULER - wide) / 2).max(1), y - 9, name, SMALL);
+            if *y > 6 && *y < h - RULER - 4 && down_fit.shows(name) {
+                self.text(((RULER - wide(name)) / 2).max(1), y - 9, name, SMALL);
             }
         }
         if is_level {
-            [along_fits, down_fits]
+            [along_fit, down_fit]
         } else {
-            [down_fits, along_fits]
+            [down_fit, along_fit]
         }
     }
 

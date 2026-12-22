@@ -296,7 +296,10 @@ fn use_text(out: &mut String, part: &Use) {
     }));
     words.extend((part.marks.iter()).map(|mark| format!("{} is the {}", mark.pin, mark.mark)));
     if part.pins_unmarked {
-        words.push("orbe does not say what marks its pins on the real part".into());
+        let which = if part.marks.is_empty() { "" } else { "other " };
+        words.push(format!(
+            "orbe does not say what marks its {which}pins on the real part"
+        ));
     }
     if let Some(why) = &part.not_simulated {
         words.push(format!("not simulated: {}", why.trim_end_matches('.')));

@@ -12,7 +12,7 @@ use crate::circuit::{Instance, Netlist, PartData, Placement, Seat};
 use crate::diagnostic::Diagnostic;
 use crate::files::Files;
 use crate::listed::WrittenValue;
-use crate::sheet::{Place, Sheet, sheet_with, text};
+use crate::sheet::{Place, Sheet, SheetWire, sheet_with, text};
 use crate::summary::si_amount;
 use crate::syntax::Node;
 
@@ -239,7 +239,8 @@ pub struct Use {
     /// order of its leads.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub marks: Vec<PinMark>,
-    /// It is in no board, its pins differ, and nothing orbe holds says what marks them.
+    /// It is in no board, its pins differ, and nothing orbe holds says what marks them, or what
+    /// marks two or more that `marks` leaves out.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pins_unmarked: bool,
     /// Why the scene leaves it out of the simulation.
@@ -783,8 +784,7 @@ impl<'a> Reader<'a> {
             .find(|placed| placed.r#ref == *name)
             .map(|placed| &placed.at);
         let own = format!("{name}.");
-        let touches = (self.netlist.view.wires.iter().zip(&self.sheet.wires))
-            .filter(|(wire, _)| wire.kind != "jumper")
+        let touches = (self.sheet.split_wires().1.iter())
             .any(|(_, wire)| wire.from.starts_with(&own) || wire.to.starts_with(&own));
         let sits = match place {
             Some(Place::On { .. }) => Sits::Board,
@@ -805,10 +805,15 @@ impl<'a> Reader<'a> {
             .get(name)
             .map_or(0, |p| p.pins.len());
         let leads = self.data(instance).map(|data| &data.leads);
+        // The last pin with no mark is known by the marks of the others.
+        let unmarked = match marks.len() {
+            0 => unmarked && pins > 1,
+            marked => pins >= marked + 2,
+        };
         let lead = |pin: &str| leads.and_then(|leads| leads.get(pin)?.first().copied());
         Use {
             r#ref: name.clone(),
-            pins_unmarked: unmarked && pins > 1 && matches!(sits, Sits::Loose | Sits::Touches),
+            pins_unmarked: unmarked && matches!(sits, Sits::Loose | Sits::Touches),
             sits,
             faces: self.faces(instance),
             marks: if legs.is_empty() {
@@ -1048,24 +1053,33 @@ impl<'a> Reader<'a> {
     /// The scene's jumpers, which a hand runs, and its other wires, which stand for pins that
     /// touch or copper that joins them.
     fn wires(&self) -> (Vec<FactWire>, Vec<Touch>) {
-        let (mut wires, mut touching) = (Vec::new(), Vec::new());
-        for (index, (wire, view)) in
-            (self.sheet.wires.iter().zip(&self.netlist.view.wires)).enumerate()
-        {
+        let touch = |(index, wire): (usize, &SheetWire)| {
             let side = |at: &String, pins: &Vec<String>| WireSide {
                 at: at.clone(),
                 say: self.say(at),
                 pins: pins.clone(),
                 takes: self.takes(at),
             };
-            let id = format!("w{}", index + 1);
-            let from = side(&wire.from, &wire.from_pins);
-            let to = side(&wire.to, &wire.to_pins);
-            let net = wire.net.clone();
-            let carries = (net.as_deref().map(|net| self.carries(net))).unwrap_or_default();
-            if view.kind == "jumper" {
-                let hex = (wire.color.clone()).unwrap_or_else(|| jumper_colour(wires.len()).into());
-                wires.push(FactWire {
+            Touch {
+                id: format!("w{}", index + 1),
+                from: side(&wire.from, &wire.from_pins),
+                to: side(&wire.to, &wire.to_pins),
+                net: wire.net.clone(),
+                carries: (wire.net.as_deref().map(|net| self.carries(net))).unwrap_or_default(),
+            }
+        };
+        let (jumpers, touching) = self.sheet.split_wires();
+        let wires = (jumpers.into_iter().enumerate())
+            .map(|(nth, at)| {
+                let hex = (at.1.color.clone()).unwrap_or_else(|| jumper_colour(nth).into());
+                let Touch {
+                    id,
+                    from,
+                    to,
+                    net,
+                    carries,
+                } = touch(at);
+                FactWire {
                     id,
                     colour: colour_word(&hex),
                     hex,
@@ -1073,18 +1087,10 @@ impl<'a> Reader<'a> {
                     to,
                     net,
                     carries,
-                });
-            } else {
-                touching.push(Touch {
-                    id,
-                    from,
-                    to,
-                    net,
-                    carries,
-                });
-            }
-        }
-        (wires, touching)
+                }
+            })
+            .collect();
+        (wires, touching.into_iter().map(touch).collect())
     }
 
     /// The end a jumper needs at `end`: a pin into a hole or a board's socket, a socket over a

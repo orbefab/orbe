@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use orbe_scene::{Code, Diagnostic, Files, Place, Sheet, WrittenValue};
+use orbe_scene::{Code, Diagnostic, Files, Place, Sheet, SheetWire, WrittenValue};
 use serde_json::{Value, json};
 
 /// A section of the sheet, in the order the whole sheet prints them.
@@ -410,13 +410,21 @@ fn wiring_text(text: &mut String, sheet: &Sheet) {
         let _ = writeln!(text, "| `{}` | {} |", placed.r#ref, place_text(&placed.at));
     }
     text.push('\n');
-    if sheet.wires.is_empty() {
+    let (wires, touching) = sheet.split_wires();
+    if !touching.is_empty() {
+        let _ = writeln!(text, "Touching with no wire to run:\n");
+        for (_, touch) in touching {
+            let _ = writeln!(text, "- `{}` touches `{}`", touch.from, touch.to);
+        }
+        text.push('\n');
+    }
+    if wires.is_empty() {
         let _ = writeln!(text, "The scene runs no wires.");
         return;
     }
     let _ = writeln!(text, "| From | To | Colour | Net | Pins at each end |");
     let _ = writeln!(text, "| --- | --- | --- | --- | --- |");
-    for wire in &sheet.wires {
+    for (_, wire) in wires {
         let _ = writeln!(
             text,
             "| `{}` | `{}` | {} | {} | {} to {} |",
@@ -753,7 +761,16 @@ fn section_json(
 ) -> Value {
     match section {
         Section::Parts => json!(sheet.parts),
-        Section::Wiring => json!({ "placed": sheet.placed, "wires": sheet.wires }),
+        Section::Wiring => {
+            let (wires, touching) = sheet.split_wires();
+            let list = |wires: Vec<_>| -> Value {
+                wires
+                    .into_iter()
+                    .map(|(_, wire): (usize, &SheetWire)| json!(wire))
+                    .collect()
+            };
+            json!({ "placed": sheet.placed, "wires": list(wires), "touching": list(touching) })
+        }
         Section::Power => json!({ "ground": sheet.ground, "supplies": sheet.supplies }),
         Section::Bench => json!({
             "warnings": warnings.iter().map(crate::diagnostic_json).collect::<Vec<_>>(),
