@@ -168,7 +168,7 @@
     {
       "what": "reversed supply",
       "pins": ["VS", "GND"],
-      "why": "A real TMP36 has no rated reverse supply and can be damaged by one, and the simulated sensor just outputs 0 V and does not warn.",
+      "why": "A real TMP36 has no rated reverse supply and can be damaged by one, and the simulated sensor warns, outputs 0 V and reads right again once the supply is.",
     },
     {
       "what": "self-heating and thermal response time",
