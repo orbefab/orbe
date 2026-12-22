@@ -217,6 +217,19 @@ fn a_pin_taken_from_the_flash_ends_the_run_by_name() {
 }
 
 #[test]
+fn a_stack_overflow_prints_the_tasks_name_and_restarts_the_chip() {
+    on_both_roms(|rom| {
+        let seen = mishap(&mishaps(rom), b's', 900);
+        assert_eq!(seen.fault(), None);
+        let text = seen.text(0);
+        let panic = "Debug exception reason: Stack canary watchpoint triggered (deep)";
+        assert!(text.contains(panic), "{text}");
+        assert_eq!(seen.causes(), ["0xc (SW_CPU_RESET)"]);
+        assert_eq!(seen.app(), ["ready 4 ffffffff"], "a panic's restart");
+    });
+}
+
+#[test]
 fn a_run_is_the_same_each_time_and_however_it_is_split() {
     std::thread::scope(|scope| {
         scope.spawn(|| split("echo", &PADS, &words(Tick(200 * MS)), 230));

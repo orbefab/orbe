@@ -36,6 +36,9 @@ const USER_VECTOR: u32 = 0x340;
 const DOUBLE_VECTOR: u32 = 0x3c0;
 
 const DEBUGCAUSE_ICOUNT: u32 = 1 << 0;
+/// A data breakpoint, whose number goes from bit 8 on.
+const DEBUGCAUSE_DBREAK: u32 = 1 << 2;
+const DEBUGCAUSE_DBNUM_SHIFT: u32 = 8;
 const DEBUGCAUSE_BREAK: u32 = 1 << 3;
 const DEBUGCAUSE_BREAK_N: u32 = 1 << 4;
 
@@ -63,7 +66,8 @@ pub enum Stop {
     Spin,
     /// The bus asked the core to return before its next step.
     Yield,
-    /// A load or a store hit a data breakpoint. The core stopped before the access, at `pc`.
+    /// A load or a store hit a data breakpoint, on a chip whose core takes no exception for one.
+    /// The core stopped before the access, at `pc`.
     Watchpoint { pc: u32, addr: u32 },
     /// The step that just ran entered `WAITI` or took the interrupt that ended one, and its
     /// owner asked for this stop with [`Core::stop_at_waits`]. The core stands after that step.
@@ -475,17 +479,24 @@ impl<C: Config> Core<C> {
         self.watching = self.watches.iter().any(|watch| watch.load || watch.store);
     }
 
-    /// Stops before the access when a watch's window holds one of its bytes.
+    /// Stops before the access, or raises the debug exception in its place, when a watch's window
+    /// holds one of its bytes. The exception names the first watch that does.
     fn watch_hit(&self, addr: u32, width: Width, store: bool) -> Result<(), Trap> {
         let bytes = width.bytes();
-        let hit = self.watches.iter().any(|watch| {
+        let hit = self.watches.iter().position(|watch| {
             let armed = if store { watch.store } else { watch.load };
             armed && (0..bytes).any(|i| (addr.wrapping_add(i) ^ watch.addr) & watch.keep == 0)
         });
-        if hit {
-            Err(Trap::Stop(Stop::Watchpoint { pc: self.pc, addr }))
-        } else {
-            Ok(())
+        match hit {
+            None => Ok(()),
+            Some(_) if !C::data_breaks_except() => {
+                Err(Trap::Stop(Stop::Watchpoint { pc: self.pc, addr }))
+            }
+            Some(watch) if self.debug_allowed() => {
+                let number = (watch as u32) << DEBUGCAUSE_DBNUM_SHIFT;
+                Err(Trap::Debug(DEBUGCAUSE_DBREAK | number))
+            }
+            Some(_) => Ok(()),
         }
     }
 

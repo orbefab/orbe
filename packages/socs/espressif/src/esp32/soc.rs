@@ -46,8 +46,6 @@ pub enum Why {
     Unmapped(u32),
     /// Its next instruction needs behavior the core does not model.
     Core(Unimplemented),
-    /// It hit a data breakpoint at this address.
-    Watchpoint(u32),
 }
 
 impl From<Refused> for Why {
@@ -80,7 +78,6 @@ impl std::fmt::Display for Why {
                 write!(f, "flash read at {address:#010x}, where no page is mapped")
             }
             Why::Core(missing) => missing.fmt(f),
-            Why::Watchpoint(address) => write!(f, "a data breakpoint hit at {address:#010x}"),
         }
     }
 }

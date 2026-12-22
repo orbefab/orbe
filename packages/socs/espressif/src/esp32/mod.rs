@@ -182,7 +182,6 @@ impl Esp32 {
             if let Some(Early::Stopped(core, stop)) = early {
                 let why = match stop {
                     Stop::Unimplemented(missing) => Why::Core(missing),
-                    Stop::Watchpoint { addr, .. } => Why::Watchpoint(addr),
                     _ => self.soc.fault.take().expect("a stop has a reason"),
                 };
                 let pc = self.cores.pc(core);

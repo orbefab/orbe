@@ -328,6 +328,41 @@ fn a_load_watch_stops_before_the_load() {
     assert_eq!(load.bus.ram.read(base, Width::Word), 0);
 }
 
+/// On the classic core a hit takes the debug exception, level 6, in place of the access.
+/// `DEBUGCAUSE` holds `DBREAK` with the watch's number. At level 6 the access runs.
+#[test]
+fn a_data_breakpoint_takes_the_debug_exception_on_the_classic_core() {
+    let base = RAM + 32;
+    let run = |watch: usize, level: u32, hex: &str| {
+        let mut bus = Flat::new(hex);
+        let mut core = core_at::<Esp32>(CODE);
+        core.set_special(Sr::Ps, 1 << 18 | level);
+        core.set_special(Sr::Vecbase, RAM);
+        core.set_a(2, 0x11);
+        core.set_a(3, base);
+        let watches = [(Sr::Dbreaka0, Sr::Dbreakc0), (Sr::Dbreaka1, Sr::Dbreakc1)];
+        core.set_special(watches[watch].0, base);
+        core.set_special(watches[watch].1, 0xc000_0020);
+        core.run_until(&mut bus, Cycle(1));
+        (core, bus.ram.read(base + 31, Width::Byte))
+    };
+    for (watch, hex, cause) in [
+        (0, "22431f", 0x004),
+        (1, "22431f", 0x104),
+        (1, "322300", 0x104),
+    ] {
+        let (core, stored) = run(watch, 5, hex);
+        assert_eq!(core.pc(), RAM + 0x280, "the level 6 vector");
+        assert_eq!(core.special(Sr::DebugCause), cause);
+        assert_eq!(core.special(Sr::Epc6), CODE);
+        assert_eq!(core.special(Sr::Eps6), 1 << 18 | 5);
+        assert_eq!(core.special(Sr::Ps) & 0x1f, 0x16);
+        assert_eq!((core.a(3), stored), (base, 0), "the access did not run");
+    }
+    let (core, stored) = run(1, 6, "22431f");
+    assert_eq!((core.pc(), stored), (CODE + 3, 0x11));
+}
+
 struct Watched {
     stop: Stop,
     bus: Flat,
