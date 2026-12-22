@@ -120,7 +120,7 @@ An LED's `brightness` is its average current over the last 20 ms, or since t = 0
 | Code | What it means, and what to do |
 | --- | --- |
 | `scene.led_no_resistor` | An LED joins two driven nets with no series resistor. Put one in series. |
-| `scene.no_model` | A wired part has no engine model and no `"joins_only": true`. Use one with a model, or tell the user. |
+| `scene.no_model` | A part has no engine model and no `"joins_only": true`. Use one with a model, or tell the user. |
 | `scene.unconnected` | Nothing is wired to a part, or a small part has an open net. Wire it, or leave it if meant. |
 | `net.floating` | A net has no DC path to ground. Fix it when a part reads that net. |
 | `scene.unplaced` | A part has no `layout`, or `at` puts a leg in a hole it does not join. Seat it with `on`. |
