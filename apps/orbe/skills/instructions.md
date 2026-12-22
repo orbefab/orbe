@@ -39,7 +39,7 @@ $ orbe draw --out wires.png --show w1-w4 --fade parts --number w1-w4 --number-fr
 ...
 ```
 
-With `--number`, the wires in a picture and in the table beside it carry the same numbers, and `--number-from` carries on from the last picture. `--view angle` shows which way a part faces, which a picture from above does not. `--crop` frames a few parts close. The command names a wire that another thing hides and a label it left out. Look at each picture before you use it.
+With no `--show` the picture holds the whole scene, so `orbe draw --out done.png --view angle --no-labels` shows the finished build. With `--number`, the wires in a picture and in the table beside it carry the same numbers, and `--number-from` carries on from the last picture. `--view angle` shows which way a part faces, which a picture from above does not. `--crop` frames a few parts close. The command names a wire that another thing hides and a label it left out. Look at each picture before you use it.
 
 ## The page
 
@@ -49,7 +49,7 @@ What helps a person build it right the first time:
 
 - Build in parts, with a test after each. Power and the board first, then one thing that lights or prints, then the rest.
 - At each test, say what to expect. Give the voltage at a hole a meter can reach. `orbe open`, `orbe step 100ms` and `orbe get @bb.a12` read one.
-- Say when USB and a battery go in and when they come out. No wire moves with power on. Before the first power, a meter that beeps between a + rail and its - rail means a short.
+- Say when USB and a battery go in and when they come out. No wire moves with power on. Before the first power, a meter that beeps steadily between a + rail and its - rail has found a short.
 - Give each hole in words beside the picture, with the part or the wire's two ends in the same line.
 - Never write orbe's own names, such as `r1`, `w3` or `nano.D13`, for a beginner. Say "the 220 ohm resistor", "wire 3" and "pin D13".
 - Give the board to pick and the way to load the program, as `Program` in the facts has them, with what to try when the upload fails.
