@@ -56,7 +56,7 @@ mod mcpwm;
 mod pcnt;
 mod psram;
 mod rmt;
-mod rng;
+pub(crate) mod rng;
 mod rom;
 mod rsa;
 mod sar;

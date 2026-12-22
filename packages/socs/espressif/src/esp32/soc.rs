@@ -13,6 +13,7 @@ use orbe_xtensa::{Bus, Cause, Cycle, Exit, Unimplemented, Width};
 use super::analog::{self, Analog};
 use super::blocks::{self, Refused};
 use super::dport::{self, Dport};
+use super::efuse::{self, Efuse, Revision};
 use super::flash::{self, Flash};
 use super::kept::{self, Kept};
 use super::matrix::{Levels, Matrix};
@@ -24,6 +25,7 @@ use super::sha::{self, Sha};
 use super::timers::{self, Group};
 use super::uart::{self, Clocks, Uart};
 use crate::s3::clock::{CpuClock, Source, XTAL};
+use crate::s3::rng::{RNG_EN, Rng};
 use crate::s3::{CoreId, FlashRefusal, PadDrive, Tick};
 
 /// Why a run ended.
@@ -98,6 +100,8 @@ pub(crate) struct Soc {
     sha: Sha,
     pub(crate) rtc: Rtc,
     kept: Kept,
+    efuse: Efuse,
+    rng: Rng,
     analog: Analog,
     timers: [Group; 2],
     pins: Pins,
@@ -141,7 +145,7 @@ pub(crate) struct Step {
 
 impl Soc {
     /// The chip's parts at power-on, with a net on each pad of `nets`.
-    pub(crate) fn new(rom: Rom, flash: Flash, nets: &[u8]) -> Soc {
+    pub(crate) fn new(rom: Rom, flash: Flash, revision: Revision, nets: &[u8]) -> Soc {
         let pins = Pins::new();
         Soc {
             memory: Memory::new(rom),
@@ -151,6 +155,8 @@ impl Soc {
             sha: Sha::default(),
             rtc: Rtc::new(Tick(0)),
             kept: Kept::new(),
+            efuse: Efuse::new(revision),
+            rng: Rng::new(RESET_CLOCK.apb()),
             analog: Analog::default(),
             timers: [0, 1].map(|index| Group::new(index, Tick(0), RESET_CLOCK.apb())),
             shown: *pins.drives(),
@@ -180,6 +186,8 @@ impl Soc {
         self.flash.reset();
         self.sha = Sha::default();
         self.analog = Analog::default();
+        self.rng.reclock(now, RESET_CLOCK.apb());
+        self.efuse = Efuse::new(self.efuse.revision());
         self.timers = [0, 1].map(|index| Group::new(index, now, RESET_CLOCK.apb()));
         let rtc = cause == ResetCause::RtcWatchdogRtc;
         self.pins.reset(rtc);
@@ -258,6 +266,7 @@ impl Soc {
             for group in &mut self.timers {
                 group.reclock(now, source.apb());
             }
+            self.rng.reclock(now, source.apb());
         }
         self.clock.switch(since, source);
         self.clock_since = since;
@@ -517,6 +526,15 @@ impl Soc {
             flash::SPI0 => self.flash.read_spi0(offset),
             rtc::BASE if offset < 0x400 => self.rtc.read(now, offset),
             analog::BASE => self.analog.read(offset),
+            efuse::BASE => self.efuse.read(now, offset),
+            _ if addr == efuse::SYSCON_DATE => Some(self.efuse.syscon_date()),
+            _ if addr == WDEV_RND => {
+                let clocks = self.kept.read(kept::WIFI_CLK_EN).expect("a kept register");
+                if clocks & RNG_EN == 0 {
+                    return Err(Refused::Setting("the random number generator", OFF));
+                }
+                Some(self.rng.read(now))
+            }
             block if timers::BASES.contains(&block) => {
                 let group = self.group(block)?;
                 self.timers[group].read(now, offset)
@@ -580,6 +598,7 @@ impl Soc {
                 .map(|ran| ran.map_err(Why::Flash)),
             rtc::BASE if offset < 0x400 => self.write_rtc(now, offset, value),
             analog::BASE => told(self.analog.write(offset, value)),
+            efuse::BASE => told(self.efuse.write(now, offset, value)),
             block if timers::BASES.contains(&block) => {
                 let group = self.group(block)?;
                 told(self.timers[group].write(now, offset, value))
@@ -703,6 +722,10 @@ const CLOCKS: [u32; 7] = [
     kept::XTAL_TICK_CONF,
     kept::PLL_TICK_CONF,
 ];
+
+/// `WDEV_RND_REG`, the random number generator's word. IDF v5.5.5,
+/// `components/soc/esp32/include/soc/wdev_reg.h`.
+const WDEV_RND: u32 = 0x3ff7_5144;
 
 /// The UARTs' clocks at every reset, with `SYSCON_XTAL_TICK_CONF_REG`'s reset value.
 const RESET_CLOCKS: Clocks = Clocks {

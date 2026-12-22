@@ -12,6 +12,7 @@ mod analog;
 mod blocks;
 mod cores;
 mod dport;
+mod efuse;
 mod flash;
 mod kept;
 mod matrix;
@@ -34,6 +35,7 @@ use flash::Flash;
 use soc::Soc;
 
 pub use blocks::Refused;
+pub use efuse::Revision;
 pub use rtc::ResetCause;
 pub use soc::{PadChange, Why};
 
@@ -42,7 +44,8 @@ pub use crate::s3::{CoreId, FlashRefusal, PadDrive, TICK_HZ, Tick};
 /// What a chip starts from.
 #[derive(Clone, Debug)]
 pub struct Boot<'a> {
-    /// Espressif's ROM ELF for the chip's revision.
+    pub revision: Revision,
+    /// Espressif's ROM ELF for that revision.
     pub rom: &'a [u8],
     /// The whole flash: 1, 2, 4, 8 or 16 MB, with the bootloader at `0x1000`.
     pub flash: Arc<[u8]>,
@@ -94,6 +97,7 @@ impl Esp32 {
         Ok(Esp32::from_soc(Soc::new(
             rom::Rom::from_elf(boot.rom)?,
             flash,
+            boot.revision,
             boot.nets,
         )))
     }

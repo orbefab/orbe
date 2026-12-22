@@ -2,11 +2,13 @@
 
 use std::path::PathBuf;
 
+use orbe_espressif::esp32::Revision;
 use sha2::{Digest, Sha256};
 
 /// One of Espressif's ROM ELFs, as `packages/engine/scripts/blobs.sh` files it.
 pub struct Rom {
     pub name: &'static str,
+    pub revision: Revision,
     sha256: &'static str,
 }
 
@@ -14,10 +16,12 @@ pub struct Rom {
 pub const ROMS: [Rom; 2] = [
     Rom {
         name: "the revision 0 ROM",
+        revision: Revision::V1,
         sha256: "bef39889393de40d7ae8dcf1cfe0bba32435a96a0b6ec35839724a9fddd6049f",
     },
     Rom {
         name: "the revision 3 ROM",
+        revision: Revision::V3,
         sha256: "920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31",
     },
 ];
