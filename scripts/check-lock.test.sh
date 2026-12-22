@@ -8,6 +8,9 @@
 # CPUs and a light job on all of them, or each build job runs unpinned and says so where
 # taskset is missing or the machine has too few CPUs; a script that frees its slot gets its
 # CPUs back; a nested call skips what it holds, and a quiet call inside a build job exits 2.
+# Two parts run beside those, each with lock files of its own, and alone as
+# `scripts/check-lock.test.sh turns` or `log_lines`. One proves whose turn a free slot
+# is when two worktrees wait. The other proves the job log, for jobs that end, fail and are killed.
 # Each job is a short wait on a file in place of real work. The test takes its own lock files,
 # so it never waits behind a real job.
 set -euo pipefail
@@ -33,9 +36,15 @@ fail() {
   exit 1
 }
 
-mkdir -p "$repo/scripts"
-sed "s|/tmp/orbe-check-|$work/check-|g" scripts/check-lock.sh >"$repo/scripts/check-lock.sh"
-cp scripts/queue.sh scripts/site-port.sh "$repo/scripts/"
+# worktree DIR [SED]: a folder with the scripts, on this part's own lock files.
+worktree() {
+  mkdir -p "$1/scripts"
+  sed -e "s|/tmp/orbe-check-|$work/check-|g" -e "${2:-}" scripts/check-lock.sh >"$1/scripts/check-lock.sh"
+  cp scripts/queue.sh scripts/site-port.sh "$1/scripts/"
+}
+worktree "$repo"
+export XDG_CACHE_HOME=$work/cache
+log=$XDG_CACHE_HOME/orbe/queue.log
 lock=$work/check-${UID:-$(id -u)}.lock
 
 # A job notes its start and its environment, waits until told to stop, and notes its end.
@@ -99,6 +108,152 @@ wait_for() {
   done
   return 1
 }
+
+turns() {
+  local a=$work/a b=$work/b stuck
+  worktree "$a" "s/^_check_lock_turn_s=.*/_check_lock_turn_s=2/"
+  worktree "$b" "s/^_check_lock_turn_s=.*/_check_lock_turn_s=2/"
+  # With nobody waiting, one worktree takes both slots.
+  repo=$a start a1
+  started a1
+  repo=$a start a2
+  started a2
+  # a3 asked first, but its worktree holds a slot and b's holds none.
+  repo=$a start a3
+  waiting a3 "build: waiting for a free build slot"
+  repo=$b start b1
+  waiting b1 " a: queue.sh"
+  stop a2
+  started b1
+  waiting a3
+  # Nobody else waits now, so a3 is its worktree's second.
+  stop b1
+  started a3
+  # Within one worktree, the job that asked first goes first.
+  repo=$b start b2
+  waiting b2 "build: waiting for a free build slot"
+  repo=$b start b3
+  waiting b3 "build: waiting for a free build slot"
+  stop a1
+  started b2
+  waiting b3
+  stop a3
+  started b3
+  # A stopped job that is first in turn holds nobody up for ever, and runs once it can.
+  repo=$a start a4
+  stuck=$!
+  waiting a4 "build: waiting for a free build slot"
+  kill -STOP "$stuck"
+  repo=$b start b4
+  waiting b4 "build: waiting for a free build slot"
+  stop b2
+  started b4
+  said b4 "build: letting a job of another worktree"
+  kill -CONT "$stuck"
+  stop b3
+  started a4
+  stop a4
+  stop b4
+  # The line of a job says how long it waited and which worktree it was of.
+  wait_for_line $'\tbuild\t'"$a"$'\t[1-9][0-9]*\t[0-9]+\t0\tqueue.sh .*/job a3$'
+}
+
+# wait_for_line REGEX: a line of the log matches within a few seconds.
+wait_for_line() {
+  local _
+  for _ in $(seq 50); do
+    grep -Eqs -- "$1" "$log" && return 0
+    sleep 0.1
+  done
+  fail "no log line matches '$1': $(cat "$log" 2>&1)"
+}
+
+log_lines() {
+  local a=$work/a pid code n
+  worktree "$a"
+  # The exit code is the command's, and it reads the caller's input.
+  code=0
+  # shellcheck disable=SC2016 # the command expands its own variable
+  "$a/scripts/queue.sh" bash -c 'read -r line; [[ $line == input ]] && exit 3' <<<input || code=$?
+  [[ $code -eq 3 ]] || fail "a command that exits 3 made queue.sh exit $code"
+  wait_for_line $'^[0-9]{4}-[0-9-]+T[0-9:]+[+-][0-9]{4}\tbuild\t'"$a"$'\t[0-9]+\t[0-9]+\t3\tqueue.sh bash -c '
+  # A SIGTERM to queue.sh alone ends the command, and the code says so.
+  repo=$a start t1 --light
+  pid=$!
+  started t1
+  kill -TERM "$pid"
+  code=0
+  wait "$pid" || code=$?
+  [[ $code -eq 143 ]] || fail "a job ended by SIGTERM exited $code, not 143"
+  wait_for_line $'\tlight\t'"$a"$'\t[0-9]+\t[0-9]+\t143\tqueue.sh --light .*/job t1$'
+  # A killed job writes nothing. The next job logs it.
+  repo=$a start k1
+  pid=$!
+  started k1
+  { kill -KILL "$pid" && wait "$pid"; } 2>/dev/null || true
+  "$a/scripts/queue.sh" --light true
+  wait_for_line $'\tbuild\t'"$a"$'\t[0-9]+\t-\tkilled\tqueue.sh .*/job k1$'
+  # A script that sources the lock logs its exit code and runs its cleanup. One that SIGTERM ends
+  # while a command runs reads `killed`.
+  cat >"$work/script" <<'EOS'
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$1"
+source scripts/check-lock.sh
+check_lock script "script $2" build
+check_lock_on_exit touch "$W/cleaned.$2"
+check_lock_release_slot
+[[ -z ${ORBE_VIEWER_PORT:-} ]]
+check_lock script "script $2" build
+[[ -n ${ORBE_VIEWER_PORT:-} ]]
+check_lock_release_slot
+touch "$W/start.$2"
+"${@:3}"
+EOS
+  code=0
+  bash "$work/script" "$a" s1 bash -c 'exit 4' || code=$?
+  [[ $code -eq 4 && -e $work/cleaned.s1 ]] || fail "a script that failed exited $code: $(ls "$work")"
+  wait_for_line $'\tbuild\t'"$a"$'\t[0-9]+\t[0-9]+\t4\tscript s1$'
+  bash "$work/script" "$a" s2 sleep 3 &
+  pid=$!
+  started s2
+  sleep 0.3
+  { kill -TERM "$pid" && wait "$pid"; } 2>/dev/null || true
+  [[ -e $work/cleaned.s2 ]] || fail "a script that SIGTERM ended did not clean up"
+  wait_for_line $'\tkilled\tscript s2$'
+  [[ $(grep -c $'\tscript s1$' "$log") == 1 ]] || fail "a script that took two slots has more than one line"
+  # Jobs that end together each add a whole line.
+  for n in $(seq 12); do
+    "$a/scripts/queue.sh" --light true "together $n" &
+    pids+=($!)
+  done
+  for n in $(seq 12); do
+    wait_for_line "true together $n\$"
+  done
+  [[ $(awk -F '\t' 'NF != 7' "$log" | wc -l) == 0 ]] || fail "a log line has not 7 fields: $(cat "$log")"
+  # The file keeps its last lines, and a log that cannot be written stops nothing.
+  sed -i -e 's/^_check_lock_log_bytes=.*/_check_lock_log_bytes=500/' \
+    -e 's/^_check_lock_log_lines=.*/_check_lock_log_lines=5/' "$a/scripts/check-lock.sh"
+  "$a/scripts/queue.sh" --light true last
+  [[ $(wc -l <"$log") == 6 && $(tail -n 1 "$log") == *"true last" ]] || fail "the log was not shortened: $(cat "$log")"
+  XDG_CACHE_HOME=/dev/null "$a/scripts/queue.sh" --light true 2>"$work/err.nolog" ||
+    fail "a job failed without its log"
+  [[ ! -s $work/err.nolog ]] || fail "a job without its log said: $(cat "$work/err.nolog")"
+}
+
+# With a part's name, this run is that part. Without one, it starts both beside the rest.
+case ${1:-} in
+  turns | log_lines)
+    "$1"
+    exit 0
+    ;;
+esac
+parts=()
+for part in turns log_lines; do
+  scripts/check-lock.test.sh "$part" &
+  parts+=($!)
+  pids+=($!)
+done
 
 # Two build jobs run together, and a third waits for a slot and names the two it waits for.
 start b1
@@ -269,5 +424,9 @@ PATH=$bin "$repo/scripts/queue.sh" true 2>"$work/err.no-taskset" ||
 said no-taskset "build slot 1 runs unpinned, since taskset is not installed"
 [[ $(grep -c "runs unpinned" "$work/err.no-taskset") == 1 ]] ||
   fail "a build job without taskset said more than once that it runs unpinned"
+
+for pid in "${parts[@]}"; do
+  wait "$pid"
+done
 
 echo "scripts/check-lock.test.sh: ok"

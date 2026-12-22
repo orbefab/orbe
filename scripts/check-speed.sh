@@ -45,7 +45,7 @@ case $# in
   0)
     scratch=.scratch/speed
     rm -rf "$scratch"
-    trap 'rm -rf "$scratch"' EXIT
+    check_lock_on_exit rm -rf "$scratch"
     # The build is a build job; the timing below waits for the machine to itself.
     (
       check_lock "scripts/check-speed.sh" "scripts/check-speed.sh build" build

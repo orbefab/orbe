@@ -109,7 +109,7 @@ if [[ -n $hex ]]; then
 fi
 
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+check_lock_on_exit rm -rf "$tmp"
 
 run_one() {
   local side=$1

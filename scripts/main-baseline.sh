@@ -123,7 +123,7 @@ start=$SECONDS
 src=$base/src
 tmp=$base/.tmp-$sha-$$
 rm -rf "$base"/.tmp-*
-trap 'rm -rf "$tmp"' EXIT
+check_lock_on_exit rm -rf "$tmp"
 mkdir -p "$tmp/orbe-test"
 
 echo "main-baseline: building ${sha:0:12} in $src" >&2

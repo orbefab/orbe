@@ -176,7 +176,7 @@ scratch=$(mktemp -d "${TMPDIR:-/tmp}/run-hashes.XXXXXX")
 lines=$(mktemp)
 times=$(mktemp)
 block_samples=$(mktemp)
-trap 'rm -rf "$scratch" "$lines" "$times" "$block_samples"' EXIT
+check_lock_on_exit rm -rf "$scratch" "$lines" "$times" "$block_samples"
 
 # Timing includes this script's own build in the 1-minute load, so wait that out.
 # A machine that stays busy does not get a number.

@@ -24,9 +24,17 @@
 #
 # The command runs in the caller's directory, so relative paths in its arguments keep
 # working, and its exit code is the script's. A waiting run prints the jobs it waits for,
-# with their class, worktree, command and age. A check script run inside it skips the
-# classes it already holds; a check script that times speed exits 2 inside a default or
-# light call, so run such a script on its own or with --quiet. Like the check scripts, it
+# with their class, worktree, command and age. When it ends, it adds a line to the job log,
+# ~/.cache/orbe/queue.log, with how long it waited and ran. scripts/check-lock.sh says how to
+# read it. A SIGTERM or SIGHUP goes on to the command.
+#
+# While you edit, run only the tests of the change, by name. Before a push, run the tests of the
+# crates you changed once. CI runs the whole suite and every browser suite.
+#
+# A check script takes the lock itself, so run it without this one. Inside this one it skips the
+# classes already held, and a browser suite then keeps the build slot while it drives the
+# browser. A check script that times speed exits 2 inside a default or light call, so run such a
+# script on its own or with --quiet. Like the check scripts, it
 # skips locking in CI or where flock is not installed. A build job runs unpinned where
 # taskset is not installed or the machine has fewer CPUs than the slots need.
 set -euo pipefail
@@ -75,4 +83,43 @@ if [[ $class == light && -z ${ORBE_VIEWER_PORT:-} ]] && command -v node >/dev/nu
 fi
 cd "$caller"
 
-exec -- "$@"
+# A nested call that took nothing, or a run without the lock, has nothing to log.
+if [[ -z ${_check_lock_class:-} ]]; then
+  exec -- "$@"
+fi
+
+# The command runs as a child, so its exit code can be logged. A signal to this script alone
+# still ends it: SIGTERM and SIGHUP are passed on, SIGINT too unless a terminal already sent it
+# to both, and SIGKILL reaches it through setpriv where that is installed.
+child=""
+signalled=""
+# shellcheck disable=SC2329 # the traps call it
+pass_on() {
+  signalled=$1
+  if [[ -n $child && ($1 != INT || ! -t 0) ]]; then
+    kill -s "$1" "$child" 2>/dev/null || true
+  fi
+}
+trap 'pass_on TERM' TERM
+trap 'pass_on HUP' HUP
+trap 'pass_on INT' INT
+run=(exec --)
+if setpriv --pdeathsig KILL true 2>/dev/null; then
+  run=(exec setpriv --pdeathsig KILL --)
+fi
+# Without this, a background child would read /dev/null and ignore SIGINT.
+(
+  trap - TERM HUP INT QUIT
+  "${run[@]}" "$@"
+) <&0 &
+child=$!
+if [[ -n $signalled ]]; then
+  pass_on "$signalled"
+fi
+while :; do
+  signalled=""
+  code=0
+  wait "$child" || code=$?
+  [[ -n $signalled ]] || break
+done
+exit "$code"

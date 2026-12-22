@@ -49,4 +49,4 @@ if [[ -z $python ]]; then
   echo "scripts/diff-esp32s3.sh: needs Python with tarfile.data_filter: 3.12 or later, or a patch release at or after 3.8.17, 3.9.17, 3.10.12 or 3.11.4" >&2
   exit 1
 fi
-exec "$python" scripts/diff_esp32s3.py "${built[@]}" "$@"
+"$python" scripts/diff_esp32s3.py "${built[@]}" "$@"
