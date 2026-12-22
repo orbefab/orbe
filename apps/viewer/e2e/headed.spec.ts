@@ -435,6 +435,8 @@ test.describe("live session", () => {
   });
 
   test("an addressable LED's halo grows with its brightness a level at a time", async ({ browser }) => {
+    // It draws the ring in 30 colours, which takes about three minutes on two cores.
+    test.setTimeout(360_000);
     const name = (orbe("get", "@bb") as OrbeEnvelope & { session?: string }).session ?? "";
     expect(orbe("open", "blocks/nano-neopixel-ring/scene.jsonc", "--session", name).ok).toBe(true);
     // Paused, the page draws one frame of the session's again and again, in the colour the test
