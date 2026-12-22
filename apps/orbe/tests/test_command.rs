@@ -123,17 +123,17 @@ fn a_reversed_adapter_on_nano_vin_warns_unless_a_series_diode_holds_it() {
             "",
             r#"["jack.center", "nano.GND"], ["jack.sleeve", "nano.VIN"]"#,
         ),
-        "open\nstep 20ms\nsnapshot\nget @nano.VIN\nexpect @nano.VIN < 0V\nexpect warning rating.voltage @nano.VIN\n",
+        "open\nstep 20ms\nsnapshot\nget @nano.VIN\nexpect @nano.VIN < 0V\nexpect warning rating.supply_reversed @nano.VIN\n",
     );
     assert_eq!(bare.code, 0, "{}{}", bare.stdout, bare.stderr);
     assert!(bare.stdout.contains("nano.VIN -9"), "{}", bare.stdout);
     assert!(
-        bare.stdout.contains("warning[rating.voltage]"),
+        bare.stdout.contains("warning[rating.supply_reversed]"),
         "{}",
         bare.stdout
     );
     assert!(
-        bare.stdout.contains("] nano.VIN reaches"),
+        bare.stdout.contains("] nano.VIN supply is reversed"),
         "{}",
         bare.stdout
     );
@@ -410,7 +410,7 @@ fn a_tantalum_on_nano_vin_stays_quiet_near_zero_and_warns_when_reversed() {
             r#", "jack": { "type": "barrel-jack-dc21", "voltage": 3 }"#,
             r#"["jack.center", "nano.GND"], ["jack.sleeve", "nano.VIN"], ["c1.pos", "nano.VIN"], ["c1.neg", "nano.GND"]"#,
         ),
-        "expect warning rating.voltage @c1.pos\nexpect warning rating.voltage @nano.VIN\n",
+        "expect warning rating.voltage @c1.pos\nexpect warning rating.supply_reversed @nano.VIN\n",
     );
     assert_eq!(reversed.code, 0, "{}{}", reversed.stdout, reversed.stderr);
     let vin = labeled(&reversed.stdout, "nano.VIN");

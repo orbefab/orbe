@@ -2606,6 +2606,7 @@ fn no_time(diagnostic: &mut Diagnostic) {
         }
         Diagnostic::RatingVoltage(excursion) => &mut excursion.over_ps,
         Diagnostic::RatingSupplyLow(excursion) => &mut excursion.over_ps,
+        Diagnostic::RatingSupplyReversed(excursion) => &mut excursion.over_ps,
         Diagnostic::RegulatorCurrentLimit(excursion) => &mut excursion.over_ps,
         Diagnostic::MosfetBodyDiode(excursion) => &mut excursion.over_ps,
         _ => return,

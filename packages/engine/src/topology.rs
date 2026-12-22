@@ -6,6 +6,7 @@ use crate::diagnostic::Diagnostic;
 use crate::element;
 use crate::mna::{Layout, Node};
 use crate::name::Ref;
+use crate::ratings::power_pins;
 
 /// A `net.floating` warning for each net with no DC path to ground, found from the netlist
 /// alone, before any solve. A net the netlist's `open` lists is left out.
@@ -49,7 +50,7 @@ pub(crate) fn static_warnings(netlist: &Netlist) -> Vec<Diagnostic> {
 /// chip's list of inputs stops there. A fuse, at a fraction of an ohm, stays on the way.
 const INPUT_OHM: f64 = 10.0;
 
-/// A chip that runs firmware, whose supply pins no source reaches.
+/// A part whose supply pins no source reaches.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unsupplied {
     pub part: PartId,
@@ -81,6 +82,84 @@ pub struct Unsupplied {
 /// The supply pins are the ones a kind's model draws from, `VCC` and `AVCC` on the ATmega328P
 /// and `VCC`, which joins every power pin, on the ESP32-S3.
 pub fn unsupplied_chips(netlist: &Netlist) -> Vec<Unsupplied> {
+    unsupplied(netlist, |model| match model {
+        Model::Chip(chip) => vec![firmware_supply(chip).unwrap_or_default()],
+        _ => Vec::new(),
+    })
+}
+
+/// The output net of a regulator, which another supply may feed in its place.
+fn regulated(model: &Model) -> Option<NetId> {
+    match model {
+        Model::LinearRegulator(reg) => Some(reg.pins[1]),
+        _ => None,
+    }
+}
+
+/// Each supply pin no source reaches, of every part that has one, as [`unsupplied_chips`] looks
+/// for one. A regulator whose output another supply feeds needs none, as a board's own regulator
+/// while USB powers the board.
+pub fn unpowered_parts(netlist: &Netlist) -> Vec<Unsupplied> {
+    unsupplied(netlist, |model| {
+        let supplies = power_pins(model).map_or_else(Vec::new, |power| power.supplies);
+        supplies
+            .into_iter()
+            .map(|(name, net, _)| vec![(name, net)])
+            .collect()
+    })
+}
+
+/// A part whose ground pin reaches ground through no part but itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ungrounded {
+    pub part: PartId,
+    /// Its ground net.
+    pub net: NetId,
+}
+
+/// Each part with a supply whose ground pin has no DC path to ground but through its own pins.
+/// A chip's output sinks its current into its ground pin, so a chip with no ground wire still
+/// finds a way through the loads on its outputs, and no net of it reads as floating. A path
+/// through another chip's output counts once that chip is grounded, as a sensor's ground on a
+/// board's low GPIO is.
+pub fn ungrounded_parts(netlist: &Netlist) -> Vec<Ungrounded> {
+    let mut parent: Vec<usize> = (0..netlist.nets().len()).collect();
+    let join = |parent: &mut [usize], model: &Model| {
+        let pins = model.pins();
+        for &(left, right) in model.dc_paths() {
+            unite(parent, pins[left].index(), pins[right].index());
+        }
+    };
+    let mut left = Vec::new();
+    for (id, part) in netlist.parts() {
+        match power_pins(&part.model) {
+            Some(power) => left.push(Ungrounded {
+                part: id,
+                net: power.ground,
+            }),
+            None => join(&mut parent, &part.model),
+        }
+    }
+    loop {
+        let ground = find(&mut parent, NetId::GROUND.index());
+        let (grounded, rest): (Vec<_>, Vec<_>) = left
+            .into_iter()
+            .partition(|chip| find(&mut parent, chip.net.index()) == ground);
+        if grounded.is_empty() {
+            return rest;
+        }
+        for chip in grounded {
+            join(&mut parent, &netlist.part(chip.part).model);
+        }
+        left = rest;
+    }
+}
+
+/// Each group of supply pins `supplies` names that no source reaches, by part.
+fn unsupplied(
+    netlist: &Netlist,
+    supplies: impl Fn(&Model) -> Vec<Vec<(&'static str, NetId)>>,
+) -> Vec<Unsupplied> {
     let count = netlist.nets().len();
     // Each net's upstream neighbours, and whether the step crosses a resistance too large to
     // be a supply's input.
@@ -89,6 +168,13 @@ pub fn unsupplied_chips(netlist: &Netlist) -> Vec<Unsupplied> {
     let mut signal = vec![false; count];
     let mut chips = Vec::new();
     for (id, part) in netlist.parts() {
+        let groups = supplies(&part.model);
+        chips.extend(
+            groups
+                .into_iter()
+                .filter(|group| !group.is_empty())
+                .map(|group| (id, group)),
+        );
         let nets: Vec<usize> = part.model.pins().iter().map(|net| net.index()).collect();
         let mut one =
             |from: usize, to: usize, weak: bool| upstream[nets[from]].push((nets[to], weak));
@@ -137,7 +223,6 @@ pub fn unsupplied_chips(netlist: &Netlist) -> Vec<Unsupplied> {
                             signal[net] = true;
                         }
                     }
-                    chips.push((id, supply));
                 }
             }
             Model::Capacitor(_) | Model::AnalogTempSensor(_) => {}
@@ -175,7 +260,9 @@ pub fn unsupplied_chips(netlist: &Netlist) -> Vec<Unsupplied> {
         .into_iter()
         .filter_map(|(part, supply)| {
             let starts: Vec<usize> = supply.iter().map(|(_, net)| net.index()).collect();
-            if walk(&starts, false).iter().any(|&net| fed[net]) {
+            let output = regulated(&netlist.part(part).model).map(NetId::index);
+            let powered: Vec<usize> = starts.iter().copied().chain(output).collect();
+            if walk(&powered, false).iter().any(|&net| fed[net]) {
                 return None;
             }
             let feeds = walk(&starts, true)

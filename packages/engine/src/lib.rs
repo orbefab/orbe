@@ -66,7 +66,9 @@ pub use session::{
     NetworkRow, Planned, Probe, Refused, Rejected, Serial, SerialCursor, Session, Setting, Status,
     WorldApplied, WorldChange,
 };
-pub use topology::{Unsupplied, floating_nets, unsupplied_chips};
+pub use topology::{
+    Ungrounded, Unsupplied, floating_nets, ungrounded_parts, unpowered_parts, unsupplied_chips,
+};
 
 /// What a run's steps and solves cost, counted exactly. No number is written into the run
 /// folder, and counting changes no result.

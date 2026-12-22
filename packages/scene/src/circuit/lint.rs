@@ -1,7 +1,7 @@
 //! The lint rules: what a scene that checks is likely to have wrong or left unclear. Each rule
 //! reads the checked circuit and pushes warnings. None of them blocks.
 
-use orbe_engine::netlist::{Conduction, Model, Netlist};
+use orbe_engine::netlist::{Conduction, Model, NetId, Netlist};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1146,10 +1146,44 @@ fn moving_wire(s: &Scope, out: &mut Findings) {
 }
 
 /// A part with at most this many nets, such as a resistor, an LED or a transistor, uses each of
-/// them, so an open one is likely a mistake. A board leaves most of its pins open.
+/// them, so an open one is likely a mistake. A board leaves most of its pins open, so on one
+/// with more nets only its power pins count, [`open_power`].
 const FEW_NETS: usize = 3;
 
+/// The nets the scene's parts need a wire on to run, each by its part's name and its root pin.
+struct OpenPower {
+    /// Each supply net no source reaches, with what lies upstream of it. A board that runs
+    /// firmware has `scene.no_supply` for its own.
+    supply: BTreeSet<(String, usize)>,
+    /// Each chip's ground net that reaches ground only through the chip's own pins.
+    ground: BTreeSet<(String, usize)>,
+}
+
+fn open_power(s: &Scope) -> OpenPower {
+    let name = |part| s.engine.part(part).name.as_str();
+    let at = |flat: &str, net: NetId| {
+        let root = s.net_root(s.engine.net_name(net).as_str())?;
+        Some((s.top_named(flat).name.clone(), root))
+    };
+    let firmware: BTreeSet<&str> = orbe_engine::unsupplied_chips(s.engine)
+        .iter()
+        .map(|chip| s.top_named(name(chip.part)).name.as_str())
+        .collect();
+    let supply = orbe_engine::unpowered_parts(s.engine)
+        .into_iter()
+        .filter(|chip| !firmware.contains(s.top_named(name(chip.part)).name.as_str()))
+        .flat_map(|chip| chip.feeds.into_iter().map(move |net| (chip.part, net)))
+        .filter_map(|(part, net)| at(name(part), net))
+        .collect();
+    let ground = orbe_engine::ungrounded_parts(s.engine)
+        .into_iter()
+        .filter_map(|chip| at(name(chip.part), chip.net))
+        .collect();
+    OpenPower { supply, ground }
+}
+
 fn unconnected(s: &Scope, out: &mut Findings) {
+    let power = open_power(s);
     for &(instance, id, part) in &s.tops {
         if s.circuit.insts[id].dropped.is_some() {
             continue;
@@ -1162,16 +1196,39 @@ fn unconnected(s: &Scope, out: &mut Findings) {
                 nets.push((root, &pin.name));
             }
         }
-        let open: Vec<&str> = nets
+        let name = &instance.name;
+        let few = nets.len() <= FEW_NETS;
+        let powers = |root: usize| {
+            let at = (name.clone(), root);
+            power.supply.contains(&at) || power.ground.contains(&at)
+        };
+        let open: Vec<(usize, &str)> = nets
             .iter()
             .filter(|(root, _)| !s.wired.contains(root))
-            .map(|(_, pin)| *pin)
+            .copied()
+            .collect();
+        // Nothing at all on the part, or the pins of it that need a wire.
+        let bare = open.len() == nets.len();
+        let open: Vec<&str> = open
+            .into_iter()
+            .filter(|&(root, _)| bare || few || powers(root))
+            .map(|(_, pin)| pin)
             .collect();
         let Some(first) = open.first() else {
+            let adrift = nets
+                .iter()
+                .find(|(root, _)| power.ground.contains(&(name.clone(), *root)));
+            if let Some((_, pin)) = adrift {
+                out.push(
+                    Code::Lint(Lint::Unconnected),
+                    instance.name_span,
+                    format!("`{name}.{pin}` reaches ground only through the part's own pins"),
+                    format!("wire it to ground, as [\"{name}.{pin}\", \"<part>.GND\"]"),
+                );
+            }
             continue;
         };
-        let name = &instance.name;
-        let (message, hint) = if open.len() == nets.len() {
+        let (message, hint) = if bare {
             if s.runs_alone(instance) {
                 continue;
             }
@@ -1181,15 +1238,18 @@ fn unconnected(s: &Scope, out: &mut Findings) {
                     "wire it, as [\"{name}.{first}\", \"<part>.<pin>\"], or remove it from \"parts\""
                 ),
             )
-        } else if nets.len() <= FEW_NETS {
+        } else {
             (
                 format!("`{name}` has no wire on {}", and_list(&open)),
                 format!(
-                    "wire it, as [\"{name}.{first}\", \"<part>.<pin>\"], or leave it open if the circuit means it, as a pot's third pin when the pot is a variable resistor"
+                    "wire it, as [\"{name}.{first}\", \"<part>.<pin>\"]{}",
+                    if few {
+                        ", or leave it open if the circuit means it, as a pot's third pin when the pot is a variable resistor"
+                    } else {
+                        ""
+                    }
                 ),
             )
-        } else {
-            continue;
         };
         out.push(
             Code::Lint(Lint::Unconnected),

@@ -13,7 +13,7 @@ use crate::netlist::json::ParseCtx;
 use crate::netlist::json::threshold::{WireThreshold, resolve_threshold};
 use crate::netlist::json::{PinMap, WireValue, resolve_limit, resolve_pins};
 use crate::netlist::{NetId, PartId, Threshold, Value};
-use crate::ratings::{PinRatings, SupplyMin};
+use crate::ratings::{Ceiling, PinRatings, PinWindow, SupplyMax, SupplyMin};
 use crate::watch::{Guaranteed, Signal, Watch};
 
 const VCC: usize = 0;
@@ -94,24 +94,41 @@ pub(crate) fn input_bands(dev: &Sg90) -> Vec<crate::inputs::Band> {
     )
 }
 
-/// The part's minimum operating supply voltage on `VCC` over `GND`, `None` when unrated.
+/// The part's operating supply range and its absolute maximum on `VCC` over `GND`, `None` when
+/// unrated.
 pub(crate) fn pin_ratings(dev: &Sg90) -> Option<PinRatings> {
-    let min = dev.ratings.as_ref()?.supply_min.as_ref()?.si.get();
+    let ratings = dev.ratings.as_ref()?;
+    let si = |value: &Option<Value>| value.as_ref().map(|v| v.si.get());
+    let (pin, net, gnd) = (Sg90::PINS[VCC], dev.pins[VCC], dev.pins[GND]);
+    let abs_max = si(&ratings.supply_voltage);
+    let windows = abs_max.map(|volts| PinWindow {
+        pin,
+        net,
+        below: None,
+        above: Some(Ceiling::Fixed(volts)),
+    });
+    let supply_min = si(&ratings.supply_min).map(|min| SupplyMin {
+        pin,
+        net,
+        gnd,
+        min,
+        clock_hz: None,
+    });
     Some(PinRatings {
         outputs: Vec::new(),
         pin_current: None,
         supply_current: None,
-        vcc: (Sg90::PINS[VCC], dev.pins[VCC]),
-        gnd: (Sg90::PINS[GND], dev.pins[GND]),
-        windows: Vec::new(),
-        supply_mins: vec![SupplyMin {
-            pin: Sg90::PINS[VCC],
-            net: dev.pins[VCC],
-            gnd: dev.pins[GND],
-            min,
-            clock_hz: None,
-        }],
-        supply_max: None,
+        vcc: (pin, net),
+        gnd: (Sg90::PINS[GND], gnd),
+        windows: windows.into_iter().collect(),
+        supply_mins: supply_min.into_iter().collect(),
+        supply_max: si(&ratings.supply_max).map(|max| SupplyMax {
+            pin,
+            net,
+            gnd,
+            max,
+            abs_max,
+        }),
     })
 }
 
@@ -129,6 +146,10 @@ pub struct Sg90 {
 pub struct Sg90Ratings {
     /// Volt. The least operating `VCC` may sit above `GND`.
     pub supply_min: Option<Value>,
+    /// Volt. The most operating `VCC` over `GND`.
+    pub supply_max: Option<Value>,
+    /// Volt. The absolute maximum of `VCC` over `GND`.
+    pub supply_voltage: Option<Value>,
 }
 
 impl Sg90 {
@@ -150,6 +171,10 @@ pub(crate) struct WireSg90 {
 struct WireRatings {
     #[serde(default)]
     supply_min: Option<WireValue>,
+    #[serde(default)]
+    supply_max: Option<WireValue>,
+    #[serde(default)]
+    supply_voltage: Option<WireValue>,
 }
 
 pub(crate) fn resolve_sg90(ctx: ParseCtx<'_>, wire: WireSg90) -> Option<Sg90> {
@@ -162,14 +187,22 @@ pub(crate) fn resolve_sg90(ctx: ParseCtx<'_>, wire: WireSg90) -> Option<Sg90> {
     );
     let ratings = match wire.ratings {
         None => Some(None),
-        Some(wire) => resolve_limit(
-            ctx.part,
-            "ratings.supply_min",
-            "V",
-            wire.supply_min,
-            ctx.out,
-        )
-        .map(|supply_min| Some(Sg90Ratings { supply_min })),
+        Some(wire) => {
+            let mut limit = |field, value| resolve_limit(ctx.part, field, "V", value, ctx.out);
+            let supply_min = limit("ratings.supply_min", wire.supply_min);
+            let supply_max = limit("ratings.supply_max", wire.supply_max);
+            let supply_voltage = limit("ratings.supply_voltage", wire.supply_voltage);
+            match (supply_min, supply_max, supply_voltage) {
+                (Some(supply_min), Some(supply_max), Some(supply_voltage)) => {
+                    Some(Some(Sg90Ratings {
+                        supply_min,
+                        supply_max,
+                        supply_voltage,
+                    }))
+                }
+                _ => None,
+            }
+        }
     };
     Some(Sg90 {
         pins: pins?,

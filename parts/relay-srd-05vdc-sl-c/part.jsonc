@@ -4,7 +4,7 @@
 {
   "format": 14,
   "part": "relay-srd-05vdc-sl-c",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "title": "Relay, Songle SRD-05VDC-SL-C",
   "summary": "Songle SRD-05VDC-SL-C, a 5 V SPDT relay with a 70 ohm coil. Its form C contacts are rated 7 A at 28 V DC.",
   "tags": ["relay", "songle", "coil", "spdt", "5v"],
@@ -98,6 +98,28 @@
       }
     },
     "ratings": {
+      "contact_current": {
+        "value": 7,
+        "unit": "A",
+        "source": {
+          "datasheet": {
+            "doc": "Songle SRD, coil data chart at 20 C",
+            "at": "7. CONTACT RATING, form C, resistive load 7 A at 28 V DC",
+            "basis": "absolute_max"
+          }
+        }
+      },
+      "contact_voltage": {
+        "value": 28,
+        "unit": "V",
+        "source": {
+          "datasheet": {
+            "doc": "Songle SRD, coil data chart at 20 C",
+            "at": "7. CONTACT RATING, form C, resistive load 7 A at 28 V DC. The 110 V DC maximum allowable voltage comes with no current.",
+            "basis": "absolute_max"
+          }
+        }
+      },
       "current": {
         "value": 0.08571428571428572,
         "unit": "A",
@@ -193,17 +215,6 @@
           "basis": "max"
         }
       }
-    },
-    "contact_current": {
-      "value": 7,
-      "unit": "A",
-      "source": {
-        "datasheet": {
-          "doc": "Songle SRD, coil data chart at 20 C",
-          "at": "7. CONTACT RATING, form C, resistive load 7 A at 28 V DC",
-          "basis": "absolute_max"
-        }
-      }
     }
   },
   "not_simulated": [
@@ -216,8 +227,8 @@
       "why": "A real relay's contacts travel and bounce as they switch, and the simulated contact moves at once with no bounce."
     },
     {
-      "what": "contact current and voltage",
-      "why": "A real relay's contacts can arc or weld past 7 A or 28 V DC, and the simulation does not check the contact current or voltage."
+      "what": "contact arcs",
+      "why": "A real contact arcs as it opens on a coil or a motor, and the simulated one opens at once, so the kick there is left out of the 28 V check."
     },
     {
       "what": "the ±10% coil resistance and temperature",

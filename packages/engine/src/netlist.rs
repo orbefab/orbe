@@ -9,7 +9,7 @@ pub(crate) mod waveform;
 mod catalog;
 
 pub(crate) use catalog::Kind;
-pub use catalog::{Conduction, Model, engine_kinds, live_fields};
+pub use catalog::{Conduction, Model, PairLimit, engine_kinds, live_fields, pair_limits};
 pub use network::check_services;
 
 use serde::{Deserialize, Serialize, Serializer};

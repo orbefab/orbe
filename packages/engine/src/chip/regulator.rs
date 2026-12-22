@@ -826,7 +826,8 @@ mod tests {
             ],
         );
         let text = diagnostics_of(&reversed);
-        assert!(text.contains("rating.voltage"), "{text}");
+        assert!(text.contains("rating.supply_reversed"), "{text}");
+        assert!(!text.contains("rating.voltage"), "{text}");
         assert!(text.contains("#u1.pin.in"), "{text}");
         assert!(text.contains("-0.3"), "{text}");
         assert!((op_value(&reversed, "#net.vin") + 9.0).abs() < 1e-9);
@@ -839,7 +840,7 @@ mod tests {
             ],
         );
         assert!(
-            !diagnostics_of(&inside).contains("rating.voltage"),
+            !diagnostics_of(&inside).contains("rating."),
             "{}",
             diagnostics_of(&inside)
         );
@@ -860,7 +861,7 @@ mod tests {
         let vin = op_value(&protected, "#net.vin");
         assert!(vin.abs() < 0.05, "{vin}");
         assert!(
-            !diagnostics_of(&protected).contains("rating.voltage"),
+            !diagnostics_of(&protected).contains("rating."),
             "{}",
             diagnostics_of(&protected)
         );

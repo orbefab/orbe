@@ -433,6 +433,12 @@ pub(crate) fn input_bands(chip: &Chip) -> Vec<crate::inputs::Band> {
     }
 }
 
+/// Whether the chip's module has a diode in series with its supply pin, so a reversed supply
+/// leaves it off and does not harm it.
+pub(crate) fn blocks_reversed_supply(chip: &Chip) -> bool {
+    matches!(chip, Chip::HcSr501(_))
+}
+
 /// The ratings a chip puts on its package pins, or `None` for a chip whose part rates none.
 pub(crate) fn pin_ratings(chip: &Chip) -> Option<crate::ratings::PinRatings> {
     match chip {

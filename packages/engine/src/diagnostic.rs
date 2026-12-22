@@ -123,6 +123,7 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("rating.power", Group::BuildProblem),
     ("rating.voltage", Group::BuildProblem),
     ("rating.supply_low", Group::Margin),
+    ("rating.supply_reversed", Group::BuildProblem),
     ("regulator.current_limit", Group::BuildProblem),
     ("rating.temperature", Group::BuildProblem),
     ("mosfet.body_diode", Group::OrbeLimit),
@@ -172,6 +173,7 @@ impl Subject {
             | "chip.floating_input"
             | "chip.input_level"
             | "rating.supply_low"
+            | "rating.supply_reversed"
             | "regulator.current_limit" => &[Subject::Pin],
             "rating.power" => &[Subject::Quantity],
             "scene.no_supply"
@@ -2463,10 +2465,11 @@ pub enum Diagnostic {
     /// The 9 V LED example is a steady overload. It reports `#led1.p` over its 0.075 W rating and
     /// `#r1.p` over its 0.25 W rating.
     RatingPower(Box<Excursion>),
-    /// A chip pin's voltage left its rated window.
+    /// A pin's voltage left its rated window.
     ///
-    /// Refs is the chip pin, `#<part>.pin.<pin>`. `t_ps` is the first time the pin is outside its
-    /// window, 0 for the operating point.
+    /// Refs is the pin, `#<part>.pin.<pin>`. On a transistor or a relay's contact the pin it is
+    /// over comes second, such as `#q1.pin.collector` and `#q1.pin.emitter`. `t_ps` is the first
+    /// time the pin is outside its window, 0 for the operating point.
     ///
     /// A voltage window is checked on each accepted step: a pin past a rail conducts into its clamp
     /// at once. A pin is outside its window when its voltage, rounded to 3 significant digits, sits
@@ -2564,11 +2567,6 @@ pub enum Diagnostic {
     /// forward voltage is not checked. A voltage exactly on the floor is inside. A reverse rating
     /// of 0 warns on any reverse voltage, and 0 V is inside.
     ///
-    /// A `linear_regulator` uses the same code on pin `in`. The floor is -0.3 V over pin `gnd`, and
-    /// there is no ceiling. The message calls `gnd` the chip's ground. A voltage exactly on -0.3 V
-    /// is inside. The model has no diode from `out` to `in`, so a reversed input stays at the
-    /// voltage the circuit drives and the warning is what names it.
-    ///
     /// An `analog_temp_sensor` checks `vs` over `gnd` using the same code. When
     /// `ratings.supply_max` is set, a supply above it (up to `ratings.supply_voltage`, when set)
     /// warns, naming the maximum operating supply. When `ratings.supply_voltage` is set, exceeding
@@ -2579,6 +2577,25 @@ pub enum Diagnostic {
     /// `hc_sr501` checks `VCC` over `GND` against `ratings.supply_max` the same way, as
     /// `#<part>.pin.VCC`. An `ahct125` checks `VCC` over `GND` against `ratings.supply_max` the
     /// same way, as `#<part>.pin.VCC`, up to `ratings.supply_voltage`.
+    ///
+    /// A supply pin below its ground is [`rating.supply_reversed`](#ratingsupply_reversed), and its
+    /// `low` here is that floor.
+    ///
+    /// A transistor rates each pair of its pins. A bipolar transistor has
+    /// `ratings.collector_emitter_voltage`, `ratings.collector_base_voltage` and
+    /// `ratings.emitter_base_voltage`, and a MOSFET `ratings.drain_source_voltage`,
+    /// `ratings.gate_source_voltage` and `ratings.drain_gate_voltage`. Each limit is the voltage
+    /// the pair blocks, so an `npn`'s collector warns above it and a `pnp`'s below its negative,
+    /// and a gate warns on both sides. One accepted step past it counts, so the kick of a coil with
+    /// no diode warns. The models conduct no breakdown current, so `peak` is higher than a real
+    /// transistor lets it go, and once a transistor's collector or drain is past its limit, its
+    /// other pairs do not warn. While a MOSFET on one of the pair's nets is reverse-biased past its
+    /// body diode, the pair is not checked, because the model has no such diode and
+    /// [`mosfet.body_diode`](#mosfetbody_diode) says so.
+    ///
+    /// A relay's open contact warns when it holds more than `ratings.contact_voltage` for 1 ms, on
+    /// `no` or `nc` over `com`. A shorter kick as a contact opens on a coil is an arc on a real
+    /// contact, which the model does not have.
     RatingVoltage(VoltageExcursion),
     /// A chip's supply pin dropped between unpowered and its datasheet minimum.
     ///
@@ -2612,6 +2629,24 @@ pub enum Diagnostic {
     /// off without reaching the minimum, or a rail in the band when the run starts or ends warns
     /// `rating.supply_low` while the part keeps running as its model already behaves.
     RatingSupplyLow(SupplyExcursion),
+    /// A supply pin sat below its ground, as it does when the two are swapped.
+    ///
+    /// Refs is the supply pin, `#<part>.pin.<pin>`. It is a chip's, an op-amp's `vcc`, a temperature
+    /// sensor's `vs` or a linear regulator's `in`. `t_ps` is the first time the pin is below its
+    /// floor, 0 for the operating point.
+    ///
+    /// The floor is the lowest voltage the part rates on that pin, and -0.3 V over its ground when
+    /// the part rates none. It is checked on each accepted step, as
+    /// [`rating.voltage`](#ratingvoltage) checks a pin. A supply between the floor and 0.1 V is
+    /// off, and does not warn. A part whose supply and ground share a net has no supply here. The
+    /// chip's signal pins give no [`rating.voltage`](#ratingvoltage) from then on, since a chip
+    /// with its two supply wires swapped has every signal under its ground pin.
+    ///
+    /// `data` holds `blocked`, `low`, `over_ps`, `peak_ps`, `rated` and `voltage`, unrounded. `low`
+    /// is the floor, `rated` whether the part rates it, and `voltage` the lowest voltage the pin reached, at `peak_ps`. `blocked` is true for a
+    /// module with a diode in series with its supply pin, an `hc_sr501`. No current passes there,
+    /// so the message says the part does not work.
+    RatingSupplyReversed(ReversedExcursion),
     /// A linear regulator was held at its current limit and its output sagged.
     ///
     /// Refs is the regulator's output pin, `#<part>.pin.out`. `t_ps` is the first time the
@@ -2935,12 +2970,15 @@ pub struct Excursion {
     pub characterized: bool,
 }
 
-/// One chip pin outside its rated voltage window, merged over the whole run. Volts are over
-/// the chip's ground pin.
+/// One pin outside its rated voltage window, merged over the whole run. Volts are over the
+/// chip's ground pin, or over `over`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VoltageExcursion {
     /// `#<part>.pin.<pin>`.
     pub pin: Ref,
+    /// The pin the voltage is over, on a transistor or an open relay contact. `None` for a chip's
+    /// ground pin and for a voltage across a part.
+    pub over: Option<Ref>,
     /// The window's floor at the peak, or `None` when the part rates no floor.
     pub low: Option<f64>,
     /// The window's ceiling at the peak, or `None` when the part rates no ceiling.
@@ -2977,6 +3015,27 @@ pub struct SupplyExcursion {
     pub first: Time,
     /// Total time below the minimum. `None` for an operating point, which has no duration.
     pub over_ps: Option<u64>,
+}
+
+/// One supply pin under its ground, merged over the whole run. Volts are over the chip's ground
+/// pin.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReversedExcursion {
+    /// `#<part>.pin.<pin>`.
+    pub pin: Ref,
+    /// The lowest voltage the pin may take, in V, below 0.
+    pub floor: f64,
+    /// The part rates `floor`. Otherwise it is orbe's own, for a part that rates none.
+    pub rated: bool,
+    /// The pin's lowest voltage, in V.
+    pub voltage: f64,
+    pub peak_at: Time,
+    /// First sample below the floor.
+    pub first: Time,
+    /// Total time below the floor. `None` for an operating point, which has no duration.
+    pub over_ps: Option<u64>,
+    /// The part has a diode in series with its supply pin, so nothing passes and it stays off.
+    pub blocked: bool,
 }
 
 /// One part's world temperature outside its operating range, merged over the whole run.
@@ -3099,6 +3158,7 @@ impl Diagnostic {
             Diagnostic::RatingPower(_) => "rating.power",
             Diagnostic::RatingVoltage(_) => "rating.voltage",
             Diagnostic::RatingSupplyLow(_) => "rating.supply_low",
+            Diagnostic::RatingSupplyReversed(_) => "rating.supply_reversed",
             Diagnostic::RegulatorCurrentLimit(_) => "regulator.current_limit",
             Diagnostic::RatingTemperature(_) => "rating.temperature",
             Diagnostic::MosfetBodyDiode(_) => "mosfet.body_diode",
@@ -3133,6 +3193,7 @@ impl Diagnostic {
             | Diagnostic::RatingPower(_)
             | Diagnostic::RatingVoltage(_)
             | Diagnostic::RatingSupplyLow(_)
+            | Diagnostic::RatingSupplyReversed(_)
             | Diagnostic::RegulatorCurrentLimit(_)
             | Diagnostic::RatingTemperature(_)
             | Diagnostic::MosfetBodyDiode(_)
@@ -3222,6 +3283,7 @@ impl Diagnostic {
             }
             Diagnostic::RatingVoltage(excursion) => Some(excursion.first),
             Diagnostic::RatingSupplyLow(excursion) => Some(excursion.first),
+            Diagnostic::RatingSupplyReversed(excursion) => Some(excursion.first),
             Diagnostic::RegulatorCurrentLimit(excursion) => Some(excursion.first),
             Diagnostic::RatingTemperature(excursion) => Some(excursion.first),
             Diagnostic::MosfetBodyDiode(excursion) => Some(excursion.first),
@@ -3312,8 +3374,12 @@ impl Diagnostic {
             Diagnostic::RatingCurrent(excursion) | Diagnostic::RatingPower(excursion) => {
                 vec![excursion.quantity.clone()]
             }
-            Diagnostic::RatingVoltage(excursion) => vec![excursion.pin.clone()],
+            Diagnostic::RatingVoltage(excursion) => std::iter::once(&excursion.pin)
+                .chain(&excursion.over)
+                .cloned()
+                .collect(),
             Diagnostic::RatingSupplyLow(excursion) => vec![excursion.pin.clone()],
+            Diagnostic::RatingSupplyReversed(excursion) => vec![excursion.pin.clone()],
             Diagnostic::RegulatorCurrentLimit(excursion) => vec![excursion.pin.clone()],
             Diagnostic::RatingTemperature(excursion) => vec![excursion.part.clone()],
             Diagnostic::MosfetBodyDiode(excursion) => vec![excursion.part.clone()],
@@ -4736,6 +4802,7 @@ impl Diagnostic {
             Diagnostic::RatingPower(excursion) => over_rating(excursion, "W", namer, time),
             Diagnostic::RatingVoltage(excursion) => outside_window(excursion, namer, time),
             Diagnostic::RatingSupplyLow(excursion) => supply_low(excursion, namer, time),
+            Diagnostic::RatingSupplyReversed(excursion) => supply_reversed(excursion, namer, time),
             Diagnostic::RegulatorCurrentLimit(excursion) => regulator_limit(excursion, namer, time),
             Diagnostic::RatingTemperature(excursion) => outside_temperature(excursion, namer, time),
             Diagnostic::MosfetBodyDiode(excursion) => mosfet_body_diode(excursion, namer, time),
@@ -5089,6 +5156,16 @@ impl Diagnostic {
                 }
                 data
             }
+            Diagnostic::RatingSupplyReversed(excursion) => {
+                serde_json::json!({
+                    "blocked": excursion.blocked,
+                    "low": excursion.floor,
+                    "over_ps": excursion.over_ps,
+                    "peak_ps": excursion.peak_at,
+                    "rated": excursion.rated,
+                    "voltage": excursion.voltage,
+                })
+            }
             Diagnostic::RegulatorCurrentLimit(excursion) => {
                 serde_json::json!({
                     "current": excursion.current,
@@ -5316,6 +5393,7 @@ fn outside_window(
 ) -> String {
     let VoltageExcursion {
         pin,
+        over,
         low,
         high,
         peak,
@@ -5352,13 +5430,13 @@ fn outside_window(
         (None, Some(high)) => format!("its {} V ceiling", significant_text(*high)),
         (None, None) => unreachable!("a window rates a floor or a ceiling"),
     };
-    let over_ground = if matches!(excursion.pin, Ref::Quantity(..)) {
-        ""
-    } else {
-        " over the chip's ground"
+    let over = match (&excursion.pin, over) {
+        (_, Some(over)) => format!(" over {}", namer(over)),
+        (Ref::Quantity(..), None) => String::new(),
+        _ => " over the chip's ground".into(),
     };
     format!(
-        "{pin} reaches {} V{over_ground}, outside {window}{}",
+        "{pin} reaches {} V{over}, outside {window}{}",
         significant_text(*peak),
         for_time(time, *over_ps)
     )
@@ -5420,6 +5498,39 @@ fn supply_low(
         "{pin} supply drops to {} V over the chip's ground, below its {} V minimum{at_clock}{}",
         significant_text(*voltage),
         significant_text(*min),
+        for_time(time, *over_ps)
+    )
+}
+
+fn supply_reversed(
+    excursion: &ReversedExcursion,
+    namer: &dyn Fn(&Ref) -> String,
+    time: &dyn Fn(u64) -> String,
+) -> String {
+    let ReversedExcursion {
+        pin,
+        floor,
+        voltage,
+        over_ps,
+        blocked,
+        rated,
+        ..
+    } = excursion;
+    let pin = namer(pin);
+    let floor = significant_text(*floor);
+    let floor = if *rated {
+        format!("its {floor} V floor")
+    } else {
+        format!("the {floor} V orbe allows a part that rates none")
+    };
+    let blocked = if *blocked {
+        "; its series diode blocks the current, so the part does not work"
+    } else {
+        ""
+    };
+    format!(
+        "{pin} supply is reversed, at {} V over the chip's ground, below {floor}{}{blocked}",
+        significant_text(*voltage),
         for_time(time, *over_ps)
     )
 }
@@ -5556,6 +5667,7 @@ mod tests {
     #[test]
     fn rating_voltage_message_rounds_values_and_keeps_data_unrounded() {
         let diag = Diagnostic::RatingVoltage(VoltageExcursion {
+            over: None,
             pin: "#s3__mod__u1.pin.GPIO4".parse().unwrap(),
             low: Some(-0.3),
             high: Some(3.600019234965837),
@@ -5575,6 +5687,7 @@ mod tests {
         assert_eq!(value["data"]["low"], -0.3);
 
         let zero_floor = Diagnostic::RatingVoltage(VoltageExcursion {
+            over: None,
             pin: "#c1.pin.a".parse().unwrap(),
             low: Some(-0.0),
             high: None,

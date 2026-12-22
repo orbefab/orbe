@@ -469,6 +469,34 @@ pub fn engine_kinds() -> &'static [(&'static str, &'static [&'static str], usize
     KINDS
 }
 
+/// A limit on the voltage between two pins of a kind, by its key under `ratings`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PairLimit {
+    /// Such as `collector_emitter_voltage`.
+    pub key: &'static str,
+    /// The pin the sheet names first, and the pin its voltage is over.
+    pub pin: &'static str,
+    pub over: &'static str,
+}
+
+/// The limit of each pair of a transistor's pins, for a transistor `kind`. Empty for any other.
+pub fn pair_limits(kind: &str) -> Vec<PairLimit> {
+    use crate::semiconductor::{Bjt, Mosfet};
+    let (pins, pairs) = match kind {
+        "npn" | "pnp" => (Bjt::PINS, Bjt::PAIRS),
+        "nmos" | "pmos" => (Mosfet::PINS, Mosfet::PAIRS),
+        _ => return Vec::new(),
+    };
+    pairs
+        .into_iter()
+        .map(|(pin, over, key)| PairLimit {
+            key: key.strip_prefix("ratings.").unwrap_or(key),
+            pin: pins[pin],
+            over: pins[over],
+        })
+        .collect()
+}
+
 /// The fields of every part of `kind` that a session's input changes while it runs, the ones
 /// [`Model::level`] holds: a potentiometer's `position`, and any live inputs a device kind
 /// declares. A source has a settable level only on a `steps` waveform, so it has none here.

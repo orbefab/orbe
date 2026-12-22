@@ -228,13 +228,18 @@ fn tmp36_supply_range_warns_operating_above_5v5_abs_max_above_7v_and_no_invented
         "must not invent -0.3 V floor not in Rev. H: {msg:?}"
     );
 
-    // Reversed supply (-5.0 V): Rev. H states no reverse supply rating; output stays 0 V, 0 A draw, no invented warning.
+    // Reversed supply (-5.0 V): output stays 0 V, 0 A draw. Rev. H states no reverse supply
+    // rating, so the warning gives orbe's own floor and not one of the part's.
     let (vout, iin, diags) = run_bench(-5.0, 25.0, Some("10k"));
     assert!(vout.abs() < 1e-12, "reversed vout={vout}");
     assert!(iin.abs() < 1e-12, "reversed iin={iin}");
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0]["code"], "rating.supply_reversed");
+    assert_eq!(diags[0]["data"]["rated"], false);
+    let msg = diags[0]["message"].as_str().unwrap_or("");
     assert!(
-        diags.is_empty(),
-        "reversed supply must not emit an invented rating warning: {diags:?}"
+        msg.contains("below the -0.3 V orbe allows a part that rates none"),
+        "{msg:?}"
     );
 }
 

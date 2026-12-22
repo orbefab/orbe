@@ -84,7 +84,7 @@ fn open(dir: &Path, parts: &str, wires: &str) -> Session {
     Session::open_json(netlist.json.as_bytes(), &Blobs::new()).unwrap()
 }
 
-/// The `rating.voltage` messages after 1 ms of `id` on a supply of `volts`, with `extra` wires.
+/// The `rating.voltage` messages after 2 ms of `id` on a supply of `volts`, with `extra` wires.
 fn over_voltage(id: &str, vcc: &str, gnd: &str, extra: &str, volts: f64) -> Vec<String> {
     let project = common::project("nano-button");
     let parts = format!(
@@ -92,13 +92,138 @@ fn over_voltage(id: &str, vcc: &str, gnd: &str, extra: &str, volts: f64) -> Vec<
     );
     let wires = format!(r#"["v1.pos", "u1.{vcc}"], ["v1.neg", "u1.{gnd}"]{extra}"#);
     let mut session = open(project.path(), &parts, &wires);
-    session.advance_to(Time::from_ps(MS));
+    session.advance_to(Time::from_ps(2 * MS));
     session
         .diagnostics()
         .iter()
         .filter(|d| d.code() == "rating.voltage")
         .map(|d| serde_json::to_value(d).unwrap()["message"].to_string())
         .collect()
+}
+
+/// The SG90 runs at 6 V at most, and 7 V is its absolute maximum.
+#[test]
+fn the_servo_warns_over_its_absolute_maximum() {
+    let read = |volts| over_voltage("servo-sg90", "VCC", "GND", "", volts);
+    assert_eq!(read(5.0), [""; 0]);
+    let high = read(6.9);
+    assert_eq!(high.len(), 1, "{high:?}");
+    assert!(
+        high[0].contains("above its 6 V maximum operating supply"),
+        "{high:?}"
+    );
+    let over = read(9.0);
+    assert_eq!(over.len(), 1, "{over:?}");
+    assert!(over[0].contains("outside its 7 V ceiling"), "{over:?}");
+}
+
+/// A chip with its two supply wires swapped gives one warning a supply pin, not one more for each
+/// signal that then sits under its ground pin.
+#[test]
+fn swapped_supply_wires_warn_once() {
+    for (id, vcc, gnd, signals, supplies) in [
+        ("hc595-dip16", "VCC", "GND", ["SER", "SRCLK", "OE"], 1),
+        ("ahct125-dip14", "VCC", "GND", ["A1", "OE1", "A2"], 1),
+        ("lm358-dip8", "VCC", "GND", ["IN1_P", "IN1_N", "IN2_P"], 1),
+        ("lmv358-msop8", "VCC", "GND", ["IN1_P", "IN1_N", "IN2_P"], 1),
+        ("bme280", "VDD", "GND", ["SDI", "SCK", "SDO"], 2),
+    ] {
+        let project = common::project("nano-button");
+        let mut wires = format!(r#"["v1.neg", "u1.{vcc}"], ["v1.pos", "u1.{gnd}"]"#);
+        for signal in signals {
+            wires += &format!(r#", ["v1.neg", "u1.{signal}"]"#);
+        }
+        let mut session = open(
+            project.path(),
+            &format!(
+                r#""v1": {{ "type": "./supply/part.jsonc", "voltage": "5" }}, "u1": {{ "type": "{id}" }}"#
+            ),
+            &wires,
+        );
+        session.advance_to(Time::from_ps(MS));
+        let ratings: Vec<_> = session
+            .diagnostics()
+            .iter()
+            .filter(|d| d.code().starts_with("rating."))
+            .map(|d| (d.code(), d.refs()[0].to_string()))
+            .collect();
+        assert_eq!(ratings.len(), supplies, "{id}: {ratings:?}");
+        assert!(
+            ratings
+                .iter()
+                .all(|(code, _)| *code == "rating.supply_reversed"),
+            "{id}: {ratings:?}"
+        );
+    }
+}
+
+/// The bare relay's open contact holds 28 V DC.
+#[test]
+fn the_relay_warns_over_its_contacts_voltage() {
+    let read = |volts| over_voltage("relay-srd-05vdc-sl-c", "NO", "COM", "", volts);
+    assert_eq!(read(24.0), [""; 0]);
+    let over = read(60.0);
+    assert_eq!(over.len(), 1, "{over:?}");
+    assert!(over[0].contains("28 V"), "{over:?}");
+}
+
+/// The BMP280's own pull-up holds CSB at VDDIO, so a board that leaves it open talks I2C.
+#[test]
+fn an_open_csb_reads_high_on_the_bmp280() {
+    let project = common::project("nano-button");
+    let mut session = open(
+        project.path(),
+        r#""v1": { "type": "./supply/part.jsonc", "voltage": "3.3" }, "u1": { "type": "bmp280" }"#,
+        r#"["v1.pos", "u1.VDD"], ["v1.pos", "u1.VDDIO"], ["v1.neg", "u1.GND"], ["v1.neg", "u1.SDO"], ["v1.pos", "u1.SDI"], ["v1.pos", "u1.SCK"]"#,
+    );
+    session.advance_to(Time::from_ps(MS));
+    let probe = session.probe().unwrap();
+    let csb = probe
+        .refs()
+        .iter()
+        .find(|r| r.to_string().ends_with("CSB") && matches!(r, Ref::Net(_)))
+        .unwrap_or_else(|| panic!("no net of CSB's own in {:?}", probe.refs()));
+    let level = probe.get(csb).unwrap().get();
+    assert!(level > 3.2, "CSB sits at {level} V");
+}
+
+/// A transistor part that leaves out a pair's limit does not check, and `null` says the sheet
+/// gives none.
+#[test]
+fn a_transistor_states_a_limit_or_null_for_each_pair_of_pins() {
+    for (id, key) in [
+        ("npn-2n2222-to92", "emitter_base_voltage"),
+        ("pnp-2n3906-to92", "collector_emitter_voltage"),
+        ("nmos-irf520-to220", "gate_source_voltage"),
+        ("pmos-fdn340p-sot23", "drain_source_voltage"),
+    ] {
+        let source = fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../parts/{id}/part.jsonc")),
+        )
+        .unwrap();
+        let line = source
+            .lines()
+            .find(|line| line.trim_start().starts_with(&format!("\"{key}\"")))
+            .unwrap_or_else(|| panic!("{id} states {key} on one line"));
+        let read = |text: &str| {
+            let project = common::project("nano-button");
+            fs::write(project.path().join("q.jsonc"), text).unwrap();
+            fs::write(
+                project.path().join("scene.jsonc"),
+                r#"{ "format": 1, "parts": { "q": { "type": "./q.jsonc" } }, "ground": "q.1" }"#,
+            )
+            .unwrap();
+            match orbe_scene::read(&Files::disk(), &project.path().join("scene.jsonc")) {
+                Ok(_) => String::new(),
+                Err(found) => format!("{found:?}"),
+            }
+        };
+        let found = read(&source.replace(line, ""));
+        assert!(found.contains(&format!("`{key}`")), "{id}: {found}");
+        assert!(found.contains("null"), "{id}: {found}");
+        let found = read(&source.replace(line, &format!("\"{key}\": null,")));
+        assert!(!found.contains(&format!("`{key}`")), "{id}: {found}");
+    }
 }
 
 #[test]

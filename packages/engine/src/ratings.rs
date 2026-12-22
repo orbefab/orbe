@@ -6,21 +6,22 @@ use orbe_model::{Drive, Time};
 
 use crate::active::{self, Output, Stage};
 use crate::netlist::{Average, Basis, Model, NetId, Netlist, Rating, RatingKind};
+use crate::semiconductor::{Bjt, Mosfet, Nmos, Npn, Pmos, Pnp};
 
 use crate::chip::{
-    self,
+    self, Relay,
     regulator::{
         LIMIT_HOLD_PS, LIMIT_KNEE_FRACTION, LIMIT_SAG_FRACTION, MIN_CHARGE_RATE, STALL_PS,
         limit_drop,
     },
 };
 use crate::diagnostic::{
-    BodyDiodeExcursion, CurrentLimitExcursion, Diagnostic, Excursion, SupplyExcursion,
-    VoltageExcursion, exceeds_rounded, significant,
+    BodyDiodeExcursion, CurrentLimitExcursion, Diagnostic, Excursion, ReversedExcursion,
+    SupplyExcursion, VoltageExcursion, exceeds_rounded, significant,
 };
 use crate::finite::Finite;
 use crate::name::{Name, Quantity, Ref};
-use crate::near::{Approach, Limit, Near};
+use crate::near::{Approach, Limit, Near, Reading};
 use crate::passive::DRIVE_REST_PS;
 
 use crate::observe::Columns;
@@ -85,6 +86,7 @@ pub(crate) struct Ratings {
     /// MOSFETs whose intrinsic body diode is omitted by the Level-1 model.
     body_diodes: Vec<BodyDiode>,
     chips: Vec<Gauge>,
+    contacts: Vec<Contacts>,
     /// Each part's operating temperature, read against the world's schedule rather than a row.
     temperatures: Vec<temperature::TemperatureWatch>,
     last: Option<Time>,
@@ -354,7 +356,24 @@ enum Read {
     Column(usize),
     /// Entry `k` of a gauge's currents.
     Gauge { gauge: usize, k: usize },
+    /// Entry `k` of a relay's contact currents.
+    Contact { relay: usize, k: usize },
 }
+
+/// One rated relay's contact currents, worked out from each row and the contact's state there.
+#[derive(Clone)]
+struct Contacts {
+    /// The relay's index in a row's chip states.
+    slot: usize,
+    relay: Arc<Relay>,
+    /// The columns of `com`, `no` and `nc`.
+    nets: [usize; 3],
+    /// From `com` into `no` and into `nc`. Set by the last sample.
+    currents: [f64; 2],
+}
+
+/// A relay's `no` and `nc`, in the order of [`Contacts::currents`].
+const CONTACT_PINS: [usize; 2] = [Relay::NO, Relay::NC];
 
 /// One rated chip's currents, worked out from each row.
 #[derive(Clone)]
@@ -454,11 +473,72 @@ struct Window {
     over: bool,
     excursion: Option<VoltageExcursion>,
     flips: Flips,
-    /// The window is the top of a sheet's operating range across the part, not a maximum, so
-    /// its warning names an operating voltage, not a rating.
-    operating: bool,
+    role: Role,
+    /// The floor is printed beside the ceiling and a [`Role::Reversed`] window on the same pin
+    /// judges it, so one reversed supply gives one warning.
+    floor_elsewhere: bool,
+    /// How long the voltage stays outside before it counts, 0 to count at once.
+    hold_ps: u64,
+    /// The spell outside not yet held for `hold_ps`.
+    spell: Option<Spell>,
     near: WindowNear,
 }
+
+/// What a window's voltage is, which its warning says.
+#[derive(Clone)]
+enum Role {
+    /// A rated maximum, over the chip's ground or across the part.
+    Rated,
+    /// The top of a sheet's operating range across the part, not a maximum, so its warning names
+    /// an operating voltage, not a rating.
+    Operating,
+    /// A rated maximum between two pins of a part with no ground of its own.
+    Between {
+        /// The pin the voltage is over.
+        over: Ref,
+        /// The body diodes of the MOSFETs on the pair's nets, but for ground and the nets a
+        /// source holds, which no missing diode moves. The model leaves these diodes out, so
+        /// while one would conduct, the voltage here is not one the circuit has, and
+        /// `mosfet.body_diode` says so.
+        diodes: Arc<[MissingDiode]>,
+        /// A transistor's collector or drain, which breaks down past its limit. The model does
+        /// not, so what the transistor's other pins read from then on is not the circuit's.
+        breaks_down: bool,
+    },
+    /// A supply pin under its ground.
+    Reversed {
+        /// The part has a diode in series with its supply pin.
+        blocked: bool,
+        /// The floor is the part's own, not [`REVERSED_SUPPLY_V`].
+        rated: bool,
+    },
+}
+
+/// A MOSFET's body diode, which its model leaves out.
+#[derive(Clone, Copy)]
+struct MissingDiode {
+    anode: usize,
+    cathode: usize,
+    vf: f64,
+}
+
+/// A spell outside a window with a `hold_ps`, not yet held that long.
+#[derive(Clone)]
+struct Spell {
+    excursion: VoltageExcursion,
+    worst: f64,
+}
+
+/// A body diode conducts past this forward voltage when its part names none.
+const BODY_DIODE_V: f64 = 1.0;
+
+/// How far under its ground a supply pin may sit when its part rates no floor of its own, the
+/// usual absolute minimum of a CMOS part's sheet.
+const REVERSED_SUPPLY_V: f64 = 0.3;
+
+/// How long an open contact holds a voltage before it counts (1 ms). A contact that opens on a
+/// coil's current arcs, and the model has no arc, so the kick it reads there is not the contact's.
+const CONTACT_HOLD_PS: u64 = 1_000_000_000;
 
 /// A window's closest held approach to its floor and to its ceiling.
 #[derive(Clone, Default)]
@@ -673,6 +753,7 @@ fn judge_drive(drive: &mut CoilDrive, at: Time, first: Time, over_ps: Option<u64
         first,
         over_ps,
         operating: true,
+        over: None,
     };
     match &mut drive.excursion {
         None => {
@@ -717,6 +798,125 @@ pub fn rated_quantities(netlist: &Netlist) -> Vec<(&'static str, Ref)> {
         .into_iter()
         .filter(|(_, r)| matches!(r, Ref::Quantity(..)))
         .collect()
+}
+
+/// Ground and each net a voltage source holds over it.
+fn held_nets(netlist: &Netlist, columns: &Columns) -> Vec<usize> {
+    let ground = NetId::GROUND;
+    let sources = netlist.parts().filter_map(|(_, part)| match &part.model {
+        Model::VoltageSource(source) if source.pins.contains(&ground) => Some(source.pins),
+        _ => None,
+    });
+    std::iter::once(ground)
+        .chain(sources.flatten())
+        .map(|net| columns.net(net))
+        .collect()
+}
+
+/// The body diode of each MOSFET, which its model leaves out.
+fn missing_diodes(netlist: &Netlist, columns: &Columns) -> Vec<MissingDiode> {
+    netlist
+        .parts()
+        .filter_map(|(_, part)| {
+            let (fet, [anode, cathode]) = match &part.model {
+                Model::Nmos(Nmos(fet)) => (fet, [fet.pins[2], fet.pins[0]]),
+                Model::Pmos(Pmos(fet)) => (fet, [fet.pins[0], fet.pins[2]]),
+                _ => return None,
+            };
+            Some(MissingDiode {
+                anode: columns.net(anode),
+                cathode: columns.net(cathode),
+                vf: fet
+                    .body_diode_forward_voltage
+                    .as_ref()
+                    .map_or(BODY_DIODE_V, |vf| vf.si.get()),
+            })
+        })
+        .collect()
+}
+
+/// A part's supply pins, each with its net and its ground's, and its ground net.
+pub(crate) struct PowerPins {
+    pub(crate) supplies: Vec<(&'static str, NetId, NetId)>,
+    pub(crate) ground: NetId,
+}
+
+/// The supply and ground pins of a chip, an op-amp, a temperature sensor or a linear regulator.
+/// `None` for a part with none. A pin that shares its ground's net is no supply.
+pub(crate) fn power_pins(model: &Model) -> Option<PowerPins> {
+    let (mut supplies, ground) = match model {
+        Model::Chip(model) => {
+            let rated = chip::pin_ratings(model)?;
+            let mut supplies = vec![(rated.vcc.0, rated.vcc.1, rated.gnd.1)];
+            for min in rated.supply_mins {
+                if supplies.iter().all(|(name, ..)| *name != min.pin) {
+                    supplies.push((min.pin, min.net, min.gnd));
+                }
+            }
+            (supplies, rated.gnd.1)
+        }
+        Model::OpAmp(op) => {
+            let (_, vcc, gnd) = op.common_mode();
+            (vec![("vcc", vcc, gnd)], gnd)
+        }
+        Model::AnalogTempSensor(sensor) => {
+            let gnd = sensor.pins[2];
+            (vec![("vs", sensor.pins[0], gnd)], gnd)
+        }
+        Model::LinearRegulator(reg) => {
+            let gnd = reg.pins[2];
+            (vec![("in", reg.pins[0], gnd)], gnd)
+        }
+        _ => return None,
+    };
+    supplies.retain(|&(_, net, gnd)| net != gnd);
+    (!supplies.is_empty()).then_some(PowerPins { supplies, ground })
+}
+
+/// A window on each supply pin that warns when the pin sits under its ground. The floor is the
+/// pin's own where `windows` rates one, which then leaves the floor to this window, and
+/// [`REVERSED_SUPPLY_V`] elsewhere.
+fn reversed_supplies(netlist: &Netlist, columns: &Columns, windows: &mut Vec<Window>) {
+    let rated = |op: &chip::OpAmp| op.max_supply.is_some() || op.min_supply.is_some();
+    for (_, part) in netlist.parts() {
+        let Some(power) = power_pins(&part.model) else {
+            continue;
+        };
+        // A dual op-amp is two of these on one pair of supply pins. The one that rates the supply
+        // warns for both.
+        if let Model::OpAmp(op) = &part.model
+            && !rated(op)
+            && netlist.parts().any(|(_, other)| {
+                matches!(&other.model, Model::OpAmp(half)
+                    if rated(half) && half.pins[3..] == op.pins[3..])
+            })
+        {
+            continue;
+        }
+        let blocked =
+            matches!(&part.model, Model::Chip(model) if chip::blocks_reversed_supply(model));
+        for (name, net, gnd) in power.supplies {
+            let pin = Ref::Pin(part.name.clone(), Name::new(name).expect("a pin name"));
+            let rated = windows
+                .iter_mut()
+                .find(|window| window.pin == pin && window.below.is_some());
+            let own = rated.is_some();
+            let floor = rated.map_or(REVERSED_SUPPLY_V, |window| {
+                window.floor_elsewhere = true;
+                window.below.expect("the window has a floor")
+            });
+            let [net, gnd] = [net, gnd].map(|net| columns.net(net));
+            windows.push(Window {
+                role: Role::Reversed {
+                    blocked,
+                    rated: own,
+                },
+                ..Window::new(pin, [net, gnd, gnd], Some(floor), None)
+            });
+        }
+    }
+    // A window left with neither side to judge.
+    windows.retain(|window| !window.floor_elsewhere || window.above.is_some());
 }
 
 impl Ratings {
@@ -840,20 +1040,12 @@ impl Ratings {
                 });
             }
             for window in &rated.windows {
-                windows.push(Window {
-                    near: Default::default(),
-                    pin: pin(window.pin),
-                    column: net(window.net),
-                    vcc: net(rated.vcc.1),
-                    gnd: net(rated.gnd.1),
-                    below: window.below,
-                    above: window.above,
-                    worst: 0.0,
-                    over: false,
-                    excursion: None,
-                    flips: Flips::default(),
-                    operating: false,
-                });
+                windows.push(Window::new(
+                    pin(window.pin),
+                    [net(window.net), net(rated.vcc.1), net(rated.gnd.1)],
+                    window.below,
+                    window.above,
+                ));
             }
         }
         // An input above `vcc - input_headroom` is the same window as a chip pin above its
@@ -872,20 +1064,12 @@ impl Ratings {
             let above = (headroom > 0.0).then_some(Ceiling::OverSupply(-headroom));
             let below = op.input_below_gnd.as_ref().map(|floor| floor.si.get());
             let mut window = |name, net, below, above| {
-                windows.push(Window {
-                    near: Default::default(),
-                    pin: pin(name),
-                    column: columns.net(net),
-                    vcc: columns.net(vcc),
-                    gnd: columns.net(gnd),
+                windows.push(Window::new(
+                    pin(name),
+                    [columns.net(net), columns.net(vcc), columns.net(gnd)],
                     below,
                     above,
-                    worst: 0.0,
-                    over: false,
-                    excursion: None,
-                    flips: Flips::default(),
-                    operating: false,
-                });
+                ));
             };
             if above.is_some() || below.is_some() {
                 for (name, net) in inputs {
@@ -926,21 +1110,128 @@ impl Ratings {
                     .map(|max| Ceiling::Fixed(max.si.get())),
                 _ => None,
             };
-            windows.push(Window {
-                near: Default::default(),
-                pin: Ref::Pin(part.name.clone(), Name::new(pin_name).expect("a pin name")),
-                column,
-                vcc: ground,
-                gnd: ground,
-                below: Some(below),
+            windows.push(Window::new(
+                Ref::Pin(part.name.clone(), Name::new(pin_name).expect("a pin name")),
+                [column, ground, ground],
+                Some(below),
                 above,
-                worst: 0.0,
-                over: false,
-                excursion: None,
-                flips: Flips::default(),
-                operating: false,
+            ));
+        }
+        // The pairs of a transistor's pins, and an open relay contact.
+        let diodes = missing_diodes(netlist, columns);
+        let held = held_nets(netlist, columns);
+        for (_, part) in netlist.parts() {
+            let pin =
+                |name: &str| Ref::Pin(part.name.clone(), Name::new(name).expect("a pin name"));
+            let mut between =
+                |names: [&str; 2], nets: [NetId; 2], low, high: Option<f64>, hold_ps| {
+                    let [a, b] = nets.map(|net| columns.net(net));
+                    let near = diodes
+                        .iter()
+                        .filter(|d| {
+                            let shared = |n| [a, b].contains(&n) && !held.contains(&n);
+                            shared(d.anode) || shared(d.cathode)
+                        })
+                        .copied()
+                        .collect();
+                    windows.push(Window {
+                        role: Role::Between {
+                            over: pin(names[1]),
+                            diodes: near,
+                            breaks_down: ["collector", "drain"].contains(&names[0]),
+                        },
+                        hold_ps,
+                        ..Window::new(pin(names[0]), [a, b, b], low, high.map(Ceiling::Fixed))
+                    });
+                };
+            match &part.model {
+                Model::Npn(Npn(bjt)) | Model::Pnp(Pnp(bjt)) => {
+                    let npn = matches!(part.model, Model::Npn(_));
+                    for ((a, b, _), limit) in Bjt::PAIRS.into_iter().zip(&bjt.pair_limits) {
+                        let Some(limit) = limit.as_ref().map(|limit| limit.si.get()) else {
+                            continue;
+                        };
+                        let (low, high) = if npn {
+                            (None, Some(limit))
+                        } else {
+                            (Some(limit), None)
+                        };
+                        let names = [Bjt::PINS[a], Bjt::PINS[b]];
+                        between(names, [bjt.pins[a], bjt.pins[b]], low, high, 0);
+                    }
+                }
+                Model::Nmos(Nmos(fet)) | Model::Pmos(Pmos(fet)) => {
+                    let nmos = matches!(part.model, Model::Nmos(_));
+                    for ((a, b, _), limit) in Mosfet::PAIRS.into_iter().zip(&fet.pair_limits) {
+                        let Some(limit) = limit.as_ref().map(|limit| limit.si.get()) else {
+                            continue;
+                        };
+                        let (low, high) = if Mosfet::PINS[a] == "gate" {
+                            (Some(limit), Some(limit))
+                        } else if nmos {
+                            (None, Some(limit))
+                        } else {
+                            (Some(limit), None)
+                        };
+                        let names = [Mosfet::PINS[a], Mosfet::PINS[b]];
+                        between(names, [fet.pins[a], fet.pins[b]], low, high, 0);
+                    }
+                }
+                Model::Relay(relay) => {
+                    let Some(limit) = &relay.max_contact_voltage else {
+                        continue;
+                    };
+                    let limit = Some(limit.si.get());
+                    for k in CONTACT_PINS {
+                        let ends = [k, Relay::COM];
+                        between(
+                            ends.map(|k| Relay::PINS[k]),
+                            ends.map(|k| relay.pins[k]),
+                            limit,
+                            limit,
+                            CONTACT_HOLD_PS,
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut contacts = Vec::new();
+        let passives = netlist
+            .parts()
+            .filter(|(_, part)| chip::passive(&part.model).is_some());
+        for (slot, (_, part)) in passives.enumerate() {
+            let Model::Relay(relay) = &part.model else {
+                continue;
+            };
+            let Some(rating) = &relay.max_contact_current else {
+                continue;
+            };
+            for (k, pin) in CONTACT_PINS.into_iter().enumerate() {
+                watch(
+                    &mut watches,
+                    RatingKind::Current,
+                    Ref::Pin(
+                        part.name.clone(),
+                        Name::new(Relay::PINS[pin]).expect("a pin name"),
+                    ),
+                    Read::Contact {
+                        relay: contacts.len(),
+                        k,
+                    },
+                    rating,
+                    sustained(Average::Rms),
+                    true,
+                );
+            }
+            contacts.push(Contacts {
+                slot,
+                relay: Arc::new(relay.clone()),
+                nets: [Relay::COM, Relay::NO, Relay::NC].map(|k| columns.net(relay.pins[k])),
+                currents: [0.0; 2],
             });
         }
+        reversed_supplies(netlist, columns, &mut windows);
         let mut limits = Vec::new();
         for (_, part) in netlist.parts() {
             let Model::LinearRegulator(reg) = &part.model else {
@@ -971,100 +1262,63 @@ impl Ratings {
                 Model::Diode(junction) | Model::Led(junction) => {
                     if let Some(limit) = &junction.reverse_voltage {
                         let ground = columns.net(junction.pins[1]);
-                        windows.push(Window {
-                            near: Default::default(),
-                            pin: Ref::Quantity(part.name.clone(), Quantity::V),
-                            column: columns.net(junction.pins[0]),
-                            vcc: ground,
-                            gnd: ground,
-                            below: Some(limit.si.get()),
-                            above: None,
-                            worst: 0.0,
-                            over: false,
-                            excursion: None,
-                            flips: Flips::default(),
-                            operating: false,
-                        });
+                        windows.push(Window::new(
+                            Ref::Quantity(part.name.clone(), Quantity::V),
+                            [columns.net(junction.pins[0]), ground, ground],
+                            Some(limit.si.get()),
+                            None,
+                        ));
                     }
                 }
                 Model::Potentiometer(pot) => {
                     if let Some(max) = &pot.max_voltage {
                         let limit = max.si.get();
                         let ground = columns.net(pot.pins[0]);
-                        windows.push(Window {
-                            near: Default::default(),
-                            pin: Ref::Quantity(part.name.clone(), Quantity::V),
-                            column: columns.net(pot.pins[2]),
-                            vcc: ground,
-                            gnd: ground,
-                            below: Some(limit),
-                            above: Some(Ceiling::Fixed(limit)),
-                            worst: 0.0,
-                            over: false,
-                            excursion: None,
-                            flips: Flips::default(),
-                            operating: false,
-                        });
+                        windows.push(Window::new(
+                            Ref::Quantity(part.name.clone(), Quantity::V),
+                            [columns.net(pot.pins[2]), ground, ground],
+                            Some(limit),
+                            Some(Ceiling::Fixed(limit)),
+                        ));
                     }
                 }
                 Model::Switch(switch) => {
                     if let Some(max) = &switch.max_voltage {
                         let limit = max.si.get();
                         let ground = columns.net(switch.pins[1]);
-                        windows.push(Window {
-                            near: Default::default(),
-                            pin: Ref::Quantity(part.name.clone(), Quantity::V),
-                            column: columns.net(switch.pins[0]),
-                            vcc: ground,
-                            gnd: ground,
-                            below: Some(limit),
-                            above: Some(Ceiling::Fixed(limit)),
-                            worst: 0.0,
-                            over: false,
-                            excursion: None,
-                            flips: Flips::default(),
-                            operating: false,
-                        });
+                        windows.push(Window::new(
+                            Ref::Quantity(part.name.clone(), Quantity::V),
+                            [columns.net(switch.pins[0]), ground, ground],
+                            Some(limit),
+                            Some(Ceiling::Fixed(limit)),
+                        ));
                     }
                 }
                 Model::DcMotor(motor) => {
                     if let Some(max) = &motor.max_voltage {
                         let limit = max.si.get();
                         let ground = columns.net(motor.pins[1]);
-                        windows.push(Window {
-                            near: Default::default(),
-                            pin: Ref::Quantity(part.name.clone(), Quantity::V),
-                            column: columns.net(motor.pins[0]),
-                            vcc: ground,
-                            gnd: ground,
-                            below: Some(limit),
-                            above: Some(Ceiling::Fixed(limit)),
-                            worst: 0.0,
-                            over: false,
-                            excursion: None,
-                            flips: Flips::default(),
-                            operating: true,
-                        });
+                        windows.push(
+                            Window::new(
+                                Ref::Quantity(part.name.clone(), Quantity::V),
+                                [columns.net(motor.pins[0]), ground, ground],
+                                Some(limit),
+                                Some(Ceiling::Fixed(limit)),
+                            )
+                            .operating(),
+                        );
                     }
                 }
                 Model::Resistor(resistor) => {
                     if let Some(max) = &resistor.max_voltage {
                         let limit = max.si.get();
                         let ground = columns.net(resistor.pins[1]);
-                        windows.push(Window {
-                            near: Default::default(),
-                            pin: Ref::Quantity(part.name.clone(), Quantity::V),
-                            column: columns.net(resistor.pins[0]),
-                            vcc: ground,
-                            gnd: ground,
-                            below: Some(limit),
-                            above: Some(Ceiling::Fixed(limit)),
-                            worst: 0.0,
-                            over: false,
-                            excursion: None,
-                            flips: Flips::default(),
-                            operating: false,
-                        });
+                        windows.push(Window::new(
+                            Ref::Quantity(part.name.clone(), Quantity::V),
+                            [columns.net(resistor.pins[0]), ground, ground],
+                            Some(limit),
+                            Some(Ceiling::Fixed(limit)),
+                        ));
                     }
                     let Some((min, max)) = resistor.operating else {
                         continue;
@@ -1181,20 +1435,12 @@ impl Ratings {
                         });
                     }
                     if let Some(max) = &sensor.max_supply {
-                        windows.push(Window {
-                            near: Default::default(),
-                            pin: pin("vs"),
-                            column: vs,
-                            vcc: gnd,
-                            gnd,
-                            below: None,
-                            above: Some(Ceiling::Fixed(max.si.get())),
-                            worst: 0.0,
-                            over: false,
-                            excursion: None,
-                            flips: Flips::default(),
-                            operating: false,
-                        });
+                        windows.push(Window::new(
+                            pin("vs"),
+                            [vs, gnd, gnd],
+                            None,
+                            Some(Ceiling::Fixed(max.si.get())),
+                        ));
                     }
                     if let Some(max) = &sensor.supply_max {
                         let max = max.si.get();
@@ -1258,6 +1504,7 @@ impl Ratings {
             supply_ceilings,
             body_diodes,
             chips,
+            contacts,
             temperatures: temperature::watches(netlist, columns),
             last: None,
             restarted: false,
@@ -1304,6 +1551,9 @@ impl Ratings {
         );
         for gauge in self.chips.iter_mut().filter(|gauge| gauge.instant) {
             gauge.read(at, row, &cores[gauge.active], states);
+        }
+        for contacts in &mut self.contacts {
+            contacts.read(row, states);
         }
         let (families, mut step) = self.families_mut(at, None);
         for family in families {
@@ -1357,6 +1607,9 @@ impl Ratings {
         for gauge in &mut self.chips {
             gauge.read(at, row, &cores[gauge.active], states);
         }
+        for contacts in &mut self.contacts {
+            contacts.read(row, states);
+        }
         self.decays.known.clear();
         let inside = rows.map(|rows| Inside {
             rows,
@@ -1388,6 +1641,7 @@ impl Ratings {
             supply_ceilings,
             body_diodes,
             chips,
+            contacts,
             temperatures: _,
             last,
             restarted,
@@ -1399,6 +1653,7 @@ impl Ratings {
             restarted: *restarted,
             timing: *timing,
             chips,
+            contacts,
             decays,
             inside,
         };
@@ -1428,6 +1683,7 @@ impl Ratings {
             body_diodes,
             timing: _,
             chips: _,
+            contacts: _,
             temperatures: _,
             last: _,
             restarted: _,
@@ -1470,7 +1726,8 @@ impl Ratings {
         let voltages = self
             .windows
             .iter()
-            .filter_map(|window| Some(Diagnostic::RatingVoltage(window.excursion.clone()?)));
+            .filter(|window| !self.after_breakdown(window) && !self.behind_reversal(window))
+            .filter_map(Window::finding);
         let supplies = self
             .supplies
             .iter()
@@ -1501,6 +1758,51 @@ impl Ratings {
             .collect()
     }
 
+    /// Whether `window` is a transistor's pair that went over after its collector or drain did.
+    fn after_breakdown(&self, window: &Window) -> bool {
+        let (Role::Between { .. }, Some(own), Ref::Pin(part, _)) =
+            (&window.role, &window.excursion, &window.pin)
+        else {
+            return false;
+        };
+        self.windows.iter().any(|other| {
+            matches!(
+                &other.role,
+                Role::Between {
+                    breaks_down: true,
+                    ..
+                }
+            ) && matches!(&other.pin, Ref::Pin(name, _) if name == part)
+                && other
+                    .excursion
+                    .as_ref()
+                    .is_some_and(|broken| broken.first < own.first)
+        })
+    }
+
+    /// Whether `window` is a signal pin's that went over once its chip's supply was reversed. Its
+    /// ground is then the upper rail, so each signal at the lower one reads under it, and the
+    /// supply's own warning names the fault. A dual op-amp's halves share their supply nets, and
+    /// only one of them rates the supply.
+    fn behind_reversal(&self, window: &Window) -> bool {
+        let (Role::Rated, Some(own), Ref::Pin(part, _)) =
+            (&window.role, &window.excursion, &window.pin)
+        else {
+            return false;
+        };
+        self.windows.iter().any(|supply| {
+            let same_chip = matches!(&supply.pin, Ref::Pin(name, _) if name == part)
+                || (window.vcc, window.gnd) == (supply.column, supply.gnd);
+            matches!(supply.role, Role::Reversed { .. })
+                && same_chip
+                && supply.pin != window.pin
+                && supply
+                    .excursion
+                    .as_ref()
+                    .is_some_and(|reversed| reversed.first <= own.first)
+        })
+    }
+
     /// Each held reading within the near band of its limit, on its safe side, through the last
     /// sample of a run.
     pub(crate) fn near(&self) -> Vec<Near> {
@@ -1509,24 +1811,25 @@ impl Ratings {
                 RatingKind::Current => Limit::Current,
                 RatingKind::Power => Limit::Power,
             };
-            watch.near.near(limit, &watch.quantity)
+            watch.near.near(limit, (&watch.quantity, None))
         });
         // A pin's floors and ceilings, which split a window whose near bands overlap.
-        let mut limits: Vec<(Limit, &Ref, &Approach)> = Vec::new();
+        let mut limits: Vec<(Limit, Reading, &Approach)> = Vec::new();
         for window in &self.windows {
-            let high = if window.operating {
-                Limit::OperatingHigh
-            } else {
-                Limit::VoltageHigh
+            let (high, over) = match &window.role {
+                Role::Operating => (Limit::OperatingHigh, None),
+                Role::Between { over, .. } => (Limit::VoltageHigh, Some(over)),
+                Role::Rated | Role::Reversed { .. } => (Limit::VoltageHigh, None),
             };
-            limits.push((Limit::VoltageLow, &window.pin, &window.near.low));
-            limits.push((high, &window.pin, &window.near.high));
+            let reading = (&window.pin, over);
+            limits.push((Limit::VoltageLow, reading, &window.near.low));
+            limits.push((high, reading, &window.near.high));
         }
         for supply in &self.supplies {
-            limits.push((Limit::SupplyMin, &supply.pin, &supply.near));
+            limits.push((Limit::SupplyMin, (&supply.pin, None), &supply.near));
         }
         for ceiling in &self.supply_ceilings {
-            limits.push((Limit::OperatingHigh, &ceiling.pin, &ceiling.near));
+            limits.push((Limit::OperatingHigh, (&ceiling.pin, None), &ceiling.near));
         }
         watches.chain(crate::near::split(&limits)).collect()
     }
@@ -1655,12 +1958,17 @@ impl Ratings {
         for gauge in &mut chips {
             gauge.read(at, row, &cores[gauge.active], states);
         }
+        let mut contacts = self.contacts.clone();
+        for contacts in &mut contacts {
+            contacts.read(row, states);
+        }
         let mut step = Step {
             at,
             last: self.last,
             restarted: self.restarted,
             timing: self.timing,
             chips: &chips,
+            contacts: &contacts,
             decays: &mut Decays::default(),
             inside: None,
         };
@@ -1693,6 +2001,8 @@ struct Step<'a> {
     timing: Timing,
     /// Each rated chip's currents in the row.
     chips: &'a [Gauge],
+    /// Each rated relay's contact currents in the row.
+    contacts: &'a [Contacts],
     decays: &'a mut Decays,
     /// The rows inside the step. `None` at an operating point, in a quiet check, and for a
     /// sample with nothing to solve them on.
@@ -1710,6 +2020,7 @@ struct Inside<'a> {
 #[derive(Clone, Copy)]
 struct Gauges<'a> {
     chips: &'a [Gauge],
+    contacts: &'a [Contacts],
     cores: &'a [active::Core],
     states: &'a [chip::State],
 }
@@ -1724,6 +2035,7 @@ impl<'a> Step<'a> {
     fn gauges(&self) -> Option<Gauges<'a>> {
         self.inside.as_ref().map(|inside| Gauges {
             chips: self.chips,
+            contacts: self.contacts,
             cores: inside.cores,
             states: inside.states,
         })
@@ -1857,7 +2169,7 @@ struct WatchReading {
 
 impl Watch {
     fn read(&self, step: &mut Step, row: &[Finite]) -> WatchReading {
-        let sample = magnitude(self, step.chips, row);
+        let sample = magnitude(self, step, row);
         let filter = match (&self.heat, step.timing) {
             (Some(heat), Timing::Run) => {
                 let mut filter = heat.filter.clone();
@@ -1888,6 +2200,9 @@ impl Watch {
                 Read::Column(column) => row[column].get().abs(),
                 Read::Gauge { gauge, k } => {
                     gauges.map_or(0.0, |gauges| gauges.current(gauge, k, at, row))
+                }
+                Read::Contact { relay, k } => {
+                    gauges.map_or(0.0, |gauges| gauges.contact(relay, k, row))
                 }
             };
             (exceeds_rounded(magnitude, limit), magnitude - edge)
@@ -2007,31 +2322,138 @@ impl Rated for Watch {
     }
 }
 
+impl Window {
+    /// `nets` are the columns of the pin, of the supply [`Ceiling::OverSupply`] reads, and of
+    /// the pin the voltage is over.
+    fn new(pin: Ref, nets: [usize; 3], below: Option<f64>, above: Option<Ceiling>) -> Window {
+        let [column, vcc, gnd] = nets;
+        Window {
+            pin,
+            column,
+            vcc,
+            gnd,
+            below,
+            above,
+            worst: 0.0,
+            over: false,
+            excursion: None,
+            flips: Flips::default(),
+            role: Role::Rated,
+            floor_elsewhere: false,
+            hold_ps: 0,
+            spell: None,
+            near: WindowNear::default(),
+        }
+    }
+
+    fn operating(self) -> Window {
+        Window {
+            role: Role::Operating,
+            ..self
+        }
+    }
+
+    fn finding(&self) -> Option<Diagnostic> {
+        let excursion = self.excursion.clone()?;
+        Some(match self.role {
+            Role::Reversed { blocked, rated } => {
+                Diagnostic::RatingSupplyReversed(ReversedExcursion {
+                    pin: excursion.pin,
+                    floor: excursion.low.expect("a reversed supply has a floor"),
+                    voltage: excursion.peak,
+                    peak_at: excursion.peak_at,
+                    first: excursion.first,
+                    over_ps: excursion.over_ps,
+                    rated,
+                    blocked,
+                })
+            }
+            _ => Diagnostic::RatingVoltage(excursion),
+        })
+    }
+
+    fn sample_near(&mut self, at: Time, reading: &WindowReading) {
+        if matches!(self.role, Role::Reversed { .. }) {
+            return;
+        }
+        // A floor and a ceiling over the supply take the share of the rail margin, and a
+        // fixed ceiling the share of itself.
+        if let (Some(low), Some(margin)) = (reading.low, self.below) {
+            self.near
+                .low
+                .sample(at, reading.v, low, reading.v - low, margin);
+        }
+        if let (Some(high), Some(ceiling)) = (reading.high, self.above) {
+            let scale = match ceiling {
+                Ceiling::OverSupply(margin) => margin,
+                Ceiling::Fixed(volts) => volts,
+            };
+            self.near
+                .high
+                .sample(at, reading.v, high, high - reading.v, scale);
+        }
+    }
+
+    /// Ends the spell not yet held, and keeps it when it held for `hold_ps` by `at`.
+    fn settle(&mut self, at: Time) {
+        let held = |spell: &Spell| {
+            at.as_ps().saturating_sub(spell.excursion.first.as_ps()) >= self.hold_ps
+        };
+        let Some(spell) = self.spell.take_if(|spell| held(spell)) else {
+            return;
+        };
+        if let (Some(over_ps), Some(more)) = (
+            self.excursion.as_mut().and_then(|e| e.over_ps.as_mut()),
+            spell.excursion.over_ps,
+        ) {
+            *over_ps += more;
+        }
+        merge(
+            &mut self.excursion,
+            &mut self.worst,
+            spell.excursion,
+            spell.worst,
+        );
+    }
+}
+
+/// Keeps the reading farther outside its window, `past` it by the most, with the earlier start.
+fn merge(
+    into: &mut Option<VoltageExcursion>,
+    worst: &mut f64,
+    reading: VoltageExcursion,
+    past: f64,
+) {
+    match into {
+        None => {
+            *worst = past;
+            *into = Some(reading);
+        }
+        Some(excursion) if past > *worst => {
+            *worst = past;
+            excursion.low = reading.low;
+            excursion.high = reading.high;
+            excursion.peak = reading.peak;
+            excursion.peak_at = reading.peak_at;
+        }
+        Some(_) => {}
+    }
+}
+
 impl Rated for Window {
     fn subject(&self) -> (&'static str, Ref) {
-        ("rating.voltage", self.pin.clone())
+        let code = match self.role {
+            Role::Reversed { .. } => "rating.supply_reversed",
+            _ => "rating.voltage",
+        };
+        (code, self.pin.clone())
     }
 
     fn sample(&mut self, step: &mut Step, row: &[Finite]) {
         let was = self.over;
         let reading = self.read(row);
         if step.timing == Timing::Run {
-            // A floor and a ceiling over the supply take the share of the rail margin, and a
-            // fixed ceiling the share of itself.
-            if let (Some(low), Some(margin)) = (reading.low, self.below) {
-                self.near
-                    .low
-                    .sample(step.at, reading.v, low, reading.v - low, margin);
-            }
-            if let (Some(high), Some(ceiling)) = (reading.high, self.above) {
-                let scale = match ceiling {
-                    Ceiling::OverSupply(margin) => margin,
-                    Ceiling::Fixed(volts) => volts,
-                };
-                self.near
-                    .high
-                    .sample(step.at, reading.v, high, high - reading.v, scale);
-            }
+            self.sample_near(step.at, &reading);
         }
         let over = reading.over();
         let change = if was == over {
@@ -2045,65 +2467,65 @@ impl Rated for Window {
             self.flips = flips;
             change
         };
+        let counted = match &mut self.spell {
+            Some(spell) => Some(&mut spell.excursion),
+            None => self.excursion.as_mut(),
+        };
         let first = step.count(
             was,
             over,
             change,
-            self.excursion.as_mut().and_then(|e| e.over_ps.as_mut()),
+            counted.and_then(|excursion| excursion.over_ps.as_mut()),
         );
         self.over = over;
         if !over {
+            self.settle(change.unwrap_or(step.at));
+            self.spell = None;
             return;
         }
-        let WindowReading {
-            v,
-            low,
-            high,
-            below,
-            above,
-        } = reading;
-        let past = low
-            .filter(|_| below)
-            .map_or(f64::NEG_INFINITY, |low| low - v)
-            .max(
-                high.filter(|_| above)
-                    .map_or(f64::NEG_INFINITY, |high| v - high),
-            );
-        let reading = VoltageExcursion {
+        let past = reading.margin();
+        let found = VoltageExcursion {
             pin: self.pin.clone(),
-            low,
-            high,
-            peak: v,
+            over: match &self.role {
+                Role::Between { over, .. } => Some(over.clone()),
+                _ => None,
+            },
+            low: reading.low,
+            high: reading.high,
+            peak: reading.v,
             peak_at: step.at,
             first,
             over_ps: step
                 .timing
                 .over_ps()
                 .map(|_| step.at.as_ps() - first.as_ps()),
-            operating: self.operating,
+            operating: matches!(self.role, Role::Operating),
         };
-        match &mut self.excursion {
-            None => {
-                self.worst = past;
-                self.excursion = Some(reading);
+        let holds = self.hold_ps > 0 && step.timing == Timing::Run;
+        match &mut self.spell {
+            None if holds && !was => {
+                self.spell = Some(Spell {
+                    excursion: found,
+                    worst: past,
+                });
             }
-            Some(excursion) if past > self.worst => {
-                self.worst = past;
-                excursion.low = reading.low;
-                excursion.high = reading.high;
-                excursion.peak = v;
-                excursion.peak_at = step.at;
+            None => merge(&mut self.excursion, &mut self.worst, found, past),
+            Some(spell) => {
+                let mut kept = Some(spell.excursion.clone());
+                merge(&mut kept, &mut spell.worst, found, past);
+                spell.excursion = kept.expect("a spell has a reading");
             }
-            Some(_) => {}
         }
+        self.settle(step.at);
     }
 
     fn sample_restart(&mut self, step: &mut Step, row: &[Finite]) {
         self.sample(step, row);
     }
 
+    /// A spell not yet held is not quiet: a sample that ends it may find it held long enough.
     fn quiet(&self, _: &mut Step, row: &[Finite]) -> bool {
-        self.excursion.is_none() && !self.read(row).over()
+        self.excursion.is_none() && self.spell.is_none() && !self.read(row).over()
     }
 }
 
@@ -2516,6 +2938,7 @@ impl Rated for SupplyCeiling {
                         .over_ps()
                         .map(|_| step.at.as_ps() - first.as_ps()),
                     operating: true,
+                    over: None,
                 });
             }
             Some(excursion) if past > self.worst => {
@@ -2757,10 +3180,11 @@ impl Watch {
     }
 }
 
-fn magnitude(watch: &Watch, chips: &[Gauge], row: &[Finite]) -> f64 {
+fn magnitude(watch: &Watch, step: &Step, row: &[Finite]) -> f64 {
     match watch.read {
         Read::Column(column) => row[column].get(),
-        Read::Gauge { gauge, k } => chips[gauge].currents[k],
+        Read::Gauge { gauge, k } => step.chips[gauge].currents[k],
+        Read::Contact { relay, k } => step.contacts[relay].currents[k],
     }
     .abs()
 }
@@ -2931,6 +3355,8 @@ struct WindowReading {
     high: Option<f64>,
     below: bool,
     above: bool,
+    /// Another window judges the floor.
+    floor_elsewhere: bool,
 }
 
 impl WindowReading {
@@ -2940,7 +3366,10 @@ impl WindowReading {
 
     /// How far past the nearer side of the window the voltage sits, negative inside it.
     fn margin(&self) -> f64 {
-        let below = self.low.map_or(f64::NEG_INFINITY, |low| low - self.v);
+        let below = self
+            .low
+            .filter(|_| !self.floor_elsewhere)
+            .map_or(f64::NEG_INFINITY, |low| low - self.v);
         let above = self.high.map_or(f64::NEG_INFINITY, |high| self.v - high);
         below.max(above)
     }
@@ -2955,9 +3384,19 @@ impl Window {
             Ceiling::OverSupply(margin) => row[self.vcc].get() - ground + margin,
             Ceiling::Fixed(volts) => volts,
         });
-        let below = low.is_some_and(|low| v < low && exceeds_rounded(-v, -significant(low)));
-        let above = high.is_some_and(|high| v > high && exceeds_rounded(v, significant(high)));
+        let real = match &self.role {
+            Role::Between { diodes, .. } => !diodes
+                .iter()
+                .any(|d| row[d.anode].get() - row[d.cathode].get() > d.vf),
+            _ => true,
+        };
+        let below = real
+            && !self.floor_elsewhere
+            && low.is_some_and(|low| v < low && exceeds_rounded(-v, -significant(low)));
+        let above =
+            real && high.is_some_and(|high| v > high && exceeds_rounded(v, significant(high)));
         WindowReading {
+            floor_elsewhere: self.floor_elsewhere,
             v,
             low,
             high,
@@ -3405,6 +3844,29 @@ impl Gauges<'_> {
         let mut gauge = self.chips[gauge].clone();
         gauge.read(at, row, &self.cores[gauge.active], self.states);
         gauge.currents[k].abs()
+    }
+
+    /// Entry `k` of relay `relay`'s contact currents in `row`.
+    fn contact(&self, relay: usize, k: usize, row: &[Finite]) -> f64 {
+        let mut contacts = self.contacts[relay].clone();
+        contacts.read(row, self.states);
+        contacts.currents[k].abs()
+    }
+}
+
+impl Contacts {
+    /// Each contact's current in `row`, through the resistance the contact's state there gives
+    /// it.
+    fn read(&mut self, row: &[Finite], states: &[chip::State]) {
+        let Some(chip::State::Relay(state)) = states.get(self.slot) else {
+            debug_assert!(states.is_empty(), "a relay's slot holds its contact");
+            return;
+        };
+        let com = row[self.nets[0]].get();
+        for (k, pin) in CONTACT_PINS.into_iter().enumerate() {
+            let volts = com - row[self.nets[k + 1]].get();
+            self.currents[k] = crate::chip::relay::contact_current(&self.relay, *state, pin, volts);
+        }
     }
 }
 
@@ -4407,7 +4869,7 @@ mod tests {
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(
             serde_json::to_value(&found[0]).unwrap()["message"],
-            "#u1.pin.in reaches -0.301 V over the chip's ground, outside its -0.3 V to 3.6 V rating"
+            "#u1.pin.in supply is reversed, at -0.301 V over the chip's ground, below its -0.3 V floor"
         );
     }
 
@@ -4799,6 +5261,7 @@ mod tests {
                 restarted: false,
                 timing: Timing::Run,
                 chips,
+                contacts: &[],
                 decays: &mut decays,
                 inside: None,
             };
