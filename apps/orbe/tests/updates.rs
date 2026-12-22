@@ -541,11 +541,29 @@ fn part_copy_makes_a_part_of_the_projects_own() {
     assert_eq!(
         stdout,
         format!(
-            "wrote ./my-led, a copy of led-5mm {version} from parts/led-5mm\nname it in a scene beside it as \"type\": \"./my-led\"; orbe add and orbe update never touch it\n"
+            "wrote ./my-led, a copy of led-5mm {version} from parts/led-5mm\nname it in a scene beside it as \"type\": \"./my-led\"; orbe add and orbe update never touch it\nfor another part, change what in ./my-led/part.jsonc still describes led-5mm: `title`, `summary`, `docs`, `real`, `not_simulated` and the `source` of each value\n"
         )
     );
     let text = fs::read_to_string(dir.path().join("my-led/part.jsonc")).unwrap();
     assert!(text.contains("\"part\": \"my-led\""), "{text}");
+    // The buy links sell the LED that was copied, so they stay behind, with nothing else.
+    let old = fs::read_to_string(dir.path().join("parts/led-5mm/part.jsonc")).unwrap();
+    let old: serde_json::Value =
+        jsonc_parser::parse_to_serde_value(&old, &Default::default()).unwrap();
+    let mut new: serde_json::Value =
+        jsonc_parser::parse_to_serde_value(&text, &Default::default()).unwrap();
+    assert!(old["buy"][0]["url"].is_string(), "{old}");
+    new["part"] = "led-5mm".into();
+    new["buy"] = old["buy"].clone();
+    assert_eq!(new, old);
+    // With no breadboard in the project, the card says that, and not that it plugs into none.
+    let stdout = registry.ok(dir.path(), &["part", "./my-led"]);
+    assert!(
+        stdout.contains(
+            "\nthe project has no breadboard, so orbe did not try the leads in its holes. `orbe add breadboard-400` adds one\n"
+        ),
+        "{stdout}"
+    );
     assert!(dir.path().join("my-led/my-led.glb").is_file());
     assert!(dir.path().join("my-led/my-led.anchors.json").is_file());
     assert_eq!(fs::read(dir.path().join("orbe.jsonc")).unwrap(), before);
@@ -607,6 +625,7 @@ fn part_copy_makes_a_part_of_the_projects_own() {
         ),
         "{stdout}"
     );
+    assert!(stdout.contains("\"on\": { \"anode\": \"bb."), "{stdout}");
 
     let (code, _, stderr) = registry.run(dir.path(), &["part", "copy", "led-5mm", "my-led"]);
     assert_eq!(code, 1, "{stderr}");

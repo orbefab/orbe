@@ -2003,3 +2003,116 @@ fn lint_and_nets_read_the_wiring_while_the_firmware_is_missing() {
     );
     assert!(!nets.stdout.contains("(floating)"), "{}", nets.stdout);
 }
+
+/// A GLB of one JSON chunk.
+fn glb(json: &str) -> Vec<u8> {
+    let mut bytes = b"glTF\x02\x00\x00\x00".to_vec();
+    let length = u32::try_from(json.len()).unwrap();
+    bytes.extend((20 + length).to_le_bytes());
+    bytes.extend(length.to_le_bytes());
+    bytes.extend(b"JSON");
+    bytes.extend(json.as_bytes());
+    bytes
+}
+
+/// A part of the project's own whose files do not agree reads, and then draws nothing, joins no
+/// hole or names a source nobody can open. `orbe lint` says which file and which lead.
+#[test]
+fn a_part_whose_files_do_not_agree_is_named() {
+    let dir = common::project("nano-button");
+    let scene = dir.path().join("scene.jsonc");
+    let text = fs::read_to_string(&scene).unwrap();
+    fs::write(&scene, text.replace("\"led-5mm\"", "\"./mine\"")).unwrap();
+    let mine = dir.path().join("mine");
+    fs::create_dir(&mine).unwrap();
+    let from = dir.path().join("parts/led-5mm");
+    let part = fs::read_to_string(from.join("part.jsonc"))
+        .unwrap()
+        .replace("\"part\": \"led-5mm\"", "\"part\": \"mine\"");
+    let model = fs::read(from.join("led-5mm.glb")).unwrap();
+    let anchors = fs::read_to_string(from.join("led-5mm.anchors.json")).unwrap();
+    let write = |part: &str, model: Option<&[u8]>, anchors: Option<&str>| {
+        let put = |name: &str, bytes: Option<&[u8]>| {
+            let path = mine.join(name);
+            match bytes {
+                Some(bytes) => fs::write(path, bytes).unwrap(),
+                None => drop(fs::remove_file(path)),
+            }
+        };
+        put("part.jsonc", Some(part.as_bytes()));
+        put("mine.glb", model);
+        put("mine.anchors.json", anchors.map(str::as_bytes));
+    };
+    let said = || -> Vec<String> {
+        let run = orbe(dir.path(), &["lint"]);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        (run.stdout.lines())
+            .filter_map(|line| {
+                let (place, said) = line.split_once(" warning[scene.part_file]: ")?;
+                assert!(place.starts_with("mine/part.jsonc:"), "{line}");
+                Some(said.to_string())
+            })
+            .collect()
+    };
+
+    write(&part, Some(&model), Some(&anchors));
+    assert_eq!(said(), Vec::<String>::new());
+
+    write(&part, None, Some(&anchors));
+    assert_eq!(
+        said(),
+        ["mine.glb is not beside this file, so the part is not drawn"]
+    );
+    write(&part, Some(b"<html>"), Some(&anchors));
+    assert_eq!(said(), ["mine.glb cannot be drawn: not a GLB"]);
+    let turn = r#""rotation": [-0.7071068, 0, 0, 0.7071068]"#;
+    for (json, why) in [
+        (
+            format!(r#"{{ "scenes": [{{ "nodes": [0, 1] }}], "nodes": [{{ {turn} }}, {{}}] }}"#),
+            "the GLB has 2 root nodes, and the viewer takes one",
+        ),
+        (
+            r#"{ "scenes": [{ "nodes": [0] }], "nodes": [{ "children": [] }] }"#.to_string(),
+            "the GLB's root must carry exactly glTF's -90 degree turn about X",
+        ),
+        (
+            format!(r#"{{ "scenes": [{{ "nodes": [0] }}], "nodes": [{{ {turn}, "mesh": 0 }}] }}"#),
+            "the GLB's root node has a mesh, and the viewer draws only the root's children",
+        ),
+    ] {
+        write(&part, Some(&glb(&json)), Some(&anchors));
+        assert_eq!(said(), [format!("mine.glb cannot be drawn: {why}")]);
+    }
+
+    write(&part, Some(&model), None);
+    assert_eq!(
+        said(),
+        ["mine.anchors.json is not beside this file, so no pin has a place"]
+    );
+    write(&part, Some(&model), Some("[]"));
+    assert_eq!(
+        said(),
+        ["mine.anchors.json is not JSON with a list of `anchors`, so no pin has a place"]
+    );
+    let moved = anchors.replace("\"lead\": 2", "\"lead\": 5");
+    write(&part, Some(&model), Some(&moved));
+    let mut found = said();
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            "`cathode` is lead 2, and mine.anchors.json has no anchor for it",
+            "mine.anchors.json places lead 5, which no pin is on",
+        ]
+    );
+
+    let sheet = "Kingbright WP7113ID, Spec No DSAF0012, Rev V.14A";
+    let unlisted = part.replacen(&format!("\"{sheet}\":"), "\"another sheet\":", 1);
+    write(&unlisted, Some(&model), Some(&anchors));
+    assert_eq!(
+        said(),
+        [format!(
+            "this names the sheet \"{sheet}\", which `docs` does not list"
+        )]
+    );
+}

@@ -1189,3 +1189,4 @@ The scene reader's lint codes come last. [Groups](#groups) says what each group 
 | `scene.fit` | `lint` |
 | `scene.fit_unchecked` | `lint` |
 | `scene.moving_wire` | `lint` |
+| `scene.part_file` | `lint` |

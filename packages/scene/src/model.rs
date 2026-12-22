@@ -985,10 +985,18 @@ fn refuse_registry_ref(
     out.push(Code::Type, span, REGISTRY_ONLY, hint);
 }
 
-/// The finding for a `type` that names `text`, `@<registry>/<id>`, at `span`.
+/// The finding for a `type` that names `text`, `@<registry>/<id>`, at `span`. A name outside
+/// `@orbefab` may be a part of the user's own, which no catalog has.
 pub(crate) fn refuse_registry_type(text: &str, span: Span, out: &mut Findings) {
     let id = registry_ref(text).flatten();
-    refuse_registry_ref(id, span, out, |id| format!("\"type\": \"{id}\""));
+    refuse_registry_ref(id, span, out, |id| {
+        let own = if text.starts_with("@orbefab/") {
+            String::new()
+        } else {
+            format!(", or a part of your own by its folder, as \"type\": \"./{id}\"")
+        };
+        format!("\"type\": \"{id}\"{own}")
+    });
 }
 
 /// A `type` is a bare id or a ./ or ../ path. `@<registry>/<id>` is refused as `orbe add`
@@ -3749,6 +3757,22 @@ fn decode_choices(node: &Node) -> Vec<(String, Vec<(String, Node)>)> {
 /// one, and no part is one, so a part file cannot name them.
 const TEST_KINDS: &[&str] = &["spi_replay", "pulses_replay"];
 
+/// The engine kinds a part file can name in this orbe, the closest in spelling to `word` first.
+fn kinds_near(word: &str) -> Vec<&'static str> {
+    let mut kinds: Vec<(f64, &str)> = (engine_kinds().iter())
+        .map(|&(kind, _, _)| kind)
+        .filter(|kind| !TEST_KINDS.contains(kind) && !waits_for_launch(kind))
+        .map(|kind| (strsim::jaro_winkler(word, kind), kind))
+        .collect();
+    kinds.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(b.1)));
+    kinds.into_iter().map(|(_, kind)| kind).collect()
+}
+
+/// Whether `kind` draws a screen that has not launched, which only a preview build takes.
+fn waits_for_launch(kind: &str) -> bool {
+    !preview::OPEN && orbe_engine::display::has_glass(kind) && !SCREEN_KINDS.contains(&kind)
+}
+
 fn refuse_test_kinds(model: &Node, out: &mut Findings) {
     let named = model.props().unwrap_or_default();
     let nodes = std::iter::once(model).chain(named.iter().map(|prop| &prop.value));
@@ -3865,26 +3889,25 @@ fn decode_body(name: Option<String>, node: &Node, part: &Part, out: &mut Finding
     let kinds = engine_kinds();
     // The engine says how many of a kind's pins are required: the first `required` of them.
     let Some(&(_, engine_pins, required)) = kinds.iter().find(|(name, _, _)| *name == kind) else {
-        let need = match &part.orbe {
-            Some(version) => format!("it needs orbe {version}"),
-            None => "a newer orbe is needed".to_string(),
-        };
+        let this = crate::project::this_orbe();
+        let needs = (part.orbe.as_deref())
+            .and_then(crate::Version::parse)
+            .filter(|needs| *needs > this);
         out.push(
             Code::EngineModel,
             kind_node.span,
-            format!(
-                "parts/{}/part.jsonc names the engine model \"{kind}\", which orbe {} does not have. {need}",
-                part.label,
-                env!("CARGO_PKG_VERSION")
-            ),
-            match &part.orbe {
-                Some(version) => format!("install orbe {version}"),
-                None => "install a newer orbe".into(),
+            format!("orbe {this} has no engine model `{kind}`"),
+            match needs {
+                Some(version) => format!("this part needs orbe {version}. install it"),
+                None => format!(
+                    "the engine models there are, nearest first: {}. a newer orbe may have it",
+                    kinds_near(kind).join(", ")
+                ),
             },
         );
         return None;
     };
-    if !preview::OPEN && orbe_engine::display::has_glass(kind) && !SCREEN_KINDS.contains(&kind) {
+    if waits_for_launch(kind) {
         out.push(
             Code::EngineModel,
             kind_node.span,

@@ -588,7 +588,7 @@ fn listings_of_a_catalog_only_a_newer_orbe_reads_say_to_update() {
     assert!(!text.contains("blocks\n"), "{text}");
 
     let text = ok(&["search", "led"]);
-    assert!(!text.contains("no parts match"), "{text}");
+    assert!(!text.contains("no part or Block that matches"), "{text}");
     assert!(
         text.contains(" parts and Blocks that match need a newer orbe\n"),
         "{text}"
@@ -3117,7 +3117,7 @@ fn a_shipped_part_or_block_scene_that_names_another_registry_is_not_written() {
     assert_eq!(code, 1, "{stdout}{stderr}");
     assert_eq!(
         stderr,
-        "error[scene.type]: parts/host/parts/m/part.jsonc:2:30: this orbe reads the @orbefab registry only. nothing was written\n  hint: name the part by its id, as \"type\": \"leaf\"\n"
+        "error[scene.type]: parts/host/parts/m/part.jsonc:2:30: this orbe reads the @orbefab registry only. nothing was written\n  hint: name the part by its id, as \"type\": \"leaf\", or a part of your own by its folder, as \"type\": \"./leaf\"\n"
     );
     assert!(is_empty(project.path()));
     // `orbe check` names the same place in the files laid out by hand.
@@ -3137,7 +3137,7 @@ fn a_shipped_part_or_block_scene_that_names_another_registry_is_not_written() {
     let (code, stdout, stderr) = run_on(laid.path(), &["check", "scene.jsonc"], &reg);
     assert_eq!(code, 1, "{stdout}{stderr}");
     assert!(
-        stdout.contains("parts/host/parts/m/part.jsonc:2:30: error[scene.type]: this orbe reads the @orbefab registry only\n  hint: name the part by its id, as \"type\": \"leaf\"\n"),
+        stdout.contains("parts/host/parts/m/part.jsonc:2:30: error[scene.type]: this orbe reads the @orbefab registry only\n  hint: name the part by its id, as \"type\": \"leaf\", or a part of your own by its folder, as \"type\": \"./leaf\"\n"),
         "{stdout}"
     );
 
@@ -3155,7 +3155,7 @@ fn a_shipped_part_or_block_scene_that_names_another_registry_is_not_written() {
     assert_eq!(code, 1, "{stdout}{stderr}");
     assert_eq!(
         stderr,
-        "error[scene.type]: scene.jsonc:12:23: this orbe reads the @orbefab registry only. nothing was written\n  hint: name the part by its id, as \"type\": \"led-5mm\"\n"
+        "error[scene.type]: scene.jsonc:12:23: this orbe reads the @orbefab registry only. nothing was written\n  hint: name the part by its id, as \"type\": \"led-5mm\", or a part of your own by its folder, as \"type\": \"./led-5mm\"\n"
     );
     assert!(is_empty(project.path()));
 }

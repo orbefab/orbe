@@ -386,7 +386,8 @@ fn a_block_whose_parts_are_not_in_the_registry_does_not_build() {
             line: 1,
             column: 43,
             message: "this orbe reads the @orbefab registry only".into(),
-            hint: "name the part by its id, as \"type\": \"lamp\"".into(),
+            hint: "name the part by its id, as \"type\": \"lamp\", or a part of your own by its folder, as \"type\": \"./lamp\""
+                .into(),
             refs: Vec::new(),
         }]
     );

@@ -285,7 +285,7 @@ fn check_ids(ids: &[String]) -> Result<Vec<Spec>, Fail> {
 /// orbe reads `@orbefab` only.
 fn parse_add_arg(raw: &str) -> Result<Spec, Fail> {
     if let Some(id) = orbe_scene::registry_ref(raw) {
-        return Err(registry_arg(id, "add"));
+        return Err(registry_arg(raw, id, "add"));
     }
     let (id, version) = match raw.split_once('@') {
         Some((id, version)) => {
@@ -313,10 +313,17 @@ fn parse_add_arg(raw: &str) -> Result<Spec, Fail> {
 }
 
 /// `@<registry>/<id>` on the command line: this orbe reads `@orbefab` only, by bare id. The
-/// hint runs `command` on that id, or, for a form with none to read, says to name one.
-fn registry_arg(id: Option<&str>, command: &str) -> Fail {
+/// hint runs `command` on that id, or, for a form with none to read, says to name one. A name
+/// outside `@orbefab` may be a part of the user's own, so the hint says how to name that too.
+fn registry_arg(raw: &str, id: Option<&str>, command: &str) -> Fail {
     let hint = match id {
-        Some(id) => format!("orbe {command} {id}"),
+        Some(id) if raw.starts_with("@orbefab/") => format!("orbe {command} {id}"),
+        Some(id) if command == "part" => {
+            format!("orbe part {id}, or orbe part ./{id} for a part of your own")
+        }
+        Some(id) => format!(
+            "orbe {command} {id}. a part of your own needs no add, and a scene names its folder, as \"type\": \"./{id}\""
+        ),
         None => "name the part by its id".to_string(),
     };
     fail("usage", orbe_scene::REGISTRY_ONLY.into(), hint, USAGE)
@@ -324,7 +331,7 @@ fn registry_arg(id: Option<&str>, command: &str) -> Fail {
 
 fn one_id(raw: &str, command: &str) -> Option<Fail> {
     if let Some(id) = orbe_scene::registry_ref(raw) {
-        return Some(registry_arg(id, command));
+        return Some(registry_arg(raw, id, command));
     }
     if let Some((id, _)) = raw.split_once('@') {
         return Some(fail(
@@ -990,6 +997,18 @@ fn part_card(
     match item {
         Item::Part(part) => {
             require_same(&url, &part.head.name, &part.head.version, row)?;
+            let file = format!("{}.glb", row.name);
+            let glb = (part.head.files.iter())
+                .find(|one| one.path == file)
+                .cloned();
+            let glb = match glb {
+                Some(file) => {
+                    let from = resolve(&url, &file.url)?;
+                    Some(client.checked(&from, &file.sha256, file.bytes, "its record")?)
+                }
+                None => None,
+            };
+            let (model, model_json) = part::model(&row.name, glb.as_ref().map(|bytes| &bytes[..]));
             let mut card = card_of(*part)?;
             let breadboard = breadboard(client, catalog, &card)?;
             let facts = part_reads(client, catalog, &card.name)?;
@@ -1001,11 +1020,13 @@ fn part_card(
                 .map(orbe_session::read_line)
                 .unwrap_or_default();
             let mut data = card_json(&card, &facts, breadboard.as_deref(), more);
+            data["model"] = model_json;
             if let Some(reads) = facts.reads.as_ref() {
                 attach_reads(&mut data, reads);
             }
             let mut text = part::text(
                 &card,
+                &model,
                 breadboard.as_deref(),
                 &read,
                 &facts.child_ratings,
@@ -1530,6 +1551,9 @@ fn search_index(catalog: &Catalog, words: &[String]) -> Result<Done, Fail> {
         "parts": parts.iter().map(hit).collect::<Vec<_>>(),
         "blocks": blocks.iter().map(hit).collect::<Vec<_>>(),
     });
+    if parts.is_empty() && blocks.is_empty() {
+        data["hint"] = json!(part::MAKE_ONE);
+    }
     unreadable.add_json(&mut data);
     Ok(Done {
         text,
@@ -3877,7 +3901,7 @@ mod tests {
                     notes: false,
                 },
             ] {
-                let shown = crate::part::text(card, None, "", &[], &[], more);
+                let shown = crate::part::text(card, "", None, "", &[], &[], more);
                 assert_eq!(
                     shown.matches(" est.").count(),
                     on_card.len(),
@@ -3894,6 +3918,7 @@ mod tests {
             }
             let sourced = crate::part::text(
                 card,
+                "",
                 None,
                 "",
                 &[],
