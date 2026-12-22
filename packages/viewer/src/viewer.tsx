@@ -21,7 +21,7 @@ import { Box3, Color, type Object3D, Vector3 } from "three";
 import { type DrawnScene, drawnBoxes, tagOf } from "./draw";
 import type { CameraMode } from "./camera-frame";
 import { CameraRig, createCameraPad, createFramingStore } from "./camera-rig";
-import { Card, NetworkBody, PartBody, Placeholder, ProbesBody, SerialBody, useProbeRead, WarningsBody } from "./cards";
+import { Card, NetworkBody, PartBody, ProbesBody, SerialBody, useProbeRead, WarningsBody } from "./cards";
 import {
   type CardId,
   CARDS,
@@ -37,12 +37,14 @@ import {
   squeezed,
   type Surface,
   titleAction,
+  withoutInputs,
 } from "./desk";
-import { BAR, CameraPadView, ChipRow, ViewBar } from "./desk-view";
+import { CameraPadView, ChipRow, ViewBar } from "./desk-view";
 import { useSize, useTraced } from "./hooks";
 import { createHoverStore, type HoverStore } from "./hover";
 import { InputsBody } from "./inputs";
-import type { Command, FrameMessage, FrameState, Ref, Reply, SceneMessage, ScreenImage } from "./protocol";
+import { type Hold, holdOf, openWarnings, PlayBar } from "./play-bar";
+import type { Command, FrameMessage, Ref, Reply, SceneMessage, ScreenImage } from "./protocol";
 import {
   type Box,
   findPins,
@@ -62,7 +64,6 @@ import {
 import { instanceAt } from "./refs";
 import { type Pick, SceneView } from "./scene-view";
 import { commandLine, errorText, type SessionSource } from "./session";
-import { SpeedMeter } from "./speed";
 import { useStageTheme } from "./stage-theme";
 import { freeRooms, type Rect } from "./view-fit";
 
@@ -185,58 +186,6 @@ function Errors({ errors }: { errors: readonly string[] }) {
   );
 }
 
-/** `t_ps` in seconds, to the microsecond. */
-const seconds = (t_ps: number) => `${(t_ps / 1e12).toFixed(6)} s`;
-
-/** The session's state and time, a button that plays or pauses it, and the fault below once
- * the session faulted. It reads frames itself, so a frame redraws only this bar. */
-function PlayBar({ source, send, nodeRef }: { source: SessionSource; send: (command: Command) => void; nodeRef: (node: HTMLElement | null) => void }) {
-  const [now, setNow] = useState<{ state: FrameState; t_ps: number; speed: string | null; fault?: string } | null>(null);
-  useEffect(() => {
-    const meter = new SpeedMeter();
-    return source.subscribe((message) => {
-      if (message.type === "frame") {
-        const speed = meter.read(message.state, message.t_ps, performance.now());
-        setNow({ state: message.state, t_ps: message.t_ps, speed, fault: message.fault });
-      }
-    });
-  }, [source]);
-  if (now === null) return null;
-  const playing = now.state === "playing";
-  const ended = now.state === "stopped" || now.state === "faulted";
-  return (
-    <div className="pointer-events-none flex min-w-0 flex-col items-start gap-2" ref={nodeRef}>
-      <div className={`${BAR} flex max-w-full items-center gap-2.5 py-1 pl-2.5 pr-1 font-orbe-mono text-[12px]`} data-testid="controls">
-        <span className={playing ? "text-orbe-fg" : "text-orbe-muted"} data-testid="state">
-          {now.state}
-        </span>
-        <span className="truncate tabular-nums" data-testid="time">
-          t = {seconds(now.t_ps)}
-        </span>
-        {now.speed === null ? null : (
-          <span className="hidden text-orbe-muted min-[420px]:inline" data-testid="speed">
-            {now.speed}
-          </span>
-        )}
-        <button
-          className="h-7 rounded border border-orbe-field-line bg-orbe-field px-3 text-orbe-fg enabled:hover:border-orbe-accent disabled:opacity-50"
-          data-testid="play"
-          disabled={ended}
-          onClick={() => send({ cmd: playing ? "pause" : "play" })}
-          type="button"
-        >
-          {playing ? "Pause" : "Play"}
-        </button>
-      </div>
-      {now.fault === undefined ? null : (
-        <pre className="m-0 max-w-full whitespace-pre-wrap rounded-md bg-orbe-panel/90 p-2 font-orbe-mono text-[12px] text-orbe-bad" data-testid="fault">
-          {now.fault}
-        </pre>
-      )}
-    </div>
-  );
-}
-
 /** Paints the canvas clear colour and the scene background from the page theme. */
 function StageBackdrop({ color }: { color: string }) {
   const gl = useThree((state) => state.gl);
@@ -315,6 +264,44 @@ function ProbeMarks({ probes, built, marks }: { probes: readonly Probe[]; built:
   return null;
 }
 
+/** The room a warned part's mark leaves around it, and the least it measures, in CSS px. */
+const MARK_PAD = 6;
+const MARK_MIN = 30;
+
+/** Moves `mark` around the part `warned` belongs to, as the camera draws its box, each frame. A
+ * part out of the picture has its mark on the edge it left by. */
+function WarnedMark({ warned, built, mark }: { warned: Ref | null; built: DrawnScene | null; mark: { readonly current: HTMLElement | null } }) {
+  const corners = useMemo(() => {
+    const part = built === null || warned === null ? null : partObject(built, warned);
+    if (part === null) return null;
+    const { min, max } = new Box3().setFromObject(part);
+    return [0, 1, 2, 3, 4, 5, 6, 7].map((k) => new Vector3(k & 1 ? max.x : min.x, k & 2 ? max.y : min.y, k & 4 ? max.z : min.z));
+  }, [built, warned]);
+  useFrame(({ camera, size }) => {
+    const node = mark.current;
+    if (node === null) return;
+    const seen = corners?.map((corner) => point.copy(corner).project(camera).toArray()) ?? [];
+    if (seen.length === 0 || seen.some(([, , z]) => z > 1)) {
+      node.style.visibility = "hidden";
+      return;
+    }
+    /** Where the mark starts and how long it is along one side of the picture, `room` px long. */
+    const span = (at: readonly number[], room: number) => {
+      const [low, high] = [Math.min(...at) - MARK_PAD, Math.max(...at) + MARK_PAD];
+      const short = Math.max(0, MARK_MIN - (high - low)) / 2;
+      const from = Math.max(2, Math.min(room - MARK_MIN - 2, low - short));
+      return { from, length: Math.max(MARK_MIN, Math.min(room - 2, high + short) - from) };
+    };
+    const x = span(seen.map(([x]) => ((x + 1) / 2) * size.width), size.width);
+    const y = span(seen.map(([, y]) => ((1 - y) / 2) * size.height), size.height);
+    node.style.transform = `translate(${x.from}px, ${y.from}px)`;
+    node.style.width = `${x.length}px`;
+    node.style.height = `${y.length}px`;
+    node.style.visibility = "visible";
+  });
+  return null;
+}
+
 /** The room left of `right`, right of `left`, and between `top` and `bottom`, or null when it is
  * the whole box. */
 /** The rooms, rounded to whole pixels, as one string, so a move under 1 px measures as no move. */
@@ -360,6 +347,12 @@ interface DeskProps {
   unread: Readonly<Partial<Record<CardId, number>>>;
   /** The session has sent a network line, so the Network chip has something to show. */
   networked: boolean;
+  /** The scene has something to set, so the Inputs chip shows. */
+  settable: boolean;
+  /** A part was pressed while paused. */
+  waiting: boolean;
+  /** The part Hold to press drives, or null for no such button. */
+  hold: Hold | null;
   bar: ReactNode;
   pad: ReactNode;
   onFree: (free: Rect[] | null) => void;
@@ -367,7 +360,7 @@ interface DeskProps {
 
 /** The play bar, the rails of cards, the chips and the probe markers. It reads `get` for the
  * Part and Probes cards, so those reads redraw only this layer. */
-function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, setProbes, probing, setProbing, touch, marks, unread, networked, bar, pad, onFree }: DeskProps) {
+function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, setProbes, probing, setProbing, touch, marks, unread, networked, settable, waiting, hold, bar, pad, onFree }: DeskProps) {
   const part = desk.selected;
   const partOpen = part !== null && shows(desk, "part", phone) && desk.cards.part === "open";
   const allPins = useMemo(() => (part === null ? [] : pinsOf(scene, part)), [scene, part]);
@@ -471,8 +464,6 @@ function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, s
         return <WarningsBody source={source} />;
       case "network":
         return <NetworkBody source={source} />;
-      case "output":
-        return <Placeholder why="What the session prints besides serial, such as a log of the commands it ran." />;
     }
   };
   const drop = (card: CardId) => (x: number, y: number) => {
@@ -552,11 +543,18 @@ function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, s
         <div className="pointer-events-none absolute z-10 flex flex-col gap-2" ref={setTop} style={{ top: gutter, left: gutter, right: phone ? gutter : railWidth + 2 * gutter }}>
           {hide ? null : (
             <PlayBar
+              hold={hold}
               nodeRef={(node) => {
                 playBar.current = node;
               }}
+              onWarning={() => {
+                if (desk.cards.warnings === "folded") dispatch({ type: "fold", card: "warnings" });
+                else dispatch({ type: "raise", card: "warnings" });
+              }}
+              project={scene.project}
               send={send}
               source={source}
+              waiting={waiting}
             />
           )}
           {probing ? <ProbingNote end={() => setProbing(false)} touch={touch} /> : null}
@@ -585,7 +583,7 @@ function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, s
         {pad}
       </div>
       <div className="pointer-events-none absolute z-20 flex items-center gap-2" ref={bottom} style={{ left: gutter, right: gutter, bottom: gutter }}>
-        <div className="min-w-0 flex-1">{hide ? null : <ChipRow desk={desk} dispatch={dispatch} folds={phone ? NO_FOLDS : folds} networked={networked} phone={phone} unread={unread} />}</div>
+        <div className="min-w-0 flex-1">{hide ? null : <ChipRow desk={desk} dispatch={dispatch} folds={phone ? NO_FOLDS : folds} networked={networked} phone={phone} settable={settable} unread={unread} />}</div>
         {bar}
       </div>
     </>
@@ -635,8 +633,10 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
   const [free, setFree] = useState<Rect[] | null>(null);
 
   const deskKey = `orbe-viewer-desk-${surface}`;
-  const [desk, dispatch] = useReducer(deskReducer, surface, (from: Surface) => readDesk(stored.get(`orbe-viewer-desk-${from}`), from));
-  useEffect(() => stored.set(deskKey, JSON.stringify(desk)), [desk, deskKey]);
+  const [kept, dispatch] = useReducer(deskReducer, surface, (from: Surface) => readDesk(stored.get(`orbe-viewer-desk-${from}`), from));
+  useEffect(() => stored.set(deskKey, JSON.stringify(kept)), [kept, deskKey]);
+  const settable = (scene?.world?.length ?? 0) + (scene?.params?.length ?? 0) > 0;
+  const desk = useMemo(() => (settable ? kept : withoutInputs(kept)), [kept, settable]);
   const deskNow = useRef(desk);
   deskNow.current = desk;
   const probesKey = `orbe-viewer-probes-${surface}`;
@@ -655,6 +655,9 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
   const [preview, setPreview] = useState<Pick | null>(null);
   const [unread, setUnread] = useState<Partial<Record<CardId, number>>>({});
   const [networked, setNetworked] = useState(false);
+  const [warned, setWarned] = useState<Ref | null>(null);
+  const warnedMark = useRef<HTMLDivElement>(null);
+  const [waiting, setWaiting] = useState(false);
 
   const onBuilt = useCallback(
     (next: DrawnScene) => {
@@ -671,6 +674,8 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
         console.error(line);
         setSendErrors((errors) => [...errors, line]);
       };
+      // The press lands, and nothing moves until time runs.
+      if (command.cmd === "press" && frame.current?.state === "paused") setWaiting(true);
       return source.send(command).then(
         (reply) => {
           if (!reply.ok && reportRefusal) fail(errorText(reply.error));
@@ -695,6 +700,8 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
           setSendErrors([]);
           setUnread({});
           setNetworked(false);
+          setWarned(null);
+          setWaiting(false);
           setScene(message);
         } else if (message.type === "frame") {
           const peaks = ledPeak.current;
@@ -707,15 +714,19 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
           const before = frame.current;
           frame.current = message;
           setLive(true);
+          setWarned(message.warning?.ref ?? null);
+          if (message.state !== "paused") setWaiting(false);
+          if (message.serial !== undefined && message.serial.text !== "") dispatch({ type: "printed" });
           // What arrived while its card was out of sight.
           const wide = (box?.offsetWidth ?? PHONE_PX) >= PHONE_PX;
           const lines = message.serial !== undefined && message.serial.replace !== true ? Math.max(1, message.serial.text.split("\n").length - 1) : 0;
           const sent = message.network !== undefined && message.network.replace !== true ? message.network.lines.length : 0;
           if (message.network !== undefined && message.network.lines.length > 0) setNetworked(true);
-          const warned = before === null ? 0 : Math.max(0, message.diagnostics - before.diagnostics);
+          // The first frame counts every warning from before the page opened.
+          const fresh = Math.max(0, openWarnings(message) - openWarnings(before));
           const missed: Partial<Record<CardId, number>> = {};
           if (lines > 0 && message.serial?.text !== "" && !shows(deskNow.current, "serial", !wide)) missed.serial = lines;
-          if (warned > 0 && !shows(deskNow.current, "warnings", !wide)) missed.warnings = warned;
+          if (fresh > 0 && !shows(deskNow.current, "warnings", !wide)) missed.warnings = fresh;
           if (sent > 0 && !shows(deskNow.current, "network", !wide)) missed.network = sent;
           if (Object.keys(missed).length > 0) {
             setUnread((now) => {
@@ -880,6 +891,8 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
       setSeeThrough={setSeeThrough}
     />
   );
+  // The site's page has a Hold to press of its own under the stage.
+  const hold = useMemo(() => (scene === null || pageScroll ? null : holdOf(scene, desk.selected)), [scene, pageScroll, desk.selected]);
   const padView = desk.pad ? <CameraPadView pad={pad} top={mode === "top"} /> : null;
   return (
     <div
@@ -895,6 +908,7 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
           <StageBackdrop color={stage.background} />
           <CameraRig framing={framing} free={free} mode={mode} pad={pad} pageScroll={pageScroll} />
           <ProbeMarks built={built} marks={marks} probes={probes} />
+          <WarnedMark built={built} mark={warnedMark} warned={warned} />
           {scene === null ? null : (
             <Suspense fallback={null}>
               <SceneView
@@ -922,6 +936,11 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
           {scene === null ? "Waiting for the session…" : "Loading the scene…"}
         </div>
       ) : null}
+      {warned === null || desk.sceneOnly ? null : (
+        <div className="pointer-events-none absolute left-0 top-0 z-[4] rounded-lg border-2 border-orbe-warn" data-ref={warned} data-testid="warned-part" ref={warnedMark} style={{ visibility: "hidden" }}>
+          <span className="absolute -right-2 -top-2 grid h-5 w-5 place-items-center rounded-full bg-orbe-warn text-[13px] font-bold leading-none text-black">!</span>
+        </div>
+      )}
       <Errors errors={[...partErrors, ...sendErrors]} />
       {closed === null && scene !== null && live ? (
         <DeskLayer
@@ -939,9 +958,12 @@ export function Viewer({ source, onCreated, pageScroll = false }: ViewerProps) {
           setProbes={setProbes}
           setProbing={setProbing}
           size={size}
+          hold={hold}
           networked={networked}
+          settable={settable}
           touch={touch}
           source={source}
+          waiting={waiting}
           unread={unread}
         />
       ) : closed === null ? (

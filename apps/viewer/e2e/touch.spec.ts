@@ -1,5 +1,5 @@
 import type { BrowserContext, Page } from "@playwright/test";
-import { collectLogs, expect, headedSession, orbeJson, shot, test, waitState, type OrbeEnvelope } from "../../../e2e/support";
+import { collectLogs, expect, headedSession, orbeJson, shot, startCards, test, waitState, type OrbeEnvelope } from "../../../e2e/support";
 
 // e2e/touch/scene.jsonc: a round 360 x 360 panel `@lcd` whose glass a CST816 `@tp` covers, on an
 // ESP32-S3 that prints `touch f=<fingers> x=<x> y=<y>` each time the controller's INT falls.
@@ -74,6 +74,9 @@ test.describe("touch", () => {
     delete env.ORBE_SESSION;
     delete env.ORBE_VIEWER_DIR;
     context = await browser.newContext({ viewport: VIEW });
+    // Serial opens by itself on the first print and the board slides aside. Open from the start,
+    // it leaves the glass where a test aims.
+    await startCards(context, ["serial"]);
     page = await context.newPage();
     logs = collectLogs(page, "all");
     page.on("websocket", (socket) => {
