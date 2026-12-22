@@ -43,7 +43,7 @@ with_fresh_ports() {
       export "${v?}"
       shown+="$v=$value "
     done
-    echo "check-site: $shown"
+    echo "ports: $shown"
     # pipefail makes the pipeline report the command, and `||` keeps a failure
     # from exiting under `set -e` before this function can retry or return it.
     status=0
@@ -54,7 +54,7 @@ with_fresh_ports() {
       return 0
     fi
     if [[ $tries -gt 0 ]] && port_was_taken "$(cat "$log")"; then
-      echo "check-site: a port was taken, trying another" >&2
+      echo "ports: a port was taken, trying another" >&2
       continue
     fi
     break

@@ -437,11 +437,15 @@ test.describe("live session", () => {
   });
 
   test("an addressable LED's halo grows with its brightness a level at a time", async ({ browser }) => {
+    // It draws the ring in 30 colours, which takes about three minutes on two cores.
+    test.setTimeout(360_000);
     const name = (orbe("get", "@bb") as OrbeEnvelope & { session?: string }).session ?? "";
     expect(orbe("open", "blocks/nano-neopixel-ring/scene.jsonc", "--session", name).ok).toBe(true);
     // Paused, the page draws one frame of the session's again and again, in the colour the test
     // gives every pixel.
     orbe("pause");
+    // Two pages drawn in software starve each other, so the first stops drawing meanwhile.
+    await page.goto("about:blank");
     const ring = await forcedPixels(browser, session.url ?? "");
     try {
       const { page: view, show } = ring;
@@ -484,6 +488,8 @@ test.describe("live session", () => {
       expect(top.changed, JSON.stringify(top)).toBeLessThan(frame);
     } finally {
       await ring.context.close();
+      await page.goto(session.url ?? "");
+      await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@ring") !== undefined, null, { timeout: 30_000 });
     }
   });
 
