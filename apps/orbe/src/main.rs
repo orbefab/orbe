@@ -27,6 +27,7 @@ macro_rules! eprintln {
     ($($arg:tt)*) => { $crate::out::stderr(&format!("{}\n", format_args!($($arg)*))) };
 }
 
+mod cards;
 mod count;
 mod diff;
 #[cfg(unix)]
@@ -279,6 +280,11 @@ enum Command {
         /// A catalog card: a clear background, no floor, framed tight on the 3D view.
         #[arg(long, hide = true)]
         card: bool,
+        /// Draw the site's card pictures of every listed part and every Block in this folder,
+        /// which holds `registry.jsonc`, `parts/` and `blocks/`, into the folder `--out` names.
+        /// No session runs.
+        #[arg(long, hide = true, value_name = "SRC")]
+        cards: Option<PathBuf>,
         /// The session, instead of ORBE_SESSION or the project's default name.
         #[arg(long, value_name = "NAME")]
         session: Option<String>,
@@ -569,6 +575,11 @@ fn run() -> ExitCode {
                 json,
             } => show(session.as_deref(), json, !no_browser),
             Command::Render {
+                cards: Some(src),
+                out,
+                ..
+            } => cards::cards(&src, &out),
+            Command::Render {
                 view,
                 focus,
                 labels,
@@ -578,6 +589,7 @@ fn run() -> ExitCode {
                 card,
                 session,
                 json,
+                cards: None,
             } => render(
                 session.as_deref(),
                 RenderAsk {

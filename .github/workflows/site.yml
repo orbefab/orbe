@@ -11,9 +11,10 @@
 # published record never changes. Until a published release has a catalog.tar.gz, it warns and
 # nothing is deployed, and only a manual run builds the site. Any other failure to read the
 # release fails the job. The build job runs the workspace's npm packages, so it never sees a
-# secret. It builds the site once on that catalog, checks the install lines and the card
-# pictures on that build, and uploads it. Between a release's pictures and its publishing the
-# pictures check fails, so the site keeps the last deploy until the release is published. The
+# secret. It builds the site once on that catalog, with the card pictures of the same release's
+# pictures.tar.gz, which `orbe render --cards` drew from its tag, checks the install lines on
+# that build, and uploads it. A release with a catalog.tar.gz and no pictures.tar.gz fails the
+# catalog job, so nothing is deployed and the site keeps its last deploy, with its pictures. The
 # deploy job alone uses the site environment, limited to main, which holds the two deploy
 # secrets.
 # It installs only wrangler, from the lock in .github/wrangler with no install scripts. It
@@ -107,8 +108,18 @@ jobs:
             exit 0
           fi
           gh release download "$tag" --pattern catalog.tar.gz --dir "$RUNNER_TEMP"
-          mkdir "$RUNNER_TEMP/catalog"
+          mkdir "$RUNNER_TEMP/catalog" "$RUNNER_TEMP/pictures"
           tar -xzf "$RUNNER_TEMP/catalog.tar.gz" -C "$RUNNER_TEMP/catalog" --no-same-owner --no-same-permissions
+          # The card pictures that release drew. A release from before the Release workflow
+          # drew them has none, and a site deployed from it would show every card bare, so the
+          # job fails and the site keeps its last deploy.
+          pictures=$(jq -r '[.assets[]?.name] | index("pictures.tar.gz") != null' <<<"$release")
+          if [[ $pictures != true ]]; then
+            echo "::error title=Site::$tag has no pictures.tar.gz, so nothing is deployed. Publish a release whose draft carries one."
+            exit 1
+          fi
+          gh release download "$tag" --pattern pictures.tar.gz --dir "$RUNNER_TEMP"
+          tar -xzf "$RUNNER_TEMP/pictures.tar.gz" -C "$RUNNER_TEMP/pictures" --no-same-owner --no-same-permissions
           if [[ ! -f $RUNNER_TEMP/catalog/index.json ]]; then
             echo "the catalog.tar.gz of $tag holds no index.json" >&2
             exit 1
@@ -127,6 +138,16 @@ jobs:
         with:
           name: catalog
           path: ${{ runner.temp }}/catalog
+          retention-days: 1
+          if-no-files-found: error
+          include-hidden-files: true
+
+      - name: Upload the card pictures
+        if: steps.stored.outputs.found == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pictures
+          path: ${{ runner.temp }}/pictures
           retention-days: 1
           if-no-files-found: error
           include-hidden-files: true
@@ -189,21 +210,25 @@ jobs:
           name: catalog
           path: ${{ runner.temp }}/catalog
 
+      - name: Download the card pictures
+        if: needs.catalog.outputs.found == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: pictures
+          path: ${{ runner.temp }}/pictures
+
       # With no stored catalog the build renders the working tree at this commit's orbe
       # version, so a manual run still checks the build. Nothing is deployed then.
       - name: Build the site
         env:
           ORBE_SITE_INSTALL: ${{ vars.ORBE_SITE_INSTALL }}
           ORBE_SITE_CATALOG: ${{ needs.catalog.outputs.found == 'true' && format('{0}/catalog', runner.temp) || '' }}
+          ORBE_SITE_PICTURES: ${{ needs.catalog.outputs.found == 'true' && format('{0}/pictures', runner.temp) || '' }}
         run: scripts/site.sh
 
       - name: Check the install lines
         if: vars.ORBE_SITE_INSTALL == '1'
         run: scripts/site-install.sh
-
-      - name: Check the card pictures
-        if: needs.catalog.outputs.found == 'true'
-        run: node apps/site/scripts/pictures.ts check
 
       - name: Upload the site
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

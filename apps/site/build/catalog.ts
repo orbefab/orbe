@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { compareVersions } from "@orbe/viewer/registry";
 import { at } from "../src/paths.ts";
 import { BELOW_REAL_TIME, si } from "../src/format.ts";
-import { parseJsonc } from "./pictures.ts";
+import { parseJsonc } from "./jsonc.ts";
 import {
   type BlockRecord,
   dependencyId,

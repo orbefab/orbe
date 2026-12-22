@@ -474,8 +474,7 @@ describe("poseFrame turns", () => {
     expect(group.worldToLocal(pick.getWorldPosition(new Vector3())).toArray().map((v) => Number(v.toFixed(5)) + 0)).toEqual([0, 0, 2]);
   });
 
-  // apps/site/scripts/picture-page.tsx frames a part's card on the meshes that are visible.
-  test("a walk over the meshes that draw, as a card's framing takes, leaves a dial's pick target out", () => {
+  test("a walk over the meshes that draw leaves a dial's pick target out", () => {
     const drawn = knobScene();
     const names: string[] = [];
     drawn.root.traverse((object) => {

@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { isEstimate, type PartRecord } from "../src/records.ts";
 import { blockSpeeds, type Catalog, modelValues, partCards } from "./catalog.ts";
-import { parseJsonc } from "./pictures.ts";
+import { parseJsonc } from "./jsonc.ts";
 
 const PARTS = resolve(dirname(fileURLToPath(import.meta.url)), "../../../parts");
 

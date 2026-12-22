@@ -8,8 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --config vitest.config.ts",
-    "pictures": "node scripts/pictures.ts render"
+    "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
     "@orbe/brand": "workspace:*",
@@ -22,7 +21,6 @@
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "1.67.0",
-    "@react-three/fiber": "9.8.2",
     "@tailwindcss/vite": "4.3.5",
     "@types/node": "22.20.0",
     "@types/react": "19.2.17",
