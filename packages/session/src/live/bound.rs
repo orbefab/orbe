@@ -12,8 +12,8 @@ use orbe_engine::name::Ref as EngineRef;
 use super::{Open, Outcome, engine_name, fail, failed, quantity, read_probe, t, unit_of};
 use crate::condition::{Condition, Op, Rgb, State as Want, Unit};
 use crate::reply::{
-    Check, Code, Data, Diagnostic, Error, Level, Light, Reading, current, current_beside,
-    number_beside,
+    Check, Code, Data, Diagnostic, Error, Level, Light, Reading, current_beside,
+    current_beside_all, number_beside,
 };
 use crate::target::{Target, lcd_engine, one_engine, rgb_reading, screen_reading, text_reading};
 
@@ -168,7 +168,9 @@ pub(super) enum Bound {
 }
 
 impl Open {
-    pub(super) fn bind(&self, condition: &Condition) -> Result<Bound, Error> {
+    /// What `condition` checks in this scene. `line` is the command it came in, `expect` or
+    /// `step --until`, for a hint that gives the line to write.
+    pub(super) fn bind(&self, condition: &Condition, line: &str) -> Result<Bound, Error> {
         Ok(match condition {
             Condition::NoDiagnostics => Bound::NoDiagnostics,
             Condition::Wifi(r, connected) => {
@@ -229,7 +231,7 @@ impl Open {
                     ));
                 }
                 if rule.is_none() {
-                    self.needs_rule(code, r)?;
+                    self.needs_rule(code, r, line)?;
                 }
                 Bound::Warning {
                     code: code.clone(),
@@ -678,17 +680,16 @@ impl Open {
             Bound::Light { part, index, want } => {
                 let probe = read_probe(&self.engine, &self.refs)?;
                 let glow = self.light.glow(*index, &probe);
-                let instant = probe
-                    .get(&self.light.lamps()[*index].column)
-                    .expect("a checked column")
-                    .get();
+                let lamp = &self.light.lamps()[*index];
+                let instant = probe.get(&lamp.column).expect("a checked column").get();
+                let shown = |amperes| current_beside_all(amperes, &[lamp.lit, lamp.dim]);
                 (
                     glow.state == *want,
                     format!(
                         "{part} {}, i={}, brightness={} over {}",
                         glow.state.as_str(),
-                        current(instant),
-                        current(glow.amperes),
+                        shown(instant),
+                        shown(glow.amperes),
                         t(glow.over_ps)
                     ),
                 )
@@ -1073,9 +1074,9 @@ impl Open {
         })
     }
 
-    /// Refuses an `expect warning` that names no rule when `code` checks several, with the line
-    /// to write for each rule that fired on `r`, or the rules `code` has when none did.
-    fn needs_rule(&self, code: &str, r: &crate::target::Ref) -> Result<(), Error> {
+    /// Refuses a `warning` condition that names no rule when `code` checks several, with the
+    /// `line` to write for each rule that fired on `r`, or the rules `code` has when none did.
+    fn needs_rule(&self, code: &str, r: &crate::target::Ref, line: &str) -> Result<(), Error> {
         let rules = orbe_engine::diagnostic::rules(code);
         if rules.is_empty() {
             return Ok(());
@@ -1088,9 +1089,9 @@ impl Open {
                 && on_name(&d, &name)
                 && let Some(rule) = d.rule()
             {
-                let line = format!("`expect warning {code} {rule} {r}`");
-                if !fired.contains(&line) {
-                    fired.push(line);
+                let whole = format!("`{line} warning {code} {rule} {r}`");
+                if !fired.contains(&whole) {
+                    fired.push(whole);
                 }
             }
         }
@@ -1099,7 +1100,7 @@ impl Open {
             format!("`{code}` checks several rules, and this line names none"),
             if fired.is_empty() {
                 format!(
-                    "none fired on {r} so far; write `expect warning {code} <rule> {r}`, with one of {}",
+                    "none fired on {r} so far; write `{line} warning {code} <rule> {r}`, with one of {}",
                     rules.join(", ")
                 )
             } else {
@@ -1144,8 +1145,9 @@ impl Open {
         }
     }
 
-    pub(super) fn expect(&self, condition: &Condition) -> Outcome {
-        let bound = self.bind(condition).map_err(fail)?;
+    pub(super) fn expect(&mut self, condition: &Condition) -> Outcome {
+        let bound = self.bind(condition, "expect").map_err(fail)?;
+        self.note_read(&bound);
         let (passed, actual) = self.observe(&bound).map_err(fail)?;
         let near = if passed {
             self.near_threshold(&bound).map_err(fail)?

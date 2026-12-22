@@ -382,7 +382,7 @@ impl Condition {
                 if let Some(rule) = &rule {
                     if rules.is_empty() {
                         return Err(format!(
-                            "`{code}` checks one thing, so it takes no rule; write `warning {code} {r}`"
+                            "`{code}` takes no rule; write `warning {code} {r}`"
                         ));
                     }
                     if !rules.contains(&rule.as_str()) {

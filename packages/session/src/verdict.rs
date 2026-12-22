@@ -1,8 +1,6 @@
 //! The build verdict `orbe test` ends with: each warning its tests saw, judged by its group,
 //! with what the tests drove and read.
 
-use std::collections::BTreeSet;
-
 use orbe_engine::diagnostic::Group;
 use serde::{Deserialize, Serialize};
 
@@ -20,8 +18,16 @@ pub struct Seen {
     /// Each switch, touch controller, live param and world quantity a test can drive, such as
     /// `btn1`, `pot1.position` or `world.temperature`.
     pub inputs: Vec<String>,
-    /// Each scene part outside a board that states a reading, such as `led1`.
+    /// Those a line of the test drove.
+    #[serde(default)]
+    pub driven: Vec<String>,
+    /// Each thing a test can read light, colour, text, motion, sound or a contact from, such as
+    /// `led1`, `rgb.green` or `servo`. A catalog board's screen and addressable LEDs count once
+    /// the sketch wrote to them, and its other LEDs never do.
     pub outputs: Vec<String>,
+    /// Those an `expect` or a `step --until` read. A pin's voltage reads no part.
+    #[serde(default)]
+    pub read: Vec<String>,
     /// Each held reading that came close to a part's limit.
     #[serde(default)]
     pub near: Vec<crate::reply::NearRead>,
@@ -130,6 +136,36 @@ pub fn listed<S: AsRef<str>>(items: &[S], word: &str) -> String {
     }
 }
 
+/// `unread`, the outputs of one scene no test read, named short. A part with several stands for
+/// them when none was read, as `rgb`, and one with more than three unread among those read gives
+/// their number, as `ring (10 of its 16 outputs)`. `outputs` holds every output of the scene.
+pub fn unread_names(unread: &[&str], outputs: &[&str]) -> Vec<String> {
+    const NAMED: usize = 3;
+    let top = |name: &str| name.split('.').next().unwrap_or(name).to_string();
+    let mut tops: Vec<String> = Vec::new();
+    for name in unread {
+        if !tops.contains(&top(name)) {
+            tops.push(top(name));
+        }
+    }
+    (tops.into_iter())
+        .flat_map(|part| {
+            let of = |names: &[&str]| -> Vec<String> {
+                (names.iter().filter(|name| top(name) == part))
+                    .map(|name| name.to_string())
+                    .collect()
+            };
+            let (left, all) = (of(unread), of(outputs));
+            match left.len() {
+                1 => left,
+                n if n == all.len() => vec![part],
+                n if n <= NAMED => left,
+                n => vec![format!("{part} ({n} of its {} outputs)", all.len())],
+            }
+        })
+        .collect()
+}
+
 /// One `accept` entry of the scene or of a part in it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Accept {
@@ -204,33 +240,6 @@ pub fn kind(d: &Diagnostic) -> Kind {
     }
 }
 
-/// What a test drove and read, by scene name: each input's name, and each part an `expect` or
-/// a `step --until` read.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Exercised {
-    pub driven: BTreeSet<String>,
-    pub read: BTreeSet<String>,
-}
-
-impl Exercised {
-    /// The inputs of `seen` this run never drove, and its outputs it never read.
-    pub fn missed<'s>(&self, seen: &'s Seen) -> (Vec<&'s str>, Vec<&'s str>) {
-        let undriven = seen
-            .inputs
-            .iter()
-            .filter(|input| !self.driven.contains(*input))
-            .map(String::as_str)
-            .collect();
-        let unread = seen
-            .outputs
-            .iter()
-            .filter(|output| !self.read.contains(*output))
-            .map(String::as_str)
-            .collect();
-        (undriven, unread)
-    }
-}
-
 /// `warnings` counted by where the verdict files them, such as `1 problem, 1 accepted`, or
 /// `no warnings`.
 pub fn counts(warnings: &[Diagnostic]) -> String {
@@ -273,5 +282,25 @@ pub fn counts(warnings: &[Diagnostic]) -> String {
         "no warnings".to_string()
     } else {
         parts.join(", ")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unread_names;
+
+    /// A part with many lamps stays one short name on the verdict's first line.
+    #[test]
+    fn unread_outputs_of_one_part_share_a_name() {
+        let ring: Vec<String> = (1..=16).map(|k| format!("ring.px{k}")).collect();
+        let mut all: Vec<&str> = vec!["led1", "rgb.blue", "rgb.green", "rgb.red"];
+        all.extend(ring.iter().map(String::as_str));
+        let named = |unread: &[&str]| unread_names(unread, &all).join(", ");
+        assert_eq!(named(&[]), "");
+        assert_eq!(named(&["led1", "rgb.blue"]), "led1, rgb.blue");
+        assert_eq!(named(&["rgb.blue", "rgb.green"]), "rgb.blue, rgb.green");
+        assert_eq!(named(&all[1..4]), "rgb");
+        assert_eq!(named(&all[4..]), "ring");
+        assert_eq!(named(&all[6..16]), "ring (10 of its 16 outputs)");
     }
 }

@@ -35,7 +35,7 @@ pub struct RefMap {
 pub struct MapAccept {
     pub warning: String,
     /// The rule of the warning it accepts, such as `config_in_normal` for `chip.protocol`.
-    /// `None` for a warning that checks one thing.
+    /// `None` for a warning no rule splits.
     pub rule: Option<String>,
     /// The id or path of the part whose file holds it, for a part's own. `None` for the
     /// scene's.
@@ -54,6 +54,8 @@ pub struct MapAccept {
 pub struct MapPart {
     /// The catalog id, or the path the file names it by.
     pub ty: String,
+    /// Its `type` names a part file by path, one of the project's own.
+    pub own: bool,
     pub children: Vec<String>,
     /// Each pin with the engine net it sits on. `None` for a pin on no simulated net.
     pub pins: BTreeMap<String, Option<String>>,
@@ -137,6 +139,7 @@ impl Circuit<'_> {
                 map.top.push(path.clone());
             }
             let mut part = MapPart {
+                own: self.insts[inst].own,
                 children: self.insts[inst].children.keys().cloned().collect(),
                 ..MapPart::default()
             };

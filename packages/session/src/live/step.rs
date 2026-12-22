@@ -375,7 +375,8 @@ impl Open {
         let Bound::Light { index, want, part } = bound else {
             return Vec::new();
         };
-        let life = self.light.life(*index);
+        let probe = read_probe(&self.engine, &self.refs).ok();
+        let life = self.light.life(*index, &self.engine, probe.as_ref());
         (crate::verdict::reversed(part, &[&life]).into_iter())
             .filter(|_| *want != Light::Off)
             .collect()
@@ -467,7 +468,9 @@ impl Open {
         let until = match step {
             Step::For(_) => None,
             Step::Until { condition, timeout } => {
-                Some((condition, *timeout, self.bind(condition).map_err(fail)?))
+                let bound = self.bind(condition, "step --until").map_err(fail)?;
+                self.note_read(&bound);
+                Some((condition, *timeout, bound))
             }
         };
         match (self.engine.status(), step) {
@@ -636,7 +639,8 @@ impl Open {
         }
         self.seen = seen;
         for count in &mut counts {
-            count.unwired = (self.unwired.iter()).any(|pin| pin.driven && pin.name == count.pin);
+            count.unwired = (self.unwired.iter())
+                .any(|pin| pin.name == count.pin && self.engine.drove(pin.signal) == Some(true));
         }
         let ended = match fault {
             Some(error) => Err(error),
@@ -727,9 +731,6 @@ impl Open {
     /// leave out until time moves past it. Serial text is dated by `now`, when the session
     /// read it.
     fn drain(&mut self, ended: bool) -> Slice {
-        for pin in self.unwired.iter_mut().filter(|pin| !pin.driven) {
-            pin.driven = self.engine.drives(pin.signal) == Some(true);
-        }
         let now = self.engine.now();
         let mut slice = Slice::default();
         if let Some((edges, _)) = self.engine.edges_since(self.edges) {

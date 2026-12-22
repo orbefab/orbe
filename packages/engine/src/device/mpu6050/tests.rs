@@ -309,3 +309,16 @@ fn the_live_inputs_are_six_axes_in_order() {
         <Mpu6050 as Device>::INPUTS
     );
 }
+
+/// `USER_CTRL` turns on the DMP, the FIFO and the auxiliary I2C master in one write.
+#[test]
+fn a_write_that_turns_on_several_features_names_each() {
+    let mut bench = Bench::new();
+    let mut cx = bench.cx();
+    let at = Time::ZERO;
+    bench.dev.start(&mut cx, at, Dir::Write);
+    bench.dev.write(&mut cx, at, 0x6A);
+    bench.dev.write(&mut cx, at, 0xE0);
+    let named: Vec<&str> = cx.every_unmodeled().map(|(feature, _)| feature).collect();
+    assert_eq!(named, ["dmp", "fifo", "aux_i2c"]);
+}

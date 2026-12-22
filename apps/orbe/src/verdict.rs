@@ -35,21 +35,21 @@ struct Judged {
     tests: Vec<(String, String)>,
     /// Each catalog part whose copy in `parts/` the scene read, by id.
     catalog_parts: BTreeSet<String>,
-    /// Each part file the scene read, by its folder's name, with its values counted.
+    /// Each part the scene read, with its values counted.
     parts_read: Vec<PartRead>,
     /// The hash of every file in the folders of the catalog parts the scene read, so a file
     /// added beside a `part.jsonc` makes the record stale, as it names the part edited.
     part_folders: String,
 }
 
-/// One part file the scene read.
+/// One part the scene read, with the parts inside its folder.
 #[derive(Clone, Debug, PartialEq)]
 struct PartRead {
-    /// The name of its folder.
-    id: String,
-    /// It sits in `parts/`, where `orbe add` puts a catalog part.
-    in_parts: bool,
-    /// How many of its values give a source, and how many of those an estimate.
+    /// Its folder, by its path from the scene's, such as `custom/load`.
+    dir: String,
+    /// Its id when it sits in the project's `parts/`, where `orbe add` puts a catalog part.
+    in_parts: Option<String>,
+    /// How many of their values give a source, and how many of those an estimate.
     values: usize,
     estimates: usize,
 }
@@ -77,9 +77,67 @@ fn sourced(text: &str) -> (usize, usize) {
     found
 }
 
+/// `path` from `folder`, a scene's folder. The reader names a file outside it by its whole path.
+fn from_folder(folder: &Path, path: &str) -> String {
+    let whole = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    if !Path::new(path).is_absolute() {
+        return path.to_string();
+    }
+    let folder = whole(if folder.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        folder
+    });
+    let path = whole(Path::new(path));
+    let shared = (folder.components().zip(path.components()))
+        .take_while(|(a, b)| a == b)
+        .count();
+    let up = (folder.components().skip(shared)).map(|_| "..".to_string());
+    let down = (path.components().skip(shared)).map(|c| c.as_os_str().to_string_lossy().into());
+    up.chain(down).collect::<Vec<String>>().join("/")
+}
+
+/// The id of the part in `dir` when that is `parts/<id>` in the scene's folder or one above it.
+fn id_in_parts(dir: &str) -> Option<&str> {
+    dir.trim_start_matches("../")
+        .strip_prefix("parts/")
+        .filter(|id| !id.contains('/'))
+}
+
+/// Each part of `files`, a scene's part files by their paths from its folder. A part file inside
+/// another part's folder counts with the outermost, as a module's own copies of what it uses do.
+fn parts_read(files: &[(String, String)]) -> Vec<PartRead> {
+    let dir = |path: &str| path.strip_suffix("/part.jsonc").map(str::to_string);
+    let dirs: BTreeSet<String> = files.iter().filter_map(|(path, _)| dir(path)).collect();
+    let mut parts: Vec<PartRead> = Vec::new();
+    for (path, text) in files {
+        let Some(own) = dir(path) else {
+            continue;
+        };
+        let outer = (own.match_indices('/').map(|(end, _)| &own[..end]))
+            .find(|up| dirs.contains(*up))
+            .unwrap_or(&own);
+        let (values, estimates) = sourced(text);
+        match parts.iter_mut().find(|part| part.dir == outer) {
+            Some(part) => {
+                part.values += values;
+                part.estimates += estimates;
+            }
+            None => parts.push(PartRead {
+                dir: outer.to_string(),
+                in_parts: id_in_parts(outer).map(str::to_string),
+                values,
+                estimates,
+            }),
+        }
+    }
+    parts
+}
+
 /// A part a scene reads that is not from a catalog.
 struct ProjectPart {
-    /// `./soil`, or `parts/soil` for one in `parts/` that `orbe.jsonc` does not record.
+    /// `./soil`, by its path from the scene's folder, or `parts/soil` for one in `parts/` that
+    /// `orbe.jsonc` does not record.
     path: String,
     values: usize,
     estimates: usize,
@@ -197,30 +255,17 @@ fn judged(scene: &Path, tests: &[(String, PathBuf)]) -> Option<Judged> {
                 .map(|(name, bytes)| (name.as_str(), bytes.as_slice())),
         )
     });
-    // A catalog part's copy sits at `parts/<id>/part.jsonc`, and a part of the project's own in
-    // a folder of its own.
+    let from_here: Vec<(String, String)> = (rest.iter())
+        .map(|(path, text)| (from_folder(folder, path), text.clone()))
+        .collect();
+    let parts_read = parts_read(&from_here);
     let mut catalog_parts = BTreeSet::new();
-    let mut parts_read: Vec<PartRead> = Vec::new();
     let mut part_folders = Vec::new();
-    for (path, text) in rest {
-        let mut segments = path.rsplit('/');
-        let (Some("part.jsonc"), Some(id)) = (segments.next(), segments.next()) else {
-            continue;
-        };
-        let in_parts = segments.next() == Some("parts");
-        let (values, estimates) = sourced(text);
-        parts_read.push(PartRead {
-            id: id.to_string(),
-            in_parts,
-            values,
-            estimates,
-        });
-        if in_parts {
-            catalog_parts.insert(id.to_string());
-            let dir = folder.join(path);
-            let dir = dir.parent().unwrap_or(folder);
-            let hash = project_file::copy_hash(dir).unwrap_or_default();
-            part_folders.push((id.to_string(), hash));
+    for part in &parts_read {
+        if let Some(id) = &part.in_parts {
+            catalog_parts.insert(id.clone());
+            let hash = project_file::copy_hash(&folder.join(&part.dir)).unwrap_or_default();
+            part_folders.push((id.clone(), hash));
         }
     }
     let tests = tests
@@ -259,8 +304,6 @@ struct Project {
     edited: Vec<(String, String)>,
     /// Each part `orbe.jsonc` pins, with its version.
     pinned: Vec<(String, String)>,
-    /// `orbe.jsonc` records any part at all, as `orbe add` writes it.
-    records: bool,
 }
 
 /// The project above `scene`, with what it says of the parts in `used`. `None` outside one.
@@ -288,7 +331,6 @@ fn project(scene: &Path, used: &BTreeSet<String>) -> Option<Project> {
         catalogs: file.catalogs,
         edited,
         pinned,
-        records: !file.parts.is_empty(),
     })
 }
 
@@ -356,9 +398,9 @@ impl Filed<'_> {
 }
 
 /// `led1 never checked`, with the count of those past the third.
-fn never_checked(unread: &[&str]) -> String {
+fn never_checked(unread: &[String]) -> String {
     const NAMED: usize = 3;
-    let mut names: Vec<String> = unread.iter().take(NAMED).map(|n| n.to_string()).collect();
+    let mut names: Vec<String> = unread.iter().take(NAMED).cloned().collect();
     if unread.len() > NAMED {
         names.push(format!("{} more", unread.len() - NAMED));
     }
@@ -462,9 +504,9 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
     let mut read = BTreeSet::new();
     let mut inputs: Vec<&str> = Vec::new();
     let mut outputs: Vec<&str> = Vec::new();
-    for (report, seen) in &mine {
-        driven.extend(report.exercised.driven.iter().cloned());
-        read.extend(report.exercised.read.iter().cloned());
+    for (_, seen) in &mine {
+        driven.extend(seen.driven.iter().map(String::as_str));
+        read.extend(seen.read.iter().map(String::as_str));
         for input in &seen.inputs {
             if !inputs.contains(&input.as_str()) {
                 inputs.push(input);
@@ -480,7 +522,10 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
         .into_iter()
         .filter(|i| !driven.contains(*i))
         .collect();
-    let unread: Vec<&str> = outputs.into_iter().filter(|o| !read.contains(*o)).collect();
+    let unread: Vec<&str> = (outputs.iter().copied())
+        .filter(|output| !read.contains(output))
+        .collect();
+    let unread_names = judge::unread_names(&unread, &outputs);
     let path = Path::new(scene);
     let mut files: Vec<PathBuf> = mine.iter().map(|(r, _)| r.file.clone()).collect();
     files.dedup();
@@ -501,20 +546,24 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
         catalogs,
         edited,
         pinned,
-        records,
     } = project(path, &used).unwrap_or_default();
-    // A part in `parts/` that `orbe.jsonc` leaves out of the parts it records came from no
-    // catalog.
+    // A part in `parts/` that the project's `orbe.jsonc` does not record came from no catalog.
+    // With no `orbe.jsonc`, nothing says where one came from.
+    let recorded =
+        |id: &String| root.as_os_str().is_empty() || pinned.iter().any(|(pinned, _)| pinned == id);
     let mut project_parts: Vec<ProjectPart> = (judged.iter().flat_map(|j| &j.parts_read))
-        .filter(|part| !part.in_parts || (records && !pinned.iter().any(|(id, _)| *id == part.id)))
+        .filter(|part| !part.in_parts.as_ref().is_some_and(recorded))
         .map(|part| ProjectPart {
-            path: format!("{}/{}", if part.in_parts { "parts" } else { "." }, part.id),
+            path: match &part.in_parts {
+                Some(id) => format!("parts/{id}"),
+                None if part.dir.starts_with("../") => part.dir.clone(),
+                None => format!("./{}", part.dir),
+            },
             values: part.values,
             estimates: part.estimates,
         })
         .collect();
     project_parts.sort_by(|a, b| a.path.cmp(&b.path));
-    project_parts.dedup_by(|a, b| a.path == b.path);
     let runs: Vec<&Seen> = mine.iter().map(|(_, seen)| *seen).collect();
     let facts = judge::facts(&runs);
     let ran_ps: u64 = runs.iter().map(|seen| seen.ran_ps).sum();
@@ -561,7 +610,7 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
         if counts.is_empty() {
             counts.push("no problems found".to_string());
         }
-        counts.push(never_checked(&unread));
+        counts.push(never_checked(&unread_names));
     }
     if clean {
         counts.push("clean".to_string());
@@ -629,10 +678,16 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
     if let Some(line) = orbe_session::not_checked_line(simplified.len()) {
         lines.push(format!("  {line}"));
     }
+    // Each run starts the board again, so what counts is the longest one.
+    let longest = runs.iter().map(|seen| seen.ran_ps).max().unwrap_or(0);
+    let longest = orbe_session::time_text(longest);
     for board in &not_started {
+        let ran = match runs.len() {
+            1 => format!("the {longest} simulated"),
+            n => format!("any of {n} runs, the longest {longest} simulated"),
+        };
         lines.push(format!(
-            "  not checked  {board} never started its sketch in the {} simulated",
-            orbe_session::time_text(ran_ps)
+            "  not checked  {board} never started its sketch in {ran}"
         ));
     }
     for file in &stopped {
@@ -648,7 +703,10 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
         exercise.push(format!("no test drove {}", judge::listed(&undriven, "or")));
     }
     if !unread.is_empty() {
-        exercise.push(format!("no `expect` read {}", judge::listed(&unread, "or")));
+        exercise.push(format!(
+            "no `expect` read {}",
+            judge::listed(&unread_names, "or")
+        ));
     }
     if !exercise.is_empty() {
         lines.push(format!("  exercise     {}.", exercise.join(", and ")));

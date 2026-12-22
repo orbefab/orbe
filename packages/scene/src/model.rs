@@ -2692,7 +2692,7 @@ fn decode_accept(node: &Node, scene: bool, out: &mut Findings) -> Vec<Accept> {
                 out.push(
                     Code::Syntax,
                     rule.span,
-                    format!("`{code}` checks one thing, so it takes no `rule`"),
+                    format!("`{code}` takes no `rule`"),
                     "leave `rule` out".into(),
                 );
                 continue;

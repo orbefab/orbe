@@ -675,7 +675,7 @@
     "resistor-0603": "0.2.0",
     "resonator-cstce": "0.2.2",
     "tactile-switch-smd": "0.2.2",
-    "usb-mini-b": "0.3.0"
+    "usb-mini-b": "0.3.1"
   },
   "version": "0.3.4"
 }

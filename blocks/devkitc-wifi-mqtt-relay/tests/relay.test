@@ -5,12 +5,14 @@ step --until network.mqtt state/relay off --timeout 10s
 expect network contains "mqtt board connected as devkitc-relay"
 expect network contains "mqtt board sub cmd/relay"
 expect @relay open
+expect @relay.led off
 expect @led1 off
 # A message on cmd/relay closes the contact, and the LED on NO lights.
 set network.mqtt.publish cmd/relay on
 step --until network.mqtt state/relay on --timeout 1s
 step 20ms
 expect @relay closed
+expect @relay.led lit
 expect @led1 lit
 expect serial contains "relay on"
 set network.mqtt.publish cmd/relay off

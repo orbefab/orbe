@@ -11,7 +11,7 @@ A diagnostic is one JSON object. The fields are written in this order.
 | `message` | One sentence for a person. |
 | `data` | Extra fields. Keys are alphabetical. |
 
-`code`, the condition it names, the shape of `refs`, the meaning of `t_ps`, and the keys and types of `data` are stable. A condition never moves to another code. `message` is for people and its text can change, so match on `code` and `data`. New codes, severities and `data` keys can appear, and a reader accepts them.
+`code`, the condition it names, the shape of `refs`, the meaning of `t_ps`, and the keys and types of `data` are stable from 1.0.0 on. From then a condition never moves to another code. Before it, a release may move one. `message` is for people and its text can change, so match on `code` and `data`. New codes, severities and `data` keys can appear, and a reader accepts them.
 
 The run sorts diagnostics by `t_ps`, then `code`, then `refs`, then the JSON bytes of the whole object. A `null` time sorts before a number, so every input finding precedes a solver finding.
 
@@ -383,7 +383,7 @@ An `st7789`, an `ili9341` and a `gc9a01` break `command` with a register command
 | `sda_while_scl_high` | An I2C target's `SDA` change came due while `SCL` was high. The target goes idle. A refused release waits for the next `SCL` fall. A release in reset is not this rule. |
 | `bit` | A `ws2812` high was in neither the T0H window, 220 ns to 400 ns, nor the T1H window, 580 ns to 1 µs. That bit is dropped, and its time is the fall that ended the high. The chain reports the first one. |
 | `interval` | A `dht22` start came within 2 s of power-on or of the last start it answered. The sensor does not answer it, and its time is the end of the start's low. |
-| `spi` | A `bmp280` or `bme280` saw `CSB` low, so it is in SPI mode and does not answer on I2C. The time is the first sample that read `CSB` low. |
+| `spi` | A sketch sent a `bmp280` or `bme280` its I2C address while `CSB` was low. That is SPI mode, so it did not answer. The time is that address. |
 | `config_in_normal` | A `bmp280` or `bme280` ignored a write to `config` (0xF5) that would change it while `ctrl_meas` was in normal mode (BST-BMP280-DS001 §4.3.5, BST-BME280-DS001 §5.4.6). The message cites the BMP280 sheet on both. Write sleep mode to `ctrl_meas` (0xF4) before `config`. A write that leaves `config` unchanged, or a write in sleep or forced mode, stays silent. The time is the first such write. |
 | `supply_sag` | An `sg90` tried to move and the supply under that moving draw was under 3.0 V. The shaft holds. The message says the supply sags under the servo's moving draw. The draw is the 5 mA hold once the rail has recovered, so a read does not sit on the collapsed current for a solver step. A supply that stays under 3.0 V with the moving draw already dropped draws none and does not raise this rule. A real SG90 browns out and jitters there, because its controller resets. The model holds the shaft instead of buzzing. |
 | `timing` | An `st7789`, an `ili9341` or a `gc9a01` took a command inside a wait its sheet sets. On an `st7789` that is within 5 ms of a reset ending, of `SWRESET`, `SLPIN` or `SLPOUT`, an `SLPOUT` within 120 ms of a reset ending or of `SWRESET` in sleep, or an `SLPIN` or `SWRESET` within 120 ms of `SLPOUT`. An `ili9341` uses the same 5 ms and 120 ms, and the 120 ms after `SWRESET` applies when that reset was sent while awake. A `gc9a01` has the 5 ms and 120 ms on `SLPIN` and `SLPOUT` only, not after power-on or `RST` rising, and `01h` is not a reset. The command still runs. |
@@ -416,6 +416,7 @@ Refs are the part. `t_ps` is the first time the firmware used that feature. The 
 | `panel_mode` | A TFT controller took `PTLON`, `IDMON`, or a `MADCTL` that sets the refresh order bit ML or MH, or an `st7789` took an `LCMCTRL` that flips the gate scan. The picture shows without it. |
 | `bit_bang` | An `st7789`, an `ili9341` or a `gc9a01` was clocked on its pins with no record, eight `SCLK` rises while `CS` reads low, powered and out of reset, as a bit-banged byte is. It reads no byte from pin edges, so it shows nothing of them. |
 | `spi3w` | A `bmp280` or `bme280` took a `config` write with `spi3w_en` set. The time is that write. |
+| `spi` | A sketch clocked a `bmp280` or `bme280` over SPI with `CSB` low. The model answers on I2C only. The time is the 16th clock with no START, or the end of the transfer. |
 | `parasite_power` | A `ds18b20` saw a 1-Wire reset with `VDD` at or below 0.1 V over `GND`. It does not answer. |
 | `fifo` | An `mpu6050` took a register access that turns on or reads its FIFO: a write of `FIFO_EN` in `USER_CTRL` or of any bit of the `FIFO_EN` register, or a write or read of `FIFO_R_W`. The FIFO stays empty. |
 | `dmp` | An `mpu6050` took a register access that turns on, loads or reads its digital motion processor: a write that sets bit 7 of `USER_CTRL`, the DMP's enable, or a write or read of the DMP's memory registers 0x6D to 0x70. |

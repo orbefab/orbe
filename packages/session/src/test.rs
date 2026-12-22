@@ -11,7 +11,7 @@ use crate::command::{Command, Step};
 use crate::duration::Duration as Simulated;
 use crate::live::{Live, StepTimeoutHint, TEST_STEP_BUDGET};
 use crate::reply::{Code, Data, Error, Reply};
-use crate::verdict::{Asked, Exercised, Seen};
+use crate::verdict::{Asked, Seen};
 
 /// Progress of a running `step` line inside a test file.
 #[derive(Clone, Copy, Debug)]
@@ -53,8 +53,6 @@ pub struct Report {
     pub refused: Option<Reply>,
     /// What each scene it opened showed, read as it closed or as the test ended.
     pub seen: Vec<Seen>,
-    /// What its lines drove and read.
-    pub exercised: Exercised,
 }
 
 impl Report {
@@ -216,7 +214,6 @@ pub fn run_with(
     let mut lines = Vec::new();
     let mut checked = false;
     let mut seen = Vec::new();
-    let mut exercised = Exercised::default();
     let mut expected: Vec<Asked> = Vec::new();
     let mut test_near: Vec<crate::reply::NearRead> = Vec::new();
     let parsed: Vec<_> = text
@@ -242,7 +239,6 @@ pub fn run_with(
                     seen.extend(with_test_near(live.seen(&expected), &mut test_near));
                     expected.clear();
                 }
-                exercise(&mut exercised, &command);
                 let stepping = matches!(command, Command::Step(_));
                 let before_ps = lines.last().map_or(0, |line: &Line| line.reply.t_ps);
                 if stepping {
@@ -370,36 +366,6 @@ pub fn run_with(
         lines,
         refused,
         seen,
-        exercised,
-    }
-}
-
-/// Notes what `command` drives or reads, by scene name.
-fn exercise(exercised: &mut Exercised, command: &Command) {
-    // An `expect warning` names a part and reads nothing on it.
-    let read = |condition: &crate::condition::Condition| match condition {
-        crate::condition::Condition::Warning { .. } => None,
-        condition => condition.target().map(|r| r.top().to_string()),
-    };
-    match command {
-        Command::Press(r) | Command::Release(r) => {
-            exercised.driven.insert(r.top().to_string());
-        }
-        Command::Touch(touch) => {
-            exercised.driven.insert(touch.target.top().to_string());
-        }
-        Command::SetParam(set) => {
-            exercised.driven.insert(set.target.path());
-        }
-        Command::Set(set) => {
-            exercised
-                .driven
-                .insert(format!("world.{}", set.quantity.name()));
-        }
-        Command::Expect(condition) | Command::Step(Step::Until { condition, .. }) => {
-            exercised.read.extend(read(condition));
-        }
-        _ => {}
     }
 }
 

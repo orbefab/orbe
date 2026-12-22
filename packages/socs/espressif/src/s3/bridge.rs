@@ -80,6 +80,8 @@ pub struct Bridge {
     strap_pending: bool,
     /// Its program had started before the last `CHIP_PU` reset or supply loss.
     ran: bool,
+    /// Bit `k` is output `k`, which its program drove high or low at some stop.
+    drove: u64,
 }
 
 /// How long after its reset the chip counts as past its system start-up without a FreeRTOS tick
@@ -107,6 +109,7 @@ impl Clone for Bridge {
             load: self.load,
             strap_pending: self.strap_pending,
             ran: self.ran,
+            drove: self.drove,
         }
     }
 
@@ -131,6 +134,7 @@ impl Clone for Bridge {
             load,
             strap_pending,
             ran,
+            drove,
         } = self;
         chip.copy_from(&source.chip);
         gpios.clone_from(&source.gpios);
@@ -151,6 +155,7 @@ impl Clone for Bridge {
         *load = source.load;
         *strap_pending = source.strap_pending;
         *ran = source.ran;
+        *drove = source.drove;
     }
 }
 
@@ -261,6 +266,7 @@ impl Bridge {
             load: 0,
             strap_pending: false,
             ran: false,
+            drove: 0,
         };
         bridge.refresh();
         bridge.redraw();
@@ -316,6 +322,7 @@ impl Bridge {
     fn redraw(&mut self) {
         self.load = self.drawn().index();
     }
+
     /// A stop 1 ps after `at` for a supply state that changed what it draws, unless a stop
     /// there is already held.
     fn hold_load(&mut self, at: Time) {
@@ -710,6 +717,16 @@ impl Bridge {
                 PadDrive::Off => (Drive::Off, false, false),
             };
         }
+        if self.started() {
+            self.drove |= self.driven();
+        }
+    }
+
+    /// Bit `k` is output `k`, driven high or low now.
+    fn driven(&self) -> u64 {
+        (self.image.iter().enumerate())
+            .filter(|(_, drive)| matches!(drive, Drive::High | Drive::Low))
+            .fold(0, |pins, (k, _)| pins | 1 << k)
     }
 }
 
@@ -766,6 +783,11 @@ impl Mcu for Bridge {
             _ => return self.ran,
         };
         self.ran || up || self.chip.os_ticks()
+    }
+
+    fn drove(&self, output: usize) -> bool {
+        let now = if self.started() { self.driven() } else { 0 };
+        (self.drove | now) >> output & 1 == 1
     }
 
     /// Its ADC pads' voltages, in `sampled` order, and the scene's ambient temperature.
@@ -2626,5 +2648,33 @@ mod tests {
         ];
         assert_eq!(run_with_splits(&splits, None), batch);
         assert_eq!(run_with_splits(&splits, Some(rise)), batch);
+    }
+
+    /// A drive counts from FreeRTOS' first tick on, however briefly it lasts, or once a program
+    /// with no FreeRTOS is past its start-up. GPIO9 is driven before the tick alone.
+    #[test]
+    fn drove_keeps_what_the_program_drove() {
+        const ENABLE_W1TS: u32 = 0x6000_4024;
+        const ENABLE_W1TC: u32 = 0x6000_4028;
+        const TICK_ON: (u32, u32) = (0x6002_3064, 1);
+        let ms = |ms: u64| Time::from_ps(ms * 1_000_000_000);
+        let run = |stores: &[(u32, u32)], to: Time| {
+            let mut bridge = bridge(&[9, 10], stores);
+            bridge.input(Time::ZERO, &[false, false, true]);
+            while bridge.run_until(to).is_some() {}
+            assert_eq!(bridge.drive().contains(&Drive::Low), stores.len() == 1);
+            [0, 1].map(|output| bridge.drove(output))
+        };
+        let brief = [
+            (ENABLE_W1TS, 1 << 9),
+            (ENABLE_W1TC, 1 << 9),
+            TICK_ON,
+            (ENABLE_W1TS, 1 << 10),
+            (ENABLE_W1TC, 1 << 10),
+        ];
+        assert_eq!(run(&brief, ms(1)), [false, true]);
+        let bare = [(ENABLE_W1TS, 1 << 10)];
+        assert_eq!(run(&bare, ms(1)), [false, false]);
+        assert_eq!(run(&bare, ms(21)), [false, true]);
     }
 }

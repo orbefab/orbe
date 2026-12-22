@@ -1,5 +1,6 @@
 use orbe_model::Time;
 
+use crate::name::Quantity;
 use crate::netlist::{Analysis, Model, Netlist, PartId, Transient};
 
 use std::cell::Cell;
@@ -367,6 +368,8 @@ pub struct Session {
     /// Integral of each analog column from t = 0 through the last accepted step, in `refs`
     /// order. The unit is the column's unit times picoseconds.
     integrals: Vec<f64>,
+    /// Each LED's voltage column with the least and the most it held on an accepted step.
+    lamp_volts: Vec<(usize, [f64; 2])>,
     /// Bytes a USART sent whose stop bit ended at or before the last accepted step, in the
     /// order stop bits ended, then by part name, USART index and send order.
     /// `serial_forgotten` is the first byte a reader may still see, counting from the first
@@ -681,6 +684,11 @@ impl Session {
         let logic = circuit.logic_levels(&start.chips, &start.levels);
         let edge_check = crate::edges::Edges::new(&circuit.netlist, &circuit.actives, &signals);
         let integrals = vec![0.0; columns.refs().len()];
+        let lamp_volts = (circuit.netlist.parts())
+            .filter(|(_, part)| matches!(part.model, Model::Led(_)))
+            .filter_map(|(_, part)| columns.index(&Ref::Quantity(part.name.clone(), Quantity::V)))
+            .map(|column| (column, [row[column].get(); 2]))
+            .collect();
         let mut actives = Actives::new(&circuit, cores, &start.levels);
         if rows.is_some() {
             actives.keep_shown();
@@ -752,6 +760,7 @@ impl Session {
             edges: Vec::new(),
             edges_forgotten: 0,
             integrals,
+            lamp_volts,
             serial: Vec::new(),
             serial_forgotten: 0,
             i2c: Vec::new(),
@@ -1327,6 +1336,16 @@ impl Session {
         }
     }
 
+    /// The least and the most the voltage of LED `part`, anode over cathode, has been so far, by
+    /// the last accepted step. It takes both sides of each switch, so a light of any length is in
+    /// it. `None` for a part that is no LED.
+    pub fn lamp_volts(&self, part: &Name) -> Option<[f64; 2]> {
+        let column = (self.columns).index(&Ref::Quantity(part.clone(), Quantity::V))?;
+        (self.lamp_volts.iter())
+            .find(|(lamp, _)| *lamp == column)
+            .map(|(_, range)| *range)
+    }
+
     /// Every analog column at `now`. On an accepted step it is that step's row. Between steps it
     /// is solved from the last accepted step the way a row is, so at a row time it is that row.
     /// The integrals run from t = 0 to that time. Between steps they add the trapezoid from the
@@ -1405,24 +1424,21 @@ impl Session {
             .then_some("I2C")
     }
 
-    /// Whether the chip drives signal `signal`'s pin high or low now, through its output stage
-    /// and not a pull-up. `None` for a signal no chip that runs firmware has an output on.
-    pub fn drives(&self, signal: usize) -> Option<bool> {
+    /// Whether the firmware has driven signal `signal`'s pin high or low so far, through its
+    /// output stage and not a pull-up, however briefly. [`orbe_mcu::Mcu::drove`] says what
+    /// counts. `None` for a signal no chip that runs firmware has an output on.
+    pub fn drove(&self, signal: usize) -> Option<bool> {
         let Ref::Logic(part, _) = self.signals.get(signal)? else {
             return None;
         };
         let net = self.signal_net(signal)?;
         let (chip, core) = (self.circuit.actives.iter().zip(self.actives.cores()))
             .find(|(chip, _)| active::name(&self.circuit, chip) == *part)?;
-        if !matches!(core, active::Core::Mcu(_)) {
+        let active::Core::Mcu(mcu) = core else {
             return None;
-        }
+        };
         let output = chip.outputs.iter().position(|output| output.pin == net)?;
-        let drive = *core.drive().get(output)?;
-        Some(matches!(
-            drive,
-            orbe_model::Drive::High | orbe_model::Drive::Low
-        ))
+        Some(mcu.drove(output))
     }
 
     /// Whether a part may send SPI records now: an ATmega328P the build armed to send them
@@ -2083,6 +2099,11 @@ impl Session {
             (accepted.at, left),
             (landing.at, &landing.row),
         );
+        for (column, range) in &mut self.lamp_volts {
+            for volts in [left[*column].get(), landing.row[*column].get()] {
+                *range = [range[0].min(volts), range[1].max(volts)];
+            }
+        }
         self.stats.landings += 1;
         self.stats.restart_estimates += u64::from(landing.estimated);
         match landing.limit {

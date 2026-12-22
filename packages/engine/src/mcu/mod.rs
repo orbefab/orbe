@@ -565,6 +565,10 @@ impl Mcu {
         each!(self, host => host.mcu.started())
     }
 
+    pub(crate) fn drove(&self, output: usize) -> bool {
+        each!(self, host => host.mcu.drove(output))
+    }
+
     #[inline]
     pub(crate) fn held_level(&self) -> [f64; 2] {
         each!(self, host => host.held.map_or([0.0; 2], |held| held.shares))

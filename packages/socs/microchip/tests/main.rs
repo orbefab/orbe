@@ -6,6 +6,7 @@ mod clock_select;
 mod common;
 mod counted_runs;
 mod cycles;
+mod drove;
 mod free_runs;
 mod gaps;
 mod gpio_in;

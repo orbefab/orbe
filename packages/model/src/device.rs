@@ -306,6 +306,19 @@ pub trait I2cTarget: Device {
     fn master_ack(&mut self, _cx: &mut Cx, _at: Time, _more: bool) {}
     /// A STOP.
     fn stop(&mut self, _cx: &mut Cx, _at: Time) {}
+    /// Its supplies are up and the pin that holds its bus in reset is low, so it answers
+    /// nothing, and the master talked to it all the same, in the way `talk` says.
+    fn talked_while_held(&mut self, _cx: &mut Cx, _at: Time, _talk: Talk) {}
+}
+
+/// How a master talked to an [`I2cTarget`] whose bus is held in reset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Talk {
+    /// It sent the target's own address on I2C.
+    Address,
+    /// It clocked the pins as SPI does: while the pin was pulled low for the transfer, or in a
+    /// run of clocks with no START.
+    Spi,
 }
 
 /// A device on a 1-Wire bus. The host runs the open-drain `DQ` line: it detects reset pulses,
@@ -462,7 +475,8 @@ impl Default for Inputs {
 /// [`world`](Cx::world) reads a quantity the device declares. [`broke`](Cx::broke) names a rule
 /// of the device's protocol and the time, [`unmodeled`](Cx::unmodeled) a feature the model does
 /// not run, and [`supply_low`](Cx::supply_low) work done under the part's minimum supply. The
-/// first call of each wins. [`show`](Cx::show) says what an LED chain shows changed.
+/// first call of `broke` and of `supply_low` wins, and each feature `unmodeled` names is kept.
+/// [`show`](Cx::show) says what an LED chain shows changed.
 /// [`drew`](Cx::drew) is a pixel write a screen closed. [`pulses`](Cx::pulses) queues a train
 /// on an open-drain line. [`replayed`](Cx::replayed) says the call replays a record, and
 /// [`pass`](Cx::pass) hands a replayed edge on to the device's output.
@@ -472,6 +486,8 @@ pub struct Cx {
     inputs: Inputs,
     broken: Option<(&'static str, Time)>,
     unmodeled: Option<(&'static str, Time)>,
+    /// Each feature after the first. One register write can turn on several.
+    more_unmodeled: Vec<(&'static str, Time)>,
     supply_low: Option<(&'static str, Time)>,
     shown: bool,
     drawn: Option<Drawn>,
@@ -542,11 +558,13 @@ impl Cx {
     }
 
     /// The firmware used `feature` at `at`, which the part has and the model does not run. A
-    /// later call in this same `Cx` changes nothing. The host knows each feature by name and
-    /// stops on one it does not know.
+    /// later call that names the same feature in this same `Cx` changes nothing. The host knows
+    /// each feature by name and stops on one it does not know.
     pub fn unmodeled(&mut self, feature: &'static str, at: Time) {
         if self.unmodeled.is_none() {
             self.unmodeled = Some((feature, at));
+        } else if self.every_unmodeled().all(|(name, _)| name != feature) {
+            self.more_unmodeled.push((feature, at));
         }
     }
 
@@ -604,6 +622,11 @@ impl Cx {
     /// The first feature the model does not run named in this call, and its time.
     pub fn first_unmodeled(&self) -> Option<(&'static str, Time)> {
         self.unmodeled
+    }
+
+    /// Each feature the model does not run named in this call, and its time, in the order named.
+    pub fn every_unmodeled(&self) -> impl Iterator<Item = (&'static str, Time)> + '_ {
+        (self.unmodeled.iter()).chain(&self.more_unmodeled).copied()
     }
 
     /// The first work under the minimum supply named in this call, and its time.
@@ -712,7 +735,13 @@ mod tests {
         assert_eq!(cx.broken(), Some(("bit", Time::from_ps(3))));
         cx.unmodeled("fifo", Time::from_ps(5));
         cx.unmodeled("dmp", Time::from_ps(6));
+        cx.unmodeled("fifo", Time::from_ps(6));
         assert_eq!(cx.first_unmodeled(), Some(("fifo", Time::from_ps(5))));
+        let every: Vec<_> = cx.every_unmodeled().collect();
+        assert_eq!(
+            every,
+            [("fifo", Time::from_ps(5)), ("dmp", Time::from_ps(6))]
+        );
         cx.supply_low("move", Time::from_ps(7));
         assert_eq!(cx.first_supply_low(), Some(("move", Time::from_ps(7))));
         assert_eq!(cx.broken(), Some(("bit", Time::from_ps(3))));

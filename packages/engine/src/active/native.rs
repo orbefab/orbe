@@ -373,7 +373,7 @@ impl<D: Device> Hosting<D> {
             });
             self.broke[rule.index()].get_or_insert(when);
         }
-        if let Some((name, when)) = cx.first_unmodeled() {
+        for (name, when) in cx.every_unmodeled() {
             let feature = Feature::named(name).unwrap_or_else(|| {
                 panic!("a device used feature {name}, which the engine does not know")
             });

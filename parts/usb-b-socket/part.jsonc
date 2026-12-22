@@ -1,5 +1,5 @@
 {
-  "format": 10, "part": "usb-b-socket", "version": "0.3.1", "title": "USB type-B socket", "license": "MIT OR Apache-2.0",
+  "format": 10, "part": "usb-b-socket", "version": "0.3.2", "title": "USB type-B socket", "license": "MIT OR Apache-2.0",
   "summary": "Right-angle USB 2.0 type-B receptacle. Leads 1 to 4 are VBUS, D-, D+ and GND. Leads 5 and 6 are the shell.",
   "tags": ["usb", "connector", "socket", "through-hole"],
   "docs": {
@@ -14,5 +14,6 @@
   // The mate frame sits at the centre of the mouth, its +Z out of it. The socket holds no supply:
   // a usb-cable-b mated into it brings the host's 5 V.
   "mate": { "kind": "usb-b", "as": "socket", "at": [-7.875, 0, 5.45], "rotate": [0, -90, 0], "plug": "usb-cable-b" },
+  "joins_only": true,
   "not_simulated": [{ "what": "USB data and shield", "pins": ["DM", "DP", "SHIELD"], "why": "The real socket carries USB data and a shield, and the simulation joins these pins to a mated cable's and carries neither." }],
 }

@@ -94,6 +94,11 @@ const SCK: Pad = Pad::Port(Port::B, 5);
 const MOSI: Pad = Pad::Port(Port::B, 3);
 const MISO: Pad = Pad::Port(Port::B, 4);
 
+/// The output of `SS`, which the SPI master needs held (DS40002061B §19.3.2): as an input, a low
+/// level on it clears `MSTR`. So `SPI.begin()` makes it an output at one level, used or not.
+const SS: usize = 11;
+const _: () = assert!(DIE[SS] == Port::B.pin_id(2));
+
 /// The die's id for each of [`PORT_PINS`].
 const DIE: [u32; PORT_PINS.len()] = {
     let mut die = [0; PORT_PINS.len()];
@@ -134,6 +139,20 @@ pub struct Bridge {
     refused: Option<Time>,
     /// Whether [`Bridge::hold_spi`] armed its SPI master, and [`Bridge::hold_i2c`] its TWI.
     held: [bool; 2],
+    drove: Drove,
+}
+
+/// What the sketch drove since it started.
+#[derive(Clone, Copy, Debug, Default)]
+struct Drove {
+    /// Bit `k` is output `k`, driven high or low at some stop.
+    pins: u32,
+    /// The level it last drove `SS` to.
+    ss: Option<Drive>,
+    /// The SPI ran as master at some stop.
+    master: bool,
+    /// `SS` changed level while the SPI ran as master, so the sketch selects a target with it.
+    ss_moved: bool,
 }
 
 clone_fields!(Bridge {
@@ -143,7 +162,8 @@ clone_fields!(Bridge {
     levels,
     phases,
     refused,
-    held
+    held,
+    drove
 });
 
 impl Bridge {
@@ -170,6 +190,7 @@ impl Bridge {
             phases: 0,
             refused: None,
             held: [false; 2],
+            drove: Drove::default(),
         };
         bridge.refresh();
         bridge
@@ -403,6 +424,23 @@ impl Bridge {
                 PinDrive::Off => Drive::Off,
             };
         }
+        if self.cpu().started() {
+            self.note_drives();
+        }
+    }
+
+    /// Adds the drives now to what the sketch drove.
+    fn note_drives(&mut self) {
+        for (k, drive) in self.image.iter().enumerate() {
+            self.drove.pins |= u32::from(matches!(drive, Drive::High | Drive::Low)) << k;
+        }
+        let master = self.cpu().spi_drives_pins();
+        self.drove.master |= master;
+        let ss = self.image[SS];
+        if matches!(ss, Drive::High | Drive::Low) {
+            self.drove.ss_moved |= master && self.drove.ss.is_some_and(|was| was != ss);
+            self.drove.ss = Some(ss);
+        }
     }
 }
 
@@ -439,6 +477,13 @@ impl Mcu for Bridge {
 
     fn started(&self) -> bool {
         self.cpu().started()
+    }
+
+    fn drove(&self, output: usize) -> bool {
+        // Turning the master on moves no pin, so it may be on only since the last stop.
+        let master = self.drove.master || self.cpu().spi_drives_pins();
+        let held = output == SS && master && !self.drove.ss_moved;
+        self.drove.pins >> output & 1 == 1 && !held
     }
 
     fn held_shares(&self, from: Time, to: Time) -> [f64; 2] {

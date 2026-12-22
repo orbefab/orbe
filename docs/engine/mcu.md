@@ -33,6 +33,8 @@ A chip is its state. `Mcu` needs `Clone`, and a copy is a checkpoint. The engine
 | `acked(at, ack)` | Whether any station acknowledged the frame it put on the air that ended at `at`. It comes before the chip runs past `at`. Does nothing by default. |
 | `fault()` | The fault that ended its run, and its time. `None` by default. |
 | `notes(through)` | What it noted at or before `through`, each at its time. Empty by default. |
+| `started()` | Whether the maker's program has begun, past the bootloader or the system start-up, at any time so far. `true` by default. |
+| `drove(output)` | Whether the maker's program drove that output's pin high or low at any stop so far, however briefly. A pull does not count, nor does what the bootloader drove, nor a pin the hardware makes a program hold, such as the `SS` of an ATmega328P's SPI master. `false` by default. |
 | `read(output)` | When its firmware first read that output's pin as a digital input since the pin's drive last turned off, as far as it has run. A read while the drive is not off does not count. Once the drive is no longer off, it is still the read of the stretch that just ended. `None` by default, so the engine checks no input of a chip that keeps it. [diagnostics.md](diagnostics.md#chipfloating_input) says what the engine does with it. |
 
 A clocked chip runs to cycle `floor(limit_ps * f / 1e12)` and puts a stop at cycle `c` at `ceil(c * 1e12 / f)` ps, counting from its clock domain's last frequency change, as [engine.md](engine.md#active-chips) says. The chip converts between picoseconds and its own cycles.

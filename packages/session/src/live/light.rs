@@ -8,11 +8,11 @@
 
 use std::collections::VecDeque;
 
-use orbe_engine::Probe;
 use orbe_engine::name::{Quantity, Ref as EngineRef};
+use orbe_engine::{Probe, Session};
 use orbe_scene::{RefMap, si_amount};
 
-use super::quantity;
+use super::{engine_name, quantity};
 use crate::duration::Duration;
 use crate::reply::{Change, Code, Error, Light};
 use crate::target::one_engine;
@@ -33,27 +33,14 @@ pub(super) const LIGHT_HOLD: Duration = Duration::from_ms(2);
 pub(super) struct Lamp {
     pub path: String,
     pub column: EngineRef,
-    /// The voltage across it, anode over cathode, where the engine reports one.
-    pub volts: Option<EngineRef>,
+    /// The LED in the engine.
+    pub engine: String,
     pub lit: f64,
     pub dim: f64,
 }
 
-/// The charge that says an LED carried forward current, in A ps: 1 uA over 1 ms, which leakage
-/// never reaches and one short pulse of a scan passes.
-const FORWARD: f64 = 1e3;
-
 /// A voltage across an LED over this much, in V, is forward voltage.
 const FORWARD_VOLTS: f64 = 0.1;
-
-/// What a lamp saw since the session began, read at each sample.
-#[derive(Clone, Copy, Debug, Default)]
-struct Life {
-    /// It carried [`FORWARD`] charge, had [`FORWARD_VOLTS`] across it, or was lit.
-    forward: bool,
-    /// The largest reverse voltage across it, in V.
-    reverse: f64,
-}
 
 #[derive(Clone, Copy, Debug)]
 struct Span {
@@ -75,7 +62,6 @@ pub(super) struct Log {
     lamps: Vec<Lamp>,
     samples: Vec<VecDeque<Span>>,
     held: Vec<Held>,
-    lives: Vec<Life>,
 }
 
 /// One lamp's brightness at one time.
@@ -110,20 +96,16 @@ impl Log {
             lamps.push(Lamp {
                 path: path.clone(),
                 column: quantity(&engine, Quantity::I),
-                volts: reported
-                    .contains(&Quantity::V)
-                    .then(|| quantity(&engine, Quantity::V)),
+                engine,
                 lit,
                 dim,
             });
         }
         let samples = vec![VecDeque::new(); lamps.len()];
-        let lives = vec![Life::default(); lamps.len()];
         let mut log = Log {
             lamps,
             samples,
             held: Vec::new(),
-            lives,
         };
         log.note(probe);
         log.held = log
@@ -147,19 +129,24 @@ impl Log {
         &self.lamps
     }
 
-    /// What lamp `index` saw since the session began.
-    pub(super) fn life(&self, index: usize) -> crate::verdict::LedSeen {
+    /// What lamp `index` saw since the session began, however briefly, up to `probe`'s time, or
+    /// up to the last accepted step with none.
+    pub(super) fn life(
+        &self,
+        index: usize,
+        engine: &Session,
+        probe: Option<&Probe>,
+    ) -> crate::verdict::LedSeen {
+        let lamp = &self.lamps[index];
+        let part = engine_name(&lamp.engine);
+        let now = probe.and_then(|probe| probe.get(&quantity(&lamp.engine, Quantity::V)));
+        let now = now.map_or(0.0, |volts| volts.get());
+        let [least, most] = engine.lamp_volts(&part).unwrap_or([0.0; 2]);
         crate::verdict::LedSeen {
-            name: self.lamps[index].path.clone(),
-            forward: self.lives[index].forward,
-            reverse: self.lives[index].reverse,
+            name: lamp.path.clone(),
+            forward: most.max(now) > FORWARD_VOLTS,
+            reverse: (-least.min(now)).max(0.0),
         }
-    }
-
-    /// Whether `column` is the voltage of a lamp that has only ever seen reverse voltage.
-    pub(super) fn backwards(&self, column: &EngineRef) -> bool {
-        (self.lamps.iter().zip(&self.lives))
-            .any(|(lamp, life)| lamp.volts.as_ref() == Some(column) && !life.forward)
     }
 
     pub(super) fn position(&self, path: &str) -> Option<usize> {
@@ -264,23 +251,9 @@ impl Log {
     fn note(&mut self, probe: &Probe) {
         let now = probe.at().as_ps();
         let horizon = now.saturating_sub(BRIGHTNESS_WINDOW.as_ps());
-        for ((lamp, samples), life) in (self.lamps.iter())
-            .zip(self.samples.iter_mut())
-            .zip(self.lives.iter_mut())
-        {
+        for (lamp, samples) in self.lamps.iter().zip(self.samples.iter_mut()) {
             let integral = integral(probe, &lamp.column);
             let instant = probe.get(&lamp.column).expect("a checked column").get();
-            // The integral only falls by leakage, so forward current that ran at any time since
-            // the last sample is in it.
-            life.forward |= samples
-                .back()
-                .is_some_and(|last| integral - last.integral > FORWARD)
-                || instant > lamp.dim;
-            if let Some(volts) = &lamp.volts {
-                let volts = probe.get(volts).expect("a checked column").get();
-                life.forward |= volts > FORWARD_VOLTS;
-                life.reverse = life.reverse.max(-volts);
-            }
             if let Some(last) = samples.back_mut()
                 && last.t_ps == now
             {
@@ -501,7 +474,8 @@ fn steady_sentence(part: &str, want: Light, end: Glow, lit: f64, dim: f64) -> St
 
 /// Three significant figures. From 0.1 mA up this is milliamps, so 0.34 mA rather than 340 uA.
 /// Trailing zeros are dropped. When that rounding would fall in another light state than the
-/// exact current, more digits are kept so the printed number stays in the real state. The
+/// exact current, or on a threshold the current is not at, more digits are kept so the printed
+/// number stays in the real state and apart from the threshold. The
 /// state is a strict `>` of each threshold, the same rule as [`Light::from_average`].
 fn amperes_text(amperes: f64, lit: f64, dim: f64) -> String {
     let state = Light::from_average(amperes, lit, dim);
@@ -534,7 +508,12 @@ fn amperes_text(amperes: f64, lit: f64, dim: f64) -> String {
         } else {
             rendered
         };
-        if printed_state(&text, scale, lit, dim) == Some(state) {
+        let printed = text.parse::<f64>().ok().map(|value| value * scale);
+        let on = |threshold: f64| {
+            printed.is_some_and(|printed| (printed - threshold).abs() <= threshold * 1e-12)
+                && amperes != threshold
+        };
+        if printed_state(&text, scale, lit, dim) == Some(state) && !on(lit) && !on(dim) {
             return format!("{text} {unit}");
         }
     }
@@ -669,12 +648,11 @@ mod tests {
             lamps: vec![Lamp {
                 path: path.into(),
                 column: "#led1.i".parse().expect("a current ref"),
-                volts: None,
+                engine: "led1".into(),
                 lit: 0.002,
                 dim: 0.0001,
             }],
             samples: vec![samples],
-            lives: vec![Life::default()],
             held: vec![Held {
                 shown: Light::Off,
                 since: None,
@@ -707,6 +685,14 @@ mod tests {
         format!(
             "{part} carries {current} averaged over the last 20ms and {how}. {need}. Check the circuit with snapshot."
         )
+    }
+
+    #[test]
+    fn a_current_beside_a_threshold_never_prints_as_it() {
+        let shown = |amperes| amperes_text(amperes, 0.002, 0.0001);
+        assert_eq!(shown(0.0019996), "1.9996 mA");
+        assert_eq!(shown(0.002), "2 mA");
+        assert_eq!(shown(0.00009999), "99.99 uA");
     }
 
     #[test]

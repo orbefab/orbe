@@ -564,7 +564,7 @@ fn a_folder_named_like_a_test_file_is_skipped_and_the_run_summarizes() {
         (
             0,
             "PASS tests/a.test (scene.jsonc)\nPASS tests/z.test (scene.jsonc)\n2 passed, 0 failed\n\
-             Build scene.jsonc: not fully checked, 0s simulated in 2 tests\n  not checked  nano never started its sketch in the 0s simulated\n  exercise     no test drove btn1.\n  orbe ...\n",
+             Build scene.jsonc: not fully checked, 0s simulated in 2 tests\n  not checked  nano never started its sketch in any of 2 runs, the longest 0s simulated\n  exercise     no test drove btn1.\n  orbe ...\n",
             ""
         )
     );
@@ -627,7 +627,7 @@ fn a_test_with_no_expect_line_fails() {
         "FAIL tests/a.test (scene.jsonc)\n  error[usage]: tests/a.test has no `expect` line, so it checks nothing\n    hint: add an `expect` line, such as `expect @led1 off` or `expect no diagnostics`\n\
          FAIL tests/b.test (scene.jsonc)\n  error[usage]: tests/b.test has no `expect` line, so it checks nothing\n    hint: add an `expect` line, such as `expect @led1 off` or `expect no diagnostics`\n\
          0 passed, 2 failed\n\
-         Build scene.jsonc: 2 failed tests, not fully checked, led1 never checked, 10ms simulated in 2 tests\n  not checked  nano never started its sketch in the 10ms simulated\n  exercise     no test drove btn1, and no `expect` read led1.\n  orbe ...\n"
+         Build scene.jsonc: 2 failed tests, not fully checked, led1 never checked, 10ms simulated in 2 tests\n  not checked  nano never started its sketch in any of 2 runs, the longest 10ms simulated\n  exercise     no test drove btn1, and no `expect` read led1.\n  orbe ...\n"
     );
     let run = orbe(dir.path(), &["test", "--json"]);
     assert_eq!(run.code, 2, "{}", run.stdout);

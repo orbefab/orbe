@@ -43,6 +43,7 @@ use crate::target::{
 
 mod bound;
 mod budget;
+mod exercise;
 mod frame;
 mod light;
 mod network;
@@ -146,6 +147,10 @@ struct Open {
     network: network::Log,
     /// Each pin of a board that nothing outside or on the board is wired to.
     unwired: Vec<Unwired>,
+    /// What a test can drive and read here, and what its lines drove and read.
+    inputs: Vec<exercise::Driven>,
+    outputs: Vec<exercise::Output>,
+    exercised: exercise::Exercised,
     /// How the network's lines name each board and the access point.
     network_names: network::Names,
     /// Each screen channel's last glass, by what it was drawn from, so a sample draws a glass
@@ -162,8 +167,6 @@ struct Unwired {
     name: String,
     /// The chip signal that reads it, by its index in the engine's signals.
     signal: usize,
-    /// The sketch drove it high or low at the end of some slice.
-    driven: bool,
 }
 
 /// Each touch controller's finger, by engine part.
@@ -320,6 +323,8 @@ impl Live {
     /// `expect warning` line asked for marked `expected`. `None` when no scene is open.
     pub fn seen(&self, expected: &[crate::verdict::Asked]) -> Option<crate::verdict::Seen> {
         let open = self.open.as_ref()?;
+        let (inputs, driven) = open.inputs();
+        let (outputs, read) = open.outputs();
         let found = match read_probe(&open.engine, &open.refs) {
             Ok(probe) => open.findings(&probe),
             Err(_) => {
@@ -359,8 +364,10 @@ impl Live {
                     up_to: accept.up_to.as_ref().map(|(_, text)| text.clone()),
                 })
                 .collect(),
-            inputs: open.inputs(),
-            outputs: open.outputs(),
+            inputs,
+            driven,
+            outputs,
+            read,
             near: open.near(),
             // An SPI bus runs as records only while its SPI hardware drives the pins, so a run
             // that never sent one, such as a sketch that bit-bangs the bus, simplified nothing.
@@ -374,10 +381,7 @@ impl Live {
                 .collect(),
             ran_ps: open.engine.now().as_ps(),
             not_started: open.not_started(),
-            leds: (0..open.light.lamps().len())
-                .map(|index| open.light.life(index))
-                .filter(|led| !led.name.contains('.'))
-                .collect(),
+            leds: open.leds_seen(),
             unwired: open.driven_unwired(),
         })
     }
@@ -866,11 +870,16 @@ impl Open {
             files,
             network,
             unwired,
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            exercised: exercise::Exercised::default(),
             network_names,
             glass: frame::Drawn::default(),
             judged: Vec::new(),
         };
         open.not_checked = open.simplified();
+        open.inputs = open.find_inputs();
+        open.outputs = open.find_outputs();
         open.fingers = open
             .refs
             .parts
@@ -972,52 +981,6 @@ impl Open {
         })
     }
 
-    /// Each switch and touch controller among the scene's own parts, each live param, and
-    /// each world quantity the scene declares, by the name a test drives it with.
-    fn inputs(&self) -> Vec<String> {
-        let mut inputs = Vec::new();
-        for top in &self.refs.top {
-            let part = &self.refs.parts[top];
-            if part.engine.iter().any(|e| {
-                e.kind == "switch" || crate::target::TOUCH_KINDS.contains(&e.kind.as_str())
-            }) && part.engine.len() == 1
-            {
-                inputs.push(top.clone());
-            }
-        }
-        for (path, part) in &self.refs.parts {
-            if board(&self.refs, path.split('.').next().unwrap_or(path)) {
-                continue;
-            }
-            for (name, param) in &part.params {
-                if param.live {
-                    inputs.push(format!("{path}.{name}"));
-                }
-            }
-        }
-        for (quantity, _) in self.engine.world().declared() {
-            inputs.push(format!("world.{}", quantity.name()));
-        }
-        inputs
-    }
-
-    /// Each of the scene's own parts that states a reading, in it or a part inside it, other
-    /// than a board, whose readings the parts on it show.
-    fn outputs(&self) -> Vec<String> {
-        self.refs
-            .top
-            .iter()
-            .filter(|top| !board(&self.refs, top))
-            .filter(|top| {
-                self.refs.parts.iter().any(|(path, part)| {
-                    (path == *top || path.starts_with(&format!("{top}.")))
-                        && !part.readings.is_empty()
-                })
-            })
-            .cloned()
-            .collect()
-    }
-
     /// Each board of the scene whose sketch has not started.
     fn not_started(&self) -> Vec<String> {
         let mut boards = Vec::new();
@@ -1031,10 +994,25 @@ impl Open {
         boards
     }
 
+    /// What each LED saw, but for a catalog board's own, which a maker does not wire, and for
+    /// one with a pin nothing is wired to.
+    fn leds_seen(&self) -> Vec<crate::verdict::LedSeen> {
+        let probe = read_probe(&self.engine, &self.refs).ok();
+        let open = exercise::open_leds(&self.refs);
+        (self.light.lamps().iter().enumerate())
+            .filter(|(_, lamp)| !open.contains(lamp.engine.as_str()))
+            .filter(|(_, lamp)| {
+                let top = lamp.path.split('.').next().unwrap_or(&lamp.path);
+                self.refs.parts[top].own || !board(&self.refs, top)
+            })
+            .map(|(index, _)| self.light.life(index, &self.engine, probe.as_ref()))
+            .collect()
+    }
+
     /// Each scene pin of a board that its sketch drove and that nothing is wired to.
     fn driven_unwired(&self) -> Vec<String> {
         (self.unwired.iter())
-            .filter(|pin| pin.driven)
+            .filter(|pin| self.engine.drove(pin.signal) == Some(true))
             .map(|pin| pin.name.clone())
             .collect()
     }
@@ -1112,11 +1090,17 @@ impl Open {
         let names = &self.pin_names;
         // An LED that only ever saw reverse voltage says so as a fact, so its reading is no
         // margin to keep.
+        let leds = std::cell::LazyCell::new(|| self.leds_seen());
         let backwards = |near: &orbe_engine::near::Near| {
-            let Ref::Quantity(..) = &near.subject else {
+            let Ref::Quantity(part, _) = &near.subject else {
                 return false;
             };
-            near.limit == Limit::VoltageLow && self.light.backwards(&near.subject)
+            near.limit == Limit::VoltageLow
+                && (self.light.lamps().iter())
+                    .find(|lamp| lamp.engine == part.as_str())
+                    .is_some_and(|lamp| {
+                        (leds.iter()).any(|led| led.name == lamp.path && !led.forward)
+                    })
         };
         self.engine
             .near()
@@ -1323,6 +1307,7 @@ impl Open {
             .engine
             .apply(&input)
             .map_err(|e| fail(rejected(e, &path)))?;
+        self.note_moved(&engine);
         if let Some((_, edges)) = self.contacts.get_mut(&engine) {
             edges.push((applied.at.as_ps(), pressed));
         }
@@ -1436,6 +1421,7 @@ impl Open {
             at: Some(applied.at),
             ..finger
         };
+        self.note_moved(&engine);
         self.fingers.insert(engine, finger);
         let data = Data::Touched {
             target: path,
@@ -1452,6 +1438,7 @@ impl Open {
 
     fn set(&mut self, set: &WorldSet) -> Outcome {
         let change = world_change(set, self.engine.now());
+        self.note_world(set.quantity.name());
         let applied = match self.engine.set(&change) {
             Err(Rejected::NoChange) => {
                 let landed_ps = self
@@ -1582,6 +1569,7 @@ impl Open {
             value,
         } = param;
         let name = input.part.clone();
+        self.note_set(&engine, &field);
         let data = |landed_ps: u64, already: bool| Data::SetParam {
             target: label.clone(),
             value,
@@ -2662,12 +2650,11 @@ fn unwired(engine: &Session, refs: &RefMap, view: &View, signal_pins: &[String])
             && !on_board
             && !left_out
             && board(refs, top)
-            && engine.drives(signal).is_some()
+            && engine.drove(signal).is_some()
         {
             found.push(Unwired {
                 name: name.clone(),
                 signal,
-                driven: false,
             });
         }
     }

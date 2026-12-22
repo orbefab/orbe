@@ -30,7 +30,7 @@ use std::fmt::Debug;
 use std::marker::PhantomData;
 
 use orbe_model::{
-    Ack, Cx, Device, Dir, Draw, Drives, Error, I2cTarget, Params, Quantity, State, Stop, Time,
+    Ack, Cx, Device, Dir, Draw, Drives, Error, I2cTarget, Params, Quantity, State, Stop, Talk, Time,
 };
 
 /// Watch order: SCK, SDI, CSB, SDO, then the two supply minimums. A supply watch is high while
@@ -590,12 +590,11 @@ impl<S: Sensor> Device for Bosch<S> {
         }
     }
 
-    /// CSB low is SPI mode while the part is powered. I2C does not answer while the host holds
-    /// the engine there, and the part names the mode. A supply below its minimum is not that
-    /// mode: the part is off, so it does nothing and the next power-up starts from reset. The
-    /// BME280 keeps its registers while only `VDDIO` is down (BST-BME280-DS001-24 §3.2) and
+    /// CSB low is SPI mode while the part is powered, and the host holds the I2C engine there. A
+    /// supply below its minimum is not that mode: the part is off, so it does nothing and the
+    /// next power-up starts from reset. The BME280 keeps its registers while only `VDDIO` is down (BST-BME280-DS001-24 §3.2) and
     /// answers again when it returns.
-    fn input(&mut self, cx: &mut Cx, at: Time, levels: orbe_model::Levels) {
+    fn input(&mut self, _cx: &mut Cx, _at: Time, levels: orbe_model::Levels) {
         let vdd = levels.high(WATCH_VDD_MIN);
         let powered = vdd && levels.high(WATCH_VDDIO_MIN);
         let alive = if S::VDDIO_RESETS { powered } else { vdd };
@@ -604,9 +603,6 @@ impl<S: Sensor> Device for Bosch<S> {
         }
         self.alive = alive;
         self.awake = powered;
-        if powered && !levels.high(WATCH_CSB) {
-            cx.broke("spi", at);
-        }
     }
 }
 
@@ -650,6 +646,15 @@ impl<S: Sensor> I2cTarget for Bosch<S> {
         let byte = self.mem[usize::from(self.pointer)];
         self.pointer = self.pointer.wrapping_add(1);
         byte
+    }
+
+    /// In SPI mode the part answers no I2C address, which is a wiring mistake for a sketch that
+    /// sends one. A sketch that talks SPI to it is right, and this model answers none.
+    fn talked_while_held(&mut self, cx: &mut Cx, at: Time, talk: Talk) {
+        match talk {
+            Talk::Address => cx.broke("spi", at),
+            Talk::Spi => cx.unmodeled("spi", at),
+        }
     }
 }
 

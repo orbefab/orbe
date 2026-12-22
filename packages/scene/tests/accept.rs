@@ -738,7 +738,7 @@ fn an_accept_of_a_code_with_rules_names_its_rule() {
         ),
         (
             r#"{ "warning": "rating.voltage", "rule": "bit", "pin": "VCC", "why": "x" }"#,
-            "`rating.voltage` checks one thing, so it takes no `rule`",
+            "`rating.voltage` takes no `rule`",
         ),
         (
             r#"{ "warning": "chip.unmodeled_feature", "pin": "u", "why": "x" }"#,

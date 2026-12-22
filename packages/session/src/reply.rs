@@ -471,7 +471,7 @@ impl Diagnostic {
     }
 
     /// The rule of its code it broke, such as `init_wait` for `chip.protocol`. `None` for a code
-    /// that checks one thing.
+    /// no rule splits.
     pub fn rule(&self) -> Option<&str> {
         if orbe_engine::diagnostic::rules(&self.code).is_empty() {
             return None;
@@ -750,13 +750,13 @@ impl NearRead {
             "t_ps": t_ps,
             "message": format!(
                 "{label} read {} {unit}, within {}% of the test's threshold, `expect {expected}` on {test}:{line}",
-                significant(seen),
+                number_beside(seen, threshold),
                 significant(share * 100.0),
             ),
             "inside": false,
             "fix": format!(
                 "It passes. Check the reading on the bench, since a real part's spread may cross the test's threshold of {} {unit}.",
-                number(threshold)
+                number_beside(threshold, seen)
             ),
             "test": test,
             "line": line,
@@ -1235,10 +1235,6 @@ impl Screen {
         if rows {
             map.insert("rows".into(), json!(self.rows));
             if let Some(brightness) = &self.brightness {
-                let brightness: Vec<Vec<f64>> = brightness
-                    .iter()
-                    .map(|row| row.iter().map(|&a| amperes(a)).collect())
-                    .collect();
                 map.insert("brightness".into(), json!(brightness));
             }
         }
@@ -1448,7 +1444,7 @@ impl Stepped {
             "leds": self.shown_leds().map(|led| json!({
                 "refs": [led.part],
                 "state": led.state.as_str(),
-                "brightness": amperes(led.brightness),
+                "brightness": led.brightness,
                 "over_ms": ms(led.over_ps),
             })).collect::<Vec<_>>(),
         });
@@ -1800,21 +1796,8 @@ pub(crate) fn number_beside(value: f64, other: f64) -> String {
     number_to(value, digits_beside(value, other))
 }
 
-/// A current under this many amperes reads as zero, in text and in `--json`.
-pub(crate) const NO_CURRENT: f64 = 1e-9;
-
-/// A current as `--json` gives it: the full number, and zero under 1 nA.
-pub(crate) fn amperes(value: f64) -> f64 {
-    if value.abs() < NO_CURRENT { 0.0 } else { value }
-}
-
-/// An analog value in `unit` as `--json` gives it.
-fn analog(unit: Unit, value: f64) -> f64 {
-    match unit {
-        Unit::Ampere => amperes(value),
-        _ => value,
-    }
-}
+/// Text shows a current under this many amperes as zero. `--json` keeps it.
+const NO_CURRENT: f64 = 1e-9;
 
 /// The digits of a param's value, which a test sets, so text gives back what it wrote.
 const SET_DIGITS: usize = 9;
@@ -1842,7 +1825,22 @@ pub fn current(amperes: f64) -> String {
 
 /// [`current`] with as many digits as tell it from `other`, the threshold it is compared to.
 pub(crate) fn current_beside(amperes: f64, other: f64) -> String {
-    current_to(amperes, digits_beside(amperes, other))
+    current_beside_all(amperes, &[other])
+}
+
+/// [`current_beside`] for a current that more than one threshold bounds. One under 1 nA shows
+/// in full beside a threshold as small, where `0 A` would hide the difference.
+pub(crate) fn current_beside_all(amperes: f64, others: &[f64]) -> String {
+    let digits = (others.iter())
+        .map(|&other| digits_beside(amperes, other))
+        .fold(3, usize::max);
+    if amperes != 0.0
+        && amperes.abs() < NO_CURRENT
+        && (others.iter()).any(|&other| other != amperes && other.abs() < NO_CURRENT)
+    {
+        return format!("{} nA", number_to(amperes / 1e-9, digits));
+    }
+    current_to(amperes, digits)
 }
 
 fn current_to(amperes: f64, digits: usize) -> String {
@@ -1989,9 +1987,9 @@ impl Reading {
             Reading::Pin { level, v } => {
                 json!({ "level": level.map(Level::as_str), "v": v })
             }
-            Reading::Quantity { unit, value } => json!(analog(*unit, *value)),
+            Reading::Quantity { value, .. } => json!(*value),
             Reading::Brightness { value, over_ps } => {
-                json!({ "a": amperes(*value), "over_ms": ms(over_ps) })
+                json!({ "a": *value, "over_ms": ms(over_ps) })
             }
             Reading::Color(colors) => colors.json(),
             Reading::Screen(screen) => screen.json(show),
@@ -2034,14 +2032,14 @@ impl Reading {
                     map.insert("state".into(), json!(state.as_str()));
                 }
                 if let Some((value, over_ps)) = brightness {
-                    map.insert("brightness".into(), json!(amperes(*value)));
+                    map.insert("brightness".into(), json!(*value));
                     map.insert("over_ms".into(), json!(ms(over_ps)));
                 }
                 if let Some(color) = color {
                     map.insert("color".into(), color.json());
                 }
-                for (name, unit, value) in quantities {
-                    map.insert(name.clone(), json!(analog(*unit, *value)));
+                for (name, _, value) in quantities {
+                    map.insert(name.clone(), json!(*value));
                 }
                 Value::Object(map)
             }
@@ -2238,7 +2236,7 @@ impl Change {
                     "by_ms": ms(by_ps),
                     "refs": [part],
                     "state": state.as_str(),
-                    "brightness": amperes(*brightness),
+                    "brightness": *brightness,
                     "over_ms": ms(over_ps),
                 })
             }
@@ -2977,7 +2975,7 @@ fn with_crash(mut text: String, note: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{amperes, current, current_beside, number, number_beside};
+    use super::{current, current_beside, current_beside_all, number, number_beside};
     use crate::condition::{Amount, Unit};
 
     #[test]
@@ -2999,9 +2997,6 @@ mod tests {
             let parsed = Amount::parse(&shown.replace(' ', "")).unwrap();
             assert_eq!(parsed.unit, Unit::Ampere, "{shown}");
         }
-        // `--json` keeps the full number.
-        assert_eq!(amperes(0.011292504388060703), 0.011292504388060703);
-        assert_eq!(amperes(5e-10), 0.0);
     }
 
     /// A reading prints enough digits to tell it from the threshold it missed.
@@ -3012,6 +3007,10 @@ mod tests {
         assert_eq!(number_beside(4.5, 4.5), "4.5");
         assert_eq!(number_beside(4.6234, 4.5), "4.62");
         assert_eq!(current_beside(0.0050001, 0.005), "5.0001 mA");
+        assert_eq!(current_beside(5e-10, 0.0), "0.5 nA");
+        assert_eq!(current_beside(5e-10, 0.002), "0 A");
+        assert_eq!(current_beside(0.0, 0.0), "0 A");
+        assert_eq!(current_beside_all(0.0019999, &[0.002, 1e-5]), "1.9999 mA");
     }
 
     /// A board's accepted warning and the same warning on a part the maker wired print apart,

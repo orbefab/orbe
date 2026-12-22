@@ -521,7 +521,8 @@ pub enum ProtocolRule {
     /// A read that came sooner than the sensor answers one: inside its warm-up after power-on,
     /// or before its minimum interval after the last read it answered.
     Interval,
-    /// `CSB` was low, so the part is in SPI mode and does not answer on I2C.
+    /// A sketch addressed a part on I2C whose `CSB` was low, which is SPI mode, so it does not
+    /// answer.
     Spi,
     /// A `config` (0xF5) write arrived in normal mode and would have changed `config`, so it was
     /// ignored (BST-BMP280-DS001 §4.3.5).
@@ -635,6 +636,8 @@ pub enum Feature {
     PixelFormat,
     /// A `bmp280` or `bme280` took `spi3w_en`, 3-wire SPI.
     Spi3w,
+    /// A sketch talked SPI to a `bmp280` or `bme280`, which answers on I2C only.
+    Spi,
     /// A scroll command. The picture stays still.
     Scroll,
     /// A read from a screen, which answers none.
@@ -660,9 +663,10 @@ pub enum Feature {
 }
 
 impl Feature {
-    pub(crate) const ALL: [Feature; 13] = [
+    pub(crate) const ALL: [Feature; 14] = [
         Feature::PixelFormat,
         Feature::Spi3w,
+        Feature::Spi,
         Feature::Scroll,
         Feature::Read,
         Feature::PanelMode,
@@ -695,6 +699,7 @@ impl Feature {
                 "started a pixel write in a pixel format other than 16 bits, so it draws none of it"
             }
             Feature::Spi3w => "was set to 3-wire SPI",
+            Feature::Spi => "was clocked over SPI with CSB low, so it answered nothing",
             Feature::Scroll => "took a scroll command, so its picture stays still",
             Feature::Read => "took a read, so what it answers is not its own data",
             Feature::PanelMode => {
@@ -1299,7 +1304,7 @@ pub enum Diagnostic {
     /// | `sda_while_scl_high` | An I2C target's `SDA` change came due while `SCL` was high. The target goes idle. A refused release waits for the next `SCL` fall. A release in reset is not this rule. |
     /// | `bit` | A `ws2812` high was in neither the T0H window, 220 ns to 400 ns, nor the T1H window, 580 ns to 1 µs. That bit is dropped, and its time is the fall that ended the high. The chain reports the first one. |
     /// | `interval` | A `dht22` start came within 2 s of power-on or of the last start it answered. The sensor does not answer it, and its time is the end of the start's low. |
-    /// | `spi` | A `bmp280` or `bme280` saw `CSB` low, so it is in SPI mode and does not answer on I2C. The time is the first sample that read `CSB` low. |
+    /// | `spi` | A sketch sent a `bmp280` or `bme280` its I2C address while `CSB` was low. That is SPI mode, so it did not answer. The time is that address. |
     /// | `config_in_normal` | A `bmp280` or `bme280` ignored a write to `config` (0xF5) that would change it while `ctrl_meas` was in normal mode (BST-BMP280-DS001 §4.3.5, BST-BME280-DS001 §5.4.6). The message cites the BMP280 sheet on both. Write sleep mode to `ctrl_meas` (0xF4) before `config`. A write that leaves `config` unchanged, or a write in sleep or forced mode, stays silent. The time is the first such write. |
     /// | `supply_sag` | An `sg90` tried to move and the supply under that moving draw was under 3.0 V. The shaft holds. The message says the supply sags under the servo's moving draw. The draw is the 5 mA hold once the rail has recovered, so a read does not sit on the collapsed current for a solver step. A supply that stays under 3.0 V with the moving draw already dropped draws none and does not raise this rule. A real SG90 browns out and jitters there, because its controller resets. The model holds the shaft instead of buzzing. |
     /// | `timing` | An `st7789`, an `ili9341` or a `gc9a01` took a command inside a wait its sheet sets. On an `st7789` that is within 5 ms of a reset ending, of `SWRESET`, `SLPIN` or `SLPOUT`, an `SLPOUT` within 120 ms of a reset ending or of `SWRESET` in sleep, or an `SLPIN` or `SWRESET` within 120 ms of `SLPOUT`. An `ili9341` uses the same 5 ms and 120 ms, and the 120 ms after `SWRESET` applies when that reset was sent while awake. A `gc9a01` has the 5 ms and 120 ms on `SLPIN` and `SLPOUT` only, not after power-on or `RST` rising, and `01h` is not a reset. The command still runs. |
@@ -1335,6 +1340,7 @@ pub enum Diagnostic {
     /// | `panel_mode` | A TFT controller took `PTLON`, `IDMON`, or a `MADCTL` that sets the refresh order bit ML or MH, or an `st7789` took an `LCMCTRL` that flips the gate scan. The picture shows without it. |
     /// | `bit_bang` | An `st7789`, an `ili9341` or a `gc9a01` was clocked on its pins with no record, eight `SCLK` rises while `CS` reads low, powered and out of reset, as a bit-banged byte is. It reads no byte from pin edges, so it shows nothing of them. |
     /// | `spi3w` | A `bmp280` or `bme280` took a `config` write with `spi3w_en` set. The time is that write. |
+    /// | `spi` | A sketch clocked a `bmp280` or `bme280` over SPI with `CSB` low. The model answers on I2C only. The time is the 16th clock with no START, or the end of the transfer. |
     /// | `parasite_power` | A `ds18b20` saw a 1-Wire reset with `VDD` at or below 0.1 V over `GND`. It does not answer. |
     /// | `fifo` | An `mpu6050` took a register access that turns on or reads its FIFO: a write of `FIFO_EN` in `USER_CTRL` or of any bit of the `FIFO_EN` register, or a write or read of `FIFO_R_W`. The FIFO stays empty. |
     /// | `dmp` | An `mpu6050` took a register access that turns on, loads or reads its digital motion processor: a write that sets bit 7 of `USER_CTRL`, the DMP's enable, or a write or read of the DMP's memory registers 0x6D to 0x70. |
@@ -4080,14 +4086,13 @@ impl Diagnostic {
                         ("rise", "from 0.3 to 0.7 of a step".to_string())
                     }
                 };
+                let (seconds, limit) = apart(edge.seconds * 1e9, edge.limit * 1e9);
                 format!(
-                    "{} has its slowest edge {takes} {} ns {allows}, through {} ohm into {} pF ({} pF of it wiring), past the {} ns {}, from {}. The run lands each edge at once, and the bench may miss it",
+                    "{} has its slowest edge {takes} {seconds} ns {allows}, through {} ohm into {} pF ({} pF of it wiring), past the {limit} ns {}, from {}. The run lands each edge at once, and the bench may miss it",
                     namer(&edge.net),
-                    significant(edge.seconds * 1e9),
                     significant(edge.ohms),
                     significant(edge.farads * 1e12),
                     significant(edge.wiring * 1e12),
-                    significant(edge.limit * 1e9),
                     edge.rule.allows(),
                     time(edge.at.as_ps()),
                 )
@@ -4098,14 +4103,18 @@ impl Diagnostic {
                     "unchanged" => "as the level it read before".to_string(),
                     level => format!("as {level}"),
                 };
+                let mut volts = String::new();
+                let [low, high, rise, fall] =
+                    [level.low, level.high, level.rise, level.fall].map(|limit| {
+                        let (reading, limit) = apart(level.volts, limit);
+                        if reading.len() > volts.len() {
+                            volts = reading;
+                        }
+                        limit
+                    });
                 format!(
-                    "{pin} held {} V at {}, between its guaranteed low of {} V and high of {} V, outside the guarantee. orbe runs a typical part, which reads it {reads}, switching near {} V rising and {} V falling",
-                    significant(level.volts),
+                    "{pin} held {volts} V at {}, between its guaranteed low of {low} V and high of {high} V, outside the guarantee. orbe runs a typical part, which reads it {reads}, switching near {rise} V rising and {fall} V falling",
                     time(level.at.as_ps()),
-                    significant(level.low),
-                    significant(level.high),
-                    significant(level.rise),
-                    significant(level.fall),
                 )
             }
             Diagnostic::ChipProtocol {
@@ -4291,8 +4300,7 @@ impl Diagnostic {
                     LinkLevel::High => "high",
                     LinkLevel::Low => "low",
                 };
-                let volts = significant_text(*volts);
-                let bound = significant_text(*limit_volts);
+                let (volts, bound) = apart(*volts, *limit_volts);
                 let (breaks, then) = match limit {
                     LinkLimit::Vih => (
                         format!("at or under the {bound} V it reads as high"),
@@ -4915,20 +4923,20 @@ impl Diagnostic {
             }
             Diagnostic::ChipSupplyLow { work, .. } => serde_json::json!({ "work": work }),
             Diagnostic::NetSlowEdge(edge) => serde_json::json!({
-                "farads": significant(edge.farads),
-                "limit": significant(edge.limit),
-                "ohms": significant(edge.ohms),
+                "farads": edge.farads,
+                "limit": edge.limit,
+                "ohms": edge.ohms,
                 "rule": edge.rule.key(),
-                "seconds": significant(edge.seconds),
-                "wiring": significant(edge.wiring),
+                "seconds": edge.seconds,
+                "wiring": edge.wiring,
             }),
             Diagnostic::ChipInputLevel(level) => serde_json::json!({
-                "fall": significant(level.fall),
-                "high": significant(level.high),
-                "low": significant(level.low),
+                "fall": level.fall,
+                "high": level.high,
+                "low": level.low,
                 "reads": level.reads(),
-                "rise": significant(level.rise),
-                "volts": significant(level.volts),
+                "rise": level.rise,
+                "volts": level.volts,
             }),
             Diagnostic::ChipLinkMiswired { sender, .. } => {
                 serde_json::json!({ "sender": sender.as_str() })
@@ -4942,9 +4950,9 @@ impl Diagnostic {
                 "kind": levels.kind,
                 "peripheral": levels.peripheral,
                 "level": levels.level,
-                "volts": significant(levels.volts),
+                "volts": levels.volts,
                 "limit": levels.limit,
-                "limit_volts": significant(levels.limit_volts),
+                "limit_volts": levels.limit_volts,
             }),
             Diagnostic::ChipUnsupportedInstruction {
                 op,
@@ -5251,6 +5259,26 @@ pub fn significant_text(value: f64) -> String {
         Some(whole) => whole.to_string(),
         None => text,
     }
+}
+
+/// `value` and `limit` as a message prints one beside the other: to 3 significant digits, or
+/// as many more as tell them apart, so a reading never prints as a limit it differs from.
+pub(crate) fn apart(value: f64, limit: f64) -> (String, String) {
+    /// The most digits that tell two different numbers apart.
+    const MOST: usize = 17;
+    let shown = |digits: usize| {
+        [value, limit].map(|number| {
+            let places = digits - 1;
+            let rounded = format!("{number:.places$e}").parse().unwrap_or(number);
+            let text = number_text(rounded);
+            text.strip_suffix(".0").map(str::to_string).unwrap_or(text)
+        })
+    };
+    let [value, limit] = (3..MOST)
+        .map(shown)
+        .find(|[a, b]| a != b || value == limit)
+        .unwrap_or_else(|| shown(MOST));
+    (value, limit)
 }
 
 /// Whether `value` is over `limit` once both are rounded to 3 significant digits, when `limit`
