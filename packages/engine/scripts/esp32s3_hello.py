@@ -13,11 +13,12 @@ board's log times count from its power-on, which the run starts after, so only t
 compares.
 
 `traces/serial.csv` must hold that text, byte for byte once masked, as `u1`'s `USB_SERIAL_JTAG`.
+The app then restarts the chip, so the same text must begin again after it, up to the run's stop.
 The app prints `Restarting in N seconds...` once a second, through FreeRTOS ticks of 10 ms, so
 every adjacent pair of those lines, the first pair included, must lie one second apart, within a
-tick. The
-run's last diagnostic must be `chip.restart`, one second after the last such line within a tick,
-and the run must hold no error.
+tick. The restart must come one second after the last such line, within a tick. It is the second
+boot's first line, less the time the first boot took to its own. The run must hold no error and
+no `chip.restart`, which names a restart the model does not run on from.
 Its `manifest.json` must list the netlist's ROM, then each flash region with its offset.
 """
 
@@ -63,22 +64,35 @@ def lines(serial_csv: str) -> list[tuple[int, str]]:
     return out
 
 
+def boots(got: list[tuple[int, str]], want: str) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
+    """The lines of the first boot, as many as `want` has, and those after it."""
+    count = len(want.splitlines())
+    return got[:count], got[count:]
+
+
 def check_text(got: list[tuple[int, str]], want: str) -> None:
-    text = masked("".join(line for _, line in got))
-    if text != want:
-        at = next((i for i, (a, b) in enumerate(zip(text, want, strict=False)) if a != b), min(len(text), len(want)))
+    first, second = ("".join(masked(line) for _, line in boot) for boot in boots(got, want))
+    if not second:
+        raise ValueError("the chip does not boot again")
+    for text, board in ((first, want), (second, want[: len(second)])):
+        if text == board:
+            continue
+        at = next((i for i, (a, b) in enumerate(zip(text, board, strict=False)) if a != b), min(len(text), len(board)))
         raise ValueError(f"the console differs from the board's at byte {at}: {text[at : at + 60]!r}")
 
 
-def check_times(got: list[tuple[int, str]], diagnostics: list[dict]) -> int:
+def check_times(got: list[tuple[int, str]], want: str, diagnostics: list[dict]) -> int:
     """The countdown lines a second apart, then the restart. Returns the countdown's length."""
-    stamps = [at for at, line in got if COUNTDOWN.fullmatch(line)]
+    first, second = boots(got, want)
+    stamps = [at for at, line in first if COUNTDOWN.fullmatch(line)]
     errors = [d["code"] for d in diagnostics if d["severity"] == "error"]
     if errors:
         raise ValueError(f"the run holds errors {errors}")
-    if not diagnostics or diagnostics[-1]["code"] != "chip.restart":
-        raise ValueError("the run does not end with chip.restart")
-    stamps.append(diagnostics[-1]["t_ps"])
+    if any(d["code"] == "chip.restart" for d in diagnostics):
+        raise ValueError("the chip stays in reset after its restart")
+    if not second:
+        raise ValueError("the chip does not boot again")
+    stamps.append(second[0][0] - first[0][0])
     for before, after in zip(stamps, stamps[1:], strict=False):
         if abs(after - before - SECOND_PS) > TICK_PS:
             raise ValueError(f"{after - before} ps between two countdown steps, not a second")
@@ -89,11 +103,11 @@ def check(run: Path) -> None:
     want = json.loads(CONSOLE.read_text())["transcript"]
     got = lines((run / "traces" / "serial.csv").read_text())
     check_text(got, want)
-    steps = check_times(got, json.loads((run / "diagnostics.json").read_text()))
+    steps = check_times(got, want, json.loads((run / "diagnostics.json").read_text()))
     check_manifest(json.loads((run / "manifest.json").read_text()), json.loads((EXAMPLE / "netlist.json").read_text()))
     print(
         f"esp32s3-hello: {len(want)} console bytes as the board printed them, "
-        f"{steps} countdown lines a second apart, then chip.restart"
+        f"{steps} countdown lines a second apart, then a second boot"
     )
 
 
