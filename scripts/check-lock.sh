@@ -233,12 +233,12 @@ check_lock_browser() {
   fi
   exec 4>>"${_check_lock_prefix}.browser"
   if ! flock -n -x 4; then
-    _check_lock_say browser "$script" "light: waiting for the browser suite ahead of it. Running:"
     # A quiet job need not wait for the suites in line, only for the one that runs.
     if [[ -n ${_check_lock_owner:-} ]]; then
       rm -f "${_check_lock_prefix}.jobs/${BASHPID}"
       flock -u 9
     fi
+    _check_lock_say browser "$script" "light: waiting for the browser suite ahead of it. Running:"
     flock -x 4
     if [[ -n ${_check_lock_owner:-} ]]; then
       _check_lock_enter "$script" light
