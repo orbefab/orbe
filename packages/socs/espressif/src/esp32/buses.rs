@@ -1,16 +1,24 @@
-//! The I2C controllers, whose pads another device answers on.
+//! The I2C and SPI controllers, whose pads another device answers on.
 //!
 //! What a device puts on a pad may depend on the level the chip last put there. So no step of
 //! these comes after a change of a pad the run has yet to tell of, though the cores may stand a
 //! few cycles past it by then.
 
+use super::blocks::Refused;
 use super::i2c::{self, I2c};
+use super::memory::Memory;
 use super::outputs::NEVER;
 use super::pins::Pins;
+use super::spi::{self, Spi};
 use crate::s3::Tick;
 
 /// Each part's bit in `DPORT_PERIP_CLK_EN_REG`, with its base.
-pub(crate) const CLOCKS: [(u32, u32); 2] = [(7, i2c::BASES[0]), (18, i2c::BASES[1])];
+pub(crate) const CLOCKS: [(u32, u32); 4] = [
+    (7, i2c::BASES[0]),
+    (18, i2c::BASES[1]),
+    (6, spi::BASES[0]),
+    (16, spi::BASES[1]),
+];
 
 /// The bit of the part at `base`.
 pub(crate) fn clock(base: u32) -> Option<u32> {
@@ -19,17 +27,51 @@ pub(crate) fn clock(base: u32) -> Option<u32> {
 }
 
 /// The peripheral inputs these follow, one bit for each signal.
-pub(crate) const INPUTS: u128 = 0b11 << i2c::SIGNALS[0][0] | 0b11 << i2c::SIGNALS[1][0];
+pub(crate) const INPUTS: u128 =
+    0b11 << i2c::SIGNALS[0][0] | 0b11 << i2c::SIGNALS[1][0] | 1 << spi::MISO[0] | 1 << spi::MISO[1];
+
+/// The levels of the interrupt lines.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Lines {
+    pub(crate) i2c: [bool; 2],
+    pub(crate) spi: [bool; 2],
+}
+
+/// One of the controllers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    I2c(usize),
+    Spi(usize),
+}
+
+impl Part {
+    fn at(base: u32) -> Part {
+        let index = |bases: [u32; 2]| bases.iter().position(|&at| at == base);
+        match index(i2c::BASES) {
+            Some(index) => Part::I2c(index),
+            None => Part::Spi(index(spi::BASES).expect("a base of `CLOCKS`")),
+        }
+    }
+}
+
+/// What a store to a controller reaches beside it.
+pub(crate) struct Reach<'a> {
+    pub(crate) pins: &'a mut Pins,
+    pub(crate) memory: &'a Memory,
+    /// Whether the DMA feeds SPI2 and SPI3.
+    pub(crate) dma: [bool; 2],
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct Buses {
     i2c: [I2c; 2],
-    /// The controllers a pad gives a level to, one bit each.
+    spi: [Spi; 2],
+    /// The controllers a pad gives a level to, one bit each, I2C's first.
     listening: u8,
     /// The tick of the next step.
     pub(crate) next: Tick,
     /// The tick of the last step or level.
-    pub(crate) at: Tick,
+    at: Tick,
 }
 
 impl Buses {
@@ -37,6 +79,7 @@ impl Buses {
     pub(crate) fn new(clock: u64) -> Buses {
         Buses {
             i2c: [0, 1].map(|index| I2c::new(index, clock)),
+            spi: [0, 1].map(|index| Spi::new(index, clock)),
             listening: 0,
             next: NEVER,
             at: Tick(0),
@@ -44,32 +87,46 @@ impl Buses {
     }
 
     fn plan(&mut self) {
-        let next = self.i2c.iter().map(I2c::next).min();
-        self.next = next.unwrap_or(NEVER);
+        let [i2c, spi] = [
+            self.i2c[0].next().min(self.i2c[1].next()),
+            self.spi[0].next().min(self.spi[1].next()),
+        ];
+        self.next = i2c.min(spi);
     }
 
     /// Follows a change of the APB clock.
-    pub(crate) fn reclock(&mut self, now: Tick, clock: u64) {
+    pub(crate) fn reclock(&mut self, now: Tick, clock: u64) -> Result<(), Refused> {
         self.i2c.iter_mut().for_each(|i2c| i2c.reclock(now, clock));
+        for spi in &mut self.spi {
+            spi.reclock(clock)?;
+        }
         self.plan();
+        Ok(())
     }
 
-    /// The levels of the interrupt lines.
-    pub(crate) fn lines(&self) -> [bool; 2] {
-        self.i2c.each_ref().map(I2c::interrupt)
+    pub(crate) fn lines(&self) -> Lines {
+        Lines {
+            i2c: self.i2c.each_ref().map(I2c::interrupt),
+            spi: self.spi.each_ref().map(Spi::interrupt),
+        }
     }
 
-    /// Looks again at which inputs a pad gives a level to, and takes every level.
-    pub(crate) fn watch(&mut self, pins: &Pins, now: Tick) {
-        self.listening = 0b11;
+    /// Looks again at which inputs a pad gives a level to, and takes every level. `seen` has the
+    /// pads whose every change something sees.
+    pub(crate) fn watch(&mut self, pins: &mut Pins, seen: u64, now: Tick) {
+        self.at = self.at.max(now);
+        for (spi, signals) in self.spi.iter_mut().zip(spi::OUTPUTS) {
+            let reaches = signals.iter().any(|&line| pins.route(line) & seen != 0);
+            spi.watch(self.at, reaches);
+        }
+        self.listening = 0b1111;
         self.hear(pins, now);
-        let given = |index: &usize| {
-            let signals = i2c::SIGNALS[*index].iter();
-            signals.copied().any(|signal| pins.gives(signal))
-        };
-        self.listening = (0..2)
-            .filter(given)
-            .fold(0, |bits, index| bits | 1 << index);
+        let i2c = i2c::SIGNALS.map(|signals| signals.iter().any(|&line| pins.gives(line)));
+        let spi = spi::MISO.map(|signal| pins.gives(signal));
+        let given = i2c.into_iter().chain(spi).enumerate();
+        self.listening = given.fold(0, |bits, (n, given)| bits | u8::from(given) << n);
+        self.show(pins);
+        self.plan();
     }
 
     /// Takes the levels of the inputs at `now`.
@@ -84,6 +141,11 @@ impl Buses {
                 i2c.note(self.at, levels);
             }
         }
+        for (index, spi) in self.spi.iter_mut().enumerate() {
+            if self.listening >> (2 + index) & 1 != 0 {
+                spi.note(self.at, pins.input_signal(spi::MISO[index]));
+            }
+        }
         self.plan();
     }
 
@@ -94,14 +156,24 @@ impl Buses {
                 pins.set_signal(signal, level);
             }
         }
+        for (spi, signals) in self.spi.iter().zip(spi::OUTPUTS) {
+            for (signal, level) in signals.into_iter().zip(spi.out()) {
+                pins.set_signal(signal, level);
+            }
+        }
     }
 
     /// Runs the step due at [`Buses::next`].
-    pub(crate) fn step(&mut self, pins: &mut Pins) {
+    pub(crate) fn step(&mut self, pins: &mut Pins, memory: &mut Memory) {
         self.at = self.next;
         for i2c in &mut self.i2c {
             if i2c.next() <= self.at {
                 i2c.step(self.at);
+            }
+        }
+        for spi in &mut self.spi {
+            if spi.next() <= self.at {
+                spi.step(self.at, memory);
             }
         }
         self.show(pins);
@@ -110,19 +182,22 @@ impl Buses {
 
     /// The next tick at which a pad of `nets` may change.
     pub(crate) fn next_change(&self, pins: &Pins, nets: u64) -> Tick {
-        let reaches = |signals: [u8; 2]| signals.iter().any(|&line| pins.route(line) & nets != 0);
-        let ports = self.i2c.iter().zip(i2c::SIGNALS);
-        let next = ports.filter(|&(_, signals)| reaches(signals));
-        next.map(|(i2c, _)| i2c.next()).min().unwrap_or(NEVER)
-    }
-
-    fn port(base: u32) -> usize {
-        usize::from(base == i2c::BASES[1])
+        let reaches = |signals: &[u8]| signals.iter().any(|&line| pins.route(line) & nets != 0);
+        let i2c = self.i2c.iter().zip(i2c::SIGNALS);
+        let i2c = i2c.filter(|(_, signals)| reaches(signals));
+        let spi = self.spi.iter().zip(spi::OUTPUTS);
+        let spi = spi.filter(|(_, signals)| reaches(signals));
+        let next = i2c.map(|(i2c, _)| i2c.next());
+        let next = next.chain(spi.map(|(spi, _)| spi.next()));
+        next.min().unwrap_or(NEVER)
     }
 
     /// The register at `offset` of the part at `base`.
     pub(crate) fn read(&mut self, base: u32, offset: u32) -> Option<u32> {
-        self.i2c[Self::port(base)].read(offset)
+        match Part::at(base) {
+            Part::I2c(index) => self.i2c[index].read(offset),
+            Part::Spi(index) => self.spi[index].read(offset),
+        }
     }
 
     /// A store at `offset` of the part at `base`.
@@ -132,20 +207,40 @@ impl Buses {
         base: u32,
         offset: u32,
         value: u32,
-    ) -> Option<Result<(), super::blocks::Refused>> {
-        let stored = self.i2c[Self::port(base)].write(now, offset, value);
+        reach: &mut Reach<'_>,
+    ) -> Option<Result<(), Refused>> {
+        let stored = match Part::at(base) {
+            Part::I2c(index) => self.i2c[index].write(now, offset, value),
+            Part::Spi(index) => {
+                let matrix = reach.pins.through_matrix(spi::MISO[index]);
+                let (memory, dma) = (reach.memory, reach.dma[index]);
+                self.spi[index].write(now, offset, value, memory, matrix, dma)
+            }
+        };
+        self.show(reach.pins);
         self.plan();
         stored
     }
 
     /// Resets the part at `base`.
     pub(crate) fn reset(&mut self, base: u32) {
-        self.i2c[Self::port(base)].reset();
+        match Part::at(base) {
+            Part::I2c(index) => self.i2c[index].reset(),
+            Part::Spi(index) => self.spi[index].reset(),
+        }
         self.plan();
+    }
+
+    /// Resets the DMA of the SPI controllers.
+    pub(crate) fn reset_dma(&mut self) {
+        self.spi.iter_mut().for_each(Spi::reset_dma);
     }
 
     /// Whether the part at `base` is in the middle of a transfer.
     pub(crate) fn runs(&self, base: u32) -> bool {
-        self.i2c[Self::port(base)].runs()
+        match Part::at(base) {
+            Part::I2c(index) => self.i2c[index].runs(),
+            Part::Spi(index) => self.spi[index].runs(),
+        }
     }
 }

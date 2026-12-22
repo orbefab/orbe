@@ -1,7 +1,8 @@
 // Uses one part of the chip for each letter it hears.
-#include <SPI.h>
 #include <Wire.h>
 #include <driver/i2s_std.h>
+#include <driver/spi_master.h>
+#include <driver/spi_slave.h>
 #include <driver/twai.h>
 #include <esp_sleep.h>
 
@@ -33,6 +34,39 @@ void scan() {
   analogContinuousStart();
 }
 
+spi_bus_config_t bus() {
+  spi_bus_config_t bus = {};
+  bus.sclk_io_num = 14;
+  bus.miso_io_num = 12;
+  bus.mosi_io_num = 13;
+  bus.quadwp_io_num = bus.quadhd_io_num = -1;
+  return bus;
+}
+
+void spiSlave() {
+  spi_bus_config_t pins = bus();
+  spi_slave_interface_config_t slave = {};
+  slave.spics_io_num = 15;
+  slave.queue_size = 1;
+  spi_slave_initialize(SPI2_HOST, &pins, &slave, SPI_DMA_DISABLED);
+}
+
+void twoLines() {
+  spi_bus_config_t pins = bus();
+  spi_bus_initialize(SPI2_HOST, &pins, SPI_DMA_DISABLED);
+  spi_device_interface_config_t config = {};
+  config.clock_speed_hz = 1000000;
+  config.spics_io_num = 15;
+  config.queue_size = 1;
+  config.flags = SPI_DEVICE_HALFDUPLEX;
+  spi_device_handle_t device;
+  spi_bus_add_device(SPI2_HOST, &config, &device);
+  spi_transaction_t read = {};
+  read.flags = SPI_TRANS_MODE_DIO | SPI_TRANS_USE_RXDATA;
+  read.rxlength = 32;
+  spi_device_polling_transmit(device, &read);
+}
+
 void setup() {
   Serial.begin(115200);
   Serial.println("ready");
@@ -49,7 +83,8 @@ void loop() {
     case 'l': esp_sleep_enable_timer_wakeup(100000); esp_light_sleep_start(); break;
     case 'a': scan(); break;
     case 'w': Wire.begin((uint8_t)0x3c); break;
-    case 's': SPI.begin(); SPI.transfer(0x55); break;
+    case 's': spiSlave(); break;
+    case 'q': twoLines(); break;
     default: delay(1); return;
   }
   Serial.printf("%c done\n", letter);

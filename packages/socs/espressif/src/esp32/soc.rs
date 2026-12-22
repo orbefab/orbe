@@ -13,7 +13,7 @@ use orbe_xtensa::{Bus, Cause, Cycle, Exit, Unimplemented, Width};
 use super::adc::{self, Adc};
 use super::analog::{self, Analog};
 use super::blocks::{self, Refused};
-use super::buses::{self, Buses};
+use super::buses::{self, Buses, Reach};
 use super::dport::{self, Dport};
 use super::efuse::{self, Efuse, Revision};
 use super::flash::{self, Flash};
@@ -286,7 +286,7 @@ impl Soc {
             uart.reclock(now, clocks);
         }
         self.outputs.reclock(now, clocks)?;
-        self.buses.reclock(now, clocks.apb);
+        self.buses.reclock(now, clocks.apb)?;
         self.follow(now);
         self.route(now);
         Ok(())
@@ -346,7 +346,7 @@ impl Soc {
         let inputs = self.outputs.inputs() | buses::INPUTS;
         let seen = self.pads | self.pins.heard(inputs);
         self.outputs.watch(&mut self.pins, seen, now);
-        self.buses.watch(&self.pins, now);
+        self.buses.watch(&mut self.pins, seen, now);
         self.recall();
         self.route(now);
     }
@@ -374,7 +374,7 @@ impl Soc {
                 break;
             }
             if bus == at {
-                self.buses.step(&mut self.pins);
+                self.buses.step(&mut self.pins, &mut self.memory);
             }
             if self.outputs.next == at {
                 self.follow(at);
@@ -468,7 +468,7 @@ impl Soc {
             rtc: self.rtc.line(),
             rmt,
             pcnt,
-            i2c: self.buses.lines(),
+            buses: self.buses.lines(),
         }
     }
 
@@ -722,8 +722,14 @@ impl Soc {
             }
             block if let Some(clock) = buses::clock(block) => {
                 self.bus(block, clock, offset)?;
-                let stored = self.buses.write(now, block, offset, value);
+                let mut reach = Reach {
+                    pins: &mut self.pins,
+                    memory: &self.memory,
+                    dma: [0, 1].map(|index| self.dport.feeds_spi(index)),
+                };
+                let stored = self.buses.write(now, block, offset, value, &mut reach);
                 self.recall();
+                self.route(now);
                 told(stored)
             }
             sha::BASE if self.dport.sha_runs() => self.sha.write(offset, value).map(Ok),
@@ -832,6 +838,9 @@ impl Soc {
                 }
                 self.outputs.rest(base);
             }
+        }
+        if self.dport.in_reset() & 1 << dport::SPI_DMA != 0 {
+            self.buses.reset_dma();
         }
         for (bit, base) in buses::CLOCKS {
             if self.dport.in_reset() & 1 << bit != 0 {

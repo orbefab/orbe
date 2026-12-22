@@ -5,6 +5,7 @@ mod counts;
 mod i2c;
 mod pulses;
 pub mod run;
+mod spi;
 mod symbols;
 pub mod wired;
 

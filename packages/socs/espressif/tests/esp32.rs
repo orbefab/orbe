@@ -176,7 +176,8 @@ fn a_part_no_model_runs_is_named() {
         (b'l', "a light sleep"),
         (b'a', "the ADC's continuous mode, which runs through I2S0"),
         (b'w', "I2C0: a use as a slave"),
-        (b's', "SPI3 (VSPI)"),
+        (b's', "SPI2 (HSPI): a use as a slave"),
+        (b'q', "SPI2 (HSPI): two or four data lines"),
     ] {
         let input = UART0.send(3, Tick(160 * MS), &[letter]);
         let seen = run(&mut booted.clone(), &input, Tick(200 * MS));

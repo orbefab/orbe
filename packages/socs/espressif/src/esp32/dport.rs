@@ -131,6 +131,10 @@ const CPU_PER_CONF: u32 = 0x03c;
 const PERIP_CLK_EN: u32 = 0x0c0;
 const PERIP_RST_EN: u32 = 0x0c4;
 const PERIP_CLK_EN_RESET: u32 = 0xf9c1_e06f;
+/// `DPORT_SPI_DMA_CHAN_SEL_REG`, with two bits for each of SPI1, SPI2 and SPI3.
+const SPI_DMA_CHAN_SEL: u32 = 0x5a8;
+/// `DPORT_SPI_DMA_CLK_EN`.
+pub(crate) const SPI_DMA: u32 = 22;
 
 /// Every DPORT register the model keeps, [`super::kept`]'s apart.
 #[derive(Clone, Debug)]
@@ -143,6 +147,7 @@ pub(crate) struct Dport {
     cpu_per_conf: u32,
     clocks: u32,
     resets: u32,
+    spi_channels: u32,
     /// Where each CPU was at the last reset of the whole chip.
     pub(crate) recorded: [u32; 2],
 }
@@ -157,6 +162,7 @@ impl Default for Dport {
             cpu_per_conf: 0,
             clocks: PERIP_CLK_EN_RESET,
             resets: 0,
+            spi_channels: 0,
             recorded: [0; 2],
         }
     }
@@ -194,6 +200,14 @@ impl Dport {
         self.resets
     }
 
+    /// Whether the DMA has a clock and a channel for SPI2 or SPI3 that no other controller has.
+    pub(crate) fn feeds_spi(&self, index: usize) -> bool {
+        let channel = |controller: usize| self.spi_channels >> (2 * controller) & 0x3;
+        let own = channel(index + 1);
+        let others = (0..3).filter(|&other| other != index + 1);
+        self.runs(SPI_DMA) && matches!(own, 1 | 2) && others.map(channel).all(|other| other != own)
+    }
+
     /// `DPORT_CPUPERIOD_SEL`: the PLL's rate for the CPU, 0 for 80 MHz, 1 for 160 and 2 for 240.
     pub(crate) fn cpu_period(&self) -> u32 {
         self.cpu_per_conf & 0x3
@@ -215,6 +229,7 @@ impl Dport {
             CPU_PER_CONF => Some(self.cpu_per_conf),
             PERIP_CLK_EN => Some(self.clocks),
             PERIP_RST_EN => Some(self.resets),
+            SPI_DMA_CHAN_SEL => Some(self.spi_channels),
             _ if CACHE_STATE.contains(&offset) => Some(IDLE),
             _ if CACHE_ERROR.contains(&offset) => Some(0),
             _ if RECORDS.iter().any(|record| record.contains(&offset)) => {
@@ -245,6 +260,7 @@ impl Dport {
             CPU_PER_CONF => self.cpu_per_conf = value,
             PERIP_CLK_EN => self.clocks = value,
             PERIP_RST_EN => self.resets = value,
+            SPI_DMA_CHAN_SEL => self.spi_channels = value & 0x3f,
             _ => return self.app.write(offset, value),
         }
         Some(Ok(Steer::default()))

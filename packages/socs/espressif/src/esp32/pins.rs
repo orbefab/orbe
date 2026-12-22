@@ -29,7 +29,7 @@
 //! after reset ESP32 datasheet v5.3, table IO_MUX.
 
 use super::blocks::Refused;
-use super::i2c;
+use super::{i2c, spi};
 use crate::s3::PadDrive;
 
 pub(crate) const GPIO: u32 = 0x3ff4_4000;
@@ -99,7 +99,7 @@ pub(crate) const RMT_SIGNAL: u8 = 87;
 pub(crate) const RMT_INPUT: u8 = 83;
 /// The first of each run of peripheral outputs the model has, with how many there are.
 /// `components/soc/esp32/include/soc/gpio_sig_map.h`.
-const MODELED: [(u8, u8); 9] = [
+const MODELED: [(u8, u8); 15] = [
     (14, 1),
     (17, 1),
     (198, 1),
@@ -109,10 +109,28 @@ const MODELED: [(u8, u8); 9] = [
     (MOTOR_SIGNALS[1], 6),
     (i2c::SIGNALS[0][0], 2),
     (i2c::SIGNALS[1][0], 2),
+    (spi::OUTPUTS[0][0], 1),
+    (spi::OUTPUTS[0][1], 2),
+    (spi::OUTPUTS[0][3], 2),
+    (spi::OUTPUTS[1][0], 1),
+    (spi::OUTPUTS[1][1], 1),
+    (spi::OUTPUTS[1][2], 3),
 ];
 /// Each UART's TXD pad on IO_MUX with its function, and its RXD pad's.
 const UART_TXD: [(usize, u32); 3] = [(1, 0), (10, 4), (17, 4)];
 const UART_RXD: [(usize, u32); 3] = [(3, 0), (9, 4), (16, 4)];
+/// The pads IO_MUX's function 1 gives CLK, D and CS0 of SPI2 and SPI3, each with its signal, and
+/// those it gives their Q. HD and WP, which only four data lines use, are not here.
+const SPI_FUNCTION: u32 = 1;
+const SPI_PADS: [(usize, u8); 6] = [
+    (14, spi::OUTPUTS[0][0]),
+    (13, spi::OUTPUTS[0][1]),
+    (15, spi::OUTPUTS[0][2]),
+    (18, spi::OUTPUTS[1][0]),
+    (23, spi::OUTPUTS[1][1]),
+    (5, spi::OUTPUTS[1][2]),
+];
+const SPI_MISO: [(usize, u8); 2] = [(12, spi::MISO[0]), (19, spi::MISO[1])];
 
 /// The pads that carry the flash, each with its SPI signal, which has one index in both
 /// directions: the clock, Q, D, HD, WP and CS0. `FLASH_CLK_IO` and its fellows in
@@ -300,7 +318,11 @@ impl Pins {
         for word in 0..RTC_WORDS.len() {
             pins.take_rtc_pulls(word);
         }
-        for signal in UART_SIGNALS.into_iter().chain(i2c::SIGNALS.concat()) {
+        for signal in UART_SIGNALS.into_iter().chain(i2c::SIGNALS.concat()).chain(
+            spi::OUTPUTS
+                .iter()
+                .flat_map(|signals| signals[2..].to_vec()),
+        ) {
             pins.signals[usize::from(signal)] = true;
         }
         (0..PADS).for_each(|pad| pins.take_source(pad));
@@ -364,7 +386,8 @@ impl Pins {
         } else {
             let txd = (pad, self.function(pad));
             let index = UART_TXD.iter().position(|&at| at == txd);
-            index.map(|index| UART_SIGNALS[index])
+            let uart = index.map(|index| UART_SIGNALS[index]);
+            uart.or_else(|| self.spi_signal(&SPI_PADS, pad))
         };
         if let Some(old) = std::mem::replace(&mut self.sources[pad], source) {
             self.routes[usize::from(old)] &= !(1 << pad);
@@ -372,6 +395,14 @@ impl Pins {
         if let Some(new) = source {
             self.routes[usize::from(new)] |= 1 << pad;
         }
+    }
+
+    /// The signal of `among` IO_MUX gives `pad` to.
+    fn spi_signal(&self, among: &[(usize, u8)], pad: usize) -> Option<u8> {
+        let given = among.iter().find(|given| given.0 == pad);
+        given
+            .filter(|_| self.function(pad) == SPI_FUNCTION)
+            .map(|given| given.1)
     }
 
     /// The pad UART `index`'s RXD reads, or the level it reads where no pad gives it one.
@@ -404,11 +435,20 @@ impl Pins {
         level ^ inverted
     }
 
-    /// The pad the matrix gives to peripheral input `signal`, or the level it gives it.
+    /// Whether peripheral input `signal` comes through the matrix.
+    pub(crate) fn through_matrix(&self, signal: u8) -> bool {
+        self.in_sel[usize::from(signal)] & SIG_IN_SEL != 0
+    }
+
+    /// The pad that gives peripheral input `signal` its level, or the level the matrix gives it.
     fn given(&self, signal: u8) -> Result<usize, bool> {
         let sel = self.in_sel[usize::from(signal)];
         match sel & IN_SEL {
-            _ if sel & SIG_IN_SEL == 0 => Err(false),
+            _ if sel & SIG_IN_SEL == 0 => {
+                let pad = SPI_MISO.iter().find(|given| given.1 == signal);
+                let pad = pad.filter(|given| self.spi_signal(&SPI_MISO, given.0).is_some());
+                pad.map(|given| given.0).ok_or(false)
+            }
             IN_HIGH => Err(true),
             pad if (pad as usize) < PADS => Ok(pad as usize),
             _ => Err(false),

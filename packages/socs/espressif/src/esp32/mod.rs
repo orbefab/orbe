@@ -30,6 +30,7 @@ mod rom;
 mod rtc;
 mod sha;
 mod soc;
+mod spi;
 mod timers;
 mod uart;
 mod watchdog;
