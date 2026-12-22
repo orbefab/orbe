@@ -1,0 +1,27 @@
+The sketches in this directory are Arduino-ESP32 programs. They were compiled with Arduino CLI
+1.5.1 and esp32:esp32 3.3.12, fqbn esp32:esp32:esp32, which is the ESP32 Dev Module defaults:
+240 MHz, 4MB flash, DIO 80MHz, the default partition table, and the sketch on core 1.
+packages/socs/espressif/scripts/esp32-arduino.sh builds each one to the bytes kept here.
+
+The core is not kept here. Its package is LGPL-2.1-or-later. The HAL files it builds with are
+Apache-2.0. The prebuilt libraries under esp32-libs are ESP-IDF's, under the terms named in
+packages/engine/tests/firmware/esp32s3/idf/NOTICE. Every app also links Mbed TLS objects (sha.c,
+platform.c and platform_util.c from libmbedcrypto.a), Copyright The Mbed TLS Contributors, which
+ESP-IDF carries under Apache-2.0 OR GPL-2.0-or-later, used here under the Apache License 2.0.
+
+bootloader.bin is ESP-IDF's second stage bootloader as the core ships it, under those same terms.
+partitions.bin is the core's default 4MB table and boot_app0.bin its empty OTA record. The three
+are the same bytes for every sketch.
+
+The compile rewrites source paths with -ffile-prefix-map, so an app does not record the build
+directory. A sketch built without that map is the same program with different path strings.
+
+bootloader.bin   24992 47bbbfca119fe87190f63a67af9d85adff6433bcf3812ec92a9b9c9416a53ad1
+partitions.bin    3072 148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1
+boot_app0.bin     8192 f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0
+blink           272832 d7801b1485a1c30bd2ec97f220e8c1e9e5c118bf229a98aecf6e9fa3364a9b81
+echo            269024 742d679886fa023de0b6af16c491dec6f809479b704b17c47403302f5d4d714a
+timers          279136 df1919c8e9909c3fdc4e9817e5fba0b7b395494ae0681aa0f5fcf54838a93529
+preferences     278224 c54c501f6a402184d98c54b0c4b5b1cd95acf4fabbec25d5ac5fc2327a2676fe
+resets          270880 1c1d1de055d0cce0c6c2c06230f3cfb0e3291b16b678a86b5fddb683d2668eb8
+refused         373056 d42a61f4c880b265c539955f79944e9ca98c20b0f4bc2d01010806f34c5da6f3

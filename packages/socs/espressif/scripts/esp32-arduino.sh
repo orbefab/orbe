@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Builds the classic ESP32's Arduino test sketches with the plain fqbn esp32:esp32:esp32, and
+# puts each app beside its source in packages/socs/espressif/tests/fixtures/esp32. The sketches
+# share one bootloader, partition table and boot_app0, which go in that folder.
+#
+#   packages/socs/espressif/scripts/esp32-arduino.sh                   build every sketch
+#   packages/socs/espressif/scripts/esp32-arduino.sh blink             build these sketches
+#   packages/socs/espressif/scripts/esp32-arduino.sh --check [blink]   build, and fail on a byte
+#                                                                      that differs from the repo's
+#   packages/socs/espressif/scripts/esp32-arduino.sh --out DIR SKETCH_DIR
+#                                          build a sketch from outside the repo into DIR
+#
+# It needs Arduino CLI 1.5.1 and the installed esp32:esp32 core 3.3.12, the versions
+# docs/engine/toolchains.md pins. It installs and downloads nothing.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/../../../.." && pwd)
+fixtures=$root/packages/socs/espressif/tests/fixtures/esp32
+
+check=
+out=
+while [[ ${1:-} == --* ]]; do
+  case $1 in
+    --check) check=1; shift ;;
+    --out) mkdir -p "${2:?--out needs a folder}"; out=$(cd "$2" && pwd); shift 2 ;;
+    *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+  esac
+done
+
+version=$(arduino-cli version)
+if [[ $version != "arduino-cli  Version: 1.5.1 "* ]]; then
+  echo "esp32-arduino.sh: arduino-cli is not 1.5.1: $version" >&2
+  exit 1
+fi
+if ! arduino-cli core list | grep -q '^esp32:esp32  *3\.3\.12 '; then
+  echo "esp32-arduino.sh: esp32:esp32 3.3.12 is not installed" >&2
+  exit 1
+fi
+
+sources=()
+if [[ -n $out ]]; then
+  sources=("$(cd "${1:?--out needs a sketch folder}" && pwd)")
+elif [[ $# -gt 0 ]]; then
+  for name in "$@"; do sources+=("$fixtures/$name"); done
+else
+  for ino in "$fixtures"/*/*.ino; do sources+=("$(dirname "$ino")"); done
+fi
+
+mkdir -p "$root/.scratch"
+work=$(mktemp -d "$root/.scratch/esp32-arduino.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+map="-ffile-prefix-map=$work=/src -ffile-prefix-map=$HOME/.arduino15=/arduino15"
+
+# Puts file $1 at $2, or with --check compares the two.
+place() {
+  if [[ -n $check ]]; then
+    cmp "$1" "$2"
+  else
+    cp "$1" "$2"
+  fi
+}
+
+for source in "${sources[@]}"; do
+  name=$(basename "$source")
+  mkdir -p "$work/$name"
+  cp "$source/$name.ino" "$work/$name/"
+  (
+    cd "$work"
+    SOURCE_DATE_EPOCH=1767225600 arduino-cli compile --clean --fqbn esp32:esp32:esp32 --jobs 4 \
+      --build-path "$work/build" --output-dir "$work/out" \
+      --build-property "compiler.c.extra_flags=$map" \
+      --build-property "compiler.cpp.extra_flags=$map" \
+      --build-property "compiler.S.extra_flags=$map" \
+      "$work/$name" >"$work/log" 2>&1
+  ) || { cat "$work/log" >&2; exit 1; }
+  if grep -qF "$HOME" "$work/out/$name.ino.bin"; then
+    echo "esp32-arduino.sh: $name.ino.bin holds the home path" >&2
+    exit 1
+  fi
+  app=${out:-$source}
+  shared=${out:-$fixtures}
+  place "$work/out/$name.ino.bin" "$app/$name.ino.bin"
+  place "$work/out/$name.ino.bootloader.bin" "$shared/bootloader.bin"
+  place "$work/out/$name.ino.partitions.bin" "$shared/partitions.bin"
+  place "$work/build/boot_app0.bin" "$shared/boot_app0.bin"
+  if [[ -n $out ]]; then
+    cp "$work/out/$name.ino.elf" "$out/"
+  fi
+  sha256sum "$app/$name.ino.bin"
+  rm -rf "$work/build" "$work/out"
+done

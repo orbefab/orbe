@@ -64,6 +64,8 @@ names packages/engine/scripts/sketches.sh "avr-gcc-${pinned[avr-gcc]}-"
 names packages/engine/scripts/sketches.sh "avr-${pinned[arduino-avr]}.tar.bz2"
 names packages/engine/scripts/esp32s3-arduino.sh "Arduino CLI ${pinned[arduino-cli]}"
 names packages/engine/scripts/esp32s3-arduino.sh "esp32:esp32 core ${pinned[arduino-esp32]}"
+names packages/socs/espressif/scripts/esp32-arduino.sh "Arduino CLI ${pinned[arduino-cli]}"
+names packages/socs/espressif/scripts/esp32-arduino.sh "esp32:esp32 core ${pinned[arduino-esp32]}"
 names packages/engine/scripts/esp32s3-firmware.sh "ESP-IDF v${pinned[esp-idf]}"
 names docs/engine/esp32s3.md "IDF v${pinned[esp-idf]}"
 

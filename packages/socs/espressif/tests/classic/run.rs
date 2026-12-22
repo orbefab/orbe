@@ -1,0 +1,155 @@
+//! Runs a chip with levels put on its pads, and reads back what a UART's pad sends.
+
+use orbe_espressif::esp32::{Esp32, Halt, PadDrive, TICK_HZ, Tick};
+
+/// A level put on a pad's net from a tick on.
+pub type Input = (Tick, u8, bool);
+
+pub const MS: u64 = TICK_HZ / 1000;
+
+/// How a UART frames a byte.
+#[derive(Clone, Copy)]
+pub struct Frame {
+    pub baud: u64,
+    pub bits: u32,
+    /// An even parity bit after the data.
+    pub parity: bool,
+}
+
+impl Frame {
+    /// Bit `n` of a frame that starts at `at`.
+    fn bit(&self, at: Tick, n: u64) -> Tick {
+        Tick(at.0 + n * TICK_HZ / self.baud)
+    }
+
+    fn levels(&self, byte: u8) -> Vec<bool> {
+        let mut levels = vec![false];
+        levels.extend((0..self.bits).map(|bit| byte >> bit & 1 != 0));
+        levels.extend(self.parity.then(|| !byte.count_ones().is_multiple_of(2)));
+        levels.push(true);
+        levels
+    }
+
+    /// The levels that send `bytes` to `pad` back to back, from `at` on.
+    pub fn send(&self, pad: u8, at: Tick, bytes: &[u8]) -> Vec<Input> {
+        let levels = bytes.iter().flat_map(|&byte| self.levels(byte));
+        let levels = levels.zip(0..);
+        levels
+            .map(|(level, n)| (self.bit(at, n), pad, level))
+            .collect()
+    }
+
+    /// The bytes that `edges` send, from the first fall at or after `from`, each sampled in the
+    /// middle of its bits.
+    pub fn read(&self, edges: &[(Tick, bool)], from: Tick) -> Vec<u8> {
+        let level = |at: Tick| {
+            let before = edges.partition_point(|&(edge, _)| edge <= at);
+            before == 0 || edges[before - 1].1
+        };
+        let mut bytes = Vec::new();
+        let mut from = from;
+        while let Some(&(start, _)) = edges.iter().find(|&&(at, high)| at >= from && !high) {
+            let middle = Tick(start.0 + TICK_HZ / self.baud / 2);
+            let count = self.levels(0).len() as u64;
+            let sampled: Vec<bool> = (0..count).map(|n| level(self.bit(middle, n))).collect();
+            let data = sampled[1..=self.bits as usize].iter().rev();
+            let byte = data.fold(0, |byte, &high| byte << 1 | u8::from(high));
+            assert_eq!(sampled, self.levels(byte), "a frame at {start:?}");
+            bytes.push(byte);
+            from = self.bit(middle, count - 1);
+        }
+        bytes
+    }
+}
+
+/// What a run showed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Seen {
+    pub halts: Vec<Halt>,
+    pub sent: [Vec<(Tick, u8)>; 3],
+    pub end: Tick,
+}
+
+impl Seen {
+    pub fn text(&self, uart: usize) -> String {
+        let bytes = self.sent[uart].iter().map(|&(_, byte)| byte).collect();
+        String::from_utf8(bytes).unwrap()
+    }
+
+    /// The lines the app printed on UART0 after its last start.
+    pub fn app(&self) -> Vec<String> {
+        let text = self.text(0);
+        let (_, app) = text.rsplit_once("\nentry 0x400805b4\r\n").expect(&text);
+        let lines = app.lines().skip_while(|line| line.is_empty());
+        lines.map(str::to_owned).collect()
+    }
+
+    /// The reset cause the ROM printed at each start.
+    pub fn causes(&self) -> Vec<String> {
+        let text = self.text(0);
+        let lines = text.lines().filter_map(|line| line.strip_prefix("rst:"));
+        lines
+            .map(|line| line.split(',').next().unwrap().to_owned())
+            .collect()
+    }
+
+    /// The levels `pad` drove from the first time it was high.
+    pub fn edges(&self, pad: u8) -> Vec<(Tick, bool)> {
+        let changes = self.halts.iter().filter_map(|halt| match halt {
+            Halt::Change(change) if change.pad == pad => match change.drive {
+                PadDrive::High => Some((change.at, true)),
+                PadDrive::Low => Some((change.at, false)),
+                _ => None,
+            },
+            _ => None,
+        });
+        changes.skip_while(|&(_, high)| !high).collect()
+    }
+
+    /// What ended the run, if the chip did something the model does not.
+    pub fn fault(&self) -> Option<String> {
+        match self.halts.last() {
+            Some(Halt::Fault(_, fault)) => Some(fault.to_string()),
+            _ => None,
+        }
+    }
+}
+
+/// Runs `chip` through `end` with `inputs`, in steps no longer than `step` gives each time.
+pub fn run_split(
+    chip: &mut Esp32,
+    inputs: &[Input],
+    end: Tick,
+    mut step: impl FnMut() -> u64,
+) -> Seen {
+    let mut inputs = inputs.to_vec();
+    inputs.sort_by_key(|&(at, ..)| at);
+    let mut inputs = inputs.into_iter().peekable();
+    let mut seen = Seen::default();
+    let mut at = chip.tick();
+    while at < end {
+        // An input at a tick comes after all the chip does before it.
+        let next = inputs
+            .peek()
+            .map_or(end, |&(input, ..)| Tick(input.0 - 1).min(end));
+        at = Tick(at.0.saturating_add(step())).min(next);
+        while let Some(halt) = chip.run_until(at) {
+            seen.halts.push(halt);
+            if matches!(halt, Halt::Fault(..)) {
+                at = end;
+                break;
+            }
+        }
+        while let Some((when, pad, level)) = inputs.next_if(|&(when, ..)| when.0 - 1 <= at.0) {
+            chip.input(when, pad, level);
+        }
+    }
+    seen.sent = [0, 1, 2].map(|uart| chip.take_sent(uart));
+    seen.end = chip.tick();
+    seen
+}
+
+/// Runs `chip` through `end` with `inputs`, in the fewest steps.
+pub fn run(chip: &mut Esp32, inputs: &[Input], end: Tick) -> Seen {
+    run_split(chip, inputs, end, || u64::MAX)
+}

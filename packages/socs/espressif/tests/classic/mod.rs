@@ -1,14 +1,18 @@
 //! What the classic ESP32's tests start a chip from.
 
+pub mod run;
+
 use std::path::PathBuf;
 
-use orbe_espressif::esp32::Revision;
+use orbe_espressif::esp32::{Boot, Esp32, Revision};
 use sha2::{Digest, Sha256};
 
 /// One of Espressif's ROM ELFs, as `packages/engine/scripts/blobs.sh` files it.
 pub struct Rom {
     pub name: &'static str,
     pub revision: Revision,
+    /// The first line it prints.
+    pub banner: &'static str,
     sha256: &'static str,
 }
 
@@ -17,11 +21,13 @@ pub const ROMS: [Rom; 2] = [
     Rom {
         name: "the revision 0 ROM",
         revision: Revision::V1,
+        banner: "ets Jun  8 2016 00:22:57",
         sha256: "bef39889393de40d7ae8dcf1cfe0bba32435a96a0b6ec35839724a9fddd6049f",
     },
     Rom {
         name: "the revision 3 ROM",
         revision: Revision::V3,
+        banner: "ets Jul 29 2019 12:21:46",
         sha256: "920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31",
     },
 ];
@@ -53,4 +59,33 @@ impl Rom {
         assert_eq!(hash, self.sha256, "{}", path.display());
         elf
     }
+}
+
+/// The 4 MB flash `arduino-cli upload` leaves with the sketch in the folder `name`.
+pub fn flash(name: &str) -> Vec<u8> {
+    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/esp32");
+    let mut flash = vec![0xff; 1 << 22];
+    let parts = [
+        (0x1000, "bootloader.bin".to_owned()),
+        (0x8000, "partitions.bin".to_owned()),
+        (0xe000, "boot_app0.bin".to_owned()),
+        (0x1_0000, format!("{name}/{name}.ino.bin")),
+    ];
+    for (at, file) in parts {
+        let path = folder.join(file);
+        let bytes = std::fs::read(&path).unwrap_or_else(|why| panic!("{}: {why}", path.display()));
+        flash[at..at + bytes.len()].copy_from_slice(&bytes);
+    }
+    flash
+}
+
+/// A chip with `rom` and `flash`, as its supply comes up.
+pub fn chip(rom: &Rom, flash: Vec<u8>, nets: &[u8]) -> Esp32 {
+    let boot = Boot {
+        revision: rom.revision,
+        rom: &rom.bytes(),
+        flash: flash.into(),
+        nets,
+    };
+    Esp32::power_on(&boot).unwrap()
 }
