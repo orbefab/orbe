@@ -30,8 +30,8 @@
     { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/max7219-8x8-dot-matrix-x4-red-display-module/", "checked": "2026-12-17" }
   ],
   "uses": {
-    "capacitor-0603": "0.2.0",
-    "capacitor-tantalum-3216": "0.2.3",
+    "capacitor-0603": "0.2.1",
+    "capacitor-tantalum-3216": "0.2.4",
     "max7219-8x8": "0.1.2",
     "pin-header-1x5": "0.1.1",
     "resistor-0603": "0.2.0",

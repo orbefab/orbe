@@ -208,6 +208,9 @@ pub(crate) struct ParamDecl {
     pub(crate) sets: Option<String>,
     /// The part file's own check refused a pointer of this param, so its values never land.
     pub(crate) sets_refused: bool,
+    /// The object a null turns off, such as `/bounce`, on a param whose default turns it on:
+    /// the first object on the way of `sets` that `model` writes null.
+    pub(crate) turns_off: Option<String>,
     /// `"live": true`, at that key: a session's `set` changes the param while time runs.
     pub(crate) live: Option<Span>,
 }
@@ -240,9 +243,15 @@ impl ParamDecl {
         }
     }
 
-    /// A param whose default is null is off until it gets a value, and that value turns on
-    /// the objects its pointer passes through.
+    /// Whether a value of this param turns on the objects its pointer passes through: a param
+    /// whose default is null, off until it gets a value, or one that sets a field inside an
+    /// object `model` writes null.
     pub(crate) fn opens(&self) -> bool {
+        self.off_by_default() || self.turns_off.is_some()
+    }
+
+    /// Whether the param's default is null, so it is off until it gets a value.
+    pub(crate) fn off_by_default(&self) -> bool {
         self.default.as_ref().is_some_and(Node::is_null)
     }
 
@@ -378,8 +387,8 @@ impl Part {
         self.params.iter().find(|p| p.name == name)
     }
 
-    /// The param that turns on the object at `off`, such as `/bounce`: one with "default": null
-    /// that sets a field inside it, else one that writes the object, or an object or a list
+    /// The param that turns on the object at `off`, such as `/bounce`: one that opens it and
+    /// sets a field inside it, else one that writes the object, or an object or a list
     /// around it.
     pub(crate) fn opener(&self, off: &str) -> Option<&ParamDecl> {
         let inside = |p: &str| p != off && within(p, off);
@@ -3107,6 +3116,7 @@ fn decode_params(node: &Node, part: &Part, out: &mut Findings) -> Vec<ParamDecl>
             default_refused,
             sets,
             sets_refused: false,
+            turns_off: None,
             live,
         });
     }
@@ -3205,11 +3215,19 @@ fn reaches_nothing(name: &str, through: bool, part: &Part) -> Option<(String, St
 }
 
 /// Every object a pointer passes through is in `model` and in each value a choice writes
-/// around it, or a param turns it on: one with "default": null inside it, or one that writes
-/// it. A list is passed by the index of an item it has. Otherwise some value of the param
+/// around it, or a param turns it on: one inside it with "default": null, one inside an object
+/// `model` writes null, or one that writes it. A list is passed by the index of an item it has. Otherwise some value of the param
 /// would not take effect.
 fn check_sets(part: &mut Part, model: &Node, out: &mut Findings) {
     let model = model.to_value();
+    for decl in &mut part.params {
+        if matches!(decl.kind, ParamKind::Number { .. })
+            && decl.default.as_ref().is_some_and(|d| !d.is_null())
+        {
+            decl.turns_off =
+                (decl.sets.as_deref()).and_then(|sets| crate::params::first_null(&model, sets));
+        }
+    }
     let mut refused = Vec::new();
     for (index, decl) in part.params.iter().enumerate() {
         let problem = decl

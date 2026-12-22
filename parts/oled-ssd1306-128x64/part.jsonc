@@ -29,7 +29,7 @@
     { "seller": "ProtoSupplies", "url": "https://protosupplies.com/product/oled-0-96-128x64-i2c-blue-display/", "checked": "2026-12-17" }
   ],
   "uses": {
-    "capacitor-0603": "0.2.0", "pin-header-1x4": "0.1.1", "resistor-0603": "0.2.0",
+    "capacitor-0603": "0.2.1", "pin-header-1x4": "0.1.1", "resistor-0603": "0.2.0",
     "ssd1306-oled-128x64": "0.1.5", "xc6206-sot23": "0.1.3",
   },
   "parts": {

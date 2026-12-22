@@ -678,16 +678,21 @@ impl<'p> Circuit<'p> {
                 );
                 continue;
             };
-            let left_unset = self.insts[parent]
-                .unset
-                .get(name)
-                .cloned()
-                .or_else(|| decl.opens().then(|| (prop.value.span, name.to_string())));
-            // A null set where the default is null is that default, so it passes on as unset.
+            let left_unset =
+                self.insts[parent].unset.get(name).cloned().or_else(|| {
+                    (decl.off_by_default()).then(|| (prop.value.span, name.to_string()))
+                });
+            // A null set where the default is null is that default, so it passes on as unset,
+            // but where the child's own default is a value a null turns off.
+            let takes_null = part.param(&prop.key).is_some_and(|child| {
+                child.turns_off.is_some()
+                    || matches!(child.kind, ParamKind::Through)
+                        && child.default.as_ref().is_some_and(|d| !d.is_null())
+            });
             let passed = self.insts[parent]
                 .args
                 .get(name)
-                .filter(|arg| !(decl.opens() && arg.node.is_null()));
+                .filter(|arg| !(decl.off_by_default() && arg.node.is_null()) || takes_null);
             if let Some(arg) = passed {
                 args.insert(prop.key.clone(), arg.clone());
             } else if let Some((span, origin)) = left_unset {
@@ -2165,9 +2170,9 @@ impl<'p> Circuit<'p> {
     /// an instance set beats any default, and a default that fills a required param beats any
     /// other default. Of two defaults, one that writes an object keeps what it wrote, and a
     /// deeper one fills only what it left out. Of two set values, or two defaults that fill
-    /// required params, the deeper wins, unless the object around it is set off. A param whose default is null
-    /// turns on the objects its value passes through, unless a write that wins over it turns
-    /// one off. Then a value an instance set that did not land is a finding at that value.
+    /// required params, the deeper wins, unless the object around it is set off. A param whose default is null,
+    /// or that sets a field inside an object the model writes null, turns on the objects its value
+    /// passes through, unless a write that wins over it turns one off. Then a value an instance set that did not land is a finding at that value.
     fn model(&mut self, inst: usize, part: &Part, model_node: &Node) -> (Value, SetBy) {
         let mut model = model_node.to_value();
         let dir = self
@@ -2199,9 +2204,10 @@ impl<'p> Circuit<'p> {
                 }
                 (None, None) => continue,
             };
-            // `convert` takes null only for a param whose default is null, so a null set by an
-            // instance is that default and ranks as unset.
-            let rank = match (arg.node.is_null(), arg.explicit, decl.default.is_none()) {
+            // `convert` takes null for a param whose default is null, where a null set by an
+            // instance is that default and ranks as unset, and for one a null turns off.
+            let unset = arg.node.is_null() && decl.turns_off.is_none();
+            let rank = match (unset, arg.explicit, decl.default.is_none()) {
                 (true, _, _) => Rank::Unset,
                 (false, true, _) => Rank::Set,
                 (false, false, true) => Rank::Required,

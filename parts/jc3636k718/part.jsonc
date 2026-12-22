@@ -39,7 +39,7 @@
   },
   "real": { "maker": "Guition", "number": "JC3636K718C", "datasheet": "Guition JC3636K718 Instructions" },
   "uses": {
-    "capacitor-0603": "0.2.0", "cst816s-qfn20": "0.1.2", "esp32s3r8-qfn56": "0.1.2",
+    "capacitor-0603": "0.2.1", "cst816s-qfn20": "0.1.2", "esp32s3r8-qfn56": "0.1.2",
     "eta6003q3q": "0.1.0", "resistor-0603": "0.2.0", "sscm110100": "0.1.1",
     "st77916-round-lcd-360": "0.1.3", "tlv62569-sot23-5": "0.1.0", "ws2812e-1313": "0.1.2",
   },

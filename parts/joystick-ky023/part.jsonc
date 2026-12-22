@@ -33,11 +33,12 @@
   "params": {
     "x": { "default": 0.5 },
     "y": { "default": 0.5 },
+    "bounce": { "default": "2ms" },
   },
   "parts": {
     "x": { "type": "joystick-ky023-pot", "position": { "param": "x" } },
     "y": { "type": "joystick-ky023-pot", "position": { "param": "y" } },
-    "sw": { "type": "joystick-ky023-switch" },
+    "sw": { "type": "joystick-ky023-switch", "bounce": { "param": "bounce" } },
   },
   "wires": [
     ["GND", "x.a", { "kind": "trace" }],

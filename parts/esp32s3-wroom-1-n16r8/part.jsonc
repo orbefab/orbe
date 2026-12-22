@@ -28,7 +28,7 @@
     "ESP32-S3 Series Datasheet v2.2": "https://www.espressif.com/sites/default/files/documentation/esp32-s3_datasheet_en.pdf"
   },
   "real": { "maker": "Espressif", "number": "ESP32-S3-WROOM-1-N16R8", "datasheet": "ESP32-S3-WROOM-1 & WROOM-1U Datasheet v1.8" },
-  "uses": { "capacitor-0603": "0.2.0", "esp32s3-qfn56": "0.2.8" },
+  "uses": { "capacitor-0603": "0.2.1", "esp32s3-qfn56": "0.2.8" },
   "params": {
     "app": {},
     "partitions": {}

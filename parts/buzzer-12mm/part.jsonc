@@ -3,7 +3,7 @@
 {
   "format": 6,
   "part": "buzzer-12mm",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "title": "12 mm magnetic buzzer",
   "summary": "Externally driven 12 mm magnetic buzzer, Same Sky CEM-1203(42), for 3 V to 5 V. It plays the driving note, and hz reads 0 about 17 ms after it stops.",
   "tags": ["buzzer", "sound", "speaker", "beeper", "alarm", "transducer", "passive", "through-hole", "tone"],
@@ -43,7 +43,8 @@
   },
   "not_simulated": [
     { "what": "sound", "why": "The real buzzer makes sound, and the simulation gives only the pitch it plays, not how loud it is." },
-    { "what": "inductance and resonance", "why": "The real coil has inductance that raises its impedance and makes a flyback pulse, and the simulated coil is a plain 42 ohm resistance." },
+    { "what": "coil inductance", "why": "The sheet gives no inductance, so the coil is a plain 42 ohm. A real coil kicks as its transistor turns off, and a missing diode across it reads clean here." },
+    { "what": "resonance", "why": "A real coil's impedance peaks near its rated 2,048 Hz, and the simulated coil is 42 ohm at every frequency." },
     { "what": "self oscillation", "why": "This is the externally driven kind of buzzer, quiet on DC, and the self-oscillating kind that beeps on DC is a different part." },
   ],
 }

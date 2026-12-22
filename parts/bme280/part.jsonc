@@ -2,7 +2,7 @@
 // outline from Figure 20 (section 7.5): 2.50 x 2.50 x 0.93 mm metal-lid LGA, 0.130 mm
 // substrate, 2.30 x 2.30 mm lid, 0.30 mm vent hole, and eight 0.35 x 0.35 mm pads on 0.65 mm
 // pitch and 1.95 mm rows. The engine kind reads the scene's temperature, humidity and pressure
-// and answers on I2C.
+// and answers on I2C. The sheet's pull-up on CSB is a second model, a resistor from VDDIO to CSB.
 {
   "format": 13,
   "part": "bme280",
@@ -30,122 +30,131 @@
     "VDD": [8]
   },
   "model": {
-    "kind": "bme280",
-    "pins": {
-      "VDD": "VDD",
-      "VDDIO": "VDDIO",
-      "GND": "GND",
-      "CSB": "CSB",
-      "SDI": "SDI",
-      "SCK": "SCK",
-      "SDO": "SDO"
-    },
-    "low_resistance": {
-      "value": 108.0,
-      "unit": "ohm",
-      "source": {
-        "closed_form": {
-          "note": "Table 32, Vol_SDI maximum 20 % of VDDIO at 3 mA with VDDIO 1.62 V. 0.324 V / 3 mA. The sheet gives no typical, so the open drain is that maximum."
-        }
-      }
-    },
-    "input_threshold": {
-      "low": {
-        "value": 0.2,
-        "unit": "1",
-        "source": {
-          "datasheet": {
-            "doc": "BST-BME280-DS001-24",
-            "at": "Table 32 (page 35), Vil_si maximum 20 % of VDDIO, VDDIO from 1.2 V to 3.6 V",
-            "basis": "max"
-          }
-        },
-        "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.2 of the supply and high of 0.8 of the supply, rising and falling alike." } } },
+    "sensor": {
+      "kind": "bme280",
+      "pins": {
+        "VDD": "VDD",
+        "VDDIO": "VDDIO",
+        "GND": "GND",
+        "CSB": "CSB",
+        "SDI": "SDI",
+        "SCK": "SCK",
+        "SDO": "SDO"
       },
-      "high": {
-        "value": 0.8,
-        "unit": "1",
+      "low_resistance": {
+        "value": 108.0,
+        "unit": "ohm",
         "source": {
-          "datasheet": {
-            "doc": "BST-BME280-DS001-24",
-            "at": "Table 32 (page 35), Vih_si minimum 80 % of VDDIO, VDDIO from 1.2 V to 3.6 V",
-            "basis": "min"
-          }
-        },
-        "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.2 of the supply and high of 0.8 of the supply, rising and falling alike." } } },
-      }
-    },
-    "ratings": {
-      "supply_voltage": {
-        "value": 4.25,
-        "unit": "V",
-        "source": {
-          "datasheet": {
-            "doc": "BST-BME280-DS001-24",
-            "at": "Table 5 (page 13), voltage at any supply pin, VDD and VDDIO, maximum 4.25 V",
-            "basis": "absolute_max"
+          "closed_form": {
+            "note": "Table 32, Vol_SDI maximum 20 % of VDDIO at 3 mA with VDDIO 1.62 V. 0.324 V / 3 mA. The sheet gives no typical, so the open drain is that maximum."
           }
         }
       },
-      "pin_margin": {
-        "value": 0.3,
-        "unit": "V",
-        "source": {
-          "datasheet": {
-            "doc": "BST-BME280-DS001-24",
-            "at": "Table 5 (page 13), voltage at any supply pin and at any interface pin, -0.3 V to VDDIO + 0.3 V",
-            "basis": "absolute_max"
-          }
-        }
-      },
-      "supply_min": {
-        "value": 1.71,
-        "unit": "V",
-        "source": {
-          "datasheet": {
-            "doc": "BST-BME280-DS001-24",
-            "at": "Table 1 (page 8), supply voltage internal domains VDD, 1.71 V to 3.6 V",
-            "basis": "min"
-          }
-        },
-        "typical": { "value": 1.71, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } },
-      },
-      "io_supply_min": {
-        "value": 1.2,
-        "unit": "V",
-        "source": {
-          "datasheet": {
-            "doc": "BST-BME280-DS001-24",
-            "at": "Table 1 (page 8), supply voltage I/O domain VDDIO, 1.2 V to 3.6 V",
-            "basis": "min"
-          }
-        },
-        "typical": { "value": 1.2, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest I/O supply, so orbe takes its guaranteed minimum." } } },
-      },
-      "temperature": {
-        "min": {
-          "value": -40.0,
-          "unit": "degC",
+      "input_threshold": {
+        "low": {
+          "value": 0.2,
+          "unit": "1",
           "source": {
             "datasheet": {
               "doc": "BST-BME280-DS001-24",
-              "at": "Table 4 (page 11), operating range T, operational, -40 to 85 °C",
-              "basis": "min"
-            }
-          }
-        },
-        "max": {
-          "value": 85.0,
-          "unit": "degC",
-          "source": {
-            "datasheet": {
-              "doc": "BST-BME280-DS001-24",
-              "at": "Table 4 (page 11), operating range T, operational, -40 to 85 °C",
+              "at": "Table 32 (page 35), Vil_si maximum 20 % of VDDIO, VDDIO from 1.2 V to 3.6 V",
               "basis": "max"
             }
+          },
+          "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.2 of the supply and high of 0.8 of the supply, rising and falling alike." } } },
+        },
+        "high": {
+          "value": 0.8,
+          "unit": "1",
+          "source": {
+            "datasheet": {
+              "doc": "BST-BME280-DS001-24",
+              "at": "Table 32 (page 35), Vih_si minimum 80 % of VDDIO, VDDIO from 1.2 V to 3.6 V",
+              "basis": "min"
+            }
+          },
+          "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.2 of the supply and high of 0.8 of the supply, rising and falling alike." } } },
+        }
+      },
+      "ratings": {
+        "supply_voltage": {
+          "value": 4.25,
+          "unit": "V",
+          "source": {
+            "datasheet": {
+              "doc": "BST-BME280-DS001-24",
+              "at": "Table 5 (page 13), voltage at any supply pin, VDD and VDDIO, maximum 4.25 V",
+              "basis": "absolute_max"
+            }
+          }
+        },
+        "pin_margin": {
+          "value": 0.3,
+          "unit": "V",
+          "source": {
+            "datasheet": {
+              "doc": "BST-BME280-DS001-24",
+              "at": "Table 5 (page 13), voltage at any supply pin and at any interface pin, -0.3 V to VDDIO + 0.3 V",
+              "basis": "absolute_max"
+            }
+          }
+        },
+        "supply_min": {
+          "value": 1.71,
+          "unit": "V",
+          "source": {
+            "datasheet": {
+              "doc": "BST-BME280-DS001-24",
+              "at": "Table 1 (page 8), supply voltage internal domains VDD, 1.71 V to 3.6 V",
+              "basis": "min"
+            }
+          },
+          "typical": { "value": 1.71, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } },
+        },
+        "io_supply_min": {
+          "value": 1.2,
+          "unit": "V",
+          "source": {
+            "datasheet": {
+              "doc": "BST-BME280-DS001-24",
+              "at": "Table 1 (page 8), supply voltage I/O domain VDDIO, 1.2 V to 3.6 V",
+              "basis": "min"
+            }
+          },
+          "typical": { "value": 1.2, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest I/O supply, so orbe takes its guaranteed minimum." } } },
+        },
+        "temperature": {
+          "min": {
+            "value": -40.0,
+            "unit": "degC",
+            "source": {
+              "datasheet": {
+                "doc": "BST-BME280-DS001-24",
+                "at": "Table 4 (page 11), operating range T, operational, -40 to 85 °C",
+                "basis": "min"
+              }
+            }
+          },
+          "max": {
+            "value": 85.0,
+            "unit": "degC",
+            "source": {
+              "datasheet": {
+                "doc": "BST-BME280-DS001-24",
+                "at": "Table 4 (page 11), operating range T, operational, -40 to 85 °C",
+                "basis": "max"
+              }
+            }
           }
         }
       }
+    },
+    // CSB floats high, so a breakout that leaves it open stays on I2C.
+    "pull_up": {
+      "kind": "resistor",
+      "pins": { "a": "VDDIO", "b": "CSB" },
+      "resistance": { "value": 120000.0, "unit": "ohm", "source": { "datasheet": { "doc": "BST-BME280-DS001-24", "at": "Table 32 (page 35), Rpull, internal CSB pull-up, 120 kohm typical (70 to 190)", "basis": "typical" } } },
+      "ratings": { "power": null }
     }
   },
   "not_simulated": [

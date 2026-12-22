@@ -38,7 +38,7 @@ A test is `tests/<name>.test`. Each line is a live command without `orbe`. `#` s
 - An orbe limit, something orbe does not run or model, passes as not fully checked, `expect no diagnostics` too. A run one ends prints `STOPPED (orbe cannot run this)` and exits 1.
 - A solver error ends the run and fails it.
 
-A test that provokes a warning on purpose has `expect warning <code> @<pin>`, for that test only. `chip.protocol` and `net.slow_edge` take the rule the message names after the code, and an accept takes it as `"rule"`.
+A test that provokes a warning on purpose has `expect warning <code> @<pin>`, for that test only. `chip.protocol`, `net.slow_edge` and `net.undriven` take the rule the message names after the code, and an accept takes it as `"rule"`.
 
 A choice the maker made is accepted on the scene's part, as `"accept": [{ "warning": "rating.voltage", "pin": "VCC", "why": "<the maker's reason>", "up_to": "5.25V" }]`. `pin` is what the warning prints after the part's name, such as `D13` or `red.i`. It never covers a pin the scene wires to it. A reading past `up_to` is a problem again. An accepted warning prints `accepted` and passes `expect no diagnostics`.
 
@@ -59,35 +59,7 @@ A reading held within 10% of a limit of a part you place, or a board part you fe
 
 ## Bounce
 
-A switch with `bounce` set bounces inside that window after each `press` and `release`, and the next input lands after the window. With this change to the core scene, a `release` and a `press` with no `step` between land 2 ms apart.
-
-```diff scene.jsonc
--    "btn1": { "type": "tactile-switch-6mm" },
-+    "btn1": { "type": "tactile-switch-6mm", "bounce": "2ms" },
-```
-
-```console
-$ orbe open
-opened scene.jsonc at t=0: bb, nano, usb, btn1, r2, r1, led1 (7 scene parts, expanding to 23 engine parts, 36 nets)
-...
-$ orbe step 100ms
-...
-$ orbe press @btn1
-pressed btn1 at t=100ms; reads show it after t=100ms
-$ orbe step --until @led1 lit
-t=105ms (from 100ms), @led1 lit by 105ms
-...
-$ orbe release @btn1
-released btn1 at t=105ms; reads show it after t=105ms
-$ orbe press @btn1
-...
-$ orbe step 6ms
-...
-$ orbe close
-closed at t=111ms; this session saw no warnings
-```
-
-To read the switch settled, step past the last input's landed time plus the window.
+A catalog switch bounces after each `press` and `release`, for the `bounce` its card gives. Step past that time before an `expect` on what the input did. The next input lands after it too. In the scene, `"bounce": "1ms"` on the part sets it and `"bounce": null` turns it off. A sketch that counts one press as several does the same on the bench, so it needs a debounce.
 
 ## Sessions
 

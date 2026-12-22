@@ -390,24 +390,24 @@ fn a_null_rating_stays_on_the_card_and_a_number_default_keeps_its_unit() {
         .iter()
         .find(|param| param.name == "max_bounces")
         .unwrap();
-    assert!(serde_json::to_value(bounce).unwrap()["default"].is_null());
+    assert_eq!(serde_json::to_value(bounce).unwrap()["default"], "5ms");
     assert_eq!(
         serde_json::to_value(max_bounces).unwrap()["default"],
         serde_json::json!(2)
     );
-    assert_eq!(param_sentence(bounce), "a value in s, not set by default");
+    assert_eq!(param_sentence(bounce), "a value in s, 5ms by default");
     assert_eq!(param_sentence(max_bounces), "a number, 2 by default");
 }
 
 #[test]
 fn a_null_default_reads_back_from_the_json_a_record_carries() {
-    let switch = card(&parts_dir(), "tactile-switch-6mm").unwrap();
-    let json = serde_json::to_string(&switch.params).unwrap();
+    let capacitor = card(&parts_dir(), "capacitor-0603").unwrap();
+    let json = serde_json::to_string(&capacitor.params).unwrap();
     let params: Vec<Param> = serde_json::from_str(&json).unwrap();
-    assert_eq!(params, switch.params);
-    let bounce = params.iter().find(|param| param.name == "bounce").unwrap();
-    assert_eq!(bounce.default, Some(None));
-    assert_eq!(param_sentence(bounce), "a value in s, not set by default");
+    assert_eq!(params, capacitor.params);
+    let initial = params.iter().find(|param| param.name == "initial").unwrap();
+    assert_eq!(initial.default, Some(None));
+    assert_eq!(param_sentence(initial), "a value in V, not set by default");
 
     let resistor = card(&parts_dir(), "resistor-axial").unwrap();
     let json = serde_json::to_string(&resistor.params).unwrap();

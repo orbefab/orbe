@@ -34,7 +34,7 @@
     "bme280": "0.1.1",
     "pin-header-1x6": "0.1.1",
     "resistor-0603": "0.2.0",
-    "capacitor-0603": "0.2.0"
+    "capacitor-0603": "0.2.1"
   },
   "parts": {
     "j": { "type": "pin-header-1x6" },
