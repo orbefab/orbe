@@ -92,3 +92,35 @@ counter         288608 3baa39e490503d8bf6079ccead3286d6a4bab57256b3d48c9f293b60b
 encoder         278336 23a8a265f90386f1a2b3a9e476c7fc6b4e9dafc3c40bfd72b81cf8ba3f130609
 fastled         295696 a422442dc572591565802331c297bc80099a3bd99c17dbafa8c01b7b6842585a
 mishaps         293376 dbb3afaf429c882e871d3962bdad059e0f4e8c42d0a76b1596afbe27563ece09
+
+ESP32 mask ROMs, revisions 0 and 3
+==================================
+
+The sketches start from the chip's mask ROM. The two ROM files are not kept here.
+packages/engine/scripts/blobs.sh fetches them into the blob cache.
+
+File: esp32_rev0_rom.elf
+SHA-256: bef39889393de40d7ae8dcf1cfe0bba32435a96a0b6ec35839724a9fddd6049f
+Length: 845900 bytes
+
+File: esp32_rev300_rom.elf
+SHA-256: 920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31
+Length: 857500 bytes
+
+Taken from Espressif's esp-rom-elfs release 20241011, the files of those names inside
+esp-rom-elfs-20241011.tar.gz. The ELFs are usable under the Apache License 2.0, whose text is
+packages/scene/rom/LICENSE, copied unchanged from
+https://github.com/espressif/esp-rom-elfs/blob/master/LICENSE
+
+From the README of https://github.com/espressif/esp-rom-elfs:
+
+    The ROMs of ESP32 series of chips are Copyright (c) 2015-2022
+    Espressif Systems (Shanghai) Co. Ltd.
+
+    The ROM code of the currently available ESP32 series of chips is not
+    open-source. You can use the ELF files in this repository under the
+    terms of Apache License 2.0.
+
+The ROMs also include third-party libraries. ESP-IDF v5.5.5 lists them for all its chips under
+"ROM Source Code Copyrights" in docs/en/COPYRIGHT.rst, and does not say which portions each ROM
+has. packages/scene/rom/NOTICE has that text and the notices it names.

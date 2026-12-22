@@ -19,6 +19,8 @@
 # packages/socs/espressif/tests/esp32.rs start from. No part commits them, so they always come
 # from the archive. Without the network the script warns and goes on, since nothing else reads
 # them.
+# packages/socs/espressif/tests/fixtures/esp32/NOTICE has their copyright and licence, the Apache
+# License 2.0.
 #
 # `--induction` also fetches wpa-Induction.pcap from Wireshark's sample captures
 # (https://wiki.wireshark.org/SampleCaptures), the WPA2-PSK handshake that orbe-net's replay
