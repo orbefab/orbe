@@ -1,5 +1,6 @@
 //! What the classic ESP32's tests start a chip from.
 
+mod pulses;
 pub mod run;
 
 use std::path::PathBuf;

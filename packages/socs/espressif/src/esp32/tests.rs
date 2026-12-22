@@ -11,7 +11,7 @@ use super::*;
 ///         .align 4
 /// mail:   .word  0x3ffb0000
 /// dport:  .word  0x3ff00000
-/// ledc:   .word  0x3ff59000
+/// spi2:   .word  0x3ff64000
 /// begin:  rsr.prid a2
 ///         extui  a2, a2, 0, 8
 ///         movi   a4, 0xab
@@ -26,7 +26,7 @@ use super::*;
 ///         beqz   a7, wait
 ///         rsr.ccount a7
 ///         s32i   a7, a5, 4
-///         l32r   a8, ledc
+///         l32r   a8, spi2
 ///         s32i   a7, a8, 0            // 0x4000_043d
 ///         j      .
 /// app:    movi   a7, 100
@@ -36,7 +36,7 @@ use super::*;
 ///         s32i   a7, a5, 0
 ///         j      .
 /// ```
-const TWO_CORES: &str = "060300000000fb3f0000f03f0090f53f20eb0320207442a0ab51faff47122361\
+const TWO_CORES: &str = "060300000000fb3f0000f03f0040f63f20eb0320207442a0ab51faff47122361\
     faff72a00172660c72a00072660b7225001697ff70ea0372650181f4ff726800\
     06ffff72a06472c7ff5697ff72a00572650006ffff";
 
@@ -70,7 +70,7 @@ fn the_pro_cpu_starts_the_app_cpu_and_an_unkept_register_ends_the_run() {
     assert_eq!((fault.core, fault.pc), (CoreId::Pro, 0x4000_043d));
     assert_eq!(
         fault.to_string(),
-        "register 0x3ff59000 of the LED PWM (LEDC) is not simulated, \
+        "register 0x3ff64000 of SPI2 (HSPI) is not simulated, \
          at PC 0x4000043d on the PRO CPU"
     );
     assert_eq!(word(&whole, 0x3ffb_0000), 5);

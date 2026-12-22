@@ -16,6 +16,10 @@ are the same bytes for every sketch.
 The compile rewrites source paths with -ffile-prefix-map, so an app does not record the build
 directory. A sketch built without that map is the same program with different path strings.
 
+The servo sketch also links ESP32Servo 3.2.1, Copyright (c) 2017 John K. Bennett and Kevin
+Harrington, under LGPL-2.1-or-later. Its source is
+https://github.com/madhephaestus/ESP32Servo/archive/refs/tags/3.2.1.tar.gz
+
 bootloader.bin   24992 47bbbfca119fe87190f63a67af9d85adff6433bcf3812ec92a9b9c9416a53ad1
 partitions.bin    3072 148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1
 boot_app0.bin     8192 f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0
@@ -25,3 +29,7 @@ timers          279136 df1919c8e9909c3fdc4e9817e5fba0b7b395494ae0681aa0f5fcf5483
 preferences     278224 c54c501f6a402184d98c54b0c4b5b1cd95acf4fabbec25d5ac5fc2327a2676fe
 resets          270880 1c1d1de055d0cce0c6c2c06230f3cfb0e3291b16b678a86b5fddb683d2668eb8
 refused         373056 d42a61f4c880b265c539955f79944e9ca98c20b0f4bc2d01010806f34c5da6f3
+fade            281376 bef4b248063e200aa31901f1ee2ba12de1366d4e72aa9ebb78b41ba81c1ee066
+pwm             279376 bc8007e32d76aec51494959e2cb42e0e1320a7d22345f249c9c2e4742da22144
+pwmread         281232 daa8cfa037a4e097715388fa5ac7ee9b88898d2a070e294d00b6de9183f75fe9
+servo           284224 5f60404627b169049da2f2e1ba37388ad853db031c90a8ef5bda242f99c930f9

@@ -5,26 +5,8 @@ mod classic;
 
 use orbe_espressif::esp32::Tick;
 
-use classic::run::{Frame, Input, MS, Seen, run, run_split};
-use classic::{ROMS, Rom, chip, flash};
-
-/// Runs `test` on each ROM, both at once.
-fn on_both_roms(test: impl Fn(&Rom) + Sync) {
-    std::thread::scope(|scope| {
-        for rom in &ROMS {
-            let test = &test;
-            scope.spawn(move || test(rom));
-        }
-    });
-}
-
-/// The sketch `name` from power-on through `ms`, with nets on `nets`. It uses nothing the model
-/// refuses.
-fn sketch(rom: &Rom, name: &str, nets: &[u8], inputs: &[Input], ms: u64) -> Seen {
-    let seen = run(&mut chip(rom, flash(name), nets), inputs, Tick(ms * MS));
-    assert_eq!(seen.fault(), None, "{}: {}", rom.name, seen.text(0));
-    seen
-}
+use classic::run::{Frame, Input, MS, on_both_roms, run, sketch, split};
+use classic::{ROMS, chip, flash};
 
 /// What the ROM prints before it starts the bootloader, and the bootloader nothing after it.
 const START: &str = "\r\n\r\nrst:0x1 (POWERON_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)\r\n\
@@ -193,7 +175,6 @@ fn a_part_no_model_runs_is_named() {
         (b'z', "the sleep settings (RTC_CNTL)"),
         (b'l', "a light sleep"),
         (b'a', "the ADC"),
-        (b'p', "the LED PWM (LEDC)"),
         (b'n', "the RMT"),
         (b'w', "I2C0"),
         (b's', "SPI3 (VSPI)"),
@@ -207,39 +188,12 @@ fn a_part_no_model_runs_is_named() {
     }
 }
 
-/// Steps of up to 4 ms at random, as a scheduler that lands anywhere would take them.
-fn random_steps(seed: u64) -> impl FnMut() -> u64 {
-    let mut state = seed;
-    move || {
-        // Steele and Vigna's SplitMix64.
-        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mixed = (state ^ state >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        let mixed = (mixed ^ mixed >> 27).wrapping_mul(0x94d0_49bb_1331_11eb);
-        1 + (mixed ^ mixed >> 31) % (4 * MS)
-    }
-}
-
 #[test]
 fn a_run_is_the_same_each_time_and_however_it_is_split() {
-    let all = |name: &str, nets: &[u8], inputs: &[Input], ms| {
-        let end = Tick(ms * MS);
-        let start = chip(&ROMS[1], flash(name), nets);
-        let whole = run(&mut start.clone(), inputs, end);
-        assert_eq!(whole.fault(), None);
-        assert!(
-            whole == run(&mut start.clone(), inputs, end),
-            "{name} again"
-        );
-        for seed in 1..=3 {
-            let split = run_split(&mut start.clone(), inputs, end, random_steps(seed));
-            assert_eq!(split.halts, whole.halts, "{name}, seed {seed}");
-            assert!(split == whole, "{name}, seed {seed}");
-        }
-    };
     std::thread::scope(|scope| {
-        scope.spawn(|| all("echo", &PADS, &words(Tick(200 * MS)), 230));
-        scope.spawn(|| all("timers", &[4], &falls(), 300));
-        scope.spawn(|| all("preferences", &[1], &[], 170));
+        scope.spawn(|| split("echo", &PADS, &words(Tick(200 * MS)), 230));
+        scope.spawn(|| split("timers", &[4], &falls(), 300));
+        scope.spawn(|| split("preferences", &[1], &[], 170));
     });
 }
 

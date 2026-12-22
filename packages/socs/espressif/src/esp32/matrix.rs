@@ -20,6 +20,8 @@ const GPIO: u32 = 22;
 const FROM_CPU_SOURCE: u32 = 24;
 /// `ETS_UART0_INTR_SOURCE` and the two after it.
 const UART: u32 = 34;
+/// `ETS_LEDC_INTR_SOURCE`.
+const LEDC: u32 = 43;
 /// `ETS_RTC_CORE_INTR_SOURCE`.
 const RTC_CORE: u32 = 46;
 
@@ -44,6 +46,7 @@ pub(crate) struct Levels {
     /// The pins' line for each CPU.
     pub(crate) gpio: [bool; 2],
     pub(crate) uarts: [bool; 3],
+    pub(crate) ledc: bool,
     pub(crate) rtc: bool,
 }
 
@@ -73,7 +76,7 @@ impl Matrix {
         for (index, line) in levels.uarts.into_iter().enumerate() {
             sources |= u128::from(line) << (UART + index as u32);
         }
-        sources | u128::from(levels.rtc) << RTC_CORE
+        sources | u128::from(levels.ledc) << LEDC | u128::from(levels.rtc) << RTC_CORE
     }
 
     /// The CPU interrupts that are high on CPU `core`.

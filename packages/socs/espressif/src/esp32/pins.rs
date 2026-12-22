@@ -2,10 +2,10 @@
 //!
 //! IO_MUX gives each pad to one of its functions. Function 2 is GPIO on every pad, and so is
 //! function 0 on the pads that have no other. The GPIO function drives the pad from
-//! `GPIO_OUT` or from the peripheral signal `GPIO_FUNCn_OUT_SEL_CFG` names. The model has three
-//! peripheral outputs, each UART's TXD. A pad given to any other drives nothing, since a sketch
-//! that starts that peripheral stops at its registers. The clock outputs have no registers of
-//! their own, so the model refuses them here.
+//! `GPIO_OUT` or from the peripheral signal `GPIO_FUNCn_OUT_SEL_CFG` names. A pad given to a signal
+//! of [`MODELED`] drives that signal's level. A pad given to any other drives nothing, since a
+//! sketch that starts that peripheral stops at its registers. The clock outputs have no registers
+//! of their own, so the model refuses them here.
 //!
 //! The pads with an RTC side take their pulls from RTC_IO and the others theirs from IO_MUX. The
 //! model refuses the RTC functions of a pad, which are the ADC, the DAC, touch and the ULP's
@@ -36,6 +36,9 @@ const OUTPUTS: u64 = (1 << 34) - 1;
 /// The pads the package has none of: GPIO20 only on some, 24 and 28 to 31.
 const ABSENT: u64 = 1 << 24 | 0xf << 28;
 
+/// `GPIO_PIN0_REG`. Before it lie the words that set levels, and from it on what each pad and each
+/// signal is given to.
+pub(crate) const SETTINGS: u32 = 0x88;
 const PIN_CTRL: u32 = 0x00;
 /// The pad at each IO_MUX offset from 0x04 on. `components/soc/esp32/gpio_periph.c`.
 const MUX_ORDER: [u8; 36] = [
@@ -78,7 +81,12 @@ const INT_ENA: [u32; 2] = [1 << 15, 1 << 13];
 const INT_ENA_OTHERS: u32 = 1 << 14 | 1 << 16 | 1 << 17;
 
 /// `U0TXD_OUT_IDX`, `U1TXD_OUT_IDX` and `U2TXD_OUT_IDX`, which RXD's indexes equal.
-const UART_SIGNALS: [u32; 3] = [14, 17, 198];
+pub(crate) const UART_SIGNALS: [u8; 3] = [14, 17, 198];
+/// `LEDC_HS_SIG_OUT0_IDX`. The other 7 high-speed channels and the 8 low-speed ones follow it.
+pub(crate) const LEDC_SIGNAL: u8 = 71;
+/// The first of each run of peripheral outputs the model has, with how many there are.
+/// `components/soc/esp32/include/soc/gpio_sig_map.h`.
+const MODELED: [(u8, u8); 4] = [(14, 1), (17, 1), (198, 1), (LEDC_SIGNAL, 16)];
 /// Each UART's TXD pad on IO_MUX with its function, and its RXD pad's.
 const UART_TXD: [(usize, u32); 3] = [(1, 0), (10, 4), (17, 4)];
 const UART_RXD: [(usize, u32); 3] = [(3, 0), (9, 4), (16, 4)];
@@ -193,7 +201,7 @@ const PART: &str = "GPIO";
 const RTC_PART: &str = "the RTC pins (RTC_IO)";
 
 /// The set bits of `bits`.
-fn pads(mut bits: u64) -> impl Iterator<Item = usize> {
+pub(crate) fn pads(mut bits: u64) -> impl Iterator<Item = usize> {
     std::iter::from_fn(move || {
         (bits != 0).then(|| {
             let pad = bits.trailing_zeros() as usize;
@@ -221,8 +229,11 @@ pub(crate) struct Pins {
     nets: [Option<bool>; PADS],
     /// The level of every pad, whether its input is on or not.
     levels: u64,
-    /// Each UART's TXD.
-    txd: [bool; 3],
+    /// The level of each peripheral output.
+    signals: [bool; 256],
+    /// The peripheral output each pad is given to, and the pads each output is given to.
+    sources: [Option<u8>; PADS],
+    routes: [u64; 256],
     drives: [PadDrive; PADS],
     pin_ctrl: u32,
 }
@@ -248,13 +259,19 @@ impl Pins {
             status: 0,
             nets: [None; PADS],
             levels: 0,
-            txd: [true; 3],
+            signals: [false; 256],
+            sources: [None; PADS],
+            routes: [0; 256],
             drives: [PadDrive::Off; PADS],
             pin_ctrl: 0,
         };
         for word in 0..RTC_WORDS.len() {
             pins.take_rtc_pulls(word);
         }
+        for signal in UART_SIGNALS {
+            pins.signals[usize::from(signal)] = true;
+        }
+        (0..PADS).for_each(|pad| pins.take_source(pad));
         pins.refresh(ALL);
         pins.status = 0;
         pins
@@ -287,36 +304,81 @@ impl Pins {
         self.refresh(1 << pad);
     }
 
-    /// Sets UART `index`'s TXD.
-    pub(crate) fn set_txd(&mut self, index: usize, level: bool) {
-        if self.txd[index] == level {
-            return;
+    /// Sets the level of a peripheral output.
+    pub(crate) fn set_signal(&mut self, signal: u8, level: bool) {
+        let signal = usize::from(signal);
+        if self.signals[signal] != level {
+            self.signals[signal] = level;
+            self.refresh(self.routes[signal]);
         }
-        self.txd[index] = level;
-        let routed = (0..PADS).filter(|&pad| self.uart_on(pad) == Some(index));
-        let bits = routed.fold(0, |bits, pad| bits | 1 << pad);
-        self.refresh(bits);
     }
 
-    /// Whether UART `index`'s TXD drives a pad of `pads`.
-    pub(crate) fn sends_to(&self, index: usize, pads: u64) -> bool {
-        self::pads(pads).any(|pad| self.uart_on(pad) == Some(index))
+    /// The pads given to a peripheral output.
+    pub(crate) fn route(&self, signal: u8) -> u64 {
+        self.routes[usize::from(signal)]
+    }
+
+    /// Takes the peripheral output `pad` is given to, whether its output is on or not.
+    fn take_source(&mut self, pad: usize) {
+        let modeled = |signal: u32| {
+            let mut runs = MODELED.iter();
+            runs.any(|&(first, count)| {
+                (first.into()..u32::from(first) + u32::from(count)).contains(&signal)
+            })
+        };
+        let source = if self.is_gpio(pad) {
+            let signal = self.out_sel[pad] & OUT_SEL;
+            modeled(signal).then_some(signal as u8)
+        } else {
+            let txd = (pad, self.function(pad));
+            let index = UART_TXD.iter().position(|&at| at == txd);
+            index.map(|index| UART_SIGNALS[index])
+        };
+        if let Some(old) = std::mem::replace(&mut self.sources[pad], source) {
+            self.routes[usize::from(old)] &= !(1 << pad);
+        }
+        if let Some(new) = source {
+            self.routes[usize::from(new)] |= 1 << pad;
+        }
+    }
+
+    /// The pad UART `index`'s RXD reads, or the level it reads where no pad gives it one.
+    fn rxd_from(&self, index: usize) -> Result<usize, bool> {
+        let sel = self.in_sel[usize::from(UART_SIGNALS[index])];
+        if sel & SIG_IN_SEL == 0 {
+            let (pad, function) = UART_RXD[index];
+            return if self.function(pad) == function {
+                Ok(pad)
+            } else {
+                Err(true)
+            };
+        }
+        match sel & IN_SEL {
+            IN_HIGH => Err(true),
+            IN_LOW => Err(false),
+            pad if (pad as usize) < PADS => Ok(pad as usize),
+            _ => Err(true),
+        }
     }
 
     /// The level UART `index`'s RXD reads, high where nothing gives it one.
     pub(crate) fn rxd(&self, index: usize) -> bool {
-        let sel = self.in_sel[UART_SIGNALS[index] as usize];
-        if sel & SIG_IN_SEL == 0 {
-            let (pad, function) = UART_RXD[index];
-            return self.function(pad) != function || self.input(pad);
-        }
-        let level = match sel & IN_SEL {
-            IN_HIGH => true,
-            IN_LOW => false,
-            pad if (pad as usize) < PADS => self.input(pad as usize),
-            _ => true,
+        let sel = self.in_sel[usize::from(UART_SIGNALS[index])];
+        let inverted = sel & SIG_IN_SEL != 0 && sel & IN_INV != 0;
+        let level = match self.rxd_from(index) {
+            Ok(pad) => self.input(pad),
+            Err(level) => level,
         };
-        level ^ (sel & IN_INV != 0)
+        level ^ inverted
+    }
+
+    /// The pads whose every change something in the chip sees: an edge interrupt, a level one, or
+    /// a UART's RXD.
+    pub(crate) fn heard(&self) -> u64 {
+        let interrupts = |&pad: &usize| self.pin[pad] >> INT_TYPE_SHIFT & 0x7 != 0;
+        let uarts = (0..UART_SIGNALS.len()).filter_map(|index| self.rxd_from(index).ok());
+        let heard = (0..PADS).filter(interrupts).chain(uarts);
+        heard.fold(0, |bits, pad| bits | 1 << pad)
     }
 
     /// Whether each CPU's GPIO interrupt line is high, the PRO CPU's first.
@@ -338,29 +400,18 @@ impl Pins {
         }
     }
 
-    /// The UART whose TXD `pad` drives, or would with its output on.
-    fn uart_on(&self, pad: usize) -> Option<usize> {
-        if self.is_gpio(pad) {
-            let signal = self.out_sel[pad] & OUT_SEL;
-            return UART_SIGNALS.iter().position(|&of| of == signal);
-        }
-        UART_TXD
-            .iter()
-            .position(|&txd| txd == (pad, self.function(pad)))
-    }
-
     /// The level the pad's output gives it, while its output is on.
     fn output(&self, pad: usize) -> Option<bool> {
         if OUTPUTS >> pad & 1 == 0 {
             return None;
         }
-        let uart = self.uart_on(pad).map(|index| self.txd[index]);
+        let signal = self.sources[pad].map(|signal| self.signals[usize::from(signal)]);
         if !self.is_gpio(pad) {
-            return uart;
+            return signal;
         }
         let sel = self.out_sel[pad];
         let enabled = self.enable >> pad & 1 != 0;
-        let (enabled, level) = match uart {
+        let (enabled, level) = match signal {
             _ if sel & OUT_SEL == OUT_SEL_GPIO => (enabled, self.out >> pad & 1 != 0),
             Some(level) => (sel & OEN_SEL == 0 || enabled, level),
             None => return None,
@@ -522,6 +573,7 @@ impl Pins {
                 }
                 let pad = (offset - 0x530) as usize / 4;
                 self.out_sel[pad] = value & 0xfff;
+                self.take_source(pad);
                 1 << pad
             }
             _ => return None,
@@ -556,6 +608,7 @@ impl Pins {
         }
         let before = self.input(pad);
         self.mux[pad] = value;
+        self.take_source(pad);
         self.latch(pad, before);
         self.refresh(1 << pad);
         Some(Ok(()))
@@ -673,10 +726,10 @@ mod tests {
         let mut pins = Pins::new();
         pins.write_mux(mux(27), 2 << MCU_SEL_SHIFT);
         write(&mut pins, 0x530 + 4 * 27, 17);
-        assert!(pins.sends_to(1, 1 << 27) && !pins.sends_to(0, 1 << 27));
-        pins.set_txd(1, false);
+        assert_eq!([pins.route(17), pins.route(14)], [1 << 27, 1 << 1]);
+        pins.set_signal(17, false);
         assert_eq!(pins.drive(27), PadDrive::Low);
-        pins.set_txd(0, false);
+        pins.set_signal(14, false);
         assert_eq!(pins.drive(1), PadDrive::Low);
 
         assert!(pins.rxd(1), "function 4 of GPIO9 is not picked");

@@ -1,5 +1,6 @@
 //! Runs a chip with levels put on its pads, and reads back what a UART's pad sends.
 
+use super::{ROMS, Rom, chip, flash};
 use orbe_espressif::esp32::{Esp32, Halt, PadDrive, TICK_HZ, Tick};
 
 /// A level put on a pad's net from a tick on.
@@ -152,4 +153,51 @@ pub fn run_split(
 /// Runs `chip` through `end` with `inputs`, in the fewest steps.
 pub fn run(chip: &mut Esp32, inputs: &[Input], end: Tick) -> Seen {
     run_split(chip, inputs, end, || u64::MAX)
+}
+
+/// Runs `test` on each ROM, both at once.
+pub fn on_both_roms(test: impl Fn(&Rom) + Sync) {
+    std::thread::scope(|scope| {
+        for rom in &ROMS {
+            let test = &test;
+            scope.spawn(move || test(rom));
+        }
+    });
+}
+
+/// The sketch `name` from power-on through `ms`, with nets on `nets`. It uses nothing the model
+/// refuses.
+pub fn sketch(rom: &Rom, name: &str, nets: &[u8], inputs: &[Input], ms: u64) -> Seen {
+    let seen = run(&mut chip(rom, flash(name), nets), inputs, Tick(ms * MS));
+    assert_eq!(seen.fault(), None, "{}: {}", rom.name, seen.text(0));
+    seen
+}
+
+/// Steps of up to 4 ms at random, as a scheduler that lands anywhere would take them.
+fn random_steps(seed: u64) -> impl FnMut() -> u64 {
+    let mut state = seed;
+    move || {
+        // Steele and Vigna's SplitMix64.
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mixed = (state ^ state >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        let mixed = (mixed ^ mixed >> 27).wrapping_mul(0x94d0_49bb_1331_11eb);
+        1 + (mixed ^ mixed >> 31) % (4 * MS)
+    }
+}
+
+/// Runs the sketch `name` twice whole and three times in random steps, which all agree.
+pub fn split(name: &str, nets: &[u8], inputs: &[Input], ms: u64) {
+    let end = Tick(ms * MS);
+    let start = chip(&ROMS[1], flash(name), nets);
+    let whole = run(&mut start.clone(), inputs, end);
+    assert_eq!(whole.fault(), None);
+    assert!(
+        whole == run(&mut start.clone(), inputs, end),
+        "{name} again"
+    );
+    for seed in 1..=3 {
+        let split = run_split(&mut start.clone(), inputs, end, random_steps(seed));
+        assert_eq!(split.halts, whole.halts, "{name}, seed {seed}");
+        assert!(split == whole, "{name}, seed {seed}");
+    }
 }

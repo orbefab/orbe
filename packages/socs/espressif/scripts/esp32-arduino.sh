@@ -11,7 +11,8 @@
 #                                          build a sketch from outside the repo into DIR
 #
 # It needs Arduino CLI 1.5.1 and the installed esp32:esp32 core 3.3.12, the versions
-# docs/engine/toolchains.md pins. It installs and downloads nothing.
+# docs/engine/toolchains.md pins, and for a sketch that includes one, each library of `libraries`
+# below at its version. It installs and downloads nothing.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../../.." && pwd)
 fixtures=$root/packages/socs/espressif/tests/fixtures/esp32
@@ -22,7 +23,7 @@ while [[ ${1:-} == --* ]]; do
   case $1 in
     --check) check=1; shift ;;
     --out) mkdir -p "${2:?--out needs a folder}"; out=$(cd "$2" && pwd); shift 2 ;;
-    *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+    *) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
   esac
 done
 
@@ -35,6 +36,22 @@ if ! arduino-cli core list | grep -q '^esp32:esp32  *3\.3\.12 '; then
   echo "esp32-arduino.sh: esp32:esp32 3.3.12 is not installed" >&2
   exit 1
 fi
+
+# Each library a sketch includes: its header, its name in the library manager and its version.
+libraries=(
+  "ESP32Servo.h|ESP32Servo|3.2.1"
+)
+check_libraries() {
+  local entry header name version
+  for entry in "${libraries[@]}"; do
+    IFS='|' read -r header name version <<<"$entry"
+    if grep -qF "#include <$header>" "$1" &&
+      ! arduino-cli lib list "$name" | grep -qE "^$name +$version "; then
+      echo "esp32-arduino.sh: the library $name $version is not installed" >&2
+      exit 1
+    fi
+  done
+}
 
 sources=()
 if [[ -n $out ]]; then
@@ -61,6 +78,7 @@ place() {
 
 for source in "${sources[@]}"; do
   name=$(basename "$source")
+  check_libraries "$source/$name.ino"
   mkdir -p "$work/$name"
   cp "$source/$name.ino" "$work/$name/"
   (

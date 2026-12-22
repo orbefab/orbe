@@ -15,6 +15,7 @@ mod dport;
 mod efuse;
 mod flash;
 mod kept;
+mod ledc;
 mod matrix;
 mod memory;
 mod pins;
@@ -127,7 +128,7 @@ impl Esp32 {
         self.soc.flash.image()
     }
 
-    /// What `pad` does to its net.
+    /// What `pad`, which has a net, does to it.
     pub fn drive(&self, pad: u8) -> PadDrive {
         self.soc.drive(pad)
     }
@@ -145,7 +146,7 @@ impl Esp32 {
 
     /// Runs through `limit`, or to the first halt before it.
     ///
-    /// The cores run to the next watchdog reset or the next edge a UART sends to a net at the
+    /// The cores run to the next watchdog reset or the next edge a peripheral sends to a net at the
     /// most, and return after a store that asks for a reset, changes the clock, brings a reset
     /// nearer or changes a pad with a net. Where they return depends on the steps alone, so a run
     /// split at any limits is the same run.
@@ -169,9 +170,9 @@ impl Esp32 {
             if self.tick() > limit {
                 break;
             }
-            let ends = [reset.map(|(at, _)| at), self.soc.next_change()];
-            let end = (ends.into_iter().flatten()).fold(limit.0 + 1, |end, at| end.min(at.0));
-            let until = self.soc.clock.cycle_after(Tick(end));
+            let change = self.soc.promise();
+            let end = reset.map_or(change, |(at, _)| at.min(change));
+            let until = self.soc.clock.cycle_after(end.min(Tick(limit.0 + 1)));
             let early = self.cores.run_until(&mut self.soc, until);
             let now = self.tick();
             if let Some(Early::Stopped(core, stop)) = early {
