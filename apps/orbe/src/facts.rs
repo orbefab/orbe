@@ -310,7 +310,7 @@ fn wires_text(out: &mut String, facts: &Facts) {
     let end = |side: &WireSide| {
         let rail = facts.boards.iter().flat_map(|b| &b.rails);
         let on_rail = rail.into_iter().any(|r| side.say.starts_with(&r.say));
-        let own = side.pins.iter().any(|pin| *pin == side.say);
+        let own = side.pins.contains(&side.say);
         if on_rail || own || side.pins.is_empty() {
             side.say.clone()
         } else {
