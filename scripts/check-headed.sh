@@ -15,8 +15,8 @@
 # error. It runs the orbe cargo just built. cargo metadata names that target directory, so
 # CARGO_TARGET_DIR is the binary under test. `--no-build` builds nothing and runs ORBE, an orbe
 # built with the viewer page in it, as CI's Block browser jobs do with the one its web build
-# made. It builds in a build slot and drives the browser as a light job. scripts/check.sh web
-# runs this.
+# made. It builds in a build slot and drives the browser as a light job, one suite at
+# a time. scripts/check.sh web runs this.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 usage="Usage: scripts/check-headed.sh [--renders <dir>] [--suite <name>]... [--no-build]"
@@ -63,7 +63,6 @@ if [[ $no_build -eq 0 ]]; then
   target=$(cargo metadata --format-version 1 --no-deps |
     sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
   orbe=$target/debug/orbe
-  check_lock_release_slot
 else
   check_lock "scripts/check-headed.sh" "scripts/check-headed.sh $label" light
   orbe=${ORBE:-}
@@ -73,10 +72,11 @@ if [[ -z $orbe || ! -e $orbe ]]; then
   exit 2
 fi
 export ORBE=$orbe
+check_lock_browser "scripts/check-headed.sh"
 for suite in headed world knob touch dial; do
   if [[ ${#suites[@]} -gt 0 && " ${suites[*]} " != *" $suite "* ]]; then
     continue
   fi
   export ORBE_E2E=$suite
-  pnpm exec playwright test 7>&- 9>&-
+  nice -n 10 pnpm exec playwright test 4>&- 7>&- 9>&-
 done

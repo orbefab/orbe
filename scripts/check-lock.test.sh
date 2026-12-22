@@ -8,9 +8,10 @@
 # CPUs and a light job on all of them, or each build job runs unpinned and says so where
 # taskset is missing or the machine has too few CPUs; a script that frees its slot gets its
 # CPUs back; a nested call skips what it holds, and a quiet call inside a build job exits 2.
-# Two parts run beside those, each with lock files of its own, and alone as
-# `scripts/check-lock.test.sh turns` or `log_lines`. One proves whose turn a free slot
-# is when two worktrees wait. The other proves the job log, for jobs that end, fail and are killed.
+# Three parts run beside those, each with lock files of its own, and alone as
+# `scripts/check-lock.test.sh turns`, `log_lines` or `browsers`. The first proves whose turn a
+# free slot is when two worktrees wait. The second proves the job log, for jobs that end, fail and
+# are killed. The third proves that one browser suite runs at a time, beside builds and light jobs.
 # Each job is a short wait on a file in place of real work. The test takes its own lock files,
 # so it never waits behind a real job.
 set -euo pipefail
@@ -54,6 +55,7 @@ echo "${CARGO_BUILD_JOBS:-}|${NEXTEST_TEST_THREADS:-}|${ORBE_VIEWER_PORT:-}|${OR
 if command -v taskset >/dev/null 2>&1; then
   taskset -cp $$ | sed 's/.*: //' >"$W/cpus.$1"
 fi
+nice >"$W/nice.$1"
 touch "$W/start.$1"
 until [[ -e $W/stop.$1 || -e $W/stop.all ]]; do sleep 0.05; done
 touch "$W/end.$1"
@@ -244,15 +246,76 @@ EOS
   [[ ! -s $work/err.nolog ]] || fail "a job without its log said: $(cat "$work/err.nolog")"
 }
 
+browsers() {
+  local a=$work/a b=$work/b code
+  worktree "$a"
+  worktree "$b"
+  # One suite runs, at a lower priority. Builds and light jobs run beside it.
+  repo=$a start s1 --browser
+  started s1
+  [[ $(cat "$work/nice.s1") == 10 ]] || fail "a browser suite ran at nice $(cat "$work/nice.s1"), not 10"
+  repo=$a start b1
+  repo=$b start b2
+  repo=$b start l1 --light
+  started b1
+  started b2
+  started l1
+  [[ $(cat "$work/nice.b1") == 0 ]] || fail "a build ran at nice $(cat "$work/nice.b1"), not 0"
+  # A suite of another worktree waits for it. A quiet job waits for the one that runs, not for
+  # those in line.
+  repo=$b start s2 --browser
+  waiting s2 "light: waiting for the browser suite ahead of it"
+  said s2 "browser .* a: queue.sh --browser"
+  stop b1
+  stop b2
+  stop l1
+  repo=$b start q1 --quiet
+  waiting q1 "quiet: no new job starts now"
+  stop s1
+  started q1
+  waiting s2
+  stop q1
+  started s2
+  stop s2
+  # A script lets the turn go when it takes a slot again. A build inside `--browser` exits 2.
+  cat >"$work/script" <<'EOS'
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$1"
+source scripts/check-lock.sh
+check_lock script "script" build
+check_lock_browser script
+"$1/scripts/queue.sh" --browser true
+touch "$W/start.site"
+until [[ -e $W/go ]]; do sleep 0.05; done
+check_lock script "script" build
+"$W/job" rebuild
+EOS
+  bash "$work/script" "$a" 2>"$work/err.site" &
+  pids+=($!)
+  started site
+  repo=$b start s3 --browser
+  waiting s3 "light: waiting for the browser suite ahead of it"
+  touch "$work/go"
+  started rebuild
+  started s3
+  stop rebuild
+  stop s3
+  code=0
+  "$a/scripts/queue.sh" --browser "$a/scripts/queue.sh" true 2>"$work/err.inside" || code=$?
+  [[ $code -eq 2 ]] || fail "a build inside a browser job exited $code, not 2"
+  said inside "inside a queue.sh --browser job"
+}
+
 # With a part's name, this run is that part. Without one, it starts both beside the rest.
 case ${1:-} in
-  turns | log_lines)
+  turns | log_lines | browsers)
     "$1"
     exit 0
     ;;
 esac
 parts=()
-for part in turns log_lines; do
+for part in turns log_lines browsers; do
   scripts/check-lock.test.sh "$part" &
   parts+=($!)
   pids+=($!)

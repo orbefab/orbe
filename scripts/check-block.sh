@@ -10,7 +10,7 @@
 # scripts/check.sh web runs this. Pass `--renders <dir>` to also save screenshots there.
 # `--shard N/M` runs that Playwright shard. `--no-build` drives the page, package and registry
 # already there. An unknown argument is an error. It builds in a build slot and drives the
-# browser as a light job, on a free port unless ORBE_VIEWER_PORT is set.
+# browser as a light job, one suite at a time, on a free port unless ORBE_VIEWER_PORT is set.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=scripts/e2e-args.sh
@@ -32,13 +32,13 @@ else
     sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
   rm -rf .scratch/wasm/registry
   "$target/debug/orbe" registry build . .scratch/wasm/registry >/dev/null
-  check_lock_release_slot
 fi
+check_lock_browser "scripts/check-block.sh"
 export ORBE_E2E=block
-run=(pnpm exec playwright test ${shard:+"--shard=$shard"})
+run=(nice -n 10 pnpm exec playwright test ${shard:+"--shard=$shard"})
 # A port the caller set, or that of the slot an outer job holds, is this run's own.
 if [[ -n ${ORBE_VIEWER_PORT:-} ]]; then
-  "${run[@]}" 7>&- 9>&-
+  "${run[@]}" 4>&- 7>&- 9>&-
 else
-  with_fresh_ports ORBE_VIEWER_PORT -- "${run[@]}" 7>&- 9>&-
+  with_fresh_ports ORBE_VIEWER_PORT -- "${run[@]}" 4>&- 7>&- 9>&-
 fi

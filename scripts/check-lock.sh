@@ -13,13 +13,19 @@
 #          need, it runs unpinned and says so once.
 #   light  A run of something already built, such as `orbe run`, `orbe test` or `orbe-run`, a
 #          dev server, or a browser check whose build is done. Any number run at once, beside
-#          builds. It waits only for quiet jobs. A browser suite builds in a slot, then calls
-#          check_lock_release_slot and drives the browser as a light job, because Chromium's
-#          software drawing threads choose their own CPUs and leave the slot's.
+#          builds. It waits only for quiet jobs.
 #   quiet  Anything that times speed. It closes a gate so no new job of any class starts, waits
 #          for the running ones to finish, then runs alone, with every core.
 #
 # Board and hardware sessions and read-only commands take no lock.
+#
+# A browser suite is a light job, because Chromium's software drawing threads choose their own
+# CPUs and leave a slot's. They would fill every core, so one suite drives a browser at a time
+# and the others wait. A suite's script builds in a slot, then calls check_lock_browser, which
+# frees the slot and waits for that turn, and runs the browser under `nice -n 10`. It lets the
+# turn go before it takes a slot again. `scripts/queue.sh --browser` is the same for any other
+# command that drives one. `nice` ranks a suite only against its own session's processes. On
+# Linux the kernel shares the CPUs between sessions first.
 #
 # Waiting build jobs take turns. When a slot is free, the job whose worktree holds the fewest
 # slots goes first, and among those the one that has waited longest. So a worktree gets a second
@@ -50,10 +56,11 @@
 # It uses flock(1) on files named /tmp/orbe-check-<uid>.*. Every job holds `.lock` on FD 9,
 # shared for light and build and exclusive for quiet. A build job also holds `.slot1` or
 # `.slot2` on FD 7, and pins the process that took it with `taskset -p`, so all it starts
-# later runs on the slot's cores. A light or build job takes `.gate` shared on its way in, and
+# later runs on the slot's cores. The one browser suite holds `.browser` on FD 4. A light or
+# build job takes `.gate` shared on its way in, and
 # a quiet job takes it exclusively while it waits, so new jobs queue behind it. Child
 # processes inherit FD 9 and FD 7 and keep the lock until they all exit, so a command that can
-# leave a server or a browser behind runs with `7>&- 9>&-`. Each job writes its class, start
+# leave a server or a browser behind runs with `4>&- 7>&- 9>&-`. Each job writes its class, start
 # time, command and worktree to `.jobs/<pid>`, and a waiting job prints those of the running
 # ones. A job that waits for a slot writes when it asked and its worktree to `.waiting/<pid>`,
 # and removes it once it has one. Scripts from before `.waiting` write none and take any free
@@ -67,7 +74,8 @@
 # A nested call, seen through ORBE_CHECK_LOCK_HELD, skips the lock when its class is no higher
 # than the one held (light, then build, then quiet). A build call inside a light job takes a
 # build slot. A quiet call inside a light or build job exits 2, since it would wait for its own
-# job to end. Skips locking in CI or where flock is not installed.
+# job to end. So does a build call inside `queue.sh --browser`, whose slot could be held by a job
+# that waits for the browser. Skips locking in CI or where flock is not installed.
 #
 # The log line comes from an EXIT trap, so a script that sources this sets its own cleanup with
 # check_lock_on_exit in place of `trap ... EXIT`, and does not end in `exec`.
@@ -108,6 +116,11 @@ check_lock() {
       echo "${script}: times speed, so it runs alone as a quiet job, but it was started inside a ${held} job and would wait for that job to end. Run it on its own, or the whole command with scripts/queue.sh --quiet." >&2
       exit 2
     fi
+    if [[ -n ${ORBE_CHECK_BROWSER_HELD:-} && -z ${_check_lock_browser:-} ]]; then
+      echo "${script}: it builds, but it was started inside a queue.sh --browser job, which could wait for ever for a build slot. Run it on its own, or pass it --no-build." >&2
+      exit 2
+    fi
+    _check_lock_browser_done
     _check_lock_slots || exit 2
     _check_lock_ask "$class"
     until _check_lock_take_turn "$script"; do
@@ -203,11 +216,57 @@ check_lock_release_slot() {
   fi
 }
 
+# check_lock_browser <script>: frees this script's build slot and waits until no other suite drives
+# a browser. The turn lasts until the script ends or takes a slot again. A suite inside a quiet
+# job has the machine to itself and takes no turn.
+check_lock_browser() {
+  local script=$1
+  check_lock_release_slot
+  if [[ -n ${CI:-} || -n ${ORBE_CHECK_BROWSER_HELD:-} ]]; then
+    return 0
+  fi
+  case ${ORBE_CHECK_LOCK_HELD:-} in
+    light | build) ;;
+    *) return 0 ;;
+  esac
+  if [[ -n ${_check_lock_class:-} ]]; then
+    _check_lock_ask "$_check_lock_class"
+  fi
+  exec 4>>"${_check_lock_prefix}.browser"
+  if ! flock -n -x 4; then
+    _check_lock_say browser "$script" "light: waiting for the browser suite ahead of it. Running:"
+    # A quiet job need not wait for the suites in line, only for the one that runs.
+    if [[ -n ${_check_lock_owner:-} ]]; then
+      rm -f "${_check_lock_prefix}.jobs/${BASHPID}"
+      flock -u 9
+    fi
+    flock -x 4
+    if [[ -n ${_check_lock_owner:-} ]]; then
+      _check_lock_enter "$script" light
+    fi
+  fi
+  if [[ -n ${_check_lock_class:-} ]]; then
+    _check_lock_got
+    _check_lock_note browser "$_check_lock_label"
+  fi
+  _check_lock_browser=1
+  export ORBE_CHECK_BROWSER_HELD=1
+}
+
+_check_lock_browser_done() {
+  if [[ -n ${_check_lock_browser:-} ]]; then
+    exec 4>&-
+    _check_lock_browser=""
+    unset ORBE_CHECK_BROWSER_HELD
+  fi
+}
+
 # Lets go of what this script took, so it can take another class, such as quiet after a build.
 # It does nothing to a lock an outer job holds. The log gets a line for the part that ends here,
 # and another for what the script takes next.
 check_lock_release() {
   check_lock_release_slot
+  _check_lock_browser_done
   if [[ -z ${_check_lock_owner:-} ]]; then
     return 0
   fi
