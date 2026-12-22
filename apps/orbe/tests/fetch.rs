@@ -3260,3 +3260,23 @@ fn part_text(id: &str) -> String {
         "{{ \"format\": 11, \"part\": \"{id}\", \"version\": \"0.1.0\", \"title\": \"{id}\", \"license\": \"MIT\", \"pins\": {{ \"a\": [1] }} }}\n"
     )
 }
+
+/// The card reads the 3D model for the one line that gives its size. A model that does not arrive
+/// leaves that line without a size, and the rest of the card as it is.
+#[test]
+fn a_card_prints_when_its_model_does_not_arrive() {
+    let (_tmp, reg) = cloned_registry();
+    let id = "led-5mm";
+    let record = reg.join(format!("{id}@{}.json", highest_version(&reg, id)));
+    let record: Value = serde_json::from_slice(&fs::read(record).unwrap()).unwrap();
+    let files = record["files"].as_array().unwrap();
+    let glb = (files.iter()).find(|file| file["path"] == "led-5mm.glb");
+    fs::remove_file(reg.join(glb.unwrap()["url"].as_str().unwrap())).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (code, stdout, stderr) = run_on(dir.path(), &["part", id], &reg);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    let line = (stdout.lines().find(|line| line.starts_with("3D model  "))).unwrap();
+    assert!(line.starts_with("3D model  size not known. "), "{line}");
+    assert!(line.ends_with(" could not be reached"), "{line}");
+    assert!(stdout.contains("@<name>.anode"), "{stdout}");
+}

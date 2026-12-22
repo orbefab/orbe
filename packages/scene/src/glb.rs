@@ -8,7 +8,7 @@ use serde_json::Value;
 const TURN_TOLERANCE: f64 = 1e-6;
 
 /// The turn as a quaternion, and as a matrix in column order.
-const TURN: [f64; 4] = [
+pub(crate) const TURN: [f64; 4] = [
     -std::f64::consts::FRAC_1_SQRT_2,
     0.0,
     0.0,
@@ -69,17 +69,7 @@ pub fn glb_root(json: &Value) -> Result<usize, String> {
     let node = json["nodes"]
         .get(root)
         .ok_or("the GLB's root node is missing")?;
-    let near = |got: &[f64], want: &[f64]| {
-        (got.iter().zip(want)).all(|(a, b)| (a - b).abs() < TURN_TOLERANCE)
-    };
-    let only_turn = if node.get("matrix").is_some() {
-        near(&numbers(&node["matrix"], [0.0; 16]), &TURN_MATRIX)
-    } else {
-        near(&numbers(&node["rotation"], [0.0, 0.0, 0.0, 1.0]), &TURN)
-            && numbers(&node["translation"], [0.0; 3]) == [0.0; 3]
-            && numbers(&node["scale"], [1.0; 3]) == [1.0; 3]
-    };
-    if !only_turn {
+    if !only_turn(node) {
         return Err("the GLB's root must carry exactly glTF's -90 degree turn about X".into());
     }
     if node.get("mesh").is_some() {
@@ -95,10 +85,52 @@ fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
 }
 
-fn numbers<const N: usize>(value: &Value, default: [f64; N]) -> [f64; N] {
-    let mut out = default;
-    for (slot, item) in out.iter_mut().zip(value.as_array().into_iter().flatten()) {
-        *slot = item.as_f64().unwrap_or(*slot);
+/// Whether a root node carries glTF's turn to +Y up and nothing else, as the viewer checks it.
+/// A quaternion and the one with each of its signs changed are the same turn, and exporters
+/// write either.
+pub(crate) fn only_turn(node: &Value) -> bool {
+    let near = |got: &[f64], want: &[f64]| {
+        (got.iter().zip(want)).all(|(a, b)| (a - b).abs() < TURN_TOLERANCE)
+    };
+    if let Some(matrix) = node.get("matrix") {
+        return numbers::<16>(matrix)
+            .is_some_and(|m| near(&m, &TURN_MATRIX) && m[12..15] == [0.0; 3]);
     }
-    out
+    let turned = (node.get("rotation").and_then(numbers::<4>))
+        .is_some_and(|q| near(&q, &TURN) || near(&q.map(|part| -part), &TURN));
+    let still = |key: &str, at: f64| {
+        (node.get(key)).is_none_or(|value| numbers::<3>(value) == Some([at; 3]))
+    };
+    turned && still("translation", 0.0) && still("scale", 1.0)
+}
+
+/// `value` as a list of exactly `N` numbers.
+fn numbers<const N: usize>(value: &Value) -> Option<[f64; N]> {
+    let items: Vec<f64> = (value.as_array()?.iter())
+        .map(Value::as_f64)
+        .collect::<Option<_>>()?;
+    items.try_into().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::only_turn;
+
+    #[test]
+    fn a_root_may_write_its_turn_with_either_sign() {
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        assert!(only_turn(&json!({ "rotation": [-s, 0, 0, s] })));
+        assert!(only_turn(&json!({ "rotation": [s, 0, 0, -s] })));
+        assert!(
+            !only_turn(&json!({ "rotation": [s, 0, 0, s] })),
+            "+90 degrees"
+        );
+        assert!(!only_turn(&json!({ "rotation": [0, 0, 0, 1] })));
+        assert!(!only_turn(&json!({})));
+        assert!(!only_turn(
+            &json!({ "rotation": [s, 0, 0, -s], "scale": [2, 2, 2] })
+        ));
+    }
 }

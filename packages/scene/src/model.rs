@@ -3977,7 +3977,7 @@ fn decode_body(name: Option<String>, node: &Node, part: &Part, out: &mut Finding
     let kinds = engine_kinds();
     // The engine says how many of a kind's pins are required: the first `required` of them.
     let Some(&(_, engine_pins, required)) = kinds.iter().find(|(name, _, _)| *name == kind) else {
-        let this = crate::project::this_orbe();
+        let this = crate::this_orbe();
         let needs = (part.orbe.as_deref())
             .and_then(crate::Version::parse)
             .filter(|needs| *needs > this);

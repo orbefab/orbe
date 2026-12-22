@@ -268,15 +268,24 @@ pub fn text(
     lines.join("\n")
 }
 
-/// How big the part's 3D model is, as the card's line and its `--json` fields. `bytes` is
-/// `<id>.glb`, when the part has one. orbe says the size and leaves it to the reader to compare
+/// How big the part's 3D model is, as the card's line and its `--json` fields. `file` is
+/// `<id>.glb`, when the part has one, or why it did not arrive. orbe says the size and leaves it to the reader to compare
 /// it with the sheet.
-pub fn model(id: &str, bytes: Option<&[u8]>) -> (String, serde_json::Value) {
-    let Some(bytes) = bytes else {
-        return (
-            "3D model  none".into(),
-            serde_json::json!({ "size_mm": null }),
-        );
+pub fn model(id: &str, file: Result<Option<&[u8]>, &str>) -> (String, serde_json::Value) {
+    let bytes = match file {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => {
+            return (
+                "3D model  none".into(),
+                serde_json::json!({ "size_mm": null }),
+            );
+        }
+        Err(why) => {
+            return (
+                format!("3D model  size not known. {why}"),
+                serde_json::json!({ "size_mm": null, "error": why }),
+            );
+        }
     };
     match orbe_session::model_size(&format!("{id}.glb"), bytes) {
         Ok(size) => {

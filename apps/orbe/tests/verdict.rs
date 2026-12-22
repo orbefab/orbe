@@ -1071,6 +1071,25 @@ fn a_boards_own_light_counts_only_on_a_project_board() {
         own.contains("nano.led_l and nano.led_pwr never checked"),
         "{own}"
     );
+
+    // So does a copy a scene names by its path.
+    let dir = project("open\nstep 100ms\nexpect @led1 off\n");
+    let copied = orbe(dir.path(), &["part", "copy", "nano-board", "my-nano"]);
+    assert_eq!(copied.code, 0, "{}{}", copied.stdout, copied.stderr);
+    let scene = dir.path().join("scene.jsonc");
+    let text = fs::read_to_string(&scene).unwrap();
+    fs::write(&scene, text.replace("\"nano-board\"", "\"./my-nano\"")).unwrap();
+    let verdict = record(&dir);
+    assert_eq!(
+        verdict["unread"],
+        serde_json::json!(["nano.led_l", "nano.led_pwr"])
+    );
+    let lines = verdict["lines"].as_array().unwrap();
+    let said = "no `expect` read nano.led_l or nano.led_pwr.";
+    assert!(
+        (lines.iter()).any(|line| line.as_str().unwrap().contains(said)),
+        "{verdict}"
+    );
 }
 
 /// A module's param that sets a part inside it drives that part, so neither is named after.
@@ -1089,7 +1108,12 @@ fn a_setting_that_drives_an_inner_part_drives_it() {
         "parts": { "sense": { "type": "potentiometer-wh148", "resistance": "10k", "position": { "param": "level" } } },
         "wires": [["VCC", "sense.b"], ["GND", "sense.a"], ["OUT", "sense.wiper"]]"#,
     );
-    assert_eq!(record(&dir)["undriven"], serde_json::json!(["soil.level"]));
+    let verdict = record(&dir);
+    assert_eq!(verdict["undriven"], serde_json::json!(["soil.level"]));
+    // It only joins a catalog part, so no value of its own lacks a source.
+    let lines = verdict["lines"].as_array().unwrap();
+    let said = "  project      ./probe, with no engine model of its own";
+    assert!(lines.iter().any(|line| line == said), "{verdict}");
     fs::write(
         dir.path().join("tests/a.test"),
         "open\nset @soil.level 0.9\nstep 1ms\nexpect @soil.OUT > 4V\n",

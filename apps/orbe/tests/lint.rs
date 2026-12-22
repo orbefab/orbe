@@ -2083,6 +2083,10 @@ fn a_part_whose_files_do_not_agree_is_named() {
         write(&part, Some(&glb(&json)), Some(&anchors));
         assert_eq!(said(), [format!("mine.glb cannot be drawn: {why}")]);
     }
+    // The same turn with the other sign, as some exporters write it.
+    let negated = r#"{ "scenes": [{ "nodes": [0] }], "nodes": [{ "rotation": [0.7071068, 0, 0, -0.7071068] }] }"#;
+    write(&part, Some(&glb(negated)), Some(&anchors));
+    assert_eq!(said(), Vec::<String>::new());
 
     write(&part, Some(&model), None);
     assert_eq!(
@@ -2106,6 +2110,22 @@ fn a_part_whose_files_do_not_agree_is_named() {
         ]
     );
 
+    let odd = r#"{ "anchors": [
+        { "lead": 1, "at": "nope", "axis": [0, 0, -5], "kind": "banana" },
+        { "lead": 2, "at": [1.27, 0, -3], "axis": [0, 0, -1], "kind": "leg" },
+        { "lead": 2, "at": [0, 0, -3], "axis": [0.707, 0, -0.707], "kind": "pad" }
+    ] }"#;
+    write(&part, Some(&model), Some(odd));
+    assert_eq!(
+        said(),
+        [
+            "in mine.anchors.json, lead 1's `at` is not three numbers",
+            "in mine.anchors.json, lead 1's `axis` is not three numbers of length 1",
+            "in mine.anchors.json, lead 1's `kind` is \"banana\", which orbe does not know",
+            "mine.anchors.json places lead 2 twice",
+        ]
+    );
+
     let sheet = "Kingbright WP7113ID, Spec No DSAF0012, Rev V.14A";
     let unlisted = part.replacen(&format!("\"{sheet}\":"), "\"another sheet\":", 1);
     write(&unlisted, Some(&model), Some(&anchors));
@@ -2115,4 +2135,35 @@ fn a_part_whose_files_do_not_agree_is_named() {
             "this names the sheet \"{sheet}\", which `docs` does not list"
         )]
     );
+}
+
+/// A module whose pins all name pins of the parts inside it needs no 3D model, so none is asked
+/// for. One that is there is read as any other.
+#[test]
+fn a_modules_own_model_is_checked_when_it_is_there() {
+    let dir = common::project("nano-button");
+    let module = dir.path().join("mod");
+    fs::create_dir(&module).unwrap();
+    fs::write(
+        module.join("part.jsonc"),
+        r#"{ "format": 14, "part": "mod", "version": "0.1.0", "title": "Module", "license": "MIT",
+            "pins": { "anode": "led.anode", "cathode": "led.cathode" }, "parts": { "led": { "type": "led-5mm" } } }"#,
+    )
+    .unwrap();
+    let scene = dir.path().join("scene.jsonc");
+    let text = fs::read_to_string(&scene).unwrap();
+    fs::write(&scene, text.replace("\"led-5mm\"", "\"./mod\"")).unwrap();
+    let said = || -> Vec<String> {
+        let run = orbe(dir.path(), &["lint"]);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        (run.stdout.lines())
+            .filter_map(|line| Some(line.split_once("warning[scene.part_file]: ")?.1.to_string()))
+            .collect()
+    };
+    assert_eq!(said(), Vec::<String>::new());
+    fs::write(module.join("mod.glb"), "NOT A GLB").unwrap();
+    assert_eq!(said(), ["mod.glb cannot be drawn: not a GLB"]);
+    let sound = dir.path().join("parts/led-5mm/led-5mm.glb");
+    fs::copy(sound, module.join("mod.glb")).unwrap();
+    assert_eq!(said(), Vec::<String>::new());
 }

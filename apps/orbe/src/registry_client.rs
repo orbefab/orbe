@@ -89,6 +89,8 @@ struct Client {
     pages: BTreeMap<String, Got>,
     /// A URL this command already failed to fetch, so it is not fetched again.
     failed: BTreeMap<String, Fail>,
+    /// How many seconds one fetch may take.
+    seconds: u32,
 }
 
 struct Node {
@@ -834,7 +836,7 @@ fn install_block(
     require_same(&url, &block.head.name, &block.head.version, row)?;
     let block_row = [row];
     client.prefetch_level(catalog, &block_row);
-    let files = client.folder(&url, &block.head)?;
+    let files = client.folder(&url, &block.head, |_| true)?;
     let scene = files
         .get("scene.jsonc")
         .ok_or_else(|| registry(&url, "has no scene.jsonc", ""))?;
@@ -1064,14 +1066,18 @@ fn part_card(
             let glb = (part.head.files.iter())
                 .find(|one| one.path == file)
                 .cloned();
-            let glb = match glb {
-                Some(file) => {
-                    let from = resolve(&url, &file.url)?;
-                    Some(client.checked(&from, &file.sha256, file.bytes, "its record")?)
-                }
-                None => None,
+            // The card needs the model for one line only, so it comes without it when the
+            // model does not arrive.
+            let glb = (glb.map(|file| {
+                let from = resolve(&url, &file.url)?;
+                client.checked_soon(&from, &file.sha256, file.bytes, "its record")
+            }))
+            .transpose();
+            let glb = match &glb {
+                Ok(bytes) => Ok(bytes.as_ref().map(|bytes| &bytes[..])),
+                Err(fail) => Err(fail.message.as_str()),
             };
-            let (model, model_json) = part::model(&row.name, glb.as_ref().map(|bytes| &bytes[..]));
+            let (model, model_json) = part::model(&row.name, glb);
             let mut card = card_of(*part)?;
             let breadboard = breadboard(client, catalog, &card)?;
             let facts = part_reads(client, catalog, &card.name)?;
@@ -1269,7 +1275,8 @@ fn part_reads(client: &mut Client, catalog: &Catalog, id: &str) -> Result<PartFa
     facts_from(id, &folders, "registry")
 }
 
-/// `id`'s folder and the folder of every part inside it, fetched from the registry.
+/// `id`'s folder and the folder of every part inside it, fetched from the registry, each
+/// without its 3D model.
 fn part_folders(
     client: &mut Client,
     catalog: &Catalog,
@@ -1309,7 +1316,9 @@ fn part_folders(
         let Item::Part(part) = item else {
             continue;
         };
-        let folder = client.folder(&url, &part.head)?;
+        // A read draws nothing, so it does without the 3D model, a part's largest file.
+        let model = format!("{next}.glb");
+        let folder = client.folder(&url, &part.head, |path| path != model)?;
         if let Some(bytes) = folder.get("part.jsonc") {
             let text = String::from_utf8_lossy(bytes);
             queue.extend(
@@ -2224,7 +2233,7 @@ fn fetch_part(
     if part.head.registry_dependencies.len() > orbe_scene::MOST_INSIDE {
         return Err(registry(&url, &orbe_scene::too_many(id), ""));
     }
-    let files = client.folder(&url, &part.head)?;
+    let files = client.folder(&url, &part.head, |_| true)?;
     let mut uses = Vec::new();
     for dep in &part.head.registry_dependencies {
         if dep.registry.is_some() {
@@ -3083,6 +3092,7 @@ impl Client {
             laid_out: Size::default(),
             pages: BTreeMap::new(),
             failed: BTreeMap::new(),
+            seconds: FETCH_SECONDS,
         }
     }
 
@@ -3124,12 +3134,14 @@ impl Client {
         Ok((url, item))
     }
 
-    /// The files of a record, by path. A blob listed at many paths is held once. The record's
-    /// sizes and files, path by path, count toward [`budget`] before anything is fetched.
+    /// The files of a record that `wanted` takes, by path. A blob listed at many paths is held
+    /// once. The record's sizes and files, path by path, count toward [`budget`] before anything
+    /// is fetched. The record gives each file's hash, and the folder's is checked on a whole one.
     fn folder(
         &mut self,
         record_url: &str,
         head: &orbe_registry::Head,
+        wanted: impl Fn(&str) -> bool,
     ) -> Result<BTreeMap<String, Bytes>, Fail> {
         check_files(record_url, &head.files)?;
         let listed = Size::of_folder(
@@ -3149,7 +3161,7 @@ impl Client {
             ));
         }
         let mut files = BTreeMap::new();
-        for file in &head.files {
+        for file in head.files.iter().filter(|file| wanted(&file.path)) {
             let url = resolve(record_url, &file.url)?;
             let bytes = self.checked(&url, &file.sha256, file.bytes, "its record")?;
             clean_text(&url, &file.path, &bytes)?;
@@ -3161,7 +3173,7 @@ impl Client {
                 .iter()
                 .map(|(path, bytes)| (path.as_str(), &bytes[..])),
         );
-        if have != head.hash {
+        if files.len() == head.files.len() && have != head.hash {
             return Err(registry(
                 record_url,
                 &format!("folder hash is {have}, and the record says {}", head.hash),
@@ -3332,6 +3344,15 @@ impl Client {
         }
     }
 
+    /// [`Client::checked`] for a file the command can do without, given up on after
+    /// [`EXTRA_SECONDS`].
+    fn checked_soon(&mut self, url: &str, sha: &str, size: u64, says: &str) -> Result<Bytes, Fail> {
+        self.seconds = EXTRA_SECONDS;
+        let got = self.checked(url, sha, size, says);
+        self.seconds = FETCH_SECONDS;
+        got
+    }
+
     fn checked(&mut self, url: &str, sha: &str, size: u64, says: &str) -> Result<Bytes, Fail> {
         if size > MAX_BYTES {
             return Err(registry(
@@ -3406,7 +3427,7 @@ impl Client {
         if let Some(fail) = self.failed.get(url) {
             return Err(fail.clone());
         }
-        match fetch_url(url, size) {
+        match fetch_in(url, size, 1, self.seconds) {
             Ok(got) => {
                 self.store_page(url, &got);
                 Ok(got)
@@ -3463,14 +3484,20 @@ fn file_blobs(
 }
 
 fn fetch_url(url: &str, size: u64) -> Result<Got, Fail> {
-    fetch_in(url, size, 1)
+    fetch_in(url, size, 1, FETCH_SECONDS)
 }
 
-fn fetch_in(url: &str, size: u64, parallel: usize) -> Result<Got, Fail> {
+/// How many seconds one fetch may take.
+const FETCH_SECONDS: u32 = 60;
+
+/// How many seconds the fetch of a file the command can do without may take.
+const EXTRA_SECONDS: u32 = 10;
+
+fn fetch_in(url: &str, size: u64, parallel: usize, seconds: u32) -> Result<Got, Fail> {
     if url.starts_with("file:") {
         fetch_file(url, size)
     } else if url.starts_with("https://") {
-        fetch_https(url, size, parallel)
+        fetch_https(url, size, parallel, seconds)
     } else {
         Err(registry(url, "is not an https URL", ""))
     }
@@ -3497,7 +3524,7 @@ fn fetch_many(requests: &[(String, u64)]) -> Vec<Result<Got, Fail>> {
             for (index, (url, size)) in chunk.iter().enumerate() {
                 let slots = &slots;
                 scope.spawn(move || {
-                    let result = fetch_in(url, *size, width);
+                    let result = fetch_in(url, *size, width, FETCH_SECONDS);
                     slots.lock().unwrap_or_else(|err| err.into_inner())[index] = Some(result);
                 });
             }
@@ -3568,7 +3595,7 @@ fn link_below_index(path: &Path) -> Option<PathBuf> {
     None
 }
 
-fn fetch_https(url: &str, size: u64, parallel: usize) -> Result<Got, Fail> {
+fn fetch_https(url: &str, size: u64, parallel: usize, seconds: u32) -> Result<Got, Fail> {
     // A record URL contains `@`. Asking for `%40` skips the redirect a host inserts
     // before it serves the same file.
     let mut request = url.replace('@', "%40");
@@ -3578,7 +3605,7 @@ fn fetch_https(url: &str, size: u64, parallel: usize) -> Result<Got, Fail> {
         // at a time. A step that leaves the official registry carries none of them.
         let facts = count::headers(&request);
         let follow = facts.is_empty().then_some(REDIRECTS - hop);
-        match curl(url, &request, size, parallel, &facts, follow)? {
+        match curl(url, &request, size, parallel, seconds, &facts, follow)? {
             Reply::Got(got) => return Ok(got),
             Reply::Moved(next) => request = next,
         }
@@ -3599,6 +3626,7 @@ fn curl(
     request: &str,
     size: u64,
     parallel: usize,
+    seconds: u32,
     headers: &[String],
     follow: Option<usize>,
 ) -> Result<Reply, Fail> {
@@ -3607,6 +3635,7 @@ fn curl(
     // header a catalog host has no use for.
     let header = format!("X-Orbe-Parallel: {parallel}");
     let name_wave = cfg!(debug_assertions) && parallel > 1;
+    let seconds = seconds.to_string();
     let mut command = Command::new("curl");
     command.args([
         "-q",
@@ -3621,7 +3650,7 @@ fn curl(
         "--connect-timeout",
         "10",
         "--max-time",
-        "60",
+        &seconds,
         "--output",
         "-",
         "--user-agent",

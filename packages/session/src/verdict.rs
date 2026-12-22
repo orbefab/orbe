@@ -158,9 +158,9 @@ pub fn listed<S: AsRef<str>>(items: &[S], word: &str) -> String {
     }
 }
 
-/// `unread`, the outputs of one scene no test read, named short. A part with several stands for
-/// them when none was read, as `rgb`, and one with more than three unread among those read gives
-/// their number, as `ring (10 of its 16 outputs)`. `outputs` holds every output of the scene.
+/// `unread`, the outputs of one scene no test read, named short. Each goes by the name a line
+/// reads it by. A part with more than three gives their number, as `ring (10 of its 16 outputs)`,
+/// since the part itself may have no reading. `outputs` holds every output of the scene.
 pub fn unread_names(unread: &[&str], outputs: &[&str]) -> Vec<String> {
     const NAMED: usize = 3;
     let top = |name: &str| name.split('.').next().unwrap_or(name).to_string();
@@ -179,9 +179,8 @@ pub fn unread_names(unread: &[&str], outputs: &[&str]) -> Vec<String> {
             };
             let (left, all) = (of(unread), of(outputs));
             match left.len() {
-                1 => left,
-                n if n == all.len() => vec![part],
                 n if n <= NAMED => left,
+                n if n == all.len() => vec![format!("{part} (all {n} of its outputs)")],
                 n => vec![format!("{part} ({n} of its {} outputs)", all.len())],
             }
         })
@@ -321,8 +320,8 @@ mod tests {
         assert_eq!(named(&[]), "");
         assert_eq!(named(&["led1", "rgb.blue"]), "led1, rgb.blue");
         assert_eq!(named(&["rgb.blue", "rgb.green"]), "rgb.blue, rgb.green");
-        assert_eq!(named(&all[1..4]), "rgb");
-        assert_eq!(named(&all[4..]), "ring");
+        assert_eq!(named(&all[1..4]), "rgb.blue, rgb.green, rgb.red");
+        assert_eq!(named(&all[4..]), "ring (all 16 of its outputs)");
         assert_eq!(named(&all[6..16]), "ring (10 of its 16 outputs)");
     }
 }

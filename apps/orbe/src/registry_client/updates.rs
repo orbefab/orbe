@@ -699,7 +699,7 @@ pub(super) fn local_card(id: &str, more: part::More) -> Result<Option<Done>, Fai
     let bytes = folders
         .get(&card_id)
         .and_then(|files| files.get(&format!("{card_id}.glb")));
-    let (model, model_json) = part::model(&card_id, bytes.map(|bytes| &bytes[..]));
+    let (model, model_json) = part::model(&card_id, Ok(bytes.map(|bytes| &bytes[..])));
     let mut data = card_json(&card, &facts, breadboard.as_deref(), more);
     data["model"] = model_json;
     if let Some(reads) = facts.reads.as_ref() {

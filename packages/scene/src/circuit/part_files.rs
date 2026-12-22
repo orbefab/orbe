@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 
 use super::Circuit;
+use super::footprint::three;
 use crate::diagnostic::{Code, Findings, Lint};
 use crate::glb::{glb_chunks, glb_root};
 use crate::model::{Part, PinDef};
@@ -26,14 +27,14 @@ impl Circuit<'_> {
                 continue;
             };
             unlisted_sheets(&tree, out);
-            // A part whose pins are all pins of the parts inside it needs no body of its own.
-            if part.pins.iter().any(|pin| matches!(pin.def, PinDef::Leads)) {
-                self.model_files(part, &tree, out);
-            }
+            self.model_files(part, &tree, out);
         }
     }
 
     fn model_files(&self, part: &Part, tree: &Node, out: &mut Findings) {
+        // A part whose pins are all pins of the parts inside it may lack both files. One it has
+        // is checked like any other.
+        let needed = part.pins.iter().any(|pin| matches!(pin.def, PinDef::Leads));
         let mut warn = |span: Span, message: String, hint: &str| {
             out.push(Code::Lint(Lint::PartFile), span, message, hint.into());
         };
@@ -42,20 +43,23 @@ impl Circuit<'_> {
             .map_or(Span::start_of(part.file), |name| name.span);
         let (id, beside) = part.model_id();
         if !beside && !crate::model::is_id(id) {
-            warn(
-                top,
-                "this file has no `part`, so orbe finds no 3D model for it".into(),
-                "name the part, as \"part\": \"my-part\", and put my-part.glb and my-part.anchors.json beside the file",
-            );
+            if needed {
+                warn(
+                    top,
+                    "this file has no `part`, so orbe finds no 3D model for it".into(),
+                    "name the part, as \"part\": \"my-part\", and put my-part.glb and my-part.anchors.json beside the file",
+                );
+            }
             return;
         }
         let (glb, anchors) = (format!("{id}.glb"), format!("{id}.anchors.json"));
         match self.model_file(part, "glb") {
-            None => warn(
+            None if needed => warn(
                 top,
                 format!("{glb} is not beside this file, so the part is not drawn"),
                 RULES,
             ),
+            None => {}
             Some(bytes) => {
                 let read = glb_chunks(&bytes).and_then(|(json, _)| glb_root(&json));
                 if let Err(why) = read {
@@ -63,20 +67,18 @@ impl Circuit<'_> {
                 }
             }
         }
-        let placed: Option<Vec<u64>> = match self.model_file(part, "anchors.json") {
-            None => {
+        let Some(bytes) = self.model_file(part, "anchors.json") else {
+            if needed {
                 warn(
                     top,
                     format!("{anchors} is not beside this file, so no pin has a place"),
                     RULES,
                 );
-                return;
             }
-            Some(bytes) => (serde_json::from_slice::<Value>(&bytes).ok())
-                .and_then(|file| file["anchors"].as_array().cloned())
-                .map(|list| list.iter().filter_map(|one| one["lead"].as_u64()).collect()),
+            return;
         };
-        let Some(placed) = placed else {
+        let file = serde_json::from_slice::<Value>(&bytes).unwrap_or_default();
+        let Some(list) = file["anchors"].as_array() else {
             warn(
                 top,
                 format!("{anchors} is not JSON with a list of `anchors`, so no pin has a place"),
@@ -84,6 +86,25 @@ impl Circuit<'_> {
             );
             return;
         };
+        let mut placed = BTreeSet::new();
+        for (index, one) in list.iter().enumerate() {
+            let lead = one["lead"].as_u64();
+            let whose = lead.map_or(format!("anchor {}", index + 1), |lead| {
+                format!("lead {lead}")
+            });
+            for (what, hint) in anchor_faults(one) {
+                warn(top, format!("in {anchors}, {whose}'s {what}"), hint);
+            }
+            if let Some(lead) = lead
+                && !placed.insert(lead)
+            {
+                warn(
+                    top,
+                    format!("{anchors} places lead {lead} twice"),
+                    "keep the anchor at the lead's tip, and remove the other",
+                );
+            }
+        }
         let mut used = BTreeSet::new();
         for pin in tree.get("pins").and_then(Node::props).unwrap_or_default() {
             let leads = pin.value.items().unwrap_or_default().iter();
@@ -102,7 +123,7 @@ impl Circuit<'_> {
             }
         }
         let pins = tree.get("pins").map_or(top, |pins| pins.span);
-        for lead in placed.iter().collect::<BTreeSet<_>>() {
+        for lead in &placed {
             if !used.contains(lead) {
                 warn(
                     pins,
@@ -112,6 +133,34 @@ impl Circuit<'_> {
             }
         }
     }
+}
+
+/// How far an axis may be from length 1, so three rounded decimals still do.
+const AXIS_TOLERANCE: f64 = 1e-3;
+
+/// What is wrong with one entry of an anchors file, each with what to write instead.
+fn anchor_faults(one: &Value) -> Vec<(String, &'static str)> {
+    let mut faults = Vec::new();
+    if three(&one["at"]).is_none() {
+        faults.push((
+            "`at` is not three numbers".into(),
+            "write the lead's tip in mm, as \"at\": [0, 0, -3]",
+        ));
+    }
+    let length = three(&one["axis"]).map(|axis| axis.iter().map(|v| v * v).sum::<f64>().sqrt());
+    if !length.is_some_and(|length| (length - 1.0).abs() < AXIS_TOLERANCE) {
+        faults.push((
+            "`axis` is not three numbers of length 1".into(),
+            "point it out of the part along the lead, as \"axis\": [0, 0, -1] for a leg that goes down",
+        ));
+    }
+    if !(one["kind"].as_str()).is_some_and(|kind| ["leg", "pad", "socket"].contains(&kind)) {
+        faults.push((
+            format!("`kind` is {}, which orbe does not know", one["kind"]),
+            "write leg, pad or socket",
+        ));
+    }
+    faults
 }
 
 /// Each `source` and `real` in `tree` that names a sheet `docs` does not list.

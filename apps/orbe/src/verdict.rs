@@ -18,8 +18,6 @@ use crate::project_file;
 /// The shape of a test record. A record of another shape reads as none. Format 2 added `bench`
 /// and `near`, which `orbe sheet` lists. Format 3 gives every fact of the lines as a field.
 const FORMAT: u64 = 3;
-/// The most lights of a project's own boards and modules the verdict names one by one.
-const FEW_LIGHTS: usize = 3;
 
 /// One scene's verdict, as lines to print and the record to keep.
 pub(crate) struct Verdict {
@@ -54,11 +52,14 @@ struct PartRead {
     /// How many of their values give a source, and how many of those an estimate.
     values: usize,
     estimates: usize,
+    /// Whether one of them has an engine `model`, whose values need a source. A module that only
+    /// joins catalog parts has none.
+    modelled: bool,
 }
 
-/// How many values the part file `text` gives with a source, and how many of those rest on an
-/// estimate.
-fn sourced(text: &str) -> (usize, usize) {
+/// How many values the part file `text` gives with a source, how many of those rest on an
+/// estimate, and whether it has an engine `model`.
+fn sourced(text: &str) -> (usize, usize, bool) {
     fn count(value: &Value, found: &mut (usize, usize)) {
         match value {
             Value::Object(map) => {
@@ -73,10 +74,12 @@ fn sourced(text: &str) -> (usize, usize) {
         }
     }
     let mut found = (0, 0);
+    let mut modelled = false;
     if let Ok(file) = jsonc_parser::parse_to_serde_value::<Value>(text, &Default::default()) {
         count(&file, &mut found);
+        modelled = file.get("model").is_some();
     }
-    found
+    (found.0, found.1, modelled)
 }
 
 /// `path` from `folder`, a scene's folder. The reader names a file outside it by its whole path.
@@ -119,17 +122,19 @@ fn parts_read(files: &[(String, String)]) -> Vec<PartRead> {
         let outer = (own.match_indices('/').map(|(end, _)| &own[..end]))
             .find(|up| dirs.contains(*up))
             .unwrap_or(&own);
-        let (values, estimates) = sourced(text);
+        let (values, estimates, modelled) = sourced(text);
         match parts.iter_mut().find(|part| part.dir == outer) {
             Some(part) => {
                 part.values += values;
                 part.estimates += estimates;
+                part.modelled |= modelled;
             }
             None => parts.push(PartRead {
                 dir: outer.to_string(),
                 in_parts: id_in_parts(outer).map(str::to_string),
                 values,
                 estimates,
+                modelled,
             }),
         }
     }
@@ -143,6 +148,7 @@ struct ProjectPart {
     path: String,
     values: usize,
     estimates: usize,
+    modelled: bool,
 }
 
 impl ProjectPart {
@@ -152,8 +158,10 @@ impl ProjectPart {
             path,
             values,
             estimates,
+            modelled,
         } = self;
         match (values, estimates) {
+            (0, _) if !modelled => format!("{path}, with no engine model of its own"),
             (0, _) => format!("{path}, no value in it gives a source"),
             (_, 0) => format!("{path}, none of its {values} values is an estimate"),
             (1, _) => format!("{path}, its one value is an estimate"),
@@ -561,21 +569,15 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
     let ours = |id: &String| {
         (judged.as_ref()).is_some_and(|j| !j.catalog_parts.contains(id) || !recorded(id))
     };
-    let mut lights: Vec<&str> = Vec::new();
     for (light, module) in mine.iter().flat_map(|(_, seen)| &seen.module_lights) {
         if ours(module) && !outputs.contains(&light.as_str()) {
             outputs.push(light);
-            lights.push(light);
         }
     }
     let unread: Vec<&str> = (outputs.iter().copied())
         .filter(|output| !read.contains(output))
         .collect();
-    // A few lights go by their own names, since the board or module they are on has no reading.
-    let (few, rest): (Vec<&str>, Vec<&str>) = (unread.iter().copied())
-        .partition(|name| lights.len() <= FEW_LIGHTS && lights.contains(name));
-    let mut unread_names = judge::unread_names(&rest, &outputs);
-    unread_names.extend(few.iter().map(|light| light.to_string()));
+    let unread_names = judge::unread_names(&unread, &outputs);
     let mut project_parts: Vec<ProjectPart> = (judged.iter().flat_map(|j| &j.parts_read))
         .filter(|part| !part.in_parts.as_ref().is_some_and(recorded))
         .map(|part| ProjectPart {
@@ -586,6 +588,7 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
             },
             values: part.values,
             estimates: part.estimates,
+            modelled: part.modelled,
         })
         .collect();
     project_parts.sort_by(|a, b| a.path.cmp(&b.path));
