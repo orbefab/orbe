@@ -420,7 +420,7 @@ impl Soc {
     }
 
     fn levels(&self) -> Levels {
-        let [ledc, rmt] = self.outputs.lines();
+        let [ledc, rmt, pcnt] = self.outputs.lines();
         Levels {
             timers: self.timers.each_ref().map(Group::lines),
             gpio: self.pins.lines(),
@@ -428,6 +428,7 @@ impl Soc {
             ledc,
             rtc: self.rtc.line(),
             rmt,
+            pcnt,
         }
     }
 
@@ -658,7 +659,7 @@ impl Soc {
                 let pll = matches!(self.clock.source, Source::Pll(_));
                 let heard = self.outputs.inputs();
                 let stored = (self.outputs).write(now, block, offset, value, pll, &self.pins);
-                if heard.eq(self.outputs.inputs()) {
+                if heard == self.outputs.inputs() {
                     self.follow(now);
                     self.route(now);
                 } else {

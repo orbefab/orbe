@@ -21,14 +21,19 @@ fn bursts(edges: &[(Tick, bool)]) -> Vec<Vec<u64>> {
     bursts
 }
 
-/// The bytes one burst sends to an LED strip, with 0.8 us and 0.4 us as a 1, and 0.4 us and 0.8 us as
-/// a 0.
-fn bytes(burst: &[u64]) -> Vec<u8> {
-    let [short, long] = [US * 2 / 5, US * 4 / 5];
+/// How long an LED strip's 0 and 1 are high and low, in tenths of a microsecond.
+type Bits = [[u64; 2]; 2];
+/// The core's timing, which Adafruit NeoPixel shares, and FastLED's.
+const CORE: Bits = [[4, 8], [8, 4]];
+const FASTLED: Bits = [[2, 10], [8, 3]];
+
+/// The bytes one burst sends to an LED strip.
+fn bytes(burst: &[u64], bits: Bits) -> Vec<u8> {
+    let bits = bits.map(|bit| bit.map(|tenths| tenths * US / 10));
     let bit = |pair: &[u64]| match *pair {
-        [high] if high == short || high == long => u8::from(high == long),
-        [high, low] if [high, low] == [long, short] => 1,
-        [high, low] if [high, low] == [short, long] => 0,
+        [high] if high == bits[0][0] || high == bits[1][0] => u8::from(high == bits[1][0]),
+        [high, low] if [high, low] == bits[1] => 1,
+        [high, low] if [high, low] == bits[0] => 0,
         _ => panic!("no bit of an LED strip: {pair:?}"),
     };
     let bits: Vec<u8> = burst.chunks(2).map(bit).collect();
@@ -43,13 +48,25 @@ fn led_strips_get_their_colors_bit_for_bit() {
         let app = seen.app();
         assert_eq!(app.last().unwrap(), "done");
         let one = bursts(&seen.edges(4));
-        let one: Vec<_> = one.iter().map(|burst| bytes(burst)).collect();
+        let one: Vec<_> = one.iter().map(|burst| bytes(burst, CORE)).collect();
         assert_eq!(one, [[0x00, 0x81, 0xff], [0; 3]], "green, red and blue");
         // The strip's 720 bits are over ten times what the channel's memory holds.
         let strip = bursts(&seen.edges(18));
-        let strip: Vec<_> = strip.iter().map(|burst| bytes(burst)).collect();
+        let strip: Vec<_> = strip.iter().map(|burst| bytes(burst, CORE)).collect();
         let first: Vec<u8> = (0..30).flat_map(|n| [255 - n, n, 0x55]).collect();
         assert_eq!(strip, [first, [2, 1, 3].repeat(30)]);
+    });
+}
+
+#[test]
+fn fastled_sends_its_own_timing() {
+    on_both_roms(|rom| {
+        let seen = sketch(rom, "fastled", &[18], &[], 200);
+        assert_eq!(seen.app(), ["done"]);
+        let strip = bursts(&seen.edges(18));
+        let strip: Vec<_> = strip.iter().map(|burst| bytes(burst, FASTLED)).collect();
+        let first: Vec<u8> = (0..10).flat_map(|n| [255 - n, n, 0x55]).collect();
+        assert_eq!(strip, [first, [2, 1, 3].repeat(10)]);
     });
 }
 
@@ -113,6 +130,7 @@ fn runs_of_levels_go_out_and_come_back() {
 fn a_run_with_the_rmt_is_the_same_however_it_is_split() {
     std::thread::scope(|scope| {
         scope.spawn(|| split("pixels", &[4, 18], &[], 200));
+        scope.spawn(|| split("fastled", &[18], &[], 200));
         scope.spawn(|| split("symbols", &[18], &runs(), 250));
         scope.spawn(|| split("symbols", &[], &runs(), 250));
     });

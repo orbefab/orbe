@@ -40,7 +40,9 @@ fi
 # Each library a sketch includes: its header, its name in the library manager and its version.
 libraries=(
   "Adafruit_NeoPixel.h|Adafruit NeoPixel|1.15.5"
+  "ESP32Encoder.h|ESP32Encoder|5.0.0"
   "ESP32Servo.h|ESP32Servo|3.2.1"
+  "FastLED.h|FastLED|3.10.3"
 )
 check_libraries() {
   local entry header name version
@@ -66,7 +68,9 @@ fi
 mkdir -p "$root/.scratch"
 work=$(mktemp -d "$root/.scratch/esp32-arduino.XXXXXX")
 trap 'rm -rf "$work"' EXIT
+user=$(arduino-cli config get directories.user)
 map="-ffile-prefix-map=$work=/src -ffile-prefix-map=$HOME/.arduino15=/arduino15"
+map+=" -ffile-prefix-map=$user/libraries=/libraries"
 
 # Puts file $1 at $2, or with --check compares the two.
 place() {
@@ -91,8 +95,8 @@ for source in "${sources[@]}"; do
       --build-property "compiler.S.extra_flags=$map" \
       "$work/$name" >"$work/log" 2>&1
   ) || { cat "$work/log" >&2; exit 1; }
-  if grep -qF "$HOME" "$work/out/$name.ino.bin"; then
-    echo "esp32-arduino.sh: $name.ino.bin holds the home path" >&2
+  if grep -qF -e "$HOME" -e "$user" "$work/out/$name.ino.bin"; then
+    echo "esp32-arduino.sh: $name.ino.bin holds the home path or the libraries' path" >&2
     exit 1
   fi
   app=${out:-$source}

@@ -20,6 +20,7 @@ mod matrix;
 mod memory;
 mod motor;
 mod outputs;
+mod pcnt;
 mod pins;
 mod rmt;
 mod rom;

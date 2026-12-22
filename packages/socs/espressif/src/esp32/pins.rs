@@ -406,10 +406,11 @@ impl Pins {
     }
 
     /// The pads whose every change something in the chip sees: an edge interrupt, a level one, a
-    /// UART's RXD, or one of the peripheral inputs in `inputs`.
-    pub(crate) fn heard(&self, inputs: impl Iterator<Item = u8>) -> u64 {
+    /// UART's RXD, or one of the peripheral inputs in `inputs`, one bit for each signal.
+    pub(crate) fn heard(&self, inputs: u128) -> u64 {
         let interrupts = |&pad: &usize| self.pin[pad] >> INT_TYPE_SHIFT & 0x7 != 0;
         let uarts = (0..UART_SIGNALS.len()).filter_map(|index| self.rxd_from(index).ok());
+        let inputs = (0..128).filter(|&signal| inputs >> signal & 1 != 0);
         let inputs = inputs.filter_map(|signal| self.given(signal).ok());
         let heard = (0..PADS).filter(interrupts).chain(uarts).chain(inputs);
         heard.fold(0, |bits, pad| bits | 1 << pad)

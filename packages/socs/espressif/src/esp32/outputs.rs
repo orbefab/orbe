@@ -1,5 +1,5 @@
 //! The peripherals that send a waveform to the pads by themselves, or follow one: the LED PWM,
-//! the motor PWMs and the RMT.
+//! the motor PWMs, the RMT and the pulse counter.
 //!
 //! A waveform on a pad that something watches, which is a net, a pin interrupt or a peripheral's
 //! input, goes to the pad edge by edge. One on any other pad is worked out when a sketch reads
@@ -8,6 +8,7 @@
 use super::blocks::Refused;
 use super::ledc::{self, Ledc};
 use super::motor::{self, Motor};
+use super::pcnt::{self, Pcnt};
 use super::pins::{LEDC_SIGNAL, MOTOR_SIGNALS, Pins, RMT_INPUT, RMT_SIGNAL};
 use super::rmt::{self, Rmt};
 use super::uart::Clocks;
@@ -28,8 +29,9 @@ const RMT: u128 = bits(RMT_SIGNAL, rmt::CHANNELS);
 const ALL: u128 = LEDC | MOTOR | RMT;
 
 /// Each part's bit in `DPORT_PERIP_CLK_EN_REG`, with its base.
-pub(crate) const CLOCKS: [(u32, u32); 4] = [
+pub(crate) const CLOCKS: [(u32, u32); 5] = [
     (9, rmt::BASE),
+    (10, pcnt::BASE),
     (11, ledc::BASE),
     (17, motor::BASES[0]),
     (20, motor::BASES[1]),
@@ -57,6 +59,7 @@ pub(crate) struct Outputs {
     pub(crate) ledc: Ledc,
     pub(crate) motor: Motor,
     rmt: Rmt,
+    pcnt: Pcnt,
     /// The signals that reach a pad something watches, and those that reach only other pads.
     watched: u128,
     unwatched: u128,
@@ -72,6 +75,7 @@ impl Outputs {
             ledc: Ledc::new(clocks),
             motor: Motor::new(),
             rmt: Rmt::new(clocks),
+            pcnt: Pcnt::new(clocks.apb),
             watched: 0,
             unwatched: 0,
             next: NEVER,
@@ -83,32 +87,44 @@ impl Outputs {
         self.ledc.settle(now);
         self.motor.settle(now);
         self.rmt.settle(now);
+        self.pcnt.settle(now);
     }
 
     /// Follows a change of the clocks.
     pub(crate) fn reclock(&mut self, now: Tick, clocks: Clocks) -> Result<(), Refused> {
         self.ledc.reclock(now, clocks);
         self.rmt.settle(now);
+        self.pcnt.settle(now);
+        self.pcnt.reclock(clocks.apb)?;
         self.rmt.reclock(now, clocks)
     }
 
-    /// The levels of the interrupt lines: the LED PWM's and the RMT's.
-    pub(crate) fn lines(&self) -> [bool; 2] {
-        [self.ledc_line, self.rmt.interrupt()]
+    /// The levels of the interrupt lines: the LED PWM's, the RMT's and the pulse counter's.
+    pub(crate) fn lines(&self) -> [bool; 3] {
+        [self.ledc_line, self.rmt.interrupt(), self.pcnt.interrupt()]
     }
 
-    /// The peripheral inputs that something follows.
-    pub(crate) fn inputs(&self) -> impl Iterator<Item = u8> + use<> {
-        each(u128::from(self.rmt.listening()) << RMT_INPUT)
+    /// The peripheral inputs that something follows, one bit for each signal.
+    pub(crate) fn inputs(&self) -> u128 {
+        u128::from(self.rmt.listening()) << RMT_INPUT | self.pcnt.listening()
     }
 
     /// Takes the levels of [`Outputs::inputs`] at `now`.
     pub(crate) fn hear(&mut self, pins: &Pins, now: Tick) {
-        for signal in self.inputs() {
-            let level = pins.input_signal(signal);
-            self.rmt.note(usize::from(signal - RMT_INPUT), now, level);
+        let signals = self.inputs();
+        if signals == 0 {
+            return;
         }
-        self.next = self.next.min(self.rmt.next().unwrap_or(NEVER));
+        let high = each(signals).filter(|&signal| pins.input_signal(signal));
+        let levels = high.fold(0u128, |levels, signal| levels | 1 << signal);
+        let receivers = signals >> RMT_INPUT & 0xff;
+        for channel in each(receivers) {
+            let level = levels >> (RMT_INPUT + channel) & 1 != 0;
+            self.rmt.note(usize::from(channel), now, level);
+        }
+        self.pcnt.note(now, signals, levels);
+        let next = self.rmt.next().into_iter().chain(self.pcnt.next()).min();
+        self.next = self.next.min(next.unwrap_or(NEVER));
     }
 
     /// Puts the level each of `signals` has at `now` on its pads, once settled there.
@@ -152,6 +168,7 @@ impl Outputs {
             .into_iter()
             .chain(motor.flatten())
             .chain(self.rmt.next())
+            .chain(self.pcnt.next())
             .min()
             .unwrap_or(NEVER);
     }
@@ -186,6 +203,7 @@ impl Outputs {
         match motor::BASES.iter().position(|&at| at == base) {
             Some(unit) => self.motor.read(unit, now, offset).map(Ok),
             None if base == rmt::BASE => self.rmt.read(offset),
+            None if base == pcnt::BASE => self.pcnt.read(offset).map(Ok),
             None => {
                 self.ledc.settle(now);
                 self.ledc.read(now, offset).map(Ok)
@@ -209,6 +227,10 @@ impl Outputs {
                 let input = |channel| pins.input_signal(RMT_INPUT + channel);
                 self.rmt.write(now, offset, value, input)
             }
+            None if base == pcnt::BASE => {
+                let level = |signal| pins.input_signal(signal);
+                self.pcnt.write(offset, value, level)
+            }
             None => self.ledc.write(now, offset, value),
         }
     }
@@ -218,6 +240,7 @@ impl Outputs {
         match motor::BASES.iter().position(|&at| at == base) {
             Some(unit) => self.motor.reset(unit),
             None if base == rmt::BASE => self.rmt = Rmt::new(clocks),
+            None if base == pcnt::BASE => self.pcnt = Pcnt::new(clocks.apb),
             None => self.ledc = Ledc::new(clocks),
         }
     }
@@ -227,6 +250,7 @@ impl Outputs {
         match motor::BASES.iter().position(|&at| at == base) {
             Some(unit) => self.motor.counts(unit),
             None if base == rmt::BASE => self.rmt.busy(),
+            None if base == pcnt::BASE => self.pcnt.counts(),
             None => self.ledc.counts(),
         }
     }
