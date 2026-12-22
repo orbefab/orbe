@@ -120,6 +120,7 @@
       }
     }
   },
+  "marks": [{ "what": "printed face", "toward": [0, -1, 0] }],
   "not_simulated": [
     {
       "what": "body diode",

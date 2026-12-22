@@ -1,6 +1,6 @@
 //! `orbe sheet`: a Markdown build sheet from the scene, with the parts list and buy links, the
-//! wiring, the power, the bench checklist and a skeleton of the build steps. `--only` prints
-//! one section and `--json` carries the same facts. `--pictures <folder>` draws the layout and
+//! wiring, the power and the bench checklist. `--only` prints one section and `--json` carries
+//! the same facts. `--pictures <folder>` draws the layout and
 //! the wiring there, and the sheet links them.
 
 use std::collections::BTreeMap;
@@ -8,26 +8,23 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::ValueEnum;
-use orbe_scene::{Code, Diagnostic, Files, Place, Sheet, WrittenValue};
+use orbe_scene::{Code, Diagnostic, Files, Place, Sheet, SheetWire, WrittenValue};
 use serde_json::{Value, json};
 
 /// A section of the sheet, in the order the whole sheet prints them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Section {
     Parts,
     Wiring,
     Power,
     Bench,
-    Steps,
 }
 
-const SECTIONS: [Section; 5] = [
+const SECTIONS: [Section; 4] = [
     Section::Parts,
     Section::Wiring,
     Section::Power,
     Section::Bench,
-    Section::Steps,
 ];
 
 impl Section {
@@ -38,7 +35,7 @@ impl Section {
         match self {
             Section::Bench => true,
             Section::Power => sheet.supplies.is_empty(),
-            Section::Parts | Section::Wiring | Section::Steps => false,
+            Section::Parts | Section::Wiring => false,
         }
     }
 
@@ -48,9 +45,17 @@ impl Section {
             Section::Wiring => "wiring",
             Section::Power => "power",
             Section::Bench => "bench",
-            Section::Steps => "steps",
         }
     }
+}
+
+/// The section `--only` names.
+pub(crate) fn section(name: &str) -> Result<Section, String> {
+    if name == "steps" {
+        return Err("the sheet has no build steps. `orbe facts` gives what they need, and `orbe skills get instructions` how to write them".into());
+    }
+    (SECTIONS.into_iter().find(|section| section.key() == name))
+        .ok_or_else(|| "write parts, wiring, power or bench".into())
 }
 
 /// A picture the sheet links: what it shows, and the file.
@@ -302,7 +307,6 @@ fn section_text(
         Section::Wiring => wiring_text(text, sheet),
         Section::Power => power_text(text, sheet, warnings),
         Section::Bench => bench_text(text, sheet, warnings, record, simplified),
-        Section::Steps => steps_text(text, sheet),
     }
 }
 
@@ -406,13 +410,21 @@ fn wiring_text(text: &mut String, sheet: &Sheet) {
         let _ = writeln!(text, "| `{}` | {} |", placed.r#ref, place_text(&placed.at));
     }
     text.push('\n');
-    if sheet.wires.is_empty() {
+    let (wires, touching) = sheet.split_wires();
+    if !touching.is_empty() {
+        let _ = writeln!(text, "Touching with no wire to run:\n");
+        for (_, touch) in touching {
+            let _ = writeln!(text, "- `{}` touches `{}`", touch.from, touch.to);
+        }
+        text.push('\n');
+    }
+    if wires.is_empty() {
         let _ = writeln!(text, "The scene runs no wires.");
         return;
     }
     let _ = writeln!(text, "| From | To | Colour | Net | Pins at each end |");
     let _ = writeln!(text, "| --- | --- | --- | --- | --- |");
-    for wire in &sheet.wires {
+    for (_, wire) in wires {
         let _ = writeln!(
             text,
             "| `{}` | `{}` | {} | {} | {} to {} |",
@@ -740,75 +752,6 @@ fn bench_text(
     }
 }
 
-/// The build steps, from the scene. Steps that depend on the maker's tools, such as the
-/// command that flashes a board, are left for the agent to complete.
-fn steps(sheet: &Sheet) -> Vec<String> {
-    let supplies: Vec<&str> = sheet.supplies.iter().map(|s| s.r#ref.as_str()).collect();
-    let mut steps = vec!["Get each part in the parts list.".to_string()];
-    for placed in &sheet.placed {
-        let name = &placed.r#ref;
-        if supplies.contains(&name.as_str()) {
-            continue;
-        }
-        match &placed.at {
-            Place::Free => steps.push(format!("Set `{name}` down on the bench.")),
-            Place::On { .. } => {
-                steps.push(format!("Seat `{name}` with {}.", place_text(&placed.at)))
-            }
-            Place::Mate { into } => steps.push(format!("Plug `{name}` into `{into}`.")),
-            Place::Mount { on } => steps.push(format!("Mount `{name}` on `{on}`.")),
-        }
-    }
-    if !sheet.wires.is_empty() {
-        steps.push(format!(
-            "Run the {} in the wiring table, each from hole to hole.",
-            crate::counted(sheet.wires.len(), "wire")
-        ));
-    }
-    let mut by_ref: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-    for file in &sheet.files {
-        by_ref
-            .entry(file.r#ref.as_str())
-            .or_default()
-            .push(format!("`{}` ({})", file.path, file.param));
-    }
-    for (name, files) in by_ref {
-        steps.push(format!(
-            "Build the firmware and flash `{name}` with {}. The command depends on the board and the tools at hand.",
-            files.join(" and ")
-        ));
-    }
-    if !sheet.bench.is_empty() || !sheet.warnings.is_empty() {
-        steps.push("Check each item under \"Check these on the bench\".".to_string());
-    }
-    for supply in &sheet.supplies {
-        let name = &supply.r#ref;
-        let how = sheet
-            .placed
-            .iter()
-            .find(|p| &p.r#ref == name)
-            .map(|p| &p.at);
-        steps.push(match how {
-            Some(Place::Mate { into }) => {
-                format!("Power the build: plug `{name}` into `{into}`.")
-            }
-            _ => format!("Power the build: connect `{name}` as the wiring table shows."),
-        });
-    }
-    steps.push(
-        "Compare what the build does with what the tests in `tests/` expect, such as its serial output."
-            .to_string(),
-    );
-    steps
-}
-
-fn steps_text(text: &mut String, sheet: &Sheet) {
-    let _ = writeln!(text, "## Steps\n");
-    for (n, step) in steps(sheet).iter().enumerate() {
-        let _ = writeln!(text, "{}. {step}", n + 1);
-    }
-}
-
 fn section_json(
     section: Section,
     sheet: &Sheet,
@@ -818,7 +761,16 @@ fn section_json(
 ) -> Value {
     match section {
         Section::Parts => json!(sheet.parts),
-        Section::Wiring => json!({ "placed": sheet.placed, "wires": sheet.wires }),
+        Section::Wiring => {
+            let (wires, touching) = sheet.split_wires();
+            let list = |wires: Vec<_>| -> Value {
+                wires
+                    .into_iter()
+                    .map(|(_, wire): (usize, &SheetWire)| json!(wire))
+                    .collect()
+            };
+            json!({ "placed": sheet.placed, "wires": list(wires), "touching": list(touching) })
+        }
         Section::Power => json!({ "ground": sheet.ground, "supplies": sheet.supplies }),
         Section::Bench => json!({
             "warnings": warnings.iter().map(crate::diagnostic_json).collect::<Vec<_>>(),
@@ -831,6 +783,5 @@ fn section_json(
                 .collect::<Vec<_>>(),
             "keeps": kept(sheet, listed(record, "bench")),
         }),
-        Section::Steps => json!({ "files": sheet.files, "steps": steps(sheet) }),
     }
 }

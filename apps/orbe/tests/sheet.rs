@@ -107,8 +107,7 @@ fn the_sheet_lists_parts_with_links_the_wiring_and_the_supply() {
             "## Parts",
             "## Wiring",
             "## Power",
-            "## Check these on the bench",
-            "## Steps"
+            "## Check these on the bench"
         ]
     );
 
@@ -149,10 +148,6 @@ fn the_sheet_lists_parts_with_links_the_wiring_and_the_supply() {
         "{text}"
     );
     assert!(text.contains("`orbe get @usb.i`"), "{text}");
-    assert!(
-        text.contains("Power the build: plug `usb` into `board.j2`."),
-        "{text}"
-    );
 }
 
 #[test]
@@ -175,6 +170,10 @@ fn only_prints_one_section() {
 
     let run = orbe(&["sheet", &scene("devkitc-bme280"), "--only", "cables"]);
     assert_eq!(run.code, 2, "{}{}", run.stdout, run.stderr);
+    assert!(run.stderr.contains("write parts, wiring, power or bench"));
+    let run = orbe(&["sheet", &scene("devkitc-bme280"), "--only", "steps"]);
+    assert_eq!(run.code, 2, "{}{}", run.stdout, run.stderr);
+    assert!(run.stderr.contains("`orbe facts`"), "{}", run.stderr);
 }
 
 #[test]
@@ -220,17 +219,6 @@ fn json_carries_the_same_facts() {
     assert_eq!(usb["current"], "@usb.i");
     assert_eq!(usb["feeds"][0]["pin"], "usb.VBUS");
     assert_eq!(strs(&usb["feeds"][0]["pins"]), ["board.5V"]);
-
-    let steps = strs(&data["steps"]["steps"]);
-    assert_eq!(steps.first(), Some(&"Get each part in the parts list."));
-    assert!(steps.contains(&"Run the 4 wires in the wiring table, each from hole to hole."));
-    let files = data["steps"]["files"].as_array().unwrap();
-    assert!(
-        files
-            .iter()
-            .any(|f| f["refs"][0] == "board" && f["param"] == "app"),
-        "{files:?}"
-    );
 }
 
 #[test]
@@ -292,7 +280,7 @@ fn a_long_sheet_goes_to_a_file() {
         .trim_end_matches('.');
     let whole = std::fs::read_to_string(path).unwrap();
     assert!(whole.len() > 8000, "{}", whole.len());
-    assert!(whole.contains("## Steps"), "{whole}");
+    assert!(whole.contains("## Check these on the bench"), "{whole}");
     assert!(
         whole.starts_with(run.stdout.lines().next().unwrap()),
         "{whole}"
@@ -630,7 +618,7 @@ fn the_unbuilt_firmware_note_goes_only_with_the_bench() {
     let dir = block_in_catalog("unbuilt", &bme280_scene());
     let block = dir.path().join("blocks/unbuilt");
     let note = "The firmware is not built yet";
-    for section in ["parts", "wiring", "power", "steps"] {
+    for section in ["parts", "wiring", "power"] {
         let run = orbe_with(&block, &["sheet", "--only", section], None);
         assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
         assert!(!run.stdout.contains(note), "{section}: {}", run.stdout);

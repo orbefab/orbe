@@ -1049,6 +1049,18 @@ test.describe("nano-button-led", () => {
     expect((await holds()).slice(before)).toEqual(["press", "release"]);
   });
 
+  test("the hold control while paused says to press Play, until time moves", async () => {
+    const note = page.getByTestId("paused-press");
+    await page.getByTestId("play").click();
+    await expect(page.getByTestId("state")).toHaveText("paused");
+    await expect(note).toHaveCount(0);
+    await page.getByTestId("hold-to-press").click();
+    await expect(note).toHaveText("Paused. Press Play first.");
+    await page.getByTestId("play").click();
+    await expect(note).toHaveCount(0);
+    await waitGlow(page, false);
+  });
+
   test("hiding the page releases a hold", async () => {
     const control = page.getByTestId("hold-to-press");
     await control.focus();

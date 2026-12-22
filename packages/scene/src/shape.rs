@@ -236,6 +236,28 @@ const NOT_SIMULATED: Shape = Shape::Obj(
         ("what", Shape::Str),
         ("why", Shape::Str),
         ("pins", Shape::List(&Shape::Str)),
+        ("look", Shape::Bool),
+    ],
+);
+
+/// What the eye sees on the real part: a mark by one of its pins, one by a socket inside it, or
+/// one that faces `toward` a way in the part's own frame.
+const MARK: Shape = Shape::Obj(
+    "a mark",
+    &[
+        ("what", Shape::Str),
+        ("pin", Shape::Str),
+        ("socket", Shape::Str),
+        ("toward", Shape::List(&Shape::Num)),
+    ],
+);
+
+const LOAD: Shape = Shape::Obj(
+    "`load`",
+    &[
+        ("fqbn", Shape::Str),
+        ("arduino_ide", Shape::Str),
+        ("if_it_fails", Shape::Str),
     ],
 );
 
@@ -281,6 +303,7 @@ const HOLES: Shape = Shape::Obj(
         ("depth", Shape::Num),
         ("wiring", VALUE),
         ("strips", Shape::List(&Shape::List(&Shape::Str))),
+        ("rails", Shape::Map(&Shape::Word(&["+", "-"]))),
     ],
 );
 
@@ -332,6 +355,8 @@ pub(crate) const PART: &[(&str, Shape)] = &[
     ("open", Shape::List(&Shape::Str)),
     ("holes", HOLES),
     ("mate", MATE),
+    ("marks", Shape::List(&MARK)),
+    ("load", LOAD),
 ];
 
 pub(crate) fn keys(fields: &[(&'static str, Shape)]) -> Vec<&'static str> {

@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "joins_only": true,
+  "pins": { "h1": [1], "h2": [2] },
+  "holes": {
+    "depth": 5,
+    "strips": [["h1", "h2"]],
+    "rails": { "h": "+", "k": "-" },
+  },
+  "marks": [
+    { "what": "stripe" },
+    { "what": "stripe", "pin": "h3" },
+    { "what": "notch", "toward": [1, 1, 0] },
+    { "what": "notch", "toward": [1, 0, 0], "pin": "h1" },
+    { "what": "UART", "socket": "j2" },
+  ],
+  "load": { "fqbn": "arduino:avr:nano" },
+}
