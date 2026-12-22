@@ -19,6 +19,7 @@
       "accept": [
         {
           "warning": "chip.protocol",
+          "rule": "config_in_normal",
           "pin": "u",
           "why": "The stock Adafruit_BMP280 example calls setSampling() after begin() has already started normal mode, so the BMP280 ignores that config write. The sketch keeps the example as it ships."
         }

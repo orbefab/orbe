@@ -339,7 +339,9 @@ fn a_supply_under_the_module_minimum_still_runs_and_warns_low_supply() {
     ok(&mut live, "expect @lcd.text line 0 \"hello, world!\"");
     let rules = rules(&mut live);
     assert!(
-        rules.iter().any(|rule| rule == "chip.protocol low_supply"),
+        rules
+            .iter()
+            .any(|rule| rule == "chip.supply_low lcd.display"),
         "{rules:?}"
     );
 }

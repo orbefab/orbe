@@ -32,7 +32,7 @@ impl Bench {
             Time::ZERO,
             Levels::from_slice(&[true, true, false, on, on]),
         );
-        assert_eq!(cx.broken(), None);
+        assert_eq!(cx.first_unmodeled(), None);
     }
 
     fn cx(&self) -> Cx {
@@ -50,7 +50,8 @@ impl Bench {
         self.dev.write(&mut cx, at, reg);
         self.dev.write(&mut cx, at, byte);
         self.dev.stop(&mut cx, at);
-        cx.broken().map(|(rule, _)| rule)
+        assert_eq!(cx.broken(), None, "it checks no protocol rule");
+        cx.first_unmodeled().map(|(feature, _)| feature)
     }
 
     /// A pointer write, then a repeated start and `count` bytes from `reg` on.
@@ -253,8 +254,8 @@ fn each_unmodelled_feature_warns_its_rule() {
 }
 
 #[test]
-fn a_read_of_the_fifo_or_the_dmp_memory_warns_its_rule() {
-    for (reg, rule) in [(0x74, "fifo"), (0x6D, "dmp"), (0x6F, "dmp")] {
+fn a_read_of_the_fifo_or_the_dmp_memory_warns_its_feature() {
+    for (reg, feature) in [(0x74, "fifo"), (0x6D, "dmp"), (0x6F, "dmp")] {
         let mut bench = Bench::new();
         let mut cx = bench.cx();
         let at = Time::ZERO;
@@ -264,8 +265,8 @@ fn a_read_of_the_fifo_or_the_dmp_memory_warns_its_rule() {
         bench.dev.read(&mut cx, at);
         bench.dev.stop(&mut cx, at);
         assert_eq!(
-            cx.broken().map(|(rule, _)| rule),
-            Some(rule),
+            cx.first_unmodeled().map(|(feature, _)| feature),
+            Some(feature),
             "read of {reg:#04x}"
         );
     }
@@ -307,4 +308,17 @@ fn the_live_inputs_are_six_axes_in_order() {
         crate::netlist::live_fields("mpu6050"),
         <Mpu6050 as Device>::INPUTS
     );
+}
+
+/// `USER_CTRL` turns on the DMP, the FIFO and the auxiliary I2C master in one write.
+#[test]
+fn a_write_that_turns_on_several_features_names_each() {
+    let mut bench = Bench::new();
+    let mut cx = bench.cx();
+    let at = Time::ZERO;
+    bench.dev.start(&mut cx, at, Dir::Write);
+    bench.dev.write(&mut cx, at, 0x6A);
+    bench.dev.write(&mut cx, at, 0xE0);
+    let named: Vec<&str> = cx.every_unmodeled().map(|(feature, _)| feature).collect();
+    assert_eq!(named, ["dmp", "fifo", "aux_i2c"]);
 }

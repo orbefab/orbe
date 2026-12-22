@@ -193,7 +193,7 @@ fn a_page_learns_which_controller_the_glass_takes_and_presses_it_by_point() {
     assert!(reply.ok(), "{}", reply.text());
     assert_eq!(
         message["reply"]["data"],
-        json!({ "ref": "@tp", "x": 180, "y": 90, "down": true, "landed_ms": 1e-9 })
+        json!({ "refs": ["tp"], "x": 180, "y": 90, "down": true, "landed_ms": 1e-9 })
     );
     let (reply, message) =
         viewer::answer(&mut live, r#"{"id": 6, "cmd": "release", "ref": "@tp"}"#);

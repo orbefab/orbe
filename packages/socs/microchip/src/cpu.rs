@@ -131,6 +131,8 @@ pub struct Cpu {
     bootloader: Bootloader,
     /// The start-up that runs is the bootloader's, not a wake.
     booting: Option<Boot>,
+    /// The sketch's first instruction has been reached since the start of the run.
+    started: bool,
 }
 
 /// What the bootloader does while the core waits on it.
@@ -154,7 +156,8 @@ clone_fields!(Cpu {
     por_held,
     por_low,
     bootloader,
-    booting
+    booting,
+    started
 });
 
 /// Why [`Cpu::reset_as`] ran.
@@ -194,6 +197,7 @@ impl Cpu {
             por_low: None,
             bootloader: Bootloader::None,
             booting: None,
+            started: false,
         }
     }
 
@@ -205,6 +209,11 @@ impl Cpu {
     pub fn power_on(&mut self) {
         assert_eq!(self.cycles(), 0, "power-on is the start of a run");
         self.begin_reset_delay();
+    }
+
+    /// Whether the sketch's first instruction has been reached since [`Self::power_on`].
+    pub(crate) fn started(&self) -> bool {
+        self.started
     }
 
     /// What the boot section holds. See [`crate::Bootloader`].
@@ -689,6 +698,7 @@ impl Cpu {
             self.core.set_activity(Activity::Fetch);
             self.bus.arm_watchdog();
             self.start_bootloader();
+            self.started |= self.booting.is_none();
             return;
         }
         match self.booting {
@@ -733,6 +743,7 @@ impl Cpu {
     /// `0x3F05`, and the return address of `rcall watchdogConfig`, `0x3FF7`, sits below it.
     fn finish_bootloader(&mut self) {
         self.booting = None;
+        self.started = true;
         let start = self.cycles() - OPTIBOOT_TO_APP;
         const { assert!(OPTIBOOT_MCUSR_AT < OPTIBOOT_WDCE_AT) };
         self.bus.set_mcusr(0);
@@ -856,6 +867,7 @@ impl Cpu {
         let program = self.core.program();
         let clock = self.clock_hz;
         let bootloader = self.bootloader;
+        let started = self.started;
         let host = self.host_serial;
         let asks = self.bus.asks_for_samples();
         let pins = self.bus.pin_levels();
@@ -872,6 +884,7 @@ impl Cpu {
         self.bus.set_twi_records(records);
         self.clock_hz = clock;
         self.bootloader = bootloader;
+        self.started = started;
         self.bus.set_osc_hz(clock);
         self.vcc_mv = vcc;
         self.bod_low = bod_low;

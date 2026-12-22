@@ -90,6 +90,7 @@ fn add_counts(counts: &mut Vec<EdgeCount>, more: &[EdgeCount]) {
             Some(count) => {
                 count.count += edge.count;
                 count.level = edge.level;
+                count.unwired |= edge.unwired;
             }
             None => counts.push(edge.clone()),
         }
@@ -369,6 +370,18 @@ impl Open {
         })
     }
 
+    /// The LED fact a check that waited for light on it needs, when it holds so far.
+    pub(super) fn light_facts(&self, bound: &Bound) -> Vec<String> {
+        let Bound::Light { index, want, part } = bound else {
+            return Vec::new();
+        };
+        let probe = read_probe(&self.engine, &self.refs).ok();
+        let life = self.light.life(*index, &self.engine, probe.as_ref());
+        (crate::verdict::reversed(part, &[&life]).into_iter())
+            .filter(|_| *want != Light::Off)
+            .collect()
+    }
+
     pub(super) fn stop_name(&self) -> String {
         if self.stop_ps == orbe_scene::STOP_PS {
             "2-hour".into()
@@ -455,7 +468,9 @@ impl Open {
         let until = match step {
             Step::For(_) => None,
             Step::Until { condition, timeout } => {
-                Some((condition, *timeout, self.bind(condition).map_err(fail)?))
+                let bound = self.bind(condition, "step --until").map_err(fail)?;
+                self.note_read(&bound);
+                Some((condition, *timeout, bound))
             }
         };
         match (self.engine.status(), step) {
@@ -499,7 +514,7 @@ impl Open {
                         ),
                         format!(
                             "the session has {} left; step at most that",
-                            t(self.stop_ps - from)
+                            crate::duration::ms_text(self.stop_ps - from)
                         ),
                     ))
                 })?,
@@ -539,6 +554,7 @@ impl Open {
                             pin: pin.clone(),
                             count: 1,
                             level: *level,
+                            unwired: false,
                         }],
                     );
                     if edges.len() < EDGES {
@@ -622,6 +638,10 @@ impl Open {
             }
         }
         self.seen = seen;
+        for count in &mut counts {
+            count.unwired = (self.unwired.iter())
+                .any(|pin| pin.name == count.pin && self.engine.drove(pin.signal) == Some(true));
+        }
         let ended = match fault {
             Some(error) => Err(error),
             None => self.step_end(

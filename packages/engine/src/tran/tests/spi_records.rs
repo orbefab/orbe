@@ -10,7 +10,7 @@ use super::avr::{FUSES, MHZ_16, atmega, stepped_board};
 use super::fixtures::open;
 use crate::active::script::{self, Taken};
 use crate::active::{self, Core, SpiTarget};
-use crate::diagnostic::{Diagnostic, LinkLimit, ProtocolRule};
+use crate::diagnostic::{Diagnostic, Feature, LinkLimit, ProtocolRule};
 use crate::logic::Level;
 use crate::name::Ref;
 use crate::netlist::Netlist;
@@ -338,6 +338,8 @@ fn a_panel_behind_dividers_with_cs_tied_low_takes_the_records() {
             let read = |diagnostic: &Diagnostic| {
                 matches!(diagnostic, Diagnostic::ChipProtocol { rule, .. }
                     if *rule == ProtocolRule::Timing)
+                    || matches!(diagnostic, Diagnostic::ChipUnmodeledFeature { feature, .. }
+                        if *feature == Feature::PixelFormat)
             };
             assert!(
                 !diagnostics.is_empty() && diagnostics.iter().all(read),

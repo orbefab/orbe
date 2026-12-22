@@ -71,7 +71,7 @@ impl Bus {
     }
 
     fn keep(&mut self, cx: Cx) {
-        if let Some((rule, _)) = cx.broken() {
+        if let Some((rule, _)) = cx.broken().or(cx.first_unmodeled()) {
             self.broke.push(rule);
         }
         if let Some(drawn) = cx.drawn() {

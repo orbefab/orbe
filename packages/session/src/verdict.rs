@@ -1,7 +1,7 @@
 //! The build verdict `orbe test` ends with: each warning its tests saw, judged by its group,
 //! with what the tests drove and read.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use orbe_engine::diagnostic::Group;
 use serde::{Deserialize, Serialize};
@@ -20,20 +20,165 @@ pub struct Seen {
     /// Each switch, touch controller, live param and world quantity a test can drive, such as
     /// `btn1`, `pot1.position` or `world.temperature`.
     pub inputs: Vec<String>,
-    /// Each scene part outside a board that states a reading, such as `led1`.
+    /// Those a line of the test drove.
+    #[serde(default)]
+    pub driven: Vec<String>,
+    /// Each thing a test can read light, colour, text, motion, sound or a contact from, such as
+    /// `led1`, `rgb.green` or `servo`. A catalog board's screen and addressable LEDs count once
+    /// the sketch wrote to them, and its other LEDs never do.
     pub outputs: Vec<String>,
+    /// Each LED on a module the scene names by id, such as `imu.led`, with that id. On a
+    /// catalog module it says the module has power or repeats its input, so it is no output. On
+    /// one the project keeps in `parts/` itself, it is.
+    #[serde(default)]
+    pub module_lights: BTreeMap<String, String>,
+    /// Those an `expect` or a `step --until` read. A pin's voltage reads no part.
+    #[serde(default)]
+    pub read: Vec<String>,
     /// Each held reading that came close to a part's limit.
     #[serde(default)]
     pub near: Vec<crate::reply::NearRead>,
     /// What the run simplified, one sentence each.
     #[serde(default)]
     pub not_checked: Vec<String>,
+    /// How long the scene ran, in simulated ps.
+    pub ran_ps: u64,
+    /// Each board whose sketch never started, by scene name.
+    #[serde(default)]
+    pub not_started: Vec<String>,
+    /// Each of the scene's own LEDs, with the voltage it saw.
+    #[serde(default)]
+    pub leds: Vec<LedSeen>,
+    /// Each board pin the sketch drove with nothing wired to it, such as `nano.D8`.
+    #[serde(default)]
+    pub unwired: Vec<String>,
+}
+
+/// What one of the scene's LEDs saw over a run.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LedSeen {
+    pub name: String,
+    /// It was lit, or carried forward current, or had forward voltage across it at some point.
+    pub forward: bool,
+    /// The largest reverse voltage across it, in V, 0 when it saw none.
+    pub reverse: f64,
+}
+
+/// The least reverse voltage that says an LED sat backwards, in V, well over what leakage and
+/// wiring leave across one that is off.
+const REVERSED: f64 = 1.0;
+
+/// `led1 never lit, and every voltage across it was reverse, up to 4.76 V`, or `None` for an
+/// LED some run lit or gave forward voltage.
+pub fn reversed(led: &str, runs: &[&LedSeen]) -> Option<String> {
+    let reverse = runs.iter().map(|run| run.reverse).fold(0.0, f64::max);
+    (!runs.iter().any(|run| run.forward) && reverse >= REVERSED).then(|| {
+        format!(
+            "{led} never lit, and every voltage across it was reverse, up to {} V",
+            crate::reply::number(reverse)
+        )
+    })
+}
+
+/// Something the runs saw that breaks no limit and that a maker needs to know, stated with no
+/// cause.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Fact {
+    /// `led_reversed` or `pin_unwired`.
+    pub kind: &'static str,
+    pub refs: Vec<String>,
+    pub message: String,
+}
+
+/// The facts of every run of one scene: each LED that no run lit and that only ever saw
+/// reverse voltage, then the board pins the sketch drove with nothing wired to them.
+pub fn facts(runs: &[&Seen]) -> Vec<Fact> {
+    let mut found = Vec::new();
+    let mut names: Vec<&str> = Vec::new();
+    for led in runs.iter().flat_map(|seen| &seen.leds) {
+        if !names.contains(&led.name.as_str()) {
+            names.push(&led.name);
+        }
+    }
+    for name in names {
+        let saw: Vec<&LedSeen> = runs
+            .iter()
+            .flat_map(|seen| seen.leds.iter().filter(|led| led.name == name))
+            .collect();
+        if let Some(message) = reversed(name, &saw) {
+            found.push(Fact {
+                kind: "led_reversed",
+                refs: vec![name.to_string()],
+                message,
+            });
+        }
+    }
+    let mut pins: Vec<String> = Vec::new();
+    for pin in runs.iter().flat_map(|seen| &seen.unwired) {
+        if !pins.contains(pin) {
+            pins.push(pin.clone());
+        }
+    }
+    if !pins.is_empty() {
+        found.push(Fact {
+            kind: "pin_unwired",
+            message: format!(
+                "the sketch drove {}, with nothing wired to {}",
+                listed(&pins, "and"),
+                if pins.len() == 1 { "it" } else { "them" }
+            ),
+            refs: pins,
+        });
+    }
+    found
+}
+
+/// `a`, `a or b`, or `a, b or c`, with `word` before the last.
+pub fn listed<S: AsRef<str>>(items: &[S], word: &str) -> String {
+    let items: Vec<&str> = items.iter().map(AsRef::as_ref).collect();
+    match items.as_slice() {
+        [] => String::new(),
+        [one] => (*one).to_string(),
+        [rest @ .., last] => format!("{} {word} {last}", rest.join(", ")),
+    }
+}
+
+/// `unread`, the outputs of one scene no test read, named short. A part with several stands for
+/// them when none was read, as `rgb`, and one with more than three unread among those read gives
+/// their number, as `ring (10 of its 16 outputs)`. `outputs` holds every output of the scene.
+pub fn unread_names(unread: &[&str], outputs: &[&str]) -> Vec<String> {
+    const NAMED: usize = 3;
+    let top = |name: &str| name.split('.').next().unwrap_or(name).to_string();
+    let mut tops: Vec<String> = Vec::new();
+    for name in unread {
+        if !tops.contains(&top(name)) {
+            tops.push(top(name));
+        }
+    }
+    (tops.into_iter())
+        .flat_map(|part| {
+            let of = |names: &[&str]| -> Vec<String> {
+                (names.iter().filter(|name| top(name) == part))
+                    .map(|name| name.to_string())
+                    .collect()
+            };
+            let (left, all) = (of(unread), of(outputs));
+            match left.len() {
+                1 => left,
+                n if n == all.len() => vec![part],
+                n if n <= NAMED => left,
+                n => vec![format!("{part} ({n} of its {} outputs)", all.len())],
+            }
+        })
+        .collect()
 }
 
 /// One `accept` entry of the scene or of a part in it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Accept {
     pub warning: String,
+    /// The rule of the warning it accepts, for a warning that checks several.
+    pub rule: Option<String>,
     /// The pin, part or quantity it names, from the scene, such as `board.led.VDD`.
     pub name: String,
     pub why: String,
@@ -44,15 +189,29 @@ pub struct Accept {
 }
 
 impl Accept {
-    /// `rating.voltage on lcd.VCC`, with its bound.
+    /// `rating.voltage on lcd.VCC` or `chip.protocol config_in_normal on mod.u`, with its bound.
     pub fn text(&self) -> String {
         let bound = self
             .up_to
             .as_ref()
             .map(|up_to| format!(" up to {up_to}"))
             .unwrap_or_default();
-        format!("{} on {}{bound}", self.warning, self.name)
+        let rule = self
+            .rule
+            .as_ref()
+            .map(|rule| format!(" {rule}"))
+            .unwrap_or_default();
+        format!("{}{rule} on {}{bound}", self.warning, self.name)
     }
+}
+
+/// A warning an `expect warning` line asked for and found.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Asked {
+    pub code: String,
+    pub rule: Option<String>,
+    /// The pin, part or quantity it names, from the scene, such as `lcd.VCC`.
+    pub name: String,
 }
 
 /// How the verdict files one warning.
@@ -70,46 +229,21 @@ pub enum Kind {
     NotChecked,
 }
 
-/// Where `d` goes in the verdict. A bad input to the engine is a problem too.
+/// Where `d` goes in the verdict. A bad input to the engine is a problem too. An orbe limit
+/// stays one when an `expect warning` asked for it: the run still did not check that.
 pub fn kind(d: &Diagnostic) -> Kind {
     let group = d.group();
-    if d.expected() {
+    if group == Some(Group::OrbeLimit) {
+        Kind::NotChecked
+    } else if d.expected() {
         Kind::Expected
     } else if d.accepted().is_some() {
         Kind::Accepted
     } else {
         match group {
-            Some(Group::OrbeLimit) => Kind::NotChecked,
             Some(Group::Margin) => Kind::Bench,
             _ => Kind::Problem,
         }
-    }
-}
-
-/// What a test drove and read, by scene name: each input's name, and each part an `expect` or
-/// a `step --until` read.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Exercised {
-    pub driven: BTreeSet<String>,
-    pub read: BTreeSet<String>,
-}
-
-impl Exercised {
-    /// The inputs of `seen` this run never drove, and its outputs it never read.
-    pub fn missed<'s>(&self, seen: &'s Seen) -> (Vec<&'s str>, Vec<&'s str>) {
-        let undriven = seen
-            .inputs
-            .iter()
-            .filter(|input| !self.driven.contains(*input))
-            .map(String::as_str)
-            .collect();
-        let unread = seen
-            .outputs
-            .iter()
-            .filter(|output| !self.read.contains(*output))
-            .map(String::as_str)
-            .collect();
-        (undriven, unread)
     }
 }
 
@@ -124,7 +258,10 @@ pub fn counts(warnings: &[Diagnostic]) -> String {
         } else {
             d.source.as_str()
         };
-        let key = (kind(d), format!("{}{} {source}", d.code, d.json["refs"]));
+        let key = (
+            kind(d),
+            format!("{} {}{} {source}", d.code, d.about(), d.json["refs"]),
+        );
         if !seen.contains(&key) {
             seen.push(key);
         }
@@ -152,5 +289,25 @@ pub fn counts(warnings: &[Diagnostic]) -> String {
         "no warnings".to_string()
     } else {
         parts.join(", ")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unread_names;
+
+    /// A part with many lamps stays one short name on the verdict's first line.
+    #[test]
+    fn unread_outputs_of_one_part_share_a_name() {
+        let ring: Vec<String> = (1..=16).map(|k| format!("ring.px{k}")).collect();
+        let mut all: Vec<&str> = vec!["led1", "rgb.blue", "rgb.green", "rgb.red"];
+        all.extend(ring.iter().map(String::as_str));
+        let named = |unread: &[&str]| unread_names(unread, &all).join(", ");
+        assert_eq!(named(&[]), "");
+        assert_eq!(named(&["led1", "rgb.blue"]), "led1, rgb.blue");
+        assert_eq!(named(&["rgb.blue", "rgb.green"]), "rgb.blue, rgb.green");
+        assert_eq!(named(&all[1..4]), "rgb");
+        assert_eq!(named(&all[4..]), "ring");
+        assert_eq!(named(&all[6..16]), "ring (10 of its 16 outputs)");
     }
 }

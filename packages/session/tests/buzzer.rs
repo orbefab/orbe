@@ -926,9 +926,9 @@ fn play(image: Vec<u8>, n: usize, step_ps: u64, read: bool) -> Played {
         for change in data["edges"].as_array().unwrap() {
             let at = ps(&change["at_ms"]);
             let high = change["level"] == "high";
-            let pin = change["ref"].as_str().unwrap();
+            let pin = change["refs"][0].as_str().unwrap();
             match pin
-                .strip_prefix("@nano.D")
+                .strip_prefix("nano.D")
                 .and_then(|d| d.parse::<u8>().ok())
             {
                 Some(12) => starts.push(at),

@@ -52,7 +52,7 @@ class Run:
                 "severity": "warning",
                 "refs": d["refs"],
                 "t_ps": d["t_ps"],
-                "data": {"rule": d["rule"]},
+                "data": {"feature" if d["code"] == "chip.unmodeled_feature" else "rule": d["rule"]},
             }
             for d in expected_diagnostics("lcd1", rendered.broken)
         ]
@@ -105,7 +105,9 @@ def test_the_faults_example_breaks_each_rule_once_and_a_moved_time_fails() -> No
     assert set(rendered.broken) == {"timing", "read", "scroll", "command", "pixel_format", "bus"}
     assert rendered.broken["timing"] < 5 * MS
     run = Run(rendered)
-    run.diagnostics = [{**d, "t_ps": d["t_ps"] + 1} if d["data"]["rule"] == "read" else d for d in run.diagnostics]
+    run.diagnostics = [
+        {**d, "t_ps": d["t_ps"] + 1} if d["data"].get("feature") == "read" else d for d in run.diagnostics
+    ]
     assert run.problems(rendered), "a warning at another time fails"
     run = Run(rendered)
     run.diagnostics = run.diagnostics[1:]
@@ -196,11 +198,11 @@ def test_swreset_in_the_sleep_out_sequence_breaks_timing_and_still_resets() -> N
     assert late.broken == {}
 
 
-def test_madctl_ml_or_mh_breaks_command_and_moves_no_pixel() -> None:
+def test_madctl_ml_or_mh_uses_panel_mode_and_moves_no_pixel() -> None:
     for bit in (0x10, 0x04):
         controller = powered()
         command(controller, 10 * MS, 0x36, [bit])
-        assert controller.broken == {"command": 10 * MS + 10_000_000}
+        assert controller.broken == {"panel_mode": 10 * MS + 10_000_000}
         assert controller.regs.madctl == bit
         assert controller.place(controller.madctl(), 3, 5) == (3, 5)
 

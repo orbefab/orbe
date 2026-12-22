@@ -473,7 +473,7 @@ impl<C: Controller> I2cTarget for Oled<C> {
         self.next = match dir {
             Dir::Write => Next::Control,
             Dir::Read => {
-                cx.broke(READ, at);
+                cx.unmodeled(READ, at);
                 Next::Closed
             }
         };
@@ -728,7 +728,7 @@ impl<C: Controller> Oled<C> {
                 r.page = r.pages.0;
             }
             0x2e => {}
-            0x26 | 0x27 | 0x29 | 0x2a | 0x2f | 0xa3 => cx.broke(SCROLL, at),
+            0x26 | 0x27 | 0x29 | 0x2a | 0x2f | 0xa3 => cx.unmodeled(SCROLL, at),
             0x40..=0x7f => r.start_line = command & 0x3f,
             0x81 => r.contrast = first,
             0x8d => r.charge_pump = first,

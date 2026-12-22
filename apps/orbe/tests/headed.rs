@@ -572,7 +572,7 @@ fn play_then_pause_advances_time_at_wall_speed() {
     let t = ps(&paused["t_ms"]);
     assert!(
         edges.iter().any(|change| {
-            change["ref"] == "@nano.D2" && change["level"] == "high" && ps(&change["at_ms"]) <= t
+            change["refs"][0] == "nano.D2" && change["level"] == "high" && ps(&change["at_ms"]) <= t
         }),
         "pause lists the press from this play, through t={t}: {paused}"
     );
@@ -641,7 +641,7 @@ fn pulse(runtime: &Runtime, dir: &Path) -> Value {
 fn assert_drawn_as_read(frame: &Value, got: &Value) {
     assert_eq!(frame["state"], "paused");
     assert_eq!(frame["t_ps"].as_u64(), Some(ps(&got["t_ms"])));
-    // `get` prints 4 significant digits and 0 under 1 nA, and the page draws the solved value.
+    // `get` gives 0 under 1 nA, and the page draws the solved value.
     let drawn = frame["led_a"][0].as_f64().unwrap();
     let read = got["data"]["value"]["i"].as_f64().unwrap();
     assert!(

@@ -103,6 +103,19 @@ pub trait Mcu: Clone + Send + std::fmt::Debug + 'static {
     fn runs_held(&self) -> bool {
         false
     }
+    /// Whether the maker's program has run by the last time it reached: past the reset, and past
+    /// the bootloader or the system start-up that comes before it. It stays `true` through a
+    /// later reset. A chip with nothing before its program returns the default, `true`.
+    fn started(&self) -> bool {
+        true
+    }
+    /// Whether the maker's program has driven output `output`'s pin high or low at any stop so
+    /// far, however briefly. A pull is no drive, and neither is what the bootloader or the
+    /// system start-up did. A pin the chip's hardware makes a program hold at one level does not
+    /// count, such as the `SS` of an ATmega328P's SPI master. A chip that never says drove none.
+    fn drove(&self, _output: usize) -> bool {
+        false
+    }
     /// Its watches' levels from `at` on, in the order the engine built its watches.
     fn input(&mut self, at: Time, levels: &[bool]);
     /// The volts of each of its samples at its stop at `at`, which asked for them, in the order

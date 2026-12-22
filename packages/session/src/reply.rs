@@ -424,12 +424,7 @@ impl Diagnostic {
             json["message"] = shown_message(&code, &json).into();
         }
         if json["refs"].is_array() {
-            json["refs"] = diagnostic
-                .refs()
-                .iter()
-                .map(namer)
-                .collect::<Vec<_>>()
-                .into();
+            json["refs"] = names(diagnostic.refs().iter().map(namer)).into();
         }
         in_ms(&mut json);
         let source = diagnostic
@@ -475,17 +470,42 @@ impl Diagnostic {
         orbe_engine::diagnostic::Group::of(&self.code)
     }
 
+    /// The rule of its code it broke, such as `init_wait` for `chip.protocol`. `None` for a code
+    /// no rule splits.
+    pub fn rule(&self) -> Option<&str> {
+        if orbe_engine::diagnostic::rules(&self.code).is_empty() {
+            return None;
+        }
+        self.json["data"]["rule"].as_str()
+    }
+
     /// A sustained rating over now whose filter has not crossed: notice of a warning that
     /// comes if the reading holds, not a warning yet.
     pub fn notice(&self) -> bool {
         self.json["data"]["now"] == true
     }
 
-    /// What tells one warning from another, however often it lists: its code, the engine refs it
-    /// is about, and whether it is a rating over now, a sustained one or a peak one.
-    pub(crate) fn key(&self) -> (&str, &str, bool, bool) {
-        let sustained = self.json["data"]["average"].is_string();
-        (&self.code, &self.source, self.notice(), sustained)
+    /// What tells one warning from another, however often it lists: its code, the rule or the
+    /// feature it names, the engine refs it is about, and whether it is a rating over now, a
+    /// sustained one or a peak one.
+    pub(crate) fn key(&self) -> (&str, &str, &str, bool, bool) {
+        let data = &self.json["data"];
+        let sustained = data["average"].is_string();
+        (
+            &self.code,
+            self.about(),
+            &self.source,
+            self.notice(),
+            sustained,
+        )
+    }
+
+    /// The rule its `data` names, or the feature of a `chip.unmodeled_feature`, or nothing.
+    pub fn about(&self) -> &str {
+        let data = &self.json["data"];
+        (data["rule"].as_str())
+            .or(data["feature"].as_str())
+            .unwrap_or_default()
     }
 
     /// Who accepted it and why, as `{"by": "part" | "scene", "name", "why"}`, with the part's
@@ -537,6 +557,20 @@ impl Diagnostic {
             _ => (format!("{}\u{0}{message}", self.code), None),
         }
     }
+}
+
+/// Each name in `shown`, once. A chip pin's net can reach several scene pins, which a message
+/// joins as `nano.5V, nano.D10` and `refs` lists apart.
+fn names(shown: impl Iterator<Item = String>) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for one in shown {
+        for name in one.split(", ") {
+            if !names.iter().any(|n| n == name) {
+                names.push(name.to_string());
+            }
+        }
+    }
+    names
 }
 
 /// `message` with each time, such as `1.5ms` or `2s`, as one mark, so copies that warned at
@@ -623,7 +657,7 @@ pub fn hinted_once(found: &[String]) -> Vec<String> {
 }
 
 /// A held reading close to a part's limit, the engine's `near` mark, in scene names and ms:
-/// `{code, limit, ref, reading, value, unit, share, t_ms, message}`, with `fix` and `inside`
+/// `{code, limit, refs, reading, value, unit, share, t_ms, message}`, with `fix` and `inside`
 /// beside it. `inside` is true for a reading on a part inside a board, which the build sheet
 /// leaves off its bench list. A reading close to a test's own one-sided threshold takes the
 /// same shape, with `limit` `test` and `test` and `line` naming the `expect` line.
@@ -655,6 +689,10 @@ impl NearRead {
         card: Option<&orbe_scene::Margin>,
     ) -> NearRead {
         let mut json = near.json_in(namer);
+        if let Some(fields) = json.as_object_mut() {
+            fields.remove("ref");
+        }
+        json["refs"] = names(std::iter::once(namer(&near.subject))).into();
         json["message"] = near.message_in(namer).into();
         json["inside"] = place.inside.into();
         let code = json["code"].as_str().unwrap_or_default().to_string();
@@ -665,6 +703,16 @@ impl NearRead {
         } else {
             near_fix(near.limit, near.value)
         };
+        // The floor of a part's own voltage is its reverse rating, and no ground has a part in
+        // it.
+        if near.limit == orbe_engine::near::Limit::VoltageLow
+            && matches!(near.subject, orbe_engine::name::Ref::Quantity(..))
+        {
+            fix = format!(
+                "Keep the reverse voltage across it further under its {} V rating, with a lower supply or a part rated for more.",
+                number(near.value.abs())
+            );
+        }
         if !place.module
             && !place.board
             && let Some(margin) = margin_json(&code, card)
@@ -694,21 +742,21 @@ impl NearRead {
         let mut json = json!({
             "code": "expect",
             "limit": "test",
-            "ref": label,
-            "reading": significant(seen),
-            "value": significant(threshold),
+            "refs": [label],
+            "reading": seen,
+            "value": threshold,
             "unit": unit,
-            "share": significant(share),
+            "share": share,
             "t_ps": t_ps,
             "message": format!(
                 "{label} read {} {unit}, within {}% of the test's threshold, `expect {expected}` on {test}:{line}",
-                significant(seen),
+                number_beside(seen, threshold),
                 significant(share * 100.0),
             ),
             "inside": false,
             "fix": format!(
                 "It passes. Check the reading on the bench, since a real part's spread may cross the test's threshold of {} {unit}.",
-                number(threshold)
+                number_beside(threshold, seen)
             ),
             "test": test,
             "line": line,
@@ -724,14 +772,14 @@ impl NearRead {
     }
 
     /// What it is about, in scene names, such as `matrix.VCC`.
-    pub fn at(&self) -> &str {
-        self.json["ref"].as_str().unwrap_or_default()
+    pub fn at(&self) -> String {
+        self.json["refs"].to_string()
     }
 
     /// Whether `other` marks the same limit: the same `expect` line of the same test for a
     /// test's threshold, or the same code, limit and reading for a part's.
     pub fn same(&self, other: &NearRead) -> bool {
-        ["code", "limit", "ref", "test", "line"]
+        ["code", "limit", "refs", "test", "line"]
             .iter()
             .all(|key| self.json.get(*key) == other.json.get(*key))
     }
@@ -847,6 +895,11 @@ const MARGIN_DEFAULTS: &[(&str, &str, &str)] = &[
         "rating.supply_low",
         "Power the part from a supply at or above the minimum its sheet gives.",
         "Resets, garbled readings or a part that stops answering, often only while the supply sags under load.",
+    ),
+    (
+        "chip.supply_low",
+        "Power the part from a supply that stays at or above the minimum its sheet gives while it works.",
+        "A move that stalls or falls short, or a bus cycle the part drops, often only while the supply sags under load.",
     ),
 ];
 
@@ -1182,10 +1235,6 @@ impl Screen {
         if rows {
             map.insert("rows".into(), json!(self.rows));
             if let Some(brightness) = &self.brightness {
-                let brightness: Vec<Vec<f64>> = brightness
-                    .iter()
-                    .map(|row| row.iter().map(|&a| amperes(a)).collect())
-                    .collect();
                 map.insert("brightness".into(), json!(brightness));
             }
         }
@@ -1307,6 +1356,9 @@ pub struct EdgeCount {
     pub pin: String,
     pub count: usize,
     pub level: Level,
+    /// The sketch drove the pin and nothing is wired to it.
+    #[serde(default)]
+    pub unwired: bool,
 }
 
 /// A pin inside a board or module, such as `nano.mcu.PB5`, as opposed to a scene pin such as
@@ -1384,14 +1436,15 @@ impl Stepped {
             "changes": self.changes.iter().map(Change::json).collect::<Vec<_>>(),
             "more": self.more,
             "edge_counts": self.counts(show).map(|c| json!({
-                "ref": format!("@{}", c.pin),
+                "refs": [c.pin],
                 "count": c.count,
                 "level": c.level.as_str(),
+                "unwired": c.unwired,
             })).collect::<Vec<_>>(),
             "leds": self.shown_leds().map(|led| json!({
-                "ref": format!("@{}", led.part),
+                "refs": [led.part],
                 "state": led.state.as_str(),
-                "brightness": amperes(led.brightness),
+                "brightness": led.brightness,
                 "over_ms": ms(led.over_ps),
             })).collect::<Vec<_>>(),
         });
@@ -1418,17 +1471,20 @@ impl Stepped {
     }
 
     fn write_text(&self, out: &mut String, t_ps: u64, show: &Show) {
-        let _ = write!(out, "t={} (from {})", t(t_ps), t(self.from_ps));
+        let _ = write!(
+            out,
+            "t={} (from {})",
+            crate::duration::shown_beside(t_ps, self.from_ps),
+            t(self.from_ps)
+        );
         if let Some(met) = self.met
             && let Some(check) = &self.check
         {
             let _ = write!(out, ", {} ", check.expected);
             let _ = match met {
                 Met::At(ps) => write!(out, "at {}", t(ps)),
-                Met::Edge(ps) if t_ps > ps => {
-                    write!(out, "at {} (reads show it from {})", t(ps), t(t_ps))
-                }
-                Met::Edge(ps) => write!(out, "at {} (reads show it after {})", t(ps), t(ps)),
+                Met::Edge(ps) if t_ps > ps => write!(out, "at {}", t(ps)),
+                Met::Edge(ps) => write!(out, "at {} (reads show it after that)", t(ps)),
                 Met::By(ps) => write!(out, "by {}", t(ps)),
                 Met::Serial { by_ps, sent_at_ps } => {
                     write!(
@@ -1507,7 +1563,14 @@ impl Stepped {
         } else {
             let counts: Vec<String> = self
                 .counts(show)
-                .map(|c| format!("{} {} (now {})", c.pin, c.count, c.level.as_str()))
+                .map(|c| {
+                    let unwired = if c.unwired {
+                        ", nothing wired to it"
+                    } else {
+                        ""
+                    };
+                    format!("{} {} (now {}{unwired})", c.pin, c.count, c.level.as_str())
+                })
                 .collect();
             if !counts.is_empty() {
                 let _ = write!(
@@ -1635,8 +1698,13 @@ pub struct TestNear {
     pub share: f64,
 }
 
-/// A time or a span, in ms or s, as [`crate::duration::ms_text`] writes it.
+/// A time or a span, in ms or s, as [`crate::duration::shown`] writes it.
 pub(crate) fn t(ps: u64) -> String {
+    crate::duration::shown(ps)
+}
+
+/// The time an input landed or an edge fell, exact, since the next command is planned from it.
+fn exact(ps: u64) -> String {
     crate::duration::ms_text(ps)
 }
 
@@ -1685,48 +1753,60 @@ pub(crate) fn held(bytes: usize) -> Option<String> {
     }
 }
 
-/// An analog value to four significant digits, the way text and `--json` give it.
-pub(crate) fn round4(value: f64) -> f64 {
+/// `value` to `digits` significant digits.
+fn rounded(value: f64, digits: usize) -> f64 {
     if value == 0.0 || !value.is_finite() {
         return value;
     }
-    format!("{value:.3e}").parse().unwrap_or(value)
+    let places = digits.saturating_sub(1);
+    format!("{value:.places$e}").parse().unwrap_or(value)
 }
 
-/// An analog value to four significant digits: `4.62`, `0.001234`, `12350`, `1.234e-13`.
-pub fn number(value: f64) -> String {
-    let text = format!("{:?}", round4(value));
+/// The most digits that tell two different numbers apart.
+const MOST_DIGITS: usize = 17;
+
+/// How many digits text shows `value` with beside `other`, a number it is compared to: three,
+/// or as many more as tell the two apart, so a check that fails at `4.5` never shows `4.5`.
+fn digits_beside(value: f64, other: f64) -> usize {
+    if value == other {
+        return 3;
+    }
+    (3..=MOST_DIGITS)
+        .find(|&digits| rounded(value, digits) != rounded(other, digits))
+        .unwrap_or(MOST_DIGITS)
+}
+
+/// `value` to `digits` significant digits, with no `.0`.
+fn number_to(value: f64, digits: usize) -> String {
+    let text = format!("{:?}", rounded(value, digits));
     match text.strip_suffix(".0") {
         Some(whole) => whole.to_string(),
         None => text,
     }
 }
 
-/// A current under this many amperes reads as zero, in text and in `--json`.
-pub(crate) const NO_CURRENT: f64 = 1e-9;
-
-/// A current as `--json` gives it: four significant digits, and zero under 1 nA.
-pub(crate) fn amperes(value: f64) -> f64 {
-    if value.abs() < NO_CURRENT {
-        0.0
-    } else {
-        round4(value)
-    }
+/// An analog value to three significant digits: `4.62`, `0.00123`, `12300`, `1.23e-13`.
+/// `--json` gives the full number.
+pub fn number(value: f64) -> String {
+    number_to(value, 3)
 }
 
-/// An analog value in `unit` as `--json` gives it.
-fn analog(unit: Unit, value: f64) -> f64 {
-    match unit {
-        Unit::Ampere => amperes(value),
-        _ => round4(value),
-    }
+/// [`number`] with as many digits as tell it from `other`, the threshold it is compared to.
+pub(crate) fn number_beside(value: f64, other: f64) -> String {
+    number_to(value, digits_beside(value, other))
 }
+
+/// Text shows a current under this many amperes as zero. `--json` keeps it.
+const NO_CURRENT: f64 = 1e-9;
+
+/// The digits of a param's value, which a test sets, so text gives back what it wrote.
+const SET_DIGITS: usize = 9;
 
 /// A param's value with its unit, which a fraction, unit `1`, leaves out.
 fn with_unit(value: f64, unit: &str) -> String {
     match unit {
-        "1" | "" => number(value),
-        unit => format!("{} {unit}", number(value)),
+        "1" | "" => number_to(value, SET_DIGITS),
+        unit => format!("{} {unit}", number_to(value, SET_DIGITS)),
     }
 }
 
@@ -1738,8 +1818,32 @@ fn is_zero(value: &u32) -> bool {
     *value == 0
 }
 
-/// A current in A, mA, µA or nA, to four significant digits. Under 1 nA is `0 A`.
+/// A current in A, mA, µA or nA, to three significant digits. Under 1 nA is `0 A`.
 pub fn current(amperes: f64) -> String {
+    current_to(amperes, 3)
+}
+
+/// [`current`] with as many digits as tell it from `other`, the threshold it is compared to.
+pub(crate) fn current_beside(amperes: f64, other: f64) -> String {
+    current_beside_all(amperes, &[other])
+}
+
+/// [`current_beside`] for a current that more than one threshold bounds. One under 1 nA shows
+/// in full beside a threshold of a few nA or less, where `0 A` would hide the difference.
+pub(crate) fn current_beside_all(amperes: f64, others: &[f64]) -> String {
+    let digits = (others.iter())
+        .map(|&other| digits_beside(amperes, other))
+        .fold(3, usize::max);
+    if amperes != 0.0
+        && amperes.abs() < NO_CURRENT
+        && (others.iter()).any(|&other| other != amperes && other.abs() < 10.0 * NO_CURRENT)
+    {
+        return format!("{} nA", number_to(amperes / 1e-9, digits));
+    }
+    current_to(amperes, digits)
+}
+
+fn current_to(amperes: f64, digits: usize) -> String {
     if !amperes.is_finite() {
         return format!("{amperes} A");
     }
@@ -1747,7 +1851,7 @@ pub fn current(amperes: f64) -> String {
         return "0 A".to_string();
     }
     let sign = if amperes.is_sign_negative() { "-" } else { "" };
-    let abs = round4(amperes.abs());
+    let abs = rounded(amperes.abs(), digits);
     let (prefix, unit) = if abs >= 1.0 {
         (1.0, "A")
     } else if abs >= 1e-3 {
@@ -1757,7 +1861,7 @@ pub fn current(amperes: f64) -> String {
     } else {
         (1e-9, "nA")
     };
-    format!("{sign}{} {unit}", number(abs / prefix))
+    format!("{sign}{} {unit}", number_to(abs / prefix, digits))
 }
 
 /// `amperes` in the unit [`current`] picks, to 3 significant digits in that unit.
@@ -1881,11 +1985,11 @@ impl Reading {
     fn json(&self, show: &Show) -> Value {
         match self {
             Reading::Pin { level, v } => {
-                json!({ "level": level.map(Level::as_str), "v": round4(*v) })
+                json!({ "level": level.map(Level::as_str), "v": v })
             }
-            Reading::Quantity { unit, value } => json!(analog(*unit, *value)),
+            Reading::Quantity { value, .. } => json!(*value),
             Reading::Brightness { value, over_ps } => {
-                json!({ "a": amperes(*value), "over_ms": ms(over_ps) })
+                json!({ "a": *value, "over_ms": ms(over_ps) })
             }
             Reading::Color(colors) => colors.json(),
             Reading::Screen(screen) => screen.json(show),
@@ -1928,14 +2032,14 @@ impl Reading {
                     map.insert("state".into(), json!(state.as_str()));
                 }
                 if let Some((value, over_ps)) = brightness {
-                    map.insert("brightness".into(), json!(amperes(*value)));
+                    map.insert("brightness".into(), json!(*value));
                     map.insert("over_ms".into(), json!(ms(over_ps)));
                 }
                 if let Some(color) = color {
                     map.insert("color".into(), color.json());
                 }
-                for (name, unit, value) in quantities {
-                    map.insert(name.clone(), json!(analog(*unit, *value)));
+                for (name, _, value) in quantities {
+                    map.insert(name.clone(), json!(*value));
                 }
                 Value::Object(map)
             }
@@ -2084,10 +2188,10 @@ impl Check {
         }
         if let Some(near) = &self.near {
             value["near"] = json!({
-                "reading": significant(near.reading),
-                "value": significant(near.threshold),
+                "reading": near.reading,
+                "value": near.threshold,
                 "unit": near.unit,
-                "share": significant(near.share),
+                "share": near.share,
             });
         }
         value
@@ -2118,7 +2222,7 @@ impl Change {
     fn json(&self) -> Value {
         match self {
             Change::Edge { at_ps, pin, level } => {
-                json!({ "kind": "edge", "at_ms": ms(at_ps), "ref": format!("@{pin}"), "level": level.as_str() })
+                json!({ "kind": "edge", "at_ms": ms(at_ps), "refs": [pin], "level": level.as_str() })
             }
             Change::Led {
                 by_ps,
@@ -2130,9 +2234,9 @@ impl Change {
                 json!({
                     "kind": "led",
                     "by_ms": ms(by_ps),
-                    "ref": format!("@{part}"),
+                    "refs": [part],
                     "state": state.as_str(),
-                    "brightness": amperes(*brightness),
+                    "brightness": *brightness,
                     "over_ms": ms(over_ps),
                 })
             }
@@ -2154,7 +2258,9 @@ impl Change {
 
     fn text(&self) -> String {
         match self {
-            Change::Edge { at_ps, pin, level } => format!("{} {pin} {}", t(*at_ps), level.as_str()),
+            Change::Edge { at_ps, pin, level } => {
+                format!("{} {pin} {}", exact(*at_ps), level.as_str())
+            }
             Change::Led {
                 by_ps,
                 part,
@@ -2214,7 +2320,7 @@ impl Data {
                                 "quantity": m.quantity.name(),
                                 "value": m.quantity.row().default,
                                 "unit": m.quantity.unit(),
-                                "parts": m.parts.iter().map(|p| format!("@{p}")).collect::<Vec<_>>(),
+                                "parts": m.parts,
                             })
                         })
                         .collect();
@@ -2262,7 +2368,7 @@ impl Data {
             }),
             Data::Landed {
                 target, landed_ps, ..
-            } => json!({ "ref": format!("@{target}"), "landed_ms": ms(landed_ps) }),
+            } => json!({ "refs": [target], "landed_ms": ms(landed_ps) }),
             Data::Touched {
                 target,
                 x,
@@ -2270,7 +2376,7 @@ impl Data {
                 down,
                 landed_ps,
             } => json!({
-                "ref": format!("@{target}"),
+                "refs": [target],
                 "x": x,
                 "y": y,
                 "down": down,
@@ -2307,13 +2413,13 @@ impl Data {
             } => {
                 let mut body = if *is_bool {
                     json!({
-                        "ref": format!("@{target}"),
+                        "refs": [target],
                         "value": *value != 0.0,
                         "landed_ms": ms(landed_ps),
                     })
                 } else {
                     json!({
-                        "ref": format!("@{target}"),
+                        "refs": [target],
                         "value": value,
                         "unit": unit,
                         "landed_ms": ms(landed_ps),
@@ -2343,7 +2449,7 @@ impl Data {
             }
             Data::Got(got) => {
                 let mut body = json!({
-                    "ref": format!("@{}", got.target),
+                    "refs": [got.target],
                     "kind": got.value.kind(),
                     "value": got.value.json(show),
                 });
@@ -2357,7 +2463,7 @@ impl Data {
             Data::Snapshot(snapshot) => json!({
                 "scene": snapshot.scene,
                 "parts": snapshot.parts.iter().map(|p| json!({
-                    "ref": format!("@{}", p.name),
+                    "refs": [p.name],
                     "type": p.ty,
                     // A screen gives its summary, as the text does, and `get` its rows.
                     "value": p.value.as_ref().map(|r| match r {
@@ -2447,7 +2553,7 @@ impl Data {
                 landed_ps,
             } => {
                 let verb = if *pressed { "pressed" } else { "released" };
-                let at = t(*landed_ps);
+                let at = exact(*landed_ps);
                 let _ = write!(out, "{verb} {target} at t={at}; reads show it after t={at}");
             }
             Data::Touched {
@@ -2462,7 +2568,7 @@ impl Data {
                 } else {
                     "lifted the finger off"
                 };
-                let at = t(*landed_ps);
+                let at = exact(*landed_ps);
                 let _ = write!(out, "{verb} {target} at ({x}, {y}) at t={at}");
             }
             Data::Set {
@@ -2488,7 +2594,7 @@ impl Data {
                         );
                     }
                 } else {
-                    let at = t(*landed_ps);
+                    let at = exact(*landed_ps);
                     let _ = write!(
                         out,
                         "set {} to {value} {} at t={at}",
@@ -2523,7 +2629,7 @@ impl Data {
                 if *already {
                     let _ = write!(out, "{target} is already {shown}");
                 } else {
-                    let at = t(*landed_ps);
+                    let at = exact(*landed_ps);
                     let _ = write!(
                         out,
                         "set {target} to {shown} at t={at}; reads show it after t={at}"
@@ -2535,7 +2641,7 @@ impl Data {
             }
             Data::Network { text, .. } => out.push_str(text),
             Data::SetNetwork { path, value, at_ps } => {
-                let _ = write!(out, "set {path} to {value} at t={}", t(*at_ps));
+                let _ = write!(out, "set {path} to {value} at t={}", exact(*at_ps));
             }
             Data::Published {
                 topic,
@@ -2547,7 +2653,7 @@ impl Data {
                 let _ = write!(
                     out,
                     "published {payload:?}{retained} on {topic} at t={}",
-                    t(*at_ps)
+                    exact(*at_ps)
                 );
             }
             Data::Serial { text, held: bytes } => {
@@ -2869,20 +2975,20 @@ fn with_crash(mut text: String, note: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{amperes, current};
+    use super::{current, current_beside, current_beside_all, number, number_beside};
     use crate::condition::{Amount, Unit};
 
     #[test]
-    fn a_current_prints_to_four_significant_digits_and_zero_under_a_nanoamp() {
+    fn a_current_prints_to_three_significant_digits_and_zero_under_a_nanoamp() {
         for (amperes, shown) in [
             (0.0, "0 A"),
             (1.8, "1.8 A"),
             (0.5, "500 mA"),
             (0.04, "40 mA"),
-            (0.011292504388060703, "11.29 mA"),
-            (0.004627811350286439, "4.628 mA"),
-            (0.06978612345678901, "69.79 mA"),
-            (-0.00047583015647667537, "-475.8 µA"),
+            (0.011292504388060703, "11.3 mA"),
+            (0.004627811350286439, "4.63 mA"),
+            (0.06978612345678901, "69.8 mA"),
+            (-0.00047583015647667537, "-476 µA"),
             (2.5e-8, "25 nA"),
             (1.2775403302175985e-13, "0 A"),
             (-3e-10, "0 A"),
@@ -2891,8 +2997,23 @@ mod tests {
             let parsed = Amount::parse(&shown.replace(' ', "")).unwrap();
             assert_eq!(parsed.unit, Unit::Ampere, "{shown}");
         }
-        assert_eq!(amperes(0.011292504388060703), 0.01129);
-        assert_eq!(amperes(5e-10), 0.0);
+    }
+
+    /// A reading prints enough digits to tell it from the threshold it missed.
+    #[test]
+    fn a_reading_never_prints_as_the_threshold_it_differs_from() {
+        assert_eq!(number(4.4996), "4.5");
+        assert_eq!(number_beside(4.4996, 4.5), "4.4996");
+        assert_eq!(number_beside(4.5, 4.5), "4.5");
+        assert_eq!(number_beside(4.6234, 4.5), "4.62");
+        assert_eq!(current_beside(0.0050001, 0.005), "5.0001 mA");
+        assert_eq!(current_beside(5e-10, 0.0), "0.5 nA");
+        assert_eq!(current_beside(5e-10, 0.002), "0 A");
+        assert_eq!(current_beside(0.0, 0.0), "0 A");
+        assert_eq!(current_beside(9.999e-10, 1e-9), "0.9999 nA");
+        assert_eq!(current_beside(-9.999e-10, -1e-9), "-0.9999 nA");
+        assert_eq!(current_beside(9.9996e-10, 1.00004e-9), "0.99996 nA");
+        assert_eq!(current_beside_all(0.0019999, &[0.002, 1e-5]), "1.9999 mA");
     }
 
     /// A board's accepted warning and the same warning on a part the maker wired print apart,

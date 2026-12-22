@@ -12,7 +12,7 @@
 /// `tVD;DAT` for every mode. The target needs SCL low for more than this.
 pub(crate) const DATA_HOLD_PS: u64 = 300_000;
 
-use orbe_model::{Ack, Dir, Drive, I2cTarget, Time};
+use orbe_model::{Ack, Dir, Drive, I2cTarget, Talk, Time};
 
 use super::native::{Env, Hosting, Port};
 use crate::diagnostic::ProtocolRule;
@@ -61,6 +61,8 @@ pub(crate) trait Target {
     fn master_ack(&mut self, at: Time, more: bool);
     /// A STOP, from any phase.
     fn stop(&mut self, at: Time);
+    /// The master talked to the target while the pin that holds its bus in reset was low.
+    fn talked_while_held(&mut self, _at: Time, _talk: Talk) {}
 }
 
 /// A device's calls in one landing, in the environment they read.
@@ -99,6 +101,38 @@ impl<D: I2cTarget> Target for Calls<'_, D> {
         self.dev
             .call(self.env, at, |device, cx| device.stop(cx, at));
     }
+
+    fn talked_while_held(&mut self, at: Time, talk: Talk) {
+        self.dev.call(self.env, at, |device, cx| {
+            device.talked_while_held(cx, at, talk)
+        });
+    }
+}
+
+/// The least clocks in one hold that are a transfer: one byte.
+const TRANSFER_CLOCKS: u32 = 8;
+/// The least clocks in a row with no START that are SPI: an address byte and a data byte. A
+/// master that frees a stuck I2C bus sends 9 (UM10204 §3.1.16).
+const SPI_CLOCKS: u32 = 16;
+
+/// What the target hears on its pins while the pin that holds its bus in reset is low, with its
+/// supplies up.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Held {
+    /// The pin is low now.
+    now: bool,
+    /// The pin has been high since the supplies came up, so its next fall is the master's.
+    was_high: bool,
+    /// The master pulled the pin low for this hold.
+    pulled: bool,
+    /// The clocks of this hold, and those since the last START or STOP outside a transfer.
+    clocks: u32,
+    bare: u32,
+    /// Between a START and a STOP.
+    in_transfer: bool,
+    /// The address bits after a START, and how many are still to come.
+    address: Option<(u8, u8)>,
+    addressed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -188,6 +222,7 @@ pub(crate) struct Engine {
     sda_blocked_at: Option<Time>,
     release_on_fall: bool,
     rec: Rec,
+    held: Held,
 }
 
 impl Engine {
@@ -205,6 +240,78 @@ impl Engine {
             sda_blocked_at: None,
             release_on_fall: false,
             rec: Rec::Idle,
+            held: Held {
+                now: false,
+                was_high: false,
+                pulled: false,
+                clocks: 0,
+                bare: 0,
+                in_transfer: false,
+                address: None,
+                addressed: false,
+            },
+        }
+    }
+
+    /// The address it answers now, by [`Bus::address_high`].
+    fn address(&self) -> u8 {
+        self.bus.address + u8::from(self.address_bit)
+    }
+
+    /// Follows the pins while the reset pin holds the bus, before [`Engine::edge`] takes the
+    /// same levels, and tells the device when the master talked to it. `held` is whether the pin
+    /// is low, or `None` while the supplies are down.
+    fn overhear(
+        &mut self,
+        at: Time,
+        scl: bool,
+        sda: bool,
+        held: Option<bool>,
+        dev: &mut impl Target,
+    ) {
+        let before = self.held;
+        match held {
+            None => self.held = Held::default(),
+            Some(false) => {
+                self.held = Held {
+                    was_high: true,
+                    ..Held::default()
+                };
+                if before.pulled && !before.addressed && before.clocks >= TRANSFER_CLOCKS {
+                    dev.talked_while_held(at, Talk::Spi);
+                }
+            }
+            Some(true) if !before.now => {
+                self.held = Held {
+                    now: true,
+                    pulled: before.was_high,
+                    ..Held::default()
+                };
+            }
+            Some(true) if scl && self.scl && sda != self.sda => {
+                // SDA fell for a START, or rose for a STOP.
+                self.held.in_transfer = !sda;
+                self.held.address = (!sda).then_some((0, 8));
+                self.held.bare = 0;
+            }
+            Some(true) if scl && !self.scl => {
+                self.held.clocks += 1;
+                if !self.held.in_transfer {
+                    self.held.bare += 1;
+                    if self.held.bare == SPI_CLOCKS {
+                        dev.talked_while_held(at, Talk::Spi);
+                    }
+                }
+                if let Some((bits, left)) = self.held.address {
+                    let bits = bits << 1 | u8::from(sda);
+                    self.held.address = (left > 1).then_some((bits, left - 1));
+                    if left == 1 && bits >> 1 == self.address() {
+                        self.held.addressed = true;
+                        dev.talked_while_held(at, Talk::Address);
+                    }
+                }
+            }
+            Some(true) => {}
         }
     }
 
@@ -216,6 +323,11 @@ impl Engine {
     fn take_ops(&mut self, at: Time, ops: &[I2cOp], dev: &mut impl Target) -> Option<u8> {
         if self.in_reset || !(self.scl && self.sda) {
             self.rec = Rec::Idle;
+            let own = |pair: &[I2cOp]| matches!(pair, [I2cOp::Start, I2cOp::Write(byte)] if byte >> 1 == self.address());
+            if self.held.now && self.scl && self.sda && ops.windows(2).any(own) {
+                self.held.addressed = true;
+                dev.talked_while_held(at, Talk::Address);
+            }
             return None;
         }
         let mut answer = None;
@@ -226,8 +338,7 @@ impl Engine {
                     Rec::Address => {
                         let address = byte >> 1;
                         let read = byte & 1 == 1;
-                        let matched =
-                            address == self.bus.address + u8::from(self.address_bit) && dev.awake();
+                        let matched = address == self.address() && dev.awake();
                         self.rec = if !matched {
                             Rec::Idle
                         } else if read {
@@ -372,8 +483,7 @@ impl Engine {
                     Recv::Address => {
                         let address = shifter >> 1;
                         let read = shifter & 1 == 1;
-                        let matched =
-                            address == self.bus.address + u8::from(self.address_bit) && dev.awake();
+                        let matched = address == self.address() && dev.awake();
                         let next = if !matched {
                             Next::Idle
                         } else if read {
@@ -529,8 +639,13 @@ impl<D: I2cTarget> Port<D> for Engine {
             ..
         } = self.bus;
         self.address_bit = address_high.is_some_and(|pin| levels[pin]);
-        let reset = reset.is_some_and(|pin| !levels[pin]) || power.iter().any(|&pin| !levels[pin]);
-        self.edge(at, levels[scl], levels[sda], reset, &mut Calls { dev, env });
+        let held = reset.is_some_and(|pin| !levels[pin]);
+        let off = power.iter().any(|&pin| !levels[pin]);
+        let dev = &mut Calls { dev, env };
+        if reset.is_some() {
+            self.overhear(at, levels[scl], levels[sda], (!off).then_some(held), dev);
+        }
+        self.edge(at, levels[scl], levels[sda], held || off, dev);
     }
 
     fn broke(&self, found: &mut Vec<(ProtocolRule, Time)>) {
@@ -574,6 +689,7 @@ mod tests {
         Read(u8),
         MasterAck(bool),
         Stop,
+        Held(Talk),
     }
 
     struct Dev {
@@ -638,6 +754,136 @@ mod tests {
         fn stop(&mut self, _at: Time) {
             self.events.push(Ev::Stop);
         }
+
+        fn talked_while_held(&mut self, _at: Time, talk: Talk) {
+            self.events.push(Ev::Held(talk));
+        }
+    }
+
+    /// A target at 0x15 with a reset pin and a supply, whose pins a test sets by hand.
+    struct Pins {
+        engine: Engine,
+        dev: Dev,
+        t: u64,
+        held: bool,
+        off: bool,
+    }
+
+    impl Pins {
+        /// Powered, with SCL and SDA high and the reset pin low from the start or high.
+        fn new(held: bool) -> Pins {
+            let mut pins = Pins {
+                engine: Engine::new(Bus {
+                    address: 0x15,
+                    scl: 0,
+                    sda: 1,
+                    reset: Some(2),
+                    address_high: None,
+                    power: &[3],
+                }),
+                dev: Dev::new(),
+                t: 0,
+                held,
+                off: false,
+            };
+            pins.set(true, true);
+            pins
+        }
+
+        fn set(&mut self, scl: bool, sda: bool) {
+            self.t += 1_000_000;
+            let at = Time::from_ps(self.t);
+            let held = (!self.off).then_some(self.held);
+            self.engine.overhear(at, scl, sda, held, &mut self.dev);
+            let reset = self.held || self.off;
+            self.engine.edge(at, scl, sda, reset, &mut self.dev);
+        }
+
+        fn hold(&mut self, held: bool) {
+            self.held = held;
+            let (scl, sda) = (self.engine.scl, self.engine.sda);
+            self.set(scl, sda);
+        }
+
+        /// `count` clocks from SCL low, with SDA moving only while SCL is low.
+        fn clocks(&mut self, bits: impl Iterator<Item = bool>) {
+            for bit in bits {
+                self.set(false, bit);
+                self.set(true, bit);
+            }
+        }
+
+        fn address(&mut self, address: u8) {
+            self.set(true, true);
+            self.set(true, false);
+            let byte = address << 1;
+            self.clocks(
+                (0..8)
+                    .rev()
+                    .map(|shift| byte >> shift & 1 == 1)
+                    .chain([true]),
+            );
+            self.set(false, false);
+            self.set(true, false);
+            self.set(true, true);
+        }
+    }
+
+    #[test]
+    fn a_held_target_tells_its_address_from_spi_and_from_silence() {
+        let own = [Ev::Held(Talk::Address)];
+        let spi = [Ev::Held(Talk::Spi)];
+
+        // Nothing talked to it.
+        let mut idle = Pins::new(true);
+        idle.set(true, true);
+        assert_eq!(idle.dev.events, []);
+
+        // Its own address, and another's.
+        let mut addressed = Pins::new(true);
+        addressed.address(0x15);
+        assert_eq!(addressed.dev.events, own);
+        let mut other = Pins::new(true);
+        other.address(0x16);
+        other.address(0x50);
+        assert_eq!(other.dev.events, []);
+
+        // A bus clear is nine clocks, and two bytes with no START are SPI.
+        let mut clear = Pins::new(true);
+        clear.clocks([true; 9].into_iter());
+        clear.address(0x16);
+        assert_eq!(clear.dev.events, []);
+        let mut tied = Pins::new(true);
+        tied.set(false, false);
+        tied.clocks((0..16).map(|k| k % 3 == 0));
+        assert_eq!(tied.dev.events, spi);
+
+        // One byte between a fall and a rise of the pin is SPI too.
+        let mut framed = Pins::new(false);
+        framed.set(false, false);
+        framed.hold(true);
+        framed.clocks((0..8).map(|k| k % 3 == 0));
+        assert_eq!(framed.dev.events, []);
+        framed.hold(false);
+        assert_eq!(framed.dev.events, spi);
+
+        // With its supply down it is off, whatever the pin reads.
+        let mut off = Pins::new(true);
+        off.off = true;
+        off.address(0x15);
+        off.clocks([true; 20].into_iter());
+        assert_eq!(off.dev.events, []);
+    }
+
+    #[test]
+    fn a_held_target_hears_its_address_in_a_record() {
+        let mut pins = Pins::new(true);
+        let at = Time::from_ps(9_000_000);
+        for address in [0x16, 0x15] {
+            let ops = [I2cOp::Start, I2cOp::Write(address << 1)];
+            assert_eq!(pins.engine.take_ops(at, &ops, &mut pins.dev), None);
+        }
+        assert_eq!(pins.dev.events, [Ev::Held(Talk::Address)]);
     }
 
     struct Step {

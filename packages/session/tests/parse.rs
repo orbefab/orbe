@@ -111,7 +111,11 @@ fn each_condition_form_parses() {
     );
     assert_eq!(
         Condition::parse(&words("warning rating.voltage @lcd.VCC")).unwrap(),
-        Condition::Warning("rating.voltage".into(), Ref::parse("@lcd.VCC").unwrap())
+        Condition::Warning {
+            code: "rating.voltage".into(),
+            rule: None,
+            on: Ref::parse("@lcd.VCC").unwrap()
+        }
     );
     assert!(
         Condition::parse(&words("warning rating.voltag @lcd.VCC"))
