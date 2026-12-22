@@ -9,9 +9,10 @@
 //! always idle. A CPU reads flash only while its cache is on and the window's bus is not masked.
 //! The registers that name an access with the cache off read 0, since the model ends the run there.
 //!
-//! The bootloader reads both CPUs' PC recorders after a watchdog reset. Arduino's leaves out the
-//! log lines that would show what it read. So they read 0 while the PRO CPU's bus to code in flash
-//! is masked, as it is until the app starts, and the model refuses a sketch the read.
+//! After a watchdog reset the bootloader reads both CPUs' PC recorders, and IDF's logs each PC. So
+//! `PDEBUGPC` holds the instruction each CPU was at when the whole chip was reset. The recorders'
+//! other words read 0, and IDF shows them in its debug log alone. The model lets them be read
+//! while the PRO CPU's bus to code in flash is masked, as it is until the app starts.
 //!
 //! A peripheral answers while its clock bit is set and its reset bit clear. No source says what
 //! it returns otherwise, so the model refuses that. A set reset bit resets its registers. The
@@ -113,6 +114,8 @@ const CACHE_STATE: [u32; 2] = [0x3f0, 0x418];
 const CACHE_ERROR: [u32; 2] = [0x3fc, 0x424];
 /// `DPORT_PRO_CPU_RECORD_STATUS_REG` to `PDEBUGLS0DATA_REG`, and the APP CPU's.
 const RECORDS: [std::ops::RangeInclusive<u32>; 2] = [0x444..=0x464, 0x46c..=0x48c];
+/// `PDEBUGPC` in each of them.
+const RECORDED_PC: [u32; 2] = [0x458, 0x480];
 /// `DPORT_PRO_CACHE_STATE` 1, idle, in bits 7 to 18.
 const IDLE: u32 = 1 << 7;
 const CACHE_ENABLE: u32 = 1 << 3;
@@ -140,6 +143,8 @@ pub(crate) struct Dport {
     cpu_per_conf: u32,
     clocks: u32,
     resets: u32,
+    /// Where each CPU was at the last reset of the whole chip.
+    pub(crate) recorded: [u32; 2],
 }
 
 impl Default for Dport {
@@ -152,6 +157,7 @@ impl Default for Dport {
             cpu_per_conf: 0,
             clocks: PERIP_CLK_EN_RESET,
             resets: 0,
+            recorded: [0; 2],
         }
     }
 }
@@ -212,7 +218,9 @@ impl Dport {
             _ if CACHE_STATE.contains(&offset) => Some(IDLE),
             _ if CACHE_ERROR.contains(&offset) => Some(0),
             _ if RECORDS.iter().any(|record| record.contains(&offset)) => {
-                (self.caches[0][1] & MASK_CODE != 0).then_some(0)
+                let core = RECORDED_PC.iter().position(|&at| at == offset);
+                let word = core.map_or(0, |core| self.recorded[core]);
+                (self.caches[0][1] & MASK_CODE != 0).then_some(word)
             }
             _ => self.app.read(offset),
         }
@@ -290,6 +298,8 @@ mod tests {
         assert_eq!(dport.read(0x048), None);
         assert_eq!(dport.read(0x458), None);
         dport.write(0x044, 0x8ff);
-        assert_eq!(dport.read(0x458), Some(0), "the bootloader's read of a PC");
+        dport.recorded = [0x400d_0000, 0x400d_0004];
+        let read = [0x458, 0x480, 0x484].map(|offset| dport.read(offset));
+        assert_eq!(read, [Some(0x400d_0000), Some(0x400d_0004), Some(0)]);
     }
 }

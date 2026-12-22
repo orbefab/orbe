@@ -113,6 +113,8 @@ fn a_boot_that_hangs_resets_the_same_however_the_run_splits() {
         (Tick(819_200_016), RtcWatchdogRtc),
     ];
     assert_eq!(whole.resets(), resets);
+    let recorded = whole.soc.dport.recorded;
+    assert_eq!(recorded, [0x4000_0400; 2], "where each CPU was");
     let mut split = chip(HANG);
     for limit in (0..=2 * TICK_HZ).step_by(7_777_777) {
         assert_eq!(split.run_until(Tick(limit)), None);

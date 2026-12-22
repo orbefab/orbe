@@ -196,7 +196,9 @@ impl Esp32 {
     fn reset(&mut self, cause: ResetCause) {
         let at = self.cores.reached();
         self.resets.push((self.tick(), cause));
+        let recorded = [CoreId::Pro, CoreId::App].map(|id| self.cores.pc(id));
         self.soc.reset(cause, at);
+        self.soc.dport.recorded = recorded;
         self.cores.reset(&self.soc, at);
     }
 }

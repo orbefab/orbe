@@ -95,7 +95,7 @@ pub struct PadChange {
 pub(crate) struct Soc {
     pub(crate) memory: Memory,
     pub(crate) clock: CpuClock,
-    dport: Dport,
+    pub(crate) dport: Dport,
     pub(crate) flash: Flash,
     sha: Sha,
     pub(crate) rtc: Rtc,
