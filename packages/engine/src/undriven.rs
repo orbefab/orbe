@@ -259,8 +259,7 @@ impl Undriven {
             .map_while(|k| step.drivers.closed(k, step.netlist, step.at))
             .map(|closed| (Drive::Off, closed));
         let mut changed = false;
-        let mut n = 0;
-        for now in drives.chain(contacts) {
+        for (n, now) in drives.chain(contacts).enumerate() {
             match self.key.get_mut(n) {
                 Some(kept) if *kept == now => {}
                 Some(kept) => {
@@ -272,7 +271,6 @@ impl Undriven {
                     changed = true;
                 }
             }
-            n += 1;
         }
         changed
     }

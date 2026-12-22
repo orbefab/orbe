@@ -1214,7 +1214,8 @@ fn part_readings_show_a_pin_edge_where_until_stops_and_led_l_follows_d13() {
         }
         let bound = if cmp == ">" { "5mA" } else { "100uA" };
         orbe(&["expect", "@led1.i", cmp, bound]);
-        orbe(&["step", "20ms"]);
+        // The button's 5 ms of bounce, then the 20 ms a brightness covers.
+        orbe(&["step", "30ms"]);
         for led in ["@led1", "@nano.led_l"] {
             orbe(&["expect", led, after]);
         }

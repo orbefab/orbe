@@ -3216,8 +3216,8 @@ fn reaches_nothing(name: &str, through: bool, part: &Part) -> Option<(String, St
 
 /// Every object a pointer passes through is in `model` and in each value a choice writes
 /// around it, or a param turns it on: one inside it with "default": null, one inside an object
-/// `model` writes null, or one that writes it. A list is passed by the index of an item it has. Otherwise some value of the param
-/// would not take effect.
+/// `model` writes null, or one that writes it. A list is passed by the index of an item it has.
+/// Otherwise some value of the param would not take effect.
 fn check_sets(part: &mut Part, model: &Node, out: &mut Findings) {
     let model = model.to_value();
     for decl in &mut part.params {

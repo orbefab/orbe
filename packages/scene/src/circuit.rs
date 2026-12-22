@@ -523,6 +523,27 @@ fn catalog_id(project: &Project, part: &Part) -> Option<String> {
     }
 }
 
+/// Whether a null at param `name` of part `part` turns something off, there or in the part it
+/// passes on to.
+fn takes_null(project: &Project<'_>, part: usize, name: &str) -> bool {
+    let Some(decl) = project.parts[part].param(name) else {
+        return false;
+    };
+    if !matches!(decl.kind, ParamKind::Through) {
+        return decl.turns_off.is_some();
+    }
+    let owner = Owner::Part(part);
+    let inner = project.comp(owner).parts.iter().enumerate();
+    inner
+        .flat_map(|(k, child)| {
+            let to = project.types.get(&(owner, k)).copied();
+            (child.params.iter())
+                .filter(|prop| passed(&prop.value) == Some(name))
+                .filter_map(move |prop| Some((to?, prop.key.as_str())))
+        })
+        .any(|(to, key)| takes_null(project, to, key))
+}
+
 impl<'p> Circuit<'p> {
     fn new(project: &'p Project<'p>, out: &'p mut Findings) -> Circuit<'p> {
         let root = Inst {
@@ -683,16 +704,12 @@ impl<'p> Circuit<'p> {
                     (decl.off_by_default()).then(|| (prop.value.span, name.to_string()))
                 });
             // A null set where the default is null is that default, so it passes on as unset,
-            // but where the child's own default is a value a null turns off.
-            let takes_null = part.param(&prop.key).is_some_and(|child| {
-                child.turns_off.is_some()
-                    || matches!(child.kind, ParamKind::Through)
-                        && child.default.as_ref().is_some_and(|d| !d.is_null())
-            });
+            // but where it reaches a param that a null turns off.
+            let turns_off = || inst.part.is_some_and(|p| takes_null(project, p, &prop.key));
             let passed = self.insts[parent]
                 .args
                 .get(name)
-                .filter(|arg| !(decl.off_by_default() && arg.node.is_null()) || takes_null);
+                .filter(|arg| !(decl.off_by_default() && arg.node.is_null()) || turns_off());
             if let Some(arg) = passed {
                 args.insert(prop.key.clone(), arg.clone());
             } else if let Some((span, origin)) = left_unset {
@@ -2170,9 +2187,10 @@ impl<'p> Circuit<'p> {
     /// an instance set beats any default, and a default that fills a required param beats any
     /// other default. Of two defaults, one that writes an object keeps what it wrote, and a
     /// deeper one fills only what it left out. Of two set values, or two defaults that fill
-    /// required params, the deeper wins, unless the object around it is set off. A param whose default is null,
-    /// or that sets a field inside an object the model writes null, turns on the objects its value
-    /// passes through, unless a write that wins over it turns one off. Then a value an instance set that did not land is a finding at that value.
+    /// required params, the deeper wins, unless the object around it is set off. A param whose
+    /// default is null, or that sets a field inside an object the model writes null, turns on the
+    /// objects its value passes through, unless a write that wins over it turns one off. Then a
+    /// value an instance set that did not land is a finding at that value.
     fn model(&mut self, inst: usize, part: &Part, model_node: &Node) -> (Value, SetBy) {
         let mut model = model_node.to_value();
         let dir = self
