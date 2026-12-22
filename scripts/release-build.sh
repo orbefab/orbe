@@ -131,7 +131,7 @@ fi
 
 name=orbe-$version-$target
 stage=$(mktemp -d)
-check_lock_on_exit rm -rf "$stage"
+trap 'rm -rf "$stage"' EXIT
 cp "$bin" "$stage/orbe"
 chmod 755 "$stage/orbe"
 python3 scripts/third-party-licenses.py --target "$target" --package orbe --js "@orbe/viewer-page" --out "$stage/THIRD_PARTY_LICENSES"

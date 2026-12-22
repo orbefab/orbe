@@ -162,7 +162,7 @@ restore_deploy() {
   rm -rf "${deploy_saved}"
   deploy_saved=""
 }
-check_lock_on_exit restore_deploy
+trap restore_deploy EXIT
 
 if [[ $servers != wrangler ]]; then
   if [[ $no_build -eq 1 ]]; then

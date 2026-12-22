@@ -69,10 +69,8 @@ if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   exit 1
 fi
 
-# shellcheck source=scripts/check-lock.sh
-source scripts/check-lock.sh
 work=$(mktemp -d)
-check_lock_on_exit rm -rf "$work"
+trap 'rm -rf "$work"' EXIT
 
 if [[ -z $stored ]]; then
   url=https://github.com/orbefab/orbe/releases/latest/download/catalog.tar.gz
@@ -104,6 +102,8 @@ fi
 
 "$orbe" registry build . "$work/tree"
 
+# shellcheck source=scripts/check-lock.sh
+source scripts/check-lock.sh
 check_lock "scripts/registry.sh" "scripts/registry.sh"
 # With -p orbe, cargo turns on the features `cargo build -p orbe` does, so publish reuses
 # those built crates and builds only itself.
