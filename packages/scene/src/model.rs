@@ -209,7 +209,8 @@ pub(crate) struct ParamDecl {
     /// The part file's own check refused a pointer of this param, so its values never land.
     pub(crate) sets_refused: bool,
     /// The object a null turns off, such as `/bounce`, on a param whose default turns it on:
-    /// the first object on the way of `sets` that `model` writes null.
+    /// the first object on the way of `sets` that `model` writes null. `None` while another
+    /// param with "default": null leaves that object off.
     pub(crate) turns_off: Option<String>,
     /// `"live": true`, at that key: a session's `set` changes the param while time runs.
     pub(crate) live: Option<Span>,
@@ -3328,12 +3329,20 @@ fn reaches_nothing(name: &str, through: bool, part: &Part) -> Option<(String, St
 /// Otherwise some value of the param would not take effect.
 fn check_sets(part: &mut Part, model: &Node, out: &mut Findings) {
     let model = model.to_value();
+    // An object some param leaves off with "default": null stays off until that one gets a
+    // value, whatever the defaults beside it.
+    let left_off: Vec<String> = (part.params.iter())
+        .filter(|decl| decl.off_by_default())
+        .flat_map(|decl| decl.pointers())
+        .filter_map(|pointer| crate::params::first_null(&model, pointer))
+        .collect();
     for decl in &mut part.params {
         if matches!(decl.kind, ParamKind::Number { .. })
             && decl.default.as_ref().is_some_and(|d| !d.is_null())
         {
-            decl.turns_off =
-                (decl.sets.as_deref()).and_then(|sets| crate::params::first_null(&model, sets));
+            decl.turns_off = (decl.sets.as_deref())
+                .and_then(|sets| crate::params::first_null(&model, sets))
+                .filter(|off| !left_off.contains(off));
         }
     }
     let mut refused = Vec::new();
