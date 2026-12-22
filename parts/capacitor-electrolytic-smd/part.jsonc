@@ -45,7 +45,7 @@
     }
   },
   "not_simulated": [
-    { "what": "power-on surge", "why": "Without `\"initial\": \"0V\"` it starts a run as charged as its supply leaves it, so what it draws at power-on is not in the run." },
+    { "what": "power-on surge", "why": "Without `\"initial\": \"0V\"` it starts a run charged, so what it draws at power-on is not in the run." },
     { "what": "ESR versus frequency", "why": "A real electrolytic's series resistance changes with frequency, and the simulated one holds its 120 Hz figure at every frequency." },
   ],
 }
