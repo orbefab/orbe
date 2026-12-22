@@ -117,6 +117,8 @@ struct Inst {
     /// unset at a null default: each with the `{ "param": ... }` where that unset param is
     /// passed down, and its name.
     unset: BTreeMap<String, (Span, String)>,
+    /// Whether its `type` names a part file by path, one of the project's own.
+    own: bool,
     /// Why this instance or one above it is left out.
     dropped: Option<String>,
     /// The name of the scene's instance this one sits in, for a finding about its flat name.
@@ -523,6 +525,7 @@ impl<'p> Circuit<'p> {
             children: BTreeMap::new(),
             args: BTreeMap::new(),
             unset: BTreeMap::new(),
+            own: false,
             dropped: None,
             top_span: Span::start_of(project.scene.file),
         };
@@ -581,6 +584,7 @@ impl<'p> Circuit<'p> {
                 children: BTreeMap::new(),
                 args: BTreeMap::new(),
                 unset: BTreeMap::new(),
+                own: matches!(instance.ty, Some((crate::model::TypeRef::Path(_), _))),
                 dropped,
                 top_span,
             };

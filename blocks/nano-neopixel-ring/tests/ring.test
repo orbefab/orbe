@@ -4,9 +4,19 @@ open
 # The sketch starts 66 ms after power-on, when the start from reset the fuses set is over.
 step 86ms
 expect @ring.px1 rgb(255,0,0)
+expect @ring.px2 rgb(255,20,0)
+expect @ring.px3 rgb(255,120,0)
+expect @ring.px4 rgb(180,255,0)
 expect @ring.px5 rgb(42,255,0)
+expect @ring.px6 rgb(1,255,0)
+expect @ring.px7 rgb(0,255,7)
+expect @ring.px8 rgb(0,255,75)
 expect @ring.px9 rgb(0,255,255)
+expect @ring.px10 rgb(0,75,255)
+expect @ring.px11 rgb(0,7,255)
+expect @ring.px12 rgb(1,0,255)
 expect @ring.px13 rgb(42,0,255)
+expect @ring.px14 rgb(180,0,255)
 expect @ring.px16 rgb(255,0,20)
 step 300ms
 expect @ring.px1 rgb(255,20,0)

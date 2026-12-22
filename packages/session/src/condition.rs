@@ -33,8 +33,15 @@ pub enum Condition {
     SerialContains(Needle),
     /// `serial not contains "error"`: no serial text so far contains it.
     SerialLacks(Needle),
-    /// `warning rating.voltage @lcd.VCC`: that code fired on that pin, part or quantity.
-    Warning(String, Ref),
+    /// `warning rating.voltage @lcd.VCC`: that code fired on that pin, part or quantity. A code
+    /// that checks several rules names one, as `warning chip.protocol init_wait @lcd.display`.
+    Warning {
+        code: String,
+        /// `None` for a code with no rules, or when the line leaves out the one it needs, which
+        /// the live session refuses with the rules that fired.
+        rule: Option<String>,
+        on: Ref,
+    },
     /// `no diagnostics`.
     NoDiagnostics,
     /// `@board.wifi connected`, or `disconnected`.
@@ -343,7 +350,7 @@ impl Condition {
             | Condition::Digit(r, _)
             | Condition::Wifi(r, _)
             | Condition::WifiIp(r, _)
-            | Condition::Warning(_, r) => Some(r),
+            | Condition::Warning { on: r, .. } => Some(r),
             Condition::SerialContains(_)
             | Condition::SerialLacks(_)
             | Condition::NoDiagnostics
@@ -363,13 +370,34 @@ impl Condition {
             ["diagnostics", "contains", ..] => Err(
                 "a warning is matched by its code and pin, not its text, such as `warning rating.voltage @lcd.VCC`".to_string(),
             ),
-            ["warning", code, r] if r.starts_with('@') => {
+            ["warning", code, rule @ .., r] if r.starts_with('@') && rule.len() <= 1 => {
                 if orbe_engine::diagnostic::Group::of(code).is_none() {
                     return Err(format!(
                         "`{code}` is not a warning code; a warning prints its code in brackets, such as `warning[rating.voltage]`"
                     ));
                 }
-                Ok(Condition::Warning((*code).to_string(), Ref::parse(r)?))
+                let on = Ref::parse(r)?;
+                let rules = orbe_engine::diagnostic::rules(code);
+                let rule = rule.first().map(|rule| (*rule).to_string());
+                if let Some(rule) = &rule {
+                    if rules.is_empty() {
+                        return Err(format!(
+                            "`{code}` takes no rule; write `warning {code} {r}`"
+                        ));
+                    }
+                    if !rules.contains(&rule.as_str()) {
+                        return Err(format!(
+                            "`{rule}` is not a rule of `{code}`; {}its rules are {}",
+                            orbe_scene::did_you_mean(rule, rules.iter().copied(), ""),
+                            rules.join(", ")
+                        ));
+                    }
+                }
+                Ok(Condition::Warning {
+                    code: (*code).to_string(),
+                    rule,
+                    on,
+                })
             }
             ["warning", ..] => Err(
                 "`warning` needs a code and a pin, part or quantity, such as `warning rating.voltage @lcd.VCC`".to_string(),
@@ -507,7 +535,10 @@ impl fmt::Display for Condition {
             Condition::SerialLacks(text) => {
                 write!(f, "serial not contains {:?}", text.as_str())
             }
-            Condition::Warning(code, r) => write!(f, "warning {code} {r}"),
+            Condition::Warning { code, rule, on } => match rule {
+                Some(rule) => write!(f, "warning {code} {rule} {on}"),
+                None => write!(f, "warning {code} {on}"),
+            },
             Condition::NoDiagnostics => f.write_str("no diagnostics"),
             Condition::Wifi(r, true) => write!(f, "{r} connected"),
             Condition::Wifi(r, false) => write!(f, "{r} disconnected"),

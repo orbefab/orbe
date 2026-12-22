@@ -12,7 +12,7 @@
 //! open read high. The glass shows text only while the backlight is lit and `VDD - V0` is at
 //! least the LCD voltage floor, VLCD1 (p. 51). The display on below that warns `contrast`. The
 //! backlight is its own LED from `A` to `K`, lit whatever the controller's supply. A bus cycle
-//! with `VDD` under the module's minimum operating voltage runs and warns `low_supply`.
+//! with `VDD` under the module's minimum operating voltage runs and warns `chip.supply_low`.
 //!
 //! [`controller`] is the HD44780U itself, and [`backpack`] the `hd44780_i2c` front end on it.
 
@@ -61,7 +61,8 @@ const ENABLE_WIDTH: &str = "enable_width";
 const SETUP: &str = "setup";
 const HOLD: &str = "hold";
 const CONTRAST: &str = "contrast";
-const LOW_SUPPLY: &str = "low_supply";
+/// The work reported via `Cx::supply_low`.
+const BUS_CYCLE: &str = "bus_cycle";
 
 /// Panel settings, in [`Hd44780::settings`] order.
 pub const SETTINGS: [&str; 9] = [
@@ -362,7 +363,7 @@ impl Hd44780 {
         }
         self.rose = Some(at);
         if !self.operating {
-            cx.broke(LOW_SUPPLY, at);
+            cx.supply_low(BUS_CYCLE, at);
         }
         if now[WATCH_RW] {
             self.controller.read_rise(cx, at, now[WATCH_RS]);

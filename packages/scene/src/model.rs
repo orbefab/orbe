@@ -279,6 +279,8 @@ pub(crate) struct Holes {
 #[derive(Clone, Debug)]
 pub(crate) struct Accept {
     pub(crate) warning: String,
+    /// The rule of the warning it accepts, for a warning that checks several.
+    pub(crate) rule: Option<String>,
     /// The pin, part or quantity, from the part that holds the entry.
     pub(crate) pin: Ref,
     pub(crate) why: String,
@@ -2596,8 +2598,8 @@ const UP_TO: &[(&str, &str)] = &[
 
 /// `accept` entries. On a part (`scene` false), each names a child's pin, such as `led.VDD`.
 /// On a scene's part, each names one of its pins, a child part or a quantity, such as `VCC`,
-/// `u` or `backlight.i`. Each names one warning code a run can raise, not an orbe limit, and
-/// a reason.
+/// `u` or `backlight.i`. Each names one warning code a run can raise, not an orbe limit, its
+/// rule when the code checks several, and a reason.
 fn decode_accept(node: &Node, scene: bool, out: &mut Findings) -> Vec<Accept> {
     let Some(items) = node.items() else {
         return Vec::new();
@@ -2683,6 +2685,50 @@ fn decode_accept(node: &Node, scene: bool, out: &mut Findings) -> Vec<Accept> {
                 continue;
             }
         }
+        let rules = orbe_engine::diagnostic::rules(code);
+        let rule = match (item.get("rule"), rules.is_empty()) {
+            (None, true) => None,
+            (Some(rule), true) => {
+                out.push(
+                    Code::Syntax,
+                    rule.span,
+                    format!("`{code}` takes no `rule`"),
+                    "leave `rule` out".into(),
+                );
+                continue;
+            }
+            (None, false) => {
+                out.push(
+                    Code::Syntax,
+                    code_node.span,
+                    format!("`{code}` checks several rules, and this entry names none"),
+                    format!(
+                        "write {{ \"warning\": \"{code}\", \"rule\": \"<rule>\", \"pin\": {}, \"why\": {} }}, with the rule the warning's message names, one of {}",
+                        serde_json::Value::from(pin_str),
+                        serde_json::Value::from(why),
+                        rules.join(", ")
+                    ),
+                );
+                continue;
+            }
+            (Some(node), false) => {
+                let Some(rule) = node.str() else { continue };
+                if !rules.contains(&rule) {
+                    out.push(
+                        Code::Syntax,
+                        node.span,
+                        format!("`{rule}` is not a rule of `{code}`"),
+                        format!(
+                            "{}its rules are {}",
+                            did_you_mean(rule, rules.iter().copied(), ""),
+                            rules.join(", ")
+                        ),
+                    );
+                    continue;
+                }
+                Some(rule.to_string())
+            }
+        };
         if why.trim().is_empty() {
             out.push(
                 Code::Syntax,
@@ -2747,6 +2793,7 @@ fn decode_accept(node: &Node, scene: bool, out: &mut Findings) -> Vec<Accept> {
         };
         entries.push(Accept {
             warning: code.to_string(),
+            rule,
             pin,
             why: why.to_string(),
             up_to,

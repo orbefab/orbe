@@ -243,6 +243,7 @@ const ACCEPT: Shape = Shape::Obj(
     "an accept entry",
     &[
         ("warning", Shape::Str),
+        ("rule", Shape::Str),
         ("pin", Shape::Str),
         ("why", Shape::Str),
         ("up_to", Shape::Str),

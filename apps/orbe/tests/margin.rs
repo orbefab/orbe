@@ -209,7 +209,7 @@ fn a_supply_just_over_its_minimum_runs_clean_and_the_bench_lists_it_near() {
         .flatten()
         .collect();
     assert_eq!(near.len(), 1, "{tested}");
-    assert_eq!(near[0]["ref"], "matrix.VCC", "{tested}");
+    assert_eq!(near[0]["refs"][0], "matrix.VCC", "{tested}");
     assert_eq!(near[0]["limit"], "supply_min", "{tested}");
     assert_eq!(near[0]["inside"], false, "{tested}");
 
@@ -234,7 +234,7 @@ fn a_supply_just_over_its_minimum_runs_clean_and_the_bench_lists_it_near() {
     let near = &data["data"]["bench"]["near"][0];
     assert_eq!(near["code"], "rating.supply_low", "{data}");
     assert_eq!(near["limit"], "supply_min", "{data}");
-    assert_eq!(near["ref"], "matrix.VCC", "{data}");
+    assert_eq!(near["refs"][0], "matrix.VCC", "{data}");
     let test = &data["data"]["bench"]["near"][1];
     assert_eq!(test["code"], "expect", "{data}");
     assert_eq!(test["limit"], "test", "{data}");
@@ -586,7 +586,7 @@ fn a_buffer_on_some_pins_keeps_only_those_in_spec() {
     let data = orbe(project.path(), &["sheet", "--only", "bench", "--json"]).json();
     assert_eq!(
         data["data"]["bench"]["keeps"][0]["keeps"],
-        json!([{ "ref": "matrix", "pins": ["CLK", "DIN"] }]),
+        json!([{ "refs": ["matrix"], "pins": ["CLK", "DIN"] }]),
         "{data}"
     );
 }

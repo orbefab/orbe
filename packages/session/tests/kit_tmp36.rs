@@ -97,7 +97,7 @@ fn bench_scene(supply_v: f64, temp_c: f64, load_ohm: Option<&str>) -> Value {
     })
 }
 
-/// The reply's own number, before the four significant digits the output keeps.
+/// The reply's own number, before the three significant digits its text keeps.
 fn pin_v(live: &mut Live, line: &str) -> f64 {
     match run(live, line).data {
         Data::Got(Got {

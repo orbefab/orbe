@@ -630,7 +630,7 @@ fn an_accept_that_can_never_match_is_refused() {
             "is about a pin or a quantity",
         ),
         (
-            r#"{ "warning": "chip.protocol", "pin": "usb_serial.iout", "why": "x" }"#,
+            r#"{ "warning": "chip.protocol", "rule": "bit", "pin": "usb_serial.iout", "why": "x" }"#,
             "no pin `iout`",
         ),
         (
@@ -707,6 +707,58 @@ fn a_shorted_part_with_nothing_simulated_is_named_by_itself() {
         .find(|w| w.code.as_str() == "scene.shorted")
         .expect("the strip shorts the header");
     assert!(netlist.accept_of(shorted).is_some(), "{shorted:#?}");
+}
+
+/// A code that checks several rules is accepted one rule at a time, so an entry with no rule is
+/// refused with the entry to write, and an accept never covers a rule it does not name.
+#[test]
+fn an_accept_of_a_code_with_rules_names_its_rule() {
+    let bmp = |entry: &str| {
+        let part = format!(r#""mod": {{ "type": "gy-bmp280", "accept": [{entry}] }},"#);
+        nano_scene("nano.VIN", "", &part, "")
+    };
+    let dir = bmp(r#"{ "warning": "chip.protocol", "pin": "u", "why": "Sent late." }"#);
+    let Err(errors) = read_in(&dir) else {
+        panic!("an entry with no rule was not refused");
+    };
+    assert!(
+        errors.iter().any(|e| {
+            e.message == "`chip.protocol` checks several rules, and this entry names none"
+                && e.hint.starts_with(
+                    r#"write { "warning": "chip.protocol", "rule": "<rule>", "pin": "u", "why": "Sent late." }, with the rule the warning's message names, one of "#,
+                )
+                && e.hint.contains("config_in_normal")
+        }),
+        "{errors:#?}"
+    );
+    for (entry, says) in [
+        (
+            r#"{ "warning": "chip.protocol", "rule": "config_in_norm", "pin": "u", "why": "x" }"#,
+            "`config_in_norm` is not a rule of `chip.protocol`",
+        ),
+        (
+            r#"{ "warning": "rating.voltage", "rule": "bit", "pin": "VCC", "why": "x" }"#,
+            "`rating.voltage` takes no `rule`",
+        ),
+        (
+            r#"{ "warning": "chip.unmodeled_feature", "pin": "u", "why": "x" }"#,
+            "is an orbe limit, which nothing can accept",
+        ),
+    ] {
+        let messages = refused_in(&bmp(entry));
+        assert!(
+            messages.iter().any(|m| m.contains(says)),
+            "{entry}: {messages:#?}"
+        );
+    }
+    let dir = bmp(
+        r#"{ "warning": "chip.protocol", "rule": "config_in_normal", "pin": "u", "why": "x" }"#,
+    );
+    let netlist = read_in(&dir).unwrap_or_else(|errors| panic!("{errors:#?}"));
+    assert_eq!(
+        netlist.refs.accepts[0].rule.as_deref(),
+        Some("config_in_normal")
+    );
 }
 
 /// Each part with no model is its own `scene.no_model` warning, about that part, so the

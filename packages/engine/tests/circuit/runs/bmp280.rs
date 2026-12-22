@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 
-use orbe_engine::diagnostic::{Diagnostic, ProtocolRule};
+use orbe_engine::diagnostic::{Diagnostic, Feature, ProtocolRule};
 
 use crate::runs::common::repo;
 
@@ -24,6 +24,15 @@ const STEP_AT_PS: u64 = 100_000_000_000;
 const STOP_PS: u64 = 2_350_000_000_000;
 
 fn run(hex: &str, stop_ps: u64) -> (orbe_engine::run_folder::RunFolder, Vec<Diagnostic>) {
+    run_wired(hex, stop_ps, &[])
+}
+
+/// [`run`] with each named pin of the BMP280 moved to another net.
+fn run_wired(
+    hex: &str,
+    stop_ps: u64,
+    moved: &[(&str, &str)],
+) -> (orbe_engine::run_folder::RunFolder, Vec<Diagnostic>) {
     let hex = std::fs::read_to_string(repo(hex)).unwrap();
     let mut netlist: serde_json::Value = serde_json::from_str(&circuit(stop_ps)).unwrap();
     netlist["parts"]
@@ -32,6 +41,12 @@ fn run(hex: &str, stop_ps: u64) -> (orbe_engine::run_folder::RunFolder, Vec<Diag
         .iter_mut()
         .find(|part| part["name"] == "mcu")
         .unwrap()["firmware"] = serde_json::Value::String(hex);
+    let bmp = (netlist["parts"].as_array_mut().unwrap().iter_mut())
+        .find(|part| part["name"] == "bmp")
+        .unwrap();
+    for &(pin, net) in moved {
+        bmp["pins"][pin] = net.into();
+    }
     let bytes = serde_json::to_vec(&netlist).unwrap();
     let parsed = orbe_engine::netlist::parse(&bytes).unwrap();
     let results = orbe_engine::simulate(&parsed);
@@ -96,6 +111,49 @@ fn stock_sketch_warns_config_in_normal_once_and_steps_immediately() {
         text.contains("Temperature = 20.00 *C") && text.contains("Temperature = 85.00 *C"),
         "{text:?}"
     );
+}
+
+/// `CSB` low is SPI mode. The sketch that sends the I2C address breaks rule `spi`, the sketch
+/// that talks SPI meets a mode the model leaves out, and one that never talks to it gets
+/// neither.
+#[test]
+fn csb_low_is_judged_by_what_the_sketch_sends() {
+    let firmware = |name: &str| format!("packages/engine/tests/firmware/{name}.hex");
+    let ms = 1_000_000_000;
+
+    let i2c = run_wired(&firmware("sketch/bmp280"), 200 * ms, &[("CSB", "gnd")]).1;
+    assert!(
+        matches!(
+            i2c[..],
+            [Diagnostic::ChipProtocol { rule: ProtocolRule::Spi, at, .. }] if at.as_ps() > 0
+        ),
+        "{i2c:?}"
+    );
+
+    let bus = [
+        ("CSB", "csb"),
+        ("SCK", "pb5"),
+        ("SDI", "pb3"),
+        ("SDO", "pb4"),
+    ];
+    for select in ["pb2", "gnd"] {
+        let mut wires = bus;
+        wires[0].1 = select;
+        let spi = run_wired(&firmware("spi_read"), 20 * ms, &wires).1;
+        assert!(
+            matches!(
+                spi[..],
+                [Diagnostic::ChipUnmodeledFeature {
+                    feature: Feature::Spi,
+                    ..
+                }]
+            ),
+            "{select}: {spi:?}"
+        );
+    }
+
+    let idle = run_wired(&firmware("toggle"), 20 * ms, &[("CSB", "gnd")]).1;
+    assert!(idle.is_empty(), "{idle:?}");
 }
 
 fn serial_text(csv: &[u8]) -> BTreeMap<String, String> {

@@ -117,7 +117,7 @@ fn say_step_timeout(
     let reached_ps = reply.t_ps;
     let advanced_ps = reached_ps.saturating_sub(from_ps);
     let remaining_ps = end_ps.saturating_sub(reached_ps);
-    let reached = crate::duration::ms_text(reached_ps);
+    let reached = crate::duration::shown(reached_ps);
     let remaining = crate::duration::ms_text(remaining_ps);
     let budget_ps = u64::try_from(budget.as_nanos())
         .unwrap_or(u64::MAX)
@@ -137,7 +137,7 @@ fn say_step_timeout(
             } else {
                 format!(
                     "{} of the {asked} asked",
-                    crate::duration::ms_text(advanced_ps)
+                    crate::duration::shown(advanced_ps)
                 )
             };
             error.message = format!(
@@ -159,7 +159,7 @@ fn say_step_timeout(
             } else {
                 format!(
                     "{} of the {timeout} timeout",
-                    crate::duration::ms_text(advanced_ps)
+                    crate::duration::shown(advanced_ps)
                 )
             };
             let cond = shell_condition(&condition.to_string());

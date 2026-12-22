@@ -171,7 +171,7 @@ fn set_get_and_device_response_for_leaf_multibody_and_composite() {
     assert_eq!(ok(&mut live, "get @sensor.motion"), "sensor.motion false");
     assert_eq!(
         live.run(&command("get @sensor.motion")).json()["data"],
-        json!({ "ref": "@sensor.motion", "kind": "param", "value": false })
+        json!({ "refs": ["sensor.motion"], "kind": "param", "value": false })
     );
     ok(&mut live, "expect @sensor.OUT0 < 1V");
     ok(&mut live, "expect @mb.OUT0 < 1V");
@@ -207,7 +207,7 @@ fn set_get_and_device_response_for_leaf_multibody_and_composite() {
     );
     assert_eq!(
         motion_reply.json()["data"],
-        json!({ "ref": "@sensor.motion", "value": true, "landed_ms": 7.0 })
+        json!({ "refs": ["sensor.motion"], "value": true, "landed_ms": 7.0 })
     );
     ok(&mut live, "step 1ms");
     assert_eq!(ok(&mut live, "get @sensor.motion"), "sensor.motion true");

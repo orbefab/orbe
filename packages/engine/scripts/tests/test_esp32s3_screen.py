@@ -75,6 +75,13 @@ def check_cases() -> list[tuple[str, bool]]:
         "a changed frame": (link, display, bytes(flipped), console, []),
         "an error": (link, display, image, console, [{"code": "chip.halted", "severity": "error"}]),
         "a protocol warning": (link, display, image, console, [{"code": "chip.protocol", "severity": "warning"}]),
+        "an unmodelled feature": (
+            link,
+            display,
+            image,
+            console,
+            [{"code": "chip.unmodeled_feature", "severity": "warning"}],
+        ),
         "a miswire warning": (link, display, image, console, [{"code": "chip.link_miswired", "severity": "warning"}]),
         "a missing duty": ([row for row in link if row != DUTIES[0]], display, image, console, []),
         "another duty": ([*link, (*DUTIES[1][:4], "2048/4096@5000", "", "", "")], display, image, console, []),

@@ -16,8 +16,8 @@ use serde_json::{Value, json};
 use crate::project_file;
 
 /// The shape of a test record. A record of another shape reads as none. Format 2 added `bench`
-/// and `near`, which `orbe sheet` lists.
-const FORMAT: u64 = 2;
+/// and `near`, which `orbe sheet` lists. Format 3 gives every fact of the lines as a field.
+const FORMAT: u64 = 3;
 
 /// One scene's verdict, as lines to print and the record to keep.
 pub(crate) struct Verdict {
@@ -35,11 +35,130 @@ struct Judged {
     tests: Vec<(String, String)>,
     /// Each catalog part whose copy in `parts/` the scene read, by id.
     catalog_parts: BTreeSet<String>,
-    /// Each part of the project's own the scene read, as `./<folder>`.
-    project_parts: Vec<String>,
+    /// Each part the scene read, with its values counted.
+    parts_read: Vec<PartRead>,
     /// The hash of every file in the folders of the catalog parts the scene read, so a file
     /// added beside a `part.jsonc` makes the record stale, as it names the part edited.
     part_folders: String,
+}
+
+/// One part the scene read, with the parts inside its folder.
+#[derive(Clone, Debug, PartialEq)]
+struct PartRead {
+    /// Its folder, by its path from the scene's, such as `custom/load`.
+    dir: String,
+    /// Its id when it sits in the project's `parts/`, where `orbe add` puts a catalog part.
+    in_parts: Option<String>,
+    /// How many of their values give a source, and how many of those an estimate.
+    values: usize,
+    estimates: usize,
+}
+
+/// How many values the part file `text` gives with a source, and how many of those rest on an
+/// estimate.
+fn sourced(text: &str) -> (usize, usize) {
+    fn count(value: &Value, found: &mut (usize, usize)) {
+        match value {
+            Value::Object(map) => {
+                if let Some(source) = map.get("source") {
+                    found.0 += 1;
+                    found.1 += usize::from(orbe_scene::is_estimate(Some(source)));
+                }
+                map.values().for_each(|inner| count(inner, found));
+            }
+            Value::Array(list) => list.iter().for_each(|inner| count(inner, found)),
+            _ => {}
+        }
+    }
+    let mut found = (0, 0);
+    if let Ok(file) = jsonc_parser::parse_to_serde_value::<Value>(text, &Default::default()) {
+        count(&file, &mut found);
+    }
+    found
+}
+
+/// `path` from `folder`, a scene's folder. The reader names a file outside it by its whole path.
+fn from_folder(folder: &Path, path: &str) -> String {
+    let whole = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    if !Path::new(path).is_absolute() {
+        return path.to_string();
+    }
+    let folder = whole(if folder.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        folder
+    });
+    let path = whole(Path::new(path));
+    let shared = (folder.components().zip(path.components()))
+        .take_while(|(a, b)| a == b)
+        .count();
+    let up = (folder.components().skip(shared)).map(|_| "..".to_string());
+    let down = (path.components().skip(shared)).map(|c| c.as_os_str().to_string_lossy().into());
+    up.chain(down).collect::<Vec<String>>().join("/")
+}
+
+/// The id of the part in `dir` when that is `parts/<id>` in the scene's folder or one above it.
+fn id_in_parts(dir: &str) -> Option<&str> {
+    dir.trim_start_matches("../")
+        .strip_prefix("parts/")
+        .filter(|id| !id.contains('/'))
+}
+
+/// Each part of `files`, a scene's part files by their paths from its folder. A part file inside
+/// another part's folder counts with the outermost, as a module's own copies of what it uses do.
+fn parts_read(files: &[(String, String)]) -> Vec<PartRead> {
+    let dir = |path: &str| path.strip_suffix("/part.jsonc").map(str::to_string);
+    let dirs: BTreeSet<String> = files.iter().filter_map(|(path, _)| dir(path)).collect();
+    let mut parts: Vec<PartRead> = Vec::new();
+    for (path, text) in files {
+        let Some(own) = dir(path) else {
+            continue;
+        };
+        let outer = (own.match_indices('/').map(|(end, _)| &own[..end]))
+            .find(|up| dirs.contains(*up))
+            .unwrap_or(&own);
+        let (values, estimates) = sourced(text);
+        match parts.iter_mut().find(|part| part.dir == outer) {
+            Some(part) => {
+                part.values += values;
+                part.estimates += estimates;
+            }
+            None => parts.push(PartRead {
+                dir: outer.to_string(),
+                in_parts: id_in_parts(outer).map(str::to_string),
+                values,
+                estimates,
+            }),
+        }
+    }
+    parts
+}
+
+/// A part a scene reads that is not from a catalog.
+struct ProjectPart {
+    /// `./soil`, by its path from the scene's folder, or `parts/soil` for one in `parts/` that
+    /// `orbe.jsonc` does not record.
+    path: String,
+    values: usize,
+    estimates: usize,
+}
+
+impl ProjectPart {
+    /// `./soil, 4 of its 9 values are estimates`.
+    fn text(&self) -> String {
+        let Self {
+            path,
+            values,
+            estimates,
+        } = self;
+        match (values, estimates) {
+            (0, _) => format!("{path}, no value in it gives a source"),
+            (_, 0) => format!("{path}, none of its {values} values is an estimate"),
+            (1, _) => format!("{path}, its one value is an estimate"),
+            (_, 1) => format!("{path}, 1 of its {values} values is an estimate"),
+            _ => format!("{path}, {estimates} of its {values} values are estimates"),
+        }
+    }
 }
 
 impl Judged {
@@ -136,24 +255,17 @@ fn judged(scene: &Path, tests: &[(String, PathBuf)]) -> Option<Judged> {
                 .map(|(name, bytes)| (name.as_str(), bytes.as_slice())),
         )
     });
-    // A catalog part's copy sits at `parts/<id>/part.jsonc`, and a part of the project's own in
-    // a folder of its own.
+    let from_here: Vec<(String, String)> = (rest.iter())
+        .map(|(path, text)| (from_folder(folder, path), text.clone()))
+        .collect();
+    let parts_read = parts_read(&from_here);
     let mut catalog_parts = BTreeSet::new();
-    let mut project_parts = BTreeSet::new();
     let mut part_folders = Vec::new();
-    for (path, _) in rest {
-        let mut segments = path.rsplit('/');
-        let (Some("part.jsonc"), Some(id)) = (segments.next(), segments.next()) else {
-            continue;
-        };
-        if segments.next() == Some("parts") {
-            catalog_parts.insert(id.to_string());
-            let dir = folder.join(path);
-            let dir = dir.parent().unwrap_or(folder);
-            let hash = project_file::copy_hash(dir).unwrap_or_default();
-            part_folders.push((id.to_string(), hash));
-        } else {
-            project_parts.insert(format!("./{id}"));
+    for part in &parts_read {
+        if let Some(id) = &part.in_parts {
+            catalog_parts.insert(id.clone());
+            let hash = project_file::copy_hash(&folder.join(&part.dir)).unwrap_or_default();
+            part_folders.push((id.clone(), hash));
         }
     }
     let tests = tests
@@ -178,38 +290,48 @@ fn judged(scene: &Path, tests: &[(String, PathBuf)]) -> Option<Judged> {
         firmware,
         tests,
         catalog_parts,
-        project_parts: project_parts.into_iter().collect(),
+        parts_read,
         part_folders,
     })
 }
 
-/// The project above `scene`, with its catalogs, each catalog part in `used` whose copy in
-/// `parts/` differs from the one `orbe.jsonc` says was published, as `id version`, and each
-/// part in `used` that `orbe.jsonc` pins, as `(id, version)`.
-type Found = (PathBuf, Vec<String>, Vec<String>, Vec<(String, String)>);
+/// The project above a scene, and what its `orbe.jsonc` says of the parts the scene read.
+#[derive(Default)]
+struct Project {
+    root: PathBuf,
+    catalogs: Vec<String>,
+    /// Each part whose copy in `parts/` differs from the one published, with its version.
+    edited: Vec<(String, String)>,
+    /// Each part `orbe.jsonc` pins, with its version.
+    pinned: Vec<(String, String)>,
+}
 
-fn project(scene: &Path, used: &BTreeSet<String>) -> Option<Found> {
+/// The project above `scene`, with what it says of the parts in `used`. `None` outside one.
+fn project(scene: &Path, used: &BTreeSet<String>) -> Option<Project> {
     let folder = scene
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let root = project_file::root_above(folder)?;
     let file = project_file::read(&root).ok()??;
-    let edited = file
-        .parts
-        .iter()
+    let pinned: Vec<(String, String)> = (file.parts.iter())
+        .filter(|(id, _)| used.contains(id.as_str()))
+        .map(|(id, entry)| (id.clone(), entry.version.clone()))
+        .collect();
+    let edited = (file.parts.iter())
         .filter(|(id, entry)| {
             used.contains(id.as_str())
                 && project_file::copy_hash(&root.join("parts").join(id))
                     .is_ok_and(|hash| hash != entry.hash)
         })
-        .map(|(id, entry)| format!("{id} {}", entry.version))
-        .collect();
-    let pinned = (file.parts.iter())
-        .filter(|(id, _)| used.contains(id.as_str()))
         .map(|(id, entry)| (id.clone(), entry.version.clone()))
         .collect();
-    Some((root, file.catalogs, edited, pinned))
+    Some(Project {
+        root,
+        catalogs: file.catalogs,
+        edited,
+        pinned,
+    })
 }
 
 /// `file` by its path from the project folder `root`, so a record names it the same from any
@@ -255,13 +377,34 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-/// `a`, `a or b`, or `a, b or c`.
-fn either(items: &[&str]) -> String {
-    match items {
-        [] => String::new(),
-        [one] => (*one).to_string(),
-        [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
+impl Filed<'_> {
+    /// The warning as fields: its code, its rule or the feature orbe does not model, its refs,
+    /// its message and the test that saw it.
+    fn json(&self) -> Value {
+        let d = self.diagnostic;
+        let mut value = json!({
+            "code": d.code,
+            "refs": d.json["refs"],
+            "message": d.message(),
+            "test": self.file,
+        });
+        for key in ["rule", "feature"] {
+            if d.json["data"][key].is_string() {
+                value[key] = d.json["data"][key].clone();
+            }
+        }
+        value
     }
+}
+
+/// `led1 never checked`, with the count of those past the third.
+fn never_checked(unread: &[String]) -> String {
+    const NAMED: usize = 3;
+    let mut names: Vec<String> = unread.iter().take(NAMED).cloned().collect();
+    if unread.len() > NAMED {
+        names.push(format!("{} more", unread.len() - NAMED));
+    }
+    format!("{} never checked", judge::listed(&names, "and"))
 }
 
 /// The verdict on each scene the reports opened, in the order they first opened them.
@@ -289,7 +432,7 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
         })
         .collect();
     let mut filed: Vec<Filed<'_>> = Vec::new();
-    let mut keys: Vec<(Kind, String, String, &str)> = Vec::new();
+    let mut keys: Vec<(Kind, String, String, String, &str)> = Vec::new();
     for (report, seen) in &mine {
         for d in &seen.warnings {
             let kind = judge::kind(d);
@@ -300,7 +443,13 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
             } else {
                 d.source.as_str()
             };
-            let key = (kind, d.code.clone(), d.json["refs"].to_string(), source);
+            let key = (
+                kind,
+                d.code.clone(),
+                d.about().to_string(),
+                d.json["refs"].to_string(),
+                source,
+            );
             if !keys.contains(&key) {
                 keys.push(key);
                 filed.push(Filed {
@@ -320,13 +469,18 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
             }
         }
     }
-    let raised = |accept: &Accept| {
-        filed.iter().any(|f| {
-            f.diagnostic.code == accept.warning
-                && f.diagnostic
-                    .accepted()
-                    .is_some_and(|by| by["name"] == accept.name.as_str())
-        })
+    // What an accept covered, in the order the tests saw it.
+    let raised = |accept: &Accept| -> Vec<&Filed<'_>> {
+        filed
+            .iter()
+            .filter(|f| {
+                f.diagnostic.code == accept.warning
+                    && f.diagnostic.rule() == accept.rule.as_deref()
+                    && f.diagnostic
+                        .accepted()
+                        .is_some_and(|by| by["name"] == accept.name.as_str())
+            })
+            .collect()
     };
     let stopped: Vec<String> = reports
         .iter()
@@ -350,9 +504,9 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
     let mut read = BTreeSet::new();
     let mut inputs: Vec<&str> = Vec::new();
     let mut outputs: Vec<&str> = Vec::new();
-    for (report, seen) in &mine {
-        driven.extend(report.exercised.driven.iter().cloned());
-        read.extend(report.exercised.read.iter().cloned());
+    for (_, seen) in &mine {
+        driven.extend(seen.driven.iter().map(String::as_str));
+        read.extend(seen.read.iter().map(String::as_str));
         for input in &seen.inputs {
             if !inputs.contains(&input.as_str()) {
                 inputs.push(input);
@@ -368,12 +522,11 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
         .into_iter()
         .filter(|i| !driven.contains(*i))
         .collect();
-    let unread: Vec<&str> = outputs.into_iter().filter(|o| !read.contains(*o)).collect();
     let path = Path::new(scene);
     let mut files: Vec<PathBuf> = mine.iter().map(|(r, _)| r.file.clone()).collect();
     files.dedup();
     let root = project(path, &BTreeSet::new())
-        .map(|(root, ..)| root)
+        .map(|project| project.root)
         .unwrap_or_default();
     let tests: Vec<(String, PathBuf)> = files
         .into_iter()
@@ -384,7 +537,54 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
         .as_ref()
         .map(|j| j.catalog_parts.clone())
         .unwrap_or_default();
-    let (root, catalogs, edited, pinned) = project(path, &used).unwrap_or_default();
+    let Project {
+        root,
+        catalogs,
+        edited,
+        pinned,
+    } = project(path, &used).unwrap_or_default();
+    // A part in `parts/` that the project's `orbe.jsonc` does not record came from no catalog.
+    // With no `orbe.jsonc`, nothing says where one came from.
+    let recorded =
+        |id: &String| root.as_os_str().is_empty() || pinned.iter().any(|(pinned, _)| pinned == id);
+    // A light on a module the project made is an output. One on a catalog module is not.
+    let ours = |id: &String| {
+        (judged.as_ref()).is_some_and(|j| !j.catalog_parts.contains(id) || !recorded(id))
+    };
+    for (light, module) in mine.iter().flat_map(|(_, seen)| &seen.module_lights) {
+        if ours(module) && !outputs.contains(&light.as_str()) {
+            outputs.push(light);
+        }
+    }
+    let unread: Vec<&str> = (outputs.iter().copied())
+        .filter(|output| !read.contains(output))
+        .collect();
+    let unread_names = judge::unread_names(&unread, &outputs);
+    let mut project_parts: Vec<ProjectPart> = (judged.iter().flat_map(|j| &j.parts_read))
+        .filter(|part| !part.in_parts.as_ref().is_some_and(recorded))
+        .map(|part| ProjectPart {
+            path: match &part.in_parts {
+                Some(id) => format!("parts/{id}"),
+                None if part.dir.starts_with("../") => part.dir.clone(),
+                None => format!("./{}", part.dir),
+            },
+            values: part.values,
+            estimates: part.estimates,
+        })
+        .collect();
+    project_parts.sort_by(|a, b| a.path.cmp(&b.path));
+    let runs: Vec<&Seen> = mine.iter().map(|(_, seen)| *seen).collect();
+    let facts = judge::facts(&runs);
+    let ran_ps: u64 = runs.iter().map(|seen| seen.ran_ps).sum();
+    let ran = match tests.len() {
+        1 => format!("{} simulated", orbe_session::time_text(ran_ps)),
+        n => format!("{} simulated in {n} tests", orbe_session::time_text(ran_ps)),
+    };
+    // A board whose sketch some test ran was checked there.
+    let not_started: Vec<&String> = (runs.first().iter())
+        .flat_map(|first| &first.not_started)
+        .filter(|board| runs.iter().all(|seen| seen.not_started.contains(board)))
+        .collect();
     let count = |kind: Kind| filed.iter().filter(|f| f.kind == kind).count();
     let scene_accepts = accepts.iter().filter(|a| a.part.is_none()).count();
     let mut counts = Vec::new();
@@ -406,21 +606,26 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
     if count(Kind::Bench) > 0 {
         counts.push(format!("{} to check on the bench", count(Kind::Bench)));
     }
-    if count(Kind::NotChecked) > 0 || !stopped.is_empty() {
+    let fully_checked =
+        count(Kind::NotChecked) == 0 && stopped.is_empty() && not_started.is_empty();
+    if !fully_checked {
         counts.push("not fully checked".to_string());
     }
     if !edited.is_empty() {
         counts.push(plural(edited.len(), "edited part", "edited parts"));
     }
-    let clean = counts.is_empty();
-    let mut lines = vec![format!(
-        "Build {scene}: {}",
-        if clean {
-            "clean".to_string()
-        } else {
-            counts.join(", ")
+    let clean = counts.is_empty() && unread.is_empty();
+    if !unread.is_empty() {
+        if counts.is_empty() {
+            counts.push("no problems found".to_string());
         }
-    )];
+        counts.push(never_checked(&unread_names));
+    }
+    if clean {
+        counts.push("clean".to_string());
+    }
+    counts.push(ran);
+    let mut lines = vec![format!("Build {scene}: {}", counts.join(", "))];
     for f in filed.iter().filter(|f| f.kind == Kind::Problem) {
         lines.push(format!("  problem      {}", warning_line(f)));
     }
@@ -429,13 +634,18 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
             Some(part) => format!("by the design of {part}"),
             None => "in the scene".to_string(),
         };
-        let seen = if raised(accept) {
-            ""
-        } else {
-            ", raised by no test"
+        let seen = match raised(accept).as_slice() {
+            [] => ", raised by no test".to_string(),
+            [first, rest @ ..] => {
+                let more = match rest.len() {
+                    0 => String::new(),
+                    n => format!(", and {n} more"),
+                };
+                format!(". Seen: {}{more}", first.diagnostic.message())
+            }
         };
         lines.push(format!(
-            "  accepted     {} {by}{seen}. {}",
+            "  accepted     {} {by}{seen}. Reason given: {}",
             accept.text(),
             accept.why
         ));
@@ -477,35 +687,55 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
     if let Some(line) = orbe_session::not_checked_line(simplified.len()) {
         lines.push(format!("  {line}"));
     }
+    // Each run starts the board again, so what counts is the longest one.
+    let longest = runs.iter().map(|seen| seen.ran_ps).max().unwrap_or(0);
+    let longest = orbe_session::time_text(longest);
+    for board in &not_started {
+        let ran = match runs.len() {
+            1 => format!("the {longest} simulated"),
+            n => format!("any of {n} runs, the longest {longest} simulated"),
+        };
+        lines.push(format!(
+            "  not checked  {board} never started its sketch in {ran}"
+        ));
+    }
     for file in &stopped {
         lines.push(format!(
             "  not checked  {file} stopped at something orbe cannot run"
         ));
     }
+    for fact in &facts {
+        lines.push(format!("  seen         {}", fact.message));
+    }
     let mut exercise = Vec::new();
     if !undriven.is_empty() {
-        exercise.push(format!("no test drove {}", either(&undriven)));
+        exercise.push(format!("no test drove {}", judge::listed(&undriven, "or")));
     }
     if !unread.is_empty() {
-        exercise.push(format!("no `expect` read {}", either(&unread)));
+        exercise.push(format!(
+            "no `expect` read {}",
+            judge::listed(&unread_names, "or")
+        ));
     }
     if !exercise.is_empty() {
         lines.push(format!("  exercise     {}.", exercise.join(", and ")));
     }
-    for part in &edited {
+    for (id, version) in &edited {
         lines.push(format!(
-            "  edited       {part}, changed since it was published"
+            "  edited       {id} {version}, changed since it was published"
         ));
     }
+    for part in &project_parts {
+        lines.push(format!("  project      {}", part.text()));
+    }
     if let Some(judged) = &judged {
-        if !judged.project_parts.is_empty() {
-            lines.push(format!(
-                "  project      {}",
-                judged.project_parts.join(", ")
-            ));
-        }
         lines.push(format!("  {}", judged.line(&catalogs, &pinned)));
     }
+    let of = |kind: Kind| -> Vec<Value> {
+        (filed.iter().filter(|f| f.kind == kind))
+            .map(Filed::json)
+            .collect()
+    };
     let record = json!({
         "format": FORMAT,
         "orbe": crate::VERSION,
@@ -522,7 +752,48 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
         "failed": failed,
         "timed_out": timed_out,
         "clean": clean,
+        "fully_checked": fully_checked,
+        "ran_ms": orbe_session::ms_value(ran_ps),
+        "hashes": {
+            "scene": judged.as_ref().map(|j| &j.scene),
+            "parts": judged.as_ref().map(|j| &j.parts),
+            "firmware": judged.as_ref().and_then(|j| j.firmware.as_ref()),
+        },
         "lines": lines,
+        "problems": of(Kind::Problem),
+        "expected": of(Kind::Expected),
+        // What orbe does not model that the runs met. `not_checked` lists what they simplified.
+        "limits": of(Kind::NotChecked),
+        "accepted": accepts
+            .iter()
+            .map(|accept| json!({
+                "code": accept.warning,
+                "rule": accept.rule,
+                "refs": [accept.name],
+                "why": accept.why,
+                "by": if accept.part.is_some() { "part" } else { "scene" },
+                "part": accept.part,
+                "up_to": accept.up_to,
+                "seen": raised(accept).iter().map(|f| f.json()).collect::<Vec<_>>(),
+            }))
+            .collect::<Vec<_>>(),
+        "stopped": stopped,
+        "not_started": not_started,
+        "undriven": undriven,
+        "unread": unread,
+        "facts": facts,
+        "edited": edited
+            .iter()
+            .map(|(id, version)| json!({ "part": id, "version": version }))
+            .collect::<Vec<_>>(),
+        "project_parts": project_parts
+            .iter()
+            .map(|part| json!({
+                "part": part.path,
+                "values": part.values,
+                "estimates": part.estimates,
+            }))
+            .collect::<Vec<_>>(),
         // Every margin warning, a test's expected one too, since the real part may differ.
         "bench": filed
             .iter()
@@ -592,7 +863,7 @@ pub(crate) fn last_record(scene: &Path) -> Option<Value> {
 /// The last test record on `scene` with the tests it ran, or what to say instead: no project,
 /// no record, or a stale one.
 fn fresh(scene: &Path) -> Result<(Value, Vec<String>), String> {
-    let Some((root, ..)) = project(scene, &BTreeSet::new()) else {
+    let Some(Project { root, .. }) = project(scene, &BTreeSet::new()) else {
         return Err(
             "No test record, since the scene is in no project with `orbe.jsonc`. Run `orbe test` for its verdict.".to_string(),
         );

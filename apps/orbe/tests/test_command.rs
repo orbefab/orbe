@@ -547,7 +547,7 @@ fn the_first_target_reads_the_engine_values_while_pressed() {
 
     let json =
         replies("open\nstep 50ms\npress @btn1\nstep 50ms\nget @nano.D13\nget @led1\nget @led1.i\n");
-    assert_eq!(json[4]["data"]["ref"], "@nano.D13");
+    assert_eq!(json[4]["data"]["refs"][0], "nano.D13");
     assert_eq!(json[4]["data"]["kind"], "pin");
     assert_eq!(json[4]["data"]["value"]["level"], "high");
     let volts = json[4]["data"]["value"]["v"].as_f64().unwrap();
@@ -696,7 +696,7 @@ fn each_command_replies_in_text() {
         [
             "11> step 50ms",
             "  t=154ms (from 104ms)",
-            "    by 123ms led1 dim, brightness=567.6 µA over 20ms"
+            "    by 123ms led1 dim, brightness=568 µA over 20ms"
         ]
     );
     assert!(
@@ -735,7 +735,7 @@ fn each_command_replies_in_text() {
         [
             "PASS tests/a.test (scene.jsonc)",
             "1 passed, 0 failed",
-            "Build scene.jsonc: clean"
+            "Build scene.jsonc: clean, 154ms simulated"
         ]
     );
 }
@@ -792,14 +792,14 @@ fn each_command_replies_with_one_json_envelope() {
     let leds = step["data"]["leds"].as_array().unwrap();
     // The board's LEDs did not change, so the step leaves them out.
     assert_eq!(leds.len(), 1);
-    assert_eq!(leds[0]["ref"], "@led1");
+    assert_eq!(leds[0]["refs"][0], "led1");
     assert_eq!(leds[0]["state"], "off");
     assert!(leds[0]["brightness"].as_f64().unwrap() < 1e-6);
     assert_eq!(expect["data"]["passed"], true);
     assert_eq!(expect["data"]["expected"], "@led1 off");
     assert_eq!(
         press["data"],
-        serde_json::json!({ "ref": "@btn1", "landed_ms": 100.0 })
+        serde_json::json!({ "refs": ["btn1"], "landed_ms": 100.0 })
     );
 
     assert_eq!(ps(&until["t_ms"]), 104_000_000_000u64);
@@ -809,12 +809,12 @@ fn each_command_replies_with_one_json_envelope() {
     let edges = until["data"]["edges"].as_array().unwrap();
     assert_eq!(
         edges[0],
-        serde_json::json!({ "kind": "edge", "at_ms": 100.0, "ref": "@nano.D2", "level": "high" })
+        serde_json::json!({ "kind": "edge", "at_ms": 100.0, "refs": ["nano.D2"], "level": "high" })
     );
-    assert_eq!(edges[1]["ref"], "@nano.D13");
+    assert_eq!(edges[1]["refs"][0], "nano.D13");
     let changes = until["data"]["changes"].as_array().unwrap();
     assert_eq!(changes[0]["kind"], "led");
-    assert_eq!(changes[0]["ref"], "@led1");
+    assert_eq!(changes[0]["refs"][0], "led1");
     assert_eq!(changes[0]["state"], "dim");
     assert!(changes[0]["brightness"].as_f64().unwrap() > 0.0005);
 
@@ -826,7 +826,7 @@ fn each_command_replies_with_one_json_envelope() {
     );
 
     let parts = snapshot["data"]["parts"].as_array().unwrap();
-    assert_eq!(parts[0]["ref"], "@nano");
+    assert_eq!(parts[0]["refs"][0], "nano");
     assert_eq!(parts[0]["type"], "nano-board");
     assert_eq!(parts[0]["pins"]["D13"]["level"], "high");
     assert_eq!(parts[5]["value"]["state"], "lit");
@@ -1094,7 +1094,7 @@ fn test_paths_name_files_or_project_folders() {
     assert_eq!(run.code, 0, "{}", run.stdout);
     assert!(
         run.stdout.starts_with(
-            "PASS tests/a.test (scene.jsonc)\n1 passed, 0 failed\nBuild scene.jsonc: clean\n"
+            "PASS tests/a.test (scene.jsonc)\n1 passed, 0 failed\nBuild scene.jsonc: not fully checked, 0s simulated\n"
         ),
         "{}",
         run.stdout
@@ -1529,7 +1529,30 @@ const BMP_READS: &str = "open\nstep 1ms\nset temperature 20\nset pressure 101325
 step --until serial contains \" Pa\" --timeout 2s\n\
 expect serial contains \"Temperature = 20.00\"\n\
 expect serial contains \"Pressure = 101325.02\"\n\
-expect warning chip.protocol @mod.u\nsnapshot\n";
+expect warning chip.protocol config_in_normal @mod.u\nsnapshot\n";
+
+/// An `expect warning` on a code that checks several rules names one. A line with none is
+/// refused with the line to write, for the rule that fired.
+#[test]
+fn an_expect_warning_with_no_rule_prints_the_line_to_write() {
+    let dir = project(&BMP_READS.replace("chip.protocol config_in_normal", "chip.protocol"));
+    bmp_scene(
+        dir.path(),
+        "",
+        r#"["nano.5V", "mod.VCC"], ["nano.GND", "mod.GND"], ["nano.A4", "mod.SDA"], ["nano.A5", "mod.SCL"]"#,
+    );
+    let run = orbe(dir.path(), &["test"]);
+    assert_eq!(run.code, 2, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout
+            .contains("`chip.protocol` checks several rules, and this line names none")
+            && run
+                .stdout
+                .contains("write `expect warning chip.protocol config_in_normal @mod.u`"),
+        "{}",
+        run.stdout
+    );
+}
 
 /// Powering the 3.3 V module from the Nano's 5V pin is past Table 3. The sensor still reads,
 /// and the run warns on VDD past 4.25 V.
@@ -1708,7 +1731,7 @@ fn a_bmp280_back_powered_through_oled_pullups_warns_supply_low_and_powered_stays
     let powered = setup(
         true,
         "open\nstep --until serial contains \" Pa\" --timeout 3s\nexpect serial contains \"Temperature = 25.00\"\nsnapshot\n\
-         expect warning chip.protocol @mod.u\n",
+         expect warning chip.protocol config_in_normal @mod.u\n",
     );
     let run = orbe(powered.path(), &["test", "-v"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
@@ -1827,7 +1850,7 @@ expect no diagnostics
     assert_eq!(json[2]["data"]["value"]["lines"][1], "orbe 16x2 LCD   ");
     assert_eq!(json[3]["data"]["kind"], "backlight");
     assert_eq!(json[3]["data"]["value"]["state"], "lit");
-    assert_eq!(json[4]["data"]["ref"], "@lcd");
+    assert_eq!(json[4]["data"]["refs"][0], "lcd");
     assert_eq!(json[4]["data"]["kind"], json[2]["data"]["kind"]);
     assert_eq!(json[4]["data"]["value"], json[2]["data"]["value"]);
 }
@@ -1851,7 +1874,7 @@ fn get_on_servo_and_oled_reads_their_part_readings() {
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(run.stdout.contains("servo angle="), "{}", run.stdout);
     let json = replies_in(&servo_dir);
-    assert_eq!(json[2]["data"]["ref"], "@servo");
+    assert_eq!(json[2]["data"]["refs"][0], "servo");
     assert_eq!(json[2]["data"]["kind"], "part");
     assert_eq!(json[2]["data"]["value"]["angle"], json[3]["data"]["value"]);
     assert_eq!(
@@ -1884,10 +1907,10 @@ fn get_on_servo_and_oled_reads_their_part_readings() {
         .iter()
         .map(|r| r["reply"].clone())
         .collect();
-    assert_eq!(json[2]["data"]["ref"], "@oled");
+    assert_eq!(json[2]["data"]["refs"][0], "oled");
     assert_eq!(json[2]["data"]["kind"], "screen");
     assert_eq!(json[2]["data"]["value"], json[3]["data"]["value"]);
-    assert_eq!(json[4]["data"]["ref"], "@oled.display");
+    assert_eq!(json[4]["data"]["refs"][0], "oled.display");
     assert_eq!(json[4]["data"]["kind"], "screen");
     assert_eq!(json[4]["data"]["value"], json[3]["data"]["value"]);
 }

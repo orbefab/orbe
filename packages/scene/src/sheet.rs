@@ -63,11 +63,16 @@ pub struct Keeps {
     pub fix: String,
 }
 
+/// One name as the list every `refs` is.
+fn listed<S: serde::Serializer>(name: &str, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_seq([name])
+}
+
 /// A scene part a fix part keeps in spec, and the pins whose signal it carries, such as
 /// `matrix` with `DIN` and `CLK`.
 #[derive(Clone, Debug, Serialize)]
 pub struct Kept {
-    #[serde(rename = "ref")]
+    #[serde(rename = "refs", serialize_with = "listed")]
     pub r#ref: String,
     /// Its own pins, by name.
     pub pins: Vec<String>,
@@ -99,7 +104,7 @@ pub struct SheetPart {
 /// Where one scene part sits.
 #[derive(Clone, Debug, Serialize)]
 pub struct Placed {
-    #[serde(rename = "ref")]
+    #[serde(rename = "refs", serialize_with = "listed")]
     pub r#ref: String,
     #[serde(flatten)]
     pub at: Place,
@@ -141,7 +146,7 @@ pub struct SheetWire {
 /// A scene part that supplies the build, such as a USB cable or a battery.
 #[derive(Clone, Debug, Serialize)]
 pub struct Supply {
-    #[serde(rename = "ref")]
+    #[serde(rename = "refs", serialize_with = "listed")]
     pub r#ref: String,
     pub part: String,
     /// In volts. `None` for a source whose voltage changes over the run.
@@ -195,7 +200,7 @@ pub struct BenchNote {
 /// A file a scene part takes, as the scene writes its path.
 #[derive(Clone, Debug, Serialize)]
 pub struct SheetFile {
-    #[serde(rename = "ref")]
+    #[serde(rename = "refs", serialize_with = "listed")]
     pub r#ref: String,
     pub param: String,
     pub path: String,

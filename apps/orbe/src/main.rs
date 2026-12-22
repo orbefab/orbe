@@ -1303,7 +1303,7 @@ fn run_tests(paths: &[PathBuf], verbose: bool, step_timeout: Option<&str>, json:
                         "{}:{}: still running at {} after {} s",
                         file.display(),
                         update.line,
-                        orbe_session::ms_text(update.t_ps),
+                        orbe_session::time_text(update.t_ps),
                         update.elapsed.as_secs(),
                     );
                 }

@@ -118,25 +118,20 @@ fn each_print_names_the_start_bit_of_its_last_byte() {
     for print in [NANO, DEVKITC] {
         let root = block(print.block);
         let script = format!("open\nstep {}ps\nstep 2ms\n", print.start_ps);
-        let lines = live(&root, &script);
+        let replies = live_replies(&root, &script);
         let stamp = if print.block == DEVKITC.block {
             DEVKITC_EDGE_PS
         } else {
             print.start_ps
         };
-        let sent = format!("serial \"\\n\" (last byte sent from {}ms)", ms(stamp));
+        let changes: Vec<Change> = replies.iter().flat_map(changes).collect();
         assert!(
-            lines.iter().any(|line| line.contains(&sent)),
-            "{sent}\n{}",
-            lines.join("\n")
+            changes.iter().any(|change| matches!(change,
+                Change::Serial { sent_at_ps, text, .. } if *sent_at_ps == stamp && text == "\n")),
+            "{stamp}\n{}",
+            shown(&changes)
         );
     }
-}
-
-/// `ps` in milliseconds as a reply prints it, with no trailing zeros.
-fn ms(ps: u64) -> String {
-    let text = format!("{}.{:09}", ps / 1_000_000_000, ps % 1_000_000_000);
-    text.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 /// The picosecond of the DevKitC `\n` start bit in the logic trace. The chip reaches that bit

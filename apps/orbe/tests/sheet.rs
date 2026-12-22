@@ -204,7 +204,7 @@ fn json_carries_the_same_facts() {
     assert_eq!(wires[0]["net"], "board__3V3");
 
     let placed = data["wiring"]["placed"].as_array().unwrap();
-    let board = placed.iter().find(|p| p["ref"] == "board").unwrap();
+    let board = placed.iter().find(|p| p["refs"][0] == "board").unwrap();
     assert_eq!(board["how"], "on");
     assert_eq!(board["pin"], "GPIO8");
     assert_eq!(board["hole"], "bb.h11");
@@ -213,7 +213,7 @@ fn json_carries_the_same_facts() {
     let supplies = data["power"]["supplies"].as_array().unwrap();
     assert_eq!(supplies.len(), 1, "{supplies:?}");
     let usb = &supplies[0];
-    assert_eq!(usb["ref"], "usb");
+    assert_eq!(usb["refs"][0], "usb");
     assert_eq!(usb["part"], "usb-cable-micro-b");
     assert_eq!(usb["volts"], 5.0);
     assert_eq!(usb["rated_amps"], 0.5);
@@ -228,7 +228,7 @@ fn json_carries_the_same_facts() {
     assert!(
         files
             .iter()
-            .any(|f| f["ref"] == "board" && f["param"] == "app"),
+            .any(|f| f["refs"][0] == "board" && f["param"] == "app"),
         "{files:?}"
     );
 }
@@ -241,7 +241,7 @@ fn a_nano_block_and_a_battery_block() {
     assert_eq!(supplies[0]["part"], "usb-cable-mini-b");
     assert_eq!(
         supplies[0]["current"],
-        format!("@{}.i", supplies[0]["ref"].as_str().unwrap())
+        format!("@{}.i", supplies[0]["refs"][0].as_str().unwrap())
     );
     let run = orbe(&["sheet", &scene("nano-button-led"), "--only", "power"]);
     assert!(
@@ -263,7 +263,7 @@ fn a_nano_block_and_a_battery_block() {
     let battery = data("nano-9v-regulator", &["--only", "power"]);
     let supplies = battery["power"]["supplies"].as_array().unwrap();
     assert_eq!(supplies.len(), 1, "{supplies:?}");
-    assert_eq!(supplies[0]["ref"], "bat");
+    assert_eq!(supplies[0]["refs"][0], "bat");
     assert_eq!(supplies[0]["volts"], 9.0);
     assert_eq!(supplies[0]["current"], "@bat.cell.i");
     let feeds: Vec<&str> = strs(&supplies[0]["feeds"][0]["pins"]);
@@ -332,7 +332,7 @@ fn every_block_has_a_sheet() {
             .as_array()
             .unwrap()
             .iter()
-            .map(|p| p["ref"].as_str().unwrap())
+            .map(|p| p["refs"][0].as_str().unwrap())
             .collect();
         let listed: usize = data["parts"]
             .as_array()
@@ -385,7 +385,7 @@ fn a_supply_feeds_only_the_net_its_source_feeds() {
     let data = data_in(dir.path(), "series", &["--only", "power"]);
     let supplies = data["power"]["supplies"].as_array().unwrap();
     let feeds = |name: &str| -> Vec<(String, Vec<String>)> {
-        let supply = supplies.iter().find(|s| s["ref"] == name).unwrap();
+        let supply = supplies.iter().find(|s| s["refs"][0] == name).unwrap();
         supply["feeds"]
             .as_array()
             .unwrap()

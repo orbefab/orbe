@@ -1907,6 +1907,20 @@ impl Actives {
                             rule,
                         });
                     }
+                    for (feature, at) in dev.unmodeled() {
+                        found.push(Diagnostic::ChipUnmodeledFeature {
+                            part: part(),
+                            at,
+                            feature,
+                        });
+                    }
+                    if let Some((work, at)) = dev.supply_low() {
+                        found.push(Diagnostic::ChipSupplyLow {
+                            part: part(),
+                            at,
+                            work,
+                        });
+                    }
                     if let Some((at, sender)) = dev.miswired() {
                         found.push(Diagnostic::ChipLinkMiswired {
                             part: part(),
@@ -2857,7 +2871,7 @@ fn model<'c>(circuit: &'c Circuit, chip: &Chip) -> &'c crate::netlist::Chip {
 }
 
 /// The name of a chip's part. A test's script chip is no part and carries its own.
-fn name(circuit: &Circuit, chip: &Chip) -> Name {
+pub(crate) fn name(circuit: &Circuit, chip: &Chip) -> Name {
     match chip.part {
         Some(part) => circuit.netlist.part(part).name.clone(),
         None => match &chip.core {

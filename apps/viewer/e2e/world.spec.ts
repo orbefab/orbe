@@ -40,7 +40,7 @@ function reads(text: string | null, value: number | undefined): boolean {
   return value !== undefined && Math.abs(shownValue(text) - value) <= 1e-3 * Math.abs(value);
 }
 
-/** Whether `found`, which `--json` gives to four significant digits, is `expected`. */
+/** Whether `found`, a reading `--json` gives, is `expected` to a part in a thousand. */
 function near(found: number | undefined, expected: number): boolean {
   return found !== undefined && Math.abs(found - expected) <= 1e-3 * Math.abs(expected);
 }

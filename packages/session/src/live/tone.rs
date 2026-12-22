@@ -242,6 +242,11 @@ impl Log {
         self.meters.iter().position(|meter| meter.path == path)
     }
 
+    /// The voltage across meter `index`'s part.
+    pub(super) fn column(&self, index: usize) -> &orbe_engine::name::Ref {
+        &self.meters[index].column
+    }
+
     pub(super) fn reading(&self, index: usize) -> &str {
         &self.meters[index].reading
     }

@@ -14,7 +14,7 @@
 use orbe_model::Time;
 use serde::Serialize;
 
-use crate::diagnostic::significant;
+use crate::diagnostic::{apart, significant};
 use crate::name::Ref;
 
 /// A held reading within this share of its limit's scale is near, 10 times the reading bar.
@@ -120,12 +120,13 @@ pub struct Near {
 impl Near {
     /// One line, such as `#u1.pin.VCC held 4.75 V, 5.5% over its 4.5 V minimum`.
     pub fn message_in(&self, namer: &dyn Fn(&Ref) -> String) -> String {
+        let edge = matches!(self.limit, Limit::Edge | Limit::I2cRise);
+        let scale = if edge { 1e9 } else { 1.0 };
+        let (reading, value) = apart(self.reading * scale, self.value * scale);
         if self.limit == Limit::Edge {
             return format!(
-                "{} has its slowest edge take {} ns of the {} ns a quarter of its clock's shortest gap allows, so twice its wiring would take it past",
+                "{} has its slowest edge take {reading} ns of the {value} ns a quarter of its clock's shortest gap allows, so twice its wiring would take it past",
                 namer(&self.subject),
-                significant(self.reading * 1e9),
-                significant(self.value * 1e9),
             );
         }
         if self.limit == Limit::I2cRise {
@@ -134,10 +135,8 @@ impl Near {
                 crate::edges::EdgeRule::I2c,
             );
             return format!(
-                "{} has its slowest edge rise from 0.3 to 0.7 of a step in {} ns of the {} ns {}, so twice its wiring would take it past",
+                "{} has its slowest edge rise from 0.3 to 0.7 of a step in {reading} ns of the {value} ns {}, so twice its wiring would take it past",
                 namer(&self.subject),
-                significant(self.reading * 1e9),
-                significant(self.value * 1e9),
                 rule.allows(),
             );
         }
@@ -157,24 +156,22 @@ impl Near {
             .as_ref()
             .map_or_else(String::new, |over| format!(" over {}", namer(over)));
         format!(
-            "{} held {} {unit}{over}, within {}% of the limit, {side} {} {unit}",
+            "{} held {reading} {unit}{over}, within {}% of the limit, {side} {value} {unit}",
             namer(&self.subject),
-            significant(self.reading),
             significant(self.share * 100.0),
-            significant(self.value),
         )
     }
 
-    /// The JSON a run folder and a session carry, with `ref` named by `namer`.
+    /// The JSON a run folder and a session carry, with `ref` named by `namer` and full numbers.
     pub fn json_in(&self, namer: &dyn Fn(&Ref) -> String) -> serde_json::Value {
         let mut json = serde_json::json!({
             "code": self.limit.code(),
             "limit": self.limit,
             "ref": namer(&self.subject),
-            "reading": significant(self.reading),
-            "value": significant(self.value),
+            "reading": self.reading,
+            "value": self.value,
             "unit": self.limit.unit(),
-            "share": significant(self.share),
+            "share": self.share,
             "t_ps": self.at.as_ps(),
         });
         if let Some(over) = &self.over {
@@ -336,6 +333,40 @@ mod tests {
 
     fn ms(n: u64) -> Time {
         Time::from_ps(n * 1_000_000_000)
+    }
+
+    /// Text shows as many digits as tell a reading from its limit, and JSON gives both in full.
+    #[test]
+    fn a_near_reading_never_prints_as_its_limit() {
+        let near = |limit, reading, value| Near {
+            limit,
+            subject: Ref::Net(crate::name::Name::new("vcc").unwrap()),
+            over: None,
+            reading,
+            value,
+            share: 0.0000692,
+            at: ms(0),
+        };
+        let namer = |subject: &Ref| subject.to_string();
+        for (limit, reading, value, shown) in [
+            (Limit::OperatingHigh, 5.999585, 6.0, "held 5.9996 V, "),
+            (Limit::OperatingHigh, 5.999585, 6.0, "maximum of 6 V"),
+            (Limit::SupplyMin, 4.5, 4.4996, "minimum of 4.4996 V"),
+            (Limit::VoltageHigh, 5.123456, 5.5, "held 5.12 V, "),
+            (Limit::VoltageHigh, 5.5, 5.5, "held 5.5 V, "),
+            (
+                Limit::Edge,
+                99.99e-9,
+                100e-9,
+                "take 99.99 ns of the 100 ns ",
+            ),
+        ] {
+            let said = near(limit, reading, value).message_in(&namer);
+            assert!(said.contains(shown), "{said}");
+        }
+        let json = near(Limit::OperatingHigh, 5.999585, 6.0).json_in(&namer);
+        assert_eq!(json["reading"], 5.999585);
+        assert_eq!(json["share"], 0.0000692);
     }
 
     #[test]

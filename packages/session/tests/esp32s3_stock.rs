@@ -585,8 +585,8 @@ fn a_stock_wire_write_and_read_run_past_the_fifo() {
         .collect();
     assert_eq!(found.len(), 1, "{text}");
     assert!(
-        found[0].starts_with("warning[chip.protocol] oled.display")
-            && found[0].contains("rule read"),
+        found[0].starts_with("warning[chip.unmodeled_feature] oled.display")
+            && found[0].contains("feature read"),
         "{text}"
     );
 }

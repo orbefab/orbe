@@ -50,7 +50,7 @@ impl Bench {
             Levels::from_slice(&self.levels),
         );
         // The host warns each rule the first time.
-        if let Some((rule, _)) = cx.broken()
+        if let Some((rule, _)) = cx.broken().or(cx.first_supply_low())
             && !self.broke.contains(&rule)
         {
             self.broke.push(rule);
@@ -461,7 +461,7 @@ fn the_backlight_lights_from_its_led_without_the_controller_supply() {
 }
 
 #[test]
-fn a_supply_under_the_module_minimum_runs_and_warns_low_supply() {
+fn a_supply_under_the_module_minimum_runs_and_warns_supply_low() {
     let mut bench = Bench::new();
     // VDD past 4.5 V and under the module's 4.7 V.
     bench.levels[WATCH_VDD] = true;
@@ -471,5 +471,5 @@ fn a_supply_under_the_module_minimum_runs_and_warns_low_supply() {
     bench.begin(false);
     bench.print("hello, world!");
     assert_eq!(bench.lines()[0], line0("hello, world!"));
-    assert_eq!(bench.broke, ["low_supply"]);
+    assert_eq!(bench.broke, ["bus_cycle"]);
 }

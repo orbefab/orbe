@@ -5,7 +5,7 @@ use orbe_model::Drive;
 
 use crate::netlist::{Contact, Netlist};
 
-use crate::diagnostic::{Diagnostic, ProtocolRule};
+use crate::diagnostic::{Diagnostic, Feature, ProtocolRule};
 use crate::display::Brightness;
 use crate::name::Name;
 
@@ -385,7 +385,7 @@ fn a_transaction_on_other_data_nets_is_dropped_with_one_warning() {
 }
 
 /// Command words a release cuts to 8 bits and to 24, and pixels before COLMOD picks 16 bits,
-/// warn `chip.protocol` once a rule, at its first time, and write nothing. The pixel write after
+/// warn once each, at the first time, and write nothing. The pixel write after
 /// COLMOD lands.
 #[test]
 fn each_broken_rule_warns_once_at_its_first_time() {
@@ -405,16 +405,20 @@ fn each_broken_rule_warns_once_at_its_first_time() {
     let mut session = open(&netlist, Vec::new(), BUDGET);
     chunked(&mut session, STOP, 9);
     let ends = [US + 2 * BYTE_PS / 8, 6 * US + (32 + 4) * BYTE_PS / 8];
-    let rule = |rule, at| Diagnostic::ChipProtocol {
-        part: "#lcd1".parse().unwrap(),
-        at: Time::from_ps(at),
-        rule,
-    };
+    let part = || "#lcd1".parse().unwrap();
     assert_eq!(
         session.diagnostics(),
         [
-            rule(ProtocolRule::Command, ends[0]),
-            rule(ProtocolRule::PixelFormat, ends[1]),
+            Diagnostic::ChipProtocol {
+                part: part(),
+                at: Time::from_ps(ends[0]),
+                rule: ProtocolRule::Command,
+            },
+            Diagnostic::ChipUnmodeledFeature {
+                part: part(),
+                at: Time::from_ps(ends[1]),
+                feature: Feature::PixelFormat,
+            },
         ]
     );
     assert_eq!(image(&session)[..4], [5, 6, 0, 0]);

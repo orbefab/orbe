@@ -327,7 +327,7 @@ impl St77916 {
     fn begin(&mut self, cx: &mut Cx, at: Time, command: u8) -> Open {
         let registers = &mut self.controller.registers;
         if matches!(command, RAMWR | RAMWRC) && registers.colmod & 0x07 != 0x05 {
-            cx.broke(PIXEL_FORMAT, at);
+            cx.unmodeled(PIXEL_FORMAT, at);
             return Open::Dropped;
         }
         match command {

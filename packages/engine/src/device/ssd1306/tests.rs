@@ -50,7 +50,7 @@ impl Bus {
     }
 
     fn keep(&mut self, cx: Cx) {
-        if let Some((rule, _)) = cx.broken() {
+        if let Some((rule, _)) = cx.broken().or(cx.first_unmodeled()) {
             self.broke.push(rule);
         }
         if let Some(drawn) = cx.drawn() {
@@ -215,7 +215,7 @@ fn a_command_with_co_set_is_one_byte_then_a_control_byte() {
 }
 
 #[test]
-fn scroll_reads_and_unknown_commands_break_their_rules_by_name() {
+fn scroll_reads_and_unknown_commands_warn_by_name() {
     let mut bus = Bus::new();
     bus.send(&[0x00, 0x26, 0, 0, 0, 7, 0, 0xff, 0x2f]);
     // An unknown command's next byte is a command of its own.
@@ -230,7 +230,7 @@ fn scroll_reads_and_unknown_commands_break_their_rules_by_name() {
     assert_eq!(bus.dev.registers().multiplex, 63);
     let mut cx = Cx::default();
     bus.dev.start(&mut cx, Time::from_ps(1), Dir::Read);
-    assert_eq!(cx.broken().map(|(rule, _)| rule), Some("read"));
+    assert_eq!(cx.first_unmodeled().map(|(name, _)| name), Some("read"));
     assert_eq!(bus.dev.read(&mut Cx::default(), Time::from_ps(2)), 0xff);
 }
 
