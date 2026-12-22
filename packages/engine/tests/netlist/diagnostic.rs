@@ -432,7 +432,7 @@ fn other_samples() -> Vec<Diagnostic> {
             from: Time::from_ps(4_000),
             to: Time::from_ps(6_000),
         },
-        Diagnostic::RatingVoltage(VoltageExcursion {
+        Diagnostic::RatingVoltage(Box::new(VoltageExcursion {
             over: None,
             pin: Ref::Pin(name("u1"), name("PC0")),
             low: Some(-0.5),
@@ -442,7 +442,7 @@ fn other_samples() -> Vec<Diagnostic> {
             first: Time::ZERO,
             over_ps: None,
             operating: false,
-        }),
+        })),
         Diagnostic::RatingTemperature(TemperatureExcursion {
             part: u1(),
             low: -40.0,

@@ -2596,7 +2596,7 @@ pub enum Diagnostic {
     /// A relay's open contact warns when it holds more than `ratings.contact_voltage` for 1 ms, on
     /// `no` or `nc` over `com`. A shorter kick as a contact opens on a coil is an arc on a real
     /// contact, which the model does not have.
-    RatingVoltage(VoltageExcursion),
+    RatingVoltage(Box<VoltageExcursion>),
     /// A chip's supply pin dropped between unpowered and its datasheet minimum.
     ///
     /// Refs is the chip's supply pin, `#<part>.pin.<pin>`. `t_ps` is the first time the supply pin
@@ -5666,7 +5666,7 @@ mod tests {
 
     #[test]
     fn rating_voltage_message_rounds_values_and_keeps_data_unrounded() {
-        let diag = Diagnostic::RatingVoltage(VoltageExcursion {
+        let diag = Diagnostic::RatingVoltage(Box::new(VoltageExcursion {
             over: None,
             pin: "#s3__mod__u1.pin.GPIO4".parse().unwrap(),
             low: Some(-0.3),
@@ -5676,7 +5676,7 @@ mod tests {
             first: Time::from_ps(1_000_000),
             over_ps: Some(4_562_490_689),
             operating: false,
-        });
+        }));
         let value = serde_json::to_value(&diag).unwrap();
         assert_eq!(
             value["message"],
@@ -5686,7 +5686,7 @@ mod tests {
         assert_eq!(value["data"]["high"], 3.600019234965837);
         assert_eq!(value["data"]["low"], -0.3);
 
-        let zero_floor = Diagnostic::RatingVoltage(VoltageExcursion {
+        let zero_floor = Diagnostic::RatingVoltage(Box::new(VoltageExcursion {
             over: None,
             pin: "#c1.pin.a".parse().unwrap(),
             low: Some(-0.0),
@@ -5696,7 +5696,7 @@ mod tests {
             first: Time::ZERO,
             over_ps: None,
             operating: false,
-        });
+        }));
         assert_eq!(
             zero_floor.message(),
             "#c1.pin.a reaches -0.00123 V over the chip's ground, outside its 0 V floor"

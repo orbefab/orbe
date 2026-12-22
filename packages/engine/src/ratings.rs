@@ -1736,14 +1736,16 @@ impl Ratings {
             .limits
             .iter()
             .filter_map(|limit| Some(Diagnostic::RegulatorCurrentLimit(limit.excursion.clone()?)));
-        let drives = self
-            .drives
-            .iter()
-            .filter_map(|drive| Some(Diagnostic::RatingVoltage(drive.excursion.clone()?)));
-        let ceilings = self
-            .supply_ceilings
-            .iter()
-            .filter_map(|ceiling| Some(Diagnostic::RatingVoltage(ceiling.excursion.clone()?)));
+        let drives = self.drives.iter().filter_map(|drive| {
+            Some(Diagnostic::RatingVoltage(Box::new(
+                drive.excursion.clone()?,
+            )))
+        });
+        let ceilings = self.supply_ceilings.iter().filter_map(|ceiling| {
+            Some(Diagnostic::RatingVoltage(Box::new(
+                ceiling.excursion.clone()?,
+            )))
+        });
         let body_diodes = self
             .body_diodes
             .iter()
@@ -2368,7 +2370,7 @@ impl Window {
                     blocked,
                 })
             }
-            _ => Diagnostic::RatingVoltage(excursion),
+            _ => Diagnostic::RatingVoltage(Box::new(excursion)),
         })
     }
 
