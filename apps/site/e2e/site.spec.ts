@@ -26,6 +26,7 @@ import {
 
 import worker from "../redirect.js";
 import { blockLicenseSummary } from "../src/format";
+import { LISTS, PROMISE } from "../src/promise";
 import { PART_SECTIONS } from "../src/sections";
 
 const INSTALL = /orbe add|cargo install|orbefab\.com\/orbe\/install\.sh/;
@@ -518,10 +519,23 @@ test.describe("landing", () => {
     }
   });
 
-  test("the start page has no player and no Block cards", async () => {
-    await expect(page.getByTestId("block-stage")).toHaveCount(0);
+  test("the start page says what orbe checks, runs and leaves to the bench", async () => {
+    await expect(page.getByTestId("promise")).toHaveText(PROMISE);
+    const checks = page.locator("#what-orbe-checks");
+    for (const { title, items } of LISTS) {
+      await expect(checks.getByRole("heading", { name: title })).toBeVisible();
+      for (const item of items) await expect(checks.getByText(item, { exact: true })).toBeVisible();
+    }
+  });
+
+  // This browser draws 3D on the processor, so the Block waits for a click.
+  test("the start page shows its Block as a picture and loads no 3D until a click", async () => {
+    const player = page.getByTestId("home-player");
+    await expect(player).toHaveAttribute("data-player", "play");
+    await expect(player.getByRole("img")).toBeVisible();
     await expect(page.locator("canvas")).toHaveCount(0);
     await expect(page.locator("[data-scene-parts]")).toHaveCount(0);
+    expect(urls.filter((url) => /\/live-|\/orbe-wasm\//.test(url))).toEqual([]);
   });
 
   test("the start page shows no install command", async () => {
@@ -574,6 +588,91 @@ test.describe("landing", () => {
   test("the wordmark's font loads from /orbe/fonts/", () => {
     expect(urls.some((url) => url.endsWith("/orbe/fonts/Syne-VariableFont_wght.ttf"))).toBe(true);
   });
+});
+
+/** Opens the start page in a browser that says a graphics card draws its 3D. */
+async function openWithCard(context: BrowserContext, base: string): Promise<Page> {
+  await context.addInitScript(() => {
+    const real = WebGL2RenderingContext.prototype.getParameter;
+    WebGL2RenderingContext.prototype.getParameter = function (name: number) {
+      const UNMASKED_RENDERER_WEBGL = 0x9246;
+      return name === UNMASKED_RENDERER_WEBGL ? "A graphics card" : real.call(this, name);
+    };
+  });
+  const page = await context.newPage();
+  await page.goto(`${base}/orbe/`);
+  return page;
+}
+
+test("the start page's Block plays by itself with a graphics card, and Hold to press lights its LED", async ({ browser, host }) => {
+  const context = await browser.newContext({ viewport: VIEW });
+  const page = await openWithCard(context, host.base);
+  const player = page.getByTestId("home-player");
+  await expect(player).toHaveAttribute("data-player", "live", { timeout: 60_000 });
+  await expect(player.getByRole("img")).toHaveCount(0);
+  const hold = player.getByRole("button", { name: "Hold to press" });
+  await hold.hover();
+  await page.mouse.down();
+  await waitGlow(page, true);
+  await page.mouse.up();
+  await waitGlow(page, false);
+
+  // It waits off screen, and goes on where it was.
+  const state = () => page.evaluate(() => document.querySelector('[data-testid="home-player"]')?.textContent?.includes("playing"));
+  expect(await state()).toBe(true);
+  await page.locator("#privacy").scrollIntoViewIfNeeded();
+  await expect.poll(state).toBe(false);
+  await player.scrollIntoViewIfNeeded();
+  await expect.poll(state).toBe(true);
+  await context.close();
+});
+
+test("the start page's Block waits for a click when the visitor asks for less motion", async ({ browser, host }) => {
+  const context = await browser.newContext({ reducedMotion: "reduce" });
+  const page = await openWithCard(context, host.base);
+  const player = page.getByTestId("home-player");
+  await expect(player).toHaveAttribute("data-player", "play");
+  await expect(page.locator("canvas")).toHaveCount(0);
+  await player.getByRole("button", { name: "Play it here" }).click();
+  await expect(player).toHaveAttribute("data-player", /loading|live/);
+  await context.close();
+});
+
+test("the start page's Block goes back to its picture when it does not load", async ({ browser, host }) => {
+  for (const missing of ["**/assets/live-*.js", "**/orbe-wasm/**"]) {
+    const context = await browser.newContext();
+    await context.route(missing, (route) => route.abort());
+    const page = await context.newPage();
+    await page.goto(`${host.base}/orbe/`);
+    const player = page.getByTestId("home-player");
+    await player.getByRole("button", { name: "Play it here" }).click();
+    await expect(player, missing).toHaveAttribute("data-player", "failed", { timeout: 30_000 });
+    await expect(player.getByRole("img")).toBeVisible();
+    await expect(player).toContainText("The circuit did not load, so this is a picture.");
+    await expect(page.locator("h1")).toBeVisible();
+    await context.close();
+  }
+});
+
+test("the start page shows its Block's picture with no WebGL 2 and with no script", async ({ browser, host }) => {
+  const plain = await browser.newContext({ javaScriptEnabled: false });
+  const still = await plain.newPage();
+  await still.goto(`${host.base}/orbe/`);
+  await expect(still.getByTestId("home-player").getByRole("img")).toBeVisible();
+  await expect(still.getByTestId("home-player").getByRole("button")).toHaveCount(0);
+  await expect(still.getByTestId("promise")).toHaveText(PROMISE);
+  await plain.close();
+
+  const context = await browser.newContext();
+  await context.addInitScript(noWebgl2);
+  const page = await context.newPage();
+  await page.goto(`${host.base}/orbe/`);
+  const player = page.getByTestId("home-player");
+  await expect(player).toHaveAttribute("data-player", "no-webgl");
+  await expect(player.getByRole("img")).toBeVisible();
+  await expect(player).toContainText("Your browser can't show 3D here, so this is a picture.");
+  await expect(player.getByRole("button")).toHaveCount(0);
+  await context.close();
 });
 
 test.describe("parts search", () => {
@@ -1610,15 +1709,18 @@ test("pages emit valid JSON-LD and listed parts stay indexable", async ({ host }
   expect(block.ld["@type"]).toBe("BreadcrumbList");
 });
 
+/** Runs in the page before its scripts, and takes WebGL 2 away. */
+function noWebgl2(): void {
+  const real = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, kind: string, ...rest: unknown[]) {
+    if (kind === "webgl2") return null;
+    return (real as (...args: unknown[]) => unknown).call(this, kind, ...rest);
+  } as typeof real;
+}
+
 test("with no WebGL 2 a part page says so and does not say which value it shows", async ({ browser, host }) => {
   const context = await browser.newContext();
-  await context.addInitScript(() => {
-    const real = HTMLCanvasElement.prototype.getContext;
-    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, kind: string, ...rest: unknown[]) {
-      if (kind === "webgl2") return null;
-      return (real as (...args: unknown[]) => unknown).call(this, kind, ...rest);
-    } as typeof real;
-  });
+  await context.addInitScript(noWebgl2);
   const page = await context.newPage();
   await page.goto(`${host.base}/orbe/parts/resistor-axial/`);
   await expect(page.getByTestId("no-webgl")).toHaveText("Your browser can't show 3D here.");

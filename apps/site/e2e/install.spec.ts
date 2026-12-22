@@ -13,7 +13,7 @@ test("the start page shows each command and the Block's scene", async ({ browser
   const texts = (await installs.locator("[data-copy-text]").allInnerTexts()).map((text) => text.trim());
   expect(texts).toEqual([
     "curl -fsSL https://orbefab.com/orbe/install.sh | sh",
-    "orbe skills get core",
+    "Use orbe to design and test this. Run `orbe skills get core` first.",
     "orbe add nano-button-led",
     "orbe check scene.jsonc",
     "orbe test",
@@ -25,9 +25,9 @@ test("the start page shows each command and the Block's scene", async ({ browser
   await expect(page.getByTestId("cli-coming")).toHaveCount(0);
   const body = await page.locator("main").innerText();
   expect(body).toContain("For Linux x86_64, Linux arm64 and macOS arm64.");
-  expect(body).toContain("Run this once so your agent knows how to use orbe.");
+  expect(body).toContain("Paste this to your agent, after what you want to build. The command prints how to use the orbe you installed.");
   expect(body).toContain("A Block is a small circuit that works: a scene file, its firmware and its tests. In an empty folder, orbe add copies one in.");
-  expect(body).toContain("The scene file describes the circuit:");
+  expect(body).toContain("See the scene file, which describes the circuit");
   expect(body).toContain("Runs the firmware and the Block's tests.");
   expect(body).toContain("Opens the circuit in 3D, runs time, then closes the session.");
   expect(body).not.toContain("Boards:");

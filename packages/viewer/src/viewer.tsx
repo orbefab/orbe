@@ -594,6 +594,9 @@ export interface ViewerProps {
   readonly source: SessionSource;
   /** Called once the canvas has its renderer, scene and camera. */
   readonly onCreated?: (state: RootState) => void;
+  /** Called each time a scene's parts and wires are built, so a page can take a picture it showed
+   * meanwhile away. */
+  readonly onSceneBuilt?: () => void;
   /** A wheel scrolls the page, and zooms only with Ctrl or ⌘. One finger scrolls the page,
    * unless it lands on a dial, a glass or a button. Two fingers orbit and zoom. The site starts
    * with every card closed. The viewer's own page leaves this off. */
@@ -610,7 +613,7 @@ const KEYS = new Set(["t", "h", "f", "p", "escape"]);
 /** Draws the session's scene and its frames, sends presses, `set`, `play`, `pause` and `get`
  * back, and floats the cards over it. `T` toggles the top view, `H` the scene alone, `F` frames
  * the scene and `P` the probe. */
-export function Viewer({ source, onCreated, pageScroll = false, pressedAt = null }: ViewerProps) {
+export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pressedAt = null }: ViewerProps) {
   const surface: Surface = pageScroll ? "site" : "cli";
   const stage = useStageTheme();
   const [box, setBox] = useState<HTMLDivElement | null>(null);
@@ -665,11 +668,14 @@ export function Viewer({ source, onCreated, pageScroll = false, pressedAt = null
     if (pressedAt !== null) setWaiting(pressedAt);
   }, [pressedAt]);
 
+  const sceneBuilt = useRef(onSceneBuilt);
+  sceneBuilt.current = onSceneBuilt;
   const onBuilt = useCallback(
     (next: DrawnScene) => {
       setPartErrors(next.errors);
       setBuilt(next);
       framing.set(drawnBoxes(next));
+      sceneBuilt.current?.();
     },
     [framing],
   );

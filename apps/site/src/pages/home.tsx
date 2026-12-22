@@ -1,12 +1,18 @@
 import type { ReactNode } from "react";
-import type { BlockCard } from "../data";
+import buildPage from "../build-page.png";
+import { HomePlayer } from "../components/home-player";
 import { at } from "../paths";
+import { LISTS, PROMISE, TELL_AGENT } from "../promise";
 import { STARTER } from "../starter";
 import { CliComing, Install } from "./layout";
 
 export interface Home {
-  readonly blocks: readonly BlockCard[];
+  /** How many Blocks and how many parts the catalog offers. */
+  readonly blocks: number;
   readonly parts: number;
+  /** The starter Block's picture, and the part Hold to press drives. */
+  readonly picture: string | null;
+  readonly hold: `@${string}` | null;
   /** The starter Block's scene.jsonc, the file the third step shows. */
   readonly scene: string;
 }
@@ -59,13 +65,26 @@ function SceneFile({ text }: { text: string }) {
 export function HomePage({ home }: { home: Home }) {
   return (
     <>
-      <p className="font-mono text-[0.6875rem] text-brand uppercase tracking-[0.16em]">Get orbe</p>
-      <h1 className="mt-3 max-w-[20ch] font-medium text-[clamp(2rem,4vw,3rem)] leading-[1.1] tracking-tight">
-        A hardware simulator for the AI agent you already use.
-      </h1>
-      <p className="mt-4 max-w-[42rem] text-[1.125rem] text-muted-foreground leading-relaxed">
-        orbe runs your firmware on simulated Arduino and ESP32-S3 boards, so your agent can test a project's circuit and code before you buy parts or build it.
-      </p>
+      <div className="grid grid-cols-1 items-center gap-8 lg:grid-cols-[minmax(0,1fr)_30rem] lg:gap-10">
+        <div className="min-w-0">
+          <p className="font-mono text-[0.6875rem] text-brand uppercase tracking-[0.16em]">Get orbe</p>
+          <h1 className="mt-3 max-w-[20ch] font-medium text-[clamp(2rem,4vw,3rem)] leading-[1.1] tracking-tight">
+            A hardware simulator for the AI agent you already use.
+          </h1>
+          <p className="mt-4 max-w-[42rem] text-[1.125rem] text-muted-foreground leading-relaxed">
+            orbe runs your firmware on simulated Arduino and ESP32-S3 boards, so your agent can test a project's circuit and code before you buy parts or build it.
+          </p>
+        </div>
+        <HomePlayer
+          alt="A button and an LED on an Arduino Nano, wired on a breadboard."
+          hold={home.hold}
+          name={STARTER}
+          picture={home.picture}
+          playing="orbe is running this Nano's program in your browser. Hold the button to light the LED."
+          registry={at.registry}
+          wasm={at.wasm}
+        />
+      </div>
       <div className="mt-8 grid border-border border-y sm:grid-cols-3">
         <div className="py-4 sm:pr-6">
           <p className="flex items-center gap-2 font-medium">
@@ -108,8 +127,10 @@ export function HomePage({ home }: { home: Home }) {
         <Step n="02" title="Tell your agent">
           {__ORBE_SITE_INSTALL__ ? (
             <>
-              <Install lines={["orbe skills get core"]} />
-              <p className="text-muted-foreground">Run this once so your agent knows how to use orbe.</p>
+              <Install lines={[TELL_AGENT]} wrap />
+              <p className="text-muted-foreground">
+                Paste this to your agent, after what you want to build. The command prints how to use the orbe you installed.
+              </p>
             </>
           ) : (
             <CliComing />
@@ -123,8 +144,12 @@ export function HomePage({ home }: { home: Home }) {
                 copies one in.
               </p>
               <Install lines={[`orbe add ${STARTER}`]} />
-              <p className="text-muted-foreground text-sm">The scene file describes the circuit:</p>
-              <SceneFile text={home.scene} />
+              <details>
+                <summary className="cursor-pointer text-muted-foreground text-sm hover:text-foreground">See the scene file, which describes the circuit</summary>
+                <div className="mt-3">
+                  <SceneFile text={home.scene} />
+                </div>
+              </details>
             </>
           ) : (
             <CliComing />
@@ -155,11 +180,15 @@ export function HomePage({ home }: { home: Home }) {
         </Step>
       </ol>
 
+      <BuildPage />
+
+      <Checks />
+
       <div className="mt-14 grid gap-4 sm:grid-cols-2">
         <a className="block border border-border p-5 transition-colors hover:border-brand" href={at.blocks}>
           <span className="font-medium">Blocks →</span>
           <span className="mt-2 block text-muted-foreground text-sm">
-            {home.blocks.length} small circuits that work. Each one plays live in 3D in your browser.
+            {home.blocks} small circuits that work. Each one plays live in 3D in your browser.
           </span>
         </a>
         <a className="block border border-border p-5 transition-colors hover:border-brand" href={at.parts}>
@@ -170,6 +199,90 @@ export function HomePage({ home }: { home: Home }) {
 
       <Privacy />
     </>
+  );
+}
+
+/** The first wires of the starter Block, as `orbe facts` prints them and build-page.png shows them. */
+const WIRES = [
+  ["1", "#d12b2b", "red", "a12", "pin 5V", "bottom + rail"],
+  ["2", "#161616", "black", "a14", "pin GND", "bottom - rail"],
+  ["3", "#d12b2b", "red", "a20", "the button", "bottom + rail"],
+  ["4", "#2f5fd0", "blue", "j11", "pin D2", "j22, the button"],
+] as const;
+
+/** A piece of a page an agent writes to build from, with a picture `orbe draw` made. */
+function BuildPage() {
+  return (
+    <section className="mt-14" data-testid="build-page">
+      <h2 className="font-medium text-xl">A page to build from</h2>
+      <p className="mt-3 max-w-[44rem] text-muted-foreground">
+        Once the tests pass, ask your agent for build instructions. orbe gives it each hole and each wire of the scene, and draws the pictures. Your
+        agent writes the page, to read on a phone or to print. This is one step of such a page.
+      </p>
+      <div className="mt-5 grid grid-cols-1 items-center gap-6 border border-border bg-white p-4 text-[#111111] sm:p-6 md:grid-cols-2">
+        <img
+          alt="A breadboard with a Nano, a button and a resistor. Four numbered wires go between their holes."
+          className="h-auto w-full border border-[#d3d3d7]"
+          decoding="async"
+          height={373}
+          loading="lazy"
+          src={buildPage}
+          width={540}
+        />
+        <table className="w-full border-collapse text-left text-sm">
+          <thead>
+            <tr className="border-[#d3d3d7] border-b text-[#5b5b63] text-xs">
+              <th className="py-2 pr-3 font-medium">No.</th>
+              <th className="py-2 pr-3 font-medium">Wire</th>
+              <th className="py-2 pr-3 font-medium">From</th>
+              <th className="py-2 font-medium">To</th>
+            </tr>
+          </thead>
+          <tbody>
+            {WIRES.map(([number, colour, word, hole, pin, to]) => (
+              <tr className="border-[#d3d3d7] border-b align-top" key={number}>
+                <td className="py-2 pr-3">{number}</td>
+                <td className="whitespace-nowrap py-2 pr-3">
+                  <span className="mr-1.5 inline-block size-3 rounded-[3px]" style={{ background: colour }} />
+                  {word}
+                </td>
+                <td className="py-2 pr-3">
+                  <b className="font-mono">{hole}</b>, {pin}
+                </td>
+                <td className="py-2">{to}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+/** What orbe promises, and the three lists of where that stops. README.md says the same. */
+function Checks() {
+  return (
+    <section className="mt-14 border-border border-t pt-7" id="what-orbe-checks">
+      <h2 className="font-medium text-xl">What orbe checks</h2>
+      <p className="mt-3 max-w-[44rem] leading-relaxed" data-testid="promise">
+        {PROMISE}
+      </p>
+      <div className="mt-7 grid gap-x-8 gap-y-7 md:grid-cols-3">
+        {LISTS.map(({ title, items }) => (
+          <div key={title}>
+            <h3 className="flex items-center gap-2 font-medium">
+              <span className="inline-block size-[0.45rem] bg-brand" />
+              {title}
+            </h3>
+            <ul className="mt-2 grid list-disc gap-2 pl-4 text-[0.9375rem] text-muted-foreground leading-normal">
+              {items.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 

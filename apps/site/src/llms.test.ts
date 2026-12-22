@@ -16,6 +16,7 @@ import {
   partsDescription,
   sitemapPaths,
 } from "./llms.ts";
+import { PROMISE } from "./promise.ts";
 import type { BlockRecord, Item, PartRecord } from "./records.ts";
 
 function blockItem(name: string, title: string, description?: string): Item<BlockRecord> {
@@ -176,6 +177,8 @@ describe("discoveryPaths, sitemapXml and llms output", () => {
     expect(txt).not.toContain("orbe skills get");
     expect(full).not.toContain("orbe skills get");
 
+    expect(txt).toContain(`\n\n${PROMISE}\n\n`);
+    expect(full).toContain(`\n\n${PROMISE}\n\n`);
     expect(txt).toContain(partsDescription(2));
     expect(txt).toContain("- [Nano [button\\] LED](https://orbefab.com/orbe/blocks/nano-button-led/): Press a button to light an LED.");
     expect(txt).toContain("- [Uno blink](https://orbefab.com/orbe/blocks/uno-blink/): Blinks the on-board LED.");

@@ -142,13 +142,14 @@ export function CliComing() {
 }
 
 /** Install lines, with one Copy button for the whole block. Each page shows them only under
- * `__ORBE_SITE_INSTALL__`, so a build without the flag holds none of them. */
-export function Install({ lines, note }: { lines: readonly string[]; note?: ReactNode }) {
+ * `__ORBE_SITE_INSTALL__`, so a build without the flag holds none of them. `wrap` breaks a
+ * sentence over lines, where a command scrolls instead. */
+export function Install({ lines, note, wrap = false }: { lines: readonly string[]; note?: ReactNode; wrap?: boolean }) {
   const text = lines.join("\n");
   return (
     <div data-copy-root data-testid="install">
       <div className="flex min-w-0 items-stretch overflow-hidden border border-border bg-muted font-mono text-sm">
-        <pre className="min-w-0 flex-1 overflow-x-auto p-4" data-copy-text>{text}</pre>
+        <pre className={`min-w-0 flex-1 p-4 ${wrap ? "whitespace-pre-wrap" : "overflow-x-auto"}`} data-copy-text>{text}</pre>
         <CopyButton boxed text={text} />
       </div>
       {note === undefined ? null : <p className="mt-3 text-muted-foreground text-sm">{note}</p>}

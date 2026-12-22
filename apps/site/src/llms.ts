@@ -1,4 +1,5 @@
 import { at, ORIGIN } from "./paths.ts";
+import { PROMISE } from "./promise.ts";
 
 export { ORIGIN };
 
@@ -136,6 +137,7 @@ export function llmsTxt(entries: readonly PageEntry[]): string {
   return `${[
     "# Orbe",
     `> ${homeDescriptionOf(site)}`,
+    PROMISE,
     section("Site", [site.map(pageBullet).join("\n")]),
     section("Blocks", [blocks.map(pageBullet).join("\n")]),
     section("Parts", [parts.map(pageBullet).join("\n")]),
@@ -147,6 +149,7 @@ export function llmsFullTxt(entries: readonly PageEntry[]): string {
   return `${[
     "# Orbe",
     `> ${homeDescriptionOf(site)}`,
+    PROMISE,
     section("Site", site.map(fullPageBlock)),
     section("Blocks", blocks.map(fullPageBlock)),
     section("Parts", parts.map(fullPageBlock)),
