@@ -440,6 +440,8 @@ test.describe("live session", () => {
     // Paused, the page draws one frame of the session's again and again, in the colour the test
     // gives every pixel.
     orbe("pause");
+    // Two pages drawn in software starve each other, so the first stops drawing meanwhile.
+    await page.goto("about:blank");
     const ring = await forcedPixels(browser, session.url ?? "");
     try {
       const { page: view, show } = ring;
@@ -482,6 +484,8 @@ test.describe("live session", () => {
       expect(top.changed, JSON.stringify(top)).toBeLessThan(frame);
     } finally {
       await ring.context.close();
+      await page.goto(session.url ?? "");
+      await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@ring") !== undefined, null, { timeout: 30_000 });
     }
   });
 
