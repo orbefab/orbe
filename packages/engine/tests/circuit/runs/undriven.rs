@@ -144,6 +144,34 @@ fn a_gate_something_holds_is_quiet() {
     assert_eq!(undriven(&netlist(NO_PULL_UP, &["d"], &parts)), []);
 }
 
+/// A relay's contact holds what it joins, as a switch's does: `no` while the coil is energized
+/// and `nc` while it is not.
+#[test]
+fn a_gate_behind_an_open_relay_contact_is_undriven() {
+    let relayed = |coil: &str, contact: &str| {
+        let other = if contact == "no" { "nc" } else { "no" };
+        let mut parts = switched(10.0);
+        parts.push(json!({
+            "name": "k1", "kind": "relay",
+            "pins": { "coil_a": coil, "coil_b": "gnd", "com": "pd2", contact: "held", other: "free" },
+            "inductance": val(0.005, "H"), "coil_resistance": val(70.0, "ohm"),
+            "pull_in_current": val(0.05, "A"), "drop_out_current": val(0.007, "A"),
+            "on_resistance": val(0.1, "ohm"), "off_resistance": val(1e8, "ohm")
+        }));
+        parts.push(resistor("hold", "held", "gnd", 10e3));
+        undriven(&netlist(NO_PULL_UP, &["d", "held", "free"], &parts))
+    };
+    for (coil, contact, holds) in [
+        ("gnd", "no", false),
+        ("gnd", "nc", true),
+        ("vcc", "no", true),
+        ("vcc", "nc", false),
+    ] {
+        let found = relayed(coil, contact);
+        assert_eq!(found.is_empty(), holds, "{coil} {contact}: {found:?}");
+    }
+}
+
 #[test]
 fn a_gate_with_no_load_to_switch_is_quiet() {
     let mut parts = switched(10.0);

@@ -23,7 +23,7 @@
 //! power-on reset (a real chip's flip-flop state after power-up is undefined); the model powers
 //! on cleared.
 
-use orbe_model::{Cx, Device, Drive, Drives, Error, Levels, Params, State, Stop, Time};
+use orbe_model::{Cx, Device, Drive, Drives, Error, Levels, Params, Shifted, State, Stop, Time};
 
 /// Watch order.
 pub const WATCH_SER: usize = 0;
@@ -80,6 +80,7 @@ pub struct Hc595 {
     shown_due: Option<(Time, u8)>,
     /// The next rise of `SRCLK` is one a record already shifted in, which the host shows late.
     held_rise: bool,
+    shifted: Shifted,
 }
 
 impl State for Hc595 {}
@@ -103,7 +104,18 @@ impl Hc595 {
             reset_due: None,
             shown_due: None,
             held_rise: false,
+            shifted: Shifted::default(),
         }
+    }
+
+    /// Goes back to [`Hc595::power_on`] and keeps the count of the bits it took.
+    fn restart(&mut self, levels: Option<Levels>) {
+        self.shifted.clear();
+        let shifted = self.shifted;
+        *self = Hc595 {
+            shifted,
+            ..Hc595::power_on(levels)
+        };
     }
 
     fn due(&self) -> Option<Time> {
@@ -149,6 +161,7 @@ impl Hc595 {
         let before = self.shown_due.map_or(self.shift, |(_, shown)| shown);
         for bit in bits {
             self.shift = (self.shift << 1) | u8::from(bit);
+            self.shifted.bits += 1;
         }
         self.shown_due = Some((Self::later(at, SHIFT_PS), before));
     }
@@ -177,13 +190,14 @@ impl Device for Hc595 {
     fn run_until(&mut self, _cx: &mut Cx, limit: Time) -> Option<Stop> {
         let at = self.due().filter(|&at| at <= limit)?;
         if self.reset_due == Some(at) {
-            *self = Hc595::power_on(None);
+            self.restart(None);
         }
         if self.shown_due.is_some_and(|(time, _)| time == at) {
             self.shown_due = None;
         }
         if self.clear_due == Some(at) {
             self.shift = 0;
+            self.shifted.clear();
             self.clear_due = None;
             self.shown_due = None;
             if self.shift_due.is_some_and(|(time, _)| time == at) {
@@ -236,11 +250,15 @@ impl Device for Hc595 {
     }
 
     fn supply_released(&mut self) {
-        *self = Hc595::power_on(None);
+        self.restart(None);
     }
 
     fn supply_powered(&mut self, levels: Levels) {
-        *self = Hc595::power_on(Some(levels));
+        self.restart(Some(levels));
+    }
+
+    fn shifted(&self) -> Option<Shifted> {
+        Some(self.shifted)
     }
 
     fn input(&mut self, _cx: &mut Cx, at: Time, levels: Levels) {
@@ -285,8 +303,11 @@ impl Device for Hc595 {
         }
         if rise(WATCH_SRCLK) && !held && now[WATCH_SRCLR] {
             self.shift_due = Some((Self::later(at, SHIFT_PS), now[WATCH_SER]));
+            self.shifted.bits += 1;
         }
         if rise(WATCH_RCLK) {
+            // A bit still on its way into the register is not in what the latch takes.
+            self.shifted.latched = self.shifted.bits - u64::from(self.shift_due.is_some());
             self.latch_due = Some((Self::later(at, LATCH_PS), self.shift));
         }
         if prev[WATCH_OE] != now[WATCH_OE] {

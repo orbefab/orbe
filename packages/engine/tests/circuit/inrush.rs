@@ -222,6 +222,77 @@ fn a_capacitor_behind_an_off_transistor_starts_empty() {
     assert!(on > 2.5, "{on} V");
 }
 
+/// The volts each of 10 uF capacitors in series starts with, from `cap` down to ground, with
+/// `parts` around them. The lowest is `c1`, and the nets between them are `s1` and up.
+fn in_series(count: usize, nets: &str, parts: &[String]) -> Vec<f64> {
+    let mut names: Vec<String> = (1..count).map(|n| format!("s{n}")).collect();
+    names.push("gnd".to_string());
+    let nets: String = (names[..count - 1].iter())
+        .map(|net| format!(", \"{net}\""))
+        .chain([nets.to_string()])
+        .collect();
+    let mut json: Value = serde_json::from_str(&netlist(&nets, &parts.join(","))).unwrap();
+    let all = json["parts"].as_array_mut().unwrap();
+    let c1 = all.iter_mut().find(|part| part["name"] == "c1").unwrap();
+    c1["initial"] = Value::Null;
+    let one = c1.clone();
+    c1["pins"]["a"] = names
+        .get(count.wrapping_sub(2))
+        .map_or("cap", |net| net)
+        .into();
+    let mut top = "cap";
+    for (n, net) in names[..count - 1].iter().enumerate() {
+        let mut more = one.clone();
+        more["name"] = format!("more{n}").into();
+        more["pins"] = serde_json::json!({ "a": top, "b": net });
+        all.push(more);
+        top = net;
+    }
+    let results = simulate(&json.to_string());
+    let trace = results.trace().unwrap();
+    let volts = |net: &str| {
+        if net == "gnd" {
+            return 0.0;
+        }
+        let net: Ref = format!("#net.{net}").parse().unwrap();
+        let column = trace.columns().iter().position(|c| *c == net).unwrap();
+        trace.column(column)[0]
+    };
+    let mut top = "cap";
+    let across = names.iter().map(|net| {
+        let volts = volts(top) - volts(net);
+        top = net;
+        volts
+    });
+    across.collect()
+}
+
+/// The insulation of an open contact charges the first of a row of capacitors, and once that one
+/// starts empty, the next.
+#[test]
+fn capacitors_in_series_behind_an_open_contact_all_start_empty() {
+    let open = [switch("sw1", "vcc", "cap", OHM)];
+    for count in [1, 2, 3] {
+        let volts = in_series(count, "", &open);
+        assert!(volts.iter().all(|v| v.abs() < 1e-3), "{count}: {volts:?}");
+    }
+}
+
+/// A supply charges the lower of two capacitors through a resistor, and only an open contact the
+/// upper one.
+#[test]
+fn a_capacitor_a_supply_charges_stays_charged_beside_one_that_starts_empty() {
+    let parts = [
+        switch("sw1", "vcc", "cap", OHM),
+        ohms("r1", "vcc", "mid", 1000.0),
+        ohms("r2", "mid", "gnd", 1000.0),
+        ohms("r3", "mid", "s1", 1000.0),
+    ];
+    let volts = in_series(2, ", \"mid\"", &parts);
+    assert!(volts[0].abs() < 1e-3, "{volts:?}");
+    assert!((volts[1] - 2.5).abs() < 1e-3, "{volts:?}");
+}
+
 /// A resistor charges a capacitor in earnest, up to the largest a maker uses, beside an open
 /// contact or not.
 #[test]
@@ -266,6 +337,35 @@ fn a_large_capacitor_that_starts_charged_from_a_supply_is_not_checked_at_power_o
     assert_eq!(surges(simulate(&empty).diagnostics()), [""; 0]);
     let inside = with_no_initial(&empty, 1000e-6).replace("\"c1\"", "\"board__c1\"");
     assert_eq!(surges(simulate(&inside).diagnostics()), [""; 0]);
+}
+
+/// What holds the surge down is a resistor anywhere on the way round, before the capacitor or
+/// after it.
+#[test]
+fn a_resistor_on_the_ground_side_of_a_large_capacitor_holds_its_surge_down() {
+    for (fed, back, warns) in [
+        (0.5, 0.5, true),
+        (0.5, 10e3, false),
+        (10e3, 0.5, false),
+        // Each step counts on its own.
+        (99.0, 99.0, true),
+        (0.5, 100.0, false),
+    ] {
+        let parts = [
+            ohms("r1", "vcc", "cap", fed),
+            ohms("r2", "low", "gnd", back),
+        ];
+        let mut json: Value = serde_json::from_str(&with_no_initial(
+            &netlist(", \"low\"", &parts.join(",")),
+            1000e-6,
+        ))
+        .unwrap();
+        let all = json["parts"].as_array_mut().unwrap();
+        let c1 = all.iter_mut().find(|part| part["name"] == "c1").unwrap();
+        c1["pins"]["b"] = "low".into();
+        let found = surges(simulate(&json.to_string()).diagnostics());
+        assert_eq!(found == ["#c1"], warns, "{fed} and {back} ohm: {found:?}");
+    }
 }
 
 const RAIL_V: f64 = 5.0;

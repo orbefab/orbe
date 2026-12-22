@@ -3,7 +3,7 @@
 //! A capacitor with no `initial` starts a run charged, as the operating point leaves it, so a
 //! rail stands at its level from the first step. An open contact's insulation and a transistor
 //! that is off would charge one too, given days, and then nothing is left to charge once the
-//! contact closes. [`uncharged`] finds those, and they start empty.
+//! contact closes. [`start`] finds those, and they start empty.
 
 use std::collections::BTreeSet;
 
@@ -33,8 +33,8 @@ const CHARGED_V: f64 = 0.1;
 /// Farad. A capacitor over this draws a surge worth a word when a supply charges it.
 const SURGE_FARAD: f64 = 47e-6;
 
-/// Ohm. A resistor of this or more between a capacitor and its supply holds the surge down, to
-/// 50 mA at 5 V.
+/// Ohm. A resistor of this or more on the way from a capacitor's supply round to its return holds
+/// the surge down, to 50 mA at 5 V.
 const SURGE_OHM: f64 = 100.0;
 
 /// The capacitors with no `initial`.
@@ -87,43 +87,46 @@ pub(crate) fn settle(
 
 /// A run's t = 0, where each capacitor that only leakage charges starts empty. `cores` are the
 /// chips' before it.
+///
+/// Emptying one can leave its charge to the next one in series with it, so it looks again after
+/// each solve until leakage alone charges none.
 pub(crate) fn start(
     circuit: &Circuit,
     solver: &mut Solver,
     cores: &[active::Core],
 ) -> Result<Settled, Diagnostic> {
-    let start = settle(circuit, solver, cores, History::Start)?;
-    let empty = uncharged(circuit, cores, &start.iterate.solution);
-    if empty.is_empty() {
+    let mut start = settle(circuit, solver, cores, History::Start)?;
+    let netlist = &circuit.netlist;
+    let charged = |start: &Settled, id, cap: &Capacitor, empty: &BTreeSet<PartId>| {
+        !empty.contains(&id) && held(cap, &start.iterate.solution).abs() >= CHARGED_V
+    };
+    let mut empty = BTreeSet::new();
+    if !blocks(netlist) || !free(netlist).any(|(id, cap)| charged(&start, id, cap, &empty)) {
         return Ok(start);
     }
-    // A circuit that does not solve so keeps the start it has.
-    Ok(settle(circuit, solver, cores, History::Empty(&empty)).unwrap_or(start))
-}
-
-/// The capacitors that `start` holds charged and that only an open contact's or an off
-/// transistor's leakage charges.
-fn uncharged(circuit: &Circuit, cores: &[active::Core], start: &Solution) -> BTreeSet<PartId> {
-    let netlist = &circuit.netlist;
-    let charged: Vec<_> = free(netlist)
-        .filter(|(_, cap)| held(cap, start).abs() >= CHARGED_V)
-        .collect();
-    if charged.is_empty() || !blocks(netlist) {
-        return BTreeSet::new();
-    }
     // Its own solver, so a circuit with nothing to empty solves on as it did.
-    let mut solver = Solver::new(&circuit.layout);
-    let Ok(leaky) = settle(circuit, &mut solver, cores, History::Leaky) else {
-        return BTreeSet::new();
+    let mut leaky = Solver::new(&circuit.layout);
+    let Ok(leaky) = settle(circuit, &mut leaky, cores, History::Leaky) else {
+        return Ok(start);
     };
-    charged
-        .into_iter()
-        .filter(|(_, cap)| {
+    loop {
+        let before = empty.len();
+        for (id, cap) in free(netlist) {
             let left = held(cap, &leaky.iterate.solution).abs();
-            left <= LEFT_SHARE * held(cap, start).abs()
-        })
-        .map(|(id, _)| id)
-        .collect()
+            let volts = held(cap, &start.iterate.solution).abs();
+            if charged(&start, id, cap, &empty) && left <= LEFT_SHARE * volts {
+                empty.insert(id);
+            }
+        }
+        if empty.len() == before {
+            return Ok(start);
+        }
+        // A circuit that does not solve so keeps the start it has.
+        let Ok(next) = settle(circuit, solver, cores, History::Empty(&empty)) else {
+            return Ok(start);
+        };
+        start = next;
+    }
 }
 
 /// A `capacitor.power_on_surge` for each capacitor placed in the scene, not inside a part, that
@@ -134,11 +137,14 @@ pub(crate) fn surges(netlist: &Netlist, start: &Solution) -> Vec<Diagnostic> {
             let volts = held(cap, start);
             let farad = cap.capacitance.si.get();
             let name = &netlist.part(id).name;
-            let fed = cap.pins[usize::from(volts < 0.0)];
+            let mut ends = cap.pins;
+            if volts < 0.0 {
+                ends.reverse();
+            }
             let surges = farad > SURGE_FARAD
                 && volts.abs() >= CHARGED_V
                 && topology::scene_part(name) == name.as_str()
-                && topology::fed_under(netlist, fed, SURGE_OHM);
+                && topology::loops_under(netlist, ends, SURGE_OHM);
             surges.then(|| Diagnostic::CapacitorPowerOnSurge {
                 part: Ref::Part(name.clone()),
                 farads: farad,

@@ -261,22 +261,39 @@ impl Ways {
     }
 }
 
-/// Whether a source feeds `net` through steps under `ohm` each. A chip's output is no source.
-pub(crate) fn fed_under(netlist: &Netlist, net: NetId, ohm: f64) -> bool {
+/// Whether a voltage source drives current out of `to`, through itself and into `from` by steps
+/// under `ohm` each, as it does through a part whose current runs from `from` to `to`. A chip's
+/// output is no source, and a current source holds its own current down.
+pub(crate) fn loops_under(netlist: &Netlist, [from, to]: [NetId; 2], ohm: f64) -> bool {
     let ways = Ways::new(netlist, |_| 0);
-    let ground: Vec<bool> = netlist.nets().map(|(id, _)| id.is_ground()).collect();
-    let mut seen = BTreeSet::from([net.index()]);
-    let mut queue = VecDeque::from([net.index()]);
-    while let Some(net) = queue.pop_front() {
-        if ground[net] {
-            continue;
+    let mut sources = Vec::new();
+    for (_, part) in netlist.parts() {
+        if let Model::VoltageSource(source) = &part.model {
+            let series = source.series_resistance.as_ref();
+            if series.is_none_or(|series| series.si.get() < ohm) {
+                sources.push(source.pins.map(|net| net.index()));
+            }
         }
-        if ways.sources.iter().any(|&(fed, _)| fed == net) {
+    }
+    let ground: Vec<bool> = netlist.nets().map(|(id, _)| id.is_ground()).collect();
+    // A net, and whether the walk came to it through a source.
+    let start = (from.index(), false);
+    let mut seen = BTreeSet::from([start]);
+    let mut queue = VecDeque::from([start]);
+    while let Some((net, fed)) = queue.pop_front() {
+        if fed && net == to.index() {
             return true;
         }
-        for way in &ways.upstream[net] {
-            if way.ohm < ohm && seen.insert(way.to) {
-                queue.push_back(way.to);
+        // Current into ground comes back out of it only through a source.
+        let steps = (ways.upstream[net].iter())
+            .filter(|way| way.ohm < ohm && (fed || !ground[net]))
+            .map(|way| (way.to, fed));
+        let through = (sources.iter())
+            .filter(|&&[p, _]| p == net)
+            .map(|&[_, n]| (n, true));
+        for next in steps.chain(through) {
+            if seen.insert(next) {
+                queue.push_back(next);
             }
         }
     }

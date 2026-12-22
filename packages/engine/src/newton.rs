@@ -134,7 +134,7 @@ impl Circuit {
         for (g, &(k, _)) in gated.iter().enumerate() {
             gate_states[k] = Some(passives + g);
         }
-        let drivers = crate::inputs::Drivers::new(&netlist, &actives);
+        let drivers = crate::inputs::Drivers::new(&netlist, &actives, layout.chips());
         let mut circuit = Circuit {
             drivers,
             netlist,
@@ -156,6 +156,25 @@ impl Circuit {
             .collect();
         circuit.watches = Watches::new(watches);
         Ok(circuit)
+    }
+
+    /// The circuit at `at`, on its `side`, with the drives `cores` hold and the chip states
+    /// `chips`.
+    pub(crate) fn moment<'a>(
+        &'a self,
+        at: Time,
+        side: Side,
+        cores: &'a [active::Core],
+        chips: &'a [chip::State],
+    ) -> crate::inputs::Moment<'a> {
+        crate::inputs::Moment {
+            at,
+            side,
+            netlist: &self.netlist,
+            actives: &self.actives,
+            cores,
+            chips,
+        }
     }
 
     pub(crate) fn active_watches(&self, k: usize) -> std::ops::Range<usize> {
@@ -702,15 +721,10 @@ fn nonlinear_settled(
     true
 }
 
-/// Ampere. What rounding can lose of the currents that meet in a circuit of a few amperes, which
-/// a double holds to about 1e-16 of their size.
-#[cfg(debug_assertions)]
-const ROUNDED_AMPS: f64 = 1e-14;
-
 /// Confirms in debug builds that the skipped confirmation solve would have converged immediately
 /// with every nonlinear device equation and every unknown within tolerance.
 #[cfg(debug_assertions)]
-fn debug_check_settled(
+pub(crate) fn debug_check_settled(
     circuit: &Circuit,
     solver: &Solver,
     conditions: &Conditions,
@@ -749,33 +763,55 @@ fn debug_check_settled(
             part.name
         );
     }
-    // Two boards that share no ground hold each other only through leakage, so the last digit of
-    // the milliamps inside one moves all of it by microvolts, and no iteration settles it closer.
-    // A net may move as far as `ROUNDED_AMPS` into it does.
-    let rounding = |row: usize| {
-        let mut check = solver.scratch();
-        let system = check.reset(layout, conditions.gmin);
-        stamp(circuit, system, conditions, settled);
-        system.current(
-            crate::mna::Node::Ground,
-            crate::mna::Node::Row(row),
-            ROUNDED_AMPS,
-        );
-        let pushed = check
-            .solve(false)
-            .expect("debug check: settled linear step must solve cleanly");
-        #[cfg(test)]
-        crate::mna::SOLVES.with(|solves| solves.set(saved_solves));
-        (pushed.get(row) - solution.get(row)).abs()
-    };
-    for (row, ratio) in row_ratios(layout, settled.solution.components(), &solution) {
-        let moved = (solution.get(row) - settled.solution.get(row)).abs();
+    let old = settled.solution.components();
+    let over: Vec<(usize, f64)> = row_ratios(layout, old, &solution)
+        .filter(|&(_, ratio)| ratio > 1.0)
+        .collect();
+    if over.is_empty() {
+        return;
+    }
+    let rounding = rounding(circuit, solver, conditions, settled);
+    for (row, ratio) in over {
+        let moved = (solution.get(row) - old[row]).abs();
         assert!(
-            ratio <= 1.0 || (layout.is_node_row(row) && moved <= rounding(row)),
+            moved <= rounding[row],
             "debug check: skipped Newton iteration moved {} by ratio {ratio}",
             layout.describe(&circuit.netlist, row)
         );
     }
+}
+
+/// How far rounding alone can move each unknown from one solve of the system at `settled` to the
+/// next.
+///
+/// A double holds each current that meets at a net to 1 part in 2^53 of its size, and a solve
+/// rounds each row at most once for each unknown it eliminates. So a net may be left with that
+/// much current that belongs nowhere, and this is where that much into every net at once would
+/// move each unknown. On a net a circuit holds that is far below a tolerance. Two boards that
+/// share no ground hold each other through leakage alone, and there the last digit of the
+/// currents inside one board moves all of it by microvolts, which no iteration settles closer.
+#[cfg(debug_assertions)]
+fn rounding(
+    circuit: &Circuit,
+    solver: &Solver,
+    conditions: &Conditions,
+    settled: &Iterate,
+) -> Vec<f64> {
+    let layout = &circuit.layout;
+    let mut check = solver.scratch();
+    let system = check.reset(layout, conditions.gmin);
+    stamp(circuit, system, conditions, settled);
+    let share = layout.size() as f64 * (f64::EPSILON / 2.0);
+    let left = system.sizes(settled.solution.components());
+    system.set_rhs(left.into_iter().map(|size| size * share).collect());
+    #[cfg(test)]
+    let saved_solves = crate::mna::SOLVES.with(std::cell::Cell::get);
+    let moved = check
+        .solve(false)
+        .expect("debug check: settled linear step must solve cleanly");
+    #[cfg(test)]
+    crate::mna::SOLVES.with(|solves| solves.set(saved_solves));
+    moved.components().iter().map(|moved| moved.abs()).collect()
 }
 
 /// Stamps every part and every active chip into `system`, linearised at `iterate`.

@@ -5,17 +5,20 @@
 //! leaves, and a bench shows another. Whether a pin is off is known only while the firmware runs,
 //! so each accepted step checks the nets that something acts on.
 
-use orbe_model::{Drive, Time};
+use std::collections::VecDeque;
 
-use crate::active::{self, Core};
+use orbe_model::{Drive, Shifted, Time};
+
+use crate::active::{self, Actives, Core};
+use crate::chip::Relay;
 use crate::diagnostic::{Diagnostic, UndrivenNet, UndrivenRule};
 use crate::finite::Finite;
-use crate::inputs::Drivers;
+use crate::inputs::{Drivers, Moment};
 use crate::mna::Node;
 use crate::name::{Name, Quantity, Ref};
 use crate::netlist::{Chip, Model, NetId, Netlist, PartId};
+use crate::newton::Circuit;
 use crate::observe::Columns;
-use crate::watch::Levels;
 
 /// How long nothing drives a net before a gate on it or an analog read of it counts, 1 ms. A
 /// sketch that turns a pin round, or measures a pad's charge, leaves it for microseconds.
@@ -29,9 +32,6 @@ const IDLE_A: f64 = 1e-3;
 
 /// A. A MOSFET that never carries more than this, two LEDs' worth, warns to check on the bench.
 const LIGHT_A: f64 = 40e-3;
-
-/// The most bits a clocked part here shifts before it latches.
-const BITS: u32 = 16;
 
 /// A net some pin acts on.
 #[derive(Clone)]
@@ -69,22 +69,30 @@ struct Gate {
     peak: f64,
 }
 
-/// A shift register's data pin, and the watches its clock's and its latch's levels are on.
+/// A shift register and its data pin. The part counts each bit it takes, from an edge on its
+/// clock or from a record, and here each new one is held against what drove the pin.
 #[derive(Clone)]
 struct Clocked {
     net: usize,
     active: usize,
     pin: Ref,
     clock: Ref,
-    watches: [usize; 2],
-    /// The levels of the clock and the latch, as last seen.
-    seen: [bool; 2],
-    /// The bits its register holds, before it latches, that came from an undriven pin.
-    bits: u32,
-    /// The register's own length, as a mask.
-    register: u32,
-    /// The first bit from an undriven pin that `bits` may still hold.
-    first: Option<(Time, Stretch)>,
+    /// Each microcontroller output that can drive the clock, as its active slot and its index.
+    drivers: Vec<(usize, usize)>,
+    /// How many of the last bits it takes it acts on when it latches.
+    acts_on: u64,
+    seen: Shifted,
+    /// The bits among those that came from an undriven pin, oldest first.
+    undriven: VecDeque<Bit>,
+}
+
+/// A bit a shift register took from a pin nothing drove.
+#[derive(Clone, Copy)]
+struct Bit {
+    /// Its place in the count of the bits the register took, from 1.
+    n: u64,
+    at: Time,
+    stretch: Stretch,
 }
 
 /// An analog pin an MCU measures.
@@ -97,19 +105,22 @@ struct Analog {
 }
 
 /// One accepted step, as [`Undriven::sample`] reads it.
+#[derive(Clone, Copy)]
 pub(crate) struct Step<'a> {
-    /// The accepted step before it, and its own time.
+    /// The accepted step before it.
     pub(crate) from: Time,
-    pub(crate) at: Time,
+    /// Its own time, with the drives and the contacts it was solved with.
+    pub(crate) now: Moment<'a>,
     pub(crate) row: &'a [Finite],
-    pub(crate) netlist: &'a Netlist,
-    pub(crate) actives: &'a [active::Chip],
-    pub(crate) drivers: &'a Drivers,
-    pub(crate) cores: &'a [Core],
+    pub(crate) circuit: &'a Circuit,
+    pub(crate) actives: &'a Actives,
+}
+
+impl Step<'_> {
     /// Whether active chip `k` has no power.
-    pub(crate) released: &'a dyn Fn(usize) -> bool,
-    /// The samples active chip `k`'s firmware reads at `at`, one bit each.
-    pub(crate) sampling: &'a dyn Fn(usize) -> u32,
+    fn released(&self, k: usize) -> bool {
+        self.circuit.released(self.now.chips, k)
+    }
 }
 
 #[derive(Clone, Default)]
@@ -194,29 +205,23 @@ impl Undriven {
                 names.iter().position(|&n| n == name).expect("its own pin")
             };
             let shifts = match model {
-                Model::Chip(Chip::Hc595(_)) => Some((["SER", "SRCLK", "RCLK"], 8)),
-                Model::Chip(Chip::Max7219(_)) => Some((["DIN", "CLK", "LOAD"], 16)),
+                Model::Chip(Chip::Hc595(_)) => Some((["SER", "SRCLK"], 8)),
+                // The top 4 of its 16 bits are "don't care" (MAX7219 datasheet, Table 1).
+                Model::Chip(Chip::Max7219(_)) => Some((["DIN", "CLK"], 12)),
                 _ => None,
             };
-            if let Some((pins, bits)) = shifts {
-                debug_assert!(bits <= BITS);
-                let [data, clock, latch] = pins;
-                let watches = [clock, latch].map(|name| {
-                    let on = chip.signals.iter().find(|(signal, _)| *signal == name);
-                    on.expect("each of its inputs is a signal").1
-                });
-                let [data, clock] = [data, clock].map(named);
+            if let Some((pins, acts_on)) = shifts {
+                let [data, clock] = pins.map(named);
                 if let Some(net) = watch(model.pins()[data], None) {
                     undriven.clocked.push(Clocked {
                         net,
                         active,
                         pin: pin(id, data),
                         clock: pin(id, clock),
-                        watches,
-                        seen: [true; 2],
-                        bits: 0,
-                        register: (1 << bits) - 1,
-                        first: None,
+                        drivers: clock_drivers(netlist, actives, model.pins()[clock]),
+                        acts_on,
+                        seen: Shifted::default(),
+                        undriven: VecDeque::new(),
                     });
                 }
             }
@@ -245,9 +250,10 @@ impl Undriven {
 
     /// Whether the drives and contacts `nets` were last found with changed, keeping the new ones.
     fn changed(&mut self, step: &Step<'_>) -> bool {
-        let chips = step.actives.iter().zip(step.cores).enumerate();
+        let now = &step.now;
+        let chips = now.actives.iter().zip(now.cores).enumerate();
         let drives = chips.flat_map(|(k, (chip, core))| {
-            let released = ((step.released)(k), Drive::Off);
+            let released = (step.released(k), Drive::Off);
             let outputs = chip.outputs.iter().zip(core.drive()).enumerate();
             outputs
                 .map(move |(n, (out, &drive))| {
@@ -255,9 +261,7 @@ impl Undriven {
                 })
                 .chain([(released.1, released.0)])
         });
-        let contacts = (0..)
-            .map_while(|k| step.drivers.closed(k, step.netlist, step.at))
-            .map(|closed| (Drive::Off, closed));
+        let contacts = (step.circuit.drivers.closed(*now)).map(|closed| (Drive::Off, closed));
         let mut changed = false;
         for (n, now) in drives.chain(contacts).enumerate() {
             match self.key.get_mut(n) {
@@ -275,18 +279,12 @@ impl Undriven {
         changed
     }
 
-    /// Checks one accepted step, solved with the drives `step.cores` hold.
-    pub(crate) fn sample(&mut self, step: &Step<'_>) {
-        if self.nets.is_empty() {
-            return;
-        }
+    /// Follows the nets and the gates on them through one step.
+    fn follow(&mut self, step: &Step<'_>) {
         if self.changed(step) {
-            let driven = step.drivers.held(
-                step.at,
-                step.netlist,
-                step.actives,
-                step.cores,
-                step.released,
+            let driven = step.circuit.drivers.held(
+                &step.now,
+                |k| step.released(k),
                 self.nets.iter().map(|net| (net.net, net.source)),
             );
             for (net, driven) in self.nets.iter_mut().zip(driven) {
@@ -301,7 +299,7 @@ impl Undriven {
         for net in &mut self.nets {
             net.now = net.since.map(|since| Stretch {
                 since,
-                over_ps: step.at.as_ps() - since.as_ps(),
+                over_ps: step.now.at.as_ps() - since.as_ps(),
                 volts: volts(net.col),
             });
         }
@@ -320,11 +318,22 @@ impl Undriven {
                 gate.longest = Some(now);
             }
         }
+    }
+
+    /// Checks one accepted step.
+    pub(crate) fn sample(&mut self, step: &Step<'_>) {
+        if self.nets.is_empty() {
+            return;
+        }
+        self.follow(step);
+        let nets = &self.nets;
         let mut n = 0;
         while n < self.analog.len() {
             let analog = &self.analog[n];
             let now = nets[analog.net].now.filter(|now| now.over_ps >= HOLD_PS);
-            let read = now.filter(|_| (step.sampling)(analog.active) >> analog.sample & 1 == 1);
+            let read = now.filter(|_| {
+                step.actives.sampling(analog.active, step.now.at) >> analog.sample & 1 == 1
+            });
             let Some(now) = read else {
                 n += 1;
                 continue;
@@ -334,8 +343,8 @@ impl Undriven {
                 .push(Diagnostic::NetUndriven(Box::new(UndrivenNet {
                     rule: UndrivenRule::AnalogRead,
                     pin: analog.pin,
-                    net: named(step.netlist, nets[analog.net].net),
-                    at: step.at,
+                    net: named(step.now.netlist, nets[analog.net].net),
+                    at: step.now.at,
                     over_ps: now.over_ps,
                     volts: now.volts,
                     amps: None,
@@ -344,36 +353,39 @@ impl Undriven {
         }
     }
 
-    /// Shifts each register whose clock rose at `at`, the time of the last step sampled, by
-    /// `levels`, which hold what the drives changed at `at` made of them. The bit is what its data
-    /// pin stood at before that. `started` says whether every chip runs its sketch.
-    pub(crate) fn clock(
-        &mut self,
-        at: Time,
-        netlist: &Netlist,
-        levels: &Levels,
-        watches: impl Fn(usize) -> std::ops::Range<usize>,
-        started: impl Fn() -> bool,
-    ) {
+    /// Takes the bits each register took at `at`, the time of the last step sampled, once
+    /// `cores` have taken what landed there. Its data pin stood through them as that step was
+    /// solved, since a chip that sends bits as records ends one at each drive change. A bit
+    /// counts once a sketch has driven the clock.
+    pub(crate) fn clock(&mut self, at: Time, netlist: &Netlist, cores: &[Core]) {
         let mut n = 0;
         while n < self.clocked.len() {
             let clocked = &mut self.clocked[n];
-            let now = levels.of(watches(clocked.active));
-            let now = clocked.watches.map(|watch| now[watch]);
-            let [shifts, latches] = [0, 1].map(|k| now[k] && !clocked.seen[k]);
-            clocked.seen = now;
-            if shifts {
-                let bit = self.nets[clocked.net].now.filter(|_| started());
-                clocked.bits = (clocked.bits << 1 | u32::from(bit.is_some())) & clocked.register;
-                match bit {
-                    Some(bit) => {
-                        clocked.first.get_or_insert((at, bit));
-                    }
-                    None if clocked.bits == 0 => clocked.first = None,
-                    None => {}
-                }
+            let now = cores[clocked.active].shifted().expect("a shift register");
+            let was = std::mem::replace(&mut clocked.seen, now);
+            if now == was {
+                n += 1;
+                continue;
             }
-            let Some((at, bit)) = clocked.first.filter(|_| latches) else {
+            let driven = |&(k, output): &(usize, usize)| match &cores[k] {
+                Core::Mcu(mcu) => mcu.drove(output),
+                _ => false,
+            };
+            let sent = clocked.drivers.is_empty() || clocked.drivers.iter().any(driven);
+            if let Some(stretch) = self.nets[clocked.net].now.filter(|_| sent) {
+                let oldest = was.bits.max(now.bits.saturating_sub(clocked.acts_on));
+                clocked
+                    .undriven
+                    .extend((oldest + 1..=now.bits).map(|n| Bit { n, at, stretch }));
+            }
+            let latched = (now.latched != was.latched).then(|| {
+                let from = now.latched.saturating_sub(clocked.acts_on);
+                let held = from.max(now.cleared) + 1..=now.latched;
+                (clocked.undriven.iter().copied()).find(|bit| held.contains(&bit.n))
+            });
+            let Some(bit) = latched.flatten() else {
+                let gone = (now.bits.saturating_sub(clocked.acts_on)).max(now.cleared);
+                clocked.undriven.retain(|bit| bit.n > gone);
                 n += 1;
                 continue;
             };
@@ -383,9 +395,9 @@ impl Undriven {
                     rule: UndrivenRule::ClockedInput,
                     pin: clocked.pin,
                     net: named(netlist, self.nets[clocked.net].net),
-                    at,
-                    over_ps: bit.over_ps,
-                    volts: bit.volts,
+                    at: bit.at,
+                    over_ps: bit.stretch.over_ps,
+                    volts: bit.stretch.volts,
                     amps: None,
                     clock: Some(clocked.clock),
                 })));
@@ -394,7 +406,31 @@ impl Undriven {
 
     /// The warnings through the last step sampled.
     pub(crate) fn findings(&self, netlist: &Netlist) -> Vec<Diagnostic> {
-        let gates = self.gates.iter().filter_map(|gate| {
+        self.found
+            .iter()
+            .cloned()
+            .chain(self.gates(netlist))
+            .collect()
+    }
+
+    /// Each gate's warning through `step`, which is after the last step sampled and is not
+    /// kept.
+    pub(crate) fn gates_through(&self, step: &Step<'_>) -> Vec<Diagnostic> {
+        if self.gates.is_empty() {
+            return Vec::new();
+        }
+        let mut through = Undriven {
+            nets: self.nets.clone(),
+            gates: self.gates.clone(),
+            key: self.key.clone(),
+            ..Undriven::default()
+        };
+        through.follow(step);
+        through.gates(step.now.netlist).collect()
+    }
+
+    fn gates(&self, netlist: &Netlist) -> impl Iterator<Item = Diagnostic> {
+        self.gates.iter().filter_map(|gate| {
             let stretch = gate.longest?;
             let light = gate.held || gate.peak <= LIGHT_A;
             Some(Diagnostic::NetUndriven(Box::new(UndrivenNet {
@@ -411,9 +447,68 @@ impl Undriven {
                 amps: Some(gate.peak),
                 clock: None,
             })))
-        });
-        self.found.iter().cloned().chain(gates).collect()
+        })
     }
+}
+
+/// Each microcontroller output that can drive `clock`: on its net, or behind parts that pass or
+/// switch it, such as a resistor, a transistor or a buffer. The walk stops at the rails.
+fn clock_drivers(netlist: &Netlist, actives: &[active::Chip], clock: NetId) -> Vec<(usize, usize)> {
+    let mut rail: Vec<bool> = netlist.nets().map(|(id, _)| id.is_ground()).collect();
+    for (_, part) in netlist.parts() {
+        if let Model::VoltageSource(_) | Model::CurrentSource(_) = &part.model {
+            for net in part.model.pins() {
+                rail[net.index()] = true;
+            }
+        }
+    }
+    for out in actives.iter().flat_map(|chip| &chip.outputs) {
+        rail[out.vcc.index()] = true;
+        rail[out.gnd.index()] = true;
+    }
+    let mut found = Vec::new();
+    let mut nets = vec![clock];
+    let mut next = 0;
+    while let Some(&net) = nets.get(next) {
+        next += 1;
+        if rail[net.index()] {
+            continue;
+        }
+        let mut reach = |more: &[NetId]| {
+            for &net in more {
+                if !nets.contains(&net) {
+                    nets.push(net);
+                }
+            }
+        };
+        for (k, chip) in actives.iter().enumerate() {
+            let drives = |out: &active::Output| out.pin == net;
+            match (&chip.core, chip.part) {
+                (Core::Mcu(_), _) => found.extend(
+                    (chip.outputs.iter().enumerate())
+                        .filter(|(_, out)| drives(out))
+                        .map(|(n, _)| (k, n)),
+                ),
+                (_, Some(id)) if chip.outputs.iter().any(drives) => {
+                    reach(netlist.part(id).model.pins());
+                }
+                _ => {}
+            }
+        }
+        for (_, part) in netlist.parts() {
+            let pins = part.model.pins();
+            let passes = match &part.model {
+                Model::Chip(_) | Model::Capacitor(_) => continue,
+                // Its coil passes nothing to its contacts.
+                Model::Relay(_) => &pins[Relay::COM..],
+                _ => pins,
+            };
+            if passes.contains(&net) {
+                reach(passes);
+            }
+        }
+    }
+    found
 }
 
 fn named(netlist: &Netlist, net: NetId) -> Ref {

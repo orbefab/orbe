@@ -927,6 +927,19 @@ impl Session {
         found
     }
 
+    /// Each `net.undriven` warning about a MOSFET's gate through `probe`, so a stretch under way
+    /// runs to the probe. Empty at an accepted step, whose own [`Self::diagnostics`] has them.
+    pub fn undriven_gates(&self, probe: &Probe<'_>) -> Vec<Diagnostic> {
+        match &self.state {
+            State::Running { accepted, .. } if probe.at() > accepted.at => {
+                let (circuit, actives) = (&self.circuit, &self.actives);
+                let step = undriven_step(circuit, actives, accepted, probe.at(), probe.values());
+                self.unheld.gates_through(&step)
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// Each chip supply pin's visits below its minimum through `probe`, read as
     /// [`Self::over_ratings`] reads it. A session that lists `rating.supply_low` compares two of
     /// these to tell an episode it has not listed from one it has.
@@ -1925,7 +1938,8 @@ impl Session {
                     self.stats.landing_iterations += solved;
                     // A drive or a contact changes only where a step starts, so one set of
                     // undriven inputs holds for the whole step.
-                    let undriven = self.undriven.get(circuit, at, cores);
+                    let now = circuit.moment(at, Side::Before, cores, &from.chips);
+                    let undriven = self.undriven.get(circuit, now);
                     let levels = circuit.watches.levels(
                         &converged.iterate.solution,
                         Some(&from.levels),
@@ -2081,27 +2095,21 @@ impl Session {
                 &mut rows,
             );
         });
-        self.inputs.sample(
+        let step = undriven_step(
+            &self.circuit,
+            &self.actives,
+            &accepted,
             landing.at,
             &landing.row,
-            &self.circuit.netlist,
-            &self.circuit.actives,
+        );
+        self.inputs.sample(
+            &step.now,
+            &landing.row,
             &self.circuit.drivers,
-            self.actives.cores(),
             |k, output| self.actives.read(k, output),
             &mut rows,
         );
-        self.unheld.sample(&crate::undriven::Step {
-            from: accepted.at,
-            at: landing.at,
-            row: &landing.row,
-            netlist: &self.circuit.netlist,
-            actives: &self.circuit.actives,
-            drivers: &self.circuit.drivers,
-            cores: self.actives.cores(),
-            released: &|k| self.circuit.released(&accepted.chips, k),
-            sampling: &|k| self.actives.sampling(k, landing.at),
-        });
+        self.unheld.sample(&step);
         self.stats.rating_probes += rows.probes;
         self.stats.rating_iterations += rows.iterations;
         // A refused step ends on the accepted row, so it is not counted. The count is before
@@ -2247,16 +2255,7 @@ impl Session {
         // solve is back across the threshold. The restart's level is the next step's
         // prior, so the return is recorded on the next row.
         let recorded = next.levels.with_flips(&before, &levels);
-        self.unheld.clock(
-            at,
-            &circuit.netlist,
-            &recorded,
-            |k| circuit.active_watches(k),
-            || {
-                let mut cores = self.actives.cores().iter();
-                cores.all(|core| !matches!(core, active::Core::Mcu(mcu) if !mcu.started()))
-            },
-        );
+        (self.unheld).clock(at, &circuit.netlist, self.actives.cores());
         let logic = circuit.logic_levels(&next.chips, &recorded);
         debug_assert_eq!(logic.len(), self.logic.len());
         let changed: Vec<usize> = (self.logic.iter().zip(&logic).enumerate())
@@ -2512,6 +2511,23 @@ impl Session {
             to,
             probes: Cell::new(Probes::default()),
         }
+    }
+}
+
+/// The step from `accepted` to `row` at `at`, as the checks of what drives a net read it.
+fn undriven_step<'a>(
+    circuit: &'a Circuit,
+    actives: &'a Actives,
+    accepted: &'a Accepted,
+    at: Time,
+    row: &'a [Finite],
+) -> crate::undriven::Step<'a> {
+    crate::undriven::Step {
+        from: accepted.at,
+        now: circuit.moment(at, Side::Before, actives.cores(), &accepted.chips),
+        row,
+        circuit,
+        actives,
     }
 }
 

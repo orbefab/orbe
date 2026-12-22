@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use orbe_mcu::{Frame, Phase};
 use orbe_model::air::{Ack, AirFrame, Channel, Signal as Heard};
-use orbe_model::{Draw, Drawn, Drive, Event, Quantity, Shows, Stop, Time, View};
+use orbe_model::{Draw, Drawn, Drive, Event, Quantity, Shifted, Shows, Stop, Time, View};
 
 use crate::netlist::{NetId, Netlist, PartId};
 
@@ -384,6 +384,14 @@ impl Core {
             Core::Net(ref mut net) => timed(Part::Network, || net.run_until(limit)),
             #[cfg(test)]
             Core::Script(ref mut core) => core.run_until(limit),
+        }
+    }
+
+    /// [`orbe_model::Device::shifted`], or `None` for a core that is no such device.
+    pub(crate) fn shifted(&self) -> Option<Shifted> {
+        match *self {
+            Core::Device(ref core) => core.shifted(),
+            _ => None,
         }
     }
 

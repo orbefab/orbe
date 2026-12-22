@@ -36,8 +36,8 @@
 //! during display test, Table 10).
 
 use orbe_model::{
-    Cx, Device, Draw, Drawn, Drive, Drives, Error, Levels, Panel, Params, Settings, Sha256, Shows,
-    State, Stop, Time, View,
+    Cx, Device, Draw, Drawn, Drive, Drives, Error, Levels, Panel, Params, Settings, Sha256,
+    Shifted, Shows, State, Stop, Time, View,
 };
 
 /// 8 columns (DP, A, B, C, D, E, F, G left to right on FC-16 / LedControl) by 8 rows (DIG0–DIG7).
@@ -211,6 +211,7 @@ pub struct Max7219 {
     frame: [u8; FRAME_BYTES],
     /// The next rise of `CLK` is one a record already shifted in, which the host shows late.
     held_rise: bool,
+    shifted: Shifted,
 }
 
 impl State for Max7219 {}
@@ -292,6 +293,7 @@ impl Max7219 {
         self.display_test = false;
         self.prev = None;
         self.held_rise = false;
+        self.shifted.clear();
     }
 
     fn later(at: Time, delay: u64) -> Time {
@@ -437,6 +439,7 @@ impl Max7219 {
         let mut chain = (u128::from(self.shift) << behind) | self.upstream;
         for bit in bits {
             chain = ((chain << 1) | u128::from(bit)) & mask;
+            self.shifted.bits += 1;
         }
         self.shift = (chain >> behind) as u16;
         self.upstream = chain & ((1u128 << behind) - 1);
@@ -536,6 +539,7 @@ impl Device for Max7219 {
             draw,
             frame: [0; FRAME_BYTES],
             held_rise: false,
+            shifted: Shifted::default(),
         })
     }
 
@@ -570,6 +574,10 @@ impl Device for Max7219 {
             amps,
             holds_above_v: spec.holds_above_v,
         }
+    }
+
+    fn shifted(&self) -> Option<Shifted> {
+        Some(self.shifted)
     }
 
     fn supply_released(&mut self) {
@@ -618,6 +626,7 @@ impl Device for Max7219 {
         // rise together, the shifted bit is included in the latched 16-bit word.
         if rise(WATCH_CLK) && !held {
             self.shift = (self.shift << 1) | u16::from(now[WATCH_DIN]);
+            self.shifted.bits += 1;
             // Every part of the chain shifts on the same edge, the head taking its `DIN`.
             if self.chain > 0 {
                 let behind = 16 * u32::from(self.chain);
@@ -632,6 +641,7 @@ impl Device for Max7219 {
             }
         }
         if rise(WATCH_LOAD) {
+            self.shifted.latched = self.shifted.bits;
             self.latch(cx, at);
         }
     }
