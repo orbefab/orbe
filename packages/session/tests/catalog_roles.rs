@@ -124,10 +124,15 @@ fn a_test_reads_each_part_that_lights_shows_moves_or_sounds() {
     assert_eq!(lights, MODULE_LIGHTS, "{lights:#?}");
 }
 
-/// Each light on a catalog module that says the module has power or repeats its input, so no
-/// test has to read it. A light that is what its module is for belongs in [`SHOWN`], and
+/// Each light on a catalog board or module that says it has power or repeats a pin, so no test
+/// has to read it. A light that is what its module is for belongs in [`SHOWN`], and
 /// `find_outputs` in `src/live/exercise.rs` has to tell it apart first.
-const MODULE_LIGHTS: [&str; 2] = ["gy-521: x.led", "relay-module-1ch: x.led"];
+const MODULE_LIGHTS: [&str; 4] = [
+    "gy-521: x.led",
+    "nano-board: x.led_l x.led_pwr",
+    "relay-module-1ch: x.led",
+    "uno-board: x.led_l x.led_on",
+];
 
 const SHOWN: [&str; 42] = [
     "buzzer-12mm: x",

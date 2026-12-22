@@ -25,11 +25,11 @@ pub struct Seen {
     pub driven: Vec<String>,
     /// Each thing a test can read light, colour, text, motion, sound or a contact from, such as
     /// `led1`, `rgb.green` or `servo`. A catalog board's screen and addressable LEDs count once
-    /// the sketch wrote to them, and its other LEDs never do.
+    /// the sketch wrote to them. Its other LEDs are in `module_lights`.
     pub outputs: Vec<String>,
-    /// Each LED on a module the scene names by id, such as `imu.led`, with that id. On a
-    /// catalog module it says the module has power or repeats its input, so it is no output. On
-    /// one the project keeps in `parts/` itself, it is.
+    /// Each LED on a module or a board the scene names by id, such as `imu.led`, with that id.
+    /// On a catalog one it says the module has power or repeats its input, so it is no output.
+    /// On one the project keeps in `parts/` itself, it is.
     #[serde(default)]
     pub module_lights: BTreeMap<String, String>,
     /// Those an `expect` or a `step --until` read. A pin's voltage reads no part.

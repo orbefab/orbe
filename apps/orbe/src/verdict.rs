@@ -18,6 +18,8 @@ use crate::project_file;
 /// The shape of a test record. A record of another shape reads as none. Format 2 added `bench`
 /// and `near`, which `orbe sheet` lists. Format 3 gives every fact of the lines as a field.
 const FORMAT: u64 = 3;
+/// The most lights of a project's own boards and modules the verdict names one by one.
+const FEW_LIGHTS: usize = 3;
 
 /// One scene's verdict, as lines to print and the record to keep.
 pub(crate) struct Verdict {
@@ -546,15 +548,21 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
     let ours = |id: &String| {
         (judged.as_ref()).is_some_and(|j| !j.catalog_parts.contains(id) || !recorded(id))
     };
+    let mut lights: Vec<&str> = Vec::new();
     for (light, module) in mine.iter().flat_map(|(_, seen)| &seen.module_lights) {
         if ours(module) && !outputs.contains(&light.as_str()) {
             outputs.push(light);
+            lights.push(light);
         }
     }
     let unread: Vec<&str> = (outputs.iter().copied())
         .filter(|output| !read.contains(output))
         .collect();
-    let unread_names = judge::unread_names(&unread, &outputs);
+    // A few lights go by their own names, since the board or module they are on has no reading.
+    let (few, rest): (Vec<&str>, Vec<&str>) = (unread.iter().copied())
+        .partition(|name| lights.len() <= FEW_LIGHTS && lights.contains(name));
+    let mut unread_names = judge::unread_names(&rest, &outputs);
+    unread_names.extend(few.iter().map(|light| light.to_string()));
     let mut project_parts: Vec<ProjectPart> = (judged.iter().flat_map(|j| &j.parts_read))
         .filter(|part| !part.in_parts.as_ref().is_some_and(recorded))
         .map(|part| ProjectPart {

@@ -289,7 +289,8 @@ fn test_json_lists_each_problem_as_a_flat_diagnostic() {
 /// folder the scene uses makes the record stale.
 #[test]
 fn the_test_record_holds_from_another_folder_until_a_part_folder_changes() {
-    let test = "open\nstep 150ms\nexpect @nano.5V high\n";
+    // The project keeps the board itself, so its lights are read too.
+    let test = "open\nstep 150ms\nexpect @nano.5V high\nexpect @nano.led_pwr lit\nexpect @nano.led_l.i < 1A\n";
     let dir = nano_project("", "nano.VIN", "", "", test);
     fs::write(dir.path().join("orbe.jsonc"), "{ \"format\": 1 }\n").unwrap();
     let run = orbe(dir.path(), &["test"]);
@@ -1041,4 +1042,58 @@ fn many_short_runs_name_the_longest() {
     let said =
         "  not checked  nano never started its sketch in any of 2 runs, the longest 10ms simulated";
     assert!(lines.iter().any(|line| line == said), "{verdict}");
+}
+
+/// A board the project keeps in `parts/` itself is its maker's, so its lights have to be read.
+/// A catalog board's show its state, and need no read.
+#[test]
+fn a_boards_own_light_counts_only_on_a_project_board() {
+    let headline = |recorded: &str| -> String {
+        let dir = project("open\nstep 100ms\nexpect @led1 off\n");
+        let entry = |id: &str| {
+            format!(
+                r#""{id}": {{ "version": "0.0.1", "hash": "sha256:{}" }}"#,
+                "0".repeat(64)
+            )
+        };
+        fs::write(
+            dir.path().join("orbe.jsonc"),
+            format!(r#"{{ "format": 1, "parts": {{ {} }} }}"#, entry(recorded)),
+        )
+        .unwrap();
+        record(&dir)["lines"][0].as_str().unwrap().to_string()
+    };
+    let catalog = headline("nano-board");
+    assert!(!catalog.contains("never checked"), "{catalog}");
+    // Each by its own name, since `nano` has no reading.
+    let own = headline("led-5mm");
+    assert!(
+        own.contains("nano.led_l and nano.led_pwr never checked"),
+        "{own}"
+    );
+}
+
+/// A module's param that sets a part inside it drives that part, so neither is named after.
+#[test]
+fn a_setting_that_drives_an_inner_part_drives_it() {
+    let dir = bench(
+        r#""soil": { "type": "./probe" }"#,
+        r#"["psu.center", "soil.VCC"], ["soil.GND", "psu.sleeve"]"#,
+        "open\nstep 1ms\nexpect @soil.OUT > 1V\n",
+    );
+    own_part(
+        &dir,
+        "probe",
+        &["VCC", "GND", "OUT"],
+        r#", "params": { "level": { "default": 0.5 } },
+        "parts": { "sense": { "type": "potentiometer-wh148", "resistance": "10k", "position": { "param": "level" } } },
+        "wires": [["VCC", "sense.b"], ["GND", "sense.a"], ["OUT", "sense.wiper"]]"#,
+    );
+    assert_eq!(record(&dir)["undriven"], serde_json::json!(["soil.level"]));
+    fs::write(
+        dir.path().join("tests/a.test"),
+        "open\nset @soil.level 0.9\nstep 1ms\nexpect @soil.OUT > 4V\n",
+    )
+    .unwrap();
+    assert_eq!(record(&dir)["undriven"], serde_json::json!([]));
 }
