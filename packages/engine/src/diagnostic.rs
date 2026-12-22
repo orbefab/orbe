@@ -1448,22 +1448,28 @@ pub enum Diagnostic {
     /// Refs are the pin and its net. `t_ps` is when nothing first drove the net in the stretch
     /// this names for a gate, and when the pin was first read for the other rules.
     ///
-    /// `data` holds `rule`, `over_ps`, how long nothing had driven the net, `volts`, the level the
-    /// run shows there over ground, `amps`, the most the transistor carried in the run or null,
-    /// and `clock`, the pin that clocked the level in or null.
+    /// `data` holds `rule`, `over_ps`, how long nothing had driven the net, up to the time of the
+    /// read for a gate nothing drives still, `volts`, the level the run shows there over ground,
+    /// `amps`, the most the transistor carried in the run or null, and `clock`, the pin that
+    /// clocked the level in or null.
     ///
     /// Nothing drives a net while its only paths to ground, or from a gate to its own source, are
-    /// the leakage of chips' pins that are off and of open contacts. A resistor, a pull-up, a zener, a transistor, a closed contact, a
-    /// source and a pin that drives high or low each count as a drive, and so does a chip with no
-    /// power. The level the run shows there is what leakage leaves, which a bench does not repeat.
+    /// the leakage of chips' pins that are off and of open contacts, a switch's or a relay's. A
+    /// resistor, a pull-up, a zener, a transistor, a closed contact, a source and a pin that drives
+    /// high or low each count as a drive, and so does a chip with no power. A transistor counts
+    /// while it is off too, so a gate on an open collector with no pull-up does not warn. The level
+    /// the run shows there is what leakage leaves, which a bench does not repeat.
     ///
     /// - `gate`: a MOSFET's gate for at least 1 ms, while its drain and source stand 0.5 V apart or
     ///   it carries 1 mA. An MCU's pins are off while it resets and boots, so a gate with no
     ///   resistor on it stands so at each power-on. It is a build problem.
     /// - `gate_light_load`: the same, for a MOSFET that never carries more than 40 mA in the run, or
     ///   whose gate has a capacitor that holds its level. It is a margin warning.
-    /// - `clocked_input`: a 74HC595's `SER` or a MAX7219's `DIN` as its clock shifts a bit in, once
-    ///   the sketch has started and the latch pin latches that bit. It is a build problem.
+    /// - `clocked_input`: a 74HC595's `SER` or a MAX7219's `DIN` as its clock shifts in a bit that
+    ///   the latch pin then latches, one of the last 8 bits for a 74HC595 and of the last 12 for a
+    ///   MAX7219, which does not read the top 4 of its 16. It counts bits from the time a sketch
+    ///   first drives the clock, whatever any other chip does. `t_ps` is when the first such bit
+    ///   shifted in. It is a build problem.
     /// - `analog_read`: an analog pin a firmware measures after nothing drove it for 1 ms. A sketch
     ///   may do so on purpose, to seed `random`. It is a margin warning.
     ///
@@ -2915,14 +2921,16 @@ pub enum Diagnostic {
     /// `data` holds `volts`, what it starts at, and `farads`, its capacitance. A run starts with
     /// each capacitor that has no `initial` charged to where the supplies leave it. A real one
     /// starts empty, and one of more than 47 uF takes a surge that can pull a supply down or
-    /// restart a board. This names each such capacitor that a source feeds through steps of less
-    /// than 100 ohm each and that is not inside a board or a module. With `"initial": "0V"` it
-    /// starts empty, the run charges it, and this does not warn.
+    /// restart a board. This names each such capacitor that is not inside a board or a module and
+    /// that a source charges round a loop whose steps, before the capacitor and after it, are less
+    /// than 100 ohm each. With `"initial": "0V"` it starts empty, the run charges it, and this does
+    /// not warn.
     ///
     /// A capacitor that only an open contact's or an off transistor's leakage would charge starts
     /// empty on its own, so the surge when the contact closes is in the run. The check asks the
     /// operating point again with open contacts passing nothing and 1 nS across each capacitor. One
-    /// that keeps less than a tenth of its voltage there starts at 0 V.
+    /// that keeps less than a tenth of its voltage there starts at 0 V. With that one empty, leakage
+    /// may charge the next one in series with it, so the check goes on until it finds no more.
     CapacitorPowerOnSurge { part: Ref, farads: f64, volts: f64 },
     /// An HTTP request got 404 or 405, which no route matched, or 400, 408, 417 or 501, which the
     /// router refused before a route could answer. Once per method, host and path.

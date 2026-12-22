@@ -11,7 +11,7 @@ use serde_json::Value;
 const IDLE: &str = ":02000000FFCF30\n:00000001FF\n";
 const MS: u64 = 1_000_000_000;
 
-/// A load of 1 kohm on the drain, and a button that puts 47 ohm beside it.
+/// A load of 1 kohm on the drain, and a button that puts 110 ohm beside it.
 const SCENE: &str = r#"{
   "format": 4,
   "parts": {
@@ -19,7 +19,7 @@ const SCENE: &str = r#"{
     "usb": { "type": "usb-cable-mini-b" },
     "q1": { "type": "nmos-irlz44n-to220" },
     "light": { "type": "resistor-axial", "resistance": "1k" },
-    "heavy": { "type": "resistor-axial", "resistance": "47" },
+    "heavy": { "type": "resistor-axial", "resistance": "110" },
     "btn1": { "type": "tactile-switch-6mm", "bounce": null }
   },
   "layout": {

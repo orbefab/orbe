@@ -770,48 +770,69 @@ pub(crate) fn debug_check_settled(
     if over.is_empty() {
         return;
     }
-    let rounding = rounding(circuit, solver, conditions, settled);
+    let rounded = rounded(circuit, solver, conditions, settled, &solution);
     for (row, ratio) in over {
-        let moved = (solution.get(row) - old[row]).abs();
         assert!(
-            moved <= rounding[row],
+            rounded[row],
             "debug check: skipped Newton iteration moved {} by ratio {ratio}",
             layout.describe(&circuit.netlist, row)
         );
     }
 }
 
-/// How far rounding alone can move each unknown from one solve of the system at `settled` to the
-/// next.
+/// Whether rounding alone can move each unknown from `settled` to `solution`, the next solve.
 ///
 /// A double holds each current that meets at a net to 1 part in 2^53 of its size, and a solve
 /// rounds each row at most once for each unknown it eliminates. So a net may be left with that
-/// much current that belongs nowhere, and this is where that much into every net at once would
-/// move each unknown. On a net a circuit holds that is far below a tolerance. Two boards that
+/// much current that belongs nowhere, and an unknown may move as far as that much into every net
+/// at once moves it. On a net a circuit holds that is far below a tolerance. Two boards that
 /// share no ground hold each other through leakage alone, and there the last digit of the
 /// currents inside one board moves all of it by microvolts, which no iteration settles closer.
+///
+/// Such a board moves as one. So the move may push no more through what meets at a net than a
+/// tolerance at each of its ends does, and a net that is wrong inside its board pushes more.
 #[cfg(debug_assertions)]
-fn rounding(
+fn rounded(
     circuit: &Circuit,
     solver: &Solver,
     conditions: &Conditions,
     settled: &Iterate,
-) -> Vec<f64> {
+    solution: &Solution,
+) -> Vec<bool> {
     let layout = &circuit.layout;
+    let old = settled.solution.components();
     let mut check = solver.scratch();
     let system = check.reset(layout, conditions.gmin);
     stamp(circuit, system, conditions, settled);
+
+    let moved: Vec<f64> = (old.iter().zip(solution.components()))
+        .map(|(old, new)| new - old)
+        .collect();
+    // A capacitor's current has no tolerance, so it may move as it did.
+    let tolerances: Vec<f64> = (old.iter().zip(&moved).zip(layout.floors()))
+        .map(|((old, moved), floor)| floor.map_or(moved.abs(), |floor| RELTOL * old.abs() + floor))
+        .collect();
     let share = layout.size() as f64 * (f64::EPSILON / 2.0);
-    let left = system.sizes(settled.solution.components());
-    system.set_rhs(left.into_iter().map(|size| size * share).collect());
+    let left: Vec<f64> = (system.terms(old).into_iter())
+        .map(|(_, size)| size * share)
+        .collect();
+    let pushed = system.terms(&moved);
+    let allowed = system.terms(&tolerances);
+
+    system.set_rhs(left.clone());
     #[cfg(test)]
     let saved_solves = crate::mna::SOLVES.with(std::cell::Cell::get);
-    let moved = check
+    let reach = check
         .solve(false)
         .expect("debug check: settled linear step must solve cleanly");
     #[cfg(test)]
     crate::mna::SOLVES.with(|solves| solves.set(saved_solves));
-    moved.components().iter().map(|moved| moved.abs()).collect()
+    (0..layout.size())
+        .map(|row| {
+            moved[row].abs() <= reach.get(row).abs()
+                && pushed[row].0.abs() <= allowed[row].1 + left[row]
+        })
+        .collect()
 }
 
 /// Stamps every part and every active chip into `system`, linearised at `iterate`.

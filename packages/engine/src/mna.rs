@@ -392,18 +392,21 @@ impl System {
         }
     }
 
-    /// The size of what meets at each row on `x`: the sum of the magnitudes of its terms and of
-    /// its right-hand side. On a net's row those are currents.
+    /// Each row's terms on `x`, as their sum and as the sum of their magnitudes. On a net's row
+    /// those are currents.
     #[cfg(debug_assertions)]
-    pub(crate) fn sizes(&mut self, x: &[f64]) -> Vec<f64> {
+    pub(crate) fn terms(&mut self, x: &[f64]) -> Vec<(f64, f64)> {
         self.widen();
-        let mut sizes: Vec<f64> = self.b.iter().map(|b| b.abs()).collect();
+        let mut terms = vec![(0.0, 0.0); x.len()];
         for (col, x) in x.iter().enumerate() {
             for slot in self.pattern.column_slots(col) {
-                sizes[self.pattern.row(slot)] += (self.values[slot] * x).abs();
+                let term = self.values[slot] * x;
+                let (sum, size) = &mut terms[self.pattern.row(slot)];
+                *sum += term;
+                *size += term.abs();
             }
         }
-        sizes
+        terms
     }
 
     /// Replaces the right-hand side.
