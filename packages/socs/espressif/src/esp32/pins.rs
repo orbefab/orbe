@@ -8,8 +8,8 @@
 //! of their own, so the model refuses them here.
 //!
 //! The pads with an RTC side take their pulls from RTC_IO and the others theirs from IO_MUX. The
-//! model refuses the RTC functions of a pad, which are the ADC, the DAC, touch and the ULP's
-//! pins, and a hold.
+//! model refuses the RTC functions of a pad, which are the DAC, touch and the ULP's pins, and a
+//! hold. The ADC reads a pad whatever has it.
 //!
 //! GPIO6 to GPIO11 carry the flash. A store that takes one of them from it ends the run, since the
 //! chip then fetches no more code. A pad carries the flash on IO_MUX's function 1, or on the GPIO

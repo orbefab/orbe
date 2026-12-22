@@ -174,7 +174,7 @@ fn a_part_no_model_runs_is_named() {
         (b'c', "CAN (TWAI)"),
         (b'z', "a deep sleep"),
         (b'l', "a light sleep"),
-        (b'a', "the ADC"),
+        (b'a', "the ADC's continuous mode, which runs through I2S0"),
         (b'w', "I2C0"),
         (b's', "SPI3 (VSPI)"),
     ] {

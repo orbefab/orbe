@@ -8,6 +8,7 @@
 //! The chip takes the S3's timeline, flash and core order from [`crate::s3`] where they fit.
 //! A part of the chip no model runs ends the run with an error that names it.
 
+mod adc;
 mod analog;
 mod blocks;
 mod cores;
@@ -81,6 +82,9 @@ impl std::fmt::Display for Fault {
 pub enum Halt {
     /// A pad with a net changed what it does to it.
     Change(PadChange),
+    /// The ADC began a conversion of this pad at this tick. [`Esp32::sample`] gives it the pad's
+    /// voltage, and the run halts here again until it does.
+    Sample(Tick, u8),
     /// The chip did something the model does not, at this tick. It runs no further.
     Fault(Tick, Fault),
 }
@@ -143,6 +147,12 @@ impl Esp32 {
         self.soc.input(at, pad, level);
     }
 
+    /// Gives the conversion a [`Halt::Sample`] told of the voltage of `pad`'s net, `volts` against
+    /// GND.
+    pub fn sample(&mut self, pad: u8, volts: f64) {
+        self.soc.adc.sample(pad, volts);
+    }
+
     /// The bytes UART `uart` has sent since the last call, each with the end of its stop bits.
     pub fn take_sent(&mut self, uart: usize) -> Vec<(Tick, u8)> {
         self.soc.uarts[uart].take_sent()
@@ -152,15 +162,20 @@ impl Esp32 {
     ///
     /// The cores run to the next watchdog reset or the next edge a peripheral sends to a net at the
     /// most, and return after a store that asks for a reset, changes the clock, brings a reset
-    /// nearer or changes a pad with a net. Where they return depends on the steps alone, so a run
+    /// nearer, changes a pad with a net or starts the ADC. Where they return depends on the steps alone, so a run
     /// split at any limits is the same run.
     pub fn run_until(&mut self, limit: Tick) -> Option<Halt> {
         loop {
             self.soc.settle(self.cores.reached());
-            if let Some(change) = self.soc.changes.front().filter(|change| change.at <= limit) {
+            let sample = self.soc.adc.waits().filter(|&(at, _)| at <= limit);
+            let until = sample.map_or(limit, |(at, _)| at);
+            if let Some(change) = self.soc.changes.front().filter(|change| change.at <= until) {
                 let change = *change;
                 self.soc.changes.pop_front();
                 return Some(Halt::Change(change));
+            }
+            if let Some((at, pad)) = sample {
+                return Some(Halt::Sample(at, pad));
             }
             if self.fault.is_some() {
                 break;

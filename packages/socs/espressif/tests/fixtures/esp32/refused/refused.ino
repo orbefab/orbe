@@ -27,6 +27,12 @@ void can() {
   twai_start();
 }
 
+void scan() {
+  const uint8_t pins[] = {34};
+  analogContinuous(pins, 1, 10, 20000, NULL);
+  analogContinuousStart();
+}
+
 void setup() {
   Serial.begin(115200);
   Serial.println("ready");
@@ -41,9 +47,7 @@ void loop() {
     case 'c': can(); break;
     case 'z': esp_sleep_enable_timer_wakeup(100000); esp_deep_sleep_start(); break;
     case 'l': esp_sleep_enable_timer_wakeup(100000); esp_light_sleep_start(); break;
-    case 'a': Serial.println(analogRead(34)); break;
-    case 'p': analogWrite(2, 100); break;
-    case 'n': rgbLedWrite(2, 1, 2, 3); break;
+    case 'a': scan(); break;
     case 'w': Wire.begin(); Wire.beginTransmission(0x3c); Wire.endTransmission(); break;
     case 's': SPI.begin(); SPI.transfer(0x55); break;
     default: delay(1); return;

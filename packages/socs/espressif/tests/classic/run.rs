@@ -116,6 +116,20 @@ impl Seen {
     }
 }
 
+/// The voltage on each analog pad: nothing, too little to read and too much on three of them, a
+/// knob on GPIO34 that turns from 0 to 3.3 V in a second, and a voltage of its own on each other.
+pub fn volts(at: Tick, pad: u8) -> f64 {
+    match pad {
+        36 => 0.0,
+        37 => 0.1,
+        39 => 3.3,
+        33 => 0.7,
+        26 => 0.9,
+        34 => (at.0 % (1000 * MS)) as f64 / (1000 * MS) as f64 * 3.3,
+        _ => 0.2 + 0.075 * f64::from(pad),
+    }
+}
+
 /// Runs `chip` through `end` with `inputs`, in steps no longer than `step` gives each time.
 pub fn run_split(
     chip: &mut Esp32,
@@ -136,9 +150,13 @@ pub fn run_split(
         at = Tick(at.0.saturating_add(step())).min(next);
         while let Some(halt) = chip.run_until(at) {
             seen.halts.push(halt);
-            if matches!(halt, Halt::Fault(..)) {
-                at = end;
-                break;
+            match halt {
+                Halt::Fault(..) => {
+                    at = end;
+                    break;
+                }
+                Halt::Sample(at, pad) => chip.sample(pad, volts(at, pad)),
+                Halt::Change(_) => {}
             }
         }
         while let Some((when, pad, level)) = inputs.next_if(|&(when, ..)| when.0 - 1 <= at.0) {

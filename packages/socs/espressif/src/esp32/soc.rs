@@ -10,6 +10,7 @@ use std::collections::VecDeque;
 
 use orbe_xtensa::{Bus, Cause, Cycle, Exit, Unimplemented, Width};
 
+use super::adc::{self, Adc};
 use super::analog::{self, Analog};
 use super::blocks::{self, Refused};
 use super::dport::{self, Dport};
@@ -101,6 +102,7 @@ pub(crate) struct Soc {
     kept: Kept,
     efuse: Efuse,
     rng: Rng,
+    pub(crate) adc: Adc,
     analog: Analog,
     timers: [Group; 2],
     pins: Pins,
@@ -159,6 +161,7 @@ impl Soc {
             kept: Kept::new(),
             efuse: Efuse::new(revision),
             rng: Rng::new(RESET_CLOCK.apb()),
+            adc: Adc::new(),
             analog: Analog::default(),
             timers: [0, 1].map(|index| Group::new(index, Tick(0), RESET_CLOCK.apb())),
             shown: *pins.drives(),
@@ -214,6 +217,7 @@ impl Soc {
         self.rtc.reset_core(now);
         if rtc {
             self.rtc = Rtc::new(now);
+            self.adc = Adc::new();
             self.memory.clear_rtc();
         }
         for id in [CoreId::Pro, CoreId::App] {
@@ -561,7 +565,8 @@ impl Soc {
         Ok(())
     }
 
-    /// The register at `addr`, a multiple of 4.
+    /// The register at `addr`, a multiple of 4. Out of line, so a load from memory stays short.
+    #[inline(never)]
     fn read_register(&mut self, now: Tick, addr: u32) -> Result<u32, Refused> {
         let offset = addr & 0xfff;
         self.run_parts(now);
@@ -593,6 +598,7 @@ impl Soc {
             flash::SPI1 => self.flash.read_spi1(offset),
             flash::SPI0 => self.flash.read_spi0(offset),
             rtc::BASE if offset < 0x400 => self.rtc.read(now, offset),
+            rtc::BASE if addr >= adc::BASE => self.adc.read(now, addr - adc::BASE),
             analog::BASE => self.analog.read(offset),
             efuse::BASE => self.efuse.read(now, offset),
             _ if addr == efuse::SYSCON_DATE => Some(self.efuse.syscon_date()),
@@ -613,7 +619,8 @@ impl Soc {
         .ok_or_else(|| blocks::unkept(addr))
     }
 
-    /// A store to the register at `addr`, a multiple of 4.
+    /// A store to the register at `addr`, a multiple of 4. Out of line, as a load of one is.
+    #[inline(never)]
     fn write_register(
         &mut self,
         _step: &Step,
@@ -687,6 +694,17 @@ impl Soc {
                 .write_spi0(offset, value)
                 .map(|ran| ran.map_err(Why::Flash)),
             rtc::BASE if offset < 0x400 => self.write_rtc(now, offset, value),
+            rtc::BASE if addr >= adc::BASE => {
+                let (hz, divider) = self.rtc.fast_clock();
+                let around = adc::Around {
+                    cycle: adc::cycle(hz, divider),
+                    syscon: self.kept.read(adc::SARADC_CTRL).expect("a kept register"),
+                    nets: self.pads,
+                };
+                let stored = self.adc.write(now, addr - adc::BASE, value, &around);
+                self.asks |= self.adc.waits().is_some();
+                told(stored)
+            }
             analog::BASE => told(self.analog.write(offset, value)),
             efuse::BASE => told(self.efuse.write(now, offset, value)),
             block if timers::BASES.contains(&block) => {

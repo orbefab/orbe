@@ -96,6 +96,11 @@ const PARTS: &[(u32, &str)] = &[
     (0x3ff6_4000, "SPI2 (HSPI)"),
     (0x3ff6_5000, "SPI3 (VSPI)"),
     (0x3ff6_6000, "the APB controller (SYSCON)"),
+    (
+        0x3ff6_6010,
+        "the ADC's continuous mode, which runs through I2S0 (SYSCON)",
+    ),
+    (0x3ff6_603c, "the APB controller (SYSCON)"),
     (0x3ff6_7000, "I2C1"),
     (0x3ff6_8000, "the SD card host (SDMMC)"),
     (0x3ff6_9000, "the Ethernet MAC"),
