@@ -1,4 +1,4 @@
-use orbe_mcu::{FlashRefusal, ResetReason, Setting, Unsupported};
+use orbe_mcu::{Crash, FlashRefusal, ResetReason, Setting, Unsupported};
 use orbe_model::Time;
 
 use crate::netlist::{Average, Basis, MIN_GAP_PS};
@@ -113,6 +113,7 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("chip.flash_command", Group::OrbeLimit),
     ("chip.unsupported_clock", Group::OrbeLimit),
     ("chip.restart", Group::BuildProblem),
+    ("chip.crashed", Group::BuildProblem),
     ("chip.stack_overflow", Group::BuildProblem),
     ("chip.fault_restart", Group::BuildProblem),
     ("chip.power_on_restart", Group::BuildProblem),
@@ -2089,6 +2090,44 @@ pub enum Diagnostic {
         app: bool,
         symbol: Option<String>,
     },
+    /// A chip's firmware crashed, `times` times in the way `kind` names, first at `at` and from
+    /// `pc`. Its panic handler took each crash, and the run goes on as the chip does.
+    ///
+    /// Refs are the chip. `t_ps` is the time of the first crash of this kind, when the panic
+    /// handler stopped the other CPU, some microseconds after the fault itself. Each kind is
+    /// listed once per run and chip.
+    ///
+    /// `data` holds `kind`, `pc`, `symbol` and `times`. `pc` is the instruction that crashed in the
+    /// first of them, or `null` where the chip holds none, and `symbol` is written as
+    /// `chip.unsupported_instruction` writes it. `kind` is one of these.
+    ///
+    /// - `LoadProhibited`, `StoreProhibited`, `InstrFetchProhibited`, `IntegerDivideByZero`,
+    ///   `IllegalInstruction`, `LoadStoreError`, `LoadStoreAlignment` or `Cp0Dis`: the CPU
+    ///   exception, by the name ESP-IDF's panic handler prints. `abort()` ends in an illegal
+    ///   instruction, so a failed `assert`, an uncaught C++ exception and a heap that ESP-IDF finds
+    ///   overwritten are `IllegalInstruction` too. `Cp0Dis` is a floating-point op where none may
+    ///   run, such as in an interrupt handler.
+    /// - `StackCanary`: a task stored past the end of its stack, where FreeRTOS keeps a data
+    ///   breakpoint.
+    /// - `DebugException`: another debug exception.
+    /// - `InterruptWatchdog`: interrupts were off, or one interrupt ran, for longer than ESP-IDF's
+    ///   interrupt watchdog allows. `pc` is where the code stood.
+    /// - `TaskWatchdog`: a task kept the idle task from running for longer than ESP-IDF's task
+    ///   watchdog allows. `pc` is `null`, and the console names the task.
+    /// - `Panic`: ESP-IDF recorded a panic before it reset the chip, and the chip shows no more.
+    ///
+    /// The chip takes the sign of a crash from its registers, never from the console's text, as
+    /// [esp32s3.md](esp32s3.md#what-it-models) says. `ESP.restart()` is no crash.
+    ChipCrashed {
+        part: Ref,
+        at: Time,
+        kind: Crash,
+        pc: Option<u32>,
+        /// The APP CPU crashed, rather than the PRO CPU.
+        app: bool,
+        symbol: Option<String>,
+        times: u32,
+    },
     /// A push or a frame store from `pc` found the stack pointer at `sp`, under the chip's RAM. The
     /// firmware's stack ran out of RAM and its pushes overwrite the registers below it. The run
     /// goes on, as the chip does.
@@ -3267,6 +3306,7 @@ impl Diagnostic {
             Diagnostic::ChipFlashCommand { .. } => "chip.flash_command",
             Diagnostic::ChipUnsupportedClock { .. } => "chip.unsupported_clock",
             Diagnostic::ChipRestart { .. } => "chip.restart",
+            Diagnostic::ChipCrashed { .. } => "chip.crashed",
             Diagnostic::ChipStackOverflow { .. } => "chip.stack_overflow",
             Diagnostic::ChipFaultRestart { .. } => "chip.fault_restart",
             Diagnostic::ChipPowerOnRestart { .. } => "chip.power_on_restart",
@@ -3296,6 +3336,14 @@ impl Diagnostic {
         Group::of(self.code()).expect("GROUPS names every engine code")
     }
 
+    /// How the firmware crashed, for `chip.crashed`, whose kinds are listed one by one.
+    pub fn crash(&self) -> Option<&'static str> {
+        match self {
+            Diagnostic::ChipCrashed { kind, .. } => Some(kind.name()),
+            _ => None,
+        }
+    }
+
     /// The rule of its code this warning broke, one of [`rules`] its code has. `None` for a code
     /// with no rules.
     pub fn rule(&self) -> Option<&'static str> {
@@ -3320,6 +3368,7 @@ impl Diagnostic {
             | Diagnostic::ChipFloatingInput { .. }
             | Diagnostic::ChipUnmodeledRegister { .. }
             | Diagnostic::ChipRestart { .. }
+            | Diagnostic::ChipCrashed { .. }
             | Diagnostic::ChipStackOverflow { .. }
             | Diagnostic::TraceRowInterpolated { .. }
             | Diagnostic::RatingCurrent(_)
@@ -3402,6 +3451,7 @@ impl Diagnostic {
             | Diagnostic::ChipFlashCommand { at, .. }
             | Diagnostic::ChipUnsupportedClock { at, .. }
             | Diagnostic::ChipRestart { at, .. }
+            | Diagnostic::ChipCrashed { at, .. }
             | Diagnostic::ChipStackOverflow { at, .. }
             | Diagnostic::ChipFaultRestart { at, .. }
             | Diagnostic::ChipPowerOnRestart { at, .. }
@@ -3497,6 +3547,7 @@ impl Diagnostic {
             | Diagnostic::ChipFlashCommand { part, .. }
             | Diagnostic::ChipUnsupportedClock { part, .. }
             | Diagnostic::ChipRestart { part, .. }
+            | Diagnostic::ChipCrashed { part, .. }
             | Diagnostic::ChipStackOverflow { part, .. }
             | Diagnostic::ChipFaultRestart { part, .. }
             | Diagnostic::ChipPowerOnRestart { part, .. }
@@ -4689,6 +4740,32 @@ impl Diagnostic {
                     time(at.as_ps())
                 )
             }
+            Diagnostic::ChipCrashed {
+                part,
+                at,
+                kind,
+                pc,
+                app,
+                symbol,
+                times,
+            } => {
+                let part = namer(part);
+                let place = pc.map_or(String::new(), |pc| {
+                    format!(" at {pc:#010x}{}", symbol_text(symbol))
+                });
+                let again = match times {
+                    1 => String::new(),
+                    2 => ", and once more since".to_string(),
+                    times => format!(", and {} more times since", times - 1),
+                };
+                format!(
+                    "{part} crashed with {}{place}{} at {}{again}; {}, and the panic text on its console has the backtrace",
+                    kind.name(),
+                    core_text(*app),
+                    time(at.as_ps()),
+                    crash_text(*kind)
+                )
+            }
             Diagnostic::ChipStackOverflow {
                 part,
                 at,
@@ -4876,6 +4953,7 @@ impl Diagnostic {
                 | Diagnostic::ChipFlashCommand { app: true, .. }
                 | Diagnostic::ChipUnsupportedClock { app: true, .. }
                 | Diagnostic::ChipRestart { app: true, .. }
+                | Diagnostic::ChipCrashed { app: true, .. }
                 | Diagnostic::ChipFaultRestart { app: true, .. }
                 | Diagnostic::ChipUnmappedLoad { app: true, .. }
                 | Diagnostic::ChipPsramPastEnd { app: true, .. }
@@ -5072,6 +5150,18 @@ impl Diagnostic {
             | Diagnostic::ChipRestart { pc, symbol, .. } => {
                 serde_json::json!({ "pc": pc, "symbol": symbol })
             }
+            Diagnostic::ChipCrashed {
+                kind,
+                pc,
+                symbol,
+                times,
+                ..
+            } => serde_json::json!({
+                "kind": kind.name(),
+                "pc": pc,
+                "symbol": symbol,
+                "times": times,
+            }),
             Diagnostic::ChipStackOverflow { sp, pc, symbol, .. } => {
                 serde_json::json!({ "sp": sp, "pc": pc, "symbol": symbol })
             }
@@ -5253,6 +5343,28 @@ impl Diagnostic {
 /// ` on the APP CPU` for code the APP CPU ran, or nothing.
 fn core_text(app: bool) -> &'static str {
     if app { " on the APP CPU" } else { "" }
+}
+
+/// What a crash of `kind` says of the firmware.
+fn crash_text(kind: Crash) -> &'static str {
+    match kind.name() {
+        "LoadProhibited" => "it read an address it may not read, as through a null pointer",
+        "StoreProhibited" => "it wrote an address it may not write, as through a null pointer",
+        "InstrFetchProhibited" => {
+            "it ran on at an address that holds no code, as through a null function pointer"
+        }
+        "IntegerDivideByZero" => "it divided an integer by zero",
+        "IllegalInstruction" => {
+            "it ran an instruction the CPU does not have, as abort(), a failed assert and an uncaught C++ exception do"
+        }
+        "Cp0Dis" => "it used the floating-point unit where it may not, as in an interrupt handler",
+        "StackCanary" => "a task stored past the end of its stack",
+        "InterruptWatchdog" => "interrupts were off, or one interrupt ran, for too long",
+        "TaskWatchdog" => "a task kept the idle task from running for too long",
+        "DebugException" => "it raised a debug exception that no debugger took",
+        "Panic" => "ESP-IDF recorded a panic before it reset the chip",
+        _ => "nothing in the firmware handles that CPU exception",
+    }
 }
 
 /// ` in name+0x1c`, or nothing with no symbol.

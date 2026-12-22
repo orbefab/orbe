@@ -9,7 +9,7 @@ use orbe_engine::diagnostic::{
 };
 use orbe_engine::name::{Name, NameError, Ref};
 use orbe_engine::netlist::{Average, Basis};
-use orbe_mcu::{FlashRefusal, ResetReason, Setting, Unsupported};
+use orbe_mcu::{Crash, FlashRefusal, ResetReason, Setting, Unsupported};
 
 fn name(text: &str) -> Name {
     Name::new(text).unwrap()
@@ -392,6 +392,15 @@ fn other_samples() -> Vec<Diagnostic> {
             pc,
             app: false,
             symbol: None,
+        },
+        Diagnostic::ChipCrashed {
+            part: u1(),
+            at,
+            kind: Crash::StackCanary,
+            pc: Some(pc),
+            app: true,
+            symbol: None,
+            times: 1,
         },
         Diagnostic::ChipStackOverflow {
             part: u1(),
@@ -1260,6 +1269,40 @@ fn an_esp32s3_refusal_names_its_reason_in_its_message_and_data() {
         "#u1 supply returned at 5 ps; power-on restart of the ESP32-S3 is not simulated yet"
     );
     assert_eq!(data, serde_json::json!({}));
+
+    let crash = |kind, pc, symbol: Option<&str>, times| {
+        chip_json(Diagnostic::ChipCrashed {
+            part: part("u1"),
+            at,
+            kind,
+            pc,
+            app: true,
+            symbol: symbol.map(str::to_string),
+            times,
+        })
+    };
+    let kind = Crash::Exception("LoadProhibited");
+    let (message, data) = crash(kind, Some(0x4200_1aeb), Some("setup+0x1f"), 3);
+    assert_eq!(
+        message,
+        "#u1 crashed with LoadProhibited at 0x42001aeb in setup+0x1f on the APP CPU at 5 ps, and 2 more times since; it read an address it may not read, as through a null pointer, and the panic text on its console has the backtrace"
+    );
+    assert_eq!(
+        data,
+        serde_json::json!({
+            "core": "app",
+            "kind": "LoadProhibited",
+            "pc": 0x4200_1aeb,
+            "symbol": "setup+0x1f",
+            "times": 3,
+        })
+    );
+    let (message, data) = crash(Crash::TaskWatchdog, None, None, 1);
+    assert_eq!(
+        message,
+        "#u1 crashed with TaskWatchdog on the APP CPU at 5 ps; a task kept the idle task from running for too long, and the panic text on its console has the backtrace"
+    );
+    assert_eq!(data["pc"], serde_json::Value::Null);
 
     let (message, data) = chip_json(Diagnostic::ChipStackOverflow {
         part: part("u1"),

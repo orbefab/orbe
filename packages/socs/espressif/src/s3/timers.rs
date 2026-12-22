@@ -982,6 +982,12 @@ impl Watchdogs {
         [0, 1].map(|group| self.timg[group].raised && self.int_ena[group] & WDT_INT != 0)
     }
 
+    /// Whether timer group 1's watchdog raised its interrupt, which IDF's interrupt watchdog
+    /// uses.
+    pub(crate) fn timg1_raised(&self) -> bool {
+        self.lines()[1]
+    }
+
     /// T0 and T1 of group 0, then T0 and T1 of group 1. A line is high while its raw bit and its
     /// enable are set.
     pub(crate) fn timer_lines(&mut self, now: Tick) -> [bool; 4] {

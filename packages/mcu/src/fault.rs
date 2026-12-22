@@ -71,6 +71,45 @@ pub enum Note {
     /// The stack pointer stood at `sp`, under the chip's RAM, at a store from `pc`: the stack
     /// ran out of RAM. The run goes on, as the chip does.
     StackOverflow { sp: u32, pc: Pc },
+    /// The program crashed `times` times in this way, and its panic handler took each one. The
+    /// first was on core `core`, 0 for the one that starts, at `pc` where the core holds one. The
+    /// run goes on, as the chip does.
+    Crashed {
+        kind: Crash,
+        core: u8,
+        pc: Option<u32>,
+        times: u32,
+    },
+}
+
+/// How a program crashed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Crash {
+    /// A CPU exception nothing handled, by the name the panic handler prints.
+    Exception(&'static str),
+    /// A store past the end of a task's stack.
+    StackCanary,
+    /// A debug exception that no debugger took.
+    Debug,
+    /// Interrupts were off, or one ran, for too long.
+    InterruptWatchdog,
+    /// A task kept the idle task from running for too long.
+    TaskWatchdog,
+    /// The panic handler ran, and the chip holds no sign of why.
+    Panic,
+}
+
+impl Crash {
+    pub fn name(self) -> &'static str {
+        match self {
+            Crash::Exception(name) => name,
+            Crash::StackCanary => "StackCanary",
+            Crash::Debug => "DebugException",
+            Crash::InterruptWatchdog => "InterruptWatchdog",
+            Crash::TaskWatchdog => "TaskWatchdog",
+            Crash::Panic => "Panic",
+        }
+    }
 }
 
 /// What the model lacks to run an instruction a CPU reached.
