@@ -14,6 +14,7 @@ trap 'rm -rf "$work"' EXIT
 repo=$work/repo
 base=$work/baseline
 export ORBE_BASELINE_DIR=$base
+export XDG_CACHE_HOME=$work/cache
 export FAKE_RUNS=$work/runs
 : >"$FAKE_RUNS"
 

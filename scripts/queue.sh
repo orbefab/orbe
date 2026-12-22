@@ -2,7 +2,7 @@
 # Runs one command under the shared per-user check lock, in the class the command needs, so
 # heavy work across worktrees takes turns. scripts/check-lock.sh says how the classes work.
 #
-# Usage: scripts/queue.sh [--light | --quiet] [--] <command> [args...]
+# Usage: scripts/queue.sh [--light | --browser | --quiet] [--] <command> [args...]
 #
 # Put one heavy step in each call:
 #
@@ -11,9 +11,12 @@
 #              four cores of its own. The command and every process it starts run only on
 #              those cores, whatever thread counts they set. Each gets CARGO_BUILD_JOBS=4 and
 #              NEXTEST_TEST_THREADS=4 unless already set. `--build` names this class too.
-#   --light    Run something already built: `orbe run`, `orbe test`, `orbe-run`, a dev server,
-#              or a browser check after its build. It runs beside builds and other light jobs,
-#              runs on every core, and gets a free ORBE_VIEWER_PORT unless one is set.
+#   --light    Run something already built: `orbe run`, `orbe test`, `orbe-run` or a dev server.
+#              It runs beside builds and other light jobs, runs on every core, and gets a free
+#              ORBE_VIEWER_PORT unless one is set.
+#   --browser  Drive a browser with something already built, such as `pnpm exec playwright
+#              test`. A light job that waits for any other browser suite, since the browser's
+#              drawing fills every core, and that runs under `nice -n 10`.
 #   --quiet    Anything that times speed. It waits for the running jobs, keeps new ones from
 #              starting, and runs alone. Build what it times in an earlier call.
 #
@@ -24,15 +27,23 @@
 #
 # The command runs in the caller's directory, so relative paths in its arguments keep
 # working, and its exit code is the script's. A waiting run prints the jobs it waits for,
-# with their class, worktree, command and age. A check script run inside it skips the
-# classes it already holds; a check script that times speed exits 2 inside a default or
-# light call, so run such a script on its own or with --quiet. Like the check scripts, it
-# skips locking in CI or where flock is not installed. A build job runs unpinned where
-# taskset is not installed or the machine has fewer CPUs than the slots need.
+# with their class, worktree, command and age. When it ends, a line in the job log,
+# ~/.cache/orbe/queue.log, says how long it waited and ran. scripts/check-lock.sh says how to
+# read it.
+#
+# While you edit, run only the tests of the change, by name. Before a push, run the tests of the
+# crates you changed once. CI runs the whole suite and every browser suite.
+#
+# A check script takes the lock itself, so run it without this one. Inside this one it skips the
+# classes already held, and a browser suite then keeps the build slot while it drives the
+# browser. A check script that times speed exits 2 inside a default or light call, so run such a
+# script on its own or with --quiet. Like the check scripts, it skips locking in CI or where
+# flock is not installed. A build job runs unpinned where taskset is not installed or the machine
+# has fewer CPUs than the slots need.
 set -euo pipefail
 
 usage() {
-  echo "usage: scripts/queue.sh [--light | --quiet] [--] <command> [args...]"
+  echo "usage: scripts/queue.sh [--light | --browser | --quiet] [--] <command> [args...]"
 }
 
 if [[ $# -eq 1 && ($1 == -h || $1 == --help) ]]; then
@@ -41,9 +52,15 @@ if [[ $# -eq 1 && ($1 == -h || $1 == --help) ]]; then
 fi
 
 class=build
+browser=""
 case ${1:-} in
   --build | --light | --quiet)
     class=${1#--}
+    shift
+    ;;
+  --browser)
+    class=light
+    browser=browser
     shift
     ;;
 esac
@@ -62,10 +79,16 @@ caller=$PWD
 cd "$root"
 # shellcheck source=scripts/check-lock.sh
 source scripts/check-lock.sh
+# While it waits for the lock, bash drops a SIGINT that did not end the small command it runs then.
+trap 'trap - INT && kill -INT "$$"' INT
 if [[ $class == build ]]; then
   check_lock "scripts/queue.sh" "queue.sh $*" build
 else
-  check_lock "scripts/queue.sh" "queue.sh --$class $*" "$class"
+  check_lock "scripts/queue.sh" "queue.sh --${browser:-$class} $*" "$class"
+fi
+if [[ -n $browser ]]; then
+  check_lock_browser "scripts/queue.sh"
+  set -- nice -n 10 -- "$@"
 fi
 if [[ $class == light && -z ${ORBE_VIEWER_PORT:-} ]] && command -v node >/dev/null 2>&1; then
   # shellcheck source=scripts/site-port.sh

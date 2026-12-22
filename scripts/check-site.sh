@@ -36,6 +36,7 @@
 # hosts, as `scripts/check.sh web` does. An unknown argument is an error.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+label=$*
 renders=""
 saw_renders=0
 servers=both
@@ -115,7 +116,13 @@ fi
 scripts/need-node-deps.sh scripts/check-site.sh
 # shellcheck source=scripts/check-lock.sh
 source scripts/check-lock.sh
-check_lock "scripts/check-site.sh" "scripts/check-site.sh $*"
+# It builds in a build slot and drives the browser as a light job, one suite at a time. With both
+# builds, it takes a slot again for the second.
+if [[ $no_build -eq 1 && ($servers == wrangler || -n $install_site) ]]; then
+  check_lock "scripts/check-site.sh" "scripts/check-site.sh $label" light
+else
+  check_lock "scripts/check-site.sh" "scripts/check-site.sh $label" build
+fi
 fail() {
   echo "check-site: $1" >&2
   exit 1
@@ -178,6 +185,7 @@ if [[ $servers != wrangler ]]; then
   fi
 
   if [[ $no_playwright -eq 0 ]]; then
+    check_lock_browser "scripts/check-site.sh"
     scripts/site-deploy-pointer.sh check-site
     # install.spec.ts reads the registry this build serves.
     registry=$(cd "$dist/r" && pwd)
@@ -186,15 +194,17 @@ if [[ $servers != wrangler ]]; then
     export ORBE_SITE_SERVERS=vite
     echo "check-site: install-on browser checks"
     ORBE_REGISTRY="file://${registry}/{name}.json" \
-      with_fresh_ports ORBE_SITE_VITE_PORT -- pnpm exec playwright test apps/site/e2e/install.spec.ts 7>&- 9>&-
+      with_fresh_ports ORBE_SITE_VITE_PORT -- nice -n 10 pnpm exec playwright test apps/site/e2e/install.spec.ts 4>&- 7>&- 9>&-
     unset ORBE_SITE_INSTALL_E2E ORBE_SITE_SERVERS
   fi
   restore_deploy
 fi
 
 if [[ $no_build -eq 0 ]]; then
+  check_lock "scripts/check-site.sh" "scripts/check-site.sh $label" build
   scripts/site.sh
 fi
+check_lock_release_slot
 [[ ! -e $dist/install.sh ]] || fail "install.sh is served with ORBE_SITE_INSTALL unset"
 assembles
 shown=$(own 'orbe add|cargo install|orbefab\.com/orbe/install\.sh')
@@ -232,6 +242,7 @@ if [[ $no_playwright -eq 1 ]]; then
   exit 0
 fi
 
+check_lock_browser "scripts/check-site.sh"
 scripts/site-deploy-pointer.sh check-site
 
 if [[ $no_build -eq 0 || -z ${ORBE:-} ]]; then
@@ -249,7 +260,7 @@ if [[ $servers != both ]]; then
   export ORBE_SITE_SERVERS=$servers
 fi
 if [[ -n $shard ]]; then
-  with_fresh_ports ORBE_SITE_VITE_PORT ORBE_SITE_WRANGLER_PORT -- pnpm exec playwright test --shard="$shard" 7>&- 9>&-
+  with_fresh_ports ORBE_SITE_VITE_PORT ORBE_SITE_WRANGLER_PORT -- nice -n 10 pnpm exec playwright test --shard="$shard" 4>&- 7>&- 9>&-
 else
-  with_fresh_ports ORBE_SITE_VITE_PORT ORBE_SITE_WRANGLER_PORT -- pnpm exec playwright test 7>&- 9>&-
+  with_fresh_ports ORBE_SITE_VITE_PORT ORBE_SITE_WRANGLER_PORT -- nice -n 10 pnpm exec playwright test 4>&- 7>&- 9>&-
 fi
