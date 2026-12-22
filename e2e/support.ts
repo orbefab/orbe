@@ -277,14 +277,15 @@ export async function startCards(context: BrowserContext, open: readonly string[
 }
 
 /** Waits until the picture holds still in the room the cards leave: the camera's view offset is
- * the same for ten drawn frames running. A card opening or closing eases the picture there. */
+ * the same for ten drawn frames running. A card opening or closing eases the picture there. On
+ * two busy cores a large scene draws about one frame a second. */
 export function viewSettled(page: Page): Promise<unknown> {
   return page.evaluate(
     () =>
       new Promise<void>((resolve, reject) => {
         let last = "";
         let same = 0;
-        const timer = setTimeout(() => reject(new Error("the view kept moving")), 20_000);
+        const timer = setTimeout(() => reject(new Error("the view kept moving")), 60_000);
         const look = () => {
           const view = window.orbeViewer.get().camera.view;
           const now = view?.enabled === true ? [view.fullWidth, view.fullHeight, view.offsetX, view.offsetY].map((v: number) => v.toFixed(2)).join() : "none";
