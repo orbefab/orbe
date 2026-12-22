@@ -4756,15 +4756,19 @@ impl Diagnostic {
                 let place = pc.map_or(String::new(), |pc| {
                     format!(" at {pc:#010x}{}", symbol_text(symbol))
                 });
+                // Without a PC, the PRO CPU is only the core that found the crash.
+                let core = match (app, pc) {
+                    (false, Some(_)) => " on the PRO CPU",
+                    _ => core_text(*app),
+                };
                 let again = match times {
                     1 => String::new(),
                     2 => ", and once more since".to_string(),
                     times => format!(", and {} more times since", times - 1),
                 };
                 format!(
-                    "{part} crashed with {}{place}{} at {}{again}; {}, and the panic text on its console has the backtrace",
+                    "{part} crashed with {}{place}{core} at {}{again}; {}, and the panic text on its console has the backtrace",
                     kind.name(),
-                    core_text(*app),
                     time(at.as_ps()),
                     crash_text(*kind)
                 )

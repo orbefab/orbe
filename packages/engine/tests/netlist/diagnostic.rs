@@ -1270,19 +1270,19 @@ fn an_esp32s3_refusal_names_its_reason_in_its_message_and_data() {
     );
     assert_eq!(data, serde_json::json!({}));
 
-    let crash = |kind, pc, symbol: Option<&str>, times| {
+    let crash = |kind, app, pc, symbol: Option<&str>, times| {
         chip_json(Diagnostic::ChipCrashed {
             part: part("u1"),
             at,
             kind,
             pc,
-            app: true,
+            app,
             symbol: symbol.map(str::to_string),
             times,
         })
     };
     let kind = Crash::Exception("LoadProhibited");
-    let (message, data) = crash(kind, Some(0x4200_1aeb), Some("setup+0x1f"), 3);
+    let (message, data) = crash(kind, true, Some(0x4200_1aeb), Some("setup+0x1f"), 3);
     assert_eq!(
         message,
         "#u1 crashed with LoadProhibited at 0x42001aeb in setup+0x1f on the APP CPU at 5 ps, and 2 more times since; it read an address it may not read, as through a null pointer, and the panic text on its console has the backtrace"
@@ -1297,10 +1297,16 @@ fn an_esp32s3_refusal_names_its_reason_in_its_message_and_data() {
             "times": 3,
         })
     );
-    let (message, data) = crash(Crash::TaskWatchdog, None, None, 1);
+    let (message, data) = crash(Crash::StackCanary, false, Some(0x4200_1aeb), None, 2);
     assert_eq!(
         message,
-        "#u1 crashed with TaskWatchdog on the APP CPU at 5 ps; a task kept the idle task from running for too long, and the panic text on its console has the backtrace"
+        "#u1 crashed with StackCanary at 0x42001aeb on the PRO CPU at 5 ps, and once more since; a task stored past the end of its stack, and the panic text on its console has the backtrace"
+    );
+    assert_eq!(data["core"], serde_json::Value::Null);
+    let (message, data) = crash(Crash::TaskWatchdog, false, None, None, 1);
+    assert_eq!(
+        message,
+        "#u1 crashed with TaskWatchdog at 5 ps; a task kept the idle task from running for too long, and the panic text on its console has the backtrace"
     );
     assert_eq!(data["pc"], serde_json::Value::Null);
 
