@@ -41,7 +41,11 @@ impl View {
 
 /// The viewer's 3D view direction from the target, a unit vector.
 pub(crate) fn back() -> V3 {
-    let (tilt, azimuth) = (TILT_DEG.to_radians(), AZIMUTH_DEG.to_radians());
+    direction(AZIMUTH_DEG)
+}
+
+fn direction(azimuth_deg: f64) -> V3 {
+    let (tilt, azimuth) = (TILT_DEG.to_radians(), azimuth_deg.to_radians());
     v3(
         libm::sin(tilt) * libm::sin(azimuth),
         libm::cos(tilt),
@@ -120,6 +124,66 @@ pub(crate) fn frame(view: View, boxes: &[Box3], width: usize, height: usize) -> 
             perspective(target + back * needed, target, needed, 4000.0, w / h)
         }
     }
+}
+
+/// Pixels an angled picture keeps free on each side, where its labels go.
+const LABEL_PX: f64 = 44.0;
+/// The nearest an angled picture stands, in mm.
+const CLOSEST: f64 = 60.0;
+
+/// The camera at an angle over `boxes`, from the front left, or from the far side to its back
+/// right, with the outline of the boxes centred. Its picture is as tall as they need, from 45%
+/// of its width to all of it. `all` is every box drawn, which sets how near and how far it sees.
+pub(crate) fn at_an_angle(
+    boxes: &[Box3],
+    all: &[Box3],
+    far_side: bool,
+    width: usize,
+) -> (Camera, usize) {
+    let turn = if far_side { 180.0 } else { 0.0 };
+    let back = direction(AZIMUTH_DEG + turn);
+    let right = v3(back.z, 0.0, -back.x).norm();
+    let up = back.cross(right);
+    let tan_v = libm::tan(FOV_DEG.to_radians() / 2.0);
+    let w = width as f64;
+    let mut target = union(boxes).centre();
+    let mut distance = 400.0;
+    let mut h = w * 0.7;
+    for _ in 0..24 {
+        // The outline's sides, as tangents from the middle of the picture.
+        let (mut left, mut top) = (f64::MAX, f64::MIN);
+        let (mut right_most, mut bottom) = (f64::MIN, f64::MAX);
+        for p in boxes.iter().flat_map(Box3::corners) {
+            let rel = p - target;
+            let ahead = (distance - rel.dot(back)).max(1.0);
+            let (x, y) = (rel.dot(right) / ahead, rel.dot(up) / ahead);
+            (left, right_most) = (left.min(x), right_most.max(x));
+            (bottom, top) = (bottom.min(y), top.max(y));
+        }
+        let (across, tall) = (right_most - left, top - bottom);
+        target = target
+            + right * ((left + right_most) / 2.0 * distance)
+            + up * ((bottom + top) / 2.0 * distance);
+        let inside = w - 2.0 * LABEL_PX;
+        h = libm::round((tall / across.max(1e-6) * inside + 2.0 * LABEL_PX).clamp(w * 0.45, w));
+        // Pixels to one unit of tangent, as the picture is and as the outline wants it.
+        let now = h / 2.0 / tan_v;
+        let most = (inside / across.max(1e-6)).min((h - 2.0 * LABEL_PX) / tall.max(1e-6));
+        distance = (distance * (0.5 + 0.5 * now / most)).max(CLOSEST);
+    }
+    let eye = target + back * distance;
+    let ahead = || (all.iter().chain(boxes).flat_map(Box3::corners)).map(|p| (eye - p).dot(back));
+    // Close about what is drawn, since the depth of far things is told apart less well.
+    let near = (ahead().fold(f64::MAX, f64::min) * 0.9).max(distance / 200.0);
+    let far = ahead().fold(near * 2.0, f64::max) * 1.1;
+    let proj = Proj::Persp {
+        fov_y: FOV_DEG.to_radians(),
+        aspect: w / h,
+        near,
+        far,
+    };
+    let cam = Camera::new(eye, target, v3(0.0, 1.0, 0.0), proj);
+    (cam, h as usize)
 }
 
 fn perspective(eye: V3, target: V3, distance: f64, far: f64, aspect: f64) -> Camera {

@@ -163,8 +163,8 @@ def main() -> None:
     if package == "orbe":
         rom = ROOT / "packages/scene/rom"
         font = ROOT / "packages/render/font"
-        chunks.append("Files orbe carries\nesp32s3_rev0_rom.elf, Apache-2.0\nfont.bin, Bitstream-Vera\n\n")
-        for label, folder in (("esp32s3_rev0_rom.elf", rom), ("font.bin", font)):
+        chunks.append("Files orbe carries\nesp32s3_rev0_rom.elf, Apache-2.0\nfont.bin and font22.bin, Bitstream-Vera\n\n")
+        for label, folder in (("esp32s3_rev0_rom.elf", rom), ("font.bin and font22.bin", font)):
             for name in ("NOTICE", "LICENSE"):
                 chunks.append(f"--- {label} {name}\n")
                 chunks.append((folder / name).read_text(encoding="utf-8"))

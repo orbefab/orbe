@@ -8,6 +8,6 @@ SPDX-License-Identifier = "MIT OR Apache-2.0"
 
 # The label glyphs, baked from DejaVu Sans Mono Bold. font/NOTICE says how.
 [[annotations]]
-path = "font/font.bin"
+path = ["font/font.bin", "font/font22.bin"]
 SPDX-FileCopyrightText = "2003 Bitstream, Inc.; DejaVu changes are in the public domain"
 SPDX-License-Identifier = "Bitstream-Vera"
