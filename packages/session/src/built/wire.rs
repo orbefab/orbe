@@ -182,8 +182,8 @@ fn apart_squared(p: [V3; 2], q: [V3; 2]) -> f64 {
 /// Whether the segment `p` passes through `area` grown by `gap` on every side.
 fn enters(p: [V3; 2], area: &Aabb, gap: f64) -> bool {
     let (mut from, mut to) = (0.0_f64, 1.0_f64);
-    for axis in 0..3 {
-        let (start, step) = (p[0][axis], p[1][axis] - p[0][axis]);
+    for (axis, start) in p[0].into_iter().enumerate() {
+        let step = p[1][axis] - start;
         let (low, high) = (area.min[axis] - gap, area.max[axis] + gap);
         if step.abs() < 1e-12 {
             if start < low || start > high {
