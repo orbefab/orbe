@@ -916,7 +916,7 @@ mod tests {
         let mut pending = Vec::new();
         let mut overflow = 0u64;
         let mut ctx = ctx(&mut pins, &mut pending, &mut overflow);
-        mux.drive(5, Level::High, &mut ctx, 3);
+        mux.drive(5, Level::High, &mut ctx, 3, false);
         let edges = mux.take_edges();
         assert_eq!(
             edges,
