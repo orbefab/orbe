@@ -1244,7 +1244,8 @@ fn shared_ratings<'a>(
 }
 
 /// Each `{ "value", "unit", "source" }` in the part's `model` outside `ratings`, by its dotted
-/// path, in file order. A model of several bodies names each value after its body.
+/// path, in file order. A model of several bodies names each value after its body. A switch's
+/// `bounce_time` fact comes last, since its `bounce` param's default rests on it.
 fn model_values(tree: &Node) -> Vec<CardValue> {
     fn walk(node: &Node, path: &str, out: &mut Vec<CardValue>) {
         if let (Some(value), Some(unit), Some(source)) = (
@@ -1287,6 +1288,10 @@ fn model_values(tree: &Node) -> Vec<CardValue> {
     let mut out = Vec::new();
     if let Some(model) = tree.get("model") {
         walk(model, "", &mut out);
+    }
+    let bounce = (tree.get("facts")).and_then(|facts| facts.get("bounce_time"));
+    if let Some(bounce) = bounce {
+        walk(bounce, "bounce_time", &mut out);
     }
     out
 }

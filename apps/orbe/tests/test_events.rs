@@ -174,7 +174,7 @@ fn a_failed_step_shows_the_changes_it_saw() {
     );
     assert!(
         run.stdout.contains(
-            "\n    edges  nano.D2 1 (now high), nano.D13 1 (now high); `--edges` lists them\n"
+            "\n    edges  nano.D2 3 (now high), nano.D13 3 (now high); `--edges` lists them\n"
         ),
         "{}",
         run.stdout
@@ -453,12 +453,12 @@ fn a_sampled_until_says_by() {
     let dir = project("open\nstep 100ms\npress @btn1\nstep --until @led1 lit --timeout 50ms\n");
     let json = replies_in(&dir);
     let until = &json[3]["data"];
-    assert_eq!(ps(&until["met_by_ms"]), 104_000_000_000u64, "{until}");
+    assert_eq!(ps(&until["met_by_ms"]), 106_000_000_000u64, "{until}");
     assert!(until["met_at_ms"].is_null(), "{until}");
     let run = orbe(dir.path(), &["test", "-v"]);
     assert!(
         run.stdout
-            .contains("  t=104ms (from 100ms), @led1 lit by 104ms\n"),
+            .contains("  t=106ms (from 100ms), @led1 lit by 106ms\n"),
         "{}",
         run.stdout
     );

@@ -142,7 +142,7 @@ export function partCards(catalog: Catalog): Record<string, PartCard> {
   const cards: Record<string, PartCard> = {};
   for (const { record } of catalog.parts) {
     const file = record.files.find((entry) => entry.path === "part.jsonc");
-    const part = file === undefined ? {} : (parseJsonc(decoder.decode(catalog.bytes(file.sha256))) as { model?: unknown; holes?: unknown });
+    const part = file === undefined ? {} : (parseJsonc(decoder.decode(catalog.bytes(file.sha256))) as { model?: unknown; holes?: unknown; facts?: unknown });
     const inner: InnerNotes[] = [];
     const seen = new Set([record.name]);
     const visit = (dependencies: readonly string[]) => {
@@ -158,7 +158,8 @@ export function partCards(catalog: Catalog): Record<string, PartCard> {
     };
     visit(record.registryDependencies);
     const wiring = modelValues({ holes: part.holes }).filter((value) => value.path === "holes.wiring");
-    cards[record.name] = { values: [...modelValues(part.model), ...wiring], inner };
+    const bounce = modelValues(part.facts).filter((value) => value.path === "bounce_time");
+    cards[record.name] = { values: [...modelValues(part.model), ...wiring, ...bounce], inner };
   }
   return cards;
 }

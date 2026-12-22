@@ -70,8 +70,9 @@ describe("modelValues", () => {
       expect(listed, id).toEqual(estimates(file.model, "", []));
       for (const path of estimates(file, "", [])) {
         // A joint's travel and a value of a part inside this one sit on no card. A breadboard's
-        // `holes.wiring` sits on its card after the model's values, as partCards lists it.
-        expect(/^(model|joints|parts)\./.test(path) || path === "holes.wiring", `${id} ${path}`).toBe(true);
+        // `holes.wiring` and a switch's bounce time sit on its card after the model's values, as partCards lists them.
+        const after = path === "holes.wiring" || path === "facts.bounce_time";
+        expect(/^(model|joints|parts)\./.test(path) || after, `${id} ${path}`).toBe(true);
       }
       found += listed.length;
     }
@@ -135,6 +136,19 @@ describe("partCards", () => {
       record: () => undefined,
     };
     expect(partCards(catalog).board?.values).toEqual([{ path: "holes.wiring", value: 3.5e-12, unit: "F", source: "user" }]);
+  });
+
+  it("lists a switch's bounce time after its model values, and no other fact", () => {
+    const button =
+      '{ "model": { "kind": "switch", "bounce": null }, "facts": { "bounce_time": { "value": 2, "unit": "ms", "source": "user" }, "pretravel": { "value": 0.25, "unit": "mm", "source": "user" } } }';
+    const catalog: Catalog = {
+      name: "test",
+      parts: [{ record: part("button", [], [], button) }],
+      blocks: [],
+      bytes: () => new TextEncoder().encode(button),
+      record: () => undefined,
+    };
+    expect(partCards(catalog).button?.values).toEqual([{ path: "bounce_time", value: 2, unit: "ms", source: "user" }]);
   });
 });
 
