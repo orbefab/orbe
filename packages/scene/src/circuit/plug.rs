@@ -327,6 +327,15 @@ fn remedy(
 }
 
 impl Remedy {
+    /// Whether the part seats at another turn than `now`, the one that failed.
+    fn turns_from(&self, now: f64) -> bool {
+        match self {
+            Remedy::Turn(_) => true,
+            Remedy::Elsewhere { turn, .. } => (turn - half_turns(now)).abs() > 1e-9,
+            Remedy::Nothing => false,
+        }
+    }
+
     fn hint(&self, part: &str, pin: &str, board: &str, from: &str) -> String {
         match self {
             Remedy::Turn(turn) => format!(
@@ -526,41 +535,52 @@ impl Circuit<'_> {
         };
 
         let fit = fit(&legs, first, first_hole, plug.turn, &board_holes);
-        let remedy = || {
-            remedy(&legs, first, first_hole, plug.turn, &board_holes, taken).hint(
-                &plug.name,
-                &plug.pin,
-                board_name,
-                &first_hole.name,
-            )
-        };
-        let mut failed = false;
-        let mut hint = None;
-        for (leg, landing) in legs.iter().zip(&fit.landings) {
-            let message = match *landing {
-                Landing::Missed {
-                    at,
-                    nearest,
-                    distance,
-                } => self.missed(&board_holes, at, board_name, nearest, distance),
-                Landing::Bent { hole, distance } => format!(
-                    "lands {distance:.2} mm from the centre of {board_name}.{}, and a leg bends at most {FIT_MM} mm",
-                    hole.name
-                ),
-                Landing::In(_) => continue,
-            };
-            let hint = hint.get_or_insert_with(remedy).clone();
-            self.out.push(
-                Code::Layout,
-                plug.span,
-                format!("{} {message}", leg.named(&legs)),
-                hint,
-            );
-            failed = true;
-        }
-        if failed {
+        let remedy = || remedy(&legs, first, first_hole, plug.turn, &board_holes, taken);
+        let hint =
+            |remedy: &Remedy| remedy.hint(&plug.name, &plug.pin, board_name, &first_hole.name);
+        let off = fit.landings.iter().filter(|l| !matches!(l, Landing::In(_)));
+        let off = off.count();
+        if off > 0 {
+            let remedy = remedy();
+            let hint = hint(&remedy);
+            // A turn that seats the part is one mistake, so it is one finding. Without one, each
+            // leg says where it landed.
+            if off > 1 && remedy.turns_from(plug.turn) {
+                self.out.push(
+                    Code::Layout,
+                    plug.span,
+                    format!(
+                        "{off} of the {} legs of `{}` miss the holes of `{board_name}`",
+                        legs.len(),
+                        plug.name
+                    ),
+                    hint,
+                );
+                return None;
+            }
+            for (leg, landing) in legs.iter().zip(&fit.landings) {
+                let message = match *landing {
+                    Landing::Missed {
+                        at,
+                        nearest,
+                        distance,
+                    } => self.missed(&board_holes, at, board_name, nearest, distance),
+                    Landing::Bent { hole, distance } => format!(
+                        "lands {distance:.2} mm from the centre of {board_name}.{}, and a leg bends at most {FIT_MM} mm",
+                        hole.name
+                    ),
+                    Landing::In(_) => continue,
+                };
+                self.out.push(
+                    Code::Layout,
+                    plug.span,
+                    format!("{} {message}", leg.named(&legs)),
+                    hint.clone(),
+                );
+            }
             return None;
         }
+        let mut failed = false;
         let mut contacts = Vec::new();
         for (leg, landing) in legs.iter().zip(&fit.landings) {
             let Landing::In(hole) = *landing else {
@@ -597,7 +617,7 @@ impl Circuit<'_> {
         if failed {
             return None;
         }
-        let parted = fit.shorts(&legs).then(remedy);
+        let parted = fit.shorts(&legs).then(|| hint(&remedy()));
         let shift = fit.shift;
         let deepest = legs.iter().map(|l| -l.tip[2]).fold(0.0, f64::max);
         let rise = (deepest - holes.depth).max(0.0);
