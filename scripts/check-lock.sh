@@ -30,7 +30,8 @@
 # Waiting build jobs take turns. When a slot is free, the job whose worktree holds the fewest
 # slots goes first, and among those the one that has waited longest. So a worktree gets a second
 # slot only while no job of another worktree waits. A job that is let ahead and does not take the
-# free slot within 10 s, such as a stopped one, loses its turn, so no job waits for ever.
+# free slot within 10 s, such as a stopped one, loses its turn, so no job waits for ever. Browser
+# suites take turns the same way, so the one that asked first goes first.
 #
 # Each job adds one line to ${XDG_CACHE_HOME:-~/.cache}/orbe/queue.log when it ends, however it
 # ends, with tabs between its fields. With neither variable set it adds none:
@@ -39,7 +40,7 @@
 #
 # The class is the one the job took first, so a browser suite is a build job. A small watcher in the
 # background writes the line, up to a second after the job is gone. When that was killed too, a
-# later job writes it once all the job started is gone, with `-` for the seconds nobody counted.
+# later job writes it, with `-` for the seconds nobody counted.
 # Past 2 MB the file keeps its last 5,000 lines. To read the last jobs, and the longest waits:
 #
 #   tail -n 20 ~/.cache/orbe/queue.log | column -t -s $'\t'
@@ -63,10 +64,10 @@
 # `4>&- 7>&- 9>&-`. Each job writes its class, start time and command to `.jobs/<pid>`, and a
 # waiting job prints those of the running ones.
 #
-# Only a held lock proves that a job lives, since another process can have the pid of a killed one.
-# So each job also has a record, `.queue/<pid>.<random>`, which it keeps locked on a descriptor bash
-# picks. The turns and the log read it, and it counts for nothing once that lock is free. Scripts
-# from before `.queue` and `.browser` wait for neither, so they run beside these.
+# Each job also has a record, `.queue/<pid>.<random>`, which it keeps locked on a descriptor bash
+# picks. The turns and the log read it. The job lives while its process exists and its record is
+# locked, since another process can have the pid of a killed job, and a server it left can hold the
+# lock. Scripts from before `.queue` and `.browser` wait for neither, so they run beside these.
 #
 # Scripts from before the classes take `.lock` exclusively and write `.holder`. They still run
 # alone: they wait for every job of every class, and no job starts while one runs. A light or
@@ -218,17 +219,19 @@ check_lock_browser() {
     light | build) ;;
     *) return 0 ;;
   esac
-  _check_lock_note waiting
+  _check_lock_ask light
   exec 4>>"${_check_lock_prefix}.browser"
   # This job holds nothing while it waits, so a quiet job waits only for the suite that runs. If it
   # took the turn and then waited for that quiet job, a suite inside a light job could keep both for
   # ever.
-  until flock -n -x 4; do
+  until ! _check_lock_ahead browser && flock -n -x 4; do
     if [[ -n ${_check_lock_owner:-} ]]; then
       rm -f "${_check_lock_prefix}.jobs/${BASHPID}"
       flock -u 9
     fi
     _check_lock_say browser "$script" "light: waiting for the browser suite ahead of it. Running:"
+    _check_lock_state="waiting for browser"
+    _check_lock_write
     sleep 1
     if [[ -n ${_check_lock_owner:-} ]]; then
       _check_lock_enter "$script" light
@@ -294,9 +297,10 @@ _check_lock_record=""
 # reader of the caller's output would wait for it.
 _check_lock_watch() {
   local fd pid=${_check_lock_record##*/}
+  local -a fds=(/dev/fd/*)
   trap '' HUP INT QUIT TERM USR1 USR2
-  for fd in /dev/fd/*; do
-    fd=${fd##*/}
+  [[ -e ${fds[0]} ]] || fds=({3..1023})
+  for fd in "$_check_lock_fd" "${fds[@]##*/}"; do
     ((fd < 3)) || exec {fd}>&-
   done
   # A server the job left can hold the lock, and a dead job nobody waited for still has its pid.
@@ -304,23 +308,31 @@ _check_lock_watch() {
   _check_lock_log "$_check_lock_record"
 }
 
-# 0 when the job of the record $1 is gone. Its watcher logs it, or this does when that was killed.
-_check_lock_gone() {
-  local watcher pid=${1##*/}
-  flock -n -s 8 8<"$1" || return 1
-  # A job killed as it started left an empty record and has no line.
-  IFS=$'\t' read -r watcher _ <"$1" || watcher=${pid%.*}
-  kill -0 "$watcher" || _check_lock_log "$1" unseen
+# Reads the record $1 into the variables of the caller. It fails for a broken one.
+_check_lock_read() {
+  local n='-?(0|[1-9][0-9]*)'
+  IFS=$'\t' read -r watcher state since start waited class worktree text <"$1" &&
+    [[ "$watcher,$since,$start,$waited" =~ ^($n|-),$n,$n,$n$ && -n $text ]]
 } 2>/dev/null
+
+# 0 when the job of the record $1 is gone. Its watcher logs it, or this does when that was killed.
+# shellcheck disable=SC2094 # it opens the record only to lock it
+_check_lock_gone() {
+  local watcher state since start waited class worktree text pid=${1##*/}
+  ! kill -0 "${pid%.*}" || flock -n -s 8 || return 1
+  # A job that starts now or was killed as it started has an empty record.
+  _check_lock_read "$1" || watcher=${pid%.*}
+  kill -0 "$watcher" || _check_lock_log "$1" unseen
+} 2>/dev/null 8<"$1"
 
 # Adds the line of the job of record $1 to the log, and removes its files. Only one process can
 # remove the record, so a job has one line. With $2, nobody saw when it ended. A log that cannot be
 # written never stops a job.
 _check_lock_log() {
-  local state since start waited class worktree text ran now pid=${1##*/}
+  local watcher state since start waited class worktree text ran now pid=${1##*/}
   local log=${XDG_CACHE_HOME:-${HOME:+$HOME/.cache}}/orbe/queue.log
   [[ $log != /orbe/* ]] || log=/dev/null
-  { IFS=$'\t' read -r _ state since start waited class worktree text <"$1"; } 2>/dev/null || {
+  _check_lock_read "$1" || {
     rm -f "$1"
     return 0
   }
@@ -335,13 +347,15 @@ _check_lock_log() {
   fi
   {
     mkdir -p "${log%/*}"
-    rm -f "${_check_lock_prefix}.jobs/${pid%.*}"
     # One writer at a time, so no line is lost while another job shortens the file.
     flock -w 5 8
     if [[ -f $log ]] && (($(wc -c <"$log") > _check_lock_log_bytes)); then
       tail -n "$_check_lock_log_lines" "$log" >"$log.part" && mv -f "$log.part" "$log"
     fi
     rm "$1" && printf '%s\t%s\t%s\t%s\t%s\t%s\n' "${now#* }" "$class" "$worktree" "$waited" "$ran" "$text" >>"$log"
+    # A newer job can have the pid, and then the note is its own.
+    compgen -G "${_check_lock_prefix}.queue/${pid%.*}.*" >/dev/null ||
+      rm -f "${_check_lock_prefix}.jobs/${pid%.*}"
   } 8>>"${_check_lock_prefix}.log" 2>/dev/null || true
 }
 _check_lock_log_bytes=2000000
@@ -400,7 +414,7 @@ _check_lock_old_waiter() {
 # Takes a free slot when it is this job's turn. When it is not, or no slot is free, it writes
 # this job down as in line for one, says so, and returns 1.
 _check_lock_take_turn() {
-  if ! _check_lock_ahead && _check_lock_take_slot; then
+  if ! _check_lock_ahead "build slot" && _check_lock_take_slot; then
     return 0
   fi
   if [[ -n $_check_lock_yielding ]]; then
@@ -408,29 +422,28 @@ _check_lock_take_turn() {
   else
     _check_lock_say slot "$1" "build: waiting for a free build slot. Running:"
   fi
-  _check_lock_state="waiting in line"
+  _check_lock_state="waiting for build slot"
   _check_lock_write
   return 1
 }
 
-# How long a job lets others ahead of it while a slot is free, in seconds, and since when it does.
+# How long a job lets others ahead of it while what it waits for is free, in seconds, and since when.
 _check_lock_turn_s=10
 _check_lock_yielding=""
 
-# 0 when a job in line for a slot goes before this one: its worktree holds fewer slots, or as many
-# and it asked first. A job that has not taken the free slot in time is passed.
+# 0 when a job in line for a $1, `build slot` or `browser`, goes before this one: its worktree holds
+# fewer, or as many and it asked first. A job that has not taken a free one in time is passed.
 _check_lock_ahead() {
-  local record state since worktree mine there n ahead=""
+  local watcher state since start waited class worktree text record mine there n ahead="" locks=browser
   local -a line=()
   local -A slots=()
   for record in "${_check_lock_prefix}.queue"/*; do
-    if _check_lock_gone "$record" ||
-      ! { IFS=$'\t' read -r _ state since _ _ _ worktree _ <"$record"; } 2>/dev/null; then
+    if _check_lock_gone "$record" || ! _check_lock_read "$record"; then
       continue
     fi
-    if [[ $state == "build slot"* ]]; then
+    if [[ $state == "$1"* ]]; then
       slots[$worktree]=$((${slots[$worktree]:-0} + 1))
-    elif [[ $state == "waiting in line" && $record != "$_check_lock_record" ]]; then
+    elif [[ $state == "waiting for $1" && $record != "$_check_lock_record" ]]; then
       line+=("$since"$'\t'"$record"$'\t'"$worktree")
     fi
   done
@@ -443,8 +456,9 @@ _check_lock_ahead() {
       ahead=1
     fi
   done
-  for ((n = 1; n <= _check_lock_nslots; n++)); do
-    if [[ -n $ahead ]] && flock -n -s 8 8>>"${_check_lock_prefix}.slot${n}"; then
+  [[ $1 == browser ]] || locks=$(seq -f slot%g "$_check_lock_nslots")
+  for n in $locks; do
+    if [[ -n $ahead ]] && flock -n -s 8 8>>"${_check_lock_prefix}.${n}"; then
       _check_lock_yielding=${_check_lock_yielding:-$SECONDS}
       ((SECONDS - _check_lock_yielding < _check_lock_turn_s))
       return
@@ -536,19 +550,20 @@ _check_lock_note() {
   fi
   _check_lock_state=$1
   _check_lock_since=$now
+  _check_lock_yielding=""
   _check_lock_write
   if [[ $1 != waiting ]]; then
-    printf '%s\t%s\t%s: %s\n' "$1" "$now" "${_check_lock_worktree##*/}" "$2" >"$tmp"
-    mv -f "$tmp" "${_check_lock_prefix}.jobs/${BASHPID}"
+    { printf '%s\t%s\t%s: %s\n' "$1" "$now" "${_check_lock_worktree##*/}" "$2" >"$tmp" &&
+      mv -f "$tmp" "${_check_lock_prefix}.jobs/${BASHPID}"; } 2>/dev/null || true
   fi
 }
 
 # Writes this job's record over the old one, in place, since the lock is on that file. Readers take
-# the first line, and what is left of a longer one comes after it.
+# the first line, and what is left of a longer one comes after it. A failed write ends no job.
 _check_lock_write() {
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_check_lock_watcher" "$_check_lock_state" \
+  { printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_check_lock_watcher" "$_check_lock_state" \
     "$_check_lock_since" "$_check_lock_start" "$_check_lock_waited" "$_check_lock_class" \
-    "$_check_lock_worktree" "$_check_lock_label" 1<>"$_check_lock_record"
+    "$_check_lock_worktree" "$_check_lock_label" 1<>"$_check_lock_record"; } 2>/dev/null || true
 }
 
 # Prints each running job, and removes the lines of jobs that ended.

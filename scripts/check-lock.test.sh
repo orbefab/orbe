@@ -27,11 +27,17 @@ export W=$work
 pids=()
 cleanup() {
   touch "$work/stop.all"
-  local pid
+  local pid _
   for pid in "${pids[@]}"; do
+    kill -CONT "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
   done
-  rm -rf "$work"
+  # The watchers of the last jobs write here for up to a second more.
+  for _ in $(seq 50); do
+    compgen -G "$work/check-*.queue/*" >/dev/null || break
+    sleep 0.1
+  done
+  rm -rf "$work" 2>/dev/null || { sleep 1 && rm -rf "$work"; }
 }
 trap cleanup EXIT
 
@@ -179,6 +185,7 @@ watcher() { cut -f 1 "${lock%.lock}.queue/$1".* | head -n 1; }
 log_lines() {
   local a=$work/a pid code n got
   worktree "$a"
+  worktree "$work/nofd" "s|/dev/fd|$work/none|g"
   # A build job that runs unpinned says so, which the other tests read.
   exec 3>&2 2>"$work/err.log_lines"
   # The exit code is the command's, and it reads the caller's input.
@@ -187,18 +194,21 @@ log_lines() {
   "$a/scripts/queue.sh" bash -c 'read -r line; [[ $line == input ]] && exit 3' <<<input || code=$?
   [[ $code -eq 3 ]] || fail "a command that exits 3 made queue.sh exit $code"
   wait_for_line $'^[0-9]{4}-[0-9-]+T[0-9:]+[+-][0-9]{4}\tbuild\t'"$a"$'\t[0-9]+\t[0-9]+\tqueue.sh bash -c '
-  # A job that SIGKILL ended has its line too. Its watcher keeps nothing of the caller's open.
-  repo=$a start k1
-  pid=$!
-  started k1
-  if [[ -d /proc/$$/fd ]]; then
-    got=$(find "/proc/$(watcher "$pid")/fd" -type l -printf '%l\n' | sort -u)
-    [[ $got == "$(printf '%s\n' /dev/null "$(echo "${lock%.lock}.queue/$pid".*)" | sort)" ]] ||
-      fail "the watcher holds: $got"
-  fi
+  # A job that SIGKILL ended has its line too. Its watcher keeps nothing of the caller's open, and of the
+  # job's record only what it opened to read, also where there is no /dev/fd.
+  for n in nofd a; do
+    repo=$work/$n start "k1$n"
+    pid=$!
+    started "k1$n"
+    if [[ -d /proc/$$/fd ]]; then
+      got=$(find "/proc/$(watcher "$pid")/fd" -type l -printf '%l\n' | sort)
+      [[ $(uniq <<<"$got") == "$(printf '%s\n' /dev/null "$(echo "${lock%.lock}.queue/$pid".*)" | sort)" &&
+        $(grep -c queue <<<"$got") == 1 ]] || fail "the watcher holds: $got"
+    fi
+  done
   { kill -KILL "$pid" && wait "$pid"; } 2>/dev/null || true
-  wait_for_line $'\tbuild\t'"$a"$'\t[0-9]+\t[0-9]+\tqueue.sh .*/job k1$'
-  # When its watcher was killed first, a later job writes the line, once all it started is gone.
+  wait_for_line $'\tbuild\t'"$a"$'\t[0-9]+\t[0-9]+\tqueue.sh .*/job k1a$'
+  # When its watcher was killed first, a later job writes the line.
   repo=$a start k2
   pid=$!
   started k2
@@ -262,8 +272,8 @@ EOS
 
 browsers() {
   local a=$work/a b=$work/b code pid
-  worktree "$a"
-  worktree "$b"
+  worktree "$a" "s/^_check_lock_turn_s=.*/_check_lock_turn_s=3/"
+  worktree "$b" "s/^_check_lock_turn_s=.*/_check_lock_turn_s=3/"
   # One suite runs, at a lower priority. Builds and light jobs run beside it.
   repo=$a start s1 --browser
   started s1
@@ -329,7 +339,28 @@ EOS
   started rebuild
   started s3
   stop rebuild
+  # The suite that asked first goes first, before one that asks when no suite runs. A stopped one loses
+  # its turn, and runs once it can.
+  repo=$b start s4 --browser
+  pid=$!
+  waiting s4 "light: waiting for the browser suite ahead of it"
+  kill -STOP "$pid"
   stop s3
+  repo=$a start s5 --browser
+  waiting s5 "light: waiting for the browser suite ahead of it"
+  kill -CONT "$pid"
+  started s4
+  waiting s5
+  pid=${pids[-1]}
+  kill -STOP "$pid"
+  repo=$a start s6 --browser
+  waiting s6 "light: waiting for the browser suite ahead of it"
+  stop s4
+  started s6
+  kill -CONT "$pid"
+  stop s6
+  started s5
+  stop s5
   code=0
   "$a/scripts/queue.sh" --browser "$a/scripts/queue.sh" true 2>"$work/err.inside" || code=$?
   [[ $code -eq 2 ]] || fail "a build inside a browser job exited $code, not 2"
@@ -343,8 +374,9 @@ ended_by() {
   python3 - "$@" <<'EOS'
 import os, signal, subprocess, sys, time
 
-# A shell starts a background job with SIGINT ignored, and this test runs as one.
-signal.signal(signal.SIGINT, signal.SIG_DFL)
+# The job would keep a signal ignored that its caller ignores, as `nohup` does.
+for name in "INT", "TERM", "HUP":
+    signal.signal(signal.Signals["SIG" + name], signal.SIG_DFL)
 job = subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL, start_new_session=True)
 until = time.time() + 10
 while not os.path.exists(os.environ["READY"]) and time.time() < until:
@@ -369,6 +401,8 @@ signals() {
   fi
   worktree "$a"
   q=$a/scripts/queue.sh
+  # It holds whatever the caller of this test ignores.
+  trap '' INT TERM HUP
   # Ctrl-C ends a loop around it, and the watcher, which is in the same group, still adds the line.
   # shellcheck disable=SC2016 # the loop expands its own variables
   got=$(SIGNAL=INT READY=$work/ready ended_by bash -c 'for i in 1 2; do
@@ -401,7 +435,7 @@ signals() {
 }
 
 leftovers() {
-  local a=$work/a b=$work/b p=${lock%.lock} other gone stuck
+  local a=$work/a b=$work/b p=${lock%.lock} other gone stuck line n=0
   worktree "$a" "s/^_check_lock_turn_s=.*/_check_lock_turn_s=2/"
   worktree "$b" "s/^_check_lock_turn_s=.*/_check_lock_turn_s=2/"
   sleep 60 &
@@ -416,7 +450,7 @@ leftovers() {
   started a1
   printf 'build slot 2\t1\tb: old job\n' >"$p.jobs/$other"
   printf '%s\tbuild slot 2\t1\t1\t0\tbuild\t%s\told job\n' "$gone" "$b" >"$p.queue/$other.job"
-  printf '%s\twaiting in line\t1\t1\t0\tbuild\t%s\told wait\n' "$gone" "$b" >"$p.queue/$other.wait"
+  printf '%s\twaiting for build slot\t1\t1\t0\tbuild\t%s\told wait\n' "$gone" "$b" >"$p.queue/$other.wait"
   timeout 20 "$a/scripts/queue.sh" true 2>"$work/err.a2" || fail "a killed job's files kept a build out"
   if grep -q "letting a job" "$work/err.a2"; then
     fail "a build let a killed job go first: $(cat "$work/err.a2")"
@@ -432,7 +466,7 @@ leftovers() {
   stuck=$!
   waiting b1 "build: waiting for a free build slot"
   kill -STOP "$stuck"
-  printf '%s\twaiting in line\t1\t1\t0\tbuild\t%s\told wait\n' "$other" "$b" >"$p.queue/$other.wait"
+  printf '%s\twaiting for build slot\t1\t1\t0\tbuild\t%s\told wait\n' "$other" "$b" >"$p.queue/$other.wait"
   printf 'build slot 2\t1\told script\n' >"$p.jobs/$other"
   stop a3
   repo=$a start a4
@@ -443,6 +477,33 @@ leftovers() {
   wait_for_line $'\tbuild\t'"$b"$'\t[0-9]+\t0\tqueue.sh .*/job b1$'
   { kill "$other" && wait "$other"; } 2>/dev/null || true
   stop a1
+  # A broken record goes, with no line, and ends no other job.
+  for line in "waiting\tbad\t1\t0\tbuild\t$a\tbroken" "light\t1\t08\t0\tlight\t$a\tbroken" "light\t1\t1\t0\tlight\tbroken" ""; do
+    n=$((n + 1))
+    printf '%s\t%b\n' "$gone" "$line" >"$p.queue/$gone.$n"
+  done
+  "$a/scripts/queue.sh" --light true || fail "a broken record ended a job"
+  [[ -z $(ls "$p.queue/$gone".* 2>/dev/null) ]] || fail "a broken record stayed"
+  if grep -E $'broken|\t\t' "$log"; then
+    fail "a broken record has a log line"
+  fi
+  # A server that a dead job left keeps the record locked. With the watcher killed, the next job still
+  # counts the job as gone.
+  # shellcheck disable=SC2016 # the command expands its own variables
+  "$a/scripts/queue.sh" bash -c 'sleep 60 </dev/null >/dev/null 2>&1 4>&- 7>&- 9>&- &
+    echo "$!" >"$W/server"
+    kill -KILL "$(cut -f 1 "$0/$$".*)"' "$p.queue" 2>/dev/null
+  "$a/scripts/queue.sh" --light true
+  wait_for_line $'\t-\tqueue.sh bash -c sleep 60 '
+  kill "$(cat "$work/server")" || fail "the server did not outlive its job"
+  # A job goes on when its record's folder is removed.
+  # shellcheck disable=SC2016 # the inner script expands its own variables
+  (cd "$a" && bash -euc 'source scripts/check-lock.sh
+    check_lock script "script" build
+    rm -rf "$0.queue" "$0.jobs"
+    check_lock_browser script
+    check_lock script "script" build' "$p" 2>"$work/err.removed") ||
+    fail "a job ended when its record's folder was removed: $(cat "$work/err.removed")"
 }
 
 # With a part's name, this run is that part. Without one, it starts all of them beside the rest.
