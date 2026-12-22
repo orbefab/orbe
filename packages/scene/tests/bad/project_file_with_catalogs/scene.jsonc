@@ -1,0 +1,9 @@
+// A project file from before orbe 1.0.0.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
+  },
+  "wires": [["nano.D13", "nano.GND"]],
+}

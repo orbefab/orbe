@@ -32,6 +32,7 @@ type Map = BTreeMap<PathBuf, Arc<[u8]>>;
 pub struct Files {
     store: Store,
     catalog: catalog::Source,
+    test_kinds: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -77,6 +78,7 @@ impl Files {
         Files {
             store: Store::Disk,
             catalog: catalog::Source::empty(),
+            test_kinds: false,
         }
     }
 
@@ -93,6 +95,7 @@ impl Files {
         Files {
             store: Store::Memory(map(files)),
             catalog: catalog::Source::empty(),
+            test_kinds: false,
         }
     }
 
@@ -104,6 +107,7 @@ impl Files {
         Files {
             store: Store::Over(map(files)),
             catalog: catalog::Source::empty(),
+            test_kinds: false,
         }
     }
 
@@ -115,6 +119,20 @@ impl Files {
             catalog: catalog::Source::given(parts),
             ..self
         }
+    }
+
+    /// These files, whose parts may name the engine kinds that replay records, for the reader's
+    /// own tests. No command and no page reads files this way, so no part file can name them.
+    #[doc(hidden)]
+    pub fn with_test_kinds(self) -> Files {
+        Files {
+            test_kinds: true,
+            ..self
+        }
+    }
+
+    pub(crate) fn test_kinds(&self) -> bool {
+        self.test_kinds
     }
 
     pub(crate) fn catalog(&self) -> &catalog::Source {

@@ -13,11 +13,13 @@ use orbe_scene::{Folder, PlugPart, Version};
 use serde_json::{Value, json};
 
 use super::{
-    Bytes, Catalog, Client, Done, FAILED, Fail, Forest, Opened, Outcome, UPDATE, USAGE,
+    Bytes, Catalog, Client, Done, FAILED, Fail, Forest, Notice, Opened, Outcome, UPDATE, USAGE,
     attach_reads, card_json, clear_staging, copy_hashes, ended, facts_from, fail, fetch_part,
-    io_at, join_rel, jsonc_value, layout, needs_newer, open_project, read_version, record,
-    refuse_large, refuse_nesting, refuse_unreadable, remove_path, unknown, write_new,
+    inner_fetched, io_at, join_rel, jsonc_value, layout, needs_newer, open_project, read_project,
+    read_version, record, refuse_large, refuse_nesting, refuse_unreadable, remove_path, unknown,
+    with_notices, write_new,
 };
+use crate::count::{self, Cmd};
 use crate::{diff, part, project_file};
 
 /// `orbe outdated`: each part `orbe.jsonc` lists with a newer version, each copy edited since
@@ -31,6 +33,7 @@ pub fn outdated(dir: Option<&Path>) -> Outcome {
         let catalog = Catalog::new(&index);
         let mut lines = Vec::new();
         let mut rows = Vec::new();
+        let mut notices = Vec::new();
         // Whether `orbe update` with no ids would replace a copy, and whether a newer orbe
         // reads a version this one does not.
         let (mut replaceable, mut needs_orbe) = (false, false);
@@ -59,6 +62,10 @@ pub fn outdated(dir: Option<&Path>) -> Outcome {
             if !said.is_empty() {
                 lines.push(format!("{id} {}: {}", entry.version, said.join("; ")));
             }
+            let copy = opened.root.join("parts").join(id);
+            let on = catalog.notices_on_copy(id, &entry.version, &copy);
+            lines.extend(on.iter().map(Notice::line));
+            notices.extend(on);
             rows.push(json!({
                 "id": id,
                 "version": entry.version,
@@ -98,7 +105,7 @@ pub fn outdated(dir: Option<&Path>) -> Outcome {
         }
         Ok(Done {
             text: ended(lines),
-            json: json!({ "ok": true, "data": { "parts": rows } }),
+            json: json!({ "ok": true, "data": with_notices(json!({ "parts": rows }), &notices) }),
         })
     })();
     outcome(result)
@@ -136,6 +143,15 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
         let mut lines = Vec::new();
         let mut skipped = Vec::new();
         let mut targets: Vec<(String, Option<project_file::Entry>, State)> = Vec::new();
+        // What is wrong with a copy as it is comes first, since it is why to replace it.
+        let mut notices = Vec::new();
+        for (id, entry) in &project.parts {
+            if ids.is_empty() || ids.contains(id) {
+                let copy = root.join("parts").join(id);
+                notices.extend(catalog.notices_on_copy(id, &entry.version, &copy));
+            }
+        }
+        lines.extend(notices.iter().map(Notice::line));
         if ids.is_empty() {
             for (id, entry) in &project.parts {
                 let state = state_of(&root, id, entry)?;
@@ -239,7 +255,7 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
                     project_file::NAME
                 ),
                 format!(
-                    "look at parts/{id}, or run `orbe update --diff {id}`, then run `orbe update --force {id}` to replace it with the newest version"
+                    "`orbe add {id}` records it when its files are a published version's. otherwise run `orbe update --diff {id}`, then `orbe update --force {id}` to replace it with the newest version"
                 ),
                 FAILED,
             ));
@@ -278,16 +294,17 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
             writes.push((id, entry, state, row.version.clone()));
         }
         if writes.is_empty() {
-            if lines.is_empty() {
+            if lines.len() == notices.len() {
                 lines.push(format!(
                     "every part {} lists is the newest",
                     project_file::NAME
                 ));
             }
             lines.push("nothing was written".into());
+            let data = with_notices(json!({ "wrote": [], "skipped": skipped }), &notices);
             return Ok(Done {
                 text: ended(lines),
-                json: json!({ "ok": true, "data": { "wrote": [], "skipped": skipped } }),
+                json: json!({ "ok": true, "data": data }),
             });
         }
 
@@ -382,6 +399,12 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
                 FAILED,
             ));
         }
+        // What is wrong with each version to write, said beside it.
+        let mut written = |id: &str, version: &str, lines: &mut Vec<String>| {
+            let on = catalog.notices(id, version, &inner_fetched(id, version, &forest));
+            lines.extend(on.iter().map(Notice::line));
+            notices.extend(on);
+        };
         if diff {
             for (id, entry, state, version) in &writes {
                 let from = match (state, entry) {
@@ -396,6 +419,7 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
                 };
                 lines.push(format!("parts/{id}: {from}{edited} to {version}"));
                 lines.extend(changes[id].iter().cloned());
+                written(id, version, &mut lines);
             }
             // With no ids an edited copy was skipped above, as `orbe update` skips it, and only
             // its own line names the `--force` that would add it.
@@ -404,9 +428,13 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
                 if edited.is_empty() { "" } else { " --force" },
                 write_ids.join(" ")
             ));
+            let data = with_notices(
+                json!({ "wrote": [], "would_write": write_ids, "skipped": skipped }),
+                &notices,
+            );
             return Ok(Done {
                 text: ended(lines),
-                json: json!({ "ok": true, "data": { "wrote": [], "would_write": write_ids, "skipped": skipped } }),
+                json: json!({ "ok": true, "data": data }),
             });
         }
 
@@ -422,16 +450,21 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
                 (_, None) => format!("replaced parts/{id} with {version}"),
             };
             lines.push(from);
+            written(id, version, &mut lines);
             wrote.push(json!({ "id": id, "version": version, "path": format!("parts/{id}") }));
         }
         let opened = Opened {
             project: Some(project),
             ..opened
         };
-        lines.push(record(&opened, &versions, &hashes)?);
+        lines.push(record(&catalog, &opened, None, &versions, &hashes)?);
+        let data = with_notices(
+            json!({ "wrote": wrote, "skipped": skipped, "project_file": project_file::NAME }),
+            &notices,
+        );
         Ok(Done {
             text: ended(lines),
-            json: json!({ "ok": true, "data": { "wrote": wrote, "skipped": skipped, "project_file": project_file::NAME } }),
+            json: json!({ "ok": true, "data": data }),
         })
     })();
     outcome(result)
@@ -590,18 +623,7 @@ pub(super) fn local_card(id: &str, more: part::More) -> Result<Option<Done>, Fai
             Ok(None)
         };
     }
-    let project = if own {
-        None
-    } else {
-        project_file::read(&root).map_err(|message| {
-            fail(
-                "project_file",
-                message,
-                format!("fix {} by hand, or remove it", project_file::NAME),
-                FAILED,
-            )
-        })?
-    };
+    let project = read_project(&root)?;
     let entry = project.as_ref().and_then(|project| project.parts.get(id));
     let card_id = if own { own_id(&folder) } else { id.to_string() };
     let folders = local_folders(&root, &folder, &card_id)?;
@@ -665,6 +687,28 @@ pub(super) fn local_card(id: &str, more: part::More) -> Result<Option<Done>, Fai
         Some((edited, _)) => json!(edited),
         None => Value::Null,
     };
+    // Only the registry's index says what is wrong with a published version, so a copy of one
+    // reads it too, one `orbe.jsonc` does not list by the version its part file gives. A copy
+    // still reads with no registry to ask, and says so.
+    let version = match entry {
+        Some(entry) => Some(entry.version.clone()),
+        None if own => None,
+        None => read_version(&folder),
+    };
+    if let Some(version) = version {
+        count::command(Cmd::Part);
+        let mut notices = Vec::new();
+        match Client::new().index() {
+            Ok(index) => {
+                notices = Catalog::new(&index).notices_on_copy(id, &version, &folder);
+                head.extend(notices.iter().map(Notice::line));
+            }
+            Err(_) => head.push(format!(
+                "the registry did not answer, so a notice on {id} {version} would not show here"
+            )),
+        }
+        data = with_notices(data, &notices);
+    }
     let text = part::text(
         &card,
         breadboard.as_deref(),

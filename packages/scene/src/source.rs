@@ -38,6 +38,8 @@ pub(crate) struct Sources {
     files: Vec<SourceFile>,
     /// `None` until [`crate::syntax::parse`] has read the file.
     trees: RefCell<Vec<Option<Cached>>>,
+    /// Whether a part may name an engine kind of the tests, as [`crate::Files`] says.
+    pub(crate) test_kinds: bool,
 }
 
 impl Sources {
@@ -46,6 +48,7 @@ impl Sources {
             root: root.to_path_buf(),
             files: Vec::new(),
             trees: RefCell::new(Vec::new()),
+            test_kinds: false,
         }
     }
 

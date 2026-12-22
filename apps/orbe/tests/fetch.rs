@@ -1050,7 +1050,7 @@ fn fetched_files_match_the_registry_and_a_cached_copy_is_reused() {
     assert!(again[0].ends_with("/index.json"), "{again:?}");
     assert_parts_match(second.path(), registry);
 
-    // `orbe part` reads the project's own copy, and fetches nothing.
+    // `orbe part` reads the project's own copy, and fetches only the index, for its notice.
     server.clear_paths();
     let (code, stdout, stderr) = run_env(
         second.path(),
@@ -1063,7 +1063,9 @@ fn fetched_files_match_the_registry_and_a_cached_copy_is_reused() {
         stdout.starts_with("parts/nano-board: as published\n"),
         "{stdout}"
     );
-    assert_eq!(server.paths(), Vec::<String>::new());
+    let paths = server.paths();
+    assert_eq!(paths.len(), 1, "{paths:?}");
+    assert!(paths[0].ends_with("/index.json"), "{paths:?}");
 
     let part_sha = file_sha(registry, "nano-board", "part.jsonc");
     server.clear_paths();

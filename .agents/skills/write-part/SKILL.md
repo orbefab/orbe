@@ -85,6 +85,7 @@ Inside a board or module is detail with no bar. Its header pins, connectors and 
 ## Versions and listing
 
 - Once a release has published a version, any change to the folder takes a new version, because the catalog serves those bytes until it is next rebuilt. So does every part whose `uses` names it, and every Block whose scene places it or a board that holds it. `orbe registry build` fails when a `uses` names a version the tree lacks. The publish check names the file to raise and refuses a published version with other files or other dependencies.
+- When a new version corrects a value, `notices` in `registry.jsonc` takes a sentence for each published version that had it wrong, with the old number and the right one, as `"led-5mm@0.3.4": "…"`. A test that passed on the wrong value may now fail, and this is how its maker learns why.
 - A part people pick goes in `PART_SECTION_BY_ID` in `apps/site/src/sections.ts`. `pnpm --filter @orbe/site test` fails on a listed part with no section. A part that only sits inside a board, such as an SMD chip or a 0603 resistor, goes in `unlisted` in `registry.jsonc` instead, so search does not offer a part nobody places alone. Hiding or showing a part needs no new version.
 - Leave `apps/site/pictures` alone. The release draws them from main before the tag.
 

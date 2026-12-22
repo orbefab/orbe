@@ -2,7 +2,8 @@
 //! release's own tree that it does not store yet. A stored record at `id@version` never changes,
 //! and its index row keeps the `orbe` it was published with. A new row names the release that
 //! publishes it, or the newest `orbe` a record it depends on names if that is newer. Each row
-//! takes `listed` from the tree when the tree has that name.
+//! takes `listed` from the tree when the tree has that name, and its notice from the tree's
+//! `registry.jsonc`, the one thing a release says of a version already served.
 //!
 //! A new record never names an older orbe than it needs, since no orbe older than the release
 //! has seen it. An orbe one release behind is then told to update for every part and Block the
@@ -16,14 +17,19 @@ use orbe_scene::Version;
 
 use crate::item::{Index, Item, Kind};
 use crate::validate_index;
-use crate::{Error, INDEX, INDEX_SCHEMA, ITEM_SCHEMA, Registry, Report, json, read_item};
+use crate::{
+    Error, INDEX, INDEX_SCHEMA, ITEM_SCHEMA, Notices, Registry, Report, json, read_item,
+    set_notices,
+};
 
 /// The files the site serves once release `version` publishes `tree` onto `stored`, the
 /// registry the site stores from earlier releases. `None` starts the catalog again from `tree`.
+/// `notices` are the ones the release's `registry.jsonc` gives, and each names a version served.
 pub fn publish(
     stored: Option<&Registry>,
     tree: &Registry,
     version: &str,
+    notices: &Notices,
 ) -> Result<BTreeMap<String, Vec<u8>>, Error> {
     let Some(release) = Version::parse(version) else {
         return Err(Error::Invalid(format!(
@@ -126,13 +132,18 @@ pub fn publish(
             output.insert(name.to_string(), bytes.clone());
         }
     }
-    let index = Index {
+    let mut index = Index {
         schema: tree_index.schema,
         format: tree_index.format,
         name: tree_index.name,
         homepage: tree_index.homepage,
         items: rows,
     };
+    if let Some(at) = set_notices(&mut index, notices).first() {
+        return Err(Error::Invalid(format!(
+            "registry.jsonc gives a notice for `{at}`, and this catalog serves no such version"
+        )));
+    }
     validate_index(&index).map_err(Error::Invalid)?;
     output.insert(format!("{INDEX}.json"), json(&index));
     Ok(output)

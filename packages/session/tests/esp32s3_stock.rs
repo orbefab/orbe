@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use orbe_session::{Command, Data, Files, Live, Met};
+use orbe_session::{Command, Data, Files, Live, Met, Snapshot};
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -1659,8 +1659,11 @@ fn a_stock_log_line_reads_once_with_the_cable_in_j2() {
         r#"step --until serial contains "ready" --timeout 1s"#,
     );
     run(&mut live, path, "expect no diagnostics");
-    let serial = live.serial().to_string();
-    assert_eq!(log_lines(&serial), (1, 1), "{serial:?}");
+    let sent: Vec<_> = (live.serial().iter())
+        .filter(|port| !port.text.is_empty())
+        .map(|port| (port.port, log_lines(port.text)))
+        .collect();
+    assert_eq!(sent, [("UART0", (1, 1))]);
 
     let (chip, ports) = log_ports(path);
     assert_eq!(chip["usb_host"], false, "nothing is in J4");
@@ -2295,7 +2298,7 @@ fn devkitc_supply_drop_stops_led_serial_and_pins_and_return_faults() {
     let Data::Snapshot(before) = run(&mut live, serial_dir.path(), "snapshot") else {
         panic!("expected snapshot");
     };
-    let ticks_before = before.serial.matches("tick").count();
+    let ticks_before = printed(&before).matches("tick").count();
     assert!(ticks_before >= 2, "serial so far: {:?}", before.serial);
 
     // Step another 400 ms (4 full tick periods) while unpowered: zero new serial output.
@@ -2569,12 +2572,12 @@ fn devkitc_cold_start_step_to_exact_3v_boots_and_ticks() {
         panic!("expected snapshot");
     };
     assert!(
-        after.serial.contains("ready"),
+        printed(&after).contains("ready"),
         "expected ready banner, got: {:?}",
         after.serial
     );
     assert!(
-        after.serial.matches("tick").count() >= 2,
+        printed(&after).matches("tick").count() >= 2,
         "expected chip to keep ticking after ready, got: {:?}",
         after.serial
     );
@@ -2722,11 +2725,11 @@ fn a_stock_light_sleep_sketch_wakes_on_timer_holds_gpio_and_prints_serial() {
     ];
     for (idx, range, g4, g5) in expected {
         let prefix = format!("wake {idx} cause=4 dt=");
-        let line = snap
-            .serial
+        let sent = printed(&snap);
+        let line = sent
             .lines()
             .find(|line| line.starts_with(&prefix))
-            .unwrap_or_else(|| panic!("missing `{prefix}` in:\n{}", snap.serial));
+            .unwrap_or_else(|| panic!("missing `{prefix}` in:\n{sent}"));
         let suffix = format!(" g4={g4} g5={g5}");
         assert!(line.ends_with(&suffix), "unexpected wake line: {line}");
         let dt_str = line
@@ -2781,7 +2784,7 @@ fn devkitc_sw_reset_restarts_firmware_holds_in_reset_and_follows_en_rc_delay() {
         panic!("expected snapshot");
     };
     assert_eq!(
-        before_press.serial.matches("red").count(),
+        printed(&before_press).matches("red").count(),
         1,
         "expected one boot banner before reset: {:?}",
         before_press.serial
@@ -2820,12 +2823,12 @@ fn devkitc_sw_reset_restarts_firmware_holds_in_reset_and_follows_en_rc_delay() {
         panic!("expected snapshot");
     };
     assert!(
-        !while_held.serial.contains("blue"),
+        !printed(&while_held).contains("blue"),
         "chip kept executing while sw_reset was held: {:?}",
         while_held.serial
     );
     assert_eq!(
-        while_held.serial.matches("red").count(),
+        printed(&while_held).matches("red").count(),
         1,
         "chip restarted before sw_reset was released: {:?}",
         while_held.serial
@@ -2871,13 +2874,13 @@ fn devkitc_sw_reset_restarts_firmware_holds_in_reset_and_follows_en_rc_delay() {
         panic!("expected snapshot");
     };
     assert_eq!(
-        after_reset.serial.matches("red").count(),
+        printed(&after_reset).matches("red").count(),
         2,
         "expected setup() to print boot banner a second time after sw_reset: {:?}",
         after_reset.serial
     );
     assert!(
-        !after_reset.serial.contains("blue"),
+        !printed(&after_reset).contains("blue"),
         "unexpected 'blue' in serial: {:?}",
         after_reset.serial
     );
@@ -2890,7 +2893,7 @@ fn devkitc_sw_reset_restarts_firmware_holds_in_reset_and_follows_en_rc_delay() {
         panic!("expected snapshot");
     };
     assert_eq!(
-        after_btn.serial.matches("green").count(),
+        printed(&after_btn).matches("green").count(),
         2,
         "expected second green press after restart: {:?}",
         after_btn.serial
@@ -3044,4 +3047,13 @@ fn devkitc_reset_with_boot_held_refuses_download_boot() {
                 .contains("came out of CHIP_PU reset with GPIO0 low, the strap for download boot"),
         "expected the download-boot refusal:\n{text}"
     );
+}
+
+/// What every serial port of `snapshot` shows, one after another.
+fn printed(snapshot: &Snapshot) -> String {
+    snapshot
+        .serial
+        .iter()
+        .map(|port| port.text.as_str())
+        .collect()
 }

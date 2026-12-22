@@ -831,7 +831,7 @@ fn each_command_replies_with_one_json_envelope() {
     assert_eq!(parts[0]["pins"]["D13"]["level"], "high");
     assert_eq!(parts[5]["value"]["state"], "lit");
     assert!(parts[5]["value"]["brightness"].as_f64().unwrap() > 0.001);
-    assert_eq!(snapshot["data"]["serial"], "");
+    assert_eq!(snapshot["data"]["serial"], serde_json::json!([]));
     assert_eq!(snapshot["data"]["diagnostics"].as_array().unwrap().len(), 0);
 
     assert_eq!(ps(&release["data"]["landed_ms"]), 104_000_000_000u64);

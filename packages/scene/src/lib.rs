@@ -29,6 +29,7 @@ mod outline;
 mod params;
 mod preview;
 mod project;
+mod project_file;
 mod published;
 mod reuse;
 mod shape;
@@ -62,7 +63,7 @@ pub use listed::{ScenePart, WrittenValue, scene_parts};
 pub use model::{
     Margin, PART_FORMATS, REGISTRY_ONLY, SCENE_FORMATS, STOP_PS, formats_doc, is_id, registry_ref,
 };
-pub use name::did_you_mean;
+pub use name::{SESSION_WORDS, did_you_mean, word};
 pub use nesting::{
     DEEPEST, MOST_INSIDE, MOST_PLACED, nesting_problem, scene_too_many, too_deep, too_many,
 };
@@ -74,10 +75,15 @@ pub use outline::{
 pub use params::on_step;
 pub use preview::OPEN as PREVIEW;
 pub use project::{
-    BLOCK, PROJECT_FILE, REGISTRY, hash_files, hex, is_registry_name, nesting, part_file,
-    project_root, scene_root, shell_word,
+    BLOCK, REGISTRY, hash_files, hex, is_registry_name, nesting, part_file, project_root,
+    scene_root, shell_word,
+};
+pub use project_file::{
+    PROJECT_FILE, PROJECT_FORMAT, ProjectFile, ProjectFileUnread, ProjectPart, UPDATE,
+    project_file, this_orbe,
 };
 pub use published::is_published;
+pub use shape::NEWER_MAY_READ;
 pub use sheet::{
     BenchNote, BenchPart, Feed, Keeps, Kept, Place, Placed, Sheet, SheetFile, SheetPart, SheetWire,
     Supply, sheet,

@@ -5,7 +5,7 @@ use std::fmt;
 
 use orbe_engine::blob::Blobs;
 use orbe_engine::name::Quantity;
-use orbe_scene::{MapParam, MapPart, RefMap};
+use orbe_scene::{MapParam, MapPart, RefMap, word};
 use serde::{Deserialize, Serialize};
 
 use crate::reply::{Code, Error};
@@ -155,7 +155,7 @@ pub enum Target {
 /// The part states a `digit` reading of its lit segments.
 pub(crate) fn digit_reading(part: &MapPart) -> bool {
     part.readings
-        .get("digit")
+        .get(word::DIGIT)
         .is_some_and(|reading| reading.of == "segments")
 }
 
@@ -731,7 +731,7 @@ fn ahead_target(
     _reports: &dyn Fn(&str) -> Vec<Quantity>,
 ) -> Option<Result<Target, Error>> {
     match kind {
-        Kind::Wifi if seg == "wifi" => {
+        Kind::Wifi if seg == word::WIFI => {
             let ip = match rest {
                 [] => false,
                 [one] if one == "ip" => true,
@@ -891,6 +891,10 @@ fn offer(
     reports: &dyn Fn(&str) -> Vec<Quantity>,
 ) -> Vec<String> {
     match kind {
+        // A param the part file names `brightness` keeps its name, as a pin or an inner part does.
+        Kind::Brightness | Kind::MatrixBrightness if part.params.contains_key("brightness") => {
+            Vec::new()
+        }
         Kind::Brightness if part.readings.contains_key("lit") => word_vec(Kind::Brightness),
         Kind::Brightness => Vec::new(),
         Kind::MatrixBrightness
@@ -1096,9 +1100,9 @@ fn refused_pin_tail(
 fn fixed_word(kind: Kind) -> Option<&'static str> {
     match kind {
         Kind::Brightness | Kind::MatrixBrightness => Some("brightness"),
-        Kind::Digit => Some("digit"),
+        Kind::Digit => Some(word::DIGIT),
         Kind::Of(of) => Some(of),
-        Kind::Wifi => Some("wifi"),
+        Kind::Wifi => Some(word::WIFI),
         Kind::Quantity | Kind::Param => None,
     }
 }
@@ -1224,9 +1228,9 @@ mod tests {
     use std::collections::BTreeMap;
 
     use orbe_engine::name::Quantity;
-    use orbe_scene::{MapPart, Reading};
+    use orbe_scene::{MapParam, MapPart, Reading};
 
-    use super::missing_quantity_hint;
+    use super::{Kind, missing_quantity_hint, offer};
 
     fn sample_part(children: &[&str], readings: &[(&str, &str)]) -> MapPart {
         MapPart {
@@ -1249,6 +1253,17 @@ mod tests {
                 .collect(),
             ..MapPart::default()
         }
+    }
+
+    /// A part's own param is read by its name, also where a light would offer the word.
+    #[test]
+    fn a_param_named_brightness_keeps_its_name() {
+        let mut part = sample_part(&[], &[("lit", "i"), ("dim", "i")]);
+        let words = |part: &MapPart| offer(Kind::Brightness, None, "dev", part, &|_| Vec::new());
+        assert_eq!(words(&part), ["brightness"]);
+        part.params
+            .insert("brightness".to_string(), MapParam::default());
+        assert_eq!(words(&part), [""; 0]);
     }
 
     #[test]

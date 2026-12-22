@@ -1,0 +1,11 @@
+scene.name mod.jsonc:7:23 | pin `network` is reserved, because `network` is a word of its own in a test | write another name, such as `network1`
+scene.name mod.jsonc:7:39 | pin `wifi` is reserved, because `wifi` is a word of its own in a test | write another name, such as `wifi1`
+scene.name mod.jsonc:7:52 | pin `bluetooth` is reserved, because `bluetooth` is a word of its own in a test | write another name, such as `bluetooth1`
+scene.name mod.jsonc:7:70 | pin `digit` is reserved, because `digit` is a word of its own in a test | write another name, such as `digit1`
+scene.param mod.jsonc:9:5 | no param may be named `label`; orbe keeps that key for itself | label, note, name, id, mount, orbe
+scene.param mod.jsonc:10:5 | no param may be named `mount`; orbe keeps that key for itself | label, note, name, id, mount, orbe
+scene.name mod.jsonc:11:5 | param `serial` is reserved, because `serial` is a word of its own in a test | write another name, such as `serial1`
+scene.param mod.jsonc:11:5 | param `serial` has no `sets` pointer | add "sets"
+scene.name mod.jsonc:13:17 | reading `wifi` is reserved, because `wifi` is a word of its own in a test | write another name, such as `wifi1`
+scene.name mod.jsonc:14:14 | part name `world` is reserved, because `world` is a word of its own in a test | write another name, such as `world1`
+scene.name scene.jsonc:5:5 | part name `serial` is reserved, because `serial` is a word of its own in a test | write another name, such as `serial1`

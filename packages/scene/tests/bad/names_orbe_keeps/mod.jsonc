@@ -1,0 +1,16 @@
+{
+  "format": 14,
+  "part": "mod",
+  "version": "0.1.0",
+  "title": "Module",
+  "license": "MIT",
+  "pins": { "a": [1], "network": [2], "wifi": [3], "bluetooth": [4], "digit": [5] },
+  "params": {
+    "label": { "unit": "1" },
+    "mount": { "unit": "ohm" },
+    "serial": { "unit": "ohm", "default": "220" },
+  },
+  "readings": { "wifi": { "of": "i" } },
+  "parts": { "world": { "type": "resistor-axial", "resistance": { "param": "serial" } } },
+  "wires": [["a", "world.a"], ["network", "world.b"]],
+}

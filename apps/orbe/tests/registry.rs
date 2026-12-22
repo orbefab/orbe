@@ -613,7 +613,7 @@ fn a_file_param_that_names_nothing_is_not_published() {
   "pins": { "a": [1], "b": [2] },
   "params": {
     "resistance": { "unit": "ohm", "default": "220", "min_exclusive": 0, "sets": "/resistance" },
-    "note": { "file": "txt", "as": "text", "default": "missing.txt", "sets": "/note" }
+    "memo": { "file": "txt", "as": "text", "default": "missing.txt", "sets": "/note" }
   },
   "model": { "kind": "resistor", "ratings": { "power": null }, "note": "" }
 }
@@ -755,7 +755,7 @@ fn a_block_that_types_a_part_file_it_does_not_ship_is_not_published() {
     }
 }
 
-/// A lamp whose `note` file param defaults to `note`.
+/// A lamp whose `memo` file param defaults to `note`.
 fn noted_lamp(note: &str) -> String {
     format!(
         r#"{{
@@ -768,7 +768,7 @@ fn noted_lamp(note: &str) -> String {
   "pins": {{ "a": [1], "b": [2] }},
   "params": {{
     "resistance": {{ "unit": "ohm", "default": "220", "min_exclusive": 0, "sets": "/resistance" }},
-    "note": {{ "file": "txt", "as": "text", "default": "{note}", "sets": "/note" }}
+    "memo": {{ "file": "txt", "as": "text", "default": "{note}", "sets": "/note" }}
   }},
   "model": {{ "kind": "resistor", "ratings": {{ "power": null }}, "note": "" }}
 }}
@@ -800,7 +800,7 @@ fn refuse_outside(src: &Path, place: &str, path: &str, folder: &str) {
         stderr.contains(&format!(
             "{place}: `{}` names `{path}`, outside the folder an install copies; {folder}",
             if place.starts_with("parts/") {
-                "note"
+                "memo"
             } else {
                 "mcu.firmware"
             }
@@ -1595,9 +1595,9 @@ fn a_choice_that_sets_slash_on_a_valid_model_is_refused() {
 fn a_sets_pointer_with_an_empty_name_is_refused() {
     for pointer in ["//x", "/a/"] {
         let params =
-            format!(r#"{{ "note": {{ "unit": "1", "required": true, "sets": "{pointer}" }} }}"#);
+            format!(r#"{{ "memo": {{ "unit": "1", "required": true, "sets": "{pointer}" }} }}"#);
         let part = combo_shell(&params, VALID_COMBO);
-        let scene = "{ \"format\": 1, \"parts\": { \"r1\": { \"type\": \"combo\", \"note\": \"1\" } }, \"ground\": \"r1.neg\" }\n";
+        let scene = "{ \"format\": 1, \"parts\": { \"r1\": { \"type\": \"combo\", \"memo\": \"1\" } }, \"ground\": \"r1.neg\" }\n";
         refuse_empty_sets(
             &part,
             scene,

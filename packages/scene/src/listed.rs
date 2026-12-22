@@ -200,7 +200,7 @@ fn written(
         return Err((
             key_span,
             format!("`{instance}` is a {} and has no param `{name}`", part.label),
-            format!("{hint}{list}"),
+            format!("{hint}{list}; {}", crate::shape::NEWER_MAY_READ),
         ));
     }
     if passed(node).is_some() {

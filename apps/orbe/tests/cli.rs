@@ -347,6 +347,20 @@ fn a_bad_fixture_exits_1_and_prints_its_finding_and_hint() {
     assert!(hint.contains(want), "{hint}");
 }
 
+/// Whether a file under `dir` names an engine kind only the reader's own tests may use.
+fn names_a_replay(dir: &Path) -> bool {
+    fs::read_dir(dir).unwrap().any(|entry| {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            return names_a_replay(&path);
+        }
+        let text = fs::read_to_string(&path).unwrap_or_default();
+        text.contains("spi_replay") || text.contains("pulses_replay")
+    })
+}
+
+/// A fixture built on a replay reads only in `packages/scene/tests/good.rs`, and `orbe` refuses
+/// its part file.
 #[test]
 fn every_good_fixture_exits_0_with_its_part_count() {
     for case in common::cases("good") {
@@ -359,6 +373,14 @@ fn every_good_fixture_exits_0_with_its_part_count() {
         let project = common::overlaid(&case);
         let scene = project.path().join("scene.jsonc");
         let (output, stdout) = orbe(&["check", scene.to_str().unwrap()]);
+        if names_a_replay(&case) {
+            assert_eq!(output.status.code(), Some(1), "{name}: {stdout}");
+            assert!(
+                stdout.contains("is for orbe's own tests, and a part file cannot name it"),
+                "{name}: {stdout}"
+            );
+            continue;
+        }
         assert_eq!(output.status.code(), Some(0), "{name}: {stdout}");
         assert!(
             stdout.contains("scene part")

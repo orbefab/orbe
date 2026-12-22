@@ -372,7 +372,10 @@ fn serial_keeps_a_current_the_sketch_printed() {
         .map(|change| change["text"].as_str().unwrap())
         .collect();
     assert_eq!(texts.concat(), "I=0.25 A\r\n");
-    assert_eq!(json.last().unwrap()["data"]["serial"], "I=0.25 A");
+    assert_eq!(
+        json.last().unwrap()["data"]["serial"][0]["text"],
+        "I=0.25 A"
+    );
     let run = orbe(dir.path(), &["test", "-v"]);
     assert_eq!(run.code, 0, "{}", run.stdout);
     assert!(run.stdout.contains("serial \"5\""), "{}", run.stdout);
@@ -500,7 +503,14 @@ fn a_serial_time_is_one_an_expect_of_the_text_passes_at() {
         .unwrap_or_else(|| panic!("{}", json[2]));
     assert_eq!(
         *serial,
-        serde_json::json!({ "kind": "serial", "by_ms": 66.3745, "sent_at_ms": 66.272875, "text": "é" }),
+        serde_json::json!({
+            "kind": "serial",
+            "by_ms": 66.3745,
+            "sent_at_ms": 66.272875,
+            "refs": ["nano"],
+            "port": "USART0",
+            "text": "é",
+        }),
         "{}",
         json[2]
     );
@@ -521,8 +531,11 @@ fn a_character_not_yet_whole_is_left_out_and_noted() {
     );
     let json = replies_in(&dir);
     let snapshot = &json[2]["data"];
-    assert_eq!(snapshot["serial"], "", "{snapshot}");
-    assert_eq!(snapshot["serial_held"], 1, "{snapshot}");
+    assert_eq!(
+        snapshot["serial"],
+        serde_json::json!([{ "refs": ["nano"], "port": "USART0", "text": "", "held": 1 }]),
+        "{snapshot}"
+    );
     assert_eq!(
         json[3]["data"]["actual"],
         "serial \"\" (1 byte of a character held until the rest arrives); serial can reach orbe up to one step (10ms) late",
@@ -565,5 +578,100 @@ fn a_level_on_a_pin_the_engine_does_not_simulate_says_so() {
         json[2]["error"]["code"] != "no_reading",
         "{hint}: {}",
         json[2]
+    );
+}
+
+/// Two boards that print at the same time. Their bytes interleave on the bench's clock, and each
+/// board keeps a text of its own.
+#[test]
+fn two_boards_that_print_at_once_each_keep_their_own_serial() {
+    let dir = project(
+        "open\n\
+         step 100ms\n\
+         expect serial contains \"hello from left\"\n\
+         expect @left.serial contains \"hello from left\"\n\
+         expect @right.serial contains \"hello from right\"\n\
+         expect @right.serial not contains \"left\"\n\
+         snapshot\n",
+    );
+    for side in ["left", "right"] {
+        let hex = format!("apps/orbe/tests/firmware/greet_{side}/greet_{side}.hex");
+        fs::copy(
+            common::repo().join(hex),
+            dir.path().join(format!("build/{side}.hex")),
+        )
+        .unwrap();
+    }
+    fs::write(
+        dir.path().join("scene.jsonc"),
+        r#"{
+  "format": 4,
+  "parts": {
+    "left": { "type": "nano-board", "firmware": "build/left.hex" },
+    "right": { "type": "nano-board", "firmware": "build/right.hex" },
+    "usb1": { "type": "usb-cable-mini-b" },
+    "usb2": { "type": "usb-cable-mini-b" },
+  },
+  "layout": {
+    "left": { "at": [0, 0, 0] },
+    "right": { "at": [60, 0, 0] },
+    "usb1": { "mate": "left.usb" },
+    "usb2": { "mate": "right.usb" },
+  },
+  "ground": "left.GND",
+  "wires": [["left.GND", "right.GND"]],
+}
+"#,
+    )
+    .unwrap();
+    let json = replies_in(&dir);
+    assert!(json.iter().all(|reply| reply["ok"] == true), "{json:?}");
+    let sent = |side: &str| -> String {
+        json[1]["data"]["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["kind"] == "serial" && c["refs"] == serde_json::json!([side]))
+            .map(|c| c["text"].as_str().unwrap())
+            .collect()
+    };
+    assert_eq!(sent("left"), "hello from left\r\n");
+    assert_eq!(sent("right"), "hello from right\r\n");
+    let port = |side: &str| {
+        serde_json::json!({
+            "refs": [side],
+            "port": "USART0",
+            "text": format!("hello from {side}"),
+            "held": 0,
+        })
+    };
+    assert_eq!(
+        json[6]["data"]["serial"],
+        serde_json::json!([port("left"), port("right")])
+    );
+
+    fs::write(
+        dir.path().join("tests/a.test"),
+        "open\nstep 100ms\nexpect @left.serial contains \"right\"\n",
+    )
+    .unwrap();
+    let run = orbe(dir.path(), &["test", "-v"]);
+    assert!(
+        run.stdout
+            .contains(" left serial \"hello from left\\r\\n\" ("),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout
+            .contains(" right serial \"hello from right\\r\\n\" ("),
+        "{}",
+        run.stdout
+    );
+    let said = "left serial \"hello from left\\r\\n\"";
+    assert!(
+        run.stdout.contains(said) || run.stderr.contains(said),
+        "{}",
+        run.stdout
     );
 }

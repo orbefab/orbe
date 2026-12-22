@@ -1,9 +1,10 @@
 //! Builds the registry a release serves. `scripts/registry.sh` runs this.
 //!
-//! `publish [--stored <dir>] --version <X.Y.Z> <tree> <out>`
+//! `publish [--stored <dir>] --version <X.Y.Z> --source <dir> <tree> <out>`
 //!
 //! `<tree>` is the folder `orbe registry build` wrote from the release's source, and
-//! `--version` is the release it becomes. `--stored` is the registry the site already stores,
+//! `--version` is the release it becomes. `--source` is that source, whose `registry.jsonc` gives
+//! the notices on versions already served. `--stored` is the registry the site already stores,
 //! the `catalog.tar.gz` of the newest published release unpacked. Without it the catalog
 //! starts again from the tree. The run fails when the tree changes an item the site stores
 //! without raising that item's version.
@@ -12,25 +13,36 @@ use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use orbe_registry::{Registry, publish, read_built, unbumped};
+use orbe_registry::{Registry, notices, publish, read_built, unbumped};
 
-const USAGE: &str = "usage: publish [--stored <dir>] --version <X.Y.Z> <tree> <out>";
+const USAGE: &str = "usage: publish [--stored <dir>] --version <X.Y.Z> --source <dir> <tree> <out>";
 
 fn main() -> ExitCode {
     let mut stored_dir = None;
     let mut version = None;
+    let mut source = None;
     let mut rest = Vec::new();
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--stored" => stored_dir = args.next(),
             "--version" => version = args.next(),
+            "--source" => source = args.next(),
             _ => rest.push(arg),
         }
     }
-    let (Some(version), Ok([tree_dir, out])) = (version, <[String; 2]>::try_from(rest)) else {
+    let (Some(version), Some(source), Ok([tree_dir, out])) =
+        (version, source, <[String; 2]>::try_from(rest))
+    else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
+    };
+    let notices = match notices(PathBuf::from(source).as_path()) {
+        Ok(notices) => notices,
+        Err(error) => {
+            eprintln!("publish: {error}");
+            return ExitCode::from(1);
+        }
     };
     let read = |dir: &str| {
         read_built(PathBuf::from(dir).as_path()).map_err(|error| {
@@ -59,7 +71,7 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     }
-    let output = match publish(stored.as_ref(), &tree, &version) {
+    let output = match publish(stored.as_ref(), &tree, &version, &notices) {
         Ok(output) => output,
         Err(error) => {
             eprintln!("publish: {error}");

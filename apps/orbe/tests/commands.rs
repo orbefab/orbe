@@ -880,7 +880,7 @@ fn snapshot_joins_the_last_serial_lines_with_a_newline_and_a_println_in_loop_rep
     // The sketch starts 66 ms after power-on.
     runtime.orbe(dir, &["step", "116ms"]).ok();
     let snapshot = runtime.orbe(dir, &["snapshot", "--json"]).ok().json();
-    let serial = snapshot["data"]["serial"].as_str().unwrap();
+    let serial = snapshot["data"]["serial"][0]["text"].as_str().unwrap();
     assert_eq!(serial.split('\n').count(), 10, "{serial:?}");
     assert!(!serial.contains('\r'), "{serial:?}");
     let looped = "abcdefghijklmnopqrstuvwxyz0123456789";

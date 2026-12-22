@@ -1,0 +1,13 @@
+// The Nano is a quarter turn off, so 21 of its 30 legs miss. That is one mistake.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
+  },
+  "layout": {
+    "bb": { "at": [0, 0, 0] },
+    "nano": { "on": { "D13": "bb.d1" }, "rotate": [0, 0, 90] },
+  },
+  "wires": [["bb.a1", "bb.a30"]],
+}

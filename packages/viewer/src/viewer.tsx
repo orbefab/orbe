@@ -721,16 +721,17 @@ export function Viewer({ source, onCreated, pageScroll = false, pressedAt = null
           frame.current = message;
           setLive(true);
           setWarned(message.warning?.ref ?? null);
-          if (message.serial !== undefined && message.serial.text !== "") dispatch({ type: "printed" });
+          const printed = (message.serial ?? []).filter((port) => port.text !== "");
+          if (printed.length > 0) dispatch({ type: "printed" });
           // What arrived while its card was out of sight.
           const wide = (box?.offsetWidth ?? PHONE_PX) >= PHONE_PX;
-          const lines = message.serial !== undefined && message.serial.replace !== true ? Math.max(1, message.serial.text.split("\n").length - 1) : 0;
+          const lines = printed.reduce((sum, port) => sum + (port.replace === true ? 0 : Math.max(1, port.text.split("\n").length - 1)), 0);
           const sent = message.network !== undefined && message.network.replace !== true ? message.network.lines.length : 0;
           if (message.network !== undefined && message.network.lines.length > 0) setNetworked(true);
           // The first frame counts every warning from before the page opened.
           const fresh = Math.max(0, openWarnings(message) - openWarnings(before));
           const missed: Partial<Record<CardId, number>> = {};
-          if (lines > 0 && message.serial?.text !== "" && !shows(deskNow.current, "serial", !wide)) missed.serial = lines;
+          if (lines > 0 && !shows(deskNow.current, "serial", !wide)) missed.serial = lines;
           if (fresh > 0 && !shows(deskNow.current, "warnings", !wide)) missed.warnings = fresh;
           if (sent > 0 && !shows(deskNow.current, "network", !wide)) missed.network = sent;
           if (Object.keys(missed).length > 0) {

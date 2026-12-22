@@ -1,0 +1,2 @@
+// The needed orbe is read before the other keys, so the keys a newer one wrote are not errors.
+{ "format": 2, "orbe": "9.0.0", "scenes": ["left", "right"] }

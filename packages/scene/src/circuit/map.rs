@@ -296,7 +296,7 @@ impl Circuit<'_> {
                                 engine: vec![body],
                                 ..MapPart::default()
                             };
-                            child.readings.remove("digit");
+                            child.readings.remove(crate::word::DIGIT);
                             part.children.push(name.clone());
                             map.parts.insert(format!("{path}.{name}"), child);
                         }

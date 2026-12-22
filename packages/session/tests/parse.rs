@@ -93,8 +93,19 @@ fn each_condition_form_parses() {
     assert_eq!((volts.value, volts.unit), (2.5, Unit::Volt));
     assert_eq!(
         Condition::parse(&["serial".into(), "contains".into(), "two words".into()]).unwrap(),
-        Condition::SerialContains(Needle::parse("two words").unwrap())
+        Condition::SerialContains(None, Needle::parse("two words").unwrap())
     );
+    let left = Ref::parse("@left.serial").unwrap();
+    assert_eq!(
+        Condition::parse(&words("@left.serial contains hi")).unwrap(),
+        Condition::SerialContains(Some(left.clone()), Needle::parse("hi").unwrap())
+    );
+    let lacks = Condition::SerialLacks(Some(left), Needle::parse("hi").unwrap());
+    assert_eq!(
+        Condition::parse(&words("@left.serial not contains hi")).unwrap(),
+        lacks
+    );
+    assert_eq!(lacks.to_string(), "@left.serial not contains \"hi\"");
     assert_eq!(
         Condition::parse(&words("no diagnostics")).unwrap(),
         Condition::NoDiagnostics
@@ -130,7 +141,7 @@ fn each_condition_form_parses() {
             "boot".into()
         ])
         .unwrap(),
-        Condition::SerialLacks(Needle::parse("boot").unwrap())
+        Condition::SerialLacks(None, Needle::parse("boot").unwrap())
     );
     assert_eq!(
         Condition::parse(&[
@@ -265,7 +276,7 @@ fn step_takes_a_duration_or_a_condition_with_a_timeout() {
 fn a_timeout_where_the_condition_reads_text_is_that_text() {
     let until = |text: &str, timeout: Duration| {
         Some(Command::Step(Step::Until {
-            condition: Condition::SerialContains(Needle::parse(text).unwrap()),
+            condition: Condition::SerialContains(None, Needle::parse(text).unwrap()),
             timeout,
         }))
     };
@@ -404,6 +415,7 @@ fn comments_blank_lines_and_quotes() {
     assert_eq!(
         line(r#"expect serial contains "a # \"b\" \\""#).unwrap(),
         Some(Command::Expect(Condition::SerialContains(
+            None,
             Needle::parse(r#"a # "b" \"#).unwrap()
         )))
     );
@@ -504,9 +516,11 @@ fn the_wire_refuses_what_the_parser_refuses() {
         );
     }
     assert!(Condition::parse(&["serial".into(), "contains".into(), "".into()]).is_err());
-    assert!(refused(json!({ "Expect": { "SerialContains": "" } })));
     assert!(refused(
-        json!({ "Step": { "Until": { "condition": { "SerialContains": "" }, "timeout": 1 } } })
+        json!({ "Expect": { "SerialContains": [null, ""] } })
+    ));
+    assert!(refused(
+        json!({ "Step": { "Until": { "condition": { "SerialContains": [null, ""] }, "timeout": 1 } } })
     ));
 
     for line in [

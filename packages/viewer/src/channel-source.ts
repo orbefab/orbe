@@ -1,6 +1,6 @@
 import type { ClosedMessage, Command, FrameMessage, FromSession, Reply, SceneMessage, ScreenImage, ToViewer } from "./protocol";
 import { applyNetwork, EMPTY_NETWORK, type NetworkView, networkReplay } from "./network";
-import { applySerial, EMPTY_SERIAL, serialReplay, type SerialView } from "./serial";
+import { applyPorts, EMPTY_VIEWS, serialReplay, type SerialViews } from "./serial";
 import type { SessionSource } from "./session";
 
 /** What a channel to a session tells its source. */
@@ -37,8 +37,8 @@ export function receive(inbox: Inbox, text: string, from: string): void {
 /** The latest frame, with the serial text and the network lines this page still holds in place
  * of that frame's own, and the last glass of each screen, which a frame carries only when it
  * changed. */
-function replayFrame(frame: FrameMessage, view: SerialView, lines: NetworkView, screens: readonly (ScreenImage | null)[]): FrameMessage {
-  const serial = serialReplay(view);
+function replayFrame(frame: FrameMessage, views: SerialViews, lines: NetworkView, screens: readonly (ScreenImage | null)[]): FrameMessage {
+  const serial = serialReplay(views);
   const network = networkReplay(lines);
   return {
     ...frame,
@@ -59,7 +59,7 @@ function heldScreens(held: readonly (ScreenImage | null)[], frame: FrameMessage)
 
 /** A session over a channel that carries its messages: `connect` opens the channel. A new
  * listener gets the current scene, then the latest frame. That frame carries the serial text
- * already delivered, bounded to 4096 bytes, with `trimmed` when earlier bytes were dropped, the
+ * already delivered, bounded to 4096 bytes a port, with `trimmed` when earlier bytes were dropped, the
  * network lines already delivered, bounded to 256, and each screen's last glass.
  * Once the session closes or the channel drops, every listener gets a `closed` message,
  * commands reject, and listeners get nothing more. A drop also frees the channel, as `close`
@@ -69,7 +69,7 @@ export function channelSource(connect: (inbox: Inbox) => Channel): SessionSource
   const waiting = new Map<number, { resolve: (reply: Reply) => void; reject: (error: Error) => void }>();
   let scene: SceneMessage | null = null;
   let frame: FrameMessage | null = null;
-  let serialView: SerialView = EMPTY_SERIAL;
+  let serialViews: SerialViews = EMPTY_VIEWS;
   let networkView: NetworkView = EMPTY_NETWORK;
   let screens: (ScreenImage | null)[] = [];
   let closed: ClosedMessage | null = null;
@@ -93,14 +93,14 @@ export function channelSource(connect: (inbox: Inbox) => Channel): SessionSource
         case "scene":
           scene = message;
           frame = null;
-          serialView = EMPTY_SERIAL;
+          serialViews = EMPTY_VIEWS;
           networkView = EMPTY_NETWORK;
           screens = [];
           broadcast(message);
           break;
         case "frame":
           frame = message;
-          if (message.serial !== undefined) serialView = applySerial(serialView, message.serial);
+          if (message.serial !== undefined) serialViews = applyPorts(serialViews, message.serial);
           if (message.network !== undefined) networkView = applyNetwork(networkView, message.network);
           if (message.screens !== undefined) screens = heldScreens(screens, message);
           broadcast(message);
@@ -125,7 +125,7 @@ export function channelSource(connect: (inbox: Inbox) => Channel): SessionSource
     subscribe(listener) {
       listeners.add(listener);
       if (scene !== null) listener(scene);
-      if (frame !== null) listener(replayFrame(frame, serialView, networkView, screens));
+      if (frame !== null) listener(replayFrame(frame, serialViews, networkView, screens));
       if (closed !== null) listener(closed);
       return () => {
         listeners.delete(listener);

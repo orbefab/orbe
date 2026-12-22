@@ -57,7 +57,7 @@ enum Ask {
 }
 
 /// The longest line either side reads.
-const LINE: u64 = 1 << 20;
+const LINE: u64 = 2 << 20;
 
 /// `open` waits up to 2 s for a process it started to listen, polling every 10 ms.
 const POLLS: u32 = 200;
@@ -288,7 +288,11 @@ fn write_out(reply: &Reply, file: &Path) -> Result<String, String> {
     let shown = file.display();
     let extension = file.extension().and_then(|e| e.to_str()).unwrap_or("");
     let (bytes, what) = match &reply.data {
-        Data::Serial { text, .. } => (text.as_bytes().to_vec(), format!("{} bytes", text.len())),
+        Data::Serial(ports) => {
+            let text = orbe_session::serial_file(ports);
+            let size = format!("{} bytes", text.len());
+            (text.into_bytes(), size)
+        }
         Data::Got(got) => {
             let Reading::Screen(screen) = &got.value else {
                 return Err(format!(
@@ -848,7 +852,7 @@ impl Client {
         };
         let command = match command {
             Command::Get(r) if out => Command::GetPixels(r),
-            command if out && !matches!(command, Command::GetSerial) => {
+            command if out && !matches!(command, Command::GetSerial(_)) => {
                 return Err(self.usage(Error::new(
                     Code::Usage,
                     "`--out` writes a screen or the serial text",
@@ -1741,7 +1745,7 @@ mod tests {
         line
     }
 
-    /// A whole reply over 1 MiB is refused as too long, ended by its newline or not, and one
+    /// A whole reply over 2 MiB is refused as too long, ended by its newline or not, and one
     /// that fits is read.
     #[test]
     fn a_reply_over_the_limit_is_too_long() {

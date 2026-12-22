@@ -72,10 +72,10 @@ describe("websocketSource", () => {
     const live: ToViewer[] = [];
     source.subscribe((message) => live.push(message));
     socket.receive(scene);
-    socket.receive({ ...frame(0), serial: { from: 0, text: "light 1\r\n" } });
-    socket.receive({ ...frame(1), serial: { from: "light 1\r\n".length, text: "dark 2\r\n" } });
+    socket.receive({ ...frame(0), serial: [{ ref: "nano", port: "USART0", from: 0, text: "light 1\r\n" }] });
+    socket.receive({ ...frame(1), serial: [{ ref: "nano", port: "USART0", from: "light 1\r\n".length, text: "dark 2\r\n" }] });
     socket.receive(frame(2));
-    expect(live.flatMap((message) => (message.type === "frame" ? [message.serial?.text] : []))).toEqual([
+    expect(live.flatMap((message) => (message.type === "frame" ? [message.serial?.[0]?.text] : []))).toEqual([
       "light 1\r\n",
       "dark 2\r\n",
       undefined,
@@ -84,7 +84,7 @@ describe("websocketSource", () => {
     source.subscribe((message) => late.push(message));
     const replay = late[1] as FrameMessage;
     expect(replay.seq).toBe(2);
-    expect(replay.serial).toEqual({ from: 0, text: "light 1\r\ndark 2\r\n", replace: true });
+    expect(replay.serial).toEqual([{ ref: "nano", port: "USART0", from: 0, text: "light 1\r\ndark 2\r\n", replace: true }]);
   });
 
   test("a late listener sees the network lines the session already delivered, and a new scene drops them", () => {
@@ -138,18 +138,18 @@ describe("websocketSource", () => {
     socket.receive(scene);
     const head = "A".repeat(100);
     const body = "B".repeat(5000);
-    socket.receive({ ...frame(0), serial: { from: 0, text: head } });
-    socket.receive({ ...frame(1), serial: { from: head.length, text: body } });
+    socket.receive({ ...frame(0), serial: [{ ref: "nano", port: "USART0", from: 0, text: head }] });
+    socket.receive({ ...frame(1), serial: [{ ref: "nano", port: "USART0", from: head.length, text: body }] });
     const late: ToViewer[] = [];
     source.subscribe((message) => late.push(message));
     const replay = late[1] as FrameMessage;
-    const text = replay.serial?.text ?? "";
-    expect(replay.serial?.replace).toBe(true);
-    expect(replay.serial?.trimmed).toBe(true);
+    const text = replay.serial?.[0]?.text ?? "";
+    expect(replay.serial?.[0]?.replace).toBe(true);
+    expect(replay.serial?.[0]?.trimmed).toBe(true);
     expect(text.length).toBeLessThanOrEqual(4096);
     expect((head + body).endsWith(text)).toBe(true);
     expect(text.startsWith("B")).toBe(true);
-    expect((replay.serial?.from ?? -1) + new TextEncoder().encode(text).length).toBe(head.length + body.length);
+    expect((replay.serial?.[0]?.from ?? -1) + new TextEncoder().encode(text).length).toBe(head.length + body.length);
   });
 
   test("sends a command queued before the socket opened, and resolves it with its reply", async () => {
