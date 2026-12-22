@@ -1,0 +1,133 @@
+//! The classic ESP32: two LX6 cores, their memories and the parts of the chip a stock Arduino
+//! sketch uses.
+//!
+//! The chip starts as the real one does, at the reset vector of the mask ROM Espressif
+//! publishes. [`Boot::rom`] takes the ROM of chip revision 0, which revision 1 chips also carry,
+//! or of revision 3. Nothing here loads an app: the ROM reads the bootloader from flash, and the
+//! bootloader the app.
+//!
+//! The chip takes the S3's timeline, flash and core order from [`crate::s3`] where they fit.
+//! A part of the chip no model runs ends the run with an error that names it.
+
+mod blocks;
+mod cores;
+mod dport;
+mod memory;
+mod rom;
+mod rtc;
+mod soc;
+
+use orbe_xtensa::Stop;
+
+use cores::{Cores, Early};
+use soc::Soc;
+
+pub use blocks::Refused;
+pub use rtc::ResetCause;
+pub use soc::Why;
+
+pub use crate::s3::{CoreId, TICK_HZ, Tick};
+
+/// What a chip starts from.
+#[derive(Clone, Copy, Debug)]
+pub struct Boot<'a> {
+    /// Espressif's ROM ELF for the chip's revision.
+    pub rom: &'a [u8],
+}
+
+/// Why the run ended: the core and the PC of the instruction that ended it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fault {
+    pub core: CoreId,
+    pub pc: u32,
+    pub why: Why,
+}
+
+impl std::fmt::Display for Fault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let core = match self.core {
+            CoreId::Pro => "PRO",
+            CoreId::App => "APP",
+        };
+        write!(f, "{}, at PC {:#010x} on the {core} CPU", self.why, self.pc)
+    }
+}
+
+/// What the run came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Halt {
+    /// The chip did something the model does not, at this tick. It runs no further.
+    Fault(Tick, Fault),
+}
+
+/// The chip.
+#[derive(Clone, Debug)]
+pub struct Esp32 {
+    soc: Soc,
+    cores: Cores,
+    /// Each reset of the chip or of the PRO CPU, power-on apart.
+    resets: Vec<(Tick, ResetCause)>,
+    fault: Option<Fault>,
+}
+
+impl Esp32 {
+    /// The chip as its supply comes up, or what is wrong with what it starts from.
+    pub fn power_on(boot: &Boot) -> Result<Esp32, String> {
+        Ok(Esp32::from_soc(Soc::new(rom::Rom::load(boot.rom)?)))
+    }
+
+    fn from_soc(soc: Soc) -> Esp32 {
+        Esp32 {
+            cores: Cores::new(&soc),
+            soc,
+            resets: Vec::new(),
+            fault: None,
+        }
+    }
+
+    /// The tick through which the chip has run.
+    pub fn tick(&self) -> Tick {
+        self.soc.clock.tick(self.cores.reached())
+    }
+
+    /// The resets so far, power-on apart: each reset of the whole chip, and each of the PRO CPU,
+    /// which starts the ROM over.
+    pub fn resets(&self) -> &[(Tick, ResetCause)] {
+        &self.resets
+    }
+
+    /// Runs through `limit`, or to the first halt before it.
+    pub fn run_until(&mut self, limit: Tick) -> Option<Halt> {
+        while self.fault.is_none() && self.tick() <= limit {
+            let until = self.soc.clock.cycle_after(Tick(limit.0 + 1));
+            let early = self.cores.run_until(&mut self.soc, until);
+            let now = self.tick();
+            if let Some(Early::Stopped(core, stop)) = early {
+                let why = match stop {
+                    Stop::Unimplemented(missing) => Why::Core(missing),
+                    Stop::Watchpoint { addr, .. } => Why::Watchpoint(addr),
+                    _ => self.soc.fault.take().expect("a stop has a reason"),
+                };
+                let pc = self.cores.pc(core);
+                let fault = Fault { core, pc, why };
+                self.fault = Some(fault);
+                return Some(Halt::Fault(now, fault));
+            }
+            if let Some(cause) = self.soc.chip_reset.take() {
+                self.reset(cause);
+            }
+        }
+        None
+    }
+
+    /// Resets the chip where the cores stand.
+    fn reset(&mut self, cause: ResetCause) {
+        let at = self.cores.reached();
+        self.resets.push((self.tick(), cause));
+        self.soc.reset(cause, at);
+        self.cores.reset(&self.soc, at);
+    }
+}
+
+#[cfg(test)]
+mod tests;

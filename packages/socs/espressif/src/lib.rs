@@ -1,6 +1,8 @@
-//! The Espressif SoCs around the [`orbe_xtensa`] core. [`s3`] is the ESP32-S3.
+//! The Espressif SoCs around the [`orbe_xtensa`] core. [`s3`] is the ESP32-S3, and [`esp32`] the
+//! classic ESP32, which nothing outside this crate runs yet.
 
 #![forbid(unsafe_code)]
 
 mod crypto;
+pub mod esp32;
 pub mod s3;

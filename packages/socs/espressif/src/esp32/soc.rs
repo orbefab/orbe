@@ -1,0 +1,365 @@
+//! What the cores' buses reach: the memories, and the registers by part of the chip.
+//!
+//! A register that no model keeps ends the run and names its part, so a sketch never runs on
+//! past a wrong answer. An address that no memory and no register answers to does the same,
+//! outside the four regions IDF closes at boot, where the access raises the exception the chip
+//! raises (`esp_cpu_configure_region_protection`, IDF v5.5.5,
+//! `components/esp_hw_support/port/esp32/cpu_region_protect.c`).
+
+use orbe_xtensa::{Bus, Cause, Cycle, Exit, Unimplemented, Width};
+
+use super::blocks::{self, Refused};
+use super::dport::{self, AppCpu};
+use super::memory::{self, Memory, Place};
+use super::rom::Rom;
+use super::rtc::{self, ResetCause, Rtc};
+use crate::s3::clock::{CpuClock, Source};
+use crate::s3::{CoreId, Tick};
+
+/// Why a run ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// It reached for something the model does not do.
+    Refused(Refused),
+    /// It reached for this address, where the chip has no memory and no register.
+    NoAnswer(u32),
+    /// Its next instruction needs behavior the core does not model.
+    Core(Unimplemented),
+    /// It hit a data breakpoint at this address.
+    Watchpoint(u32),
+}
+
+impl From<Refused> for Why {
+    fn from(refused: Refused) -> Why {
+        Why::Refused(refused)
+    }
+}
+
+impl std::fmt::Display for Why {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Why::Refused(refused) => refused.fmt(f),
+            Why::NoAnswer(address) => {
+                write!(f, "no memory and no register answers at {address:#010x}")
+            }
+            Why::Core(missing) => missing.fmt(f),
+            Why::Watchpoint(address) => write!(f, "a data breakpoint hit at {address:#010x}"),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Soc {
+    pub(crate) memory: Memory,
+    pub(crate) clock: CpuClock,
+    app: AppCpu,
+    pub(crate) rtc: Rtc,
+    /// The latest tick a peripheral saw. A later access is never earlier.
+    latest: Tick,
+    /// The step just run may have changed what a core may do or what the other core sees. The
+    /// scheduler takes it.
+    pub(crate) steer: bool,
+    /// The CPUs that step reset, the PRO CPU's first.
+    pub(crate) core_resets: [bool; 2],
+    /// The reset of the whole chip that step asked for.
+    pub(crate) chip_reset: Option<ResetCause>,
+    /// The run wants the cores to return before their next step.
+    pub(crate) asks: bool,
+    /// Why the step just run ended the run.
+    pub(crate) fault: Option<Why>,
+}
+
+/// The step a core is in, as its bus sees it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Step {
+    pub(crate) core: CoreId,
+    /// The start of the step.
+    pub(crate) start: Cycle,
+    /// Whether the other core is parked, so a store it may see wakes it.
+    pub(crate) other_sleeps: bool,
+    /// The address of the RAM word the other core spins on while it is parked there.
+    pub(crate) watched: Option<u32>,
+}
+
+impl Soc {
+    /// The chip's parts at power-on.
+    pub(crate) fn new(rom: Rom) -> Soc {
+        Soc {
+            memory: Memory::new(rom),
+            clock: CpuClock::new(Source::Xtal(1)),
+            app: AppCpu::default(),
+            rtc: Rtc::new(),
+            latest: Tick(0),
+            steer: false,
+            core_resets: [false; 2],
+            chip_reset: None,
+            asks: false,
+            fault: None,
+        }
+    }
+
+    /// Resets what `cause` resets, from cycle `at` on. SRAM and the RTC domain keep what they
+    /// hold through every reset but the RTC watchdog's last stage and power-on.
+    pub(crate) fn reset(&mut self, cause: ResetCause, _at: Cycle) {
+        self.app = AppCpu::default();
+        if cause == ResetCause::RtcWatchdogRtc {
+            self.rtc = Rtc::new();
+            self.memory.clear_rtc();
+        }
+        for id in [CoreId::Pro, CoreId::App] {
+            self.rtc.note_reset(id, cause);
+        }
+    }
+
+    /// Whether something holds `id`.
+    pub(crate) fn held(&self, id: CoreId) -> bool {
+        self.rtc.stalled(id) || (id == CoreId::App && !self.app.runs())
+    }
+
+    /// The tick of core cycle `cycle` for a peripheral, never before the latest one given.
+    fn stamp(&mut self, cycle: Cycle) -> Tick {
+        self.latest = self.clock.tick(cycle).max(self.latest);
+        self.latest
+    }
+
+    fn stop(&mut self, why: impl Into<Why>) -> Exit {
+        self.fault = Some(why.into());
+        Exit::Stop
+    }
+
+    /// An access where nothing answers.
+    fn absent(&mut self, addr: u32, cause: Cause) -> Exit {
+        match addr >> 29 {
+            1..=3 => self.stop(Why::NoAnswer(addr)),
+            _ => Exit::Fault(cause),
+        }
+    }
+
+    /// The place in memory `addr` names for `core`. Only the PRO CPU is on the bus of RTC fast
+    /// memory.
+    fn place(&mut self, core: CoreId, addr: u32) -> Result<Option<Place>, Exit> {
+        let place = memory::place(addr);
+        if core == CoreId::App && matches!(place, Some(Place::RtcFast(_))) {
+            let what = "a use of RTC fast memory";
+            return Err(self.stop(Refused::Setting("the APP CPU", what)));
+        }
+        Ok(place)
+    }
+
+    fn fetch(&mut self, core: CoreId, addr: u32) -> Result<u32, Exit> {
+        if let Some(place) = self.place(core, addr)?
+            && let Some(word) = self.memory.fetch(place)
+        {
+            return Ok(word);
+        }
+        if memory::ROM.contains(&addr) {
+            return Ok(self.memory.rom(addr, Width::Word).expect("a ROM word"));
+        }
+        Err(self.absent(addr, Cause::InstFetchProhibited))
+    }
+
+    fn load(&mut self, core: CoreId, cycle: Cycle, addr: u32, width: Width) -> Result<u32, Exit> {
+        if let Some(place) = self.place(core, addr)? {
+            return Ok(self.memory.read(place, width));
+        }
+        if let Some(value) = self.memory.rom(addr, width) {
+            return Ok(value);
+        }
+        let Some(register) = blocks::register(addr) else {
+            return Err(self.absent(addr, Cause::LoadProhibited));
+        };
+        let now = self.stamp(cycle);
+        match self.read_register(now, register & !3) {
+            Ok(word) => {
+                let value = word >> (8 * (register & 3));
+                Ok(match width {
+                    Width::Byte => value & 0xff,
+                    Width::Half => value & 0xffff,
+                    Width::Word => value,
+                })
+            }
+            Err(refused) => Err(self.stop(refused)),
+        }
+    }
+
+    fn store(
+        &mut self,
+        step: &Step,
+        cycle: Cycle,
+        addr: u32,
+        width: Width,
+        value: u32,
+    ) -> Result<(), Exit> {
+        if let Some(place) = self.place(step.core, addr)? {
+            self.memory.write(place, width, value);
+            return Ok(());
+        }
+        let Some(register) = blocks::register(addr) else {
+            return Err(self.absent(addr, Cause::StoreProhibited));
+        };
+        if width != Width::Word {
+            let refused = Refused::Setting("a register", "a store of less than a word");
+            return Err(self.stop(refused));
+        }
+        let now = self.stamp(cycle);
+        if let Err(refused) = self.write_register(step, now, register, value) {
+            return Err(self.stop(refused));
+        }
+        self.steer |= step.other_sleeps && !quiet(register);
+        Ok(())
+    }
+
+    /// The register at `addr`, a multiple of 4.
+    fn read_register(&mut self, _now: Tick, addr: u32) -> Result<u32, Refused> {
+        let offset = addr & 0xfff;
+        match addr & !0xfff {
+            dport::BASE => self.app.read(offset),
+            rtc::BASE => self.rtc.read(offset),
+            _ => None,
+        }
+        .ok_or_else(|| blocks::unkept(addr))
+    }
+
+    /// A store to the register at `addr`, a multiple of 4.
+    fn write_register(
+        &mut self,
+        _step: &Step,
+        _now: Tick,
+        addr: u32,
+        value: u32,
+    ) -> Result<(), Refused> {
+        let offset = addr & 0xfff;
+        match addr & !0xfff {
+            dport::BASE => self.write_dport(offset, value),
+            rtc::BASE => self.write_rtc(offset, value),
+            _ => None,
+        }
+        .unwrap_or_else(|| Err(blocks::unkept(addr)))
+    }
+
+    fn write_dport(&mut self, offset: u32, value: u32) -> Option<Result<(), Refused>> {
+        let steer = self.app.write(offset, value)?;
+        Some(steer.map(|steer| {
+            self.steer |= steer.hold || steer.reset;
+            if steer.reset {
+                self.core_resets[CoreId::App as usize] = true;
+                self.rtc.note_reset(CoreId::App, ResetCause::AppCpu);
+            }
+        }))
+    }
+
+    fn write_rtc(&mut self, offset: u32, value: u32) -> Option<Result<(), Refused>> {
+        let steer = self.rtc.write(offset, value)?;
+        Some(steer.map(|steer| {
+            self.steer |= steer.hold;
+            for id in [CoreId::Pro, CoreId::App] {
+                if steer.cpu[id as usize] {
+                    self.steer = true;
+                    self.core_resets[id as usize] = true;
+                    self.rtc.note_reset(id, ResetCause::SoftwareCpu);
+                }
+            }
+            if steer.system {
+                self.chip_reset = Some(ResetCause::Software);
+                self.asks = true;
+            }
+        }))
+    }
+}
+
+/// Whether a store to this register moves no interrupt line, starts nothing and changes nothing
+/// the other core reads, so it wakes no parked core.
+fn quiet(_register: u32) -> bool {
+    false
+}
+
+/// Whether an access at `addr` may move an interrupt line, which no memory's does.
+fn moves_lines(addr: u32) -> bool {
+    blocks::register(addr).is_some()
+}
+
+/// What one core sees of the chip.
+pub(crate) struct CoreBus<'a> {
+    soc: &'a mut Soc,
+    step: Step,
+}
+
+impl<'a> CoreBus<'a> {
+    pub(crate) fn new(soc: &'a mut Soc, step: Step) -> Self {
+        CoreBus { soc, step }
+    }
+
+    /// The start of the slice's last step.
+    pub(crate) fn start(&self) -> Cycle {
+        self.step.start
+    }
+
+    fn watches(&self, addr: u32) -> bool {
+        let watched = self.step.watched.and_then(memory::place);
+        watched.is_some() && memory::place(addr & !3) == watched
+    }
+}
+
+impl Bus for CoreBus<'_> {
+    fn instruction_bus(&self, addr: u32) -> bool {
+        memory::on_instruction_bus(addr)
+    }
+
+    fn fetch(&mut self, _now: Cycle, addr: u32) -> Result<u32, Exit> {
+        self.soc.fetch(self.step.core, addr)
+    }
+
+    fn load(&mut self, now: Cycle, addr: u32, width: Width) -> Result<u32, Exit> {
+        self.soc.load(self.step.core, now, addr, width)
+    }
+
+    /// A store to the word the other core spins on, or one that moves the code version, wakes
+    /// that core, which would read the word or fetch its next op after this step.
+    fn store(&mut self, now: Cycle, addr: u32, width: Width, value: u32) -> Result<(), Exit> {
+        if self.step.watched.is_none() {
+            return self.soc.store(&self.step, now, addr, width, value);
+        }
+        let version = self.soc.memory.code.version();
+        let stored = self.soc.store(&self.step, now, addr, width, value);
+        if self.watches(addr) || self.soc.memory.code.version() != version {
+            self.soc.steer = true;
+        }
+        stored
+    }
+
+    fn interrupts(&mut self, now: Cycle) -> u32 {
+        self.step.start = now;
+        0
+    }
+
+    fn begin_step(&mut self, now: Cycle) {
+        self.step.start = now;
+    }
+
+    fn access_moves_lines(&self, addr: u32) -> bool {
+        (moves_lines(addr) && !quiet(addr)) || self.watches(addr)
+    }
+
+    fn load_moves_lines(&self, _addr: u32) -> bool {
+        false
+    }
+
+    fn next_event(&mut self, _now: Cycle) -> Option<Cycle> {
+        None
+    }
+
+    fn yields(&self) -> bool {
+        self.soc.steer || self.soc.asks
+    }
+
+    fn code_version(&self) -> Option<u64> {
+        Some(self.soc.memory.code.version())
+    }
+
+    fn ram_word(&self, addr: u32) -> Option<u32> {
+        match memory::place(addr) {
+            Some(place @ Place::Sram(_)) => Some(self.soc.memory.read(place, Width::Word)),
+            _ => None,
+        }
+    }
+}

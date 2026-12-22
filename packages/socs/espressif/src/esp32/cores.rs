@@ -1,0 +1,248 @@
+//! The two cores and the order they run in, which is the S3's order.
+//!
+//! The next step to run is the one with the lowest start cycle, and the PRO CPU's at a tie. A
+//! core's key is its cycle while it may run, or its wake while it is parked. A core that is held
+//! or halted has no key. Each slice runs one core up to the other's key, so a run to any limit
+//! runs a prefix of that one order, and a run split at any cycles runs the same steps.
+//!
+//! A core in `WAITI`, or in a spin on one SRAM word, parks until the first cycle at which a poll
+//! can latch what no access changed. A store by the other core that may change what it would see
+//! puts it back where it would stand had it polled after each of the other's steps.
+//!
+//! Unlike on the S3, either core can hold or reset the other, since a restart from the APP CPU
+//! resets and stalls the PRO CPU. Both cores exist from power-on, with the APP CPU held. `CCOUNT`
+//! counts through a hold.
+
+use orbe_xtensa::{Core, Cycle, RamSpin, Stop};
+
+use super::soc::{CoreBus, Soc, Step};
+use crate::s3::CoreId;
+
+type Xtensa = Core<orbe_xtensa::Esp32>;
+
+const BOTH: [CoreId; 2] = [CoreId::Pro, CoreId::App];
+
+#[derive(Clone, Debug)]
+struct Lane {
+    core: Xtensa,
+    run: Run,
+    /// Whether something held it when its hold last changed.
+    held: bool,
+}
+
+/// Where a core stands in the order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Run {
+    /// Runs from its cycle.
+    Ready,
+    /// In `WAITI`, with no poll before `wake` that can latch what no access changed.
+    Parked { wake: Cycle },
+    /// In a spin on one SRAM word, with no poll before the spin's wake that can latch what no
+    /// access changed.
+    Spinning(RamSpin),
+    /// At a jump to itself with every interrupt masked. Only a reset takes it out, since no
+    /// source may route to the NMI line.
+    Halted,
+}
+
+impl Lane {
+    fn new(id: CoreId, held: bool) -> Lane {
+        Lane {
+            core: Core::new(id.reset()),
+            run: Run::Ready,
+            held,
+        }
+    }
+
+    /// Unparks a parked core at `at`.
+    fn rouse(&mut self, at: Cycle) {
+        match self.run {
+            Run::Parked { .. } => self.core.skip_to(at),
+            Run::Spinning(spin) => self.core.leave_spin(&spin, at),
+            Run::Ready | Run::Halted => return,
+        }
+        self.run = Run::Ready;
+    }
+
+    /// The start of its next step, or its wake while parked, while it may run.
+    fn key(&self) -> Option<Cycle> {
+        if self.held {
+            return None;
+        }
+        match self.run {
+            Run::Ready => Some(self.core.cycle()),
+            Run::Parked { wake } => Some(wake),
+            Run::Spinning(spin) => Some(spin.wake()),
+            Run::Halted => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Cores {
+    lanes: [Lane; 2],
+    /// The cycle through which every core has run everything.
+    reached: Cycle,
+}
+
+/// Why [`Cores::run_until`] returned before its limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Early {
+    /// A store changed something the run follows. The cores stand after that step.
+    Asked,
+    /// This core stopped before the instruction at its PC.
+    Stopped(CoreId, Stop),
+}
+
+impl Cores {
+    /// Both cores at power-on.
+    pub(crate) fn new(soc: &Soc) -> Cores {
+        Cores {
+            lanes: BOTH.map(|id| Lane::new(id, soc.held(id))),
+            reached: Cycle(0),
+        }
+    }
+
+    pub(crate) fn reached(&self) -> Cycle {
+        self.reached
+    }
+
+    pub(crate) fn pc(&self, id: CoreId) -> u32 {
+        self.lanes[id as usize].core.pc()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn core(&self, id: CoreId) -> &Xtensa {
+        &self.lanes[id as usize].core
+    }
+
+    /// Starts both cores over at `at`, as a reset of the whole chip does.
+    pub(crate) fn reset(&mut self, soc: &Soc, at: Cycle) {
+        for id in BOTH {
+            self.start_over(id, at);
+            self.lanes[id as usize].held = soc.held(id);
+        }
+        self.reached = at;
+    }
+
+    fn start_over(&mut self, id: CoreId, at: Cycle) {
+        let lane = &mut self.lanes[id as usize];
+        lane.core = Core::reset(id.reset(), at);
+        lane.run = Run::Ready;
+    }
+
+    fn reach(&mut self, until: Cycle) {
+        let keys = self.lanes.each_ref().map(Lane::key);
+        self.reached = keys.into_iter().flatten().min().unwrap_or(until);
+    }
+
+    /// Runs the cores in order until every key reaches `until`, or a core stops early.
+    pub(crate) fn run_until(&mut self, soc: &mut Soc, until: Cycle) -> Option<Early> {
+        loop {
+            let keys = self.lanes.each_ref().map(Lane::key);
+            let pick = match keys {
+                [Some(pro), Some(app)] if app < pro => CoreId::App,
+                [None, Some(_)] => CoreId::App,
+                [Some(_), _] => CoreId::Pro,
+                [None, None] => {
+                    self.reached = until;
+                    return None;
+                }
+            };
+            let key = keys[pick as usize].expect("a key");
+            if key >= until {
+                for lane in &mut self.lanes {
+                    lane.rouse(until);
+                }
+                self.reach(until);
+                return None;
+            }
+            let other = other_core(pick);
+            let limit = keys[other as usize].map_or(until, |key| {
+                until.min(Cycle(key.0 + u64::from(pick == CoreId::Pro)))
+            });
+            let waiting = &self.lanes[other as usize];
+            let step = Step {
+                core: pick,
+                start: key,
+                other_sleeps: !waiting.held
+                    && matches!(waiting.run, Run::Parked { .. } | Run::Spinning(_)),
+                watched: match waiting.run {
+                    Run::Spinning(spin) => Some(spin.word() & !3),
+                    _ => None,
+                },
+            };
+            let lane = &mut self.lanes[pick as usize];
+            lane.rouse(key);
+            let mut bus = CoreBus::new(soc, step);
+            let stop = lane.core.run_until(&mut bus, limit);
+            let start = bus.start();
+            let steered = std::mem::take(&mut soc.steer);
+            if steered {
+                self.apply(soc, pick, start);
+            }
+            let asked = std::mem::take(&mut soc.asks);
+            match stop {
+                Stop::Bus | Stop::Unimplemented(_) | Stop::Watchpoint { .. } => {
+                    self.lanes[other as usize].rouse(Cycle(start.0 + bias(other)));
+                    self.reach(until);
+                    return Some(Early::Stopped(pick, stop));
+                }
+                _ if asked => {
+                    self.lanes[other as usize].rouse(Cycle(start.0 + bias(other)));
+                    self.reach(until);
+                    return Some(Early::Asked);
+                }
+                Stop::Spin => self.lanes[pick as usize].run = Run::Halted,
+                Stop::Limit => {
+                    let lane = &mut self.lanes[pick as usize];
+                    if let Some(wake) = lane.core.wake() {
+                        lane.run = Run::Parked { wake };
+                    } else if let Some(spin) = lane.core.ram_spin() {
+                        lane.run = Run::Spinning(spin);
+                    }
+                }
+                Stop::Yield | Stop::Wait => {}
+            }
+        }
+    }
+
+    /// Applies what the step by `storer` that started at `start` did to the cores: a reset, a
+    /// change of a hold, and a wake of the other core.
+    fn apply(&mut self, soc: &mut Soc, storer: CoreId, start: Cycle) {
+        for id in BOTH {
+            let reset = std::mem::take(&mut soc.core_resets[id as usize]);
+            let at = if id == storer {
+                self.lanes[id as usize].core.cycle()
+            } else {
+                Cycle(start.0 + bias(id))
+            };
+            let held = soc.held(id);
+            let lane = &mut self.lanes[id as usize];
+            if held != lane.held {
+                lane.rouse(at);
+                lane.core.skip_to(at);
+                lane.held = held;
+            }
+            if id != storer {
+                lane.rouse(at);
+            }
+            if reset {
+                self.start_over(id, at);
+            }
+        }
+    }
+}
+
+/// How far past the start of the other core's step `id` would stand had it polled after that
+/// step. The PRO CPU runs first on a tie, so it stands a cycle on.
+fn bias(id: CoreId) -> u64 {
+    u64::from(id == CoreId::Pro)
+}
+
+pub(crate) fn other_core(id: CoreId) -> CoreId {
+    match id {
+        CoreId::Pro => CoreId::App,
+        CoreId::App => CoreId::Pro,
+    }
+}
