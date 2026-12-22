@@ -350,6 +350,43 @@ fn a_restart_from_the_app_cpu_is_no_crash() {
     assert_eq!(drives[1], PadDrive::High, "the second boot ran");
 }
 
+/// The chip booted with an APP CPU that makes `writes`, then restarts the chip, and the fault
+/// that ends its run.
+fn fault_after(writes: &[(u32, u32)]) -> Option<Fault> {
+    let literals: Vec<u32> = writes.iter().flat_map(|&(at, word)| [at, word]).collect();
+    let mut app_code = Program::at(APP_CODE, &literals);
+    for k in 0..writes.len() {
+        app_code.l32r(2, 2 * k).l32r(3, 2 * k + 1).s32i(3, 2, 0);
+    }
+    app_code.j(VECTORS);
+    let pro = starts(app_code.entry());
+    let mut chip = booted(&[&pro, &app_code, &panics(VECTORS, 0)]);
+    std::iter::from_fn(|| chip.run_until(c(100_000))).find_map(|halt| match halt {
+        Halt::Fault(_, fault) => Some(fault),
+        _ => None,
+    })
+}
+
+/// ESP-IDF sets the CPU to the crystal on its way to a restart, which halves the APB clock an LEDC
+/// timer counts, and resets MCPWM while its timers count. Each store ends a run that does not
+/// restart. Behind the stall of the PRO CPU they run on into the next boot.
+#[test]
+fn a_restart_under_running_pwm_runs_on() {
+    let stall = [(RTC_CNTL, u32::from(PRO_C0)), (RTC_CNTL + 0xbc, PRO_C1)];
+    let crystal = (SYSTEM + 0x60, 0);
+    let reset = (SYSTEM + 0x20, 1 << 17);
+    for (on, store, block, setting) in [
+        (ledc_on(1), crystal, "LEDC", "clock_change_while_running"),
+        (mcpwm::servo_on(), reset, "MCPWM0", "reset_while_running"),
+    ] {
+        let why = Refused::Register(block, setting);
+        let alone = [on.as_slice(), &[store]].concat();
+        assert!(matches!(fault_after(&alone), Some(Fault::Refused(end, _)) if end == why));
+        let restart = [on.as_slice(), &stall, &[store]].concat();
+        assert_eq!(fault_after(&restart), None, "{block}");
+    }
+}
+
 /// An APP CPU that resets the PRO CPU and runs on would run beside a boot ROM the model does not
 /// run, so the run ends 1,000 cycles later.
 #[test]

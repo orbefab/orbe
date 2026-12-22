@@ -1355,14 +1355,10 @@ impl Soc {
         }
     }
 
-    /// Whether `core` runs with the other CPU stalled through RTC_CNTL, on a chip that boots again
-    /// after the program resets it. ESP-IDF stalls the other CPU so on its way to a restart.
-    fn goes_down(&self, core: CoreId) -> bool {
-        let other = match core {
-            CoreId::Pro => CoreId::App,
-            CoreId::App => CoreId::Pro,
-        };
-        self.boots_again && self.stalled(other)
+    /// Whether a CPU is stalled through RTC_CNTL on a chip that boots again after its program
+    /// resets it. ESP-IDF stalls the CPU it does not run on so, on its way to a restart.
+    fn restarting(&self) -> bool {
+        self.boots_again && (self.stalled(CoreId::Pro) || self.stalled(CoreId::App))
     }
 
     /// Why the program resets the chip, as `RTC_CNTL_STORE6_REG` holds it, which is `None` from
@@ -1646,6 +1642,7 @@ impl Soc {
         self.systimer.set_reset(now, false);
         self.watchdogs.apply_gates(now, [true; 2], [true; 2]);
         self.watchdogs.apply_gates(now, [true; 2], [false; 2]);
+        self.rmt.feed(now, false);
         self.uart.restart(0);
         self.gpio.set_signal(uart::SIGNAL[0], true);
         if let Some(psram) = &mut self.psram {
@@ -2162,6 +2159,8 @@ impl Soc {
                 let sha_dma = self.sha.dma_busy(now);
                 let rsa_busy = self.rsa.busy(now);
                 let usb_busy = self.usb.tx_busy();
+                // ESP-IDF resets both units on its way to a restart, and what they drive ends.
+                let restarting = self.restarting();
                 let refused = [
                     (
                         sending0 && held.contains(&Block::Spi2),
@@ -2243,7 +2242,8 @@ impl Soc {
                     (
                         held.contains(&Block::Mcpwm0)
                             && !self.gates.held(Block::Mcpwm0)
-                            && self.mcpwm_runs(0),
+                            && self.mcpwm_runs(0)
+                            && !restarting,
                         "MCPWM0",
                         "reset_while_running",
                     ),
@@ -2255,7 +2255,8 @@ impl Soc {
                     (
                         held.contains(&Block::Mcpwm1)
                             && !self.gates.held(Block::Mcpwm1)
-                            && self.mcpwm_runs(1),
+                            && self.mcpwm_runs(1)
+                            && !restarting,
                         "MCPWM1",
                         "reset_while_running",
                     ),
@@ -2793,9 +2794,11 @@ impl Soc {
     /// A clock store whose new APB rate differs while channel 0 sends, while an LEDC timer
     /// counts that clock, or while an MCPWM timer counts `CRYPTO_PWM_CLK`, which changes with
     /// it. The store writes nothing. A source the model does not run still writes, and
-    /// `switch_clock` ends that run.
+    /// `switch_clock` ends that run. ESP-IDF goes to the crystal just before it resets the CPUs,
+    /// and the boot after that, which takes no time here, sets the clock back. So what runs through
+    /// a restart keeps its rate, and that store is not refused.
     fn refuse_clock_change(&mut self, word: u32, value: u32, now: Tick) -> Result<(), Exit> {
-        if word != SYSTEM + SYSCLK_CONF && word != SYSTEM + CPU_PER_CONF {
+        if word != SYSTEM + SYSCLK_CONF && word != SYSTEM + CPU_PER_CONF || self.restarting() {
             return Ok(());
         }
         let sysclk = if word == SYSTEM + SYSCLK_CONF {
@@ -3296,7 +3299,7 @@ impl Soc {
             }
             Some(Effect::Gates)
                 if self.gates.reports(word - SYSTEM, value)
-                    && !(gates::RESETS.contains(&(word - SYSTEM)) && self.goes_down(step.core)) =>
+                    && !(gates::RESETS.contains(&(word - SYSTEM)) && self.restarting()) =>
             {
                 self.report(now, word, value)?
             }
@@ -3345,7 +3348,7 @@ impl Soc {
                 self.switch_clock(at, now);
             }
             if let Some(before) = app {
-                self.steer_cores(step, before, resets, control_store);
+                self.steer_cores(now, step, before, resets, control_store);
             }
             if self.ending.is_some() {
                 return Err(Exit::Stop);
@@ -3476,6 +3479,7 @@ impl Soc {
     /// cycle and does not end it.
     fn steer_cores(
         &mut self,
+        now: Tick,
         step: &Step,
         (hold, stalled): (Hold, bool),
         resets: u32,
@@ -3488,6 +3492,8 @@ impl Soc {
             self.stalled(CoreId::Pro),
             resets & app::PROCPU_RST != 0,
         );
+        let restarting = self.restarting();
+        self.rmt.feed(now, !restarting);
         let later = control_store
             && step.app_released.is_some()
             && !after.resetting()

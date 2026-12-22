@@ -204,6 +204,7 @@ impl Subject {
             | "chip.watchdog"
             | "chip.restart"
             | "chip.stack_overflow"
+            | "chip.crashed"
             | "chip.fault_restart"
             | "chip.power_on_restart"
             | "rating.temperature"
@@ -1630,7 +1631,7 @@ pub enum Diagnostic {
     /// the current interrupt level, `PS.INTLEVEL` or `EXCMLEVEL` while `PS.EXCM` is set, the
     /// interrupt matrix mapped no source to that core's CPU interrupt 14, the non-maskable one, and
     /// no watchdog ran. ESP-IDF's panic handler ends in such a loop when the app is built to print
-    /// and halt, so a panic there ends the run with this error. A bare-metal program that ends in
+    /// and halt, so a panic there is `chip.crashed` and then ends the run with this error. A bare-metal program that ends in
     /// such a loop does too.
     ChipHalted {
         part: Ref,
@@ -1762,13 +1763,13 @@ pub enum Diagnostic {
     ///   not a chip figure. ESP-IDF's `cpu_utility_ll_enable_clock_and_reset_app_cpu` sets
     ///   `CLKGATE_EN`, clears `RUNSTALL`, then sets and clears `RESETING`, and the APP CPU starts
     ///   at that clear, as [esp32s3.md](esp32s3.md#the-two-cores) says.
-    /// - `pro_cpu_stall`, with `peripheral` `RTC_CNTL`: the store left
-    ///   `RTC_CNTL_SW_STALL_PROCPU_C0` at 2 and `RTC_CNTL_SW_STALL_PROCPU_C1` at `0x21`, which
-    ///   would stall the PRO CPU. The model does not stall it.
-    /// - `watchpoint`, with `peripheral` `CPU`: a load or a store reached a byte of a window
-    ///   `DBREAKAn` and `DBREAKCn` name. `pc` is that instruction, and the access does not
-    ///   complete. `DBREAKCn` bits 0 to 5 select which low address bits are compared, a set bit
-    ///   compared and a clear bit ignored. Bit 30 arms a load and bit 31 a store.
+    /// - `pro_cpu_stall`, with `peripheral` `RTC_CNTL`: the PRO CPU's stall fields,
+    ///   `RTC_CNTL_SW_STALL_PROCPU_C0` at 2 and `RTC_CNTL_SW_STALL_PROCPU_C1` at `0x21`, hold it,
+    ///   the APP CPU cannot run either, and no watchdog runs, so nothing can let them go. `pc` is
+    ///   where the PRO CPU stands, which need not be a store.
+    /// - `pro_cpu_reset`, with `peripheral` `RTC_CNTL`: the APP CPU reset the PRO CPU and ran on
+    ///   for 1,000 cycles, beside a boot ROM the model does not run. `pc` is the instruction the
+    ///   APP CPU had reached. The 1,000 cycles are the model's bound.
     /// - `hpoint` and `duty_fraction`, with `peripheral` `LEDC`: the store sent a channel's update
     ///   with a nonzero `LEDC_HPOINT_LSCHn` or with a duty that has a fraction.
     /// - `clock`, `tick_sel`, `clock_divider`, `duty_resolution`, `fractional_divider`,
@@ -1933,9 +1934,8 @@ pub enum Diagnostic {
     ///   `ENCAL_GND` was set. A bit of the analog test mux, bits 0 to 4 of the SAR block's register
     ///   7, was set.
     ///
-    /// The access writes nothing, apart from an `app_cpu_without_reset` or `pro_cpu_stall` store,
-    /// whose word keeps the value it stored. An `app_cpu_without_reset` at the 1,000-cycle bound is
-    /// not a store. The run keeps every row before it, as [esp32s3.md](esp32s3.md#what-it-models)
+    /// The access writes nothing, apart from an `app_cpu_without_reset` store, whose word keeps the
+    /// value it stored. An `app_cpu_without_reset` at the 1,000-cycle bound is not a store. The run keeps every row before it, as [esp32s3.md](esp32s3.md#what-it-models)
     /// says.
     ///
     /// An `atmega328p` ends the run on these, each a firmware store unless it says otherwise. `pc`
@@ -2072,16 +2072,18 @@ pub enum Diagnostic {
         app: bool,
         symbol: Option<String>,
     },
-    /// A chip's firmware reset the chip from the store at `pc`. The model does not run the boot
-    /// ROM, so the chip stays in reset to the end of the run.
+    /// A chip's firmware reset the chip from the store at `pc`, in a way the model does not run on
+    /// from. The chip stays in reset to the end of the run.
     ///
     /// Refs are the chip. `t_ps` is the time of the store.
     ///
     /// `data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. The store set
-    /// `RTC_CNTL_SW_PROCPU_RST` or `RTC_CNTL_SW_SYS_RST` in `RTC_CNTL_OPTIONS0_REG` while
-    /// `RTC_CNTL_STORE6_REG` held 0 or the hint `ESP_RST_SW`, as `esp_restart` leaves it. From that
+    /// `RTC_CNTL_SW_SYS_RST` in `RTC_CNTL_OPTIONS0_REG`, or `RTC_CNTL_SW_PROCPU_RST` there on a
+    /// chip not booted from flash, while `RTC_CNTL_STORE6_REG` held 0 or the hint `ESP_RST_SW`, as `esp_restart` leaves it. From that
     /// cycle the core runs no further and each pad drives as at power-on, while the rest of the
-    /// circuit runs on to `stop_ps`. Any other reset is `chip.fault_restart`.
+    /// circuit runs on to `stop_ps`. Any other such reset is `chip.fault_restart`. The restart
+    /// ESP-IDF makes, `ESP.restart()` or a panic's, boots a chip booted from flash again and is
+    /// neither.
     ChipRestart {
         part: Ref,
         at: Time,
@@ -2160,7 +2162,8 @@ pub enum Diagnostic {
     /// Refs are the chip. `t_ps` is the time of the store. It ends the run.
     ///
     /// `pc` and `symbol` are as `chip.unsupported_instruction` writes them. The store set
-    /// `RTC_CNTL_SW_PROCPU_RST` or `RTC_CNTL_SW_SYS_RST`, and `RTC_CNTL_STORE6_REG` held what
+    /// `RTC_CNTL_SW_SYS_RST`, or `RTC_CNTL_SW_PROCPU_RST` on a chip not booted from flash, whose
+    /// restarts by ESP-IDF run on, and `RTC_CNTL_STORE6_REG` held what
     /// ESP-IDF records before such a reset, `hint | hint << 16 | 1 << 31`, as
     /// [esp32s3.md](esp32s3.md#what-it-models) says. `reason` is one of these.
     ///
