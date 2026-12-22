@@ -1360,12 +1360,12 @@ pub enum Diagnostic {
     /// with on `net`, through the resistors on the line, breaks that input's `limit`. An input
     /// that would not read the level as sent, past its VIH or VIL, does not take the record,
     /// as the part ignores data it cannot read. One past its rating still takes it while it is
-    /// powered. The run goes on. Once per net and level, at the first such record.
+    /// powered. The run goes on. Once per input and level, at the first such record.
     ///
     /// Refs are the sender's pin, the taker's pin, then `#net.<name>`, the taker's net. `t_ps` is
-    /// the end of the first record that breaks the limit. The run goes on. It warns once per net
-    /// and level: the first record whose high, or whose low, breaks a taker's limit on that net
-    /// warns, and later ones on that net and level do not.
+    /// the end of the first record that breaks the limit. The run goes on. It warns once per
+    /// input and level: the first record whose high, or whose low, breaks a taker's limit warns,
+    /// and later ones at that input and level do not. Two takers on one net each warn.
     ///
     /// A record that passes `chip.link_unsupported`, and every `Duty` record, is held to the levels
     /// it implies. The engine solves the record's line twice, once with the sender's pin driving
@@ -4326,7 +4326,7 @@ impl Diagnostic {
                     format!(" on {net}")
                 };
                 format!(
-                    "{pin} sent {record} from {peripheral} at {}, but {other}{on} sees its {level} at {volts} V, {breaks}, {then}; warned once per net and level",
+                    "{pin} sent {record} from {peripheral} at {}, but {other}{on} sees its {level} at {volts} V, {breaks}, {then}; warned once per input and level",
                     time(at.as_ps())
                 )
             }

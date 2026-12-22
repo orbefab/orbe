@@ -95,6 +95,77 @@ expect warning chip.link_levels @lcd.CS\nexpect warning rating.voltage @lcd\n";
     }
 }
 
+/// Two panels share the Nano's `D11` and `D13`, straight, so the 5 V highs pass the input rating
+/// of both on each line. Whichever panel accepts its warnings, they cover that panel, and the
+/// other's stay problems.
+#[test]
+fn two_panels_on_one_5v_bus_each_warn_and_take_their_own_accept() {
+    let entry = |pin: &str| {
+        format!(r#"{{ "warning": "chip.link_levels", "pin": "{pin}", "why": "5 V host" }}"#)
+    };
+    let accept = format!(r#", "accept": [{}, {}]"#, entry("DIN"), entry("CLK"));
+    for (accepted, open) in [("lcd1", "lcd2"), ("lcd2", "lcd1")] {
+        let mut parts = String::new();
+        let mut wires = String::new();
+        for lcd in ["lcd1", "lcd2"] {
+            let accept = if lcd == accepted { accept.as_str() } else { "" };
+            parts += &format!(
+                r#""{lcd}": {{ "type": "lcd-st7789-240x240"{accept} }},
+    "#
+            );
+            wires += &format!(
+                r#"["reg.VOUT", "{lcd}.VCC"], ["nano.GND", "{lcd}.GND"], ["nano.GND", "{lcd}.CS"],
+    ["reg.VOUT", "{lcd}.RST"], ["nano.GND", "{lcd}.BL"], ["dc_top.b", "{lcd}.DC"],
+    ["nano.D11", "{lcd}.DIN"], ["nano.D13", "{lcd}.CLK"],
+    "#
+            );
+        }
+        let scene = format!(
+            r#"{{
+  "format": 4,
+  "parts": {{
+    "nano": {{ "type": "nano-board", "firmware": "build/hello.ino.hex" }},
+    "usb": {{ "type": "usb-cable-mini-b" }},
+    "reg": {{ "type": "xc6206-sot23" }},
+    "dc_top": {{ "type": "resistor-axial", "resistance": "1k" }},
+    "dc_bottom": {{ "type": "resistor-axial", "resistance": "2k" }},
+    {parts}
+  }},
+  "layout": {{ "nano": {{ "at": [0, 0, 0] }}, "usb": {{ "mate": "nano.usb" }} }},
+  "nets": {{ "GND": "nano.GND" }},
+  "wires": [
+    ["nano.5V", "reg.VIN"], ["nano.GND", "reg.VSS"],
+    ["nano.D7", "dc_top.a"], ["dc_top.b", "dc_bottom.a"], ["dc_bottom.b", "nano.GND"],
+    {wires}
+  ],
+}}
+"#
+        );
+        let dir = project(&scene);
+        let test = "open\nstep 480ms\nexpect @reg.VOUT > 3.2V\n";
+        fs::write(dir.path().join("tests/hello.test"), test).unwrap();
+
+        let run = orbe(dir.path(), &["test", "-v"]);
+        assert_ne!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        let problems: Vec<&str> = (run.stdout.lines())
+            .filter(|line| line.starts_with("  problem "))
+            .collect();
+        assert_eq!(problems.len(), 2, "{}", run.stdout);
+        for pin in ["DIN", "CLK"] {
+            let sees = format!("but {open}.{pin} ");
+            assert!(
+                problems.iter().any(|line| line.contains(&sees)),
+                "{sees}\n{}",
+                run.stdout
+            );
+            let covers = format!(
+                "  accepted     chip.link_levels on {accepted}.{pin} in the scene. 5 V host\n"
+            );
+            assert!(run.stdout.contains(&covers), "{covers}\n{}", run.stdout);
+        }
+    }
+}
+
 /// The panel on a 3.3 V regulator from the Nano's `5V`, wired as its sheet asks of a 5 V host.
 /// The Nano's own `3V3` cannot feed the module's panel and backlight. 1 kohm and 2 kohm
 /// dividers bring `DIN`, `CLK` and `DC` to 3.2 V, `CS` is tied to ground and `RST` and `BL` to

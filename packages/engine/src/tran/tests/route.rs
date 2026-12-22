@@ -2,7 +2,7 @@
 //! first record whose line, its net and the nets it reaches through resistors, holds anything
 //! other than the sender's pin, a part that takes that record kind on that pin, or a resistor.
 //! A taker that would not read a record's high or low, through the line's resistors, as that
-//! level warns `chip.link_levels` once per net and level, does not take the record, and the
+//! level warns `chip.link_levels` once per input and level, does not take the record, and the
 //! run goes on, as a full-physics run of the same line does. A line that passes both reads as
 //! a source stepping the same train through the same resistors does.
 
@@ -12,7 +12,7 @@ use orbe_model::Time;
 
 use crate::blob::Blobs;
 use crate::diagnostic::{Diagnostic, LinkKind, LinkLevel, LinkLevels, LinkLimit};
-use crate::name::Name;
+use crate::name::{Name, Ref};
 use crate::netlist::Netlist;
 use crate::session::{BUDGET, Session, Status};
 
@@ -288,6 +288,67 @@ fn a_taker_behind_a_pull_down_ignores_what_a_taker_on_the_pin_latches() {
     assert_eq!(
         (levels.level, levels.limit),
         (LinkLevel::High, LinkLimit::Vih)
+    );
+}
+
+/// 5 V through the 25 ohm stage into 37.5 ohm to ground: 3.0 V, under the pixels' 3.5 V. Both
+/// inputs on the one net warn, each at the first of the two frames alone.
+#[test]
+fn two_takers_on_one_net_each_warn_once() {
+    let train = colour_train([0x12, 0x34, 0x56]);
+    let netlist = circuit(
+        LATCH_STOP,
+        &["din"],
+        &[
+            colour_replays("din", &train, &[5 * US, 200 * US]),
+            resistor("rpd", "din", "gnd", 37.5),
+            ws2812("px1", "din", None),
+            ws2812("px2", "din", None),
+        ],
+    );
+    let (_, diagnostics) = latched_by(&netlist, "px1");
+    let end = Time::from_ps(5 * US + train.iter().map(|&(_, ps)| ps).sum::<u64>());
+    let found: Vec<(String, Time)> = link_levels(&diagnostics)
+        .iter()
+        .map(|levels| (levels.other.to_string(), levels.at))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("#px1.pin.DIN".to_string(), end),
+            ("#px2.pin.DIN".to_string(), end)
+        ]
+    );
+}
+
+/// On the same 3.0 V high, `px1` is a typical part that switches at 2.5 V, so it takes the
+/// frame with a `chip.input_level` note. `px2`, on the same net, reads a high only over 3.5 V,
+/// and its `chip.link_levels` problem still shows.
+#[test]
+fn a_margin_note_on_one_taker_leaves_another_takers_problem_on_the_same_net() {
+    let typical = r#""unit": "1", "typical": { "value": 0.5, "unit": "1" } }"#;
+    let netlist = circuit(
+        LATCH_STOP,
+        &["din"],
+        &[
+            colour_replay("din", &colour_train([0x12, 0x34, 0x56])),
+            resistor("rpd", "din", "gnd", 37.5),
+            ws2812("px1", "din", None).replace(r#""unit": "1" }"#, typical),
+            ws2812("px2", "din", None),
+        ],
+    );
+    let ((pixels, _), diagnostics) = latched_by(&netlist, "px1");
+    assert_eq!(pixels, vec![[0x12, 0x34, 0x56]]);
+    let found: Vec<(&str, Vec<String>)> = diagnostics
+        .iter()
+        .map(|d| (d.code(), d.subjects().iter().map(Ref::to_string).collect()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("chip.input_level", vec!["#px1.pin.DIN".to_string()]),
+            ("chip.link_levels", vec!["#px2.pin.DIN".to_string()]),
+        ]
     );
 }
 
