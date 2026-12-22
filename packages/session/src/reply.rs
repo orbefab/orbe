@@ -507,6 +507,18 @@ impl Diagnostic {
         )
     }
 
+    /// This warning among `later` ones of its scene. Its rule can have changed by then, as when
+    /// a MOSFET that nothing drives starts to carry a real load.
+    pub(crate) fn latest<'a>(&self, later: &'a [Diagnostic]) -> Option<&'a Diagnostic> {
+        let (code, _, source, notice, sustained) = self.key();
+        (later.iter().find(|d| d.key() == self.key())).or_else(|| {
+            later.iter().find(|d| {
+                let (c, _, s, n, u) = d.key();
+                (c, s, n, u) == (code, source, notice, sustained)
+            })
+        })
+    }
+
     /// The rule its `data` names, or the feature of a `chip.unmodeled_feature`, or nothing.
     pub fn about(&self) -> &str {
         let data = &self.json["data"];
