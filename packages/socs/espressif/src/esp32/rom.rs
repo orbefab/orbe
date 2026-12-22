@@ -5,6 +5,12 @@
 //! source and a flag. The loader puts the bytes back at their sources through that same table,
 //! whose own bounds are two words of the reset vector's literals. The Bluetooth controller
 //! copies its own `.data` later, from the address in `_data_start_btdm_rom`.
+//!
+//! Each CPU has a ROM of its own, and the ELF is the PRO CPU's. The two differ in where they keep
+//! what is private to a CPU. The ELF places the APP CPU's sections, from `_data_start_gpio_app` to
+//! `__stack_app`, [`APP_SHIFT`] above the PRO CPU's. `esp32.rom.ld` names one variable twice at
+//! that distance, `g_ticks_per_us_pro` and `g_ticks_per_us_app`. So the APP CPU reads each of the
+//! ROM's addresses in the PRO CPU's part that much higher.
 
 use orbe_xtensa::Width;
 
@@ -13,6 +19,7 @@ use object::elf::{FileHeader32, SHT_PROGBITS};
 use object::read::elf::{FileHeader, SectionHeader};
 
 use super::memory::{DRAM, DROM, ROM};
+use crate::s3::CoreId;
 use crate::s3::fixed::Fixed;
 
 /// The words of the reset vector that hold where the table of `.data` starts and ends.
@@ -20,6 +27,11 @@ const TABLE: [u32; 2] = [0x4000_0424, 0x4000_0428];
 /// `_data_start_btdm_rom`, and the RAM range its bytes go to. Both ROMs have it here.
 const BTDM_SOURCE: u32 = 0x4000_d4f4;
 const BTDM_DATA: std::ops::Range<u32> = 0x3ffa_e6e0..0x3ffa_ff10;
+
+/// The PRO CPU's private part of SRAM, from `_data_start_gpio_pro` to `__stack`, which is one past
+/// its end.
+const PRO_PRIVATE: std::ops::RangeInclusive<u32> = 0x3ffe_0010..=0x3ffe_3f20;
+const APP_SHIFT: u32 = 0x3f10;
 
 /// The code part, then the data part.
 #[derive(Clone, Debug)]
@@ -46,7 +58,7 @@ fn word(bytes: &[u8], at: usize) -> u32 {
 
 impl Rom {
     /// Reads the ROM ELF, or names what it lacks.
-    pub(crate) fn load(elf: &[u8]) -> Result<Rom, String> {
+    pub(crate) fn from_elf(elf: &[u8]) -> Result<Rom, String> {
         let bad = |_| "the ROM is not a complete 32-bit little-endian ELF".to_string();
         let header = FileHeader32::<Le>::parse(elf).map_err(bad)?;
         header.endian().map_err(bad)?;
@@ -104,6 +116,13 @@ impl Rom {
         Rom(rom.into())
     }
 
+    /// What `core` loads at `addr`.
+    pub(crate) fn load(&self, core: CoreId, addr: u32, width: Width) -> Option<u32> {
+        let value = self.read(addr, width)?;
+        let private = core == CoreId::App && width == Width::Word && PRO_PRIVATE.contains(&value);
+        Some(value + if private { APP_SHIFT } else { 0 })
+    }
+
     pub(crate) fn read(&self, addr: u32, width: Width) -> Option<u32> {
         let len = width.bytes() as usize;
         let at = offset(addr, len)?;
@@ -122,8 +141,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_app_cpu_reads_its_own_private_addresses() {
+        let mut code = 0x3ffe_01e0u32.to_le_bytes().to_vec();
+        code.extend(0x3ffa_e020u32.to_le_bytes());
+        let rom = Rom::with_reset_code(&code);
+        let load = |core, addr| rom.load(core, addr, Width::Word).unwrap();
+        assert_eq!(load(CoreId::Pro, 0x4000_0400), 0x3ffe_01e0);
+        assert_eq!(load(CoreId::App, 0x4000_0400), 0x3ffe_40f0);
+        assert_eq!(load(CoreId::App, 0x4000_0404), 0x3ffa_e020);
+    }
+
+    #[test]
     fn a_file_that_is_no_rom_is_named() {
-        let refusal = |file: &[u8]| Rom::load(file).unwrap_err();
+        let refusal = |file: &[u8]| Rom::from_elf(file).unwrap_err();
         let not_elf = "the ROM is not a complete 32-bit little-endian ELF";
         assert_eq!(refusal(b"MZ"), not_elf);
         let mut empty = vec![0u8; 52];

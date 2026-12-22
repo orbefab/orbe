@@ -11,8 +11,14 @@ use super::blocks::Refused;
 
 /// `RTC_CNTL_DIG_PWC_REG`, with `RTC_CNTL_DG_WRAP_PD_EN`, which a deep sleep sets, in bit 31.
 pub(crate) const DIG_PWC: u32 = 0x3ff4_8084;
+/// `DPORT_WIFI_CLK_EN_REG`, with the random number generator's clock in bit 15.
+pub(crate) const WIFI_CLK_EN: u32 = 0x3ff0_00cc;
 /// `SYSCON_SYSCLK_CONF_REG`, with the crystal's divider in bits 0 to 9.
 pub(crate) const SYSCLK_CONF: u32 = 0x3ff6_6000;
+
+/// `SYSCON_XTAL_TICK_CONF_REG` and `SYSCON_PLL_TICK_CONF_REG`, `REF_TICK`'s dividers less one.
+pub(crate) const XTAL_TICK_CONF: u32 = 0x3ff6_6004;
+pub(crate) const PLL_TICK_CONF: u32 = 0x3ff6_6008;
 
 /// The registers of the RTC domain, which only a reset of that domain clears.
 const RTC_DOMAIN: std::ops::Range<u32> = 0x3ff4_8000..0x3ff4_9000;
@@ -41,16 +47,19 @@ const fn but(address: u32, reset: u32, bits: u32, what: &'static str) -> Row {
 }
 
 const ROWS: &[Row] = &[
-    // DPORT: the memories' clock gates, the radio's resets, the CPUs' PC recorders and the
+    // DPORT: the memories' clock gates, the radio's clocks and resets, the CPUs' PC recorders and the
     // interrupts of a flash access with the cache off, which the model refuses itself.
     free(0x3ff0_0094, 0x3),
     free(0x3ff0_00a0, 0xffff_ffff),
     free(0x3ff0_00a4, 0x1),
     free(0x3ff0_00ac, 0x101),
+    free(WIFI_CLK_EN, 0xfffc_e030),
     free(0x3ff0_00d0, 0),
-    but(0x3ff0_0440, 0x100, 1, "the PRO CPU's PC recorder"),
-    but(0x3ff0_0468, 0x100, 1, "the APP CPU's PC recorder"),
+    free(0x3ff0_0440, 0x100),
+    free(0x3ff0_0468, 0x100),
     free(0x3ff0_05a0, 0),
+    // GPIO_SD: the sigma-delta outputs' clock, whose channels no row keeps.
+    free(0x3ff4_4f24, 0),
     // RTC_CNTL: wait times, words software keeps, regulators and power domains.
     free(0x3ff4_801c, 0x2814_0403),
     free(0x3ff4_8030, 0x0080_0000),
@@ -80,8 +89,10 @@ const ROWS: &[Row] = &[
     free(0x3ff4_f0a8, 0),
     free(0x3ff4_f0ac, 0x4),
     free(0x3ff4_f0b0, 0x0041_0186),
-    // SYSCON: the crystal's divider, and the ADC's digital controller.
+    // SYSCON: the crystal's divider, REF_TICK's, and the ADC's digital controller.
     free(SYSCLK_CONF, 0x2000),
+    free(XTAL_TICK_CONF, 39),
+    free(PLL_TICK_CONF, 79),
     but(
         0x3ff6_6010,
         0x007f_8240,

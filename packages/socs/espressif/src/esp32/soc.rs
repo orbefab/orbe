@@ -6,6 +6,8 @@
 //! raises (`esp_cpu_configure_region_protection`, IDF v5.5.5,
 //! `components/esp_hw_support/port/esp32/cpu_region_protect.c`).
 
+use std::collections::VecDeque;
+
 use orbe_xtensa::{Bus, Cause, Cycle, Exit, Unimplemented, Width};
 
 use super::analog::{self, Analog};
@@ -13,13 +15,16 @@ use super::blocks::{self, Refused};
 use super::dport::{self, Dport};
 use super::flash::{self, Flash};
 use super::kept::{self, Kept};
+use super::matrix::{Levels, Matrix};
 use super::memory::{self, Memory, Place};
+use super::pins::{self, Pins};
 use super::rom::Rom;
 use super::rtc::{self, ResetCause, Rtc};
 use super::sha::{self, Sha};
 use super::timers::{self, Group};
-use crate::s3::clock::{CpuClock, Source};
-use crate::s3::{CoreId, FlashRefusal, Tick};
+use super::uart::{self, Clocks, Uart};
+use crate::s3::clock::{CpuClock, Source, XTAL};
+use crate::s3::{CoreId, FlashRefusal, PadDrive, Tick};
 
 /// Why a run ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +81,14 @@ impl std::fmt::Display for Why {
     }
 }
 
+/// What a pad with a net does to it from a tick on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PadChange {
+    pub at: Tick,
+    pub pad: u8,
+    pub drive: PadDrive,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Soc {
     pub(crate) memory: Memory,
@@ -87,6 +100,16 @@ pub(crate) struct Soc {
     kept: Kept,
     analog: Analog,
     timers: [Group; 2],
+    pins: Pins,
+    matrix: Matrix,
+    pub(crate) uarts: [Uart; 3],
+    /// The tick of the UARTs' next step.
+    uart_next: Tick,
+    /// The pads with a net, and what the run was last told each drives.
+    pads: u64,
+    shown: [PadDrive; 40],
+    /// The changes of those pads' drives the run has not told yet.
+    pub(crate) changes: VecDeque<PadChange>,
     /// The cycle of the clock's last change.
     clock_since: Cycle,
     /// The latest tick a peripheral saw. A later access is never earlier.
@@ -117,8 +140,9 @@ pub(crate) struct Step {
 }
 
 impl Soc {
-    /// The chip's parts at power-on.
-    pub(crate) fn new(rom: Rom, flash: Flash) -> Soc {
+    /// The chip's parts at power-on, with a net on each pad of `nets`.
+    pub(crate) fn new(rom: Rom, flash: Flash, nets: &[u8]) -> Soc {
+        let pins = Pins::new();
         Soc {
             memory: Memory::new(rom),
             clock: CpuClock::new(RESET_CLOCK),
@@ -129,6 +153,13 @@ impl Soc {
             kept: Kept::new(),
             analog: Analog::default(),
             timers: [0, 1].map(|index| Group::new(index, Tick(0), RESET_CLOCK.apb())),
+            shown: *pins.drives(),
+            pins,
+            matrix: Matrix::default(),
+            uarts: [0, 1, 2].map(|index| Uart::new(index, RESET_CLOCKS)),
+            uart_next: Tick(u64::MAX),
+            pads: nets.iter().fold(0, |pads, pad| pads | 1 << pad),
+            changes: VecDeque::new(),
             clock_since: Cycle(0),
             latest: Tick(0),
             steer: false,
@@ -151,6 +182,13 @@ impl Soc {
         self.analog = Analog::default();
         self.timers = [0, 1].map(|index| Group::new(index, now, RESET_CLOCK.apb()));
         let rtc = cause == ResetCause::RtcWatchdogRtc;
+        self.pins.reset(rtc);
+        self.matrix = Matrix::default();
+        self.uarts.iter_mut().for_each(|uart| {
+            uart.reclock(now, RESET_CLOCKS);
+            uart.reset();
+        });
+        self.route(now);
         self.kept.reset(rtc);
         self.rtc.reset_core();
         if rtc {
@@ -184,11 +222,36 @@ impl Soc {
         }
     }
 
+    /// The UARTs' two source clocks, with `REF_TICK` as `SYSCON_XTAL_TICK_CONF_REG` or
+    /// `SYSCON_PLL_TICK_CONF_REG` divides the APB clock into it.
+    fn uart_clocks(&self) -> Clocks {
+        let apb = self.clock.source.apb();
+        let divider = match self.clock.source {
+            Source::Xtal(_) => self.kept.read(kept::XTAL_TICK_CONF),
+            Source::Pll(_) => self.kept.read(kept::PLL_TICK_CONF),
+        };
+        let divider = u64::from(divider.expect("a kept register") & 0xff) + 1;
+        Clocks {
+            apb,
+            ref_tick: apb * divider,
+        }
+    }
+
     /// Follows a store that may have changed the CPU clock, from the store's cycle on.
     fn reclock(&mut self, cycle: Cycle, now: Tick) -> Result<(), Why> {
         let source = self.source()?;
+        self.switch(source, cycle, now);
+        let clocks = self.uart_clocks();
+        for uart in &mut self.uarts {
+            uart.reclock(now, clocks);
+        }
+        self.route(now);
+        Ok(())
+    }
+
+    fn switch(&mut self, source: Source, cycle: Cycle, now: Tick) {
         if source == self.clock.source {
-            return Ok(());
+            return;
         }
         let since = cycle.max(self.clock_since);
         if source.apb() != self.clock.source.apb() {
@@ -200,7 +263,65 @@ impl Soc {
         self.clock_since = since;
         self.steer = true;
         self.asks = true;
-        Ok(())
+    }
+
+    /// Carries the levels of the UARTs and the pads to each other at `now`, and notes each new
+    /// drive of a pad with a net.
+    fn route(&mut self, now: Tick) {
+        for (index, uart) in self.uarts.iter().enumerate() {
+            self.pins.set_txd(index, uart.txd());
+        }
+        for (index, uart) in self.uarts.iter_mut().enumerate() {
+            uart.note(now, self.pins.rxd(index));
+        }
+        let next = self.uarts.iter().filter_map(Uart::next_event).min();
+        self.uart_next = next.unwrap_or(Tick(u64::MAX));
+        let mut pads = self.pads;
+        while pads != 0 {
+            let pad = pads.trailing_zeros() as u8;
+            pads &= pads - 1;
+            let drive = self.pins.drive(pad);
+            if std::mem::replace(&mut self.shown[usize::from(pad)], drive) != drive {
+                let at = now;
+                self.changes.push_back(PadChange { at, pad, drive });
+                self.asks = true;
+            }
+        }
+    }
+
+    /// Runs the UARTs' own steps through `now`.
+    fn run_uarts(&mut self, now: Tick) {
+        while self.uart_next <= now {
+            let at = self.uart_next;
+            for uart in &mut self.uarts {
+                if uart.next_event().is_some_and(|next| next <= at) {
+                    uart.step(at);
+                }
+            }
+            self.route(at);
+        }
+    }
+
+    /// The next tick at which a UART may change a pad with a net.
+    pub(crate) fn next_change(&self) -> Option<Tick> {
+        if self.pads == 0 {
+            return None;
+        }
+        let uarts = self.uarts.iter().enumerate();
+        let sending = uarts.filter(|&(index, _)| self.pins.sends_to(index, self.pads));
+        sending.filter_map(|(_, uart)| uart.next_edge()).min()
+    }
+
+    /// Sets the level of `pad`'s net from `at` on, or from the last tick a part of the chip saw.
+    pub(crate) fn input(&mut self, at: Tick, pad: u8, level: bool) {
+        self.latest = self.latest.max(at);
+        self.run_uarts(self.latest);
+        self.pins.set_net(pad, level);
+        self.route(self.latest);
+    }
+
+    pub(crate) fn drive(&self, pad: u8) -> PadDrive {
+        self.pins.drive(pad)
     }
 
     /// The first tick at which a watchdog resets the chip, if nothing feeds it.
@@ -232,18 +353,29 @@ impl Soc {
     }
 
     /// Brings what counts by itself to core cycle `cycle`.
-    fn settle(&mut self, cycle: Cycle) {
+    pub(crate) fn settle(&mut self, cycle: Cycle) {
         let now = self.tick(cycle);
         for group in &mut self.timers {
             group.settle(now);
         }
         self.rtc.settle(now);
+        self.run_uarts(now);
+    }
+
+    fn levels(&self) -> Levels {
+        Levels {
+            timers: self.timers.each_ref().map(Group::lines),
+            gpio: self.pins.lines(),
+            uarts: self.uarts.each_ref().map(Uart::interrupts),
+            rtc: self.rtc.line(),
+        }
     }
 
     /// The first core cycle at which an interrupt line may move by itself.
     fn next_event(&self) -> Option<Cycle> {
         let timers = self.timers.iter().filter_map(Group::next_event);
-        let first = timers.chain(self.rtc.next_event()).min()?;
+        let uarts = (self.uart_next < Tick(u64::MAX)).then_some(self.uart_next);
+        let first = timers.chain(self.rtc.next_event()).chain(uarts).min()?;
         Some(self.clock.cycle_after(first))
     }
 
@@ -293,7 +425,7 @@ impl Soc {
             return Ok(word);
         }
         if memory::ROM.contains(&addr) {
-            return Ok(self.memory.rom(addr, Width::Word).expect("a ROM word"));
+            return Ok(self.memory.rom_code(addr).expect("a ROM word"));
         }
         if flash::CODE.contains(&addr) {
             return self.flash_word(core, cycle, addr);
@@ -305,7 +437,7 @@ impl Soc {
         if let Some(place) = self.place(core, addr)? {
             return Ok(self.memory.read(place, width));
         }
-        if let Some(value) = self.memory.rom(addr, width) {
+        if let Some(value) = self.memory.rom(core, addr, width) {
             return Ok(value);
         }
         if flash::DATA.contains(&addr) || flash::CODE.contains(&addr) {
@@ -362,9 +494,23 @@ impl Soc {
     /// The register at `addr`, a multiple of 4.
     fn read_register(&mut self, now: Tick, addr: u32) -> Result<u32, Refused> {
         let offset = addr & 0xfff;
+        self.run_uarts(now);
         match addr & !0xfff {
             _ if flash::TABLES.contains(&addr) => Some(self.flash.read_map(addr)),
-            dport::BASE => self.dport.read(offset),
+            dport::BASE => (self.dport.read(offset)).or_else(|| {
+                self.timers.iter_mut().for_each(|group| group.settle(now));
+                self.rtc.settle(now);
+                self.matrix.read(offset, &self.levels())
+            }),
+            pins::GPIO => self.pins.read(offset),
+            pins::IO_MUX => self.pins.read_mux(offset),
+            _ if pins::RTC_IO.contains(&addr) => self.pins.read_rtc(offset - 0x400),
+            block if uart::BASES.contains(&block) => {
+                let index = self.uart(block)?;
+                let word = self.uarts[index].read(offset);
+                self.route(now);
+                word
+            }
             sha::BASE if self.dport.sha_runs() => self.sha.read(offset),
             sha::BASE => return Err(SHA_OFF),
             flash::SPI1 => self.flash.read_spi1(offset),
@@ -391,13 +537,40 @@ impl Soc {
     ) -> Result<(), Why> {
         let offset = addr & 0xfff;
         let refused = |refused| Err(Why::Refused(refused));
+        self.run_uarts(now);
         match addr & !0xfff {
             _ if flash::TABLES.contains(&addr) => {
                 self.flash.write_map(addr, value);
                 self.memory.code.moved();
                 Some(Ok(()))
             }
-            dport::BASE => self.write_dport(now, offset, value),
+            dport::BASE => (self.write_dport(now, offset, value))
+                .or_else(|| told(self.matrix.write(offset, value))),
+            pins::GPIO => {
+                let stored = self.pins.write(offset, value);
+                self.route(now);
+                told(stored)
+            }
+            pins::IO_MUX => {
+                let stored = self.pins.write_mux(offset, value);
+                self.route(now);
+                told(stored)
+            }
+            _ if pins::RTC_IO.contains(&addr) => {
+                let stored = self.pins.write_rtc(offset - 0x400, value);
+                self.route(now);
+                told(stored)
+            }
+            // After each restart the ROM clears UART1's interrupts with its clock off.
+            block if addr == uart::BASES[1] + uart::INT_CLR && self.uart(block).is_err() => {
+                Some(Ok(()))
+            }
+            block if uart::BASES.contains(&block) => {
+                let index = self.uart(block)?;
+                let stored = self.uarts[index].write(now, offset, value);
+                self.route(now);
+                told(stored)
+            }
             sha::BASE if self.dport.sha_runs() => self.sha.write(offset, value).map(Ok),
             sha::BASE => return refused(SHA_OFF),
             flash::SPI1 => self.write_spi1(now, offset, value),
@@ -439,6 +612,17 @@ impl Soc {
         }
     }
 
+    /// The UART at `base`, while it has its clock and is out of reset.
+    fn uart(&self, base: u32) -> Result<usize, Refused> {
+        let index = uart::BASES.iter().position(|&at| at == base);
+        let index = index.expect("a UART's base");
+        if self.dport.runs(UARTS[index]) {
+            Ok(index)
+        } else {
+            Err(Refused::Setting(blocks::part(base), OFF))
+        }
+    }
+
     /// Resets the peripherals whose reset bit is set, and refuses to stop a timer that counts.
     fn follow_resets(&mut self, now: Tick) -> Result<(), Refused> {
         for (index, bit) in TIMER_GROUPS.into_iter().enumerate() {
@@ -448,6 +632,12 @@ impl Soc {
             } else if !self.dport.runs(bit) && self.timers[index].counts() {
                 let what = "a timer that counts with the group's clock off";
                 return Err(Refused::Setting(blocks::part(timers::BASES[index]), what));
+            }
+        }
+        for (index, bit) in UARTS.into_iter().enumerate() {
+            if self.dport.in_reset() & 1 << bit != 0 {
+                self.uarts[index].reset();
+                self.route(now);
             }
         }
         Ok(())
@@ -501,15 +691,27 @@ impl Soc {
 /// The clock at every reset, the crystal's.
 const RESET_CLOCK: Source = Source::Xtal(1);
 
-/// The registers a CPU clock depends on: `DPORT_CPU_PER_CONF_REG`, `RTC_CNTL_OPTIONS0_REG`,
-/// `RTC_CNTL_CLK_CONF_REG`, the analog bus's command and `SYSCON_SYSCLK_CONF_REG`.
-const CLOCKS: [u32; 5] = [
+/// The registers the clocks depend on: `DPORT_CPU_PER_CONF_REG`, `RTC_CNTL_OPTIONS0_REG`,
+/// `RTC_CNTL_CLK_CONF_REG`, the analog bus's command, `SYSCON_SYSCLK_CONF_REG` and the two dividers of
+/// `REF_TICK`.
+const CLOCKS: [u32; 7] = [
     dport::BASE + 0x3c,
     rtc::BASE,
     rtc::BASE + 0x70,
     analog::BASE + 0x10,
     kept::SYSCLK_CONF,
+    kept::XTAL_TICK_CONF,
+    kept::PLL_TICK_CONF,
 ];
+
+/// The UARTs' clocks at every reset, with `SYSCON_XTAL_TICK_CONF_REG`'s reset value.
+const RESET_CLOCKS: Clocks = Clocks {
+    apb: XTAL,
+    ref_tick: 40 * XTAL,
+};
+
+/// Each UART's bit in `DPORT_PERIP_CLK_EN_REG`.
+const UARTS: [u32; 3] = [2, 5, 23];
 
 /// Each timer group's bit in `DPORT_PERIP_CLK_EN_REG`.
 const TIMER_GROUPS: [u32; 2] = [13, 15];
@@ -599,7 +801,8 @@ impl Bus for CoreBus<'_> {
     fn interrupts(&mut self, now: Cycle) -> u32 {
         self.step.start = now;
         self.soc.settle(now);
-        0
+        let levels = self.soc.levels();
+        self.soc.matrix.lines(self.step.core as usize, &levels)
     }
 
     fn begin_step(&mut self, now: Cycle) {
@@ -610,8 +813,11 @@ impl Bus for CoreBus<'_> {
         blocks::register(addr).is_some_and(|register| !quiet(register)) || self.watches(addr)
     }
 
-    fn load_moves_lines(&self, _addr: u32) -> bool {
-        false
+    /// A read of a UART's FIFO takes a byte from it.
+    fn load_moves_lines(&self, addr: u32) -> bool {
+        blocks::register(addr).is_some_and(|register| {
+            register & 0xfff == uart::FIFO && uart::BASES.contains(&(register & !0xfff))
+        })
     }
 
     fn next_event(&mut self, _now: Cycle) -> Option<Cycle> {

@@ -274,7 +274,10 @@ impl Flash {
             BE => self.send(now, 0xd8, 0, addr, 0, 0..0, 0..0),
             CE => self.send(now, 0xc7, 0, None, 0, 0..0, 0..0),
             DP => Err(FlashRefusal::Command(0xb9)),
-            RES => Err(FlashRefusal::Command(0xab)),
+            // The ROM wakes a flash that may sleep since before a reset. The model never puts it
+            // to sleep, and `SPI_RD_STATUS_REG` does not show the ID the command also reads.
+            RES if self.is_busy(now) => Err(FlashRefusal::Busy(Some(0xab))),
+            RES => Ok(false),
             HPM => Err(FlashRefusal::Command(0xa3)),
             _ => Err(FlashRefusal::StartBits),
         }

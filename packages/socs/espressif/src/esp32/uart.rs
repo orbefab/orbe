@@ -1,0 +1,697 @@
+//! UART0, UART1 and UART2.
+//!
+//! Each shifts bytes out of its TX FIFO onto TXD and samples RXD into its RX FIFO, 128 bytes
+//! each. A bit lasts `CLKDIV` plus `CLKDIV_FRAG` sixteenths of source clocks, and each bit edge
+//! falls on the last source clock before its exact time. The source is the APB clock, or the
+//! 1 MHz `REF_TICK`, which IDF uses to keep a baud rate through a change of the CPU clock. A
+//! clock change during a byte stretches the rest of it, as it does on the chip.
+//!
+//! A start bit begins at the FIFO write while the line is idle, and at the end of the last stop
+//! bit otherwise. After the FIFO runs dry the next byte waits `TX_IDLE_NUM` bits. The receiver
+//! starts a byte on a fall of RXD and samples the middle of each bit. A byte enters the FIFO at
+//! the middle of its stop bit. Once `RX_TOUT_THRHD` passes with no start bit after a byte, the
+//! timeout is raised: 8 bits for each unit on the APB clock, and an eighth of a bit on
+//! `REF_TICK`, as `uart_ll_set_rx_tout` takes them.
+//!
+//! The model refuses flow control, RS-485, IrDA, a break, baud rate detection and a FIFO larger
+//! than 128 bytes.
+//!
+//! ESP32 TRM v5.5, chapter 13, and IDF v5.5.5, `components/soc/esp32/register/soc/uart_reg.h`
+//! and `components/hal/esp32/include/hal/uart_ll.h`.
+
+use std::collections::VecDeque;
+
+use super::blocks::Refused;
+use crate::s3::Tick;
+
+pub(crate) const BASES: [u32; 3] = [0x3ff4_0000, 0x3ff5_0000, 0x3ff6_e000];
+const PARTS: [&str; 3] = ["UART0", "UART1", "UART2"];
+
+pub(crate) const FIFO: u32 = 0x00;
+const INT_RAW: u32 = 0x04;
+const INT_ST: u32 = 0x08;
+const INT_ENA: u32 = 0x0c;
+pub(crate) const INT_CLR: u32 = 0x10;
+const CLKDIV: u32 = 0x14;
+const AUTOBAUD: u32 = 0x18;
+const STATUS: u32 = 0x1c;
+const CONF0: u32 = 0x20;
+const CONF1: u32 = 0x24;
+const FLOW_CONF: u32 = 0x34;
+const SLEEP_CONF: u32 = 0x38;
+const SWFC_CONF: u32 = 0x3c;
+const IDLE_CONF: u32 = 0x40;
+const RS485_CONF: u32 = 0x44;
+const AT_CMD_LAST: u32 = 0x54;
+const MEM_CONF: u32 = 0x58;
+const MEM_RX_STATUS: u32 = 0x60;
+const DATE: u32 = 0x78;
+const ID: u32 = 0x7c;
+
+const FULL: u32 = 1 << 0;
+const EMPTY: u32 = 1 << 1;
+const PARITY_ERR: u32 = 1 << 2;
+const FRM_ERR: u32 = 1 << 3;
+const OVF: u32 = 1 << 4;
+const BRK: u32 = 1 << 7;
+const TOUT: u32 = 1 << 8;
+const TX_DONE: u32 = 1 << 14;
+const MODELED: u32 = FULL | EMPTY | PARITY_ERR | FRM_ERR | OVF | BRK | TOUT | TX_DONE;
+
+const TICK_REF_ALWAYS_ON: u32 = 1 << 27;
+const ERR_WR_MASK: u32 = 1 << 26;
+const TXD_INV: u32 = 1 << 22;
+const RXD_INV: u32 = 1 << 19;
+const TXFIFO_RST: u32 = 1 << 18;
+const RXFIFO_RST: u32 = 1 << 17;
+const IRDA_EN: u32 = 1 << 16;
+const TX_FLOW_EN: u32 = 1 << 15;
+const LOOPBACK: u32 = 1 << 14;
+const TXD_BRK: u32 = 1 << 8;
+const PARITY_EN: u32 = 1 << 1;
+const PARITY_ODD: u32 = 1 << 0;
+const RX_FLOW_EN: u32 = 1 << 23;
+const RX_TOUT_EN: u32 = 1 << 31;
+/// `UART_DL1_EN`, a stop bit more.
+const DL1_EN: u32 = 1 << 2;
+/// The bits of `UART_MEM_CONF_REG` for the FIFOs' sizes and the high bits of their thresholds.
+const MEM_CONF_RESET: u32 = 0x88;
+
+const DEPTH: usize = 128;
+
+/// The source clocks of the UARTs, in ticks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Clocks {
+    pub(crate) apb: u64,
+    pub(crate) ref_tick: u64,
+}
+
+/// A byte's place in time: where its start bit began, and how long its bits are.
+#[derive(Clone, Copy, Debug)]
+struct Frame {
+    /// The tick its start bit began, or would have on the clock it now runs on.
+    origin: i64,
+    /// Ticks per source clock.
+    clock: u64,
+    /// Sixteenths of source clocks per bit.
+    bit: u64,
+}
+
+impl Frame {
+    /// The tick `halves` half bits after the start.
+    fn at(&self, halves: u64) -> Tick {
+        let clocks = self.bit * halves / 32;
+        Tick((self.origin + (clocks * self.clock) as i64).max(0) as u64)
+    }
+
+    fn reclock(&mut self, now: Tick, clock: u64) {
+        let clocks = (now.0 as i64 - self.origin) / self.clock as i64;
+        self.origin = now.0 as i64 - clocks * clock as i64;
+        self.clock = clock;
+    }
+}
+
+/// A byte on its way out.
+#[derive(Clone, Copy, Debug)]
+struct Sending {
+    frame: Frame,
+    byte: u8,
+    /// Its levels from the start bit to the first stop bit, the first in bit 0.
+    levels: u16,
+    bits: u8,
+    /// The next bit to put on the line.
+    next: u8,
+    /// Half bits from the start to the end of the stop bits.
+    halves: u64,
+}
+
+/// A byte on its way in.
+#[derive(Clone, Copy, Debug)]
+struct Taking {
+    frame: Frame,
+    /// The bits sampled so far, the start bit in bit 0.
+    levels: u16,
+    next: u8,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Uart {
+    index: usize,
+    clocks: Clocks,
+    clkdiv: u32,
+    conf0: u32,
+    conf1: u32,
+    idle_conf: u32,
+    rs485_conf: u32,
+    /// The registers from `SLEEP_CONF` to `AT_CMD_CHAR` that only hold a value.
+    held: [u32; 8],
+    enabled: u32,
+    raw: u32,
+    tx: VecDeque<u8>,
+    rx: VecDeque<u8>,
+    /// Where the next byte enters and leaves the RX FIFO.
+    rx_pointers: [usize; 2],
+    sending: Option<Sending>,
+    /// TXD, before its inversion.
+    wire: bool,
+    /// Until when the line rests before the next byte.
+    rests: Tick,
+    taking: Option<Taking>,
+    /// RXD, after its inversion.
+    line: bool,
+    times_out: Option<Tick>,
+    /// Each byte sent, by the end of its stop bits.
+    sent: Vec<(Tick, u8)>,
+}
+
+impl Uart {
+    pub(crate) fn new(index: usize, clocks: Clocks) -> Uart {
+        Uart {
+            index,
+            clocks,
+            clkdiv: 0x2b6,
+            conf0: 0x0800_001c,
+            conf1: 0x6060,
+            idle_conf: 0x00a4_0100,
+            rs485_conf: 0,
+            held: [0xf0, 0, 0, 0, 0, 0, 0, 0],
+            enabled: 0,
+            raw: 0,
+            tx: VecDeque::new(),
+            rx: VecDeque::new(),
+            rx_pointers: [0; 2],
+            sending: None,
+            wire: true,
+            rests: Tick(0),
+            taking: None,
+            line: true,
+            times_out: None,
+            sent: Vec::new(),
+        }
+    }
+
+    /// Resets the registers and the FIFOs, and keeps the log of what it has sent.
+    pub(crate) fn reset(&mut self) {
+        let sent = std::mem::take(&mut self.sent);
+        *self = Uart::new(self.index, self.clocks);
+        self.sent = sent;
+    }
+
+    /// The level TXD drives.
+    pub(crate) fn txd(&self) -> bool {
+        self.wire ^ (self.conf0 & TXD_INV != 0)
+    }
+
+    /// Whether its interrupt line is high.
+    pub(crate) fn interrupts(&self) -> bool {
+        self.enabled != 0 && self.pending() & self.enabled != 0
+    }
+
+    pub(crate) fn take_sent(&mut self) -> Vec<(Tick, u8)> {
+        std::mem::take(&mut self.sent)
+    }
+
+    fn source(&self) -> u64 {
+        if self.conf0 & TICK_REF_ALWAYS_ON != 0 {
+            self.clocks.apb
+        } else {
+            self.clocks.ref_tick
+        }
+    }
+
+    /// Changes the source clocks at `now`, and what the UART was timing with them.
+    pub(crate) fn reclock(&mut self, now: Tick, clocks: Clocks) {
+        let before = self.source();
+        self.clocks = clocks;
+        let clock = self.source();
+        if clock == before {
+            return;
+        }
+        if let Some(sending) = &mut self.sending {
+            sending.frame.reclock(now, clock);
+        }
+        if let Some(taking) = &mut self.taking {
+            taking.frame.reclock(now, clock);
+        }
+        for at in self.times_out.iter_mut().chain([&mut self.rests]) {
+            at.0 = now.0 + at.0.saturating_sub(now.0) * clock / before;
+        }
+    }
+
+    fn frame(&self, start: Tick) -> Frame {
+        Frame {
+            origin: start.0 as i64,
+            clock: self.source(),
+            bit: u64::from(self.clkdiv & 0xf_ffff) * 16 + u64::from(self.clkdiv >> 20 & 0xf),
+        }
+    }
+
+    fn data_bits(&self) -> u8 {
+        5 + (self.conf0 >> 2 & 0x3) as u8
+    }
+
+    /// The start, data, parity and first stop bits of `byte`, and how many they are.
+    fn levels(&self, byte: u8) -> (u16, u8) {
+        let data = self.data_bits();
+        let byte = byte & (0xff >> (8 - data));
+        let mut levels = u16::from(byte) << 1;
+        let mut bits = 1 + data;
+        if self.conf0 & PARITY_EN != 0 {
+            let odd = self.conf0 & PARITY_ODD != 0;
+            let parity = (byte.count_ones() % 2 == 1) ^ odd;
+            levels |= u16::from(parity) << bits;
+            bits += 1;
+        }
+        (levels | 1 << bits, bits + 1)
+    }
+
+    /// The stop bits' length in half bits.
+    fn stop_halves(&self) -> u64 {
+        let stop = u64::from(self.conf0 >> 4 & 0x3).max(1) + 1;
+        stop + if self.rs485_conf & DL1_EN != 0 { 2 } else { 0 }
+    }
+
+    /// Starts the next byte at `at` if one waits and the line is free.
+    fn start(&mut self, at: Tick) {
+        if self.sending.is_some() || at < self.rests {
+            return;
+        }
+        let Some(byte) = self.tx.pop_front() else {
+            return;
+        };
+        let (levels, bits) = self.levels(byte);
+        self.wire = false;
+        self.sending = Some(Sending {
+            frame: self.frame(at),
+            byte,
+            levels,
+            bits,
+            next: 1,
+            halves: 2 * u64::from(bits - 1) + self.stop_halves(),
+        });
+    }
+
+    /// The next tick at which TXD may change.
+    pub(crate) fn next_edge(&self) -> Option<Tick> {
+        match &self.sending {
+            Some(sending) if sending.next < sending.bits => {
+                Some(sending.frame.at(2 * u64::from(sending.next)))
+            }
+            Some(sending) => Some(sending.frame.at(sending.halves)),
+            None => (!self.tx.is_empty()).then_some(self.rests),
+        }
+    }
+
+    /// The tick of its next own step: a bit sent or sampled, or the timeout.
+    pub(crate) fn next_event(&self) -> Option<Tick> {
+        let sample = self
+            .taking
+            .as_ref()
+            .map(|taking| taking.frame.at(2 * u64::from(taking.next) + 1));
+        [self.next_edge(), sample, self.times_out]
+            .into_iter()
+            .flatten()
+            .min()
+    }
+
+    /// Runs its own steps due at `at`, which [`Uart::next_event`] gave. A sample reads the line
+    /// as it stood before `at`.
+    pub(crate) fn step(&mut self, at: Tick) {
+        self.sample(at);
+        if self.times_out.is_some_and(|out| out <= at) {
+            self.times_out = None;
+            self.raw |= TOUT;
+        }
+        if self.next_edge().is_none_or(|edge| edge > at) {
+            return;
+        }
+        match &mut self.sending {
+            Some(sending) if sending.next < sending.bits => {
+                self.wire = sending.levels >> sending.next & 1 != 0;
+                sending.next += 1;
+            }
+            Some(sending) => {
+                self.sent.push((at, sending.byte));
+                self.sending = None;
+                if self.tx.is_empty() {
+                    self.raw |= TX_DONE;
+                    let idle = u64::from(self.idle_conf >> 10 & 0x3ff);
+                    self.rests = self.frame(at).at(2 * idle);
+                }
+                self.start(at);
+            }
+            None => self.start(at),
+        }
+    }
+
+    /// Takes RXD's level from `at` on.
+    pub(crate) fn note(&mut self, at: Tick, rxd: bool) {
+        let level = if self.conf0 & LOOPBACK != 0 {
+            self.wire
+        } else {
+            rxd
+        };
+        let level = level ^ (self.conf0 & RXD_INV != 0);
+        if self.line && !level && self.taking.is_none() {
+            self.times_out = None;
+            self.taking = Some(Taking {
+                frame: self.frame(at),
+                levels: 0,
+                next: 0,
+            });
+        }
+        self.line = level;
+    }
+
+    fn sample(&mut self, at: Tick) {
+        let Some(taking) = &mut self.taking else {
+            return;
+        };
+        if taking.frame.at(2 * u64::from(taking.next) + 1) > at {
+            return;
+        }
+        taking.levels |= u16::from(self.line) << taking.next;
+        taking.next += 1;
+        let taking = *taking;
+        if taking.levels & 1 != 0 {
+            // The fall was shorter than half a bit.
+            self.taking = None;
+            return;
+        }
+        let data = self.data_bits();
+        let byte = (taking.levels >> 1) as u8 & (0xff >> (8 - data));
+        let (sent, bits) = self.levels(byte);
+        if taking.next < bits {
+            return;
+        }
+        self.taking = None;
+        let parity = 1 << (1 + data);
+        let has_parity = self.conf0 & PARITY_EN != 0;
+        let bad_parity = has_parity && (sent ^ taking.levels) & parity != 0;
+        let bad_stop = !self.line;
+        self.raw |= if bad_parity { PARITY_ERR } else { 0 };
+        self.raw |= if bad_stop { FRM_ERR } else { 0 };
+        self.raw |= if taking.levels == 0 { BRK } else { 0 };
+        if self.conf0 & ERR_WR_MASK == 0 || !(bad_parity || bad_stop) {
+            self.take(byte);
+        }
+        self.arm(taking.frame.at(2 * u64::from(bits)));
+    }
+
+    fn take(&mut self, byte: u8) {
+        if self.rx.len() >= DEPTH {
+            self.raw |= OVF;
+            return;
+        }
+        self.rx.push_back(byte);
+        self.rx_pointers[0] = (self.rx_pointers[0] + 1) % DEPTH;
+    }
+
+    /// Arms the timeout from the end of a byte.
+    fn arm(&mut self, from: Tick) {
+        let units = u64::from(self.conf1 >> 24 & 0x7f);
+        let halves = if self.conf0 & TICK_REF_ALWAYS_ON != 0 {
+            16 * units
+        } else {
+            units / 4
+        };
+        let armed = self.conf1 & RX_TOUT_EN != 0 && !self.rx.is_empty();
+        self.times_out = armed.then(|| self.frame(from).at(halves));
+    }
+
+    fn pending(&self) -> u32 {
+        let full = self.rx.len() > (self.conf1 & 0x7f) as usize;
+        let empty = self.tx.len() < (self.conf1 >> 8 & 0x7f) as usize;
+        self.raw | if full { FULL } else { 0 } | if empty { EMPTY } else { 0 }
+    }
+
+    /// Takes a byte from the RX FIFO, as a read of its register does. An empty one gives 0.
+    fn pop(&mut self) -> u8 {
+        let Some(byte) = self.rx.pop_front() else {
+            return 0;
+        };
+        self.rx_pointers[1] = (self.rx_pointers[1] + 1) % DEPTH;
+        byte
+    }
+
+    fn held(offset: u32) -> Option<usize> {
+        let at = match offset {
+            SLEEP_CONF..=SWFC_CONF => (offset - SLEEP_CONF) / 4,
+            0x48..=AT_CMD_LAST => 2 + (offset - 0x48) / 4,
+            _ => return None,
+        };
+        Some(at as usize)
+    }
+
+    pub(crate) fn read(&mut self, offset: u32) -> Option<u32> {
+        if let Some(at) = Self::held(offset) {
+            return Some(self.held[at]);
+        }
+        Some(match offset {
+            FIFO => self.pop().into(),
+            INT_RAW => self.pending(),
+            INT_ST => self.pending() & self.enabled,
+            INT_ENA => self.enabled,
+            INT_CLR | FLOW_CONF => 0,
+            CLKDIV => self.clkdiv,
+            AUTOBAUD => 0x1000,
+            STATUS => {
+                // `UART_ST_UTX_OUT` is 0 at rest. The model gives 1 through a byte.
+                let busy = u32::from(self.sending.is_some()) << 24;
+                let txd = u32::from(self.wire) << 31;
+                let counts = (self.tx.len() as u32) << 16 | self.rx.len() as u32;
+                txd | busy | u32::from(self.line) << 15 | counts
+            }
+            CONF0 => self.conf0,
+            CONF1 => self.conf1,
+            IDLE_CONF => self.idle_conf,
+            RS485_CONF => self.rs485_conf,
+            MEM_CONF => MEM_CONF_RESET,
+            MEM_RX_STATUS => (self.rx_pointers[0] as u32) << 13 | (self.rx_pointers[1] as u32) << 2,
+            DATE => 0x1512_2500,
+            ID => 0x500,
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn write(
+        &mut self,
+        now: Tick,
+        offset: u32,
+        value: u32,
+    ) -> Option<Result<(), Refused>> {
+        let refused = |what| Some(Err(Refused::Setting(PARTS[self.index], what)));
+        if let Some(at) = Self::held(offset) {
+            self.held[at] = value;
+            return Some(Ok(()));
+        }
+        match offset {
+            FIFO => {
+                if self.clkdiv & 0xf_ffff == 0 {
+                    return refused("a byte sent with a divider of 0");
+                }
+                if self.tx.len() < DEPTH {
+                    self.tx.push_back(value as u8);
+                }
+                self.start(now);
+            }
+            INT_ENA if value & !MODELED != 0 => {
+                return refused("an interrupt on flow control, a break sent or a character");
+            }
+            INT_ENA => self.enabled = value,
+            INT_CLR => self.raw &= !value,
+            CLKDIV if value != self.clkdiv && self.sending.is_some() => {
+                return refused("a baud rate change while a byte is on its way out");
+            }
+            CLKDIV => self.clkdiv = value,
+            AUTOBAUD if value & 1 != 0 => return refused("baud rate detection"),
+            AUTOBAUD => {}
+            CONF0 => {
+                let what = match value {
+                    _ if value & IRDA_EN != 0 => "IrDA",
+                    _ if value & TX_FLOW_EN != 0 => "hardware flow control",
+                    _ if value & TXD_BRK != 0 => "a break",
+                    _ => return self.write_conf0(now, value),
+                };
+                return refused(what);
+            }
+            CONF1 if value & RX_FLOW_EN != 0 => return refused("hardware flow control"),
+            CONF1 => self.conf1 = value,
+            FLOW_CONF if value != 0 => {
+                return refused("software flow control, which a light sleep also uses");
+            }
+            FLOW_CONF => {}
+            IDLE_CONF => self.idle_conf = value,
+            RS485_CONF if value & !DL1_EN != 0 => return refused("RS-485"),
+            RS485_CONF => self.rs485_conf = value,
+            MEM_CONF if value != MEM_CONF_RESET => {
+                return refused("a FIFO of other than 128 bytes");
+            }
+            MEM_CONF => {}
+            _ => return None,
+        }
+        Some(Ok(()))
+    }
+
+    fn write_conf0(&mut self, now: Tick, value: u32) -> Option<Result<(), Refused>> {
+        if value & TXFIFO_RST != 0 {
+            self.tx.clear();
+        }
+        if value & RXFIFO_RST != 0 {
+            self.rx.clear();
+            self.rx_pointers = [0; 2];
+        }
+        self.conf0 = value;
+        let clock = self.source();
+        if let Some(sending) = &mut self.sending
+            && sending.frame.clock != clock
+        {
+            sending.frame.reclock(now, clock);
+        }
+        if let Some(taking) = &mut self.taking
+            && taking.frame.clock != clock
+        {
+            taking.frame.reclock(now, clock);
+        }
+        Some(Ok(()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The APB clock at 80 MHz, on which a divider of 10 makes a bit 60 ticks.
+    const CLOCKS: Clocks = Clocks {
+        apb: 6,
+        ref_tick: 480,
+    };
+
+    fn uart() -> Uart {
+        let mut uart = Uart::new(0, CLOCKS);
+        write(&mut uart, 0, CLKDIV, 10);
+        write(&mut uart, 0, IDLE_CONF, 0);
+        uart
+    }
+
+    fn write(uart: &mut Uart, now: u64, offset: u32, value: u32) {
+        uart.write(Tick(now), offset, value).unwrap().unwrap();
+    }
+
+    /// Runs `uart` through `end` with RXD on its own TXD, and returns each change of TXD.
+    fn run(uart: &mut Uart, end: u64) -> Vec<(u64, bool)> {
+        let mut changes = Vec::new();
+        let mut level = uart.txd();
+        while let Some(at) = uart.next_event().filter(|at| at.0 <= end) {
+            uart.step(at);
+            uart.note(at, uart.txd());
+            if uart.txd() != level {
+                level = uart.txd();
+                changes.push((at.0, level));
+            }
+        }
+        changes
+    }
+
+    #[test]
+    fn bytes_go_out_back_to_back_and_come_back_in() {
+        let mut uart = uart();
+        for byte in [0x55, 0xff] {
+            write(&mut uart, 100, FIFO, byte);
+        }
+        uart.note(Tick(100), uart.txd());
+        let changes = run(&mut uart, 5_000);
+        assert_eq!(changes[..3], [(160, true), (220, false), (280, true)]);
+        assert_eq!(changes[9..], [(700, false), (760, true)]);
+        let sent = uart.take_sent();
+        assert_eq!(sent, [(Tick(700), 0x55), (Tick(1300), 0xff)]);
+        assert_eq!(uart.read(STATUS).unwrap() & 0xff, 2);
+        assert_eq!(uart.read(FIFO), Some(0x55));
+        assert_eq!(uart.read(FIFO), Some(0xff));
+        assert_eq!(uart.read(MEM_RX_STATUS), Some(2 << 13 | 2 << 2));
+        assert_ne!(uart.read(INT_RAW).unwrap() & TX_DONE, 0);
+        assert_eq!(uart.read(INT_RAW).unwrap() & (FRM_ERR | PARITY_ERR), 0);
+    }
+
+    #[test]
+    fn a_fraction_spreads_over_the_bits_and_the_format_sets_the_length() {
+        let mut uart = uart();
+        write(&mut uart, 0, CLKDIV, 8 << 20 | 10);
+        // 7 data bits, even parity and 2 stop bits: 11 bits of 10.5 clocks.
+        write(
+            &mut uart,
+            0,
+            CONF0,
+            TICK_REF_ALWAYS_ON | 3 << 4 | 2 << 2 | PARITY_EN,
+        );
+        write(&mut uart, 0, FIFO, 0x01);
+        uart.note(Tick(0), false);
+        let changes = run(&mut uart, 5_000);
+        let parity = [(504, true)];
+        assert_eq!(changes[..3], [(60, true), (126, false), parity[0]]);
+        assert_eq!(uart.take_sent(), [(Tick(115 * 6), 0x01)]);
+        assert_eq!(uart.read(FIFO), Some(0x01));
+        assert_eq!(uart.read(INT_RAW).unwrap() & PARITY_ERR, 0);
+    }
+
+    #[test]
+    fn a_byte_times_out_after_the_bits_it_names() {
+        let mut uart = uart();
+        write(&mut uart, 0, CONF1, RX_TOUT_EN | 2 << 24 | 0x60);
+        write(&mut uart, 0, INT_ENA, TOUT);
+        write(&mut uart, 0, FIFO, 0x00);
+        uart.note(Tick(0), false);
+        run(&mut uart, 600 + 16 * 60 - 1);
+        assert!(!uart.interrupts());
+        run(&mut uart, 600 + 16 * 60);
+        assert!(uart.interrupts());
+        write(&mut uart, 2_000, INT_CLR, TOUT);
+        assert!(!uart.interrupts());
+    }
+
+    #[test]
+    fn a_line_held_low_is_a_break() {
+        let mut uart = uart();
+        uart.note(Tick(0), false);
+        while let Some(at) = uart.next_event() {
+            uart.step(at);
+        }
+        let raw = uart.read(INT_RAW).unwrap();
+        assert_eq!(raw & (BRK | FRM_ERR), BRK | FRM_ERR);
+        uart.note(Tick(2_000), true);
+        uart.note(Tick(2_010), false);
+        uart.note(Tick(2_020), true);
+        uart.step(uart.next_event().unwrap());
+        assert_eq!(uart.next_event(), None, "a glitch starts no byte");
+    }
+
+    #[test]
+    fn a_slower_clock_stretches_the_rest_of_a_byte() {
+        let mut uart = uart();
+        write(&mut uart, 0, FIFO, 0xff);
+        let slower = Clocks {
+            apb: 12,
+            ref_tick: 480,
+        };
+        uart.reclock(Tick(30), slower);
+        assert_eq!(uart.next_event(), Some(Tick(90)));
+        run(&mut uart, 5_000);
+        assert_eq!(uart.take_sent(), [(Tick(30 + 2 * 570), 0xff)]);
+    }
+
+    #[test]
+    fn what_it_does_not_do_is_refused_by_name() {
+        let mut uart = uart();
+        let mut refusal = |offset, value| {
+            let refused = uart.write(Tick(0), offset, value).unwrap().unwrap_err();
+            refused.to_string()
+        };
+        assert!(refusal(CONF0, TX_FLOW_EN).contains("hardware flow control"));
+        assert!(refusal(CONF0, TXD_BRK).contains("a break"));
+        assert!(refusal(RS485_CONF, 1).contains("RS-485"));
+        assert!(refusal(AUTOBAUD, 1).contains("baud rate detection"));
+        assert!(refusal(INT_ENA, 1 << 18).contains("a character"));
+        write(&mut uart, 0, FIFO, 0);
+        assert!(uart.write(Tick(0), CLKDIV, 9).unwrap().is_err());
+    }
+}

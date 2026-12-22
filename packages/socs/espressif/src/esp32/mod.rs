@@ -2,9 +2,8 @@
 //! sketch uses.
 //!
 //! The chip starts as the real one does, at the reset vector of the mask ROM Espressif
-//! publishes. [`Boot::rom`] takes the ROM of chip revision 0, which revision 1 chips also carry,
-//! or of revision 3. Nothing here loads an app: the ROM reads the bootloader from flash, and the
-//! bootloader the app.
+//! publishes: revision 0's, which revision 1 chips also carry, or revision 3's. Nothing here
+//! loads an app: the ROM reads the bootloader from flash, and the bootloader the app.
 //!
 //! The chip takes the S3's timeline, flash and core order from [`crate::s3`] where they fit.
 //! A part of the chip no model runs ends the run with an error that names it.
@@ -15,12 +14,15 @@ mod cores;
 mod dport;
 mod flash;
 mod kept;
+mod matrix;
 mod memory;
+mod pins;
 mod rom;
 mod rtc;
 mod sha;
 mod soc;
 mod timers;
+mod uart;
 mod watchdog;
 
 use std::sync::Arc;
@@ -33,9 +35,9 @@ use soc::Soc;
 
 pub use blocks::Refused;
 pub use rtc::ResetCause;
-pub use soc::Why;
+pub use soc::{PadChange, Why};
 
-pub use crate::s3::{CoreId, FlashRefusal, TICK_HZ, Tick};
+pub use crate::s3::{CoreId, FlashRefusal, PadDrive, TICK_HZ, Tick};
 
 /// What a chip starts from.
 #[derive(Clone, Debug)]
@@ -44,6 +46,8 @@ pub struct Boot<'a> {
     pub rom: &'a [u8],
     /// The whole flash: 1, 2, 4, 8 or 16 MB, with the bootloader at `0x1000`.
     pub flash: Arc<[u8]>,
+    /// The GPIO numbers of the pads with a net. The run halts at each change of their drive.
+    pub nets: &'a [u8],
 }
 
 /// Why the run ended: the core and the PC of the instruction that ended it.
@@ -67,6 +71,8 @@ impl std::fmt::Display for Fault {
 /// What the run came to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Halt {
+    /// A pad with a net changed what it does to it.
+    Change(PadChange),
     /// The chip did something the model does not, at this tick. It runs no further.
     Fault(Tick, Fault),
 }
@@ -76,7 +82,7 @@ pub enum Halt {
 pub struct Esp32 {
     soc: Soc,
     cores: Cores,
-    /// Each reset of the chip or of the PRO CPU, power-on apart.
+    /// Each reset of the whole chip, power-on apart.
     resets: Vec<(Tick, ResetCause)>,
     fault: Option<Fault>,
 }
@@ -85,7 +91,11 @@ impl Esp32 {
     /// The chip as its supply comes up, or what is wrong with what it starts from.
     pub fn power_on(boot: &Boot) -> Result<Esp32, String> {
         let flash = Flash::new(boot.flash.clone())?;
-        Ok(Esp32::from_soc(Soc::new(rom::Rom::load(boot.rom)?, flash)))
+        Ok(Esp32::from_soc(Soc::new(
+            rom::Rom::from_elf(boot.rom)?,
+            flash,
+            boot.nets,
+        )))
     }
 
     fn from_soc(soc: Soc) -> Esp32 {
@@ -102,8 +112,8 @@ impl Esp32 {
         self.soc.time(self.cores.reached())
     }
 
-    /// The resets so far, power-on apart: each reset of the whole chip, and each of the PRO CPU,
-    /// which starts the ROM over.
+    /// The resets of the whole chip so far, power-on apart. IDF's `esp_restart` is none of them,
+    /// since it resets the CPUs one by one.
     pub fn resets(&self) -> &[(Tick, ResetCause)] {
         &self.resets
     }
@@ -113,13 +123,39 @@ impl Esp32 {
         self.soc.flash.image()
     }
 
+    /// What `pad` does to its net.
+    pub fn drive(&self, pad: u8) -> PadDrive {
+        self.soc.drive(pad)
+    }
+
+    /// Sets the level of `pad`'s net from `at` on. It takes effect no earlier than the last tick
+    /// a part of the chip saw, which is a few cycles past [`Esp32::tick`] at the most.
+    pub fn input(&mut self, at: Tick, pad: u8, level: bool) {
+        self.soc.input(at, pad, level);
+    }
+
+    /// The bytes UART `uart` has sent since the last call, each with the end of its stop bits.
+    pub fn take_sent(&mut self, uart: usize) -> Vec<(Tick, u8)> {
+        self.soc.uarts[uart].take_sent()
+    }
+
     /// Runs through `limit`, or to the first halt before it.
     ///
-    /// The cores run to the next watchdog reset at the most, and return after a store that asks
-    /// for a reset, changes the clock or brings a reset nearer. Where they return depends on the
-    /// steps alone, so a run split at any limits is the same run.
+    /// The cores run to the next watchdog reset or the next edge a UART sends to a net at the
+    /// most, and return after a store that asks for a reset, changes the clock, brings a reset
+    /// nearer or changes a pad with a net. Where they return depends on the steps alone, so a run
+    /// split at any limits is the same run.
     pub fn run_until(&mut self, limit: Tick) -> Option<Halt> {
-        while self.fault.is_none() {
+        loop {
+            self.soc.settle(self.cores.reached());
+            if let Some(change) = self.soc.changes.front().filter(|change| change.at <= limit) {
+                let change = *change;
+                self.soc.changes.pop_front();
+                return Some(Halt::Change(change));
+            }
+            if self.fault.is_some() {
+                break;
+            }
             let reset = self.soc.resets_at();
             let reached = self.tick().min(limit);
             if let Some((_, cause)) = reset.filter(|&(at, _)| at <= reached) {
@@ -129,7 +165,8 @@ impl Esp32 {
             if self.tick() > limit {
                 break;
             }
-            let end = reset.map_or(limit.0 + 1, |(at, _)| at.0.min(limit.0 + 1));
+            let ends = [reset.map(|(at, _)| at), self.soc.next_change()];
+            let end = (ends.into_iter().flatten()).fold(limit.0 + 1, |end, at| end.min(at.0));
             let until = self.soc.clock.cycle_after(Tick(end));
             let early = self.cores.run_until(&mut self.soc, until);
             let now = self.tick();

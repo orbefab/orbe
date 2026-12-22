@@ -18,6 +18,7 @@ use std::ops::Range;
 use orbe_xtensa::{PagedRam, Width};
 
 use super::rom::Rom;
+use crate::s3::CoreId;
 use crate::s3::code::Code;
 
 pub(crate) const ROM: Range<u32> = 0x4000_0000..0x4007_0000;
@@ -104,9 +105,14 @@ impl Memory {
         }
     }
 
-    /// The ROM's bytes at `addr`, or `None` outside it.
-    pub(crate) fn rom(&self, addr: u32, width: Width) -> Option<u32> {
-        self.rom.read(addr, width)
+    /// What `core` loads from the ROM at `addr`, or `None` outside it.
+    pub(crate) fn rom(&self, core: CoreId, addr: u32, width: Width) -> Option<u32> {
+        self.rom.load(core, addr, width)
+    }
+
+    /// The ROM's code at `addr`, which both CPUs have the same.
+    pub(crate) fn rom_code(&self, addr: u32) -> Option<u32> {
+        self.rom.read(addr, Width::Word)
     }
 
     #[inline]

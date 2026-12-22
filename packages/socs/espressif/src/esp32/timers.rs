@@ -10,17 +10,20 @@
 //! Counts and the watchdog's stage keep what they have when the APB clock changes.
 //!
 //! The model refuses an edge interrupt, the LAC timer's `RTC_ONLY`, and a watchdog stage that
-//! resets one CPU. A calibration counts crystal cycles over whole slow clock cycles, from the
-//! next edge of that clock on, and only the clock the RTC runs on.
+//! resets one CPU. A calibration counts crystal cycles over whole cycles of the clock it measures,
+//! from that clock's next edge on: the RTC's slow clock, or the 8 MHz oscillator over 256, by
+//! which the ROM and the bootloader find the crystal's rate. Both run at their nominal rates. A
+//! reset leaves the group measuring one cycle of the latter over and over, so the model holds that
+//! result from the reset on. It refuses to start such a repeat, or to measure a 32 kHz crystal.
 //!
 //! ESP32 TRM v5.5, chapters 18 and 19, and IDF v5.5.5,
 //! `components/soc/esp32/register/soc/timer_group_reg.h`.
 
 use super::blocks::Refused;
-use super::rtc::{ResetCause, SLOW};
+use super::rtc::{ResetCause, SLOW_HZ};
 use super::watchdog::{Act, Watchdog};
-use crate::s3::Tick;
 use crate::s3::clock::XTAL;
+use crate::s3::{TICK_HZ, Tick};
 
 /// `TIMERGROUP0` and `TIMERGROUP1`.
 pub(crate) const BASES: [u32; 2] = [0x3ff5_f000, 0x3ff6_0000];
@@ -61,8 +64,11 @@ const CAL: u32 = 0x68;
 const CAL_VALUE: u32 = 0x6c;
 const CAL_START: u32 = 1 << 31;
 const CAL_READY: u32 = 1 << 15;
-const CAL_CLOCK: u32 = 0x3 << 13;
+const CAL_CLOCK_SHIFT: u32 = 13;
 const CAL_CYCLING: u32 = 1 << 12;
+
+/// The 8 MHz oscillator's nominal rate, `SOC_CLK_RC_FAST_FREQ_APPROX`.
+pub(crate) const FAST_HZ: u64 = 8_500_000;
 
 const INT_ENA: u32 = 0x98;
 const INT_RAW: u32 = 0x9c;
@@ -216,6 +222,13 @@ struct Calibration {
     value: u32,
 }
 
+impl Calibration {
+    /// The crystal cycles in `cycles` of a clock of `rate` over `over`.
+    fn value(cycles: u64, rate: u64, over: u64) -> u32 {
+        (cycles * over * (TICK_HZ / XTAL) / rate) as u32
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Group {
     index: usize,
@@ -245,7 +258,8 @@ impl Group {
             unlocked: WDT_KEY,
             calibration: Calibration {
                 config: 0x0001_3000,
-                ..Calibration::default()
+                ready: None,
+                value: Calibration::value(1, FAST_HZ, 256),
             },
             enabled: 0,
             raw: 0,
@@ -437,18 +451,24 @@ impl Group {
         if !starts {
             return Ok(());
         }
-        let what = match (value & CAL_CLOCK, value & CAL_CYCLING) {
-            (0, 0) => None,
-            (0, _) => Some("a slow clock calibration that repeats"),
-            _ => Some("a calibration of a clock the RTC does not run on"),
+        // The clock's rate, and what its cycles are divided by.
+        let (rate, over) = match value >> CAL_CLOCK_SHIFT & 0x3 {
+            _ if value & CAL_CYCLING != 0 => {
+                let what = "a clock calibration that repeats";
+                return Err(Refused::Setting(PARTS[self.index], what));
+            }
+            0 => (SLOW_HZ, 1),
+            1 => (FAST_HZ, 256),
+            _ => {
+                let what = "a calibration against a 32 kHz crystal";
+                return Err(Refused::Setting(PARTS[self.index], what));
+            }
         };
-        if let Some(what) = what {
-            return Err(Refused::Setting(PARTS[self.index], what));
-        }
         let cycles = u64::from((value >> 16) & 0x7fff);
-        let edge = now.0 / SLOW + 1;
-        self.calibration.ready = Some(Tick((edge + cycles) * SLOW));
-        self.calibration.value = (cycles * SLOW / XTAL) as u32;
+        let edge = |n: u64| (n * TICK_HZ * over).div_ceil(rate);
+        let next = now.0 * rate / (TICK_HZ * over) + 1;
+        self.calibration.ready = Some(Tick(edge(next + cycles)));
+        self.calibration.value = Calibration::value(cycles, rate, over);
         Ok(())
     }
 }
@@ -457,6 +477,7 @@ impl Group {
 mod tests {
     use super::*;
 
+    const SLOW: u64 = TICK_HZ / SLOW_HZ;
     const APB: u64 = 6;
 
     fn group() -> Group {
@@ -532,7 +553,10 @@ mod tests {
         assert_ne!(group.read(Tick(101 * SLOW), CAL).unwrap() & CAL_READY, 0);
         assert_eq!(group.read(Tick(0), CAL_VALUE), Some(26_666 << 7));
         write(&mut group, 11, CAL, 0);
-        let other = group.write(Tick(12), CAL, CAL_START | 1 << 13);
+        write(&mut group, 12, CAL, CAL_START | 10 << 16 | 1 << 13);
+        assert_eq!(group.read(Tick(0), CAL_VALUE), Some(12_047 << 7));
+        write(&mut group, 13, CAL, 0);
+        let other = group.write(Tick(14), CAL, CAL_START | 2 << 13);
         assert!(other.unwrap().is_err());
     }
 

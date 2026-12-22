@@ -23,8 +23,9 @@ use crate::s3::{CoreId, Tick};
 
 pub(crate) const BASE: u32 = 0x3ff4_8000;
 
-/// Ticks per cycle of the RTC's 150 kHz RC oscillator, `SOC_CLK_RC_SLOW_FREQ_APPROX`.
-pub(crate) const SLOW: u64 = TICK_HZ / 150_000;
+/// The nominal rate of the RTC's RC oscillator, `SOC_CLK_RC_SLOW_FREQ_APPROX`.
+pub(crate) const SLOW_HZ: u64 = 150_000;
+const SLOW: u64 = TICK_HZ / SLOW_HZ;
 
 const OPTIONS0: u32 = 0x00;
 const TIME_UPDATE: u32 = 0x0c;

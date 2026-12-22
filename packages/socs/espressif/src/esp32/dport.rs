@@ -7,6 +7,11 @@
 //!
 //! The caches hold nothing here, so a flush is done at once and the cache's state machine is
 //! always idle. A CPU reads flash only while its cache is on and the window's bus is not masked.
+//! The registers that name an access with the cache off read 0, since the model ends the run there.
+//!
+//! The bootloader reads both CPUs' PC recorders after a watchdog reset. Arduino's leaves out the
+//! log lines that would show what it read. So they read 0 while the PRO CPU's bus to code in flash
+//! is masked, as it is until the app starts, and the model refuses a sketch the read.
 //!
 //! A peripheral answers while its clock bit is set and its reset bit clear. No source says what
 //! it returns otherwise, so the model refuses that. A set reset bit resets its registers. The
@@ -104,6 +109,10 @@ const SHA_HOLDS: u32 = SHA | 1 << 3 | 1 << 4;
 const CACHE_CTRL: [u32; 2] = [0x040, 0x058];
 /// `DPORT_PRO_DCACHE_DBUG0_REG` and `DPORT_APP_DCACHE_DBUG0_REG`.
 const CACHE_STATE: [u32; 2] = [0x3f0, 0x418];
+/// `DPORT_PRO_DCACHE_DBUG3_REG` and `DPORT_APP_DCACHE_DBUG3_REG`.
+const CACHE_ERROR: [u32; 2] = [0x3fc, 0x424];
+/// `DPORT_PRO_CPU_RECORD_STATUS_REG` to `PDEBUGLS0DATA_REG`, and the APP CPU's.
+const RECORDS: [std::ops::RangeInclusive<u32>; 2] = [0x444..=0x464, 0x46c..=0x48c];
 /// `DPORT_PRO_CACHE_STATE` 1, idle, in bits 7 to 18.
 const IDLE: u32 = 1 << 7;
 const CACHE_ENABLE: u32 = 1 << 3;
@@ -201,6 +210,10 @@ impl Dport {
             PERIP_CLK_EN => Some(self.clocks),
             PERIP_RST_EN => Some(self.resets),
             _ if CACHE_STATE.contains(&offset) => Some(IDLE),
+            _ if CACHE_ERROR.contains(&offset) => Some(0),
+            _ if RECORDS.iter().any(|record| record.contains(&offset)) => {
+                (self.caches[0][1] & MASK_CODE != 0).then_some(0)
+            }
             _ => self.app.read(offset),
         }
     }
@@ -275,5 +288,8 @@ mod tests {
         dport.write(0x040, FLUSH_ENA);
         assert_eq!(dport.read(0x040), Some(FLUSH_ENA | FLUSH_DONE));
         assert_eq!(dport.read(0x048), None);
+        assert_eq!(dport.read(0x458), None);
+        dport.write(0x044, 0x8ff);
+        assert_eq!(dport.read(0x458), Some(0), "the bootloader's read of a PC");
     }
 }
