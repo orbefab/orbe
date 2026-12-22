@@ -86,13 +86,17 @@ pub(crate) const UART_SIGNALS: [u8; 3] = [14, 17, 198];
 pub(crate) const LEDC_SIGNAL: u8 = 71;
 /// `PWM0_OUT0A_IDX` and `PWM1_OUT0A_IDX`, each with the unit's other five outputs after it.
 pub(crate) const MOTOR_SIGNALS: [u8; 2] = [32, 108];
+/// `RMT_SIG_OUT0_IDX` and `RMT_SIG_IN0_IDX`, each with the other seven channels' after it.
+pub(crate) const RMT_SIGNAL: u8 = 87;
+pub(crate) const RMT_INPUT: u8 = 83;
 /// The first of each run of peripheral outputs the model has, with how many there are.
 /// `components/soc/esp32/include/soc/gpio_sig_map.h`.
-const MODELED: [(u8, u8); 6] = [
+const MODELED: [(u8, u8); 7] = [
     (14, 1),
     (17, 1),
     (198, 1),
     (LEDC_SIGNAL, 16),
+    (RMT_SIGNAL, 8),
     (MOTOR_SIGNALS[0], 6),
     (MOTOR_SIGNALS[1], 6),
 ];
@@ -381,12 +385,33 @@ impl Pins {
         level ^ inverted
     }
 
-    /// The pads whose every change something in the chip sees: an edge interrupt, a level one, or
-    /// a UART's RXD.
-    pub(crate) fn heard(&self) -> u64 {
+    /// The pad the matrix gives to peripheral input `signal`, or the level it gives it.
+    fn given(&self, signal: u8) -> Result<usize, bool> {
+        let sel = self.in_sel[usize::from(signal)];
+        match sel & IN_SEL {
+            _ if sel & SIG_IN_SEL == 0 => Err(false),
+            IN_HIGH => Err(true),
+            pad if (pad as usize) < PADS => Ok(pad as usize),
+            _ => Err(false),
+        }
+    }
+
+    /// The level of peripheral input `signal`, low where nothing gives it one.
+    pub(crate) fn input_signal(&self, signal: u8) -> bool {
+        let sel = self.in_sel[usize::from(signal)];
+        let level = self
+            .given(signal)
+            .map_or_else(|level| level, |pad| self.input(pad));
+        level ^ (sel & SIG_IN_SEL != 0 && sel & IN_INV != 0)
+    }
+
+    /// The pads whose every change something in the chip sees: an edge interrupt, a level one, a
+    /// UART's RXD, or one of the peripheral inputs in `inputs`.
+    pub(crate) fn heard(&self, inputs: impl Iterator<Item = u8>) -> u64 {
         let interrupts = |&pad: &usize| self.pin[pad] >> INT_TYPE_SHIFT & 0x7 != 0;
         let uarts = (0..UART_SIGNALS.len()).filter_map(|index| self.rxd_from(index).ok());
-        let heard = (0..PADS).filter(interrupts).chain(uarts);
+        let inputs = inputs.filter_map(|signal| self.given(signal).ok());
+        let heard = (0..PADS).filter(interrupts).chain(uarts).chain(inputs);
         heard.fold(0, |bits, pad| bits | 1 << pad)
     }
 

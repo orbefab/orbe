@@ -267,7 +267,7 @@ impl Soc {
         for uart in &mut self.uarts {
             uart.reclock(now, clocks);
         }
-        self.outputs.ledc.reclock(now, clocks);
+        self.outputs.reclock(now, clocks)?;
         self.follow(now);
         self.route(now);
         Ok(())
@@ -299,6 +299,7 @@ impl Soc {
         for (index, uart) in self.uarts.iter_mut().enumerate() {
             uart.note(now, self.pins.rxd(index));
         }
+        self.outputs.hear(&self.pins, now);
         let next = self.uarts.iter().filter_map(Uart::next_event).min();
         self.uart_next = next.unwrap_or(NEVER);
         for pad in pins::pads(self.pads) {
@@ -319,7 +320,7 @@ impl Soc {
 
     /// Looks again at which waveforms reach a pad that something watches.
     fn watch(&mut self, now: Tick) {
-        let seen = self.pads | self.pins.heard();
+        let seen = self.pads | self.pins.heard(self.outputs.inputs());
         self.outputs.watch(&mut self.pins, seen, now);
         self.recall();
         self.route(now);
@@ -419,12 +420,14 @@ impl Soc {
     }
 
     fn levels(&self) -> Levels {
+        let [ledc, rmt] = self.outputs.lines();
         Levels {
             timers: self.timers.each_ref().map(Group::lines),
             gpio: self.pins.lines(),
             uarts: self.uarts.each_ref().map(Uart::interrupts),
-            ledc: self.outputs.ledc_line,
+            ledc,
             rtc: self.rtc.line(),
+            rmt,
         }
     }
 
@@ -573,7 +576,7 @@ impl Soc {
             }
             block if let Some(clock) = outputs::clock(block) => {
                 self.runs(block, clock)?;
-                self.outputs.read(now, block, offset)
+                self.outputs.read(now, block, offset).transpose()?
             }
             sha::BASE if self.dport.sha_runs() => self.sha.read(offset),
             sha::BASE => return Err(SHA_OFF),
@@ -653,9 +656,14 @@ impl Soc {
             block if let Some(clock) = outputs::clock(block) => {
                 self.runs(block, clock)?;
                 let pll = matches!(self.clock.source, Source::Pll(_));
-                let stored = self.outputs.write(now, block, offset, value, pll);
-                self.follow(now);
-                self.route(now);
+                let heard = self.outputs.inputs();
+                let stored = (self.outputs).write(now, block, offset, value, pll, &self.pins);
+                if heard.eq(self.outputs.inputs()) {
+                    self.follow(now);
+                    self.route(now);
+                } else {
+                    self.watch(now);
+                }
                 told(stored)
             }
             sha::BASE if self.dport.sha_runs() => self.sha.write(offset, value).map(Ok),
@@ -736,7 +744,7 @@ impl Soc {
                 self.follow(now);
                 self.route(now);
             } else if !self.dport.runs(bit) && self.outputs.counts(base) {
-                let what = "a timer that counts with its clock off";
+                let what = "its clock turned off while it counts, sends or receives";
                 return Err(Refused::Setting(blocks::part(base), what));
             }
         }

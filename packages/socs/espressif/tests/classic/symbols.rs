@@ -1,0 +1,119 @@
+//! What stock sketches send to LED strips and read back as runs of levels, through the RMT.
+
+use super::run::{Input, MS, on_both_roms, sketch, split};
+use orbe_espressif::esp32::{TICK_HZ, Tick};
+
+const US: u64 = TICK_HZ / 1_000_000;
+
+/// How long each level lasts in the bursts of `edges`, which gaps of over 50 us part. The last
+/// low of a burst has no end.
+fn bursts(edges: &[(Tick, bool)]) -> Vec<Vec<u64>> {
+    let mut bursts = vec![Vec::new()];
+    for pair in edges.windows(2) {
+        let length = pair[1].0.0 - pair[0].0.0;
+        if length > 50 * US && !pair[0].1 {
+            bursts.push(Vec::new());
+        } else {
+            bursts.last_mut().unwrap().push(length);
+        }
+    }
+    bursts.retain(|burst| !burst.is_empty());
+    bursts
+}
+
+/// The bytes one burst sends to an LED strip, with 0.8 us and 0.4 us as a 1, and 0.4 us and 0.8 us as
+/// a 0.
+fn bytes(burst: &[u64]) -> Vec<u8> {
+    let [short, long] = [US * 2 / 5, US * 4 / 5];
+    let bit = |pair: &[u64]| match *pair {
+        [high] if high == short || high == long => u8::from(high == long),
+        [high, low] if [high, low] == [long, short] => 1,
+        [high, low] if [high, low] == [short, long] => 0,
+        _ => panic!("no bit of an LED strip: {pair:?}"),
+    };
+    let bits: Vec<u8> = burst.chunks(2).map(bit).collect();
+    let byte = |bits: &[u8]| bits.iter().fold(0, |byte, bit| byte << 1 | bit);
+    bits.chunks(8).map(byte).collect()
+}
+
+#[test]
+fn led_strips_get_their_colors_bit_for_bit() {
+    on_both_roms(|rom| {
+        let seen = sketch(rom, "pixels", &[4, 18], &[], 250);
+        let app = seen.app();
+        assert_eq!(app.last().unwrap(), "done");
+        let one = bursts(&seen.edges(4));
+        let one: Vec<_> = one.iter().map(|burst| bytes(burst)).collect();
+        assert_eq!(one, [[0x00, 0x81, 0xff], [0; 3]], "green, red and blue");
+        // The strip's 720 bits are over ten times what the channel's memory holds.
+        let strip = bursts(&seen.edges(18));
+        let strip: Vec<_> = strip.iter().map(|burst| bytes(burst)).collect();
+        let first: Vec<u8> = (0..30).flat_map(|n| [255 - n, n, 0x55]).collect();
+        assert_eq!(strip, [first, [2, 1, 3].repeat(30)]);
+    });
+}
+
+/// Two runs on GPIO4 after the sketch asks for each, both with a spike of 2 us at 60 us.
+fn runs() -> Vec<Input> {
+    let levels = [
+        (0, true),
+        (60, false),
+        (62, true),
+        (100, false),
+        (350, true),
+        (1000, false),
+    ];
+    let run = |from: u64| levels.map(|(at, level)| (Tick(from * MS + at * US), 4, level));
+    [run(150), run(200)].concat()
+}
+
+#[test]
+fn runs_of_levels_go_out_and_come_back() {
+    on_both_roms(|rom| {
+        let seen = sketch(rom, "symbols", &[4, 18], &runs(), 400);
+        let app = seen.app();
+        assert!(app[0].ends_with("4329 "), "{app:?}");
+        assert!(app[1].ends_with("holds by itself."), "{app:?}");
+        let app = &app[2..];
+        // The last low before the receiver goes idle has no length.
+        let told = [
+            "sent 1",
+            "looped",
+            "plain 1, 3: 1/60 0/2 1/38 0/250 1/650 0/0",
+            "filtered 1, 2: 1/100 0/250 1/650 0/0",
+            "own 1, 3: 1/100 0/50 1/20 0/30 1/7 0/0",
+            "done",
+        ];
+        assert_eq!(app[..6], told);
+        // The end of the loop comes after IDF has cleared it, so the next write takes it for its
+        // own. A board prints the same cause and address.
+        assert!(app[6].contains("panic'ed (LoadProhibited)"), "{app:?}");
+        assert!(
+            app.iter()
+                .any(|line| line.starts_with("EXCVADDR: 0x00000018"))
+        );
+
+        let bursts = bursts(&seen.edges(18));
+        let us = |lengths: &[u64]| lengths.iter().map(|us| us * US).collect::<Vec<_>>();
+        // The idle level goes high a store before the send starts.
+        let first = bursts[0][0] - 5 * US;
+        assert!((1..US / 10).contains(&first), "{first}");
+        let ramp: Vec<u64> = (0..200).flat_map(|n| [5 + n / 2, 10]).collect();
+        assert_eq!(bursts[0][1..400], us(&ramp)[1..]);
+        // A loop idles for one clock between two rounds.
+        let looped = &bursts[0][402..];
+        let round = us(&[100, 50, 20, 31]);
+        assert!(looped.len() > 90, "{}", looped.len());
+        assert!(looped.chunks(4).all(|part| round.starts_with(part)));
+        assert_eq!(bursts[1], us(&[100, 50, 20, 30, 7]));
+    });
+}
+
+#[test]
+fn a_run_with_the_rmt_is_the_same_however_it_is_split() {
+    std::thread::scope(|scope| {
+        scope.spawn(|| split("pixels", &[4, 18], &[], 200));
+        scope.spawn(|| split("symbols", &[18], &runs(), 250));
+        scope.spawn(|| split("symbols", &[], &runs(), 250));
+    });
+}

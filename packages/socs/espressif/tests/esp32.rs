@@ -175,7 +175,6 @@ fn a_part_no_model_runs_is_named() {
         (b'z', "the sleep settings (RTC_CNTL)"),
         (b'l', "a light sleep"),
         (b'a', "the ADC"),
-        (b'n', "the RMT"),
         (b'w', "I2C0"),
         (b's', "SPI3 (VSPI)"),
     ] {

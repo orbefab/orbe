@@ -21,6 +21,7 @@ mod memory;
 mod motor;
 mod outputs;
 mod pins;
+mod rmt;
 mod rom;
 mod rtc;
 mod sha;

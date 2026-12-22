@@ -2,6 +2,7 @@
 
 mod pulses;
 pub mod run;
+mod symbols;
 
 use std::path::PathBuf;
 

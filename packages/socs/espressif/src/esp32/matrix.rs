@@ -24,6 +24,8 @@ const UART: u32 = 34;
 const LEDC: u32 = 43;
 /// `ETS_RTC_CORE_INTR_SOURCE`.
 const RTC_CORE: u32 = 46;
+/// `ETS_RMT_INTR_SOURCE`.
+const RMT: u32 = 47;
 
 /// `DPORT_CPU_INTR_FROM_CPU_0_REG` to `3`.
 const FROM_CPU: std::ops::Range<u32> = 0x0dc..0x0ec;
@@ -48,6 +50,7 @@ pub(crate) struct Levels {
     pub(crate) uarts: [bool; 3],
     pub(crate) ledc: bool,
     pub(crate) rtc: bool,
+    pub(crate) rmt: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -76,7 +79,14 @@ impl Matrix {
         for (index, line) in levels.uarts.into_iter().enumerate() {
             sources |= u128::from(line) << (UART + index as u32);
         }
-        sources | u128::from(levels.ledc) << LEDC | u128::from(levels.rtc) << RTC_CORE
+        for (line, source) in [
+            (levels.ledc, LEDC),
+            (levels.rtc, RTC_CORE),
+            (levels.rmt, RMT),
+        ] {
+            sources |= u128::from(line) << source;
+        }
+        sources
     }
 
     /// The CPU interrupts that are high on CPU `core`.

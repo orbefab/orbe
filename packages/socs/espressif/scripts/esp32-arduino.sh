@@ -39,6 +39,7 @@ fi
 
 # Each library a sketch includes: its header, its name in the library manager and its version.
 libraries=(
+  "Adafruit_NeoPixel.h|Adafruit NeoPixel|1.15.5"
   "ESP32Servo.h|ESP32Servo|3.2.1"
 )
 check_libraries() {

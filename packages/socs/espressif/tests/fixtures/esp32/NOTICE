@@ -20,6 +20,10 @@ The servo sketch also links ESP32Servo 3.2.1, Copyright (c) 2017 John K. Bennett
 Harrington, under LGPL-2.1-or-later. Its source is
 https://github.com/madhephaestus/ESP32Servo/archive/refs/tags/3.2.1.tar.gz
 
+The pixels sketch also links Adafruit NeoPixel 1.15.5, by Phil "Paint Your Dragon" Burgess and
+others for Adafruit Industries, under LGPL-3.0-or-later. Its source is
+https://github.com/adafruit/Adafruit_NeoPixel/archive/refs/tags/1.15.5.tar.gz
+
 bootloader.bin   24992 47bbbfca119fe87190f63a67af9d85adff6433bcf3812ec92a9b9c9416a53ad1
 partitions.bin    3072 148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1
 boot_app0.bin     8192 f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0
@@ -34,3 +38,5 @@ pwm             279376 bc8007e32d76aec51494959e2cb42e0e1320a7d22345f249c9c2e4742
 pwmread         281232 daa8cfa037a4e097715388fa5ac7ee9b88898d2a070e294d00b6de9183f75fe9
 servo           284224 5f60404627b169049da2f2e1ba37388ad853db031c90a8ef5bda242f99c930f9
 motor           280192 56661f09ebd623851177e50b47e15f32a57105914315ab489ce186852bfe40d4
+pixels          289744 4e4e80540e683d0b5eee45c677b55ba56ac8dda2560f85a9e3c152ef24f8daaf
+symbols         287840 b34bbaf14b15219a379675c0b2d3ef16d38c8265ac3d5f31cfbed13c3fb530ab
