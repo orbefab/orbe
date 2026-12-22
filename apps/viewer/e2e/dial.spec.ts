@@ -187,15 +187,15 @@ test.describe("dial", () => {
    * contact, as the falling edges of its line, and the values the sketch printed. A reply counts
    * the changes and edges it left out in `more` and `edges_more`, so both must be 0. */
   function listed(reply: OrbeEnvelope) {
-    type Change = { kind: string; ref?: string; level?: string; text?: string };
+    type Change = { kind: string; refs?: string[]; level?: string; text?: string };
     const data = reply.data as { changes?: Change[]; edges?: Change[]; more?: number; edges_more?: number } | undefined;
     const changes = data?.changes ?? [];
     const edges = data?.edges ?? [];
-    const lows = (ref: string) => edges.filter((c) => c.ref === ref && c.level === "low").length;
+    const lows = (name: string) => edges.filter((c) => c.refs?.[0] === name && c.level === "low").length;
     return {
       ok: reply.ok && data?.more === 0 && data?.edges_more === 0,
-      clockwise: lows("@knob.GPIO1"),
-      counter: lows("@knob.GPIO2"),
+      clockwise: lows("knob.GPIO1"),
+      counter: lows("knob.GPIO2"),
       printed: changes.filter((c) => c.kind === "serial").map((c) => c.text?.trim()),
     };
   }

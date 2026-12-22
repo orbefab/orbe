@@ -431,7 +431,7 @@ impl OneWireTarget for Ds18b20 {
     fn reset(&mut self, cx: &mut Cx, at: Time) -> bool {
         if !self.powered {
             if !self.vdd_present {
-                cx.broke("parasite_power", at);
+                cx.unmodeled("parasite_power", at);
             }
             self.bus = BusState::Idle;
             return false;

@@ -231,7 +231,7 @@ A transient ends with `near`, every held reading close to a part's limit, sorted
 | `code` | The warning the limit raises, such as `rating.supply_low` or `chip.input_level`. |
 | `limit` | `current`, `power`, `voltage_high`, an absolute maximum, `operating_high`, the top of an operating range such as a supply's recommended maximum, `voltage_low`, `supply_min`, `logic_high`, `logic_low`, `edge`, a line's edge against a quarter of its clock's shortest gap, or `i2c_rise`, an I2C line's rise against the I2C specification's limit for its mode. An edge entry is near when it passes but would fail with twice its wiring. |
 | `ref` | The pin, part or quantity, such as `#u1.pin.VCC`. |
-| `reading` and `value` | The held reading and the limit, in `unit`. A logic limit is the guaranteed `VIH` or `VIL` in volts. An edge's reading is its slowest edge's time and its value the limit, in seconds. |
+| `reading` and `value` | The held reading and the limit, in `unit` and in full. A logic limit is the guaranteed `VIH` or `VIL` in volts. An edge's reading is its slowest edge's time and its value the limit, in seconds. |
 | `unit` | `A`, `W`, `V`, or `s` for an edge. |
 | `share` | The margin as a share of the scale: the limit, a supply minimum or maximum, the rail margin for a pin's window, or the part's supply for a logic threshold. |
 | `t_ps` | Where that hold began. |

@@ -114,13 +114,13 @@ test.describe("knob", () => {
   test("`orbe pause` lists what the page's turn did while playing", async () => {
     const paused = orbe("pause", "--edges");
     const data = paused.data as
-      | { edges?: { kind: string; ref?: string; level?: string }[]; leds?: { ref: string; state: string }[] }
+      | { edges?: { kind: string; refs?: string[]; level?: string }[]; leds?: { refs: string[]; state: string }[] }
       | undefined;
     await waitState(page, "paused");
     expect({
       ok: paused.ok,
-      d13: (data?.edges ?? []).some((edge) => edge.ref === "@nano.D13" && edge.level === "high"),
-      led1: data?.leds?.find((led) => led.ref === "@led1")?.state,
+      d13: (data?.edges ?? []).some((edge) => edge.refs?.[0] === "nano.D13" && edge.level === "high"),
+      led1: data?.leds?.find((led) => led.refs[0] === "led1")?.state,
     }).toEqual({ ok: true, d13: true, led1: "lit" });
   });
 

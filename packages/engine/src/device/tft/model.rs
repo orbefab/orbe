@@ -104,10 +104,9 @@ pub(crate) const BUILT_SETTINGS: [&str; 8] = [
     "glass_inverted",
 ];
 
-/// A command the model does not run as sent: a register command short of parameters, a window
-/// whose start is past its end, a pixel past the frame memory, partial or idle mode, a MADCTL
-/// that sets a refresh order bit, an LCMCTRL that flips the gate scan, or an ILI9341 `RAMWRC`
-/// while the controller is in Sleep In.
+/// A command the controller cannot take as sent: a register command short of parameters, a window
+/// whose start is past its end, a pixel past the frame memory, or an ILI9341 `RAMWRC` while the
+/// controller is in Sleep In.
 const COMMAND: &str = "command";
 /// Pixels while the pixel format is not 16 bits.
 const PIXEL_FORMAT: &str = "pixel_format";
@@ -117,9 +116,14 @@ const READ: &str = "read";
 const SCROLL: &str = "scroll";
 /// A command inside a wait the sheet sets. It still runs.
 const TIMING: &str = "timing";
-/// A transaction with a phase on more than one lane, or bits that are not whole bytes, or a
-/// byte's clocks on `SCLK` with `CS` low and no record, as bit-banged SPI gives.
+/// A transaction with a phase on more than one lane, or bits that are not whole bytes.
 const BUS: &str = "bus";
+/// Partial or idle mode, a MADCTL that sets a refresh order bit, or an LCMCTRL that flips the
+/// gate scan. The model stores each and shows the picture without it.
+const PANEL_MODE: &str = "panel_mode";
+/// A byte's clocks on `SCLK` with `CS` low and no record, as bit-banged SPI gives. The model
+/// reads records only.
+const BIT_BANG: &str = "bit_bang";
 
 /// One controller's row: what sets it apart from the others the model runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -624,7 +628,7 @@ impl<C: Sheet> Device for Tft<C> {
     /// going low, while powered, resets the registers and drops an open command with no row,
     /// and its waits start when it goes high. The frame memory keeps its pixels through it.
     /// A byte's clocks on `SCLK` with `CS` low and no record are bits it cannot read, which
-    /// break rule `bus`.
+    /// are feature `bit_bang`.
     fn input(&mut self, cx: &mut Cx, at: Time, levels: Levels) {
         let table = C::TABLE;
         let powered = levels.high(WATCH_VCC);
@@ -637,7 +641,7 @@ impl<C: Sheet> Device for Tft<C> {
         } else if rose && powered && !controller.reset {
             controller.bare = controller.bare.saturating_add(1);
             if controller.bare == BARE_CLOCKS {
-                cx.broke(BUS, at);
+                cx.unmodeled(BIT_BANG, at);
             }
         }
         if powered != controller.powered {
@@ -868,12 +872,12 @@ impl<C: Sheet> Tft<C> {
             }
             RAMWR | RAMWRC => {
                 if registers.colmod & 0x07 != 0x05 {
-                    cx.broke(PIXEL_FORMAT, at);
+                    cx.unmodeled(PIXEL_FORMAT, at);
                     Open::Skip
                 } else if command == RAMWRC && registers.sleep && !table.ramwrc_in_sleep {
                     // The row's sheet marks RAMWRC unavailable in Sleep In, so the pixels are
                     // not written. A command the sheet will not take warns `command` and does
-                    // not run, as partial mode does.
+                    // not run.
                     cx.broke(COMMAND, at);
                     Open::Skip
                 } else {
@@ -890,12 +894,12 @@ impl<C: Sheet> Tft<C> {
                 }
             }
             _ if table.reads.contains(&command) => {
-                cx.broke(READ, at);
+                cx.unmodeled(READ, at);
                 Open::Skip
             }
             _ => {
                 if matches!(command, PTLON | IDMON) {
-                    cx.broke(COMMAND, at);
+                    cx.unmodeled(PANEL_MODE, at);
                 }
                 registers.store(command);
                 Open::Skip
@@ -1006,21 +1010,21 @@ impl<C: Sheet> Tft<C> {
             MADCTL => {
                 registers.madctl = bytes[0];
                 if bytes[0] & (ML | MH) != 0 {
-                    cx.broke(COMMAND, at);
+                    cx.unmodeled(PANEL_MODE, at);
                 }
             }
             COLMOD => registers.colmod = bytes[0],
             LCMCTRL => {
                 registers.lcmctrl = bytes[0];
                 if (bytes[0] ^ table.lcmctrl.unwrap_or(bytes[0])) & XGS != 0 {
-                    cx.broke(COMMAND, at);
+                    cx.unmodeled(PANEL_MODE, at);
                 }
             }
             VSCRDEF => registers.scroll.0 = word(0),
             VSCRSADD => {
                 registers.scroll.1 = word(0);
                 if registers.scroll.1 != registers.scroll.0 {
-                    cx.broke(SCROLL, at);
+                    cx.unmodeled(SCROLL, at);
                 }
             }
             _ => unreachable!("only a register command runs"),

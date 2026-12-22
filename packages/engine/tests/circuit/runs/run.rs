@@ -314,16 +314,26 @@ pub(crate) fn assert_transient_example_folder(name: &str, out: &Path, results: &
         assert_kept_resets(name, &doc, 0);
     } else if name == "st7789-faults" {
         // An early `SWRESET`, a read, a scroll, a cut-short `CASET`, 18-bit pixels and a 9-bit
-        // transaction each break their rule once. `render_tft.py` checks each one's time.
-        let want = vec![("chip.protocol".to_string(), "#lcd1".to_string()); 6];
-        assert_eq!(found, want, "{name}: {}", doc["diagnostics"]);
-        let rules: Vec<&str> = (doc["diagnostics"].as_array().unwrap().iter())
-            .map(|d| d["data"]["rule"].as_str().unwrap())
+        // transaction each warn once. `render_tft.py` checks each one's time.
+        assert!(found.iter().all(|(_, refs)| refs == "#lcd1"), "{found:?}");
+        let warned: Vec<(&str, &str)> = (doc["diagnostics"].as_array().unwrap().iter())
+            .map(|d| {
+                let name = d["data"].get("rule").or(d["data"].get("feature"));
+                (d["code"].as_str().unwrap(), name.unwrap().as_str().unwrap())
+            })
             .collect();
         assert_eq!(
-            rules,
-            ["timing", "read", "scroll", "command", "pixel_format", "bus"],
-            "{name}"
+            warned,
+            [
+                ("chip.protocol", "timing"),
+                ("chip.unmodeled_feature", "read"),
+                ("chip.unmodeled_feature", "scroll"),
+                ("chip.protocol", "command"),
+                ("chip.unmodeled_feature", "pixel_format"),
+                ("chip.protocol", "bus"),
+            ],
+            "{name}: {}",
+            doc["diagnostics"]
         );
     } else {
         assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);

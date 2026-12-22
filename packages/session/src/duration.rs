@@ -100,6 +100,33 @@ pub fn ms_text(ps: u64) -> String {
     format!("{}{unit}", decimal(ps, exponent))
 }
 
+/// A time as text shows it, to three digits and never coarser than a whole ms: `76.1ms`,
+/// `154ms`, `2.507s`. [`ms_text`] gives the exact time, for a command or an edge.
+pub fn shown(ps: u64) -> String {
+    ms_text(rounded(ps, coarsest(ps)))
+}
+
+/// [`shown`] with as many digits as tell it from `other`, so a step of 1 us at 100 ms reads
+/// `100.001ms` beside `100ms`.
+pub fn shown_beside(ps: u64, other: u64) -> String {
+    let mut to = coarsest(ps);
+    while ps != other && to > 1 && rounded(ps, to) == rounded(other, to) {
+        to /= 10;
+    }
+    ms_text(rounded(ps, to))
+}
+
+/// What [`shown`] rounds `ps` to: its third digit, or 1 ms when that is finer.
+fn coarsest(ps: u64) -> u64 {
+    const MS: u64 = 1_000_000_000;
+    let digits = ps.checked_ilog10().unwrap_or(0);
+    10u64.pow(digits.saturating_sub(2)).min(MS)
+}
+
+fn rounded(ps: u64, to: u64) -> u64 {
+    ps.saturating_add(to / 2) / to * to
+}
+
 /// A time of the session in ms, as `--json` gives it: the exact decimal read as a number.
 pub fn ms_value(ps: u64) -> f64 {
     decimal(ps, 9).parse().expect("a decimal reads as a number")
@@ -118,7 +145,26 @@ fn decimal(ps: u64, exponent: u32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, ms_text, ms_value};
+    use super::{Duration, ms_text, ms_value, shown, shown_beside};
+
+    #[test]
+    fn a_time_shows_three_digits_and_every_whole_ms() {
+        for (ps, text) in [
+            (0, "0s"),
+            (1, "0.000000001ms"),
+            (20_000_000, "0.02ms"),
+            (76_086_875_000, "76.1ms"),
+            (100_060_000_000, "100ms"),
+            (999_999_000_000, "1s"),
+            (2_507_400_000_000, "2.507s"),
+            (7_200_000_000_000_000, "7200s"),
+        ] {
+            assert_eq!(shown(ps), text, "{ps}");
+        }
+        assert_eq!(shown_beside(100_001_000_000, 100_000_000_000), "100.001ms");
+        assert_eq!(shown_beside(126_000_000_000, 100_000_000_000), "126ms");
+        assert_eq!(shown_beside(100_060_000_000, 0), "100ms");
+    }
 
     #[test]
     fn a_time_prints_in_ms_or_s_and_reads_back_as_a_step() {

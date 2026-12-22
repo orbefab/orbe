@@ -15,7 +15,7 @@
 //!
 //! The model does not run the sample rate, the digital low-pass filter, the FIFO, the DMP, the
 //! auxiliary I2C master or bypass, the interrupt pin, FSYNC, low-power cycling, axis standby or
-//! self-test. A write that turns one of the last seven on warns its rule once, so a sketch that
+//! self-test. A write that turns one of the last seven on warns `chip.unmodeled_feature` once, so a sketch that
 //! counts on one is told.
 
 use orbe_model::{
@@ -210,7 +210,7 @@ impl Mpu6050 {
             return;
         }
         if byte & CYCLE != 0 && byte & SLEEP == 0 {
-            cx.broke("low_power", at);
+            cx.unmodeled("low_power", at);
         }
         self.set(REG_PWR_MGMT_1, byte);
     }
@@ -218,13 +218,13 @@ impl Mpu6050 {
     /// RM §4.27. A set `SIG_COND_RESET` clears the sensor registers.
     fn write_user_ctrl(&mut self, cx: &mut Cx, at: Time, byte: u8) {
         if byte & DMP_EN != 0 {
-            cx.broke("dmp", at);
+            cx.unmodeled("dmp", at);
         }
         if byte & FIFO_EN != 0 {
-            cx.broke("fifo", at);
+            cx.unmodeled("fifo", at);
         }
         if byte & I2C_MST_EN != 0 {
-            cx.broke("aux_i2c", at);
+            cx.unmodeled("aux_i2c", at);
         }
         if byte & SIG_COND_RESET != 0 {
             for reg in REG_ACCEL_XOUT_H..=DATA_LAST {
@@ -240,47 +240,47 @@ impl Mpu6050 {
             REG_USER_CTRL => self.write_user_ctrl(cx, at, byte),
             REG_PWR_MGMT_2 => {
                 if byte != 0 {
-                    cx.broke("low_power", at);
+                    cx.unmodeled("low_power", at);
                 }
                 self.set(reg, byte);
             }
             REG_GYRO_CONFIG | REG_ACCEL_CONFIG => {
                 if byte & SELF_TEST != 0 {
-                    cx.broke("self_test", at);
+                    cx.unmodeled("self_test", at);
                 }
                 self.set(reg, byte);
             }
             REG_CONFIG => {
                 if byte & EXT_SYNC_SET != 0 {
-                    cx.broke("interrupt", at);
+                    cx.unmodeled("interrupt", at);
                 }
                 self.set(reg, byte);
             }
             REG_FIFO_EN => {
                 if byte != 0 {
-                    cx.broke("fifo", at);
+                    cx.unmodeled("fifo", at);
                 }
                 self.set(reg, byte);
             }
             REG_INT_PIN_CFG => {
                 if byte & I2C_BYPASS_EN != 0 {
-                    cx.broke("aux_i2c", at);
+                    cx.unmodeled("aux_i2c", at);
                 }
                 if byte & FSYNC_INT_EN != 0 {
-                    cx.broke("interrupt", at);
+                    cx.unmodeled("interrupt", at);
                 }
                 self.set(reg, byte);
             }
             REG_INT_ENABLE => {
                 if byte != 0 {
-                    cx.broke("interrupt", at);
+                    cx.unmodeled("interrupt", at);
                 }
                 self.set(reg, byte);
             }
             // Bank select, memory start address, memory read/write and program start: the DMP's
             // memory, which the register map leaves undocumented.
-            0x6D..=0x70 => cx.broke("dmp", at),
-            REG_FIFO_R_W => cx.broke("fifo", at),
+            0x6D..=0x70 => cx.unmodeled("dmp", at),
+            REG_FIFO_R_W => cx.unmodeled("fifo", at),
             // The status, data, FIFO count and identity registers are read-only.
             // SIGNAL_PATH_RESET resets the analog paths and keeps the sensor registers (RM §4.26).
             REG_INT_STATUS..=0x60
@@ -384,11 +384,11 @@ impl I2cTarget for Mpu6050 {
             }
             REG_FIFO_COUNT_H | REG_FIFO_COUNT_L => 0,
             REG_FIFO_R_W => {
-                cx.broke("fifo", at);
+                cx.unmodeled("fifo", at);
                 0
             }
             0x6D..=0x70 => {
-                cx.broke("dmp", at);
+                cx.unmodeled("dmp", at);
                 0
             }
             _ => self.reg(reg),

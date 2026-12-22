@@ -1451,7 +1451,10 @@ fn gaps(tree: &Node) -> Vec<NotSimulated> {
             item.get("why").and_then(Node::str),
         ) {
             out.push(NotSimulated {
-                what: format!("accepted {code} on {pin}"),
+                what: match item.get("rule").and_then(Node::str) {
+                    Some(rule) => format!("accepted {code} rule {rule} on {pin}"),
+                    None => format!("accepted {code} on {pin}"),
+                },
                 why: why.to_string(),
                 pins: None,
             });

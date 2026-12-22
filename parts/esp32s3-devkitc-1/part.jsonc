@@ -54,7 +54,7 @@
     "capacitor-0603": "0.2.0", "cp2102n-qfn28": "0.2.3", "esp32s3-wroom-1-n16r8": "0.2.9",
     "lesd5d5-sod523": "0.2.2", "npn-l8050-sot23": "0.2.5", "pin-header-1x22": "0.2.1",
     "resistor-0603": "0.2.0", "sgm2212-sot223": "0.2.4", "sk68xxmini-hs": "0.2.7",
-    "tactile-switch-ntc013": "0.2.3", "usb-micro-b": "0.3.0"
+    "tactile-switch-ntc013": "0.2.3", "usb-micro-b": "0.3.1"
   },
   "params": { "app": {}, "partitions": {} },
   "ground": "mod.GND", // on the net every ground trace joins

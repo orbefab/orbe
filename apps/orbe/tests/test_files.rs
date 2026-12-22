@@ -564,7 +564,7 @@ fn a_folder_named_like_a_test_file_is_skipped_and_the_run_summarizes() {
         (
             0,
             "PASS tests/a.test (scene.jsonc)\nPASS tests/z.test (scene.jsonc)\n2 passed, 0 failed\n\
-             Build scene.jsonc: clean\n  exercise     no test drove btn1.\n  orbe ...\n",
+             Build scene.jsonc: not fully checked, 0s simulated in 2 tests\n  not checked  nano never started its sketch in any of 2 runs, the longest 0s simulated\n  exercise     no test drove btn1.\n  orbe ...\n",
             ""
         )
     );
@@ -606,7 +606,7 @@ fn a_utf8_byte_order_mark_on_a_scene_or_a_test_is_accepted() {
         (
             0,
             "PASS tests/a.test (scene.jsonc)\n1 passed, 0 failed\n\
-             Build scene.jsonc: clean\n  exercise     no test drove btn1.\n  orbe ...\n",
+             Build scene.jsonc: not fully checked, 0s simulated\n  not checked  nano never started its sketch in the 0s simulated\n  exercise     no test drove btn1.\n  orbe ...\n",
             ""
         )
     );
@@ -627,7 +627,7 @@ fn a_test_with_no_expect_line_fails() {
         "FAIL tests/a.test (scene.jsonc)\n  error[usage]: tests/a.test has no `expect` line, so it checks nothing\n    hint: add an `expect` line, such as `expect @led1 off` or `expect no diagnostics`\n\
          FAIL tests/b.test (scene.jsonc)\n  error[usage]: tests/b.test has no `expect` line, so it checks nothing\n    hint: add an `expect` line, such as `expect @led1 off` or `expect no diagnostics`\n\
          0 passed, 2 failed\n\
-         Build scene.jsonc: 2 failed tests\n  exercise     no test drove btn1, and no `expect` read led1.\n  orbe ...\n"
+         Build scene.jsonc: 2 failed tests, not fully checked, led1 never checked, 10ms simulated in 2 tests\n  not checked  nano never started its sketch in any of 2 runs, the longest 10ms simulated\n  exercise     no test drove btn1, and no `expect` read led1.\n  orbe ...\n"
     );
     let run = orbe(dir.path(), &["test", "--json"]);
     assert_eq!(run.code, 2, "{}", run.stdout);
@@ -806,7 +806,8 @@ fn a_slow_test_step_hits_step_timeout_and_the_remaining_tests_still_run() {
     );
     // The verdict counts it as timed out, not failed, and does not read clean.
     assert!(
-        run.stdout.contains("Build scene.jsonc: 1 timed out test\n"),
+        run.stdout
+            .contains("Build scene.jsonc: 1 timed out test, oled never checked, "),
         "{}",
         run.stdout
     );
@@ -836,8 +837,9 @@ fn a_slow_test_step_hits_step_timeout_and_the_remaining_tests_still_run() {
     assert_eq!(verdict["clean"], false, "{verdict}");
     assert_eq!(verdict["failed"], 0, "{verdict}");
     assert_eq!(verdict["timed_out"], 1, "{verdict}");
-    assert_eq!(
-        verdict["lines"][0], "Build scene.jsonc: 1 timed out test",
+    let line = verdict["lines"][0].as_str().unwrap();
+    assert!(
+        line.starts_with("Build scene.jsonc: 1 timed out test, oled never checked, "),
         "{verdict}"
     );
 }
@@ -1081,7 +1083,7 @@ fn a_test_below_real_time_says_its_speed_on_stderr() {
     assert_eq!(
         unhashed(&slow.stdout),
         "PASS tests/a.test (scene.jsonc)\n1 passed, 0 failed\n\
-         Build scene.jsonc: clean\n  exercise     no test drove btn1, and no `expect` read led1.\n  orbe ...\n"
+         Build scene.jsonc: not fully checked, led1 never checked, 20ms simulated\n  not checked  nano never started its sketch in the 20ms simulated\n  exercise     no test drove btn1, and no `expect` read led1.\n  orbe ...\n"
     );
     let line = slow
         .stderr

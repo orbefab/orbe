@@ -8,11 +8,11 @@
 
 use std::collections::VecDeque;
 
-use orbe_engine::Probe;
 use orbe_engine::name::{Quantity, Ref as EngineRef};
+use orbe_engine::{Probe, Session};
 use orbe_scene::{RefMap, si_amount};
 
-use super::quantity;
+use super::{engine_name, quantity};
 use crate::duration::Duration;
 use crate::reply::{Change, Code, Error, Light};
 use crate::target::one_engine;
@@ -33,9 +33,14 @@ pub(super) const LIGHT_HOLD: Duration = Duration::from_ms(2);
 pub(super) struct Lamp {
     pub path: String,
     pub column: EngineRef,
+    /// The LED in the engine.
+    pub engine: String,
     pub lit: f64,
     pub dim: f64,
 }
+
+/// A voltage across an LED over this much, in V, is forward voltage.
+const FORWARD_VOLTS: f64 = 0.1;
 
 #[derive(Clone, Copy, Debug)]
 struct Span {
@@ -91,6 +96,7 @@ impl Log {
             lamps.push(Lamp {
                 path: path.clone(),
                 column: quantity(&engine, Quantity::I),
+                engine,
                 lit,
                 dim,
             });
@@ -121,6 +127,26 @@ impl Log {
 
     pub(super) fn lamps(&self) -> &[Lamp] {
         &self.lamps
+    }
+
+    /// What lamp `index` saw since the session began, however briefly, up to `probe`'s time, or
+    /// up to the last accepted step with none.
+    pub(super) fn life(
+        &self,
+        index: usize,
+        engine: &Session,
+        probe: Option<&Probe>,
+    ) -> crate::verdict::LedSeen {
+        let lamp = &self.lamps[index];
+        let part = engine_name(&lamp.engine);
+        let now = probe.and_then(|probe| probe.get(&quantity(&lamp.engine, Quantity::V)));
+        let now = now.map_or(0.0, |volts| volts.get());
+        let [least, most] = engine.lamp_volts(&part).unwrap_or([0.0; 2]);
+        crate::verdict::LedSeen {
+            name: lamp.path.clone(),
+            forward: most.max(now) > FORWARD_VOLTS,
+            reverse: (-least.min(now)).max(0.0),
+        }
     }
 
     pub(super) fn position(&self, path: &str) -> Option<usize> {
@@ -442,13 +468,14 @@ fn steady_sentence(part: &str, want: Light, end: Glow, lit: f64, dim: f64) -> St
     format!(
         "{part} carries {} averaged over the last {} and {how}. {need}. Check the circuit with snapshot.",
         amperes_text(end.amperes, lit, dim),
-        crate::duration::ms_text(end.over_ps),
+        crate::duration::shown(end.over_ps),
     )
 }
 
 /// Three significant figures. From 0.1 mA up this is milliamps, so 0.34 mA rather than 340 uA.
 /// Trailing zeros are dropped. When that rounding would fall in another light state than the
-/// exact current, more digits are kept so the printed number stays in the real state. The
+/// exact current, or on a threshold the current is not at, more digits are kept so the printed
+/// number stays in the real state and apart from the threshold. The
 /// state is a strict `>` of each threshold, the same rule as [`Light::from_average`].
 fn amperes_text(amperes: f64, lit: f64, dim: f64) -> String {
     let state = Light::from_average(amperes, lit, dim);
@@ -481,7 +508,12 @@ fn amperes_text(amperes: f64, lit: f64, dim: f64) -> String {
         } else {
             rendered
         };
-        if printed_state(&text, scale, lit, dim) == Some(state) {
+        let printed = text.parse::<f64>().ok().map(|value| value * scale);
+        let on = |threshold: f64| {
+            printed.is_some_and(|printed| (printed - threshold).abs() <= threshold * 1e-12)
+                && amperes != threshold
+        };
+        if printed_state(&text, scale, lit, dim) == Some(state) && !on(lit) && !on(dim) {
             return format!("{text} {unit}");
         }
     }
@@ -616,6 +648,7 @@ mod tests {
             lamps: vec![Lamp {
                 path: path.into(),
                 column: "#led1.i".parse().expect("a current ref"),
+                engine: "led1".into(),
                 lit: 0.002,
                 dim: 0.0001,
             }],
@@ -652,6 +685,14 @@ mod tests {
         format!(
             "{part} carries {current} averaged over the last 20ms and {how}. {need}. Check the circuit with snapshot."
         )
+    }
+
+    #[test]
+    fn a_current_beside_a_threshold_never_prints_as_it() {
+        let shown = |amperes| amperes_text(amperes, 0.002, 0.0001);
+        assert_eq!(shown(0.0019996), "1.9996 mA");
+        assert_eq!(shown(0.002), "2 mA");
+        assert_eq!(shown(0.00009999), "99.99 uA");
     }
 
     #[test]

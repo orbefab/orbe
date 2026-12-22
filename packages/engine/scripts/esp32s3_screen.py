@@ -22,8 +22,8 @@ GPIO21 that the app's source sets, 0 when it configures the channel and then 409
 both at 5 kHz. Each row of `traces/display.csv` must be one flush, in order, with its rectangle,
 byte count and hash. `traces/display-lcd1.rgb565` must be the frame memory the flushes leave, with
 every pixel no flush reached zero, and the console in `traces/serial.csv` must hold the board's
-lines with their times left out. The run must hold no error, no `chip.protocol` and no
-`chip.link_miswired`.
+lines with their times left out. The run must hold no error, no `chip.protocol`, no
+`chip.unmodeled_feature` and no `chip.link_miswired`.
 """
 
 import argparse
@@ -41,7 +41,7 @@ PANEL = 360
 QIO = 1 << 1
 CS_KEEP = 1 << 8
 TIMED = ("P", "C", "F")
-FAILING = ("chip.protocol", "chip.link_miswired")
+FAILING = ("chip.protocol", "chip.unmodeled_feature", "chip.link_miswired")
 LINK = ["part", "pin", "kind", "cs", "phases", "bytes", "hash", "lanes"]
 DISPLAY = ["part", "x0", "y0", "x1", "y1", "bytes", "hash"]
 DUTIES = [("u1", "GPIO21", "duty", "", f"{duty}/4096@5000", "", "", "") for duty in (0, 4095)]

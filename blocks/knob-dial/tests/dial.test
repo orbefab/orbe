@@ -20,6 +20,11 @@ expect serial contains "value=35 mode=warm"
 expect @knob.px4 rgb(255,96,0)
 expect @knob.px5 rgb(51,19,0)
 expect @knob.px6 rgb(0,0,0)
+expect @knob.px7 rgb(0,0,0)
+expect @knob.px8 rgb(0,0,0)
+expect @knob.px9 rgb(0,0,0)
+expect @knob.px10 rgb(0,0,0)
+expect @knob.px11 rgb(0,0,0)
 # A tap at the bottom of the glass switches the arc, the mode text and the LEDs to cool.
 press @knob.tp 180 300
 step 50ms

@@ -7,7 +7,7 @@ mod registry_env;
 
 use std::fs;
 
-use live::{orbe, project};
+use live::{edit_scene, orbe, project};
 use tempfile::TempDir;
 
 /// A Nano on its USB cable with a 7 V jack on `feed`, `nano_accept` as the Nano's `accept`
@@ -289,7 +289,8 @@ fn test_json_lists_each_problem_as_a_flat_diagnostic() {
 /// folder the scene uses makes the record stale.
 #[test]
 fn the_test_record_holds_from_another_folder_until_a_part_folder_changes() {
-    let dir = nano_project("", "nano.VIN", "", "", SETTLE);
+    let test = "open\nstep 150ms\nexpect @nano.5V high\n";
+    let dir = nano_project("", "nano.VIN", "", "", test);
     fs::write(dir.path().join("orbe.jsonc"), "{ \"format\": 1 }\n").unwrap();
     let run = orbe(dir.path(), &["test"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
@@ -298,7 +299,7 @@ fn the_test_record_holds_from_another_folder_until_a_part_folder_changes() {
     assert_eq!(sheet.code, 0, "{}{}", sheet.stdout, sheet.stderr);
     assert!(
         sheet.stdout.contains(
-            "Build scene.jsonc: clean\n  from the last `orbe test` run, of tests/a.test\n"
+            "Build scene.jsonc: clean, 150ms simulated\n  from the last `orbe test` run, of tests/a.test\n"
         ),
         "{}",
         sheet.stdout
@@ -409,8 +410,14 @@ fn a_rating_is_accepted_by_the_pin_or_quantity_it_prints() {
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     // An accept no warning matched would read "raised by no test".
     assert!(
+        run.stdout.contains(". Reason given: A short test load.\n"),
+        "{}",
         run.stdout
-            .contains("accepted     rating.current on nano.D13 in the scene. A short test load.\n"),
+    );
+    assert!(
+        run.stdout.contains(
+            "accepted     rating.current on nano.D13 in the scene. Seen: nano.D13 carries "
+        ),
         "{}",
         run.stdout
     );
@@ -427,7 +434,8 @@ fn a_rating_is_accepted_by_the_pin_or_quantity_it_prints() {
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout
-            .contains("accepted     rating.voltage on led2.v in the scene. A reverse test.\n"),
+            .contains("accepted     rating.voltage on led2.v in the scene. Seen: led2.v ")
+            && run.stdout.contains(". Reason given: A reverse test.\n"),
         "{}",
         run.stdout
     );
@@ -460,4 +468,577 @@ fn two_parts_with_no_model_are_two_lines() {
     let run = orbe(dir.path(), &["test"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert_eq!(not_checked(&run.stdout), 2, "{}", run.stdout);
+}
+
+/// The first verdict record of an `orbe test --json` run that exits 0.
+fn record(dir: &TempDir) -> serde_json::Value {
+    let run = orbe(dir.path(), &["test", "--json"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    run.json()["data"]["verdicts"][0].clone()
+}
+
+/// `clean` needs each part that can be read to have been read. The test itself passes, and an
+/// input no test drove is named and stops nothing. An `expect warning` reads no part.
+#[test]
+fn a_part_no_expect_read_keeps_the_verdict_from_clean() {
+    let dir = project("open\nstep 150ms\nexpect no diagnostics\n");
+    let verdict = record(&dir);
+    assert_eq!(verdict["clean"], false, "{verdict}");
+    assert_eq!(
+        verdict["lines"][0],
+        "Build scene.jsonc: no problems found, led1 never checked, 150ms simulated"
+    );
+    assert_eq!(verdict["unread"], serde_json::json!(["led1"]));
+    assert_eq!(verdict["undriven"], serde_json::json!(["btn1"]));
+
+    fs::write(
+        dir.path().join("tests/b.test"),
+        "open\nstep 100ms\nexpect @led1 off\n",
+    )
+    .unwrap();
+    let verdict = record(&dir);
+    assert_eq!(verdict["clean"], true, "{verdict}");
+    assert_eq!(
+        verdict["lines"][0],
+        "Build scene.jsonc: clean, 250ms simulated in 2 tests"
+    );
+    assert_eq!(verdict["ran_ms"], 250.0);
+    assert_eq!(verdict["unread"], serde_json::json!([]));
+    assert_eq!(verdict["undriven"], serde_json::json!(["btn1"]));
+}
+
+/// The Nano's bootloader runs first, so a test that ends inside it never ran the sketch and
+/// says nothing of it.
+#[test]
+fn a_run_too_short_for_the_sketch_is_not_fully_checked() {
+    let dir = project("open\nstep 5ms\nexpect @led1 off\n");
+    let verdict = record(&dir);
+    assert_eq!(verdict["clean"], false, "{verdict}");
+    assert_eq!(verdict["fully_checked"], false, "{verdict}");
+    assert_eq!(verdict["not_started"], serde_json::json!(["nano"]));
+    let lines = verdict["lines"].as_array().unwrap();
+    assert_eq!(
+        lines[0],
+        "Build scene.jsonc: not fully checked, 5ms simulated"
+    );
+    assert!(
+        lines.iter().any(|line| line
+            == "  not checked  nano never started its sketch in the 5ms simulated"),
+        "{verdict}"
+    );
+}
+
+/// An LED wired backwards never lights. The verdict says what was seen, by its name, and gives
+/// no margin to keep for its reverse voltage. A check that waits for its light says the same.
+#[test]
+fn a_backwards_led_is_stated_by_name() {
+    let press = "open\nstep 100ms\npress @btn1\nstep 100ms\n";
+    let dir = project(&format!("{press}expect @led1 off\n"));
+    edit_scene(
+        &dir,
+        r#"["r1.b", "led1.anode"],
+    ["led1.cathode", "nano.GND"]"#,
+        r#"["r1.b", "led1.cathode"],
+    ["led1.anode", "nano.GND"]"#,
+    );
+    let verdict = record(&dir);
+    let facts = verdict["facts"].as_array().unwrap();
+    assert_eq!(facts.len(), 1, "{verdict}");
+    assert_eq!(facts[0]["kind"], "led_reversed");
+    assert_eq!(facts[0]["refs"], serde_json::json!(["led1"]));
+    let message = facts[0]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("led1 never lit, and every voltage across it was reverse, up to 4."),
+        "{message}"
+    );
+    assert_eq!(verdict["near"], serde_json::json!([]), "{verdict}");
+    assert_eq!(verdict["clean"], true, "{verdict}");
+
+    fs::write(
+        dir.path().join("tests/a.test"),
+        format!("{press}expect @led1 lit\n"),
+    )
+    .unwrap();
+    let run = orbe(dir.path(), &["test"]);
+    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.contains("note: led1 never lit, and every"),
+        "{}",
+        run.stdout
+    );
+}
+
+/// A sketch that drives a pin with nothing wired to it is stated. D13 has the board's own LED
+/// on it, D1 the resistor to its USB serial chip, which is not simulated, and a pull-up drives
+/// nothing.
+#[test]
+fn a_driven_pin_with_nothing_wired_is_stated() {
+    let dir = project("open\nstep 1500ms\nexpect @led1 off\n");
+    let blink = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../packages/engine/tests/firmware/sketch/drive.hex"
+    );
+    fs::copy(blink, dir.path().join("build/button.ino.hex")).unwrap();
+    let verdict = record(&dir);
+    let facts = verdict["facts"].as_array().unwrap();
+    assert_eq!(facts.len(), 1, "{verdict}");
+    assert_eq!(facts[0]["kind"], "pin_unwired");
+    assert_eq!(
+        facts[0]["message"],
+        "the sketch drove nano.D8, nano.D9 and nano.D5, with nothing wired to them"
+    );
+}
+
+/// A wired part with no engine model keeps the build from being fully checked, whatever its
+/// file says of why. One that only joins wires does not.
+#[test]
+fn a_wired_part_orbe_cannot_simulate_is_not_fully_checked() {
+    let part = |more: &str| {
+        format!(
+            r#"{{ "format": 1, "pins": {{ "VCC": [1], "GND": [2], "OUT": [3] }}{more} }}
+"#
+        )
+    };
+    let dir = nano_project(
+        "",
+        "nano.VIN",
+        r#""soil": { "type": "./soil" },"#,
+        r#", ["soil.VCC", "nano.5V"], ["soil.GND", "nano.GND"], ["soil.OUT", "nano.A0"]"#,
+        "open\nstep 150ms\nexpect @nano.5V high\n",
+    );
+    fs::create_dir_all(dir.path().join("soil")).unwrap();
+    let file = dir.path().join("soil/part.jsonc");
+    fs::write(
+        &file,
+        part(
+            r#", "not_simulated": [{ "what": "The probe", "why": "orbe has no moisture model." }]"#,
+        ),
+    )
+    .unwrap();
+    let verdict = record(&dir);
+    assert_eq!(verdict["clean"], false, "{verdict}");
+    assert_eq!(
+        verdict["lines"][0],
+        "Build scene.jsonc: not fully checked, 150ms simulated"
+    );
+    assert_eq!(verdict["limits"][0]["code"], "scene.no_model", "{verdict}");
+    assert_eq!(verdict["limits"][0]["refs"], serde_json::json!(["soil"]));
+
+    fs::write(&file, part(r#", "joins_only": true"#)).unwrap();
+    let verdict = record(&dir);
+    assert_eq!(verdict["clean"], true, "{verdict}");
+}
+
+/// A part of the project's own is named with how many of its values are estimates, and the
+/// verdict stays clean.
+#[test]
+fn a_project_part_is_named_with_its_estimates() {
+    let dir = nano_project(
+        "",
+        "nano.VIN",
+        r#""load": { "type": "./load" },"#,
+        r#", ["load.a", "nano.5V"], ["load.b", "nano.GND"]"#,
+        "open\nstep 150ms\nexpect @nano.5V high\n",
+    );
+    let resistor = fs::read_to_string(dir.path().join("parts/resistor-axial/part.jsonc")).unwrap();
+    fs::create_dir_all(dir.path().join("load")).unwrap();
+    fs::write(dir.path().join("load/part.jsonc"), &resistor).unwrap();
+    let scene = dir.path().join("scene.jsonc");
+    let text = fs::read_to_string(&scene).unwrap();
+    fs::write(
+        &scene,
+        text.replace(
+            r#"{ "type": "./load" }"#,
+            r#"{ "type": "./load", "resistance": "1k" }"#,
+        ),
+    )
+    .unwrap();
+    let verdict = record(&dir);
+    assert_eq!(verdict["clean"], true, "{verdict}");
+    let part = &verdict["project_parts"][0];
+    assert_eq!(part["part"], "./load");
+    let (values, estimates) = (&part["values"], &part["estimates"]);
+    assert!(values.as_u64() > Some(1), "{verdict}");
+    let line = verdict["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|line| line.as_str().filter(|l| l.starts_with("  project ")))
+        .unwrap_or_else(|| panic!("{verdict}"));
+    assert!(
+        line.contains("./load, ")
+            && (estimates == 0 || line.contains(&format!("{estimates} of its {values} values"))),
+        "{line}"
+    );
+}
+
+/// Each fact of the verdict's lines is a field of its record, and `refs` is always a list of
+/// scene names.
+#[test]
+fn the_record_gives_each_fact_as_a_field() {
+    let dir = nano_project(
+        r#"[{ "warning": "rating.voltage", "pin": "usb_serial.VCC", "why": "The CH340G takes it." }]"#,
+        "nano.5V",
+        "",
+        "",
+        "open\nstep 150ms\nexpect @nano.5V high\n",
+    );
+    let run = orbe(dir.path(), &["test", "--json"]);
+    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+    let verdict = run.json()["data"]["verdicts"][0].clone();
+    let problem = &verdict["problems"][0];
+    assert_eq!(problem["code"], "rating.voltage", "{verdict}");
+    assert_eq!(problem["refs"], serde_json::json!(["nano.5V"]));
+    assert_eq!(problem["test"], "tests/a.test");
+    let accepted = &verdict["accepted"][0];
+    assert_eq!(accepted["code"], "rating.voltage", "{verdict}");
+    assert_eq!(accepted["refs"], serde_json::json!(["nano.usb_serial.VCC"]));
+    assert_eq!(accepted["by"], "scene");
+    assert_eq!(accepted["why"], "The CH340G takes it.");
+    assert_eq!(accepted["seen"].as_array().map(Vec::len), Some(1));
+    for hash in ["scene", "parts", "firmware"] {
+        let hash = verdict["hashes"][hash].as_str().unwrap_or_default();
+        assert!(hash.starts_with("sha256:"), "{verdict}");
+    }
+    for key in ["edited", "expected", "limits", "stopped", "not_started"] {
+        assert_eq!(verdict[key], serde_json::json!([]), "{key}: {verdict}");
+    }
+}
+
+/// A scene of `parts` and `wires` on a 5 V supply, `psu`, with no board.
+fn bench(parts: &str, wires: &str, test: &str) -> TempDir {
+    let dir = project(test);
+    fs::write(dir.path().join("scene.jsonc"), bench_scene(parts, wires)).unwrap();
+    dir
+}
+
+fn bench_scene(parts: &str, wires: &str) -> String {
+    format!(
+        r#"{{
+  "format": 1,
+  "parts": {{ "psu": {{ "type": "barrel-jack-dc21", "voltage": "5V" }}, {parts} }},
+  "wires": [{wires}],
+  "ground": "psu.sleeve"
+}}
+"#
+    )
+}
+
+/// A part file of the project's own at `path`, with its pins numbered in order.
+fn own_part(dir: &TempDir, path: &str, pins: &[&str], more: &str) {
+    let pins: Vec<String> = (pins.iter().enumerate())
+        .map(|(k, pin)| format!(r#""{pin}": [{}]"#, k + 1))
+        .collect();
+    let folder = dir.path().join(path);
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(
+        folder.join("part.jsonc"),
+        format!(
+            r#"{{ "format": 1, "pins": {{ {} }}{more} }}
+"#,
+            pins.join(", ")
+        ),
+    )
+    .unwrap();
+}
+
+/// Its first line, without the scene's name.
+fn first(verdict: &serde_json::Value) -> &str {
+    let line = verdict["lines"][0].as_str().unwrap();
+    line.strip_prefix("Build scene.jsonc: ").unwrap()
+}
+
+const LED: &str =
+    r#""r1": { "type": "resistor-axial", "resistance": "1k" }, "led1": { "type": "led-5mm" }"#;
+const LED_WIRES: &str =
+    r#"["psu.center", "r1.a"], ["r1.b", "led1.anode"], ["led1.cathode", "psu.sleeve"]"#;
+
+/// A motor turns, so its speed has to be read. Its pin's voltage says nothing of it.
+#[test]
+fn a_motor_counts_once_its_speed_is_read() {
+    let spin = "open\nstep 100ms\nexpect @m.+ > 4V\n";
+    let dir = bench(
+        r#""m": { "type": "dc-motor-rf300fa" }"#,
+        r#"["psu.center", "m.+"], ["m.-", "psu.sleeve"]"#,
+        spin,
+    );
+    let verdict = record(&dir);
+    assert_eq!(
+        first(&verdict),
+        "no problems found, m never checked, 100ms simulated"
+    );
+    fs::write(
+        dir.path().join("tests/a.test"),
+        format!("{spin}expect @m.rpm > 100rpm\n"),
+    )
+    .unwrap();
+    assert_eq!(first(&record(&dir)), "clean, 100ms simulated");
+}
+
+/// Each colour of an RGB LED is a light of its own, and an LED is not read by its pin.
+#[test]
+fn each_colour_of_an_rgb_led_has_to_be_read() {
+    let test = "open\nstep 50ms\nexpect @rgb.red lit\nexpect @rgb.G > 1V\n";
+    let r = |name: &str| format!(r#""{name}": {{ "type": "resistor-axial", "resistance": "1k" }}"#);
+    let dir = bench(
+        &format!(
+            r#"{}, {}, {}, "rgb": {{ "type": "led-5mm-rgb-cc" }}"#,
+            r("r1"),
+            r("r2"),
+            r("r3")
+        ),
+        r#"["psu.center", "r1.a"], ["r1.b", "rgb.R"], ["psu.center", "r2.a"], ["r2.b", "rgb.G"],
+           ["psu.center", "r3.a"], ["r3.b", "rgb.B"], ["rgb.COM", "psu.sleeve"]"#,
+        test,
+    );
+    let verdict = record(&dir);
+    assert_eq!(
+        first(&verdict),
+        "no problems found, rgb.blue and rgb.green never checked, 50ms simulated"
+    );
+    assert_eq!(
+        verdict["unread"],
+        serde_json::json!(["rgb.blue", "rgb.green"])
+    );
+    fs::write(
+        dir.path().join("tests/a.test"),
+        format!("{test}expect @rgb.green lit\nexpect @rgb.blue.i > 1mA\n"),
+    )
+    .unwrap();
+    assert_eq!(first(&record(&dir)), "clean, 50ms simulated");
+}
+
+/// The power light of a catalog module needs no read, wherever the module sits. A light in a
+/// module of the project's own does, whether the scene names it by path or it sits in `parts/`
+/// with no record in `orbe.jsonc`.
+#[test]
+fn a_modules_own_light_counts_only_in_a_project_module() {
+    let test = "open\nstep 50ms\nexpect @psu.center > 4V\n";
+    let on = |name: &str| format!(r#"["psu.center", "{name}.VCC"], ["{name}.GND", "psu.sleeve"]"#);
+    let dir = bench(r#""imu": { "type": "gy-521" }"#, &on("imu"), test);
+    assert_eq!(first(&record(&dir)), "clean, 50ms simulated");
+    fs::write(
+        dir.path().join("tests/a.test"),
+        format!("{test}expect @imu.led dim\n"),
+    )
+    .unwrap();
+    assert_eq!(first(&record(&dir)), "clean, 50ms simulated");
+
+    let dir = bench(
+        r#""a": { "type": "./lamp" }, "b": { "type": "mine" }, "c": { "type": "./holder" }"#,
+        &["a", "b", "c"].map(on).join(", "),
+        test,
+    );
+    let lamp = r#", "parts": { "r": { "type": "resistor-axial", "resistance": "1k" }, "d": { "type": "led-5mm" } },
+        "wires": [["VCC", "r.a"], ["r.b", "d.anode"], ["d.cathode", "GND"]]"#;
+    let holder = r#", "parts": { "imu": { "type": "gy-521" } },
+        "wires": [["VCC", "imu.VCC"], ["GND", "imu.GND"]]"#;
+    own_part(&dir, "lamp", &["VCC", "GND"], lamp);
+    own_part(&dir, "parts/mine", &["VCC", "GND"], lamp);
+    own_part(&dir, "holder", &["VCC", "GND"], holder);
+    // The hash is not the copy's, so the verdict names it as edited, still a catalog part.
+    fs::write(
+        dir.path().join("orbe.jsonc"),
+        format!(
+            r#"{{ "format": 1, "parts": {{ "gy-521": {{ "version": "0.0.1", "hash": "sha256:{}" }} }} }}"#,
+            "0".repeat(64)
+        ),
+    )
+    .unwrap();
+    assert_eq!(record(&dir)["unread"], serde_json::json!(["a.d", "b.d"]));
+    fs::write(
+        dir.path().join("tests/a.test"),
+        format!("{test}expect @a.d lit\nexpect @b.d lit\n"),
+    )
+    .unwrap();
+    assert_eq!(record(&dir)["unread"], serde_json::json!([]));
+}
+
+/// An encoder's angle is what a person gives it, so no `expect` has to read it.
+#[test]
+fn an_encoder_a_test_turned_needs_no_read() {
+    let dir = bench(
+        r#""enc": { "type": "ky-040" }"#,
+        r#"["psu.center", "enc.VCC"], ["enc.GND", "psu.sleeve"]"#,
+        "open\nstep 10ms\nset @enc.detents 3\nstep 50ms\nexpect @enc.CLK > 4V\n",
+    );
+    assert_eq!(first(&record(&dir)), "clean, 60ms simulated");
+}
+
+/// Two scenes in one test keep their reads apart, though the parts share a name.
+#[test]
+fn a_read_in_one_scene_says_nothing_of_another() {
+    let dir = bench(
+        LED,
+        LED_WIRES,
+        "open scene.jsonc\nstep 30ms\nexpect @led1 lit\nopen other.jsonc\nstep 30ms\nexpect @led1.anode > 1V\n",
+    );
+    fs::write(dir.path().join("other.jsonc"), bench_scene(LED, LED_WIRES)).unwrap();
+    let run = orbe(dir.path(), &["test"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    for line in [
+        "Build scene.jsonc: clean, 30ms simulated",
+        "Build other.jsonc: no problems found, led1 never checked, 30ms simulated",
+    ] {
+        assert!(run.stdout.contains(line), "{}", run.stdout);
+    }
+}
+
+/// An LED that lit between two samples of a short run was not wired backwards.
+#[test]
+fn an_led_that_lit_briefly_is_not_reversed() {
+    let r = |name: &str, ohm: &str| {
+        format!(r#""{name}": {{ "type": "resistor-axial", "resistance": "{ohm}" }}"#)
+    };
+    let dir = bench(
+        &format!(
+            r#"{}, {}, {}, {}, "btn": {{ "type": "tactile-switch-6mm" }}, "led1": {{ "type": "led-5mm" }}"#,
+            r("r_top", "220ohm"),
+            r("r_bot", "220ohm"),
+            r("r_down", "1k"),
+            r("r_on", "10ohm")
+        ),
+        r#"["psu.center", "r_top.a"], ["r_top.b", "r_bot.a"], ["r_bot.b", "psu.sleeve"],
+           ["r_top.b", "led1.cathode"], ["led1.anode", "r_down.a"], ["r_down.b", "psu.sleeve"],
+           ["psu.center", "btn.a"], ["btn.b", "r_on.a"], ["r_on.b", "led1.anode"]"#,
+        "open\nstep 100us\npress @btn\nstep 300us\nexpect @led1.i > 2mA\nrelease @btn\nstep 200us\n",
+    );
+    let verdict = record(&dir);
+    assert_eq!(verdict["facts"], serde_json::json!([]), "{verdict}");
+    assert_eq!(first(&verdict), "clean, 0.6ms simulated");
+}
+
+/// A reversed LED is stated wherever the project placed it, in a module of its own or in a part
+/// that holds several.
+#[test]
+fn a_reversed_led_inside_a_part_is_stated() {
+    let dir = bench(
+        r#""m": { "type": "./led-mod" }, "rgb": { "type": "led-5mm-rgb-cc" },
+           "r1": { "type": "resistor-axial", "resistance": "1k" }"#,
+        r#"["psu.center", "m.VCC"], ["m.GND", "psu.sleeve"],
+           ["psu.center", "rgb.COM"], ["rgb.R", "r1.a"], ["r1.b", "psu.sleeve"]"#,
+        "open\nstep 30ms\nexpect @m.d off\nexpect @rgb.red off\n",
+    );
+    own_part(
+        &dir,
+        "led-mod",
+        &["VCC", "GND"],
+        r#", "parts": { "r": { "type": "resistor-axial", "resistance": "1k" }, "d": { "type": "led-5mm" } },
+        "wires": [["VCC", "r.a"], ["r.b", "d.cathode"], ["d.anode", "GND"]]"#,
+    );
+    let verdict = record(&dir);
+    let reversed: Vec<&serde_json::Value> = (verdict["facts"].as_array().unwrap().iter())
+        .filter(|fact| fact["kind"] == "led_reversed")
+        .map(|fact| &fact["refs"])
+        .collect();
+    assert_eq!(
+        reversed,
+        [&serde_json::json!(["m.d"]), &serde_json::json!(["rgb.red"])],
+        "{verdict}"
+    );
+}
+
+/// A module of the project's own that simulates only some of itself leaves the build unchecked:
+/// a chip with no model on nets the module keeps to itself, and a wired pin that leads to
+/// nothing, even beside one that does. A pin that only passes through is fine.
+#[test]
+fn a_module_that_simulates_only_some_of_itself_is_not_fully_checked() {
+    let test = "open\nstep 30ms\nexpect @psu.center > 4V\n";
+    let dir = bench(
+        r#""m": { "type": "./mod" }, "r1": { "type": "resistor-axial", "resistance": "1k" }"#,
+        r#"["psu.center", "m.A"], ["m.B", "r1.a"], ["r1.b", "psu.sleeve"]"#,
+        test,
+    );
+    let r = r#""r": { "type": "resistor-axial", "resistance": "1k" }"#;
+    own_part(&dir, "chip", &["IN", "OUT"], "");
+    own_part(
+        &dir,
+        "mod",
+        &["A", "B"],
+        &format!(
+            r#", "parts": {{ {r}, "r2": {{ "type": "resistor-axial", "resistance": "1k" }}, "u1": {{ "type": "../chip" }} }},
+            "wires": [["A", "r.a"], ["r.b", "u1.IN"], ["u1.OUT", "r2.a"], ["r2.b", "B"]]"#
+        ),
+    );
+    let verdict = record(&dir);
+    assert_eq!(first(&verdict), "not fully checked, 30ms simulated");
+    assert_eq!(verdict["limits"][0]["refs"], serde_json::json!(["m.u1"]));
+
+    // `A` reaches the resistor and `B` nothing. Then `B` is `A` again.
+    let dead = format!(r#", "parts": {{ {r} }}, "wires": [["A", "r.a"], ["r.b", "GND"]]"#);
+    own_part(&dir, "mod", &["A", "B", "GND"], &dead);
+    let verdict = record(&dir);
+    assert_eq!(first(&verdict), "not fully checked, 30ms simulated");
+    let message = verdict["limits"][0]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("pin B of `m` reaches no part inside it"),
+        "{message}"
+    );
+    // The scene ties `B` to the supply `A` is on, and `B` still leads to nothing.
+    edit_scene(
+        &dir,
+        r#"["m.B", "r1.a"]"#,
+        r#"["m.B", "psu.center"], ["m.B", "r1.a"]"#,
+    );
+    assert_eq!(first(&record(&dir)), "not fully checked, 30ms simulated");
+    let through = dead.replace(r#"["r.b", "GND"]"#, r#"["r.b", "GND"], ["A", "B"]"#);
+    own_part(&dir, "mod", &["A", "B", "GND"], &through);
+    assert_eq!(first(&record(&dir)), "clean, 30ms simulated");
+}
+
+/// The project's own parts go by their paths, each with the values of the parts it keeps inside
+/// it, and one in `parts/` that `orbe.jsonc` does not record is among them.
+#[test]
+fn each_project_part_goes_by_its_path() {
+    let dir = bench(
+        r#""a": { "type": "./custom/load" }, "b": { "type": "mine" }"#,
+        r#"["psu.center", "a.a"], ["a.b", "psu.sleeve"], ["psu.center", "b.a"], ["b.b", "psu.sleeve"]"#,
+        "open\nstep 30ms\nexpect @psu.center > 4V\n",
+    );
+    let resistor = fs::read_to_string(dir.path().join("parts/resistor-axial/part.jsonc")).unwrap();
+    let held = dir.path().join("custom/load/parts/r");
+    fs::create_dir_all(&held).unwrap();
+    fs::write(held.join("part.jsonc"), &resistor).unwrap();
+    let holds = |path: &str| {
+        format!(
+            r#", "parts": {{ "r": {{ "type": "{path}", "resistance": "1k" }} }}, "wires": [["a", "r.a"], ["b", "r.b"]]"#
+        )
+    };
+    own_part(&dir, "custom/load", &["a", "b"], &holds("./parts/r"));
+    own_part(&dir, "parts/mine", &["a", "b"], &holds("resistor-axial"));
+    fs::write(
+        dir.path().join("orbe.jsonc"),
+        r#"{ "format": 1, "parts": {} }"#,
+    )
+    .unwrap();
+    let verdict = record(&dir);
+    let parts = verdict["project_parts"].as_array().unwrap();
+    let named = |path: &str| {
+        (parts.iter())
+            .find(|part| part["part"] == path)
+            .unwrap_or_else(|| panic!("no {path}: {verdict}"))
+    };
+    assert!(named("./custom/load")["values"].as_u64() > Some(1));
+    assert_eq!(named("parts/mine")["values"], 0);
+    assert!(
+        !parts
+            .iter()
+            .any(|part| part["part"] == "./custom/load/parts/r")
+    );
+}
+
+/// Each run starts the board again, so many short runs never add up to one that started it.
+#[test]
+fn many_short_runs_name_the_longest() {
+    let dir = project("open\nstep 5ms\nexpect @led1 off\n");
+    fs::write(
+        dir.path().join("tests/b.test"),
+        "open\nstep 10ms\nexpect @led1 off\n",
+    )
+    .unwrap();
+    let verdict = record(&dir);
+    let lines = verdict["lines"].as_array().unwrap();
+    let said =
+        "  not checked  nano never started its sketch in any of 2 runs, the longest 10ms simulated";
+    assert!(lines.iter().any(|line| line == said), "{verdict}");
 }

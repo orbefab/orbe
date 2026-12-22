@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use std::fs;
 
 use orbe_engine::blob::Blobs;
-use orbe_engine::diagnostic::{Diagnostic, ProtocolRule};
+use orbe_engine::diagnostic::{Diagnostic, Feature, ProtocolRule};
 use orbe_engine::name::Name;
 use orbe_engine::netlist::Contact;
 use orbe_engine::run_folder::RunFolder;
@@ -312,8 +312,8 @@ fn atmega_parasite_power_gives_no_presence_and_warns_parasite_power() {
     assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
     assert!(matches!(
         &diagnostics[0],
-        Diagnostic::ChipProtocol {
-            rule: ProtocolRule::ParasitePower,
+        Diagnostic::ChipUnmodeledFeature {
+            feature: Feature::ParasitePower,
             ..
         }
     ));
