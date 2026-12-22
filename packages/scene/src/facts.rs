@@ -104,7 +104,10 @@ pub struct Facts {
     pub boards: Vec<Board>,
     /// The scene's other parts, one row for each part at one value, as the parts list has them.
     pub parts: Vec<PartRow>,
+    /// The wires to run.
     pub wires: Vec<FactWire>,
+    /// What the scene joins with no wire to run, such as a leg in a hole.
+    pub touching: Vec<Touch>,
     pub supplies: Vec<SupplyFact>,
     /// The ground net and each pin on it.
     pub ground: Net,
@@ -149,8 +152,8 @@ pub struct Rail {
     pub columns: [u32; 2],
     /// The columns a leg or a wire goes in at.
     pub used: Vec<u32>,
-    /// It is used on both sides of its middle, so a board that cuts its rails there needs a
-    /// jumper across the cut.
+    /// It is used on both sides of its middle, and the board is one some makers cut there: a
+    /// full-size one whose rail the part has in one piece. A cut needs a jumper across it.
     pub both_halves: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub net: Option<String>,
@@ -232,9 +235,13 @@ pub struct Use {
     pub faces: Vec<Face>,
     /// Each leg in a hole. A pin on two legs has two.
     pub legs: Vec<Leg>,
-    /// Marks by the pins of a part that is in no board, such as an LED on its own wires.
+    /// Marks by the pins of a part that is in no board, such as an LED on its own wires, in the
+    /// order of its leads.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub marks: Vec<PinMark>,
+    /// It is in no board, its pins differ, and nothing orbe holds says what marks them.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pins_unmarked: bool,
     /// Why the scene leaves it out of the simulation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub not_simulated: Option<String>,
@@ -247,10 +254,15 @@ pub enum Sits {
     Board,
     PlugsInto {
         into: String,
+        /// What is printed beside that socket.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        mark: Option<String>,
     },
     Mounted {
         on: String,
     },
+    /// Its pins touch others with no wire, as [`Facts::touching`] lists.
+    Touches,
     /// Beside the board.
     Loose,
 }
@@ -258,6 +270,9 @@ pub enum Sits {
 #[derive(Clone, Debug, Serialize)]
 pub struct Face {
     pub what: String,
+    /// What is printed beside it, when it is a socket.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mark: Option<String>,
     /// Such as `toward column 1`.
     pub points: String,
 }
@@ -291,6 +306,19 @@ pub struct FactWire {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub net: Option<String>,
     /// What it carries, such as `ground`, `9 V from bat.pos` or `nano.D11`.
+    pub carries: String,
+}
+
+/// Two pins or holes that join with no wire to run.
+#[derive(Clone, Debug, Serialize)]
+pub struct Touch {
+    /// Its name among the scene's wires, such as `w1`.
+    #[serde(skip)]
+    pub id: String,
+    pub from: WireSide,
+    pub to: WireSide,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub net: Option<String>,
     pub carries: String,
 }
 
@@ -420,6 +448,9 @@ struct Reader<'a> {
     boards: BTreeMap<&'a str, BoardPart>,
 }
 
+/// The least columns of a full-size breadboard. A half-size one has 30.
+const FULL_SIZE: u32 = 55;
+
 impl<'a> Reader<'a> {
     fn new(
         netlist: &'a Netlist,
@@ -471,10 +502,12 @@ impl<'a> Reader<'a> {
             })
             .map(|row| self.row(row))
             .collect();
+        let (wires, touching) = self.wires();
         Facts {
             boards,
             parts,
-            wires: self.wires(),
+            wires,
+            touching,
             supplies: self.supplies(),
             ground: Net {
                 net: self.sheet.ground.clone(),
@@ -593,7 +626,9 @@ impl<'a> Reader<'a> {
                 row: row.to_string(),
                 sign: rail.sign.clone(),
                 columns: [first, last],
-                both_halves: columns.iter().any(|c| f64::from(*c) < middle)
+                both_halves: !cut
+                    && board.last.0 >= FULL_SIZE
+                    && columns.iter().any(|c| f64::from(*c) < middle)
                     && columns.iter().any(|c| f64::from(*c) > middle),
                 used: columns,
                 carries: net.map(|net| self.carries(net)).unwrap_or_default(),
@@ -651,6 +686,11 @@ impl<'a> Reader<'a> {
         let marks = instance.map(|i| self.pin_marks(i)).unwrap_or_default();
         let way_round = instance.map_or(Way::Unknown, |i| self.way(i, !marks.is_empty()));
         let values: Vec<String> = row.values.iter().filter_map(value_words).collect();
+        let legs_look_alike = way_round == Way::One
+            && marks.is_empty()
+            && instance.is_some_and(|i| self.faces(i).is_empty());
+        // The row says it of two pins that differ, and pins that are the same need no mark.
+        let unmarked = marks.is_empty() && !legs_look_alike && way_round != Way::Either;
         PartRow {
             part: row.part.clone(),
             title: row.title.clone(),
@@ -659,9 +699,7 @@ impl<'a> Reader<'a> {
                 four: bands(ohms, 2),
                 five: bands(ohms, 3),
             }),
-            legs_look_alike: way_round == Way::One
-                && marks.is_empty()
-                && instance.is_some_and(|i| self.faces(i).is_empty()),
+            legs_look_alike,
             way_round,
             notes: notes.unwrap_or_default(),
             notes_inside: bench.map(|b| b.inside.clone()).unwrap_or_default(),
@@ -669,7 +707,7 @@ impl<'a> Reader<'a> {
             buy: self.shops(row),
             uses: (row.refs.iter())
                 .filter_map(|name| self.instance(name))
-                .map(|instance| self.one_use(instance, &marks))
+                .map(|instance| self.one_use(instance, &marks, unmarked))
                 .collect(),
         }
     }
@@ -726,28 +764,62 @@ impl<'a> Reader<'a> {
             .collect()
     }
 
-    fn one_use(&self, instance: &Instance, marks: &BTreeMap<String, String>) -> Use {
+    /// What is printed beside the socket `child` of `instance`.
+    fn socket_mark(&self, instance: &Instance, child: &str) -> Option<String> {
+        (self.marks(instance).iter())
+            .find(|mark| text(mark, "socket").as_deref() == Some(child))
+            .and_then(|mark| text(mark, "what"))
+    }
+
+    fn one_use(
+        &self,
+        instance: &Instance,
+        marks: &BTreeMap<String, String>,
+        unmarked: bool,
+    ) -> Use {
         let name = &instance.name;
         let legs = self.legs(instance, marks);
         let place = (self.sheet.placed.iter())
             .find(|placed| placed.r#ref == *name)
             .map(|placed| &placed.at);
+        let own = format!("{name}.");
+        let touches = (self.netlist.view.wires.iter().zip(&self.sheet.wires))
+            .filter(|(wire, _)| wire.kind != "jumper")
+            .any(|(_, wire)| wire.from.starts_with(&own) || wire.to.starts_with(&own));
+        let sits = match place {
+            Some(Place::On { .. }) => Sits::Board,
+            Some(Place::Mate { into }) => Sits::PlugsInto {
+                into: into.clone(),
+                mark: into
+                    .split_once('.')
+                    .and_then(|(part, socket)| self.socket_mark(self.instance(part)?, socket)),
+            },
+            Some(Place::Mount { on }) => Sits::Mounted { on: on.clone() },
+            _ if touches => Sits::Touches,
+            _ => Sits::Loose,
+        };
+        let pins = self
+            .netlist
+            .refs
+            .parts
+            .get(name)
+            .map_or(0, |p| p.pins.len());
+        let leads = self.data(instance).map(|data| &data.leads);
+        let lead = |pin: &str| leads.and_then(|leads| leads.get(pin)?.first().copied());
         Use {
             r#ref: name.clone(),
-            sits: match place {
-                Some(Place::On { .. }) => Sits::Board,
-                Some(Place::Mate { into }) => Sits::PlugsInto { into: into.clone() },
-                Some(Place::Mount { on }) => Sits::Mounted { on: on.clone() },
-                _ => Sits::Loose,
-            },
+            pins_unmarked: unmarked && pins > 1 && matches!(sits, Sits::Loose | Sits::Touches),
+            sits,
             faces: self.faces(instance),
             marks: if legs.is_empty() {
-                (marks.iter())
+                let mut marks: Vec<PinMark> = (marks.iter())
                     .map(|(pin, mark)| PinMark {
                         pin: pin.clone(),
                         mark: mark.clone(),
                     })
-                    .collect()
+                    .collect();
+                marks.sort_by_key(|mark| lead(&mark.pin));
+                marks
             } else {
                 Vec::new()
             },
@@ -899,12 +971,12 @@ impl<'a> Reader<'a> {
 
     /// Where each mark and each cable socket of `instance` points.
     fn faces(&self, instance: &Instance) -> Vec<Face> {
-        let mut found: Vec<(String, [f64; 3])> = Vec::new();
+        let mut found: Vec<(String, Option<String>, [f64; 3])> = Vec::new();
         for mark in self.marks(instance) {
             let way: Option<Vec<f64>> = (mark.get("toward").and_then(Node::items))
                 .map(|items| items.iter().filter_map(Node::number).collect());
             if let (Some(what), Some([x, y, z])) = (text(mark, "what"), way.as_deref()) {
-                found.push((what, [*x, *y, *z]));
+                found.push((what, None, [*x, *y, *z]));
             }
         }
         for child in &instance.children {
@@ -921,13 +993,15 @@ impl<'a> Reader<'a> {
             if let [x, y, z] = rotate[..] {
                 let out = turned(turned([0.0, 0.0, 1.0], [x, y, z]), inner);
                 let kind = text(mate, "kind").unwrap_or_default();
-                found.push((format!("{} socket ({kind})", child.name), out));
+                let mark = self.socket_mark(instance, &child.name);
+                found.push((format!("{} socket ({kind})", child.name), mark, out));
             }
         }
         (found.into_iter())
-            .filter_map(|(what, way)| {
+            .filter_map(|(what, mark, way)| {
                 Some(Face {
                     what,
+                    mark,
                     points: self.points(instance, way)?,
                 })
             })
@@ -971,32 +1045,46 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn wires(&self) -> Vec<FactWire> {
-        let kinds = (self.netlist.view.wires.iter()).map(|wire| wire.kind == "jumper");
-        let mut jumpers = 0;
-        (self.sheet.wires.iter().zip(kinds).enumerate())
-            .map(|(index, (wire, jumper))| {
-                let hex = (wire.color.clone()).unwrap_or_else(|| jumper_colour(jumpers).into());
-                jumpers += usize::from(jumper);
-                let side = |at: &String, pins: &Vec<String>| WireSide {
-                    at: at.clone(),
-                    say: self.say(at),
-                    pins: pins.clone(),
-                    takes: self.takes(at),
-                };
-                FactWire {
-                    id: format!("w{}", index + 1),
+    /// The scene's jumpers, which a hand runs, and its other wires, which stand for pins that
+    /// touch or copper that joins them.
+    fn wires(&self) -> (Vec<FactWire>, Vec<Touch>) {
+        let (mut wires, mut touching) = (Vec::new(), Vec::new());
+        for (index, (wire, view)) in
+            (self.sheet.wires.iter().zip(&self.netlist.view.wires)).enumerate()
+        {
+            let side = |at: &String, pins: &Vec<String>| WireSide {
+                at: at.clone(),
+                say: self.say(at),
+                pins: pins.clone(),
+                takes: self.takes(at),
+            };
+            let id = format!("w{}", index + 1);
+            let from = side(&wire.from, &wire.from_pins);
+            let to = side(&wire.to, &wire.to_pins);
+            let net = wire.net.clone();
+            let carries = (net.as_deref().map(|net| self.carries(net))).unwrap_or_default();
+            if view.kind == "jumper" {
+                let hex = (wire.color.clone()).unwrap_or_else(|| jumper_colour(wires.len()).into());
+                wires.push(FactWire {
+                    id,
                     colour: colour_word(&hex),
                     hex,
-                    from: side(&wire.from, &wire.from_pins),
-                    to: side(&wire.to, &wire.to_pins),
-                    carries: (wire.net.as_deref())
-                        .map(|net| self.carries(net))
-                        .unwrap_or_default(),
-                    net: wire.net.clone(),
-                }
-            })
-            .collect()
+                    from,
+                    to,
+                    net,
+                    carries,
+                });
+            } else {
+                touching.push(Touch {
+                    id,
+                    from,
+                    to,
+                    net,
+                    carries,
+                });
+            }
+        }
+        (wires, touching)
     }
 
     /// The end a jumper needs at `end`: a pin into a hole or a board's socket, a socket over a

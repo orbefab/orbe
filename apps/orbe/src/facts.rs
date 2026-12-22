@@ -130,7 +130,8 @@ fn text(scene: &Path, facts: &Facts, verdict: &[String], sketches: &[Option<Sket
     }
     out.push_str("\n`orbe part <id> --notes` prints the notes of a part in full.\n");
     // A scene of one part has nothing to wire it to.
-    if !facts.wires.is_empty() && !facts.wired_to_nothing.is_empty() {
+    if !(facts.wires.is_empty() && facts.touching.is_empty()) && !facts.wired_to_nothing.is_empty()
+    {
         let _ = writeln!(
             out,
             "Wired to no other part: {}",
@@ -159,11 +160,11 @@ fn board_text(out: &mut String, board: &Board) {
         );
     }
     if !board.rails_without_sign.is_empty() {
+        let lacks = lacks(&board.part, "`rails` under `holes`", "which is + or -");
         let _ = writeln!(
             out,
-            "  Each of the rows {} is a rail, and this copy of the part does not say which is + or -. `orbe update {}` writes a newer copy when there is one.",
+            "  Each of the rows {} is a rail. {lacks}.",
             board.rails_without_sign.join(", "),
-            board.part
         );
     }
     for rail in &board.rails {
@@ -189,6 +190,18 @@ fn board_text(out: &mut String, board: &Board) {
         );
     }
     shops_text(out, &board.buy, None);
+}
+
+/// What to say of a `part` file without the field `key`, which tells `what`. A project's own part
+/// has no newer copy to fetch.
+fn lacks(part: &str, key: &str, what: &str) -> String {
+    if part.contains('/') {
+        format!("`{part}` has no {key}, which says {what}")
+    } else {
+        format!(
+            "This copy of `{part}` does not say {what}. `orbe update {part}` writes a newer copy when there is one"
+        )
+    }
 }
 
 fn or_nothing(carries: &str) -> &str {
@@ -261,16 +274,30 @@ fn shops_text(out: &mut String, shops: &[Shop], value: Option<&str>) {
     }
 }
 
+/// The words for what is printed beside a socket, and `after` them.
+fn marked(mark: Option<&str>, after: &str) -> String {
+    mark.map_or_else(String::new, |mark| format!(", marked {mark}{after}"))
+}
+
 fn use_text(out: &mut String, part: &Use) {
     let mut words: Vec<String> = Vec::new();
     match &part.sits {
-        Sits::PlugsInto { into } => words.push(format!("plugs into {into}")),
+        Sits::PlugsInto { into, mark } => {
+            words.push(format!("plugs into {into}{}", marked(mark.as_deref(), "")));
+        }
+        Sits::Touches => words.push("in no board, and touches what `Touching` lists".into()),
         Sits::Mounted { on } => words.push(format!("mounted on {on}")),
         Sits::Loose => words.push("in no board".into()),
         Sits::Board => {}
     }
-    words.extend((part.faces.iter()).map(|face| format!("{} points {}", face.what, face.points)));
+    words.extend((part.faces.iter()).map(|face| {
+        let mark = marked(face.mark.as_deref(), ",");
+        format!("{}{mark} points {}", face.what, face.points)
+    }));
     words.extend((part.marks.iter()).map(|mark| format!("{} is the {}", mark.pin, mark.mark)));
+    if part.pins_unmarked {
+        words.push("orbe does not say what marks its pins on the real part".into());
+    }
     if let Some(why) = &part.not_simulated {
         words.push(format!("not simulated: {}", why.trim_end_matches('.')));
     }
@@ -303,10 +330,6 @@ fn use_text(out: &mut String, part: &Use) {
 }
 
 fn wires_text(out: &mut String, facts: &Facts) {
-    if facts.wires.is_empty() {
-        return;
-    }
-    let _ = writeln!(out, "\nWires, {}", facts.wires.len());
     let end = |side: &WireSide| {
         let rail = facts.boards.iter().flat_map(|b| &b.rails);
         let on_rail = rail.into_iter().any(|r| side.say.starts_with(&r.say));
@@ -317,6 +340,22 @@ fn wires_text(out: &mut String, facts: &Facts) {
             format!("{} ({})", side.say, side.pins.join(", "))
         }
     };
+    if !facts.touching.is_empty() {
+        let _ = writeln!(out, "\nTouching with no wire, {}", facts.touching.len());
+    }
+    for touch in &facts.touching {
+        let _ = writeln!(
+            out,
+            "  {} touches {}, carries {}",
+            end(&touch.from),
+            end(&touch.to),
+            or_nothing(&touch.carries),
+        );
+    }
+    if facts.wires.is_empty() {
+        return;
+    }
+    let _ = writeln!(out, "\nWires, {}", facts.wires.len());
     for wire in &facts.wires {
         let _ = writeln!(
             out,
@@ -410,7 +449,8 @@ fn program_text(
     let Some(load) = &program.load else {
         let _ = writeln!(
             out,
-            "  this copy of `{part}` does not say how a program goes into it. `orbe update {part}` writes a newer copy when there is one"
+            "  {}",
+            lacks(part, "`load`", "how a program goes into it")
         );
         return;
     };

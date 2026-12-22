@@ -59,6 +59,9 @@ pub struct Shown {
     pub placed: Vec<Placed>,
     /// Each full wire another thing in the picture lies over.
     pub hidden: Vec<Hidden>,
+    /// Whether every column's number and every row's letter had room on the picture's edges.
+    pub columns_fit: bool,
+    pub rows_fit: bool,
 }
 
 /// Where a label is.
@@ -163,10 +166,11 @@ impl Scene {
             w: width as i64,
             h: height as i64,
         };
+        let [mut columns_fit, mut rows_fit] = [true, true];
         let mut area = [2, 2, width as i64 - 2, height as i64 - 2];
         if ruled {
             area = [RULER + 2, 2, width as i64 - 2, height as i64 - RULER - 2];
-            ink.rulers(&cam, shot);
+            [columns_fit, rows_fit] = ink.rulers(&cam, shot);
         }
         let (mut placed, no_room) = ink.tags(&cam, &shot.tags, area);
         let nearest = raster::nearest(&drawn.meshes, &cam, width, height);
@@ -186,6 +190,8 @@ impl Scene {
             height,
             no_room,
             placed,
+            columns_fit,
+            rows_fit,
             hidden: hidden(&drawn, shot, &names, &cam, &nearest, (width, height)),
         }
     }
@@ -522,8 +528,8 @@ impl Ink {
 
     /// A board's column numbers and row letters along two edges, each in line with its holes,
     /// so a hole can be counted in a close crop. The columns run along the bottom, or down the
-    /// left on a board a quarter turned.
-    fn rulers(&mut self, cam: &Camera, shot: &Shot) {
+    /// left on a board a quarter turned. Gives whether each column and each row had room.
+    fn rulers(&mut self, cam: &Camera, shot: &Shot) -> [bool; 2] {
         let (w, h) = (self.w, self.h);
         self.fill([0, 0, RULER, h], PAGE);
         self.fill([0, h - RULER, w, h], PAGE);
@@ -540,7 +546,8 @@ impl Ink {
             (Some((_, a)), Some((_, b))) => (a.0 - b.0).abs() > (a.1 - b.1).abs(),
             _ => false,
         };
-        let (along, down) = if level(&columns) {
+        let is_level = level(&columns);
+        let (along, down) = if is_level {
             (columns, rows)
         } else {
             (rows, columns)
@@ -556,19 +563,24 @@ impl Ink {
         let shows = |name: &str, fits: bool| {
             fits || (name.parse::<u32>()).is_ok_and(|n| n == 1 || n.is_multiple_of(5))
         };
-        let fits = pitch(&along, |p| p.0) >= 21;
+        let along_fits = pitch(&along, |p| p.0) >= 21;
         for (name, (x, _)) in &along {
-            if *x > RULER + 6 && *x < w - 8 && shows(name, fits) {
+            if *x > RULER + 6 && *x < w - 8 && shows(name, along_fits) {
                 let wide = letters(name).len() as i64 * SMALL.3;
                 self.text(x - wide / 2, h - 21, name, SMALL);
             }
         }
-        let fits = pitch(&down, |p| p.1) >= 14;
+        let down_fits = pitch(&down, |p| p.1) >= 14;
         for (name, (_, y)) in &down {
-            if *y > 6 && *y < h - RULER - 4 && shows(name, fits) {
+            if *y > 6 && *y < h - RULER - 4 && shows(name, down_fits) {
                 let wide = letters(name).len() as i64 * SMALL.3;
                 self.text(((RULER - wide) / 2).max(1), y - 9, name, SMALL);
             }
+        }
+        if is_level {
+            [along_fits, down_fits]
+        } else {
+            [down_fits, along_fits]
         }
     }
 

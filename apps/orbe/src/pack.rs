@@ -10,6 +10,11 @@ use std::process::ExitCode;
 use orbe_session::viewer::base64;
 use serde_json::json;
 
+/// What the packed page may load: the pictures and the style inside it, and nothing else. It
+/// runs no script, so what the reader of the page below misses cannot ask a network either.
+const POLICY: &str = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; \
+    img-src data:; font-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\">";
+
 const PAGE: &str = include_str!("../instructions/page.html");
 const STYLE: &str = include_str!("../instructions/style.css");
 
@@ -86,13 +91,19 @@ fn pack_page(page: &Path, out: &Path) -> Result<Said, String> {
             page.display()
         ));
     }
+    let folder = match page.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => folder,
+        _ => Path::new("."),
+    };
     let mut packer = Packer {
-        folder: page.parent().unwrap_or(Path::new("")).to_path_buf(),
+        folder: folder
+            .canonicalize()
+            .map_err(|e| format!("cannot read `{}`: {e}", folder.display()))?,
         pictures: 0,
         styles: 0,
         links: Vec::new(),
     };
-    let packed = packer.html(&text)?;
+    let packed = with_policy(&packer.html(&text)?);
     fs::write(out, &packed).map_err(|e| format!("cannot write `{}`: {e}", out.display()))?;
     let mut said = format!(
         "{}: {} KB, with {} and {} inside. It opens with no network.\n",
@@ -117,7 +128,19 @@ fn pack_page(page: &Path, out: &Path) -> Result<Said, String> {
     Ok((said, data))
 }
 
+/// `page` with [`POLICY`] before all but its doctype, since it holds only what follows it.
+fn with_policy(page: &str) -> String {
+    let start = page.trim_start_matches('\u{feff}').trim_start();
+    let at = if starts_with_word(start, "<!doctype") {
+        page.len() - start.len() + start.find('>').map_or(start.len(), |end| end + 1)
+    } else {
+        0
+    };
+    format!("{}{POLICY}{}", &page[..at], &page[at..])
+}
+
 struct Packer {
+    /// The page's folder, with every link followed.
     folder: PathBuf,
     pictures: usize,
     styles: usize,
@@ -138,7 +161,7 @@ fn tag(text: &str) -> (usize, Vec<Attribute>) {
     let end = bytes.len();
     let is_space = |at: usize| bytes[at].is_ascii_whitespace();
     let mut at = 1;
-    while at < end && !is_space(at) && bytes[at] != b'>' {
+    while at < end && !is_space(at) && !matches!(bytes[at], b'>' | b'/') {
         at += 1;
     }
     let mut found = Vec::new();
@@ -253,11 +276,18 @@ fn kind(bytes: &[u8]) -> Option<&'static str> {
 impl Packer {
     fn read(&self, address: &str) -> Result<Vec<u8>, String> {
         let path = local_path(address);
-        fs::read(self.folder.join(&path)).map_err(|e| {
+        let cannot = |e| {
             format!(
                 "cannot read `{path}`, which the page names: {e}. Draw it, or drop it from the page"
             )
-        })
+        };
+        let file = self.folder.join(&path).canonicalize().map_err(cannot)?;
+        if !file.starts_with(&self.folder) {
+            return Err(format!(
+                "`{path}` is outside the page's folder. Copy it beside the page and name it there"
+            ));
+        }
+        fs::read(file).map_err(cannot)
     }
 
     /// `address` as a `data:` address that holds the file. One that needs no file stays.
@@ -289,6 +319,10 @@ impl Packer {
 
     /// `css` with each file a `url()` names inside it.
     fn css(&mut self, css: &str) -> Result<String, String> {
+        // Inside an <svg> a browser reads the tags in a <style>, and this one could reload.
+        if find_word(css, "<meta").is_some() {
+            return Err("the style holds a `<meta`, which is no style".into());
+        }
         let mut out = String::new();
         let mut rest = css;
         loop {
@@ -357,15 +391,10 @@ impl Packer {
             let written = &rest[..end];
             rest = &rest[end..];
             out.push_str(&self.tag(&name, written, &attributes)?);
-            if name == "style" || name == "script" {
-                let close = find_word(rest, &format!("</{name}")).unwrap_or(rest.len());
-                let body = &rest[..close];
+            if name == "style" {
+                let close = find_word(rest, "</style").unwrap_or(rest.len());
+                out.push_str(&self.css(&rest[..close])?);
                 rest = &rest[close..];
-                if name == "style" {
-                    out.push_str(&self.css(body)?);
-                } else {
-                    out.push_str(body);
-                }
             }
         }
         out.push_str(rest);
@@ -383,6 +412,9 @@ impl Packer {
             let found = attributes.iter().find(|a| a.name == want);
             found.map(|a| a.value.trim())
         };
+        if name == "script" {
+            return Err("the page has a `<script>`, and a packed page runs none. Drop it".into());
+        }
         if name == "link" {
             let rel = get("rel").unwrap_or("").to_ascii_lowercase();
             let href = get("href").unwrap_or("");
@@ -394,6 +426,22 @@ impl Packer {
         let mut done = 0;
         for attribute in attributes {
             let value = &attribute.value;
+            if attribute.name.starts_with("on") {
+                return Err(format!(
+                    "a <{name}> has `{}`, which runs a script, and a packed page runs none. Drop it",
+                    attribute.name
+                ));
+            }
+            // `refresh` loads another page, and its letters may be written in other ways, so only
+            // two that load nothing pass.
+            let harmless = ["content-type", "x-ua-compatible"];
+            if attribute.name == "http-equiv"
+                && !harmless.iter().any(|word| value.eq_ignore_ascii_case(word))
+            {
+                return Err(format!(
+                    "a <{name}> has `http-equiv=\"{value}\"`, which may load another page. Drop it"
+                ));
+            }
             let new = match (name, attribute.name.as_str()) {
                 (_, "style") if value.contains("url(") => self.css(value)?.replace('"', "'"),
                 (_, "srcset") => {
@@ -507,7 +555,7 @@ mod tests {
 
     #[test]
     fn what_needs_no_file_stays_as_written() {
-        let page = "<!doctype html><script>if (1 < 2) { a = \"<img src='gone.png'>\" }</script>\
+        let page = "<!doctype html>\
             <a href=\"https://example.com\">x</a> 1 < 2 <a href=\"#top\">y</a><br/>";
         let (out, packer) = packed(page).unwrap();
         assert_eq!(out, page);
@@ -532,7 +580,7 @@ mod tests {
                 "<style>p { background: url(http://x/a.png) }</style>",
                 "on a network",
             ),
-            ("<script src=\"app.js\"></script>", "nothing else"),
+            ("<script src=\"app.js\"></script>", "`<script>`"),
             ("<iframe src=\"b.html\"></iframe>", "nothing else"),
             ("<img srcset=\"a.png 2x\">", "srcset"),
             ("<img src=\"gone.png\">", "cannot read `gone.png`"),
@@ -542,6 +590,84 @@ mod tests {
             let error = packed(page).map(|(out, _)| out).unwrap_err();
             assert!(error.contains(says), "{page}: {error}");
         }
+    }
+
+    /// Beside the page's folder lie a picture and a style it must not take.
+    #[test]
+    fn a_file_outside_the_pages_folder_stops() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("page");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("a.png"), PNG).unwrap();
+        fs::write(dir.path().join("out.png"), PNG).unwrap();
+        fs::write(dir.path().join("out.css"), "p { color: red }").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.path().join("out.png"), folder.join("link.png")).unwrap();
+        let pack = |html: &str| {
+            fs::write(folder.join("page.html"), html).unwrap();
+            pack_page(&folder.join("page.html"), &dir.path().join("one.html"))
+        };
+        let absolute = dir.path().join("out.png").display().to_string();
+        for (page, names) in [
+            ("<img src=\"../out.png\">".to_string(), "../out.png"),
+            ("<img src=\"%2e%2e/out.png\">".to_string(), "../out.png"),
+            (format!("<img src=\"{absolute}\">"), absolute.as_str()),
+            (
+                "<link rel=stylesheet href=\"../out.css\">".to_string(),
+                "../out.css",
+            ),
+            (
+                "<style>p { background: url(../out.png) }</style>".to_string(),
+                "../out.png",
+            ),
+            #[cfg(unix)]
+            ("<img src=\"link.png\">".to_string(), "link.png"),
+        ] {
+            let error = pack(&page).unwrap_err();
+            let says = format!("`{names}` is outside the page's folder. Copy it beside the page");
+            assert!(error.contains(&says), "{page}: {error}");
+        }
+        assert!(!dir.path().join("one.html").exists());
+        pack("<img src=\"../page/a.png\">").unwrap();
+    }
+
+    #[test]
+    fn what_would_run_or_reload_stops_however_it_is_written() {
+        for (page, says) in [
+            (
+                "<script>fetch('https://example.com')</script>",
+                "`<script>`",
+            ),
+            ("<svg><SCRIPT/x>1</script></svg>", "`<script>`"),
+            (
+                "<meta http-equiv=\"refresh\" content=\"0;url=https://example.com\">",
+                "http-equiv",
+            ),
+            ("<META/HTTP-EQUIV=Refresh content=0>", "http-equiv"),
+            ("<meta http-equiv=\"&#114;efresh\" content=0>", "http-equiv"),
+            (
+                "<svg><style><meta http-equiv=refresh content=0></style>",
+                "<meta",
+            ),
+            (
+                "<img src=\"a.png\" onerror=\"fetch('https://example.com')\">",
+                "`onerror`",
+            ),
+        ] {
+            let error = packed(page).map(|(out, _)| out).unwrap_err();
+            assert!(error.contains(says), "{page}: {error}");
+        }
+        assert!(packed("<meta charset=utf-8><meta name=viewport content=x>").is_ok());
+    }
+
+    /// The policy comes first of all, since a browser holds only what follows it to it.
+    #[test]
+    fn the_policy_goes_before_everything_but_the_doctype() {
+        assert_eq!(
+            with_policy("<!DOCTYPE html>\n<html lang=en>"),
+            format!("<!DOCTYPE html>{POLICY}\n<html lang=en>")
+        );
+        assert_eq!(with_policy("<p>x"), format!("{POLICY}<p>x"));
     }
 
     #[test]

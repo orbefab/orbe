@@ -28,14 +28,16 @@ pub(crate) struct Aim {
     /// Draw these pale. What neither --show nor --fade names is left out.
     #[arg(long, value_name = "ITEMS")]
     fade: Option<String>,
-    /// Number these in the order given, a wire at both ends.
+    /// Number these in the order given, a wire at both ends. The numbers replace the hole labels
+    /// a picture has by default, and --holes adds those back.
     #[arg(long, value_name = "ITEMS")]
     number: Option<String>,
     /// The first number of --number.
     #[arg(long, value_name = "N", default_value_t = 1)]
     number_from: usize,
     /// Label each leg and wire end of these with its hole. A part of over 8 legs gets its corner
-    /// legs only, so name a leg to label it. With no label flag, what --show names.
+    /// legs only, so name a leg to label it. With none of --number, --holes and --pins, what --show
+    /// names has these labels.
     #[arg(long, value_name = "ITEMS")]
     holes: Option<String>,
     /// Label each leg of these with its pin.
@@ -190,6 +192,15 @@ impl<'a> Layout<'a> {
         }
     }
 
+    /// Whether the picture has `item`. One the scene gives no place does not draw.
+    fn has(&self, item: &Item) -> bool {
+        match item {
+            Item::Part(part) | Item::Leg(part, _) => self.boxes.contains_key(part),
+            Item::Wire(wire) => self.drawn[*wire].is_some(),
+            Item::Hole(board, _) => self.boxes.contains_key(board),
+        }
+    }
+
     fn is_board(&self, name: &str) -> bool {
         self.facts.boards.iter().any(|board| board.r#ref == name)
     }
@@ -284,6 +295,9 @@ impl<'a> Layout<'a> {
                 found.push(item);
                 continue;
             }
+            if let Some(touch) = self.touch(word) {
+                return Err(touch);
+            }
             match word {
                 "parts" => found.extend(parts()),
                 "wires" => found.extend(wires()),
@@ -295,7 +309,10 @@ impl<'a> Layout<'a> {
                             format!("`{word}` is no run of names. Write one as led1-led8 or w1-w6")
                         })?;
                         for name in run {
-                            found.push(one(&name).ok_or_else(|| self.unknown(&name))?);
+                            let item = one(&name).ok_or_else(|| {
+                                self.touch(&name).unwrap_or_else(|| self.unknown(&name))
+                            })?;
+                            found.push(item);
                         }
                     } else if let Some((part, pin)) = word.split_once('.') {
                         found.push(self.leg_or_hole(part, pin)?);
@@ -325,10 +342,26 @@ impl<'a> Layout<'a> {
         ))
     }
 
+    /// What to say of `word` when the scene joins it with no wire.
+    fn touch(&self, word: &str) -> Option<String> {
+        let touch = (self.facts.touching.iter()).find(|touch| touch.id == word)?;
+        Some(format!(
+            "`{word}` is no wire to draw. {} touches {}",
+            touch.from.say, touch.to.say
+        ))
+    }
+
     fn unknown(&self, word: &str) -> String {
-        let wires = match self.facts.wires.len() {
-            0 => "The scene has no wires".to_string(),
-            n => format!("Its wires are w1 to w{n}"),
+        let ids: Vec<String> = self
+            .facts
+            .wires
+            .iter()
+            .map(|wire| wire.id.clone())
+            .collect();
+        let wires = if ids.is_empty() {
+            "The scene has no wires".to_string()
+        } else {
+            format!("Its wires are {}", shorten(&ids))
         };
         format!(
             "the scene has no part or wire `{word}`. Its parts are {}. {wires}",
@@ -410,11 +443,35 @@ struct Plan {
     named: bool,
     crop: Option<Vec<Item>>,
     labels: BTreeMap<Spot, Words>,
+    /// What the flags name and the scene gives no place.
+    unplaced: BTreeSet<String>,
 }
 
 impl Plan {
     fn new(layout: &Layout, aim: &Aim) -> Result<Plan, String> {
-        let (show, fade) = shown(layout, aim)?;
+        let (mut show, mut fade) = shown(layout, aim)?;
+        let mut unplaced = BTreeSet::new();
+        for list in [&mut show, &mut fade] {
+            list.retain(|item| {
+                let has = layout.has(item);
+                if !has {
+                    unplaced.insert(match item {
+                        Item::Wire(wire) => layout.facts.wires[*wire].id.clone(),
+                        Item::Part(part) | Item::Leg(part, _) | Item::Hole(part, _) => part.clone(),
+                    });
+                }
+                has
+            });
+        }
+        if show.is_empty() && fade.is_empty() {
+            let why = if unplaced.is_empty() {
+                "--show and --fade name nothing in the scene".to_string()
+            } else {
+                let names: Vec<String> = unplaced.into_iter().collect();
+                format!("the scene gives no place to {}", shorten(&names))
+            };
+            return Err(format!("nothing to draw, since {why}"));
+        }
         let mut parts: BTreeMap<String, f32> = BTreeMap::new();
         let mut wires: BTreeMap<usize, f32> = BTreeMap::new();
         for (list, strength) in [(&fade, FADED), (&show, 1.0)] {
@@ -454,6 +511,7 @@ impl Plan {
                 .transpose()?,
             show,
             named: aim.show.is_some(),
+            unplaced,
         })
     }
 
@@ -741,6 +799,9 @@ struct Told {
     faded: Vec<String>,
     left_out: Vec<String>,
     hidden: Vec<Covered>,
+    unplaced: Vec<String>,
+    /// What of the ruler on its edges had no room.
+    unruled: Vec<&'static str>,
     notes: Vec<String>,
 }
 
@@ -798,7 +859,7 @@ impl Told {
                 .map(|(name, _)| name.clone())
                 .collect(),
             left_out: every()
-                .filter(|(_, k)| k.is_none())
+                .filter(|(name, k)| k.is_none() && !plan.unplaced.contains(*name))
                 .map(|(name, _)| name.clone())
                 .collect(),
             hidden: (shown.hidden.iter())
@@ -813,6 +874,14 @@ impl Told {
                     })
                 })
                 .collect(),
+            unplaced: plan.unplaced.iter().cloned().collect(),
+            unruled: [
+                (shown.rows_fit, "the row letters"),
+                (shown.columns_fit, "the column numbers but each fifth"),
+            ]
+            .into_iter()
+            .filter_map(|(fit, what)| (!fit).then_some(what))
+            .collect(),
             notes,
         }
     }
@@ -831,6 +900,12 @@ impl Told {
         }
         if !self.left_out.is_empty() {
             lines.push(format!("Left out: {}", shorten(&self.left_out)));
+        }
+        if !self.unplaced.is_empty() {
+            lines.push(format!(
+                "Not drawn, since the scene gives no place to: {}",
+                shorten(&self.unplaced)
+            ));
         }
         for hidden in &self.hidden {
             lines.push(format!(
@@ -861,6 +936,12 @@ impl Told {
             lines.push(format!(
                 "Not labelled, with no clear place in the picture: {}. Label fewer, or crop closer.",
                 shown.no_room.join(", ")
+            ));
+        }
+        if !self.unruled.is_empty() {
+            lines.push(format!(
+                "Left off the edges, with no room at this width: {}.",
+                self.unruled.join(", and ")
             ));
         }
         lines.extend(self.notes.iter().cloned());
@@ -905,6 +986,8 @@ impl Told {
                 .map(|p| json!({ "text": p.text, "at": p.at, "box": p.tag, "behind": p.behind }))
                 .collect::<Vec<_>>(),
             "not_labelled": shown.no_room,
+            "not_placed": self.unplaced,
+            "left_off_the_edges": self.unruled,
             "notes": self.notes,
         })
     }

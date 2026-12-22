@@ -240,13 +240,14 @@ const NOT_SIMULATED: Shape = Shape::Obj(
     ],
 );
 
-/// What the eye sees on the real part: a mark by one of its pins, or one that faces `toward` a
-/// way in the part's own frame.
+/// What the eye sees on the real part: a mark by one of its pins, one by a socket inside it, or
+/// one that faces `toward` a way in the part's own frame.
 const MARK: Shape = Shape::Obj(
     "a mark",
     &[
         ("what", Shape::Str),
         ("pin", Shape::Str),
+        ("socket", Shape::Str),
         ("toward", Shape::List(&Shape::Num)),
     ],
 );

@@ -54,7 +54,7 @@ pub use circuit::{
 pub use diagnostic::{Code, Diagnostic, Lint};
 pub use facts::{
     Bands, Board, Face, FactWire, Facts, Leg, Load, Look, Net, PartRow, PinMark, Program, Rail,
-    Shop, Sits, SupplyFact, Tab, Use, Way, WireSide, facts, jumper_colour,
+    Shop, Sits, SupplyFact, Tab, Touch, Use, Way, WireSide, facts, jumper_colour,
 };
 pub use files::{Files, Kind, MOST_COMMAND_BYTES, MOST_FILE_BYTES, as_command, read_file};
 pub use holes::{holes_text, strip_text};

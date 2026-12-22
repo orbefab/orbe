@@ -1701,19 +1701,20 @@ fn check_holes(holes: &Holes, node: &Node, part: &Part, out: &mut Findings) {
     }
 }
 
-/// Each mark says `what` the eye sees, and where: by one of the part's pins, or facing `toward`
-/// a way in the part's own frame.
+/// Each mark says `what` the eye sees, and where: by one of the part's pins, by a socket inside
+/// it, or facing `toward` a way in the part's own frame.
 fn check_marks(node: &Node, part: &Part, out: &mut Findings) {
     for item in node.items().unwrap_or_default() {
         if item.props().is_none() {
             continue;
         }
-        let (pin, toward) = (item.get("pin"), item.get("toward"));
-        if item.get("what").is_none() || pin.is_some() == toward.is_some() {
+        let (pin, socket, toward) = (item.get("pin"), item.get("socket"), item.get("toward"));
+        let places = [pin, socket, toward].into_iter().flatten().count();
+        if item.get("what").is_none() || places != 1 {
             out.push(
                 Code::Syntax,
                 item.span,
-                "a mark has `what` the eye sees, and either the `pin` it is by or the way it faces `toward`",
+                "a mark has `what` the eye sees, and one of the `pin` it is by, the `socket` it is by, or the way it faces `toward`",
                 "write { \"what\": \"stripe\", \"pin\": \"cathode\" } or { \"what\": \"flat face\", \"toward\": [0, -1, 0] }".into(),
             );
         }
@@ -1725,6 +1726,16 @@ fn check_marks(node: &Node, part: &Part, out: &mut Findings) {
                 item.span,
                 format!("a mark is by `{name}`, which is not a pin of this part"),
                 format!("its pins: {}", part.pin_list()),
+            );
+        }
+        if let Some(name) = socket.and_then(Node::str)
+            && !part.comp.parts.iter().any(|child| child.name == name)
+        {
+            out.push(
+                Code::Syntax,
+                item.span,
+                format!("a mark is by the socket `{name}`, which is not in `parts`"),
+                "name the socket as `parts` does".into(),
             );
         }
         if let Some(way) = toward {

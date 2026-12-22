@@ -44,6 +44,7 @@
     "SCH_ESP32-S3-DevKitC-1_V1.1_20221130": "https://dl.espressif.com/dl/schematics/SCH_ESP32-S3-DevKitC-1_V1.1_20221130.pdf",
     "ESP32-S3-DevKitC-1 v1.1 User Guide": "https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitc-1/user_guide_v1.1.html",
     "ESP32-S3-DevKitC-1 devkits catalog": "https://www.espressif.com/en/products/devkits",
+    "PCB_ESP32-S3-DevKitC-1_V1.1_20220429": "https://dl.espressif.com/dl/schematics/PCB_ESP32-S3-DevKitC-1_V1.1_20220429.pdf",
     "DXF_ESP32-S3-DevKitC-1_V1.1_20220429": "https://dl.espressif.com/dl/schematics/esp_idf/DXF_ESP32-S3-DevKitC-1_V1.1_20220429.pdf"
   },
   "real": { "maker": "Espressif", "number": "ESP32-S3-DevKitC-1-N16R8", "datasheet": "ESP32-S3-DevKitC-1 v1.1 User Guide" },
@@ -290,6 +291,8 @@
       "why": "The ESP32-S3-DevKitC-1 schematic feeds the onboard SK68XXMINI-HS from the 3.3 V SGM2212 regulator, below the LED datasheet's 3.7 V VDD minimum."
     }
   ],
+  // PCB_ESP32-S3-DevKitC-1_V1.1_20220429, page 3, the top silkscreen: UART by J2, USB by J4.
+  "marks": [{ "what": "UART", "socket": "j2" }, { "what": "USB", "socket": "j4" }],
   "load": { "fqbn": "esp32:esp32:esp32s3", "arduino_ide": "ESP32S3 Dev Module", "if_it_fails": "Hold BOOT, press and let go of RST, then let go of BOOT and upload again. Press RST after the upload." },
   "not_simulated": [
     { "what": "GPIO35, GPIO36 and GPIO37", "pins": ["GPIO35", "GPIO36", "GPIO37"], "why": "On the real octal-PSRAM module these pins belong to the PSRAM, so the simulation leaves them unconnected though the header brings them out." },

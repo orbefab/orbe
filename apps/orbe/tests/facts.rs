@@ -76,6 +76,20 @@ impl Circuit {
             self.up.insert(a, b);
         }
     }
+
+    /// Joins `from`, a hole or a pin, to the one `rest` starts with, before what it carries.
+    fn joint(&mut self, from: &str, rest: &str) {
+        let (to, _) = rest.split_once(", carries ").unwrap();
+        let ends = [from, to].map(|end| {
+            let end = end.split(" (").next().unwrap();
+            strip(end).unwrap_or_else(|| {
+                assert!(end.contains('.'), "{from} to {rest}");
+                self.pins.insert(end.to_string());
+                end.to_string()
+            })
+        });
+        self.join(&ends[0], &ends[1]);
+    }
 }
 
 /// What a breadboard joins to the hole a text names, by the words a person reads: the five holes
@@ -109,6 +123,15 @@ fn build(text: &str) -> Circuit {
     let mut circuit = Circuit::default();
     let mut wires = 0;
     for line in text.lines() {
+        // A contact, as `r1.a touches bb1 a30, carries ground`.
+        if let Some((from, rest)) = line
+            .trim_start()
+            .split_once(" touches ")
+            .filter(|(from, _)| !from.contains(": "))
+        {
+            circuit.joint(from, rest);
+            continue;
+        }
         let Some((name, rest)) = line.strip_prefix("  ").and_then(|l| l.split_once(": ")) else {
             continue;
         };
@@ -118,16 +141,7 @@ fn build(text: &str) -> Circuit {
                 .is_some_and(|n| n.parse::<u32>().is_ok())
         }) {
             wires += 1;
-            let (to, _) = rest.split_once(", carries ").unwrap();
-            let ends = [from, to].map(|end| {
-                let end = end.split(" (").next().unwrap();
-                strip(end).unwrap_or_else(|| {
-                    assert!(end.contains('.'), "{line}");
-                    circuit.pins.insert(end.to_string());
-                    end.to_string()
-                })
-            });
-            circuit.join(&ends[0], &ends[1]);
+            circuit.joint(from, rest);
             continue;
         }
         if name.contains(' ') {
@@ -317,8 +331,8 @@ fn an_older_copy_of_a_part_says_what_it_lacks() {
     let run = orbe(&block, &["facts"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     for says in [
-        "Each of the rows W, X, Y, Z is a rail, and this copy of the part does not say which is + or -. `orbe update breadboard-400`",
-        "this copy of `nano-board` does not say how a program goes into it. `orbe update nano-board`",
+        "Each of the rows W, X, Y, Z is a rail. This copy of `breadboard-400` does not say which is + or -. `orbe update breadboard-400`",
+        "This copy of `nano-board` does not say how a program goes into it. `orbe update nano-board`",
     ] {
         assert!(run.stdout.contains(says), "no `{says}`:\n{}", run.stdout);
     }
@@ -439,7 +453,14 @@ fn a_first_page_packs_into_one_file() {
     let run = orbe(dir.path(), &["pack", "page/page.html", "--out", "one.html"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     let one = fs::read_to_string(dir.path().join("one.html")).unwrap();
-    for gone in ["style.css\"", "PICTURE.png", "<link", "<!--", "http"] {
+    for gone in [
+        "style.css\"",
+        "PICTURE.png",
+        "<link",
+        "<!--",
+        "http:",
+        "https:",
+    ] {
         assert!(!one.contains(gone), "{gone}");
     }
     assert!(one.contains("data:image/png;base64,"));
@@ -452,4 +473,233 @@ fn a_first_page_packs_into_one_file() {
         &["pack", "page/page.html", "--out", "page/page.html"],
     );
     assert_eq!(own.code, 3, "{}{}", own.stdout, own.stderr);
+}
+
+/// A folder with this repo's parts, `scene` as its scene.jsonc, and no `orbe.jsonc`.
+fn folder(scene: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    common::link_parts(dir.path());
+    fs::write(dir.path().join("scene.jsonc"), scene).unwrap();
+    dir
+}
+
+/// A resistor lies across two breadboards, each leg in a hole by a contact, and two jumpers.
+const ACROSS: &str = r#"{
+  "format": 4,
+  "parts": {
+    "bb1": { "type": "breadboard-400" },
+    "bb2": { "type": "breadboard-400" },
+    "bat": { "type": "battery-9v" },
+    "r1": { "type": "resistor-axial", "resistance": "1k" },
+  },
+  "layout": {
+    "bb1": { "at": [0, 0, 0] },
+    "bb2": { "at": [83.82, 0, 0] },
+    "bat": { "at": [-50, 0, 0] },
+    "r1": { "at": [41.91, -13.97, 8.5] },
+  },
+  "ground": "bat.neg",
+  "wires": [
+    ["r1.a", "bb1.a30", { "kind": "contact" }],
+    ["bat.pos", "bb1.e30"],
+    ["r1.b", "bb2.a1", { "kind": "contact" }],
+    ["bat.neg", "bb2.e1"],
+  ],
+}"#;
+
+#[test]
+fn a_contact_is_told_of_apart_from_the_wires() {
+    let dir = folder(ACROSS);
+    let text = orbe(dir.path(), &["facts"]).stdout;
+    for says in [
+        "Wires, 2\n  w2 orange: bat.pos to bb1 e30, carries 9 V from bat.pos\n  w4 yellow: ",
+        "Touching with no wire, 2\n  r1.a touches bb1 a30, carries 9 V from bat.pos\n  r1.b touches bb2 a1, carries ground\n",
+    ] {
+        assert!(text.contains(says), "no `{says}`:\n{text}");
+    }
+    let built = build(&text);
+    assert_eq!(built.root("r1.a"), built.root("bat.pos"));
+    assert_eq!(built.root("r1.b"), built.root("bat.neg"));
+    assert_ne!(built.root("r1.a"), built.root("r1.b"));
+
+    let run = orbe(dir.path(), &["draw", "--out", "a.png", "--number", "w1"]);
+    assert_eq!(run.code, 2, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stderr
+            .contains("`w1` is no wire to draw. r1.a touches bb1 a30"),
+        "{}",
+        run.stderr
+    );
+    // What it says it numbered is what the picture has.
+    let run = orbe(
+        dir.path(),
+        &["draw", "--json", "--out", "a.png", "--number", "wires"],
+    );
+    let data: Value = serde_json::from_str(&run.stdout).unwrap();
+    let data = &data["data"];
+    assert_eq!(texts(data).len(), 4, "{data}");
+    assert_eq!(data["wires"].as_array().unwrap().len(), 2, "{data}");
+    assert_eq!(data["not_labelled"].as_array().unwrap().len(), 0, "{data}");
+}
+
+/// Only a full-size board with each rail in one strip may have a cut the scene does not show.
+#[test]
+fn only_a_full_size_rail_in_one_piece_is_used_on_both_halves() {
+    for block in ["devkitc-ds18b20", "nano-9v-regulator"] {
+        let text = printed(block, &["facts"]);
+        assert!(!text.contains("both halves"), "{block}:\n{text}");
+    }
+    // A full-size board whose file cuts one rail in two, used at both ends of its left half.
+    let dir = folder(
+        r#"{
+          "format": 4,
+          "parts": { "bb": { "type": "./split" }, "bat": { "type": "battery-9v" } },
+          "layout": { "bb": { "at": [0, 0, 0] } },
+          "ground": "bat.neg",
+          "wires": [
+            ["bat.pos", "bb.W3"], ["bb.W25", "bb.a10"],
+            ["bat.neg", "bb.X3"], ["bb.X53", "bb.a41"],
+          ],
+        }"#,
+    );
+    common::copy_dir(
+        &common::repo().join("parts/breadboard-830"),
+        &dir.path().join("split"),
+    );
+    let path = dir.path().join("split/part.jsonc");
+    let part = fs::read_to_string(&path).unwrap();
+    let cut = part.replacen("\"W31\", \"W33\"", "\"W31\"], [\"W33\"", 1);
+    assert_ne!(cut, part);
+    fs::write(&path, cut).unwrap();
+    let run = orbe(dir.path(), &["facts"]);
+    for says in [
+        "bottom + rail, columns 3 to 31: 9 V from bat.pos, used at columns 3 to 25\n",
+        "bottom - rail: ground, used at columns 3 to 53, on both halves of the board\n",
+    ] {
+        assert!(run.stdout.contains(says), "{}{}", run.stdout, run.stderr);
+    }
+}
+
+#[test]
+fn a_picture_of_nothing_is_refused() {
+    let dir = folder(
+        r#"{ "format": 4, "parts": { "bat": { "type": "battery-9v" } }, "ground": "bat.neg" }"#,
+    );
+    for show in ["", "wires"] {
+        let run = orbe(dir.path(), &["draw", "--out", "a.png", "--show", show]);
+        assert_eq!(run.code, 2, "{show}: {}{}", run.stdout, run.stderr);
+        assert!(run.stderr.contains("nothing to draw"), "{}", run.stderr);
+        assert!(!dir.path().join("a.png").exists());
+    }
+}
+
+/// `orbe update` knows catalog parts only, so a project's own file gets the field it lacks.
+#[test]
+fn a_projects_own_part_says_which_field_it_lacks() {
+    let dir = folder(
+        r#"{
+          "format": 4,
+          "parts": {
+            "bb": { "type": "./my-bb" },
+            "nano": { "type": "./my-nano", "firmware": "app.hex" },
+          },
+          "ground": "nano.GND",
+          "layout": { "bb": { "at": [0, 0, 0] }, "nano": { "on": { "D13": "bb.d1" } } },
+        }"#,
+    );
+    fs::copy(
+        common::repo().join("blocks/nano-button-led/build/button.ino.hex"),
+        dir.path().join("app.hex"),
+    )
+    .unwrap();
+    for (part, own, key) in [
+        ("breadboard-400", "my-bb", "\"rails\":"),
+        ("nano-board", "my-nano", "\"load\":"),
+    ] {
+        common::copy_dir(
+            &common::repo().join("parts").join(part),
+            &dir.path().join(own),
+        );
+        let path = dir.path().join(own).join("part.jsonc");
+        let text = fs::read_to_string(&path).unwrap();
+        let kept: Vec<&str> = (text.lines())
+            .filter(|line| !line.trim_start().starts_with(key))
+            .collect();
+        fs::write(&path, kept.join("\n")).unwrap();
+    }
+    let run = orbe(dir.path(), &["facts"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    for says in [
+        "`my-bb/part.jsonc` has no `rails`",
+        "`my-nano/part.jsonc` has no `load`",
+    ] {
+        assert!(run.stdout.contains(says), "no `{says}`:\n{}", run.stdout);
+    }
+    assert!(!run.stdout.contains("orbe update"), "{}", run.stdout);
+}
+
+#[test]
+fn a_part_on_loose_wires_says_what_marks_its_pins_or_that_orbe_does_not_know() {
+    for (block, says) in [
+        (
+            "devkitc-ds18b20",
+            "j2 socket (usb-micro-b), marked UART, points toward column 1",
+        ),
+        (
+            "devkitc-ds18b20",
+            "j4 socket (usb-micro-b), marked USB, points toward column 1",
+        ),
+        ("devkitc-ds18b20", "usb: plugs into board.j2, marked UART"),
+        (
+            "nano-aa-pack",
+            "servo: in no board; GND is the brown wire; VCC is the red wire; SIGNAL is the orange wire",
+        ),
+        (
+            "nano-keypad",
+            "R1 is the 1st pin from the left, keys up and ribbon down",
+        ),
+        (
+            "nano-keypad",
+            "C4 is the 8th pin from the left, keys up and ribbon down",
+        ),
+        (
+            "nano-relay-led",
+            "relay: in no board; orbe does not say what marks its pins on the real part",
+        ),
+    ] {
+        let text = printed(block, &["facts"]);
+        assert!(text.contains(says), "{block}: no `{says}`:\n{text}");
+    }
+    // Neither end of a plain resistor needs a mark.
+    let text = orbe(folder(ACROSS).path(), &["facts"]).stdout;
+    assert!(!text.contains("orbe does not say"), "{text}");
+}
+
+/// `orbe test` keeps its record in a project, so running it again elsewhere brings none.
+#[test]
+fn a_folder_with_no_project_says_that_a_test_keeps_no_record_there() {
+    let dir = folder(ACROSS);
+    for command in ["facts", "sheet"] {
+        let run = orbe(dir.path(), &[command]);
+        let says =
+            "No test record, since `orbe test` keeps one only in a project with `orbe.jsonc`.";
+        assert!(run.stdout.contains(says), "{command}: {}", run.stdout);
+        assert!(!run.stdout.contains("Run `orbe test`"), "{}", run.stdout);
+    }
+}
+
+#[test]
+fn letters_that_do_not_fit_beside_a_picture_are_told_of() {
+    let said = |width: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("a.png");
+        let args = ["draw", "--out", out.to_str().unwrap(), "--width", width];
+        printed("nano-button-led", &args)
+    };
+    let narrow = said("250");
+    assert!(
+        narrow.contains("Left off the edges, with no room at this width: the row letters, and the column numbers but each fifth."),
+        "{narrow}"
+    );
+    assert!(!said("900").contains("Left off the edges"));
 }
