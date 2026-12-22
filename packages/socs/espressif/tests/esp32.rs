@@ -192,7 +192,7 @@ fn a_part_no_model_runs_is_named() {
         (b'c', "CAN (TWAI)"),
         (b'z', "the sleep settings (RTC_CNTL)"),
         (b'l', "a light sleep"),
-        (b'a', "the ADC's pins (RTC_IO)"),
+        (b'a', "the ADC"),
         (b'p', "the LED PWM (LEDC)"),
         (b'n', "the RMT"),
         (b'w', "I2C0"),
@@ -201,6 +201,7 @@ fn a_part_no_model_runs_is_named() {
         let input = UART0.send(3, Tick(160 * MS), &[letter]);
         let seen = run(&mut booted.clone(), &input, Tick(200 * MS));
         let fault = seen.fault().expect(part);
+        println!("{fault}");
         assert!(fault.contains(part), "{part}: {fault}");
         assert_eq!(seen.text(0), "", "{part}: nothing after the fault");
     }

@@ -518,7 +518,7 @@ impl Uart {
             CONF1 if value & RX_FLOW_EN != 0 => return refused("hardware flow control"),
             CONF1 => self.conf1 = value,
             FLOW_CONF if value != 0 => {
-                return refused("software flow control, which a light sleep also uses");
+                return refused("software flow control (a light sleep uses it)");
             }
             FLOW_CONF => {}
             IDLE_CONF => self.idle_conf = value,

@@ -120,7 +120,28 @@ const fn dac(offset: u32, pad: usize) -> RtcPad {
     }
 }
 
-const RTC_PADS: [RtcPad; 12] = [
+/// GPIO34 to GPIO39, which have no pulls and no output.
+const fn sense(offset: u32, pad: usize, mux_sel: u32, hold: u32) -> RtcPad {
+    RtcPad {
+        offset,
+        pad,
+        pull_up: 0,
+        pull_down: 0,
+        mux_sel,
+        hold,
+        analog: (0, ""),
+    }
+}
+
+/// Where `RTC_IO_SENSOR_PADS_REG` lies, the first of the pads' registers.
+const RTC_PADS_AT: u32 = 0x7c;
+const RTC_PADS: [RtcPad; 18] = [
+    sense(0x7c, 36, 1 << 27, 1 << 31),
+    sense(0x7c, 37, 1 << 26, 1 << 30),
+    sense(0x7c, 38, 1 << 25, 1 << 29),
+    sense(0x7c, 39, 1 << 24, 1 << 28),
+    sense(0x80, 34, 1 << 29, 1 << 31),
+    sense(0x80, 35, 1 << 28, 1 << 30),
     dac(0x84, 25),
     dac(0x88, 26),
     RtcPad {
@@ -150,8 +171,10 @@ const RTC_PADS: [RtcPad; 12] = [
     touch(0xac, 14),
     touch(0xb0, 27),
 ];
-/// The registers of [`RTC_PADS`] from 0x84 on, with their reset values.
-const RTC_WORDS: [u32; 12] = [
+/// The registers of [`RTC_PADS`] from [`RTC_PADS_AT`] on, with their reset values.
+const RTC_WORDS: [u32; 14] = [
+    0,
+    0,
     0x8000_0000,
     0x8000_0000,
     0x8410_0010,
@@ -187,7 +210,7 @@ pub(crate) struct Pins {
     out_sel: [u32; PADS],
     in_sel: [u32; 256],
     mux: [u32; PADS],
-    rtc: [u32; 12],
+    rtc: [u32; RTC_WORDS.len()],
     /// Each pad's RTC pulls as `FUN_PU` and `FUN_PD`, for the pads of [`RTC_PADS`].
     rtc_pulls: [Option<u32>; PADS],
     pin: [u32; PADS],
@@ -539,16 +562,16 @@ impl Pins {
     }
 
     fn rtc_word(offset: u32) -> Option<usize> {
-        let word = (offset.checked_sub(0x84)? / 4) as usize;
-        (word < RTC_WORDS.len() && word != 3).then_some(word)
+        let word = (offset.checked_sub(RTC_PADS_AT)? / 4) as usize;
+        (word < RTC_WORDS.len() && word != 5).then_some(word)
     }
 
     /// The register at `offset` in the RTC_IO block.
     pub(crate) fn read_rtc(&self, offset: u32) -> Option<u32> {
         match offset {
-            // `RTC_GPIO_ENABLE_W1TC_REG`, `RTC_GPIO_PIN0_REG` on and `RTC_IO_DIG_PAD_HOLD_REG`,
-            // where a store only takes the value they hold.
-            0x14 | 0x28..=0x6c | 0x74 => Some(0),
+            // `RTC_GPIO_ENABLE_W1TC_REG`, `RTC_GPIO_PIN0_REG` on, `RTC_IO_DIG_PAD_HOLD_REG` and
+            // `RTC_IO_HALL_SENS_REG`, where a store only takes the value they hold.
+            0x14 | 0x28..=0x6c | 0x74 | 0x78 => Some(0),
             _ => Some(self.rtc[Self::rtc_word(offset)?]),
         }
     }
@@ -561,6 +584,8 @@ impl Pins {
             0x28..=0x6c => return refused("a pin of the RTC as an interrupt or a wake source"),
             0x74 if value == 0 => return Some(Ok(())),
             0x74 => return refused("a hold of a pin"),
+            0x78 if value == 0 => return Some(Ok(())),
+            0x78 => return refused("the Hall sensor"),
             _ => {}
         }
         let word = Self::rtc_word(offset)?;
@@ -583,7 +608,7 @@ impl Pins {
 
     /// Takes the pulls RTC_IO's word `word` sets, and returns its pads.
     fn take_rtc_pulls(&mut self, word: usize) -> u64 {
-        let offset = 0x84 + 4 * word as u32;
+        let offset = RTC_PADS_AT + 4 * word as u32;
         let mut bits = 0;
         for pad in RTC_PADS.iter().filter(|pad| pad.offset == offset) {
             let on = |bit, pull| if self.rtc[word] & bit != 0 { pull } else { 0 };
@@ -691,7 +716,10 @@ mod tests {
         assert!(refusal(pins.write_rtc(0x84, 1 << 18)).contains("the DAC"));
         assert!(refusal(pins.write_rtc(0x94, 1 << 20)).contains("a touch pad"));
         assert!(refusal(pins.write_rtc(0x94, 1 << 19)).contains("given to the RTC"));
+        assert!(refusal(pins.write_rtc(0x80, 1 << 29)).contains("the ADC"));
+        assert_eq!(pins.write_rtc(0x80, 1 << 23), Some(Ok(())), "a plain input");
         assert!(refusal(pins.write_rtc(0x74, 1)).contains("hold"));
+        assert!(refusal(pins.write_rtc(0x78, 1 << 31)).contains("the Hall sensor"));
         assert!(refusal(pins.write(0x88, WAKEUP)).contains("wakes"));
         assert!(refusal(pins.write_mux(mux(0), 1 << 12)).contains("clock output"));
         assert!(pins.write_rtc(0x90, 0).is_none());
