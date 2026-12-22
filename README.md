@@ -39,7 +39,7 @@ orbe play
 orbe close
 ```
 
-`orbe sheet` prints the build sheet, with the parts to buy, the wiring, the power and what to check on the bench. Your agent can write build instructions with pictures from `orbe facts`, `orbe draw` and `orbe pack`, and `orbe skills get instructions` says how. `orbe render` draws the running session's 3D view into a PNG. `orbe search <words>` finds parts, and `orbe part <id>` prints one. `orbe add` records each part in `orbe.jsonc`, with its version and hash. `orbe outdated` lists newer versions and copies you edited, `orbe update` replaces the copies you did not edit, and `orbe part copy <id> <new-name>` makes a part of your own to change.
+`orbe sheet` prints the build sheet, with the parts to buy, the wiring, the power and what to check on the bench. Your agent can write build instructions with pictures from `orbe facts`, `orbe draw` and `orbe pack`, and `orbe skills get instructions` says how. `orbe render` draws the running session's 3D view into a PNG. `orbe search <words>` finds parts, and `orbe part <id>` prints one. `orbe add` records each part in `orbe.jsonc`, with its version and hash. `orbe outdated` lists newer versions and copies you edited, `orbe update` replaces the copies you did not edit, and `orbe part copy <id> <new-name>` makes a part of your own to change. [Parts of your own](docs/parts.md) says what such a part holds and what orbe promises it.
 
 ## Give it to your agent
 

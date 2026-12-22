@@ -73,6 +73,9 @@ pub enum Lint {
     FitUnchecked,
     /// A wire to a part on a moving joint is drawn at the joint's rest.
     MovingWire,
+    /// A part's file, its model or its anchors do not agree, so a pin has no place or nothing is
+    /// drawn.
+    PartFile,
 }
 
 impl Code {
@@ -115,6 +118,7 @@ impl Code {
             Code::Lint(Lint::Fit) => "scene.fit",
             Code::Lint(Lint::FitUnchecked) => "scene.fit_unchecked",
             Code::Lint(Lint::MovingWire) => "scene.moving_wire",
+            Code::Lint(Lint::PartFile) => "scene.part_file",
         }
     }
 

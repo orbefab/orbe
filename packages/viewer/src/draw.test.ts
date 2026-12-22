@@ -268,11 +268,10 @@ describe("drawScene", () => {
   });
 });
 
-/** A GLB with one triangle, whose one root carries the glTF turn and, with `rootHasMesh`,
- * the triangle too. */
-function glb(rootHasMesh: boolean): ArrayBuffer {
+/** A GLB with one triangle, whose one root carries `turn`, glTF's own unless given, and, with
+ * `rootHasMesh`, the triangle too. */
+function glb(rootHasMesh: boolean, turn = [-Math.SQRT1_2, 0, 0, Math.SQRT1_2]): ArrayBuffer {
   const positions = new Uint8Array(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]).buffer);
-  const turn = [-Math.SQRT1_2, 0, 0, Math.SQRT1_2];
   const root = rootHasMesh ? { rotation: turn, mesh: 0, children: [1] } : { rotation: turn, children: [1] };
   const json = JSON.stringify({
     asset: { version: "2.0" },
@@ -304,6 +303,13 @@ describe("fromGltf", () => {
   test("takes a root that carries only the turn", async () => {
     const gltf = await new GLTFLoader().parseAsync(glb(false), "");
     expect(fromGltf(gltf, "ok.glb").getObjectByName("body")).toBeDefined();
+  });
+
+  test("takes the same turn with the other sign, and no other turn", async () => {
+    const negated = await new GLTFLoader().parseAsync(glb(false, [Math.SQRT1_2, 0, 0, -Math.SQRT1_2]), "");
+    expect(fromGltf(negated, "ok.glb").getObjectByName("body")).toBeDefined();
+    const other = await new GLTFLoader().parseAsync(glb(false, [Math.SQRT1_2, 0, 0, Math.SQRT1_2]), "");
+    expect(() => fromGltf(other, "up.glb")).toThrow("up.glb: the GLB's root must carry exactly glTF's -90 degree turn");
   });
 
   test("refuses a root that has a mesh of its own", async () => {

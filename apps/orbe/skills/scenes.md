@@ -31,7 +31,7 @@ A param is a number with an optional prefix and a unit, such as `"10k"`, `"100n"
 
 ## Parts and Blocks
 
-`orbe add <id>…` writes the newest version of each part into `parts/<id>/`, with the parts it uses inside it, and records its version and hash in `orbe.jsonc`, the file that marks the project's folder. `orbe add <id>@<version>` pins a version, and `--diff` prints what it would write. `check`, `open` and `test` read each copy as it is and never use the network. The build verdict names each copy edited since it was published. A part of your own is a folder named as `"type": "./my-part"`. `orbe part copy <id> <new-name>` makes one from a part, which is how to change a part.
+`orbe add <id>…` writes the newest version of each part into `parts/<id>/`, with the parts it uses inside it, and records its version and hash in `orbe.jsonc`, the file that marks the project's folder. `orbe add <id>@<version>` pins a version, and `--diff` prints what it would write. `check`, `open` and `test` read each copy as it is and never use the network. The build verdict names each copy edited since it was published. `orbe skills get parts` says how to make a part of your own, or change one.
 
 `orbe outdated` lists each part with a newer version and each copy edited since it was published. `orbe update` replaces each copy that has a newer version and no edits, and names each edited copy it leaves. `orbe update <id>` on an edited copy stops and prints the diff, and `--force` replaces it. `orbe part <id>` reads the project's copy first and says when it was edited.
 
@@ -127,6 +127,7 @@ An LED's `brightness` is its average current over the last 20 ms, or since t = 0
 | `scene.shorted` | Two pins of one part share a strip. Turn the part a quarter turn. |
 | `scene.covered_hole` | A wire end or a lead sits in a hole another part's body covers. Use a clear hole in that strip. |
 | `scene.overlap` | Two placed parts overlap. Move one so their bodies clear. |
+| `scene.part_file` | A part's files do not agree. Fix what it names. |
 
 A run warns `rating.current`, `rating.power`, `rating.voltage` or `rating.temperature` when a part passes its sheet. `rating.supply_low` is a supply that sat between 0.1 V and its minimum. `rating.supply_reversed` is a supply pin below ground. Swap its wires. `chip.input_level` is a driven input held between its guaranteed low and high. The part switches at the typical points `orbe part` shows. `regulator.current_limit` is a regulator at its limit. `mosfet.body_diode` is a MOSFET reversed past its body diode's voltage. `chip.supply_cycling` is a chip's supply turning it on and off in under 10 us, sixteen times in a row, so add capacitance.
 

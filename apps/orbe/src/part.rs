@@ -26,6 +26,7 @@ pub struct More {
 /// `child_notes` follow the card's own `not_simulated` notes, by title unless `more.notes`.
 pub fn text(
     card: &Card,
+    model: &str,
     breadboard: Option<&str>,
     read: &str,
     from_children: &[(String, Vec<Rating>)],
@@ -253,12 +254,55 @@ pub fn text(
     if card.pressable {
         lines.push("press and release close and open it".into());
     }
-    if let Some(line) = breadboard {
+    // `--notes` asks for the notes, and a large board's fill most of what a reply prints.
+    if !more.notes || breadboard.is_some() {
         lines.push(String::new());
+    }
+    if !more.notes {
+        lines.push(model.to_string());
+    }
+    if let Some(line) = breadboard {
         lines.push(line.to_string());
     }
     lines.push(String::new());
     lines.join("\n")
+}
+
+/// How big the part's 3D model is, as the card's line and its `--json` fields. `file` is
+/// `<id>.glb`, when the part has one, or why it did not arrive. orbe says the size and leaves it to the reader to compare
+/// it with the sheet.
+pub fn model(id: &str, file: Result<Option<&[u8]>, &str>) -> (String, serde_json::Value) {
+    let bytes = match file {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => {
+            return (
+                "3D model  none".into(),
+                serde_json::json!({ "size_mm": null }),
+            );
+        }
+        Err(why) => {
+            return (
+                format!("3D model  size not known. {why}"),
+                serde_json::json!({ "size_mm": null, "error": why }),
+            );
+        }
+    };
+    match orbe_session::model_size(&format!("{id}.glb"), bytes) {
+        Ok(size) => {
+            let size = size.map(|mm| (mm * 10.0).round() / 10.0);
+            let [x, y, z] = size;
+            (
+                format!(
+                    "3D model  {x:.1} x {y:.1} x {z:.1} mm in x, y and z, leads included and inner parts not"
+                ),
+                serde_json::json!({ "size_mm": size }),
+            )
+        }
+        Err(why) => (
+            format!("3D model  cannot be drawn. {why}"),
+            serde_json::json!({ "size_mm": null, "error": why }),
+        ),
+    }
 }
 
 pub fn block_text(card: &BlockCard) -> String {
@@ -330,6 +374,9 @@ pub fn catalog_text(groups: &[(String, Vec<(String, String)>)]) -> String {
     lines.join("\n")
 }
 
+/// What to do about a part orbe does not have.
+pub const MAKE_ONE: &str = "`orbe skills get parts` says how to make a part of your own";
+
 /// The parts, then the Blocks, that match, each under its heading.
 pub fn search_text(
     parts: &[(String, String)],
@@ -337,12 +384,16 @@ pub fn search_text(
     words: &[String],
 ) -> String {
     if parts.is_empty() && blocks.is_empty() {
-        let mut text = String::from("no parts match\n");
+        let mut text = format!(
+            "orbe has no part or Block that matches {}\n",
+            words.join(" ")
+        );
         if let Some(word) = words.first().filter(|_| words.len() > 1) {
             text.push_str(&format!(
                 "hint: every word must match; try one word, such as 'orbe search {word}'\n"
             ));
         }
+        text.push_str(&format!("hint: {MAKE_ONE}\n"));
         return text;
     }
     let mut lines = Vec::new();
@@ -483,7 +534,7 @@ mod tests {
             .iter()
             .find(|c| c.name == "test-sensor")
             .expect("card built");
-        let rendered = text(c, None, "", &[], &[], super::More::default());
+        let rendered = text(c, "", None, "", &[], &[], super::More::default());
         assert!(
             rendered.contains("  distance: a value in m from 0.02 to 4 m, step 0.01 m, 0.5 m by default, and `set` changes it while a session runs\n"),
             "{rendered}"

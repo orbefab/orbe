@@ -561,6 +561,10 @@ pub fn copy(id: &str, new_name: &str) -> Outcome {
             (files, format!("{id} {version} from the registry"))
         };
         let files = renamed(id, new_name, files);
+        let still = files
+            .get("part.jsonc")
+            .map(|part| still_names(part))
+            .unwrap_or_default();
         let stage = root.join(format!(".add-copy-{new_name}"));
         let _ = remove_path(&stage);
         let written = files
@@ -575,14 +579,28 @@ pub fn copy(id: &str, new_name: &str) -> Outcome {
             return Err(io_at(&dest, error));
         }
         let shown = shown_at(&opened, new_name);
+        let mut lines = vec![
+            format!("wrote {shown}, a copy of {from}"),
+            format!(
+                "name it in a scene beside it as \"type\": \"./{new_name}\"; orbe add and orbe update never touch it"
+            ),
+        ];
+        if !still.is_empty() {
+            let named: Vec<&str> = still.iter().map(String::as_str).collect();
+            lines.push(format!(
+                "for another part, change what in {} still describes {id}: {}",
+                join_rel(Path::new(&shown), "part.jsonc").display(),
+                orbe_session::verdict::listed(&named, "and")
+            ));
+        }
         Ok(Done {
-            text: ended(vec![
-                format!("wrote {shown}, a copy of {from}"),
-                format!(
-                    "name it in a scene beside it as \"type\": \"./{new_name}\"; orbe add and orbe update never touch it"
-                ),
-            ]),
-            json: json!({ "ok": true, "data": { "wrote": shown, "from": id, "type": format!("./{new_name}") } }),
+            text: ended(lines),
+            json: json!({ "ok": true, "data": {
+                "wrote": shown,
+                "from": id,
+                "type": format!("./{new_name}"),
+                "still_describes": still,
+            } }),
         })
     })();
     outcome(result)
@@ -678,7 +696,12 @@ pub(super) fn local_card(id: &str, more: part::More) -> Result<Option<Done>, Fai
         .as_ref()
         .map(orbe_session::read_line)
         .unwrap_or_default();
+    let bytes = folders
+        .get(&card_id)
+        .and_then(|files| files.get(&format!("{card_id}.glb")));
+    let (model, model_json) = part::model(&card_id, Ok(bytes.map(|bytes| &bytes[..])));
     let mut data = card_json(&card, &facts, breadboard.as_deref(), more);
+    data["model"] = model_json;
     if let Some(reads) = facts.reads.as_ref() {
         attach_reads(&mut data, reads);
     }
@@ -711,6 +734,7 @@ pub(super) fn local_card(id: &str, more: part::More) -> Result<Option<Done>, Fai
     }
     let text = part::text(
         &card,
+        &model,
         breadboard.as_deref(),
         &read,
         &facts.child_ratings,
@@ -885,7 +909,7 @@ fn as_map(files: &[(String, Bytes)]) -> BTreeMap<String, Vec<u8>> {
 }
 
 /// A copy's files with the part named `new_name`: its `part` field, and its model and anchors
-/// files, which carry the part's name.
+/// files, which carry the part's name. Its `buy` links, which sell the old part, are left out.
 fn renamed(
     id: &str,
     new_name: &str,
@@ -907,19 +931,70 @@ fn renamed(
             let Ok(text) = String::from_utf8(bytes.clone()) else {
                 return (rel, bytes);
             };
-            match part_field(&text, id) {
-                Some(range) => {
-                    let text = format!(
-                        "{}\"{new_name}\"{}",
-                        &text[..range.start],
-                        &text[range.end..]
-                    );
-                    (rel, text.into_bytes())
-                }
-                None => (rel, bytes),
-            }
+            let text = match part_field(&text, id) {
+                Some(range) => format!(
+                    "{}\"{new_name}\"{}",
+                    &text[..range.start],
+                    &text[range.end..]
+                ),
+                None => text,
+            };
+            let text = match buy_field(&text) {
+                Some(range) => format!("{}{}", &text[..range.start], &text[range.end..]),
+                None => text,
+            };
+            (rel, text.into_bytes())
         })
         .collect()
+}
+
+/// The top-level keys of a copied part file that still say what the part it was copied from
+/// is, in the file's order. A `source` inside a value is one more, said on its own.
+fn still_names(part: &[u8]) -> Vec<String> {
+    const WHAT_IT_IS: [&str; 5] = ["title", "summary", "docs", "real", "not_simulated"];
+    let value = jsonc_value(part).unwrap_or_default();
+    let mut keys: Vec<String> = (WHAT_IT_IS.iter())
+        .filter(|key| value.get(key).is_some())
+        .map(|key| format!("`{key}`"))
+        .collect();
+    if has_source(&value) {
+        keys.push("the `source` of each value".into());
+    }
+    keys
+}
+
+fn has_source(value: &Value) -> bool {
+    match value {
+        Value::Object(fields) => fields.contains_key("source") || fields.values().any(has_source),
+        Value::Array(items) => items.iter().any(has_source),
+        _ => false,
+    }
+}
+
+/// Where the top-level `"buy"` field of a part file sits, with the comma after it and the line
+/// it stands on. Its links sell the part that was copied.
+fn buy_field(text: &str) -> Option<std::ops::Range<usize>> {
+    let parsed = jsonc_parser::parse_to_ast(
+        text,
+        &jsonc_parser::CollectOptions::default(),
+        &jsonc_parser::ParseOptions::default(),
+    )
+    .ok()?;
+    let jsonc_parser::ast::Value::Object(top) = parsed.value? else {
+        return None;
+    };
+    let buy = (top.properties.iter()).find(|prop| prop.name.as_str() == "buy")?;
+    let mut range = buy.range.start..buy.range.end;
+    let after = &text[range.end..];
+    if let Some(rest) = after.trim_start().strip_prefix(',') {
+        range.end = text.len() - rest.len();
+    }
+    let line = text[..range.start].rfind('\n').map_or(0, |at| at + 1);
+    let alone = text[line..range.start].trim().is_empty();
+    if alone && let Some(rest) = text[range.end..].strip_prefix('\n') {
+        range = line..text.len() - rest.len();
+    }
+    Some(range)
 }
 
 /// Where the string of the top-level `"part"` field sits in a part file's text, quotes

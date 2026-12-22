@@ -44,7 +44,9 @@ export function frame(doc) {
   const roots = doc.getRoot().listScenes()[0]?.listChildren() ?? [];
   if (roots.length !== 1) fail('frame', `the scene has ${roots.length} root nodes, not 1`);
   const [root] = roots;
-  const turned = root.getRotation().every((q, i) => Math.abs(q - GLTF_TURN[i]) <= 1e-9);
+  // A quaternion and its negative are the same turn.
+  const near = (sign) => root.getRotation().every((q, i) => Math.abs(q - sign * GLTF_TURN[i]) <= 1e-9);
+  const turned = near(1) || near(-1);
   const moved = root.getTranslation().some((v) => v !== 0);
   const scaled = root.getScale().some((v) => v !== 1);
   if (!turned || moved || scaled) {

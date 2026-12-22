@@ -16,11 +16,12 @@ const quiet = new Logger(Logger.Verbosity.ERROR);
 const io = new NodeIO().setLogger(quiet);
 const { FORCE_COLOR, NO_COLOR, ...env } = process.env;
 
-/** A GLB whose root carries glTF's turn, with `nodes` as `{name, points (mm), children}` under it. */
-async function glb(nodes) {
+/** A GLB whose root carries `turn`, glTF's own unless given, with `nodes` as
+ * `{name, points (mm), children}` under it. */
+async function glb(nodes, turn = GLTF_TURN) {
   const doc = new Document().setLogger(quiet);
   const buffer = doc.createBuffer();
-  const root = doc.createNode('root').setRotation(GLTF_TURN);
+  const root = doc.createNode('root').setRotation(turn);
   doc.createScene().addChild(root);
   const material = doc.createMaterial('plastic');
   const add = (parent, spec) => {
@@ -78,7 +79,7 @@ async function fixture(t, specs) {
     if (!spec.nodes) continue;
     const raw = join(fx.raw, id);
     mkdirSync(raw, { recursive: true });
-    writeFileSync(join(raw, `${id}.glb`), await glb(spec.nodes));
+    writeFileSync(join(raw, `${id}.glb`), await glb(spec.nodes, spec.turn));
     if (spec.anchors) {
       const text = typeof spec.anchors === 'string' ? spec.anchors : JSON.stringify(spec.anchors);
       writeFileSync(join(raw, `${id}.anchors.json`), text);
@@ -96,6 +97,17 @@ function run(fx, ids) {
 
 const files = (fx, id) => readdirSync(join(fx.parts, id)).sort();
 const asset = (fx, id) => JSON.parse(readFileSync(join(fx.parts, id, 'asset.json'), 'utf8'));
+
+test('the root turn may carry either sign, and no other turn', async (t) => {
+  const s = Math.SQRT1_2;
+  const fx = await fixture(t, {
+    negated: { ...leaded('negated'), turn: [s, 0, 0, -s] },
+    upside: { ...leaded('upside'), turn: [s, 0, 0, s] },
+  });
+  const out = run(fx, ['negated', 'upside']);
+  assert.match(out.line('negated'), /^ok/);
+  assert.match(out.line('upside'), /^FAIL {2}upside {2}frame: the root must carry only glTF's -90 degree turn about X/);
+});
 
 test('a two-number `at` places a child at z = 0', async (t) => {
   const fx = await fixture(t, {

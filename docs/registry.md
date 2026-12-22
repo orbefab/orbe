@@ -203,6 +203,8 @@ A format rises only when a file's shape changes in a way an older orbe cannot sk
 
 ## A part's 3D model
 
+This section is for the parts in this repo. [Parts of your own](parts.md#the-3d-model) has the rules for a user's part.
+
 A part's body model is `<id>.glb`, built from `model.py` in its folder. Users never build it, and it stays off CI. `scripts/model.sh <id>` runs each named part's `model.py` into a temporary folder, then runs the asset step, `packages/asset-step/asset-step.mjs`, on those parts. The script needs ids, or `--all` for every part that has `model.py`. The asset step does not run `model.py`. With `--raw`, it reads the GLB and anchors that `model.py` wrote there, and not the GLB already in the part folder. Given no ids, it checks every part that has `model.py`. For each part that passes every check, the asset step writes:
 
 - `<id>.glb`, the merged model. The merge keeps the names of the nodes that leg and socket anchors name, and merges pads into the body to save draw calls.
