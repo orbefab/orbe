@@ -6,7 +6,7 @@ use super::{ROMS, chip, flash};
 use orbe_espressif::esp32::{Halt, Tick};
 
 /// What answers behind an I2C address.
-trait Registers {
+pub trait Registers {
     /// The device is addressed, to be read or written.
     fn start(&mut self, read: bool);
     /// Takes a byte, and returns whether it sends an ACK.
@@ -19,14 +19,14 @@ trait Registers {
 }
 
 /// 256 bytes behind an address byte that counts up, as a small EEPROM or a sensor has them.
-struct Memory {
-    bytes: [u8; 256],
+pub struct Memory {
+    pub bytes: [u8; 256],
     at: u8,
     addressed: bool,
 }
 
 impl Memory {
-    fn new() -> Memory {
+    pub fn new() -> Memory {
         Memory {
             bytes: [0xff; 256],
             at: 0,
@@ -107,11 +107,11 @@ enum Turn {
 }
 
 /// A device at one address, on two pads.
-struct Target<R> {
+pub struct Target<R> {
     scl: u8,
     sda: u8,
     address: u8,
-    registers: R,
+    pub registers: R,
     /// How long after SCL falls its SDA moves.
     delay: u64,
     levels: [bool; 2],
@@ -123,7 +123,7 @@ struct Target<R> {
 }
 
 impl<R: Registers> Target<R> {
-    fn new([sda, scl]: [u8; 2], address: u8, registers: R) -> Target<R> {
+    pub fn new([sda, scl]: [u8; 2], address: u8, registers: R) -> Target<R> {
         Target {
             scl,
             sda,
@@ -227,7 +227,7 @@ impl<R: Registers> Device for Target<R> {
 }
 
 /// SDA and SCL, in the order Wire takes them.
-const PADS: [u8; 2] = [21, 22];
+pub const PADS: [u8; 2] = [21, 22];
 
 /// Ticks per APB clock, the controller's own.
 const APB: u64 = 6;

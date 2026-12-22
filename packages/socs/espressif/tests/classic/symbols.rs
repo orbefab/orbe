@@ -7,7 +7,7 @@ const US: u64 = TICK_HZ / 1_000_000;
 
 /// How long each level lasts in the bursts of `edges`, which gaps of over 50 us part. The last
 /// low of a burst has no end.
-fn bursts(edges: &[(Tick, bool)]) -> Vec<Vec<u64>> {
+pub fn bursts(edges: &[(Tick, bool)]) -> Vec<Vec<u64>> {
     let mut bursts = vec![Vec::new()];
     for pair in edges.windows(2) {
         let length = pair[1].0.0 - pair[0].0.0;
@@ -22,13 +22,13 @@ fn bursts(edges: &[(Tick, bool)]) -> Vec<Vec<u64>> {
 }
 
 /// How long an LED strip's 0 and 1 are high and low, in tenths of a microsecond.
-type Bits = [[u64; 2]; 2];
+pub type Bits = [[u64; 2]; 2];
 /// The core's timing, which Adafruit NeoPixel shares, and FastLED's.
-const CORE: Bits = [[4, 8], [8, 4]];
+pub const CORE: Bits = [[4, 8], [8, 4]];
 const FASTLED: Bits = [[2, 10], [8, 3]];
 
 /// The bytes one burst sends to an LED strip.
-fn bytes(burst: &[u64], bits: Bits) -> Vec<u8> {
+pub fn bytes(burst: &[u64], bits: Bits) -> Vec<u8> {
     let bits = bits.map(|bit| bit.map(|tenths| tenths * US / 10));
     let bit = |pair: &[u64]| match *pair {
         [high] if high == bits[0][0] || high == bits[1][0] => u8::from(high == bits[1][0]),

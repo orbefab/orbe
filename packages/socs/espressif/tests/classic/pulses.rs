@@ -30,7 +30,7 @@ fn pulses(edges: &[(Tick, bool)], from: u64, to: u64) -> Vec<Pulse> {
 }
 
 /// The one length and period of the pulses between `from` and `to` ms, and how many there are.
-fn steady(edges: &[(Tick, bool)], from: u64, to: u64) -> (u64, u64, usize) {
+pub fn steady(edges: &[(Tick, bool)], from: u64, to: u64) -> (u64, u64, usize) {
     let pulses = pulses(edges, from, to);
     let first = *pulses.first().expect("a pulse");
     for pulse in &pulses {
