@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::num::NonZeroU64;
 use std::sync::Arc;
 
@@ -25,6 +25,7 @@ use crate::near::{Approach, Limit, Near, Reading};
 use crate::passive::DRIVE_REST_PS;
 
 use crate::observe::Columns;
+use crate::topology::scene_part;
 
 pub(crate) mod locate;
 mod temperature;
@@ -511,6 +512,8 @@ enum Role {
         blocked: bool,
         /// The floor is the part's own, not [`REVERSED_SUPPLY_V`].
         rated: bool,
+        /// The maker wires the pin's net, which a chip behind a module's regulator does not have.
+        wired: bool,
     },
 }
 
@@ -845,8 +848,10 @@ pub(crate) struct PowerPins {
 /// `None` for a part with none. A pin that shares its ground's net is no supply.
 pub(crate) fn power_pins(model: &Model) -> Option<PowerPins> {
     let (mut supplies, ground) = match model {
-        Model::Chip(model) => {
-            let rated = chip::pin_ratings(model)?;
+        Model::Chip(chip) => {
+            let Some(rated) = chip::pin_ratings(chip) else {
+                return unrated_power_pins(model);
+            };
             let mut supplies = vec![(rated.vcc.0, rated.vcc.1, rated.gnd.1)];
             for min in rated.supply_mins {
                 if supplies.iter().all(|(name, ..)| *name != min.pin) {
@@ -873,9 +878,52 @@ pub(crate) fn power_pins(model: &Model) -> Option<PowerPins> {
     (!supplies.is_empty()).then_some(PowerPins { supplies, ground })
 }
 
+/// [`power_pins`] of a chip whose part rates nothing, by its kind's own names for them.
+fn unrated_power_pins(model: &Model) -> Option<PowerPins> {
+    let on = |names: &[&str]| -> Vec<(&'static str, NetId)> {
+        let pins = model.pin_names().iter().zip(model.pins());
+        pins.filter(|(name, _)| names.contains(*name))
+            .map(|(&name, &net)| (name, net))
+            .collect()
+    };
+    let &(_, ground) = on(GROUND_PINS).first()?;
+    let supplies: Vec<_> = on(&["VCC", "VDD", "VDDIO", "VLOGIC", "vcc"])
+        .into_iter()
+        .filter(|&(_, net)| net != ground)
+        .map(|(name, net)| (name, net, ground))
+        .collect();
+    (!supplies.is_empty()).then_some(PowerPins { supplies, ground })
+}
+
+/// The names a chip kind gives its ground pin.
+const GROUND_PINS: &[&str] = &["GND", "VSS", "GND_8", "gnd"];
+
+/// Whether a part of `kind` answers for its own power: it has a ground pin, or it is a source.
+/// [`power_pins`] finds those of the first.
+pub(crate) fn kind_states_power(kind: &str, pins: &[&str]) -> bool {
+    matches!(kind, "voltage_source" | "current_source")
+        || pins.iter().any(|pin| GROUND_PINS.contains(pin))
+}
+
+/// Whether current passes the part one way only, so a supply wired backwards changes what it
+/// does.
+fn polarized(model: &Model) -> bool {
+    matches!(
+        model,
+        Model::Diode(_)
+            | Model::Led(_)
+            | Model::Zener(_)
+            | Model::Npn(_)
+            | Model::Pnp(_)
+            | Model::Nmos(_)
+            | Model::Pmos(_)
+    )
+}
+
 /// A window on each supply pin that warns when the pin sits under its ground. The floor is the
 /// pin's own where `windows` rates one, which then leaves the floor to this window, and
-/// [`REVERSED_SUPPLY_V`] elsewhere.
+/// [`REVERSED_SUPPLY_V`] elsewhere. A module with no chip is judged by its own pins, when a part
+/// of it works one way round only. Resistors, pots and switches work either way.
 fn reversed_supplies(netlist: &Netlist, columns: &Columns, windows: &mut Vec<Window>) {
     let rated = |op: &chip::OpAmp| op.max_supply.is_some() || op.min_supply.is_some();
     for (_, part) in netlist.parts() {
@@ -905,13 +953,45 @@ fn reversed_supplies(netlist: &Netlist, columns: &Columns, windows: &mut Vec<Win
                 window.floor_elsewhere = true;
                 window.below.expect("the window has a floor")
             });
+            let role = Role::Reversed {
+                blocked,
+                rated: own,
+                wired: netlist.wired(net),
+            };
             let [net, gnd] = [net, gnd].map(|net| columns.net(net));
             windows.push(Window {
-                role: Role::Reversed {
-                    blocked,
-                    rated: own,
-                },
+                role,
                 ..Window::new(pin, [net, gnd, gnd], Some(floor), None)
+            });
+        }
+    }
+    for (name, module) in netlist.modules() {
+        let Some(ground) = module.ground else {
+            continue;
+        };
+        if !netlist
+            .parts()
+            .any(|(_, part)| scene_part(&part.name) == name.as_str() && polarized(&part.model))
+        {
+            continue;
+        }
+        for (pin, net) in module.supplies.iter().flatten() {
+            if *net == ground {
+                continue;
+            }
+            let gnd = columns.net(ground);
+            windows.push(Window {
+                role: Role::Reversed {
+                    blocked: false,
+                    rated: false,
+                    wired: netlist.wired(*net),
+                },
+                ..Window::new(
+                    Ref::Pin(name.clone(), pin.clone()),
+                    [columns.net(*net), gnd, gnd],
+                    Some(REVERSED_SUPPLY_V),
+                    None,
+                )
             });
         }
     }
@@ -1723,11 +1803,15 @@ impl Ratings {
                 RatingKind::Power => Diagnostic::RatingPower(Box::new(excursion)),
             })
         });
+        let reversals = self.reversals();
         let voltages = self
             .windows
             .iter()
-            .filter(|window| !self.after_breakdown(window) && !self.behind_reversal(window))
-            .filter_map(Window::finding);
+            .enumerate()
+            .filter(|&(k, window)| {
+                !self.after_breakdown(window) && !self.behind_reversal(&reversals, k)
+            })
+            .filter_map(|(_, window)| window.finding());
         let supplies = self
             .supplies
             .iter()
@@ -1782,27 +1866,46 @@ impl Ratings {
         })
     }
 
-    /// Whether `window` is a signal pin's that went over once its chip's supply was reversed. Its
-    /// ground is then the upper rail, so each signal at the lower one reads under it, and the
-    /// supply's own warning names the fault. A dual op-amp's halves share their supply nets, and
-    /// only one of them rates the supply.
-    fn behind_reversal(&self, window: &Window) -> bool {
-        let (Role::Rated, Some(own), Ref::Pin(part, _)) =
-            (&window.role, &window.excursion, &window.pin)
-        else {
+    /// The one reversed supply each scene part warns of, as the index of its window, by the
+    /// part's name. It is the first to go under its ground, and of those that go together the one
+    /// the maker wired, so a module's regulator input comes before the chip behind it, and a ring
+    /// of LEDs on one pin gives one.
+    fn reversals(&self) -> BTreeMap<&str, usize> {
+        let mut first: BTreeMap<&str, ((Time, bool), usize)> = BTreeMap::new();
+        for (k, window) in self.windows.iter().enumerate() {
+            let (Role::Reversed { wired, .. }, Some(own), Ref::Pin(part, _)) =
+                (&window.role, &window.excursion, &window.pin)
+            else {
+                continue;
+            };
+            let rank = (own.first, !wired);
+            let kept = first.entry(scene_part(part)).or_insert((rank, k));
+            if rank < kept.0 {
+                *kept = (rank, k);
+            }
+        }
+        first.into_iter().map(|(part, (_, k))| (part, k)).collect()
+    }
+
+    /// Whether window `k` went over because its scene part's supply is reversed. The part's
+    /// ground is then the upper rail, so each signal at the lower one reads under it, and so does
+    /// a transistor's base on its input. The supply's own warning names the fault, once.
+    fn behind_reversal(&self, reversals: &BTreeMap<&str, usize>, k: usize) -> bool {
+        let window = &self.windows[k];
+        let (Some(own), Ref::Pin(part, _)) = (&window.excursion, &window.pin) else {
             return false;
         };
-        self.windows.iter().any(|supply| {
-            let same_chip = matches!(&supply.pin, Ref::Pin(name, _) if name == part)
-                || (window.vcc, window.gnd) == (supply.column, supply.gnd);
-            matches!(supply.role, Role::Reversed { .. })
-                && same_chip
-                && supply.pin != window.pin
-                && supply
-                    .excursion
-                    .as_ref()
-                    .is_some_and(|reversed| reversed.first <= own.first)
-        })
+        let Some(&reversed) = reversals.get(scene_part(part)) else {
+            return false;
+        };
+        let since = |k: usize| self.windows[k].excursion.as_ref().map(|e| e.first);
+        match window.role {
+            Role::Reversed { .. } => reversed != k,
+            // A relay's contacts switch another circuit, and they hold for a while first.
+            Role::Rated => since(reversed) <= Some(own.first),
+            Role::Between { .. } => window.hold_ps == 0 && since(reversed) <= Some(own.first),
+            Role::Operating => false,
+        }
     }
 
     /// Each held reading within the near band of its limit, on its safe side, through the last
@@ -2358,7 +2461,7 @@ impl Window {
     fn finding(&self) -> Option<Diagnostic> {
         let excursion = self.excursion.clone()?;
         Some(match self.role {
-            Role::Reversed { blocked, rated } => {
+            Role::Reversed { blocked, rated, .. } => {
                 Diagnostic::RatingSupplyReversed(ReversedExcursion {
                     pin: excursion.pin,
                     floor: excursion.low.expect("a reversed supply has a floor"),
@@ -4871,7 +4974,7 @@ mod tests {
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(
             serde_json::to_value(&found[0]).unwrap()["message"],
-            "#u1.pin.in supply is reversed, at -0.301 V over the chip's ground, below its -0.3 V floor"
+            "#u1.pin.in supply is reversed, at -0.301 V over its ground, below its -0.3 V floor"
         );
     }
 

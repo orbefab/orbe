@@ -67,7 +67,7 @@ pub use session::{
     WorldApplied, WorldChange,
 };
 pub use topology::{
-    Ungrounded, Unsupplied, floating_nets, ungrounded_parts, unpowered_parts, unsupplied_chips,
+    OpenPower, SplitGround, Unsupplied, floating_nets, open_power, split_grounds, unsupplied_chips,
 };
 
 /// What a run's steps and solves cost, counted exactly. No number is written into the run

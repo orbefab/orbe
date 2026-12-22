@@ -469,6 +469,14 @@ pub fn engine_kinds() -> &'static [(&'static str, &'static [&'static str], usize
     KINDS
 }
 
+/// Whether a part of `kind` answers for its own supply: it has a supply and a ground pin, or it
+/// is a source. A module of parts that do not, such as a relay module, is judged by its own pins.
+pub fn states_power(kind: &str) -> bool {
+    KINDS
+        .iter()
+        .any(|(name, pins, _)| *name == kind && crate::ratings::kind_states_power(name, pins))
+}
+
 /// A limit on the voltage between two pins of a kind, by its key under `ratings`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PairLimit {

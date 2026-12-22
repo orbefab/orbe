@@ -5,8 +5,11 @@ use crate::netlist::{Chip, Conduction, Model, NetId, Netlist, PartId};
 use crate::diagnostic::Diagnostic;
 use crate::element;
 use crate::mna::{Layout, Node};
-use crate::name::Ref;
-use crate::ratings::power_pins;
+use crate::name::{Name, Ref};
+
+mod power;
+
+pub use power::{OpenPower, SplitGround, open_power, split_grounds};
 
 /// A `net.floating` warning for each net with no DC path to ground, found from the netlist
 /// alone, before any solve. A net the netlist's `open` lists is left out.
@@ -82,151 +85,28 @@ pub struct Unsupplied {
 /// The supply pins are the ones a kind's model draws from, `VCC` and `AVCC` on the ATmega328P
 /// and `VCC`, which joins every power pin, on the ESP32-S3.
 pub fn unsupplied_chips(netlist: &Netlist) -> Vec<Unsupplied> {
-    unsupplied(netlist, |model| match model {
-        Model::Chip(chip) => vec![firmware_supply(chip).unwrap_or_default()],
-        _ => Vec::new(),
-    })
-}
-
-/// The output net of a regulator, which another supply may feed in its place.
-fn regulated(model: &Model) -> Option<NetId> {
-    match model {
-        Model::LinearRegulator(reg) => Some(reg.pins[1]),
-        _ => None,
-    }
-}
-
-/// Each supply pin no source reaches, of every part that has one, as [`unsupplied_chips`] looks
-/// for one. A regulator whose output another supply feeds needs none, as a board's own regulator
-/// while USB powers the board.
-pub fn unpowered_parts(netlist: &Netlist) -> Vec<Unsupplied> {
-    unsupplied(netlist, |model| {
-        let supplies = power_pins(model).map_or_else(Vec::new, |power| power.supplies);
-        supplies
-            .into_iter()
-            .map(|(name, net, _)| vec![(name, net)])
-            .collect()
-    })
-}
-
-/// A part whose ground pin reaches ground through no part but itself.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Ungrounded {
-    pub part: PartId,
-    /// Its ground net.
-    pub net: NetId,
-}
-
-/// Each part with a supply whose ground pin has no DC path to ground but through its own pins.
-/// A chip's output sinks its current into its ground pin, so a chip with no ground wire still
-/// finds a way through the loads on its outputs, and no net of it reads as floating. A path
-/// through another chip's output counts once that chip is grounded, as a sensor's ground on a
-/// board's low GPIO is.
-pub fn ungrounded_parts(netlist: &Netlist) -> Vec<Ungrounded> {
-    let mut parent: Vec<usize> = (0..netlist.nets().len()).collect();
-    let join = |parent: &mut [usize], model: &Model| {
-        let pins = model.pins();
-        for &(left, right) in model.dc_paths() {
-            unite(parent, pins[left].index(), pins[right].index());
-        }
-    };
-    let mut left = Vec::new();
-    for (id, part) in netlist.parts() {
-        match power_pins(&part.model) {
-            Some(power) => left.push(Ungrounded {
-                part: id,
-                net: power.ground,
-            }),
-            None => join(&mut parent, &part.model),
-        }
-    }
-    loop {
-        let ground = find(&mut parent, NetId::GROUND.index());
-        let (grounded, rest): (Vec<_>, Vec<_>) = left
-            .into_iter()
-            .partition(|chip| find(&mut parent, chip.net.index()) == ground);
-        if grounded.is_empty() {
-            return rest;
-        }
-        for chip in grounded {
-            join(&mut parent, &netlist.part(chip.part).model);
-        }
-        left = rest;
-    }
-}
-
-/// Each group of supply pins `supplies` names that no source reaches, by part.
-fn unsupplied(
-    netlist: &Netlist,
-    supplies: impl Fn(&Model) -> Vec<Vec<(&'static str, NetId)>>,
-) -> Vec<Unsupplied> {
     let count = netlist.nets().len();
-    // Each net's upstream neighbours, and whether the step crosses a resistance too large to
-    // be a supply's input.
-    let mut upstream: Vec<Vec<(usize, bool)>> = vec![Vec::new(); count];
+    let ways = Ways::new(netlist, |_| 0);
     let mut fed = vec![false; count];
+    for &(net, _) in &ways.sources {
+        fed[net] = true;
+    }
     let mut signal = vec![false; count];
     let mut chips = Vec::new();
     for (id, part) in netlist.parts() {
-        let groups = supplies(&part.model);
-        chips.extend(
-            groups
-                .into_iter()
-                .filter(|group| !group.is_empty())
-                .map(|group| (id, group)),
-        );
-        let nets: Vec<usize> = part.model.pins().iter().map(|net| net.index()).collect();
-        let mut one =
-            |from: usize, to: usize, weak: bool| upstream[nets[from]].push((nets[to], weak));
-        let mut both = |a: usize, b: usize, weak: bool| {
-            one(a, b, weak);
-            one(b, a, weak);
+        let Model::Chip(chip) = &part.model else {
+            continue;
         };
-        match &part.model {
-            Model::VoltageSource(_) | Model::CurrentSource(_) => fed[nets[0]] = true,
-            Model::Resistor(resistor) => {
-                let weak = resistor
-                    .resistance
-                    .fixed()
-                    .is_none_or(|ohm| ohm.si.get() > INPUT_OHM);
-                both(0, 1, weak);
+        let Some(supply) = firmware_supply(chip).filter(|supply| !supply.is_empty()) else {
+            continue;
+        };
+        let own: BTreeSet<usize> = supply.iter().map(|(_, net)| net.index()).collect();
+        for net in part.model.pins() {
+            if !own.contains(&net.index()) {
+                signal[net.index()] = true;
             }
-            Model::Inductor(_) | Model::Switch(_) | Model::Zener(_) | Model::DcMotor(_) => {
-                both(0, 1, false)
-            }
-            Model::Potentiometer(_) => {
-                both(0, 1, true);
-                both(1, 2, true);
-            }
-            Model::Nmos(_) | Model::Pmos(_) => both(0, 2, false),
-            Model::Relay(_) => {
-                if let Conduction::Contacts(pairs) = part.model.conduction() {
-                    for &(a, b) in pairs {
-                        both(a, b, false);
-                    }
-                }
-            }
-            // Pins in `PINS` order: collector, base, emitter.
-            Model::Npn(_) => one(2, 0, false),
-            Model::Pnp(_) => one(0, 2, false),
-            // Anode, cathode.
-            Model::Diode(_) | Model::Led(_) => one(1, 0, false),
-            // In, out, gnd.
-            Model::LinearRegulator(_) => one(1, 0, false),
-            // In_p, in_n, out, vcc, gnd.
-            Model::OpAmp(_) => one(2, 3, false),
-            Model::Chip(chip) => {
-                if let Some(supply) = firmware_supply(chip) {
-                    let own: BTreeSet<usize> = supply.iter().map(|(_, net)| net.index()).collect();
-                    for &net in &nets {
-                        if !own.contains(&net) {
-                            signal[net] = true;
-                        }
-                    }
-                }
-            }
-            Model::Capacitor(_) | Model::AnalogTempSensor(_) => {}
         }
+        chips.push((id, supply));
     }
     let ids: Vec<NetId> = netlist.nets().map(|(id, _)| id).collect();
     let ground = |net: usize| ids[net].is_ground();
@@ -247,10 +127,10 @@ fn unsupplied(
             if input && signal[net] {
                 continue;
             }
-            for &(next, weak) in &upstream[net] {
-                if !(input && weak) && !ground(next) && !seen[next] {
-                    seen[next] = true;
-                    queue.push_back(next);
+            for way in &ways.upstream[net] {
+                if !(input && way.weak) && !ground(way.to) && !seen[way.to] {
+                    seen[way.to] = true;
+                    queue.push_back(way.to);
                 }
             }
         }
@@ -260,9 +140,7 @@ fn unsupplied(
         .into_iter()
         .filter_map(|(part, supply)| {
             let starts: Vec<usize> = supply.iter().map(|(_, net)| net.index()).collect();
-            let output = regulated(&netlist.part(part).model).map(NetId::index);
-            let powered: Vec<usize> = starts.iter().copied().chain(output).collect();
-            if walk(&powered, false).iter().any(|&net| fed[net]) {
+            if walk(&starts, false).iter().any(|&net| fed[net]) {
                 return None;
             }
             let feeds = walk(&starts, true)
@@ -277,6 +155,108 @@ fn unsupplied(
             })
         })
         .collect()
+}
+
+/// The ways a supply's current comes to each net, and the sources it comes from.
+struct Ways {
+    /// Each net's upstream neighbours.
+    upstream: Vec<Vec<Way>>,
+    /// The same ways from their other end.
+    downstream: Vec<Vec<Way>>,
+    /// The `p` net of each source, with its scene part.
+    sources: Vec<(usize, usize)>,
+    /// The `n` net of each source, with its scene part.
+    returns: Vec<(usize, usize)>,
+}
+
+#[derive(Clone)]
+struct Way {
+    to: usize,
+    /// The step crosses a resistance too large to be a supply's input, or an LED.
+    weak: bool,
+    /// The scene part it is in.
+    top: usize,
+}
+
+impl Ways {
+    /// `top_of` numbers a scene part by its name.
+    fn new(netlist: &Netlist, top_of: impl Fn(&str) -> usize) -> Ways {
+        let mut ways = Ways {
+            upstream: vec![Vec::new(); netlist.nets().len()],
+            downstream: vec![Vec::new(); netlist.nets().len()],
+            sources: Vec::new(),
+            returns: Vec::new(),
+        };
+        for (_, part) in netlist.parts() {
+            let top = top_of(scene_part(&part.name));
+            let nets: Vec<usize> = part.model.pins().iter().map(|net| net.index()).collect();
+            let Ways {
+                upstream,
+                downstream,
+                ..
+            } = &mut ways;
+            let mut one = |from: usize, to: usize, weak: bool| {
+                let [from, to] = [from, to].map(|pin| nets[pin]);
+                upstream[from].push(Way { to, weak, top });
+                downstream[to].push(Way {
+                    to: from,
+                    weak,
+                    top,
+                });
+            };
+            let mut both = |a: usize, b: usize, weak: bool| {
+                one(a, b, weak);
+                one(b, a, weak);
+            };
+            match &part.model {
+                Model::VoltageSource(_) | Model::CurrentSource(_) => {
+                    ways.sources.push((nets[0], top));
+                    ways.returns.push((nets[1], top));
+                }
+                Model::Resistor(resistor) => {
+                    let weak = resistor
+                        .resistance
+                        .fixed()
+                        .is_none_or(|ohm| ohm.si.get() > INPUT_OHM);
+                    both(0, 1, weak);
+                }
+                Model::Inductor(_) | Model::Switch(_) | Model::Zener(_) | Model::DcMotor(_) => {
+                    both(0, 1, false)
+                }
+                Model::Potentiometer(_) => {
+                    both(0, 1, true);
+                    both(1, 2, true);
+                }
+                Model::Nmos(_) | Model::Pmos(_) => both(0, 2, false),
+                Model::Relay(_) => {
+                    if let Conduction::Contacts(pairs) = part.model.conduction() {
+                        for &(a, b) in pairs {
+                            both(a, b, false);
+                        }
+                    }
+                }
+                // Pins in `PINS` order: collector, base, emitter.
+                Model::Npn(_) => one(2, 0, false),
+                Model::Pnp(_) => one(0, 2, false),
+                // Anode, cathode.
+                Model::Diode(_) => one(1, 0, false),
+                Model::Led(_) => one(1, 0, true),
+                // In, out, gnd.
+                Model::LinearRegulator(_) => one(1, 0, false),
+                // In_p, in_n, out, vcc, gnd.
+                Model::OpAmp(_) => one(2, 3, false),
+                Model::Chip(_) | Model::Capacitor(_) | Model::AnalogTempSensor(_) => {}
+            }
+        }
+        ways
+    }
+}
+
+/// The scene part an engine part belongs to: its name up to the first `__`, which joins a scene
+/// part's name to those of the parts inside it.
+pub(crate) fn scene_part(name: &Name) -> &str {
+    let name = name.as_str();
+    name.split_once("__").map_or(name, |(top, _)| top)
 }
 
 /// The supply pins of a chip that runs firmware, with their nets. `None` for any other chip.

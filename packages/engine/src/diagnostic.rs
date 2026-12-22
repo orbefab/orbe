@@ -136,7 +136,7 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("scene.led_no_resistor", Group::BuildProblem),
     ("scene.no_model", Group::OrbeLimit),
     ("scene.unplaced", Group::Lint),
-    ("scene.unconnected", Group::Lint),
+    ("scene.unconnected", Group::BuildProblem),
     ("scene.covered_hole", Group::Lint),
     ("scene.overlap", Group::Lint),
     ("scene.keepout", Group::Lint),
@@ -174,7 +174,8 @@ impl Subject {
             | "chip.input_level"
             | "rating.supply_low"
             | "rating.supply_reversed"
-            | "regulator.current_limit" => &[Subject::Pin],
+            | "regulator.current_limit"
+            | "scene.unconnected" => &[Subject::Pin],
             "rating.power" => &[Subject::Quantity],
             "scene.no_supply"
             | "chip.unsettled"
@@ -2322,7 +2323,8 @@ pub enum Diagnostic {
     ///
     /// A rating that names no basis takes its kind's. A power rating is a mean with a 10.2 ms time
     /// constant. A voltage source's `current` and an `atmega328p`'s `pin_current` and
-    /// `supply_current` are RMS with 10.2 ms. Every other current rating is a peak.
+    /// `supply_current` are RMS with 10.2 ms, and so is a relay's
+    /// `contact_current`. Every other current rating is a peak.
     ///
     /// An `atmega328p`'s `pin_current` and `supply_current` are DC ratings. DS40002061B §29.1 gives
     /// 40 mA and 200 mA as DC currents and gives no pulse rating, and a supply's rating is the
@@ -2632,15 +2634,21 @@ pub enum Diagnostic {
     /// A supply pin sat below its ground, as it does when the two are swapped.
     ///
     /// Refs is the supply pin, `#<part>.pin.<pin>`. It is a chip's, an op-amp's `vcc`, a temperature
-    /// sensor's `vs` or a linear regulator's `in`. `t_ps` is the first time the pin is below its
+    /// sensor's `vs` or a linear regulator's `in`. A module with none of these, such as a relay
+    /// module, is judged by its own supply pin, as `#relay.pin.VCC`, when a diode, an LED or a
+    /// transistor in it works one way round only. `t_ps` is the first time the pin is below its
     /// floor, 0 for the operating point.
     ///
     /// The floor is the lowest voltage the part rates on that pin, and -0.3 V over its ground when
     /// the part rates none. It is checked on each accepted step, as
     /// [`rating.voltage`](#ratingvoltage) checks a pin. A supply between the floor and 0.1 V is
-    /// off, and does not warn. A part whose supply and ground share a net has no supply here. The
-    /// chip's signal pins give no [`rating.voltage`](#ratingvoltage) from then on, since a chip
-    /// with its two supply wires swapped has every signal under its ground pin.
+    /// off, and does not warn. A part whose supply and ground share a net has no supply here.
+    ///
+    /// Each part of the scene warns once, on the pin that went under first, and of those that went
+    /// together on the one the scene wires. A module's regulator input comes before the chip behind
+    /// it, and a ring of LEDs gives one warning. From then on no pin of that part gives
+    /// [`rating.voltage`](#ratingvoltage), since a part with its two supply wires swapped has every
+    /// signal under its ground pin.
     ///
     /// `data` holds `blocked`, `low`, `over_ps`, `peak_ps`, `rated` and `voltage`, unrounded. `low`
     /// is the floor, `rated` whether the part rates it, and `voltage` the lowest voltage the pin reached, at `peak_ps`. `blocked` is true for a
@@ -5529,7 +5537,7 @@ fn supply_reversed(
         ""
     };
     format!(
-        "{pin} supply is reversed, at {} V over the chip's ground, below {floor}{}{blocked}",
+        "{pin} supply is reversed, at {} V over its ground, below {floor}{}{blocked}",
         significant_text(*voltage),
         for_time(time, *over_ps)
     )

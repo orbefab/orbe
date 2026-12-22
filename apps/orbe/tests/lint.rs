@@ -1905,7 +1905,7 @@ fn a_chip_with_no_power_wire_warns_unconnected() {
         (shift(""), vec!["`u` has no wire on GND"]),
         (
             shift(r#", ["u.GND", "hdr.1"]"#),
-            vec!["`u.GND` reaches ground only through the part's own pins"],
+            vec!["`u.GND` is wired, and that wire does not reach ground"],
         ),
         (shift(r#", ["u.GND", "nano.GND"]"#), vec![]),
     ] {

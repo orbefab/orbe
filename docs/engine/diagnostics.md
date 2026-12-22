@@ -34,9 +34,9 @@ Each code has a group. It says who can act on the finding, and so how a test and
 | `input` | The netlist is not one this engine runs. | The run never starts. |
 | `lint` | A layout rule of the scene reader's that only `orbe lint` reports. | No verdict reads it. |
 
-The table at the end of the page gives every code's group, the scene reader's lint codes included. The reader's `scene.shorted` and `scene.led_no_resistor` are build problems and `scene.no_model` an orbe limit, so `orbe check` and every test report them as well as `orbe lint`.
+The table at the end of the page gives every code's group, the scene reader's lint codes included. The reader's `scene.shorted`, `scene.led_no_resistor` and `scene.unconnected` are build problems and `scene.no_model` an orbe limit, so `orbe check` and every test report them as well as `orbe lint`. They report `scene.unconnected` where a part's supply or ground has no way to a source, and any other open pin only in `orbe lint`.
 
-An `accept` entry covers a warning by what the warning is about, its first ref of a kind its code can be about. `rating.current` and `rating.voltage` are about a pin on a chip and about `i` or `v` on a two-terminal part. `rating.supply_low`, `rating.supply_reversed`, `regulator.current_limit` and `chip.floating_input` are about a pin, and `chip.link_levels` about the taker's pin, whose input the level breaks, so an entry on the sender's pin covers no taker on its line, `rating.power` about a quantity, and `net.floating` about a net. Every other build problem and margin code is about a part, and a network warning that names no station is about the scene's network. `Subject::of` in [diagnostic.rs](../../packages/engine/src/diagnostic.rs) holds the list. Each rating names the code and ref it raises, and `orbe_engine::rated` lists them for a netlist. A test places every catalog part and accepts each rating by the name its warning prints. `net.short` refuses the netlist before a run, so nothing accepts it. `up_to` bounds a rating's peak, or the current a regulator gives at its limit.
+An `accept` entry covers a warning by what the warning is about, its first ref of a kind its code can be about. `rating.current` and `rating.voltage` are about a pin on a chip and about `i` or `v` on a two-terminal part. `rating.supply_low`, `rating.supply_reversed`, `regulator.current_limit`, `chip.floating_input` and `scene.unconnected` are about a pin, and `chip.link_levels` about the taker's pin, whose input the level breaks, so an entry on the sender's pin covers no taker on its line, `rating.power` about a quantity, and `net.floating` about a net. Every other build problem and margin code is about a part, and a network warning that names no station is about the scene's network. `Subject::of` in [diagnostic.rs](../../packages/engine/src/diagnostic.rs) holds the list. Each rating names the code and ref it raises, and `orbe_engine::rated` lists them for a netlist. A test places every catalog part and accepts each rating by the name its warning prints. `net.short` refuses the netlist before a run, so nothing accepts it. `up_to` bounds a rating's peak, or the current a regulator gives at its limit.
 
 ## Codes
 
@@ -829,7 +829,7 @@ A quantity is over when its magnitude, rounded to 3 significant digits, is above
 
 Each current and power rating has a basis, which its part takes from the datasheet, as [netlist.md](netlist.md) says. A peak rating is checked on each accepted step. A sustained rating, with a time constant `tau` and an average, RMS or mean, bounds the heat a held value makes. A transient checks it against a first-order filter of the samples, which starts at 0 as a cold part does: of their squares, read back as the root, for RMS, and of their magnitudes for mean. Each step's value holds until the next, as above. A value `x` held from cold reads `x * sqrt(1 - exp(-t / tau))` through an RMS filter and `x * (1 - exp(-t / tau))` through a mean one. So a load at `k` times the rating crosses after `tau * ln(k^2 / (k^2 - 1))` for RMS and `tau * ln(k / (k - 1))` for mean, and is [over now](#over-now) before that unless the rating has a peak limit. A sustained rating's `peak` is a second check on the same quantity: a sample over it warns at once as a peak rating, while the filter bounds the heat. A pulse much shorter than `tau` counts by its share of it. An operating point has no duration, so its value fills the filter: one over its rating warns at once, and the reading is its value. Between two samples the filter moves in closed form, so `t_ps` is the picosecond its reading crossed the rating, with no solve. `peak` is the largest reading, `sample` the value at the step where it peaked, and `over_ps` the time the reading was over, each crossing back under found the same way.
 
-A rating that names no basis takes its kind's. A power rating is a mean with a 10.2 ms time constant. A voltage source's `current` and an `atmega328p`'s `pin_current` and `supply_current` are RMS with 10.2 ms. Every other current rating is a peak.
+A rating that names no basis takes its kind's. A power rating is a mean with a 10.2 ms time constant. A voltage source's `current` and an `atmega328p`'s `pin_current` and `supply_current` are RMS with 10.2 ms, and so is a relay's `contact_current`. Every other current rating is a peak.
 
 An `atmega328p`'s `pin_current` and `supply_current` are DC ratings. DS40002061B §29.1 gives 40 mA and 200 mA as DC currents and gives no pulse rating, and a supply's rating is the current it delivers steadily. What a DC current rating guards against is heat, in the output transistors, the metal and the bond wires, and electromigration, which follows the mean current. Heat follows `i^2` over time, so these are RMS. RMS is never below the mean, so it covers electromigration too.
 
@@ -969,9 +969,11 @@ Severity `warning`. Group `build_problem`. `data` holds `blocked`, `low`, `over_
 
 A supply pin sat below its ground, as it does when the two are swapped.
 
-Refs is the supply pin, `#<part>.pin.<pin>`. It is a chip's, an op-amp's `vcc`, a temperature sensor's `vs` or a linear regulator's `in`. `t_ps` is the first time the pin is below its floor, 0 for the operating point.
+Refs is the supply pin, `#<part>.pin.<pin>`. It is a chip's, an op-amp's `vcc`, a temperature sensor's `vs` or a linear regulator's `in`. A module with none of these, such as a relay module, is judged by its own supply pin, as `#relay.pin.VCC`, when a diode, an LED or a transistor in it works one way round only. `t_ps` is the first time the pin is below its floor, 0 for the operating point.
 
-The floor is the lowest voltage the part rates on that pin, and -0.3 V over its ground when the part rates none. It is checked on each accepted step, as [`rating.voltage`](#ratingvoltage) checks a pin. A supply between the floor and 0.1 V is off, and does not warn. A part whose supply and ground share a net has no supply here. The chip's signal pins give no [`rating.voltage`](#ratingvoltage) from then on, since a chip with its two supply wires swapped has every signal under its ground pin.
+The floor is the lowest voltage the part rates on that pin, and -0.3 V over its ground when the part rates none. It is checked on each accepted step, as [`rating.voltage`](#ratingvoltage) checks a pin. A supply between the floor and 0.1 V is off, and does not warn. A part whose supply and ground share a net has no supply here.
+
+Each part of the scene warns once, on the pin that went under first, and of those that went together on the one the scene wires. A module's regulator input comes before the chip behind it, and a ring of LEDs gives one warning. From then on no pin of that part gives [`rating.voltage`](#ratingvoltage), since a part with its two supply wires swapped has every signal under its ground pin.
 
 `data` holds `blocked`, `low`, `over_ps`, `peak_ps`, `rated` and `voltage`, unrounded. `low` is the floor, `rated` whether the part rates it, and `voltage` the lowest voltage the pin reached, at `peak_ps`. `blocked` is true for a module with a diode in series with its supply pin, an `hc_sr501`. No current passes there, so the message says the part does not work.
 
@@ -1153,7 +1155,7 @@ The scene reader's lint codes come last. [Groups](#groups) says what each group 
 | `scene.led_no_resistor` | `build_problem` |
 | `scene.no_model` | `orbe_limit` |
 | `scene.unplaced` | `lint` |
-| `scene.unconnected` | `lint` |
+| `scene.unconnected` | `build_problem` |
 | `scene.covered_hole` | `lint` |
 | `scene.overlap` | `lint` |
 | `scene.keepout` | `lint` |

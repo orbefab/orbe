@@ -2349,7 +2349,14 @@ fn read_warnings(netlist: &orbe_scene::Netlist) -> Vec<Diagnostic> {
             let mut refs: Vec<String> = w
                 .refs
                 .iter()
-                .map(|r| r.trim_start_matches('#').replace("__", "."))
+                .map(|r| {
+                    let name = r.trim_start_matches('#');
+                    // A pin's ref is `<part>.pin.<pin>`, and a scene names it `<part>.<pin>`.
+                    match name.split_once(".pin.") {
+                        Some((part, pin)) => format!("{}.{pin}", part.replace("__", ".")),
+                        None => name.replace("__", "."),
+                    }
+                })
                 .collect();
             refs.dedup();
             let mut json = serde_json::json!({

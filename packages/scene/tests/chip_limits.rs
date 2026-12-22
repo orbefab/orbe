@@ -117,16 +117,16 @@ fn the_servo_warns_over_its_absolute_maximum() {
     assert!(over[0].contains("outside its 7 V ceiling"), "{over:?}");
 }
 
-/// A chip with its two supply wires swapped gives one warning a supply pin, not one more for each
-/// signal that then sits under its ground pin.
+/// A chip with its two supply wires swapped gives one warning, not one for each supply pin it has
+/// nor one for each signal that then sits under its ground pin.
 #[test]
 fn swapped_supply_wires_warn_once() {
-    for (id, vcc, gnd, signals, supplies) in [
-        ("hc595-dip16", "VCC", "GND", ["SER", "SRCLK", "OE"], 1),
-        ("ahct125-dip14", "VCC", "GND", ["A1", "OE1", "A2"], 1),
-        ("lm358-dip8", "VCC", "GND", ["IN1_P", "IN1_N", "IN2_P"], 1),
-        ("lmv358-msop8", "VCC", "GND", ["IN1_P", "IN1_N", "IN2_P"], 1),
-        ("bme280", "VDD", "GND", ["SDI", "SCK", "SDO"], 2),
+    for (id, vcc, gnd, signals) in [
+        ("hc595-dip16", "VCC", "GND", ["SER", "SRCLK", "OE"]),
+        ("ahct125-dip14", "VCC", "GND", ["A1", "OE1", "A2"]),
+        ("lm358-dip8", "VCC", "GND", ["IN1_P", "IN1_N", "IN2_P"]),
+        ("lmv358-msop8", "VCC", "GND", ["IN1_P", "IN1_N", "IN2_P"]),
+        ("bme280", "VDD", "GND", ["SDI", "SCK", "SDO"]),
     ] {
         let project = common::project("nano-button");
         let mut wires = format!(r#"["v1.neg", "u1.{vcc}"], ["v1.pos", "u1.{gnd}"]"#);
@@ -147,7 +147,7 @@ fn swapped_supply_wires_warn_once() {
             .filter(|d| d.code().starts_with("rating."))
             .map(|d| (d.code(), d.refs()[0].to_string()))
             .collect();
-        assert_eq!(ratings.len(), supplies, "{id}: {ratings:?}");
+        assert_eq!(ratings.len(), 1, "{id}: {ratings:?}");
         assert!(
             ratings
                 .iter()

@@ -101,6 +101,20 @@
       "contact_current": {
         "value": 7,
         "unit": "A",
+        "basis": {
+          "sustained": {
+            "average": "rms",
+            "tau": {
+              "value": 0.0102,
+              "unit": "s",
+              "source": {
+                "estimate": {
+                  "note": "A closed contact's rating is the heat its resistance makes, which goes as the current squared. The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM."
+                }
+              }
+            }
+          }
+        },
         "source": {
           "datasheet": {
             "doc": "Songle SRD, coil data chart at 20 C",

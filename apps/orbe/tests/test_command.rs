@@ -1620,7 +1620,7 @@ fn a_bmp280_on_nano_3v3_sharing_i2c_with_5v_lcd_does_not_warn_on_vdd() {
 #[test]
 fn an_unpowered_bmp280_holds_the_bus_and_the_sketch_never_reads() {
     let dir = project(&format!(
-        "open\nstep 500ms\nexpect serial contains \"BMP280 test\"\nexpect @mod.VCC < 1.71V\nexpect @mod.SCL < 2V\nsnapshot\n{I2C_LINES_WARN}"
+        "open\nstep 500ms\nexpect serial contains \"BMP280 test\"\nexpect @mod.VCC < 1.71V\nexpect @mod.SCL < 2V\nsnapshot\nexpect warning scene.unconnected @mod.VCC\n{I2C_LINES_WARN}"
     ));
     bmp_scene(
         dir.path(),
@@ -1693,7 +1693,7 @@ fn a_bmp280_back_powered_through_oled_pullups_warns_supply_low_and_powered_stays
     let back_powered = setup(
         false,
         &format!(
-            "open\nstep 1500ms\nexpect warning rating.supply_low @mod\nsnapshot\n{I2C_LINES_WARN}"
+            "open\nstep 1500ms\nexpect warning rating.supply_low @mod\nexpect warning scene.unconnected @mod.VCC\nsnapshot\n{I2C_LINES_WARN}"
         ),
     );
     let run = orbe(back_powered.path(), &["test", "-v"]);

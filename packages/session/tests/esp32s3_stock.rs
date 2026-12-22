@@ -889,7 +889,8 @@ fn a_stock_sketch_configures_rtc_pads_with_no_diagnostics() {
 
 /// Opens `fixture` with `scene` replacing its `scene.jsonc`. A stick below its 3.7 V minimum
 /// supply, from 3.3 V or unpowered, warns `rating.supply_low` on its pixels, an unpowered one
-/// warns `rating.voltage` on the DIN the board holds above it, and nothing else may warn.
+/// warns `rating.voltage` on the DIN the board holds above it, one with its 5V open warns
+/// `scene.unconnected`, and nothing else may warn.
 fn open_scene(fixture: &str, scene: &str) -> (tempfile::TempDir, Live) {
     let project = project(fixture);
     fs::write(project.path().join("scene.jsonc"), scene).unwrap();
@@ -901,7 +902,8 @@ fn open_scene(fixture: &str, scene: &str) -> (tempfile::TempDir, Live) {
         diagnostics
             .iter()
             .all(|diagnostic| diagnostic.accepted().is_some()
-                || ["rating.supply_low", "rating.voltage"].contains(&diagnostic.code.as_str())
+                || ["rating.supply_low", "rating.voltage", "scene.unconnected"]
+                    .contains(&diagnostic.code.as_str())
                     && diagnostic.json["refs"][0]
                         .as_str()
                         .is_some_and(|pin| pin.starts_with("stick."))),

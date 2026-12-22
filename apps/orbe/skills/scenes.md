@@ -115,13 +115,13 @@ An LED's `brightness` is its average current over the last 20 ms, or since t = 0
 
 ## Warnings
 
-`orbe lint` prints each `warning[<code>]` with a `hint:`. Warnings never fail it. `orbe check` and `orbe lint` also print `scene.no_supply` when a chip that runs firmware has no supply. The chip stays off. They print `scene.shorted` and `scene.led_no_resistor`, which fail a test as build problems, and `scene.no_model`, an orbe limit. `orbe open` and `orbe snapshot` list these three with `net.floating` and `scene.no_supply`, and `expect warning` finds them.
+`orbe lint` prints each `warning[<code>]` with a `hint:`. Warnings never fail it. `orbe check` and `orbe lint` also print `scene.no_supply` when a chip that runs firmware has no supply. The chip stays off. They print `scene.shorted`, `scene.led_no_resistor` and an open supply or ground pin's `scene.unconnected`, which fail a test as build problems, and `scene.no_model`, an orbe limit. `orbe open` and `orbe snapshot` list these with `net.floating` and `scene.no_supply`, and `expect warning` finds them.
 
 | Code | What it means, and what to do |
 | --- | --- |
 | `scene.led_no_resistor` | An LED joins two driven nets with no series resistor. Put one in series. |
 | `scene.no_model` | A part has no engine model, `not_simulated` reason or `"joins_only": true`. Use a part with a model. |
-| `scene.unconnected` | Nothing is wired to a part, or an open pin is a small part's or a chip's supply or ground. Wire it, or leave it if meant. |
+| `scene.unconnected` | A part's supply or ground has no wire to a source. Wire it. In lint alone, nothing is wired to a part, or a small part has an open pin. |
 | `net.floating` | A net has no DC path to ground. Fix it when a part reads that net. |
 | `scene.unplaced` | A part has no `layout`, or `at` puts a leg in a hole it does not join. Seat it with `on`. |
 | `scene.shorted` | Two pins of one part share a strip. Turn the part a quarter turn. |

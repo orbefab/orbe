@@ -350,7 +350,7 @@ fn a_reversed_supply_warns_on_every_part_with_a_supply_pin() {
     assert_eq!(text(&swapped), ["rating.supply_reversed #s1.pin.vs"]);
     assert_eq!(
         swapped[0].message_with(&|r| r.to_string()),
-        "#s1.pin.vs supply is reversed, at -5 V over the chip's ground, below the -0.3 V orbe allows a part that rates none for 1000000000 ps"
+        "#s1.pin.vs supply is reversed, at -5 V over its ground, below the -0.3 V orbe allows a part that rates none for 1000000000 ps"
     );
     let blocked = build(pir("gnd", "vcc"), 5.0);
     assert_eq!(text(&blocked), ["rating.supply_reversed #p1.pin.VCC"]);

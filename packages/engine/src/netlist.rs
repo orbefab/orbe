@@ -9,7 +9,9 @@ pub(crate) mod waveform;
 mod catalog;
 
 pub(crate) use catalog::Kind;
-pub use catalog::{Conduction, Model, PairLimit, engine_kinds, live_fields, pair_limits};
+pub use catalog::{
+    Conduction, Model, PairLimit, engine_kinds, live_fields, pair_limits, states_power,
+};
 pub use network::check_services;
 
 use serde::{Deserialize, Serialize, Serializer};
@@ -76,6 +78,8 @@ pub struct Netlist {
     /// Farad of each chip pin of a part, for the edge check only, by part name. A part it leaves
     /// out counts the check's own estimate.
     pin_capacitance: std::collections::BTreeMap<Name, f64>,
+    /// The supply and ground pins of each scene part whose engine parts have none, by its name.
+    modules: std::collections::BTreeMap<Name, Module>,
     parts: Vec<Part>,
     world: World,
     /// The access point and subnet the air reaches, when the netlist has one.
@@ -111,6 +115,11 @@ impl Netlist {
     /// `None` when the netlist's `pin_capacitance` leaves it out.
     pub fn pin_farads(&self, id: PartId) -> Option<f64> {
         self.pin_capacitance.get(&self.part(id).name).copied()
+    }
+
+    /// The supply and ground pins of each scene part whose engine parts have none, by its name.
+    pub(crate) fn modules(&self) -> impl Iterator<Item = (&Name, &Module)> {
+        self.modules.iter()
     }
 
     /// Sets the farads the scene's wiring adds to `net`, as a netlist's `wiring` does.
@@ -284,6 +293,16 @@ impl Netlist {
         };
         events.push(at, event);
     }
+}
+
+/// A scene part's own supply and ground pins, for a part made of engine parts that have none, as
+/// a relay module is.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Module {
+    /// Its supply pins with their nets. The pins of one group stand in for each other.
+    pub(crate) supplies: Vec<Vec<(Name, NetId)>>,
+    /// The net of its ground pin, or `None` when no engine part of its meets one.
+    pub(crate) ground: Option<NetId>,
 }
 
 /// A net's position in the netlist. Only a `Netlist` hands these out.
