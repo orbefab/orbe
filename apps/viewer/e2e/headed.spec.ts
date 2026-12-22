@@ -40,6 +40,8 @@ const GREEN = ".scratch/headed-green";
 const WORST_CELL = 80;
 /** Where the test writes blocks/nano-neopixel-ring's scene with a plain LED lit beside the ring. */
 const RING = ".scratch/headed-ring";
+/** The first target with its LED on 5 V through too little resistance. */
+const BURNING = ".scratch/headed-burning";
 
 /** Damping on or off. Off, the camera stops where a drag leaves it. */
 function damping(page: Page, on: boolean): Promise<void> {
@@ -514,6 +516,63 @@ test.describe("live session", () => {
     expect(compared.worst[0]!.by, JSON.stringify(compared)).toBeLessThan(WORST_CELL);
     await shot(page, "headed-render-compare-dial");
   });
+
+  for (const viewport of [VIEW, { width: 390, height: 844 }]) {
+    test(`at ${viewport.width} px wide, a page opened after a warning shows it under Play, marks the part and counts it, and a press while paused says to press Play`, async ({ browser }) => {
+      const text = readFileSync(join(REPO, SCENE), "utf8")
+        .replace('"led1": {', '"r9": { "type": "resistor-axial", "resistance": "47" }, "led9": { "type": "led-5mm" }, "led1": {')
+        .replace('"wires": [', '"wires": [["r9.a", "nano.5V"], ["r9.b", "led9.anode"], ["led9.cathode", "nano.GND"],');
+      expect(text).toContain('"led9.cathode"');
+      blockCopy("blocks/nano-button-led", BURNING, ["build/button.ino.hex"], text);
+      const name = (orbe("get", "@bb") as OrbeEnvelope & { session?: string }).session ?? "";
+      const context = await browser.newContext({ viewport });
+      try {
+        const opened = orbe("open", `${BURNING}/scene.jsonc`, "--session", name);
+        expect(opened.ok, JSON.stringify(opened.error)).toBe(true);
+        expect(orbe("step", "100ms").ok).toBe(true);
+        // Two pages drawn in software starve each other, so the first stops drawing meanwhile.
+        await page.goto("about:blank");
+        const late = await context.newPage();
+        await late.goto(session.url ?? "");
+        await late.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@led9") !== undefined, null, { timeout: 30_000 });
+        await expect(late.getByTestId("state")).toHaveText("paused", { timeout: 30_000 });
+        await expect(late.getByTestId("project")).toHaveText("headed-burning");
+        await expect(late.getByTestId("newest-warning")).toContainText("led9.");
+        await expect(late.getByTestId("newest-warning")).toBeInViewport({ ratio: 1 });
+        await expect(late.locator('[data-testid="chip-warnings"] [data-testid="badge"]')).toHaveText("2");
+        await expect(late.getByTestId("chip-warnings")).toBeInViewport({ ratio: 1 });
+        // The mark stands around the LED it names, wherever the camera draws it.
+        const mark = late.getByTestId("warned-part");
+        await expect(mark).toBeVisible();
+        const middle = await late.evaluate(() => {
+          const { scene, camera, size } = window.orbeViewer.get();
+          const at = camera.position.clone();
+          scene.getObjectByName("@led9").children[0].getWorldPosition(at);
+          at.project(camera);
+          return { x: ((at.x + 1) / 2) * size.width, y: ((1 - at.y) / 2) * size.height };
+        });
+        const box = await mark.boundingBox();
+        expect(box !== null && middle.x > box.x && middle.x < box.x + box.width && middle.y > box.y && middle.y < box.y + box.height, JSON.stringify({ middle, box })).toBe(true);
+        // The sketch prints nothing and the scene sets nothing.
+        await expect(late.locator("[data-card]")).toHaveCount(0);
+        await expect(late.getByTestId("chip-inputs")).toHaveCount(0);
+        await expect(late.getByTestId("paused-press")).toHaveCount(0);
+        await late.getByTestId("hold-to-press").click();
+        await expect(late.getByTestId("paused-press")).toHaveText("Paused. Press Play first.");
+        await shot(late, `headed-late-warning-${viewport.width}`);
+        await late.getByTestId("play").click();
+        await expect(late.getByTestId("paused-press")).toHaveCount(0);
+        await late.getByTestId("newest-warning").click();
+        await expect(late.getByTestId("warnings")).toContainText("led9.");
+        expect(orbe("pause").ok).toBe(true);
+      } finally {
+        await context.close();
+        await page.goto(session.url ?? "");
+        await page.waitForSelector('[data-testid="state"]', { timeout: 30_000 });
+        rmSync(join(REPO, BURNING), { recursive: true, force: true });
+      }
+    });
+  }
 
   test("the session refused no command the page sent", async () => {
     expect(await textOf(page, "errors")).toBeNull();

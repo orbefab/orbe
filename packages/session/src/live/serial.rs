@@ -358,6 +358,7 @@ mod tests {
             world: vec![],
             params: vec![],
             diagnostics: 0,
+            warning: None,
             fault: None,
         }
     }

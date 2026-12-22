@@ -16,7 +16,8 @@ use crate::Files;
 use crate::built::Built;
 use crate::command::{Command, spec};
 use crate::live::{
-    Channels, FrameState, Glass, Live, LiveParam, NetworkLines, Pace, Sample, WorldQuantity,
+    Channels, FrameState, Glass, Live, LiveParam, NetworkLines, OpenWarning, Pace, Sample,
+    WorldQuantity,
 };
 use crate::reply::{Code, Data, Envelope, Error, Reply};
 
@@ -77,6 +78,10 @@ tag!(ClosedTag, "closed");
 pub(crate) struct SceneMessage<'a> {
     r#type: SceneTag,
     session: &'a str,
+    /// The project's name, the folder that holds the scene file. Absent for a scene with no
+    /// folder, such as a Block a page runs itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project: Option<&'a str>,
     channels: &'a Channels,
     /// Each world quantity the scene declares, in table order, which each frame's `world`
     /// follows. Absent when the scene declares none.
@@ -97,6 +102,7 @@ pub(crate) struct SceneMessage<'a> {
 /// The `scene` message of `view` in the session `session`.
 pub(crate) fn scene_message(
     session: &str,
+    project: Option<&str>,
     channels: &Channels,
     world: &[WorldQuantity],
     params: &[LiveParam],
@@ -105,6 +111,7 @@ pub(crate) fn scene_message(
     let message = SceneMessage {
         r#type: SceneTag::Tag,
         session,
+        project,
         channels,
         world,
         params,
@@ -163,9 +170,12 @@ pub(crate) struct FrameMessage<'a> {
     ratio: Option<f64>,
     /// How many diagnostics the session has, warnings and the fault.
     diagnostics: usize,
+    /// The newest warning nothing accepted. Absent while there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    warning: Option<&'a OpenWarning>,
     /// The diagnostic that faulted the session, as `orbe snapshot` prints it, such as
-    /// `error[solver.convergence] Newton did not converge ...`. Absent unless `state` is
-    /// `faulted`.
+    /// `error[solver.convergence] Newton did not converge ...`, then the `hint:` line a refused
+    /// command prints. Absent unless `state` is `faulted`.
     #[serde(skip_serializing_if = "Option::is_none")]
     fault: Option<&'a str>,
     /// UART text new since the previous frame, at most 4096 bytes, or the bounded log a join
@@ -428,7 +438,7 @@ pub fn part_layout(id: &str, parts: Vec<(String, Vec<u8>)>) -> Result<Layout, St
             .join("\n")
     })?;
     Ok((
-        scene_message(id, &Channels::default(), &[], &[], &view),
+        scene_message(id, None, &Channels::default(), &[], &[], &view),
         models_of(&view),
     ))
 }
@@ -447,7 +457,7 @@ pub fn layout_scene(files: &Files, path: &Path) -> Result<Layout, String> {
             .join("\n")
     })?;
     Ok((
-        scene_message("sheet", &Channels::default(), &[], &[], &view),
+        scene_message("sheet", None, &Channels::default(), &[], &[], &view),
         models_of(&view),
     ))
 }
@@ -626,6 +636,7 @@ impl Feed {
             params: (!sample.params.is_empty()).then_some(sample.params.as_slice()),
             ratio: pace.map(|pace| pace.ratio),
             diagnostics: sample.diagnostics,
+            warning: sample.warning.as_ref(),
             fault: sample.fault.as_deref(),
             serial: update,
             network: lines,
@@ -873,6 +884,7 @@ mod tests {
             world: vec![],
             params: vec![],
             diagnostics: 0,
+            warning: None,
             fault: None,
         }
     }

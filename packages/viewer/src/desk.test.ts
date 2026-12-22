@@ -1,13 +1,44 @@
 import { expect, test } from "vitest";
-import { CARD_MIN_PX, crowded, defaultDesk, type Desk, type DeskAction, deskReducer, GAP_PX, phoneCard, pressed, railCards, readDesk, shows, squeezed, TITLE_PX, titleAction } from "./desk";
+import { CARD_MIN_PX, crowded, defaultDesk, type Desk, type DeskAction, deskReducer, GAP_PX, phoneCard, pressed, railCards, readDesk, shows, squeezed, TITLE_PX, titleAction, withoutInputs } from "./desk";
 
 const run = (desk: Desk, ...actions: DeskAction[]) => actions.reduce(deskReducer, desk);
 const openCards = (desk: Desk) => Object.entries(desk.cards).filter(([, state]) => state !== "closed").map(([card]) => card);
 
-test("the CLI page opens Serial the first time, and the site starts with every card closed", () => {
-  expect(openCards(defaultDesk("cli"))).toEqual(["serial"]);
-  expect(openCards(defaultDesk("site"))).toEqual([]);
-  expect(defaultDesk("site").pad).toBe(false);
+test("each surface starts with every card closed and the pad folded", () => {
+  for (const surface of ["cli", "site"] as const) {
+    expect(openCards(defaultDesk(surface))).toEqual([]);
+    expect(defaultDesk(surface).pad).toBe(false);
+  }
+});
+
+test("on the CLI page Serial opens when the sketch first prints, and stays as the person then leaves it", () => {
+  const printed = run(defaultDesk("cli"), { type: "printed" });
+  expect(openCards(printed)).toEqual(["serial"]);
+  const closed = run(printed, { type: "close", card: "serial" });
+  expect(openCards(run(closed, { type: "printed" }))).toEqual([]);
+  expect(openCards(run(readDesk(JSON.stringify(closed), "cli"), { type: "printed" }))).toEqual([]);
+  // The site's stage opens nothing by itself.
+  expect(openCards(run(defaultDesk("site"), { type: "printed" }))).toEqual([]);
+});
+
+test("a Serial that opened by itself waits for the next sketch to print, and one a person opened stays open", () => {
+  const byItself = readDesk(JSON.stringify(run(defaultDesk("cli"), { type: "printed" })), "cli");
+  expect(openCards(byItself)).toEqual([]);
+  expect(openCards(run(byItself, { type: "printed" }))).toEqual(["serial"]);
+  const byHand = run(defaultDesk("cli"), { type: "chip", card: "serial", phone: false });
+  expect(openCards(readDesk(JSON.stringify(byHand), "cli"))).toEqual(["serial"]);
+});
+
+test("Serial opening by itself on a phone does not cover the card a person has up", () => {
+  const desk = run(defaultDesk("cli"), { type: "select", part: "@ldr" }, { type: "printed" });
+  expect(phoneCard(desk)).toBe("part");
+});
+
+test("a scene with nothing to set shows no Inputs card, and the saved desk keeps it", () => {
+  const desk = run(defaultDesk("cli"), { type: "raise", card: "inputs" }, { type: "raise", card: "probes" });
+  expect(openCards(withoutInputs(desk))).toEqual(["probes"]);
+  expect(phoneCard(run(withoutInputs(desk), { type: "close", card: "probes" }))).toBeNull();
+  expect(openCards(desk)).toEqual(["probes", "inputs"]);
 });
 
 test("a chip opens its card, and again closes it", () => {
@@ -34,14 +65,13 @@ test("a full rail folds the cards raised longest ago, and raising a folded one f
     { type: "raise", card: "serial" },
     { type: "raise", card: "warnings" },
     { type: "raise", card: "network" },
-    { type: "raise", card: "output" },
   );
-  const two = 2 * (CARD_MIN_PX + GAP_PX) + 2 * TITLE_PX;
-  expect([...squeezed(desk, "left", two)].sort()).toEqual(["serial", "warnings"]);
-  expect([...squeezed(run(desk, { type: "raise", card: "serial" }), "left", two)].sort()).toEqual(["network", "warnings"]);
+  const two = 2 * (CARD_MIN_PX + GAP_PX) + TITLE_PX;
+  expect([...squeezed(desk, "left", two)].sort()).toEqual(["serial"]);
+  expect([...squeezed(run(desk, { type: "raise", card: "serial" }), "left", two)].sort()).toEqual(["warnings"]);
   expect(squeezed(desk, "left", 4000).size).toBe(0);
   // However short, the latest raised stays open.
-  expect([...squeezed(desk, "left", 10)].sort()).toEqual(["network", "serial", "warnings"]);
+  expect([...squeezed(desk, "left", 10)].sort()).toEqual(["serial", "warnings"]);
 });
 
 test("a click on a part selects it and raises the Part card, and closing the card drops the selection", () => {
@@ -61,7 +91,7 @@ test("a card dropped on the other rail joins it before the card it was dropped o
 });
 
 test("scene only keeps the layout beside it, so turning it off restores the same cards", () => {
-  const desk = run(defaultDesk("cli"), { type: "raise", card: "inputs" }, { type: "fold", card: "serial" }, { type: "select", part: "@knob" });
+  const desk = run(defaultDesk("cli"), { type: "raise", card: "inputs" }, { type: "raise", card: "serial" }, { type: "fold", card: "serial" }, { type: "select", part: "@knob" });
   const back = run(desk, { type: "sceneOnly", on: true }, { type: "sceneOnly", on: false });
   expect(back).toEqual(desk);
 });
@@ -77,36 +107,36 @@ test("a saved desk comes back whole, the selected part too, and anything else fa
     part: "closed",
     serial: "closed",
     first: "inputs",
-    count: 7,
+    count: 6,
   });
 });
 
 test("a stage too narrow for the board between two full rails folds the rail raised longest ago", () => {
   const every = run(
     defaultDesk("cli"),
+    { type: "raise", card: "serial" },
     { type: "raise", card: "warnings" },
     { type: "raise", card: "network" },
-    { type: "raise", card: "output" },
     { type: "select", part: "@ldr" },
     { type: "raise", card: "probes" },
     { type: "raise", card: "inputs" },
   );
   // A 700 px window: two 260 px rails leave 144 px between them.
-  expect([...crowded(every, 144, 260)].sort()).toEqual(["network", "output", "serial", "warnings"]);
+  expect([...crowded(every, 144, 260)].sort()).toEqual(["network", "serial", "warnings"]);
   // Raising a card on the folded rail brings it back and folds the other.
   expect([...crowded(run(every, { type: "raise", card: "serial" }), 144, 260)].sort()).toEqual(["inputs", "part", "probes"]);
   // A wide stage, or one rail with nothing open, folds nothing.
   expect(crowded(every, 400, 260).size).toBe(0);
-  const oneRail = run(every, ...(["serial", "warnings", "network", "output"] as const).map((card): DeskAction => ({ type: "close", card })));
+  const oneRail = run(every, ...(["serial", "warnings", "network"] as const).map((card): DeskAction => ({ type: "close", card })));
   expect(crowded(oneRail, 144, 260).size).toBe(0);
 });
 
 test("a title press on a card the stage folded raises that rail instead of folding the card", () => {
   const every = run(
     defaultDesk("cli"),
+    { type: "raise", card: "serial" },
     { type: "raise", card: "warnings" },
     { type: "raise", card: "network" },
-    { type: "raise", card: "output" },
     { type: "select", part: "@ldr" },
     { type: "raise", card: "probes" },
     { type: "raise", card: "inputs" },
@@ -117,15 +147,15 @@ test("a title press on a card the stage folded raises that rail instead of foldi
   expect({ serial: back.cards.serial, latest: back.raised.at(-1) }).toEqual({ serial: "open", latest: "serial" });
   const now = crowded(back, 144, 260);
   expect([now.has("serial"), now.has("inputs")]).toEqual([false, true]);
-  expect(run(defaultDesk("cli"), { type: titleAction(false), card: "serial" }).cards.serial).toBe("folded");
+  expect(run(back, { type: titleAction(false), card: "serial" }).cards.serial).toBe("folded");
 });
 
 test("a chip on a card the stage folds to its title reads unpressed, and one press unfolds and raises it", () => {
   const every = run(
     defaultDesk("cli"),
+    { type: "raise", card: "serial" },
     { type: "raise", card: "warnings" },
     { type: "raise", card: "network" },
-    { type: "raise", card: "output" },
     { type: "select", part: "@ldr" },
     { type: "raise", card: "probes" },
     { type: "raise", card: "inputs" },
