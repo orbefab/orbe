@@ -1674,6 +1674,7 @@ test("a same-page hash stays on the page, including a second click and a page op
     if (/_serverFn|__tsr\//.test(request.url())) urls.push(request.url());
   });
   page.on("pageerror", (error) => errors.push(error.message));
+  await openFolds(page);
   await page.locator('a[href="/orbe/parts/led-5mm/"]').first().click();
   await page.waitForURL(/\/orbe\/parts\/led-5mm\/$/);
   await expect(page.locator("h1")).toHaveText(servedRecord("led-5mm").title);
