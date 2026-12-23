@@ -248,6 +248,51 @@ fn a_supply_over_the_sheet_s_maximum_warns_and_one_inside_it_does_not() {
     }
 }
 
+/// The first amplifier's inputs at `vp` and `vn` on a 5 V supply. The LM358's sheet keeps the
+/// output correct while one input is in range, so only both inputs past 3.5 V warn. The LMV358's
+/// card asks for both in range, so each input past 4.2 V does.
+#[test]
+fn an_op_amp_input_past_its_range_warns_only_as_its_sheet_says() {
+    let read = |id: &str, vp: f64, vn: f64| {
+        let project = common::project("nano-button");
+        let parts = format!(
+            r#""v1": {{ "type": "./supply/part.jsonc", "voltage": "5" }},
+               "vp": {{ "type": "./supply/part.jsonc", "voltage": "{vp}" }},
+               "vn": {{ "type": "./supply/part.jsonc", "voltage": "{vn}" }},
+               "u1": {{ "type": "{id}" }}"#
+        );
+        let wires = r#"["v1.pos", "u1.VCC"], ["v1.neg", "u1.GND"], ["vp.neg", "v1.neg"],
+            ["vn.neg", "v1.neg"], ["vp.pos", "u1.IN1_P"], ["vn.pos", "u1.IN1_N"],
+            ["u1.OUT2", "u1.IN2_N"], ["u1.IN2_P", "v1.neg"]"#;
+        let mut session = open(project.path(), &parts, wires);
+        session.advance_to(Time::from_ps(2 * MS));
+        (session.diagnostics().iter())
+            .filter(|d| d.code() == "rating.voltage")
+            .map(|d| {
+                let refs = d.refs().iter().map(ToString::to_string);
+                (refs.collect::<Vec<_>>().join(" ")).replace("#u1__a.pin.", "")
+            })
+            .collect::<Vec<_>>()
+    };
+    for (vp, vn, lm358, lmv358) in [
+        (1.5, 4.63, &[][..], &["in_n"][..]),
+        (4.63, 1.5, &[], &["in_p"]),
+        (3.6, 1.5, &[], &[]),
+        (4.7, 4.63, &["in_p in_n"], &["in_n", "in_p"]),
+    ] {
+        assert_eq!(
+            read("lm358-dip8", vp, vn),
+            lm358,
+            "LM358 at {vp} V and {vn} V"
+        );
+        assert_eq!(
+            read("lmv358-msop8", vp, vn),
+            lmv358,
+            "LMV358 at {vp} V and {vn} V"
+        );
+    }
+}
+
 /// The collector current and the gain with `ib` into the base and 10 V on the collector.
 fn gain(ib: f64) -> (f64, f64) {
     let project = common::project("nano-button");

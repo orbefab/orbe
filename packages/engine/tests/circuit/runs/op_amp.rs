@@ -122,9 +122,20 @@ fn a_comparator_switches_in_few_steps_at_its_threshold() {
     super::op_amp_sheet::comparators(&lmv358());
 }
 
-/// An LM358-shaped comparator on 5 V. `input_headroom` is the only thing that moves. The
-/// differential stage stays the ideal law, so the output still follows which input is higher.
+/// An LM358-shaped comparator on 5 V, whose output needs both inputs in range. The differential
+/// stage stays the ideal law, so the output still follows which input is higher.
 fn comparator(headroom: f64, vp: f64, vn: f64) -> (Vec<orbe_engine::diagnostic::Diagnostic>, f64) {
+    comparator_on(5.0, headroom, vp, vn, serde_json::json!({}))
+}
+
+/// [`comparator`] on `supply`, with the op-amp's fields in `extra`.
+fn comparator_on(
+    supply: f64,
+    headroom: f64,
+    vp: f64,
+    vn: f64,
+    extra: serde_json::Value,
+) -> (Vec<orbe_engine::diagnostic::Diagnostic>, f64) {
     let value = |number: f64, unit: &str| serde_json::json!({ "value": number, "unit": unit });
     let source = |name: &str, net: &str, volts: f64| {
         serde_json::json!({
@@ -134,14 +145,14 @@ fn comparator(headroom: f64, vp: f64, vn: f64) -> (Vec<orbe_engine::diagnostic::
             "voltage": value(volts, "V"),
         })
     };
-    let doc = serde_json::json!({
+    let mut doc = serde_json::json!({
         "version": 1,
         "seed": 0,
         "analysis": { "op": {} },
         "ground": "gnd",
         "nets": ["gnd", "vcc", "inp", "inn", "out"],
         "parts": [
-            source("vs", "vcc", 5.0),
+            source("vs", "vcc", supply),
             source("vp", "inp", vp),
             source("vn", "inn", vn),
             {
@@ -168,6 +179,9 @@ fn comparator(headroom: f64, vp: f64, vn: f64) -> (Vec<orbe_engine::diagnostic::
             },
         ],
     });
+    for (field, value) in extra.as_object().unwrap() {
+        doc["parts"][4][field] = value.clone();
+    }
     let netlist = orbe_engine::netlist::parse(&serde_json::to_vec(&doc).unwrap())
         .unwrap_or_else(|errors| panic!("{errors:?}"));
     let results = orbe_engine::simulate(&netlist);
@@ -189,8 +203,8 @@ fn warned_pins(found: &[orbe_engine::diagnostic::Diagnostic]) -> Vec<String> {
         .collect()
 }
 
-/// Both inputs at 4 V on a 5 V supply sit above the LM358's 1.5 V headroom. The output is
-/// still the comparison. A pin exactly on 3.5 V is inside, and so is 4.2 V at the LMV358's
+/// Both inputs at 4 V on a 5 V supply sit above a 1.5 V headroom. The output is still the
+/// comparison. A pin exactly on 3.5 V is inside, and so is 4.2 V at the LMV358's
 /// 0.8 V headroom. Headroom 0 rates no ceiling, so an input above the supply does not warn.
 #[test]
 fn an_input_above_the_common_mode_range_warns_and_the_stage_still_compares() {
@@ -222,7 +236,7 @@ fn an_input_above_the_common_mode_range_warns_and_the_stage_still_compares() {
     let message = serde_json::to_value(&both[1]).unwrap()["message"].clone();
     assert_eq!(
         message,
-        "#u1.pin.in_p reaches 4 V over the chip's ground, outside its 3.5 V ceiling"
+        "#u1.pin.in_p reaches 4 V over the chip's ground, above its 3.5 V input range, where the output is undefined"
     );
 
     let (inverted, low_out) = comparator(1.5, 3.9, 4.0);
@@ -251,4 +265,78 @@ fn an_input_above_the_common_mode_range_warns_and_the_stage_still_compares() {
     assert!(rounded_one_volt.is_empty(), "{rounded_one_volt:?}");
     let (past_one_volt, _) = comparator(1.0, 4.01, 2.5);
     assert_eq!(warned_pins(&past_one_volt), ["#u1.pin.in_p"]);
+}
+
+/// The LM358's own limits, TI SLOS068AB sections 5.1 and 7.3.3: one input in range is enough,
+/// either input takes 32 V whatever the supply, and -0.3 V is the floor.
+fn lm358(supply: f64, vp: f64, vn: f64) -> Vec<orbe_engine::diagnostic::Diagnostic> {
+    let volts = |number: f64| serde_json::json!({ "value": number, "unit": "V" });
+    let extra = serde_json::json!({
+        "inputs_in_range": "one",
+        "ratings": {
+            "supply_min": volts(3.0),
+            "input_below_gnd": volts(0.3),
+            "input_voltage": volts(32.0),
+        },
+    });
+    comparator_on(supply, 1.5, vp, vn, extra).0
+}
+
+/// A comparator with one input in range is sound however high the other goes. Once both are above
+/// `V(vcc) - 1.5 V` one warning names the pair, with the lower input's voltage.
+#[test]
+fn one_input_in_range_is_enough_where_the_sheet_says_so() {
+    use orbe_engine::diagnostic::Severity;
+
+    for (vp, vn) in [
+        (1.5, 4.63),
+        (4.63, 1.5),
+        (1.5, 12.0),
+        (3.5, 5.0),
+        (0.0, 32.0),
+    ] {
+        let found = lm358(5.0, vp, vn);
+        assert!(found.is_empty(), "{vp} {vn}: {found:?}");
+    }
+
+    for (vp, vn) in [(4.0, 3.9), (3.9, 4.0)] {
+        let found = lm358(5.0, vp, vn);
+        let [one] = found.as_slice() else {
+            panic!("{vp} {vn}: {found:?}");
+        };
+        assert_eq!(one.severity(), Severity::Warning);
+        let refs: Vec<String> = one.refs().iter().map(ToString::to_string).collect();
+        assert_eq!(refs, ["#u1.pin.in_p", "#u1.pin.in_n"]);
+        assert_eq!(
+            one.message_with(&|r| r.to_string()),
+            "#u1.pin.in_p and #u1.pin.in_n both reach 3.9 V over the chip's ground, above their 3.5 V input range, where the output is undefined"
+        );
+    }
+}
+
+/// The absolute limits stay per input, and are called ratings.
+#[test]
+fn an_input_past_its_own_maximum_warns_whatever_the_other_reads() {
+    let high = lm358(5.0, 33.0, 1.0);
+    assert_eq!(warned_pins(&high), ["#u1.pin.in_p"]);
+    assert_eq!(
+        high[0].message_with(&|r| r.to_string()),
+        "#u1.pin.in_p reaches 33 V over the chip's ground, outside its -0.3 V to 32 V rating"
+    );
+    let low = lm358(5.0, 1.0, -0.5);
+    assert_eq!(warned_pins(&low), ["#u1.pin.in_n"]);
+}
+
+/// A supply below the part's minimum gives it no output to be wrong, so inputs that lead the
+/// supply up do not warn of the range.
+#[test]
+fn the_input_range_is_judged_once_the_part_has_its_supply() {
+    let ranged = |supply| {
+        let found = lm358(supply, 2.0, 1.9);
+        let ranged = |d: &&orbe_engine::diagnostic::Diagnostic| {
+            d.message_with(&|r| r.to_string()).contains("input range")
+        };
+        found.iter().filter(ranged).count()
+    };
+    assert_eq!([0.0, 1.0, 2.9, 3.0, 3.4].map(ranged), [0, 0, 0, 1, 0]);
 }

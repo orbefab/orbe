@@ -62,4 +62,25 @@ step --until @led1 off --timeout 100ms
 step 50ms
 expect @nano.D2 low
 expect serial contains "light 5"
+# Daylight, 1000 lx in a bright room and 100000 lx in the sun, takes the LDR node past the top of
+# the LM358's input range. The threshold is still inside it, so the output stays right.
+set light 1000
+step 50ms
+expect @led1 off
+expect @nano.D2 low
+expect @u1.IN1_N > 3.10V
+expect @u1.IN1_N < 3.40V
+set light 100000
+step 50ms
+expect @led1 off
+expect @nano.D2 low
+expect @u1.IN1_N > 4.40V
+expect @u1.IN1_P < 1.57V
+expect @u1.OUT1 < 0.008V
+# Back from the sun to the dark, the LED comes on again.
+set light 10
+step --until @led1 lit --timeout 100ms
+step 50ms
+expect @nano.D2 high
+expect serial contains "dark 6"
 expect no diagnostics
