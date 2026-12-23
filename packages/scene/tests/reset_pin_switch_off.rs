@@ -1,0 +1,107 @@
+//! An ESP32-S3's reset pin when its supply is switched off. Espressif's circuit, 10 kohm to the
+//! 3.3 V supply and 1 uF to ground, holds the pin over the falling supply for a few milliseconds
+//! at every switch-off, which is no fault. A pin another supply holds up is one.
+
+mod common;
+
+use std::fs;
+
+use orbe_engine::Session;
+use orbe_model::Time;
+use orbe_scene::Files;
+
+const MS: u64 = 1_000_000_000;
+
+const HELD: &str = r#"{
+  "format": 1,
+  "pins": { "pos": [1], "neg": [2] },
+  "params": { "voltage": { "unit": "V", "required": true, "sets": "/voltage" } },
+  "model": { "kind": "voltage_source", "pins": { "p": "pos", "n": "neg" } }
+}
+"#;
+
+/// 3.3 V, switched to 0 V at 60 ms.
+const SWITCHED: &str = r#"{
+  "format": 1,
+  "pins": { "pos": [1], "neg": [2] },
+  "model": {
+    "kind": "voltage_source",
+    "pins": { "p": "pos", "n": "neg" },
+    "voltage": {
+      "kind": "steps",
+      "initial": { "value": 3.3, "unit": "V", "source": "user" },
+      "events": [{ "t_ps": 60000000000, "level": { "value": 0.0, "unit": "V", "source": "user" } }]
+    }
+  }
+}
+"#;
+
+const APP: &str = r#""app": "app.bin", "partitions": "partitions.bin""#;
+
+/// The pins `rating.voltage` names after 100 ms of `parts` and `wires`, with `off` the switched
+/// supply and `v5` 5 V.
+fn over(parts: &str, wires: &str) -> Vec<String> {
+    let project = common::project("esp32s3-devkitc");
+    let dir = project.path();
+    for (name, text) in [("held", HELD), ("switched", SWITCHED)] {
+        fs::create_dir_all(dir.join(name)).unwrap();
+        fs::write(dir.join(name).join("part.jsonc"), text).unwrap();
+    }
+    let scene = format!(
+        r#"{{ "format": 4, "parts": {{ "off": {{ "type": "./switched" }}, {parts} }},
+          "wires": [{wires}], "ground": "off.neg" }}"#
+    );
+    fs::write(dir.join("scene.jsonc"), scene).unwrap();
+    let netlist = orbe_scene::read(&Files::disk(), &dir.join("scene.jsonc"))
+        .unwrap_or_else(|found| panic!("{found:#?}"));
+    let mut session = Session::open_json(netlist.json.as_bytes(), &netlist.blobs).unwrap();
+    session.advance_to(Time::from_ps(100 * MS));
+    assert!(session.fault().is_none(), "{:?}", session.fault());
+    (session.diagnostics().iter())
+        .filter(|found| found.code() == "rating.voltage")
+        .flat_map(|found| found.refs())
+        .map(|pin| pin.to_string())
+        .collect()
+}
+
+/// The bare chip with 10 kohm from its supply to `CHIP_PU` and `farads` from there to ground.
+fn chip(farads: &str, parts: &str, wires: &str) -> Vec<String> {
+    over(
+        &format!(
+            r#""u1": {{ "type": "esp32s3-qfn56", {APP} }},
+            "ren": {{ "type": "resistor-axial", "resistance": "10k" }},
+            "cen": {{ "type": "capacitor-ceramic-disc", "capacitance": "{farads}" }}{parts}"#
+        ),
+        &format!(
+            r#"["off.pos", "u1.VCC"], ["off.neg", "u1.GND"], ["u1.VCC", "ren.a"],
+            ["ren.b", "u1.CHIP_PU"], ["u1.CHIP_PU", "cen.a"], ["cen.b", "u1.GND"]{wires}"#
+        ),
+    )
+}
+
+#[test]
+fn a_switched_off_devkitc_does_not_warn_about_its_own_reset_circuit() {
+    let found = over(
+        &format!(r#""board": {{ "type": "esp32s3-devkitc-1", {APP} }}"#),
+        r#"["off.pos", "board.3V3"], ["off.neg", "board.GND"]"#,
+    );
+    let reset = |pin: &&String| pin.contains("CHIP_PU");
+    assert_eq!(found.iter().find(reset), None, "{found:?}");
+}
+
+#[test]
+fn espressif_s_reset_circuit_does_not_warn_and_a_larger_capacitor_does() {
+    assert_eq!(chip("1u", "", ""), [""; 0]);
+    assert_eq!(chip("10u", "", ""), ["#u1.pin.CHIP_PU"]);
+}
+
+#[test]
+fn a_reset_pin_another_supply_holds_up_warns() {
+    let v5 = r#", "v5": { "type": "./held", "voltage": "5" }"#;
+    let direct = r#", ["v5.neg", "u1.GND"], ["v5.pos", "u1.CHIP_PU"]"#;
+    assert_eq!(chip("1u", v5, direct), ["#u1.pin.CHIP_PU"]);
+    let v3 = r#", "v3": { "type": "./held", "voltage": "3.3" },
+        "pull": { "type": "resistor-axial", "resistance": "1k" }"#;
+    let pulled = r#", ["v3.neg", "u1.GND"], ["v3.pos", "pull.a"], ["pull.b", "u1.CHIP_PU"]"#;
+    assert_eq!(chip("1u", v3, pulled), ["#u1.pin.CHIP_PU"]);
+}

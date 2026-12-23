@@ -11,7 +11,9 @@ use crate::diagnostic::{BlobRule, Diagnostic, FirmwareRule, ScheduleRule, ValueR
 use crate::mna::Node;
 use crate::name::Ref;
 use crate::netlist::Event;
+use crate::netlist::Model;
 use crate::netlist::NetId;
+use crate::netlist::Netlist;
 use crate::netlist::PartId;
 use crate::netlist::Rating;
 use crate::netlist::Threshold;
@@ -198,6 +200,35 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
         mcu.ramp_load(DRAW_RAMP_PS);
     }
     chip
+}
+
+/// Farad. The capacitor Espressif puts on `CHIP_PU`, with 10 kohm to the 3.3 V supply (ESP32-S3
+/// Hardware Design Guidelines, Schematic Checklist, "Chip Power-up and Reset Timing"). Its own
+/// ESP32-S3-DevKitC-1 has both.
+const RESET_DELAY_F: f64 = 1e-6;
+
+/// The net of `CHIP_PU` when nothing but the chip's own supply can charge it, through resistors,
+/// into at most [`RESET_DELAY_F`]. A supply that falls faster than that capacitor empties leaves
+/// the pin over `VCC` for a few milliseconds, at each switch-off of Espressif's own circuit, so
+/// the pin's ceiling over `VCC` is not judged there. Any other part on the net, such as a source,
+/// another chip or a larger capacitor, keeps the ceiling, and so does any resistor to another net.
+pub(crate) fn delayed_reset(netlist: &Netlist, id: PartId, mcu: &Esp32s3) -> Option<NetId> {
+    let reset = mcu.chip_pu()?;
+    let (vcc, gnd) = (mcu.pins[0], mcu.pins[1]);
+    let across = |pins: [NetId; 2], rail| pins == [reset, rail] || pins == [rail, reset];
+    let mut farads = 0.0;
+    let own = (netlist.parts())
+        .filter(|&(other, part)| other != id && part.model.pins().contains(&reset))
+        .all(|(_, part)| match &part.model {
+            Model::Resistor(part) => across(part.pins, vcc) || across(part.pins, gnd),
+            Model::Switch(part) => across(part.pins, gnd),
+            Model::Capacitor(part) => {
+                farads += part.capacitance.si.get();
+                across(part.pins, gnd) && part.initial.is_none()
+            }
+            _ => false,
+        });
+    (own && farads <= RESET_DELAY_F).then_some(reset)
 }
 
 /// The part's ratings on `VCC` and each wired GPIO, `None` when it has no `ratings` object.

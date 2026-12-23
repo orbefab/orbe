@@ -1174,12 +1174,19 @@ impl Ratings {
                     instant: false,
                 });
             }
+            let delayed = match model {
+                crate::netlist::Chip::Esp32s3(mcu) => {
+                    crate::mcu::esp32s3::delayed_reset(netlist, id, mcu)
+                }
+                _ => None,
+            };
             for window in &rated.windows {
+                let above = window.above.filter(|_| delayed != Some(window.net));
                 windows.push(Window::new(
                     pin(window.pin),
                     [net(window.net), net(rated.vcc.1), net(rated.gnd.1)],
                     window.below,
-                    window.above,
+                    above,
                 ));
             }
         }
