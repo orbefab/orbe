@@ -2,13 +2,13 @@
   "part": "potentiometer-wh148",
   "source": {
     "script": "model.py",
-    "sha256": "fc4bb95aa9f9ed20551485f086dbc9aab04959469dcf55c0a4eb50f07ad92587",
-    "bytes": 3880
+    "sha256": "6f3e7df855d1a204844463ee9244a4cdc76666014255ce467120a513dbc4066c",
+    "bytes": 4267
   },
   "files": {
     "potentiometer-wh148.glb": {
-      "sha256": "d9d3925c661acad686e466d6ba5b41e55703581166a00466fca04ae0855f81ae",
-      "bytes": 57096
+      "sha256": "202a0e13387413648c6cfc20d4527186bc19b2c1edbf39703d1845edcc5bd2ed",
+      "bytes": 55332
     },
     "potentiometer-wh148.anchors.json": {
       "sha256": "1d7e5ca7b5044e0ab166e6856ec21191a180703e0abca9897f6acc0420935cc7",
@@ -37,7 +37,7 @@
       "nodes": ["shaft"]
     },
     "merge": {
-      "primitives_in": 10,
+      "primitives_in": 11,
       "primitives_out": 9
     }
   }
