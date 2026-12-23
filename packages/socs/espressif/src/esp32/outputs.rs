@@ -4,6 +4,9 @@
 //! A waveform on a pad that something watches, which is a net, a pin interrupt or a peripheral's
 //! input, goes to the pad edge by edge. One on any other pad is worked out when a sketch reads
 //! the pads. So a fast clock on a pin nothing looks at does not slow the run.
+//!
+//! An RMT send to a pad whose net goes to parts that take its levels whole is one record, and the
+//! pad rests at the level it had until the send ends.
 
 use super::blocks::Refused;
 use super::ledc::{self, Ledc};
@@ -12,7 +15,8 @@ use super::pcnt::{self, Pcnt};
 use super::pins::{LEDC_SIGNAL, MOTOR_SIGNALS, Pins, RMT_INPUT, RMT_SIGNAL};
 use super::rmt::{self, Rmt};
 use super::uart::Clocks;
-use crate::s3::Tick;
+use crate::host::time;
+use crate::s3::{Tick, Train};
 
 /// The tick of a step nothing waits for.
 pub(crate) const NEVER: Tick = Tick(u64::MAX);
@@ -67,6 +71,43 @@ pub(crate) struct Outputs {
     pub(crate) next: Tick,
     /// Whether the LED PWM's interrupt line is high.
     ledc_line: bool,
+    /// The pads whose net goes to parts that take an RMT send whole.
+    pub(crate) whole: u64,
+    /// The pad of each RMT channel whose sends are told whole.
+    strips: [Option<u8>; rmt::CHANNELS],
+    /// Each such send so far.
+    sends: [Option<Send>; rmt::CHANNELS],
+    /// The sends that ended and the run has yet to tell of.
+    pub(crate) told: Vec<Train>,
+}
+
+/// A send that is told whole.
+#[derive(Clone, Debug)]
+struct Send {
+    pad: u8,
+    /// The level the pad had before.
+    idle: bool,
+    /// Each level and the tick it began at.
+    levels: Vec<(bool, Tick)>,
+}
+
+impl Send {
+    /// The send, which ends at `end`.
+    fn train(&self, end: Tick) -> Train {
+        let ends = self.levels.iter().skip(1).map(|&(_, at)| at).chain([end]);
+        let lasts = |from: Tick, to: Tick| time(to).as_ps() - time(from).as_ps();
+        let pulses = self.levels.iter().zip(ends);
+        Train {
+            start: self.levels[0].1,
+            end,
+            idle: self.idle,
+            pad: self.pad,
+            pulses: pulses
+                .map(|(&(level, at), to)| (level, lasts(at, to)))
+                .filter(|&(_, lasts)| lasts != 0)
+                .collect(),
+        }
+    }
 }
 
 impl Outputs {
@@ -80,6 +121,10 @@ impl Outputs {
             unwatched: 0,
             next: NEVER,
             ledc_line: false,
+            whole: 0,
+            strips: [None; rmt::CHANNELS],
+            sends: [const { None }; rmt::CHANNELS],
+            told: Vec::new(),
         }
     }
 
@@ -128,8 +173,11 @@ impl Outputs {
     }
 
     /// Puts the level each of `signals` has at `now` on its pads, once settled there.
-    fn show(&self, pins: &mut Pins, signals: u128, now: Tick) {
+    fn show(&mut self, pins: &mut Pins, signals: u128, now: Tick) {
         for signal in each(signals) {
+            if RMT >> signal & 1 != 0 && self.keep(pins, signal, now) {
+                continue;
+            }
             let level = if LEDC >> signal & 1 != 0 {
                 self.ledc.level(usize::from(signal - LEDC_SIGNAL), now)
             } else if RMT >> signal & 1 != 0 {
@@ -140,6 +188,47 @@ impl Outputs {
             };
             pins.set_signal(signal, level);
         }
+    }
+
+    /// Keeps the level the RMT channel of `signal` has at `now` where its send is told whole. A
+    /// send that ended, or whose pad changed, is told as far as it went.
+    fn keep(&mut self, pins: &Pins, signal: u8, now: Tick) -> bool {
+        let channel = usize::from(signal - RMT_SIGNAL);
+        let pad = self.strips[channel].filter(|_| self.rmt.sends(channel));
+        let send = &mut self.sends[channel];
+        if let Some(ended) = send.take_if(|send| Some(send.pad) != pad) {
+            self.told.push(ended.train(now));
+        }
+        let Some(pad) = pad else {
+            return false;
+        };
+        let level = self.rmt.level(channel);
+        let send = send.get_or_insert_with(|| Send {
+            pad,
+            idle: pins.signal(signal),
+            levels: Vec::new(),
+        });
+        if send.levels.last().map(|last| last.0) != Some(level) {
+            send.levels.push((level, now));
+        }
+        true
+    }
+
+    /// Tells each send under way as far as it went by `now`.
+    pub(crate) fn cut(&mut self, now: Tick) {
+        let sends = self.sends.iter_mut().filter_map(Option::take);
+        self.told.extend(sends.map(|send| send.train(now)));
+    }
+
+    /// The pads whose level only a send told whole knows, and those of them that are high.
+    pub(crate) fn hidden(&self, pins: &Pins) -> [u64; 2] {
+        let sends = (RMT_SIGNAL..).zip(&self.sends);
+        let levels =
+            sends.filter_map(|(signal, send)| Some((signal, send.as_ref()?.levels.last()?.0)));
+        levels.fold([0; 2], |[hidden, high], (signal, level)| {
+            let [pads, up] = pins.shown(signal, level);
+            [hidden | pads, high | up]
+        })
     }
 
     /// Brings every signal to `now`, before a pad may be given to another.
@@ -173,8 +262,15 @@ impl Outputs {
             .unwrap_or(NEVER);
     }
 
-    /// Looks again at which signals reach a pad of `seen`, which something watches.
-    pub(crate) fn watch(&mut self, pins: &mut Pins, seen: u64, now: Tick) {
+    /// Looks again at which signals reach a pad of `nets`, or of `heard`, which something in the
+    /// chip watches.
+    pub(crate) fn watch(&mut self, pins: &mut Pins, nets: u64, heard: u64, now: Tick) {
+        let seen = nets | heard;
+        let whole = self.whole & !heard;
+        self.strips = std::array::from_fn(|channel| {
+            let pad = pins.push_pull(RMT_SIGNAL + channel as u8);
+            pad.filter(|&pad| whole >> pad & 1 != 0)
+        });
         (self.watched, self.unwatched) = (0, 0);
         for signal in each(ALL) {
             let pads = pins.route(signal);
@@ -186,11 +282,20 @@ impl Outputs {
 
     /// The next tick at which a pad of `nets` may change.
     pub(crate) fn next_change(&self, pins: &Pins, nets: u64) -> Tick {
-        if each(self.watched).any(|signal| pins.route(signal) & nets != 0) {
+        let sends = self.sends.iter().enumerate();
+        let sends = sends.filter(|(_, send)| send.is_some());
+        let ends = sends.map(|(channel, _)| self.rmt.sends_until(channel));
+        // A channel with a strip starts to send at a store, and moves its pad once that ends.
+        let whole = self.strips.iter().enumerate();
+        let whole = whole.filter(|&(n, strip)| strip.is_some() && !self.rmt.repeats(n));
+        let whole = whole.fold(0, |signals, (n, _)| signals | bits(RMT_SIGNAL, 1) << n);
+        let mut moves = each(self.watched & !whole);
+        let next = if moves.any(|signal| pins.route(signal) & nets != 0) {
             self.next
         } else {
             NEVER
-        }
+        };
+        ends.min().unwrap_or(NEVER).min(next)
     }
 
     /// The register at `offset` of the part at `base`.

@@ -207,6 +207,97 @@ fn a_sensor_s_reading_shows_on_a_display_on_the_same_bus() {
     ]);
 }
 
+/// The two chips of [`sensor`] alone, on the 4.7 kohm pull-ups of one 3.3 V rail, with `more` on
+/// the bus.
+fn bus(more: &str) -> TempDir {
+    board(
+        "sensor",
+        r#""bme": { "type": "bme280" }, "oled": { "type": "ssd1306-oled-128x64" },
+    "rscl": { "type": "resistor-axial", "resistance": "4.7k" },
+    "rsda": { "type": "resistor-axial", "resistance": "4.7k" },
+    "rl": { "type": "resistor-axial", "resistance": "10M" },"#,
+        &format!(
+            r#"["mcu.VCC", "bme.VDD"], ["mcu.VCC", "bme.VDDIO"], ["mcu.GND", "bme.GND"],
+    ["mcu.VCC", "bme.CSB"], ["mcu.GND", "bme.SDO"],
+    ["mcu.VCC", "oled.VDD"], ["mcu.GND", "oled.VSS"],
+    ["mcu.VCC", "oled.RES"],
+    ["mcu.GPIO21", "bme.SDI"], ["mcu.GPIO22", "bme.SCK"],
+    ["mcu.GPIO21", "oled.SDA"], ["mcu.GPIO22", "oled.SCL"],
+    ["mcu.VCC", "rscl.a"], ["rscl.b", "mcu.GPIO22"],
+    ["mcu.VCC", "rsda.a"], ["rsda.b", "mcu.GPIO21"], ["rl.a", "mcu.GND"],{more}"#
+        ),
+        "",
+    )
+}
+
+/// 10 Mohm from SCL to ground, which has the bus run on its edges.
+const LEAK: &str = r#"["rl.b", "mcu.GPIO22"],"#;
+
+/// Every line a session of 300 ms prints, with its time.
+fn lines(session: &mut Session) -> Vec<String> {
+    let Data::Stepped(stepped) = session.run("step 300ms") else {
+        panic!("no step");
+    };
+    (stepped.changes.iter())
+        .map(|change| format!("{change:?}"))
+        .collect()
+}
+
+/// How often `pin` moved in the last 300 ms.
+fn moves(session: &mut Session, pin: &str) -> u64 {
+    let Data::Stepped(stepped) = session.run("step 300ms") else {
+        panic!("no step");
+    };
+    let pin = format!("mcu.{pin}");
+    let moved = stepped.edge_counts.iter().find(|moved| moved.pin == pin);
+    moved.map_or(0, |moved| moved.count as u64)
+}
+
+/// An I2C bus told by its events is the same run as the bus on its edges: each byte on `Serial` at
+/// the same picosecond, and the same glass.
+#[test]
+fn an_i2c_bus_told_by_its_events_is_the_same_run() {
+    let [whole, edges] = ["", LEAK].map(|more| {
+        let mut session = Session::open(bus(more));
+        let lines = lines(&mut session);
+        let glass = session.text("get @oled.screen");
+        session.run("expect no diagnostics");
+        (lines, glass)
+    });
+    assert_eq!(whole, edges);
+    let [whole, edges] = ["", LEAK].map(|more| moves(&mut Session::open(bus(more)), "GPIO22"));
+    assert!(whole == 0 && edges > 20_000, "{whole} and {edges} edges");
+}
+
+fn screen() -> TempDir {
+    board(
+        "screen",
+        r#""lcd": { "type": "lcd-st7789-240x240" },
+    "rmiso": { "type": "resistor-axial", "resistance": "10k" },"#,
+        r#"["mcu.VCC", "lcd.VCC"], ["mcu.GND", "lcd.GND"], ["mcu.VCC", "lcd.BL"],
+    ["mcu.GPIO23", "lcd.DIN"], ["mcu.GPIO18", "lcd.CLK"], ["mcu.GPIO15", "lcd.CS"],
+    ["mcu.GPIO2", "lcd.DC"], ["mcu.GPIO4", "lcd.RST"],
+    ["mcu.GPIO19", "rmiso.a"], ["rmiso.b", "mcu.VCC"],"#,
+        "",
+    )
+}
+
+/// The ST7789 shows what the sketch drew, corner by corner. The sketch then looks for an SD card,
+/// and there is none.
+#[test]
+fn an_st7789_shows_what_the_sketch_draws() {
+    let mut session = Session::open(screen());
+    session.all(&[
+        r#"step --until serial contains "card: 0" --timeout 5s"#,
+        "expect @lcd.display.screen pixel 0 0 rgb(0,0,255)",
+        "expect @lcd.display.screen pixel 20 30 rgb(255,0,0)",
+        "expect @lcd.display.screen pixel 79 79 rgb(255,0,0)",
+        "expect @lcd.display.screen pixel 80 79 rgb(0,0,255)",
+        "expect @lcd.display.screen pixel 238 239 rgb(0,0,255)",
+        "expect no diagnostics",
+    ]);
+}
+
 fn servos() -> TempDir {
     board(
         "servo",
@@ -459,6 +550,7 @@ macro_rules! same_every_way {
 same_every_way! {
     a_knob_is_the_same_run_every_way: knob, 150;
     a_sensor_is_the_same_run_every_way: sensor, 170;
+    a_screen_is_the_same_run_every_way: screen, 420;
     servos_are_the_same_run_every_way: servos, 200;
     a_strip_is_the_same_run_every_way: strip, 150;
     a_ranger_is_the_same_run_every_way: || ranger(DIVIDED), 175;

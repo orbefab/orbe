@@ -1,6 +1,7 @@
 //! What stock sketches send to LED strips and read back as runs of levels, through the RMT.
 
-use super::run::{Input, MS, on_both_roms, sketch, split};
+use super::run::{Input, MS, on_both_roms, sketch, split, split_from};
+use super::{ROMS, chip, flash};
 use orbe_espressif::esp32::{TICK_HZ, Tick};
 
 const US: u64 = TICK_HZ / 1_000_000;
@@ -133,6 +134,31 @@ fn a_run_with_the_rmt_is_the_same_however_it_is_split() {
         scope.spawn(|| split("fastled", &[18], &[], 200));
         scope.spawn(|| split("symbols", &[18], &runs(), 250));
         scope.spawn(|| split("symbols", &[], &runs(), 250));
+    });
+}
+
+/// Runs the sketch `name` with what it sends to `pads` told whole, however it is split, and holds
+/// each edge and each byte to those of the run on edges. It gives how many sends were whole.
+fn whole(name: &str, pads: &[u8], inputs: &[Input], ms: u64) -> usize {
+    let edges = sketch(&ROMS[1], name, pads, inputs, ms);
+    let mut start = chip(&ROMS[1], flash(name), pads);
+    start.tell_pulses(pads);
+    let told = split_from(&start, name, inputs, ms);
+    for &pad in pads {
+        assert_eq!(told.edges(pad), edges.edges(pad), "{name}, GPIO{pad}");
+    }
+    assert_eq!((told.app(), told.sent), (edges.app(), edges.sent), "{name}");
+    told.trains.len()
+}
+
+/// A send told whole has the levels of its edges, tick for tick. One that loops, or that a receiver
+/// of the chip hears, goes on as edges.
+#[test]
+fn a_send_told_whole_has_the_levels_of_its_edges() {
+    std::thread::scope(|scope| {
+        scope.spawn(|| assert_eq!(whole("pixels", &[4, 18], &[], 200), 4));
+        scope.spawn(|| assert_eq!(whole("fastled", &[18], &[], 200), 2));
+        scope.spawn(|| assert_eq!(whole("symbols", &[18], &runs(), 400), 3));
     });
 }
 

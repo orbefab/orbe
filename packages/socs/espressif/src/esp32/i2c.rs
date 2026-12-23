@@ -36,8 +36,11 @@
 
 use std::collections::VecDeque;
 
+use orbe_mcu::{I2cHold, I2cOp};
+
 use super::blocks::Refused;
 use super::outputs::NEVER;
+use super::wire::{Does, Wire};
 use crate::s3::Tick;
 
 pub(crate) const BASES: [u32; 2] = [0x3ff5_3000, 0x3ff6_7000];
@@ -262,6 +265,8 @@ pub(crate) struct I2c {
     /// An END holds SCL low.
     held: bool,
     run: Option<Run>,
+    /// The bus, where its targets take its events whole and no pad moves.
+    wire: Option<Wire>,
 }
 
 impl I2c {
@@ -294,15 +299,43 @@ impl I2c {
             busy: false,
             held: false,
             run: None,
+            wire: None,
         }
     }
 
-    /// Resets the controller, which goes on reading the lines.
-    pub(crate) fn reset(&mut self) {
+    /// Resets the controller at `now`, which goes on reading the lines.
+    pub(crate) fn reset(&mut self, now: Tick) {
         *self = I2c {
             lines: self.lines,
+            wire: self.wire.take(),
             ..I2c::new(self.index, self.clock)
         };
+        self.drive(now);
+    }
+
+    /// Has the bus on `pads`, SCL's and SDA's, told by its events from now on, or by its edges
+    /// with `None`.
+    pub(crate) fn tell(&mut self, pads: Option<(u8, u8)>, hold: Option<I2cHold>) {
+        if self.wire.as_ref().map(|wire| wire.pads) != pads {
+            let wire = pads.zip(hold);
+            self.wire = wire.map(|(pads, hold)| Wire::new(self.index, pads, hold, self.out));
+        }
+    }
+
+    /// The bus it tells by its events.
+    pub(crate) fn wire(&self) -> Option<&Wire> {
+        self.wire.as_ref()
+    }
+
+    pub(crate) fn wire_mut(&mut self) -> Option<&mut Wire> {
+        self.wire.as_mut()
+    }
+
+    /// Puts what it drives on the bus it tells by its events.
+    fn drive(&mut self, now: Tick) {
+        if let Some(wire) = &mut self.wire {
+            wire.drive(now, self.out);
+        }
     }
 
     /// Follows a change of the APB clock.
@@ -319,9 +352,13 @@ impl I2c {
         self.run.is_some() || self.held
     }
 
-    /// The levels it puts on SCL and SDA.
+    /// The levels it puts on the pads of SCL and SDA.
     pub(crate) fn out(&self) -> [bool; 2] {
-        self.out
+        if self.wire.is_some() {
+            [true; 2]
+        } else {
+            self.out
+        }
     }
 
     pub(crate) fn interrupt(&self) -> bool {
@@ -367,18 +404,56 @@ impl I2c {
         self.after(self.lines[SCL].since, self.reg(TO) + 1)
     }
 
-    /// The tick of its next own step.
+    /// The tick of its next own step, or of a target's on the bus it tells by its events. None
+    /// comes before it has the answer to a record.
     pub(crate) fn next(&self) -> Tick {
         let step = self.run.as_ref().map_or(NEVER, |run| run.next);
-        if self.runs() {
+        let step = if self.runs() {
             step.min(self.times_out())
         } else {
             step
+        };
+        match &self.wire {
+            Some(wire) if wire.waits => NEVER,
+            Some(wire) => step.min(wire.lands()),
+            None => step,
         }
     }
 
-    /// Takes the levels of SCL and SDA from `now` on.
-    pub(crate) fn note(&mut self, now: Tick, levels: [bool; 2]) {
+    /// A tick no event of the bus it tells by its events comes before.
+    pub(crate) fn tells(&self) -> Tick {
+        let next = self.next();
+        let Some(run) = self.run.as_ref().filter(|run| run.next != NEVER) else {
+            return next;
+        };
+        if next == NEVER {
+            return next;
+        }
+        let risen = matches!(run.phase, Phase::High | Phase::Read);
+        // The whole clocks between its next step and the rise of the clock that ends in an event.
+        let clocks = match (run.slot, run.op, risen) {
+            (Slot::Bit, Op::Write { .. }, false) => 7 - run.bit,
+            (Slot::Bit, Op::Write { .. }, true) if run.bit < 7 => 6 - run.bit,
+            // The next is at the end of the ACK's clock at the earliest.
+            (Slot::Bit, Op::Write { .. }, true) => 1,
+            (Slot::Bit, Op::Read { .. }, false) => 8 - run.bit,
+            (Slot::Bit, Op::Read { .. }, true) => 7 - run.bit,
+            _ => 0,
+        };
+        let clock = self.reg(SCL_LOW_PERIOD) + 1 + self.high();
+        self.after(run.next, u32::from(clocks) * clock)
+            .min(self.times_out())
+    }
+
+    /// Takes the levels of the pads of SCL and SDA from `now` on.
+    pub(crate) fn note(&mut self, now: Tick, pads: [bool; 2]) {
+        let levels = match &self.wire {
+            Some(wire) => {
+                let lines = wire.lines();
+                [pads[SCL] && lines[SCL], pads[SDA] && lines[SDA]]
+            }
+            None => pads,
+        };
         let was = self.lines.map(|line| line.level);
         for (line, level) in levels.into_iter().enumerate() {
             let filter = self.filter(line);
@@ -396,7 +471,17 @@ impl I2c {
                 run.next = Tick(now.0 + one);
             }
             Phase::Free if levels != [true; 2] => run.next = NEVER,
-            Phase::Rising if levels[SCL] => self.rose(&mut run, now),
+            Phase::Rising if levels[SCL] => {
+                self.rose(&mut run, now);
+                let op = match (run.slot, run.op) {
+                    (Slot::Bit, Op::Write { .. }) if run.bit == 7 => Some(I2cOp::Write(run.byte)),
+                    (Slot::Ack, Op::Read { nack, .. }) => Some(I2cOp::MasterAck(!nack)),
+                    _ => None,
+                };
+                if let (Some(op), Some(wire)) = (op, &mut self.wire) {
+                    wire.tell(now, op);
+                }
+            }
             // A spike the filter takes out.
             Phase::High if !levels[SCL] && now.0 - run.edge.0 < scl_filter => {
                 (run.phase, run.next) = (Phase::Rising, NEVER);
@@ -477,9 +562,42 @@ impl I2c {
         }
     }
 
-    /// Runs its own step due at `now`, which [`I2c::next`] gave. A sample reads the lines as they
-    /// stood before `now`.
+    /// Runs the step due at `now`, which [`I2c::next`] gave.
     pub(crate) fn step(&mut self, now: Tick) {
+        let Some(wire) = &mut self.wire else {
+            return self.step_own(now);
+        };
+        wire.land(now);
+        // SCL falls at the end of a clock, and the targets move SDA after it.
+        let fell = self.run.as_ref().filter(|run| {
+            let steps = run.phase == Phase::Read && run.next <= now;
+            steps && self.times_out() > now
+        });
+        let fell = fell.and_then(|run| match (run.slot, run.op) {
+            (Slot::Bit, Op::Write { .. }) if run.bit == 7 => Some(Does::Ack),
+            (Slot::Bit, Op::Read { .. }) if run.bit < 7 => Some(Does::Bit(run.bit + 1)),
+            (Slot::Bit, Op::Read { .. }) => Some(Does::LetGo),
+            (Slot::Ack, _) => Some(Does::Next),
+            _ => None,
+        });
+        self.step_own(now);
+        self.drive(now);
+        let reads = self.run.as_ref().is_some_and(|run| {
+            let starts = run.phase == Phase::Low && run.slot == Slot::Bit && run.bit == 0;
+            starts && run.edge == now && matches!(run.op, Op::Read { .. })
+        });
+        if let Some(wire) = &mut self.wire {
+            if let Some(does) = fell {
+                wire.fell(now, does);
+            }
+            if reads {
+                wire.reads(now);
+            }
+        }
+    }
+
+    /// Runs its own step due at `now`. A sample reads the lines as they stood before `now`.
+    fn step_own(&mut self, now: Tick) {
         if self.runs() && self.times_out() <= now {
             self.give_up(TIME_OUT);
             return;
@@ -641,6 +759,10 @@ impl I2c {
         }
         if bytes > self.tx.len() {
             return refused("a list that sends more than the FIFO holds");
+        }
+        let low = u64::from(self.reg(SCL_LOW_PERIOD) + 1) * self.clock;
+        if self.wire.as_ref().is_some_and(|wire| !wire.allows(low)) {
+            return refused("a clock with SCL low for 300 ns or less");
         }
         let op = Op::of(list[0]).expect("checked above");
         let mut run = Run {

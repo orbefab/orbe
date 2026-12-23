@@ -46,7 +46,7 @@ pub(crate) mod flash;
 mod gates;
 mod gdma;
 mod gpio;
-mod i2c;
+pub(crate) mod i2c;
 mod icache;
 mod image;
 mod keys;

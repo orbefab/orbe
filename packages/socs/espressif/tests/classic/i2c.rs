@@ -3,7 +3,8 @@
 use super::run::{MS, on_both_roms, random_steps};
 use super::wired::{Device, Put, US, Wired, wire, wire_split};
 use super::{ROMS, chip, flash};
-use orbe_espressif::esp32::{Halt, Tick};
+use orbe_espressif::esp32::{Esp32, Events, Halt, Tick};
+use orbe_mcu::{I2cHold, I2cOp};
 
 /// What answers behind an I2C address.
 pub trait Registers {
@@ -192,6 +193,45 @@ impl<R: Registers> Target<R> {
 }
 
 impl<R: Registers> Device for Target<R> {
+    fn told(&mut self, events: &Events) -> u8 {
+        if events.pads != (self.scl, self.sda) {
+            return 0xff;
+        }
+        let mut answer = 0xff;
+        for &op in &events.ops {
+            match op {
+                I2cOp::Start => {
+                    self.log.push("start".into());
+                    self.turn = Turn::Address;
+                }
+                I2cOp::Write(byte) => {
+                    (self.byte, self.bits) = (byte, 8);
+                    let acks = self.fall().is_some();
+                    let ack = if acks { "+" } else { "-" };
+                    self.log.push(format!("{byte:02x}{ack}"));
+                    answer = if acks { 0xfe } else { 0xff };
+                }
+                I2cOp::Read if self.turn == Turn::Gives => {
+                    answer = self.registers.read();
+                    self.byte = answer;
+                }
+                I2cOp::Read => (self.byte, answer) = (0xff, 0xff),
+                I2cOp::MasterAck(acks) => {
+                    let ack = if acks { "+" } else { "-" };
+                    self.log.push(format!("{:02x}{ack}", self.byte));
+                    if self.turn == Turn::Gives && !acks {
+                        self.turn = Turn::Rests;
+                    }
+                }
+                I2cOp::Stop => {
+                    self.log.push("stop".into());
+                    self.turn = Turn::Rests;
+                }
+            }
+        }
+        answer
+    }
+
     fn see(&mut self, at: Tick, pad: u8, level: bool) -> Vec<Put> {
         let [scl, sda] = self.levels;
         if pad == self.sda {
@@ -346,6 +386,54 @@ fn wire_writes_reads_and_scans() {
     });
 }
 
+/// The buses on `pads`, each SDA and SCL, told by their events, for targets that move SDA as long
+/// after SCL falls as a [`Target`] does.
+fn tell(chip: &mut Esp32, pads: &[[u8; 2]]) {
+    let hold = I2cHold {
+        min_low_ps: 300_001,
+        target_hold_ps: 300_000,
+    };
+    chip.hold_i2c(pads.iter().map(|&[sda, scl]| (scl, sda)).collect(), hold);
+}
+
+/// Holds a run told by its events to one on edges: every byte and its tick, and every change of a
+/// line.
+fn same_as_on_edges(told: &Wired, edges: &Wired) {
+    assert_eq!(told.seen.app(), edges.seen.app());
+    assert_eq!(told.seen.sent, edges.seen.sent);
+    let sorted = |changes: &[(Tick, u8, bool)]| {
+        let mut changes = changes.to_vec();
+        changes.sort();
+        changes
+    };
+    let all = sorted(&[&told.changes[..], &told.lines].concat());
+    let on_edges = sorted(&edges.changes);
+    let differs = all.iter().zip(&on_edges).position(|(a, b)| a != b);
+    if let Some(at) = differs {
+        let from = at.saturating_sub(6);
+        panic!("{:?}\n{:?}", &all[from..at + 6], &on_edges[from..at + 6]);
+    }
+    assert_eq!(all.len(), on_edges.len());
+    assert!(told.lines.len() * 10 > all.len() * 9);
+}
+
+#[test]
+fn a_bus_told_by_its_events_is_the_bus_on_its_edges() {
+    let start = chip(&ROMS[1], flash("wire"), &PADS);
+    let run = |chip: &mut Esp32| {
+        let mut memory = Target::new(PADS, 0x50, Memory::new());
+        let run = wire(chip, &PADS, &mut [&mut memory], 200);
+        (run, memory.log)
+    };
+    let (edges, on_edges) = run(&mut start.clone());
+    let mut chip = start.clone();
+    tell(&mut chip, &[PADS]);
+    let (told, log) = run(&mut chip);
+    assert_eq!(told.seen.app().last().unwrap(), "done");
+    assert_eq!(log, on_edges);
+    same_as_on_edges(&told, &edges);
+}
+
 #[test]
 fn a_device_holds_the_clock_and_a_line_is_stuck() {
     on_both_roms(|rom| {
@@ -391,7 +479,7 @@ fn a_device_holds_the_clock_and_a_line_is_stuck() {
 const TWO: [[u8; 2]; 3] = [[21, 22], [25, 26], [32, 33]];
 
 /// Runs the sketch with two buses and three devices, in steps no longer than `step` gives.
-fn two_buses(chip: &mut orbe_espressif::esp32::Esp32, step: impl FnMut() -> u64) -> Wired {
+fn two_buses(chip: &mut Esp32, step: impl FnMut() -> u64) -> Wired {
     let mut memories = TWO.map(|pads| Target::new(pads, 0x50, Memory::new()));
     let mut devices = memories.each_mut().map(|memory| memory as &mut dyn Device);
     wire_split(chip, TWO.as_flattened(), &mut devices, Tick(180 * MS), step)
@@ -415,6 +503,19 @@ fn two_buses_on_pins_that_change() {
         ];
         assert_eq!(run.seen.app(), lines, "{}", rom.name);
     });
+}
+
+#[test]
+fn two_buses_told_by_their_events_are_the_buses_on_their_edges() {
+    let mut start = chip(&ROMS[1], flash("wires"), TWO.as_flattened());
+    let edges = two_buses(&mut start.clone(), || u64::MAX);
+    tell(&mut start, &TWO);
+    let told = two_buses(&mut start.clone(), || u64::MAX);
+    same_as_on_edges(&told, &edges);
+    for seed in 1..=2 {
+        let split = two_buses(&mut start.clone(), random_steps(seed));
+        assert!(told == split, "with steps from seed {seed}");
+    }
 }
 
 #[test]

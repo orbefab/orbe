@@ -27,6 +27,7 @@ mod motor;
 mod outputs;
 mod pcnt;
 mod pins;
+mod records;
 mod rmt;
 mod rom;
 mod rtc;
@@ -36,6 +37,7 @@ mod spi;
 mod timers;
 mod uart;
 mod watchdog;
+mod wire;
 
 use std::sync::Arc;
 
@@ -49,12 +51,16 @@ pub use blocks::Refused;
 pub use bridge::{BROWN_OUT_V, Bridge, PINS, adc_pad};
 pub use draw::Load;
 pub use efuse::Revision;
+pub use records::{Events, Record};
 pub use rtc::ResetCause;
 pub use soc::{PadChange, Why};
 pub use spi::{SpiPads, Transfer};
 pub use uart::Sent;
 
-pub use crate::s3::{CoreId, Crash, CrashKind, FlashRefusal, PadDrive, Speed, TICK_HZ, Tick};
+use crate::s3::i2c::Armed;
+pub use crate::s3::{
+    CoreId, Crash, CrashKind, FlashRefusal, PadDrive, Speed, TICK_HZ, Tick, Train,
+};
 
 /// What a chip starts from.
 #[derive(Clone, Debug)]
@@ -94,8 +100,8 @@ pub enum Halt {
     /// The ADC began a conversion of this pad at this tick. [`Esp32::sample`] gives it the pad's
     /// voltage, and the run halts here again until it does.
     Sample(Tick, u8),
-    /// SPI2 or SPI3 sent bytes by this tick that [`Esp32::take_transfer`] has whole.
-    Transfer(Tick),
+    /// A part of the chip sent something by this tick that [`Esp32::take_record`] has whole.
+    Record(Tick),
     /// The stop bits of a byte a UART sent ended at this tick. Only a run that
     /// [`Esp32::hear_serial`] asked for it halts here.
     Sent(Tick),
@@ -115,8 +121,10 @@ pub struct Esp32 {
     resets: Vec<(Tick, ResetCause)>,
     crashes: Vec<Crash>,
     fault: Option<Fault>,
-    /// The bytes the run halted at last.
-    told: Option<Transfer>,
+    /// What was sent whole that the run halted at last, and the I2C controller that waits for an
+    /// answer to it.
+    told: Option<Record>,
+    asks: Option<usize>,
     /// What it draws from its last [`Halt::Load`] on.
     drawn: Load,
 }
@@ -141,6 +149,7 @@ impl Esp32 {
             crashes: Vec::new(),
             fault: None,
             told: None,
+            asks: None,
             drawn: Load::Off,
         };
         if chip.soc.draws {
@@ -236,9 +245,50 @@ impl Esp32 {
         self.soc.tell_transfers(bits(clocks), bits(frames));
     }
 
-    /// The bytes the last [`Halt::Transfer`] told of.
-    pub fn take_transfer(&mut self) -> Transfer {
-        self.told.take().expect("a transfer the run halted at")
+    /// Has the run halt once at each RMT send to a pad of `pads`, as it ends, in place of at every
+    /// edge. They are the pads whose net goes only to parts that take its levels whole. A send
+    /// shows its edges where it goes on for ever, a part of the chip watches the pad, or the pad is
+    /// one of several, inverted or an open drain.
+    pub fn tell_pulses(&mut self, pads: &[u8]) {
+        let pads = pads.iter().fold(0, |bits, pad| bits | 1 << pad);
+        self.soc.tell_pulses(pads);
+    }
+
+    /// Has the I2C buses on `pads`, each a pad of SCL and one of SDA, told by their events in
+    /// place of their edges, each transfer held to `hold`. Such a bus rests while a controller of
+    /// the chip has both pads, and a record that reads waits for [`Esp32::answered`]. In any other
+    /// use the pads move as ever.
+    pub fn hold_i2c(&mut self, pads: Vec<(u8, u8)>, hold: orbe_mcu::I2cHold) {
+        self.soc.hold_i2c(Armed { pads, hold });
+    }
+
+    /// The pads of each bus [`Esp32::hold_i2c`] armed.
+    pub(crate) fn i2c_armed(&self) -> &[(u8, u8)] {
+        let armed = self.soc.buses.armed.as_ref();
+        armed.map_or(&[], |armed| &armed.pads)
+    }
+
+    /// The pads of each of those buses a controller has now.
+    pub(crate) fn i2c_driven(&self) -> impl Iterator<Item = (u8, u8)> + '_ {
+        self.soc.buses.driven()
+    }
+
+    /// What the last [`Halt::Record`] told of.
+    pub fn take_record(&mut self) -> Record {
+        self.told.take().expect("a record the run halted at")
+    }
+
+    /// What the targets answered the record the run halted at last.
+    pub fn answered(&mut self, byte: u8) {
+        if let Some(index) = self.asks.take() {
+            self.soc.buses.answered(index, byte);
+        }
+    }
+
+    /// What is being sent whole at `now`, as far as it went.
+    pub(crate) fn cut(&mut self, now: Tick) -> impl Iterator<Item = Record> + '_ {
+        self.soc.cut(now);
+        self.soc.buses.told.drain(..)
     }
 
     /// Has the run halt where the stop bits of each byte a UART sends end.
@@ -316,11 +366,15 @@ impl Esp32 {
             let ended = self.soc.ended.front().map_or(until, |&at| at.min(until));
             let change = self.soc.changes.front().map_or(ended, |change| change.at);
             if let Some(told) =
-                (self.soc.buses.told).pop_front_if(|told| told.end <= change.min(ended))
+                (self.soc.buses.told).pop_front_if(|told| told.end() <= change.min(ended))
             {
-                let at = told.end;
+                let at = told.end();
+                self.asks = match &told {
+                    Record::I2c(events) if events.reads() => Some(events.i2c),
+                    _ => None,
+                };
                 self.told = Some(told);
-                return Some(Halt::Transfer(at));
+                return Some(Halt::Record(at));
             }
             if let Some(change) = self.soc.changes.front().filter(|change| change.at <= ended) {
                 let change = *change;

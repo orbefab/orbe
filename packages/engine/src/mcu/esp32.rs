@@ -13,14 +13,15 @@ use super::espressif::{
     CpuDraw, DC_PATHS, Ratings, WireBlob, WireCpu, WireFirmware, WireRatings, draw_from, find,
     gpio_count, gpios, mac, pin_ratings, resolve_cpu_draw, resolve_ratings,
 };
-use crate::active::Chip;
+use crate::active::route::NetLines;
+use crate::active::{Chip, Core};
 use crate::blob::{Blob, Blobs, Role};
 use crate::diagnostic::{Diagnostic, FirmwareRule};
 use crate::mna::Node;
 use crate::name::Ref;
 use crate::netlist::json::threshold::{WireThreshold, resolve_threshold};
 use crate::netlist::json::{ParseCtx, PinMap, WireValue, resolve_some_pins, resolve_value};
-use crate::netlist::{NetId, PartId, Threshold, Value};
+use crate::netlist::{Model, NetId, Netlist, PartId, Threshold, Value};
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage};
 use crate::ratings::PinRatings;
 use crate::watch::{Signal, Watch};
@@ -154,6 +155,79 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32) -> Chip {
         draw_from(&mut chip, vcc, gnd, &rows);
     }
     chip
+}
+
+/// Has each classic ESP32 send as records what the parts on its pads take whole.
+///
+/// - The bytes of an SPI bus whose clock a display reads. It has no other way to take them, so
+///   another part on its clock or data line ends the run with `chip.link_unsupported`. A display's
+///   `CS` and `RST` stay plain levels, and each move of one starts its next byte anew.
+/// - The levels of an RMT send to a line that holds only LED strips' `DIN` and resistors. Any
+///   other part on the line reads its edges, and so do the strips then.
+pub(crate) fn tell(netlist: &Netlist, actives: &mut [Chip]) {
+    let host = |chip: &Chip| matches!(chip.core, Core::Mcu(super::Mcu::Esp32(_)));
+    if !actives.iter().any(host) {
+        return;
+    }
+    let lines = NetLines::new(netlist);
+    let mut clocks = Vec::new();
+    let mut frames = Vec::new();
+    let mut strips = Vec::new();
+    for chip in actives.iter() {
+        let Some(part) = chip.part else {
+            continue;
+        };
+        if let Some(display) = chip.takes.spi.filter(|target| target.shifts.is_none()) {
+            clocks.push(display.sclk);
+            frames.push(display.cs);
+            let signals = chip.signals.iter().filter(|(name, _)| *name == "RST");
+            let model = &netlist.part(part).model;
+            let pins = signals.filter_map(|(name, _)| {
+                let names = model.pin_names().iter();
+                names.zip(model.pins()).find(|(pin, _)| *pin == name)
+            });
+            frames.extend(pins.map(|(_, &net)| net));
+        }
+        if let Some(din) = chip.takes.pulses_pin {
+            strips.push((part, din));
+        }
+    }
+    let on = |chip: &Chip, nets: &[NetId]| -> Vec<usize> {
+        let outputs = chip.outputs.iter().enumerate();
+        let on = outputs.filter(|(_, output)| nets.iter().any(|&net| lines.same(net, output.pin)));
+        on.map(|(k, _)| k).collect()
+    };
+    for chip in actives.iter_mut().filter(|chip| host(chip)) {
+        let (clocks, frames) = (on(chip, &clocks), on(chip, &frames));
+        let only_strips = |net: NetId| {
+            let line = lines.line(net);
+            let (mut strip, mut own) = (false, 0);
+            for (id, part) in netlist.parts() {
+                for (pin, at) in part.model.pins().iter().enumerate() {
+                    if !line.contains(at) || matches!(part.model, Model::Resistor(_)) {
+                        continue;
+                    }
+                    let takes = strips.contains(&(id, pin));
+                    strip |= takes;
+                    if !takes && Some(id) != chip.part {
+                        return false;
+                    }
+                    own += usize::from(!takes);
+                }
+            }
+            strip && own == 1
+        };
+        let outputs = chip.outputs.iter().enumerate();
+        let pulses = outputs.filter(|(_, output)| only_strips(output.pin));
+        let pulses: Vec<usize> = pulses.map(|(k, _)| k).collect();
+        if clocks.is_empty() && pulses.is_empty() {
+            continue;
+        }
+        let Core::Mcu(super::Mcu::Esp32(esp32)) = &mut chip.core else {
+            unreachable!("filtered above");
+        };
+        esp32.mcu.tell(&clocks, &frames, &pulses);
+    }
 }
 
 /// A classic ESP32 with the bytes of its flash, which starts in the mask ROM as the real one does.

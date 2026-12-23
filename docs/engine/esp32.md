@@ -18,6 +18,15 @@ Its brown-out detector works while the program has it on, as ESP-IDF's start doe
 
 `ESP.restart()`, a crash and a watchdog each start the program again as on the chip, and what RTC memory and the flash hold stays. A crash is [`chip.crashed`](diagnostics.md#chipcrashed). The chip looks for one when a core stalls the other, the panic handler's first step, and once more when the PRO CPU starts over. It goes by the three signs [esp32s3.md](esp32s3.md#what-it-models) lists for the ESP32-S3, and each start of the program has one crash at most. A restart after a brown-out is no crash. A watchdog that resets the chip with no panic before it gives no message, and the ROM prints it as the reason it starts.
 
+## What its buses hand the parts
+
+A bus gives the parts on it [records](engine.md#records), one for each transfer, where they act on nothing else. Elsewhere it moves its pads, and both give the same run.
+
+- **SPI.** A display's clock, data and `CS` run as `Spi` records. A sketch that moves a pad of the bus or `DC` in the middle of a transfer, or reads one of its pads, gets what the wires held at that moment, since the record ends there and the rest is another one. A shift register or a MAX7219 takes the edges. A display takes records alone, so another part on its clock or data line ends the run with `chip.link_unsupported`.
+- **I2C.** A bus that [`i2c_records.rs`](../../packages/engine/src/mcu/i2c_records.rs) finds fit for it runs as `I2c` records. Its pads do not move, and `GPIO_IN` still reads the levels the wires would have. A bus whose pull-ups go to two rails, as with a module that has its own regulator, moves its pads.
+- **RMT.** A transmission into an addressable LED is one `Pulses` record a pad, when nothing but the LED's `DIN` and resistors sits on the line. A transmission that repeats, or one a sketch changes on its way, goes on as edges.
+- **PWM.** LEDC and MCPWM move their pads.
+
 ## Its supply draw
 
 A part with [`draw`](netlist.md#esp32) draws its own current from `VCC` to `GND` through a conductance, the current of the row it stands in over 3.3 V. The conductance moves to a new row's over 5 us, as an [ESP32-S3's](esp32s3.md#its-supply-draw) does.

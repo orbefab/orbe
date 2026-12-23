@@ -7,6 +7,7 @@
 //! `components/esp_hw_support/port/esp32/cpu_region_protect.c`).
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use orbe_xtensa::{Bus, Cause, Cycle, Exit, Unimplemented, Width};
 
@@ -24,6 +25,7 @@ use super::memory::{self, Memory, Place};
 use super::motor;
 use super::outputs::{self, NEVER, Outputs};
 use super::pins::{self, Pins, UART_SIGNALS};
+use super::records::Record;
 use super::rom::Rom;
 use super::rtc::{self, ResetCause, Rtc};
 use super::sha::{self, Sha};
@@ -31,6 +33,7 @@ use super::timers::{self, Group};
 use super::uart::{self, Clocks, Uart};
 use crate::host::{panicked, recorded_cause};
 use crate::s3::clock::{CpuClock, Source, XTAL};
+use crate::s3::i2c::Armed;
 use crate::s3::rng::{RNG_EN, Rng};
 use crate::s3::{CoreId, FlashRefusal, PadDrive, Tick};
 
@@ -213,7 +216,7 @@ impl Soc {
     /// the RTC domain too.
     pub(crate) fn reset(&mut self, cause: ResetCause, at: Cycle) -> ResetCause {
         let now = self.stamp(at);
-        self.buses.tell(now, 0);
+        self.cut(now);
         let cause = match self.rtc.resets_at() {
             Some((due, ResetCause::RtcWatchdogRtc)) if due <= now => ResetCause::RtcWatchdogRtc,
             _ => cause,
@@ -235,10 +238,11 @@ impl Soc {
             uart.reclock(now, RESET_CLOCKS);
             uart.reset();
         });
-        self.outputs = Outputs::new(RESET_CLOCKS);
+        let outputs = std::mem::replace(&mut self.outputs, Outputs::new(RESET_CLOCKS));
+        self.outputs.whole = outputs.whole;
         let buses = Buses::new(RESET_CLOCK.apb());
         let old = std::mem::replace(&mut self.buses, buses);
-        (self.buses.whole, self.buses.told) = (old.whole, old.told);
+        (self.buses.whole, self.buses.armed, self.buses.told) = (old.whole, old.armed, old.told);
         self.watch(now);
         self.kept.reset(rtc);
         self.starts += u32::from(rtc);
@@ -345,6 +349,7 @@ impl Soc {
         }
         self.outputs.hear(&self.pins, parts);
         self.buses.hear(&self.pins, now);
+        self.gather();
         let next = self.uarts.iter().filter_map(Uart::next_event).min();
         self.uart_next = next.unwrap_or(NEVER);
         for pad in pins::pads(self.pads) {
@@ -360,6 +365,20 @@ impl Soc {
         self.asks |= !self.buses.told.is_empty();
     }
 
+    /// Takes the RMT sends told whole that have ended.
+    fn gather(&mut self) {
+        for train in self.outputs.told.drain(..) {
+            buses::keep(&mut self.buses.told, Record::Pulses(train));
+        }
+    }
+
+    /// Tells what is being sent whole as far as it went by `now`.
+    pub(crate) fn cut(&mut self, now: Tick) {
+        self.buses.tell(now, 0);
+        self.outputs.cut(now);
+        self.gather();
+    }
+
     /// Brings the waveforms to `now`, on the pads that something watches.
     fn follow(&mut self, now: Tick) {
         self.outputs.follow(&mut self.pins, now);
@@ -370,8 +389,9 @@ impl Soc {
     fn watch(&mut self, now: Tick) {
         let inputs = self.outputs.inputs() | buses::INPUTS;
         let heard = self.pins.heard(inputs);
-        self.outputs.watch(&mut self.pins, self.pads | heard, now);
-        self.buses.watch(&mut self.pins, self.pads, heard, now);
+        let others = self.pins.heard(self.outputs.inputs());
+        self.outputs.watch(&mut self.pins, self.pads, heard, now);
+        (self.buses).watch(&mut self.pins, self.pads, heard, others, now);
         self.recall();
         self.route(now);
     }
@@ -448,6 +468,18 @@ impl Soc {
         self.watch(self.latest);
     }
 
+    /// Has an RMT send to a pad of `pads` told whole.
+    pub(crate) fn tell_pulses(&mut self, pads: u64) {
+        self.outputs.whole = pads;
+        self.watch(self.latest);
+    }
+
+    /// Has the I2C buses of `armed` told by their events.
+    pub(crate) fn hold_i2c(&mut self, armed: Armed) {
+        self.buses.armed = Some(Arc::new(armed));
+        self.watch(self.latest);
+    }
+
     /// Sets the level of `pad`'s net from `at` on, or from the last tick a part of the chip saw.
     pub(crate) fn input(&mut self, at: Tick, pad: u8, level: bool) {
         self.latest = self.latest.max(at);
@@ -491,6 +523,8 @@ impl Soc {
         soc.hears = self.hears;
         soc.draws = self.draws;
         soc.buses.whole = self.buses.whole;
+        soc.buses.armed = self.buses.armed.clone();
+        soc.outputs.whole = self.outputs.whole;
         soc
     }
 
@@ -712,7 +746,11 @@ impl Soc {
                     pins::STRAP => Some(self.pins.latch_straps()?),
                     pins::IN | pins::IN1 => {
                         self.pins.looked(now, offset == pins::IN1);
-                        let hidden = self.buses.hidden(&self.pins, now);
+                        let [buses, sends] = [
+                            self.buses.hidden(&self.pins, now),
+                            self.outputs.hidden(&self.pins),
+                        ];
+                        let hidden = [buses[0] | sends[0], buses[1] | sends[1]];
                         Some(self.pins.inputs(hidden)[usize::from(offset == pins::IN1)])
                     }
                     _ => self.pins.read(offset),
@@ -780,7 +818,7 @@ impl Soc {
             }
             dport::BASE => (self.write_dport(now, offset, value))
                 .or_else(|| told(self.matrix.write(offset, value))),
-            pins::GPIO if offset < pins::SETTINGS => {
+            pins::GPIO if offset < pins::SETTINGS && !self.pins.turns(offset, value) => {
                 let stored = self.pins.write(offset, value);
                 self.pins.watched(now);
                 self.route(now);

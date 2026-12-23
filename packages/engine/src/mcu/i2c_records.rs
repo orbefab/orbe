@@ -33,9 +33,9 @@
 //! whose mode is fixed, so it ends the run with `chip.unsupported_setting`, `records_clock`.
 //!
 //! The master's I2C hardware runs the pins only while it is on: an ATmega328P's TWI while `TWEN`
-//! is set, and an ESP32-S3's port while the GPIO matrix routes its signals out on the pads.
-//! Otherwise they are plain pins and move as ever, so [`record_lines`] names a bus only while
-//! its hardware runs it.
+//! is set, and an ESP32's or an ESP32-S3's port while the GPIO matrix routes its signals out on
+//! the pads. Otherwise they are plain pins and move as ever, so [`record_lines`] names a bus only
+//! while its hardware runs it.
 
 use orbe_mcu::I2cHold;
 
@@ -82,8 +82,9 @@ pub(crate) fn take_i2c(netlist: &Netlist, actives: &mut [Chip]) {
 }
 
 /// Arms each master whose I2C bus qualifies to run it as records, as the module says, and
-/// marks it a sender. An ATmega328P's bus is its TWI's `SCL` and `SDA`. An ESP32-S3 routes its
-/// ports to any pads, so each pair of its outputs on one target's `SCL` and `SDA` is a bus.
+/// marks it a sender. An ATmega328P's bus is its TWI's `SCL` and `SDA`. An ESP32 and an ESP32-S3
+/// route their ports to any pads, so each pair of outputs on one target's `SCL` and `SDA` is a
+/// bus.
 pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
     if !actives.iter().any(|chip| chip.takes.i2c.is_some()) {
         return;
@@ -96,7 +97,7 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
                 let [scl, sda] = orbe_microchip::Bridge::twi_outputs();
                 vec![(scl, sda)]
             }
-            Core::Mcu(Mcu::Esp32s3(_)) => {
+            Core::Mcu(Mcu::Esp32(_) | Mcu::Esp32s3(_)) => {
                 let mut pairs = Vec::new();
                 for take in actives.iter().filter_map(|other| other.takes.i2c) {
                     let on = |net: NetId| {
@@ -124,6 +125,7 @@ pub(crate) fn hold_i2c(netlist: &Netlist, actives: &mut [Chip]) {
         let chip = &mut actives[k];
         match &mut chip.core {
             Core::Mcu(Mcu::Atmega328p(host)) => host.mcu.hold_i2c(HOLD),
+            Core::Mcu(Mcu::Esp32(host)) => host.mcu.hold_i2c(&armed, HOLD),
             Core::Mcu(Mcu::Esp32s3(host)) => host.mcu.hold_i2c(&armed, HOLD),
             _ => unreachable!("only a master has an I2C bus"),
         }
@@ -139,6 +141,7 @@ pub(crate) fn armed_lines(chip: &Chip) -> Vec<[NetId; 2]> {
             let [scl, sda] = orbe_microchip::Bridge::twi_outputs();
             vec![(scl, sda)]
         }
+        Core::Mcu(Mcu::Esp32(host)) => host.mcu.i2c_armed(),
         Core::Mcu(Mcu::Esp32s3(host)) => host.mcu.i2c_armed(),
         _ => Vec::new(),
     };
@@ -153,6 +156,7 @@ pub(crate) fn record_lines(chip: &Chip, core: &Core) -> Vec<[NetId; 2]> {
             let [scl, sda] = orbe_microchip::Bridge::twi_outputs();
             vec![(scl, sda)]
         }
+        Core::Mcu(Mcu::Esp32(host)) => host.mcu.i2c_driven(),
         Core::Mcu(Mcu::Esp32s3(host)) => host.mcu.i2c_driven(),
         _ => Vec::new(),
     };

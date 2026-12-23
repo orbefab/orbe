@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use super::run::{Input, MS, Seen, volts};
-use orbe_espressif::esp32::{Esp32, Halt, PadDrive, TICK_HZ, Tick, Transfer};
+use orbe_espressif::esp32::{Esp32, Events, Halt, PadDrive, Record, TICK_HZ, Tick, Transfer};
 
 pub const US: u64 = TICK_HZ / 1_000_000;
 
@@ -17,6 +17,12 @@ pub trait Device {
 
     /// The chip sent these bytes whole.
     fn take(&mut self, _transfer: &Transfer) {}
+
+    /// The chip told these events of an I2C bus. What it answers the last with, each bit high
+    /// where it lets go of SDA.
+    fn told(&mut self, _events: &Events) -> u8 {
+        0xff
+    }
 }
 
 /// The chip's nets, which rest high where nothing else holds them.
@@ -80,6 +86,8 @@ pub struct Wired {
     pub seen: Seen,
     /// Each change of a net's level.
     pub changes: Vec<Input>,
+    /// Each that the events of an I2C bus stand for.
+    pub lines: Vec<Input>,
 }
 
 /// Runs `chip` through `end` with `devices` on `nets`, in steps no longer than `step` gives.
@@ -107,6 +115,7 @@ pub fn wire_split(
     };
     nets.iter().for_each(|&pad| wires.settle(start, pad));
     let mut at = start;
+    let mut lines = Vec::new();
     while at < end {
         let next = wires.later.first_key_value();
         let next = next.map_or(end, |(&(when, _), _)| Tick(when.0 - 1).min(end));
@@ -122,10 +131,22 @@ pub fn wire_split(
                 wires.chip.sample(pad, volts(at, pad));
                 continue;
             }
-            Some(Halt::Transfer(_)) => {
-                let transfer = wires.chip.take_transfer();
-                for device in wires.devices.iter_mut() {
-                    device.take(&transfer);
+            Some(Halt::Record(_)) => {
+                match wires.chip.take_record() {
+                    Record::Spi(transfer) => {
+                        for device in wires.devices.iter_mut() {
+                            device.take(&transfer);
+                        }
+                    }
+                    Record::I2c(events) => {
+                        let answers = wires.devices.iter_mut().map(|device| device.told(&events));
+                        let answer = answers.fold(0xff, |all, one| all & one);
+                        if events.reads() {
+                            wires.chip.answered(answer);
+                        }
+                        lines.extend(events.lines());
+                    }
+                    Record::Pulses(_) => unreachable!("nothing asks for it"),
                 }
                 continue;
             }
@@ -149,7 +170,11 @@ pub fn wire_split(
     let changes = wires.changes;
     seen.sent = [0, 1, 2].map(|uart| wires.chip.take_sent(uart));
     seen.end = wires.chip.tick();
-    Wired { seen, changes }
+    Wired {
+        seen,
+        changes,
+        lines,
+    }
 }
 
 /// Runs `chip` through `ms` with `devices` on `nets`. It uses nothing the model refuses.

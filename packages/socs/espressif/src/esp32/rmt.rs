@@ -33,6 +33,7 @@
 //! `components/hal/esp32/include/hal/rmt_ll.h` and `components/esp_driver_rmt/src/rmt_rx.c`.
 
 use super::blocks::Refused;
+use super::outputs::NEVER;
 use super::uart::Clocks;
 use crate::s3::Tick;
 
@@ -269,6 +270,35 @@ impl Rmt {
 
     pub(crate) fn level(&self, channel: usize) -> bool {
         self.channels[channel].level
+    }
+
+    /// Whether `channel` is in a send that ends by itself.
+    pub(crate) fn sends(&self, channel: usize) -> bool {
+        let channel = &self.channels[channel];
+        channel.send.is_some() && channel.conf1 & TX_CONTI_MODE == 0
+    }
+
+    /// Whether `channel` sends over and over.
+    pub(crate) fn repeats(&self, channel: usize) -> bool {
+        let channel = &self.channels[channel];
+        channel.send.is_some() && channel.conf1 & TX_CONTI_MODE != 0
+    }
+
+    /// A tick the send of channel `index` does not end before, by what its memory holds now.
+    pub(crate) fn sends_until(&self, index: usize) -> Tick {
+        let channel = &self.channels[index];
+        let Some(send) = channel.send else {
+            return NEVER;
+        };
+        let size = channel.size();
+        let wraps = self.apb_conf & MEM_TX_WRAP_EN != 0;
+        let words = channel.reads..if wraps { channel.reads + size } else { size };
+        let words = words.map(|at| self.memory[(index * BLOCK + at % size.max(1)) % WORDS]);
+        let entries = words.flat_map(|word| [word, word >> 16]);
+        let high = (!send.high).then_some(send.word >> 16);
+        let lengths = high.into_iter().chain(entries).map(|entry| entry & LENGTH);
+        let clocks: u32 = lengths.take_while(|&length| length != 0).sum();
+        Tick(send.until.0 + u64::from(clocks) * channel.clock(self.clocks))
     }
 
     pub(crate) fn interrupt(&self) -> bool {

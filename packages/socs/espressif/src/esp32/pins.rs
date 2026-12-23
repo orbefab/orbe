@@ -475,17 +475,52 @@ impl Pins {
     }
 
     /// The one pad that puts out peripheral output `signal` as it is, if any has it, or `None`
-    /// where it is inverted, off or on several pads.
+    /// where it is inverted, off or on several pads. A pad that keeps the signal of a bus that has
+    /// moved on, with its output off, is none of them.
     pub(crate) fn plain_output(&self, signal: u8) -> Option<Option<u8>> {
         let given = self.route(signal);
-        let pad = given.trailing_zeros() as usize;
-        match given.count_ones() {
-            0 => Some(None),
-            1 if self.output(pad) == Some(self.signals[usize::from(signal)]) => {
+        if given == 0 {
+            return Some(None);
+        }
+        let mut on = pads(given).filter_map(|pad| Some((pad, self.output(pad)?)));
+        match (on.next(), on.next()) {
+            (Some((pad, level)), None) if level == self.signals[usize::from(signal)] => {
                 Some(Some(pad as u8))
             }
             _ => None,
         }
+    }
+
+    /// Whether a store of `value` at `offset` may turn on or off a pad that a peripheral has.
+    pub(crate) fn turns(&self, offset: u32, value: u32) -> bool {
+        let first = match offset {
+            0x20..=0x28 => 0,
+            0x2c..=0x34 => 32,
+            _ => return false,
+        };
+        // The words themselves set every pad, and their set and clear registers those of `value`.
+        let every = matches!(offset, 0x20 | 0x2c);
+        let named = |pad: usize| every || value >> (pad - first) & 1 != 0;
+        (first..PADS.min(first + 32)).any(|pad| self.sources[pad].is_some() && named(pad))
+    }
+
+    /// The one pad that carries `signal`, a peripheral's output and its input of the same index,
+    /// both ways as an open drain.
+    pub(crate) fn open_drain(&self, signal: u8) -> Option<u8> {
+        let given = self.plain_output(signal)?;
+        let given = given.filter(|&pad| self.pin[usize::from(pad)] & PAD_DRIVER != 0);
+        given.filter(|_| self.plain_input(signal) == Some(given))
+    }
+
+    /// The one pad that puts out peripheral output `signal` as it is, high and low.
+    pub(crate) fn push_pull(&self, signal: u8) -> Option<u8> {
+        let given = self.plain_output(signal)?;
+        given.filter(|&pad| self.pin[usize::from(pad)] & PAD_DRIVER == 0)
+    }
+
+    /// The level of peripheral output `signal`.
+    pub(crate) fn signal(&self, signal: u8) -> bool {
+        self.signals[usize::from(signal)]
     }
 
     /// The pads that put out peripheral output `signal` with their input on, and those of them

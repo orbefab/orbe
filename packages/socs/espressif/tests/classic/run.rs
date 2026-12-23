@@ -1,7 +1,7 @@
 //! Runs a chip with levels put on its pads, and reads back what a UART's pad sends.
 
 use super::{ROMS, Rom, chip, flash};
-use orbe_espressif::esp32::{Esp32, Halt, PadDrive, TICK_HZ, Tick};
+use orbe_espressif::esp32::{Esp32, Halt, PadDrive, Record, TICK_HZ, Tick, Train};
 
 /// A level put on a pad's net from a tick on.
 pub type Input = (Tick, u8, bool);
@@ -67,6 +67,8 @@ impl Frame {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Seen {
     pub halts: Vec<Halt>,
+    /// The RMT sends told whole.
+    pub trains: Vec<Train>,
     pub sent: [Vec<(Tick, u8)>; 3],
     pub end: Tick,
 }
@@ -94,7 +96,8 @@ impl Seen {
             .collect()
     }
 
-    /// The levels `pad` drove from the first time it was high.
+    /// The levels `pad` drove, or would have but for a send told whole, from the first time it was
+    /// high.
     pub fn edges(&self, pad: u8) -> Vec<(Tick, bool)> {
         let changes = self.halts.iter().filter_map(|halt| match halt {
             Halt::Change(change) if change.pad == pad => match change.drive {
@@ -104,7 +107,11 @@ impl Seen {
             },
             _ => None,
         });
-        changes.skip_while(|&(_, high)| !high).collect()
+        let trains = self.trains.iter().filter(|train| train.pad == pad);
+        let mut edges: Vec<_> = changes.chain(trains.flat_map(levels)).collect();
+        edges.sort_by_key(|&(at, _)| at);
+        edges.dedup_by_key(|&mut (_, high)| high);
+        edges.into_iter().skip_while(|&(_, high)| !high).collect()
     }
 
     /// What ended the run, if the chip did something the model does not.
@@ -114,6 +121,25 @@ impl Seen {
             _ => None,
         }
     }
+}
+
+/// Each level of `train` with the tick it began at, and the level the pad rests at after it.
+fn levels(train: &Train) -> Vec<(Tick, bool)> {
+    let tick = |ps: u64| {
+        let ticks = u128::from(ps) * u128::from(TICK_HZ);
+        Tick(((ticks + 500_000_000_000) / 1_000_000_000_000) as u64)
+    };
+    // From the train's own end, whose picosecond is as near to its tick as each level's is.
+    let whole: u64 = train.pulses.iter().map(|&(_, lasts)| lasts).sum();
+    let mut left = whole;
+    let mut edges = Vec::new();
+    for &(level, lasts) in &train.pulses {
+        edges.push((Tick(train.end.0 - tick(left).0), level));
+        left -= lasts;
+    }
+    assert_eq!(edges[0].0, train.start);
+    edges.push((train.end, train.idle));
+    edges
 }
 
 /// The voltage on each analog pad: nothing, too little to read and too much on three of them, a
@@ -157,7 +183,11 @@ pub fn run_split(
                 }
                 Halt::Sample(at, pad) => chip.sample(pad, volts(at, pad)),
                 Halt::Change(_) => {}
-                Halt::Transfer(_) | Halt::Sent(_) | Halt::Load(_) => {
+                Halt::Record(_) => match chip.take_record() {
+                    Record::Pulses(train) => seen.trains.push(train),
+                    _ => unreachable!("nothing asks for another"),
+                },
+                Halt::Sent(_) | Halt::Load(_) => {
                     unreachable!("nothing asks for it")
                 }
             }
@@ -208,8 +238,13 @@ pub fn random_steps(seed: u64) -> impl FnMut() -> u64 {
 
 /// Runs the sketch `name` twice whole and three times in random steps, which all agree.
 pub fn split(name: &str, nets: &[u8], inputs: &[Input], ms: u64) {
+    split_from(&chip(&ROMS[1], flash(name), nets), name, inputs, ms);
+}
+
+/// Runs `start`, which has the sketch `name`, twice whole and three times in random steps, which
+/// all agree, and gives what they show.
+pub fn split_from(start: &Esp32, name: &str, inputs: &[Input], ms: u64) -> Seen {
     let end = Tick(ms * MS);
-    let start = chip(&ROMS[1], flash(name), nets);
     let whole = run(&mut start.clone(), inputs, end);
     assert_eq!(whole.fault(), None);
     assert!(
@@ -221,4 +256,5 @@ pub fn split(name: &str, nets: &[u8], inputs: &[Input], ms: u64) {
         assert_eq!(split.halts, whole.halts, "{name}, seed {seed}");
         assert!(split == whole, "{name}, seed {seed}");
     }
+    whole
 }

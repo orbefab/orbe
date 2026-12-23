@@ -2,6 +2,10 @@
 //! watch around [`Esp32`], each byte a UART sends is a frame of `UART0`, `UART1` or `UART2`, and
 //! the chip's 480 MHz tick converts between picoseconds and its timeline.
 //!
+//! Where the host says that a pad's net goes to parts that take what a peripheral sends whole, an
+//! SPI transfer, an RMT send and each event of an I2C bus are records, and its pads rest. A record
+//! and a change of a pad never land together. Whichever comes second lands 1 ps later.
+//!
 //! Its samples are its wired ADC pads, each against `GND`, in output order. A conversion's start is
 //! a stop that asks for them, and the chip takes its pad's voltage there.
 //!
@@ -15,10 +19,10 @@
 
 use std::collections::VecDeque;
 
-use orbe_mcu::{self as mcu, Frame, Mcu, Note, Phase};
-use orbe_model::{Drive, Readings, Stop, Time};
+use orbe_mcu::{self as mcu, Frame, I2cEdge, I2cSent, Mcu, Note, Phase, Sent, SentKind, SpiPins};
+use orbe_model::{Cs, Drive, Lanes, Miso, Pulses, Readings, Spi, Stop, Time};
 
-use super::{Esp32, Fault, Halt, Load, Refused, Why};
+use super::{Esp32, Fault, Halt, Load, Record, Refused, TICK_HZ, Why, pins};
 use crate::host::{crashed, flash_refused, fold_crashes, pad_drive, pc, tick, time, unsupported};
 use crate::s3::{PadDrive, Pc, Tick};
 
@@ -289,8 +293,21 @@ impl Bridge {
         };
         let tick = halt.map(Halt::at);
         let mut halt = halt;
+        let mut first = true;
         while let Some(told) = halt {
             match told {
+                Halt::Record(_) if first => {
+                    self.load = self.drawn().index();
+                    return Some(Stop {
+                        at,
+                        sample,
+                        record: true,
+                    });
+                }
+                Halt::Record(_) => {
+                    self.next = Some((self.no_earlier(at), Next::Halt(told)));
+                    break;
+                }
                 Halt::Change(change) => {
                     self.note_drives();
                     if let Some(output) = self.outputs[usize::from(change.pad)] {
@@ -302,12 +319,12 @@ impl Bridge {
                     sample = true;
                     break;
                 }
-                Halt::Transfer(_) => unreachable!("no transfer is asked for whole"),
                 Halt::Fault(_, fault) => {
                     self.fault = Some((at, fault));
                     break;
                 }
             }
+            first = false;
             halt = self.chip.run_until(tick.expect("a halt's tick"));
         }
         self.load = self.drawn().index();
@@ -316,6 +333,104 @@ impl Bridge {
             sample,
             record: false,
         })
+    }
+
+    /// Has what a peripheral sends to parts that take it whole told as records, by the outputs
+    /// whose nets those parts are on, as [`Esp32::tell_transfers`] and [`Esp32::tell_pulses`] say.
+    pub fn tell(&mut self, clocks: &[usize], frames: &[usize], pulses: &[usize]) {
+        let pads = |outputs: &[usize]| -> Vec<u8> {
+            outputs.iter().map(|&output| self.gpios[output]).collect()
+        };
+        let (clocks, frames, pulses) = (pads(clocks), pads(frames), pads(pulses));
+        self.chip.tell_transfers(&clocks, &frames);
+        self.chip.tell_pulses(&pulses);
+    }
+
+    /// Arms the I2C buses on `buses`, each the outputs of a pair of `SCL` and `SDA` pads, to run
+    /// as records, as [`Esp32::hold_i2c`] says.
+    pub fn hold_i2c(&mut self, buses: &[(usize, usize)], hold: mcu::I2cHold) {
+        let pads = |&(scl, sda): &(usize, usize)| (self.gpios[scl], self.gpios[sda]);
+        self.chip.hold_i2c(buses.iter().map(pads).collect(), hold);
+    }
+
+    /// The `SCL` and `SDA` outputs of each bus [`Bridge::hold_i2c`] armed.
+    pub fn i2c_armed(&self) -> Vec<(usize, usize)> {
+        let pads = self.chip.i2c_armed().iter();
+        pads.filter_map(|&pads| self.outputs_of(pads)).collect()
+    }
+
+    /// The `SCL` and `SDA` outputs of each armed bus a controller drives now, so it runs as
+    /// records. The other armed pairs are plain pads now and move as ever.
+    pub fn i2c_driven(&self) -> Vec<(usize, usize)> {
+        let pads = self.chip.i2c_driven();
+        pads.filter_map(|pads| self.outputs_of(pads)).collect()
+    }
+
+    fn output(&self, pad: u8) -> Option<usize> {
+        self.outputs[usize::from(pad)].map(usize::from)
+    }
+
+    fn outputs_of(&self, (scl, sda): (u8, u8)) -> Option<(usize, usize)> {
+        Some((self.output(scl)?, self.output(sda)?))
+    }
+
+    /// `record`, told at `at`.
+    fn sent(&self, record: Record, at: Time) -> Sent {
+        let wired = |pad| self.output(pad).expect("a pad with a net is an output");
+        let (first, peripheral, pin, kind) = match record {
+            Record::Spi(transfer) => {
+                let output = |pad: Option<u8>| pad.and_then(|pad| self.output(pad));
+                let name = ["SPI2", "SPI3"][transfer.spi];
+                let kind = SentKind::Spi {
+                    spi: Spi {
+                        phases: Vec::new(),
+                        lanes: Lanes::One,
+                        data: transfer.bytes.into(),
+                        clock_hz: (TICK_HZ / transfer.period) as u32,
+                        cs: Cs::Released,
+                        miso: Miso::None,
+                    },
+                    // The levels of a CS are on its net, whose edges the run solves.
+                    pins: SpiPins {
+                        cs: None,
+                        sclk: output(transfer.pads.sck),
+                        data: [output(transfer.pads.mosi), None, None, None],
+                    },
+                    bang: None,
+                };
+                (transfer.first, name, name, kind)
+            }
+            Record::I2c(events) => {
+                let (scl, sda) = (wired(events.pads.0), wired(events.pads.1));
+                let edges = events.edges.iter().map(|edge| I2cEdge {
+                    at: Time::from_ps(self.time(edge.at).as_ps() + edge.after_ps),
+                    scl: edge.scl,
+                    high: edge.high,
+                });
+                let edges = edges.collect();
+                let ops = events.ops;
+                let i2c = I2cSent { ops, edges };
+                let name = ["I2C0", "I2C1"][events.i2c];
+                let pin = pins::name(events.pads.0);
+                (events.end, name, pin, SentKind::I2c { i2c, scl, sda })
+            }
+            Record::Pulses(train) => {
+                let pulses = Pulses {
+                    idle: train.idle,
+                    pulses: train.pulses.into(),
+                };
+                let output = wired(train.pad);
+                let kind = SentKind::Pulses { pulses, output };
+                (train.start, "RMT", pins::name(train.pad), kind)
+            }
+        };
+        Sent {
+            start: self.time(first).min(at),
+            end: at,
+            peripheral,
+            pin,
+            kind,
+        }
     }
 
     /// Turns the chip off at `at`. Its pads let go 1 ps later.
@@ -360,13 +475,14 @@ impl Halt {
         match self {
             Halt::Change(change) => change.at,
             Halt::Sample(at, _) | Halt::Fault(at, _) => at,
-            Halt::Transfer(at) | Halt::Sent(at) | Halt::Load(at) => at,
+            Halt::Record(at) | Halt::Sent(at) | Halt::Load(at) => at,
         }
     }
 }
 
 impl Mcu for Bridge {
     const USARTS: &'static [&'static str] = &["UART0", "UART1", "UART2"];
+    const SENDS: bool = true;
 
     /// Leaves out what no later output reads, as `Esp32::take_bookkeeping` says.
     fn same_run(&self, other: &Self) -> bool {
@@ -397,6 +513,31 @@ impl Mcu for Bridge {
     #[inline]
     fn load(&self) -> u8 {
         self.load
+    }
+
+    fn take_sent(&mut self, mut sent: impl FnMut(Sent)) {
+        let record = self.chip.take_record();
+        let at = self.served.expect("a stop with a record");
+        sent(self.sent(record, at));
+    }
+
+    fn answered(&mut self, _at: Time, answer: &[u8]) {
+        self.chip.answered(answer[0]);
+    }
+
+    /// Each record ends 1 ps past `at`, so a part that ends the run at `at` has what came by then.
+    fn in_flight(&self, ahead: &Self, at: Time) -> Vec<Sent> {
+        let on = |bridge: &Self| matches!(bridge.power, Power::Init | Power::On { .. });
+        if !on(self) || !on(ahead) || self.fault.is_some() {
+            return Vec::new();
+        }
+        let mut chip = self.clone();
+        chip.run_until(at);
+        let through = chip.to_tick(at);
+        let records: Vec<Record> = chip.chip.cut(through).collect();
+        let end = Time::from_ps(at.as_ps() + 1);
+        let sent = records.into_iter().map(|record| chip.sent(record, end));
+        sent.collect()
     }
 
     /// Once FreeRTOS runs its tick, which starts just before `setup()` or `app_main`.

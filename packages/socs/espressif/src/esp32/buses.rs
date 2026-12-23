@@ -5,6 +5,7 @@
 //! few cycles past it by then.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use super::blocks::Refused;
 use super::i2c::{self, I2c};
@@ -12,8 +13,10 @@ use super::matrix;
 use super::memory::Memory;
 use super::outputs::NEVER;
 use super::pins::Pins;
-use super::spi::{self, Around, Spi, SpiPads, Transfer};
+use super::records::Record;
+use super::spi::{self, Around, Spi, SpiPads};
 use crate::s3::Tick;
+use crate::s3::i2c::Armed;
 
 /// Each part's bit in `DPORT_PERIP_CLK_EN_REG`, with its base.
 pub(crate) const CLOCKS: [(u32, u32); 4] = [
@@ -73,6 +76,12 @@ fn lines(pins: &Pins, index: usize) -> Option<SpiPads> {
     })
 }
 
+/// Puts `record` in `told`, by its end.
+pub(crate) fn keep(told: &mut VecDeque<Record>, record: Record) {
+    let after = told.partition_point(|kept| kept.end() <= record.end());
+    told.insert(after, record);
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Buses {
     i2c: [I2c; 2],
@@ -82,8 +91,10 @@ pub(crate) struct Buses {
     /// The pads whose net clocks a part that takes SPI as whole bytes, and those that hold such a
     /// part's CS or reset.
     pub(crate) whole: [u64; 2],
-    /// The bytes sent whole that the run has yet to tell of.
-    pub(crate) told: VecDeque<Transfer>,
+    /// The buses whose targets take their events whole.
+    pub(crate) armed: Option<Arc<Armed>>,
+    /// What was sent whole that the run has yet to tell of, by its end.
+    pub(crate) told: VecDeque<Record>,
     /// The tick of the next step.
     pub(crate) next: Tick,
     /// The interrupt lines, each at the bit of its source. The cores read them far more often than
@@ -101,6 +112,7 @@ impl Buses {
             spi: [0, 1].map(|index| Spi::new(index, clock)),
             listening: 0,
             whole: [0; 2],
+            armed: None,
             told: VecDeque::new(),
             next: NEVER,
             lines: 0,
@@ -133,9 +145,19 @@ impl Buses {
     }
 
     /// Looks again at which inputs a pad gives a level to, and takes every level. `nets` has the
-    /// pads with a net, and `heard` those whose every change a part of the chip sees.
-    pub(crate) fn watch(&mut self, pins: &mut Pins, nets: u64, heard: u64, now: Tick) {
+    /// pads with a net, `heard` those whose every change a part of the chip sees, and `others`
+    /// those of them that a part other than these sees.
+    pub(crate) fn watch(&mut self, pins: &mut Pins, nets: u64, heard: u64, others: u64, now: Tick) {
         self.at = self.at.max(now);
+        for (i2c, [scl, sda]) in self.i2c.iter_mut().zip(i2c::SIGNALS) {
+            let armed = self.armed.as_ref();
+            let pads = pins.open_drain(scl).zip(pins.open_drain(sda));
+            let pads = pads.filter(|pads| {
+                let armed = armed.is_some_and(|armed| armed.pads.contains(pads));
+                armed && others & (1 << pads.0 | 1 << pads.1) == 0
+            });
+            i2c.tell(pads, armed.map(|armed| armed.hold));
+        }
         for (index, spi) in self.spi.iter_mut().enumerate() {
             let signals = spi::OUTPUTS[index];
             let reaches = |pads| signals.iter().any(|&line| pins.route(line) & pads != 0);
@@ -164,18 +186,42 @@ impl Buses {
 
     fn gather(&mut self) {
         for spi in &mut self.spi {
-            self.told.extend(spi.take_told());
+            for transfer in spi.take_told() {
+                keep(&mut self.told, Record::Spi(transfer));
+            }
+        }
+        for wire in self.i2c.iter_mut().filter_map(I2c::wire_mut) {
+            for events in wire.take_made() {
+                keep(&mut self.told, Record::I2c(events));
+            }
         }
     }
 
-    /// The pads whose level at `now` only the transfer under way knows, and those of them that are
+    /// The pads of each bus a controller tells by its events now.
+    pub(crate) fn driven(&self) -> impl Iterator<Item = (u8, u8)> + '_ {
+        let wires = self.i2c.iter().filter_map(I2c::wire);
+        wires.map(|wire| wire.pads)
+    }
+
+    /// The targets answer the last record of I2C controller `index` with `byte`.
+    pub(crate) fn answered(&mut self, index: usize, byte: u8) {
+        if let Some(wire) = self.i2c[index].wire_mut() {
+            wire.answered(byte);
+        }
+        self.plan();
+    }
+
+    /// The pads whose level at `now` only a transfer told whole knows, and those of them that are
     /// high.
     pub(crate) fn hidden(&self, pins: &Pins, now: Tick) -> [u64; 2] {
         let spi = self.spi.iter().zip(spi::OUTPUTS);
         let lines =
             spi.filter_map(|(spi, signals)| Some(signals.into_iter().zip(spi.hidden(now)?)));
-        lines
-            .flatten()
+        let i2c = self.i2c.iter().zip(i2c::SIGNALS);
+        let wires = i2c.filter_map(|(i2c, signals)| Some((i2c.wire()?, signals)));
+        let wires = wires.map(|(wire, signals)| signals.into_iter().zip(wire.lines()));
+        (lines.flatten())
+            .chain(wires.flatten())
             .fold([0; 2], |[hidden, high], (signal, level)| {
                 let [pads, up] = pins.shown(signal, level);
                 [hidden | pads, high | up]
@@ -199,6 +245,7 @@ impl Buses {
                 spi.note(self.at, pins.input_signal(spi::MISO[index]));
             }
         }
+        self.gather();
         self.plan();
     }
 
@@ -234,14 +281,17 @@ impl Buses {
         self.plan();
     }
 
-    /// The next tick at which a pad of `nets` may change.
+    /// The next tick at which a pad of `nets` may change, or an I2C bus have an event to tell.
     pub(crate) fn next_change(&self, pins: &Pins, nets: u64) -> Tick {
         let reaches = |signals: &[u8]| signals.iter().any(|&line| pins.route(line) & nets != 0);
         let i2c = self.i2c.iter().zip(i2c::SIGNALS);
         let i2c = i2c.filter(|(_, signals)| reaches(signals));
         let spi = self.spi.iter().zip(spi::OUTPUTS);
         let spi = spi.filter(|(_, signals)| reaches(signals));
-        let next = i2c.map(|(i2c, _)| i2c.next());
+        let next = i2c.map(|(i2c, _)| match i2c.wire() {
+            Some(_) => i2c.tells(),
+            None => i2c.next(),
+        });
         let next = next.chain(spi.map(|(spi, _)| spi.next()));
         next.min().unwrap_or(NEVER)
     }
@@ -286,7 +336,7 @@ impl Buses {
     /// Resets the part at `base` at `now`.
     pub(crate) fn reset(&mut self, now: Tick, base: u32) {
         match Part::at(base) {
-            Part::I2c(index) => self.i2c[index].reset(),
+            Part::I2c(index) => self.i2c[index].reset(now),
             Part::Spi(index) => {
                 self.spi[index].tell(now, true);
                 self.spi[index].reset();
