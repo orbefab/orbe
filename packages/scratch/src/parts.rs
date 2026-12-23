@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 use std::{env, fs, io};
 
 /// What the name of every run's copy starts with, in the system temp folder.
@@ -29,12 +29,12 @@ pub fn parts() -> &'static Path {
         {
             return shared.clone();
         }
-        remove_stale();
         let made = tempfile::Builder::new()
             .prefix(COPIES)
             .tempdir()
             .expect("a temp folder");
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../parts");
+        remove_stale(made.path());
         copy_read_only(&repo, made.path());
         let made = made.keep();
         // Without nextest there is no run to share the copy with.
@@ -104,17 +104,18 @@ fn each_file(from: &Path, to: &Path, put: &dyn Fn(&Path, &Path) -> io::Result<()
     }
 }
 
-fn remove_stale() {
+/// Removes each copy made long before `made`, a folder just made.
+fn remove_stale(made: &Path) {
+    let Ok(now) = fs::metadata(made).and_then(|meta| meta.modified()) else {
+        return;
+    };
     let Ok(entries) = fs::read_dir(env::temp_dir()) else {
         return;
     };
     for entry in entries.flatten() {
         let ours = (entry.file_name().to_str()).is_some_and(|name| name.starts_with(COPIES));
-        let stale = (entry.metadata().and_then(|meta| meta.modified())).is_ok_and(|at| {
-            SystemTime::now()
-                .duration_since(at)
-                .is_ok_and(|age| age > STALE)
-        });
+        let stale = (entry.metadata().and_then(|meta| meta.modified()))
+            .is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age > STALE));
         if ours && stale {
             let _ = fs::remove_dir_all(entry.path());
         }
