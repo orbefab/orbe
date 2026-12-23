@@ -23,6 +23,7 @@ const HC595_PULLUP: &str = include_str!("../../../tests/firmware/hc595_pullup.he
 const HC595_IDLE_HIGH: &str = include_str!("../../../tests/firmware/hc595_idle_high.hex");
 const HC595_NO_SER: &str = include_str!("../../../tests/firmware/hc595_no_ser.hex");
 const HC595_LATE_SER: &str = include_str!("../../../tests/firmware/hc595_late_ser.hex");
+const RESTART: &str = include_str!("../../../tests/firmware/hc595_restart.hex");
 const LATE_DIN: &str = include_str!("../../../tests/firmware/max7219_late_din.hex");
 const HC595_READBACK: &str = include_str!("../../../tests/firmware/hc595_readback.hex");
 
@@ -456,6 +457,109 @@ fn bits_nothing_drove_count_only_while_the_register_holds_them() {
             (latches[1]..latches[2]).contains(&at),
             "{at} ps against latches at {latches:?}"
         );
+    }
+}
+
+const MS: u64 = 1_000_000_000;
+
+/// The `net.undriven` warnings of [`RESTART`] with `RESET` low from `press` to `release`, on a
+/// chip with Optiboot or none. `again` has the sketch leave the data pin an input after the reset.
+/// `lost` has it do so before the reset, for a byte it sends with its SPI hardware and never
+/// latches, into a MAX7219 in place of the 74HC595.
+fn undriven_over_a_reset(
+    optiboot: bool,
+    [again, lost]: [bool; 2],
+    [press, release]: [u64; 2],
+    parts: &[String],
+) -> Vec<Diagnostic> {
+    let mut mcu = from_power_on(&rated_atmega_on("vcc", RESTART));
+    if optiboot {
+        mcu["bootloader"] = "optiboot".into();
+        mcu["fuses"]["high"] = 0xDE.into();
+    }
+    let rail = |high: bool| if high { "vcc" } else { "gnd" };
+    let register = match lost {
+        true => max7219_on("m0", "vcc", "pb5", "pb3", "out").to_vec(),
+        false => vec![hc595_part("sr", "vcc", "pb5", "qhp", "")],
+    };
+    let mut all = vec![
+        resistor("rsrclr", "pd2", "vcc", 10e3),
+        resistor("roe", "pd3", "gnd", 10e3),
+        resistor("ragain", "pb1", rail(again), 10e3),
+        resistor("rlost", "pb4", rail(lost), 10e3),
+        serde_json::json!({
+            "name": "reset", "kind": "switch", "pins": { "a": "pc6", "b": "gnd" },
+            "on_resistance": { "value": 0.1, "unit": "ohm" },
+            "off_resistance": { "value": 1e9, "unit": "ohm" },
+            "initial": "open", "bounce": null,
+            "events": [
+                { "t_ps": press, "state": "closed" },
+                { "t_ps": release, "state": "open" },
+            ],
+        })
+        .to_string(),
+    ];
+    all.extend(register);
+    all.extend_from_slice(parts);
+    // Optiboot's wait takes 1.4 s, and its 1 s watchdog ends it.
+    let stop = release + if optiboot { 1_500 * MS } else { 5 * MS };
+    let mut nets = vec!["out", "m0_iset"];
+    if !lost {
+        nets = vec!["qhp"];
+        nets.extend(OUTPUTS);
+    }
+    let mut netlist = stepped_board(stop, MS, &nets, &all, mcu.to_string());
+    wire(&mut netlist, &[], &[]);
+    let run = finish(&netlist, stop, &[]);
+    // Each run that latches does so twice.
+    let latches = rises_of(&run.trace, "PB0");
+    let before = latches.iter().filter(|&&at| at < release).count();
+    let want = if lost { (0, 2) } else { (2, 2) };
+    assert_eq!((before, latches.len() - before), want, "{latches:?}");
+    let blinks = rises_of(&run.trace, "PB5");
+    let blinked = blinks.iter().any(|&at| at > release + 50 * MS);
+    assert_eq!(blinked, optiboot, "{blinks:?}");
+    undriven(run.diagnostics)
+}
+
+/// Optiboot blinks `PB5` after a reset from `RESET`, which clocks a `SER` nothing drives yet, and
+/// the sketch then latches once before it shifts, as LedControl does. Nothing is wrong with the
+/// circuit, and it reads as it does at power-on. A sketch that then leaves `SER` to nothing warns.
+#[test]
+fn a_bootloaders_blinks_after_a_reset_are_not_the_sketchs_and_its_own_bits_are() {
+    for optiboot in [true, false] {
+        for parts in [vec![], vec![capacitor("cclk", "pb5", 1e-18)]] {
+            let over =
+                |firmware| undriven_over_a_reset(optiboot, firmware, [5 * MS, 8 * MS], &parts);
+            assert_eq!(over([false, false]), [], "optiboot {optiboot}, {parts:?}");
+            let found = over([true, false]);
+            let [Diagnostic::NetUndriven(warning)] = &found[..] else {
+                panic!("optiboot {optiboot}, {parts:?}: {found:?}");
+            };
+            assert_eq!(warning.rule, UndrivenRule::ClockedInput);
+            assert_eq!(warning.pin.to_string(), "#sr.pin.SER");
+            // Its own bits, past the blinks.
+            let wait = if optiboot { 1_000 * MS } else { 0 };
+            assert!(warning.at.as_ps() > 8 * MS + wait, "{warning:?}");
+        }
+    }
+}
+
+/// A byte the sketch sent from a data pin nothing drove stays in the register through a reset,
+/// and the first latch after it acts on it, whether it came on the edges or as a record the
+/// reset cut.
+#[test]
+fn bits_a_sketch_sent_before_a_reset_still_count_after_it() {
+    for parts in [vec![], vec![capacitor("cclk", "pb5", 1e-18)]] {
+        // Inside the 1 ms a record waits for more bits.
+        let press = 500 * US;
+        let records = parts.is_empty();
+        let found = undriven_over_a_reset(false, [false, true], [press, 3 * MS], &parts);
+        let [Diagnostic::NetUndriven(warning)] = &found[..] else {
+            panic!("{parts:?}: {found:?}");
+        };
+        let at = warning.at.as_ps();
+        assert!(at < press + US && (at >= press) == records, "{warning:?}");
     }
 }
 
