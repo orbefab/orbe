@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { head } from "../head";
-import { NotFoundPage } from "../pages/home";
+import { NotFoundPage } from "../pages/not-found";
 import { BASE } from "../paths";
 
 // The page Workers static assets serve, as 404.html, for a path that holds no file. The

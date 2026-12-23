@@ -1,7 +1,7 @@
 import { Footer } from "@orbe/brand/footer";
 import { Header } from "@orbe/brand/header";
+import { FOOTER, GITHUB, MENU } from "@orbe/brand/links";
 import type { ReactNode } from "react";
-import { FOOTER, GITHUB, MENU } from "../lib/orbe";
 
 /** The menu lies over the top of `children`, which leave it room. */
 export function Page({ children }: { children: ReactNode }) {

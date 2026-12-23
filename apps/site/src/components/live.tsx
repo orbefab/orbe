@@ -167,6 +167,6 @@ export function PartView({ url }: { url: string }) {
       current = false;
     };
   }, [url]);
-  if (failed) return <p className="p-6 font-mono text-destructive text-sm">The 3D model could not load.</p>;
+  if (failed) return <p className="absolute inset-x-0 bottom-0 bg-screen px-6 pt-2 pb-4 text-center text-[15px]">The 3D model could not load.</p>;
   return source === null ? null : <Viewer onCreated={expose} pageScroll source={source} />;
 }

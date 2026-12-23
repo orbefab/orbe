@@ -10,6 +10,7 @@
     "./theme": "./src/theme.tsx",
     "./header": "./src/header.tsx",
     "./footer": "./src/footer.tsx",
+    "./links": "./src/links.ts",
     "./message": "./src/message.ts",
     "./message-card": "./src/message-card.tsx",
     "./agents": "./src/agents.tsx",

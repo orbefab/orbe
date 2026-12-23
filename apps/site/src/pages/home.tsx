@@ -4,7 +4,7 @@ import { HomePlayer } from "../components/home-player";
 import { WHAT_IT_CHECKS } from "../llms";
 import { at } from "../paths";
 import { STARTER } from "../starter";
-import { CliComing, Install } from "./layout";
+import { CliComing, Install, LINK } from "./layout";
 
 export interface Home {
   /** How many Blocks and how many parts the catalog offers. */
@@ -19,8 +19,6 @@ export interface Home {
 
 /** What a person pastes into their agent. README.md gives the same. */
 const TELL_AGENT = "Use orbe to design and test this. Run `orbe skills get core` first.";
-
-const LINK = "text-foreground underline decoration-input underline-offset-[3px] hover:text-brand hover:decoration-brand";
 
 const STEP = "grid grid-cols-1 gap-2 border-border border-t py-7 sm:grid-cols-[4rem_minmax(0,1fr)] sm:gap-x-4";
 
@@ -39,7 +37,7 @@ function Step({ n, title, children }: { n: string; title: string; children: Reac
 function SceneFile({ text }: { text: string }) {
   const lines = text.replace(/\n$/, "").split("\n");
   return (
-    <div className="min-w-0 overflow-hidden border border-border bg-muted font-mono text-sm" data-testid="scene-file">
+    <div className="min-w-0 overflow-hidden border border-border bg-card font-mono text-sm" data-testid="scene-file">
       <div className="flex justify-between gap-4 border-border border-b px-4 py-2 text-muted-foreground text-xs">
         <span>scene.jsonc</span>
         <span>{STARTER}</span>
@@ -72,8 +70,8 @@ export function HomePage({ home }: { home: Home }) {
     <>
       <div className="grid grid-cols-1 items-center gap-8 lg:grid-cols-[minmax(0,1fr)_30rem] lg:gap-10">
         <div className="min-w-0">
-          <p className="font-mono text-[0.6875rem] text-brand uppercase tracking-[0.16em]">Get orbe</p>
-          <h1 className="mt-3 max-w-[20ch] font-medium text-[clamp(2rem,4vw,3rem)] leading-[1.1] tracking-tight">
+          <p className="text-[15px] text-muted-foreground">Get orbe</p>
+          <h1 className="mt-3 max-w-[20ch] font-[650] text-[33px] leading-[1.05] tracking-[-0.035em] lg:text-[44px]">
             A hardware simulator for the AI agent you already use.
           </h1>
           <p className="mt-4 max-w-[42rem] text-[1.125rem] text-muted-foreground leading-relaxed">
@@ -121,10 +119,10 @@ export function HomePage({ home }: { home: Home }) {
       <ol className="mt-14 list-none border-border border-b">
         <Step n="01" title="Install orbe">
           {__ORBE_SITE_INSTALL__ ? (
-            <Install
-              lines={["curl -fsSL https://orbefab.com/orbe/install.sh | sh"]}
-              note="For Linux x86_64, Linux arm64 and macOS arm64."
-            />
+            <>
+              <Install line="curl -fsSL https://orbefab.com/orbe/install.sh | sh" />
+              <p className="text-muted-foreground">For Linux x86_64, Linux arm64 and macOS arm64.</p>
+            </>
           ) : (
             <CliComing />
           )}
@@ -135,7 +133,7 @@ export function HomePage({ home }: { home: Home }) {
               <p className="text-muted-foreground">
                 Tell your agent what you want to build, then paste this. The command prints how to use the orbe you installed.
               </p>
-              <Install lines={[TELL_AGENT]} wrap />
+              <Install line={TELL_AGENT} />
             </>
           ) : (
             <CliComing />
@@ -148,7 +146,7 @@ export function HomePage({ home }: { home: Home }) {
                 A Block is a small circuit that works: a scene file, its firmware and its tests. In an empty folder, <code className="font-mono">orbe add</code>{" "}
                 copies one in.
               </p>
-              <Install lines={[`orbe add ${STARTER}`]} />
+              <Install line={`orbe add ${STARTER}`} />
               <details>
                 <summary className="cursor-pointer text-muted-foreground text-sm hover:text-foreground">See the scene file, which describes the circuit</summary>
                 <div className="mt-3">
@@ -163,8 +161,8 @@ export function HomePage({ home }: { home: Home }) {
         <Step n="04" title="Check it and test it">
           {__ORBE_SITE_INSTALL__ ? (
             <>
-              <Install lines={["orbe check scene.jsonc"]} />
-              <Install lines={["orbe test"]} />
+              <Install line="orbe check scene.jsonc" />
+              <Install line="orbe test" />
               <p className="text-muted-foreground">Runs the firmware and the Block&apos;s tests.</p>
             </>
           ) : (
@@ -174,9 +172,9 @@ export function HomePage({ home }: { home: Home }) {
         <Step n="05" title="Watch it">
           {__ORBE_SITE_INSTALL__ ? (
             <>
-              <Install lines={["orbe open --headed"]} />
-              <Install lines={["orbe play"]} />
-              <Install lines={["orbe close"]} />
+              <Install line="orbe open --headed" />
+              <Install line="orbe play" />
+              <Install line="orbe close" />
               <p className="text-muted-foreground">Opens the circuit in 3D, runs time, then closes the session.</p>
             </>
           ) : (
@@ -190,13 +188,13 @@ export function HomePage({ home }: { home: Home }) {
       <Checks />
 
       <div className="mt-14 grid gap-4 sm:grid-cols-2">
-        <a className="block border border-border p-5 transition-colors hover:border-brand" href={at.blocks}>
+        <a className="block border border-border p-5 transition-colors hover:border-foreground" href={at.blocks}>
           <span className="font-medium">Blocks →</span>
           <span className="mt-2 block text-muted-foreground text-sm">
             {home.blocks} small circuits that work. Each one plays live in 3D in your browser.
           </span>
         </a>
-        <a className="block border border-border p-5 transition-colors hover:border-brand" href={at.parts}>
+        <a className="block border border-border p-5 transition-colors hover:border-foreground" href={at.parts}>
           <span className="font-medium">Parts →</span>
           <span className="mt-2 block text-muted-foreground text-sm">{home.parts} parts in the catalog, from boards to resistors.</span>
         </a>
@@ -325,40 +323,5 @@ function Privacy() {
         either, except 0 or an empty value, which leaves the count on. When it is off, orbe sends its requests without these headers and writes no file. A registry set with <code className={CODE}>ORBE_REGISTRY</code> never gets these headers.
       </p>
     </section>
-  );
-}
-
-export function NotFoundPage() {
-  return (
-    <>
-      <div className="flex items-center gap-4">
-        <p className="font-mono text-[0.625rem] text-brand uppercase tracking-[0.22em]">404 NOT FOUND</p>
-        <span className="h-px max-w-24 flex-1 bg-border" />
-      </div>
-      <h1 className="mt-6 font-display font-normal text-[clamp(2.75rem,8vw,5.5rem)] leading-[0.98] tracking-[-0.04em]">Page not found.</h1>
-      <p className="mt-5 max-w-xl text-lg text-muted-foreground">
-        Try{" "}
-        <a className={LINK} href={at.home}>
-          Get orbe
-        </a>
-        ,{" "}
-        <a className={LINK} href={at.blocks}>
-          the Blocks
-        </a>{" "}
-        or{" "}
-        <a className={LINK} href={at.parts}>
-          the parts
-        </a>
-        .
-      </p>
-      <div className="mt-10">
-        <a
-          className="inline-flex h-12 items-center justify-center border border-brand bg-brand px-6 font-mono font-bold text-[0.8125rem] text-brand-foreground uppercase tracking-[0.06em] transition-transform [transition-timing-function:steps(3,end)] hover:translate-y-px active:translate-y-0.5"
-          href="/"
-        >
-          Back home
-        </a>
-      </div>
-    </>
   );
 }

@@ -1,5 +1,7 @@
+import { cn } from "@orbe/brand/classes";
 import { useEffect, useState } from "react";
 import type { Listed } from "../data";
+import { CARD_LINK } from "../pages/layout";
 import { search } from "../search";
 import { groupParts } from "../sections";
 
@@ -8,7 +10,7 @@ function PartGrid({ parts }: { parts: readonly Listed[] }) {
     <ul className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {parts.map((part) => (
         <li data-part={part.name} key={part.name}>
-          <a className="flex h-full min-w-0 flex-col border border-border transition-colors hover:border-brand" href={part.href}>
+          <a className={cn(CARD_LINK, "flex h-full min-w-0 flex-col")} href={part.href}>
             {part.picture === null ? null : (
               <img
                 alt=""
@@ -23,7 +25,7 @@ function PartGrid({ parts }: { parts: readonly Listed[] }) {
             )}
             <span className="flex min-w-0 flex-1 flex-col gap-1 p-4 max-sm:flex-row max-sm:items-center max-sm:justify-between max-sm:gap-3">
               <span className="min-w-0 font-medium">{part.title}</span>
-              {part.use === "" ? null : <span className="font-mono text-foreground text-xs sm:mt-auto">{part.use}</span>}
+              {part.use === "" ? null : <span className="text-[15px] text-muted-foreground sm:mt-auto">{part.use}</span>}
             </span>
           </a>
         </li>
@@ -50,9 +52,9 @@ export function PartSearch({ parts }: { parts: readonly Listed[] }) {
   return (
     <div>
       <label className="block">
-        <span className="font-mono text-muted-foreground text-xs uppercase tracking-[0.16em]">Search</span>
+        <span className="font-semibold">Search</span>
         <input
-          className="mt-2 w-full border border-input bg-transparent px-3 py-2 font-mono text-sm outline-none focus:border-brand"
+          className="mt-2 w-full rounded-full bg-card px-6 py-3.5 shadow-[inset_0_0_0_1px_var(--border)] outline-none focus:shadow-[inset_0_0_0_2px_var(--brand)]"
           name="q"
           onChange={(event) => change(event.target.value)}
           placeholder="led, 0603, kingbright, board"
@@ -60,7 +62,7 @@ export function PartSearch({ parts }: { parts: readonly Listed[] }) {
           value={query}
         />
       </label>
-      <p className="mt-3 font-mono text-muted-foreground text-xs" data-testid="count">
+      <p className="mt-3 text-[15px] text-muted-foreground" data-testid="count">
         {shown.length === parts.length ? `${parts.length} parts` : `${shown.length} of ${parts.length} parts`}
       </p>
       {searching ? (
@@ -70,8 +72,8 @@ export function PartSearch({ parts }: { parts: readonly Listed[] }) {
           {groups.map((group) => (
             <section className="mt-10 first:mt-6" data-section={group.section} key={group.section}>
               <div className="flex items-baseline justify-between gap-4 border-border border-b pb-2">
-                <h2 className="font-mono text-muted-foreground text-xs uppercase tracking-[0.16em]">{group.section}</h2>
-                <span className="font-mono text-muted-foreground text-xs">{group.parts.length}</span>
+                <h2 className="font-semibold">{group.section}</h2>
+                <span className="text-[15px] text-muted-foreground">{group.parts.length}</span>
               </div>
               <PartGrid parts={group.parts} />
             </section>

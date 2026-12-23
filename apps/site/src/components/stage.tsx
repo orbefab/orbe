@@ -1,3 +1,4 @@
+import { cn } from "@orbe/brand/classes";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /** True when this browser can create a WebGL 2 context. The current three.js needs WebGL 2, so a
@@ -14,18 +15,34 @@ function hasWebgl(): boolean {
   }
 }
 
-/** The box a 3D view draws in. The server renders it empty, and the browser fills it once the
- * page hydrates, so the page's text never waits for three.js. With no WebGL the box says so
- * and draws nothing, so the controls never appear over a blank stage. */
+/** A drawing of what the stage shows, on orbe's dark ground, with a little light behind it so black
+ * parts and cables show. */
+export function StagePicture({ alt, src }: { alt: string; src: string }) {
+  return (
+    <img
+      alt={alt}
+      className="absolute inset-0 size-full bg-[radial-gradient(closest-side,#34373f,transparent)] object-contain brightness-112"
+      height={360}
+      src={src}
+      width={480}
+    />
+  );
+}
+
+/** The box a 3D view draws in. The page's HTML holds its picture, and the browser puts the view in
+ * its place once the page hydrates, so the page's text never waits for three.js. With no WebGL the
+ * box says so and draws nothing, so the controls never appear over a blank stage. */
 export function Stage({
   label,
   children,
   onWebgl,
+  picture = null,
   fill = false,
 }: {
   label: string;
   children: () => ReactNode;
   onWebgl?: (webgl: boolean) => void;
+  picture?: string | null;
   /** Fill the parent instead of the fixed stage height. The embed route uses this. */
   fill?: boolean;
 }) {
@@ -51,16 +68,29 @@ export function Stage({
   }, [webgl]);
   return (
     <div
-      className={`relative overflow-hidden border border-border bg-[var(--stage,#17191c)] ${fill ? "h-full min-h-0" : "h-[min(62vh,560px)]"}`}
+      className={cn(
+        "scheme-dark relative overflow-hidden bg-screen text-screen-foreground",
+        fill ? "h-full min-h-0" : "h-[min(62vh,560px)] rounded-[20px] shadow-window",
+      )}
     >
+      {picture === null || drawn ? null : <StagePicture alt="" src={picture} />}
       {webgl === false ? (
-        <p className="absolute inset-0 grid place-items-center px-6 text-center text-sm" data-testid="no-webgl">
+        <p
+          className={cn("absolute inset-x-0 px-6 text-center text-[15px]", picture === null ? "top-1/2 -translate-y-1/2" : "bottom-4")}
+          data-testid="no-webgl"
+        >
           Your browser can't show 3D here.
         </p>
       ) : (
         <>
           {drawn ? null : (
-            <p className="absolute inset-0 grid place-items-center font-mono text-muted-foreground text-xs uppercase tracking-[0.16em]">
+            <p
+              className={cn(
+                "absolute inset-x-0 px-6 text-center text-[15px] text-screen-muted",
+                picture === null ? "top-1/2 -translate-y-1/2" : "bottom-4",
+              )}
+              data-js
+            >
               {label}
             </p>
           )}

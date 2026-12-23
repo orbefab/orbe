@@ -1,8 +1,9 @@
 import { cn, COLUMN, FOCUS } from "@orbe/brand/classes";
+import { PARTS } from "@orbe/brand/links";
 import { Picture } from "@orbe/brand/picture";
 import { useRef, useState } from "react";
 import { useOnScreen } from "../hooks/use-on-screen";
-import { ALL_PARTS, BOARDS } from "../lib/orbe";
+import { BOARDS } from "../lib/orbe";
 import { PauseButton } from "./controls";
 import { Title } from "./section";
 
@@ -18,7 +19,7 @@ export function Boards() {
                 "relative block h-[222px] overflow-hidden rounded-3xl bg-card px-3.5 shadow-[inset_0_0_0_1px_var(--border)] hover:shadow-[inset_0_0_0_1.5px_var(--muted-foreground)] sm:max-lg:h-[330px] lg:h-[304px] lg:px-[22px]",
                 FOCUS,
               )}
-              href={`${ALL_PARTS}${board.id}/`}
+              href={`${PARTS}${board.id}/`}
             >
               <Picture
                 alt={board.alt}
@@ -65,7 +66,7 @@ function PartsRow() {
       <div className="mt-[22px] flex items-center justify-center gap-4 text-center text-[17px] text-muted-foreground">
         <p>
           <b className="font-semibold text-foreground">{BOARDS.more}</b>{" "}
-          <a className={cn("whitespace-nowrap underline hover:text-foreground", FOCUS)} href={ALL_PARTS}>
+          <a className={cn("whitespace-nowrap underline hover:text-foreground", FOCUS)} href={PARTS}>
             {BOARDS.all}
           </a>
         </p>

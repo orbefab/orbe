@@ -1,32 +1,13 @@
-@import "./old-look.css";
+@import "@orbe/brand/styles.css";
 @import "@orbe/viewer/theme.css";
 
 @source "./";
 /* The viewer's cards are styled by this sheet, not one of their own. */
 @source "../../../packages/viewer/src";
 
-/* Square corners, and the stage colours the viewer reads. Light is :root. .dark replaces it. */
+/* The stage colors the viewer reads. orbe's window is dark in both themes. */
 :root {
-  --radius: 0px;
-  --radius-sm: 0px;
-  --radius-md: 0px;
-  --radius-lg: 0px;
-  --radius-xl: 0px;
-  color-scheme: light;
-  --stage: #e9e9ec;
-  --stage-mat: #e2e2e6;
-  --stage-line: #d2d2d8;
-  --stage-label-bg: rgba(244, 244, 245, 0.94);
-  --stage-label-fg: #111111;
-  --stage-label-muted: #3f3f46;
-  --stage-label-border: rgba(17, 17, 17, 0.16);
-  --stage-field: #f4f4f5;
-  --stage-field-border: rgba(17, 17, 17, 0.22);
-}
-
-.dark {
-  color-scheme: dark;
-  --stage: #17191c;
+  --stage: #111216;
   --stage-mat: #202327;
   --stage-line: #2c3036;
   --stage-label-bg: rgba(20, 22, 26, 0.92);

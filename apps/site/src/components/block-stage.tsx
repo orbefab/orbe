@@ -31,7 +31,7 @@ export function BlockStage({
   return (
     <div className="mt-8">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="inline-flex self-start border border-border p-0.5" role="group" aria-label="View">
+        <div className="inline-flex self-start rounded-full bg-secondary p-1" role="group" aria-label="View">
           {(
             [
               ["preview", "Preview"],
@@ -40,7 +40,7 @@ export function BlockStage({
           ).map(([name, label]) => (
             <button
               aria-pressed={view === name}
-              className="px-3 py-1.5 text-sm text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
+              className="cursor-pointer rounded-full px-[17px] py-[7px] font-semibold text-muted-foreground aria-pressed:bg-card aria-pressed:text-foreground"
               data-testid={`view-${name}`}
               key={name}
               onClick={() => setView(name)}
@@ -60,17 +60,17 @@ export function BlockStage({
           {sources.length === 0 ? (
             <p className="text-muted-foreground">No files yet.</p>
           ) : (
-            <div className="grid min-w-0 overflow-hidden border border-border md:grid-cols-[13rem_minmax(0,1fr)]">
-              <nav className="flex gap-1 overflow-x-auto border-border border-b p-2 md:block md:overflow-visible md:border-r md:border-b-0">
+            <div className="grid min-w-0 overflow-hidden rounded-[20px] bg-screen text-screen-foreground md:grid-cols-[13rem_minmax(0,1fr)]">
+              <nav className="flex gap-1 overflow-x-auto border-[#2c2f38] border-b p-2 md:block md:overflow-visible md:border-r md:border-b-0">
                 {groups.map((group) => (
                   <div key={group}>
-                    <p className="hidden px-2 pt-2 font-mono text-[0.65rem] text-muted-foreground uppercase tracking-[0.14em] md:block">{group}</p>
+                    <p className="hidden px-2 pt-2 font-mono text-[0.65rem] text-screen-muted md:block">{group}</p>
                     {sources
                       .filter((source) => source.group === group)
                       .map((source) => (
                         <button
                           aria-pressed={source.path === path}
-                          className="shrink-0 px-2 py-1 text-left font-mono text-muted-foreground text-xs aria-pressed:bg-muted aria-pressed:text-foreground md:block md:w-full"
+                          className="shrink-0 px-2 py-1 text-left font-mono text-screen-muted text-xs aria-pressed:bg-[#2b2e37] aria-pressed:text-screen-foreground md:block md:w-full"
                           data-testid="code-file-tab"
                           key={source.path}
                           onClick={() => setPath(source.path)}
@@ -85,14 +85,14 @@ export function BlockStage({
               <div className="min-w-0">
                 {sources.map((source) => (
                   <div data-copy-root data-path={source.path} data-testid="code-file" hidden={source.path !== path} key={source.path}>
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-border border-b px-3 py-2 font-mono text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-[#2c2f38] border-b px-3 py-2 font-mono text-xs">
                       <span className="min-w-0">
                         <span className="break-all">{source.path}</span>{" "}
-                        <span className="text-muted-foreground">{size(source.bytes)}</span>
+                        <span className="text-screen-muted">{size(source.bytes)}</span>
                       </span>
                       <span className="flex items-center gap-3">
                         <CopyButton text={source.text} />
-                        <a className="text-muted-foreground hover:text-brand" href={at.file(source.sha256)}>
+                        <a className="text-screen-muted hover:text-screen-foreground" href={at.file(source.sha256)}>
                           Raw
                         </a>
                       </span>
@@ -103,7 +103,7 @@ export function BlockStage({
               </div>
             </div>
           )}
-          <p className="mt-3 text-muted-foreground text-sm">
+          <p className="mt-3 text-[15px] text-muted-foreground">
             {__ORBE_SITE_INSTALL__ ? (
               <>
                 <code className="font-mono">orbe add</code> writes these files.

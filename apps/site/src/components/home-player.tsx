@@ -87,7 +87,7 @@ export interface HomePlayerProps {
 }
 
 const BUTTON =
-  "shrink-0 border border-border px-3 py-1.5 text-sm hover:border-foreground focus-visible:[outline:2px_solid_var(--brand)] focus-visible:outline-offset-2";
+  "shrink-0 cursor-pointer rounded-full px-5 py-[9px] font-semibold text-base shadow-[inset_0_0_0_1.5px_currentColor] hover:bg-foreground/8 outline-offset-3 focus-visible:outline-3 focus-visible:outline-foreground";
 
 /** The front page's Block. The page's HTML holds its picture, so nothing waits for the 3D view and
  * a browser with no script or no WebGL still shows the circuit. `loadsByItself` says who gets the
@@ -158,7 +158,7 @@ export function HomePlayer({ name, picture, alt, hold: press, registry, wasm, pl
   const state = step !== "still" ? step : drawnBy === null ? "unknown" : drawnBy === "none" ? "no-webgl" : "play";
   return (
     <div className="min-w-0" data-player={state} data-testid="home-player" ref={box}>
-      <div className="relative aspect-[4/3] overflow-hidden border border-border bg-[var(--stage,#17191c)]" data-testid="home-stage">
+      <div className="relative scheme-dark aspect-[4/3] overflow-hidden rounded-[20px] bg-screen" data-testid="home-stage">
         {started && View !== null ? (
           // `isolate` keeps the view's own layers under the picture, and `inert` keeps the mouse,
           // the keyboard and a screen reader out of it, until the Block runs.
@@ -179,7 +179,7 @@ export function HomePlayer({ name, picture, alt, hold: press, registry, wasm, pl
           </div>
         ) : null}
         {live ? null : (
-          <div className="absolute inset-0 bg-[var(--stage,#17191c)]">
+          <div className="absolute inset-0 bg-screen">
             {picture === null ? null : <img alt={alt} className="h-full w-full object-contain" fetchPriority="low" height={360} src={picture} width={480} />}
           </div>
         )}

@@ -1,172 +1,186 @@
-import { Wordmark } from "@orbe/brand/mark";
+import { cn, COLUMN, FOCUS } from "@orbe/brand/classes";
+import { Footer } from "@orbe/brand/footer";
+import { Header } from "@orbe/brand/header";
+import { DOCS, FOOTER, GITHUB, MENU } from "@orbe/brand/links";
 import { useRouterState } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { CopyButton } from "../components/copy-button";
-import { ThemeToggle } from "../components/theme-toggle";
-import { LIMITS } from "../llms";
 import { at, sitePath } from "../paths";
 
-type Section = "blocks" | "parts" | "get";
-
-function sectionOf(pathname: string): Section | null {
+/** The menu's page that is open. A Block's page and a part's page are in their list's. */
+function currentOf(pathname: string): string | undefined {
   const path = sitePath(pathname);
-  if (/^\/blocks\/[^/]+\/embed\/?$/.test(path)) return null;
-  if (path === "/blocks" || path.startsWith("/blocks/")) return "blocks";
-  if (path === "/parts" || path.startsWith("/parts/")) return "parts";
-  if (path === "/" || path === "") return "get";
-  return null;
+  if (path === "/blocks" || path.startsWith("/blocks/")) return at.blocks;
+  if (path === "/parts" || path.startsWith("/parts/")) return at.parts;
+  return path === "/" || path === "" ? DOCS : undefined;
 }
 
-function NavLink({ href, label, current, accent }: { href: string; label: string; current: boolean; accent?: boolean }) {
-  return (
-    <a
-      aria-current={current ? "page" : undefined}
-      className={`relative inline-flex min-h-11 items-center px-3 font-mono text-[0.6875rem] uppercase tracking-[0.16em] hover:text-foreground ${
-        current ? "text-foreground" : accent ? "text-brand" : "text-muted-foreground"
-      }`}
-      href={href}
-    >
-      {label}
-      {current ? <span className="absolute inset-x-3 bottom-2 h-0.5 bg-brand" /> : null}
-    </a>
-  );
-}
-
-/** The wordmark goes to the Orbefab home. Get orbe is the one
- * orange link. The open section keeps an orange underline. On a phone the links drop to a
- * second row. */
-export function Header() {
+/** Every page: orbefab.com's menu, the page in its column, and orbefab.com's footer. */
+export function Shell({ children }: { children: ReactNode }) {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const section = sectionOf(pathname);
   return (
-    <header className="sticky top-0 z-50 border-border border-b bg-[color-mix(in_srgb,var(--background)_82%,transparent)] backdrop-blur-[8px]">
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-6 py-3 max-sm:flex-wrap max-sm:gap-y-0 max-sm:py-1.5">
-        <a className="inline-flex min-h-11 min-w-0 items-center max-sm:order-1 max-sm:flex-1" href="/">
-          <Wordmark className="text-[1.35rem]" />
-        </a>
-        <div className="flex items-center gap-1 max-sm:contents">
-          <nav aria-label="Main" className="flex items-center max-sm:order-3 max-sm:-mx-6 max-sm:mt-1.5 max-sm:w-[calc(100%+3rem)] max-sm:border-border max-sm:border-t max-sm:px-3">
-            <NavLink current={section === "blocks"} href={at.blocks} label="Blocks" />
-            <NavLink current={section === "parts"} href={at.parts} label="Parts" />
-            <NavLink accent current={section === "get"} href={at.home} label="Get orbe" />
-          </nav>
-          <ThemeToggle className="max-sm:order-2" />
-        </div>
-      </div>
-    </header>
-  );
-}
-
-const FOOTER_LINK =
-  "inline-flex min-h-[1.9rem] items-center text-sm text-[color-mix(in_srgb,var(--foreground)_80%,transparent)] hover:text-foreground";
-
-function FooterLink({ href, children }: { href: string; children: string }) {
-  return (
-    <li>
-      <a className={FOOTER_LINK} href={href}>
-        {children}
-      </a>
-    </li>
-  );
-}
-
-const footerLabel = "font-mono text-[0.6875rem] text-muted-foreground uppercase tracking-[0.16em]";
-
-export function Footer({ className = "mt-24" }: { className?: string }) {
-  return (
-    <footer className={`${className} border-border border-t`}>
-      <div className="mx-auto grid max-w-7xl grid-cols-2 gap-x-8 gap-y-8 px-6 pt-10 pb-10 md:grid-cols-[minmax(0,1.4fr)_minmax(0,0.6fr)_minmax(0,0.6fr)] md:gap-x-12">
-        <div className="col-span-2 grid max-w-[34rem] content-start gap-2.5 text-[0.8125rem] text-muted-foreground md:col-span-1">
-          <p className="font-mono text-foreground text-xs">© 2026 Orbefab</p>
-          <p>Open source under MIT or Apache-2.0.</p>
-        </div>
-        <div>
-          <p className={footerLabel}>orbe</p>
-          <ul className="mt-2.5 grid gap-0.5">
-            <FooterLink href={at.home}>Get orbe</FooterLink>
-            <FooterLink href={at.blocks}>Blocks</FooterLink>
-            <FooterLink href={at.parts}>Parts</FooterLink>
-            <FooterLink href={LIMITS.href}>{LIMITS.title}</FooterLink>
-            <FooterLink href="https://github.com/orbefab/orbe/releases">Releases</FooterLink>
-            <FooterLink href="https://github.com/orbefab/orbe">GitHub</FooterLink>
-          </ul>
-        </div>
-        <div>
-          <p className={footerLabel}>Orbefab</p>
-          <ul className="mt-2.5 grid gap-0.5">
-            <FooterLink href="/">Home</FooterLink>
-            <FooterLink href="/brand">Brand</FooterLink>
-            <FooterLink href="https://github.com/orbefab/orbe/blob/main/LICENSE-MIT">License</FooterLink>
-          </ul>
-        </div>
-      </div>
-    </footer>
-  );
-}
-
-export function Shell({ children, missing = false }: { children: ReactNode; missing?: boolean }) {
-  return (
-    <div className="flex min-h-screen flex-col">
-      <Header />
-      <main
-        className={
-          missing
-            ? "mx-auto flex w-full min-w-0 max-w-7xl flex-1 flex-col justify-center px-6 py-16"
-            : "mx-auto w-full min-w-0 max-w-5xl flex-1 px-6 pt-12"
-        }
-      >
-        {children}
-      </main>
-      <Footer className={missing ? "mt-auto" : "mt-24"} />
+    <div className="flex min-h-screen flex-col overflow-x-clip text-[17px] leading-normal">
+      <Header current={currentOf(pathname)} github={GITHUB} home="/" links={MENU} />
+      <main className={cn(COLUMN, "min-w-0 flex-1 pt-5 pb-[84px] lg:pt-11 lg:pb-[120px]")}>{children}</main>
+      <Footer lists={FOOTER} />
     </div>
   );
 }
 
+/** A link inside text. */
+export const LINK = cn(
+  "underline decoration-[color-mix(in_srgb,currentColor_45%,transparent)] underline-offset-3 hover:decoration-current",
+  FOCUS,
+);
+
+/** A card, or a table's frame. */
+export const CARD = "rounded-[20px] bg-card shadow-[inset_0_0_0_1px_var(--border)]";
+
+export const CARD_LINK = cn(CARD, "hover:shadow-[inset_0_0_0_1.5px_var(--muted-foreground)]", FOCUS);
+
+/** One card with a row for each thing in it. Its edge is drawn over the rows. */
+export const ROWS =
+  "relative overflow-hidden rounded-[20px] bg-card after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:shadow-[inset_0_0_0_1px_var(--border)] [&>*+*]:border-t";
+
+export function PageTitle({ className, ...props }: ComponentProps<"h1">) {
+  return (
+    <h1
+      className={cn("wrap-anywhere font-[650] text-[33px] leading-[1.05] tracking-[-0.035em] lg:text-[44px]", className)}
+      {...props}
+    />
+  );
+}
+
+export function Lead({ className, ...props }: ComponentProps<"p">) {
+  return <p className={cn("mt-3 max-w-[760px] text-[17px] text-muted-foreground lg:text-lg", className)} {...props} />;
+}
+
+/** Where a Block or a part is among its kind, over its title. */
+export function Crumb({ list, group }: { list: { href: string; label: string }; group: { href: string; label: string } }) {
+  return (
+    <p className="mb-1.5 text-[15px] text-muted-foreground">
+      <a className={cn("hover:text-foreground", FOCUS)} href={list.href}>
+        {list.label}
+      </a>{" "}
+      /{" "}
+      <a className={cn("hover:text-foreground", FOCUS)} href={group.href}>
+        {group.label}
+      </a>
+    </p>
+  );
+}
+
+export const SECTION_TITLE = "font-semibold text-[21px] leading-[1.2] tracking-[-0.015em] lg:text-[23px]";
+
 export function Section({ title, id, children }: { title: string; id?: string; children: ReactNode }) {
   return (
-    <section className="mt-14" id={id}>
-      <h2 className="font-mono text-muted-foreground text-xs uppercase tracking-[0.16em]">{title}</h2>
-      <div className="mt-4">{children}</div>
+    <section className="mt-12 min-w-0 scroll-mt-6 lg:mt-[60px]" id={id}>
+      <h2 className={SECTION_TITLE}>{title}</h2>
+      <div className="mt-3.5">{children}</div>
     </section>
   );
 }
 
-/** Says the CLI is coming, where install lines show once it is public, so a page never shows a
+function Chevron() {
+  return (
+    <svg
+      aria-hidden="true"
+      className="size-[18px] flex-none text-muted-foreground transition-transform duration-150 group-open/fold:rotate-180"
+      fill="none"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth="2"
+      viewBox="0 0 24 24"
+    >
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}
+
+/** A row that opens. `side` is a few words at its far end, on a wide screen. */
+export function Fold({
+  title,
+  side,
+  children,
+  flush = false,
+  className,
+  ...props
+}: Omit<ComponentProps<"details">, "title"> & { title: ReactNode; side?: ReactNode; flush?: boolean }) {
+  return (
+    <details className={cn("group/fold", className)} {...props}>
+      <summary
+        className={cn(
+          "flex cursor-pointer list-none items-center gap-3 px-5 py-3.5 font-[550] hover:bg-foreground/3 [&::-webkit-details-marker]:hidden",
+          FOCUS,
+          "-outline-offset-4 rounded-[20px]",
+        )}
+      >
+        <span className="mr-auto min-w-0">{title}</span>
+        {side === undefined ? null : (
+          <span className="min-w-0 text-right font-normal text-[15px] text-muted-foreground max-sm:hidden">{side}</span>
+        )}
+        <Chevron />
+      </summary>
+      <div className={flush ? "border-t" : "px-5 pb-[18px] text-muted-foreground"}>{children}</div>
+    </details>
+  );
+}
+
+/** Stands where install lines show in a build with `__ORBE_SITE_INSTALL__`, so a page never shows a
  * command that fails. */
 export function CliComing() {
   return (
-    <p className="text-muted-foreground" data-testid="cli-coming">
+    <p className="max-w-[760px] text-muted-foreground" data-testid="cli-coming">
       The orbe CLI is coming. Its source and binaries are not public yet, so there is nothing to install today. Until then, browse the parts and play
       the Blocks here.
     </p>
   );
 }
 
-/** Install lines, with one Copy button for the whole block. Each page shows them only under
- * `__ORBE_SITE_INSTALL__`, so a build without the flag holds none of them. `wrap` breaks a
- * sentence over lines, where a command scrolls instead. */
-export function Install({ lines, note, wrap = false }: { lines: readonly string[]; note?: ReactNode; wrap?: boolean }) {
-  const text = lines.join("\n");
+/** A command on orbe's dark ground, with a Copy button. Each page shows install lines only under
+ * `__ORBE_SITE_INSTALL__`, so a build without the flag holds none of them. `stacked` puts the button
+ * over a phone's right corner, so an address in the command has the whole width. */
+export function Command({ text, testId, stacked = false }: { text: string; testId?: string; stacked?: boolean }) {
   return (
-    <div data-copy-root data-testid="install">
-      <div className="flex min-w-0 items-stretch overflow-hidden border border-border bg-muted font-mono text-sm">
-        <pre className={`min-w-0 flex-1 p-4 ${wrap ? "whitespace-pre-wrap" : "overflow-x-auto"}`} data-copy-text>{text}</pre>
-        <CopyButton boxed text={text} />
-      </div>
-      {note === undefined ? null : <p className="mt-3 text-muted-foreground text-sm">{note}</p>}
+    <div
+      className={cn(
+        "relative flex min-w-0 max-w-[760px] items-start gap-3 rounded-2xl bg-screen py-2 pr-2 pl-[19px] text-screen-foreground shadow-[0_0_0_1px_var(--border)]",
+        stacked && "max-sm:pr-3",
+      )}
+      data-copy-root
+      data-testid={testId}
+    >
+      <pre className="wrap-anywhere min-w-0 flex-1 whitespace-pre-wrap py-[7px] font-medium font-mono text-sm leading-[1.65]" data-copy-text>
+        {text}
+      </pre>
+      <CopyButton className={stacked ? "max-sm:absolute max-sm:top-2 max-sm:right-2" : undefined} text={text} />
     </div>
   );
 }
 
-/** A table with a header row, its cells given as rows. */
-export function Table({ head, rows }: { head: readonly string[]; rows: readonly (readonly ReactNode[])[] }) {
+/** The line that installs orbe, or adds a part or a Block. */
+export function Install({ line }: { line: string }) {
+  return <Command testId="install" text={line} />;
+}
+
+/** A table with a header row, its cells given as rows, in a card unless it is in one. */
+export function Table({
+  head,
+  rows,
+  bare = false,
+}: {
+  head: readonly string[];
+  rows: readonly (readonly ReactNode[])[];
+  bare?: boolean;
+}) {
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full border-collapse text-left text-sm">
+    <div className={cn(!bare && CARD, "overflow-x-auto")}>
+      <table className="w-full border-collapse text-left text-base">
         <thead>
-          <tr className="border-border border-b font-mono text-muted-foreground text-xs uppercase tracking-[0.12em]">
+          <tr className="text-[14.5px] text-muted-foreground">
             {head.map((cell) => (
-              <th className="py-2 pr-6 font-normal" key={cell}>
+              <th className="px-5 pt-[11px] pb-2.5 font-[550] max-[359px]:px-3.5" key={cell}>
                 {cell}
               </th>
             ))}
@@ -174,9 +188,9 @@ export function Table({ head, rows }: { head: readonly string[]; rows: readonly 
         </thead>
         <tbody>
           {rows.map((row, index) => (
-            <tr className="border-border border-b align-top" key={index}>
+            <tr className="border-t align-top" key={index}>
               {row.map((cell, column) => (
-                <td className="py-2 pr-6" key={column}>
+                <td className="px-5 py-[11px] max-[359px]:px-3.5" key={column}>
                   {cell}
                 </td>
               ))}
@@ -187,4 +201,3 @@ export function Table({ head, rows }: { head: readonly string[]; rows: readonly 
     </div>
   );
 }
-

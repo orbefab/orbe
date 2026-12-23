@@ -1,5 +1,5 @@
 import { cn, COLUMN } from "@orbe/brand/classes";
-import { MENU } from "../lib/orbe";
+import { MENU } from "@orbe/brand/links";
 import { PillLink } from "./controls";
 
 export function NotFound() {

@@ -138,7 +138,7 @@ export function part(id: string) {
   if (described === undefined) throw new Error(`${id} has no text from partText`);
   const card = data.cards[id];
   if (card === undefined) throw new Error(`${id} has no card values`);
-  return { item, links: linked(names), use, where: whereLine(use), shown: data.shown[id], described, card };
+  return { item, links: linked(names), use, where: whereLine(use), picture: pictures.has(id) ? at.partPicture(id) : null, shown: data.shown[id], described, card };
 }
 
 /** What the embed route draws: the player, and nothing else. */

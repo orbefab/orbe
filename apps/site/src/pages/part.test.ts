@@ -35,6 +35,7 @@ function page(over: Partial<PartView> = {}): string {
     links: {},
     use: { blocks: [], boards: [], parts: [] },
     where: "",
+    picture: null,
     described: { params: [], ratings: ["", ""] },
     card: {
       values: [

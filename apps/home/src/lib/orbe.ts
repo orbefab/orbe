@@ -5,12 +5,6 @@
  */
 import { INSTALL } from "@orbe/brand/message";
 
-
-export const GITHUB = "https://github.com/orbefab/orbe";
-export const GET_ORBE = "/orbe/";
-export const BLOCKS = "/orbe/blocks/";
-export const ALL_PARTS = "/orbe/parts/";
-
 /** What orbe does, at length. */
 export const ABOUT =
   "orbe runs your firmware on simulated parts and checks the build against each part's datasheet. It checks the firmware, the wiring, the power and the parts' limits, and says what failed and why. It runs Arduino Nano and Uno boards, and ESP32-S3 boards and devices, with Wi-Fi on the ESP32-S3.";
@@ -193,38 +187,9 @@ export const INSTALL_STEPS = `Install it on Linux or on a Mac with Apple silicon
 Then run \`orbe skills get core\` and follow it. It tells an agent how to use orbe.`;
 
 export const ORBE_LINKS = `- [orbe for agents](https://orbefab.com/orbe/llms.txt): every page, Block and part
-- [Get orbe](https://orbefab.com/orbe/): the install, step by step
+- [Docs](https://orbefab.com/orbe/): install orbe, update it, and what to ask your agent
 - [Blocks](https://orbefab.com/orbe/blocks/): small circuits that work, to play with in a browser
 - [Parts](https://orbefab.com/orbe/parts/): the catalog`;
-
-/* The menu and the footer. /orbe/ is another site, so each link loads a whole page. */
-
-export const MENU = [
-  { label: "Blocks", href: BLOCKS },
-  { label: "Parts", href: ALL_PARTS },
-  { label: "Docs", href: GET_ORBE },
-];
-
-export const FOOTER = [
-  {
-    name: "orbe",
-    links: [
-      { label: "Get orbe", href: GET_ORBE },
-      { label: "Blocks", href: BLOCKS },
-      { label: "Parts", href: ALL_PARTS },
-      { label: "Releases", href: `${GITHUB}/releases` },
-      { label: "GitHub", href: GITHUB },
-    ],
-  },
-  {
-    name: "Orbefab",
-    links: [
-      { label: "Home", href: "/" },
-      { label: "Brand", href: "/brand" },
-      { label: "License", href: `${GITHUB}/blob/main/LICENSE-MIT` },
-    ],
-  },
-];
 
 /** What /llms.txt says. */
 export const LLMS = `# Orbefab

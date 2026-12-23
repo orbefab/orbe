@@ -1,5 +1,6 @@
+import { GITHUB } from "@orbe/brand/links";
 import { Picture } from "@orbe/brand/picture";
-import { CLOSING, GITHUB, HERO } from "../lib/orbe";
+import { CLOSING, HERO } from "../lib/orbe";
 import { PillLink } from "./controls";
 import { Lead, Title } from "./section";
 

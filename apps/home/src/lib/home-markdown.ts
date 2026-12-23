@@ -1,10 +1,10 @@
 import { AGENTS } from "@orbe/brand/agents";
+import { GITHUB } from "@orbe/brand/links";
 import { agentMessage } from "@orbe/brand/message";
 import {
   ABOUT,
   AGENTS_SECTION,
   BOARDS,
-  GITHUB,
   INSTALL_STEPS,
   ORBE_LINKS,
   PROJECTS,
