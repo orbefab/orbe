@@ -19,7 +19,9 @@
 //! store of one is not refused while the group is gated.
 //!
 //! The clock and reset bits of SPI0 and SPI1, the eFuse controller, and the bits IDF names
-//! `SYSTEM_TIMERS_*` are kept and not run, and every write that changes one is reported.
+//! `SYSTEM_TIMERS_*` are kept and not run, and every write that changes one is reported. A reset
+//! bit is not while the other CPU is stalled through RTC_CNTL, as it is when ESP-IDF resets these
+//! blocks on its way to a restart, since the boot after it sets them up again.
 //! Every other bit gates or resets a peripheral the model does not keep, so it has no effect,
 //! apart from `SYSTEM_UART_MEM_CLK_EN`, bit 24 of `CLK_EN0`. That bit stays stored here. A UART
 //! FIFO access or a frame while it is clear ends the run, as the UART model says. The write of
@@ -31,6 +33,8 @@ use std::ops::RangeInclusive;
 
 /// The offsets in SYSTEM of the four words.
 pub(crate) const OFFSETS: RangeInclusive<u32> = 0x18..=0x24;
+/// The offsets in SYSTEM of the two reset words.
+pub(crate) const RESETS: RangeInclusive<u32> = 0x20..=0x24;
 
 /// A peripheral that runs its gates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

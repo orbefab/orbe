@@ -1119,7 +1119,7 @@ fn a_write_that_takes_a_flash_pad_ends_the_run() {
 
 /// `RTC_CNTL_SW_SYS_RST` resets the chip. A bare-metal chip keeps no `RTC_CNTL_STORE6_REG`, so
 /// the model cannot read why, and the reset ends the run as an error. The hello example covers a
-/// reset from `esp_restart`, which holds the chip in reset to the run's stop.
+/// restart by `esp_restart`, which boots the chip again.
 #[test]
 fn a_reset_with_no_reason_the_model_can_read_fails_the_run() {
     // l32r a2 <- RTC_CNTL_OPTIONS0_REG; l32r a3 <- RTC_CNTL_SW_SYS_RST; s32i a3, a2, 0; then idle.

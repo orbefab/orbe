@@ -99,6 +99,8 @@ struct Live {
     word: usize,
     since: u32,
     begun: u32,
+    /// The entries it may begin: [`ENTRY_LIMIT`], or fewer once nothing feeds it.
+    limit: u32,
     /// The last entry's second half was zero. `cursor` is its end, and no further word is read.
     closed: bool,
     cursor: Tick,
@@ -242,8 +244,13 @@ impl Rmt {
             return;
         }
         while live.cursor <= now {
-            if live.begun == ENTRY_LIMIT {
-                self.refused = Some((live.cursor, "no_end"));
+            if live.begun == live.limit {
+                let end = live.cursor;
+                if live.limit == ENTRY_LIMIT {
+                    self.refused = Some((end, "no_end"));
+                } else {
+                    self.done.push(done_from(live, end));
+                }
                 return;
             }
             let word = self.mem[live.word];
@@ -278,6 +285,21 @@ impl Rmt {
             self.count_entry(&mut live, end1, now);
         }
         self.live = Some(live);
+    }
+
+    /// Whether a program still `feeds` the channel from `now` on. One that nothing feeds sends
+    /// each word it holds once more, and then ends. On the board it repeats them until a program
+    /// resets RMT, which an LED strip takes as one frame.
+    pub(crate) fn feed(&mut self, now: Tick, feeds: bool) {
+        self.settle(now);
+        if let Some(live) = &mut self.live {
+            let more = live.begun + BLOCK_WORDS as u32;
+            live.limit = if feeds {
+                ENTRY_LIMIT
+            } else {
+                live.limit.min(more)
+            };
+        }
     }
 
     /// The refusal a transmission hit, once.
@@ -435,6 +457,7 @@ impl Rmt {
             word: 0,
             since: 0,
             begun: 0,
+            limit: ENTRY_LIMIT,
             closed: false,
             cursor: now,
             pulses: Vec::new(),
@@ -539,7 +562,7 @@ impl Rmt {
         let mut raw = self.words[(INT_RAW / 4) as usize];
         let rises = |raw: u32, bit: u32| ena & bit != 0 && raw & bit == 0;
         loop {
-            if begun == ENTRY_LIMIT {
+            if begun == live.limit {
                 return (!rise).then_some(cursor);
             }
             let (d0, _, d1, _) = halves(self.mem[word]);
@@ -700,6 +723,35 @@ mod tests {
         assert!(rmt.drain().is_empty());
         assert_eq!(rmt.read(Tick(0), INT_RAW).unwrap() & TX_END_BIT, TX_END_BIT);
         assert!(!rmt.sending(Tick(0)));
+    }
+
+    /// Forty-eight words with no end word run round until something stops them. Once nothing
+    /// feeds the channel it sends the 48 it holds and ends, whatever the ticks it is settled at,
+    /// and its next events are the ones it had. One that is fed again runs to its limit.
+    #[test]
+    fn a_channel_nothing_feeds_sends_its_words_once_more_and_ends() {
+        let words: Vec<u32> = (0..48).map(|n| entry(4, true, 4 + n % 3, false)).collect();
+        let entries = |ticks: &[u64], fed: Option<u64>| {
+            let mut rmt = arm(1, 0, 24, false, &words);
+            rmt.settle(Tick(90 * APB - 1)); // The eleventh entry began at 89.
+            rmt.feed(Tick(90 * APB - 1), false);
+            if let Some(at) = fed {
+                rmt.feed(Tick(at * APB), true);
+            }
+            let due = rmt.upcoming();
+            for &at in ticks {
+                rmt.settle(Tick(at * APB));
+            }
+            let trains = rmt.drain();
+            let sent: Vec<usize> = trains.iter().map(|train| train.pulses.len() / 2).collect();
+            (sent, rmt.take_refused().is_some(), due)
+        };
+        let (sent, refused, due) = entries(&[100_000], None);
+        assert_eq!((sent.as_slice(), refused), ([11 + 48].as_slice(), false));
+        assert!(due.is_some());
+        assert_eq!(entries(&[100, 300, 301, 100_000], None), (sent, false, due));
+        let (sent, refused, _) = entries(&[1_000_000], Some(100));
+        assert_eq!((sent.as_slice(), refused), ([].as_slice(), true));
     }
 
     #[test]

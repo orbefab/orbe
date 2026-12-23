@@ -36,6 +36,9 @@ const USER_VECTOR: u32 = 0x340;
 const DOUBLE_VECTOR: u32 = 0x3c0;
 
 const DEBUGCAUSE_ICOUNT: u32 = 1 << 0;
+/// A data breakpoint, whose number goes from bit 8 on.
+const DEBUGCAUSE_DBREAK: u32 = 1 << 2;
+const DEBUGCAUSE_DBNUM_SHIFT: u32 = 8;
 const DEBUGCAUSE_BREAK: u32 = 1 << 3;
 const DEBUGCAUSE_BREAK_N: u32 = 1 << 4;
 
@@ -63,7 +66,8 @@ pub enum Stop {
     Spin,
     /// The bus asked the core to return before its next step.
     Yield,
-    /// A load or a store hit a data breakpoint. The core stopped before the access, at `pc`.
+    /// A load or a store hit a data breakpoint, on a chip whose core takes no exception for one.
+    /// The core stopped before the access, at `pc`.
     Watchpoint { pc: u32, addr: u32 },
     /// The step that just ran entered `WAITI` or took the interrupt that ended one, and its
     /// owner asked for this stop with [`Core::stop_at_waits`]. The core stands after that step.
@@ -131,6 +135,27 @@ pub struct CoprocessorDisabled {
     pub coprocessor: u8,
     pub op: Op,
     pub pc: u32,
+}
+
+/// An exception whose handler has not returned: why the core raised it, and the PC of the
+/// instruction it raised it at. An `rfe` or `rfde` ends a [`Raise::Fault`], and an `rfi` of the
+/// debug level a [`Raise::Debug`]. A later exception takes the record of an earlier one.
+///
+/// A window overflow or underflow, `Syscall`, `Alloca` and a level 1 interrupt leave the record
+/// as it is. Every sound program takes them, and the handler of an `Alloca` ends in a window
+/// return.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Raised {
+    pub why: Raise,
+    pub pc: u32,
+}
+
+/// Why the core raised the exception of a [`Raised`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Raise {
+    Fault(Cause),
+    /// The debug exception, with `DEBUGCAUSE`.
+    Debug(u32),
 }
 
 /// Why an instruction did not complete.
@@ -209,6 +234,7 @@ pub struct Core<C: Config> {
     /// The S3's `q0` to `q7`, each as four words, lowest first.
     q: [[u32; 4]; 8],
     disabled: Option<CoprocessorDisabled>,
+    raised: Option<Raised>,
     /// The core stopped before the jump to itself at its PC, with [`Stop::Spin`], and has not
     /// taken a vector since.
     spun: bool,
@@ -248,6 +274,7 @@ impl<C: Config> fmt::Debug for Core<C> {
             fr,
             q,
             disabled,
+            raised,
             spun,
             regions,
             watches,
@@ -273,6 +300,7 @@ impl<C: Config> fmt::Debug for Core<C> {
             .field("fr", &format_args!("{fr:x?}"))
             .field("q", &format_args!("{q:x?}"))
             .field("disabled", disabled)
+            .field("raised", raised)
             .field("spun", spun)
             .field("regions", regions)
             .field("watches", watches)
@@ -302,6 +330,7 @@ impl<C: Config> Core<C> {
             fr: [0; 16],
             q: [[0; 4]; 8],
             disabled: None,
+            raised: None,
             spun: false,
             regions: [[REGION_RESET; 8]; 2],
             watches: [Watch::default(); 2],
@@ -420,6 +449,11 @@ impl<C: Config> Core<C> {
         self.disabled
     }
 
+    /// The latest exception this core raised, while no handler has returned from it.
+    pub fn raised(&self) -> Option<Raised> {
+        self.raised
+    }
+
     /// `Interrupt` is the pending bits that latch, with the external level lines as the last
     /// poll read them. `ACCHI` reads sign-extended from its 8 bits, and `PRID` is the core's.
     pub fn special(&self, sr: Sr) -> u32 {
@@ -475,17 +509,24 @@ impl<C: Config> Core<C> {
         self.watching = self.watches.iter().any(|watch| watch.load || watch.store);
     }
 
-    /// Stops before the access when a watch's window holds one of its bytes.
+    /// Stops before the access, or raises the debug exception in its place, when a watch's window
+    /// holds one of its bytes. The exception names the first watch that does.
     fn watch_hit(&self, addr: u32, width: Width, store: bool) -> Result<(), Trap> {
         let bytes = width.bytes();
-        let hit = self.watches.iter().any(|watch| {
+        let hit = self.watches.iter().position(|watch| {
             let armed = if store { watch.store } else { watch.load };
             armed && (0..bytes).any(|i| (addr.wrapping_add(i) ^ watch.addr) & watch.keep == 0)
         });
-        if hit {
-            Err(Trap::Stop(Stop::Watchpoint { pc: self.pc, addr }))
-        } else {
-            Ok(())
+        match hit {
+            None => Ok(()),
+            Some(_) if !C::data_breaks_except() => {
+                Err(Trap::Stop(Stop::Watchpoint { pc: self.pc, addr }))
+            }
+            Some(watch) if self.debug_allowed() => {
+                let number = (watch as u32) << DEBUGCAUSE_DBNUM_SHIFT;
+                Err(Trap::Debug(DEBUGCAUSE_DBREAK | number))
+            }
+            Some(_) => Ok(()),
         }
     }
 
@@ -857,6 +898,15 @@ impl<C: Config> Core<C> {
 
     fn exception(&mut self, cause: Cause, vaddr: Option<u32>) {
         self.sr[Sr::ExcCause as usize] = cause as u32;
+        if !matches!(
+            cause,
+            Cause::Syscall | Cause::Alloca | Cause::Level1Interrupt
+        ) {
+            self.raised = Some(Raised {
+                why: Raise::Fault(cause),
+                pc: self.pc,
+            });
+        }
         if let Some(vaddr) = vaddr {
             self.sr[Sr::ExcVaddr as usize] = vaddr;
         }
@@ -879,7 +929,18 @@ impl<C: Config> Core<C> {
 
     fn debug_exception(&mut self, cause: u32) {
         self.sr[Sr::DebugCause as usize] = cause;
+        self.raised = Some(Raised {
+            why: Raise::Debug(cause),
+            pc: self.pc,
+        });
         self.take_level(C::DEBUG_LEVEL);
+    }
+
+    /// A handler returned, of the debug exception or of another one.
+    fn returned(&mut self, debug: bool) {
+        if (self.raised).is_some_and(|raised| matches!(raised.why, Raise::Debug(_)) == debug) {
+            self.raised = None;
+        }
     }
 
     /// The ISA's `takeinterrupt` for a level from 2 up (4.4.6.4, pp 160-161).
@@ -896,7 +957,10 @@ impl<C: Config> Core<C> {
     /// and the table holds the PC at that version, the core runs the kept decode without
     /// fetching, and stops where the fetch would. A fetch the bus times, as
     /// [`Bus::fetch_timed`] says, is made every time, and its stall cycles pass before the op
-    /// runs, or before the handler when the fetch or the decode raises.
+    /// runs, or before the handler when the fetch or the decode raises. A fetch that raises leaves
+    /// the word it asked for in `EXCVADDR`, not the PC, as an ESP32 shows with `0x3f40_2210` for a
+    /// PC of `0x3f40_2211` (nanoframework/Home#1826) and an ESP32-S3 with `0x4c58` for `0x4c5a`
+    /// (lvgl-micropython/lvgl_micropython#66).
     fn fetch<B: Bus>(&mut self, bus: &mut B) -> Result<usize, Trap> {
         let pc = self.pc;
         let version = bus.code_version();
@@ -907,9 +971,12 @@ impl<C: Config> Core<C> {
             return Ok(slot);
         }
         let word = pc & !3;
+        if self.denied(0, pc) {
+            return Err(Trap::Exception(Cause::InstFetchProhibited, Some(word)));
+        }
         let low = bus.fetch(self.cycle, word);
         let mut timed = self.stall_fetch(bus, word);
-        let low = low.map_err(|exit| exit_trap(exit, pc))?;
+        let low = low.map_err(|exit| exit_trap(exit, word))?;
         let offset = pc & 3;
         let Some(len) = C::insn_len((low >> (8 * offset)) as u8) else {
             return Err(Trap::Exception(Cause::IllegalInstruction, None));
@@ -958,7 +1025,7 @@ impl<C: Config> Core<C> {
             self.note_lines(bus.load_moves_lines(at));
             let bytes = bus
                 .load(self.cycle, at, part)
-                .map_err(|exit| self.access_trap(exit, op, addr, width))?;
+                .map_err(|exit| self.access_trap(exit, op, addr, width, Cause::LoadProhibited))?;
             value |= bytes << shift;
         }
         Ok(value)
@@ -979,7 +1046,7 @@ impl<C: Config> Core<C> {
         for (at, part, shift) in parts(addr, width) {
             self.note_lines(bus.access_moves_lines(at));
             bus.store(self.cycle, at, part, value >> shift)
-                .map_err(|exit| self.access_trap(exit, op, addr, width))?;
+                .map_err(|exit| self.access_trap(exit, op, addr, width, Cause::StoreProhibited))?;
         }
         Ok(())
     }
@@ -1008,11 +1075,19 @@ impl<C: Config> Core<C> {
         Ok(())
     }
 
-    /// An aligned access that faults raises the exception with its address in `EXCVADDR`. An
-    /// unaligned one whose part faults stops. The S3 instruction bus and its unaligned `l32ai`,
-    /// `s32ri` and `s32c1i` are decided in [`Self::guard_access`] before this.
-    fn access_trap(&self, exit: Exit, op: Op, addr: u32, width: Width) -> Trap {
+    /// Whether the program denied every access to the region of `addr`, on the instruction side
+    /// (0) or the data side (1).
+    fn denied(&self, side: usize, addr: u32) -> bool {
+        self.regions[side][region(addr)] == REGION_ILLEGAL
+    }
+
+    /// A fault in a region the program denied raises `prohibited`, whatever the bus says. An
+    /// aligned access that faults elsewhere raises the bus's exception, and both put the address
+    /// in `EXCVADDR`. An unaligned one whose part faults stops. The S3 instruction bus and its
+    /// unaligned `l32ai`, `s32ri` and `s32c1i` are decided in [`Self::guard_access`] before this.
+    fn access_trap(&self, exit: Exit, op: Op, addr: u32, width: Width, prohibited: Cause) -> Trap {
         match exit {
+            Exit::Fault(_) if self.denied(1, addr) => Trap::Exception(prohibited, Some(addr)),
             Exit::Fault(_) if !addr.is_multiple_of(width.bytes()) => {
                 Trap::missing(self.pc, Missing::Unaligned(op))
             }
@@ -1456,10 +1531,12 @@ impl<C: Config> Core<C> {
                 self.sr[Sr::Ps as usize] = (ps & !PS_INTLEVEL) | f[1];
             }
             Op::RFE => {
+                self.returned(false);
                 self.sr[Sr::Ps as usize] &= !PS_EXCM;
                 target = Some(self.sr[Sr::Epc1 as usize]);
             }
             Op::RFDE => {
+                self.returned(false);
                 self.sr[Sr::Ps as usize] &= !PS_EXCM;
                 target = Some(self.sr[Sr::Depc as usize]);
             }
@@ -1478,6 +1555,9 @@ impl<C: Config> Core<C> {
                 let level = f[0] as usize;
                 if !(2..=7).contains(&level) {
                     return Err(Trap::missing(pc, Missing::Op(insn.op)));
+                }
+                if f[0] == C::DEBUG_LEVEL {
+                    self.returned(true);
                 }
                 self.sr[Sr::Ps as usize] = self.sr[EPS[level] as usize];
                 target = Some(self.sr[EPC[level] as usize]);
@@ -1603,6 +1683,9 @@ const fn latched<C: Config>() -> u32 {
 
 /// The access rights each region has at reset: 2, bypass the cache, read, write and execute.
 const REGION_RESET: u8 = 2;
+/// The access rights of a region where every access raises an exception, `XCHAL_CA_ILLEGAL` in
+/// both chips' `core-matmap.h`.
+const REGION_ILLEGAL: u8 = 15;
 /// The address bits that pick a region.
 const REGION_MASK: u32 = 0xe000_0000;
 
@@ -1687,7 +1770,7 @@ mod tests {
     fn everything_a_later_instruction_reads_shows_in_the_debug_text() {
         type Change = fn(&mut Core<Esp32s3>, usize);
         let text = format!("{:?}", core());
-        let changes: [(&str, usize, Change); 18] = [
+        let changes: [(&str, usize, Change); 19] = [
             ("ar", 64, |core, i| core.ar[i] ^= 1),
             ("sr", Sr::COUNT, |core, i| core.sr[i] ^= 1),
             ("fr", 16, |core, i| core.fr[i] ^= 1),
@@ -1709,6 +1792,12 @@ mod tests {
                 core.disabled = Some(CoprocessorDisabled {
                     coprocessor: 0,
                     op: Op::NOP,
+                    pc: 0,
+                });
+            }),
+            ("raised", 1, |core, _| {
+                core.raised = Some(Raised {
+                    why: Raise::Debug(0),
                     pc: 0,
                 });
             }),

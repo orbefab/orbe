@@ -4,8 +4,8 @@
 use std::ops::Range;
 
 use orbe_xtensa::{
-    Bus, Cause, Config, Core, Cycle, Esp32, Esp32s3, Exit, Missing, Op, PagedRam, Reset, Sr, Stop,
-    Unimplemented, Width,
+    Bus, Cause, Config, Core, Cycle, Esp32, Esp32s3, Exit, Missing, Op, PagedRam, Raise, Raised,
+    Reset, Sr, Stop, Unimplemented, Width,
 };
 
 pub const CODE: u32 = 0x4010_0000;
@@ -238,8 +238,8 @@ fn a_yielding_bus_stops_the_core_before_its_next_step() {
 /// `Core` is copied at every landing, so its size is pinned.
 #[test]
 fn core_size_is_pinned() {
-    assert_eq!(size_of::<Core<Esp32>>(), 960);
-    assert_eq!(size_of::<Core<Esp32s3>>(), 960);
+    assert_eq!(size_of::<Core<Esp32>>(), 976);
+    assert_eq!(size_of::<Core<Esp32s3>>(), 976);
 }
 
 /// `DBREAKAn` and `DBREAKCn` read back through `wsr` and `rsr`.
@@ -328,6 +328,114 @@ fn a_load_watch_stops_before_the_load() {
     assert_eq!(load.bus.ram.read(base, Width::Word), 0);
 }
 
+/// On the S3 a hit takes the debug exception, level 6, in place of the access. `DEBUGCAUSE` holds
+/// `DBREAK` with the watch's number, and the core keeps the exception until its `rfi`. At level 6
+/// the access runs.
+#[test]
+fn a_data_breakpoint_takes_the_debug_exception_on_the_s3() {
+    let base = RAM + 32;
+    let run = |watch: usize, level: u32, hex: &str| {
+        let mut bus = Flat::new(hex);
+        let mut core = core_at::<Esp32s3>(CODE);
+        core.set_special(Sr::Ps, 1 << 18 | level);
+        core.set_special(Sr::Vecbase, RAM);
+        core.set_a(2, 0x11);
+        core.set_a(3, base);
+        let watches = [(Sr::Dbreaka0, Sr::Dbreakc0), (Sr::Dbreaka1, Sr::Dbreakc1)];
+        core.set_special(watches[watch].0, base);
+        core.set_special(watches[watch].1, 0xc000_0020);
+        core.run_until(&mut bus, Cycle(1));
+        (core, bus.ram.read(base + 31, Width::Byte))
+    };
+    for (watch, hex, cause) in [
+        (0, "22431f", 0x004),
+        (1, "22431f", 0x104),
+        (1, "322300", 0x104),
+    ] {
+        let (core, stored) = run(watch, 5, hex);
+        assert_eq!(core.pc(), RAM + 0x280, "the level 6 vector");
+        assert_eq!(core.special(Sr::DebugCause), cause);
+        assert_eq!(core.special(Sr::Epc6), CODE);
+        assert_eq!(core.special(Sr::Eps6), 1 << 18 | 5);
+        assert_eq!(core.special(Sr::Ps) & 0x1f, 0x16);
+        assert_eq!((core.a(3), stored), (base, 0), "the access did not run");
+        let raised = Raised {
+            why: Raise::Debug(cause),
+            pc: CODE,
+        };
+        assert_eq!(core.raised(), Some(raised));
+    }
+    let (core, stored) = run(1, 6, "22431f");
+    assert_eq!((core.pc(), stored), (CODE + 3, 0x11));
+    assert_eq!(core.raised(), None);
+}
+
+/// The core keeps an exception until its handler returns: `rfe` ends the record of a fault and
+/// not that of the debug exception, which only `rfi 6` ends. A `syscall` leaves none.
+#[test]
+fn an_exception_is_kept_until_its_handler_returns() {
+    let mut core = core_at::<Esp32s3>(CODE);
+    core.set_special(Sr::Ps, 1 << 18);
+    core.set_special(Sr::Vecbase, RAM);
+    let mut bus = Flat::new("000000005000003000103600103500004000");
+    let [ill, syscall, rfe, rfi_6, rfi_5, brk] = [0, 1, 2, 3, 4, 5].map(|n| CODE + 3 * n);
+    let mut step = |core: &mut Core<Esp32s3>, pc: u32| {
+        core.set_pc(pc);
+        let next = Cycle(core.cycle().0 + 1);
+        core.run_until(&mut bus, next);
+        core.raised().map(|raised| (raised.why, raised.pc))
+    };
+    let fault = Some((Raise::Fault(Cause::IllegalInstruction), ill));
+    let debug = Some((Raise::Debug(1 << 3), brk));
+    assert_eq!(step(&mut core, syscall), None);
+    assert_eq!(step(&mut core, rfe), None);
+    assert_eq!(step(&mut core, ill), fault);
+    assert_eq!(step(&mut core, syscall), fault);
+    assert_eq!(step(&mut core, rfe), None);
+    assert_eq!(step(&mut core, brk), debug);
+    core.set_special(Sr::Eps5, 0x16);
+    assert_eq!(step(&mut core, rfe), debug);
+    assert_eq!(step(&mut core, rfi_5), debug);
+    assert_eq!(step(&mut core, rfi_6), None);
+}
+
+/// In a region the program denies, a load raises `LoadProhibited`, a store and an `s32c1i`
+/// `StoreProhibited` and a fetch `InstFetchProhibited`, unaligned or not. A fetch leaves its word's
+/// address in `EXCVADDR`.
+#[test]
+fn an_access_to_a_denied_region_is_prohibited() {
+    for region in [0, 4, 5, 6, 7] {
+        let base = region << 29;
+        let mut core = core_at::<Esp32s3>(CODE);
+        core.set_special(Sr::Ps, 1 << 18);
+        core.set_special(Sr::Vecbase, RAM);
+        // witlb a2, a3; wdtlb a2, a3; l32i a4, a3, 0; s32i a4, a3, 0; s32c1i a4, a3, 0
+        let mut bus = Flat::new("20635020e35042230042630042e300");
+        core.set_a(2, 15);
+        core.set_a(3, base);
+        core.run_until(&mut bus, Cycle(2));
+        let [load, store, swap] = [2, 3, 4].map(|n| CODE + 3 * n);
+        assert_eq!(core.pc(), load);
+        for (pc, addr, cause) in [
+            (load, base, Cause::LoadProhibited),
+            (load, base + 1, Cause::LoadProhibited),
+            (store, base, Cause::StoreProhibited),
+            (store, base + 1, Cause::StoreProhibited),
+            (swap, base, Cause::StoreProhibited),
+            (base, base, Cause::InstFetchProhibited),
+            (base + 1, base, Cause::InstFetchProhibited),
+        ] {
+            core.set_a(3, addr);
+            core.set_pc(pc);
+            let next = Cycle(core.cycle().0 + 1);
+            core.run_until(&mut bus, next);
+            let raised = core.raised().map(|raised| (raised.why, raised.pc));
+            assert_eq!(raised, Some((Raise::Fault(cause), pc)), "at {addr:#x}");
+            assert_eq!(core.special(Sr::ExcVaddr), addr);
+        }
+    }
+}
+
 struct Watched {
     stop: Stop,
     bus: Flat,
@@ -340,10 +448,10 @@ fn access(base: u32, hex: &str, addr: u32, control: u32) -> Watched {
     access_on(0, base, hex, addr, control)
 }
 
-/// As [`access`], on watch `which`. Watch 1 uses `DBREAKA1` and `DBREAKC1`.
+/// As [`access`], on watch `which`, on the classic core, which stops at a hit. Watch 1 uses `DBREAKA1` and `DBREAKC1`.
 fn access_on(which: u8, base: u32, hex: &str, addr: u32, control: u32) -> Watched {
     let mut bus = Flat::new(hex);
-    let mut core = core_at::<Esp32s3>(CODE);
+    let mut core = core_at::<Esp32>(CODE);
     core.set_a(2, 0x11);
     core.set_a(3, addr);
     let (addr_sr, control_sr) = if which == 0 {

@@ -12,7 +12,7 @@ const CLOCKS_ON: u32 = 0xf9c1_e06f | 1 << 17 | 1 << 20;
 /// starts unit 0's timer 0 from the 40 MHz crystal at no prescale, a period of 100 crystal
 /// cycles, with generator A high at TEZ and low at time stamp A, 30. A waits for TEZ and the
 /// timer starts at store 12, at cycle 38, so the pad rises at 38 + 100k and falls 30 later.
-fn servo_on() -> Vec<(u32, u32)> {
+pub(super) fn servo_on() -> Vec<(u32, u32)> {
     vec![
         (IO_MUX + 4 + 4 * 21, 1 << 12 | 3 << 10 | 1 << 9),
         (GPIO + 0x554 + 4 * 21, 160),

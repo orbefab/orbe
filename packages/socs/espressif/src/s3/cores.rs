@@ -41,20 +41,31 @@
 //! the storing core returns before its next step. Roused at a cycle, it stands on the first op
 //! of its spin that starts there or after, as if it had run each pass.
 //!
-//! `CCOUNT` counts through a hold while the APP CPU's clock runs, and not while
-//! `CLKGATE_EN` gates it. A reset sets it to 0.
+//! `CCOUNT` counts through a hold while the core's clock runs, and not while `CLKGATE_EN` gates
+//! the APP CPU's. A reset sets it to 0. A core that its RTC stall holds runs no step and takes no
+//! interrupt. An interrupt line that rises stays up for it to take when it runs on. The
+//! peripherals and the watchdogs run on.
+//!
+//! On a chip booted from flash, a reset of the PRO CPU leaves it in its boot ROM, which the model
+//! does not run. Once nothing keeps the APP CPU in its program, the run boots the chip again. IDF
+//! resets both CPUs from either one, the PRO CPU first when the APP CPU restarts the chip, and
+//! lets the PRO CPU go just before it resets the APP CPU. The run ends if the APP CPU runs on for
+//! [`APP_RESET_BOUND`] cycles beside a PRO CPU that would be in its ROM.
+//!
+//! IDF's panic handler stalls the other CPU before it prints, so a stall of one core by the other
+//! is where the run looks for a crash, as [`Cores::crash`] says.
 //!
 //! A store that makes an unstarted APP CPU runnable leaves it unstarted and records the cycle.
 //! The run ends if a later store to `SYSTEM_CORE_1_CONTROL_0_REG` does not set `RESETING`, or if
 //! [`APP_RESET_BOUND`] PRO CPU cycles pass with no reset. The bound is the model's, not a chip
 //! figure. A jump to itself while that release is pending ends at the bound, not as a halt.
 
-use orbe_xtensa::{Core, Cycle, Decodes, RamSpin, Sr, Stop};
+use orbe_xtensa::{Core, Cycle, Decodes, Raise, RamSpin, Sr, Stop};
 
-use super::Refused;
-use super::app::Steer;
+use super::app::{Move, Steer};
 use super::clock::{TICK_HZ, Tick};
 use super::soc::{CoreBus, Ending, Soc, Step};
+use super::{Crash, CrashKind, Refused, ResetCause};
 
 /// Which of the S3's two CPUs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -79,7 +90,8 @@ impl CoreId {
     }
 }
 
-/// PRO CPU cycles an unstarted APP CPU may stay runnable before the run ends.
+/// PRO CPU cycles an unstarted APP CPU may stay runnable before the run ends, and APP CPU cycles
+/// a reset PRO CPU may stay free to run its boot ROM.
 const APP_RESET_BOUND: u64 = 1_000;
 
 type Xtensa = Core<orbe_xtensa::Esp32s3>;
@@ -134,6 +146,22 @@ enum App {
     Started(Box<Lane>),
 }
 
+/// The PRO CPU after a reset, before the chip boots again.
+#[derive(Clone, Copy, Debug)]
+struct ProReset {
+    /// The cycle from which its boot ROM would run, or `None` while its RTC stall holds it.
+    free: Option<Cycle>,
+    /// Whether the APP CPU was reset since, so it runs its program no more.
+    app: bool,
+}
+
+/// `DEBUGCAUSE` bit 2 is a data breakpoint, and bits 8 to 11 its number. FreeRTOS guards the end
+/// of the running task's stack with number 1, `XCHAL_NUM_DBREAK - 1`, as IDF v5.5.5's
+/// `components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c` sets it, and its panic handler
+/// reads the same two fields to name the stack canary.
+const DEBUGCAUSE_DBREAK: u32 = 1 << 2;
+const STACK_BREAK: u32 = 1;
+
 /// How long a new count of running cores holds before the chip draws by it, 100 us in ticks.
 /// The datasheet's current tables give steady states, so a core's few microseconds in an
 /// interrupt between waits is left out of its draw, and the run does not stop for it.
@@ -143,6 +171,13 @@ pub(crate) const SETTLE: u64 = TICK_HZ / 10_000;
 pub(crate) struct Cores {
     pro: Lane,
     app: App,
+    /// The PRO CPU was reset, so it holds nothing of its program.
+    pro_reset: Option<ProReset>,
+    /// A crash the run has not taken.
+    pub(crate) crash: Option<Crash>,
+    /// Whether a crash was found since the chip booted. A panic that itself faults, and the
+    /// restart after a panic, stall the other core again.
+    crashed: bool,
     /// The cycle through which every core has run everything, apart from the other core's steps
     /// that a stopped core's turn holds back.
     reached: Cycle,
@@ -174,6 +209,9 @@ impl Cores {
                 run: Run::Ready,
             },
             app: App::Unstarted { released: None },
+            pro_reset: None,
+            crash: None,
+            crashed: false,
             rerun: None,
             running,
             pending: None,
@@ -246,7 +284,11 @@ impl Cores {
     /// The start of `id`'s next step, or its wake while parked, while it may run.
     fn key(&self, id: CoreId, soc: &Soc) -> Option<Cycle> {
         let lane = self.lane(id)?;
-        if id == CoreId::App && !soc.app_runs() {
+        let runs = match id {
+            CoreId::Pro => self.pro_reset.is_none() && !soc.stalled(CoreId::Pro),
+            CoreId::App => soc.app_runs(),
+        };
+        if !runs {
             return None;
         }
         match lane.run {
@@ -273,7 +315,7 @@ impl Cores {
             .any(|lane| matches!(lane.run, Run::Parked { .. } | Run::Spinning(_)))
     }
 
-    /// How many cores run instructions: the PRO CPU and a started APP CPU that its stall bits
+    /// How many cores run instructions: the PRO CPU and a started APP CPU that their stall bits
     /// let run, each while it is not in `WAITI`. A core at a jump to itself runs it. Table 5-9
     /// of the ESP32-S3 Series Datasheet v2.2 gives the other core of its one-core rows as idle,
     /// so an APP CPU that never started or is held counts as idle.
@@ -282,7 +324,8 @@ impl Cores {
             App::Started(lane) => soc.app_runs() && !lane.core.waiting(),
             App::Unstarted { .. } => false,
         };
-        u8::from(!self.pro.core.waiting()) + u8::from(app)
+        let pro = !soc.stalled(CoreId::Pro) && !self.pro.core.waiting();
+        u8::from(pro) + u8::from(app)
     }
 
     /// Each core, and the APP CPU once it starts, stops where its `WAITI` starts and ends, so
@@ -347,6 +390,30 @@ impl Cores {
         self.reached = keys.into_iter().flatten().min().unwrap_or(until);
     }
 
+    /// Whether the chip boots again: the PRO CPU was reset and nothing holds it, and the APP CPU
+    /// runs its program no more.
+    fn boots(&self, soc: &Soc) -> bool {
+        (self.pro_reset).is_some_and(|pro| {
+            pro.free.is_some() && (pro.app || self.key(CoreId::App, soc).is_none())
+        })
+    }
+
+    /// Stops the run for the chip to boot again, at the latest cycle any core ran to.
+    fn boot(&mut self, soc: &mut Soc) -> (CoreId, Stop) {
+        if let Some(app) = self.lane(CoreId::App).map(|lane| lane.core.cycle()) {
+            self.pro.core.skip_to(app);
+        }
+        self.reached = self.pro.core.cycle();
+        soc.ending = Some(Ending::Reboot);
+        (CoreId::Pro, Stop::Bus)
+    }
+
+    /// The cycle by which the APP CPU must have let go of a chip whose PRO CPU is in its ROM.
+    fn boot_bound(&self) -> Option<Cycle> {
+        let free = self.pro_reset?.free?;
+        Some(Cycle(free.0 + APP_RESET_BOUND))
+    }
+
     /// Runs the cores in order until every key reaches `until`, or a core stops for another
     /// reason, and returns that core and its stop. With no core that may run, the PRO CPU
     /// stops with [`Stop::Spin`] at the latest cycle any core ran to, and `reached` is `until`.
@@ -372,6 +439,15 @@ impl Cores {
                 self.refuse_unreset(soc);
                 self.reach(soc, until);
                 return (CoreId::Pro, Stop::Bus);
+            }
+            if self.boots(soc) {
+                return self.boot(soc);
+            }
+            if (self.boot_bound()).is_some_and(|at| self.core(CoreId::App).cycle() >= at) {
+                let refused = Refused::Register("RTC_CNTL", "pro_cpu_reset");
+                soc.ending = Some(Ending::Refused(refused));
+                self.reach(soc, until);
+                return (CoreId::App, Stop::Bus);
             }
             let keys = [self.key(CoreId::Pro, soc), self.key(CoreId::App, soc)];
             let rerun = self
@@ -414,6 +490,9 @@ impl Cores {
                 && let Some(at) = self.app_released()
             {
                 limit = limit.min(Cycle(at.0 + APP_RESET_BOUND));
+            }
+            if let Some(at) = self.boot_bound() {
+                limit = limit.min(at);
             }
             let watched = match self.lane(other_core(pick)).map(|lane| lane.run) {
                 Some(Run::Spinning(spin)) => {
@@ -491,30 +570,18 @@ impl Cores {
     /// Applies the steer a store by `storer` set.
     fn apply(&mut self, storer: CoreId, steer: Steer, soc: &Soc) {
         match steer {
-            Steer::Reset(at) => {
-                let mut core = Core::reset(CoreId::App.reset(), at);
-                if self.waits {
-                    core.stop_at_waits();
+            Steer::Cores { at, pro, app } => {
+                let other = [pro, app][other_core(storer) as usize];
+                if matches!(other, Some(Move::Run { .. })) && soc.stalled(other_core(storer)) {
+                    self.look_for_crash(storer, at, soc);
                 }
-                self.app = App::Started(Box::new(Lane {
-                    core,
-                    run: Run::Ready,
-                }));
+                if let Some(moved) = pro {
+                    self.move_pro(moved, at, soc);
+                }
+                if let Some(moved) = app {
+                    self.move_app(moved, at, soc);
+                }
             }
-            Steer::Run { at, clocked } => match &mut self.app {
-                App::Started(lane) => {
-                    lane.rouse(at);
-                    let ccount = lane.core.special(Sr::Ccount);
-                    lane.core.skip_to(at);
-                    if !clocked {
-                        lane.core.set_special(Sr::Ccount, ccount);
-                    }
-                }
-                App::Unstarted { released } if released.is_none() && soc.app_runs() => {
-                    *released = Some(at);
-                }
-                App::Unstarted { .. } => {}
-            },
             Steer::Wake(at) => {
                 let other = other_core(storer);
                 let nmi = soc.routes_to_nmi(other);
@@ -530,6 +597,133 @@ impl Cores {
                     Run::Ready | Run::Halted => {}
                 }
             }
+        }
+    }
+
+    /// Resets the PRO CPU, or stalls or frees it, at the store that starts at `at`.
+    fn move_pro(&mut self, moved: Move, at: Cycle, soc: &Soc) {
+        let free = (!soc.stalled(CoreId::Pro)).then_some(at);
+        match (&mut self.pro_reset, moved) {
+            (Some(pro), Move::Run { .. }) => pro.free = free,
+            (_, Move::Reset) => self.pro_reset = Some(ProReset { free, app: false }),
+            (None, Move::Run { .. }) => {
+                let at = Cycle(at.0 + bias(CoreId::Pro));
+                self.pro.rouse(at);
+                if free.is_some() {
+                    self.pro.core.skip_to(at);
+                }
+            }
+        }
+    }
+
+    /// Resets the APP CPU, or holds it or lets it run, at the store that starts at `at`.
+    fn move_app(&mut self, moved: Move, at: Cycle, soc: &Soc) {
+        match (&mut self.app, moved) {
+            (_, Move::Reset) => {
+                let mut core = Core::reset(CoreId::App.reset(), at);
+                if self.waits {
+                    core.stop_at_waits();
+                }
+                self.app = App::Started(Box::new(Lane {
+                    core,
+                    run: Run::Ready,
+                }));
+                if let Some(pro) = &mut self.pro_reset {
+                    pro.app = true;
+                }
+            }
+            (App::Started(lane), Move::Run { clocked }) => {
+                lane.rouse(at);
+                let ccount = lane.core.special(Sr::Ccount);
+                lane.core.skip_to(at);
+                if !clocked {
+                    lane.core.set_special(Sr::Ccount, ccount);
+                }
+            }
+            (App::Unstarted { released }, Move::Run { .. })
+                if released.is_none() && soc.app_runs() =>
+            {
+                *released = Some(at);
+            }
+            (App::Unstarted { .. }, Move::Run { .. }) => {}
+        }
+    }
+
+    /// Keeps the crash `core` handles at `at`, when it handles one, unless one was found since
+    /// the chip booted.
+    fn look_for_crash(&mut self, core: CoreId, at: Cycle, soc: &Soc) {
+        if self.crashed {
+            return;
+        }
+        if let Some((kind, pc)) = self.crash(core, soc) {
+            self.crashed = true;
+            self.crash = Some(Crash {
+                at: soc.clock.tick(at),
+                core,
+                kind,
+                pc,
+            });
+        }
+    }
+
+    /// As [`Cores::look_for_crash`], where the chip boots again at `at` after the reason IDF
+    /// recorded in `RTC_CNTL_STORE6_REG`. A program built for one core stalls no other in its
+    /// panic, so its crash shows here first.
+    pub(crate) fn crash_at_boot(&mut self, at: Tick, soc: &Soc) {
+        let cause = soc.reset_cause();
+        let panicked = matches!(
+            cause,
+            Some(ResetCause::Panic | ResetCause::InterruptWatchdog | ResetCause::TaskWatchdog)
+        );
+        if self.crashed || !panicked {
+            return;
+        }
+        let found = [CoreId::Pro, CoreId::App]
+            .into_iter()
+            .filter(|&core| self.lane(core).is_some())
+            .find_map(|core| Some((core, self.crash(core, soc)?)));
+        let (core, (kind, pc)) = found.unwrap_or((CoreId::Pro, (CrashKind::Panic, None)));
+        self.crashed = true;
+        self.crash = Some(Crash { at, core, kind, pc });
+    }
+
+    /// What the program on `core` crashed with, when that core is in a panic handler, and the PC
+    /// it crashed at. Each sign is one no sound program leaves there:
+    ///
+    /// - IDF's task watchdog handler records its reset reason in `RTC_CNTL_STORE6_REG` before it
+    ///   calls the panic handler, with no exception.
+    /// - The core raised an exception that no handler has returned from.
+    /// - Timer group 1's watchdog, which IDF uses to find interrupts off for too long, raised its
+    ///   interrupt. Only the panic handler takes it, at level 4.
+    fn crash(&self, core: CoreId, soc: &Soc) -> Option<(CrashKind, Option<u32>)> {
+        if soc.reset_cause() == Some(ResetCause::TaskWatchdog) {
+            return Some((CrashKind::TaskWatchdog, None));
+        }
+        let core = self.core(core);
+        if let Some(raised) = core.raised() {
+            let kind = match raised.why {
+                Raise::Fault(cause) => CrashKind::Exception(cause),
+                Raise::Debug(cause)
+                    if cause & DEBUGCAUSE_DBREAK != 0 && (cause >> 8) & 0xf == STACK_BREAK =>
+                {
+                    CrashKind::StackCanary
+                }
+                Raise::Debug(_) => CrashKind::Debug,
+            };
+            return Some((kind, Some(raised.pc)));
+        }
+        (soc.watchdogs.timg1_raised())
+            .then(|| (CrashKind::InterruptWatchdog, Some(core.special(Sr::Epc4))))
+    }
+
+    /// Draws on for the cores that ran before the chip booted again at `now`, until the new
+    /// count has held.
+    pub(crate) fn draw_as(&mut self, old: &Cores, now: Tick) {
+        self.pending = (self.running != old.running).then_some((self.running, now));
+        self.running = old.running;
+        #[cfg(test)]
+        {
+            self.slices_left = old.slices_left;
         }
     }
 }
