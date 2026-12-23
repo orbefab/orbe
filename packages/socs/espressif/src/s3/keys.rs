@@ -138,8 +138,9 @@ fn key_id(entry: &[u32]) -> u8 {
     (entry[1] >> 30) as u8
 }
 
-/// Whether `word` is a word 1 that `hal_crypto_set_key_entry` writes for entry `n`, or 0.
-fn is_word1(n: usize, word: u32) -> bool {
+/// Whether `word` is a word 1 that `hal_crypto_set_key_entry` writes for entry `n`, or 0. Without
+/// `flags` it is a driver that leaves bit 27 at 0 whatever the key ID.
+fn is_word1(n: usize, word: u32, flags: bool) -> bool {
     let cipher = (word >> 18) & 7;
     let kind = match cipher {
         WEP => 7,
@@ -151,7 +152,7 @@ fn is_word1(n: usize, word: u32) -> bool {
             && (word >> 21) & 7 == kind
             && (word & WEP104 == 0 || cipher == WEP)
             && (word & LONG == 0 || cipher == GCMP)
-            && (word & KEY_ID_NOT_3 != 0) == (word >> 30 != 3)
+            && (word & KEY_ID_NOT_3 != 0) == (flags && word >> 30 != 3)
 }
 
 /// Whether `word` is a value the blobs leave in interface `n`'s crypto word.
@@ -165,8 +166,9 @@ fn is_control(n: u32, word: u32) -> bool {
 }
 
 /// The name a store of `value` to `addr` is refused by, when `addr` is a word of the key table or
-/// of its control words and `value` is one no blob function writes there.
-pub(crate) fn refused(addr: u32, value: u32) -> Option<&'static str> {
+/// of its control words and `value` is one no blob function writes there. `flags` is
+/// [`Layout::key_id_flag`](super::wifi::Layout::key_id_flag).
+pub(crate) fn refused(addr: u32, value: u32, flags: bool) -> Option<&'static str> {
     let ok = match addr {
         VALID => value & !VALID_BITS == 0,
         SMS4 => value & !SMS4_BITS == 0,
@@ -177,7 +179,7 @@ pub(crate) fn refused(addr: u32, value: u32) -> Option<&'static str> {
             if !addr.is_multiple_of(4) || at >= ENTRIES * WORDS || at % WORDS != 1 {
                 return None;
             }
-            return (!is_word1(at / WORDS, value)).then_some("key_entry");
+            return (!is_word1(at / WORDS, value, flags)).then_some("key_entry");
         }
     };
     (!ok).then_some(if addr == VALID {
@@ -522,7 +524,7 @@ mod tests {
             (INIT, 25),
         ];
         for (addr, value) in kept {
-            assert_eq!(refused(addr, value), None, "{addr:#x} {value:#x}");
+            assert_eq!(refused(addr, value, true), None, "{addr:#x} {value:#x}");
         }
         let refusals = [
             (word1(4), STOCK_PAIRWISE | 1 << 17, "key_entry"),
@@ -557,11 +559,20 @@ mod tests {
             (INIT, 1 << 31, "crypto_init"),
         ];
         for (addr, value, name) in refusals {
-            assert_eq!(refused(addr, value), Some(name), "{addr:#x} {value:#x}");
+            assert_eq!(
+                refused(addr, value, true),
+                Some(name),
+                "{addr:#x} {value:#x}"
+            );
         }
         // The address and the key words take any value, and so do words past the table.
         for addr in [KEYS, KEYS + 8, KEYS + 40 * 4 + 24, KEYS + 40 * 25 + 4] {
-            assert_eq!(refused(addr, 0xdead_beef), None, "{addr:#x}");
+            assert_eq!(refused(addr, 0xdead_beef, true), None, "{addr:#x}");
+        }
+        // The classic ESP32's driver, for the pairwise and the group key of a station.
+        for (addr, value) in [(KEYS + 4 * 40 + 4, 0x006c_0001), (KEYS + 4, 0x40cc_0001)] {
+            assert_eq!(refused(addr, value, false), None, "{addr:#x}");
+            assert_eq!(refused(addr, value, true), Some("key_entry"), "{addr:#x}");
         }
     }
 

@@ -70,6 +70,48 @@ use orbe_model::air::{Ack, Mcs, Ofdm, Preamble, Rate, SIFS_PS};
 use super::clock::{TICK_HZ, Tick};
 use super::keys::{self, Opened, Sealed};
 
+/// One chip's radio: the words it keeps and what its MAC does otherwise than another's. The words
+/// whose meaning the chips share go by the S3's addresses, which each chip's own table gives for
+/// its registers.
+pub(crate) struct Layout {
+    pub(crate) name: &'static str,
+    /// The words kept, sorted.
+    pub(crate) words: &'static [u32],
+    /// What a word reads at power-up where it is not 0, sorted by address.
+    pub(crate) power_up: &'static [(u32, u32)],
+    /// The bits of SRAM's data addresses above the 20 a DMA address word holds.
+    pub(crate) sram: u32,
+    /// The event bits a frame received sets.
+    pub(crate) event_rx: u32,
+    /// The event bits the driver enables that the model never raises.
+    pub(crate) events_other: u32,
+    /// The bits of `RTC_CNTL_ANA_CONF_REG` a store may set, and those it must.
+    pub(crate) ana_conf: [u32; 2],
+    /// Whether the driver sets bit 27 of a key entry's second word unless the key ID is 3.
+    pub(crate) key_id_flag: bool,
+    /// The words of `rx_ctrl` before a frame.
+    pub(crate) rx_ctrl: fn(RxCtrl) -> Vec<u32>,
+}
+
+impl std::fmt::Debug for Layout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name)
+    }
+}
+
+/// The S3's radio.
+pub(crate) static S3: Layout = Layout {
+    name: "ESP32-S3",
+    words: &WORDS,
+    power_up: &POWER_UP,
+    sram: 0x3fc0_0000,
+    event_rx: EVENT_RX,
+    events_other: EVENTS_INIT_OTHER,
+    ana_conf: [ANA_CONF_BITS, SAR_I2C_PU],
+    key_id_flag: true,
+    rx_ctrl,
+};
+
 /// The words kept, sorted.
 const WORDS: [u32; 291] = [
     // FE2
@@ -462,27 +504,38 @@ const POWER_UP: [(u32, u32); 79] = [
     (0x6003_5128, 0x001f_e000),
 ];
 
-fn power_up_value(addr: u32) -> u32 {
-    POWER_UP
+fn power_up_value(power_up: &[(u32, u32)], addr: u32) -> u32 {
+    power_up
         .binary_search_by_key(&addr, |&(at, _)| at)
-        .map_or(0, |idx| POWER_UP[idx].1)
+        .map_or(0, |idx| power_up[idx].1)
 }
 
 /// Whether `addr` lies in the Wi-Fi power domain gated by `RTC_CNTL_DIG_PWC` bit 17
 /// (`WIFI_FORCE_PD`) and isolated by `RTC_CNTL_DIG_ISO` bit 28 (`WIFI_FORCE_ISO`): FE2, FE, BT,
 /// the `0x6001_cxxx` / NRX / BB blocks and MAC `0x6003_3xxx`..=`0x6003_4xxx`. I2C_MST
 /// (`0x6000_exxx`) and MAC `0x6003_5xxx` keep their contents while the domain is powered down.
+/// On the classic ESP32 the same blocks lie as far from `0x3ff4_0000`, and that they are the ones
+/// the domain holds is a guess.
 fn in_wifi_power_domain(addr: u32) -> bool {
     matches!(
-        addr & !0xfff,
-        0x6000_5000
-            | 0x6000_6000
-            | 0x6001_1000
-            | 0x6001_c000
-            | 0x6001_d000
-            | 0x6003_3000
-            | 0x6003_4000
-    )
+        block(addr),
+        0x5000 | 0x6000 | 0x1_1000 | 0x1_c000 | 0x1_d000
+    ) || in_mac(addr)
+}
+
+/// Whether `addr` lies in the MAC's blocks of the Wi-Fi power domain.
+fn in_mac(addr: u32) -> bool {
+    matches!(block(addr), 0x3_3000 | 0x3_4000)
+}
+
+/// The block of `addr` past the chip's first peripheral, UART0.
+fn block(addr: u32) -> u32 {
+    let first = if addr < 0x6000_0000 {
+        0x3ff4_0000
+    } else {
+        0x6000_0000
+    };
+    addr.wrapping_sub(first) & !0xfff
 }
 
 /// The peak detector's run in I2C_MST+0x50 ([`PWDET_CTRL`]). `rom_pkdet_vol_start` (ROM
@@ -551,9 +604,8 @@ const PLCP0: u32 = 0x6003_3d08;
 const PLCP0_START: u32 = 1 << 31;
 const PLCP0_ACTIVE: u32 = 3 << 30;
 /// The DMA descriptor's address in a PLCP0 word, as `mac_tx_set_plcp0` writes it. The high bits
-/// are SRAM's on the data bus, a guess.
+/// are SRAM's on the data bus ([`Layout::sram`]), a guess.
 const PLCP0_DESCRIPTOR: u32 = 0xf_ffff;
-const SRAM_DATA: u32 = 0x3fc0_0000;
 /// Queue 0's PLCP1 word, the base of `mac_tx_set_plcp1`. Queue `q`'s words sit [`STRIDE`] `q`
 /// below queue 0's, as the ROM's `mul -76` puts them.
 const PLCP1: u32 = 0x6003_42f8;
@@ -627,8 +679,7 @@ const EVENTS_CLEAR: u32 = 0x6003_3c40;
 const EVENTS_ENABLE: u32 = 0x6003_3c34;
 /// The event `wDev_ProcessFiq` answers with `lmacPostTxComplete`.
 const EVENT_TX_DONE: u32 = 1 << 7;
-const EVENTS_MODELLED: u32 = EVENT_TX_DONE | EVENT_BEACON | EVENT_RX;
-const EVENTS_INIT_OTHER: u32 = 0x19a8_79e0 & !EVENTS_MODELLED;
+const EVENTS_INIT_OTHER: u32 = 0x19a8_79e0 & !(EVENT_TX_DONE | EVENT_BEACON | EVENT_RX);
 /// One bit per queue that finished a frame, as `hal_mac_get_txq_state(2)` reads it, and the word
 /// `hal_mac_clr_txq_state(2)` ORs a queue's bit into to clear it. That word reads 0, a guess.
 const TX_DONE: u32 = 0x6003_3cb0;
@@ -981,10 +1032,11 @@ const PWDET_FE_EN: u32 = 1 << 7;
 /// inside `pwdet_tone_start`'s 2 us delay. Exact hardware duration is unverified on the board.
 const PWDET_BURST_TICKS: u64 = 686;
 
-/// The radio's words, in [`WORDS`] order, and the MAC's transmit path.
+/// The radio's words, in the order of [`Layout::words`], and the MAC's transmit path.
 #[derive(Clone, Debug)]
 pub(crate) struct Radio {
-    words: [u32; WORDS.len()],
+    layout: &'static Layout,
+    words: Box<[u32]>,
     /// The channel the RF PLL was last started on, `None` before then or off a channel's centre.
     channel: Option<u8>,
     /// The frequency offset in whole MHz above 2400 MHz from the last `FREQ` start, while the
@@ -1130,9 +1182,11 @@ pub(crate) enum Store {
 }
 
 impl Radio {
-    pub(crate) fn new() -> Radio {
+    pub(crate) fn new(layout: &'static Layout) -> Radio {
+        let power_up = |&addr: &u32| power_up_value(layout.power_up, addr);
         Radio {
-            words: WORDS.map(power_up_value),
+            layout,
+            words: layout.words.iter().map(power_up).collect(),
             channel: None,
             freq_mhz: None,
             iq_est_done_at: None,
@@ -1181,28 +1235,11 @@ impl Radio {
         let powered = dig_pwc & WIFI_FORCE_PD == 0;
         let isolated = dig_iso & WIFI_FORCE_ISO != 0;
         if self.domain_powered && !powered {
-            for (slot, &addr) in WORDS.iter().enumerate() {
-                if in_wifi_power_domain(addr) {
-                    self.words[slot] = power_up_value(addr);
-                }
-            }
+            self.forget(in_wifi_power_domain);
             self.channel = None;
             self.freq_mhz = None;
             self.freq_busy_until = None;
             self.iq_est_done_at = None;
-            self.airing = None;
-            self.aired = None;
-            self.pending = None;
-            self.txop_rest.clear();
-            self.txop.fill(0);
-            self.events = 0;
-            self.done = 0;
-            self.status.fill(0);
-            self.rx_next = 0;
-            self.rx_last = 0;
-            self.rx_at = None;
-            self.beacon_at = None;
-            self.keys.fill(0);
             self.pwdet_until = None;
             // `TSF_ACTIVE` (0x6003_502c) reads 2 (bit 1 set) at boot and again after `WIFI_OFF`.
             self.tsf_active = true;
@@ -1211,12 +1248,41 @@ impl Radio {
         self.domain_isolated = isolated;
     }
 
-    fn slot(addr: u32) -> Option<usize> {
-        WORDS.binary_search(&addr).ok()
+    /// Puts the words `gone` takes back at their power-up values, and the MAC with them.
+    fn forget(&mut self, gone: fn(u32) -> bool) {
+        for (word, &addr) in self.words.iter_mut().zip(self.layout.words) {
+            if gone(addr) {
+                *word = power_up_value(self.layout.power_up, addr);
+            }
+        }
+        self.airing = None;
+        self.aired = None;
+        self.pending = None;
+        self.txop_rest.clear();
+        self.txop.fill(0);
+        self.events = 0;
+        self.done = 0;
+        self.status.fill(0);
+        self.rx_next = 0;
+        self.rx_last = 0;
+        self.rx_at = None;
+        self.beacon_at = None;
+        self.keys.fill(0);
+    }
+
+    fn slot(&self, addr: u32) -> Option<usize> {
+        self.layout.words.binary_search(&addr).ok()
+    }
+
+    /// Whether the driver enables the events of `value`.
+    fn enables(&self, value: u32) -> bool {
+        let modelled = EVENT_TX_DONE | EVENT_BEACON | self.layout.event_rx;
+        let other = value & !modelled;
+        other == 0 || other == self.layout.events_other
     }
 
     fn word(&self, addr: u32) -> u32 {
-        Self::slot(addr).map_or(0, |slot| self.words[slot])
+        self.slot(addr).map_or(0, |slot| self.words[slot])
     }
 
     /// The transmit queue whose word at queue 0's `base` lies at `addr`, `stride` apart.
@@ -1248,7 +1314,7 @@ impl Radio {
                 0
             });
         }
-        let slot = Self::slot(addr)?;
+        let slot = self.slot(addr)?;
         if in_wifi_power_domain(addr) && !self.domain_accessible() {
             return Some(0);
         }
@@ -1340,7 +1406,8 @@ impl Radio {
                 return Store::Kept;
             }
             self.keys[at] = value;
-            return keys::refused(addr, value).map_or(Store::Kept, Store::Refused);
+            return keys::refused(addr, value, self.layout.key_id_flag)
+                .map_or(Store::Kept, Store::Refused);
         }
         if let Some(at) = txop_slot(addr) {
             if !self.domain_accessible() {
@@ -1349,7 +1416,7 @@ impl Radio {
             self.txop[at] = value;
             return Store::Kept;
         }
-        let Some(slot) = Self::slot(addr) else {
+        let Some(slot) = self.slot(addr) else {
             return Store::Unkept;
         };
         if in_wifi_power_domain(addr) && !self.domain_accessible() {
@@ -1357,7 +1424,7 @@ impl Radio {
         }
         self.settle(now);
         let kept = std::mem::replace(&mut self.words[slot], value);
-        if let Some(setting) = keys::refused(addr, value) {
+        if let Some(setting) = keys::refused(addr, value, self.layout.key_id_flag) {
             return Store::Refused(setting);
         }
         let starts = |bit: u32| value & bit != 0 && kept & bit == 0;
@@ -1378,9 +1445,7 @@ impl Radio {
             I2C_MST_STATUS_54 => self.words[slot] = value | I2C_MST_STATUS_54_DONE,
             BT_POWER_UP_1 | BT_POWER_UP_2 => self.words[slot] = kept,
             EVENTS_CLEAR => self.events &= !value,
-            EVENTS_ENABLE if !matches!(value & !EVENTS_MODELLED, 0 | EVENTS_INIT_OTHER) => {
-                return Store::Refused("events_enable");
-            }
+            EVENTS_ENABLE if !self.enables(value) => return Store::Refused("events_enable"),
             TX_DONE_CLEAR => self.done &= !value,
             FREQ if starts(FREQ_START) => {
                 let half_mhz = value & FREQ_HALF_MHZ;
@@ -1595,12 +1660,16 @@ impl Radio {
             return Err("txop_queue");
         }
         let length = (plcp1 & PLCP1_LENGTH) as usize;
-        let first =
-            self.prepare_frame(plcp1, SRAM_DATA | (plcp0 & PLCP0_DESCRIPTOR), length, &byte)?;
+        let first = self.prepare_frame(
+            plcp1,
+            self.layout.sram | (plcp0 & PLCP0_DESCRIPTOR),
+            length,
+            &byte,
+        )?;
         let mut rest = VecDeque::with_capacity(extra as usize);
         for idx in 1..=extra {
             let word = self.txop_word(txop_q, idx);
-            let desc = SRAM_DATA | (word & PLCP0_DESCRIPTOR);
+            let desc = self.layout.sram | (word & PLCP0_DESCRIPTOR);
             let len = ((word >> TXOP_LENGTH_SHIFT) & PLCP1_LENGTH) as usize;
             let mpdu = self.prepare_frame(plcp1, desc, len, &byte)?;
             rest.push_back(QueuedFrame {
@@ -1794,10 +1863,11 @@ impl Radio {
     /// ([`ANA_CONF`]).
     pub(crate) fn power(&mut self, now: Tick, ana_conf: u32) -> Option<&'static str> {
         self.settle(now);
-        if ana_conf & !ANA_CONF_BITS != 0 {
+        let [may, must] = self.layout.ana_conf;
+        if ana_conf & !may != 0 {
             return Some("ana_conf");
         }
-        if ana_conf & SAR_I2C_PU == 0 {
+        if ana_conf & must != must {
             return Some("sar_i2c_off");
         }
         let busy = self.airing.is_some() || self.pending.is_some();
@@ -1902,18 +1972,26 @@ impl Radio {
             return Received::Refused("rx_descriptor");
         };
         let psdu = frame.mpdu.len() + FCS;
-        let length = RX_CTRL + psdu;
+        let Some(code) = rx_rate(frame.rate) else {
+            return Received::Refused("rx_rate");
+        };
+        let arrival = rx_timestamp(frame.start, now, frame.rate, frame.mpdu.len());
+        let words = (self.layout.rx_ctrl)(RxCtrl {
+            rssi_dbm: frame.rssi_dbm,
+            noise_dbm: frame.noise_dbm,
+            code,
+            slots,
+            timestamp: tsf(arrival) as u32,
+            psdu: psdu as u32,
+            rx_state,
+        });
+        let length = 4 * words.len() + psdu;
         // The frame fits one descriptor's buffer: `size`, bits 0 to 11. A frame across several
         // descriptors is not modelled.
         if length > (head & 0xfff) as usize {
             return Received::Refused("rx_length");
         }
-        let Some(code) = rx_rate(frame.rate) else {
-            return Received::Refused("rx_rate");
-        };
         let mut bytes = Vec::with_capacity(length);
-        let mut words = self.rx_ctrl(now, frame, code, slots, psdu);
-        words[11] |= rx_state << RX_STATE_SHIFT;
         for word in words {
             bytes.extend_from_slice(&word.to_le_bytes());
         }
@@ -2038,34 +2116,6 @@ impl Radio {
         ))
     }
 
-    /// The `rx_ctrl` words before a frame received at `now` whose PSDU, with the FCS, is `psdu`
-    /// bytes. The MAC fills, as `wDev_ProcessRxSucData` and IDF's field names read them: the
-    /// RSSI, the rate and the signal mode in word 0 with the slots that took it in bits 28 and
-    /// 29; the MCS of an HT frame in word 1; the MAC clock in microseconds when the first bit of
-    /// the frame body (the Timestamp field of a Beacon or Probe Response, IEEE 802.11-2020
-    /// 9.4.1.10 and 11.1.3.2, which `ic_update_sta_tsf` adds directly to `MAC_CLOCK - timestamp`)
-    /// arrived in word 3; the noise floor in word 5; the length with the FCS in word 11, with
-    /// `rx_state` 0. The driver writes the channel into word 2 itself. Every other bit is 0.
-    fn rx_ctrl(
-        &self,
-        now: Tick,
-        frame: Heard<'_>,
-        code: RxRate,
-        slots: u32,
-        psdu: usize,
-    ) -> [u32; 12] {
-        let mut words = [0; 12];
-        words[0] = u32::from(frame.rssi_dbm as u8)
-            | code.rate << 8
-            | code.sig_mode << 14
-            | slots << FILTER_MATCH_SHIFT;
-        words[1] = code.mcs;
-        words[3] = tsf(rx_timestamp(frame.start, now, frame.rate, frame.mpdu.len())) as u32;
-        words[5] = u32::from(frame.noise_dbm as u8);
-        words[11] = psdu as u32;
-        words
-    }
-
     /// Finishes the frame that is done by `now`, and raises the receive event and the TBTT that
     /// are due. A TBTT counts the next one from the microsecond after it.
     fn settle(&mut self, now: Tick) {
@@ -2076,7 +2126,7 @@ impl Radio {
         }
         if self.rx_at.is_some_and(|at| at <= now) {
             self.rx_at = None;
-            self.events |= EVENT_RX;
+            self.events |= self.layout.event_rx;
         }
         if self.beacon_at.is_some_and(|at| at <= now) {
             self.beacon_at = None;
@@ -2092,7 +2142,7 @@ impl Radio {
             None => TX_SUCCESS,
         };
         self.status[pending.queue as usize] = (pending.completed << TX_STATUS_TXOP_SHIFT) | outcome;
-        if let Some(slot) = Self::slot(PLCP0 - 8 * pending.queue) {
+        if let Some(slot) = self.slot(PLCP0 - 8 * pending.queue) {
             self.words[slot] &= !PLCP0_ACTIVE;
         }
         self.done |= 1 << pending.queue;
@@ -2156,14 +2206,61 @@ fn fcs(mpdu: &[u8]) -> u32 {
     !crc
 }
 
+/// What the MAC writes into the `rx_ctrl` before a frame.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RxCtrl {
+    pub(crate) rssi_dbm: i8,
+    pub(crate) noise_dbm: i8,
+    pub(crate) code: RxRate,
+    /// The filter slots that took the frame, as bits.
+    pub(crate) slots: u32,
+    /// The MAC clock in microseconds when the first bit of the frame body (the Timestamp field of
+    /// a Beacon or Probe Response, IEEE 802.11-2020 9.4.1.10 and 11.1.3.2, which
+    /// `ic_update_sta_tsf` adds directly to `MAC_CLOCK - timestamp`) arrived.
+    pub(crate) timestamp: u32,
+    /// The PSDU's bytes, with the FCS.
+    pub(crate) psdu: u32,
+    pub(crate) rx_state: u32,
+}
+
+/// The S3's `rx_ctrl`. The MAC fills, as `wDev_ProcessRxSucData` and IDF's field names read them:
+/// the RSSI, the rate and the signal mode in word 0 with the slots that took it in bits 28 and
+/// 29, the MCS of an HT frame in word 1, the timestamp in word 3, the noise floor in word 5, and
+/// the length and `rx_state` in word 11. The driver writes the channel into word 2 itself. Every
+/// other bit is 0.
+fn rx_ctrl(frame: RxCtrl) -> Vec<u32> {
+    let mut words = vec![0; RX_CTRL / 4];
+    words[0] = frame.first();
+    words[1] = frame.code.mcs;
+    words[3] = frame.timestamp;
+    words[5] = u32::from(frame.noise_dbm as u8);
+    words[11] = frame.last();
+    words
+}
+
+impl RxCtrl {
+    /// The first word, which every chip has alike but for the RSSI.
+    pub(crate) fn first(self) -> u32 {
+        u32::from(self.rssi_dbm as u8)
+            | self.code.rate << 8
+            | self.code.sig_mode << 14
+            | self.slots << FILTER_MATCH_SHIFT
+    }
+
+    /// The last word, the length and the outcome.
+    pub(crate) fn last(self) -> u32 {
+        self.psdu | self.rx_state << RX_STATE_SHIFT
+    }
+}
+
 /// How `rx_ctrl` names a frame's rate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct RxRate {
+pub(crate) struct RxRate {
     /// The `wifi_phy_rate_t` of a non-HT frame, 0 for an HT one.
-    rate: u32,
+    pub(crate) rate: u32,
     /// 0 for non-HT, 1 for HT.
-    sig_mode: u32,
-    mcs: u32,
+    pub(crate) sig_mode: u32,
+    pub(crate) mcs: u32,
 }
 
 /// The `rx_ctrl` rate fields of a frame at `rate`: the code [`rate`] reads from a PLCP1 word, a
@@ -2315,13 +2412,14 @@ mod tests {
 
     /// A radio whose RF is powered, as the PHY's start leaves it.
     fn powered() -> Radio {
-        let mut radio = Radio::new();
+        let mut radio = Radio::new(&S3);
         assert_eq!(radio.power(Tick(0), RF_ON), None);
         radio
     }
 
     #[test]
     fn the_words_are_sorted_and_lie_in_the_radio_blocks() {
+        let radio = Radio::new(&S3);
         assert!(WORDS.windows(2).all(|pair| pair[0] < pair[1]));
         for addr in WORDS {
             assert_eq!(addr % 4, 0, "{addr:#x}");
@@ -2337,13 +2435,13 @@ mod tests {
             assert_ne!(addr, rng::WDEV_RND_REG);
         }
         for addr in [PWDET_CTRL, TXDC_CTRL] {
-            assert!(Radio::slot(addr).is_some(), "{addr:#x}");
+            assert!(radio.slot(addr).is_some(), "{addr:#x}");
         }
         assert!(POWER_UP.windows(2).all(|pair| pair[0].0 < pair[1].0));
         for (addr, _) in POWER_UP {
-            assert!(Radio::slot(addr).is_some(), "{addr:#x}");
+            assert!(radio.slot(addr).is_some(), "{addr:#x}");
         }
-        assert!(Radio::slot(HAL_INIT).is_some());
+        assert!(radio.slot(HAL_INIT).is_some());
     }
 
     fn read(radio: &mut Radio, addr: u32) -> Option<u32> {
@@ -2410,11 +2508,12 @@ mod tests {
 
     #[test]
     fn the_queue_words_are_kept() {
+        let radio = Radio::new(&S3);
         for addr in [PLCP0, PLCP1, TX_STATUS, EVENTS, EVENTS_CLEAR, EVENTS_ENABLE] {
-            assert!(Radio::slot(addr).is_some(), "{addr:#x}");
+            assert!(radio.slot(addr).is_some(), "{addr:#x}");
         }
         for addr in [TX_DONE, TX_DONE_CLEAR, FREQ] {
-            assert!(Radio::slot(addr).is_some(), "{addr:#x}");
+            assert!(radio.slot(addr).is_some(), "{addr:#x}");
         }
         for addr in [
             RX_RELOAD,
@@ -2425,14 +2524,14 @@ mod tests {
             TSF_LOW,
             TSF_HIGH,
         ] {
-            assert!(Radio::slot(addr).is_some(), "{addr:#x}");
+            assert!(radio.slot(addr).is_some(), "{addr:#x}");
         }
         for slot in 0..2 {
             for addr in [RA, RA_MASK, BSSID, BSSID_MASK] {
                 for word in [addr + 8 * slot, addr + 8 * slot + 4] {
                     // Slot 1's BSSID, which the stock station never sets, reads 0.
                     if slot == 0 || addr == RA || addr == RA_MASK {
-                        assert!(Radio::slot(word).is_some(), "{word:#x}");
+                        assert!(radio.slot(word).is_some(), "{word:#x}");
                     }
                 }
             }
@@ -2993,7 +3092,7 @@ mod tests {
     #[test]
     fn the_key_table_is_storage() {
         let mut radio = powered();
-        assert!(Radio::slot(0x6003_3814).is_some(), "the valid bits");
+        assert!(radio.slot(0x6003_3814).is_some(), "the valid bits");
         let last = keys::KEYS + 4 * (KEY_TABLE - 1) as u32;
         for addr in [keys::KEYS, last] {
             assert!(blocks::name(addr).starts_with("RADIO"), "{addr:#x}");

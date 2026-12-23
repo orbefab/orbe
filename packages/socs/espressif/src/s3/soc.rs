@@ -828,7 +828,7 @@ impl Soc {
     }
 
     pub(crate) fn use_radio(&mut self, now: Tick) {
-        let mut radio = Box::new(Radio::new());
+        let mut radio = Box::new(Radio::new(&wifi::S3));
         let ana_conf = self.plain.get(&(RTC_CNTL + wifi::ANA_CONF)).copied();
         radio.power(now, ana_conf.unwrap_or(0));
         let dig_pwc = self

@@ -69,7 +69,7 @@ mod timers;
 mod tsens;
 mod uart;
 mod usb;
-mod wifi;
+pub(crate) mod wifi;
 
 use std::collections::VecDeque;
 use std::sync::Arc;
