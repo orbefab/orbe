@@ -3,7 +3,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, test } from "vitest";
-import { Card, DRAG_PX, NetworkBody } from "./cards";
+import { Card, DRAG_PX, NetworkBody, SerialBody } from "./cards";
 import { NETWORK_TRIMMED } from "./network";
 import type { FrameMessage, ToViewer } from "./protocol";
 import type { SessionSource } from "./session";
@@ -192,4 +192,28 @@ test("the Network card lists each line with its time, follows new lines and star
   expect(host.textContent).toContain(NETWORK_TRIMMED);
   say({ type: "scene" } as ToViewer);
   expect(shown()).toEqual([]);
+});
+
+test("the serial card names each port once two have printed", () => {
+  const said: ((message: ToViewer) => void)[] = [];
+  const source = {
+    subscribe(listener: (message: ToViewer) => void) {
+      said.push(listener);
+      return () => {};
+    },
+  } as unknown as SessionSource;
+  const say = (serial: FrameMessage["serial"]) => act(() => said.forEach((listener) => listener({ type: "frame", serial } as FrameMessage)));
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  roots.push(root);
+  act(() => root.render(<SerialBody source={source} />));
+  expect(host.textContent).toBe("No serial output yet.");
+  say([{ ref: "left", port: "USART0", from: 0, text: "hello from left" }]);
+  expect(host.textContent).toBe("hello from left");
+  say([{ ref: "right", port: "USART0", from: 0, text: "hello from right" }]);
+  expect([...host.querySelectorAll("section")].map((port) => [port.querySelector("h3")?.textContent, port.querySelector("pre")?.textContent])).toEqual([
+    ["left USART0", "hello from left"],
+    ["right USART0", "hello from right"],
+  ]);
 });

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use common::{put, record};
-use orbe_registry::{Registry, build, publish, read_output, unbumped};
+use orbe_registry::{Notices, Registry, build, publish, read_output, unbumped};
 use serde_json::Value;
 
 /// A part that uses only keys, kinds and units `lamp` uses, with another param name.
@@ -53,7 +53,7 @@ fn built(dir: &Path) -> Registry {
 /// What the site stores after the first release, `0.13.0`, publishes `third_party()`.
 fn first() -> Registry {
     let src = common::third_party();
-    read_output(publish(None, &built(src.path()), "0.13.0").unwrap()).unwrap()
+    read_output(publish(None, &built(src.path()), "0.13.0", &Notices::new()).unwrap()).unwrap()
 }
 
 fn rows(output: &BTreeMap<String, Vec<u8>>) -> Vec<Value> {
@@ -101,7 +101,7 @@ fn a_stored_record_keeps_its_bytes_and_its_orbe() {
     let mut tree = built(src.path());
     tree.output
         .insert("lamp@1.2.0.json".into(), b"{ \"changed\": true }".to_vec());
-    let merged = publish(Some(&stored), &tree, "0.14.0").unwrap();
+    let merged = publish(Some(&stored), &tree, "0.14.0", &Notices::new()).unwrap();
     assert_eq!(merged["lamp@1.2.0.json"], kept);
     assert_eq!(row(&merged, "lamp", "1.2.0")["orbe"], "0.13.0");
     assert_eq!(row(&merged, "lamp-demo", "0.1.0")["orbe"], "0.13.0");
@@ -119,7 +119,7 @@ fn a_new_or_raised_record_needs_the_release() {
             .replace("\"title\": \"Lamp\"", "\"title\": \"Brighter lamp\""),
     );
     put(src.path(), "parts/glow/part.jsonc", GLOW);
-    let merged = publish(Some(&stored), &built(src.path()), "0.14.0").unwrap();
+    let merged = publish(Some(&stored), &built(src.path()), "0.14.0", &Notices::new()).unwrap();
     assert_eq!(row(&merged, "lamp", "1.3.0")["orbe"], "0.14.0");
     assert_eq!(row(&merged, "glow", "1.0.0")["orbe"], "0.14.0");
     assert_eq!(record(&merged, "glow@1.0.0")["title"], "Glow");
@@ -144,7 +144,7 @@ fn a_record_an_older_orbe_could_read_still_needs_the_release() {
             ),
         ],
     );
-    let merged = publish(Some(&stored), &built(src.path()), "0.14.0").unwrap();
+    let merged = publish(Some(&stored), &built(src.path()), "0.14.0", &Notices::new()).unwrap();
     assert_eq!(row(&merged, "twin", "1.0.0")["orbe"], "0.14.0");
     assert_eq!(row(&merged, "lamp-copy", "1.2.0")["orbe"], "0.14.0");
     // An item the tree no longer has stays served.
@@ -176,7 +176,7 @@ fn a_part_needs_the_orbe_every_part_inside_it_needs() {
             ),
         ],
     );
-    let merged = publish(Some(&stored), &built(src.path()), "0.14.0").unwrap();
+    let merged = publish(Some(&stored), &built(src.path()), "0.14.0", &Notices::new()).unwrap();
     assert_eq!(row(&merged, "glow", "1.0.0")["orbe"], "0.14.0");
     assert_eq!(row(&merged, "a-pair", "0.1.0")["orbe"], "0.14.0");
     assert_eq!(row(&merged, "a-box", "0.1.0")["orbe"], "0.14.0");
@@ -199,7 +199,7 @@ fn a_block_needs_the_orbe_its_parts_need() {
         "blocks/lamp-demo/block.jsonc",
         r#"{ "format": 1, "block": "lamp-demo", "version": "0.2.0", "title": "A lamp", "board": "lamp", "license": "MIT" }"#,
     );
-    let merged = publish(Some(&stored), &built(src.path()), "0.14.0").unwrap();
+    let merged = publish(Some(&stored), &built(src.path()), "0.14.0", &Notices::new()).unwrap();
     assert_eq!(row(&merged, "lamp-demo", "0.2.0")["orbe"], "0.14.0");
     assert_eq!(row(&merged, "lamp-demo", "0.1.0")["orbe"], "0.13.0");
 
@@ -212,7 +212,7 @@ fn a_block_needs_the_orbe_its_parts_need() {
         "blocks/lamp-demo/block.jsonc",
         r#"{ "format": 1, "block": "lamp-demo", "version": "0.2.0", "title": "A lamp", "board": "lamp", "license": "MIT" }"#,
     );
-    let merged = publish(Some(&stored), &built(src.path()), "0.14.0").unwrap();
+    let merged = publish(Some(&stored), &built(src.path()), "0.14.0", &Notices::new()).unwrap();
     assert_eq!(row(&merged, "lamp-demo", "0.2.0")["orbe"], "0.20.0");
 }
 
@@ -221,7 +221,7 @@ fn a_block_needs_the_orbe_its_parts_need() {
 fn an_unchanged_tree_adds_nothing() {
     let stored = first();
     let src = common::third_party();
-    let merged = publish(Some(&stored), &built(src.path()), "0.14.0").unwrap();
+    let merged = publish(Some(&stored), &built(src.path()), "0.14.0", &Notices::new()).unwrap();
     assert_eq!(
         merged.keys().collect::<Vec<_>>(),
         stored.output.keys().collect::<Vec<_>>()
@@ -243,7 +243,7 @@ fn a_row_takes_listed_from_the_tree() {
         "registry.jsonc",
         r#"{ "format": 1, "name": "@acme", "unlisted": ["lamp"] }"#,
     );
-    let merged = publish(Some(&stored), &built(src.path()), "0.14.0").unwrap();
+    let merged = publish(Some(&stored), &built(src.path()), "0.14.0", &Notices::new()).unwrap();
     assert_eq!(row(&merged, "lamp", "1.2.0")["listed"], Value::Bool(false));
     assert!(row(&merged, "lamp-demo", "0.1.0").get("listed").is_none());
 }
@@ -251,7 +251,7 @@ fn a_row_takes_listed_from_the_tree() {
 #[test]
 fn a_release_that_is_not_three_numbers_is_refused() {
     let src = common::third_party();
-    let error = publish(None, &built(src.path()), "next").unwrap_err();
+    let error = publish(None, &built(src.path()), "next", &Notices::new()).unwrap_err();
     assert!(
         error.to_string().contains("`next` is not an orbe version"),
         "{error}"
@@ -354,5 +354,44 @@ fn a_built_record_a_client_would_refuse_is_not_published() {
             message.starts_with(&format!("{address}.json {says}")),
             "{message}"
         );
+    }
+}
+
+/// A release adds a notice to a version the site already serves, and leaves its record alone.
+#[test]
+fn a_notice_lands_on_the_row_of_the_version_it_names() {
+    let stored = first();
+    let src = common::third_party();
+    let manifest = std::fs::read_to_string(src.path().join("registry.jsonc")).unwrap();
+    let with = |notices: &str| {
+        put(
+            src.path(),
+            "registry.jsonc",
+            &manifest.replacen('{', &format!("{{ \"notices\": {{ {notices} }},"), 1),
+        );
+    };
+    with("\"lamp@1.2.0\": \"1.2.0 rates the current at 2 A. The sheet says 0.2 A.\"");
+    put(
+        src.path(),
+        "parts/lamp/part.jsonc",
+        &common::LAMP.replace("\"version\": \"1.2.0\"", "\"version\": \"1.2.1\""),
+    );
+    let notices = orbe_registry::notices(src.path()).unwrap();
+    let tree = built(src.path());
+    let merged = publish(Some(&stored), &tree, "0.14.0", &notices).unwrap();
+    assert_eq!(
+        row(&merged, "lamp", "1.2.0")["notice"],
+        "1.2.0 rates the current at 2 A. The sheet says 0.2 A."
+    );
+    assert!(row(&merged, "lamp", "1.2.1").get("notice").is_none());
+    assert_eq!(merged["lamp@1.2.0.json"], stored.output["lamp@1.2.0.json"]);
+
+    let unserved = Notices::from([("lamp@9.0.0".to_string(), "Wrong.".to_string())]);
+    let error = publish(Some(&stored), &tree, "0.14.0", &unserved).unwrap_err();
+    assert!(error.to_string().contains("`lamp@9.0.0`"), "{error}");
+    for bad in ["\"lamp\": \"Wrong.\"", "\"lamp@1.2.0\": \" \""] {
+        with(bad);
+        let error = orbe_registry::notices(src.path()).unwrap_err();
+        assert!(error.to_string().contains("a notice for `lamp"), "{error}");
     }
 }

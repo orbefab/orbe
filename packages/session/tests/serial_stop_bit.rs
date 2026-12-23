@@ -170,6 +170,7 @@ fn shown(changes: &[Change]) -> String {
                 by_ps,
                 sent_at_ps,
                 text,
+                ..
             } => format!("serial by {by_ps} from {sent_at_ps} {text:?}"),
             other => format!("{other:?}"),
         })
@@ -201,6 +202,7 @@ fn serial_change(changes: &[Change]) -> Option<(u64, u64, &str)> {
             by_ps,
             sent_at_ps,
             text,
+            ..
         } => Some((*sent_at_ps, *by_ps, text.as_str())),
         _ => None,
     })

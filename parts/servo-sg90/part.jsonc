@@ -34,6 +34,8 @@
     { "seller": "The Pi Hut", "url": "https://thepihut.com/products/towerpro-servo-motor-sg90-analog", "checked": "2026-12-17" }
   ],
   "pins": { "GND": [1], "VCC": [2], "SIGNAL": [3] },
+  // Components101, SG90 pinout, Servo Motor Wire Configuration: 1 brown, 2 red, 3 orange.
+  "marks": [{ "what": "brown wire", "pin": "GND" }, { "what": "red wire", "pin": "VCC" }, { "what": "orange wire", "pin": "SIGNAL" }],
   "model": {
     "kind": "sg90",
     "input_threshold": {

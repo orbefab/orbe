@@ -1,3 +1,4 @@
+//! No part file may name an engine kind that only orbe's own tests use.
 //! A part file may name a screen kind only when the part reader lists it, or in a build with
 //! the preview gate open. `ili9341` and `gc9a01` stay in the engine for its own tests.
 
@@ -27,6 +28,68 @@ fn panel(kind: &str) -> String {
   "readings": {{ "screen": {{ "of": "screen" }} }}
 }}"#
     )
+}
+
+#[test]
+fn a_part_that_names_a_replay_is_refused() {
+    for kind in ["spi_replay", "pulses_replay"] {
+        for model in [
+            format!(r#"{{ "kind": "{kind}" }}"#),
+            format!(r#"{{ "host": {{ "kind": "{kind}" }} }}"#),
+        ] {
+            let text = panel("x").replace(r#"{ "kind": "x" }"#, &model);
+            let found = findings("panel", &text);
+            let refused: Vec<_> = found
+                .iter()
+                .filter(|d| d.code == Code::EngineModel)
+                .map(|d| (d.message.clone(), d.hint.as_str()))
+                .collect();
+            assert_eq!(
+                refused,
+                [(
+                    format!(
+                        "the engine model `{kind}` is for orbe's own tests, and a part file cannot name it"
+                    ),
+                    "give the part the engine model of what it is"
+                )],
+                "{found:#?}"
+            );
+        }
+    }
+}
+
+/// A kind this orbe lacks is most often a typing slip, and else one a newer orbe has.
+#[test]
+fn a_kind_this_orbe_lacks_lists_the_kinds_there_are() {
+    let found = findings("panel", &panel("ssd1307"));
+    let unknown = (found.iter().find(|d| d.code == Code::EngineModel))
+        .unwrap_or_else(|| panic!("{found:#?}"));
+    let this = env!("CARGO_PKG_VERSION");
+    assert_eq!(
+        unknown.message,
+        format!("orbe {this} has no engine model `ssd1307`")
+    );
+    let listed = unknown
+        .hint
+        .strip_prefix("the engine models there are, nearest first: ssd1306, ")
+        .and_then(|rest| rest.strip_suffix(". a newer orbe may have it"))
+        .unwrap_or_else(|| panic!("{}", unknown.hint));
+    let listed: Vec<&str> = listed.split(", ").collect();
+    assert!(listed.contains(&"resistor"), "{listed:?}");
+    for kept in ["spi_replay", "pulses_replay"] {
+        assert!(!listed.contains(&kept), "{listed:?}");
+    }
+
+    // A part that says which orbe it needs gets that version, when this one is older.
+    let needs = |version: &str| {
+        let text = panel("ssd1307").replace(
+            "\"license\"",
+            &format!("\"orbe\": \"{version}\", \"license\""),
+        );
+        findings("panel", &text).remove(0).hint
+    };
+    assert_eq!(needs("9.0.0"), "this part needs orbe 9.0.0. install it");
+    assert!(needs(this).starts_with("the engine models there are"));
 }
 
 /// The screen kinds the engine draws that no launched part may name.

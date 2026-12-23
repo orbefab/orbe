@@ -261,6 +261,45 @@ impl Ways {
     }
 }
 
+/// Whether a voltage source drives current out of `to`, through itself and into `from` by steps
+/// under `ohm` each, as it does through a part whose current runs from `from` to `to`. A chip's
+/// output is no source, and a current source holds its own current down.
+pub(crate) fn loops_under(netlist: &Netlist, [from, to]: [NetId; 2], ohm: f64) -> bool {
+    let ways = Ways::new(netlist, |_| 0);
+    let mut sources = Vec::new();
+    for (_, part) in netlist.parts() {
+        if let Model::VoltageSource(source) = &part.model {
+            let series = source.series_resistance.as_ref();
+            if series.is_none_or(|series| series.si.get() < ohm) {
+                sources.push(source.pins.map(|net| net.index()));
+            }
+        }
+    }
+    let ground: Vec<bool> = netlist.nets().map(|(id, _)| id.is_ground()).collect();
+    // A net, and whether the walk came to it through a source.
+    let start = (from.index(), false);
+    let mut seen = BTreeSet::from([start]);
+    let mut queue = VecDeque::from([start]);
+    while let Some((net, fed)) = queue.pop_front() {
+        if fed && net == to.index() {
+            return true;
+        }
+        // Current into ground comes back out of it only through a source.
+        let steps = (ways.upstream[net].iter())
+            .filter(|way| way.ohm < ohm && (fed || !ground[net]))
+            .map(|way| (way.to, fed));
+        let through = (sources.iter())
+            .filter(|&&[p, _]| p == net)
+            .map(|&[_, n]| (n, true));
+        for next in steps.chain(through) {
+            if seen.insert(next) {
+                queue.push_back(next);
+            }
+        }
+    }
+    false
+}
+
 /// Gives the nets that a net feeds inside a scene part, by the part's name, itself the first.
 pub(crate) fn fed_inside(netlist: &Netlist) -> impl Fn(&str, NetId) -> Vec<NetId> {
     let tops: BTreeSet<String> = (netlist.parts())

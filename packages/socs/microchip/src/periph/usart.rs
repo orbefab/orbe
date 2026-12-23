@@ -1188,7 +1188,7 @@ impl Usart {
     }
 
     fn drive_rx(&self, level: Level, at: u64, mux: &mut PinMux, ctx: &mut Ctx<'_>) {
-        mux.drive(u32::from(self.rx_pin), level, ctx, at);
+        mux.drive(u32::from(self.rx_pin), level, ctx, at, false);
     }
 
     fn read_ucsra(&self) -> u8 {

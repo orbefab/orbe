@@ -588,7 +588,7 @@ fn listings_of_a_catalog_only_a_newer_orbe_reads_say_to_update() {
     assert!(!text.contains("blocks\n"), "{text}");
 
     let text = ok(&["search", "led"]);
-    assert!(!text.contains("no parts match"), "{text}");
+    assert!(!text.contains("no part or Block that matches"), "{text}");
     assert!(
         text.contains(" parts and Blocks that match need a newer orbe\n"),
         "{text}"
@@ -1050,7 +1050,7 @@ fn fetched_files_match_the_registry_and_a_cached_copy_is_reused() {
     assert!(again[0].ends_with("/index.json"), "{again:?}");
     assert_parts_match(second.path(), registry);
 
-    // `orbe part` reads the project's own copy, and fetches nothing.
+    // `orbe part` reads the project's own copy, and fetches only the index, for its notice.
     server.clear_paths();
     let (code, stdout, stderr) = run_env(
         second.path(),
@@ -1063,7 +1063,9 @@ fn fetched_files_match_the_registry_and_a_cached_copy_is_reused() {
         stdout.starts_with("parts/nano-board: as published\n"),
         "{stdout}"
     );
-    assert_eq!(server.paths(), Vec::<String>::new());
+    let paths = server.paths();
+    assert_eq!(paths.len(), 1, "{paths:?}");
+    assert!(paths[0].ends_with("/index.json"), "{paths:?}");
 
     let part_sha = file_sha(registry, "nano-board", "part.jsonc");
     server.clear_paths();
@@ -3115,7 +3117,7 @@ fn a_shipped_part_or_block_scene_that_names_another_registry_is_not_written() {
     assert_eq!(code, 1, "{stdout}{stderr}");
     assert_eq!(
         stderr,
-        "error[scene.type]: parts/host/parts/m/part.jsonc:2:30: this orbe reads the @orbefab registry only. nothing was written\n  hint: name the part by its id, as \"type\": \"leaf\"\n"
+        "error[scene.type]: parts/host/parts/m/part.jsonc:2:30: this orbe reads the @orbefab registry only. nothing was written\n  hint: name the part by its id, as \"type\": \"leaf\", or a part of your own by its folder, as \"type\": \"./leaf\"\n"
     );
     assert!(is_empty(project.path()));
     // `orbe check` names the same place in the files laid out by hand.
@@ -3135,7 +3137,7 @@ fn a_shipped_part_or_block_scene_that_names_another_registry_is_not_written() {
     let (code, stdout, stderr) = run_on(laid.path(), &["check", "scene.jsonc"], &reg);
     assert_eq!(code, 1, "{stdout}{stderr}");
     assert!(
-        stdout.contains("parts/host/parts/m/part.jsonc:2:30: error[scene.type]: this orbe reads the @orbefab registry only\n  hint: name the part by its id, as \"type\": \"leaf\"\n"),
+        stdout.contains("parts/host/parts/m/part.jsonc:2:30: error[scene.type]: this orbe reads the @orbefab registry only\n  hint: name the part by its id, as \"type\": \"leaf\", or a part of your own by its folder, as \"type\": \"./leaf\"\n"),
         "{stdout}"
     );
 
@@ -3153,7 +3155,7 @@ fn a_shipped_part_or_block_scene_that_names_another_registry_is_not_written() {
     assert_eq!(code, 1, "{stdout}{stderr}");
     assert_eq!(
         stderr,
-        "error[scene.type]: scene.jsonc:12:23: this orbe reads the @orbefab registry only. nothing was written\n  hint: name the part by its id, as \"type\": \"led-5mm\"\n"
+        "error[scene.type]: scene.jsonc:12:23: this orbe reads the @orbefab registry only. nothing was written\n  hint: name the part by its id, as \"type\": \"led-5mm\", or a part of your own by its folder, as \"type\": \"./led-5mm\"\n"
     );
     assert!(is_empty(project.path()));
 }
@@ -3257,4 +3259,24 @@ fn part_text(id: &str) -> String {
     format!(
         "{{ \"format\": 11, \"part\": \"{id}\", \"version\": \"0.1.0\", \"title\": \"{id}\", \"license\": \"MIT\", \"pins\": {{ \"a\": [1] }} }}\n"
     )
+}
+
+/// The card reads the 3D model for the one line that gives its size. A model that does not arrive
+/// leaves that line without a size, and the rest of the card as it is.
+#[test]
+fn a_card_prints_when_its_model_does_not_arrive() {
+    let (_tmp, reg) = cloned_registry();
+    let id = "led-5mm";
+    let record = reg.join(format!("{id}@{}.json", highest_version(&reg, id)));
+    let record: Value = serde_json::from_slice(&fs::read(record).unwrap()).unwrap();
+    let files = record["files"].as_array().unwrap();
+    let glb = (files.iter()).find(|file| file["path"] == "led-5mm.glb");
+    fs::remove_file(reg.join(glb.unwrap()["url"].as_str().unwrap())).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (code, stdout, stderr) = run_on(dir.path(), &["part", id], &reg);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    let line = (stdout.lines().find(|line| line.starts_with("3D model  "))).unwrap();
+    assert!(line.starts_with("3D model  size not known. "), "{line}");
+    assert!(line.ends_with(" could not be reached"), "{line}");
+    assert!(stdout.contains("@<name>.anode"), "{stdout}");
 }

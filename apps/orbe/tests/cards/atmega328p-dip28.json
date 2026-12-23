@@ -23,6 +23,13 @@
     }
   ],
   "license": "MIT OR Apache-2.0",
+  "model": {
+    "size_mm": [
+      34.7,
+      7.9,
+      7.1
+    ]
+  },
   "name": "atmega328p-dip28",
   "not_simulated": [
     {
@@ -74,6 +81,7 @@
       "why": "While the bus runs as records, a sketch or interrupt that reads PC4 or PC5 during a transfer sees the line idle high, where the real pins move with each bit."
     }
   ],
+  "notices": [],
   "params": [
     {
       "example": "example.hex",

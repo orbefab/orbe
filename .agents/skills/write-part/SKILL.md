@@ -28,7 +28,10 @@ The fields of `part.jsonc` hold these.
 - `model` is the engine `kind` and its values. Every `{ "value", "unit" }` carries a `source`, which is `"user"`, `{ "datasheet": { "doc", "at", "basis" } }`, `{ "closed_form": { "note" } }` for arithmetic on sheet values, or `{ "estimate": { "note" } }` for a value the sheet does not give.
 - `ratings` sits inside `model`. `readings`, `view`, `joints` and `params` say what a session reads and draws.
 - `parts`, `wires`, `layout` and `uses` build a part from others, such as a board. `uses` names each child's version.
-- `not_simulated` lists `{ "what", "why" }`, and `pins` when the gap is on certain pins.
+- `not_simulated` lists `{ "what", "why" }`, and `pins` when the gap is on certain pins. Add `"look": true` to a note the maker must check on the real part before wiring it, such as a header whose order differs between makers.
+- `marks` lists what the eye sees on a part that goes in one way round and whose legs look alike, such as `{ "what": "stripe", "pin": "cathode" }`, or `{ "what": "notch", "toward": [-1, 0, 0] }` for a mark that faces a way in the part's own frame. `orbe facts` turns it into the way the part faces on the board. `{ "what": "UART", "socket": "j2" }` is the name printed beside one of several sockets, by its name in `parts`. A longer leg or a lone socket needs no mark, since the model shows it. A part that hangs on its own wires takes one by each pin, such as the wire's colour. Cite where each comes from in a comment, and leave out what no source says, since `orbe facts` then says it does not know.
+- `load` on a board says what loads its program, `fqbn` for arduino-cli, `arduino_ide` for the IDE's board menu, and `if_it_fails`.
+- A breadboard's `holes.rails` maps each rail's row to `+` or `-`.
 
 Copy the shape of a close part, such as `led-5mm` for a simple one, `dht22` for a sensor with two models, `relay-module-1ch` for a module, `nano-board` for a board.
 
@@ -82,6 +85,7 @@ Inside a board or module is detail with no bar. Its header pins, connectors and 
 ## Versions and listing
 
 - Once a release has published a version, any change to the folder takes a new version, because the catalog serves those bytes until it is next rebuilt. So does every part whose `uses` names it, and every Block whose scene places it or a board that holds it. `orbe registry build` fails when a `uses` names a version the tree lacks. The publish check names the file to raise and refuses a published version with other files or other dependencies.
+- When a new version corrects a value, `notices` in `registry.jsonc` takes a sentence for each published version that had it wrong, with the old number and the right one, as `"led-5mm@0.3.4": "…"`. A test that passed on the wrong value may now fail, and this is how its maker learns why.
 - A part people pick goes in `PART_SECTION_BY_ID` in `apps/site/src/sections.ts`. `pnpm --filter @orbe/site test` fails on a listed part with no section. A part that only sits inside a board, such as an SMD chip or a 0603 resistor, goes in `unlisted` in `registry.jsonc` instead, so search does not offer a part nobody places alone. Hiding or showing a part needs no new version.
 - Leave `apps/site/pictures` alone. The release draws them from main before the tag.
 

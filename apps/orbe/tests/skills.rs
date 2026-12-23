@@ -52,7 +52,7 @@ fn the_topic_examples_run_as_shown() {
     for name in &names {
         let project = worked_example();
         let sessions = run_blocks(&skill(name), project.path());
-        if matches!(name.as_str(), "scenes" | "testing") {
+        if matches!(name.as_str(), "scenes" | "parts") {
             assert!(!sessions.is_empty(), "{name} shows no console example");
         }
     }
@@ -263,7 +263,16 @@ fn skills_list_and_get_print_text_and_json_and_name_the_skills_on_a_typo() {
         .collect();
     assert_eq!(
         names,
-        ["core", "arduino", "esp32", "wifi", "scenes", "testing"]
+        [
+            "core",
+            "arduino",
+            "esp32",
+            "wifi",
+            "scenes",
+            "parts",
+            "testing",
+            "instructions"
+        ]
     );
 
     let json = runtime
@@ -293,7 +302,7 @@ fn skills_list_and_get_print_text_and_json_and_name_the_skills_on_a_typo() {
     assert_eq!(typo.code, 2);
     assert_eq!(
         typo.stderr,
-        "error[usage]: no skill named `cor`\n  hint: the skills are core, arduino, esp32, wifi, scenes, testing\n"
+        "error[usage]: no skill named `cor`\n  hint: the skills are core, arduino, esp32, wifi, scenes, parts, testing, instructions\n"
     );
     let old = runtime.orbe(here, &["skills", "get", "breadboards"]);
     assert_eq!(old.code, 2);

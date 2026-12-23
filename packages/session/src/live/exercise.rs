@@ -20,7 +20,8 @@ pub(super) struct Output {
     /// It sits on a catalog board, with the generation of its frame memory at the open when it
     /// is a screen. It counts once the sketch wrote to it, since a build may leave it unused.
     board: Option<Option<u64>>,
-    /// The id of the module it is an LED on, when the scene or a part names that module by id.
+    /// The id of the module or board it is an LED on, when the scene or a part names that one
+    /// by id.
     light_of: Option<String>,
 }
 
@@ -150,8 +151,8 @@ fn read_name(refs: &RefMap, path: &str, engine: &str, kind: Role) -> String {
 }
 
 impl Open {
-    /// Each output of the scene, in the order of its parts. A catalog board's own LEDs show its
-    /// state and are not among them.
+    /// Each output of the scene, in the order of its parts. An LED on a board or a module named
+    /// by id keeps that id, since on a catalog one it shows its state and is no output.
     pub(super) fn find_outputs(&self) -> Vec<Output> {
         let refs = &self.refs;
         let on_net = on_net(refs);
@@ -182,24 +183,26 @@ impl Open {
                             .nth(1)
                             .map(|up| &refs.parts[up])
                             .filter(|up| up.engine.iter().any(|e| e.name == body.name));
-                        if on_board
-                            || named_inside
+                        if named_inside
                             || backlight(refs, path)
                             || several.is_some_and(|up| left_open(up, body, &on_net))
                         {
                             continue;
                         }
-                        // The lamps of a display or an RGB LED are what that part is for.
+                        // The lamps of a display or an RGB LED are what that part is for,
+                        // unless a board holds it.
                         light_of = (around(path).nth(1).filter(|_| several.is_none()))
                             .map(|up| &refs.parts[up])
                             .filter(|module| !module.own)
+                            .or_else(|| on_board.then(|| &refs.parts[top]))
                             .map(|module| module.ty.clone());
                     }
                     outputs.push(Output {
                         name: read_name(refs, path, &body.name, kind),
                         engine: body.name.clone(),
                         kind,
-                        board: on_board.then(|| self.generation(kind, &body.name)),
+                        board: (on_board && kind != Role::Light)
+                            .then(|| self.generation(kind, &body.name)),
                         light_of,
                     });
                 }
@@ -228,8 +231,8 @@ impl Open {
         }
     }
 
-    /// Each output that counts now, each LED on a module named by id with that id, and those
-    /// among both the lines read.
+    /// Each output that counts now, each LED on a module or a board named by id with that id,
+    /// and those among both the lines read.
     pub(super) fn outputs(&self) -> (Vec<String>, BTreeMap<String, String>, Vec<String>) {
         let (mut names, mut read) = (Vec::new(), BTreeSet::new());
         let mut lights = BTreeMap::new();
@@ -369,8 +372,8 @@ impl Open {
                 .collect(),
             Bound::Level { .. }
             | Bound::Backlight { .. }
-            | Bound::SerialContains(_)
-            | Bound::SerialLacks(_)
+            | Bound::SerialContains { .. }
+            | Bound::SerialLacks { .. }
             | Bound::Warning { .. }
             | Bound::NoDiagnostics
             | Bound::Wifi { .. }

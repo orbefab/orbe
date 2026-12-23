@@ -1,0 +1,62 @@
+/* The look of a page of build instructions. Change any of it. Paper prints as it shows. */
+:root {
+  --ink: #111111; --paper: #f4f4f5; --card: #ffffff; --accent: #e85d04;
+  --soft: #5b5b63; --line: #d3d3d7; --warn: #fdeee3;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0 auto; max-width: 760px; padding: 20px 16px 48px; background: var(--paper); color: var(--ink);
+  font: 17px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; overflow-wrap: break-word;
+}
+h1 { font-size: 1.7em; line-height: 1.2; margin: 0 0 .4em; padding-top: .5em; border-top: 6px solid var(--accent); }
+h2 { font-size: 1.25em; line-height: 1.25; margin: 1.8em 0 .5em; }
+h3 { font-size: 1.05em; margin: 1.2em 0 .3em; }
+p, ul, ol { margin: .5em 0; }
+ul, ol { padding-left: 1.3em; }
+li { margin: .25em 0; }
+a { color: inherit; text-decoration-color: var(--accent); }
+/* A file, a command or a long path. It breaks anywhere, so it never runs off the page. */
+code, pre { font: 700 .9em ui-monospace, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+pre { margin: .5em 0; padding: 10px 12px; white-space: pre-wrap; background: var(--paper); border-radius: 4px; }
+/* A hole, such as <b class="at">c29</b>. */
+.at { font: 700 .95em ui-monospace, Menlo, Consolas, monospace; white-space: nowrap; }
+/* Work that belongs together, kept on one printed page when it fits. */
+section { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px; margin: 16px 0; }
+section > :first-child { margin-top: 0; }
+section > :last-child { margin-bottom: 0; }
+figure { margin: 12px 0; }
+img { display: block; max-width: 100%; height: auto; margin: 0 auto; border: 1px solid var(--line); border-radius: 6px; }
+figcaption, .soft { color: var(--soft); font-size: .88em; }
+table { width: 100%; border-collapse: collapse; margin: 12px 0; }
+th, td { text-align: left; vertical-align: top; padding: 7px 8px 7px 0; border-bottom: 1px solid var(--line); }
+th { font-size: .8em; color: var(--soft); font-weight: 600; }
+/* Something that can break a part or hurt. */
+.warn { background: var(--warn); border-left: 5px solid var(--accent); border-radius: 4px; padding: 10px 14px; margin: 14px 0; }
+/* Things to tick. */
+ul.check { list-style: none; padding: 0; }
+ul.check label { display: flex; gap: 10px; }
+ul.check span { min-width: 0; }
+input[type="checkbox"] { flex: none; width: 21px; height: 21px; margin: 2px 0 0; accent-color: var(--accent); }
+/* A wire's colour and its word, never apart, as <span class="wire red">red</span>. */
+.wire { white-space: nowrap; }
+.wire::before {
+  content: ""; display: inline-block; width: 15px; height: 15px; margin-right: 6px; vertical-align: -2px;
+  border: 1px solid #8d8d8d; border-radius: 4px; background: var(--wire);
+}
+.red { --wire: #d12b2b; } .black { --wire: #161616; } .blue { --wire: #2f5fd0; }
+.purple { --wire: #7b3ff0; } .orange { --wire: #ff8a1e; } .yellow { --wire: #f2d21b; }
+.green { --wire: #2f9e44; } .white { --wire: #ffffff; } .brown { --wire: #6b3a1f; }
+.grey { --wire: #8d8d8d; } .pink { --wire: #ff8ac0; }
+@media print {
+  @page { margin: 12mm; }
+  :root { --paper: #ffffff; --line: #c4c4c9; }
+  * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  body { max-width: none; padding: 0; font-size: 10.5pt; line-height: 1.4; }
+  figure, tr, .warn, li { break-inside: avoid; }
+  section { break-inside: avoid; padding: 9px; margin: 8px 0; }
+  h1, h2, h3 { break-after: avoid; }
+  /* Tall enough to read a label, and low enough that a step and its words share a page. */
+  img { max-height: 78mm; width: auto; }
+  input[type="checkbox"] { width: 14px; height: 14px; }
+  th, td { padding: 3px 6px 3px 0; }
+}

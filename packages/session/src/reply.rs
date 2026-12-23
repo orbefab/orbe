@@ -349,12 +349,8 @@ pub enum Data {
         at_ps: u64,
     },
     Got(Got),
-    /// The serial text the session keeps, and the bytes of a character it holds until the
-    /// rest arrives.
-    Serial {
-        text: String,
-        held: usize,
-    },
+    /// The text of each serial port asked for that has sent a byte.
+    Serial(Vec<PortSerial>),
     Stepped(Stepped),
     Snapshot(Snapshot),
     Checked(Check),
@@ -478,7 +474,7 @@ impl Diagnostic {
 
     /// The code's group, which says how a test and the build verdict judge it.
     pub fn group(&self) -> Option<orbe_engine::diagnostic::Group> {
-        orbe_engine::diagnostic::Group::of(&self.code)
+        orbe_engine::diagnostic::Group::of_rule(&self.code, self.rule())
     }
 
     /// The rule of its code it broke, such as `init_wait` for `chip.protocol`. `None` for a code
@@ -511,11 +507,26 @@ impl Diagnostic {
         )
     }
 
-    /// The rule its `data` names, or the feature of a `chip.unmodeled_feature`, or nothing.
+    /// This warning among `later` ones of its scene. Its rule can have changed by then, as when
+    /// a MOSFET that nothing drives starts to carry a real load.
+    pub(crate) fn latest<'a>(&self, later: &'a [Diagnostic]) -> Option<&'a Diagnostic> {
+        let (code, _, source, notice, sustained) = self.key();
+        (later.iter().find(|d| d.key() == self.key())).or_else(|| {
+            later.iter().find(|d| {
+                let (c, _, s, n, u) = d.key();
+                (c, s, n, u) == (code, source, notice, sustained)
+            })
+        })
+    }
+
+    /// The rule its `data` names, or the feature of a `chip.unmodeled_feature`, or the kind of a
+    /// `chip.crashed`, or nothing.
     pub fn about(&self) -> &str {
         let data = &self.json["data"];
+        let kind = (self.code == "chip.crashed").then(|| data["kind"].as_str());
         (data["rule"].as_str())
             .or(data["feature"].as_str())
+            .or(kind.flatten())
             .unwrap_or_default()
     }
 
@@ -964,6 +975,24 @@ pub fn margin_json(code: &str, card: Option<&orbe_scene::Margin>) -> Option<Valu
         return Some(value);
     }
     let (_, fix, first_sign) = MARGIN_DEFAULTS.iter().find(|(c, ..)| *c == code)?;
+    Some(json!({ "fix": fix, "odds": NO_ODDS, "first_sign": first_sign }))
+}
+
+/// The margin text for a `net.undriven` that broke `rule`. `None` for a rule that is a build
+/// problem.
+pub(crate) fn undriven_margin(rule: orbe_engine::diagnostic::UndrivenRule) -> Option<Value> {
+    use orbe_engine::diagnostic::UndrivenRule;
+    let (fix, first_sign) = match rule {
+        UndrivenRule::GateLightLoad => (
+            "Put a resistor, such as 10 kohm, from the gate to the level that turns the transistor off.",
+            "A load that comes on or flickers while nothing drives the gate, such as at power-on.",
+        ),
+        UndrivenRule::AnalogRead => (
+            "Wire the pin to what the sketch measures. Accept the warning where the sketch wants noise, such as to seed `random`.",
+            "Readings that drift, and change when a hand comes near.",
+        ),
+        UndrivenRule::Gate | UndrivenRule::ClockedInput => return None,
+    };
     Some(json!({ "fix": fix, "odds": NO_ODDS, "first_sign": first_sign }))
 }
 
@@ -1517,30 +1546,16 @@ impl Stepped {
             .collect();
         // A warning shared by several copies of a part prints once, at its first.
         let mut warnings = grouped(&diagnostics).into_iter();
-        // Serial text read over several slices in a row prints as one line.
-        let mut serial: Option<Change> = None;
+        // One port's text read over several slices in a row prints as one line.
+        let mut serial: Vec<Change> = Vec::new();
         for change in &self.changes {
-            if let Change::Serial {
-                by_ps,
-                sent_at_ps,
-                text,
-            } = change
-            {
-                match &mut serial {
-                    Some(Change::Serial {
-                        by_ps: by,
-                        sent_at_ps: sent,
-                        text: joined,
-                    }) => {
-                        *by = *by_ps;
-                        *sent = *sent_at_ps;
-                        joined.push_str(text);
-                    }
-                    _ => serial = Some(change.clone()),
+            if matches!(change, Change::Serial { .. }) {
+                if !serial.iter_mut().any(|run| run.join(change)) {
+                    serial.push(change.clone());
                 }
                 continue;
             }
-            if let Some(run) = serial.take() {
+            for run in serial.drain(..) {
                 let _ = write!(out, "\n  {}", run.text());
             }
             match change {
@@ -1554,7 +1569,7 @@ impl Stepped {
                 }
             }
         }
-        if let Some(run) = serial {
+        for run in serial {
             let _ = write!(out, "\n  {}", run.text());
         }
         if self.more > 0 {
@@ -1646,10 +1661,16 @@ pub enum Change {
         brightness: f64,
         over_ps: u64,
     },
-    /// Text, by the slice end it reached the session at, with the start bit of its last byte.
+    /// Text one port sent, by the slice end it reached the session at, with the start bit of
+    /// its last byte. `part` is the scene's part and `port` the chip's port, such as `USART0`.
+    /// `name` is what a line calls them, when the scene has another in doubt.
     Serial {
         by_ps: u64,
         sent_at_ps: u64,
+        part: String,
+        port: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
         text: String,
     },
     Diagnostic {
@@ -1663,13 +1684,59 @@ pub enum Change {
     },
 }
 
+/// The text the session keeps of one serial port. `part`, `port` and `name` are
+/// [`Change::Serial`]'s.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PortSerial {
+    pub part: String,
+    pub port: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub text: String,
+    /// The bytes of a character held until the rest arrives, which `text` leaves out.
+    pub held: usize,
+}
+
+impl PortSerial {
+    fn json(&self) -> Value {
+        json!({ "refs": [self.part], "port": self.port, "text": self.text, "held": self.held })
+    }
+
+    /// The word a line of its text starts with, `serial` or `left serial`.
+    fn label(&self) -> String {
+        serial_label(self.name.as_deref())
+    }
+}
+
+fn serial_label(name: Option<&str>) -> String {
+    match name {
+        Some(name) => format!("{name} serial"),
+        None => "serial".to_string(),
+    }
+}
+
+/// What `get serial --out` writes: a port's text as it was sent, each under a line that names
+/// it when there is more than one.
+pub fn serial_file(ports: &[PortSerial]) -> String {
+    if let [port] = ports {
+        return port.text.clone();
+    }
+    let mut out = String::new();
+    for port in ports {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        let _ = write!(out, "{}:\n{}", port.label(), port.text);
+    }
+    out
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
     pub scene: String,
     pub parts: Vec<PartState>,
-    pub serial: String,
-    /// The bytes of a character held until the rest arrives, which `serial` leaves out.
-    pub serial_held: usize,
+    /// The last lines of each serial port that has sent.
+    pub serial: Vec<PortSerial>,
     pub diagnostics: Vec<Diagnostic>,
     /// The note of each simplification of the run that affects a reading it shows, once each.
     #[serde(default)]
@@ -2230,6 +2297,39 @@ impl Change {
         }
     }
 
+    /// Adds `next`'s text to this one's when both are the text of one port.
+    fn join(&mut self, next: &Change) -> bool {
+        let (
+            Change::Serial {
+                by_ps,
+                sent_at_ps,
+                part,
+                port,
+                name,
+                text,
+            },
+            Change::Serial {
+                by_ps: next_by,
+                sent_at_ps: next_sent,
+                part: next_part,
+                port: next_port,
+                name: next_name,
+                text: next_text,
+            },
+        ) = (self, next)
+        else {
+            return false;
+        };
+        if part != next_part || port != next_port {
+            return false;
+        }
+        *by_ps = *next_by;
+        *sent_at_ps = *next_sent;
+        name.clone_from(next_name);
+        text.push_str(next_text);
+        true
+    }
+
     fn json(&self) -> Value {
         match self {
             Change::Edge { at_ps, pin, level } => {
@@ -2254,9 +2354,19 @@ impl Change {
             Change::Serial {
                 by_ps,
                 sent_at_ps,
+                part,
+                port,
+                name: _,
                 text,
             } => {
-                json!({ "kind": "serial", "by_ms": ms(by_ps), "sent_at_ms": ms(sent_at_ps), "text": text })
+                json!({
+                    "kind": "serial",
+                    "by_ms": ms(by_ps),
+                    "sent_at_ms": ms(sent_at_ps),
+                    "refs": [part],
+                    "port": port,
+                    "text": text,
+                })
             }
             Change::Diagnostic { by_ps, diagnostic } => {
                 json!({ "kind": "diagnostic", "by_ms": ms(by_ps), "diagnostic": diagnostic.json })
@@ -2267,7 +2377,7 @@ impl Change {
         }
     }
 
-    fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         match self {
             Change::Edge { at_ps, pin, level } => {
                 format!("{} {pin} {}", exact(*at_ps), level.as_str())
@@ -2288,10 +2398,13 @@ impl Change {
             Change::Serial {
                 by_ps,
                 sent_at_ps,
+                name,
                 text,
+                ..
             } => format!(
-                "by {} serial {text:?} (last byte sent from {})",
+                "by {} {} {text:?} (last byte sent from {})",
                 t(*by_ps),
+                serial_label(name.as_deref()),
                 t(*sent_at_ps)
             ),
             Change::Diagnostic { by_ps, diagnostic } => {
@@ -2469,7 +2582,9 @@ impl Data {
                 }
                 body
             }
-            Data::Serial { text, held } => json!({ "text": text, "held": held }),
+            Data::Serial(ports) => {
+                json!({ "ports": ports.iter().map(PortSerial::json).collect::<Vec<_>>() })
+            }
             Data::Stepped(stepped) => stepped.json(show),
             Data::Snapshot(snapshot) => json!({
                 "scene": snapshot.scene,
@@ -2483,8 +2598,7 @@ impl Data {
                     }),
                     "pins": p.pins.iter().map(|(pin, r)| (pin.clone(), r.json(&Show::default()))).collect::<serde_json::Map<_, _>>(),
                 })).collect::<Vec<_>>(),
-                "serial": snapshot.serial,
-                "serial_held": snapshot.serial_held,
+                "serial": snapshot.serial.iter().map(PortSerial::json).collect::<Vec<_>>(),
                 "diagnostics": snapshot.diagnostics.iter().map(|d| &d.json).collect::<Vec<_>>(),
                 "notes": snapshot.notes,
             }),
@@ -2667,14 +2781,22 @@ impl Data {
                     exact(*at_ps)
                 );
             }
-            Data::Serial { text, held: bytes } => {
-                // A sketch's println ends each line with a carriage return and a newline.
-                out.push_str(&text.replace("\r\n", "\n"));
-                if let Some(held) = held(*bytes) {
-                    if !text.is_empty() && !text.ends_with('\n') {
-                        out.push('\n');
+            Data::Serial(ports) => {
+                for port in ports {
+                    if ports.len() > 1 {
+                        if !out.is_empty() && !out.ends_with('\n') {
+                            out.push('\n');
+                        }
+                        let _ = writeln!(out, "{}:", port.label());
                     }
-                    let _ = write!(out, "({held})");
+                    // A sketch's println ends each line with a carriage return and a newline.
+                    out.push_str(&port.text.replace("\r\n", "\n"));
+                    if let Some(held) = held(port.held) {
+                        if !port.text.is_empty() && !port.text.ends_with('\n') {
+                            out.push('\n');
+                        }
+                        let _ = write!(out, "({held})");
+                    }
                 }
             }
             Data::Got(got) => {
@@ -2715,11 +2837,11 @@ impl Data {
                     );
                     let _ = write!(out, "\n{}", line.trim_end());
                 }
-                if !snapshot.serial.is_empty() || snapshot.serial_held > 0 {
-                    let _ = write!(out, "\nserial  {:?}", snapshot.serial);
-                }
-                if let Some(held) = held(snapshot.serial_held) {
-                    let _ = write!(out, " ({held})");
+                for port in &snapshot.serial {
+                    let _ = write!(out, "\n{}  {:?}", port.label(), port.text);
+                    if let Some(held) = held(port.held) {
+                        let _ = write!(out, " ({held})");
+                    }
                 }
                 for note in &snapshot.notes {
                     let _ = write!(out, "\nnote: {note}");

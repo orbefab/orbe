@@ -17,11 +17,11 @@ export interface Hold {
   readonly named: boolean;
 }
 
-/** The part Hold to press drives: the selected one when it presses, else the first of the scene's
- * own parts that does. It is named when the scene has more than one. */
-export function holdOf(scene: SceneMessage, selected: Ref | null): Hold | null {
+/** The part Hold to press drives: the first of the scene's own parts that presses. It is named
+ * when the scene has more than one. A click on such a part presses it and never selects it. */
+export function holdOf(scene: SceneMessage): Hold | null {
   const own = scene.built.instances.filter((each) => each.pressable && !each.path.includes(".")).map((each): Ref => `@${each.path}`);
-  const ref = own.find((each) => each === selected) ?? own[0];
+  const ref = own[0];
   return ref === undefined ? null : { ref, named: own.length > 1 };
 }
 
@@ -56,8 +56,8 @@ export function PlayBar({
   project: string | undefined;
   /** The part Hold to press drives, or null for no such button. */
   hold: Hold | null;
-  /** A part was pressed while paused. */
-  waiting: boolean;
+  /** The session's time, in ps, when a part was last pressed while paused, or null. */
+  waiting: number | null;
   onWarning: () => void;
 }) {
   const [now, setNow] = useState<Now | null>(null);
@@ -113,7 +113,7 @@ export function PlayBar({
           </HoldButton>
         )}
       </div>
-      {waiting && now.state === "paused" ? (
+      {now.state === "paused" && waiting === now.t_ps ? (
         <div className={`${BAR} px-2.5 py-1 font-orbe-mono text-[12px]`} data-testid="paused-press" role="status">
           Paused. Press Play first.
         </div>

@@ -28,7 +28,7 @@
   ],
   "uses": {
     "ams1117-sot223": "0.2.5", "atmega328p-tqfp32": "0.2.7", "capacitor-0603": "0.2.0",
-    "capacitor-tantalum-3216": "0.2.3", "ch340g": "0.2.6", "crystal-3215": "0.2.1",
+    "capacitor-tantalum-3216": "0.2.4", "ch340g": "0.2.6", "crystal-3215": "0.2.1",
     "diode-sod123": "0.2.2", "led-0603": "0.2.4", "pin-header-1x15": "0.2.1", "pin-header-2x3": "0.2.1",
     "resistor-0603": "0.2.0", "resonator-cstce": "0.2.2", "tactile-switch-smd": "0.2.2", "usb-mini-b": "0.3.1",
   },
@@ -185,6 +185,7 @@
   // Nothing on the board drives AREF, A6 or A7. A scene that leaves one open is the board as
   // designed. A6 and A7 are the TQFP's ADC6 and ADC7 and read their voltage.
   "open": ["AREF", "A6", "A7"],
+  "load": { "fqbn": "arduino:avr:nano", "arduino_ide": "Arduino Nano", "if_it_fails": "Many clones carry the older bootloader, so pick the processor \"ATmega328P (Old Bootloader)\", which is `arduino:avr:nano:cpu=atmega328old`." },
   "not_simulated": [
     { "what": "a measured USB rail", "pins": ["5V"], "why": "A real Nano's 5V pin reads about 4.5 V to 5 V with the USB port and diode, and the simulated pin sits one typical diode drop under 5 V." },
     { "what": "the regulator's input diode", "pins": ["VIN"], "why": "A real Nano shows about 4 V on VIN from USB through the regulator's internal diode, and the simulated VIN reads about 0 V with USB only." },

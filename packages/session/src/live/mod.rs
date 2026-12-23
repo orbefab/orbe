@@ -66,10 +66,10 @@ pub(crate) use frame::{LiveParam, WorldQuantity};
 pub use network::NetworkLines;
 pub use step::{EDGES, EVENTS, Progress};
 
-/// The serial lines a snapshot shows, from the end.
+/// The serial lines a snapshot shows of each port, from the end.
 pub const SERIAL_LINES: usize = 10;
 
-use serial::Serial;
+use serial::Ports;
 
 /// A named session that holds at most one open scene.
 pub struct Live {
@@ -103,8 +103,10 @@ struct Open {
     unlisted: Option<Stepped>,
     /// Each supply pin's low episodes as `open`, a CLI `step` or a `pause` last listed them.
     /// `rating.supply_low` merges a pin's episodes, so its key cannot tell a new one from one
-    /// already listed. See [`Self::list_supply`].
+    /// already listed. See [`Self::list_open`].
     listed_supply: Vec<SupplyMark>,
+    /// Each gate nothing drives as one of those last listed it.
+    listed_gates: BTreeMap<Key, step::ListedGate>,
     /// The `near` marks a reply listed, by code and ref.
     listed_near: BTreeSet<(String, String)>,
     /// The findings when the last step ended, or at `open`. One a step finds at its start but
@@ -131,7 +133,7 @@ struct Open {
     edges: EdgeCursor,
     /// Past every edge a step has listed, which is every edge through `now` once a step ran.
     listed: EdgeCursor,
-    serial: Serial,
+    serial: Ports,
     /// Where each quantity's last `set` landed, which can be after `now`. A frame shows the
     /// value from there on, so a `set` shows while the session is paused.
     world_sets: BTreeMap<orbe_engine::world::Quantity, Time>,
@@ -192,8 +194,8 @@ pub const TOUCH_REPORT: Duration = Duration::from_ms(10);
 
 /// A rating over now and the same rating's window warning are two keys, so a step lists the
 /// window warning when it crosses after the rating was listed over now. A peak limit's warning
-/// on the same quantity is a third.
-type Key = (&'static str, Vec<String>, bool, bool);
+/// on the same quantity is a third. Each kind of crash of a chip is its own.
+type Key = (&'static str, Vec<String>, bool, bool, Option<&'static str>);
 
 fn key(d: &EngineDiagnostic) -> Key {
     (
@@ -201,6 +203,7 @@ fn key(d: &EngineDiagnostic) -> Key {
         d.refs().iter().map(ToString::to_string).collect(),
         d.over_now(),
         d.peak(),
+        d.crash(),
     )
 }
 
@@ -270,10 +273,10 @@ impl Live {
             (Command::SetParam(set), Some(open)) => open.set_param(set),
             (Command::Get(r), Some(open)) => open.get(r).map(Data::Got).map_err(fail),
             (Command::GetPixels(r), Some(open)) => open.get_pixels(r).map(Data::Got).map_err(fail),
-            (Command::GetSerial, Some(open)) => Ok(Data::Serial {
-                text: open.serial.text().to_string(),
-                held: open.serial.held(),
-            }),
+            (Command::GetSerial(r), Some(open)) => open
+                .serial_ports(r.as_ref())
+                .map(|on| Data::Serial(open.serial.texts(&on)))
+                .map_err(fail),
             (Command::GetWorld(quantity), Some(open)) => open.get_world(*quantity),
             (Command::GetNetwork { path, topic }, Some(open)) => {
                 open.get_network(path, topic.as_deref())
@@ -862,6 +865,7 @@ impl Open {
         drop(probe);
         let network = network::Log::default();
         let network_names = network::Names::new(&engine, &refs);
+        let serial = Ports::new(&engine, &refs);
         let mut open = Open {
             engine,
             refs,
@@ -874,6 +878,7 @@ impl Open {
             owed: std::time::Duration::ZERO,
             unlisted: None,
             listed_supply: Vec::new(),
+            listed_gates: BTreeMap::new(),
             listed_near: BTreeSet::new(),
             seen: BTreeSet::new(),
             scene,
@@ -886,7 +891,7 @@ impl Open {
             pin_names,
             edges,
             listed: edges,
-            serial: Serial::default(),
+            serial,
             world_sets: BTreeMap::new(),
             param_sets: BTreeMap::new(),
             light,
@@ -987,7 +992,7 @@ impl Open {
         self.playing = false;
         let mut played = self.unlisted.take();
         let listed = match &mut played {
-            Some(held) => self.list_supply(held),
+            Some(held) => self.list_open(held),
             None => Ok(()),
         };
         let data = Data::Paced {
@@ -1042,12 +1047,14 @@ impl Open {
             .collect()
     }
 
-    /// The engine's diagnostics, the fault, and each rating through the probe. A rating the
-    /// engine found on an accepted step is the probe's copy, so the time it is still over runs
-    /// to now, not to the last accepted step. A rating over now is the probe's too.
+    /// The engine's diagnostics, the fault, and each rating and each gate nothing drives through
+    /// the probe. One the engine found on an accepted step is the probe's copy, so the time it
+    /// still lasts runs to now, not to the last accepted step. A rating over now is the probe's
+    /// too.
     fn findings(&self, probe: &Probe) -> Vec<EngineDiagnostic> {
         let mut found = self.engine.diagnostics();
-        let over = self.engine.over_ratings(probe);
+        let mut over = self.engine.over_ratings(probe);
+        over.extend(self.engine.undriven_gates(probe));
         let probed: BTreeSet<Key> = over.iter().map(key).collect();
         // The probe's `rating.supply_low` comes with the ratings over now.
         found.retain(|diagnostic| {
@@ -1090,6 +1097,7 @@ impl Open {
         let by_design = diagnostic.accepted().is_some_and(|by| by["by"] == "part");
         let margin = crate::reply::margin_json(d.code(), self.card_margin(d)).or_else(|| match d {
             EngineDiagnostic::NetSlowEdge(edge) => Some(crate::reply::slow_edge_margin(edge)),
+            EngineDiagnostic::NetUndriven(undriven) => crate::reply::undriven_margin(undriven.rule),
             _ => None,
         });
         if !by_design && let Some(margin) = margin {
@@ -1708,7 +1716,7 @@ impl Open {
         }
         let above = self.refs.parts[path]
             .readings
-            .get("digit")
+            .get(orbe_scene::word::DIGIT)
             .and_then(|reading| reading.above.as_ref())
             .filter(|above| above.unit == "A")
             .map_or(self.light.lamps()[indices[0]].dim, |above| above.value);
@@ -2363,13 +2371,15 @@ impl Open {
                 pins,
             });
         }
-        let lines: Vec<&str> = self.serial.text().lines().collect();
-        let serial = lines[lines.len().saturating_sub(SERIAL_LINES)..].join("\n");
+        let mut serial = self.serial.texts(&self.serial.all());
+        for port in &mut serial {
+            let lines: Vec<&str> = port.text.lines().collect();
+            port.text = lines[lines.len().saturating_sub(SERIAL_LINES)..].join("\n");
+        }
         Ok(Data::Snapshot(Snapshot {
             scene: self.scene.clone(),
             parts,
             serial,
-            serial_held: self.serial.held(),
             diagnostics: self.diagnostics(&read_probe(&self.engine, &self.refs)?),
             notes,
         }))

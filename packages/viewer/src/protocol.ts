@@ -227,10 +227,9 @@ export interface FrameMessage {
    * carries every screen. */
   readonly screens?: readonly (ScreenImage | null)[];
   readonly seq: number;
-  /** UART text new since the previous frame, at most 4096 bytes, or the bounded log a join
-   * shows. Absent when none arrived and this frame is not a join's view of text the session
-   * already has. */
-  readonly serial?: SerialText;
+  /** What each serial port sent since the previous frame, at most 4096 bytes a port, or the
+   * bounded logs a join shows. A port that sent nothing new is left out. Absent when none sent. */
+  readonly serial?: readonly SerialText[];
   readonly state: FrameState;
   /** 1 for closed, 0 for open, per `channels.switches`. */
   readonly switches: readonly (0 | 1)[];
@@ -395,13 +394,15 @@ export interface ScreenImage {
   readonly width: number;
 }
 
-/** UART text since the previous frame, at most 4096 UTF-8 bytes. The session keeps one serial
- * tail, the bytes of every USART in the order their stop bits ended, decoded as UTF-8 the way
- * `serial contains` searches it. It does not record which USART a byte came from, so this names
- * no port. */
+/** Text one serial port sent since the previous frame, at most 4096 UTF-8 bytes. The session
+ * keeps one tail for each port, decoded as UTF-8 the way `serial contains` searches it. */
 export interface SerialText {
-  /** UTF-8 byte index in the session's serial text where `text` starts. */
+  /** UTF-8 byte index in the port's text where `text` starts. */
   readonly from: number;
+  /** The port on its chip, such as `USART0`. */
+  readonly port: string;
+  /** The scene's part that sent it, such as `left`. */
+  readonly ref: string;
   /** True when `text` is not an append onto the bytes already sent at `from`. The session's text
    * was shortened or replaced, including after `open`, or this is the bounded log a viewer that
    * just joined should show. */

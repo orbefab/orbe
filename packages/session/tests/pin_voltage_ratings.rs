@@ -461,7 +461,7 @@ fn a_bss138_level_shifter_between_esp32s3_and_5v_runs_both_ways_with_no_warning(
         "usb": { "type": "usb-cable-mini-b" },
         "shifter": { "type": "bss138-level-shifter" },
         "drv5": { "type": "./step5.jsonc" },
-        "sw": { "type": "tactile-switch-6mm" }
+        "sw": { "type": "tactile-switch-6mm", "bounce": null }
       },
       "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" }, "s3": { "at": [0, 0, 0] }, "usb_s3": { "mate": "s3.j2" } },
       "ground": "s3.GND",

@@ -972,6 +972,14 @@ impl Psram {
         }
     }
 
+    /// The chip that holds it boots again: its memory stays, and what the caches held and had
+    /// not written back is lost with the rest of its state.
+    pub(crate) fn restart(&mut self) {
+        let fresh = Psram::new(self.kind);
+        let ram = std::mem::replace(self, fresh).ram;
+        self.ram = ram;
+    }
+
     /// Starts the GDMA stream `plan` describes, which feeds a transfer from PSRAM.
     pub(crate) fn stream(&mut self, plan: StreamPlan) {
         let burst = self.timing.dma_burst_cycles(plan.block);

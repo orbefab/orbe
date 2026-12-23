@@ -110,7 +110,7 @@ fn set_turns_the_knob_and_the_next_step_reads_it() {
     let high = volts(&ok(&mut live, "get @pot1.wiper"));
     assert!((high / rail - 0.8).abs() < 1e-3, "{high} of {rail}");
     ok(&mut live, "step 50ms");
-    let serial = live.run(&command("snapshot")).json()["data"]["serial"]
+    let serial = live.run(&command("snapshot")).json()["data"]["serial"][0]["text"]
         .as_str()
         .unwrap()
         .to_string();

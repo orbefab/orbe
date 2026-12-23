@@ -1,0 +1,10 @@
+// A scene key and a key of a part in the scene that this orbe has no meaning for.
+{
+  "format": 4,
+  "parts": {
+    "bb": { "type": "breadboard-400" },
+    "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
+  },
+  "wires": [["nano.D13", "nano.GND"]],
+  "boards": 2,
+}

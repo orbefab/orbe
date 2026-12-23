@@ -413,12 +413,15 @@ fn search_prints_title_matches_before_the_rest() {
 
     let (code, stdout, stderr) = orbe(&["search", "zzzz-no-such-part"]);
     assert_eq!(code, 0, "{stderr}");
-    assert_eq!(stdout, "no parts match\n");
+    assert_eq!(
+        stdout,
+        "orbe has no part or Block that matches zzzz-no-such-part\nhint: `orbe skills get parts` says how to make a part of your own\n"
+    );
     let (code, stdout, stderr) = orbe(&["search", "potentiometer", "knob", "dimmer"]);
     assert_eq!(code, 0, "{stderr}");
     assert_eq!(
         stdout,
-        "no parts match\nhint: every word must match; try one word, such as 'orbe search potentiometer'\n"
+        "orbe has no part or Block that matches potentiometer knob dimmer\nhint: every word must match; try one word, such as 'orbe search potentiometer'\nhint: `orbe skills get parts` says how to make a part of your own\n"
     );
     let (code, stdout, _) = orbe(&["search", "zzzz-no-such-part", "--json"]);
     assert_eq!(code, 0);

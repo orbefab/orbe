@@ -412,6 +412,13 @@
     }
   ],
   "license": "MIT OR Apache-2.0",
+  "model": {
+    "size_mm": [
+      43.2,
+      18.0,
+      1.6
+    ]
+  },
   "name": "nano-board",
   "not_simulated": [
     {
@@ -476,6 +483,7 @@
       "why": "The real CH340G blinks the TX and RX LEDs with USB serial traffic, and the simulated board leaves them out."
     }
   ],
+  "notices": [],
   "params": [
     {
       "example": "example.hex",
@@ -668,7 +676,7 @@
     "ams1117-sot223": "0.2.5",
     "atmega328p-tqfp32": "0.2.7",
     "capacitor-0603": "0.2.0",
-    "capacitor-tantalum-3216": "0.2.3",
+    "capacitor-tantalum-3216": "0.2.4",
     "ch340g": "0.2.6",
     "crystal-3215": "0.2.1",
     "diode-sod123": "0.2.2",

@@ -108,7 +108,8 @@
     },
     {
       "what": "the header order",
-      "why": "Real modules also come with VCC first on the header, and this model has GND first, so check the board in hand."
+      "why": "Real modules also come with VCC first on the header, and this model has GND first, so check the board in hand.",
+      "look": true
     },
     {
       "what": "the rail capacitors",

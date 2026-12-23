@@ -334,22 +334,13 @@ pub struct Pace {
 }
 
 impl Live {
-    /// The session's serial text: USART bytes in the order their stop bits ended, decoded as
-    /// UTF-8, the same tail `serial contains` searches. Empty when no scene is open. The
-    /// session does not record which USART a byte came from.
-    pub fn serial(&self) -> &str {
+    /// The text of each serial port of the scene, decoded as UTF-8, the same tails `serial
+    /// contains` searches. Empty when no scene is open.
+    pub fn serial(&self) -> Vec<crate::viewer::PortText<'_>> {
         self.open
             .as_ref()
-            .map(|open| open.serial.text())
-            .unwrap_or("")
-    }
-
-    /// Absolute UTF-8 index of the first byte [`Self::serial`] still holds.
-    pub fn serial_start(&self) -> u64 {
-        self.open
-            .as_ref()
-            .map(|open| open.serial.start())
-            .unwrap_or(0)
+            .map(|open| open.serial.view())
+            .unwrap_or_default()
     }
 
     /// Every network line since `open`, as `step` lists them and `network contains` searches
@@ -444,14 +435,9 @@ impl Live {
 }
 
 impl Progress<'_> {
-    /// The session's serial text, as [`Live::serial`] reads it.
-    pub fn serial(&self) -> &str {
-        self.open.serial.text()
-    }
-
-    /// Absolute UTF-8 index of the first byte [`Self::serial`] still holds.
-    pub fn serial_start(&self) -> u64 {
-        self.open.serial.start()
+    /// The text of each serial port, as [`Live::serial`] reads it.
+    pub fn serial(&self) -> Vec<crate::viewer::PortText<'_>> {
+        self.open.serial.view()
     }
 
     /// Every network line since `open`, as [`Live::network`] reads them.

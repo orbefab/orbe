@@ -183,7 +183,7 @@ impl Cores {
             }
             let asked = std::mem::take(&mut soc.asks);
             match stop {
-                Stop::Bus | Stop::Unimplemented(_) | Stop::Watchpoint { .. } => {
+                Stop::Bus | Stop::Unimplemented(_) => {
                     self.lanes[other as usize].rouse(Cycle(start.0 + bias(other)));
                     self.reach(until);
                     return Some(Early::Stopped(pick, stop));

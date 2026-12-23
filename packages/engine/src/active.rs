@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use orbe_mcu::{Frame, Phase};
 use orbe_model::air::{Ack, AirFrame, Channel, Signal as Heard};
-use orbe_model::{Draw, Drawn, Drive, Event, Quantity, Shows, Stop, Time, View};
+use orbe_model::{Draw, Drawn, Drive, Event, Quantity, Shifted, Shows, Stop, Time, View};
 
 use crate::netlist::{NetId, Netlist, PartId};
 
@@ -384,6 +384,14 @@ impl Core {
             Core::Net(ref mut net) => timed(Part::Network, || net.run_until(limit)),
             #[cfg(test)]
             Core::Script(ref mut core) => core.run_until(limit),
+        }
+    }
+
+    /// [`orbe_model::Device::shifted`], or `None` for a core that is no such device.
+    pub(crate) fn shifted(&self) -> Option<Shifted> {
+        match *self {
+            Core::Device(ref core) => core.shifted(),
+            _ => None,
         }
     }
 
@@ -1819,6 +1827,18 @@ impl Actives {
     /// holds the accepted time whenever the committed drive there is off.
     pub(crate) fn read(&self, k: usize, output: usize) -> Option<Time> {
         self.ahead[k].core.read(output)
+    }
+
+    /// Which of its samples active chip `k`'s firmware reads at `at`, bit `n` for sample `n`,
+    /// asked before the landing there. None for a chip that does not stop there to sample.
+    pub(crate) fn sampling(&self, k: usize, at: Time) -> u32 {
+        let ahead = &self.ahead[k];
+        match (ahead.reach, &ahead.core) {
+            (Reach::Stopped(stop), Core::Mcu(mcu)) if stop.at == at && stop.sample => {
+                mcu.sampling()
+            }
+            _ => 0,
+        }
     }
 
     pub(crate) fn displays(&self) -> &[Name] {

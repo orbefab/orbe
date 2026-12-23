@@ -11,7 +11,7 @@ use orbe_engine::world::Quantity;
 
 use crate::diagnostic::{Code, Findings, Reported};
 use crate::mechanics::{self, Mechanics, Mount};
-use crate::name::{NameKind, and_list, did_you_mean, problem};
+use crate::name::{NameKind, PARAM_RESERVED, and_list, did_you_mean, problem};
 use crate::params::{Cover, Step, cover, dotted, pointer_of, step, tokens, within};
 use crate::preview;
 use crate::shape::{self, ParamShape, schema, unknown_key};
@@ -208,6 +208,10 @@ pub(crate) struct ParamDecl {
     pub(crate) sets: Option<String>,
     /// The part file's own check refused a pointer of this param, so its values never land.
     pub(crate) sets_refused: bool,
+    /// The object a null turns off, such as `/bounce`, on a param whose default turns it on:
+    /// the first object on the way of `sets` that `model` writes null. `None` while another
+    /// param with "default": null leaves that object off.
+    pub(crate) turns_off: Option<String>,
     /// `"live": true`, at that key: a session's `set` changes the param while time runs.
     pub(crate) live: Option<Span>,
 }
@@ -240,9 +244,15 @@ impl ParamDecl {
         }
     }
 
-    /// A param whose default is null is off until it gets a value, and that value turns on
-    /// the objects its pointer passes through.
+    /// Whether a value of this param turns on the objects its pointer passes through: a param
+    /// whose default is null, off until it gets a value, or one that sets a field inside an
+    /// object `model` writes null.
     pub(crate) fn opens(&self) -> bool {
+        self.off_by_default() || self.turns_off.is_some()
+    }
+
+    /// Whether the param's default is null, so it is off until it gets a value.
+    pub(crate) fn off_by_default(&self) -> bool {
         self.default.as_ref().is_some_and(Node::is_null)
     }
 
@@ -378,8 +388,8 @@ impl Part {
         self.params.iter().find(|p| p.name == name)
     }
 
-    /// The param that turns on the object at `off`, such as `/bounce`: one with "default": null
-    /// that sets a field inside it, else one that writes the object, or an object or a list
+    /// The param that turns on the object at `off`, such as `/bounce`: one that opens it and
+    /// sets a field inside it, else one that writes the object, or an object or a list
     /// around it.
     pub(crate) fn opener(&self, off: &str) -> Option<&ParamDecl> {
         let inside = |p: &str| p != off && within(p, off);
@@ -590,7 +600,7 @@ pub(crate) fn name_ok(
                 Code::Name,
                 span,
                 format!("{what} `{name}` {reason}"),
-                crate::name::hint(&reason),
+                crate::name::hint(name, &reason),
             );
             false
         }
@@ -715,7 +725,7 @@ pub(crate) fn decode_part(
             "pins" => part.pins = decode_pins(value, out),
             "model" => part.model = Some(value.clone()),
             "readings" => {
-                decode_names(value, "reading", out);
+                decode_reading_names(value, out);
             }
             "not_simulated" => part.not_simulated = decode_not_simulated(value, out),
             "accept" => part.accept = decode_accept(value, false, out),
@@ -757,6 +767,9 @@ pub(crate) fn decode_part(
     }
     if let Some(model) = part.model.clone() {
         part.bodies = decode_bodies(&model, &part, out);
+        if !sources.test_kinds {
+            refuse_test_kinds(&model, out);
+        }
         check_sets(&mut part, &model, out);
     }
     check_live(&part, out);
@@ -772,6 +785,20 @@ pub(crate) fn decode_part(
     }
     if let (Some(holes), Some(node)) = (&part.holes, root.get("holes")) {
         check_holes(holes, node, &part, out);
+    }
+    if let Some(node) = root.get("marks") {
+        check_marks(node, &part, out);
+    }
+    if let Some(node) = root.get("load")
+        && node.props().is_some()
+        && (node.get("fqbn").is_none() || node.get("arduino_ide").is_none())
+    {
+        out.push(
+            Code::Syntax,
+            node.span,
+            "`load` needs `fqbn` and `arduino_ide`, the board as arduino-cli and the Arduino IDE name it",
+            "write \"load\": { \"fqbn\": \"arduino:avr:nano\", \"arduino_ide\": \"Arduino Nano\" }".into(),
+        );
     }
     if let Some(node) = root
         .get("model")
@@ -888,7 +915,7 @@ fn decode_instances(node: &Node, out: &mut Findings) -> Vec<Instance> {
     };
     let mut instances = Vec::new();
     for prop in props {
-        name_ok(&prop.key, prop.key_span, NameKind::Name, "part name", out);
+        name_ok(&prop.key, prop.key_span, NameKind::Below, "part name", out);
         let Some(fields) = prop.value.props() else {
             schema(out, &prop.value, "an object with a `type`");
             continue;
@@ -982,10 +1009,18 @@ fn refuse_registry_ref(
     out.push(Code::Type, span, REGISTRY_ONLY, hint);
 }
 
-/// The finding for a `type` that names `text`, `@<registry>/<id>`, at `span`.
+/// The finding for a `type` that names `text`, `@<registry>/<id>`, at `span`. A name outside
+/// `@orbefab` may be a part of the user's own, which no catalog has.
 pub(crate) fn refuse_registry_type(text: &str, span: Span, out: &mut Findings) {
     let id = registry_ref(text).flatten();
-    refuse_registry_ref(id, span, out, |id| format!("\"type\": \"{id}\""));
+    refuse_registry_ref(id, span, out, |id| {
+        let own = if text.starts_with("@orbefab/") {
+            String::new()
+        } else {
+            format!(", or a part of your own by its folder, as \"type\": \"./{id}\"")
+        };
+        format!("\"type\": \"{id}\"{own}")
+    });
 }
 
 /// A `type` is a bare id or a ./ or ../ path. `@<registry>/<id>` is refused as `orbe add`
@@ -1634,6 +1669,20 @@ fn check_holes(holes: &Holes, node: &Node, part: &Part, out: &mut Findings) {
             );
         }
     }
+    for rail in node.get("rails").and_then(Node::props).unwrap_or_default() {
+        let is_row = |hole: &String| {
+            hole.strip_prefix(rail.key.as_str())
+                .is_some_and(|n| n.parse::<u32>().is_ok())
+        };
+        if !holes.strips.iter().flatten().any(is_row) {
+            out.push(
+                Code::Syntax,
+                rail.key_span,
+                format!("`rails` names the row `{}`, which no strip holds", rail.key),
+                "name each rail by the letter of its holes, as \"W\": \"+\"".into(),
+            );
+        }
+    }
     let items = node.get("strips").and_then(Node::items).unwrap_or_default();
     let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
     for (index, (strip, written)) in holes.strips.iter().zip(items).enumerate() {
@@ -1673,6 +1722,60 @@ fn check_holes(holes: &Holes, node: &Node, part: &Part, out: &mut Findings) {
     }
 }
 
+/// Each mark says `what` the eye sees, and where: by one of the part's pins, by a socket inside
+/// it, or facing `toward` a way in the part's own frame.
+fn check_marks(node: &Node, part: &Part, out: &mut Findings) {
+    for item in node.items().unwrap_or_default() {
+        if item.props().is_none() {
+            continue;
+        }
+        let (pin, socket, toward) = (item.get("pin"), item.get("socket"), item.get("toward"));
+        let places = [pin, socket, toward].into_iter().flatten().count();
+        if item.get("what").is_none() || places != 1 {
+            out.push(
+                Code::Syntax,
+                item.span,
+                "a mark has `what` the eye sees, and one of the `pin` it is by, the `socket` it is by, or the way it faces `toward`",
+                "write { \"what\": \"stripe\", \"pin\": \"cathode\" } or { \"what\": \"flat face\", \"toward\": [0, -1, 0] }".into(),
+            );
+        }
+        if let Some(name) = pin.and_then(Node::str)
+            && part.pin(name).is_none()
+        {
+            out.push(
+                Code::UnknownPin,
+                item.span,
+                format!("a mark is by `{name}`, which is not a pin of this part"),
+                format!("its pins: {}", part.pin_list()),
+            );
+        }
+        if let Some(name) = socket.and_then(Node::str)
+            && !part.comp.parts.iter().any(|child| child.name == name)
+        {
+            out.push(
+                Code::Syntax,
+                item.span,
+                format!("a mark is by the socket `{name}`, which is not in `parts`"),
+                "name the socket as `parts` does".into(),
+            );
+        }
+        if let Some(way) = toward {
+            let way: Option<Vec<f64>> = way
+                .items()
+                .map(|items| items.iter().filter_map(Node::number).collect());
+            let long = way.as_deref().map(|w| w.iter().map(|v| v * v).sum::<f64>());
+            if way.is_some_and(|w| w.len() != 3) || long.is_some_and(|l| (l - 1.0).abs() > 1e-6) {
+                out.push(
+                    Code::Syntax,
+                    item.span,
+                    "`toward` is a unit vector in the part's own frame",
+                    "write three numbers, such as [0, -1, 0]".into(),
+                );
+            }
+        }
+    }
+}
+
 fn decode_nets(node: &Node, out: &mut Findings) -> Vec<(String, Span, Ref)> {
     let Some(props) = node.props() else {
         schema(out, node, "an object of net names to pin refs");
@@ -1680,7 +1783,7 @@ fn decode_nets(node: &Node, out: &mut Findings) -> Vec<(String, Span, Ref)> {
     };
     let mut nets = Vec::new();
     for prop in props {
-        if name_ok(&prop.key, prop.key_span, NameKind::Name, "net name", out)
+        if name_ok(&prop.key, prop.key_span, NameKind::Apart, "net name", out)
             && let Some(r) = decode_ref(&prop.value, out)
         {
             nets.push((prop.key.clone(), prop.key_span, r));
@@ -2421,9 +2524,9 @@ fn check_text_and_backlight_kind(
     }
 }
 
-fn decode_names(node: &Node, what: &str, out: &mut Findings) {
+fn decode_reading_names(node: &Node, out: &mut Findings) {
     for prop in node.props().unwrap_or_default() {
-        name_ok(&prop.key, prop.key_span, NameKind::Name, what, out);
+        name_ok(&prop.key, prop.key_span, NameKind::Reading, "reading", out);
     }
 }
 
@@ -2820,7 +2923,22 @@ fn decode_params(node: &Node, part: &Part, out: &mut Findings) -> Vec<ParamDecl>
             );
             continue;
         }
-        name_ok(&prop.key, prop.key_span, NameKind::Name, "param", out);
+        if PARAM_RESERVED.contains(&prop.key.as_str()) {
+            out.push(
+                Code::Param,
+                prop.key_span,
+                format!(
+                    "no param may be named `{}`; orbe keeps that key for itself",
+                    prop.key
+                ),
+                format!(
+                    "name it after what it sets, such as `rom_id` in place of `id`; the reserved names are {}",
+                    PARAM_RESERVED.join(", ")
+                ),
+            );
+            continue;
+        }
+        name_ok(&prop.key, prop.key_span, NameKind::Below, "param", out);
         if prop.value.props().is_none() {
             continue;
         }
@@ -3107,6 +3225,7 @@ fn decode_params(node: &Node, part: &Part, out: &mut Findings) -> Vec<ParamDecl>
             default_refused,
             sets,
             sets_refused: false,
+            turns_off: None,
             live,
         });
     }
@@ -3205,11 +3324,27 @@ fn reaches_nothing(name: &str, through: bool, part: &Part) -> Option<(String, St
 }
 
 /// Every object a pointer passes through is in `model` and in each value a choice writes
-/// around it, or a param turns it on: one with "default": null inside it, or one that writes
-/// it. A list is passed by the index of an item it has. Otherwise some value of the param
-/// would not take effect.
+/// around it, or a param turns it on: one inside it with "default": null, one inside an object
+/// `model` writes null, or one that writes it. A list is passed by the index of an item it has.
+/// Otherwise some value of the param would not take effect.
 fn check_sets(part: &mut Part, model: &Node, out: &mut Findings) {
     let model = model.to_value();
+    // An object some param leaves off with "default": null stays off until that one gets a
+    // value, whatever the defaults beside it.
+    let left_off: Vec<String> = (part.params.iter())
+        .filter(|decl| decl.off_by_default())
+        .flat_map(|decl| decl.pointers())
+        .filter_map(|pointer| crate::params::first_null(&model, pointer))
+        .collect();
+    for decl in &mut part.params {
+        if matches!(decl.kind, ParamKind::Number { .. })
+            && decl.default.as_ref().is_some_and(|d| !d.is_null())
+        {
+            decl.turns_off = (decl.sets.as_deref())
+                .and_then(|sets| crate::params::first_null(&model, sets))
+                .filter(|off| !left_off.contains(off));
+        }
+    }
     let mut refused = Vec::new();
     for (index, decl) in part.params.iter().enumerate() {
         let problem = decl
@@ -3727,6 +3862,44 @@ fn decode_choices(node: &Node) -> Vec<(String, Vec<(String, Node)>)> {
         .collect()
 }
 
+/// The engine kinds that replay a list of records. orbe's own tests drive a pin or a bus with
+/// one, and no part is one, so a part file cannot name them.
+const TEST_KINDS: &[&str] = &["spi_replay", "pulses_replay"];
+
+/// The engine kinds a part file can name in this orbe, the closest in spelling to `word` first.
+fn kinds_near(word: &str) -> Vec<&'static str> {
+    let mut kinds: Vec<(f64, &str)> = (engine_kinds().iter())
+        .map(|&(kind, _, _)| kind)
+        .filter(|kind| !TEST_KINDS.contains(kind) && !waits_for_launch(kind))
+        .map(|kind| (strsim::jaro_winkler(word, kind), kind))
+        .collect();
+    kinds.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(b.1)));
+    kinds.into_iter().map(|(_, kind)| kind).collect()
+}
+
+/// Whether `kind` draws a screen that has not launched, which only a preview build takes.
+fn waits_for_launch(kind: &str) -> bool {
+    !preview::OPEN && orbe_engine::display::has_glass(kind) && !SCREEN_KINDS.contains(&kind)
+}
+
+fn refuse_test_kinds(model: &Node, out: &mut Findings) {
+    let named = model.props().unwrap_or_default();
+    let nodes = std::iter::once(model).chain(named.iter().map(|prop| &prop.value));
+    for kind in nodes.filter_map(|node| node.get("kind")) {
+        if kind.str().is_some_and(|name| TEST_KINDS.contains(&name)) {
+            out.push(
+                Code::EngineModel,
+                kind.span,
+                format!(
+                    "the engine model `{}` is for orbe's own tests, and a part file cannot name it",
+                    kind.str().unwrap_or_default()
+                ),
+                "give the part the engine model of what it is".into(),
+            );
+        }
+    }
+}
+
 fn decode_bodies(model: &Node, part: &Part, out: &mut Findings) -> Vec<Body> {
     let Some(props) = model.props() else {
         schema(
@@ -3741,7 +3914,13 @@ fn decode_bodies(model: &Node, part: &Part, out: &mut Findings) -> Vec<Body> {
     }
     let mut bodies = Vec::new();
     for prop in props {
-        if !name_ok(&prop.key, prop.key_span, NameKind::Name, "engine part", out) {
+        if !name_ok(
+            &prop.key,
+            prop.key_span,
+            NameKind::Below,
+            "engine part",
+            out,
+        ) {
             continue;
         }
         if let Some(pin) = part
@@ -3825,26 +4004,25 @@ fn decode_body(name: Option<String>, node: &Node, part: &Part, out: &mut Finding
     let kinds = engine_kinds();
     // The engine says how many of a kind's pins are required: the first `required` of them.
     let Some(&(_, engine_pins, required)) = kinds.iter().find(|(name, _, _)| *name == kind) else {
-        let need = match &part.orbe {
-            Some(version) => format!("it needs orbe {version}"),
-            None => "a newer orbe is needed".to_string(),
-        };
+        let this = crate::this_orbe();
+        let needs = (part.orbe.as_deref())
+            .and_then(crate::Version::parse)
+            .filter(|needs| *needs > this);
         out.push(
             Code::EngineModel,
             kind_node.span,
-            format!(
-                "parts/{}/part.jsonc names the engine model \"{kind}\", which orbe {} does not have. {need}",
-                part.label,
-                env!("CARGO_PKG_VERSION")
-            ),
-            match &part.orbe {
-                Some(version) => format!("install orbe {version}"),
-                None => "install a newer orbe".into(),
+            format!("orbe {this} has no engine model `{kind}`"),
+            match needs {
+                Some(version) => format!("this part needs orbe {version}. install it"),
+                None => format!(
+                    "the engine models there are, nearest first: {}. a newer orbe may have it",
+                    kinds_near(kind).join(", ")
+                ),
             },
         );
         return None;
     };
-    if !preview::OPEN && orbe_engine::display::has_glass(kind) && !SCREEN_KINDS.contains(&kind) {
+    if waits_for_launch(kind) {
         out.push(
             Code::EngineModel,
             kind_node.span,

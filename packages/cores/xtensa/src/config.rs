@@ -61,13 +61,6 @@ pub trait Config: Copy + Eq + fmt::Debug + 'static {
         false
     }
 
-    /// A load or a store that hits `DBREAKA0` or `DBREAKA1` raises the debug exception in its
-    /// place while `CINTLEVEL` is below `DEBUG_LEVEL`, and runs above it, as the ISA has it
-    /// (4.7.6). Otherwise the core stops with [`crate::Stop::Watchpoint`].
-    fn data_breaks_except() -> bool {
-        false
-    }
-
     /// While `CINTLEVEL` is below `ICOUNTLEVEL`, `rsr.icount` and `xsr.icount` return the register
     /// minus one. [`crate::Core::special`] returns the register. The exception check and the
     /// increment use the register itself.
@@ -170,10 +163,6 @@ impl Config for Esp32 {
 
     fn coprocessor(op: Op) -> Option<u8> {
         decode::classic::coprocessor(op)
-    }
-
-    fn data_breaks_except() -> bool {
-        true
     }
 }
 

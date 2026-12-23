@@ -28,7 +28,7 @@ import { darkGlass, planarUv, type ScreenBinding } from "./screen";
  * part (x, y, z) lands at world (x, z, -y). It is the same turn glTF puts on a GLB's root. */
 export const TO_THREE = new Euler(-Math.PI / 2, 0, 0);
 
-const GLTF_TURN = new Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2);
+const GLTF_TURN = [-Math.SQRT1_2, 0, 0, Math.SQRT1_2];
 const TURN_TOLERANCE = 1e-6;
 
 /** How opaque a printed part checked by its mesh, such as a case, draws, so the parts inside it
@@ -44,9 +44,11 @@ export function fromGltf(gltf: GLTF, url: string): Group {
     throw new Error(`${url}: the GLB has ${roots.length} root nodes, and the viewer takes one`);
   }
   const q = root.quaternion;
-  const turn = [q.x - GLTF_TURN.x, q.y - GLTF_TURN.y, q.z - GLTF_TURN.z, q.w - GLTF_TURN.w];
+  // A quaternion and its negative are the same turn, and exporters write either.
+  const near = (sign: number) =>
+    q.toArray().every((part, i) => Math.abs(part - sign * (GLTF_TURN[i] ?? 0)) < TURN_TOLERANCE);
   const onlyTurn =
-    turn.every((d) => Math.abs(d) < TURN_TOLERANCE) &&
+    (near(1) || near(-1)) &&
     root.position.lengthSq() === 0 &&
     root.scale.equals(new Vector3(1, 1, 1));
   if (!onlyTurn) {

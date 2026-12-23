@@ -582,6 +582,44 @@ test.describe("live session", () => {
     expect(logs.some((line) => line.startsWith("pageerror"))).toBe(false);
   });
 
+  test("a script put into a packed page asks for nothing, and a link still works", async ({ browser }) => {
+    const folder = join(REPO, ".scratch/headed/pack");
+    rmSync(folder, { recursive: true, force: true });
+    mkdirSync(folder, { recursive: true });
+    const drawn = orbe("draw", "blocks/nano-button-led/scene.jsonc", "--width", "300", "--out", join(folder, "a.png"));
+    writeFileSync(join(folder, "style.css"), "p { color: rgb(1, 2, 3) }");
+    writeFileSync(
+      join(folder, "page.html"),
+      '<!doctype html><html><head><link rel="stylesheet" href="style.css"></head><body><p>x</p><img src="a.png"><a href="https://shop.example/">shop</a></body></html>',
+    );
+    const out = join(folder, "one.html");
+    expect([drawn.ok, orbe("pack", join(folder, "page.html"), "--out", out).ok]).toEqual([true, true]);
+    const slipped =
+      "<script>document.title = 'ran'; fetch('https://evil.example/a')</script>" +
+      '<img src="https://evil.example/b" onerror="document.title = \'ran\'">' +
+      '<link rel="stylesheet" href="https://evil.example/c"><iframe src="https://evil.example/d"></iframe>';
+    writeFileSync(out, readFileSync(out, "utf8").replace("</body>", `${slipped}</body>`));
+
+    const context = await browser.newContext();
+    const packed = await context.newPage();
+    const asked: string[] = [];
+    await context.route(/^https?:/, (route) => {
+      asked.push(route.request().url());
+      return route.fulfill({ body: "shop" });
+    });
+    await packed.goto(`file://${out}`);
+    await packed.waitForTimeout(500);
+    const seen = await packed.evaluate(() => ({
+      title: document.title,
+      colour: getComputedStyle(document.querySelector("p")!).color,
+      picture: document.images[0].naturalWidth,
+    }));
+    expect({ ...seen, asked }).toEqual({ title: "", colour: "rgb(1, 2, 3)", picture: 300, asked: [] });
+    await packed.click("a");
+    await packed.waitForURL("https://shop.example/");
+    await context.close();
+  });
+
   test("`orbe close` ends the page's session and the page says why", async () => {
     const closed = orbe("close");
     await page.waitForSelector('[data-testid="closed"]', { timeout: 10_000 });

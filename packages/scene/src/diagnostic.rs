@@ -41,6 +41,8 @@ pub enum Code {
     EngineModel,
     /// A project file that exists could not be read.
     Io,
+    /// `orbe.jsonc` does not read, or asks for a newer orbe.
+    ProjectFile,
     /// The engine refused a value the reader wrote, and no param set it. The engine's own code.
     Engine(&'static str),
     Lint(Lint),
@@ -71,6 +73,9 @@ pub enum Lint {
     FitUnchecked,
     /// A wire to a part on a moving joint is drawn at the joint's rest.
     MovingWire,
+    /// A part's file, its model or its anchors do not agree, so a pin has no place or nothing is
+    /// drawn.
+    PartFile,
 }
 
 impl Code {
@@ -99,6 +104,7 @@ impl Code {
             Code::PartFormat => "part_format",
             Code::EngineModel => "engine_model",
             Code::Io => "io_error",
+            Code::ProjectFile => "project_file",
             Code::Engine(code) => code,
             Code::Lint(Lint::Unplaced) => "scene.unplaced",
             Code::Lint(Lint::Unconnected) => "scene.unconnected",
@@ -112,6 +118,7 @@ impl Code {
             Code::Lint(Lint::Fit) => "scene.fit",
             Code::Lint(Lint::FitUnchecked) => "scene.fit_unchecked",
             Code::Lint(Lint::MovingWire) => "scene.moving_wire",
+            Code::Lint(Lint::PartFile) => "scene.part_file",
         }
     }
 
@@ -206,6 +213,13 @@ impl Findings {
             hint,
             refs,
         });
+    }
+
+    /// The first finding pushed, with its span, its line and its message.
+    pub(crate) fn first(&self, sources: &Sources) -> Option<(Span, usize, &str)> {
+        let first = self.0.first()?;
+        let (line, _) = sources.line_col(first.span);
+        Some((first.span, line, &first.message))
     }
 
     pub(crate) fn len(&self) -> usize {

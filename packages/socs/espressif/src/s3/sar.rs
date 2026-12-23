@@ -679,6 +679,16 @@ impl Sar {
         state.last = Some(conversion);
     }
 
+    /// The pad of each conversion waiting for its sample.
+    pub(crate) fn sampling(&self) -> impl Iterator<Item = u8> {
+        self.units
+            .iter()
+            .filter_map(|unit| match unit.last.as_ref()?.outcome {
+                Outcome::Pending { pad, .. } => Some(pad),
+                Outcome::Ready(_) => None,
+            })
+    }
+
     /// Gives each conversion waiting for its sample the code at its pad's `volts`.
     pub(crate) fn sample(&mut self, volts: impl Fn(u8) -> f64) {
         for unit in &mut self.units {

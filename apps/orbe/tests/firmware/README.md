@@ -9,3 +9,4 @@ Firmware the `orbe test` tests load in place of the first target's `button.ino.h
 - `seg_mux` counts 0 to 9 on D2 to D8, each digit for 20 frames of 10 ms, with the common cathode on D10 low for 2.5 ms of each frame.
 - `seg_count` shows each digit 0 to 9 on D2 to D8 for 100 ms with dp on D9 off, then 100 ms with dp on, then dp alone for 100 ms. D11 low drives each segment low, for a common-anode display.
 - `stack` prints `start` at 115200 baud, then recurses 200 deep with 32 bytes at each level, so its stack runs out of RAM into the I/O registers.
+- `greet_left` and `greet_right` print `hello from left` and `hello from right` at 9600 baud, for two boards that print at once.

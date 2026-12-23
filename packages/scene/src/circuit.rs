@@ -13,6 +13,7 @@ use crate::model::{Comp, ParamDecl, ParamKind, Part, PinDef, Ref, Scene, passed}
 use crate::name::did_you_mean;
 use crate::params::{Arg, Cover, blocked, convert, cover, dotted, set, within};
 use crate::project::{Owner, Project, Store};
+use crate::shape::NEWER_MAY_READ;
 use crate::source::Span;
 use crate::syntax::Node;
 use crate::units::Unit;
@@ -29,6 +30,7 @@ pub(crate) use lint::NEED_FIRMWARE;
 mod map;
 mod mate;
 mod mount;
+mod part_files;
 mod plug;
 mod supply;
 mod view;
@@ -80,7 +82,7 @@ fn unknown_param_hint(label: &str, key: &str, names: &[&str], value: &Node) -> S
         format!("its params: {}", names.join(", "))
     };
     let Some(word) = plain_word(value) else {
-        return format!("{close}{known}");
+        return format!("{close}{known}; {NEWER_MAY_READ}");
     };
     let takes = if names.is_empty() {
         format!("{label} has no params")
@@ -523,6 +525,27 @@ fn catalog_id(project: &Project, part: &Part) -> Option<String> {
     }
 }
 
+/// Whether a null at param `name` of part `part` turns something off, there or in the part it
+/// passes on to.
+fn takes_null(project: &Project<'_>, part: usize, name: &str) -> bool {
+    let Some(decl) = project.parts[part].param(name) else {
+        return false;
+    };
+    if !matches!(decl.kind, ParamKind::Through) {
+        return decl.turns_off.is_some();
+    }
+    let owner = Owner::Part(part);
+    let inner = project.comp(owner).parts.iter().enumerate();
+    inner
+        .flat_map(|(k, child)| {
+            let to = project.types.get(&(owner, k)).copied();
+            (child.params.iter())
+                .filter(|prop| passed(&prop.value) == Some(name))
+                .filter_map(move |prop| Some((to?, prop.key.as_str())))
+        })
+        .any(|(to, key)| takes_null(project, to, key))
+}
+
 impl<'p> Circuit<'p> {
     fn new(project: &'p Project<'p>, out: &'p mut Findings) -> Circuit<'p> {
         let root = Inst {
@@ -678,16 +701,17 @@ impl<'p> Circuit<'p> {
                 );
                 continue;
             };
-            let left_unset = self.insts[parent]
-                .unset
-                .get(name)
-                .cloned()
-                .or_else(|| decl.opens().then(|| (prop.value.span, name.to_string())));
-            // A null set where the default is null is that default, so it passes on as unset.
+            let left_unset =
+                self.insts[parent].unset.get(name).cloned().or_else(|| {
+                    (decl.off_by_default()).then(|| (prop.value.span, name.to_string()))
+                });
+            // A null set where the default is null is that default, so it passes on as unset,
+            // but where it reaches a param that a null turns off.
+            let turns_off = || inst.part.is_some_and(|p| takes_null(project, p, &prop.key));
             let passed = self.insts[parent]
                 .args
                 .get(name)
-                .filter(|arg| !(decl.opens() && arg.node.is_null()));
+                .filter(|arg| !(decl.off_by_default() && arg.node.is_null()) || turns_off());
             if let Some(arg) = passed {
                 args.insert(prop.key.clone(), arg.clone());
             } else if let Some((span, origin)) = left_unset {
@@ -2165,9 +2189,10 @@ impl<'p> Circuit<'p> {
     /// an instance set beats any default, and a default that fills a required param beats any
     /// other default. Of two defaults, one that writes an object keeps what it wrote, and a
     /// deeper one fills only what it left out. Of two set values, or two defaults that fill
-    /// required params, the deeper wins, unless the object around it is set off. A param whose default is null
-    /// turns on the objects its value passes through, unless a write that wins over it turns
-    /// one off. Then a value an instance set that did not land is a finding at that value.
+    /// required params, the deeper wins, unless the object around it is set off. A param whose
+    /// default is null, or that sets a field inside an object the model writes null, turns on the
+    /// objects its value passes through, unless a write that wins over it turns one off. Then a
+    /// value an instance set that did not land is a finding at that value.
     fn model(&mut self, inst: usize, part: &Part, model_node: &Node) -> (Value, SetBy) {
         let mut model = model_node.to_value();
         let dir = self
@@ -2199,9 +2224,10 @@ impl<'p> Circuit<'p> {
                 }
                 (None, None) => continue,
             };
-            // `convert` takes null only for a param whose default is null, so a null set by an
-            // instance is that default and ranks as unset.
-            let rank = match (arg.node.is_null(), arg.explicit, decl.default.is_none()) {
+            // `convert` takes null for a param whose default is null, where a null set by an
+            // instance is that default and ranks as unset, and for one a null turns off.
+            let unset = arg.node.is_null() && decl.turns_off.is_none();
+            let rank = match (unset, arg.explicit, decl.default.is_none()) {
                 (true, _, _) => Rank::Unset,
                 (false, true, _) => Rank::Set,
                 (false, false, true) => Rank::Required,

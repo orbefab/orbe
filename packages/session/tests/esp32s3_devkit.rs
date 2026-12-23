@@ -103,7 +103,10 @@ fn the_devkit_plays_and_its_console_starts_with_the_hello_line() {
         let Data::Snapshot(snapshot) = run(&mut live, project.path(), "snapshot") else {
             panic!("snapshot gave no snapshot");
         };
-        serial = snapshot.serial;
+        serial = snapshot
+            .serial
+            .first()
+            .map_or(String::new(), |port| port.text.clone());
         if serial.lines().count() > 1 {
             break;
         }

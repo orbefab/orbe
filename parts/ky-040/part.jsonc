@@ -9,7 +9,7 @@
 {
   "format": 8,
   "part": "ky-040",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "Rotary encoder module with push button (KY-040)",
   "summary": "KY-040 rotary encoder: 30 detents a turn, each one CLK and DT change, CLK first clockwise. 10k pull-ups on CLK and DT, none on SW. Set @<id>.detents; press @<id>.sw.",
   "tags": ["encoder", "rotary-encoder", "rotary", "quadrature", "ky-040", "ky040", "ec11", "knob", "detent", "button", "switch", "input", "module"],
@@ -30,16 +30,17 @@
   ],
   "uses": {
     "ec11-encoder": "0.1.1",
-    "ec11-switch": "0.1.0",
+    "ec11-switch": "0.1.1",
     "resistor-0603": "0.2.0",
   },
   "params": {
     "detents": { "default": 0 },
     "detent_time": { "default": "20ms" },
+    "bounce": { "default": "2ms" }, // the push switch's
   },
   "parts": {
     "encoder": { "type": "ec11-encoder", "detents": { "param": "detents" }, "detent_time": { "param": "detent_time" } },
-    "sw": { "type": "ec11-switch" },
+    "sw": { "type": "ec11-switch", "bounce": { "param": "bounce" } },
     "r2": { "type": "resistor-0603", "resistance": "10k" }, // CLK pull-up
     "r3": { "type": "resistor-0603", "resistance": "10k" }, // DT pull-up
   },
@@ -62,7 +63,7 @@
   },
   "pins": { "GND": [1], "VCC": [2], "SW": [3], "DT": [4], "CLK": [5] },
   "not_simulated": [
-    { "what": "contact bounce", "why": "A real KY-040 bounces for a few ms at each CLK and DT change, and the simulated contacts change cleanly." },
+    { "what": "CLK and DT bounce", "why": "A real KY-040 bounces for a few ms at each CLK and DT change, and the simulated contacts change cleanly. The push switch does bounce." },
     { "what": "supply range", "why": "A real KY-040 is sold for 3.3 V to 5 V, and the simulated board warns only past the encoder's 5 V contact rating." },
     { "what": "a fitted SW pull-up", "why": "Some KY-040 boards fit a 10 kohm pull-up on SW at R1, and this one leaves R1 empty, as the schematic draws it." },
   ],

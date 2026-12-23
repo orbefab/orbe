@@ -26,7 +26,7 @@
   },
   "uses": {
     "capacitor-0603": "0.2.0",
-    "capacitor-tantalum-3216": "0.2.3",
+    "capacitor-tantalum-3216": "0.2.4",
     "max7219-8x8": "0.1.2",
     "pin-header-1x5": "0.1.1",
     "resistor-0603": "0.2.0",
@@ -124,7 +124,8 @@
   "not_simulated": [
     {
       "what": "board silkscreen and header pin order variants",
-      "why": "Real 8x8 modules come with other header orders and rotations, and this model has the common FC-16 order, so check the board in hand."
+      "why": "Real 8x8 modules come with other header orders and rotations, and this model has the common FC-16 order, so check the board in hand.",
+      "look": true
     },
   ],
 }

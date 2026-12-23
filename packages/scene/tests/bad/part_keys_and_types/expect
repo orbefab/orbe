@@ -1,4 +1,4 @@
-scene.syntax parts/board.jsonc:3:3 | a part has no key `files` | its keys are format, $schema, part, version, orbe, title, listed, summary, tags, license, docs, real, uses, pins, model, params, parts, wires, layout, ground, readings, controls, joints, facts, view, not_simulated, accept, margin, buy, joins_only, open, holes
+scene.syntax parts/board.jsonc:3:3 | a part has no key `files` | its keys are format, $schema, part, version, orbe, title, listed, summary, tags, license, docs, real, uses, pins, model, params, parts, wires, layout, ground, readings, controls, joints, facts, view, not_simulated, accept, margin, buy, joins_only, open, holes, mate, marks, load
 scene.syntax parts/board.jsonc:4:3 | a part has no key `titel` | did you mean `title`?
 scene.syntax parts/board.jsonc:5:11 | `tags` takes a list, found a string | write a list
 scene.syntax parts/board.jsonc:6:31 | `real` has no key `nuber` | did you mean `number`?

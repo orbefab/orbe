@@ -30,6 +30,7 @@
       "power": { "value": 2.419, "unit": "W", "basis": { "sustained": { "average": "mean", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "closed_form": { "note": "with no heat sink: (TJ maximum 175 C minus TA 25 C) over RthJA maximum 62 C/W, from the operating range and THERMAL RESISTANCE RATINGS of Vishay IRF520 Rev. C. The 60 W PD rating needs the case held at 25 C" } } },
     },
   },
+  "marks": [{ "what": "printed face", "toward": [0, -1, 0] }],
   "not_simulated": [
     { "what": "body diode", "why": "A real IRF520 has a body diode from source to drain, and the simulated one has none, so add a diode if a circuit needs that path." },
     { "what": "drain and source resistance", "why": "A real IRF520's on-resistance is up to 0.27 ohm, and the simulated one is lower, about 0.12 ohm, at a 10 V gate." },

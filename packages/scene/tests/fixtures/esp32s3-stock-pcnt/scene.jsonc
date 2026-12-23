@@ -12,8 +12,8 @@
     "usb": { "type": "usb-cable-micro-b" },
     "ra": { "type": "resistor-axial", "resistance": "10k" },
     "rb": { "type": "resistor-axial", "resistance": "10k" },
-    "enc_a": { "type": "tactile-switch-6mm" },
-    "enc_b": { "type": "tactile-switch-6mm" }
+    "enc_a": { "type": "tactile-switch-6mm", "bounce": null },
+    "enc_b": { "type": "tactile-switch-6mm", "bounce": null }
   },
   "wires": [
     ["board.3V3", "ra.a"],

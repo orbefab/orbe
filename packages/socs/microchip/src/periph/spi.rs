@@ -64,7 +64,7 @@ use crate::PinDrive;
 use crate::Port;
 use crate::bus::Epochs;
 use crate::chip::SpiCfg;
-use crate::mux::{DriveSource, PinMux};
+use crate::mux::{DriveSource, PadEdge, PinMux};
 use crate::periph::{Ctx, Gate, Touch};
 
 use crate::regs::{SPCR as REG_SPCR, SPDR as REG_SPDR, SPSR as REG_SPSR};
@@ -749,7 +749,13 @@ impl Spi {
         }
     }
 
-    pub(crate) fn on_pad(&mut self, pin: u8, level: Level, at: u64) -> Touch {
+    pub(crate) fn on_pad(&mut self, edge: PadEdge) -> Touch {
+        let PadEdge {
+            pin,
+            level,
+            at,
+            inside,
+        } = edge;
         if !self.running() || !self.enabled() {
             return Touch::default();
         }
@@ -772,15 +778,17 @@ impl Spi {
             };
         }
         if pin == self.miso.id && self.master() {
-            self.resample(level == Level::High, at);
+            self.resample(level == Level::High, at + u64::from(inside));
         }
         Touch::default()
     }
 
-    /// A master's `MISO` pad is at `high` from cycle `at`. Each bit of the byte under way, or
-    /// of the byte just finished, sampled at or after `at` takes that level. The host lands a
-    /// pad from the cycle it reached, which the core can have run past by an instruction, and
-    /// no instruction has read the finished byte from `SPDR` in that time.
+    /// A master's `MISO` pad is at `high` by the start of cycle `at`. Each bit of the byte under
+    /// way, or of the byte just finished, sampled at or after `at` takes that level. The host
+    /// lands a pad from the cycle it reached, which the core can have run past by an
+    /// instruction, and no instruction has read the finished byte from `SPDR` in that time. A
+    /// change inside a cycle counts from the next one, since the sample on that cycle's start
+    /// came before it.
     fn resample(&mut self, high: bool, at: u64) {
         for index in 0..self.taken_n {
             if self.taken[usize::from(index)] < at {

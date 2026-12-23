@@ -50,7 +50,9 @@ pub(crate) fn convert(
     match &decl.kind {
         ParamKind::Number { unit, range } => {
             if node.is_null() {
-                return if decl.default.as_ref().is_some_and(Node::is_null) {
+                return if let Some(off) = &decl.turns_off {
+                    Ok(vec![(off.clone(), Value::Null)])
+                } else if decl.off_by_default() {
                     Ok(vec![(pointer, Value::Null)])
                 } else {
                     Err(fail(
@@ -614,6 +616,14 @@ fn step_mut<'v>(node: &'v mut Value, token: &str) -> Option<&'v mut Value> {
         Value::Array(items) => index(token).and_then(|i| items.get_mut(i)),
         _ => None,
     }
+}
+
+/// The first object on the way to `pointer`'s field that `model` writes null, such as `/bounce`
+/// for `/bounce/window`.
+pub(crate) fn first_null(model: &Value, pointer: &str) -> Option<String> {
+    let (at, found) = blocked(model, pointer)?;
+    let written = found.is_none() && model.pointer(&at).is_some_and(Value::is_null);
+    written.then_some(at)
 }
 
 /// Where the way to `pointer`'s field stops in `model`: the pointer of the first value on it

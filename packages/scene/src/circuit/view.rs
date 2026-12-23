@@ -443,24 +443,8 @@ impl Circuit<'_> {
         })
     }
 
-    /// `<id>.anchors.json` beside the part file, or the same file of a part handed in.
     pub(super) fn anchors_of(&self, part: &crate::model::Part) -> Vec<Value> {
-        let (id, beside) = part.model_id();
-        let rel = format!("{id}.anchors.json");
-        let file = &self.project.sources.file(part.file).path;
-        if let Some(folder) = file.parent() {
-            let path = folder.join(&rel);
-            let home = self.project.home(folder);
-            if let Ok(Some(bytes)) = self.project.files.read_inside(&path, &home) {
-                return anchors(Some(bytes));
-            }
-        }
-        if beside {
-            return Vec::new();
-        }
-        let root = self.project.sources.root();
-        let (files, store) = (self.project.files, self.project.store);
-        anchors(store.read(files, root, id, &rel))
+        anchors(self.model_file(part, "anchors.json"))
     }
 
     /// The ref hover shows for pin `pin` of `inst`: up through each parent's label that lists

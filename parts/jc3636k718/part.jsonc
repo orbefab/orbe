@@ -206,6 +206,7 @@
     "GPIO15": "u1.GPIO15", "GPIO16": "u1.GPIO16", "GPIO17": "u1.GPIO17", "GPIO18": "u1.GPIO18",
     "GPIO21": "u1.GPIO21",
   },
+  "load": { "fqbn": "esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=hwcdc,FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB", "arduino_ide": "ESP32S3 Dev Module" },
   "not_simulated": [
     { "what": "the backlight switch", "why": "The real board lights the backlight through an AO3400A on GPIO21, and the simulated panel reads GPIO21 itself, lit while high as on the board." },
     { "what": "contact bounce", "why": "After each detent the real knob's other contact bounces for a few microseconds, and the simulated contacts change cleanly." },

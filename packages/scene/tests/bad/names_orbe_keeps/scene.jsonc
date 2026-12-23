@@ -1,0 +1,9 @@
+// Names a test or a scene already gives a meaning.
+{
+  "format": 4,
+  "parts": {
+    "serial": { "type": "nano-board", "firmware": "build/button.ino.hex" },
+    "mod": { "type": "./mod.jsonc" },
+  },
+  "wires": [["serial.D13", "mod.a"], ["mod.network", "serial.GND"]],
+}

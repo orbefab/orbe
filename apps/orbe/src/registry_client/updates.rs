@@ -13,11 +13,13 @@ use orbe_scene::{Folder, PlugPart, Version};
 use serde_json::{Value, json};
 
 use super::{
-    Bytes, Catalog, Client, Done, FAILED, Fail, Forest, Opened, Outcome, UPDATE, USAGE,
+    Bytes, Catalog, Client, Done, FAILED, Fail, Forest, Notice, Opened, Outcome, UPDATE, USAGE,
     attach_reads, card_json, clear_staging, copy_hashes, ended, facts_from, fail, fetch_part,
-    io_at, join_rel, jsonc_value, layout, needs_newer, open_project, read_version, record,
-    refuse_large, refuse_nesting, refuse_unreadable, remove_path, unknown, write_new,
+    inner_fetched, io_at, join_rel, jsonc_value, layout, needs_newer, open_project, read_project,
+    read_version, record, refuse_large, refuse_nesting, refuse_unreadable, remove_path, unknown,
+    with_notices, write_new,
 };
+use crate::count::{self, Cmd};
 use crate::{diff, part, project_file};
 
 /// `orbe outdated`: each part `orbe.jsonc` lists with a newer version, each copy edited since
@@ -31,6 +33,7 @@ pub fn outdated(dir: Option<&Path>) -> Outcome {
         let catalog = Catalog::new(&index);
         let mut lines = Vec::new();
         let mut rows = Vec::new();
+        let mut notices = Vec::new();
         // Whether `orbe update` with no ids would replace a copy, and whether a newer orbe
         // reads a version this one does not.
         let (mut replaceable, mut needs_orbe) = (false, false);
@@ -59,6 +62,10 @@ pub fn outdated(dir: Option<&Path>) -> Outcome {
             if !said.is_empty() {
                 lines.push(format!("{id} {}: {}", entry.version, said.join("; ")));
             }
+            let copy = opened.root.join("parts").join(id);
+            let on = catalog.notices_on_copy(id, &entry.version, &copy);
+            lines.extend(on.iter().map(Notice::line));
+            notices.extend(on);
             rows.push(json!({
                 "id": id,
                 "version": entry.version,
@@ -98,7 +105,7 @@ pub fn outdated(dir: Option<&Path>) -> Outcome {
         }
         Ok(Done {
             text: ended(lines),
-            json: json!({ "ok": true, "data": { "parts": rows } }),
+            json: json!({ "ok": true, "data": with_notices(json!({ "parts": rows }), &notices) }),
         })
     })();
     outcome(result)
@@ -136,6 +143,15 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
         let mut lines = Vec::new();
         let mut skipped = Vec::new();
         let mut targets: Vec<(String, Option<project_file::Entry>, State)> = Vec::new();
+        // What is wrong with a copy as it is comes first, since it is why to replace it.
+        let mut notices = Vec::new();
+        for (id, entry) in &project.parts {
+            if ids.is_empty() || ids.contains(id) {
+                let copy = root.join("parts").join(id);
+                notices.extend(catalog.notices_on_copy(id, &entry.version, &copy));
+            }
+        }
+        lines.extend(notices.iter().map(Notice::line));
         if ids.is_empty() {
             for (id, entry) in &project.parts {
                 let state = state_of(&root, id, entry)?;
@@ -239,7 +255,7 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
                     project_file::NAME
                 ),
                 format!(
-                    "look at parts/{id}, or run `orbe update --diff {id}`, then run `orbe update --force {id}` to replace it with the newest version"
+                    "`orbe add {id}` records it when its files are a published version's. otherwise run `orbe update --diff {id}`, then `orbe update --force {id}` to replace it with the newest version"
                 ),
                 FAILED,
             ));
@@ -278,16 +294,17 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
             writes.push((id, entry, state, row.version.clone()));
         }
         if writes.is_empty() {
-            if lines.is_empty() {
+            if lines.len() == notices.len() {
                 lines.push(format!(
                     "every part {} lists is the newest",
                     project_file::NAME
                 ));
             }
             lines.push("nothing was written".into());
+            let data = with_notices(json!({ "wrote": [], "skipped": skipped }), &notices);
             return Ok(Done {
                 text: ended(lines),
-                json: json!({ "ok": true, "data": { "wrote": [], "skipped": skipped } }),
+                json: json!({ "ok": true, "data": data }),
             });
         }
 
@@ -382,6 +399,12 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
                 FAILED,
             ));
         }
+        // What is wrong with each version to write, said beside it.
+        let mut written = |id: &str, version: &str, lines: &mut Vec<String>| {
+            let on = catalog.notices(id, version, &inner_fetched(id, version, &forest));
+            lines.extend(on.iter().map(Notice::line));
+            notices.extend(on);
+        };
         if diff {
             for (id, entry, state, version) in &writes {
                 let from = match (state, entry) {
@@ -396,6 +419,7 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
                 };
                 lines.push(format!("parts/{id}: {from}{edited} to {version}"));
                 lines.extend(changes[id].iter().cloned());
+                written(id, version, &mut lines);
             }
             // With no ids an edited copy was skipped above, as `orbe update` skips it, and only
             // its own line names the `--force` that would add it.
@@ -404,9 +428,13 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
                 if edited.is_empty() { "" } else { " --force" },
                 write_ids.join(" ")
             ));
+            let data = with_notices(
+                json!({ "wrote": [], "would_write": write_ids, "skipped": skipped }),
+                &notices,
+            );
             return Ok(Done {
                 text: ended(lines),
-                json: json!({ "ok": true, "data": { "wrote": [], "would_write": write_ids, "skipped": skipped } }),
+                json: json!({ "ok": true, "data": data }),
             });
         }
 
@@ -422,16 +450,21 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
                 (_, None) => format!("replaced parts/{id} with {version}"),
             };
             lines.push(from);
+            written(id, version, &mut lines);
             wrote.push(json!({ "id": id, "version": version, "path": format!("parts/{id}") }));
         }
         let opened = Opened {
             project: Some(project),
             ..opened
         };
-        lines.push(record(&opened, &versions, &hashes)?);
+        lines.push(record(&catalog, &opened, None, &versions, &hashes)?);
+        let data = with_notices(
+            json!({ "wrote": wrote, "skipped": skipped, "project_file": project_file::NAME }),
+            &notices,
+        );
         Ok(Done {
             text: ended(lines),
-            json: json!({ "ok": true, "data": { "wrote": wrote, "skipped": skipped, "project_file": project_file::NAME } }),
+            json: json!({ "ok": true, "data": data }),
         })
     })();
     outcome(result)
@@ -528,6 +561,10 @@ pub fn copy(id: &str, new_name: &str) -> Outcome {
             (files, format!("{id} {version} from the registry"))
         };
         let files = renamed(id, new_name, files);
+        let still = files
+            .get("part.jsonc")
+            .map(|part| still_names(part))
+            .unwrap_or_default();
         let stage = root.join(format!(".add-copy-{new_name}"));
         let _ = remove_path(&stage);
         let written = files
@@ -542,14 +579,28 @@ pub fn copy(id: &str, new_name: &str) -> Outcome {
             return Err(io_at(&dest, error));
         }
         let shown = shown_at(&opened, new_name);
+        let mut lines = vec![
+            format!("wrote {shown}, a copy of {from}"),
+            format!(
+                "name it in a scene beside it as \"type\": \"./{new_name}\"; orbe add and orbe update never touch it"
+            ),
+        ];
+        if !still.is_empty() {
+            let named: Vec<&str> = still.iter().map(String::as_str).collect();
+            lines.push(format!(
+                "for another part, change what in {} still describes {id}: {}",
+                join_rel(Path::new(&shown), "part.jsonc").display(),
+                orbe_session::verdict::listed(&named, "and")
+            ));
+        }
         Ok(Done {
-            text: ended(vec![
-                format!("wrote {shown}, a copy of {from}"),
-                format!(
-                    "name it in a scene beside it as \"type\": \"./{new_name}\"; orbe add and orbe update never touch it"
-                ),
-            ]),
-            json: json!({ "ok": true, "data": { "wrote": shown, "from": id, "type": format!("./{new_name}") } }),
+            text: ended(lines),
+            json: json!({ "ok": true, "data": {
+                "wrote": shown,
+                "from": id,
+                "type": format!("./{new_name}"),
+                "still_describes": still,
+            } }),
         })
     })();
     outcome(result)
@@ -590,18 +641,7 @@ pub(super) fn local_card(id: &str, more: part::More) -> Result<Option<Done>, Fai
             Ok(None)
         };
     }
-    let project = if own {
-        None
-    } else {
-        project_file::read(&root).map_err(|message| {
-            fail(
-                "project_file",
-                message,
-                format!("fix {} by hand, or remove it", project_file::NAME),
-                FAILED,
-            )
-        })?
-    };
+    let project = read_project(&root)?;
     let entry = project.as_ref().and_then(|project| project.parts.get(id));
     let card_id = if own { own_id(&folder) } else { id.to_string() };
     let folders = local_folders(&root, &folder, &card_id)?;
@@ -656,7 +696,12 @@ pub(super) fn local_card(id: &str, more: part::More) -> Result<Option<Done>, Fai
         .as_ref()
         .map(orbe_session::read_line)
         .unwrap_or_default();
+    let bytes = folders
+        .get(&card_id)
+        .and_then(|files| files.get(&format!("{card_id}.glb")));
+    let (model, model_json) = part::model(&card_id, Ok(bytes.map(|bytes| &bytes[..])));
     let mut data = card_json(&card, &facts, breadboard.as_deref(), more);
+    data["model"] = model_json;
     if let Some(reads) = facts.reads.as_ref() {
         attach_reads(&mut data, reads);
     }
@@ -665,8 +710,31 @@ pub(super) fn local_card(id: &str, more: part::More) -> Result<Option<Done>, Fai
         Some((edited, _)) => json!(edited),
         None => Value::Null,
     };
+    // Only the registry's index says what is wrong with a published version, so a copy of one
+    // reads it too, one `orbe.jsonc` does not list by the version its part file gives. A copy
+    // still reads with no registry to ask, and says so.
+    let version = match entry {
+        Some(entry) => Some(entry.version.clone()),
+        None if own => None,
+        None => read_version(&folder),
+    };
+    if let Some(version) = version {
+        count::command(Cmd::Part);
+        let mut notices = Vec::new();
+        match Client::new().index() {
+            Ok(index) => {
+                notices = Catalog::new(&index).notices_on_copy(id, &version, &folder);
+                head.extend(notices.iter().map(Notice::line));
+            }
+            Err(_) => head.push(format!(
+                "the registry did not answer, so a notice on {id} {version} would not show here"
+            )),
+        }
+        data = with_notices(data, &notices);
+    }
     let text = part::text(
         &card,
+        &model,
         breadboard.as_deref(),
         &read,
         &facts.child_ratings,
@@ -841,7 +909,7 @@ fn as_map(files: &[(String, Bytes)]) -> BTreeMap<String, Vec<u8>> {
 }
 
 /// A copy's files with the part named `new_name`: its `part` field, and its model and anchors
-/// files, which carry the part's name.
+/// files, which carry the part's name. Its `buy` links, which sell the old part, are left out.
 fn renamed(
     id: &str,
     new_name: &str,
@@ -863,19 +931,70 @@ fn renamed(
             let Ok(text) = String::from_utf8(bytes.clone()) else {
                 return (rel, bytes);
             };
-            match part_field(&text, id) {
-                Some(range) => {
-                    let text = format!(
-                        "{}\"{new_name}\"{}",
-                        &text[..range.start],
-                        &text[range.end..]
-                    );
-                    (rel, text.into_bytes())
-                }
-                None => (rel, bytes),
-            }
+            let text = match part_field(&text, id) {
+                Some(range) => format!(
+                    "{}\"{new_name}\"{}",
+                    &text[..range.start],
+                    &text[range.end..]
+                ),
+                None => text,
+            };
+            let text = match buy_field(&text) {
+                Some(range) => format!("{}{}", &text[..range.start], &text[range.end..]),
+                None => text,
+            };
+            (rel, text.into_bytes())
         })
         .collect()
+}
+
+/// The top-level keys of a copied part file that still say what the part it was copied from
+/// is, in the file's order. A `source` inside a value is one more, said on its own.
+fn still_names(part: &[u8]) -> Vec<String> {
+    const WHAT_IT_IS: [&str; 5] = ["title", "summary", "docs", "real", "not_simulated"];
+    let value = jsonc_value(part).unwrap_or_default();
+    let mut keys: Vec<String> = (WHAT_IT_IS.iter())
+        .filter(|key| value.get(key).is_some())
+        .map(|key| format!("`{key}`"))
+        .collect();
+    if has_source(&value) {
+        keys.push("the `source` of each value".into());
+    }
+    keys
+}
+
+fn has_source(value: &Value) -> bool {
+    match value {
+        Value::Object(fields) => fields.contains_key("source") || fields.values().any(has_source),
+        Value::Array(items) => items.iter().any(has_source),
+        _ => false,
+    }
+}
+
+/// Where the top-level `"buy"` field of a part file sits, with the comma after it and the line
+/// it stands on. Its links sell the part that was copied.
+fn buy_field(text: &str) -> Option<std::ops::Range<usize>> {
+    let parsed = jsonc_parser::parse_to_ast(
+        text,
+        &jsonc_parser::CollectOptions::default(),
+        &jsonc_parser::ParseOptions::default(),
+    )
+    .ok()?;
+    let jsonc_parser::ast::Value::Object(top) = parsed.value? else {
+        return None;
+    };
+    let buy = (top.properties.iter()).find(|prop| prop.name.as_str() == "buy")?;
+    let mut range = buy.range.start..buy.range.end;
+    let after = &text[range.end..];
+    if let Some(rest) = after.trim_start().strip_prefix(',') {
+        range.end = text.len() - rest.len();
+    }
+    let line = text[..range.start].rfind('\n').map_or(0, |at| at + 1);
+    let alone = text[line..range.start].trim().is_empty();
+    if alone && let Some(rest) = text[range.end..].strip_prefix('\n') {
+        range = line..text.len() - rest.len();
+    }
+    Some(range)
 }
 
 /// Where the string of the top-level `"part"` field sits in a part file's text, quotes

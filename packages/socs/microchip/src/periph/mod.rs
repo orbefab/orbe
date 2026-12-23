@@ -46,7 +46,7 @@ use std::collections::VecDeque;
 
 use crate::bus::Epochs;
 use crate::chip::DeviceSpec;
-use crate::mux::PinMux;
+use crate::mux::{PadEdge, PinMux};
 use crate::regs::OwnedReg;
 use crate::{Level, PIN_QUEUE_CAP, PinDrive, PinOrigin, PinReport};
 
@@ -577,12 +577,13 @@ impl Device {
     }
 
     /// A pad edge at `at`, before the synchronizer. The device applies its own delay.
-    pub(crate) fn on_pad(&mut self, pin: u8, level: Level, at: u64) -> Touch {
+    pub(crate) fn on_pad(&mut self, edge: PadEdge) -> Touch {
+        let PadEdge { pin, level, at, .. } = edge;
         match self {
             Device::ExtInt(ext) => ext.on_pad(pin, level, at),
             Device::Timer(timer) => timer.on_pad(pin, level, at),
             Device::Usart(usart) => usart.on_pad(pin, level, at),
-            Device::Spi(spi) => spi.on_pad(pin, level, at),
+            Device::Spi(spi) => spi.on_pad(edge),
             Device::Twi(twi) => twi.on_pad(pin, level, at),
             _ => Touch::default(),
         }

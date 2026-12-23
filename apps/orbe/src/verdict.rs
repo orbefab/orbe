@@ -52,11 +52,14 @@ struct PartRead {
     /// How many of their values give a source, and how many of those an estimate.
     values: usize,
     estimates: usize,
+    /// Whether one of them has an engine `model`, whose values need a source. A module that only
+    /// joins catalog parts has none.
+    modelled: bool,
 }
 
-/// How many values the part file `text` gives with a source, and how many of those rest on an
-/// estimate.
-fn sourced(text: &str) -> (usize, usize) {
+/// How many values the part file `text` gives with a source, how many of those rest on an
+/// estimate, and whether it has an engine `model`.
+fn sourced(text: &str) -> (usize, usize, bool) {
     fn count(value: &Value, found: &mut (usize, usize)) {
         match value {
             Value::Object(map) => {
@@ -71,10 +74,12 @@ fn sourced(text: &str) -> (usize, usize) {
         }
     }
     let mut found = (0, 0);
+    let mut modelled = false;
     if let Ok(file) = jsonc_parser::parse_to_serde_value::<Value>(text, &Default::default()) {
         count(&file, &mut found);
+        modelled = file.get("model").is_some();
     }
-    found
+    (found.0, found.1, modelled)
 }
 
 /// `path` from `folder`, a scene's folder. The reader names a file outside it by its whole path.
@@ -117,17 +122,19 @@ fn parts_read(files: &[(String, String)]) -> Vec<PartRead> {
         let outer = (own.match_indices('/').map(|(end, _)| &own[..end]))
             .find(|up| dirs.contains(*up))
             .unwrap_or(&own);
-        let (values, estimates) = sourced(text);
+        let (values, estimates, modelled) = sourced(text);
         match parts.iter_mut().find(|part| part.dir == outer) {
             Some(part) => {
                 part.values += values;
                 part.estimates += estimates;
+                part.modelled |= modelled;
             }
             None => parts.push(PartRead {
                 dir: outer.to_string(),
                 in_parts: id_in_parts(outer).map(str::to_string),
                 values,
                 estimates,
+                modelled,
             }),
         }
     }
@@ -141,6 +148,7 @@ struct ProjectPart {
     path: String,
     values: usize,
     estimates: usize,
+    modelled: bool,
 }
 
 impl ProjectPart {
@@ -150,8 +158,10 @@ impl ProjectPart {
             path,
             values,
             estimates,
+            modelled,
         } = self;
         match (values, estimates) {
+            (0, _) if !modelled => format!("{path}, with no engine model of its own"),
             (0, _) => format!("{path}, no value in it gives a source"),
             (_, 0) => format!("{path}, none of its {values} values is an estimate"),
             (1, _) => format!("{path}, its one value is an estimate"),
@@ -180,12 +190,10 @@ impl Judged {
         orbe_scene::hash_files(std::iter::once(("key", text.as_bytes())))
     }
 
-    fn line(&self, catalogs: &[String], pinned: &[(String, String)]) -> String {
-        let catalog = match (catalogs.is_empty(), pinned_hash(pinned)) {
-            (true, _) => String::new(),
-            (false, None) => format!(", catalog {}", catalogs.join(" and ")),
-            (false, Some(hash)) => format!(", catalog {} {}", catalogs.join(" and "), short(&hash)),
-        };
+    fn line(&self, pinned: &[(String, String)]) -> String {
+        let catalog = pinned_hash(pinned)
+            .map(|hash| format!(", catalog {} {}", orbe_scene::REGISTRY, short(&hash)))
+            .unwrap_or_default();
         format!(
             "orbe {}{catalog}, scene {}, parts {}, firmware {}",
             crate::VERSION,
@@ -299,21 +307,27 @@ fn judged(scene: &Path, tests: &[(String, PathBuf)]) -> Option<Judged> {
 #[derive(Default)]
 struct Project {
     root: PathBuf,
-    catalogs: Vec<String>,
     /// Each part whose copy in `parts/` differs from the one published, with its version.
     edited: Vec<(String, String)>,
     /// Each part `orbe.jsonc` pins, with its version.
     pinned: Vec<(String, String)>,
 }
 
-/// The project above `scene`, with what it says of the parts in `used`. `None` outside one.
-fn project(scene: &Path, used: &BTreeSet<String>) -> Option<Project> {
+/// The project above `scene`, with what it says of the parts in `used`. `None` outside one, and
+/// an error when its `orbe.jsonc` does not read.
+fn project(scene: &Path, used: &BTreeSet<String>) -> Result<Option<Project>, project_file::Unread> {
     let folder = scene
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let root = project_file::root_above(folder)?;
-    let file = project_file::read(&root).ok()??;
+    // The folders above it are the real ones, as the scene's reader finds the project.
+    let folder = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    let Some(root) = project_file::root_above(&folder) else {
+        return Ok(None);
+    };
+    let Some(file) = project_file::read(&root)? else {
+        return Ok(None);
+    };
     let pinned: Vec<(String, String)> = (file.parts.iter())
         .filter(|(id, _)| used.contains(id.as_str()))
         .map(|(id, entry)| (id.clone(), entry.version.clone()))
@@ -326,12 +340,11 @@ fn project(scene: &Path, used: &BTreeSet<String>) -> Option<Project> {
         })
         .map(|(id, entry)| (id.clone(), entry.version.clone()))
         .collect();
-    Some(Project {
+    Ok(Some(Project {
         root,
-        catalogs: file.catalogs,
         edited,
         pinned,
-    })
+    }))
 }
 
 /// `file` by its path from the project folder `root`, so a record names it the same from any
@@ -460,7 +473,8 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
             }
         }
     }
-    filed.sort_by_key(|f| f.kind);
+    // A missing wire can cause every other line of its kind, so it comes first.
+    filed.sort_by_key(|f| (f.kind, f.diagnostic.code != "scene.unconnected"));
     let mut accepts: Vec<&Accept> = Vec::new();
     for (_, seen) in &mine {
         for accept in &seen.accepts {
@@ -525,7 +539,7 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
     let path = Path::new(scene);
     let mut files: Vec<PathBuf> = mine.iter().map(|(r, _)| r.file.clone()).collect();
     files.dedup();
-    let root = project(path, &BTreeSet::new())
+    let root = (project(path, &BTreeSet::new()).ok().flatten())
         .map(|project| project.root)
         .unwrap_or_default();
     let tests: Vec<(String, PathBuf)> = files
@@ -537,12 +551,17 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
         .as_ref()
         .map(|j| j.catalog_parts.clone())
         .unwrap_or_default();
+    // The scene did not open over a project file that does not read, so one here was changed
+    // while the tests ran, or lies beside a Block, whose scene does not read it.
+    let (found, project_unread) = match project(path, &used) {
+        Ok(found) => (found.unwrap_or_default(), None),
+        Err(unread) => (Project::default(), Some(unread.message)),
+    };
     let Project {
         root,
-        catalogs,
         edited,
         pinned,
-    } = project(path, &used).unwrap_or_default();
+    } = found;
     // A part in `parts/` that the project's `orbe.jsonc` does not record came from no catalog.
     // With no `orbe.jsonc`, nothing says where one came from.
     let recorded =
@@ -570,6 +589,7 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
             },
             values: part.values,
             estimates: part.estimates,
+            modelled: part.modelled,
         })
         .collect();
     project_parts.sort_by(|a, b| a.path.cmp(&b.path));
@@ -613,6 +633,9 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
     }
     if !edited.is_empty() {
         counts.push(plural(edited.len(), "edited part", "edited parts"));
+    }
+    if project_unread.is_some() {
+        counts.push(format!("{} not read", project_file::NAME));
     }
     let clean = counts.is_empty() && unread.is_empty();
     if !unread.is_empty() {
@@ -725,11 +748,14 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
             "  edited       {id} {version}, changed since it was published"
         ));
     }
+    if let Some(message) = &project_unread {
+        lines.push(format!("  edited       not known, since {message}"));
+    }
     for part in &project_parts {
         lines.push(format!("  project      {}", part.text()));
     }
     if let Some(judged) = &judged {
-        lines.push(format!("  {}", judged.line(&catalogs, &pinned)));
+        lines.push(format!("  {}", judged.line(&pinned)));
     }
     let of = |kind: Kind| -> Vec<Value> {
         (filed.iter().filter(|f| f.kind == kind))
@@ -743,7 +769,7 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
         "key": judged.as_ref().map(Judged::key),
         "tests": tests.iter().map(|(name, _)| name).collect::<Vec<_>>(),
         "catalog": {
-            "names": catalogs,
+            "names": if pinned.is_empty() { vec![] } else { vec![orbe_scene::REGISTRY] },
             "parts": (pinned.iter())
                 .map(|(id, version)| (id.clone(), Value::from(version.as_str())))
                 .collect::<serde_json::Map<String, Value>>(),
@@ -782,6 +808,7 @@ fn verdict(scene: &str, reports: &[Report]) -> Verdict {
         "undriven": undriven,
         "unread": unread,
         "facts": facts,
+        "project_unread": project_unread,
         "edited": edited
             .iter()
             .map(|(id, version)| json!({ "part": id, "version": version }))
@@ -863,9 +890,12 @@ pub(crate) fn last_record(scene: &Path) -> Option<Value> {
 /// The last test record on `scene` with the tests it ran, or what to say instead: no project,
 /// no record, or a stale one.
 fn fresh(scene: &Path) -> Result<(Value, Vec<String>), String> {
-    let Some(Project { root, .. }) = project(scene, &BTreeSet::new()) else {
+    let project = project(scene, &BTreeSet::new())
+        .map_err(|unread| format!("No test record, since {}.", unread.message))?;
+    let Some(Project { root, .. }) = project else {
         return Err(
-            "No test record, since the scene is in no project with `orbe.jsonc`. Run `orbe test` for its verdict.".to_string(),
+            "No test record, since `orbe test` keeps one only in a project with `orbe.jsonc`."
+                .to_string(),
         );
     };
     let path = record_path(&root, scene);

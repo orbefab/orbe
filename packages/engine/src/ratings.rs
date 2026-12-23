@@ -1841,7 +1841,11 @@ impl Ratings {
             .windows
             .iter()
             .enumerate()
-            .filter(|&(k, window)| !self.after_breakdown(window) && !self.behind_reversal(k))
+            .filter(|&(k, window)| {
+                !self.after_breakdown(window)
+                    && !self.behind_reversal(k)
+                    && !self.said_by_another_supply_pin(k)
+            })
             .filter_map(|(_, window)| window.finding());
         let supplies = self
             .supplies
@@ -1873,6 +1877,24 @@ impl Ratings {
             .chain(ceilings)
             .chain(body_diodes)
             .collect()
+    }
+
+    /// Whether window `k` is a supply pin of a chip that has another one, before it here, on the
+    /// same net with the same limits, such as a sensor's core and I/O supplies on one rail. The
+    /// two read alike, and one warning says it.
+    fn said_by_another_supply_pin(&self, k: usize) -> bool {
+        let window = &self.windows[k];
+        let Ref::Pin(part, _) = &window.pin else {
+            return false;
+        };
+        let supply = |w: &Window| w.column == w.vcc && matches!(w.role, Role::Rated);
+        supply(window)
+            && self.windows[..k].iter().any(|other| {
+                supply(other)
+                    && matches!(&other.pin, Ref::Pin(name, _) if name == part)
+                    && (other.column, other.gnd) == (window.column, window.gnd)
+                    && (other.below, other.above) == (window.below, window.above)
+            })
     }
 
     /// Whether `window` is a transistor's pair that went over after its collector or drain did.

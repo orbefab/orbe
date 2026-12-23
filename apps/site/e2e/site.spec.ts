@@ -802,7 +802,7 @@ test("a part's settings and rating notes read as orbe part prints them", async (
   for (const id of ["hc-sr501", "hc-sr04", "led-5mm", "thermistor-ntc-10k", "atmega328p-dip28", "resistor-axial", "tactile-switch-6mm"]) {
     await page.goto(`${host.base}/orbe/parts/${id}/`);
     const want = partLines(id);
-    if (id === "tactile-switch-6mm") expect(want.params).toContainEqual(["bounce", "a value in s, not set by default"]);
+    if (id === "tactile-switch-6mm") expect(want.params).toContainEqual(["bounce", "a value in s, \"5ms\" by default"]);
     const settings = page.locator("section", { has: page.getByRole("heading", { name: "Settings" }) });
     if (id.startsWith("hc-sr")) {
       await settings.scrollIntoViewIfNeeded();
@@ -1047,6 +1047,18 @@ test.describe("nano-button-led", () => {
     // page sent count the presses, however late the LED's frames draw.
     await waitGlow(page, false);
     expect((await holds()).slice(before)).toEqual(["press", "release"]);
+  });
+
+  test("the hold control while paused says to press Play, until time moves", async () => {
+    const note = page.getByTestId("paused-press");
+    await page.getByTestId("play").click();
+    await expect(page.getByTestId("state")).toHaveText("paused");
+    await expect(note).toHaveCount(0);
+    await page.getByTestId("hold-to-press").click();
+    await expect(note).toHaveText("Paused. Press Play first.");
+    await page.getByTestId("play").click();
+    await expect(note).toHaveCount(0);
+    await waitGlow(page, false);
   });
 
   test("hiding the page releases a hold", async () => {

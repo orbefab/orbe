@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use orbe_scene::word;
 use serde::{Deserialize, Serialize};
 
 use crate::target::Ref;
@@ -29,10 +30,11 @@ pub enum Condition {
     TextBlank(Ref),
     /// `@disp.digit 8`, or `@disp.digit blank` when no segment a–g is lit.
     Digit(Ref, String),
-    /// `serial contains "pressed"`.
-    SerialContains(Needle),
-    /// `serial not contains "error"`: no serial text so far contains it.
-    SerialLacks(Needle),
+    /// `serial contains "pressed"`: the text one port sent contains it. `@left.serial contains
+    /// "pressed"` reads the ports of that part alone.
+    SerialContains(Option<Ref>, Needle),
+    /// `serial not contains "error"`: no port's text so far contains it.
+    SerialLacks(Option<Ref>, Needle),
     /// `warning rating.voltage @lcd.VCC`: that code fired on that pin, part or quantity. A code
     /// that checks several rules names one, as `warning chip.protocol init_wait @lcd.display`.
     Warning {
@@ -335,6 +337,17 @@ fn digit_word(word: &str) -> bool {
     word == "blank" || (word.len() == 1 && word.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Whether `r` is a ref whose last name is `last`, one of [`orbe_scene::word`]'s, which name
+/// nothing else below a part.
+fn ends_in(r: &str, last: &str) -> bool {
+    r.starts_with('@') && r.strip_suffix(last).is_some_and(|part| part.ends_with('.'))
+}
+
+/// Whether `r` names what a part sent, such as `@left.serial`.
+pub(crate) fn names_serial(r: &str) -> bool {
+    ends_in(r, word::SERIAL)
+}
+
 impl Condition {
     /// The ref it reads, when it reads one.
     pub fn target(&self) -> Option<&Ref> {
@@ -350,9 +363,11 @@ impl Condition {
             | Condition::Digit(r, _)
             | Condition::Wifi(r, _)
             | Condition::WifiIp(r, _)
+            | Condition::SerialContains(Some(r), _)
+            | Condition::SerialLacks(Some(r), _)
             | Condition::Warning { on: r, .. } => Some(r),
-            Condition::SerialContains(_)
-            | Condition::SerialLacks(_)
+            Condition::SerialContains(None, _)
+            | Condition::SerialLacks(None, _)
             | Condition::NoDiagnostics
             | Condition::NetworkContains(_)
             | Condition::NetworkLacks(_)
@@ -402,12 +417,22 @@ impl Condition {
             ["warning", ..] => Err(
                 "`warning` needs a code and a pin, part or quantity, such as `warning rating.voltage @lcd.VCC`".to_string(),
             ),
-            ["serial", "contains", text] => Ok(Condition::SerialContains(Needle::parse(text)?)),
-            ["serial", "not", "contains", text] => {
-                Ok(Condition::SerialLacks(Needle::parse(text)?))
+            [word::SERIAL, "contains", text] => {
+                Ok(Condition::SerialContains(None, Needle::parse(text)?))
             }
-            ["network", "contains", text] => Ok(Condition::NetworkContains(Needle::parse(text)?)),
-            ["network", "not", "contains", text] => {
+            [word::SERIAL, "not", "contains", text] => {
+                Ok(Condition::SerialLacks(None, Needle::parse(text)?))
+            }
+            [r, "contains", text] if names_serial(r) => Ok(Condition::SerialContains(
+                Some(Ref::parse(r)?),
+                Needle::parse(text)?,
+            )),
+            [r, "not", "contains", text] if names_serial(r) => Ok(Condition::SerialLacks(
+                Some(Ref::parse(r)?),
+                Needle::parse(text)?,
+            )),
+            [word::NETWORK, "contains", text] => Ok(Condition::NetworkContains(Needle::parse(text)?)),
+            [word::NETWORK, "not", "contains", text] => {
                 Ok(Condition::NetworkLacks(Needle::parse(text)?))
             }
             ["network.http.count", op, count] => {
@@ -434,7 +459,7 @@ impl Condition {
             [r, word @ ("connected" | "disconnected")] if r.starts_with('@') => {
                 Ok(Condition::Wifi(Ref::parse(r)?, *word == "connected"))
             }
-            [r, ip] if r.starts_with('@') && r.ends_with(".wifi.ip") => {
+            [r, ip] if r.strip_suffix(".ip").is_some_and(|r| ends_in(r, word::WIFI)) => {
                 Ok(Condition::WifiIp(Ref::parse(r)?, (*ip).to_string()))
             }
             [r, first, ..] if r.starts_with('@') && first.starts_with("rgb(") => {
@@ -479,10 +504,10 @@ impl Condition {
                     (*text).to_string(),
                 ))
             }
-            [r, "blank"] if r.starts_with('@') && !r.ends_with(".digit") => {
+            [r, "blank"] if r.starts_with('@') && !ends_in(r, word::DIGIT) => {
                 Ok(Condition::TextBlank(Ref::parse(r)?))
             }
-            [r, word] if r.starts_with('@') && r.ends_with(".digit") => {
+            [r, word] if ends_in(r, word::DIGIT) => {
                 if !digit_word(word) {
                     return Err(format!(
                         "`{word}` is not a digit; use 0 to 9, or blank when no segment is lit"
@@ -531,8 +556,16 @@ impl fmt::Display for Condition {
             Condition::TextLine(r, row, text) => write!(f, "{r} line {row} {text:?}"),
             Condition::TextBlank(r) => write!(f, "{r} blank"),
             Condition::Digit(r, digit) => write!(f, "{r} {digit}"),
-            Condition::SerialContains(text) => write!(f, "serial contains {:?}", text.as_str()),
-            Condition::SerialLacks(text) => {
+            Condition::SerialContains(Some(r), text) => {
+                write!(f, "{r} contains {:?}", text.as_str())
+            }
+            Condition::SerialContains(None, text) => {
+                write!(f, "serial contains {:?}", text.as_str())
+            }
+            Condition::SerialLacks(Some(r), text) => {
+                write!(f, "{r} not contains {:?}", text.as_str())
+            }
+            Condition::SerialLacks(None, text) => {
                 write!(f, "serial not contains {:?}", text.as_str())
             }
             Condition::Warning { code, rule, on } => match rule {

@@ -173,6 +173,8 @@ lightsleep   packages/scene/tests/fixtures/esp32s3-stock-lightsleep
              app 886736 19f7faaf4242e0c101fe94c029d7a989eb9aa3abff0aa3d46f17a7259623420c
 log          packages/scene/tests/fixtures/esp32s3-stock-log
              app 273488 161ac75045995bbc6dacc21e8552127057497197c9a80e8c6ff3714401ea9d58
+crash        packages/scene/tests/fixtures/esp32s3-stock-crash
+             app 274416 d7291fa6afcd9f6e8a3207d41793b4b5f02ffb13164a44055266c72f5a0852a4
 esp32servo   packages/scene/tests/fixtures/esp32s3-stock-esp32servo
              app 288832 f630e4d1554cdd18f43bf623aec7f68b7e09a7e7847af57d7a21112abe80c657
 shiftmatrix  packages/engine/tests/pack/s3-max7219-shifter

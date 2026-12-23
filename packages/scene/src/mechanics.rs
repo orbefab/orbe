@@ -106,7 +106,7 @@ pub(crate) fn decode(prop: &Prop, mech: &mut Mechanics, out: &mut Findings) {
 }
 
 fn mount(entry: &Prop, out: &mut Findings) -> Option<MountDecl> {
-    let named = name_ok(&entry.key, entry.key_span, NameKind::Name, "mount", out);
+    let named = name_ok(&entry.key, entry.key_span, NameKind::Apart, "mount", out);
     let node = &entry.value;
     node.props()?;
     let at = match node.get("at") {
@@ -154,7 +154,7 @@ fn mount(entry: &Prop, out: &mut Findings) -> Option<MountDecl> {
 }
 
 fn keepout(entry: &Prop, out: &mut Findings) -> Option<Keepout> {
-    let named = name_ok(&entry.key, entry.key_span, NameKind::Name, "keepout", out);
+    let named = name_ok(&entry.key, entry.key_span, NameKind::Apart, "keepout", out);
     let node = &entry.value;
     node.props()?;
     let what = "`box` is [[x0, y0, z0], [x1, y1, z1]] in mm, its lowest corner first";

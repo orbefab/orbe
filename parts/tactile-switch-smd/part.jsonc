@@ -9,7 +9,7 @@
   "real": { "generic": true, "maker": null, "number": "TS42031-160R-TR-7260", "datasheet": "TS42031-160R-TR-7260" },
   "pins": { "a": [1, 2], "b": [3, 4] },
   "params": {
-    "bounce": { "unit": "s", "default": null, "sets": "/bounce/window" },
+    "bounce": { "unit": "s", "default": "2ms", "sets": "/bounce/window" },
     "max_bounces": { "unit": "1", "default": 2, "sets": "/bounce/max_bounces" },
   },
   "model": {
@@ -20,6 +20,9 @@
     "events": [],
     "bounce": null,
     "ratings": { "current": null, "voltage": null },
+  },
+  "facts": {
+    "bounce_time": { "value": 2, "unit": "ms", "source": { "estimate": { "note": "A guess. No sheet for TS42031-160R-TR-7260 was found. 2 ms is orbe's figure for a switch whose sheet gives no bounce time." } } },
   },
   "controls": { "press": { "input": "contact", "joint": "plunger" } },
   "joints": {

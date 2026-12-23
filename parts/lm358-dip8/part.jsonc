@@ -51,6 +51,7 @@
       "pins": { "in_p": "IN2_P", "in_n": "IN2_N", "out": "OUT2", "vcc": "VCC", "gnd": "GND" },
     },
   },
+  "marks": [{ "what": "notch", "toward": [-1, 0, 0] }],
   "not_simulated": [
     { "what": "common-mode failure", "why": "A real LM358's output goes wrong when both inputs leave the common-mode range, and the simulated one keeps comparing and warns." },
     { "what": "noise", "why": "A real comparator chatters on a slow input without hysteresis, and the simulation has no noise, so it shows no chatter." },

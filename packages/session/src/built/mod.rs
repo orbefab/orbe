@@ -1076,7 +1076,7 @@ impl<'v> Builder<'v> {
                     colour: wire
                         .color
                         .clone()
-                        .unwrap_or_else(|| wire::PALETTE[index % wire::PALETTE.len()].into()),
+                        .unwrap_or_else(|| orbe_scene::jumper_colour(index).into()),
                     between: wire.ends.clone(),
                 }),
                 Err(why) => self
@@ -1215,4 +1215,20 @@ pub fn model_geometry(bytes: &[u8]) -> Result<ModelGeometry, String> {
         primitives: read.primitives,
         materials: read.materials,
     })
+}
+
+/// How far the model `file`, whose bytes are `bytes`, reaches in the part's x, y and z, in mm,
+/// its leads included, or why it cannot be drawn.
+pub fn model_size(file: &str, bytes: &[u8]) -> Result<[f64; 3], String> {
+    let model = glb::read(file, bytes)?;
+    let mut boxes = Vec::new();
+    model.boxes(&M4::IDENTITY, &mut boxes);
+    let mut whole = Aabb::EMPTY;
+    for one in &boxes {
+        whole.union(one);
+    }
+    if whole.is_empty() {
+        return Err(format!("{file}: it draws no mesh"));
+    }
+    Ok([0, 1, 2].map(|axis| whole.max[axis] - whole.min[axis]))
 }

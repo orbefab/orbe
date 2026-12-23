@@ -1,0 +1,1 @@
+scene.layout scene.jsonc:10:21 | 15 of the 30 legs of `nano` miss the holes of `bb` | "on": { "D13": "bb.b1" }, "rotate": [0, 0, 0]

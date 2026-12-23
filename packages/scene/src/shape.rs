@@ -236,6 +236,28 @@ const NOT_SIMULATED: Shape = Shape::Obj(
         ("what", Shape::Str),
         ("why", Shape::Str),
         ("pins", Shape::List(&Shape::Str)),
+        ("look", Shape::Bool),
+    ],
+);
+
+/// What the eye sees on the real part: a mark by one of its pins, one by a socket inside it, or
+/// one that faces `toward` a way in the part's own frame.
+const MARK: Shape = Shape::Obj(
+    "a mark",
+    &[
+        ("what", Shape::Str),
+        ("pin", Shape::Str),
+        ("socket", Shape::Str),
+        ("toward", Shape::List(&Shape::Num)),
+    ],
+);
+
+const LOAD: Shape = Shape::Obj(
+    "`load`",
+    &[
+        ("fqbn", Shape::Str),
+        ("arduino_ide", Shape::Str),
+        ("if_it_fails", Shape::Str),
     ],
 );
 
@@ -281,6 +303,7 @@ const HOLES: Shape = Shape::Obj(
         ("depth", Shape::Num),
         ("wiring", VALUE),
         ("strips", Shape::List(&Shape::List(&Shape::Str))),
+        ("rails", Shape::Map(&Shape::Word(&["+", "-"]))),
     ],
 );
 
@@ -332,6 +355,8 @@ pub(crate) const PART: &[(&str, Shape)] = &[
     ("open", Shape::List(&Shape::Str)),
     ("holes", HOLES),
     ("mate", MATE),
+    ("marks", Shape::List(&MARK)),
+    ("load", LOAD),
 ];
 
 pub(crate) fn keys(fields: &[(&'static str, Shape)]) -> Vec<&'static str> {
@@ -431,6 +456,10 @@ fn quoted(words: &[&str]) -> String {
     }
 }
 
+/// What a hint adds where a file holds a name this orbe does not know. A later orbe may know
+/// it, so nobody deletes what a newer project needs.
+pub const NEWER_MAY_READ: &str = "a newer orbe may read it";
+
 /// A key `what` does not have, with the closest of its `keys` when one is near.
 pub(crate) fn unknown_key(out: &mut Findings, prop: &Prop, keys: &[&str], what: &str) {
     let hint = did_you_mean(&prop.key, keys.iter().copied(), "");
@@ -438,7 +467,7 @@ pub(crate) fn unknown_key(out: &mut Findings, prop: &Prop, keys: &[&str], what: 
         Code::Syntax,
         prop.key_span,
         format!("{what} has no key `{}`", prop.key),
-        format!("{hint}its keys are {}", keys.join(", ")),
+        format!("{hint}its keys are {}; {NEWER_MAY_READ}", keys.join(", ")),
     );
 }
 

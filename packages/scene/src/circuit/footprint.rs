@@ -422,8 +422,13 @@ pub(super) struct BoxCache {
 
 impl Circuit<'_> {
     pub(super) fn glb_bytes(&self, part: &Part) -> Option<Vec<u8>> {
+        self.model_file(part, "glb")
+    }
+
+    /// `<id>.<ending>` beside the part file, or the same file of a part handed in.
+    pub(super) fn model_file(&self, part: &Part, ending: &str) -> Option<Vec<u8>> {
         let (id, beside) = part.model_id();
-        let rel = format!("{id}.glb");
+        let rel = format!("{id}.{ending}");
         let file = &self.project.sources.file(part.file).path;
         if let Some(folder) = file.parent() {
             let path = folder.join(&rel);
