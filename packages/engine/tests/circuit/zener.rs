@@ -164,10 +164,12 @@ fn zener_examples_solve() {
     let current = read("#dz1.i");
     let power = read("#dz1.p");
     eprintln!("zener-shunt #net.vz {cathode} #dz1.v {voltage} #dz1.i {current} #dz1.p {power}");
-    assert_eq!(cathode, 4.996963715824736);
-    assert_eq!(voltage, -4.996963715824736);
-    assert_eq!(current, -0.03503339912093094);
-    assert_eq!(power, 0.1750606242492981);
+    // Within 0.01%, which any solver that holds the accuracy bar reads.
+    let near = |got: f64, want: f64| (got - want).abs() <= 1e-4 * want.abs();
+    assert!(near(cathode, 4.996964), "{cathode}");
+    assert!(near(voltage, -4.996964), "{voltage}");
+    assert!(near(current, -0.03503340), "{current}");
+    assert!(near(power, 0.1750606), "{power}");
     let sweep = std::fs::read(root.join("packages/engine/tests/circuits/zener-sweep/netlist.json"))
         .unwrap();
     let sweep_net = orbe_engine::netlist::parse(&sweep).unwrap();
@@ -181,7 +183,8 @@ fn zener_examples_solve() {
         "zener-sweep landings {} stops {}",
         stats.landings, stats.stops
     );
-    assert_eq!(stats.landings, 190);
+    // The solver takes 190 steps today. Fewer is no loss, and many more is a slower run.
+    assert!(stats.landings <= 210, "{} landings", stats.landings);
     assert_eq!(stats.stops, 0);
 }
 

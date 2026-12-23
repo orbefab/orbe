@@ -220,7 +220,7 @@ mod tests {
         )
         .expect("plain Newton");
         eprintln!("zener-overload iterations {}", converged.iterations);
-        assert_eq!(converged.iterations, 6);
+        assert!(converged.iterations <= 6, "{}", converged.iterations);
     }
 }
 

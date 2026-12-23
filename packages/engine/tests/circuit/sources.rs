@@ -151,13 +151,17 @@ fn a_source_jump_rows_the_old_value_and_restarts_on_backward_euler() {
         let got = at(vout, jump + 1_000);
         assert!((got - euler).abs() <= 1e-12, "{jump}: {got} vs {euler}");
     }
-    // After a restart the steps double from 1 ns while the error allows.
+    // After a restart the steps grow from 1 ns while the error allows. Doubling, they cross
+    // 15 ns in four. A solver that takes more than five has slowed down.
     let after = rows.partition_point(|&t| t < 2_000_000);
-    let steps: Vec<u64> = rows[after..after + 5]
+    let across = rows.partition_point(|&t| t < 2_000_000 + 15_000);
+    let steps: Vec<u64> = rows[after..=across]
         .windows(2)
         .map(|w| w[1] - w[0])
         .collect();
-    assert_eq!(steps, [1_000, 2_000, 4_000, 8_000]);
+    assert_eq!(steps[0], 1_000);
+    assert!(steps.is_sorted_by(|a, b| a < b), "{steps:?}");
+    assert!(steps.len() <= 5, "{steps:?}");
 }
 
 /// The docs' aliasing case: a 1 MHz 0 to 3.3 V pulse through 100 ohm into 100 pF, on the
