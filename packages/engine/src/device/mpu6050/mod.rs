@@ -125,20 +125,12 @@ pub(crate) fn chip(part: PartId, dev: &Mpu6050) -> Chip {
         (Mpu6050::PINS[AD0], model::WATCH_AD0),
     ];
     signals.sort_unstable();
-    // At or above `limit` over GND, the minimum included by a microvolt. The comparator is true
-    // strictly above 0.
-    let above = |pin: usize, limit: f64| {
-        Watch::comparator(Signal {
-            terms: vec![(Node::from(pins[pin]), 1.0), (Node::from(pins[GND]), -1.0)],
-            offset: limit - 1e-6,
-        })
-    };
     let watches = vec![
         watch(SCL),
         watch(SDA),
         watch(AD0),
-        above(VDD, model::VDD_MIN_V),
-        above(VLOGIC, model::VLOGIC_MIN_V),
+        Watch::supply(pins[VDD], pins[GND], model::VDD_MIN_V, None),
+        Watch::supply(pins[VLOGIC], pins[GND], model::VLOGIC_MIN_V, None),
     ];
     Chip {
         part: Some(part),

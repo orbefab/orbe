@@ -45,11 +45,9 @@ const BL: usize = 7;
 /// The interface supply minimum, volt. ST7789V v1.6 section 7.2 names `VDDI` 1.65 V. ILI9341
 /// V1.11 section 2 and the `VDDI` pin in section 4 name 1.65 V to 3.3 V. GC9A01A rev 1.0
 /// section 1 names `IOVCC` 1.65 V to 3.3 V, and section 3.2 the `VDDI` pin the same range.
-/// Under it the controller is off and its frame memory is lost. The comparator is high above
-/// `offset`, so the bound sits 1 µV under the inclusive end the sheets name. There is no upper
+/// Under it the controller is off and its frame memory is lost. There is no upper
 /// bound: over its ratings the controller keeps running, as the real part mostly does.
 const VDDI_MIN_V: f64 = 1.65;
-const BOUND_INSIDE_V: f64 = 1e-6;
 
 /// The pin pairs the chip joins at DC, for `net.floating`: none, since it drives no pin.
 pub(crate) const DC_PATHS: [(usize, usize); 0] = [];
@@ -81,10 +79,7 @@ pub(crate) fn chip<C: model::Sheet>(part: PartId, panel: &St7789) -> Chip {
             (against(pin, high), against(pin, low))
         }),
     };
-    let supply = Watch::comparator(Signal {
-        terms: vec![(Node::from(pins[VCC]), 1.0), (Node::from(pins[GND]), -1.0)],
-        offset: VDDI_MIN_V - BOUND_INSIDE_V,
-    });
+    let supply = Watch::supply(pins[VCC], pins[GND], VDDI_MIN_V, None);
     Chip {
         part: Some(part),
         outputs: Vec::new(),

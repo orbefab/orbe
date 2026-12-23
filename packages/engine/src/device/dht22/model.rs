@@ -26,8 +26,8 @@
 //! 5.4 step 1) or within 2 s of the last start it answered (v1.1 section 7.1, note 3; V1.0 p. 5
 //! note under figure 8). Such a start breaks rule `interval`, and the line stays released.
 //!
-//! The sensor runs once `VCC` over `GND` reaches [`MIN_SUPPLY_V`] (3.3 V, AM2302 Technical Manual
-//! V1.0, p. 2 table 2 and p. 4 section 3.1) and powers down below [`RELEASE_SUPPLY_V`] (2.97 V,
+//! The sensor runs once `VCC` over `GND` reaches [`START_SUPPLY_V`] (3.0 V, an estimate for a
+//! typical sensor under the manuals' 3.3 V) and powers down below [`RELEASE_SUPPLY_V`] (2.7 V,
 //! 10% hysteresis). While unpowered it ignores `DATA` and loses its measurement state; when power
 //! returns it enters a fresh 2 s warm-up before answering. It draws [`MEASURING_CURRENT_A`]
 //! (500 uA typical) during warm-up and for [`MEASURING_PS`] from each start it answers, and
@@ -46,18 +46,24 @@ const US: u64 = 1_000_000;
 const S: u64 = 1_000_000 * US;
 
 /// Watch order: `DATA` against `input_threshold` fractions of supply, then the supply watch: high
-/// once `V(VCC) - V(GND)` rises to [`MIN_SUPPLY_V`], low once it falls below
+/// once `V(VCC) - V(GND)` rises to [`START_SUPPLY_V`], low once it falls below
 /// [`RELEASE_SUPPLY_V`].
 pub const WATCH_DATA: usize = 0;
 pub const WATCH_SUPPLY: usize = 1;
 
 /// Minimum operating supply `VDD = 3.3 V` (Aosong AM2302 Technical Manual V1.0, p. 2 Table 2,
-/// "Electric Specification", and p. 4 §3.1; AM2302 product manual v1.1, Table 4).
+/// "Electric Specification", and p. 4 §3.1; AM2302 product manual v1.1, Table 4). The draw holds
+/// from here up.
 pub const MIN_SUPPLY_V: f64 = 3.3;
-/// Supply-gate release threshold, 10% below [`MIN_SUPPLY_V`] (matching `ds18b20`, `ws2812`,
+/// Volt. Where the simulated sensor, a typical one, starts, under the [`MIN_SUPPLY_V`] the sheets
+/// guarantee. Neither gives a typical start, so this is an estimate: the low end of the "3 to 5V
+/// power" Adafruit sells the sensor for (product 385). A supply between the two gives
+/// `rating.supply_low`.
+pub const START_SUPPLY_V: f64 = 3.0;
+/// Supply-gate release threshold, 10% below [`START_SUPPLY_V`] (matching `ds18b20`, `ws2812`,
 /// `hc_sr04` and `hc_sr501`; neither AM2302 manual specifies a separate brown-out release
 /// voltage, so this band is a guess).
-pub const RELEASE_SUPPLY_V: f64 = 2.97;
+pub const RELEASE_SUPPLY_V: f64 = 2.7;
 
 /// Typical dormant supply current `15 uA` (Aosong AM2302 product manual v1.1, table 4, power
 /// consumption, dormancy). The older AM2302 Technical Manual V1.0, p. 2 table 2, gives the same.
@@ -161,10 +167,10 @@ impl Measured {
 /// answers a start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Dht22 {
-    /// Whether the host supply gate is on (`VCC - GND >= MIN_SUPPLY_V` until below
+    /// Whether the host supply gate is on (`VCC - GND >= START_SUPPLY_V` until below
     /// `RELEASE_SUPPLY_V`).
     gated: bool,
-    /// When the supply watch last rose above `MIN_SUPPLY_V`, `None` while unpowered.
+    /// When the supply watch last rose above `START_SUPPLY_V`, `None` while unpowered.
     powered_since: Option<Time>,
     held: Option<Measured>,
     measure_at: Option<Time>,
@@ -187,7 +193,7 @@ impl Dht22 {
 
 impl Device for Dht22 {
     const WORLD: &'static [Quantity] = &[Quantity::Temperature, Quantity::Humidity];
-    const MIN_SUPPLY_V: Option<f64> = Some(MIN_SUPPLY_V);
+    const MIN_SUPPLY_V: Option<f64> = Some(START_SUPPLY_V);
     const RELEASE_SUPPLY_V: Option<f64> = Some(RELEASE_SUPPLY_V);
 
     fn new(_params: &Params<'_>) -> Result<Dht22, Error> {

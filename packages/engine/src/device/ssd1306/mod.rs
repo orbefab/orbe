@@ -50,11 +50,9 @@ const RES: usize = 4;
 const ADDRESSES: [u8; 2] = [0x3c, 0x3d];
 
 /// The logic supply minimum, volt: SSD1306 Table 12-1, and `VDD1` in SH1106 V2.3 DC
-/// Characteristics, page 35, both 1.65 V. The comparator is high above `offset`, so the bound
-/// sits 1 µV under the inclusive end the sheet names. There is no upper bound: over its ratings
+/// Characteristics, page 35, both 1.65 V. There is no upper bound: over its ratings
 /// the controller keeps running, as the real part mostly does.
 const VDD_MIN_V: f64 = 1.65;
-const BOUND_INSIDE_V: f64 = 1e-6;
 
 /// No events. A panel takes its commands from the bus.
 pub(crate) const ROW: Row = Row::new(&[]);
@@ -85,10 +83,7 @@ pub(crate) fn chip(part: PartId, dev: &Ssd1306, variant: Variant) -> Chip {
             (against(pin, high), against(pin, low))
         }),
     };
-    let supply = Watch::comparator(Signal {
-        terms: vec![(Node::from(pins[VDD]), 1.0), (Node::from(pins[VSS]), -1.0)],
-        offset: VDD_MIN_V - BOUND_INSIDE_V,
-    });
+    let supply = Watch::supply(pins[VDD], pins[VSS], VDD_MIN_V, None);
     let mut signals = [
         (Ssd1306::PINS[SCL], model::WATCH_SCL),
         (Ssd1306::PINS[SDA], model::WATCH_SDA),

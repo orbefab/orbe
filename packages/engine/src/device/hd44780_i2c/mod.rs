@@ -107,7 +107,7 @@ pub(crate) fn chip(part: PartId, dev: &Hd44780I2c) -> Chip {
         watches: vec![
             watch(SCL),
             watch(SDA),
-            supply(VCC_MIN_V),
+            Watch::supply(pins[VCC], pins[GND], VCC_MIN_V, None),
             supply(VCC_FAST_V),
         ],
         signals: signals.to_vec(),

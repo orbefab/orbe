@@ -36,7 +36,8 @@ pub trait Device: State {
     /// otherwise. At most [`Inputs::MAX`].
     const INPUTS: &'static [&'static str] = &[];
     /// Volt. The host stamps every output and [`Device::draw`] once the supply rises to this,
-    /// and stamps every output off and [`Device::released_draw`] once it falls below
+    /// both at 3 significant digits, and stamps every output off and
+    /// [`Device::released_draw`] once it falls below
     /// [`RELEASE_SUPPLY_V`](Self::RELEASE_SUPPLY_V), until it rises to this again.
     /// [`Device::drive`] and [`Device::draw`] still report the powered levels. `None` drives
     /// at any supply.

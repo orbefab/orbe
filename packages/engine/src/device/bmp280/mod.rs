@@ -92,21 +92,13 @@ pub(crate) fn chip(part: PartId, dev: &Bmp280, variant: Variant) -> Chip {
         (Bmp280::PINS[SDO], model::WATCH_SDO),
     ];
     signals.sort_unstable();
-    // At or above `limit` over GND, the minimum included by a microvolt. The comparator is true
-    // strictly above 0.
-    let above = |pin: usize, limit: f64| {
-        Watch::comparator(Signal {
-            terms: vec![(Node::from(pins[pin]), 1.0), (Node::from(pins[GND]), -1.0)],
-            offset: limit - 1e-6,
-        })
-    };
     let watches = vec![
         watch(SCK),
         watch(SDI),
         watch(CSB),
         watch(SDO),
-        above(VDD, model::VDD_MIN_V),
-        above(VDDIO, model::VDDIO_MIN_V),
+        Watch::supply(pins[VDD], pins[GND], model::VDD_MIN_V, None),
+        Watch::supply(pins[VDDIO], pins[GND], model::VDDIO_MIN_V, None),
     ];
     Chip {
         part: Some(part),

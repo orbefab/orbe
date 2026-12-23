@@ -113,12 +113,12 @@ pub(crate) fn chip(part: PartId, dev: &Ahct125) -> Chip {
         .collect();
     // High once the supply rises to the level the part drives from, low once it falls below the
     // release supply: the band in which the host keeps the outputs on.
-    watches.push(Watch {
-        rise: above_gnd(VCC, model::MIN_VCC_V - BOUND_INSIDE_V),
-        fall: above_gnd(VCC, model::RELEASE_VCC_V - BOUND_INSIDE_V),
-        gate: None,
-        guaranteed: None,
-    });
+    watches.push(Watch::supply(
+        pins[VCC],
+        pins[GND],
+        model::MIN_VCC_V,
+        Some(model::RELEASE_VCC_V),
+    ));
     let mut signals: Vec<(&'static str, usize)> = WATCHED
         .into_iter()
         .enumerate()

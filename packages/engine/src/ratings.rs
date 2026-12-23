@@ -145,6 +145,17 @@ pub(crate) enum Timing {
 /// and warns `rating.supply_low`.
 pub(crate) const SUPPLY_UNPOWERED_V: f64 = 0.1;
 
+/// Volt. The least supply `rating.supply_low` stays quiet at for a part whose minimum is `min`.
+/// It rounds both to 3 significant digits, as [`significant`] does, so a rail up to half of the
+/// last digit under `min` counts as at it. Such a part starts from here, so every supply it does
+/// not start at gives the warning.
+pub(crate) fn least_quiet_supply(min: f64) -> f64 {
+    debug_assert!(min > 0.0 && min.is_finite(), "a minimum supply is above 0");
+    let rounded = significant(min);
+    let digit = libm::exp10(libm::log10(rounded).floor() - 2.0);
+    rounded - 0.5 * digit
+}
+
 /// Minimum picoseconds a low supply voltage must hold continuously to set `rating.supply_low`'s
 /// reported voltage (1 us), matching [`LIMIT_HOLD_PS`]. Nanosecond single-clock or switching dips
 /// inside a longer low-supply episode do not replace the voltage the rail held.

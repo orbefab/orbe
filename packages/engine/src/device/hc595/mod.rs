@@ -75,10 +75,6 @@ pub(crate) const DC_PATHS: [(usize, usize); 18] = [
     (QHP, GND),
 ];
 
-/// Margin inside the supply thresholds so a rail exactly at one reads as at it, and 1-ULP solver
-/// rounding does not move it across.
-const BOUND_INSIDE_V: f64 = 1e-6;
-
 /// No events. The pins are the inputs.
 pub(crate) const ROW: Row = Row::new(&[]);
 
@@ -186,17 +182,13 @@ pub(crate) fn chip(part: PartId, dev: &Hc595) -> Chip {
     let watched = [SER, SRCLK, RCLK, SRCLR, OE];
     // High once the supply rises to the recommended minimum, low once it falls below the
     // release supply: the band in which the host keeps the outputs on.
-    let supply = |offset| Signal {
-        terms: vec![(Node::from(pins[VCC]), 1.0), (Node::from(pins[GND]), -1.0)],
-        offset,
-    };
     let mut watches: Vec<Watch> = watched.into_iter().map(watch).collect();
-    watches.push(Watch {
-        rise: supply(model::MIN_VCC_V - BOUND_INSIDE_V),
-        fall: supply(model::RELEASE_VCC_V - BOUND_INSIDE_V),
-        gate: None,
-        guaranteed: None,
-    });
+    watches.push(Watch::supply(
+        pins[VCC],
+        pins[GND],
+        model::MIN_VCC_V,
+        Some(model::RELEASE_VCC_V),
+    ));
     let mut signals: Vec<(&'static str, usize)> = watched
         .into_iter()
         .enumerate()

@@ -658,7 +658,7 @@ fn hd44780_supply_gate_ramps_and_holds_hysteresis_band() {
     assert_eq!(changes.len(), 2, "hd44780 ramp changes: {changes:?}");
     assert!(!driven[0] && driven[changes[0]] && !driven[changes[1]]);
     assert!(
-        (vdd[changes[0] - 1] - 2.7).abs() < 1e-3,
+        (vdd[changes[0] - 1] - 2.695).abs() < 1e-3,
         "powered up at {} V",
         vdd[changes[0] - 1]
     );
@@ -770,7 +770,8 @@ fn extrema(values: &[f64]) -> (Vec<f64>, Vec<f64>) {
     (peaks, troughs)
 }
 
-/// The same HD44780 circuit with 1 uF on VDD oscillates cleanly between 2.40 V and 2.70 V.
+/// The same HD44780 circuit with 1 uF on VDD oscillates cleanly between 2.40 V and the
+/// 2.695 V it starts at, where three digits first round to its 2.70 V minimum.
 #[test]
 fn hd44780_device_draw_with_cap_oscillates_at_band_thresholds() {
     for (label, wave, initial) in [
@@ -802,8 +803,8 @@ fn hd44780_device_draw_with_cap_oscillates_at_band_thresholds() {
         );
         for &p in &peaks {
             assert!(
-                (p - 2.70).abs() < 1e-3,
-                "{label}: peak {p} V not near 2.70 V"
+                (p - 2.695).abs() < 1e-3,
+                "{label}: peak {p} V not near 2.695 V"
             );
         }
         for &t in &troughs {
@@ -816,8 +817,9 @@ fn hd44780_device_draw_with_cap_oscillates_at_band_thresholds() {
 }
 
 /// MAX7219 with a post-reset shutdown draw that pulls VCC below 1.8 V while releasing lets it
-/// rise above 2.0 V: reports `chip.unsettled` promptly without a capacitor, and oscillates
-/// cleanly between 1.80 V and 2.00 V with 1 uF on VCC.
+/// rise above 1.995 V, where three digits first round to its 2.00 V minimum: reports
+/// `chip.unsettled` promptly without a capacitor, and oscillates cleanly between 1.80 V and
+/// 1.995 V with 1 uF on VCC.
 #[test]
 fn max7219_device_draw_unsettled_without_cap_and_oscillates_with_cap() {
     let make = |wave: serde_json::Value, cv: Option<(f64, Option<f64>)>, stop_ps: u64| {
@@ -889,8 +891,8 @@ fn max7219_device_draw_unsettled_without_cap_and_oscillates_with_cap() {
     );
     for &p in &peaks {
         assert!(
-            (p - 2.00).abs() < 1e-3,
-            "max7219 peak {p} V not near 2.00 V"
+            (p - 1.995).abs() < 1e-3,
+            "max7219 peak {p} V not near 1.995 V"
         );
     }
     for &t in &troughs {

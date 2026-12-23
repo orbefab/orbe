@@ -29,7 +29,7 @@
         "high": { "value": 0.7, "unit": "1", "source": { "datasheet": { "doc": "Aosong AM2302 product manual v1.1", "at": "table 4, high input voltage, rising, at least 70 % of VDD", "basis": "min" } }, "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so orbe takes the midpoint of its guaranteed low of 0.3 of the supply and high of 0.7 of the supply, rising and falling alike." } } } },
       },
       "ratings": {
-        "supply_min": { "value": 3.3, "unit": "V", "source": { "datasheet": { "doc": "Aosong AM2302 product manual v1.1", "at": "operating supply voltage VDD 3.3 V to 5.5 V", "basis": "min" } }, "typical": { "value": 3.3, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } } },
+        "supply_min": { "value": 3.3, "unit": "V", "source": { "datasheet": { "doc": "Aosong AM2302 product manual v1.1", "at": "operating supply voltage VDD 3.3 V to 5.5 V", "basis": "min" } }, "typical": { "value": 3.0, "unit": "V", "source": { "estimate": { "note": "No sheet gives a typical lowest supply. Adafruit sells the sensor for 3 to 5 V power (product 385), so orbe starts it at 3.0 V." } } } },
         "temperature": {
           "min": { "value": -40.0, "unit": "degC", "source": { "datasheet": { "doc": "Aosong AM2302 Technical Manual", "at": "page 2, table 3, temperature measuring range -40 to 80 °C, and note 1, the working scope is limited to -40 to 80 °C", "basis": "min" } } },
           "max": { "value": 80.0, "unit": "degC", "source": { "datasheet": { "doc": "Aosong AM2302 Technical Manual", "at": "page 2, table 3, temperature measuring range -40 to 80 °C, and note 1, the working scope is limited to -40 to 80 °C", "basis": "max" } } },
@@ -48,7 +48,7 @@
     { "what": "accuracy", "why": "A real DHT22 reads within about 2 %RH and 0.5 C of the truth, and the simulated one reads the scene's value rounded to 0.1." },
     { "what": "response time", "why": "A real DHT22 takes seconds to follow a change in the air, and the simulated one follows by its next measurement." },
     { "what": "range", "why": "A real DHT22 may misread or fail outside -40 to 80 C, and the simulated one reads the nearer end and warns." },
-    { "what": "supply", "why": "A real DHT22 is rated to 5.5 V, and the simulated one stops below 2.97 V but keeps answering above 5.5 V without warning." },
+    { "what": "supply", "why": "A real DHT22 is rated to 5.5 V, and the simulated one starts at 3 V, stops below 2.7 V and keeps answering above 5.5 V without warning." },
     { "what": "supply current", "why": "The AM2302 sheets disagree, v1.1 giving 500 uA measuring and 300 uA average and V1.0 1.2 mA and 600 uA, and the simulated one follows v1.1." },
     { "what": "warm-up current", "why": "No sheet gives a real DHT22's draw during its 2 s warm-up, and the simulated one assumes its 500 uA measuring current." },
     { "what": "measuring time", "why": "No sheet gives how long a real DHT22 measures, and the simulated one draws 500 uA for 1.18 s from each read, for v1.1's 300 uA average." },

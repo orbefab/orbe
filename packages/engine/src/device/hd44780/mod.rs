@@ -129,16 +129,12 @@ pub(crate) fn chip(part: PartId, dev: &Hd44780, netlist: &Netlist) -> Chip {
         })
     };
     let mut watches: Vec<Watch> = BUS_PINS.into_iter().map(watch).collect();
-    let powered = |volts: f64| Signal {
-        terms: vec![(Node::from(pins[VDD]), 1.0), (Node::from(pins[VSS]), -1.0)],
-        offset: volts - BOUND_INSIDE_V,
-    };
-    watches.push(Watch {
-        rise: powered(model::MIN_VDD_V),
-        fall: powered(model::RELEASE_VDD_V),
-        gate: None,
-        guaranteed: None,
-    });
+    watches.push(Watch::supply(
+        pins[VDD],
+        pins[VSS],
+        model::MIN_VDD_V,
+        Some(model::RELEASE_VDD_V),
+    ));
     watches.push(across(VDD, VSS, VDD_FAST_V));
     watches.push(across(VDD, V0, dev.lcd_voltage.si.get()));
     watches.push(across(A, K, dev.backlight_voltage.si.get()));
@@ -252,19 +248,21 @@ pub(crate) fn input_bands(dev: &Hd44780) -> Vec<crate::inputs::Band> {
 
 /// The part's voltage ratings on `VDD` and its logic pins, `None` when it has no `ratings`
 /// object. Every window is over `VSS`: `VDD` takes `-rail_margin` to `supply_voltage`, and `RS`,
-/// `R/W`, `E` and `DB0..DB7` take `-rail_margin` to `VDD + rail_margin`.
+/// `R/W`, `E` and `DB0..DB7` take `-rail_margin` to `VDD + rail_margin`. `VDD` also takes the
+/// controller's own minimum, [`model::MIN_VDD_V`].
 pub(crate) fn pin_ratings(dev: &Hd44780) -> Option<PinRatings> {
     let ratings = dev.ratings.as_ref()?;
     let si = |value: &Option<Value>| value.as_ref().map(|value| value.si.get());
-    // `operating_voltage` already warns `chip.supply_low` on a bus cycle under the module's
-    // minimum, so the part carries no `supply_min`.
+    // From the controller's minimum up, `operating_voltage` warns `chip.supply_low` on a bus cycle
+    // under the module's. Under the controller's it is off and answers no cycle, so its supply
+    // warns instead.
     Some(rail_margin_pins(
         (Hd44780::PINS[VDD], dev.pins[VDD]),
         (Hd44780::PINS[VSS], dev.pins[VSS]),
         BUS_PINS.map(|pin| (Hd44780::PINS[pin], dev.pins[pin])),
         si(&ratings.rail_margin),
         si(&ratings.supply_voltage),
-        None,
+        Some(model::MIN_VDD_V),
     ))
 }
 

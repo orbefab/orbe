@@ -2843,7 +2843,8 @@ pub enum Diagnostic {
     /// from off to in range or from in range to off is a normal power cycle and stays silent; a sag
     /// that leaves and returns above the minimum, a visit that enters from off and falls back to
     /// off without reaching the minimum, or a rail in the band when the run starts or ends warns
-    /// `rating.supply_low` while the part keeps running as its model already behaves.
+    /// `rating.supply_low` while the part keeps running as its model already behaves. A part that
+    /// starts only from a supply level starts at every supply that stays silent here over 0.1 V.
     RatingSupplyLow(SupplyExcursion),
     /// A supply pin sat below its ground, as it does when the two are swapped.
     ///

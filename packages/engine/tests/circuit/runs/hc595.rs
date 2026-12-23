@@ -2278,7 +2278,7 @@ fn hc595_oe_driven_by_chip_powering_up() {
         }
     }
 
-    // RC supply ramp crossing 2.0 V on a landing (switched_on_landing -> restart settle).
+    // RC supply ramp crossing the start level on a landing (switched_on_landing -> restart settle).
     let (p1, l1, n1) = hc595_chip_with_loads("u1", "a_", "vcc", "b_qhp");
     let (p2, l2, n2) = hc595_chip_with_loads("u2", "b_", "vcc", "gnd");
     let mut nets: Vec<String> = ["gnd", "five", "vs", "vcc", "ser", "srclk", "rclk"]
@@ -2311,10 +2311,10 @@ fn hc595_oe_driven_by_chip_powering_up() {
         "nets": nets,
         "parts": parts,
     });
-    // Crossing of 2.0 V occurs near 1 ms + 0.5108 * 100 us ~= 1.05108 ms. Probe every 5 ns
-    // around it: u1 must transition straight from ZZZZZZZZ Z to LLLLLLLL L with no ZZZZZZZZ L
+    // The part starts from 1.995 V, the least that reads as its 2.00 V minimum, which the ramp
+    // crosses near 1 ms + 0.5092 * 100 us ~= 1.05092 ms. Probe every 5 ns around it: u1 must transition straight from ZZZZZZZZ Z to LLLLLLLL L with no ZZZZZZZZ L
     // window.
-    let checks: Vec<u64> = (0..60).map(|k| MS + 51 * US + k * 5 * NS).collect();
+    let checks: Vec<u64> = (0..60).map(|k| MS + 50_800 * NS + k * 5 * NS).collect();
     let names: Vec<&str> = n1.iter().map(String::as_str).collect();
     let got = probe_doc_splits(&doc, 2 * MS, 100 * US, &checks, &names);
     let pats: Vec<String> = got.iter().map(|v| pattern_of(v)).collect();

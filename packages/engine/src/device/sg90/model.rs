@@ -55,8 +55,9 @@ const RATED_MV: i32 = 4_800;
 const WARN_BELOW_MV: i32 = 4_500;
 /// The 6 V figure, millivolts. At and above it the speed holds.
 const FAST_MV: i32 = 6_000;
-/// Below this the shaft does not follow and the draw is none. 4tronix lists 3.0 V.
-const FLOOR_MV: i32 = 3_000;
+/// Below this the shaft does not follow and the draw is none. 4tronix lists 3.0 V, and this is
+/// the least supply that still reads as 3.00 V, so a servo that holds gives a warning.
+const FLOOR_MV: i32 = 2_995;
 /// Volt. The least supply a sample reads as [`FLOOR_MV`], since it rounds to the millivolt. A
 /// pulse that ends under it is not followed.
 pub const FLOOR_V: f64 = (FLOOR_MV as f64 - 0.5) * 1e-3;
