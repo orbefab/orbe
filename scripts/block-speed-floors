@@ -20,7 +20,7 @@
 # A floor of at least 0.9 of the highest scaled median makes a speed 40% lower fail on every CPU
 # measured, so a table from a faster or slower CPU never lets that slowdown pass.
 # Real time is the comfort bar. A Block whose card speed reads under 1.00x, below 0.995, shows
-# that speed on its card.
+# that speed on its page.
 # From a table of AMD EPYC 7763 64-Core Processor, ruler 13.998.
 # From a table of Intel(R) Xeon(R) 6975P-C, ruler 22.344.
 ruler 0.13.0 13.998

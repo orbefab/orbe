@@ -36,7 +36,7 @@ export function quantity(value: number, unit: string): string {
  * of a run under the same cutoff. */
 export const BELOW_REAL_TIME = 0.995;
 
-/** A Block's speed below real time as its card says it, to two significant digits and as `orbe`
+/** A Block's speed below real time as its page says it, to two significant digits and as `orbe`
  * prints it: `0.0512` is "plays at 0.051x real time" and `0.4` is "plays at 0.40x real time". */
 export function realTimeText(speed: number): string {
   let places = 2;

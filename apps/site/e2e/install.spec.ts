@@ -1,39 +1,61 @@
 import { expect, registryIds, test } from "../../../e2e/support";
+import { INSTALL_COMMAND, START_MESSAGE } from "../src/llms";
 
 // The install-off build has no `orbe add` line, so the phone-width and Copy checks that depend
 // on it run here, against the build `check-site.sh` makes with ORBE_SITE_INSTALL=1.
 test.skip(process.env.ORBE_SITE_INSTALL_E2E !== "1", "runs against a build with install lines");
 
-test("the start page shows each command and the Block's scene", async ({ browser, host }) => {
+test("the start page gives the message for an agent, then the commands", async ({ browser, host }) => {
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.goto(`${host.base}/orbe/`);
   const installs = page.locator('[data-testid="install"]');
-  await expect(installs).toHaveCount(8);
   const texts = (await installs.locator("[data-copy-text]").allInnerTexts()).map((text) => text.trim());
   expect(texts).toEqual([
-    "curl -fsSL https://orbefab.com/orbe/install.sh | sh",
-    "Use orbe to design and test this. Run `orbe skills get core` first.",
-    "orbe add nano-button-led",
-    "orbe check scene.jsonc",
-    "orbe test",
-    "orbe open --headed",
-    "orbe play",
+    START_MESSAGE,
+    INSTALL_COMMAND,
+    "orbe add nano-button-led\norbe check scene.jsonc\norbe test",
+    "orbe open --headed\norbe play",
     "orbe close",
   ]);
-  await expect(page.getByTestId("scene-file")).toContainText("breadboard-400");
   await expect(page.getByTestId("cli-coming")).toHaveCount(0);
   const body = await page.locator("main").innerText();
   expect(body).toContain("For Linux x86_64, Linux arm64 and macOS arm64.");
-  expect(body).toContain("Tell your agent what you want to build, then paste this. The command prints how to use the orbe you installed.");
-  expect(body).toContain("A Block is a small circuit that works: a scene file, its firmware and its tests. In an empty folder, orbe add copies one in.");
-  expect(body).toContain("See the scene file, which describes the circuit");
-  expect(body).toContain("Runs the firmware and the Block's tests.");
-  expect(body).toContain("Opens the circuit in 3D, runs time, then closes the session.");
+  expect(body).toContain("Put your idea in place of <idea>, then give this message to your AI agent.");
+  expect(body).toContain("A Block is a small circuit that works, with its scene file, firmware and tests.");
   expect(body).not.toContain("Boards:");
   expect(body).not.toContain("Boards today:");
   expect(body).not.toContain("parts.lock");
   expect(body).not.toContain("releases page");
+  await context.close();
+});
+
+test("Copy on the start page writes the whole message, by keyboard", async ({ browser, host }) => {
+  const context = await browser.newContext();
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const page = await context.newPage();
+  await page.goto(`${host.base}/orbe/`);
+  const copy = page.getByTestId("install").first().getByTestId("copy");
+  await copy.focus();
+  // The button answers once the page has hydrated.
+  await expect(async () => {
+    await page.keyboard.press("Enter");
+    await expect(copy).toHaveText("Copied", { timeout: 500 });
+  }).toPass();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(START_MESSAGE);
+  await context.close();
+});
+
+test("the start page and the Blocks page fit a phone width, with GitHub in the header", async ({ browser, host }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  for (const path of ["/orbe/", "/orbe/blocks/"]) {
+    await page.goto(`${host.base}${path}`);
+    const link = page.locator("header").getByRole("link", { name: "GitHub" });
+    await expect(link).toHaveAttribute("href", "https://github.com/orbefab/orbe");
+    await expect(link).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), path).toBe(true);
+  }
   await context.close();
 });
 

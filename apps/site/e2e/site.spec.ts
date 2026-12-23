@@ -25,6 +25,7 @@ import {
 } from "../../../e2e/support";
 
 import worker from "../redirect.js";
+import { orderBlocks } from "../src/block-order";
 import { blockLicenseSummary } from "../src/format";
 import { LIMITS, WHAT_IT_CHECKS } from "../src/llms";
 import { PART_SECTIONS } from "../src/sections";
@@ -491,9 +492,8 @@ test.describe("landing", () => {
     const body = await bodyText(page);
     expect(body).toContain("GET ORBE");
     expect(body).toContain("orbe runs your firmware on simulated Arduino and ESP32-S3 boards, so your agent can test a project's circuit and code before you buy parts or build it.");
-    expect(body).toContain("Use the AI agent you already have, on your own subscription.");
-    expect(body).toContain("Every step is a command an agent can run, and orbe skills get core tells it how.");
-    expect(body).toContain("In a terminal for the agent, or live in 3D for you, on every Block page.");
+    const headings = page.locator("main h2");
+    await expect(headings).toHaveText(["Start a project", "Or use it yourself", "What orbe checks", "Privacy"]);
     expect(body).not.toContain("Boards:");
     expect(body).not.toContain("Boards today:");
   });
@@ -501,6 +501,7 @@ test.describe("landing", () => {
   test("the start page says what orbe counts and how to turn it off", async () => {
     const privacy = page.locator("#privacy");
     await expect(privacy.getByRole("heading", { name: "Privacy" })).toBeVisible();
+    await expect(privacy).toHaveJSProperty("open", false);
     const text = (await privacy.textContent()) ?? "";
     for (const value of [
       "X-Orbe-Env",
@@ -538,11 +539,10 @@ test.describe("landing", () => {
   test("the start page shows no install command", async () => {
     const body = await bodyText(page);
     expect(INSTALL.test(body), body.match(INSTALL)?.[0] ?? "").toBe(false);
-    await expect(page.getByTestId("scene-file")).toHaveCount(0);
   });
 
   test("each step says the CLI is coming", async () => {
-    expect(await page.locator('[data-testid="cli-coming"]').count()).toBe(5);
+    expect(await page.locator('[data-testid="cli-coming"]').count()).toBe(2);
     await shot(page, "site-landing");
   });
 
@@ -552,6 +552,7 @@ test.describe("landing", () => {
     await expect(header.getByRole("link", { name: "Parts" })).toHaveAttribute("href", "/orbe/parts/");
     await expect(header.getByRole("link", { name: "Get orbe" })).toHaveAttribute("href", "/orbe/");
     await expect(header.getByRole("link", { name: "Get orbe" })).toHaveAttribute("aria-current", "page");
+    await expect(header.getByRole("link", { name: "GitHub" })).toHaveAttribute("href", "https://github.com/orbefab/orbe");
     await expect(header.locator("a").first()).toHaveAttribute("href", "/");
     expect(await header.innerText()).not.toMatch(/embedded/i);
     const footer = await page.locator("footer").innerText();
@@ -617,6 +618,32 @@ function setHidden(page: Page, hidden: boolean): Promise<void> {
     document.dispatchEvent(new Event("visibilitychange"));
   }, hidden);
 }
+
+test("Privacy opens by its link, by keyboard, and with no script", async ({ browser, host }) => {
+  const context = await browser.newContext({ viewport: VIEW });
+  const page = await context.newPage();
+  const privacy = page.locator("#privacy");
+  const text = privacy.getByText("It reads no IP address and keeps no ID.");
+  await page.goto(`${host.base}/orbe/#privacy`);
+  await expect(privacy).toHaveJSProperty("open", true);
+  await expect(privacy.getByRole("heading", { name: "Privacy" })).toBeInViewport();
+  await expect(text).toBeVisible();
+
+  await page.goto(`${host.base}/orbe/`);
+  await expect(text).toBeHidden();
+  await privacy.locator("summary").focus();
+  await page.keyboard.press("Enter");
+  await expect(text).toBeVisible();
+  await context.close();
+
+  const plain = await browser.newContext({ javaScriptEnabled: false });
+  const still = await plain.newPage();
+  await still.goto(`${host.base}/orbe/`);
+  await expect(still.locator("#privacy p").first()).toBeHidden();
+  await still.locator("#privacy summary").click();
+  await expect(still.locator("#privacy p").first()).toBeVisible();
+  await plain.close();
+});
 
 test("the start page's Block plays by itself with a graphics card and a mouse, and Hold to press lights its LED", async ({ browser, host }) => {
   const context = await browser.newContext({ viewport: VIEW });
@@ -1355,12 +1382,15 @@ test("every Block page shows its README, its summary, the hold control only when
   await context.close();
 });
 
-test("the Blocks page counts the parts each scene places", async ({ browser, host }) => {
+test("the Blocks page puts simple Blocks first and counts the parts each scene places", async ({ browser, host }) => {
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.goto(`${host.base}/orbe/blocks/`);
   await expect(page.locator("main")).toContainText("Small circuits that work. Play each one live in your browser.");
   expect(await cardCounts(page)).toEqual(await sceneCards());
+  const names = await page.locator("[data-block]").evaluateAll((cards) => cards.map((card) => ({ name: card.getAttribute("data-block") ?? "" })));
+  expect(names).toEqual(orderBlocks(names));
+  expect(names[0]?.name).toBe("nano-button-led");
   await page.goto(`${host.base}/orbe/blocks/nano-led-fade/`);
   const refs = (await sceneReader()).parts("nano-led-fade").map((part) => part.ref);
   const listed = await page.locator('[data-testid="scene-parts"] li[data-ref]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-ref")));
@@ -1389,15 +1419,16 @@ test("a card on the Blocks page shows its Block's picture once one is drawn, and
   await context.close();
 });
 
-// The repo's speed floors are CI's measure of each Block's session, so a card shows a Block's speed
-// only when its floor is under real time.
-test("a Block below real time shows its speed on its card and its page, and a Block at real time shows none", async ({ browser, host }) => {
+// The repo's speed floors are CI's measure of each Block's session, so a page shows a Block's speed
+// only when it is under real time.
+test("a Block below real time shows its speed on its page, a Block at real time shows none, and no card shows one", async ({ browser, host }) => {
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.goto(`${host.base}/orbe/blocks/`);
-  const slow = page.locator('[data-block="nano-max7219-scroll"] [data-speed]');
-  await expect(slow).toHaveText(/^plays at 0\.\d+x real time$/);
-  await expect(page.locator('[data-block="nano-led-fade"] [data-speed]')).toHaveCount(0);
+  await expect(page.locator("[data-block]").first()).toBeVisible();
+  await expect(page.locator("main")).not.toContainText("real time");
+  await page.goto(`${host.base}/orbe/blocks/nano-led-fade/`);
+  await expect(page.locator("[data-speed]")).toHaveCount(0);
   await page.goto(`${host.base}/orbe/blocks/nano-max7219-scroll/`);
   await expect(page.locator("[data-speed]")).toHaveText(/^plays at 0\.\d+x real time$/);
   await context.close();

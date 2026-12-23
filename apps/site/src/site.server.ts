@@ -1,6 +1,7 @@
 // What each page renders, read from the catalog the build gave the server side. Only the server
 // functions in data.ts call these, so none of it reaches the browser.
 import data from "virtual:orbe-site";
+import { orderBlocks } from "./block-order";
 import { type BlockCircuit, type PartUse, readCatalogUse, whereLine } from "./circuit";
 import { at } from "./paths";
 import { readmeParagraphs } from "./readme";
@@ -25,8 +26,6 @@ export interface BlockCard {
   readonly parts: number;
   /** The Block's picture, drawn ahead of time from its scene as it runs, or null when it has none. */
   readonly picture: string | null;
-  /** Its speed on the CI runner when below real time, or null. */
-  readonly speed: number | null;
 }
 
 /** A part as the parts list shows it and the search reads it. */
@@ -77,25 +76,19 @@ const card = ({ record }: Item<BlockRecord>): BlockCard => {
     board: circuit.board.title,
     parts: circuit.placed.length,
     picture: blockPictures.has(record.name) ? at.blockPicture(record.name) : null,
-    speed: data.speeds[record.name] ?? null,
   };
 };
 
 const dependencyIds = (record: PartRecord | BlockRecord) => record.registryDependencies.map(dependencyId);
 
-export const blockCards = () => data.blocks.map(card);
+export const blockCards = () => orderBlocks(data.blocks.map(card));
 
 export const home = () => {
-  const block = data.blocks.find((entry) => entry.record.name === STARTER);
-  const sceneFile = block?.record.files.find((file) => file.path === "scene.jsonc");
-  const scene = sceneFile === undefined ? undefined : data.texts[sceneFile.sha256];
-  if (scene === undefined) throw new Error(`${STARTER} has no scene.jsonc`);
   return {
     blocks: blockCards().length,
     picture: blockPictures.has(STARTER) ? at.blockPicture(STARTER) : null,
     hold: circuitOf(STARTER).hold,
     parts: data.parts.filter((item) => item.listed !== false).length,
-    scene,
   };
 };
 

@@ -68,9 +68,9 @@ export const isText = (path: string) =>
 
 /** Each Block of `blocks` whose card speed in `floors`, the text of scripts/block-speed-floors, is
  * under real time, with that speed. A speed from 0.995 up reads as `1.00x`, so it is real time. A
- * card speed is a Block's session speed as the slowest CI runner measured it, so a card shows it as
+ * card speed is a Block's session speed as the slowest CI runner measured it, so its page shows it as
  * the Block's speed. The floor beside it, which CI holds the Block to, can be lower than any runner
- * measured, so a card does not show it. The `ruler` line, which CI scales each speed by, is
+ * measured, so its page does not show it. The `ruler` line, which CI scales each speed by, is
  * skipped. Any other line that is not `<block> <floor> <card speed>` fails the build. A Block with
  * no line, such as one the published catalog keeps after it left the repo, shows none. */
 export function blockSpeeds(floors: string, blocks: readonly string[]): Record<string, number> {

@@ -32,11 +32,6 @@ export function BlockCards({ blocks }: { blocks: readonly BlockCard[] }) {
               <span className="font-medium">{block.title}</span>
               {block.description === undefined ? null : <span className="mt-2 block text-muted-foreground text-sm">{block.description}</span>}
               <span className="mt-4 block font-mono text-muted-foreground text-xs" data-scene-parts={block.parts}>{`${block.board}, ${block.parts} parts`}</span>
-              {block.speed === null ? null : (
-                <span className="mt-1 block font-mono text-muted-foreground text-xs" data-speed={block.speed}>
-                  {realTimeText(block.speed)}
-                </span>
-              )}
             </span>
           </a>
         </li>

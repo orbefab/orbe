@@ -1,8 +1,9 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { SourceFile } from "../circuit";
 import { size } from "../format";
 import { at } from "../paths";
 import { CopyButton } from "./copy-button";
+import { useOpenOnHash } from "./use-open-on-hash";
 
 /** Preview shows the live player. Code shows the sketch, scene and test. Both are in the HTML,
  * so a reader that does not run the toggle still has the files. Opening `#files` opens the
@@ -18,14 +19,7 @@ export function BlockStage({
 }) {
   const [view, setView] = useState<"preview" | "code">("preview");
   const [path, setPath] = useState(sources[0]?.path ?? "");
-  useEffect(() => {
-    const open = () => {
-      if (window.location.hash === "#files") document.getElementById("files")?.setAttribute("open", "");
-    };
-    open();
-    window.addEventListener("hashchange", open);
-    return () => window.removeEventListener("hashchange", open);
-  }, []);
+  useOpenOnHash("files");
   const groups: SourceFile["group"][] = [];
   for (const source of sources) if (!groups.includes(source.group)) groups.push(source.group);
   return (

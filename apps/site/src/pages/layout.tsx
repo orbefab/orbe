@@ -32,9 +32,9 @@ function NavLink({ href, label, current, accent }: { href: string; label: string
   );
 }
 
-/** The header both sites share. The wordmark goes to the Orbefab home. Get orbe is the one
- * orange link. The open section keeps an orange underline. On a phone the links drop to a
- * second row. */
+/** The header both sites share, with orbe's repo as its last link. The wordmark goes to the
+ * Orbefab home. Get orbe is the one orange link. The open section keeps an orange underline. On a
+ * phone the links drop to a second row. */
 export function Header() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const section = sectionOf(pathname);
@@ -49,6 +49,7 @@ export function Header() {
             <NavLink current={section === "blocks"} href={at.blocks} label="Blocks" />
             <NavLink current={section === "parts"} href={at.parts} label="Parts" />
             <NavLink accent current={section === "get"} href={at.home} label="Get orbe" />
+            <NavLink current={false} href={at.repo} label="GitHub" />
           </nav>
           <ThemeToggle className="max-sm:order-2" />
         </div>
@@ -89,7 +90,7 @@ export function Footer({ className = "mt-24" }: { className?: string }) {
             <FooterLink href={at.parts}>Parts</FooterLink>
             <FooterLink href={LIMITS.href}>{LIMITS.title}</FooterLink>
             <FooterLink href="https://github.com/orbefab/orbe/releases">Releases</FooterLink>
-            <FooterLink href="https://github.com/orbefab/orbe">GitHub</FooterLink>
+            <FooterLink href={at.repo}>GitHub</FooterLink>
           </ul>
         </div>
         <div>

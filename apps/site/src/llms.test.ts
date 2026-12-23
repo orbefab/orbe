@@ -16,6 +16,7 @@ import {
   ORIGIN,
   partsDescription,
   sitemapPaths,
+  START_MESSAGE,
   WHAT_IT_CHECKS,
 } from "./llms.ts";
 import { at } from "./paths.ts";
@@ -166,8 +167,8 @@ describe("discoveryPaths, sitemapXml and llms output", () => {
     expect(dated).toContain("<loc>https://orbefab.com/orbe/parts/resistor-220/</loc></url>");
 
     const entries = discoveryEntries(FIXTURE_CATALOG);
-    const txt = llmsTxt(entries);
-    const full = llmsFullTxt(entries);
+    const txt = llmsTxt(entries, false);
+    const full = llmsFullTxt(entries, false);
 
     expect(extractLinks(txt)).toEqual([`${ORIGIN}${at.parts}`, LIMITS.href, ...expectedDiscovery.map((path) => `${ORIGIN}${path}`)]);
     expect(txt).toContain("/orbe/parts/atmega328p/");
@@ -260,6 +261,20 @@ describe("discoveryPaths, sitemapXml and llms output", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("the message for an agent", () => {
+  const fence = `\n\`\`\`text\n${START_MESSAGE}\n\`\`\`\n`;
+
+  it("is in llms.txt and llms-full.txt when install lines show", () => {
+    const entries = discoveryEntries(FIXTURE_CATALOG);
+    expect(llmsTxt(entries, true)).toContain(fence);
+    expect(llmsFullTxt(entries, true)).toContain(fence);
+  });
+
+  it("is the one README.md gives", () => {
+    expect(readFileSync(resolve(import.meta.dirname, "../../../README.md"), "utf8")).toContain(fence);
   });
 });
 

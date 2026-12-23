@@ -37,10 +37,13 @@ orbe close
 
 ## Give it to your agent
 
-Tell your agent what you want to build, then paste this. The command prints how to use the orbe you installed.
+Put your idea in place of `<idea>`, then give this message to your AI agent.
 
 ```text
-Use orbe to design and test this. Run `orbe skills get core` first.
+I want to build <idea>.
+Use orbe to design and test it before I buy parts.
+If orbe is not installed, run: curl -fsSL https://orbefab.com/orbe/install.sh | sh
+Then run `orbe skills get core` and follow it.
 ```
 
 To install a small skill that tells your agents to run that command:

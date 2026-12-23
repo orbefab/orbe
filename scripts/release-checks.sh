@@ -129,7 +129,7 @@ for check in "${checks[@]}"; do
   printf '%-13s yes  %s%s\n' "$check" "${hit[*]:0:3}" "$more"
 done
 
-# A Block with no floor stops the release. Its card would show no speed, and no regression gate
+# A Block with no floor stops the release. Its page would show no speed, and no regression gate
 # would hold it.
 if [[ -n $rev ]]; then
   mapfile -t ids < <(git ls-tree -d --name-only "$rev" blocks/ | sed 's|^blocks/||')
