@@ -10,8 +10,8 @@ use serde::Deserialize;
 use orbe_espressif::esp32::{self as chip_crate, Boot, Bridge, Revision};
 
 use super::espressif::{
-    CpuDraw, DC_PATHS, Ratings, WireBlob, WireCpu, WireFirmware, WireRatings, draw_from, find,
-    gpio_count, gpios, mac, pin_ratings, resolve_cpu_draw, resolve_ratings,
+    CpuDraw, DC_PATHS, Ratings, WireBlob, WireCpu, WireFirmware, WireRatings, chip_pu, draw_from,
+    find, gpio_count, gpios, mac, pin_ratings, resolve_cpu_draw, resolve_ratings,
 };
 use crate::active::route::NetLines;
 use crate::active::{Chip, Core};
@@ -23,8 +23,8 @@ use crate::netlist::json::threshold::{WireThreshold, resolve_threshold};
 use crate::netlist::json::{ParseCtx, PinMap, WireValue, resolve_some_pins, resolve_value};
 use crate::netlist::{Model, NetId, Netlist, PartId, Threshold, Value};
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage};
-use crate::ratings::PinRatings;
-use crate::watch::{Signal, Watch};
+use crate::ratings::{PinRatings, least_quiet_supply};
+use crate::watch::{SUPPLY_BOUND_INSIDE_V, Signal, Watch};
 
 const _: () = assert!(Esp32::PINS.len() - 3 <= DC_PATHS.len() / 2);
 
@@ -38,8 +38,6 @@ const SUPPLY_ON_V: f64 = 3.0;
 /// Volt. The supply at and below which the chip is off, the least one Table 5-2 recommends for the
 /// chip alone. Below it Section 2.5.2 asks for `CHIP_PU` to be held low.
 const SUPPLY_OFF_V: f64 = 2.3;
-/// Margin inside the strict rising supply comparator so an exact 3.0 V supply reads high.
-const SUPPLY_BOUND_INSIDE_V: f64 = 1e-6;
 /// The share of its supply `CHIP_PU` releases the chip above, and the volts it holds it in reset
 /// at or below. Datasheet v5.3, Table 5-3, `VIH_nRST` at least 0.75 VDD and `VIL_nRST` at most
 /// 0.6 V. The sheet gives no hysteresis, so the band between the two is the hysteresis.
@@ -91,7 +89,8 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32) -> Chip {
         offset,
     };
     watches.push(Watch {
-        rise: over_gnd(vcc, SUPPLY_ON_V - SUPPLY_BOUND_INSIDE_V),
+        // From the least supply `rating.supply_low` takes as at the minimum.
+        rise: over_gnd(vcc, least_quiet_supply(SUPPLY_ON_V) - SUPPLY_BOUND_INSIDE_V),
         fall: over_gnd(vcc, SUPPLY_OFF_V),
         gate: None,
         guaranteed: None,
@@ -319,7 +318,7 @@ impl Esp32 {
 
     /// The net of `CHIP_PU`, when the part wires it.
     pub fn chip_pu(&self) -> Option<NetId> {
-        (self.names.last() == Some(&"CHIP_PU")).then(|| *self.pins.last().expect("CHIP_PU net"))
+        chip_pu(&self.pins, &self.names)
     }
 
     /// Its ratings, `None` when it has no `ratings` object.

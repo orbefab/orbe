@@ -2170,7 +2170,7 @@ impl Soc {
                 let sha_busy = self.sha.busy(now);
                 let sha_dma = self.sha.dma_busy(now);
                 let rsa_busy = self.rsa.busy(now);
-                let usb_busy = self.usb.tx_busy();
+                let usb_busy = self.usb.tx_busy(now);
                 // ESP-IDF resets both units on its way to a restart, and what they drive ends.
                 let restarting = self.restarting();
                 let refused = [
@@ -2965,7 +2965,11 @@ impl Soc {
             (self.mcpwm.counts_unit(0), "MCPWM0", "sleep_while_running"),
             (self.mcpwm.counts_unit(1), "MCPWM1", "sleep_while_running"),
             (self.uart.busy(), "UART", "sleep_while_sending"),
-            (self.usb.tx_busy(), "USB_SERIAL_JTAG", "sleep_while_sending"),
+            (
+                self.usb.tx_busy(now),
+                "USB_SERIAL_JTAG",
+                "sleep_while_sending",
+            ),
             (
                 self.radio.as_deref().is_some_and(Radio::tx_busy),
                 "RADIO",
@@ -3352,7 +3356,7 @@ impl Soc {
             };
             let control_store = word == SYSTEM + app::CONTROL_0;
             let kept = value & !resets;
-            let usb_due = self.usb.next_event(now);
+            let usb_due = self.usb.due(now);
             self.refuse_clock_change(word, kept, now)?;
             let tuned = self.draws.then(|| self.radio.as_deref().map(Radio::tuned));
             self.write_kept(now, word, kept);
@@ -3396,7 +3400,7 @@ impl Soc {
             // Outside the comparison, so a release build, which skips it for USB and SYSTIMER
             // stores, rearms exactly as a debug build does.
             self.rearmed |= self.ledc.has_output() || self.mcpwm.has_output();
-            self.rearmed |= self.usb.next_event(now) != usb_due;
+            self.rearmed |= self.usb.due(now) != usb_due;
             return Ok(());
         }
         self.settle_pwm(now);
@@ -3406,7 +3410,7 @@ impl Soc {
         let compared = !uart || cfg!(debug_assertions);
         let rmt_due = compared.then(|| self.rmt.next_event());
         let uart_due = self.uart.next_event(now);
-        let usb_due = (base == USB_SERIAL_JTAG).then(|| self.usb.next_event(now));
+        let usb_due = (base == USB_SERIAL_JTAG).then(|| self.usb.due(now));
         let before = self.image();
         let carried = compared.then(|| self.ledc_pads());
         self.write_kept(now, word, value);
@@ -3434,7 +3438,7 @@ impl Soc {
             self.rearmed = true;
         }
         if let Some(due) = usb_due
-            && self.usb.next_event(now) != due
+            && self.usb.due(now) != due
         {
             self.rearmed = true;
         }

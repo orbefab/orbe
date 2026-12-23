@@ -9,6 +9,8 @@ export function HoldButton({ target, className, children = "Hold to press" }: { 
   latest.current = target;
   const gesture = useRef<HoldGesture | null>(null);
   const button = useRef<HTMLButtonElement>(null);
+  /** Where the pointer last was. */
+  const at = useRef({ x: 0, y: 0 });
   if (gesture.current === null) {
     gesture.current = holdGesture({
       press: () => latest.current.press(),
@@ -50,9 +52,16 @@ export function HoldButton({ target, className, children = "Hold to press" }: { 
     gesture.current?.keyDown(event.key, event.repeat);
   };
   const onPointerDown = (event: PointerEvent<HTMLButtonElement>) => {
+    at.current = { x: event.clientX, y: event.clientY };
     gesture.current?.pointerDown(event.pointerId, event.button);
   };
+  const onPointerMove = (event: PointerEvent<HTMLButtonElement>) => {
+    at.current = { x: event.clientX, y: event.clientY };
+  };
   const onPointerLeave = (event: PointerEvent<HTMLButtonElement>) => {
+    // The control moved from under a still pointer, as when the bar beside it grows. The person
+    // still holds it.
+    if (event.clientX === at.current.x && event.clientY === at.current.y) return;
     gesture.current?.pointerLeave(event.pointerId);
   };
 
@@ -66,6 +75,7 @@ export function HoldButton({ target, className, children = "Hold to press" }: { 
       onKeyDown={onKeyDown}
       onPointerDown={onPointerDown}
       onPointerLeave={onPointerLeave}
+      onPointerMove={onPointerMove}
       type="button"
     >
       {children}

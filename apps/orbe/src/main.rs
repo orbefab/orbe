@@ -14,6 +14,8 @@
 // Every line orbe prints leaves through `out`. These take the place of the standard macros in
 // the whole crate, so no command prints text a scene, a part, a test or a registry wrote with
 // a raw control, format or separator character, and a new command cannot forget to escape it.
+// They take no warning or error: one is a `Text`, which has no `Display` and prints through
+// `out::line`, so a long output cannot hide it.
 macro_rules! print {
     ($($arg:tt)*) => { $crate::out::stdout(&format!($($arg)*)) };
 }
@@ -54,7 +56,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Arg, ArgAction, CommandFactory, FromArgMatches, Parser, Subcommand};
-use orbe_scene::{Diagnostic, Files};
+use orbe_scene::{Diagnostic, Files, Rank, Text};
 use orbe_session::test::{self, Report, StepPhase};
 use render::{Render as RenderAsk, RenderLabels, RenderPieces, RenderView};
 use serde_json::{Value, json};
@@ -1425,7 +1427,7 @@ fn print_report(report: &Report, verbose: bool) {
         } else {
             println!("FAIL {file}{scene}: a build problem nothing accepted or expected");
             for problem in &problems {
-                println!("  {}", problem.text());
+                println!("  {}", problem.text().as_str());
             }
             println!(
                 "  hint: fix the circuit or the firmware; accept a warning in the scene only when it is a choice the maker made, or expect it with `expect warning <code> @<pin>` in a test that provokes it"
@@ -1490,7 +1492,7 @@ fn report_json(report: &Report, verbose: bool) -> Value {
         entry["error"] = envelope["error"].clone();
         if let Some(check) = reply.check() {
             entry["expected"] = json!(check.expected);
-            entry["actual"] = json!(check.actual);
+            entry["actual"] = json!(check.actual.as_str());
         }
         if let Some(data) = envelope.get("data") {
             entry["data"] = data.clone();
@@ -1619,13 +1621,12 @@ fn check(scene: &Path, json: bool) -> ExitCode {
             .map(|(w, _)| w)
             .collect();
         for warning in once(open) {
-            println!("{warning}");
+            out::line(&warning);
         }
         for (w, _) in warnings.iter().zip(&accepted).filter(|(_, a)| **a) {
-            println!(
-                "{}:{}:{}: accepted warning[{}]: {}",
-                w.file, w.line, w.column, w.code, w.message
-            );
+            let said = format!("accepted warning[{}]: {}", w.code, w.message);
+            let line = format!("{}:{}:{}: {said}", w.file, w.line, w.column);
+            out::line(&Text::finding(Rank::Accepted, said, line));
         }
         println!(
             "{}: ok, {}, {} nets, ground {}",
@@ -1850,7 +1851,7 @@ fn nets(scene: &Path, only: Option<&str>, all: bool, json: bool) -> ExitCode {
         print_json(&envelope);
     } else {
         for error in once(unbuilt.iter().flatten()) {
-            println!("{error}");
+            out::line(&error);
         }
         for (name, pins, floating) in &rows {
             let mark = if *floating { " (floating)" } else { "" };
@@ -1953,7 +1954,7 @@ fn lint(scene: &Path, json: bool) -> ExitCode {
         println!("{}: no warnings", scene.display());
     } else {
         for warning in once(&warnings) {
-            println!("{warning}");
+            out::line(&warning);
         }
         println!(
             "{} in {}",
@@ -1986,7 +1987,7 @@ fn lint_unbuilt(scene: &Path, unbuilt: orbe_scene::Unbuilt, json: bool) -> ExitC
         }));
     } else {
         for found in once(errors.iter().chain(&warnings)) {
-            println!("{found}");
+            out::line(&found);
         }
         let (last, rest) = waiting
             .split_last()
@@ -2055,9 +2056,8 @@ fn placed(scene: &Path, found: Vec<Diagnostic>) -> Vec<Diagnostic> {
 }
 
 /// Each finding as it prints, with a hint several share said once, after the last of them.
-fn once<'a>(found: impl IntoIterator<Item = &'a Diagnostic>) -> Vec<String> {
-    let rendered: Vec<String> = found.into_iter().map(Diagnostic::to_string).collect();
-    orbe_session::hinted_once(&rendered)
+fn once<'a>(found: impl IntoIterator<Item = &'a Diagnostic>) -> Vec<Text> {
+    orbe_session::hinted_once(found.into_iter().map(Diagnostic::text).collect())
 }
 
 fn counted(n: usize, noun: &str) -> String {
@@ -2090,7 +2090,7 @@ fn scene_refused(errors: &[Diagnostic], json: bool) -> ExitCode {
         }));
     } else {
         for error in once(errors) {
-            println!("{error}");
+            out::line(&error);
         }
     }
     ExitCode::from(FAILED)
@@ -2107,7 +2107,7 @@ fn invalid(scene: &Path, errors: Vec<Diagnostic>, json: bool) -> ExitCode {
         );
     } else {
         for error in once(&errors) {
-            println!("{error}");
+            out::line(&error);
         }
         println!("{count}");
     }
@@ -2133,7 +2133,7 @@ fn finish(outcome: registry_client::Outcome, json: bool) -> ExitCode {
             if json {
                 print_json(&done.json);
             } else {
-                print!("{}", done.text);
+                out::text(&done.text);
             }
             ExitCode::SUCCESS
         }
@@ -2163,10 +2163,12 @@ fn finish(outcome: registry_client::Outcome, json: bool) -> ExitCode {
 }
 
 fn build_registry(src: &Path, out: &Path, json: bool) -> ExitCode {
-    let built = orbe_registry::build(src).and_then(|registry| {
-        registry.write(out)?;
-        Ok(registry)
-    });
+    let built = orbe_registry::out_exists(out)
+        .and_then(|_| orbe_registry::build(src))
+        .and_then(|registry| {
+            registry.write(out)?;
+            Ok(registry)
+        });
     let registry = match built {
         Ok(registry) => registry,
         Err(error) => {

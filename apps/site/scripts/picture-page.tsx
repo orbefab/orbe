@@ -2,10 +2,11 @@
 // or one Block's scene as the Block runs, with the part page's look, the viewer's room light, key
 // light and materials, on a clear background with no floor, from the part page's camera angle
 // framed tight on what it draws, and returns the picture as WebP. `window.drawPart(viewUrl)`
-// draws a part. `window.drawBlock(id, atMs, press, limitMs)` runs a Block in orbe-wasm's Worker as
+// draws a part. `window.drawBlock(id, atMs, press, limitMs, width, title)` runs a Block in orbe-wasm's Worker as
 // the Block page's player does, holding `press` down from the start when it names a part, pauses
 // it on the first frame at or past `atMs` of simulated time, and draws the scene as that frame
-// shows it.
+// shows it. With a `title` the picture is the one a link to the Block shows, a JPEG on the site's
+// own background with the title under the circuit.
 import { type FrameMessage, loadBlock, type Ref, type Reply, type SceneMessage, type ScreenImage, workerSource } from "@orbe/viewer";
 import { type DrawnWire, drawScene, fromGltf } from "@orbe/viewer/draw";
 import { cameraPosition } from "@orbe/viewer/camera-frame";
@@ -19,10 +20,16 @@ import { BackSide, Box3, type Group, Mesh, MeshStandardMaterial, type Object3D, 
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { at } from "../src/paths.ts";
 
-/** The picture's size in pixels. The canvas draws at twice that and is scaled down once. */
-export const WIDTH = 480;
-export const HEIGHT = 360;
+/** The size the canvas draws a card's picture for, at twice the pixels. The picture is scaled down from it once. */
+const CARD = { width: 480, height: 360 };
 const SCALE = 2;
+/** The picture a link to a Block shows, and the box of the circuit in it. */
+const LINK = { width: 1200, height: 630 };
+const LINK_CIRCUIT = { width: 1200, height: 460 };
+/** The site's light background, ink and orange, from the brand's styles. */
+const GROUND = "#f4f4f1";
+const INK = "#17181c";
+const ORANGE = "#e85d04";
 /** The part fills the frame up to this fraction of its half width and half height. */
 const FILL = 0.88;
 const QUALITY = 0.86;
@@ -34,7 +41,12 @@ interface Drawn {
   readonly root: Group;
   readonly wires: readonly DrawnWire[];
   readonly boxes: Parameters<typeof StageLights>[0]["boxes"];
+  /** A card's picture's width in pixels. Its height is three quarters of it. */
+  readonly width: number;
+  /** The name under the circuit of a link's picture, or null for a card's. */
+  readonly title: string | null;
   readonly done: (picture: string) => void;
+  readonly failed: (error: unknown) => void;
 }
 
 /** What `drawBlock` returns: the picture, and the simulated time of the frame it shows. */
@@ -87,7 +99,7 @@ function points(root: Object3D): Vector3[] {
 
 /** Puts the camera on the part page's tilted direction and moves it until the part's
  * outline sits centred and fills {@link FILL} of the frame. */
-function frame(camera: PerspectiveCamera, root: Object3D): void {
+function frame(camera: PerspectiveCamera, root: Object3D, size: { width: number; height: number }): void {
   const all = points(root);
   const box = new Box3().setFromPoints(all);
   const target = box.getCenter(new Vector3());
@@ -95,7 +107,7 @@ function frame(camera: PerspectiveCamera, root: Object3D): void {
   const span = box.getSize(new Vector3()).length() || 1;
   let distance = span * 3;
   const tanV = Math.tan((FOV_DEG * Math.PI) / 360);
-  const tanH = tanV * (WIDTH / HEIGHT);
+  const tanH = tanV * (size.width / size.height);
   const ndc = new Vector3();
   for (let pass = 0; pass < 12; pass += 1) {
     camera.position.copy(target).addScaledVector(back, distance);
@@ -125,6 +137,70 @@ function frame(camera: PerspectiveCamera, root: Object3D): void {
   camera.updateMatrixWorld(true);
 }
 
+/** A card's picture: the drawing on a clear background. */
+function cardPicture(canvas: HTMLCanvasElement, width: number): string {
+  const out = document.createElement("canvas");
+  Object.assign(out, { width, height: (width * CARD.height) / CARD.width });
+  const context = out.getContext("2d");
+  if (context === null) throw new Error("no 2d canvas");
+  context.imageSmoothingQuality = "high";
+  context.drawImage(canvas, 0, 0, out.width, out.height);
+  return out.toDataURL("image/webp", QUALITY);
+}
+
+/** A link's picture: the drawing over the site's background, its name under it, and Orbefab's wordmark. */
+async function linkPicture(canvas: HTMLCanvasElement, title: string): Promise<string> {
+  const face = async (family: string, file: string, weight: string) => {
+    const font = new FontFace(family, `url(${at.asset(`fonts/${file}`)})`, { weight });
+    document.fonts.add(await font.load());
+  };
+  await Promise.all([
+    face("Schibsted Grotesk", "SchibstedGrotesk-latin-wght.woff2", "400 900"),
+    face("Syne", "Syne-VariableFont_wght.woff2", "400 800"),
+  ]);
+  const out = document.createElement("canvas");
+  Object.assign(out, LINK);
+  const context = out.getContext("2d");
+  if (context === null) throw new Error("no 2d canvas");
+  context.fillStyle = GROUND;
+  context.fillRect(0, 0, LINK.width, LINK.height);
+  context.imageSmoothingQuality = "high";
+  context.drawImage(canvas, 0, 24, LINK_CIRCUIT.width, LINK_CIRCUIT.height);
+
+  // The wordmark, whose first letter is the mark, as packages/brand/src/mark.tsx sets it.
+  const letters = 30;
+  const ring = letters * 1.119;
+  context.textBaseline = "alphabetic";
+  context.font = `600 ${letters}px Syne`;
+  context.letterSpacing = `${-0.03 * letters}px`;
+  const left = LINK.width - 56 - context.measureText("RBEFAB").width - ring;
+  const base = 580;
+  const scale = ring / 320;
+  const top = base - letters * 0.35 - ring / 2;
+  context.strokeStyle = INK;
+  context.lineWidth = 32 * scale;
+  context.beginPath();
+  context.arc(left + 160 * scale, top + 160 * scale, 100 * scale, 0, 2 * Math.PI);
+  context.stroke();
+  context.fillStyle = ORANGE;
+  context.beginPath();
+  context.arc(left + 221.6 * scale, top + 81.2 * scale, 32 * scale, 0, 2 * Math.PI);
+  context.fill();
+  context.fillStyle = INK;
+  context.fillText("RBEFAB", left + ring - 0.034 * letters, base);
+
+  // The name keeps to one line, smaller when it is long.
+  const width = left - 56 - 48;
+  let size = 60;
+  do {
+    size -= 2;
+    context.font = `650 ${size}px "Schibsted Grotesk"`;
+    context.letterSpacing = `${-0.035 * size}px`;
+  } while (context.measureText(title).width > width && size > 20);
+  context.fillText(title, 56, base);
+  return out.toDataURL("image/jpeg", QUALITY);
+}
+
 /** Lights the part or the Block as the part page does, frames it, waits for two frames and reads
  * the canvas. */
 function Picture({ drawn }: { drawn: Drawn }) {
@@ -146,7 +222,7 @@ function Picture({ drawn }: { drawn: Drawn }) {
         applyRoom(material, texture);
       }
     });
-    frame(camera, content);
+    frame(camera, content, drawn.title === null ? CARD : LINK_CIRCUIT);
     let frames = 0;
     let handle = 0;
     const wait = () => {
@@ -156,14 +232,8 @@ function Picture({ drawn }: { drawn: Drawn }) {
         handle = requestAnimationFrame(wait);
         return;
       }
-      const out = document.createElement("canvas");
-      out.width = WIDTH;
-      out.height = HEIGHT;
-      const context = out.getContext("2d");
-      if (context === null) throw new Error("no 2d canvas");
-      context.imageSmoothingQuality = "high";
-      context.drawImage(gl.domElement, 0, 0, WIDTH, HEIGHT);
-      drawn.done(out.toDataURL("image/webp", QUALITY));
+      if (drawn.title === null) drawn.done(cardPicture(gl.domElement, drawn.width));
+      else void linkPicture(gl.domElement, drawn.title).then(drawn.done, drawn.failed);
     };
     handle = requestAnimationFrame(wait);
     return () => cancelAnimationFrame(handle);
@@ -196,12 +266,12 @@ function App() {
           turned.setFromAxisAngle(turn.axis, turn.angle(turn.value));
           turn.node.quaternion.copy(turned).multiply(turn.rest);
         }
-        return new Promise<string>((resolve) => setDrawn({ root: built.root, wires: [], boxes: built.boxes, done: resolve }));
+        return new Promise<string>((resolve, reject) => setDrawn({ root: built.root, wires: [], boxes: built.boxes, width: CARD.width, title: null, done: resolve, failed: reject }));
       },
 
       /** Runs Block `id` until `atMs` of simulated time, or rejects once `limitMs` of wall time
        * passed first, or the Block did not open, or its session faulted or stopped. */
-      drawBlock(id: string, atMs: number, press: Ref | null, limitMs: number): Promise<BlockPicture> {
+      drawBlock(id: string, atMs: number, press: Ref | null, limitMs: number, width: number, title: string | null): Promise<BlockPicture> {
         const source = workerSource(
           () => new Worker(new URL(`${at.wasm}worker.js`, document.baseURI), { type: "module" }),
           () => loadBlock(new URL(at.index, document.baseURI), id),
@@ -257,6 +327,9 @@ function App() {
                     root: built.root,
                     wires: built.wires,
                     boxes: built.boxes,
+                    width,
+                    title,
+                    failed: reject,
                     done: (picture) => {
                       source.close();
                       resolve({ picture, t_ps: message.t_ps });
@@ -274,10 +347,13 @@ function App() {
       },
     });
   }, []);
+  // A canvas of another size is another canvas, so the camera has its shape from the start.
+  const size = drawn === null || drawn.title === null ? CARD : LINK_CIRCUIT;
   return (
-    <div style={{ width: WIDTH, height: HEIGHT }}>
+    <div style={size}>
       <Canvas
-        camera={new PerspectiveCamera(FOV_DEG, WIDTH / HEIGHT, 0.1, 4000)}
+        key={size.width}
+        camera={new PerspectiveCamera(FOV_DEG, size.width / size.height, 0.1, 4000)}
         dpr={SCALE}
         flat
         gl={{ alpha: true, antialias: true, preserveDrawingBuffer: true }}

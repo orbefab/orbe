@@ -634,6 +634,14 @@ fn part_copy_makes_a_part_of_the_projects_own() {
         "{stderr}"
     );
 
+    // A finding in the copy names the file at the path the project has it.
+    let file = dir.path().join("my-led/part.jsonc");
+    fs::write(&file, text.replacen("\"anode\"", "\"anodd\"", 1)).unwrap();
+    let (code, _, stderr) = registry.run(dir.path(), &["part", "./my-led"]);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(stderr.contains("./my-led/part.jsonc:"), "{stderr}");
+    assert!(!stderr.contains("parts/my-led"), "{stderr}");
+
     // With no copy in the project, the registry's newest is copied.
     let empty = tempfile::tempdir().unwrap();
     let stdout = registry.ok(empty.path(), &["part", "copy", "led-5mm", "red"]);
@@ -1487,6 +1495,22 @@ fn a_notice_on_a_version_prints_in_add_outdated_update_and_part() {
     );
 }
 
+/// The notice comes after a diff of more than a command prints, and still prints.
+#[test]
+fn a_notice_after_a_long_diff_still_prints() {
+    let (registry, old, new) = Registry::with_newer_led();
+    set_notice(&registry, "led-5mm", &new, "It was too dim.");
+    let dir = tempfile::tempdir().unwrap();
+    registry.ok(dir.path(), &["add", &format!("led-5mm@{old}")]);
+    let card = dir.path().join("parts/led-5mm/part.jsonc");
+    let changed = fs::read_to_string(&card).unwrap() + &"// my own note\n".repeat(1_000);
+    fs::write(card, changed).unwrap();
+    let stdout = registry.ok(dir.path(), &["update", "led-5mm", "--diff"]);
+    assert!(stdout.contains(" characters, are in "), "{stdout}");
+    let notice = format!("in them:\nnotice on led-5mm {new}: It was too dim.\n");
+    assert!(stdout.contains(&notice), "{stdout}");
+}
+
 /// A copy `orbe.jsonc` does not list has the notice of the version it is, in `orbe part` and
 /// when `orbe add` takes it on.
 #[test]
@@ -1553,6 +1577,29 @@ fn a_notice_reaches_a_block_its_parts_and_the_parts_inside_them() {
     for args in [&["part", "nano-board"][..], &["add", "nano-board"]] {
         assert_eq!(json_notices(&registry, empty.path(), args), on_inner);
     }
+}
+
+/// A notice on a part inside both the copy a project has and the version that replaces it still
+/// holds after the update, so it prints once.
+#[test]
+fn update_prints_a_notice_the_old_and_the_new_copy_share_once() {
+    let registry = Registry::changed(&["nano-board"], None, &[]);
+    let old = highest_version(registry_env::dir(), "nano-board");
+    let inner = highest_version(registry_env::dir(), "led-0603");
+    set_notice(&registry, "led-0603", &inner, "It was wrong.");
+    let line = format!("notice on led-0603 {inner}, inside nano-board: It was wrong.\n");
+    let on_inner = [format!("led-0603 {inner} nano-board")];
+    let (said, coded) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    for dir in [&said, &coded] {
+        registry.ok(dir.path(), &["add", &format!("nano-board@{old}")]);
+    }
+    for args in [&["update", "--diff"][..], &["update"]] {
+        let stdout = registry.ok(said.path(), args);
+        assert_eq!(stdout.matches(&line).count(), 1, "{args:?}: {stdout}");
+        assert_eq!(json_notices(&registry, coded.path(), args), on_inner);
+    }
+    let new = next_patch(&old);
+    assert_eq!(recorded(said.path(), "nano-board")["version"], new.as_str());
 }
 
 /// `orbe.jsonc` asks for the newest orbe any of its parts needs.

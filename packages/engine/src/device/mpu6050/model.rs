@@ -23,8 +23,8 @@ use orbe_model::{
     Time,
 };
 
-/// Watch order: SCL, SDA, AD0, then the two supply minimums. A supply watch is high while that
-/// rail is at or above its PS §6.3 minimum.
+/// Watch order: SCL, SDA, AD0, then the two supplies. A supply watch turns high once that rail
+/// rises to its PS §6.3 minimum, and low once it falls below its release level.
 pub const WATCH_SCL: usize = 0;
 pub const WATCH_SDA: usize = 1;
 pub const WATCH_AD0: usize = 2;
@@ -32,10 +32,14 @@ pub const WATCH_VDD_MIN: usize = 3;
 pub const WATCH_VLOGIC_MIN: usize = 4;
 
 /// PS §6.3 (p. 14), the MPU-6050's `VDD` from 2.375 V to 3.46 V and `VLOGIC` from 1.71 V to `VDD`.
-/// The part runs while both are at or above their minimums. Past the maximum it keeps running,
+/// The part starts once both are at or above their minimums. Past the maximum it keeps running,
 /// and the ratings warn.
 pub const VDD_MIN_V: f64 = 2.375;
 pub const VLOGIC_MIN_V: f64 = 1.71;
+/// The part stops once either falls below 90 % of its minimum. The sheet gives no falling
+/// threshold, so the band is a guess.
+pub const VDD_RELEASE_V: f64 = 0.9 * VDD_MIN_V;
+pub const VLOGIC_RELEASE_V: f64 = 0.9 * VLOGIC_MIN_V;
 
 /// PS §6.3 (p. 14) typical supply current from `VDD`: gyroscope and accelerometer with the DMP
 /// off, 3.8 mA, and full-chip idle, 5 µA, which is sleep.
@@ -320,10 +324,10 @@ impl Device for Mpu6050 {
         Drives::OFF
     }
 
+    /// Off, it draws what it draws on powering up, faded below the minimum. The sheet gives no
+    /// draw there, and with one load on both sides of the start no supply can fall back under it.
     fn draw(&self) -> Draw {
-        let amps = if !self.awake {
-            0.0
-        } else if self.sampling() {
+        let amps = if self.sampling() {
             MEASURING_A
         } else {
             SLEEP_A
@@ -334,8 +338,8 @@ impl Device for Mpu6050 {
         }
     }
 
-    /// Below either supply minimum the part is off: it does nothing, and the next power-up
-    /// starts from the reset values, asleep.
+    /// With either supply down the part is off: it does nothing, and the next power-up starts
+    /// from the reset values, asleep.
     fn input(&mut self, _cx: &mut Cx, _at: Time, levels: Levels) {
         let powered = levels.high(WATCH_VDD_MIN) && levels.high(WATCH_VLOGIC_MIN);
         if self.awake && !powered {

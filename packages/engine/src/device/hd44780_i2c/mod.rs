@@ -14,7 +14,7 @@ use serde::Deserialize;
 use orbe_model::{Device, Fields, Value as FieldValue};
 
 use super::Row;
-use super::hd44780::model::backpack as model;
+use super::hd44780::model::{MIN_VDD_V, RELEASE_VDD_V, backpack as model};
 use crate::active::i2c::{Bus, Engine};
 use crate::active::native::Native;
 use crate::active::{Chip, Core, Output, Stage};
@@ -38,8 +38,6 @@ const SDA: usize = 3;
 const ADDRESS_MIN: u8 = 0x20;
 const ADDRESS_MAX: u8 = 0x27;
 
-/// Hitachi ADE-207-272 Table 6, HD44780U operating voltage minimum, 2.7 V.
-const VCC_MIN_V: f64 = 2.7;
 /// Hitachi ADE-207-272 Fig. 23/24: 15 ms power-on reset wait threshold, 4.5 V.
 const VCC_FAST_V: f64 = 4.5;
 const BOUND_INSIDE_V: f64 = 1e-6;
@@ -107,7 +105,7 @@ pub(crate) fn chip(part: PartId, dev: &Hd44780I2c) -> Chip {
         watches: vec![
             watch(SCL),
             watch(SDA),
-            supply(VCC_MIN_V),
+            Watch::supply(pins[VCC], pins[GND], MIN_VDD_V, RELEASE_VDD_V),
             supply(VCC_FAST_V),
         ],
         signals: signals.to_vec(),

@@ -1,5 +1,5 @@
 // A Block's parts and a part's "used in" list. The parts and the values written on them come
-// from the scene reader. The card count and "Parts in this circuit" are both `placed.length`.
+// from the scene reader. "Names in the code" on a Block's page lists `placed`.
 
 import { si } from "./format";
 import { at } from "./paths";
@@ -33,8 +33,6 @@ export interface SourceFile {
 export interface BlockCircuit {
   readonly placed: readonly PlacedPart[];
   readonly board: BoardFold;
-  /** The first placed part with a press input, as `@ref`. Null when the scene has none. */
-  readonly hold: `@${string}` | null;
   /** `tests/*.test` files. `orbe test` reports one result per file. */
   readonly tests: number;
   readonly sources: readonly SourceFile[];
@@ -98,12 +96,6 @@ function placedParts(record: BlockRecord, scene: readonly ScenePart[]): readonly
   return placed;
 }
 
-/** The first placed part with a press input, in the scene's order. */
-function holdOf(scene: readonly ScenePart[]): `@${string}` | null {
-  const found = scene.find((part) => part.press);
-  return found === undefined ? null : `@${found.ref}`;
-}
-
 function boardFold(id: string, parts: readonly Item<PartRecord>[]): BoardFold {
   const record = parts.find((item) => item.record.name === id)?.record;
   if (record === undefined) throw new Error(`board ${id} is not a part`);
@@ -148,14 +140,13 @@ function circuitOf(
   if (scene === undefined) throw new Error(`${record.name} scene.jsonc is missing`);
   return {
     placed: placedParts(record, scene),
-    hold: holdOf(scene),
     board: boardFold(record.board, parts),
     tests: testCount(record),
     sources: sourcesOf(record, texts),
   };
 }
 
-const isBoard = (record: PartRecord) => record.categories?.includes("board") === true;
+export const isBoard = (record: PartRecord) => record.categories?.includes("board") === true;
 
 /** Every Block's circuit, and for each part the Blocks and boards that carry it. */
 export function readCatalogUse(

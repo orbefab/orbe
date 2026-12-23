@@ -1,0 +1,15 @@
+/* The accent, the two faces, and what orbe's window takes on a light page and a dark one alike: its
+ * ground, its text and its cards. The dark theme in styles.css is made of these too. The viewer page
+ * `orbe open` serves imports this file alone. */
+:root {
+  --brand: #e85d04;
+  --screen: #111216;
+  --screen-foreground: #f3f2ee;
+  --screen-muted: #a4a7b0;
+  --screen-card: #1b1d23;
+  --screen-secondary: #282b33;
+  --screen-lift: #3a3e49;
+  --screen-border: #2c2f38;
+  --face-text: "Schibsted Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --face-code: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}

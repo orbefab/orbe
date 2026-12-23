@@ -154,3 +154,27 @@ fn the_pins_each_wire_end_reaches_are_the_build_sheet_s_from_the_scene_open() {
     assert!(reply.ok(), "{}", reply.text());
     assert!(live.wire_pins().is_empty());
 }
+
+/// A viewer's `scene` message places every part and reads its model, which a run with nobody
+/// looking has no use for.
+#[test]
+#[cfg(debug_assertions)]
+fn a_session_and_a_test_file_build_no_viewer_scene() {
+    let mut live = pressed_at_100ms();
+    for line in ["step 5ms", "get @led1", "snapshot", "expect @led1 dim"] {
+        let reply = live.run(&command(line));
+        assert!(reply.ok(), "{line}: {}", reply.text());
+    }
+    assert!(live.model_urls().next().is_some());
+    let file = first_target().join("tests/a.test");
+    let report = orbe_session::test::run(
+        Files::disk(),
+        &file,
+        "open\nstep 100ms\nexpect @led1 off\n",
+        &first_target(),
+    );
+    assert!(report.passed(), "{report:?}");
+    assert_eq!(orbe_session::scenes_built(), 0);
+    assert!(live.scene().is_some());
+    assert_eq!(orbe_session::scenes_built(), 1);
+}

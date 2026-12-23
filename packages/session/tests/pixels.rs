@@ -130,9 +130,10 @@ fn expect_checks_an_led_s_colour_by_its_part_or_its_reading() {
     assert!(
         check
             .actual
+            .as_str()
             .starts_with("led4.color rgb(19,3,35) latched at "),
         "{}",
-        check.actual
+        check.actual.as_str()
     );
 }
 

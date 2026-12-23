@@ -8,9 +8,17 @@
 //! p. 52 at 4.5 V and above and p. 49 below. A cycle that breaks one still runs and warns:
 //! `enable_cycle` (tcycE), `enable_width` (PWEH), `setup` (tAS, tDSW) or `hold` (tAH, tH).
 //!
+//! `E` has no pull-up. While nothing drives it, as when the microcontroller is held in reset, it
+//! keeps the level it was last driven to, since only leakage moves its charge. The leakage of the
+//! simulated pins would take it to half the supply at once, past the part's `VIH`. Bus lines that
+//! move meanwhile, pulled up by the part itself, break no timing.
+//!
 //! `DB0..DB7`, `RS` and `R/W` hold their MOS pull-ups (p. 51), so lines a 4-bit circuit leaves
 //! open read high. The glass shows text only while the backlight is lit and `VDD - V0` is at
-//! least the LCD voltage floor, VLCD1 (p. 51). The display on below that warns `contrast`. The
+//! least the LCD voltage floor, VLCD1 (p. 51). The display on below that warns `contrast`, or
+//! `contrast_knob` when a knob sets `V0` and the supply is high enough for a turn of it to bring
+//! the text back. A knob on a supply under that waits until the supply holds still, so one that
+//! is only on its way up or down is not judged by a level it passes. The
 //! backlight is its own LED from `A` to `K`, lit whatever the controller's supply. A bus cycle
 //! with `VDD` under the module's minimum operating voltage runs and warns `chip.supply_low`.
 //!
@@ -30,8 +38,9 @@ use controller::{Controller, HEIGHT, WIDTH};
 
 /// Watch order: `RS`, `R/W`, `E`, `DB0..DB7`, then the supply watch, high from 2.7 V rising to
 /// 2.4 V falling, the 4.5 V supply comparator,
-/// `VDD - V0` at the LCD voltage floor, the backlight's `A - K` at its lit voltage, and `VDD` at
-/// the module's minimum operating voltage.
+/// `VDD - V0` at the LCD voltage floor, the backlight's `A - K` at its lit voltage, `VDD` at the
+/// module's minimum operating voltage, whether anything drives `E`, and `VDD` at the least supply
+/// a contrast knob can work at, low at every supply without a knob.
 pub const WATCH_RS: usize = 0;
 pub const WATCH_RW: usize = 1;
 pub const WATCH_E: usize = 2;
@@ -41,6 +50,8 @@ pub const WATCH_VDD_4V5: usize = 12;
 pub const WATCH_CONTRAST: usize = 13;
 pub const WATCH_BACKLIGHT: usize = 14;
 pub const WATCH_OPERATING: usize = 15;
+pub const WATCH_E_DRIVEN: usize = 16;
+pub const WATCH_KNOB: usize = 17;
 /// The bus levels in `prev`: `RS`, `R/W`, `E` and `DB0..DB7`.
 const BUS: usize = 11;
 
@@ -55,12 +66,19 @@ pub const MIN_VDD_V: f64 = 2.7;
 /// sheet gives no falling threshold for the controller, so the 0.3 V band is a guess.
 pub const RELEASE_VDD_V: f64 = 2.4;
 
+/// How long the supply has to hold still before a knob on too low a supply warns `contrast`, and
+/// how far it may drift meanwhile. The 10 ms and 0.1 % are the ones `chip.input_level` holds a
+/// steady level to.
+pub const SETTLE_PS: u64 = 10_000_000_000;
+const SETTLE_DRIFT: f64 = 1e-3;
+
 /// Rule names reported via `Cx::broke`.
 const ENABLE_CYCLE: &str = "enable_cycle";
 const ENABLE_WIDTH: &str = "enable_width";
 const SETUP: &str = "setup";
 const HOLD: &str = "hold";
 const CONTRAST: &str = "contrast";
+const CONTRAST_KNOB: &str = "contrast_knob";
 /// The work reported via `Cx::supply_low`.
 const BUS_CYCLE: &str = "bus_cycle";
 
@@ -122,11 +140,26 @@ const SLOW: Timing = Timing {
     read_hold: 5_000,
 };
 
+/// A knob's glass blank on a supply under what the knob needs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Dim {
+    since: Time,
+    /// The least and the most supply sampled since then.
+    seen: Option<(f64, f64)>,
+    /// The next supply sample. `None` once the supply held still and the rule warned.
+    due: Option<Time>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hd44780 {
     controller: Controller,
     logic_amps: f64,
     holds_above_v: f64,
+    /// Whether a knob sets `V0`.
+    knob: bool,
+    /// Whether the supply is high enough for a turn of that knob to bring the text back.
+    knob_works: bool,
+    dim: Option<Dim>,
     /// The bus levels at the last input while powered.
     prev: Option<[bool; BUS]>,
     /// When each bus level last changed.
@@ -143,6 +176,8 @@ pub struct Hd44780 {
     backlight: bool,
     /// Whether `VDD` is at the module's minimum operating voltage.
     operating: bool,
+    /// Whether anything drives `E`.
+    e_driven: bool,
     /// The byte a read drives, and whether only `DB7..DB4` carry it. `None` while released.
     out: Option<(u8, bool)>,
     /// A read's drive turns on (`true`) or off at this time.
@@ -175,6 +210,9 @@ impl Device for Hd44780 {
             controller: Controller::new(true),
             logic_amps,
             holds_above_v,
+            knob: params.int("contrast_knob").unwrap_or(0) != 0,
+            knob_works: false,
+            dim: None,
             prev: None,
             changed: [Time::ZERO; BUS],
             rose: None,
@@ -183,6 +221,7 @@ impl Device for Hd44780 {
             contrast: false,
             backlight: false,
             operating: false,
+            e_driven: false,
             out: None,
             due: None,
         })
@@ -191,12 +230,11 @@ impl Device for Hd44780 {
     fn run_until(&mut self, _cx: &mut Cx, limit: Time) -> Option<Stop> {
         let read = self.due.filter(|&(at, _)| at <= limit);
         let blink = self.controller.next_blink().filter(|&at| at <= limit);
-        let at = match (read, blink) {
-            (Some((read, _)), Some(blink)) => read.min(blink),
-            (Some((read, _)), None) => read,
-            (None, Some(blink)) => blink,
-            (None, None) => return None,
-        };
+        let sample = self.dim.and_then(|dim| dim.due).filter(|&due| due <= limit);
+        let at = [read.map(|(at, _)| at), blink, sample]
+            .into_iter()
+            .flatten()
+            .min()?;
         if blink == Some(at) {
             self.controller.blink_at(at);
         }
@@ -204,11 +242,31 @@ impl Device for Hd44780 {
             self.due = None;
             self.out = on.then(|| (self.controller.read_bus(at), self.controller.four_bit()));
         }
+        if sample == Some(at)
+            && let Some(dim) = &mut self.dim
+        {
+            dim.due = None;
+        }
         Some(Stop {
             at,
-            sample: false,
+            sample: sample == Some(at),
             record: false,
         })
+    }
+
+    /// `VDD - VSS` at a stop [`Dim`] asked for.
+    fn sample(&mut self, cx: &mut Cx, at: Time, volts: &[f64]) {
+        let (Some(dim), Some(&volts)) = (&mut self.dim, volts.first()) else {
+            return;
+        };
+        let (least, most) = dim.seen.unwrap_or((volts, volts));
+        let still = volts >= least * (1.0 - SETTLE_DRIFT) && volts <= most * (1.0 + SETTLE_DRIFT);
+        if dim.seen.is_some() && still {
+            cx.broke(CONTRAST, dim.since);
+        } else {
+            dim.seen = Some((least.min(volts), most.max(volts)));
+            dim.due = Some(later(at, SETTLE_PS));
+        }
     }
 
     fn drive(&self) -> Drives {
@@ -245,10 +303,16 @@ impl Device for Hd44780 {
         self.contrast = levels.high(WATCH_CONTRAST);
         self.backlight = levels.high(WATCH_BACKLIGHT);
         self.operating = levels.high(WATCH_OPERATING);
+        self.e_driven = levels.high(WATCH_E_DRIVEN);
+        self.knob_works = levels.high(WATCH_KNOB);
         if !powered {
+            self.dim = None;
             return;
         }
-        let now: [bool; BUS] = std::array::from_fn(|watch| levels.high(watch));
+        let mut now: [bool; BUS] = std::array::from_fn(|watch| levels.high(watch));
+        if let Some(prev) = self.prev.filter(|_| !self.e_driven) {
+            now[WATCH_E] = prev[WATCH_E];
+        }
         let Some(prev) = self.prev.replace(now) else {
             self.changed = [at; BUS];
             self.check_contrast(cx, at);
@@ -276,6 +340,7 @@ impl Device for Hd44780 {
     fn supply_released(&mut self) {
         self.controller.supply(Time::ZERO, false, false);
         self.fast = false;
+        self.dim = None;
         self.prev = None;
         self.rose = None;
         self.fell = None;
@@ -327,7 +392,8 @@ impl Hd44780 {
 
     /// The bus lines that changed at `at`. A line that moves within its hold after the last
     /// fall breaks `hold`, and so does `RS` or `R/W` moving while `E` is high. `E` high with
-    /// no rise since power-on is an undriven pin, as at a sketch's start, not a cycle.
+    /// no rise since power-on is an undriven pin, as at a sketch's start, not a cycle. While
+    /// nothing drives `E`, a line that moves is one its own pull-up takes, and breaks nothing.
     fn changes(&mut self, cx: &mut Cx, at: Time, prev: &[bool; BUS], now: &[bool; BUS]) {
         let timing = self.timing();
         for watch in 0..BUS {
@@ -340,8 +406,9 @@ impl Hd44780 {
                 Some((_, true)) => timing.data_hold,
                 _ => 0,
             };
-            if self.fell.is_some_and(|(fell, _)| since(at, fell) < hold)
-                || (address && prev[WATCH_E] && now[WATCH_E] && self.rose.is_some())
+            if self.e_driven
+                && (self.fell.is_some_and(|(fell, _)| since(at, fell) < hold)
+                    || (address && prev[WATCH_E] && now[WATCH_E] && self.rose.is_some()))
             {
                 cx.broke(HOLD, at);
             }
@@ -410,13 +477,19 @@ impl Hd44780 {
     }
 
     /// The display on, powered, with `VDD - V0` under the LCD voltage floor shows nothing.
-    fn check_contrast(&self, cx: &mut Cx, at: Time) {
-        if cx.broken().is_none()
-            && self.controller.powered()
-            && self.controller.display_on()
-            && !self.contrast
-        {
-            cx.broke(CONTRAST, at);
+    fn check_contrast(&mut self, cx: &mut Cx, at: Time) {
+        let blank = self.controller.powered() && self.controller.display_on() && !self.contrast;
+        if blank && self.knob && !self.knob_works {
+            self.dim.get_or_insert(Dim {
+                since: at,
+                seen: None,
+                due: Some(later(at, 1)),
+            });
+            return;
+        }
+        self.dim = None;
+        if blank && cx.broken().is_none() {
+            cx.broke(if self.knob { CONTRAST_KNOB } else { CONTRAST }, at);
         }
     }
 

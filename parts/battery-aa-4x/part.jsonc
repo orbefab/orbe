@@ -24,7 +24,7 @@
     "datasheet": "Energizer E91 Product Datasheet (Form No. E91EU0823)",
   },
   "buy": [
-    { "seller": "Rapid Electronics", "url": "https://www.rapidonline.com/energizer-e300112500-size-aa-alkaline-battery-pack-of-4-64-6306", "checked": "2026-12-17" }
+    { "seller": "Pololu (holder only, no cells)", "url": "https://www.pololu.com/product/1153", "checked": "2026-12-22" }
   ],
   "uses": {
     "battery-aa-4x-cell": "0.1.0",

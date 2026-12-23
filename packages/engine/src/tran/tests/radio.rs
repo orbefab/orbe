@@ -1694,9 +1694,13 @@ fn https_session(
 /// 1.2 server, pinned to the Orbe test CA and with `setInsecure()`, and fails as a real board
 /// does with a wrong CA and a host name the leaf does not name, each failure the client's own
 /// alert in a `tls_alert` row, and with plain HTTP to an HTTPS-only host, which gets a reset.
+/// The same run in odd steps gives the same bytes, so a checkpoint and rewind of the network
+/// mid-handshake and mid-record replays them. One test holds both checks, because the straight
+/// run is what both read.
 #[test]
-fn the_stock_wificlientsecure_makes_https_requests_and_refuses_a_wrong_ca_or_host() {
-    let (text, rows, _, diagnostics) = https_session(3_000, None);
+fn the_stock_wificlientsecure_makes_https_requests_the_same_however_the_run_splits() {
+    let straight = https_session(3_000, None);
+    let (text, rows, _, diagnostics) = &straight;
     for expected in [
         "ip 192.168.1.100\n",
         "s1 201 ok err ",
@@ -1757,7 +1761,7 @@ fn the_stock_wificlientsecure_makes_https_requests_and_refuses_a_wrong_ca_or_hos
     );
     let mut http = Vec::new();
     let mut tls = Vec::new();
-    for diagnostic in &diagnostics {
+    for diagnostic in diagnostics {
         match diagnostic {
             Diagnostic::NetworkHttp {
                 method,
@@ -1780,16 +1784,8 @@ fn the_stock_wificlientsecure_makes_https_requests_and_refuses_a_wrong_ca_or_hos
     }
     assert_eq!(http, [("GET", "192.168.1.1", "/config", 404)]);
     assert_eq!(tls, ["api.orbe.test", "plain.orbe.test"]);
-}
-
-/// The stock HTTPS app's handshakes run the same in odd steps as straight, so a checkpoint and
-/// rewind of the network mid-handshake and mid-record replays the same bytes.
-#[test]
-fn the_stock_https_handshakes_run_the_same_however_the_run_splits() {
-    let straight = https_session(2_500, None);
-    assert!(straight.0.contains("s5 -1"), "{}", straight.0);
     assert!(
-        https_session(2_500, Some(1_013_000_000)) == straight,
+        https_session(3_000, Some(1_013_000_000)) == straight,
         "in steps"
     );
 }

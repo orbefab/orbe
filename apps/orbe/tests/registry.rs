@@ -21,8 +21,7 @@ fn orbe(args: &[&str]) -> (Option<i32>, String, String) {
     )
 }
 
-fn build(out: &Path, json: bool) -> (Option<i32>, String, String) {
-    let src = repo();
+fn build(src: &Path, out: &Path, json: bool) -> (Option<i32>, String, String) {
     let mut args = vec![
         "registry",
         "build",
@@ -45,7 +44,7 @@ fn build_writes_a_registry_and_reports_its_files_and_gaps() {
     assert!(blocks > 0);
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("registry");
-    let (code, stdout, stderr) = build(&out, false);
+    let (code, stdout, stderr) = build(&repo(), &out, false);
     assert_eq!(code, Some(0), "{stderr}");
     assert!(
         stdout.starts_with(&format!("wrote {}: ", out.display())),
@@ -58,22 +57,65 @@ fn build_writes_a_registry_and_reports_its_files_and_gaps() {
     assert!(stderr.starts_with("warning: "), "{stderr}");
     assert!(stderr.contains("lack buy"), "{stderr}");
     assert!(out.join("index.json").is_file());
+}
 
-    let (code, stdout, stderr) = build(&out, true);
+/// A registry source of two parts that hold the same NOTICE, and one Block.
+fn small_source(src: &Path) {
+    let write = |rel: &str, text: &str| {
+        let path = src.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write("registry.jsonc", r#"{ "format": 1, "name": "@acme" }"#);
+    for id in ["lamp", "lamp-red"] {
+        write(
+            &format!("parts/{id}/part.jsonc"),
+            &format!(
+                r#"{{ "format": 1, "part": "{id}", "version": "0.1.0", "title": "Lamp", "license": "MIT", "pins": {{ "a": [1], "b": [2] }}, "model": {{ "kind": "resistor", "resistance": {{ "value": 220, "unit": "ohm", "source": "user" }}, "ratings": {{ "power": null }} }} }}"#
+            ),
+        );
+        write(&format!("parts/{id}/NOTICE"), "one notice\n");
+    }
+    write(
+        "blocks/lamp-demo/block.jsonc",
+        r#"{ "format": 1, "block": "lamp-demo", "version": "0.1.0", "title": "A lamp", "board": "lamp", "license": "MIT" }"#,
+    );
+    write(
+        "blocks/lamp-demo/scene.jsonc",
+        r#"{ "format": 1, "parts": { "l1": { "type": "lamp" } }, "ground": "l1.a" }"#,
+    );
+}
+
+#[test]
+fn build_json_reports_its_files_and_gaps_and_refuses_a_folder_that_holds_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    small_source(&src);
+    let out = dir.path().join("registry");
+    let (code, stdout, stderr) = build(&src, &out, true);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let reply: Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert_eq!(reply["ok"], true);
+    let report = &reply["data"]["report"];
+    assert_eq!(report["parts"], 2);
+    assert_eq!(report["blocks"], 1);
+    // The one NOTICE is stored once and listed by both parts.
+    assert_eq!(
+        report["stored"].as_u64().unwrap() + 1,
+        report["listed"].as_u64().unwrap()
+    );
+    assert!(!reply["data"]["warnings"].as_array().unwrap().is_empty());
+
+    // The folder is looked at before the source is read, so a source that does not build gives
+    // the same answer.
+    std::fs::write(src.join("parts/lamp/part.jsonc"), "{").unwrap();
+    let before = std::fs::read(out.join("index.json")).unwrap();
+    let (code, stdout, stderr) = build(&src, &out, true);
     assert_eq!(code, Some(1), "{stdout}");
     assert!(stderr.is_empty(), "{stderr}");
     let reply: Value = serde_json::from_str(stdout.trim()).unwrap();
     assert_eq!(reply["error"]["code"], "registry_out_not_empty");
-
-    let fresh = dir.path().join("again");
-    let (code, stdout, _) = build(&fresh, true);
-    assert_eq!(code, Some(0), "{stdout}");
-    let reply: Value = serde_json::from_str(stdout.trim()).unwrap();
-    assert_eq!(reply["ok"], true);
-    let report = &reply["data"]["report"];
-    assert_eq!(report["blocks"], blocks);
-    assert!(report["stored"].as_u64() < report["listed"].as_u64());
-    assert!(!reply["data"]["warnings"].as_array().unwrap().is_empty());
+    assert_eq!(std::fs::read(out.join("index.json")).unwrap(), before);
 }
 
 #[test]

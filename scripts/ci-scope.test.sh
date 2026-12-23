@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests scripts/ci-scope.sh. Each case commits a few paths to a scratch repo that holds a copy
-# of the script, and checks the six lines it prints. A git command that fails must leave it
+# of the script, and checks the lines it prints. A git command that fails must leave it
 # printing nothing and exiting 2. Then it checks merges from main's history, each with the lines
 # its diff gives, when this checkout has those commits. A shallow checkout, as in CI's lint job,
 # skips that part and says so. Last, it reads the repo paths each job's own files name, and
@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 repo=$PWD
 failed=0
 
-# The six lines as one word each: T for true, f for false, in the script's order.
+# The lines as one word each: T for true, f for false, in the script's order.
 short() { sed 's/=true$/=T/; s/=false$/=f/' | tr '\n' ' ' | sed 's/ $//'; }
 
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/ci-scope-test.XXXXXX")
@@ -43,42 +43,45 @@ case_paths() {
   fi
 }
 
-all_f="rust=f engine=f wasm=f viewer=f site=f speed=f"
-all_t="rust=T engine=T wasm=T viewer=T site=T speed=T"
+all_f="rust=f engine=f wasm=f viewer=f site=f home=f speed=f"
+all_t="rust=T engine=T wasm=T viewer=T site=T home=T speed=T"
 case_paths "$all_f" README.md AGENTS.md docs/decisions.md .github/workflows/release.yml
 case_paths "$all_t" Cargo.toml
 case_paths "$all_t" .github/workflows/ci.yml
 case_paths "$all_t" .github/actions/setup/action.yml
 case_paths "$all_t" a-path-no-list-names
-case_paths "rust=T engine=T wasm=T viewer=T site=T speed=f" docs/engine/toolchains.md
-case_paths "rust=T engine=f wasm=f viewer=f site=f speed=f" docs/registry.md
-case_paths "rust=T engine=f wasm=f viewer=f site=f speed=f" .agents/skills/write-part/SKILL.md
-case_paths "rust=f engine=f wasm=f viewer=f site=T speed=f" apps/site/src/pages/home.tsx
-case_paths "rust=f engine=f wasm=f viewer=f site=T speed=f" .github/workflows/site.yml
-case_paths "rust=f engine=f wasm=f viewer=T site=f speed=f" apps/viewer/src/main.ts
-case_paths "rust=f engine=f wasm=f viewer=T site=T speed=f" e2e/support.ts
-case_paths "rust=T engine=f wasm=T viewer=T site=T speed=T" e2e/touch/knob.json
+case_paths "rust=T engine=T wasm=T viewer=T site=T home=f speed=f" docs/engine/toolchains.md
+case_paths "rust=T engine=f wasm=f viewer=f site=f home=f speed=f" docs/registry.md
+case_paths "rust=T engine=f wasm=f viewer=f site=f home=f speed=f" .agents/skills/write-part/SKILL.md
+case_paths "rust=f engine=f wasm=f viewer=f site=T home=f speed=f" apps/site/src/pages/home.tsx
+case_paths "rust=f engine=f wasm=f viewer=f site=T home=f speed=f" .github/workflows/site.yml
+case_paths "rust=f engine=f wasm=f viewer=f site=f home=T speed=f" apps/home/src/server.ts scripts/check-home.sh
+case_paths "rust=f engine=f wasm=f viewer=T site=T home=T speed=f" packages/brand/src/header.tsx
+case_paths "rust=T engine=f wasm=f viewer=T site=T home=T speed=T" skills/orbe/SKILL.md
+case_paths "rust=f engine=f wasm=f viewer=T site=f home=f speed=f" apps/viewer/src/main.ts
+case_paths "rust=f engine=f wasm=f viewer=T site=T home=T speed=f" e2e/support.ts
+case_paths "rust=T engine=f wasm=T viewer=T site=T home=T speed=T" e2e/touch/knob.json
 case_paths "$all_f" packages/cad/cad/__init__.py
-case_paths "rust=f engine=f wasm=T viewer=T site=T speed=T" scripts/model.sh
-case_paths "rust=T engine=T wasm=T viewer=T site=T speed=T" scripts/check.sh
-case_paths "rust=T engine=f wasm=T viewer=T site=T speed=T" blocks/nano-button-led/block.jsonc
-case_paths "rust=T engine=f wasm=T viewer=T site=T speed=T" apps/orbe/src/main.rs
-case_paths "rust=T engine=T wasm=T viewer=T site=T speed=T" parts/led-5mm/part.jsonc
-case_paths "rust=T engine=T wasm=T viewer=T site=T speed=T" packages/engine/src/lib.rs
-case_paths "rust=T engine=f wasm=T viewer=T site=T speed=f" packages/viewer/src/protocol.ts
-case_paths "rust=f engine=f wasm=T viewer=T site=T speed=f" pnpm-lock.yaml
-case_paths "rust=f engine=f wasm=f viewer=T site=T speed=f" apps/viewer/src/main.ts apps/site/src/pages/home.tsx
-case_paths "rust=T engine=f wasm=T viewer=T site=T speed=T" README.md apps/orbe/src/main.rs
+case_paths "rust=f engine=f wasm=T viewer=T site=T home=f speed=T" scripts/model.sh
+case_paths "rust=T engine=T wasm=T viewer=T site=T home=f speed=T" scripts/check.sh
+case_paths "rust=T engine=f wasm=T viewer=T site=T home=f speed=T" blocks/nano-button-led/block.jsonc
+case_paths "rust=T engine=f wasm=T viewer=T site=T home=f speed=T" apps/orbe/src/main.rs
+case_paths "rust=T engine=T wasm=T viewer=T site=T home=f speed=T" parts/led-5mm/part.jsonc
+case_paths "rust=T engine=T wasm=T viewer=T site=T home=f speed=T" packages/engine/src/lib.rs
+case_paths "rust=T engine=f wasm=T viewer=T site=T home=f speed=f" packages/viewer/src/protocol.ts
+case_paths "rust=f engine=f wasm=T viewer=T site=T home=T speed=f" pnpm-lock.yaml
+case_paths "rust=f engine=f wasm=f viewer=T site=T home=f speed=f" apps/viewer/src/main.ts apps/site/src/pages/home.tsx
+case_paths "rust=T engine=f wasm=T viewer=T site=T home=f speed=T" README.md apps/orbe/src/main.rs
 # The engine circuit checks read the ROM, and a pytest there runs compare-runs.sh.
-case_paths "$all_t" packages/scene/rom/esp32s3_rev0_rom.elf
-case_paths "rust=T engine=f wasm=T viewer=T site=T speed=T" packages/scene/src/lib.rs
-case_paths "rust=f engine=T wasm=T viewer=T site=T speed=T" scripts/compare-runs.sh
+case_paths "rust=T engine=T wasm=T viewer=T site=T home=f speed=T" packages/scene/rom/esp32s3_rev0_rom.elf
+case_paths "rust=T engine=f wasm=T viewer=T site=T home=f speed=T" packages/scene/src/lib.rs
+case_paths "rust=f engine=T wasm=T viewer=T site=T home=f speed=T" scripts/compare-runs.sh
 # A Rust test lists every SKILL.md in the repo, and cargo-machete every Cargo.toml. The engine
 # list starts from the Rust one, so a stray SKILL.md runs the engine checks too.
-case_paths "rust=T engine=T wasm=f viewer=f site=f speed=f" docs/SKILL.md
-case_paths "rust=T engine=T wasm=f viewer=f site=T speed=f" apps/site/SKILL.md
-case_paths "rust=T engine=T wasm=f viewer=f site=f speed=f" packages/cad/deep/er/SKILL.md
-case_paths "rust=T engine=T wasm=f viewer=f site=f speed=f" packages/cad/Cargo.toml
+case_paths "rust=T engine=T wasm=f viewer=f site=f home=f speed=f" docs/SKILL.md
+case_paths "rust=T engine=T wasm=f viewer=f site=T home=f speed=f" apps/site/SKILL.md
+case_paths "rust=T engine=T wasm=f viewer=f site=f home=f speed=f" packages/cad/deep/er/SKILL.md
+case_paths "rust=T engine=T wasm=f viewer=f site=f home=f speed=f" packages/cad/Cargo.toml
 
 # A diff with no path needs nothing. A clean worktree runs everything.
 got=$("$scratch/scripts/ci-scope.sh" "$base" "$base" | short)
@@ -164,14 +167,14 @@ got=$(with_git "no such command" "$scratch/scripts/ci-scope.sh" "$base" "$pr" | 
 
 # Merges from main, each with the lines its diff gives.
 real=(
-  "3e95a0d87053 $all_t"
-  "d16637533604 rust=T engine=f wasm=T viewer=T site=T speed=T"
-  "2454b5f97381 rust=f engine=f wasm=T viewer=T site=T speed=T"
-  "e813450ff873 rust=f engine=f wasm=f viewer=f site=T speed=f"
-  "989718d2f10d rust=T engine=f wasm=f viewer=T site=T speed=T"
-  "9013dd524aad rust=f engine=f wasm=f viewer=T site=T speed=f"
+  "3e95a0d87053 rust=T engine=T wasm=T viewer=T site=T home=f speed=T"
+  "d16637533604 rust=T engine=f wasm=T viewer=T site=T home=f speed=T"
+  "2454b5f97381 rust=f engine=f wasm=T viewer=T site=T home=f speed=T"
+  "e813450ff873 rust=f engine=f wasm=f viewer=f site=T home=f speed=f"
+  "989718d2f10d rust=T engine=f wasm=f viewer=T site=T home=T speed=T"
+  "9013dd524aad rust=f engine=f wasm=f viewer=T site=T home=T speed=f"
   "982e7d88f041 $all_f"
-  "b81b5204c091 rust=T engine=f wasm=T viewer=T site=T speed=f"
+  "b81b5204c091 rust=T engine=f wasm=T viewer=T site=T home=T speed=f"
 )
 checked=0
 for line in "${real[@]}"; do
@@ -231,7 +234,8 @@ reads rust '*.rs' scripts/core-deps.sh
 reads engine packages/engine/tests/circuit packages/engine/tests/support packages/engine/scripts
 reads wasm '*/wasi-check.sh' packages/wasm scripts/{check-wasm,wasm,install-wasm-bindgen}.sh
 reads viewer apps/viewer packages/viewer e2e scripts/{check-viewer,check-viewer-e2e,check-block,check-headed,e2e-args}.sh
-reads site apps/site scripts/{check-site,site,registry,brand,site-install,site-assemble,site-port,site-deploy-pointer}.sh
+reads site apps/site scripts/{check-site,site,registry,site-install,site-assemble,site-port,site-deploy-pointer}.sh
+reads home apps/home packages/brand scripts/check-home.sh
 reads speed scripts/block-timing.sh
 [[ $failed -eq 0 ]] || exit 1
 echo "ci-scope.test: ok"

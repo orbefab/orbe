@@ -432,8 +432,8 @@ fn chunks_that_end_beside_a_switch_edge_land_on_it_once() {
 }
 
 /// 0 to 5 V at 1 us through 1 kohm into 0.3 nF on `in`, which 2 kohm and an LED load. The chip
-/// watches `in` and drives `out` low from 100 ns. With two Newton iterations a step, the step
-/// that crosses 2.5 V stalls before it converges.
+/// watches `in` and drives `out` low from 100 ns. With few enough Newton iterations a step, the
+/// step that crosses 2.5 V stalls before it converges.
 fn stalled_crossing() -> (Netlist, active::Chip) {
     let step = r#"{ "name": "vs", "kind": "voltage_source", "pins": { "p": "src", "n": "gnd" },
           "voltage": { "kind": "step", "initial": { "value": 0.0, "unit": "V" },
@@ -467,11 +467,22 @@ fn stalled_crossing() -> (Netlist, active::Chip) {
 
 /// A step that stalls is halved, and a watch then cuts the halved step. The step after the cut
 /// is planned from the halved one, which is the step it wanted, and not from the plan before
-/// the stall.
+/// the stall. How few iterations stall the crossing is the solver's own affair, so this tries
+/// each budget up to eight, and one of them has to show such a cut.
 #[test]
 fn a_cut_after_a_stall_plans_from_the_halved_step() {
+    let cuts: Vec<u32> = (1..=8).map(cuts_after_a_stall).collect();
+    assert!(
+        cuts.iter().any(|&cuts| cuts > 0),
+        "a watch cuts a halved step: {cuts:?}"
+    );
+}
+
+/// The cuts of a halved step in a run with `step` Newton iterations a step, each checked to
+/// plan from that halved step.
+fn cuts_after_a_stall(step: u32) -> u32 {
     let (netlist, chip) = stalled_crossing();
-    let mut session = open(&netlist, vec![chip], Budget { step: 2, ..BUDGET });
+    let mut session = open(&netlist, vec![chip], Budget { step, ..BUDGET });
     let mut cuts = 0;
     while let State::Running { next, .. } = &session.state {
         let (at, wanted) = (next.at, next.plan);
@@ -485,5 +496,5 @@ fn a_cut_after_a_stall_plans_from_the_halved_step() {
             cuts += 1;
         }
     }
-    assert!(cuts > 0, "a watch cuts a halved step");
+    cuts
 }

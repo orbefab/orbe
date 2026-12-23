@@ -1,39 +1,60 @@
+import { INSTALL } from "@orbe/brand/message";
+import type { Page } from "@playwright/test";
 import { expect, registryIds, test } from "../../../e2e/support";
 
 // The install-off build has no `orbe add` line, so the phone-width and Copy checks that depend
 // on it run here, against the build `check-site.sh` makes with ORBE_SITE_INSTALL=1.
 test.skip(process.env.ORBE_SITE_INSTALL_E2E !== "1", "runs against a build with install lines");
 
-test("the start page shows each command and the Block's scene", async ({ browser, host }) => {
+/** The commands a page shows, each as its Copy button copies it. */
+const commands = (page: Page) => page.locator("main pre[data-copy-text]").allTextContents();
+
+test("Docs shows the install line, and how to update and remove orbe", async ({ browser, host }) => {
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.goto(`${host.base}/orbe/`);
-  const installs = page.locator('[data-testid="install"]');
-  await expect(installs).toHaveCount(8);
-  const texts = (await installs.locator("[data-copy-text]").allInnerTexts()).map((text) => text.trim());
-  expect(texts).toEqual([
-    "curl -fsSL https://orbefab.com/orbe/install.sh | sh",
-    "orbe skills get core",
-    "orbe add nano-button-led",
-    "orbe check scene.jsonc",
-    "orbe test",
-    "orbe open --headed",
-    "orbe play",
-    "orbe close",
+  await expect(page.getByTestId("install")).toHaveCount(1);
+  expect(await commands(page)).toEqual([
+    INSTALL,
+    "rm -f ~/.local/bin/orbe ~/.local/bin/THIRD_PARTY_LICENSES\nrm -rf ~/.cache/orbe ~/.config/orbe",
+    "rm -f ~/.local/bin/orbe ~/.local/bin/THIRD_PARTY_LICENSES\nrm -rf ~/Library/Caches/orbe ~/Library/Application\\ Support/orbe",
+    'export PATH="$HOME/.local/bin:$PATH"',
   ]);
-  await expect(page.getByTestId("scene-file")).toContainText("breadboard-400");
   await expect(page.getByTestId("cli-coming")).toHaveCount(0);
-  const body = await page.locator("main").innerText();
-  expect(body).toContain("For Linux x86_64, Linux arm64 and macOS arm64.");
-  expect(body).toContain("Run this once so your agent knows how to use orbe.");
-  expect(body).toContain("A Block is a small circuit that works: a scene file, its firmware and its tests. In an empty folder, orbe add copies one in.");
-  expect(body).toContain("The scene file describes the circuit:");
-  expect(body).toContain("Runs the firmware and the Block's tests.");
-  expect(body).toContain("Opens the circuit in 3D, runs time, then closes the session.");
-  expect(body).not.toContain("Boards:");
-  expect(body).not.toContain("Boards today:");
-  expect(body).not.toContain("parts.lock");
-  expect(body).not.toContain("releases page");
+  await expect(page.locator("#install")).toContainText("For Linux, or a Mac with Apple silicon.");
+  await expect(page.locator("#update")).toContainText("To update, run the install line again.");
+  await context.close();
+});
+
+test("a Block's page copies a message that starts from the Block and holds the visitor's own idea", async ({ browser, host }) => {
+  const context = await browser.newContext();
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const page = await context.newPage();
+  await page.goto(`${host.base}/orbe/blocks/nano-button-led/`);
+  const card = page.locator("form", { hasText: "Make it yours" });
+  const copy = card.getByRole("button", { name: "Copy for my agent" });
+  const message = (idea: string) =>
+    `I want to build ${idea}.\nStart from the orbe Block nano-button-led.\nUse orbe to design and test it before I buy parts.\nIf orbe is not installed, run: ${INSTALL}\nThen run \`orbe skills get core\` and follow it.`;
+  const copied = () => page.evaluate(() => navigator.clipboard.readText());
+  await expect(card).toContainText("Start from the orbe Block nano-button-led.");
+  await copy.click();
+  await expect.poll(copied).toBe(message("a doorbell with a buzzer"));
+  await card.getByRole("button", { name: "As it is" }).click();
+  await copy.click();
+  await expect.poll(copied).toMatch(/^I want to build .+\.\nStart from the orbe Block nano-button-led\./);
+  expect(await copied()).not.toContain("doorbell");
+  await card.getByLabel("I want to build").fill("a bell for my shop");
+  await copy.click();
+  await expect.poll(copied).toBe(message("a bell for my shop"));
+  await context.close();
+});
+
+test("with no script, a Block's page still shows the message to copy", async ({ browser, host }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const page = await context.newPage();
+  await page.goto(`${host.base}/orbe/blocks/nano-button-led/`);
+  await expect(page.getByText("Start from the orbe Block nano-button-led.")).toBeVisible();
+  await expect(page.getByText(`If orbe is not installed, run: ${INSTALL}`)).toBeVisible();
   await context.close();
 });
 
@@ -49,6 +70,7 @@ test("every part and Block page fits a phone width with its install line", async
   ];
   for (const path of pages) {
     await page.goto(`${host.base}${path}`);
+    if (path.startsWith("/orbe/blocks/")) await page.locator("summary", { hasText: "Add it yourself" }).click();
     const install = page.locator('[data-testid="install"]');
     await expect(install, path).toBeVisible();
     const copy = install.locator('[data-testid="copy"]');
@@ -79,7 +101,7 @@ test("Copy says Copied and writes the command", async ({ browser, host }) => {
   await context.close();
 });
 
-async function refused(page: import("@playwright/test").Page, host: string, script: string) {
+async function refused(page: Page, host: string, script: string) {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.addInitScript(script);
@@ -140,14 +162,14 @@ test("a same-page hash stays on the page when clicked twice", async ({ browser, 
   await context.close();
 });
 
-test("a Block page keeps the install line and the short code note", async ({ browser, host }) => {
+test("a Block's page has its orbe add line in a fold", async ({ browser, host }) => {
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.goto(`${host.base}/orbe/blocks/nano-button-led/`);
-  await expect(page.locator('[data-testid="install"]')).toContainText("orbe add nano-button-led");
-  await expect(page.getByText("New to orbe?")).toHaveCount(0);
-  await page.locator('[data-testid="view-code"]').click();
-  await expect(page.locator('[data-testid="view-code-panel"]')).toContainText("orbe add writes these files.");
-  await expect(page.locator('[data-testid="view-code-panel"]')).not.toContainText("REUSE.toml");
+  const fold = page.locator("details", { hasText: "Add it yourself" });
+  await expect(page.getByTestId("install")).toBeHidden();
+  await fold.locator("summary").click();
+  await expect(page.getByTestId("install")).toContainText("orbe add nano-button-led");
+  await expect(fold.getByRole("link", { name: "Install it" })).toHaveAttribute("href", "/orbe/#install");
   await context.close();
 });

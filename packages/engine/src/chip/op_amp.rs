@@ -79,9 +79,12 @@ pub struct OpAmp {
     pub short_circuit_current: Value,
     /// Ampere, at least 0. One channel's supply current at a 5 V supply.
     pub supply_current: Value,
-    /// Volt, at least 0. Above 0, an input past `V(vcc) - input_headroom` is `rating.voltage`.
-    /// Zero rates no ceiling. The differential stage does not read it.
+    /// Volt, at least 0. The top of the input range is `V(vcc) - input_headroom`, and
+    /// `inputs_in_range` says which inputs past it are `rating.voltage`. Zero gives the range no
+    /// top. The differential stage does not read it.
     pub input_headroom: Value,
+    /// Which inputs must sit in the input range for the output to be the comparison.
+    pub inputs_in_range: InputsInRange,
     /// Volt, greater than 0. `V(vcc) - V(gnd)` above this warns `rating.voltage`. `None` when
     /// the part rates none.
     pub max_supply: Option<Value>,
@@ -91,6 +94,21 @@ pub struct OpAmp {
     /// Volt, at least 0. An input more than this below `gnd` warns `rating.voltage`. `None`
     /// when the part rates none.
     pub input_below_gnd: Option<Value>,
+    /// Volt, greater than 0. An input more than this above `gnd` warns `rating.voltage`,
+    /// whatever `vcc` is. `None` when the part rates none.
+    pub max_input: Option<Value>,
+}
+
+/// Which inputs an op-amp's sheet asks to stay in the input range for its output to be the
+/// comparison.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InputsInRange {
+    /// Both, so each input past the top warns.
+    #[default]
+    Both,
+    /// One is enough, so the pair warns once both are past the top.
+    One,
 }
 
 impl OpAmp {
@@ -121,6 +139,8 @@ pub(crate) struct WireOpAmp {
     short_circuit_current: WireValue,
     supply_current: WireValue,
     input_headroom: WireValue,
+    #[serde(default)]
+    inputs_in_range: InputsInRange,
     /// Absent on an op-amp written before it had voltage ratings.
     #[serde(default)]
     ratings: Option<WireOpAmpRatings>,
@@ -136,6 +156,8 @@ struct WireOpAmpRatings {
     supply_min: Option<WireValue>,
     #[serde(default)]
     input_below_gnd: Option<WireValue>,
+    #[serde(default)]
+    input_voltage: Option<WireValue>,
 }
 
 pub(crate) fn resolve_op_amp(ctx: ParseCtx<'_>, wire: WireOpAmp) -> Option<OpAmp> {
@@ -169,9 +191,14 @@ pub(crate) fn resolve_op_amp(ctx: ParseCtx<'_>, wire: WireOpAmp) -> Option<OpAmp
     let swing_low = non_negative("swing_low", "V", wire.swing_low);
     let supply_current = non_negative("supply_current", "A", wire.supply_current);
     let input_headroom = non_negative("input_headroom", "V", wire.input_headroom);
-    let (supply_voltage, supply_min, input_below_gnd) =
-        wire.ratings.map_or((None, None, None), |r| {
-            (r.supply_voltage, r.supply_min, r.input_below_gnd)
+    let (supply_voltage, supply_min, input_below_gnd, input_voltage) =
+        wire.ratings.map_or((None, None, None, None), |r| {
+            (
+                r.supply_voltage,
+                r.supply_min,
+                r.input_below_gnd,
+                r.input_voltage,
+            )
         });
     let input_below_gnd = match input_below_gnd {
         None => Some(None),
@@ -179,6 +206,7 @@ pub(crate) fn resolve_op_amp(ctx: ParseCtx<'_>, wire: WireOpAmp) -> Option<OpAmp
     };
     let max_supply = resolve_limit(part_ref, "ratings.supply_voltage", "V", supply_voltage, out);
     let min_supply = resolve_limit(part_ref, "ratings.supply_min", "V", supply_min, out);
+    let max_input = resolve_limit(part_ref, "ratings.input_voltage", "V", input_voltage, out);
     Some(OpAmp {
         pins: pins?,
         gain_bandwidth: gain_bandwidth?,
@@ -191,9 +219,11 @@ pub(crate) fn resolve_op_amp(ctx: ParseCtx<'_>, wire: WireOpAmp) -> Option<OpAmp
         short_circuit_current: short_circuit_current?,
         supply_current: supply_current?,
         input_headroom: input_headroom?,
+        inputs_in_range: wire.inputs_in_range,
         max_supply: max_supply?,
         min_supply: min_supply?,
         input_below_gnd: input_below_gnd?,
+        max_input: max_input?,
     })
 }
 

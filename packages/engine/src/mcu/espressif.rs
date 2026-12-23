@@ -10,7 +10,7 @@ use crate::blob::{Blob, Blobs, Role, Sha256};
 use crate::diagnostic::{BlobRule, Diagnostic};
 use crate::name::Ref;
 use crate::netlist::json::{WireRating, WireValue, resolve_limit, resolve_rating, resolve_value};
-use crate::netlist::{NetId, Rating, Value};
+use crate::netlist::{self, Model, NetId, Netlist, PartId, Rating, Value};
 use crate::ratings::{Ceiling, PinRatings, PinWindow, SupplyMin};
 
 /// The pin pairs the chip joins at DC, for `net.floating`, by pin index: each GPIO to `VCC`
@@ -39,6 +39,49 @@ pub(crate) fn gpios<'a>(names: &'a [&'static str]) -> impl Iterator<Item = u8> +
             .and_then(|number| number.parse().ok())
             .expect("a GPIO pin name")
     })
+}
+
+/// The net of `CHIP_PU`, the last of a part's pins when the part wires it.
+pub(crate) fn chip_pu(pins: &[NetId], names: &[&str]) -> Option<NetId> {
+    (names.last() == Some(&"CHIP_PU")).then(|| *pins.last().expect("as many nets as names"))
+}
+
+/// Farad. The capacitor Espressif puts on `CHIP_PU`, with 10 kohm to the 3.3 V supply (ESP32-S3
+/// Hardware Design Guidelines and ESP32 Hardware Design Guidelines, Schematic Checklist, "Chip
+/// Power-up and Reset Timing"). Its own ESP32-S3-DevKitC-1 has both.
+const RESET_DELAY_F: f64 = 1e-6;
+
+/// Whether nothing but the chip's own supply can charge `CHIP_PU`, through resistors, into at
+/// most [`RESET_DELAY_F`]. A supply that falls faster than that capacitor empties leaves
+/// the pin over `VCC` for a few milliseconds, at each switch-off of Espressif's own circuit, so
+/// the pin's ceiling over `VCC` is not judged there. Any other part on the net, such as a source,
+/// another chip or a larger capacitor, keeps the ceiling, and so do another pin of this chip and
+/// any resistor to another net.
+pub(crate) fn delayed_reset(netlist: &Netlist, id: PartId) -> bool {
+    let (pins, names) = match &netlist.part(id).model {
+        Model::Chip(netlist::Chip::Esp32(mcu)) => (&mcu.pins, &mcu.names),
+        Model::Chip(netlist::Chip::Esp32s3(mcu)) => (&mcu.pins, &mcu.names),
+        _ => return false,
+    };
+    let Some(reset) = chip_pu(pins, names) else {
+        return false;
+    };
+    let alone = pins.iter().filter(|&&net| net == reset).count() == 1;
+    let (vcc, gnd) = (pins[0], pins[1]);
+    let across = |pins: [NetId; 2], rail| pins == [reset, rail] || pins == [rail, reset];
+    let mut farads = 0.0;
+    let own = (netlist.parts())
+        .filter(|&(other, part)| other != id && part.model.pins().contains(&reset))
+        .all(|(_, part)| match &part.model {
+            Model::Resistor(part) => across(part.pins, vcc) || across(part.pins, gnd),
+            Model::Switch(part) => across(part.pins, gnd),
+            Model::Capacitor(part) => {
+                farads += part.capacitance.si.get();
+                across(part.pins, gnd) && part.initial.is_none()
+            }
+            _ => false,
+        });
+    alone && own && farads <= RESET_DELAY_F
 }
 
 /// A part's ratings on `VCC` and each wired GPIO, from its nets and their pins' names.

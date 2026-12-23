@@ -1,0 +1,13 @@
+// The Worker orbefab-docs serves orbefab.com, apart from the paths apps/site/wrangler.jsonc routes
+// to orbe's own site. The domain is bound to this Worker in Cloudflare, so this file has no routes.
+// Nothing in this repo deploys it.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "orbefab-docs",
+  "main": "src/server.ts",
+  "compatibility_date": "2025-09-02",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  // `wrangler preview` needs this block. A preview has nothing of its own.
+  "previews": {},
+}

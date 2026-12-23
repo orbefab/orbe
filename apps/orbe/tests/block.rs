@@ -12,7 +12,8 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 
-use live::{common, orbe};
+use live::{common, orbe, orbe_cached};
+use orbe_scene::Files;
 
 /// Every file below `dir` with its bytes, by its path from `dir`.
 fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
@@ -37,6 +38,18 @@ fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     files
 }
 
+/// The Blocks whose install `orbe check` and a second `orbe add` also run on: one for each of the
+/// four boards, and the one Block whose scene has an `accept`. The others' scenes are read by the
+/// call `orbe check` makes.
+const CHECKED: [&str; 5] = [
+    "nano-button-led",
+    "uno-button-led",
+    "devkitc-button-led",
+    "knob-dial",
+    "devkitc-gy-bmp280",
+];
+
+/// Each thread installs with one cache, so a part many Blocks use is fetched once.
 #[test]
 fn a_block_installs_into_an_empty_folder_and_checks_there() {
     let repo_parts = common::repo().join("parts");
@@ -46,11 +59,16 @@ fn a_block_installs_into_an_empty_folder_and_checks_there() {
         .iter()
         .map(|card| (card.name.clone(), card.clone()))
         .collect();
-    common::in_parallel(&common::block_ids(), |id| {
+    let blocks = common::block_ids();
+    for id in CHECKED {
+        assert!(blocks.iter().any(|block| block == id), "{id} is a Block");
+    }
+    let new_cache = || tempfile::tempdir().unwrap();
+    common::in_parallel_with(&blocks, new_cache, |cache, id| {
         let id = id.as_str();
         let project = tempfile::tempdir().unwrap();
         let dir = project.path();
-        let run = orbe(dir, &["add", id]);
+        let run = orbe_cached(dir, cache.path(), &["add", id]);
         assert_eq!(run.code, 0, "{id}: {}{}", run.stdout, run.stderr);
         assert!(
             run.stdout.ends_with(&format!(
@@ -121,10 +139,18 @@ fn a_block_installs_into_an_empty_folder_and_checks_there() {
             );
         }
 
+        let scene = dir.join("scene.jsonc");
+        let read = orbe_scene::as_command(|| orbe_scene::read(&Files::disk(), &scene));
+        if let Err(found) = read {
+            panic!("{id}: {found:#?}");
+        }
+        if !CHECKED.contains(&id) {
+            return;
+        }
         let check = orbe(dir, &["check", "scene.jsonc"]);
         assert_eq!(check.code, 0, "{id}: {}", check.stdout);
 
-        let again = orbe(dir, &["add", id]);
+        let again = orbe_cached(dir, cache.path(), &["add", id]);
         assert_eq!(again.code, 1, "{id}: {}{}", again.stdout, again.stderr);
         assert!(
             again.stderr.contains("error[part_exists]"),

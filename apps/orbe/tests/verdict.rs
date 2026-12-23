@@ -268,6 +268,33 @@ fn warnings_with_the_same_text_from_two_parts_count_twice() {
     );
 }
 
+/// An LMV358 input that goes under its floor and then over its input range breaks two limits on
+/// one pin, so it is two problems.
+#[test]
+fn an_input_under_its_floor_and_over_its_range_is_two_problems() {
+    let parts = r#""low": { "type": "barrel-jack-dc21", "voltage": 0.4 },
+    "high": { "type": "barrel-jack-dc21", "voltage": 4.6 },
+    "u1": { "type": "lmv358-msop8" }, "sw": { "type": "tactile-switch-6mm" },
+    "rl": { "type": "resistor-axial", "resistance": "10k" },
+    "rh": { "type": "resistor-axial", "resistance": "100" }"#;
+    let wires = r#", ["nano.5V", "u1.VCC"], ["nano.GND", "u1.GND"], ["nano.3V3", "u1.IN1_N"],
+    ["low.center", "nano.GND"], ["low.sleeve", "rl.a"], ["rl.b", "u1.IN1_P"],
+    ["high.sleeve", "nano.GND"], ["high.center", "rh.a"], ["rh.b", "sw.a"], ["sw.b", "u1.IN1_P"],
+    ["u1.IN2_P", "nano.GND"], ["u1.IN2_N", "u1.OUT2"]"#;
+    let test = "open\nstep 10ms\npress @sw\nstep 10ms\nexpect @nano.5V high\n";
+    let dir = nano_project("", "nano.VIN", parts, wires, test);
+    let run = orbe(dir.path(), &["test"]);
+    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+    let found = problems(&run.stdout);
+    assert_eq!(found.len(), 2, "{}", run.stdout);
+    assert!(found[0].contains("outside its -0.2 V floor"), "{found:?}");
+    assert!(found[1].contains("input range"), "{found:?}");
+    let listed = |text: &str| run.stdout.matches(text).count();
+    // Once under the failed test and once in the verdict.
+    assert_eq!(listed("-0.2 V floor"), 2, "{}", run.stdout);
+    assert_eq!(listed("input range"), 2, "{}", run.stdout);
+}
+
 /// `orbe test --json` lists each problem as the diagnostic object a reply carries.
 #[test]
 fn test_json_lists_each_problem_as_a_flat_diagnostic() {

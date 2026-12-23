@@ -30,6 +30,7 @@ use crate::watch::{Guaranteed, Signal, Watch};
 pub use atmega328p::{Atmega328p, Atmega328pRatings, Bootloader, Firmware, Fuses, Start};
 pub use esp32::{Esp32, Esp32Firmware};
 pub use esp32s3::{Esp32s3, Esp32s3Firmware};
+pub(crate) use espressif::delayed_reset;
 pub(crate) use report::{fault, note, symbolize};
 
 /// A chip, and the net of each of its outputs, the records it sent that it still holds and the
@@ -578,6 +579,10 @@ impl Mcu {
 
     pub(crate) fn drove(&self, output: usize) -> bool {
         each!(self, host => host.mcu.drove(output))
+    }
+
+    pub(crate) fn drove_since_reset(&self, output: usize) -> bool {
+        each!(self, host => host.mcu.drove_since_reset(output))
     }
 
     #[inline]

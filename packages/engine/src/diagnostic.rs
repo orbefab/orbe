@@ -64,13 +64,17 @@ impl Group {
             .map(|(_, group)| *group)
     }
 
-    /// The group of a warning of `code` that broke `rule`. A rule of `net.undriven` sets its own.
+    /// The group of a warning of `code` that broke `rule`. A rule of `net.undriven` sets its own,
+    /// and so does a contrast knob.
     pub fn of_rule(code: &str, rule: Option<&str>) -> Option<Group> {
         match (code, rule) {
             ("net.undriven", Some(rule)) => UndrivenRule::ALL
                 .into_iter()
                 .find(|each| each.name() == rule)
                 .map(UndrivenRule::group),
+            ("chip.protocol", Some(rule)) if rule == ProtocolRule::ContrastKnob.name() => {
+                Some(Group::Margin)
+            }
             _ => Group::of(code),
         }
     }
@@ -579,8 +583,11 @@ pub enum ProtocolRule {
     /// its data less than tH after a write's fall.
     Hold,
     /// An HD44780 display was on with `VDD - V0` under the LCD voltage floor, so its glass
-    /// shows no characters.
+    /// shows no characters, and no turn of a knob brings them.
     Contrast,
+    /// The same with `V0` on a potentiometer that brings the characters back when it is turned.
+    /// It says why the glass is blank, and the build is sound.
+    ContrastKnob,
     /// An HD44780 command or data write arrived inside its internal reset's busy time (10 ms
     /// after VCC reaches 4.5 V, or the 40 ms wait below it), and was dropped.
     InitBusy,
@@ -598,7 +605,7 @@ pub enum ProtocolRule {
 }
 
 impl ProtocolRule {
-    pub(crate) const ALL: [ProtocolRule; 20] = [
+    pub(crate) const ALL: [ProtocolRule; 21] = [
         ProtocolRule::Command,
         ProtocolRule::SdaWhileSclHigh,
         ProtocolRule::Bit,
@@ -614,6 +621,7 @@ impl ProtocolRule {
         ProtocolRule::Setup,
         ProtocolRule::Hold,
         ProtocolRule::Contrast,
+        ProtocolRule::ContrastKnob,
         ProtocolRule::InitBusy,
         ProtocolRule::Converting,
         ProtocolRule::TriggerWidth,
@@ -644,6 +652,7 @@ impl ProtocolRule {
             ProtocolRule::Setup => "setup",
             ProtocolRule::Hold => "hold",
             ProtocolRule::Contrast => "contrast",
+            ProtocolRule::ContrastKnob => "contrast_knob",
             ProtocolRule::InitBusy => "init_busy",
             ProtocolRule::Converting => "converting",
             ProtocolRule::TriggerWidth => "trigger_width",
@@ -1295,12 +1304,15 @@ pub enum Diagnostic {
     /// below drop-out. When the coil is powered later, it holds its current across each move and
     /// the contact buzzes. So is a supply-gated chip whose outputs or post-reset device draw, once
     /// powered, pull its own supply below its release supply while releasing lets it rise past its
-    /// minimum, at t = 0 or at a later edge with no capacitance on that supply. At t = 0
-    /// `observations.json` is `{}`.
+    /// minimum, at t = 0 or at a later edge with no capacitance on that supply. When the last two
+    /// solves changed nothing but that chip's supply gate, the message names the chip and its
+    /// supply net, and says the supply is too weak for it. At t = 0 `observations.json` is `{}`.
     ChipUnsettled {
         at: Time,
         chips: Vec<Ref>,
         rounds: u32,
+        /// The supply net of the one chip in `chips`, when only its supply gate kept switching.
+        weak_supply: Option<Ref>,
     },
     /// `part`'s supply gate closed sixteen cycles in a row, each shorter than 10 us.
     /// `period_ps` is the last of those cycles. `net` is that supply. It ends the run.
@@ -1349,7 +1361,7 @@ pub enum Diagnostic {
     /// | `interval` | A `dht22` start came within 2 s of power-on or of the last start it answered. The sensor does not answer it, and its time is the end of the start's low. |
     /// | `spi` | A sketch sent a `bmp280` or `bme280` its I2C address while `CSB` was low. That is SPI mode, so it did not answer. The time is that address. |
     /// | `config_in_normal` | A `bmp280` or `bme280` ignored a write to `config` (0xF5) that would change it while `ctrl_meas` was in normal mode (BST-BMP280-DS001 §4.3.5, BST-BME280-DS001 §5.4.6). The message cites the BMP280 sheet on both. Write sleep mode to `ctrl_meas` (0xF4) before `config`. A write that leaves `config` unchanged, or a write in sleep or forced mode, stays silent. The time is the first such write. |
-    /// | `supply_sag` | An `sg90` tried to move and the supply under that moving draw was under 3.0 V. The shaft holds. The message says the supply sags under the servo's moving draw. The draw is the 5 mA hold once the rail has recovered, so a read does not sit on the collapsed current for a solver step. A supply that stays under 3.0 V with the moving draw already dropped draws none and does not raise this rule. A real SG90 browns out and jitters there, because its controller resets. The model holds the shaft instead of buzzing. |
+    /// | `supply_sag` | An `sg90` tried to move and the supply under that moving draw was under 3.0 V. The shaft holds. The message says the supply sags under the servo's moving draw. The draw is the 5 mA hold once the rail has recovered, so a read does not sit on the collapsed current for a solver step. A supply that stays under 3.0 V with the moving draw already dropped does not raise this rule. A real SG90 browns out and jitters there, because its controller resets. The model holds the shaft instead of buzzing. |
     /// | `timing` | An `st7789`, an `ili9341` or a `gc9a01` took a command inside a wait its sheet sets. On an `st7789` that is within 5 ms of a reset ending, of `SWRESET`, `SLPIN` or `SLPOUT`, an `SLPOUT` within 120 ms of a reset ending or of `SWRESET` in sleep, or an `SLPIN` or `SWRESET` within 120 ms of `SLPOUT`. An `ili9341` uses the same 5 ms and 120 ms, and the 120 ms after `SWRESET` applies when that reset was sent while awake. A `gc9a01` has the 5 ms and 120 ms on `SLPIN` and `SLPOUT` only, not after power-on or `RST` rising, and `01h` is not a reset. The command still runs. |
     /// | `bus` | An `st7789`, an `ili9341` or a `gc9a01` took a transaction it cannot read on 4-wire SPI: a phase or data on more than one lane, or phases that are not whole bytes, as 9-bit SPI's are. It drops the transaction. |
     /// | `bus_width` | An `hd44780_i2c` received an 8-bit command or a function set selecting the 8-bit bus (`DL = 1`), which the PCF8574 backpack cannot drive. |
@@ -1359,6 +1371,7 @@ pub enum Diagnostic {
     /// | `setup` | An `hd44780` `RS` or `RW` moved less than `tAS` before `E` rose, 40 ns or 60 ns, or a write's data less than `tDSW` before `E` fell, 80 ns or 195 ns. The cycle still runs. |
     /// | `hold` | An `hd44780` `RS` or `RW` moved less than `tAH` after `E` fell or while `E` was high, 10 ns or 20 ns, or a write's data less than `tH` after `E` fell, 10 ns. The cycle still runs. |
     /// | `contrast` | An `hd44780` had its display on with `VDD - V0` under its `lcd_voltage`, so its glass shows no characters. Its time is the first such moment. |
+    /// | `contrast_knob` | The same, with a potentiometer between `V0` and `VSS`, nothing else that holds `V0`, and `VDD - VSS` high enough at that moment, so turning it toward `VSS` brings the characters back. It is in the group `margin`, since a knob turned to its end is not a build problem. On a lower supply no turn helps, and the rule is `contrast`, once the supply has held within 0.1% for 10 ms. So a supply that climbs or falls past such a level is not judged by it. |
     /// | `converting` | A `ds18b20` took Read Scratchpad during a temperature conversion and answered the last finished reading. The conversion runs on. |
     /// | `init_busy` | An `hd44780_i2c` or `hd44780` received a command or data write inside its HD44780U internal reset's busy time, 10 ms after `VCC` reaches 4.5 V (ADE-207-272 p. 23), or the whole 40 ms wait after `VCC` reaches 2.7 V below it (Figs. 23–24). The controller drops the write, and the message says so. Its time is the first such `E` falling edge. |
     /// | `init_wait` | An `hd44780_i2c` or `hd44780` received a command or data write after its internal reset's busy time and before its power-on reset wait elapsed, 15 ms after `VCC` reaches 4.5 V (Figs. 23–24). The controller runs the write, and the message says it ran early. Its time is the first such `E` falling edge. |
@@ -1403,7 +1416,7 @@ pub enum Diagnostic {
     ///
     /// | `work` | What the part did |
     /// | --- | --- |
-    /// | `move` | An `sg90` ran on at least 3.0 V and below 4.5 V. The shaft keeps moving. Below 4.8 V the speed is the 4.8 V figure times the supply over 4.8 V. 4.5 V is the low end of the range the Nano's 5 V pin can read, so a pin in that range does not warn. Below 3.0 V the shaft does not follow and the draw is none, and a supply that returns above 3.0 V follows the next pulse. The part reports the first sample in the slow range. A supply pulled under 3.0 V by the moving draw is [`chip.protocol`](#chipprotocol) rule `supply_sag` instead. |
+    /// | `move` | An `sg90` ran on at least 3.0 V and below 4.5 V. The shaft keeps moving. Below 4.8 V the speed is the 4.8 V figure times the supply over 4.8 V. 4.5 V is the low end of the range the Nano's 5 V pin can read, so a pin in that range does not warn. Below 3.0 V the shaft does not follow, and a supply that returns above 3.0 V follows the next pulse. The part reports the first sample in the slow range. A supply pulled under 3.0 V by the moving draw is [`chip.protocol`](#chipprotocol) rule `supply_sag` instead. |
     /// | `bus_cycle` | An `hd44780` started a bus cycle, an `E` rise, with `V(VDD) - V(VSS)` under its `operating_voltage`, the module's minimum operating supply, and at or above the controller's 2.7 V. The cycle still runs as the controller runs at that supply. Its time is the first such rise. |
     ChipSupplyLow {
         part: Ref,
@@ -1492,8 +1505,10 @@ pub enum Diagnostic {
     /// - `clocked_input`: a 74HC595's `SER` or a MAX7219's `DIN` as its clock shifts in a bit that
     ///   the latch pin then latches, one of the last 8 bits for a 74HC595 and of the last 12 for a
     ///   MAX7219, which does not read the top 4 of its 16. It counts bits from the time a sketch
-    ///   first drives the clock, whatever any other chip does. `t_ps` is when the first such bit
-    ///   shifted in. It is a build problem.
+    ///   first drives the clock after its chip's last reset, whatever any other chip does. So the
+    ///   bits a bootloader's blinks shift in count neither at power-on nor after a reset, and the
+    ///   bits a sketch shifted before a reset still do. `t_ps` is when the first such bit shifted
+    ///   in. It is a build problem.
     /// - `analog_read`: an analog pin a firmware measures after nothing drove it for 1 ms. A sketch
     ///   may do so on purpose, to seed `random`. It is a margin warning.
     ///
@@ -2775,17 +2790,22 @@ pub enum Diagnostic {
     /// #nano__mcu.pin.PC0 reaches 9 V over the chip's ground, outside its -0.5 V to 5.5 V rating
     /// ```
     ///
-    /// An `op_amp` uses the same code on `in_p` and `in_n` when `input_headroom` is positive. The
-    /// ceiling is `V(vcc) - input_headroom` and there is no floor. The voltage is over the part's
-    /// `gnd` pin, which the message calls the chip's ground. The differential stage does not
-    /// change, so the output is still the comparison. An input exactly on the ceiling is inside.
-    /// Zero rates no ceiling.
+    /// An `op_amp` checks `in_p` and `in_n` over its `gnd` pin, which the message calls the chip's
+    /// ground. `ratings.input_below_gnd` and `ratings.input_voltage` are the floor and the ceiling
+    /// of each input. A positive `input_headroom` also gives the inputs a range, whose top is
+    /// `V(vcc) - input_headroom`. Above it the part's sheet does not define the output, and nothing
+    /// is damaged. With `inputs_in_range` at `both`, the default, each input over the top warns.
+    /// At `one`, an input over the top is sound while the other is inside, so only the two at once
+    /// warn, with the voltage of the lower one. A warning of the range has `"input_range": true` in
+    /// its `data`, and one pin can warn of its floor too, each with its own time. The differential
+    /// stage does not change, so the output is still the comparison. An input exactly on the top is
+    /// inside. Zero rates no ceiling.
     ///
     /// An LM358 comparator on a 5 V supply, `input_headroom` 1.5 V, with `in_p` at 4 V and `in_n`
     /// at 3.9 V, reads:
     ///
     /// ```text
-    /// #u1.pin.in_p reaches 4 V over the chip's ground, outside its 3.5 V ceiling
+    /// #u1.pin.in_p and #u1.pin.in_n both reach 3.9 V over the chip's ground, above their 3.5 V input range, where the output is undefined
     /// ```
     ///
     /// A resistor with `ratings.voltage` as `{ "min", "max" }` uses the same code on `#<part>.v`.
@@ -2876,7 +2896,8 @@ pub enum Diagnostic {
     /// from off to in range or from in range to off is a normal power cycle and stays silent; a sag
     /// that leaves and returns above the minimum, a visit that enters from off and falls back to
     /// off without reaching the minimum, or a rail in the band when the run starts or ends warns
-    /// `rating.supply_low` while the part keeps running as its model already behaves.
+    /// `rating.supply_low` while the part keeps running as its model already behaves. A part that
+    /// starts only from a supply level starts at every supply that stays silent here over 0.1 V.
     RatingSupplyLow(SupplyExcursion),
     /// A supply pin sat below its ground, as it does when the two are swapped.
     ///
@@ -3268,9 +3289,23 @@ pub struct VoltageExcursion {
     pub first: Time,
     /// Total time outside the window. `None` for an operating point, which has no duration.
     pub over_ps: Option<u64>,
-    /// The peak is the drive across the part, and `low`/`high` are its operating window.
-    /// A chip pin's window leaves this false.
-    pub operating: bool,
+    /// What the sheet calls the limit the peak is past.
+    pub limit: VoltageLimit,
+}
+
+/// What a sheet calls a voltage limit, which decides how the warning names it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum VoltageLimit {
+    /// An absolute maximum, past which the part may be damaged.
+    Rated,
+    /// The part's operating window. The peak is the drive across the part, or a supply.
+    Operating,
+    /// The top of an op-amp's input range, where the sheet does not define the output.
+    InputRange {
+        /// The other input, when the output holds while one input is in range. Both are then
+        /// past the top, and the peak is the lower one's voltage.
+        with: Option<Ref>,
+    },
 }
 
 /// One chip supply pin between unpowered and its datasheet minimum, merged over the whole run.
@@ -3754,6 +3789,10 @@ impl Diagnostic {
             }
             Diagnostic::RatingVoltage(excursion) => std::iter::once(&excursion.pin)
                 .chain(&excursion.over)
+                .chain(match &excursion.limit {
+                    VoltageLimit::InputRange { with } => with.as_ref(),
+                    VoltageLimit::Rated | VoltageLimit::Operating => None,
+                })
                 .cloned()
                 .collect(),
             Diagnostic::RatingSupplyLow(excursion) => vec![excursion.pin.clone()],
@@ -3816,6 +3855,13 @@ impl Diagnostic {
             }
             _ => false,
         }
+    }
+
+    /// Whether this is an op-amp input past its input range. The same pin's floor and maximum
+    /// warn under the same code.
+    pub fn input_range(&self) -> bool {
+        matches!(self, Diagnostic::RatingVoltage(excursion)
+            if matches!(excursion.limit, VoltageLimit::InputRange { .. }))
     }
 
     /// `(time, code, refs)`. `Results` sorts by this and then by JSON bytes.
@@ -4269,6 +4315,19 @@ impl Diagnostic {
                     time(at.as_ps())
                 )
             }
+            Diagnostic::ChipUnsettled {
+                at,
+                chips,
+                weak_supply: Some(net),
+                ..
+            } => {
+                let part = namer(&chips[0]);
+                let net = namer(net);
+                format!(
+                    "{part} supply {net} is too weak for it at {}: once on, the part pulls it under the voltage it runs from; make the supply stiffer",
+                    time(at.as_ps())
+                )
+            }
             Diagnostic::ChipUnsettled { at, rounds, .. } => format!(
                 "the chips kept changing state for {rounds} solves at {}",
                 time(at.as_ps())
@@ -4485,6 +4544,18 @@ impl Diagnostic {
                 format!(
                     "{part} has its display on with VDD - V0 under the HD44780U LCD voltage floor, so its glass shows no characters; wire V0 to a contrast pot's wiper turned toward VSS, breaking rule {} at {}, the first time",
                     rule_text(&ProtocolRule::Contrast),
+                    time(at.as_ps())
+                )
+            }
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule: ProtocolRule::ContrastKnob,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} has its display on with VDD - V0 under the HD44780U LCD voltage floor, so its glass shows no characters where the contrast knob on V0 is set, breaking rule {} at {}, the first time",
+                    rule_text(&ProtocolRule::ContrastKnob),
                     time(at.as_ps())
                 )
             }
@@ -5507,13 +5578,17 @@ impl Diagnostic {
                 data
             }
             Diagnostic::RatingVoltage(excursion) => {
-                serde_json::json!({
+                let mut data = serde_json::json!({
                     "high": excursion.high,
                     "low": excursion.low,
                     "over_ps": excursion.over_ps,
                     "peak": excursion.peak,
                     "peak_ps": excursion.peak_at,
-                })
+                });
+                if self.input_range() {
+                    data["input_range"] = serde_json::json!(true);
+                }
+                data
             }
             Diagnostic::RatingSupplyLow(excursion) => {
                 let mut data = serde_json::json!({
@@ -5814,11 +5889,25 @@ fn outside_window(
         high,
         peak,
         over_ps,
-        operating,
+        limit,
         ..
     } = excursion;
     let pin = namer(pin);
-    if *operating {
+    if let (VoltageLimit::InputRange { with }, Some(high)) = (limit, high) {
+        let peak = significant_text(*peak);
+        let high = significant_text(*high);
+        let held = for_time(time, *over_ps);
+        return match with {
+            Some(other) => format!(
+                "{pin} and {} both reach {peak} V over the chip's ground{held}, above their {high} V input range, where the output is undefined",
+                namer(other)
+            ),
+            None => format!(
+                "{pin} reaches {peak} V over the chip's ground{held}, above its {high} V input range, where the output is undefined"
+            ),
+        };
+    }
+    if *limit == VoltageLimit::Operating {
         return match (low, high) {
             (Some(low), Some(high)) => format!(
                 "{pin} peaks at {} V, outside its {} V to {} V operating voltage{}",
@@ -6138,7 +6227,7 @@ mod tests {
             peak_at: Time::from_ps(1_000_000),
             first: Time::from_ps(1_000_000),
             over_ps: Some(4_562_490_689),
-            operating: false,
+            limit: VoltageLimit::Rated,
         }));
         let value = serde_json::to_value(&diag).unwrap();
         assert_eq!(
@@ -6158,7 +6247,7 @@ mod tests {
             peak_at: Time::ZERO,
             first: Time::ZERO,
             over_ps: None,
-            operating: false,
+            limit: VoltageLimit::Rated,
         }));
         assert_eq!(
             zero_floor.message(),

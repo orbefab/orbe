@@ -8,4 +8,21 @@ step 1000ms
 expect @lcd.text line 1 "2"
 # The Nano starts the sketch about 66 ms after power-on, the start its fuses set, so the
 # LiquidCrystal constructor's first writes land after the LCD's 15 ms power-on wait.
+# The reset button lets go of the bus while the LCD's pull-ups raise it, which is no bus cycle.
+# The bootloader runs first, so the glass keeps its text until the sketch starts again.
+press @nano.sw_reset
+step 50ms
+release @nano.sw_reset
+step --until @lcd.text line 1 "0" --timeout 3s
+expect @lcd.text line 0 "hello, world!"
 expect no diagnostics
+# Turned to its other end the trimmer blanks the glass, and turned back the text is there. The
+# line names the knob, so it is no problem of the build.
+set @trim.position 0.9
+step 50ms
+expect @lcd.backlight lit
+expect @lcd.text line 0 ""
+expect warning chip.protocol contrast_knob @lcd.display
+set @trim.position 0.1
+step 50ms
+expect @lcd.text line 0 "hello, world!"

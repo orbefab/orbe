@@ -157,13 +157,27 @@ pub fn scene_parts(block: Block) -> Result<String, JsError> {
         Ok(parts) => {
             serde_json::to_string(&parts).map_err(|error| JsError::new(&error.to_string()))
         }
-        Err(found) => Err(JsError::new(
-            &found
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("\n"),
-        )),
+        Err(found) => Err(JsError::new(&orbe_scene::Diagnostic::list(&found))),
+    }
+}
+
+/// The JSON text `{"parts": [...], "jumpers": [...]}` of what a person buys to build the Block's
+/// `scene.jsonc`, as `orbe sheet --only parts --json` gives it. The `Block` holds every file of
+/// the parts it uses. It takes the `Block`, which is freed. Throws an `Error` that lists the
+/// findings as `orbe check` prints them.
+#[wasm_bindgen(js_name = sheetParts)]
+pub fn sheet_parts(block: Block) -> Result<String, JsError> {
+    buy_list(block).map_err(|text| JsError::new(&text))
+}
+
+/// `sheetParts`, with the refusal as text.
+pub fn buy_list(block: Block) -> Result<String, String> {
+    let files = Files::memory(block.own).with_catalog(block.parts);
+    match orbe_scene::sheet(&files, Path::new("scene.jsonc")) {
+        Ok(sheet) => {
+            Ok(serde_json::json!({ "parts": sheet.parts, "jumpers": sheet.jumpers }).to_string())
+        }
+        Err(found) => Err(orbe_scene::Diagnostic::list(&found)),
     }
 }
 
@@ -180,24 +194,6 @@ pub fn tick_ms() -> f64 {
 #[wasm_bindgen(js_name = partText)]
 pub fn part_text(record: &str) -> Result<String, JsError> {
     part_lines(record).map_err(|text| JsError::new(&text))
-}
-
-/// The JSON text of the site's wire card: each wire kind a scene names, in the order its hint
-/// lists them, as `{"kind", "allowance", "basis"}`, where `allowance` says in words what a wire
-/// of that kind adds to the edge check's load.
-#[wasm_bindgen(js_name = wireCard)]
-pub fn wire_card() -> String {
-    let kinds: Vec<serde_json::Value> = orbe_scene::WIRE_ALLOWANCES
-        .iter()
-        .map(|allowance| {
-            serde_json::json!({
-                "kind": allowance.kind,
-                "allowance": allowance.text(),
-                "basis": allowance.basis,
-            })
-        })
-        .collect();
-    serde_json::Value::Array(kinds).to_string()
 }
 
 /// `partText`, with the refusal as text.

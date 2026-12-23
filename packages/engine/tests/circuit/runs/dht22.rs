@@ -166,19 +166,27 @@ fn run_json(netlist: &serde_json::Value) -> (String, Vec<Diagnostic>) {
     (text, diagnostics)
 }
 
-/// Below the 3.3 V minimum supply the DHT22 does not answer and the Nano firmware times out.
-/// At 0 V nothing warns; at 0.552 V and 3.1 V `rating.supply_low` warns and no protocol rule
-/// fires.
+/// Below the 3.0 V a typical DHT22 starts at it does not answer and the Nano firmware times out.
+/// From there to the sheet's 3.3 V minimum it answers. At 0 V nothing warns; from 0.2 V to 3.1 V
+/// `rating.supply_low` warns and no protocol rule fires.
 #[test]
-fn underpowered_dht22_times_out_and_does_not_answer() {
-    for (volts, expect_supply_low) in [(0.0, false), (0.552, true), (3.1, true)] {
+fn a_dht22_under_its_minimum_warns_and_answers_only_from_its_start_level() {
+    const READ: &str = "n=1 t=23.4 h=61.7\r\n";
+    const TIMEOUT: &str = "n=1 error=timeout\r\n";
+    for (volts, expected, expect_supply_low) in [
+        (0.0, TIMEOUT, false),
+        (0.2, TIMEOUT, true),
+        (0.552, TIMEOUT, true),
+        (2.9, TIMEOUT, true),
+        (3.1, READ, true),
+    ] {
         let netlist = with_dht_supply(
             load_netlist(),
             2_200 * MS,
             serde_json::json!({ "value": volts, "unit": "V" }),
         );
         let (text, diagnostics) = run_json(&netlist);
-        assert_eq!(text, "n=1 error=timeout\r\n", "at {volts} V");
+        assert_eq!(text, expected, "at {volts} V");
         if expect_supply_low {
             assert_eq!(diagnostics.len(), 1, "at {volts} V: {diagnostics:?}");
             assert_eq!(diagnostics[0].code(), "rating.supply_low", "at {volts} V");
@@ -197,7 +205,7 @@ fn underpowered_dht22_times_out_and_does_not_answer() {
     }
 }
 
-/// A supply sag below 2.97 V resets the DHT22 so it stops answering and warns `rating.supply_low`.
+/// A supply sag below 2.7 V resets the DHT22 so it stops answering and warns `rating.supply_low`.
 /// Once supply returns to 5 V, the sensor enters a fresh 2 s warm-up (refusing reads during it
 /// with `chip.protocol` rule `interval`) and answers again afterward with the fresh measurement.
 #[test]
@@ -634,12 +642,12 @@ fn run_weak(netlist: &serde_json::Value, at: &[u64]) -> (String, Vec<Diagnostic>
 /// - 10 kohm: `2.906 V x 119.96 uS = 348.6 uA`, `f(0.6346) = 0.6970`, `348.5 uA`.
 /// - 3.3 kohm: over 3.3 V, so the full 500 uA: `5 V - 0.5 mA / 322.99 uS = 3.452 V`. A reply
 ///   pulls `DATA` low, so the pull-up loads the rail instead of feeding it:
-///   `(5 V / 3.3k - 0.5 mA) / (1 / 3.3k + 1 / 45k) = 3.12 V`, under 3.3 V but over the 2.97 V
+///   `(5 V / 3.3k - 0.5 mA) / (1 / 3.3k + 1 / 45k) = 3.12 V`, under 3.3 V but over the 2.7 V
 ///   release, so the sensor answers and warns. Dormant at 3.5 s: `5 V - 15 uA / 322.99 uS =
 ///   4.954 V`.
 /// - 2 kohm: `5 V - 0.5 mA / 519.96 uS = 4.038 V`, 3.83 V in a reply, and 4.971 V dormant.
 ///
-/// Below the 3.3 V gate every read times out and the rail warns `rating.supply_low`; at 10 kohm a
+/// Below the 3.0 V start every read times out and the rail warns `rating.supply_low`; at 10 kohm a
 /// 100 nF capacitor on the rail changes nothing, since nothing switches.
 #[test]
 fn a_weak_or_missing_supply_settles_and_times_out() {

@@ -9,6 +9,11 @@ use orbe_model::Time;
 use crate::mna::{Node, Solution};
 use crate::netlist::NetId;
 use crate::newton::{Converged, Failure};
+use crate::ratings::least_quiet_supply;
+
+/// Volt. Margin inside a part's supply levels so a rail exactly at one reads as at it, and 1-ULP
+/// solver rounding does not move it across.
+pub(crate) const SUPPLY_BOUND_INSIDE_V: f64 = 1e-6;
 
 /// `Σ coefficient * V(node) - offset`. Linear in the solution.
 #[derive(Clone, Debug, PartialEq)]
@@ -98,6 +103,42 @@ impl Watch {
             fall: signal,
             gate: None,
             guaranteed: None,
+        }
+    }
+
+    /// A part's supply: high once `V(vcc) - V(gnd)` rises to where a part of least supply `min`
+    /// starts, which is [`least_quiet_supply`], and low once it falls below `release`. The band
+    /// between keeps a part on while its own draw pulls the supply down. Each level sits
+    /// [`SUPPLY_BOUND_INSIDE_V`] under its figure.
+    pub(crate) fn supply(vcc: NetId, gnd: NetId, min: f64, release: f64) -> Watch {
+        let start = least_quiet_supply(min);
+        let release = release.min(start);
+        let margin = SUPPLY_BOUND_INSIDE_V.min(0.25 * release);
+        let at = |volts: f64| Signal {
+            terms: vec![(Node::from(vcc), 1.0), (Node::from(gnd), -1.0)],
+            offset: volts - margin,
+        };
+        Watch {
+            rise: at(start),
+            fall: at(release),
+            gate: None,
+            guaranteed: None,
+        }
+    }
+
+    /// High while something holds `net` at a level, and low while nothing but leakage does.
+    pub(crate) fn driven(net: NetId) -> Watch {
+        let fixed = |value: f64| Signal {
+            terms: Vec::new(),
+            offset: -value,
+        };
+        Watch {
+            guaranteed: Some(Box::new(Guaranteed {
+                rise: fixed(-1.0),
+                fall: fixed(-1.0),
+                net,
+            })),
+            ..Watch::comparator(fixed(1.0))
         }
     }
 
@@ -452,6 +493,19 @@ mod tests {
             watches.levels(&at(2.0, 5.0), Some(&high), Undriven::NONE),
             low
         );
+    }
+
+    /// The watch reads what holds the net, whatever its voltage and the level before.
+    #[test]
+    fn a_driven_watch_reads_whether_anything_holds_its_net() {
+        let watch = Watch::driven(NetId::GROUND);
+        for volts in [0.0, 5.0] {
+            let x = x(volts);
+            for prior in [None, Some(false), Some(true)] {
+                assert!(watch.level(&x, prior, false));
+                assert!(!watch.level(&x, prior, true));
+            }
+        }
     }
 
     /// A typical part switching at 2.5 V inside a guaranteed 0.8 V to 3.5 V band. Undriven,

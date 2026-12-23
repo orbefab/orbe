@@ -9,7 +9,9 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
-use orbe_scene::{Board, Facts, Files, Leg, PartRow, Program, Shop, Sits, Use, Way, WireSide};
+use orbe_scene::{
+    Board, Facts, Files, Leg, PartRow, Program, Shop, Sits, Text, Use, Way, WireSide,
+};
 use serde_json::json;
 
 pub(crate) fn facts(scene: &Path, json: bool) -> ExitCode {
@@ -42,7 +44,7 @@ pub(crate) fn facts(scene: &Path, json: bool) -> ExitCode {
         }
         crate::print_json(&json!({ "ok": true, "data": data }));
     } else {
-        print!("{}", text(scene, &facts, &verdict, &sketches));
+        crate::out::text(&text(scene, &facts, &verdict, &sketches));
     }
     ExitCode::SUCCESS
 }
@@ -90,12 +92,15 @@ impl Sketch {
     }
 }
 
-fn text(scene: &Path, facts: &Facts, verdict: &[String], sketches: &[Option<Sketch>]) -> String {
-    let mut out = String::new();
-    let _ = writeln!(out, "{}", scene.display());
+fn text(scene: &Path, facts: &Facts, verdict: &[String], sketches: &[Option<Sketch>]) -> Text {
+    let mut said = Text::default();
+    let _ = writeln!(said, "{}", scene.display());
     for line in verdict {
-        let _ = writeln!(out, "  {line}");
+        said.push_str("  ");
+        said.push(&crate::verdict::marked(line));
+        said.push_str("\n");
     }
+    let mut out = String::new();
     for board in &facts.boards {
         board_text(&mut out, board);
     }
@@ -119,9 +124,7 @@ fn text(scene: &Path, facts: &Facts, verdict: &[String], sketches: &[Option<Sket
     let look: Vec<(&PartRow, &orbe_scene::Look)> = (facts.parts.iter())
         .flat_map(|row| row.look.iter().map(move |look| (row, look)))
         .collect();
-    if look.is_empty() {
-        out.push_str("\nLook at the real part before you wire it: no part here has such a note.\n");
-    } else {
+    if !look.is_empty() {
         out.push_str("\nLook at the real part before you wire it\n");
         for (row, look) in look {
             let refs: Vec<&str> = row.uses.iter().map(|u| u.r#ref.as_str()).collect();
@@ -138,7 +141,8 @@ fn text(scene: &Path, facts: &Facts, verdict: &[String], sketches: &[Option<Sket
             facts.wired_to_nothing.join(", ")
         );
     }
-    out
+    said.push_str(&out);
+    said
 }
 
 fn board_text(out: &mut String, board: &Board) {
@@ -238,6 +242,10 @@ fn row_text(out: &mut String, row: &PartRow) {
             "its two pins differ, and orbe does not say what marks each on the real part"
         }
         Way::One => "one way round only",
+        Way::Reverses if row.legs_look_alike => {
+            "swapping its two wires only turns it the other way, and orbe does not say what marks each on the real part"
+        }
+        Way::Reverses => "swapping its two wires only turns it the other way",
         Way::HalfTurn => "half a turn makes no difference, a quarter turn does",
         Way::Unknown => "orbe does not say what marks its front, so go by the pin names",
     };

@@ -7,42 +7,47 @@
 use std::io::Write;
 use std::sync::Mutex;
 
+use orbe_scene::{Found, Rank, Text};
 use serde_json::Value;
 
 /// The most characters a command prints as text. Longer text goes to a file, and the command
-/// prints its start and the file's path.
+/// prints its start, each warning and error in the rest, and the file's path.
 pub(crate) const MOST: usize = 8_000;
 
 /// How much of a long text prints before the path.
 const HEAD: usize = 2_000;
 
+/// The most characters of a warning or error that has no room to print whole.
+const BRIEF: usize = 200;
+
 /// A command's text, held until it ends, with the command's name for the file.
-static HELD: Mutex<Option<(String, String)>> = Mutex::new(None);
+static HELD: Mutex<Option<(String, Text)>> = Mutex::new(None);
 
 /// Holds the text `command` prints from now on, so [`flush`] can send a long one to a file.
 /// A skill is not held, since an agent loads it whole on purpose, and JSON is not, since a
 /// program reads it whole.
 pub(crate) fn hold(command: &str) {
     if let Ok(mut held) = HELD.lock() {
-        *held = Some((command.to_string(), String::new()));
+        *held = Some((command.to_string(), Text::default()));
     }
 }
 
 /// Prints what [`hold`] kept. Text over [`MOST`] characters goes to a new file in the system's
-/// temporary folder, and its first lines print with the path. When that folder takes no file,
-/// the first lines print with why, so the output stays under [`MOST`] all the same.
+/// temporary folder, and what [`cut`] keeps of it prints with the path. When that folder takes
+/// no file, it prints with why, so the output stays under [`MOST`] all the same.
 pub(crate) fn flush() {
     let Some((command, text)) = HELD.lock().ok().and_then(|mut held| held.take()) else {
         return;
     };
-    if text.chars().count() <= MOST {
-        std::print!("{text}");
+    let whole = text.as_str();
+    let characters = whole.chars().count();
+    if characters <= MOST {
+        std::print!("{whole}");
         return;
     }
     let dir = std::env::temp_dir();
-    let lines = text.lines().count();
-    let characters = text.chars().count();
-    let rest = match spill(&dir, &command, &text) {
+    let lines = whole.lines().count();
+    let rest = match spill(&dir, &command, whole) {
         Ok(path) => format!(
             "All {lines} lines, {characters} characters, are in {}",
             path.display()
@@ -52,25 +57,102 @@ pub(crate) fn flush() {
             dir.display()
         ),
     };
-    std::print!("{}", head(&text, &rest));
+    std::print!("{}", cut(&text, &rest));
 }
 
-/// The lines of `text` that fit in [`HEAD`] characters, then how many more there are and
-/// `rest`, which says where they are.
-fn head(text: &str, rest: &str) -> String {
-    let lines: Vec<&str> = text.lines().collect();
-    let mut shown = String::new();
-    let mut count = 0;
-    for line in &lines {
-        if shown.chars().count() + line.chars().count() + 1 > HEAD {
+/// The lines of `text` that fit in [`HEAD`] characters, how many more there are, the warnings
+/// and errors in those, and `rest`, which says where they are.
+fn cut(text: &Text, rest: &str) -> String {
+    let whole = text.as_str();
+    let mut end = 0;
+    let mut characters = 0;
+    for line in whole.split_inclusive('\n') {
+        characters += line.chars().count();
+        if characters > HEAD {
             break;
         }
-        shown.push_str(line);
-        shown.push('\n');
-        count += 1;
+        end += line.len();
     }
-    let more = lines.len() - count;
-    format!("{shown}... and {more} more lines. {rest}\n")
+    let line_start = |at: usize| whole[..at].rfind('\n').map_or(0, |newline| newline + 1);
+    // The start ends before a finding it holds only some of.
+    let split = |found: &&Found| found.at.start < end && end < found.at.end;
+    if let Some(found) = text.found().iter().find(split) {
+        end = line_start(found.at.start);
+    }
+    let start = &whole[..end];
+    let more = whole[end..].lines().count();
+    // Each finding past the start, whole and in few words, with what its line says before it.
+    let mut last = 0;
+    let mut hidden: Vec<(&Found, String, String)> = Vec::new();
+    for found in text.found().iter().filter(|found| found.at.start >= end) {
+        let line = line_start(found.at.start);
+        let from = if last > line { found.at.start } else { line };
+        last = found.at.end;
+        let full = format!("{}\n", &whole[from..last]);
+        let lead = &whole[from..found.at.start];
+        hidden.push((found, full, brief(&format!("{lead}{}", found.brief))));
+    }
+    if hidden.is_empty() {
+        return format!("{start}... and {more} more lines. {rest}\n");
+    }
+    hidden.sort_by_key(|(found, ..)| found.rank);
+    let size = |text: &str| text.chars().count();
+    let holds = counted(hidden.iter().map(|(found, ..)| *found));
+    let head = format!("{start}... and {more} more lines, with {holds} in them:\n");
+    // The last 100 are for the line that counts what does not fit.
+    let mut room = MOST.saturating_sub(size(&head) + size(rest) + 100);
+    let mut shown: Vec<&str> = Vec::new();
+    for (_, _, brief) in &hidden {
+        let Some(left) = room.checked_sub(size(brief)) else {
+            break;
+        };
+        room = left;
+        shown.push(brief);
+    }
+    for (line, (_, full, _)) in shown.iter_mut().zip(&hidden) {
+        let more = size(full).saturating_sub(size(line));
+        if more <= room {
+            room -= more;
+            *line = full;
+        }
+    }
+    let unsaid = &hidden[shown.len()..];
+    let mut out = head + &shown.concat();
+    if !unsaid.is_empty() {
+        let unsaid = counted(unsaid.iter().map(|(found, ..)| *found));
+        out.push_str(&format!("... and {unsaid} that do not fit here\n"));
+    }
+    format!("{out}{rest}\n")
+}
+
+/// The first line of `text`, at most [`BRIEF`] characters of it.
+fn brief(text: &str) -> String {
+    let line = text.lines().next().unwrap_or_default();
+    match line.char_indices().nth(BRIEF) {
+        Some((end, _)) => format!("{}...\n", &line[..end]),
+        None => format!("{line}\n"),
+    }
+}
+
+/// `1 error and 6 warnings`, by how many each of `found` says.
+fn counted<'a>(found: impl Iterator<Item = &'a Found>) -> String {
+    let (mut errors, mut warnings) = (0, 0);
+    for found in found {
+        if found.rank == Rank::Error {
+            errors += found.count;
+        } else {
+            warnings += found.count;
+        }
+    }
+    match (errors, warnings) {
+        (0, _) => crate::counted(warnings, "warning"),
+        (_, 0) => crate::counted(errors, "error"),
+        _ => format!(
+            "{} and {}",
+            crate::counted(errors, "error"),
+            crate::counted(warnings, "warning")
+        ),
+    }
 }
 
 /// Writes `text` to `orbe-<command>-<pid>.txt` in `dir`. It writes that name with a leading
@@ -101,15 +183,27 @@ fn spill(dir: &std::path::Path, command: &str, text: &str) -> std::io::Result<st
 /// `text` on standard output, each [`orbe_registry::is_control`] character but a newline and a
 /// tab written as its escape, such as `\u{1b}`. While [`hold`] holds the output, it waits for
 /// [`flush`].
-pub(crate) fn stdout(text: &str) {
-    let shown = orbe_registry::shown(text);
+pub(crate) fn stdout(plain: &str) {
+    text(&plain.to_string().into());
+}
+
+/// [`stdout`] for text that knows its warnings and errors, which [`flush`] prints however long
+/// the rest is.
+pub(crate) fn text(text: &Text) {
+    let shown = text.map(orbe_registry::shown);
     if let Ok(mut held) = HELD.lock()
         && let Some((_, kept)) = held.as_mut()
     {
-        kept.push_str(&shown);
+        kept.push(&shown);
         return;
     }
-    std::print!("{shown}");
+    std::print!("{}", shown.as_str());
+}
+
+/// [`text`], and a newline after it.
+pub(crate) fn line(line: &Text) {
+    text(line);
+    stdout("\n");
 }
 
 /// [`stdout`], on standard error.
@@ -139,13 +233,92 @@ pub(crate) fn json(value: &Value) {
 
 #[cfg(test)]
 mod tests {
+    use orbe_scene::{Rank, Text};
+
+    use super::{BRIEF, HEAD, MOST, cut};
+
+    const REST: &str = "All of it is in /tmp/x.txt";
+
+    fn long(lines: usize) -> Text {
+        let lines = (0..lines).map(|n| format!("line {n}\n"));
+        lines.collect::<String>().into()
+    }
+
     #[test]
     fn a_long_text_prints_its_start_and_the_rest_count() {
-        let text: String = (0..500).map(|n| format!("line {n}\n")).collect();
-        let shown = super::head(&text, "All of it is in /tmp/x.txt");
+        let shown = cut(&long(500), REST);
         assert!(shown.starts_with("line 0\nline 1\n"));
-        assert!(shown.chars().count() < super::HEAD + 100);
-        assert!(shown.ends_with("more lines. All of it is in /tmp/x.txt\n"));
+        assert!(shown.chars().count() < HEAD + 100);
+        assert!(shown.ends_with(" more lines. All of it is in /tmp/x.txt\n"));
+    }
+
+    /// A finding at the end of the start prints once and whole, not cut at the start's end.
+    #[test]
+    fn a_finding_the_start_would_cut_prints_whole() {
+        let mut text = long(200);
+        let plain = text.as_str().len();
+        assert!(plain < HEAD);
+        let warning = format!("warning[a] one\n{}", "  fix\n".repeat(100));
+        text.push(&Text::finding(
+            Rank::Margin,
+            "warning[a] one",
+            warning.trim_end(),
+        ));
+        text.push_str(&"\nmore".repeat(2_000));
+        let shown = cut(&text, REST);
+        let want = format!(
+            "{}... and 2101 more lines, with 1 warning in them:\n{warning}{REST}\n",
+            &text.as_str()[..plain]
+        );
+        assert_eq!(shown, want);
+    }
+
+    /// Findings too long for the limit: the most severe come first, each has its code and part
+    /// or is in the count, and one on several copies of a part counts each.
+    #[test]
+    fn findings_past_the_limit_print_in_few_words_by_severity_and_the_rest_are_counted() {
+        let mut text = long(500);
+        let filler = "x".repeat(300);
+        for n in 0..300 {
+            let brief = format!("warning[a] r{n}.a");
+            let whole = format!("{brief} {filler}");
+            text.push_str("  by 1ms ");
+            text.push(&Text::finding(Rank::Margin, brief, whole).said(2));
+            text.push_str("\n");
+        }
+        text.push(&Text::finding(
+            Rank::Error,
+            "error[b]: it failed",
+            "error[b]: it failed\n  hint",
+        ));
+        let shown = cut(&text, REST);
+        assert!(shown.chars().count() <= MOST, "{shown}");
+        let lines: Vec<&str> = shown.lines().collect();
+        let head = lines
+            .iter()
+            .position(|line| line.ends_with(" more lines, with 1 error and 600 warnings in them:"))
+            .unwrap();
+        assert_eq!(lines[head + 1..][..2], ["error[b]: it failed", "  hint"]);
+        let named = lines
+            .iter()
+            .filter(|line| line.contains("warning[a] r"))
+            .count();
+        assert!(named > 100, "{shown}");
+        let left = format!("... and {} warnings that do not fit here", 600 - 2 * named);
+        assert_eq!(lines[lines.len() - 2..], [left.as_str(), REST]);
+        assert_eq!(
+            lines[head + 3 + named - 1],
+            format!("  by 1ms warning[a] r{}.a", named - 1)
+        );
+    }
+
+    #[test]
+    fn a_brief_that_is_long_itself_is_cut() {
+        let mut text = long(2_000);
+        let words = "w".repeat(MOST);
+        text.push(&Text::finding(Rank::Error, words.as_str(), words.as_str()));
+        let shown = cut(&text, REST);
+        assert!(shown.contains(&format!("\n{}...\n", "w".repeat(BRIEF))));
     }
 
     /// The file holds the whole text, a second spill replaces it whole, and no partial file

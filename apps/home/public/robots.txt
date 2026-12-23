@@ -1,0 +1,7 @@
+# https://www.robotstxt.org/robotstxt.html
+User-agent: *
+Content-Signal: search=yes, ai-input=yes, ai-train=yes
+Disallow:
+
+Sitemap: https://orbefab.com/sitemap.xml
+Sitemap: https://orbefab.com/orbe/sitemap.xml

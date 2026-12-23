@@ -79,6 +79,8 @@ struct Clocked {
     clock: Ref,
     /// Each microcontroller output that can drive the clock, as its active slot and its index.
     drivers: Vec<(usize, usize)>,
+    /// Whether a sketch had driven the clock since its chip's last reset, at the last step.
+    sent: bool,
     /// How many of the last bits it takes it acts on when it latches.
     acts_on: u64,
     seen: Shifted,
@@ -219,6 +221,7 @@ impl Undriven {
                         pin: pin(id, data),
                         clock: pin(id, clock),
                         drivers: clock_drivers(netlist, actives, model.pins()[clock]),
+                        sent: false,
                         acts_on,
                         seen: Shifted::default(),
                         undriven: VecDeque::new(),
@@ -356,22 +359,25 @@ impl Undriven {
     /// Takes the bits each register took at `at`, the time of the last step sampled, once
     /// `cores` have taken what landed there. Its data pin stood through them as that step was
     /// solved, since a chip that sends bits as records ends one at each drive change. A bit
-    /// counts once a sketch has driven the clock.
+    /// counts once a sketch has driven the clock since its chip's last reset, so what a
+    /// bootloader blinks on the clock after a reset counts no more than at power-on. A record the
+    /// reset cut lands with it, and its bits are the sketch's from before.
     pub(crate) fn clock(&mut self, at: Time, netlist: &Netlist, cores: &[Core]) {
         let mut n = 0;
         while n < self.clocked.len() {
             let clocked = &mut self.clocked[n];
+            let driven = |&(k, output): &(usize, usize)| match &cores[k] {
+                Core::Mcu(mcu) => mcu.drove_since_reset(output),
+                _ => false,
+            };
+            let sends = clocked.drivers.is_empty() || clocked.drivers.iter().any(driven);
+            let sent = std::mem::replace(&mut clocked.sent, sends) || sends;
             let now = cores[clocked.active].shifted().expect("a shift register");
             let was = std::mem::replace(&mut clocked.seen, now);
             if now == was {
                 n += 1;
                 continue;
             }
-            let driven = |&(k, output): &(usize, usize)| match &cores[k] {
-                Core::Mcu(mcu) => mcu.drove(output),
-                _ => false,
-            };
-            let sent = clocked.drivers.is_empty() || clocked.drivers.iter().any(driven);
             if let Some(stretch) = self.nets[clocked.net].now.filter(|_| sent) {
                 let oldest = was.bits.max(now.bits.saturating_sub(clocked.acts_on));
                 clocked

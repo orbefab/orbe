@@ -1,8 +1,10 @@
 // The floating cards: the shell every card shares, and what each card shows. A reading is a
 // frame's field or the reply to `get`, and "missing" where neither has one.
 
+import { ArrowLeftRight, ChevronDown, ChevronRight, Crosshair, X } from "lucide-react";
 import { type CSSProperties, Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type CardId, CARDS } from "./desk";
+import { Figures } from "./figures";
 import { type Traced, useGets, useLatest, useScenes } from "./hooks";
 import type { Ref, SceneMessage } from "./protocol";
 import { findPins, fmt, frameReadings, gotField, PART_FIELDS, PIN_ROWS, pinsToOffer, type Probe, PROBE_COLOURS, probeValue, rangeText } from "./readings";
@@ -12,13 +14,19 @@ import { applyPorts, EMPTY_VIEWS, serialShown, type SerialView, type SerialViews
 import type { SessionSource } from "./session";
 
 /** A count of what arrived while its card was out of sight. */
-export function Badge({ count }: { count: number }) {
+export function Badge({ count, warn = false }: { count: number; warn?: boolean }) {
   if (count <= 0) return null;
   return (
-    <span className="ml-1 rounded-full bg-orbe-accent px-1.5 text-[10px] leading-4 text-black" data-testid="badge">
+    <span className={`ml-1.5 rounded-full px-1.5 text-xs font-bold leading-normal text-black ${warn ? "bg-orbe-warn" : "bg-orbe-accent"}`} data-testid="badge">
       {count > 99 ? "99+" : count}
     </span>
   );
+}
+
+/** Whether what follows is folded. */
+export function Chevron({ open }: { open: boolean }) {
+  const Icon = open ? ChevronDown : ChevronRight;
+  return <Icon aria-hidden="true" className="size-4 shrink-0" />;
 }
 
 /** How far a title must move before a press becomes a drag, in CSS px. */
@@ -60,7 +68,7 @@ export function Card({
   const [offset, setOffset] = useState<{ x: number; y: number } | null>(null);
   const drag = useRef<{ id: number; x: number; y: number; moving: boolean } | null>(null);
   const name = CARDS[id].title;
-  const icon = "grid h-6 min-w-6 place-items-center rounded px-1 text-orbe-muted hover:bg-orbe-field hover:text-orbe-fg";
+  const icon = "grid h-7 w-7 shrink-0 place-items-center rounded-full text-orbe-muted hover:bg-orbe-field hover:text-orbe-fg";
   const end = () => {
     drag.current = null;
     setOffset(null);
@@ -68,14 +76,14 @@ export function Card({
   return (
     <section
       aria-label={`${name} card`}
-      className={`pointer-events-auto flex min-h-0 shrink flex-col overflow-hidden rounded-md border border-orbe-line bg-orbe-panel text-orbe-fg shadow-[0_6px_24px_rgba(0,0,0,0.3)] backdrop-blur-sm ${offset === null ? "" : "relative z-20 opacity-90"} ${className}`}
+      className={`pointer-events-auto group/card flex min-h-0 shrink flex-col overflow-hidden rounded-orbe-card bg-orbe-panel font-orbe text-orbe-fg shadow-orbe ${offset === null ? "" : "relative z-20 opacity-90"} ${className}`}
       data-card={id}
       data-state={folded ? "folded" : "open"}
       ref={nodeRef}
       style={{ ...style, transform: offset === null ? undefined : `translate(${offset.x}px, ${offset.y}px)` }}
     >
       <header
-        className={`flex shrink-0 select-none items-center gap-1 border-b border-orbe-line px-1.5 py-0.5 text-[11px] text-orbe-muted ${wide ? "cursor-grab active:cursor-grabbing" : ""}`}
+        className={`flex shrink-0 select-none items-center gap-0.5 py-1.5 pl-3.5 pr-2 text-sm text-orbe-fg ${wide ? "cursor-grab active:cursor-grabbing" : ""}`}
         onPointerCancel={end}
         onPointerDown={(event) => {
           // A narrow header does not capture the pointer, so a release outside it never ends the press.
@@ -109,22 +117,24 @@ export function Card({
         <button
           aria-expanded={!folded}
           aria-label={folded ? `Unfold ${name}` : `Fold ${name}`}
-          className="flex min-w-0 items-center gap-1 py-0.5 hover:text-orbe-fg"
+          className="flex min-w-0 items-center gap-1.5 py-0.5 font-semibold"
           onClick={onFold}
           type="button"
         >
-          <span aria-hidden="true">{folded ? "▸" : "▾"}</span>
-          <span className={`truncate ${id === "part" ? "text-orbe-accent" : ""}`}>{title}</span>
-          <Badge count={badge} />
+          <span className="truncate">{title}</span>
+          <Badge count={badge} warn={id === "warnings"} />
+          <span className="text-orbe-muted">
+            <Chevron open={!folded} />
+          </span>
         </button>
         <span className="flex-1" />
         {wide ? (
-          <button aria-label={`Move ${name} to the other side`} className={icon} onClick={onSwap} title="Move to the other side, or drag the title" type="button">
-            ⇆
+          <button aria-label={`Move ${name} to the other side`} className={`${icon} opacity-0 focus-visible:opacity-100 group-hover/card:opacity-100 pointer-coarse:opacity-100`} onClick={onSwap} title="Move to the other side, or drag the title" type="button">
+            <ArrowLeftRight aria-hidden="true" className="size-4" />
           </button>
         ) : null}
         <button aria-label={`Close ${name}`} className={icon} onClick={onClose} type="button">
-          ×
+          <X aria-hidden="true" className="size-4" />
         </button>
       </header>
       {folded ? null : (
@@ -177,20 +187,20 @@ function TracedValue({
 }) {
   return (
     <div className="flex min-w-0 flex-1 items-center gap-2">
-      <div className="min-w-6 flex-1">
+      <div className="min-w-4 flex-1">
         <Trace colour={colour} height={big ? 22 : 12} values={trace} />
       </div>
-      <div className={`flex shrink-0 flex-col items-end ${big ? "w-[8.5rem]" : "w-[4.75rem]"}`}>
-        <span className={`tabular-nums leading-tight ${big ? "text-[15px]" : "text-[12px]"} ${pending ? "text-orbe-muted" : value === null ? "text-orbe-warn" : "text-orbe-fg"}`} data-testid={testid}>
-          {pending ? "…" : value === null ? "missing" : fmt(value, unit)}
+      <div className={`flex shrink-0 flex-col items-end ${big ? "w-[8.5rem]" : "w-20"}`}>
+        <span className={`leading-tight ${big ? "text-base" : "text-sm"} ${pending ? "text-orbe-muted" : value === null ? "text-orbe-warn" : "text-orbe-fg"}`} data-testid={testid}>
+          <Figures>{pending ? "…" : value === null ? "missing" : fmt(value, unit)}</Figures>
         </span>
-        {big && trace.length > 1 ? <span className="max-w-full truncate text-[10px] leading-3 text-orbe-muted">{rangeText(trace, unit)}</span> : null}
+        {big && trace.length > 1 ? <span className="max-w-full truncate text-xs leading-tight text-orbe-muted">{rangeText(trace, unit)}</span> : null}
       </div>
     </div>
   );
 }
 
-const FIELD_COLOURS: Readonly<Record<string, string>> = { v: "#d99a1e", i: "#22c3e6", p: "#c77dff" };
+const FIELD_COLOURS: Readonly<Record<string, string>> = { v: "var(--color-orbe-warn)", i: "var(--color-orbe-probe)", p: "#c77dff" };
 
 /** How a part's voltage and current are signed, for their labels' tips. */
 const SIGN_NOTE = "From the part's higher pin to its lower one, so a part that takes power reads a positive current. `orbe get` prints the engine's sign, from the first pin to the second.";
@@ -201,7 +211,7 @@ function PinFilter({ total, filter, setFilter, more, shown, label }: { total: nu
     <div className="flex flex-col gap-0.5">
       <input
         aria-label={label}
-        className="h-7 w-full rounded border border-orbe-field-line bg-orbe-field px-1.5 font-orbe-mono text-[12px] text-orbe-fg placeholder:text-orbe-muted focus:border-orbe-accent focus:outline-none"
+        className="h-9 w-full rounded-orbe border-0 bg-orbe-field px-3 text-sm text-orbe-fg placeholder:text-orbe-muted"
         data-testid="pin-filter"
         enterKeyHint="search"
         onChange={(event) => setFilter(event.target.value)}
@@ -210,8 +220,8 @@ function PinFilter({ total, filter, setFilter, more, shown, label }: { total: nu
         type="search"
         value={filter}
       />
-      {shown === 0 ? <span className="text-[11px] text-orbe-muted">No pin matches.</span> : null}
-      {more > 0 ? <span className="text-[11px] text-orbe-muted" data-testid="pins-more">{`${more} more: type to narrow`}</span> : null}
+      {shown === 0 ? <span className="text-xs text-orbe-muted">No pin matches.</span> : null}
+      {more > 0 ? <span className="text-xs text-orbe-muted" data-testid="pins-more">{`${more} more: type to narrow`}</span> : null}
     </div>
   );
 }
@@ -226,12 +236,12 @@ export interface PinList {
 }
 
 /** The selected part: its voltage across, current and power from `get`, each with a trace, then
- * what frames carry, then each pin's voltage with a trace and a ⌖ that pins a probe there. A part
+ * what frames carry, then each pin's voltage with a trace and a button that pins a probe there. A part
  * with more than {@link PIN_ROWS} pins lists those a filter finds. */
 export function PartBody({ scene, source, part, pinList, reads, pin }: { scene: SceneMessage; source: SessionSource; part: Ref | null; pinList: PinList; reads: Traced; pin: (ref: Ref) => void }) {
   const pins = pinList.shown;
   const frame = useLatest(source);
-  if (part === null) return <p className="m-0 p-2 text-[12px] text-orbe-muted">Click or tap a part to read it here.</p>;
+  if (part === null) return <p className="m-0 px-3.5 pb-3.5 text-sm leading-snug text-orbe-muted">Click or tap a part to read it here.</p>;
   const { got, trace } = reads;
   const own = got.get(part);
   const kind = instanceAt(scene, part.slice(1).split("."))?.instance.part;
@@ -239,7 +249,7 @@ export function PartBody({ scene, source, part, pinList, reads, pin }: { scene: 
   const fields = PART_FIELDS.filter(({ field }) => gotField(own, field) !== null);
   const fromFrame = frameReadings(scene, frame, part);
   return (
-    <div className="flex flex-col gap-1.5 p-2 text-[12px]" data-testid="part-readings">
+    <div className="flex flex-col gap-2 px-3.5 pb-3.5 text-sm" data-testid="part-readings">
       <div className="flex items-baseline gap-2 text-orbe-muted">
         <span>{kind}</span>
         {typeof state === "string" ? <span className="ml-auto text-orbe-fg">{state}</span> : null}
@@ -250,16 +260,16 @@ export function PartBody({ scene, source, part, pinList, reads, pin }: { scene: 
           <span className="w-16 shrink-0 text-orbe-muted" title={field === "p" ? undefined : SIGN_NOTE}>
             {label}
           </span>
-          <TracedValue big colour={FIELD_COLOURS[field] ?? "#9aa1ab"} testid={`part-${field}`} trace={trace(part, field)} unit={unit} value={gotField(own, field)} />
+          <TracedValue big colour={FIELD_COLOURS[field] ?? "var(--color-orbe-muted)"} testid={`part-${field}`} trace={trace(part, field)} unit={unit} value={gotField(own, field)} />
         </div>
       ))}
       {own !== undefined && fields.length === 0 && pinList.total > 0 ? (
-        <p className="m-0 text-[11px] text-orbe-muted" data-testid="part-pins-only">
-          No single voltage, current or power. Each pin reads below, and ⌖ pins a probe on it.
+        <p className="m-0 text-xs text-orbe-muted" data-testid="part-pins-only">
+          No single voltage, current or power. Each pin reads below, and its crosshair pins a probe on it.
         </p>
       ) : null}
       {own !== undefined && fields.length === 0 && pinList.total === 0 ? (
-        <p className="m-0 rounded border border-dashed border-orbe-line px-1.5 py-1 text-[11px] text-orbe-muted" data-testid="part-missing">
+        <p className="m-0 rounded-orbe bg-orbe-field/60 px-3 py-2 text-xs text-orbe-muted" data-testid="part-missing">
           <span className="text-orbe-warn">missing</span> voltage, current and power: {own.ok ? "`orbe get` reads none for this part" : own.message}
         </p>
       ) : null}
@@ -268,7 +278,9 @@ export function PartBody({ scene, source, part, pinList, reads, pin }: { scene: 
           {fromFrame.map((row) => (
             <Fragment key={row.label}>
               <dt className="text-orbe-muted">{row.label}</dt>
-              <dd className={`m-0 text-right tabular-nums ${row.missing === true ? "text-orbe-warn" : ""}`}>{row.text}</dd>
+              <dd className={`m-0 text-right ${row.missing === true ? "text-orbe-warn" : ""}`}>
+                <Figures>{row.text}</Figures>
+              </dd>
             </Fragment>
           ))}
         </dl>
@@ -287,16 +299,16 @@ export function PartBody({ scene, source, part, pinList, reads, pin }: { scene: 
             return (
               <li className="flex items-center gap-2 py-0.5" key={name} title={reading !== undefined && !reading.ok ? reading.message : undefined}>
                 <span className="w-[4.5rem] shrink-0 truncate text-orbe-muted" title={name}>{name}</span>
-                <TracedValue colour="#9aa1ab" pending={reading === undefined} trace={trace(ref, "v")} unit="V" value={v} />
+                <TracedValue colour="var(--color-orbe-muted)" pending={reading === undefined} trace={trace(ref, "v")} unit="V" value={v} />
                 <button
                   aria-label={`Probe ${ref}`}
-                  className="grid h-6 w-6 shrink-0 place-items-center rounded text-orbe-probe hover:bg-orbe-field disabled:opacity-30"
+                  className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-orbe-probe hover:bg-orbe-field disabled:opacity-30"
                   disabled={v === null}
                   onClick={() => pin(ref)}
                   title="Pin a probe here"
                   type="button"
                 >
-                  ⌖
+                  <Crosshair aria-hidden="true" className="size-4" />
                 </button>
               </li>
             );
@@ -331,62 +343,63 @@ export function ProbesBody({
   const arm = (
     <button
       aria-pressed={probing}
-      className={`whitespace-nowrap rounded border px-2 py-1 text-[11px] ${probing ? "border-orbe-probe/60 bg-orbe-probe/15 text-orbe-probe" : "border-orbe-line text-orbe-muted hover:text-orbe-fg"}`}
+      className={`flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-semibold ${probing ? "bg-orbe-probe/15 text-orbe-probe" : "bg-orbe-field text-orbe-fg hover:bg-orbe-lift"}`}
       onClick={() => setProbing(!probing)}
       type="button"
     >
-      ⌖ {probing ? "probing (P)" : "probe (P)"}
+      <Crosshair aria-hidden="true" className="size-4" />
+      {probing ? "Probing (P)" : "Probe (P)"}
     </button>
   );
   if (probes.length === 0) {
     return (
-      <div className="flex flex-col items-start gap-2 p-2 text-[12px]">
+      <div className="flex flex-col items-start gap-3 px-3.5 pb-3.5 text-sm leading-snug">
         <span className="text-orbe-muted">No probes yet. Turn on the probe, then click or tap a pin, a breadboard hole or a part. A pin reads its voltage and a part its current, both from `orbe get`.</span>
         {arm}
       </div>
     );
   }
   return (
-    <ul aria-label="Pinned probes" className="m-0 flex list-none flex-col gap-1 p-1.5">
+    <ul aria-label="Pinned probes" className="m-0 flex list-none flex-col gap-1.5 px-2 pb-2">
       {probes.map(({ ref }, k) => {
-        const colour = PROBE_COLOURS[k % PROBE_COLOURS.length] ?? "#22c3e6";
+        const colour = PROBE_COLOURS[k % PROBE_COLOURS.length] ?? "var(--color-orbe-probe)";
         const reading = got.get(ref);
         const value = probeValue(reading);
         const field = value?.field ?? "v";
         const line = trace(ref, field);
         const offer = pinsToOffer(scene, ref, reading);
         return (
-          <li className="flex flex-col gap-0.5 rounded border border-orbe-line px-2 py-1" data-probe={ref} key={ref} title={reading !== undefined && !reading.ok ? reading.message : undefined}>
+          <li className="flex flex-col gap-0.5 rounded-orbe bg-orbe-field/60 px-3 py-2" data-probe={ref} key={ref} title={reading !== undefined && !reading.ok ? reading.message : undefined}>
             <div className="flex items-center gap-2">
               <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: colour }} />
-              <span className="min-w-0 flex-1 truncate text-[11px] text-orbe-muted">{ref}</span>
+              <span className="min-w-0 flex-1 truncate text-xs text-orbe-muted">{ref}</span>
               {offer.length > 0 ? (
-                <span className="text-[12px] text-orbe-muted" data-testid="probe-value">
+                <span className="text-sm text-orbe-muted" data-testid="probe-value">
                   pick a pin
                 </span>
               ) : (
-                <span className={`text-[15px] tabular-nums ${reading !== undefined && value === null ? "text-orbe-warn" : "text-orbe-fg"}`} data-testid="probe-value">
-                  {reading === undefined ? "…" : value === null ? "missing" : fmt(value.value, value.unit)}
+                <span className={`text-base ${reading !== undefined && value === null ? "text-orbe-warn" : "text-orbe-fg"}`} data-testid="probe-value">
+                  <Figures>{reading === undefined ? "…" : value === null ? "missing" : fmt(value.value, value.unit)}</Figures>
                 </span>
               )}
-              <button aria-label={`Unpin ${ref}`} className="grid h-6 w-6 place-items-center rounded text-orbe-muted hover:bg-orbe-field hover:text-orbe-fg" onClick={() => unpin(ref)} type="button">
-                ×
+              <button aria-label={`Unpin ${ref}`} className="grid h-6 w-6 place-items-center rounded-full text-orbe-muted hover:bg-orbe-lift hover:text-orbe-fg" onClick={() => unpin(ref)} type="button">
+                <X aria-hidden="true" className="size-4" />
               </button>
             </div>
             {offer.length > 0 ? (
               <PinOffer pins={offer} refName={ref} repin={repin} />
             ) : (
-              <div className="flex items-center gap-2 pl-[18px]">
+              <div className="flex items-center gap-2 pl-4.5">
                 <div className="min-w-0 flex-1">
                   <Trace colour={colour} height={22} values={line} />
                 </div>
-                <span className="shrink-0 whitespace-nowrap text-[10px] text-orbe-muted">{rangeText(line, value?.unit ?? "V")}</span>
+                <span className="shrink-0 whitespace-nowrap text-xs text-orbe-muted">{rangeText(line, value?.unit ?? "V")}</span>
               </div>
             )}
           </li>
         );
       })}
-      <li className="flex items-center justify-between gap-2 px-1 pt-0.5 text-[10px] text-orbe-muted">
+      <li className="flex items-center justify-between gap-2 px-1 pt-0.5 text-xs text-orbe-muted">
         <span>`orbe get` about every 100 ms of wall time</span>
         {arm}
       </li>
@@ -400,19 +413,19 @@ function PinOffer({ refName, pins, repin }: { refName: Ref; pins: readonly strin
   const [filter, setFilter] = useState("");
   const { shown, more } = findPins(pins, filter);
   return (
-    <div className="flex flex-col gap-1 pl-[18px] text-[11px]">
+    <div className="flex flex-col gap-1 pl-4.5 text-xs">
       <span className="text-orbe-muted">no single reading, so probe a pin:</span>
       {pins.length > PIN_ROWS ? <PinFilter filter={filter} label={`Filter ${refName}'s pins`} more={more} setFilter={setFilter} shown={shown.length} total={pins.length} /> : null}
       <div aria-label={`Pins of ${refName}`} className="flex flex-wrap items-center gap-1" role="group">
         {shown.map((name) => (
           <button
             aria-label={`Probe ${refName}.${name}`}
-            className="rounded border border-orbe-probe/50 px-1.5 py-0.5 text-orbe-probe hover:bg-orbe-probe/15"
+            className="rounded-full border border-orbe-probe/50 px-2.5 py-0.5 text-orbe-probe hover:bg-orbe-probe/15"
             key={name}
             onClick={() => repin(refName, `${refName}.${name}` as Ref)}
             type="button"
           >
-            ⌖ {name}
+            {name}
           </button>
         ))}
       </div>
@@ -437,8 +450,8 @@ export function SerialBody({ source }: { source: SessionSource }) {
   );
   const sent = [...views].filter(([, view]) => view.text !== "");
   return (
-    <div className="flex h-full flex-col text-[12px] leading-[1.45] text-orbe-fg" data-testid="serial">
-      {sent.length === 0 ? <p className="m-0 px-3 py-2 font-orbe-mono text-orbe-muted">No serial output yet.</p> : null}
+    <div className="flex h-full flex-col text-[0.8125rem] leading-normal text-orbe-fg" data-testid="serial">
+      {sent.length === 0 ? <p className="m-0 px-3.5 pb-3 pt-1 font-orbe-mono text-orbe-muted">No serial output yet.</p> : null}
       {sent.map(([port, view]) => (
         <SerialPort key={port} name={sent.length > 1 ? port : null} view={view} />
       ))}
@@ -455,8 +468,8 @@ function SerialPort({ name, view }: { name: string | null; view: SerialView }) {
   }, [view.text, view.trimmed]);
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label={name ?? undefined}>
-      {name === null ? null : <h3 className="m-0 px-3 pt-2 font-orbe-mono text-[11px] font-normal text-orbe-muted">{name}</h3>}
-      <pre className="m-0 min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-all px-3 py-2 font-orbe-mono" ref={box}>
+      {name === null ? null : <h3 className="m-0 px-3.5 pt-1 font-orbe-mono text-xs font-normal text-orbe-muted">{name}</h3>}
+      <pre className="m-0 min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-all px-3.5 pb-3 pt-1 font-orbe-mono" ref={box}>
         {serialShown(view)}
       </pre>
     </section>
@@ -483,7 +496,7 @@ export function NetworkBody({ source }: { source: SessionSource }) {
     if (node !== null) node.scrollTop = node.scrollHeight;
   }, [view.lines, view.trimmed]);
   return (
-    <div className="m-0 h-full overflow-auto px-3 py-2 font-orbe-mono text-[12px] leading-[1.45] text-orbe-fg" data-testid="network" ref={box}>
+    <div className="m-0 h-full overflow-auto px-3.5 pb-3 pt-1 font-orbe-mono text-[0.8125rem] leading-normal text-orbe-fg" data-testid="network" ref={box}>
       {view.lines.length === 0 ? (
         <span className="text-orbe-muted">No network lines yet. A scene with a network lists here what its boards do on it: joins, DHCP, DNS, HTTP and MQTT.</span>
       ) : (
@@ -491,7 +504,7 @@ export function NetworkBody({ source }: { source: SessionSource }) {
           {view.trimmed ? <div className="text-orbe-muted">{NETWORK_TRIMMED}</div> : null}
           {view.lines.map((line, k) => (
             <div className="whitespace-pre-wrap break-all" data-testid="network-line" key={view.end - view.lines.length + k}>
-              <span className="text-orbe-muted tabular-nums">{lineTime(line.t_ps)}</span> {line.text}
+              <span className="text-orbe-muted">{lineTime(line.t_ps)}</span> {line.text}
             </div>
           ))}
         </>
@@ -523,13 +536,14 @@ export function WarningsBody({ source }: { source: SessionSource }) {
       current = false;
     };
   }, [count, scenes, source]);
-  if (list === null) return <p className="m-0 p-2 text-[12px] text-orbe-muted">Reading `orbe snapshot`…</p>;
-  if (list.length === 0) return <p className="m-0 p-2 text-[12px] text-orbe-muted">No warnings. A rating exceeded or a pin shorted lists here.</p>;
+  if (list === null) return <p className="m-0 px-3.5 pb-3.5 text-sm leading-snug text-orbe-muted">Reading `orbe snapshot`…</p>;
+  if (list.length === 0) return <p className="m-0 px-3.5 pb-3.5 text-sm leading-snug text-orbe-muted">No warnings. A rating exceeded or a pin shorted lists here.</p>;
   return (
-    <ul className="m-0 flex list-none flex-col gap-1 p-2 text-[12px]" data-testid="warnings">
+    <ul className="m-0 flex list-none flex-col gap-1.5 px-2 pb-2 text-sm leading-snug" data-testid="warnings">
       {list.map((d, k) => (
-        <li className="rounded border border-orbe-warn/40 px-2 py-1" key={k}>
-          <span className="text-orbe-warn">{`${d.severity ?? "warning"}[${d.code ?? "?"}]`}</span> {d.message ?? ""}
+        <li className="rounded-orbe bg-orbe-warn/12 px-3 py-2" key={k}>
+          {d.message ?? ""}
+          <div className="mt-0.5 font-orbe-mono text-xs text-orbe-warn">{`${d.severity ?? "warning"}[${d.code ?? "?"}]`}</div>
         </li>
       ))}
     </ul>

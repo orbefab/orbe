@@ -48,6 +48,62 @@ pub(crate) fn pad_drive(drive: PadDrive) -> (Drive, bool, bool) {
     }
 }
 
+/// The outputs a chip's program drove high or low, bit `k` for output `k`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Drove {
+    /// In the whole run.
+    pub(crate) run: u64,
+    /// Since the last reset.
+    pub(crate) since_reset: u64,
+    /// The tick of the boot `since_reset` counts from.
+    pub(crate) boot: Tick,
+}
+
+/// How a chip's program stands as its [`Drove`] is brought up to now.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Program {
+    /// The tick the chip last booted at.
+    pub(crate) booted: Tick,
+    /// Whether it ran between [`Drove::boot`] and `booted`, where they differ.
+    pub(crate) ran: bool,
+    /// Whether it runs now, past what the ROM, the bootloader and the system start-up do.
+    pub(crate) runs: bool,
+}
+
+impl Drove {
+    /// With what `image` drives up to now. A drive from before the program started counts too when
+    /// it still holds. A reset of the CPUs keeps the pads as they were, so what they drive then is
+    /// the program's from before it, and the program's after it once it runs again.
+    pub(crate) fn by_now(mut self, image: &[Drive], program: Program) -> Drove {
+        let driven = driven(image);
+        if program.booted != self.boot {
+            if program.ran {
+                self.run |= driven;
+            }
+            self.since_reset = 0;
+            self.boot = program.booted;
+        }
+        if program.runs {
+            self.run |= driven;
+            self.since_reset |= driven;
+        }
+        self
+    }
+
+    /// The bit of `output` in [`Drove::by_now`]'s `since_reset`, for one output.
+    pub(crate) fn since_reset(&self, output: usize, image: &[Drive], program: Program) -> bool {
+        let kept = self.boot == program.booted && self.since_reset >> output & 1 == 1;
+        kept || program.runs && matches!(image[output], Drive::High | Drive::Low)
+    }
+}
+
+/// Bit `k` is output `k` of `image`, driven high or low.
+fn driven(image: &[Drive]) -> u64 {
+    (image.iter().enumerate())
+        .filter(|(_, drive)| matches!(drive, Drive::High | Drive::Low))
+        .fold(0, |pins, (k, _)| pins | 1 << k)
+}
+
 /// The fault of `core` at an instruction it does not run.
 pub(crate) fn unsupported(core: CoreId, unimplemented: &Unimplemented) -> mcu::Fault {
     let (op, reason) = match unimplemented.missing {

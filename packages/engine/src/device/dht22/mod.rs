@@ -31,10 +31,6 @@ const VCC: usize = 0;
 const DATA: usize = 1;
 const GND: usize = 2;
 
-/// Margin inside the supply thresholds so a rail exactly at one reads as at it, and 1-ULP solver
-/// rounding does not move it across. Matches the supply gate's own margin in `active.rs`.
-const BOUND_INSIDE_V: f64 = 1e-6;
-
 /// The pin pairs it joins at DC, for `net.floating`: `DATA` can pull to `GND`.
 pub(crate) const DC_PATHS: [(usize, usize); 1] = [(DATA, GND)];
 
@@ -54,11 +50,6 @@ pub(crate) fn chip(part: PartId, dev: &Dht22) -> Chip {
             (Node::from(pins[GND]), fraction - 1.0),
         ],
         offset: 0.0,
-    };
-    let margin = BOUND_INSIDE_V.min(0.25 * model::RELEASE_SUPPLY_V);
-    let supply = |volts: f64| Signal {
-        terms: vec![(Node::from(pins[VCC]), 1.0), (Node::from(pins[GND]), -1.0)],
-        offset: volts - margin,
     };
     Chip {
         part: Some(part),
@@ -82,12 +73,12 @@ pub(crate) fn chip(part: PartId, dev: &Dht22) -> Chip {
                     (against(high), against(low))
                 }),
             },
-            Watch {
-                rise: supply(model::MIN_SUPPLY_V),
-                fall: supply(model::RELEASE_SUPPLY_V),
-                gate: None,
-                guaranteed: None,
-            },
+            Watch::supply(
+                pins[VCC],
+                pins[GND],
+                model::START_SUPPLY_V,
+                model::RELEASE_SUPPLY_V,
+            ),
         ],
         signals: vec![(Dht22::PINS[DATA], model::WATCH_DATA)],
         samples: Vec::new(),

@@ -36,3 +36,19 @@ test("the top view frames a scene under 16 mm across as 16 mm", () => {
   if (huge.mode !== "top") throw new Error("expected the top view");
   expect(huge.zoom).toBeLessThan(tiny.zoom);
 });
+
+test("a board as wide as a phone allows fills nine tenths of it, and no width jumps", () => {
+  // 100 mm wide and thin, so only the width decides.
+  const span = (width: number) => {
+    const view = frameView("top", [box(0, 0, 0, 100, 1, 20)], { width, height: 720 });
+    if (view.mode !== "top") throw new Error("expected the top view");
+    return view.zoom * 100;
+  };
+  expect(span(390)).toBeCloseTo(351, 5);
+  expect(span(1280)).toBeCloseTo(1280 - 112, 5);
+  for (let width = 320; width < 1280; width += 1) {
+    const wider = span(width + 1) - span(width);
+    expect(wider).toBeGreaterThanOrEqual(0);
+    expect(wider).toBeLessThanOrEqual(1.001);
+  }
+});

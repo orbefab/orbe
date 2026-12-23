@@ -14,7 +14,8 @@ use orbe_model::{
 
 use super::controller::{Controller, HEIGHT, WIDTH};
 
-/// Watch order: SCL, SDA, 2.7 V operating supply comparator, and 4.5 V fast-init comparator.
+/// Watch order: SCL, SDA, the operating supply, which starts the controller at 2.7 V and stops it
+/// below 2.4 V as on the parallel part, and the 4.5 V fast-init comparator.
 pub const WATCH_SCL: usize = 0;
 pub const WATCH_SDA: usize = 1;
 pub const WATCH_VDD: usize = 2;
@@ -114,10 +115,10 @@ impl Device for Hd44780I2c {
         }
     }
 
+    /// Off, it draws what it draws on powering up, faded below `holds_above_v`. The sheets give no
+    /// draw there, and with one load on both sides of the start no supply can fall back under it.
     fn draw(&self) -> Draw {
-        let amps = if !self.controller.powered() {
-            0.0
-        } else if self.backlight_on() {
+        let amps = if self.backlight_jumper && self.port & PIN_BL != 0 {
             self.supply.logic + self.supply.backlight
         } else {
             self.supply.logic

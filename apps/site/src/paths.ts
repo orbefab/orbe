@@ -19,6 +19,8 @@ export const at = {
   block: (id: string) => `${BASE}blocks/${id}/`,
   blockEmbed: (id: string) => `${BASE}blocks/${id}/embed/`,
   blockPicture: (id: string) => `${BASE}blocks/${id}/picture.webp`,
+  blockSmallPicture: (id: string) => `${BASE}blocks/${id}/small.webp`,
+  blockLink: (id: string) => `${BASE}blocks/${id}/link.jpg`,
   registry: `${BASE}r/`,
   index: `${BASE}r/index.json`,
   file: (sha256: string) => `${BASE}r/files/${sha256}`,

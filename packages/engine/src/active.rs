@@ -43,7 +43,7 @@ use crate::serial::SerialByte;
 
 use crate::air::{self, Air, HeldRow, Net};
 use crate::chip::Active;
-use crate::mna::{Node, Solution, System};
+use crate::mna::{Solution, System};
 use crate::newton::Circuit;
 use crate::watch::{Levels, Signal, Watch};
 use crate::world::World;
@@ -856,7 +856,7 @@ pub(crate) fn chip(part: PartId, kind: Active<'_>, radio: bool, netlist: &Netlis
         Active::Ssd1306(panel) => ssd1306::chip(part, panel, ssd1306::Variant::Ssd1306),
         Active::Sh1106(panel) => ssd1306::chip(part, panel, ssd1306::Variant::Sh1106),
         Active::Hd44780I2c(panel) => hd44780_i2c::chip(part, panel),
-        Active::Hd44780(panel) => hd44780::chip(part, panel),
+        Active::Hd44780(panel) => hd44780::chip(part, panel, netlist),
         Active::Cst816(dev) => cst816::chip(part, dev),
         Active::Dht22(dev) => dht22::chip(part, dev),
         Active::Ds18b20(dev) => ds18b20::chip(part, dev),
@@ -878,10 +878,6 @@ pub(crate) fn chip(part: PartId, kind: Active<'_>, radio: bool, netlist: &Netlis
         Active::TestLive(dev) => crate::device::test_live::chip(part, dev),
     }
 }
-
-/// Margin inside a device's supply thresholds so a rail exactly at one reads as at it, and
-/// 1-ULP solver rounding does not move it across.
-const SUPPLY_BOUND_INSIDE_V: f64 = 1e-6;
 
 /// Whether a chip's supply powers its outputs. It is a discrete per-chip state updated only from
 /// accepted solutions, like a passive chip's state; Newton stamps it as held.
@@ -1013,12 +1009,18 @@ impl SupplyCycles {
     }
 }
 
-fn supply_cycling(circuit: &Circuit, k: usize, at: Time, period_ps: u64) -> Diagnostic {
+/// Gated chip `k` and its supply net.
+pub(crate) fn gated_supply(circuit: &Circuit, k: usize) -> (Ref, Ref) {
     let chip = &circuit.actives[k];
     let part_id = chip.part.expect("a gated chip is a part");
     let part = Ref::Part(circuit.netlist.part(part_id).name.clone());
     let (vcc, _) = rails(chip).expect("a gated chip has a supply");
     let net = Ref::Net(circuit.netlist.net_name(vcc).clone());
+    (part, net)
+}
+
+fn supply_cycling(circuit: &Circuit, k: usize, at: Time, period_ps: u64) -> Diagnostic {
+    let (part, net) = gated_supply(circuit, k);
     Diagnostic::ChipSupplyCycling {
         part,
         net,
@@ -1044,24 +1046,15 @@ fn rails(chip: &Chip) -> Option<(NetId, NetId)> {
 }
 
 /// The watch whose level is [`Powered`] for a chip with outputs or a draw and a minimum supply,
-/// from its rails' `V(VCC) - V(GND)`: high once that rises to the minimum, low once it falls
-/// below the release supply. `None` for a chip that drives at any supply.
+/// from its rails' `V(VCC) - V(GND)`: high once that rises to the minimum, as [`Watch::supply`]
+/// reads it, low once it falls below the release supply. `None` for a chip that drives at any
+/// supply.
 pub(crate) fn supply_watch(chip: &Chip) -> Option<Watch> {
     let min = chip.core.min_supply_v()?;
     let (vcc, gnd) = rails(chip)?;
     let release = chip.core.release_supply_v().unwrap_or(min);
     debug_assert!(release <= min, "a chip releases at or below its minimum");
-    let margin = SUPPLY_BOUND_INSIDE_V.min(0.25 * release);
-    let supply = |volts: f64| Signal {
-        terms: vec![(Node::from(vcc), 1.0), (Node::from(gnd), -1.0)],
-        offset: volts - margin,
-    };
-    Some(Watch {
-        rise: supply(min),
-        fall: supply(release),
-        gate: None,
-        guaranteed: None,
-    })
+    Some(Watch::supply(vcc, gnd, min, release))
 }
 
 /// The drops are sources, so they scale. A device's draw is linearised at `x`, the iterate:

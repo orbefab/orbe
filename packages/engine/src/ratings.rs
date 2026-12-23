@@ -10,6 +10,7 @@ use crate::semiconductor::{Bjt, Mosfet, Nmos, Npn, Pmos, Pnp};
 
 use crate::chip::{
     self, Relay,
+    op_amp::InputsInRange,
     regulator::{
         LIMIT_HOLD_PS, LIMIT_KNEE_FRACTION, LIMIT_SAG_FRACTION, MIN_CHARGE_RATE, STALL_PS,
         limit_drop,
@@ -17,7 +18,7 @@ use crate::chip::{
 };
 use crate::diagnostic::{
     BodyDiodeExcursion, CurrentLimitExcursion, Diagnostic, Excursion, ReversedExcursion,
-    SupplyExcursion, VoltageExcursion, exceeds_rounded, significant,
+    SupplyExcursion, VoltageExcursion, VoltageLimit, exceeds_rounded, significant,
 };
 use crate::finite::Finite;
 use crate::name::{Name, Quantity, Ref};
@@ -143,6 +144,17 @@ pub(crate) enum Timing {
 /// disconnected) and stays silent. Anything strictly above it and below `min` is a brown-out
 /// and warns `rating.supply_low`.
 pub(crate) const SUPPLY_UNPOWERED_V: f64 = 0.1;
+
+/// Volt. The least supply `rating.supply_low` stays quiet at for a part whose minimum is `min`.
+/// It rounds both to 3 significant digits, as [`significant`] does, so a rail up to half of the
+/// last digit under `min` counts as at it. Such a part starts from here, so every supply it does
+/// not start at gives the warning.
+pub(crate) fn least_quiet_supply(min: f64) -> f64 {
+    debug_assert!(min > 0.0 && min.is_finite(), "a minimum supply is above 0");
+    let rounded = significant(min);
+    let digit = libm::exp10(libm::log10(rounded).floor() - 2.0);
+    rounded - 0.5 * digit
+}
 
 /// Minimum picoseconds a low supply voltage must hold continuously to set `rating.supply_low`'s
 /// reported voltage (1 us), matching [`LIMIT_HOLD_PS`]. Nanosecond single-clock or switching dips
@@ -498,6 +510,15 @@ enum Role {
     /// The top of a sheet's operating range across the part, not a maximum, so its warning names
     /// an operating voltage, not a rating.
     Operating,
+    /// An op-amp input past the top of its input range, where the sheet does not define the
+    /// output. It is not a maximum.
+    InputRange {
+        /// The part's other input and its net, when one input in range is enough. The voltage
+        /// is then the lower input's.
+        with: Option<(Ref, usize)>,
+        /// The supply the range is judged from. Below it the part has no output to be wrong.
+        powered: f64,
+    },
     /// A rated maximum between two pins of a part with no ground of its own.
     Between {
         /// The pin the voltage is over.
@@ -761,7 +782,7 @@ fn judge_drive(drive: &mut CoilDrive, at: Time, first: Time, over_ps: Option<u64
         peak_at: at,
         first,
         over_ps,
-        operating: true,
+        limit: VoltageLimit::Operating,
         over: None,
     };
     match &mut drive.excursion {
@@ -1153,20 +1174,24 @@ impl Ratings {
                     instant: false,
                 });
             }
+            let delayed = crate::mcu::delayed_reset(netlist, id);
             for window in &rated.windows {
+                let above = (window.above).filter(|_| !(delayed && window.pin == "CHIP_PU"));
                 windows.push(Window::new(
                     pin(window.pin),
                     [net(window.net), net(rated.vcc.1), net(rated.gnd.1)],
                     window.below,
-                    window.above,
+                    above,
                 ));
             }
         }
-        // An input above `vcc - input_headroom` is the same window as a chip pin above its
-        // ceiling, and an input below `gnd` past `input_below_gnd` as a pin below its floor.
-        // The differential stage does not read either. A headroom of zero rates no ceiling:
-        // the law examples use that, and a step can carry a node a little past the supply.
-        // The supply's own rating is a window on `vcc`.
+        // An input below `gnd` past `input_below_gnd` is a window like a chip pin below its
+        // floor, and one above `max_input` like a pin above a fixed ceiling. An input above
+        // `vcc - input_headroom` is out of its input range, and where one input in range is
+        // enough, the lower of the two is judged. The range has its own window, since its top is
+        // no rating and its time is not the floor's. The differential stage reads none of them. A
+        // headroom of zero gives the range no top: the law examples use that, and a step can
+        // carry a node a little past the supply. The supply's own rating is a window on `vcc`.
         for (_, part) in netlist.parts() {
             let Model::OpAmp(op) = &part.model else {
                 continue;
@@ -1175,23 +1200,54 @@ impl Ratings {
                 |name: &str| Ref::Pin(part.name.clone(), Name::new(name).expect("a pin name"));
             let (inputs, vcc, gnd) = op.common_mode();
             let headroom = op.input_headroom.si.get();
-            let above = (headroom > 0.0).then_some(Ceiling::OverSupply(-headroom));
+            let range = (headroom > 0.0).then_some(Ceiling::OverSupply(-headroom));
             let below = op.input_below_gnd.as_ref().map(|floor| floor.si.get());
-            let mut window = |name, net, below, above| {
-                windows.push(Window::new(
-                    pin(name),
-                    [columns.net(net), columns.net(vcc), columns.net(gnd)],
-                    below,
-                    above,
-                ));
+            let most = (op.max_input.as_ref()).map(|max| Ceiling::Fixed(max.si.get()));
+            let mut window = |name, net, below, above, role| {
+                windows.push(Window {
+                    role,
+                    ..Window::new(
+                        pin(name),
+                        [columns.net(net), columns.net(vcc), columns.net(gnd)],
+                        below,
+                        above,
+                    )
+                });
             };
-            if above.is_some() || below.is_some() {
-                for (name, net) in inputs {
-                    window(name, net, below, above);
+            for (name, net) in inputs {
+                if below.is_some() || most.is_some() {
+                    window(name, net, below, most, Role::Rated);
+                }
+            }
+            match op.inputs_in_range {
+                _ if range.is_none() => {}
+                InputsInRange::Both => {
+                    for (name, net) in inputs {
+                        let role = Role::InputRange {
+                            with: None,
+                            powered: f64::NEG_INFINITY,
+                        };
+                        window(name, net, None, range, role);
+                    }
+                }
+                InputsInRange::One => {
+                    let [(name, net), (other, other_net)] = inputs;
+                    let with = Some((pin(other), columns.net(other_net)));
+                    // A dual part states its supply minimum on one of its two amplifiers.
+                    let powered = (netlist.parts())
+                        .filter_map(|(_, other)| match &other.model {
+                            Model::OpAmp(half) if half.pins[3..] == op.pins[3..] => {
+                                Some(half.min_supply.as_ref()?.si.get())
+                            }
+                            _ => None,
+                        })
+                        .fold(headroom, f64::max);
+                    window(name, net, None, range, Role::InputRange { with, powered });
                 }
             }
             if let Some(supply) = &op.max_supply {
-                window("vcc", vcc, None, Some(Ceiling::Fixed(supply.si.get())));
+                let most = Some(Ceiling::Fixed(supply.si.get()));
+                window("vcc", vcc, None, most, Role::Rated);
             }
         }
         // A polarized capacitor and a regulator input use the same window. `vcc` is unread,
@@ -1953,7 +2009,7 @@ impl Ratings {
                         && (r < k || !mutual)
                 }
                 // A capacitor across the supply has none of its own.
-                Role::Rated => {
+                Role::Rated | Role::InputRange { .. } => {
                     let across = feeds.contains(&window.column) && window.gnd == reversed.gnd;
                     (chip == part || feeds.contains(&window.vcc) || across) && !window.own_fault
                 }
@@ -1984,7 +2040,7 @@ impl Ratings {
         let mut limits: Vec<(Limit, Reading, &Approach)> = Vec::new();
         for window in &self.windows {
             let (high, over) = match &window.role {
-                Role::Operating => (Limit::OperatingHigh, None),
+                Role::Operating | Role::InputRange { .. } => (Limit::OperatingHigh, None),
                 Role::Between { over, .. } => (Limit::VoltageHigh, Some(over)),
                 Role::Rated | Role::Reversed { .. } => (Limit::VoltageHigh, None),
             };
@@ -2680,7 +2736,13 @@ impl Rated for Window {
                 .timing
                 .over_ps()
                 .map(|_| step.at.as_ps() - first.as_ps()),
-            operating: matches!(self.role, Role::Operating),
+            limit: match &self.role {
+                Role::Operating => VoltageLimit::Operating,
+                Role::InputRange { with, .. } => VoltageLimit::InputRange {
+                    with: with.as_ref().map(|(pin, _)| pin.clone()),
+                },
+                _ => VoltageLimit::Rated,
+            },
         };
         let holds = self.hold_ps > 0 && step.timing == Timing::Run;
         match &mut self.spell {
@@ -3118,7 +3180,7 @@ impl Rated for SupplyCeiling {
                         .timing
                         .over_ps()
                         .map(|_| step.at.as_ps() - first.as_ps()),
-                    operating: true,
+                    limit: VoltageLimit::Operating,
                     over: None,
                 });
             }
@@ -3559,7 +3621,14 @@ impl WindowReading {
 impl Window {
     fn read(&self, row: &[Finite]) -> WindowReading {
         let ground = row[self.gnd].get();
-        let v = row[self.column].get() - ground;
+        let mut v = row[self.column].get() - ground;
+        if let Role::InputRange {
+            with: Some((_, other)),
+            ..
+        } = self.role
+        {
+            v = v.min(row[other].get() - ground);
+        }
         let low = self.below.map(|margin| -margin);
         let high = self.above.map(|ceiling| match ceiling {
             Ceiling::OverSupply(margin) => row[self.vcc].get() - ground + margin,
@@ -3569,6 +3638,7 @@ impl Window {
             Role::Between { diodes, .. } => !diodes
                 .iter()
                 .any(|d| row[d.anode].get() - row[d.cathode].get() > d.vf),
+            Role::InputRange { powered, .. } => row[self.vcc].get() - ground >= *powered,
             _ => true,
         };
         let below = real

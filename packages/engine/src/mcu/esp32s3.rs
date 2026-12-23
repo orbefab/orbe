@@ -20,13 +20,13 @@ use crate::netlist::json::ParseCtx;
 use crate::netlist::json::threshold::{WireThreshold, resolve_threshold};
 use crate::netlist::json::{PinMap, WireValue, resolve_some_pins, resolve_value};
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage};
-use crate::ratings::PinRatings;
-use crate::watch::{Signal, Watch};
+use crate::ratings::{PinRatings, least_quiet_supply};
+use crate::watch::{SUPPLY_BOUND_INSIDE_V, Signal, Watch};
 use orbe_espressif::s3::{self, Bridge};
 
 use super::espressif::{
-    CpuDraw, DC_PATHS, Ratings, WireBlob, WireCpu, WireFirmware, WireRatings, draw_from, find,
-    gpio_count, gpios, mac, pin_ratings, resolve_cpu_draw, resolve_ratings,
+    CpuDraw, DC_PATHS, Ratings, WireBlob, WireCpu, WireFirmware, WireRatings, chip_pu, draw_from,
+    find, gpio_count, gpios, mac, pin_ratings, resolve_cpu_draw, resolve_ratings,
 };
 
 const _: () = assert!(Esp32s3::PINS.len() == 3 + DC_PATHS.len() / 2);
@@ -34,9 +34,6 @@ const _: () = assert!(Esp32s3::PINS.len() == 3 + DC_PATHS.len() / 2);
 pub(crate) fn dc_paths(mcu: &Esp32s3) -> &'static [(usize, usize)] {
     &DC_PATHS[..2 * mcu.gpio_count()]
 }
-
-/// Margin inside the strict rising supply comparator so an exact 3.0 V supply reads high.
-const SUPPLY_BOUND_INSIDE_V: f64 = 1e-6;
 
 /// USB Serial/JTAG internal PHY Full-Speed D+ pull-up on GPIO20 at `PULLUP_VALUE = 0` (reset):
 /// typical 2.4 kohm per ESP-IDF v5.5.5 `soc/esp32s3/register/soc/usb_wrap_struct.h` and
@@ -77,8 +74,8 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
     let (outputs, mut watches) = pads.build();
     // Supply watch with hysteresis:
     // - `rise` turns high once V(VCC) - V(GND) enters the recommended operating range
-    //   (3.0 V min, ESP32-S3 Series Datasheet v2.2 Section 5.2, Table 5-2), offset 1 uV inside
-    //   the strict comparator so an exact 3.0 V supply reads high.
+    //   (3.0 V min, ESP32-S3 Series Datasheet v2.2 Section 5.2, Table 5-2), from the least
+    //   supply `rating.supply_low` takes as at it.
     // - `fall` turns low at or below the brown-out threshold (2.44 V, ESP-IDF v5.5.5
     //   `CONFIG_ESP_BROWNOUT_DET_LVL_SEL_7`; ESP32-S3 Series Datasheet v2.2 Section 2.5.3).
     let supply = |offset| Signal {
@@ -86,7 +83,7 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
         offset,
     };
     watches.push(Watch {
-        rise: supply(s3::OPERATING_SUPPLY_MIN_V - SUPPLY_BOUND_INSIDE_V),
+        rise: supply(least_quiet_supply(s3::OPERATING_SUPPLY_MIN_V) - SUPPLY_BOUND_INSIDE_V),
         fall: supply(s3::MIN_SUPPLY_V),
         gate: None,
         guaranteed: None,
@@ -300,7 +297,7 @@ impl Esp32s3 {
 
     /// The net of `CHIP_PU`, when the part wires it.
     pub fn chip_pu(&self) -> Option<NetId> {
-        (self.names.last() == Some(&"CHIP_PU")).then(|| *self.pins.last().expect("CHIP_PU net"))
+        chip_pu(&self.pins, &self.names)
     }
 
     /// How many wired GPIOs `pins` holds past `VCC` and `GND` (excluding `CHIP_PU`).

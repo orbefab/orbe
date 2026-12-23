@@ -42,7 +42,47 @@ const SCENE: &str = r#"{
   ]
 }"#;
 
+/// Two gates, each on a button to 5 V, with a load that makes a floating gate a problem.
+const TWO: &str = r#"{
+  "format": 4,
+  "parts": {
+    "v1": { "type": "barrel-jack-dc21", "voltage": 5 },
+    "sw1": { "type": "tactile-switch-6mm", "bounce": null },
+    "sw2": { "type": "tactile-switch-6mm", "bounce": null },
+    "q1": { "type": "nmos-irlz44n-to220" },
+    "q2": { "type": "nmos-irlz44n-to220" },
+    "r1": { "type": "resistor-axial", "resistance": "100" },
+    "r2": { "type": "resistor-axial", "resistance": "100" }
+  },
+  "layout": {
+    "v1": { "at": [0, 0, 0] },
+    "sw1": { "at": [30, 0, 0] },
+    "q1": { "at": [60, 0, 0] },
+    "r1": { "at": [90, 0, 0] },
+    "sw2": { "at": [30, 40, 0] },
+    "q2": { "at": [60, 40, 0] },
+    "r2": { "at": [90, 40, 0] }
+  },
+  "ground": "v1.sleeve",
+  "wires": [
+    ["v1.center", "sw1.a"],
+    ["sw1.b", "q1.gate"],
+    ["v1.center", "r1.a"],
+    ["r1.b", "q1.drain"],
+    ["q1.source", "v1.sleeve"],
+    ["v1.center", "sw2.a"],
+    ["sw2.b", "q2.gate"],
+    ["v1.center", "r2.a"],
+    ["r2.b", "q2.drain"],
+    ["q2.source", "v1.sleeve"]
+  ]
+}"#;
+
 fn files() -> Files {
+    files_of(SCENE)
+}
+
+fn files_of(scene: &str) -> Files {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let catalog: Vec<(String, Vec<u8>)> = (orbe_scene::folders_in(&root.join("parts")).into_iter())
         .flat_map(|(id, folder)| {
@@ -54,7 +94,7 @@ fn files() -> Files {
             PathBuf::from("proj/block.jsonc"),
             std::fs::read(root.join("blocks/nano-button-led/block.jsonc")).unwrap(),
         ),
-        (PathBuf::from("proj/scene.jsonc"), SCENE.as_bytes().to_vec()),
+        (PathBuf::from("proj/scene.jsonc"), scene.as_bytes().to_vec()),
         (
             PathBuf::from("proj/build/idle.hex"),
             IDLE.as_bytes().to_vec(),
@@ -142,5 +182,31 @@ fn a_test_says_of_an_undriven_gate_what_its_verdict_does() {
         panic!("{problems:?}");
     };
     assert_eq!(gate(&problem.json), Some(("gate".to_string(), 30.0)));
-    assert_eq!(report.warnings(), [problem.text()]);
+    assert_eq!(report.warnings(), [problem.text().as_str()]);
+}
+
+/// Two gates that float for different times read apart, each with its own time, and so does the
+/// same gate in the test's next scene.
+#[test]
+fn a_test_gives_each_undriven_gate_its_own_time() {
+    let lines = "open\nstep 10ms\npress @sw1\nstep 40ms\npress @sw2\nstep 10ms\n\
+                 open\nstep 20ms\npress @sw1\npress @sw2\nstep 10ms\nexpect @v1.center > 99V\n";
+    let file = Path::new("proj/tests/t.test");
+    let report = test::run(files_of(TWO), file, lines, Path::new("proj"));
+    let warnings = report.warnings();
+    let [first, second, both] = &warnings[..] else {
+        panic!("{warnings:#?}");
+    };
+    assert!(
+        first.contains("q1.gate") && first.contains("10ms"),
+        "{first}"
+    );
+    assert!(
+        second.contains("q2.gate") && second.contains("50ms"),
+        "{second}"
+    );
+    assert!(
+        both.contains("q1.gate, and likewise q2.gate,") && both.contains("20ms"),
+        "{both}"
+    );
 }

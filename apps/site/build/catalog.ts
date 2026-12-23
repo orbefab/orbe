@@ -18,6 +18,7 @@ import {
   type PartText,
   type PartValue,
   type ScenePart,
+  type Sheet,
   type Site,
   type SiteData,
 } from "../src/records.ts";
@@ -98,17 +99,30 @@ export function siteData(
   site: Site,
   shown: Readonly<Record<string, string>>,
   scenes: Readonly<Record<string, readonly ScenePart[]>>,
+  sheets: Readonly<Record<string, Sheet>>,
   described: Readonly<Record<string, PartText>>,
-  pictures: SiteData["pictures"] = { parts: [], blocks: [] },
+  pictures: SiteData["pictures"] = { parts: [], blocks: [], rows: [], links: [] },
   speeds: SiteData["speeds"] = {},
-  wires: SiteData["wires"] = [],
 ): SiteData {
   const decoder = new TextDecoder("utf-8", { fatal: true });
   const texts: Record<string, string> = {};
   for (const { record } of catalog.blocks) {
     for (const file of record.files) if (isText(file.path)) texts[file.sha256] = decoder.decode(catalog.bytes(file.sha256));
   }
-  return { site, parts: catalog.parts, blocks: catalog.blocks, texts, scenes, shown, described, cards: partCards(catalog), pictures, speeds, wires };
+  return { site, parts: catalog.parts, blocks: catalog.blocks, texts, scenes, sheets, shown, described, cards: partCards(catalog), pictures, speeds, wireCounts: wireCounts(catalog) };
+}
+
+/** How many wires each Block's scene lists, which are the ones a person puts in. */
+function wireCounts(catalog: Catalog): Record<string, number> {
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const counts: Record<string, number> = {};
+  for (const { record } of catalog.blocks) {
+    const file = record.files.find((entry) => entry.path === "scene.jsonc");
+    if (file === undefined) throw new Error(`${record.name} has no scene.jsonc`);
+    const scene = parseJsonc(decoder.decode(catalog.bytes(file.sha256))) as { wires?: readonly unknown[] };
+    counts[record.name] = scene.wires?.length ?? 0;
+  }
+  return counts;
 }
 
 /** Each `{ value, unit }` in a part file's `model`, in file order. A value under `ratings` the
@@ -225,6 +239,38 @@ export function blockScenes(catalog: Catalog, read: ReadScene): Record<string, S
     }
   }
   return scenes;
+}
+
+/** Reads what one Block takes to build: orbe-wasm's `sheetParts` on the Block's own files and every file
+ * of the parts it uses, at the versions it names, each part's at `parts/<id>/<path>`. */
+export type ReadSheet = (files: readonly (readonly [string, Uint8Array])[]) => string;
+
+/** What each Block takes to build, as `orbe sheet` lists it. A finding fails the build. */
+export function blockSheets(catalog: Catalog, read: ReadSheet): Record<string, Sheet> {
+  const sheets: Record<string, Sheet> = {};
+  for (const { record } of catalog.blocks) {
+    const files = record.files.map((file): [string, Uint8Array] => [file.path, catalog.bytes(file.sha256)]);
+    const seen = new Set<string>();
+    const add = (dependencies: readonly string[]) => {
+      for (const dependency of dependencies) {
+        if (seen.has(dependency)) continue;
+        seen.add(dependency);
+        const id = dependencyId(dependency);
+        const part = catalog.record(id, dependency.slice(id.length + 1));
+        if (part === undefined) throw new Error(`${record.name} uses ${dependency}, which the index does not list`);
+        for (const file of part.files) files.push([`parts/${id}/${file.path}`, catalog.bytes(file.sha256)]);
+        add(part.registryDependencies);
+      }
+    };
+    add(record.registryDependencies);
+    try {
+      sheets[record.name] = JSON.parse(read(files)) as Sheet;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`${record.name}: ${message}`);
+    }
+  }
+  return sheets;
 }
 
 /** Draws one part on its own: orbe-wasm's `partScene` on the part's files and those of every

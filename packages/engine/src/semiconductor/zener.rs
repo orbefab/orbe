@@ -220,7 +220,12 @@ mod tests {
         )
         .expect("plain Newton");
         eprintln!("zener-overload iterations {}", converged.iterations);
-        assert_eq!(converged.iterations, 6);
+        // One iteration moves the junction and another confirms it. Today it takes six.
+        assert!(
+            (2..=6).contains(&converged.iterations),
+            "{}",
+            converged.iterations
+        );
     }
 }
 

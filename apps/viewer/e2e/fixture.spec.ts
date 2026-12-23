@@ -1,13 +1,51 @@
+import { createHash } from "node:crypto";
 import type { Browser, BrowserContext, CDPSession, Page } from "@playwright/test";
-import { collectLogs, expect, pointOn, rendersDir, shot, startCards, test, textOf, twoFrames, viewSettled, waitState } from "../../../e2e/support";
+import { collectLogs, expect, menuFits, pointOn, rendersDir, shot, startCards, test, textOf, twoFrames, viewSettled, waitState } from "../../../e2e/support";
 
 const VIEW = { width: 1280, height: 720 };
 const near = (a: number[], b: number[], tolerance = 1e-3) => a.length === b.length && a.every((value, i) => Math.abs(value - b[i]) <= tolerance);
 const SWITCH: Record<string, string> = { "@btn1": "stem", "@nano.sw_reset": "button" };
 
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/** Serves nano-button-led with `part` of the registry too, and its scene as `edit` leaves it. */
+async function serveWith(context: BrowserContext, base: string, part: string, edit: (scene: string) => string) {
+  const registry = `${base}/registry`;
+  const json = async (path: string) => (await fetch(`${registry}/${path}`)).json();
+  const index = await json("index.json");
+  const row = index.items.find(({ name }: { name: string }) => name === "nano-button-led");
+  const added = index.items.find(({ name }: { name: string }) => name === part);
+  const record = await json(row.url);
+  const file = record.files.find(({ path }: { path: string }) => path === "scene.jsonc");
+  const scene = edit(await (await fetch(`${registry}/${file.url}`)).text());
+  Object.assign(file, { sha256: sha256(scene), url: `files/${sha256(scene)}`, bytes: Buffer.byteLength(scene) });
+  record.registryDependencies.push(`${added.name}@${added.version}`);
+  const files = [...record.files].sort((a, b) => (a.path < b.path ? -1 : 1));
+  record.hash = `sha256:${sha256(files.map(({ sha256, path }) => `${sha256}  ${path}\n`).join(""))}`;
+  const text = JSON.stringify(record);
+  Object.assign(row, { sha256: sha256(text), bytes: Buffer.byteLength(text) });
+  for (const [path, body] of [["index.json", JSON.stringify(index)], [row.url, text], [file.url, scene]] as const)
+    await context.route(`${registry}/${path}`, (route) => route.fulfill({ body }));
+}
+
+/** A pin header on the breadboard that nothing is wired to. */
+const serveOpenHeader = (context: BrowserContext, base: string) =>
+  serveWith(context, base, "pin-header-1x3", (scene) =>
+    scene
+      .replace('"parts": {', '"parts": { "header": { "type": "pin-header-1x3", "not_simulated": "Nothing in the circuit is wired to it." },')
+      .replace('"layout": {', '"layout": { "header": { "on": { "1": "bb.f26" } },'),
+  );
+
+/** A capacitor no solver can charge on D13, so the session faults as it opens. */
+const serveFault = (context: BrowserContext, base: string) =>
+  serveWith(context, base, "capacitor-ceramic-disc", (scene) =>
+    scene.replace('"parts": {', '"parts": { "c1": { "type": "capacitor-ceramic-disc", "capacitance": "1e300" },').replace('"wires": [', '"wires": [["c1.a", "nano.D13"], ["c1.b", "nano.GND"],'),
+  );
+
 /** The page with no token and no `?block=`, which runs nano-button-led in the Worker. */
-async function open(browser: Browser, base: string, { touch = false } = {}) {
+async function open(browser: Browser, base: string, { touch = false, openHeader = false } = {}) {
   const context = await browser.newContext({ viewport: VIEW, hasTouch: touch });
+  if (openHeader) await serveOpenHeader(context, base);
   // No card covers the scene, so a press lands where the test aims it.
   await startCards(context, []);
   const page = await context.newPage();
@@ -234,7 +272,7 @@ async function downOn(page: Page, ref: string, rest: number[]) {
 }
 
 const STAGE_THEMES = {
-  dark: { stage: "#17191c", mat: "#202327", line: "#2c3036" },
+  dark: { stage: "#111216", mat: "#16181d", line: "#262931" },
   light: { stage: "#e9e9ec", mat: "#e2e2e6", line: "#d2d2d8" },
 } as const;
 
@@ -246,7 +284,7 @@ async function setStageTheme(page: Page, name: keyof typeof STAGE_THEMES) {
     root.style.setProperty("--stage-mat", theme.mat);
     root.style.setProperty("--stage-line", theme.line);
     root.classList.remove("light", "dark");
-    root.classList.add(theme.stage === "#17191c" ? "dark" : "light");
+    root.classList.add(theme.stage === "#111216" ? "dark" : "light");
   }, theme);
   await page.waitForFunction(
     (hex) => window.orbeViewer.get().scene.background?.getHexString?.() === hex,
@@ -953,7 +991,7 @@ test.describe("viewer page", () => {
     let page: Page;
 
     test.beforeAll(async ({ browser, host }) => {
-      const opened = await open(browser, host.base);
+      const opened = await open(browser, host.base, { openHeader: true });
       context = opened.context;
       page = opened.page;
     });
@@ -1168,6 +1206,44 @@ test.describe("viewer page", () => {
       expect(railsOpen(states[700])).toEqual([false, true]);
       await viewSettled(page);
       expect((await boardCover(page)).share).toBeLessThan(0.02);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("More's menu is whole at each width and text size, with Only the circuit on and off", async ({ browser, host }) => {
+    const { context, page, cdp } = await open(browser, host.base);
+    try {
+      for (const standard of [16, 24]) {
+        await cdp.send("Page.setFontSizes", { fontSizes: { standard } });
+        for (const width of [320, 390, 620]) {
+          await page.setViewportSize({ width, height: 720 });
+          for (const only of [false, true]) {
+            await menuFits(page, `${width} px, text ${standard}, Only the circuit ${only ? "on" : "off"}`);
+            await page.keyboard.press("h");
+          }
+        }
+      }
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("a session that faulted says why with Only the circuit on, and shows no warning and no Play", async ({ browser, host }) => {
+    const context = await browser.newContext({ viewport: VIEW });
+    await serveFault(context, host.base);
+    const page = await context.newPage();
+    try {
+      await page.goto(`${host.base}/`);
+      const fault = page.getByTestId("fault");
+      await expect(fault).toContainText("error[", { timeout: 120_000 });
+      await expect(page.getByTestId("play")).toBeVisible();
+      await page.keyboard.press("h");
+      await expect(page.getByTestId("play")).toHaveCount(0);
+      await expect(fault).toBeInViewport({ ratio: 1 });
+      await expect(page.getByTestId("newest-warning")).toHaveCount(0);
+      await expect(page.locator("[data-testid^=chip-]")).toHaveCount(0);
+      await shot(page, "fault-only-the-circuit");
     } finally {
       await context.close();
     }
@@ -1395,7 +1471,7 @@ test.describe("viewer page", () => {
         await page.goto(`${host.base}/`);
         await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@bb") !== undefined, null, { timeout: 120_000 });
         await waitState(page, "paused");
-        await page.getByRole("button", { name: "⌖ probe (P)" }).tap();
+        await page.getByRole("button", { name: "Probe (P)" }).tap();
         const note = page.getByTestId("probing");
         await expect(note).toContainText("Tap a pin, a hole or a part");
         await expect(note).not.toContainText("Esc");

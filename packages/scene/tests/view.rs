@@ -1,5 +1,7 @@
 //! What a viewer gets of the first target, read from the scene and the part files.
 
+mod common;
+
 use std::path::Path;
 
 use orbe_scene::Files;
@@ -33,7 +35,7 @@ fn instances_carry_their_parsed_params_and_placements() {
         .collect();
     assert_eq!(
         names,
-        ["bb", "nano", "usb", "btn1", "r2", "r1", "led1", "header"],
+        ["bb", "nano", "usb", "btn1", "r2", "r1", "led1"],
         "the scene's order"
     );
     assert_eq!(
@@ -142,8 +144,6 @@ fn not_simulated_pins_take_the_ref_hover_shows() {
         idle.iter().all(|p| p["ref"] != "@nano.3V3"),
         "3V3 is the CH340G's V3 output"
     );
-    let pin = idle.iter().find(|p| p["ref"] == "@header.1").unwrap();
-    assert_eq!(pin["why"], "Nothing in the circuit is wired to it.");
     let pin = idle.iter().find(|p| p["ref"] == "@nano.crystal.1").unwrap();
     assert_eq!(
         pin["why"],
@@ -158,4 +158,31 @@ fn not_simulated_pins_take_the_ref_hover_shows() {
         "A6 reads its voltage"
     );
     assert!(idle.iter().all(|p| p["ref"] != "@nano.D13"));
+}
+
+/// The pins of a part the scene itself leaves out show the scene's reason.
+#[test]
+fn a_part_the_scene_leaves_out_gives_its_pins_the_scene_s_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    for part in ["battery-9v", "resistor-axial", "pin-header-1x3"] {
+        common::install_part(part, &dir.path().join("parts").join(part));
+    }
+    let scene = dir.path().join("scene.jsonc");
+    std::fs::write(
+        &scene,
+        r#"{ "format": 1,
+             "parts": {
+               "bat": { "type": "battery-9v" },
+               "r1": { "type": "resistor-axial", "resistance": "10k" },
+               "header": { "type": "pin-header-1x3", "not_simulated": "Nothing in the circuit is wired to it." } },
+             "ground": "bat.neg",
+             "wires": [["bat.pos", "r1.a"], ["r1.b", "bat.neg"]] }"#,
+    )
+    .unwrap();
+    let netlist =
+        orbe_scene::read(&Files::disk(), &scene).unwrap_or_else(|found| panic!("{found:?}"));
+    let view = serde_json::to_value(&netlist.view).unwrap();
+    let idle = view["not_simulated"].as_array().unwrap();
+    let pin = idle.iter().find(|p| p["ref"] == "@header.1").unwrap();
+    assert_eq!(pin["why"], "Nothing in the circuit is wired to it.");
 }

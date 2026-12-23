@@ -1,9 +1,9 @@
+import { cn } from "@orbe/brand/classes";
 import { useRef, useState } from "react";
 
 /** Copies `text`. The label reads Copied after it works. When the clipboard is missing or refuses
- * the write, the visible text is selected and the label says so. `boxed` is the install line's
- * button, sitting on the command's right edge. */
-export function CopyButton({ text, label = "Copy", boxed = false }: { text: string; label?: string; boxed?: boolean }) {
+ * the write, the visible text is selected and the label says so. */
+export function CopyButton({ text, className }: { text: string; className?: string }) {
   const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
   const timer = useRef<number | undefined>(undefined);
   const failed = status === "failed";
@@ -16,12 +16,12 @@ export function CopyButton({ text, label = "Copy", boxed = false }: { text: stri
   return (
     <button
       aria-label={failed ? "Couldn't copy. The text is selected." : undefined}
-      className={
-        boxed
-          ? "shrink-0 border-border border-l px-3 font-mono text-xs hover:text-brand"
-          : "font-mono text-muted-foreground text-xs hover:text-brand"
-      }
+      className={cn(
+        "flex-none cursor-pointer rounded-full bg-[#2b2e37] px-[15px] pt-1.5 pb-[7px] font-semibold text-[14.5px] text-screen-foreground leading-normal outline-offset-3 hover:bg-screen-lift focus-visible:outline-3 focus-visible:outline-screen-foreground",
+        className,
+      )}
       data-copy-state={copied ? "copied" : failed ? "failed" : "idle"}
+      data-js
       data-testid="copy"
       onClick={(event) => {
         const button = event.currentTarget;
@@ -50,7 +50,7 @@ export function CopyButton({ text, label = "Copy", boxed = false }: { text: stri
       }}
       type="button"
     >
-      {copied ? "Copied" : failed ? "Couldn't copy" : label}
+      {copied ? "Copied" : failed ? "Couldn't copy" : "Copy"}
     </button>
   );
 }

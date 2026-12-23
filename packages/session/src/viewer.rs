@@ -444,13 +444,8 @@ pub fn part_layout(id: &str, parts: Vec<(String, Vec<u8>)>) -> Result<Layout, St
         ("scene.jsonc", scene.to_string().into_bytes()),
     ])
     .with_catalog(parts);
-    let view = orbe_scene::view(&files, Path::new("scene.jsonc")).map_err(|found| {
-        found
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("\n")
-    })?;
+    let view = orbe_scene::view(&files, Path::new("scene.jsonc"))
+        .map_err(|found| orbe_scene::Diagnostic::list(&found))?;
     Ok((
         scene_message(id, None, &Channels::default(), &[], &[], &view),
         models_of(&view),
@@ -463,13 +458,8 @@ pub type Layout = (Value, BTreeMap<String, Arc<[u8]>>);
 /// The `scene` message of the scene file at `path`, built at rest with no session behind it,
 /// as a build sheet draws it.
 pub fn layout_scene(files: &Files, path: &Path) -> Result<Layout, String> {
-    let view = orbe_scene::view(files, path).map_err(|found| {
-        found
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("\n")
-    })?;
+    let view =
+        orbe_scene::view(files, path).map_err(|found| orbe_scene::Diagnostic::list(&found))?;
     Ok((
         scene_message("sheet", None, &Channels::default(), &[], &[], &view),
         models_of(&view),

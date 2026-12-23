@@ -9,7 +9,8 @@ wasm32-unknown-unknown and to orbe otherwise. --js appends the production
 dependencies of that package and of the workspace packages it depends on.
 For orbe, which carries the files in packages/scene/rom such as the ESP32-S3
 ROM, and the label glyphs in packages/render/font, the notices and licences of
-those files follow, unchanged. The orbe-wasm package ships the ROM beside it
+those files follow, unchanged. With --js, so do the licences of the two fonts
+the viewer page brings. The orbe-wasm package ships the ROM beside it
 instead, and holds no glyphs.
 """
 
@@ -170,6 +171,15 @@ def main() -> None:
                 chunks.append(f"--- {label} {name}\n")
                 chunks.append((folder / name).read_text(encoding="utf-8"))
                 chunks.append("\n")
+    if args.js:
+        faces = ROOT / "packages/brand/public/fonts"
+        names = ("SchibstedGrotesk", "JetBrainsMono")
+        listed = "".join(f"{face}-latin-wght.woff2, OFL-1.1\n" for face in names)
+        chunks.append(f"Fonts in the viewer page\n{listed}\n")
+        for face in names:
+            chunks.append(f"--- {face} OFL.txt\n")
+            chunks.append((faces / f"{face}-OFL.txt").read_text(encoding="utf-8"))
+            chunks.append("\n")
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text("".join(chunks), encoding="utf-8")
     print(f"scripts/third-party-licenses.py: {len(crates)} crates for {package} on {target}", file=sys.stderr)

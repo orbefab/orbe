@@ -15,6 +15,58 @@ importers:
         specifier: 6.54.0
         version: 6.54.0
 
+  apps/home:
+    dependencies:
+      '@orbe/brand':
+        specifier: workspace:*
+        version: link:../../packages/brand
+      '@tanstack/react-router':
+        specifier: 1.170.46
+        version: 1.170.46(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@tanstack/react-start':
+        specifier: 1.169.4
+        version: 1.169.4(esbuild@0.28.2)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(rolldown@1.2.16)(supports-color@10.2.2)(vite@8.2.1(@types/node@22.20.0)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+      lucide-react:
+        specifier: 0.576.0
+        version: 0.576.0(react@19.2.7)
+      react:
+        specifier: 19.2.7
+        version: 19.2.7
+      react-dom:
+        specifier: 19.2.7
+        version: 19.2.7(react@19.2.7)
+    devDependencies:
+      '@cloudflare/vite-plugin':
+        specifier: 1.67.0
+        version: 1.67.0(@types/node@22.20.0)(vite@8.2.1(@types/node@22.20.0)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(workerd@1.20261101.1)(wrangler@4.156.1(@types/node@22.20.0))
+      '@tailwindcss/vite':
+        specifier: 4.3.5
+        version: 4.3.5(vite@8.2.1(@types/node@22.20.0)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+      '@types/node':
+        specifier: 22.20.0
+        version: 22.20.0
+      '@types/react':
+        specifier: 19.2.17
+        version: 19.2.17
+      '@types/react-dom':
+        specifier: 19.2.3
+        version: 19.2.3(@types/react@19.2.17)
+      '@vitejs/plugin-react':
+        specifier: 6.0.5
+        version: 6.0.5(vite@8.2.1(@types/node@22.20.0)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+      tailwindcss:
+        specifier: 4.3.5
+        version: 4.3.5
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vite:
+        specifier: 8.2.1
+        version: 8.2.1(@types/node@22.20.0)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
+      wrangler:
+        specifier: 4.156.1
+        version: 4.156.1(@types/node@22.20.0)
+
   apps/site:
     dependencies:
       '@orbe/brand':
@@ -81,6 +133,9 @@ importers:
 
   apps/viewer:
     dependencies:
+      '@orbe/brand':
+        specifier: workspace:*
+        version: link:../../packages/brand
       '@orbe/viewer':
         specifier: workspace:*
         version: link:../../packages/viewer
@@ -133,6 +188,9 @@ importers:
       clsx:
         specifier: 2.1.1
         version: 2.1.1
+      lucide-react:
+        specifier: 0.576.0
+        version: 0.576.0(react@19.2.7)
       react:
         specifier: 19.2.7
         version: 19.2.7
@@ -146,6 +204,9 @@ importers:
 
   packages/viewer:
     dependencies:
+      '@orbe/brand':
+        specifier: workspace:*
+        version: link:../brand
       '@react-three/drei':
         specifier: 10.7.9
         version: 10.7.9(@react-three/fiber@9.8.2(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(three@0.186.1))(@types/react@19.2.17)(@types/three@0.186.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(three@0.186.1)
@@ -156,11 +217,14 @@ importers:
         specifier: 3.2.0
         version: 3.2.0(@react-three/fiber@9.8.2(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(three@0.186.1))(@types/three@0.186.0)(postprocessing@6.39.5(three@0.186.1))(react@19.2.7)(three@0.186.1)
       '@ui-sdk/core':
-        specifier: 0.1.0-beta.24
-        version: 0.1.0-beta.24
+        specifier: 0.1.0-beta.26
+        version: 0.1.0-beta.26
       '@ui-sdk/react':
-        specifier: 0.1.0-beta.24
-        version: 0.1.0-beta.24(@types/react@19.2.17)(@ui-sdk/core@0.1.0-beta.24)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+        specifier: 0.1.0-beta.26
+        version: 0.1.0-beta.26(@types/react@19.2.17)(@ui-sdk/core@0.1.0-beta.26)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      lucide-react:
+        specifier: 0.576.0
+        version: 0.576.0(react@19.2.7)
       postprocessing:
         specifier: 6.39.5
         version: 6.39.5(three@0.186.1)
@@ -1510,14 +1574,14 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@ui-sdk/core@0.1.0-beta.24':
-    resolution: {integrity: sha512-TuWtM1As1YzkciHUqEgdNho7KbhPYa23LDHAHZTc+Yo+epnKhEYP9EHJxHJaBc0DNqzkAueF+cnNnWSebCIKTQ==}
+  '@ui-sdk/core@0.1.0-beta.26':
+    resolution: {integrity: sha512-VP0AQxU2PBtFuVSXFUew4p80KVy0HuQY9rDKTgqO6C3ipRDeVSEsG7gX/nT3pJmm0Lb0ecXF6aJnURHsvcUuqw==}
 
-  '@ui-sdk/react@0.1.0-beta.24':
-    resolution: {integrity: sha512-6vYEgrOlZV+pj9JD4+f2WSAgLlq1ILoX6COdzfB0dawks/mnlcOUWGRVlWJd2mFVYkf5YMfMA841D6rrrCPHcA==}
+  '@ui-sdk/react@0.1.0-beta.26':
+    resolution: {integrity: sha512-Msmdanp+He6IDc8A45BkzHRaLkXZ9yi3v4PTxl6/+0WJYcLjhPiTUlFEcYUmUFK0ixP6/TBp07ImihhbWYwuTg==}
     peerDependencies:
       '@types/react': '>=19.2.10'
-      '@ui-sdk/core': ^0.1.0-beta.24
+      '@ui-sdk/core': ^0.1.0-beta.26
       react: '>=19'
       react-dom: '>=19'
     peerDependenciesMeta:
@@ -1916,6 +1980,11 @@ packages:
 
   lru-cache@5.1.1:
     resolution: {integrity: sha512-KpNARQA3Iwv+jTA0utUVVbrh+Jlrr1Fv0e56GGzAFOXN7dk/FviaDW8LHmK52DlcH4WP2n6gI8vN1aesBFgo9w==}
+
+  lucide-react@0.576.0:
+    resolution: {integrity: sha512-koNxU14BXrxUfZQ9cUaP0ES1uyPZKYDjk31FQZB6dQ/x+tXk979sVAn9ppZ/pVeJJyOxVM8j1E+8QEuSc02Vug==}
+    peerDependencies:
+      react: ^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0
 
   maath@0.10.8:
     resolution: {integrity: sha512-tRvbDF0Pgqz+9XUa4jjfgAQ8/aPKmQdWXilFu2tMy4GWj4NOsx99HlULO4IeREfbO3a0sA145DZYyvXPkybm0g==}
@@ -3589,11 +3658,11 @@ snapshots:
   '@typescript/typescript-win32-x64@7.0.2':
     optional: true
 
-  '@ui-sdk/core@0.1.0-beta.24': {}
+  '@ui-sdk/core@0.1.0-beta.26': {}
 
-  '@ui-sdk/react@0.1.0-beta.24(@types/react@19.2.17)(@ui-sdk/core@0.1.0-beta.24)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)':
+  '@ui-sdk/react@0.1.0-beta.26(@types/react@19.2.17)(@ui-sdk/core@0.1.0-beta.26)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)':
     dependencies:
-      '@ui-sdk/core': 0.1.0-beta.24
+      '@ui-sdk/core': 0.1.0-beta.26
       react: 19.2.7
       react-dom: 19.2.7(react@19.2.7)
     optionalDependencies:
@@ -3965,6 +4034,10 @@ snapshots:
   lru-cache@5.1.1:
     dependencies:
       yallist: 3.1.1
+
+  lucide-react@0.576.0(react@19.2.7):
+    dependencies:
+      react: 19.2.7
 
   maath@0.10.8(@types/three@0.186.0)(three@0.186.1):
     dependencies:

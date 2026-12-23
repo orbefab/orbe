@@ -23,7 +23,9 @@ use orbe_mcu::{self as mcu, Frame, I2cEdge, I2cSent, Mcu, Note, Phase, Sent, Sen
 use orbe_model::{Cs, Drive, Lanes, Miso, Pulses, Readings, Spi, Stop, Time};
 
 use super::{Esp32, Fault, Halt, Load, Record, Refused, TICK_HZ, Why, pins};
-use crate::host::{crashed, flash_refused, fold_crashes, pad_drive, pc, tick, time, unsupported};
+use crate::host::{
+    Drove, crashed, flash_refused, fold_crashes, pad_drive, pc, tick, time, unsupported,
+};
 use crate::s3::{PadDrive, Pc, Tick};
 
 /// The supply pins, the GPIOs a board can wire, and the chip's enable and reset pin, `CHIP_PU`,
@@ -102,9 +104,8 @@ pub struct Bridge {
     archived_notes: Vec<(Time, Note)>,
     /// Its program had started before the chip last turned off.
     ran: bool,
-    /// Bit `k` is output `k`, which its program drove high or low up to some stop. What it drives
-    /// now joins when it changes.
-    drove: u64,
+    /// What its program drove up to some stop. What it drives now joins when it changes.
+    drove: Drove,
 }
 
 impl Clone for Bridge {
@@ -190,7 +191,7 @@ impl Bridge {
             archived: VecDeque::new(),
             archived_notes: Vec::new(),
             ran: false,
-            drove: 0,
+            drove: Drove::default(),
         };
         bridge.take_pads();
         bridge.load = bridge.drawn().index();
@@ -242,18 +243,10 @@ impl Bridge {
         self.pulled_down[output] = pulled_down;
     }
 
-    /// Adds the drives up to now to what its program drove.
-    fn note_drives(&mut self) {
-        if self.started() {
-            self.drove |= self.driven();
-        }
-    }
-
-    /// Bit `k` is output `k`, driven high or low now.
-    fn driven(&self) -> u64 {
-        (self.image.iter().enumerate())
-            .filter(|(_, drive)| matches!(drive, Drive::High | Drive::Low))
-            .fold(0, |pins, (k, _)| pins | 1 << k)
+    /// What its program drove up to now.
+    fn drove_by_now(&self) -> Drove {
+        let program = self.chip.program(self.drove.boot);
+        self.drove.by_now(&self.image, program)
     }
 
     /// What comes next, and its time, through `limit`.
@@ -284,7 +277,6 @@ impl Bridge {
                 None
             }
             Next::PowerOff => {
-                self.note_drives();
                 self.image.fill(Drive::Off);
                 self.pulled_down.fill(false);
                 None
@@ -309,7 +301,7 @@ impl Bridge {
                     break;
                 }
                 Halt::Change(change) => {
-                    self.note_drives();
+                    self.drove = self.drove_by_now();
                     if let Some(output) = self.outputs[usize::from(change.pad)] {
                         self.put(output.into(), change.drive);
                     }
@@ -436,6 +428,11 @@ impl Bridge {
     /// Turns the chip off at `at`. Its pads let go 1 ps later.
     fn turn_off(&mut self, at: Time) {
         self.ran = self.started();
+        self.drove = Drove {
+            since_reset: 0,
+            boot: Tick(0),
+            ..self.drove_by_now()
+        };
         let through = self.to_tick(at);
         let mut sent = Vec::new();
         self.drain(through, |frame| sent.push(frame));
@@ -546,8 +543,12 @@ impl Mcu for Bridge {
     }
 
     fn drove(&self, output: usize) -> bool {
-        let now = if self.started() { self.driven() } else { 0 };
-        (self.drove | now) >> output & 1 == 1
+        self.drove_by_now().run >> output & 1 == 1
+    }
+
+    fn drove_since_reset(&self, output: usize) -> bool {
+        let program = self.chip.program(self.drove.boot);
+        self.drove.since_reset(output, &self.image, program)
     }
 
     fn sampling(&self) -> u32 {

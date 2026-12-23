@@ -2,6 +2,8 @@
 //! which a `frame` message shows. A sample reads the probe, the levels and the switch edges only,
 //! so it never lands a step, and a run gives the same result with a viewer or without one.
 
+#[cfg(debug_assertions)]
+use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -19,6 +21,19 @@ use crate::target::{
     QUANTITIES, angle_reading, one_engine, rgb_reading, screen_reading, touch_engine,
 };
 use crate::viewer;
+
+#[cfg(debug_assertions)]
+thread_local! {
+    static SCENES: Cell<usize> = const { Cell::new(0) };
+}
+
+/// How many `scene` messages this thread has built. A test reads it to hold that a run with no
+/// viewer builds none, since each places every part and reads its model.
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn scenes_built() -> usize {
+    SCENES.with(Cell::get)
+}
 
 /// The refs each frame array follows, in order.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -369,6 +384,8 @@ impl Live {
     /// The `scene` message for the open scene.
     pub fn scene(&self) -> Option<Value> {
         let open = self.open.as_ref()?;
+        #[cfg(debug_assertions)]
+        SCENES.with(|built| built.set(built.get() + 1));
         let world: Vec<WorldQuantity> = open
             .engine
             .world()
@@ -793,7 +810,7 @@ impl Open {
                     .hint
                     .replace("`snapshot`", "`orbe snapshot`")
                     .replace("then `open`", "then run `orbe open`");
-                format!("{}\n  hint: {hint}", self.diagnostic(fault).text())
+                format!("{}\n  hint: {hint}", self.diagnostic(fault).text().as_str())
             }),
         })
     }

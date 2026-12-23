@@ -64,15 +64,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Invalid(message) | Error::Io(message) => f.write_str(message),
-            Error::Check(found) => {
-                for (i, diagnostic) in found.iter().enumerate() {
-                    if i > 0 {
-                        writeln!(f)?;
-                    }
-                    write!(f, "{diagnostic}")?;
-                }
-                Ok(())
-            }
+            Error::Check(found) => f.write_str(&Diagnostic::list(found)),
             Error::NotEmpty(out) => write!(
                 f,
                 "{} is not empty, and a registry is written into an empty folder",
@@ -509,21 +501,26 @@ fn notice(item: &Item, file: &File) -> Vec<Notice> {
     found
 }
 
+/// Whether `out` is a folder already. One that holds anything is [`Error::NotEmpty`], since
+/// [`Registry::write`] never mixes a registry with files of an earlier one. A caller asks before
+/// [`build`], which takes seconds.
+pub fn out_exists(out: &Path) -> Result<bool, Error> {
+    match fs::read_dir(out) {
+        Ok(mut entries) => match entries.next() {
+            Some(_) => Err(Error::NotEmpty(out.to_path_buf())),
+            None => Ok(true),
+        },
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(io_error(out, error)),
+    }
+}
+
 impl Registry {
     /// Writes every file into `out`, which must be missing or empty, so a registry never mixes
     /// with files of an earlier one. The files go into a sibling folder first, which becomes
     /// `out` once all are written, so a failed write leaves no partial registry to serve.
     pub fn write(&self, out: &Path) -> Result<(), Error> {
-        let exists = match fs::read_dir(out) {
-            Ok(mut entries) => {
-                if entries.next().is_some() {
-                    return Err(Error::NotEmpty(out.to_path_buf()));
-                }
-                true
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-            Err(error) => return Err(io_error(out, error)),
-        };
+        let exists = out_exists(out)?;
         let out = std::path::absolute(out).map_err(|e| io_error(out, e))?;
         let (Some(parent), Some(name)) = (out.parent(), out.file_name()) else {
             return Err(Error::Io(format!("{} names no folder", out.display())));

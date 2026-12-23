@@ -212,11 +212,12 @@ export type Thumb =
   | { readonly kind: "landing"; readonly value: number };
 
 /** What happens to a slider. `frame` is the value the latest frame shows. `settle` is the
- * person letting go of the thumb, `send` a toggle or stepper click, and `land` an accepted typed
+ * person letting go of the thumb, `back` a drag that is back at the `value` it began at, `send` a toggle or stepper click, and `land` an accepted typed
  * value returned by the session before the next frame arrives. */
 export type ThumbEvent =
   | { readonly type: "move"; readonly value: number }
   | { readonly type: "settle"; readonly frame: number }
+  | { readonly type: "back"; readonly value: number; readonly frame: number }
   | { readonly type: "send"; readonly value: number; readonly frame: number }
   | { readonly type: "replied"; readonly value: number; readonly ok: boolean; readonly frame: number }
   | { readonly type: "land"; readonly value: number; readonly frame: number }
@@ -233,6 +234,8 @@ export function nextThumb(thumb: Thumb, event: ThumbEvent): Thumb {
     case "settle":
       if (thumb.kind !== "moving") return thumb;
       return thumb.value === event.frame ? IDLE : { kind: "sending", value: thumb.value };
+    case "back":
+      return event.value === event.frame ? IDLE : { kind: "landing", value: event.value };
     case "send":
       if (thumb.kind === "idle" && event.value === event.frame) return IDLE;
       if (thumb.kind === "sending" && thumb.value === event.value) return thumb;

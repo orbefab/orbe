@@ -27,7 +27,8 @@ use super::{
     Transfer, adc_pad,
 };
 use crate::host::{
-    crashed, flash_refused, fold_crashes, pad_drive, pc, tick, tick_at_or_after, time, unsupported,
+    Drove, Program, crashed, flash_refused, fold_crashes, pad_drive, pc, tick, tick_at_or_after,
+    time, unsupported,
 };
 
 /// The supply pins, the GPIOs a board can wire, and the optional `CHIP_PU` chip-enable/reset pin.
@@ -80,9 +81,8 @@ pub struct Bridge {
     strap_pending: bool,
     /// Its program had started before the last `CHIP_PU` reset or supply loss.
     ran: bool,
-    /// Bit `k` is output `k`, which its program drove high or low up to some stop. What it drives
-    /// now joins when it changes.
-    drove: u64,
+    /// What its program drove up to some stop. What it drives now joins when it changes.
+    drove: Drove,
 }
 
 /// How long after its reset the chip counts as past its system start-up without a FreeRTOS tick
@@ -241,7 +241,7 @@ impl Bridge {
             load: 0,
             strap_pending: false,
             ran: false,
-            drove: 0,
+            drove: Drove::default(),
         };
         bridge.refresh();
         bridge.redraw();
@@ -330,7 +330,6 @@ impl Bridge {
     }
 
     fn clear_drives(&mut self) {
-        self.note_drives();
         self.image.fill(Drive::Off);
         self.pulled_down.fill(false);
         self.strong_pull_up.fill(false);
@@ -675,7 +674,8 @@ impl Bridge {
     }
 
     fn refresh(&mut self) {
-        self.note_drives();
+        // Once `served` is at the change, and before the new drives land.
+        self.drove = self.drove_by_now();
         let outputs = self
             .image
             .iter_mut()
@@ -686,19 +686,40 @@ impl Bridge {
         }
     }
 
-    /// Adds the drives up to now to what its program drove. One from before the program started
-    /// counts too when it still holds, so this runs as the drives change, once `served` is there.
-    fn note_drives(&mut self) {
-        if self.started() {
-            self.drove |= self.driven();
+    /// What its program drove up to now.
+    fn drove_by_now(&self) -> Drove {
+        self.drove.by_now(&self.image, self.program())
+    }
+
+    fn program(&self) -> Program {
+        let booted = self.chip.booted();
+        let since = time(booted)
+            .as_ps()
+            .saturating_sub(time(self.drove.boot).as_ps());
+        Program {
+            booted,
+            ran: since >= START_UP,
+            runs: self.runs(),
         }
     }
 
-    /// Bit `k` is output `k`, driven high or low now.
-    fn driven(&self) -> u64 {
-        (self.image.iter().enumerate())
-            .filter(|(_, drive)| matches!(drive, Drive::High | Drive::Low))
-            .fold(0, |pins, (k, _)| pins | 1 << k)
+    /// Ends a run of its program as it loses its supply or `CHIP_PU` goes low.
+    fn end_run(&mut self) {
+        self.ran = self.started();
+        self.drove = Drove {
+            since_reset: 0,
+            ..self.drove_by_now()
+        };
+    }
+
+    /// Whether its program runs, past the system start-up after the last reset, as
+    /// [`Mcu::started`] says for the whole run.
+    fn runs(&self) -> bool {
+        let up = self.served.is_some_and(|at| {
+            let booted = self.tick_time(self.chip.booted());
+            at.as_ps().saturating_sub(booted.as_ps()) >= START_UP
+        });
+        matches!(self.power, Power::On { .. }) && (up || self.chip.os_ticks())
     }
 }
 
@@ -758,8 +779,11 @@ impl Mcu for Bridge {
     }
 
     fn drove(&self, output: usize) -> bool {
-        let now = if self.started() { self.driven() } else { 0 };
-        (self.drove | now) >> output & 1 == 1
+        self.drove_by_now().run >> output & 1 == 1
+    }
+
+    fn drove_since_reset(&self, output: usize) -> bool {
+        self.drove.since_reset(output, &self.image, self.program())
     }
 
     fn sampling(&self) -> u32 {
@@ -851,7 +875,7 @@ impl Mcu for Bridge {
                 self.chip.input(self.to_tick(at), changed);
             }
             (Power::On { origin }, false, _) => {
-                self.ran = self.started();
+                self.end_run();
                 self.power = Power::Lost {
                     origin,
                     lost_at: at,
@@ -861,9 +885,10 @@ impl Mcu for Bridge {
                     .then_some((Time::from_ps(at.as_ps() + 1), Held::PowerDown));
             }
             (Power::On { origin }, true, false) => {
-                self.ran = self.started();
+                self.end_run();
                 self.archive_before_reset(at);
                 self.chip.reset_chip_pu();
+                self.drove.boot = self.chip.booted();
                 self.power = Power::ResetHeld {
                     has_booted: true,
                     origin,
@@ -2622,6 +2647,56 @@ mod tests {
         let bare = [(ENABLE_W1TS, 1 << 10)];
         assert_eq!(run(&bare, ms(1)), [false, false]);
         assert_eq!(run(&bare, ms(21)), [false, true]);
+    }
+
+    /// The start-up drives GPIO9 and the program GPIO10. After a `CHIP_PU` reset the start-up
+    /// runs again, and GPIO9 is still not the program's, and GPIO10 is once it runs.
+    #[test]
+    fn what_the_start_up_drives_after_a_reset_is_not_the_programs() {
+        const ENABLE_W1TS: u32 = 0x6000_4024;
+        const ENABLE_W1TC: u32 = 0x6000_4028;
+        const TICK_ON: (u32, u32) = (0x6002_3064, 1);
+        let ms = |ms: u64| Time::from_ps(ms * 1_000_000_000);
+        let stores = [
+            (ENABLE_W1TS, 1 << 9),
+            (ENABLE_W1TC, 1 << 9),
+            TICK_ON,
+            (ENABLE_W1TS, 1 << 10),
+        ];
+        let mut bridge = bridge(&[9, 10], &stores);
+        let drove = |bridge: &Bridge| {
+            [
+                [0, 1].map(|output| bridge.drove(output)),
+                [0, 1].map(|output| bridge.drove_since_reset(output)),
+            ]
+        };
+        bridge.input(Time::ZERO, &[false, false, true, true]);
+        for (to, chip_pu, want) in [
+            (1, false, [[false, true], [false, true]]),
+            (2, true, [[false, true], [false, false]]),
+            (3, true, [[false, true], [false, true]]),
+        ] {
+            while bridge.run_until(ms(to)).is_some() {}
+            assert_eq!(drove(&bridge), want, "at {to} ms");
+            bridge.input(ms(to), &[false, false, true, chip_pu]);
+        }
+    }
+
+    /// A reset of the CPUs leaves GPIO10 driven. The program drove it in the run, and since the
+    /// reset once it is past its start-up again.
+    #[test]
+    fn a_drive_held_through_a_reset_of_the_cpus_counts_again_once_the_program_runs() {
+        let ms = |ms: u64| Time::from_ps(ms * 1_000_000_000);
+        let mut bridge = bridge(&[10], &[(0x6000_4024, 1 << 10)]);
+        bridge.input(Time::ZERO, &[false, true]);
+        while bridge.run_until(ms(30)).is_some() {}
+        assert!(bridge.drove(0) && bridge.drove_since_reset(0));
+        bridge.chip.booted = tick(ms(30));
+        for (to, since_reset) in [(31, false), (49, false), (50, true)] {
+            while bridge.run_until(ms(to)).is_some() {}
+            assert!(bridge.drove(0), "at {to} ms");
+            assert_eq!(bridge.drove_since_reset(0), since_reset, "at {to} ms");
+        }
     }
 
     /// A program with no FreeRTOS drives GPIO10 from its first instructions and releases it past

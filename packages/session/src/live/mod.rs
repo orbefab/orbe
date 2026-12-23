@@ -59,6 +59,8 @@ pub use light::BRIGHTNESS_WINDOW;
 
 #[cfg(test)]
 pub(crate) use frame::WorldName;
+#[cfg(debug_assertions)]
+pub use frame::scenes_built;
 pub use frame::{Channels, FrameState, Glass, OpenWarning, Pace, Sample};
 #[cfg(test)]
 pub(crate) use frame::{FrameMemory, Source};
@@ -194,8 +196,16 @@ pub const TOUCH_REPORT: Duration = Duration::from_ms(10);
 
 /// A rating over now and the same rating's window warning are two keys, so a step lists the
 /// window warning when it crosses after the rating was listed over now. A peak limit's warning
-/// on the same quantity is a third. Each kind of crash of a chip is its own.
-type Key = (&'static str, Vec<String>, bool, bool, Option<&'static str>);
+/// on the same quantity is a third. An op-amp input's range and its rating are two. Each kind of
+/// crash of a chip is its own.
+type Key = (
+    &'static str,
+    Vec<String>,
+    bool,
+    bool,
+    bool,
+    Option<&'static str>,
+);
 
 fn key(d: &EngineDiagnostic) -> Key {
     (
@@ -203,6 +213,7 @@ fn key(d: &EngineDiagnostic) -> Key {
         d.refs().iter().map(ToString::to_string).collect(),
         d.over_now(),
         d.peak(),
+        d.input_range(),
         d.crash(),
     )
 }
@@ -678,7 +689,7 @@ fn faulted(fault: Option<&EngineDiagnostic>, refs: &RefMap) -> Error {
     let code = fault.map_or("unknown", |d| d.code());
     let radio = fault.is_some_and(|d| radio_without_network(refs, d));
     let hint = if radio {
-        "the sketch started the radio and the scene has no `network`; add `network` to scene.jsonc with \"format\": 2, as `orbe skills get wifi` shows"
+        "the sketch started the radio and the scene has no `network`. for Wi-Fi, add `network` to scene.jsonc, as `orbe skills get wifi` shows. Bluetooth is not simulated"
     } else {
         "run `snapshot` to see the diagnostics, fix the scene or firmware, then `open` again"
     };
@@ -707,7 +718,8 @@ fn board(refs: &RefMap, top: &str) -> bool {
     })
 }
 
-/// Whether `d` is a sketch starting the Wi-Fi radio in a scene with no `network`.
+/// Whether `d` is a sketch starting the radio in a scene with no `network`. Wi-Fi and Bluetooth
+/// start with the same registers, so what it says holds for both.
 fn radio_without_network(refs: &RefMap, d: &EngineDiagnostic) -> bool {
     refs.network.is_none()
         && d.code() == "chip.unsupported_setting"
@@ -1098,6 +1110,7 @@ impl Open {
         let margin = crate::reply::margin_json(d.code(), self.card_margin(d)).or_else(|| match d {
             EngineDiagnostic::NetSlowEdge(edge) => Some(crate::reply::slow_edge_margin(edge)),
             EngineDiagnostic::NetUndriven(undriven) => crate::reply::undriven_margin(undriven.rule),
+            EngineDiagnostic::ChipProtocol { rule, .. } => crate::reply::protocol_margin(rule),
             _ => None,
         });
         if !by_design && let Some(margin) = margin {
@@ -1109,7 +1122,7 @@ impl Open {
             diagnostic.json["message"] = message
                 .replace(
                     "which the model does not simulate",
-                    "which runs only when the scene has `network`",
+                    "whose Wi-Fi runs only when the scene has `network` and whose Bluetooth is not simulated",
                 )
                 .into();
         }
@@ -2991,7 +3004,7 @@ t=50ms (from 50ms), @led1 off at 50ms
 
         let unmet = step(&mut live, "--until @led1 lit");
         assert_eq!(unmet.error.as_ref().unwrap().code, Code::Ended);
-        let actual = &unmet.check().unwrap().actual;
+        let actual = unmet.check().unwrap().actual.as_str();
         assert!(actual.starts_with("led1 off, i="), "{}", unmet.text());
     }
 }

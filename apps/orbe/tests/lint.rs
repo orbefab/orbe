@@ -29,11 +29,28 @@ fn orbe(dir: &Path, args: &[&str]) -> Run {
         .current_dir(dir)
         .output()
         .unwrap();
-    Run {
+    let run = Run {
         code: output.status.code().unwrap(),
         stdout: String::from_utf8(output.stdout).unwrap(),
         stderr: String::from_utf8(output.stderr).unwrap(),
+    };
+    if args[0] == "lint" {
+        for line in run.stdout.lines().chain(run.stderr.lines()) {
+            assert_eq!(engine_name(line), None, "an engine name in\n{line}");
+        }
     }
+    run
+}
+
+/// The first name in a warning or error line that is the engine's and not the scene's, such as
+/// `nano__5V` for `nano.5V`. A net's own name has the `__` and prints after `#net.`, as in
+/// `orbe nets`.
+fn engine_name(line: &str) -> Option<&str> {
+    if !line.contains("warning[") && !line.contains("error[") {
+        return None;
+    }
+    line.split(|c: char| !(c.is_ascii_alphanumeric() || "_.#".contains(c)))
+        .find(|word| !word.starts_with("#net.") && word.trim_matches('_').contains("__"))
 }
 
 fn json(run: &Run) -> Value {
@@ -927,6 +944,38 @@ fn each_rule_warns_where_the_scene_goes_wrong() {
     ] {
         assert!(run.stdout.contains(line), "no `{line}` in\n{}", run.stdout);
     }
+}
+
+/// A warning about a maker's wiring names the pins as the scene does. Every other `orbe lint` in
+/// this file is held to the same by [`orbe`].
+#[test]
+fn a_led_across_the_supply_is_named_by_the_scenes_pins() {
+    let scene = r#"{
+  "format": 1,
+  "parts": {
+    "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
+    "usb": { "type": "usb-cable-mini-b" },
+    "led1": { "type": "led-5mm" },
+  },
+  "nets": { "GND": "nano.GND" },
+  "wires": [["nano.5V", "led1.anode"], ["led1.cathode", "nano.GND"]],
+  "layout": { "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" }, "led1": { "at": [40, 0, 0] } },
+}
+"#;
+    let dir = project(scene);
+    let run = orbe(dir.path(), &["lint", "scene.jsonc"]);
+    let line = (run.stdout.lines())
+        .find(|line| line.contains("warning[scene.led_no_resistor]"))
+        .unwrap_or_else(|| panic!("no warning about the LED in\n{}", run.stdout));
+    assert!(line.contains("it joins `GND` and `nano.5V`"), "{line}");
+    assert_eq!(
+        engine_name("warning[x]: joins `GND` and `nano__5V`"),
+        Some("nano__5V")
+    );
+    assert_eq!(
+        engine_name("warning[x]: #net.nano__AREF has no DC path"),
+        None
+    );
 }
 
 #[test]

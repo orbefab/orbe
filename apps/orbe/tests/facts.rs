@@ -166,14 +166,15 @@ fn build(text: &str) -> Circuit {
 fn rebuild(block: &str) -> Result<usize, String> {
     let text = printed(block, &["facts"]);
     let built = build(&text);
-    // A part whose legs differ says how to tell them apart. Makers mark the + of a buzzer and of
-    // a bare motor in ways of their own.
+    // A part whose legs differ says how to tell them apart. Makers mark the + of a buzzer in ways
+    // of their own, and swapping a motor's wires only turns it the other way.
     let mut title = "";
     for line in text.lines() {
         if !line.starts_with(' ') {
             title = line;
         } else if line.contains("orbe does not say what marks each")
-            && !["buzzer", "motor"].iter().any(|own| title.contains(own))
+            && !line.contains("only turns it the other way")
+            && !title.contains("buzzer")
         {
             return Err(format!(
                 "{block}: {title} has legs to tell apart, and no `marks`"
@@ -595,6 +596,72 @@ fn only_a_full_size_rail_in_one_piece_is_used_on_both_halves() {
     ] {
         assert!(run.stdout.contains(says), "{}{}", run.stdout, run.stderr);
     }
+}
+
+/// A part with no place and a part whose 3D file is wrong each say which it is.
+#[test]
+fn a_part_whose_3d_file_is_wrong_is_not_said_to_have_no_place() {
+    let dir = folder(
+        r#"{
+          "format": 4,
+          "parts": { "bat": { "type": "battery-9v" }, "r1": { "type": "./own", "resistance": "1k" } },
+          "layout": { "bat": { "at": [0, 0, 0] }, "r1": { "at": [0, 60, 0] } },
+          "ground": "bat.neg",
+          "wires": [["bat.pos", "r1.a"], ["r1.b", "bat.neg"]],
+        }"#,
+    );
+    let (from, own) = (
+        dir.path().join("parts/resistor-axial"),
+        dir.path().join("own"),
+    );
+    fs::create_dir(&own).unwrap();
+    for file in ["part.jsonc", "resistor-axial.anchors.json"] {
+        let text = fs::read_to_string(from.join(file)).unwrap();
+        fs::write(own.join(file), text).unwrap();
+    }
+    fs::write(own.join("resistor-axial.glb"), "no model").unwrap();
+    let run = orbe(dir.path(), &["draw", "--out", "a.png"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    for says in [
+        "Not drawn, since a 3D file is wrong: r1\n",
+        "@r1: own/resistor-axial.glb: ",
+        "not a GLB",
+    ] {
+        assert!(run.stdout.contains(says), "no `{says}`:\n{}", run.stdout);
+    }
+    assert!(!run.stdout.contains("no place"), "{}", run.stdout);
+    let run = orbe(dir.path(), &["draw", "--out", "b.png", "--show", "r1"]);
+    assert_eq!(run.code, 2, "{}{}", run.stdout, run.stderr);
+    assert!(run.stderr.contains("not a GLB"), "{}", run.stderr);
+    assert!(!run.stderr.contains("no place"), "{}", run.stderr);
+}
+
+/// A bare motor's two wires need no right way round, and a knob's three legs do.
+#[test]
+fn the_facts_tell_a_motors_wires_and_a_knobs_legs() {
+    let text = printed("nano-dc-motor-mosfet", &["facts"]);
+    let says = "swapping its two wires only turns it the other way";
+    assert!(text.contains(says), "{text}");
+    let dir = folder(
+        r#"{
+          "format": 4,
+          "parts": {
+            "bb": { "type": "breadboard-400" },
+            "knob": { "type": "potentiometer-wh148", "resistance": "10k" },
+          },
+          "layout": { "bb": { "at": [0, 0, 0] }, "knob": { "on": { "a": "bb.j5" } } },
+          "ground": "knob.b",
+        }"#,
+    );
+    let run = orbe(dir.path(), &["facts"]);
+    let says = "(left leg with the shaft toward you and the legs down), wiper in j7 (middle leg)";
+    assert!(run.stdout.contains(says), "{}{}", run.stdout, run.stderr);
+    // No part here has a note to look at, and the facts leave the heading out.
+    assert!(
+        !run.stdout.contains("Look at the real part"),
+        "{}",
+        run.stdout
+    );
 }
 
 #[test]

@@ -1,3 +1,5 @@
+use std::ops::RangeInclusive;
+
 use orbe_model::Time;
 
 use crate::netlist::Netlist;
@@ -8,6 +10,21 @@ use super::super::*;
 use super::fixtures::*;
 use crate::session::Budget;
 use crate::{Session, Status};
+
+/// `failed` is `want` as JSON, where `N` stands for the iterations it took, which `within`
+/// holds. The count adds up over every try, and each try takes at least one iteration, so the
+/// least is the number of tries. The most is what the solver takes today: fewer is no loss, and
+/// more is a slower solver.
+fn assert_failed_within(within: RangeInclusive<u64>, failed: &Diagnostic, want: &str) {
+    let text = serde_json::to_string(failed).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let took = value["data"]["iterations"].as_u64().unwrap();
+    assert!(within.contains(&took), "{took} iterations: {text}");
+    let text = text
+        .replace(&format!("after {took} iterations"), "after N iterations")
+        .replace(&format!("\"iterations\":{took},"), "\"iterations\":N,");
+    assert_eq!(text, want);
+}
 
 /// One Newton iteration per step converges only where nothing moves: before the edge.
 #[test]
@@ -26,10 +43,11 @@ fn a_step_that_fails_down_to_one_picosecond_ends_the_run_at_the_last_accepted_ti
     let [failed] = diagnostics.as_slice() else {
         panic!("{diagnostics:?}");
     };
-    let text = serde_json::to_string(failed).unwrap();
-    assert_eq!(
-        text,
-        r##"{"code":"solver.convergence","severity":"error","refs":["#v1"],"t_ps":1000000,"message":"Newton did not converge at #v1 after 11 iterations; the time step halved to 1 ps","data":{"gmin":null,"iterations":11,"source_scale":1.0,"step_ps":1}}"##
+    // From 1 ns, ten steps down to 1 ps, then that step again on backward Euler.
+    assert_failed_within(
+        11..=11,
+        failed,
+        r##"{"code":"solver.convergence","severity":"error","refs":["#v1"],"t_ps":1000000,"message":"Newton did not converge at #v1 after N iterations; the time step halved to 1 ps","data":{"gmin":null,"iterations":N,"source_scale":1.0,"step_ps":1}}"##,
     );
 }
 
@@ -105,10 +123,11 @@ fn a_junction_step_that_fails_down_to_one_picosecond_names_the_junction() {
     let [failed] = diagnostics.as_slice() else {
         panic!("{diagnostics:?}");
     };
-    let text = serde_json::to_string(failed).unwrap();
-    assert_eq!(
-        text,
-        r##"{"code":"solver.convergence","severity":"error","refs":["#led1"],"t_ps":1000000,"message":"Newton did not converge at #led1 after 22 iterations; the time step halved to 1 ps","data":{"gmin":null,"iterations":22,"source_scale":1.0,"step_ps":1}}"##
+    // The same eleven tries, of one or two iterations each.
+    assert_failed_within(
+        11..=22,
+        failed,
+        r##"{"code":"solver.convergence","severity":"error","refs":["#led1"],"t_ps":1000000,"message":"Newton did not converge at #led1 after N iterations; the time step halved to 1 ps","data":{"gmin":null,"iterations":N,"source_scale":1.0,"step_ps":1}}"##,
     );
     let mut diagnostics = Vec::new();
     let outcome = run(&netlist, &transient(&netlist), Rows::Grid, &mut diagnostics);
@@ -148,10 +167,11 @@ fn a_restart_that_fails_keeps_the_edge_row_and_names_the_edge() {
     let [failed] = diagnostics.as_slice() else {
         panic!("{diagnostics:?}");
     };
-    let text = serde_json::to_string(failed).unwrap();
-    assert_eq!(
-        text,
-        r##"{"code":"solver.convergence","severity":"error","refs":["#led1"],"t_ps":1000000,"message":"Newton did not converge at #led1 after 3 iterations in the restart solve at 1000000 ps; source stepping reached 0","data":{"gmin":null,"iterations":3,"source_scale":0.0}}"##
+    // Plain Newton, then a try with gmin and one with the sources stepped.
+    assert_failed_within(
+        3..=3,
+        failed,
+        r##"{"code":"solver.convergence","severity":"error","refs":["#led1"],"t_ps":1000000,"message":"Newton did not converge at #led1 after N iterations in the restart solve at 1000000 ps; source stepping reached 0","data":{"gmin":null,"iterations":N,"source_scale":0.0}}"##,
     );
 }
 

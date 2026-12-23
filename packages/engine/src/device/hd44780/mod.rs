@@ -6,8 +6,8 @@
 //! same controller. [`glass`] draws either kind's 16×2 glass with the A00 5×8 ROM [`font`].
 //! This file holds the `hd44780` netlist struct, its JSON wire type, and its electrical side:
 //! `DB0..DB7` push-pull from `VDD` and into `VSS` during a read, the MOS pull-ups on `DB0..DB7`,
-//! `RS` and `R/W`, and the watches on the bus, the supply, `V0`, the backlight and the module's
-//! operating voltage.
+//! `RS` and `R/W`, and the watches on the bus, the supply, `V0`, the backlight, the module's
+//! operating voltage and the least supply a contrast knob on `V0` can work at.
 
 pub mod font;
 pub(crate) mod glass;
@@ -29,10 +29,11 @@ use crate::netlist::json::threshold::{WireThreshold, resolve_threshold};
 use crate::netlist::json::{
     PinMap, WireValue, bounded, resolve_limit, resolve_pins, resolve_value,
 };
-use crate::netlist::{NetId, PartId, Threshold, Value};
+use crate::netlist::{Model, NetId, Netlist, PartId, Threshold, Value};
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage_at};
 use crate::ratings::{PinRatings, rail_margin_pins};
 use crate::watch::{Guaranteed, Signal, Watch};
+use crate::world::Param;
 
 pub use glass::{backlight_on, glass, text_visible, visible_lines};
 pub use model::controller::{HEIGHT, WIDTH};
@@ -82,7 +83,7 @@ pub(crate) const DC_PATHS: [(usize, usize); 18] = [
     (RW, VDD),
 ];
 
-pub(crate) fn chip(part: PartId, dev: &Hd44780) -> Chip {
+pub(crate) fn chip(part: PartId, dev: &Hd44780, netlist: &Netlist) -> Chip {
     let pins = dev.pins;
     let stage = |drop: &Value, resistance: &Value| Stage {
         drop: drop.si.get(),
@@ -128,20 +129,25 @@ pub(crate) fn chip(part: PartId, dev: &Hd44780) -> Chip {
         })
     };
     let mut watches: Vec<Watch> = BUS_PINS.into_iter().map(watch).collect();
-    let powered = |volts: f64| Signal {
-        terms: vec![(Node::from(pins[VDD]), 1.0), (Node::from(pins[VSS]), -1.0)],
-        offset: volts - BOUND_INSIDE_V,
-    };
-    watches.push(Watch {
-        rise: powered(model::MIN_VDD_V),
-        fall: powered(model::RELEASE_VDD_V),
-        gate: None,
-        guaranteed: None,
-    });
+    watches.push(Watch::supply(
+        pins[VDD],
+        pins[VSS],
+        model::MIN_VDD_V,
+        model::RELEASE_VDD_V,
+    ));
     watches.push(across(VDD, VSS, VDD_FAST_V));
     watches.push(across(VDD, V0, dev.lcd_voltage.si.get()));
     watches.push(across(A, K, dev.backlight_voltage.si.get()));
     watches.push(across(VDD, VSS, dev.operating_voltage.si.get()));
+    watches.push(Watch::driven(pins[E]));
+    let knob = knob_supply(netlist, dev);
+    watches.push(match knob {
+        Some(volts) => across(VDD, VSS, volts),
+        None => Watch::comparator(Signal {
+            terms: Vec::new(),
+            offset: 1.0,
+        }),
+    });
     let mut signals: Vec<(&'static str, usize)> = BUS_PINS
         .into_iter()
         .enumerate()
@@ -153,7 +159,10 @@ pub(crate) fn chip(part: PartId, dev: &Hd44780) -> Chip {
         outputs,
         watches,
         signals,
-        samples: Vec::new(),
+        samples: vec![Signal {
+            terms: vec![(Node::from(pins[VDD]), 1.0), (Node::from(pins[VSS]), -1.0)],
+            offset: 0.0,
+        }],
         usarts: &[],
         twi: false,
         sends: false,
@@ -161,19 +170,67 @@ pub(crate) fn chip(part: PartId, dev: &Hd44780) -> Chip {
         draw: Some((pins[VDD], pins[VSS])),
         takes: crate::active::Takes::default(),
         core: Core::Device(Box::new(Native::new(
-            device(&dev.draw),
+            device(&dev.draw, knob.is_some()),
             Quiet,
             model::OUTPUTS,
         ))),
     }
 }
 
-fn device(draw: &LcdDraw) -> model::Hd44780 {
+/// The share of its track a potentiometer keeps at its end, at most. Bourns 3362 (REV. 03/25),
+/// Absolute Minimum Resistance, 1 % or 2 ohms.
+const KNOB_END: f64 = 0.01;
+
+/// The least `VDD - VSS` at which a turn of a potentiometer can bring `VDD - V0` over the LCD
+/// voltage floor. `None` when no potentiometer sets `V0`, so no turn can at any supply.
+///
+/// The potentiometer joins `V0` to `VSS`, with its wiper on one and an end of its track on the
+/// other, and nothing else sets `V0`. Beside it the net may hold the `V0` of any display,
+/// capacitors, and resistors the knob outweighs at its end. Any other part there, such as the
+/// supply or the chip `V0` is shorted to, holds `V0` at every turn. The resistors count as if
+/// all went to `VDD`.
+fn knob_supply(netlist: &Netlist, lcd: &Hd44780) -> Option<f64> {
+    let (v0, vss) = (lcd.pins[V0], lcd.pins[VSS]);
+    let mut track = None;
+    let mut pull = 0.0;
+    for (_, part) in netlist.parts() {
+        if !part.model.pins().contains(&v0) {
+            continue;
+        }
+        match &part.model {
+            Model::Potentiometer(pot) if track.is_none() => {
+                let [a, wiper, b] = pot.pins;
+                let joins = (wiper == v0 && [a, b].contains(&vss))
+                    || (wiper == vss && [a, b].contains(&v0));
+                if !joins {
+                    return None;
+                }
+                track = Some(pot.resistance.si.get());
+            }
+            Model::Resistor(resistor) => {
+                let Param::Fixed(ohms) = &resistor.resistance else {
+                    return None;
+                };
+                if !resistor.pins.contains(&vss) {
+                    pull += 1.0 / ohms.si.get();
+                }
+            }
+            Model::Capacitor(_) => {}
+            Model::Chip(crate::netlist::Chip::Hd44780(other))
+                if (0..other.pins.len()).all(|pin| pin == V0 || other.pins[pin] != v0) => {}
+            _ => return None,
+        }
+    }
+    track.map(|track| lcd.lcd_voltage.si.get() * (1.0 + KNOB_END * track * pull))
+}
+
+fn device(draw: &LcdDraw, knob: bool) -> model::Hd44780 {
     let whole =
         |value: &Value, scale: f64| FieldValue::Int((value.si.get() * scale).round() as i64);
     let fields = [
         ("logic_na", whole(&draw.logic_current, 1e9)),
         ("holds_above_mv", whole(&draw.holds_above, 1e3)),
+        ("contrast_knob", FieldValue::Int(i64::from(knob))),
     ];
     model::Hd44780::new(&Fields::new(&fields)).expect("parse bounds the draw")
 }
@@ -191,19 +248,21 @@ pub(crate) fn input_bands(dev: &Hd44780) -> Vec<crate::inputs::Band> {
 
 /// The part's voltage ratings on `VDD` and its logic pins, `None` when it has no `ratings`
 /// object. Every window is over `VSS`: `VDD` takes `-rail_margin` to `supply_voltage`, and `RS`,
-/// `R/W`, `E` and `DB0..DB7` take `-rail_margin` to `VDD + rail_margin`.
+/// `R/W`, `E` and `DB0..DB7` take `-rail_margin` to `VDD + rail_margin`. `VDD` also takes the
+/// controller's own minimum, [`model::MIN_VDD_V`].
 pub(crate) fn pin_ratings(dev: &Hd44780) -> Option<PinRatings> {
     let ratings = dev.ratings.as_ref()?;
     let si = |value: &Option<Value>| value.as_ref().map(|value| value.si.get());
-    // `operating_voltage` already warns `chip.supply_low` on a bus cycle under the module's
-    // minimum, so the part carries no `supply_min`.
+    // From the controller's minimum up, `operating_voltage` warns `chip.supply_low` on a bus cycle
+    // under the module's. Under the controller's it is off and answers no cycle, so its supply
+    // warns instead.
     Some(rail_margin_pins(
         (Hd44780::PINS[VDD], dev.pins[VDD]),
         (Hd44780::PINS[VSS], dev.pins[VSS]),
         BUS_PINS.map(|pin| (Hd44780::PINS[pin], dev.pins[pin])),
         si(&ratings.rail_margin),
         si(&ratings.supply_voltage),
-        None,
+        Some(model::MIN_VDD_V),
     ))
 }
 

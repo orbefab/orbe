@@ -1,7 +1,7 @@
 // Adapted from maker-sandbox (MIT, Copyright 2026 Alwurts).
-// The viewer: the scene on the whole canvas, and the cards, chips and bars over it. The cards
-// sit on two rails, and the scene moves into the room they leave through the camera's view
-// offset, so a click still lands on what it shows.
+// The viewer: the scene on the whole canvas, and one bar and the cards over it, which overlay.tsx
+// places. The scene moves into the room they leave through the camera's view offset, so a click
+// still lands on what it shows.
 
 import { Canvas, type RootState, useFrame, useThree } from "@react-three/fiber";
 import {
@@ -17,6 +17,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { X } from "lucide-react";
 import { Box3, Color, type Object3D, Vector3 } from "three";
 import { type DrawnScene, drawnBoxes, tagOf } from "./draw";
 import type { CameraMode } from "./camera-frame";
@@ -25,6 +26,7 @@ import { Card, NetworkBody, PartBody, ProbesBody, SerialBody, useProbeRead, Warn
 import {
   type CardId,
   CARDS,
+  chips,
   crowded,
   type Desk,
   type DeskAction,
@@ -33,17 +35,20 @@ import {
   type Rail,
   railCards,
   readDesk,
+  type Seen,
   shows,
   squeezed,
   type Surface,
   titleAction,
   withoutInputs,
 } from "./desk";
-import { CameraPadView, ChipRow, ViewBar } from "./desk-view";
+import { Bar, CameraPadView, ChipRow, MoreMenu, Rule, type ViewProps, ViewTools } from "./desk-view";
+import { Figures } from "./figures";
 import { useSize, useTraced } from "./hooks";
 import { createHoverStore, type HoverStore } from "./hover";
 import { InputsBody } from "./inputs";
-import { type Hold, holdOf, openWarnings, PlayBar } from "./play-bar";
+import { gutter, Overlay, PHONE_PX, railWidth, ROOMY_PX, type Size } from "./overlay";
+import { Clock, type Hold, holdOf, Notices, openWarnings, PANEL, PlayControls, Project } from "./play-bar";
 import type { Command, FrameMessage, Ref, Reply, SceneMessage, ScreenImage } from "./protocol";
 import {
   type Box,
@@ -65,7 +70,7 @@ import { instanceAt } from "./refs";
 import { type Pick, SceneView } from "./scene-view";
 import { commandLine, errorText, type SessionSource } from "./session";
 import { useStageTheme } from "./stage-theme";
-import { freeRooms, type Rect } from "./view-fit";
+import type { Rect } from "./view-fit";
 
 class ShowError extends Component<{ children: ReactNode }, { error: Error | null }> {
   override state = { error: null as Error | null };
@@ -77,7 +82,7 @@ class ShowError extends Component<{ children: ReactNode }, { error: Error | null
     return error === null ? (
       this.props.children
     ) : (
-      <pre className="absolute inset-0 m-0 whitespace-pre-wrap p-4 font-orbe-mono text-[13px] text-orbe-bad">{error.message}</pre>
+      <pre className="absolute inset-0 m-0 whitespace-pre-wrap p-4 font-orbe-mono text-sm text-orbe-bad">{error.message}</pre>
     );
   }
 }
@@ -100,14 +105,15 @@ const stored = {
   },
 };
 
-/** Narrower than this, the viewer shows one card under the play bar. */
-const PHONE_PX = 600;
-/** A phone's card takes at most this share of the viewer's height. */
-const PHONE_CARD_SHARE = 0.42;
 /** How often the cards read `get` while the session plays, in ms of wall time. */
 const READ_MS = 100;
 /** A phone shows one card, which its title folds, so the stage folds none. */
 const NO_FOLDS: ReadonlySet<CardId> = new Set();
+
+/** What of {@link Seen} comes from frames. Once true it stays true until a new scene, so a chip
+ * never goes from under the pointer. */
+type Gave = Omit<Seen, "settable" | "probes">;
+const NOTHING: Gave = { printed: false, warned: false, diagnosed: false, networked: false };
 
 /** Clamps a box `width` by `height` placed at `x`, `y` inside `bounds` wide and tall. */
 const inside = (x: number, y: number, width: number, height: number, bounds: { width: number; height: number }) => ({
@@ -128,7 +134,7 @@ function Tip({ x, y, box, children, testid, interactive = false }: { x: number; 
   });
   return (
     <div
-      className={`absolute left-0 top-0 z-30 max-w-[min(360px,calc(100%-8px))] rounded-md border border-orbe-line bg-orbe-panel px-2 py-1 font-orbe-mono text-[12px] text-orbe-fg shadow-lg ${interactive ? "pointer-events-auto" : "pointer-events-none"}`}
+      className={`absolute left-0 top-0 z-30 max-w-[min(22.5rem,calc(100%-8px))] rounded-orbe bg-orbe-panel px-2.5 py-1.5 font-orbe text-sm text-orbe-fg shadow-orbe ${interactive ? "pointer-events-auto" : "pointer-events-none"}`}
       data-testid={testid}
       ref={node}
       style={{ visibility: "hidden" }}
@@ -177,10 +183,7 @@ function HoverLabel({ hover, box, scene, source, probing, probes }: { hover: Hov
 function Errors({ errors }: { errors: readonly string[] }) {
   if (errors.length === 0) return null;
   return (
-    <pre
-      className="pointer-events-none absolute inset-x-3 bottom-14 z-10 m-0 max-h-[30%] overflow-hidden whitespace-pre-wrap rounded-md bg-orbe-panel/90 p-2 font-orbe-mono text-[12px] text-orbe-bad"
-      data-testid="errors"
-    >
+    <pre className={`${PANEL} pointer-events-none m-0 max-h-40 max-w-full overflow-hidden whitespace-pre-wrap break-words rounded-orbe-bar px-3 py-2 font-orbe-mono text-xs text-orbe-bad`} data-testid="errors">
       {errors.join("\n")}
     </pre>
   );
@@ -264,19 +267,19 @@ function ProbeMarks({ probes, built, marks }: { probes: readonly Probe[]; built:
   return null;
 }
 
-/** The room a warned part's mark leaves around it, and the least it measures, in CSS px. */
+/** The room a part's mark leaves around it, and the least it measures, in CSS px. */
 const MARK_PAD = 6;
 const MARK_MIN = 30;
 
-/** Moves `mark` around the part `warned` belongs to, as the camera draws its box, each frame. A
+/** Moves `mark` around the part `of` belongs to, as the camera draws its box, each frame. A
  * part out of the picture has its mark on the edge it left by. */
-function WarnedMark({ warned, built, mark }: { warned: Ref | null; built: DrawnScene | null; mark: { readonly current: HTMLElement | null } }) {
+function PartMark({ of, built, mark }: { of: Ref | null; built: DrawnScene | null; mark: { readonly current: HTMLElement | null } }) {
   const corners = useMemo(() => {
-    const part = built === null || warned === null ? null : partObject(built, warned);
+    const part = built === null || of === null ? null : partObject(built, of);
     if (part === null) return null;
     const { min, max } = new Box3().setFromObject(part);
     return [0, 1, 2, 3, 4, 5, 6, 7].map((k) => new Vector3(k & 1 ? max.x : min.x, k & 2 ? max.y : min.y, k & 4 ? max.z : min.z));
-  }, [built, warned]);
+  }, [built, of]);
   useFrame(({ camera, size }) => {
     const node = mark.current;
     if (node === null) return;
@@ -302,23 +305,16 @@ function WarnedMark({ warned, built, mark }: { warned: Ref | null; built: DrawnS
   return null;
 }
 
-/** The room left of `right`, right of `left`, and between `top` and `bottom`, or null when it is
- * the whole box. */
-/** The rooms, rounded to whole pixels, as one string, so a move under 1 px measures as no move. */
-function roomsKey(rooms: readonly Rect[]): string {
-  return rooms.map(({ x, y, width, height }) => [x, y, width, height].map(Math.round).join(",")).join(" ");
-}
-
 /** What the probe tool does, said for the pointer in use, and a button that ends it. */
 function ProbingNote({ touch, end }: { touch: boolean; end: () => void }) {
   return (
     <div
-      className="pointer-events-auto flex w-fit max-w-full items-center gap-2 rounded-md border border-orbe-probe/60 bg-orbe-panel py-1 pl-2.5 pr-1 font-orbe-mono text-[11px] text-orbe-probe shadow-[0_4px_16px_rgba(0,0,0,0.25)] backdrop-blur-sm"
+      className={`${PANEL} flex w-fit max-w-full items-center gap-3 rounded-orbe-bar py-1.5 pl-3.5 pr-1.5 text-sm`}
       data-testid="probing"
     >
-      <span className="min-w-0">{touch ? "⌖ Tap a pin, a hole or a part to probe it" : "⌖ Click a pin, a hole or a part to probe it"}</span>
+      <span className="min-w-0">{touch ? "Tap a pin, a hole or a part to probe it" : "Click a pin, a hole or a part to probe it"}</span>
       <button
-        className="h-7 shrink-0 rounded border border-orbe-probe/60 px-2.5 text-orbe-probe hover:bg-orbe-probe/15"
+        className="min-h-8 shrink-0 rounded-full bg-orbe-probe/15 px-3 font-semibold text-orbe-probe hover:bg-orbe-probe/25"
         data-testid="probing-end"
         onClick={end}
         type="button"
@@ -330,13 +326,16 @@ function ProbingNote({ touch, end }: { touch: boolean; end: () => void }) {
 }
 
 interface DeskProps {
+  /** The view's own box. */
+  stage: HTMLElement;
   scene: SceneMessage;
   source: SessionSource;
   send: (command: Command, reportRefusal?: boolean) => Promise<Reply | null>;
   desk: Desk;
   dispatch: (action: DeskAction) => void;
   phone: boolean;
-  size: { width: number; height: number };
+  size: Size;
+  surface: Surface;
   probes: readonly Probe[];
   setProbes: (next: (list: readonly Probe[]) => readonly Probe[]) => void;
   probing: boolean;
@@ -345,22 +344,21 @@ interface DeskProps {
   touch: boolean;
   marks: Map<Ref, HTMLElement>;
   unread: Readonly<Partial<Record<CardId, number>>>;
-  /** The session has sent a network line, so the Network chip has something to show. */
-  networked: boolean;
-  /** The scene has something to set, so the Inputs chip shows. */
-  settable: boolean;
+  /** What the circuit has given the cards so far. */
+  seen: Seen;
   /** The session's time, in ps, when a part was last pressed while paused, or null. */
   waiting: number | null;
   /** The part Hold to press drives, or null for no such button. */
   hold: Hold | null;
-  bar: ReactNode;
+  view: ViewProps;
   pad: ReactNode;
-  onFree: (free: Rect[] | null) => void;
+  toast: ReactNode;
+  onFree: (free: readonly Rect[] | null) => void;
 }
 
-/** The play bar, the rails of cards, the chips and the probe markers. It reads `get` for the
- * Part and Probes cards, so those reads redraw only this layer. */
-function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, setProbes, probing, setProbing, touch, marks, unread, networked, settable, waiting, hold, bar, pad, onFree }: DeskProps) {
+/** The bar, the cards and the probe markers of a running session. It reads `get` for the Part and
+ * Probes cards, so those reads redraw only this layer. */
+function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, surface, probes, setProbes, probing, setProbing, touch, marks, unread, seen, waiting, hold, view, pad, toast, onFree }: DeskProps) {
   const part = desk.selected;
   const partOpen = part !== null && shows(desk, "part", phone) && desk.cards.part === "open";
   const allPins = useMemo(() => (part === null ? [] : pinsOf(scene, part)), [scene, part]);
@@ -380,72 +378,13 @@ function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, s
   }, [partOpen, part, pins, probes]);
   const reads = useTraced(source, refs, [...PART_FIELDS.map(({ field }) => field)], READ_MS);
 
-  const [left, setLeft] = useState<HTMLElement | null>(null);
-  const [right, setRight] = useState<HTMLElement | null>(null);
-  const [top, setTop] = useState<HTMLElement | null>(null);
-  const topHeight = useSize(top).height;
-  const leftHeight = useSize(left).height;
-  const rightHeight = useSize(right).height;
-  const railWidth = Math.round(Math.min(380, Math.max(260, size.width * 0.3)));
-  const gutter = phone ? 8 : 12;
-  const folds = useMemo(
-    () => new Set([...squeezed(desk, "left", leftHeight), ...squeezed(desk, "right", rightHeight), ...crowded(desk, size.width - 2 * railWidth - 3 * gutter, railWidth)]),
-    [desk, leftHeight, rightHeight, size.width, railWidth, gutter],
-  );
+  const [heights, setHeights] = useState<Readonly<Record<Rail, number>>>({ left: 0, right: 0 });
+  const folds = useMemo(() => {
+    if (phone) return NO_FOLDS;
+    const rail = railWidth(size);
+    return new Set([...squeezed(desk, "left", heights.left), ...squeezed(desk, "right", heights.right), ...crowded(desk, size.width - 2 * rail - 3 * gutter(phone), rail)]);
+  }, [desk, heights, phone, size]);
   const cardNodes = useRef(new Map<CardId, HTMLElement>());
-  const playBar = useRef<HTMLElement | null>(null);
-  const bottom = useRef<HTMLDivElement>(null);
-  const [padBox, setPadBox] = useState<HTMLDivElement | null>(null);
-  const padHeight = useSize(padBox).height;
-  const one = useRef<HTMLDivElement>(null);
-  const free = useRef<Rect[] | null>(null);
-
-  // The room the cards leave, measured after each layout and whenever a card's size changes.
-  const measure = useCallback(() => {
-    const { width, height } = size;
-    if (width === 0) return;
-    const box = bottom.current?.offsetParent?.getBoundingClientRect();
-    if (box === undefined) return;
-    const rect = (node: Element | null | undefined) => {
-      const at = node?.getBoundingClientRect();
-      return at === undefined || at.width === 0 ? null : { left: at.left - box.left, right: at.right - box.left, top: at.top - box.top, bottom: at.bottom - box.top };
-    };
-    const padAt = rect(padBox?.firstElementChild);
-    const cardsShow = !desk.sceneOnly && (phone ? phoneCard(desk) !== null : railCards(desk, "left").length + railCards(desk, "right").length > 0);
-    let next: Rect[] | null = null;
-    if (cardsShow || padAt !== null) {
-      const floor = Math.min(rect(bottom.current)?.top ?? height, phone ? (padAt?.top ?? height) : height);
-      if (phone) {
-        const top = rect(one.current)?.bottom ?? rect(playBar.current)?.bottom ?? 0;
-        next = [{ x: 0, y: top, width, height: Math.max(0, floor - top) }];
-      } else {
-        // Each rail's cards as one box, and the pad. The rooms around them are where the board
-        // may go, and the camera picks the one that shows it largest.
-        const stack = (rail: Rail): Rect | null => {
-          const boxes = railCards(desk, rail)
-            .map((card) => rect(cardNodes.current.get(card)))
-            .filter((box) => box !== null);
-          if (boxes.length === 0) return null;
-          const left = Math.min(...boxes.map((box) => box.left));
-          const top = Math.min(...boxes.map((box) => box.top));
-          return { x: left, y: top, width: Math.max(...boxes.map((box) => box.right)) - left, height: Math.max(...boxes.map((box) => box.bottom)) - top };
-        };
-        const covered = [stack("left"), stack("right"), padAt === null ? null : { x: padAt.left, y: padAt.top, width: padAt.right - padAt.left, height: padAt.bottom - padAt.top }];
-        next = freeRooms({ x: 0, y: 0, width, height: floor }, covered.filter((box) => box !== null));
-      }
-    }
-    const was = free.current;
-    if (was === next || (was !== null && next !== null && roomsKey(was) === roomsKey(next))) return;
-    free.current = next;
-    onFree(next);
-  }, [desk, left, onFree, padBox, phone, right, size]);
-  useLayoutEffect(measure);
-  useEffect(() => {
-    const observer = new ResizeObserver(() => measure());
-    for (const node of [left, right, top, bottom.current, padBox, one.current, playBar.current]) if (node) observer.observe(node);
-    for (const node of cardNodes.current.values()) observer.observe(node);
-    return () => observer.disconnect();
-  });
 
   const pin = useCallback((ref: Ref) => setProbes((list) => pinProbe(list, { ref })), [setProbes]);
   const unpin = useCallback((ref: Ref) => setProbes((list) => list.filter((probe) => probe.ref !== ref)), [setProbes]);
@@ -467,9 +406,7 @@ function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, s
     }
   };
   const drop = (card: CardId) => (x: number, y: number) => {
-    const box = bottom.current?.offsetParent?.getBoundingClientRect();
-    if (box === undefined) return;
-    const rail: Rail = x - box.left < box.width / 2 ? "left" : "right";
+    const rail: Rail = x - stage.getBoundingClientRect().left < size.width / 2 ? "left" : "right";
     const before = railCards(desk, rail).find((each) => {
       if (each === card) return false;
       const at = cardNodes.current.get(each)?.getBoundingClientRect();
@@ -477,13 +414,13 @@ function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, s
     });
     dispatch({ type: "move", card, rail, before: before ?? null });
   };
-  const card = (id: CardId, wide: boolean, extra = "") => {
+  const card = (id: CardId) => {
     const squeezedNow = folds.has(id);
     return (
       <Card
         badge={unread[id] ?? 0}
-        className={extra}
-        folded={desk.cards[id] === "folded" || (wide && squeezedNow)}
+        className={phone ? "max-h-full" : ""}
+        folded={desk.cards[id] === "folded" || squeezedNow}
         id={id}
         key={id}
         nodeRef={(node) => {
@@ -492,10 +429,10 @@ function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, s
         }}
         onClose={() => dispatch({ type: "close", card: id })}
         onDrop={drop(id)}
-        onFold={() => dispatch({ type: titleAction(squeezedNow && wide), card: id })}
+        onFold={() => dispatch({ type: titleAction(squeezedNow), card: id })}
         onSwap={() => dispatch({ type: "swap", card: id })}
         title={id === "part" && part !== null ? part : CARDS[id].title}
-        wide={wide}
+        wide={!phone}
       >
         {body(id)}
       </Card>
@@ -503,6 +440,9 @@ function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, s
   };
   const solo = phone ? phoneCard(desk) : null;
   const hide = desk.sceneOnly;
+  const open = hide ? [] : chips(desk, surface, seen);
+  const own = surface === "cli";
+  const roomy = size.width >= ROOMY_PX;
   return (
     <>
       {probes.map(({ ref }, k) => {
@@ -512,7 +452,7 @@ function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, s
         const offer = pinsToOffer(scene, ref, reading).length > 0;
         return (
           <div
-            className="pointer-events-none absolute left-0 top-0 z-[5]"
+            className="pointer-events-none absolute left-0 top-0 z-[5] font-orbe"
             data-testid="probe-mark"
             key={ref}
             ref={(node) => {
@@ -523,69 +463,70 @@ function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, s
           >
             <span className="block h-2.5 w-2.5 rounded-full border-2 border-black/40" style={{ background: colour }} />
             <span
-              className="absolute left-3.5 top-[-4px] whitespace-nowrap rounded border border-l-[3px] border-orbe-line bg-orbe-panel px-1.5 font-orbe-mono text-[11px] leading-[18px] text-orbe-fg"
+              className="absolute left-3.5 top-[-4px] whitespace-nowrap rounded-full bg-orbe-panel px-2.5 text-xs font-semibold leading-6 text-orbe-fg"
               data-testid="probe-label"
-              style={{ borderLeftColor: colour }}
+              style={{ boxShadow: `inset 0 0 0 1.5px ${colour}` }}
             >
               {ref}{" "}
               {offer ? (
                 <span className="text-orbe-muted">pick a pin</span>
               ) : (
-                <span className={reading !== undefined && value === null ? "text-orbe-warn" : ""}>{reading === undefined ? "…" : value === null ? "missing" : fmt(value.value, value.unit)}</span>
+                <span className={reading !== undefined && value === null ? "text-orbe-warn" : ""}>
+                  <Figures>{reading === undefined ? "…" : value === null ? "missing" : fmt(value.value, value.unit)}</Figures>
+                </span>
               )}
             </span>
           </div>
         );
       })}
-      {hide && !probing ? null : (
-        // The play bar, the probe's note and a phone's card stack in one column, so the note
-        // never covers a control, and the left rail starts below them.
-        <div className="pointer-events-none absolute z-10 flex flex-col gap-2" ref={setTop} style={{ top: gutter, left: gutter, right: phone ? gutter : railWidth + 2 * gutter }}>
-          {hide ? null : (
-            <PlayBar
-              hold={hold}
-              nodeRef={(node) => {
-                playBar.current = node;
-              }}
+      <Overlay
+        bar={
+          <Bar full={phone && !hide}>
+            {hide ? null : <PlayControls clock={own && !phone} hold={hold} phone={phone} send={send} source={source} />}
+            {open.length === 0 ? null : (
+              <>
+                {roomy ? <Rule /> : null}
+                <ChipRow cards={open} desk={desk} dispatch={dispatch} folds={folds} phone={phone} unread={unread} />
+              </>
+            )}
+            {roomy ? (
+              <>
+                {hide ? null : <Rule />}
+                <ViewTools {...view} />
+              </>
+            ) : null}
+            <MoreMenu live probing={probing} size={size} setProbing={setProbing} tools={!roomy} touch={touch} view={view} />
+          </Bar>
+        }
+        head={
+          <>
+            {own && !hide ? (
+              <div className="flex max-w-full items-center gap-3">
+                <Project name={scene.project} />
+                {phone ? <Clock source={source} /> : null}
+              </div>
+            ) : null}
+            <Notices
+              onlyFault={hide}
               onWarning={() => {
                 if (desk.cards.warnings === "folded") dispatch({ type: "fold", card: "warnings" });
                 else dispatch({ type: "raise", card: "warnings" });
               }}
-              project={scene.project}
-              send={send}
               source={source}
               waiting={waiting}
             />
-          )}
-          {probing ? <ProbingNote end={() => setProbing(false)} touch={touch} /> : null}
-          {hide || solo === null ? null : (
-            <div className="pointer-events-none flex min-h-0 flex-col" ref={one} style={{ maxHeight: Math.round(size.height * PHONE_CARD_SHARE) }}>
-              {card(solo, false, "max-h-full")}
-            </div>
-          )}
-        </div>
-      )}
-      {hide || phone ? null : (
-        <>
-          <div className="pointer-events-none absolute z-10 flex flex-col justify-end" ref={setLeft} style={{ left: gutter, top: Math.max(64, gutter + topHeight + 8), bottom: 56, width: railWidth }}>
-            <div className="flex max-h-full min-h-0 flex-col gap-2 empty:hidden" data-rail="left">
-              {railCards(desk, "left").map((id) => card(id, true))}
-            </div>
-          </div>
-          <div className="pointer-events-none absolute z-10 flex flex-col" ref={setRight} style={{ right: gutter, top: gutter, bottom: 56 + (padHeight > 0 ? padHeight + 8 : 0), width: railWidth }}>
-            <div className="flex max-h-full min-h-0 flex-col gap-2 empty:hidden" data-rail="right">
-              {railCards(desk, "right").map((id) => card(id, true))}
-            </div>
-          </div>
-        </>
-      )}
-      <div className="pointer-events-none absolute z-20 flex flex-col items-end" ref={setPadBox} style={{ right: gutter, bottom: phone ? 52 : 56 }}>
-        {pad}
-      </div>
-      <div className="pointer-events-none absolute z-20 flex items-center gap-2" ref={bottom} style={{ left: gutter, right: gutter, bottom: gutter }}>
-        <div className="min-w-0 flex-1">{hide ? null : <ChipRow desk={desk} dispatch={dispatch} folds={phone ? NO_FOLDS : folds} networked={networked} phone={phone} settable={settable} unread={unread} />}</div>
-        {bar}
-      </div>
+            {probing ? <ProbingNote end={() => setProbing(false)} touch={touch} /> : null}
+          </>
+        }
+        onFree={onFree}
+        onRails={setHeights}
+        pad={pad}
+        phone={phone}
+        rails={hide || phone ? null : { left: railCards(desk, "left").map(card), right: railCards(desk, "right").map(card) }}
+        size={size}
+        solo={hide || solo === null ? null : card(solo)}
+        toast={toast}
+      />
     </>
   );
 }
@@ -594,23 +535,25 @@ export interface ViewerProps {
   readonly source: SessionSource;
   /** Called once the canvas has its renderer, scene and camera. */
   readonly onCreated?: (state: RootState) => void;
+  /** Called each time a scene's parts and wires are built. A page that shows a picture until then
+   * holds the viewer `inert` under it, which turns its keys off too. */
+  readonly onSceneBuilt?: () => void;
   /** A wheel scrolls the page, and zooms only with Ctrl or ⌘. One finger scrolls the page,
    * unless it lands on a dial, a glass or a button. Two fingers orbit and zoom. The site starts
    * with every card closed. The viewer's own page leaves this off. */
   readonly pageScroll?: boolean;
-  /** The session's time, in ps, when a control of the page's own last pressed a part while the
-   * session was paused, or null. The viewer sees its own presses. */
-  readonly pressedAt?: number | null;
 }
 
 const HINT_MS = 1600;
 
 const KEYS = new Set(["t", "h", "f", "p", "escape"]);
+/** What a person types into, whose letters are its own. A slider takes none. */
+const TYPES = "input:not([type=range]), textarea, select, [contenteditable=true]";
 
 /** Draws the session's scene and its frames, sends presses, `set`, `play`, `pause` and `get`
  * back, and floats the cards over it. `T` toggles the top view, `H` the scene alone, `F` frames
  * the scene and `P` the probe. */
-export function Viewer({ source, onCreated, pageScroll = false, pressedAt = null }: ViewerProps) {
+export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false }: ViewerProps) {
   const surface: Surface = pageScroll ? "site" : "cli";
   const stage = useStageTheme();
   const [box, setBox] = useState<HTMLDivElement | null>(null);
@@ -633,7 +576,7 @@ export function Viewer({ source, onCreated, pageScroll = false, pressedAt = null
   const pad = useMemo(createCameraPad, []);
   const claim = useMemo(() => ({ current: false }), []);
   const marks = useMemo(() => new Map<Ref, HTMLElement>(), []);
-  const [free, setFree] = useState<Rect[] | null>(null);
+  const [free, setFree] = useState<readonly Rect[] | null>(null);
 
   const deskKey = `orbe-viewer-desk-${surface}`;
   const [kept, dispatch] = useReducer(deskReducer, surface, (from: Surface) => readDesk(stored.get(`orbe-viewer-desk-${from}`), from));
@@ -657,19 +600,21 @@ export function Viewer({ source, onCreated, pageScroll = false, pressedAt = null
   const [touch, setTouch] = useState(() => typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches);
   const [preview, setPreview] = useState<Pick | null>(null);
   const [unread, setUnread] = useState<Partial<Record<CardId, number>>>({});
-  const [networked, setNetworked] = useState(false);
+  const [gave, setGave] = useState<Gave>(NOTHING);
   const [warned, setWarned] = useState<Ref | null>(null);
   const warnedMark = useRef<HTMLDivElement>(null);
+  const [pressed, setPressed] = useState(false);
+  const pressMark = useRef<HTMLDivElement>(null);
   const [waiting, setWaiting] = useState<number | null>(null);
-  useEffect(() => {
-    if (pressedAt !== null) setWaiting(pressedAt);
-  }, [pressedAt]);
 
+  const sceneBuilt = useRef(onSceneBuilt);
+  sceneBuilt.current = onSceneBuilt;
   const onBuilt = useCallback(
     (next: DrawnScene) => {
       setPartErrors(next.errors);
       setBuilt(next);
       framing.set(drawnBoxes(next));
+      sceneBuilt.current?.();
     },
     [framing],
   );
@@ -682,6 +627,7 @@ export function Viewer({ source, onCreated, pageScroll = false, pressedAt = null
       };
       // The press lands, and nothing moves until time runs.
       if (command.cmd === "press" && frame.current?.state === "paused") setWaiting(frame.current.t_ps);
+      if (command.cmd === "press") setPressed(true);
       return source.send(command).then(
         (reply) => {
           if (!reply.ok && reportRefusal) fail(errorText(reply.error));
@@ -705,7 +651,8 @@ export function Viewer({ source, onCreated, pageScroll = false, pressedAt = null
           screens.current = [];
           setSendErrors([]);
           setUnread({});
-          setNetworked(false);
+          setGave(NOTHING);
+          setPressed(false);
           setWarned(null);
           setWaiting(null);
           setScene(message);
@@ -727,7 +674,15 @@ export function Viewer({ source, onCreated, pageScroll = false, pressedAt = null
           const wide = (box?.offsetWidth ?? PHONE_PX) >= PHONE_PX;
           const lines = printed.reduce((sum, port) => sum + (port.replace === true ? 0 : Math.max(1, port.text.split("\n").length - 1)), 0);
           const sent = message.network !== undefined && message.network.replace !== true ? message.network.lines.length : 0;
-          if (message.network !== undefined && message.network.lines.length > 0) setNetworked(true);
+          setGave((was) => {
+            const now: Gave = {
+              printed: was.printed || printed.length > 0,
+              warned: was.warned || openWarnings(message) > 0,
+              diagnosed: was.diagnosed || message.diagnostics > 0,
+              networked: was.networked || (message.network?.lines.length ?? 0) > 0,
+            };
+            return (Object.keys(now) as (keyof Gave)[]).every((each) => now[each] === was[each]) ? was : now;
+          });
           // The first frame counts every warning from before the page opened.
           const fresh = Math.max(0, openWarnings(message) - openWarnings(before));
           const missed: Partial<Record<CardId, number>> = {};
@@ -798,8 +753,10 @@ export function Viewer({ source, onCreated, pageScroll = false, pressedAt = null
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      // A page that covers the view while it loads holds it inert, and its keys with it.
+      if (box?.closest("[inert]") != null) return;
       const target = event.target as HTMLElement | null;
-      if (target?.closest("input, textarea, select, [contenteditable=true]") != null || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (target?.closest(TYPES) != null || event.ctrlKey || event.metaKey || event.altKey) return;
       const key = event.key.toLowerCase();
       if (!KEYS.has(key)) return;
       if (key === "t") setMode((current) => (current === "top" ? "tilted" : "top"));
@@ -814,7 +771,7 @@ export function Viewer({ source, onCreated, pageScroll = false, pressedAt = null
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pad, preview, probing]);
+  }, [box, pad, preview, probing]);
 
   // The pointer last used, so the page says tap or click.
   useEffect(() => {
@@ -884,25 +841,26 @@ export function Viewer({ source, onCreated, pageScroll = false, pressedAt = null
     [onCreated],
   );
 
-  const bar = (
-    <ViewBar
-      desk={desk}
-      dispatch={dispatch}
-      mode={mode}
-      pad={pad}
-      printed={(built?.printed.length ?? 0) > 0}
-      sceneOnlyOnly={!live}
-      seeThrough={seeThrough}
-      setMode={setMode}
-      setSeeThrough={setSeeThrough}
-    />
-  );
-  // The site's page has a Hold to press of its own under the stage.
-  const hold = useMemo(() => (scene === null || pageScroll ? null : holdOf(scene)), [scene, pageScroll]);
+  const view: ViewProps = { mode, setMode, pad, desk, dispatch, printed: (built?.printed.length ?? 0) > 0, seeThrough, setSeeThrough };
+  const seen: Seen = { ...gave, settable, probes: probes.length };
+  const hold = useMemo(() => (scene === null ? null : holdOf(scene)), [scene]);
+  // The part to press wears a ring until something is pressed.
+  const invites = live && !pressed && !desk.sceneOnly ? (hold?.ref ?? null) : null;
   const padView = desk.pad ? <CameraPadView pad={pad} top={mode === "top"} /> : null;
+  const errors = [...partErrors, ...sendErrors];
+  const toast = (
+    <>
+      <Errors errors={errors} />
+      {hint === null ? null : (
+        <div className="pointer-events-none rounded-full bg-orbe-fg px-4 py-2 text-center font-orbe text-sm font-semibold text-orbe-ground" data-testid="gesture-hint">
+          {hint}
+        </div>
+      )}
+    </>
+  );
   return (
     <div
-      className="relative h-full w-full overflow-hidden"
+      className="orbe-viewer relative h-full w-full overflow-hidden"
       data-testid="viewer"
       data-surface={surface}
       ref={setBox}
@@ -914,7 +872,8 @@ export function Viewer({ source, onCreated, pageScroll = false, pressedAt = null
           <StageBackdrop color={stage.background} />
           <CameraRig framing={framing} free={free} mode={mode} pad={pad} pageScroll={pageScroll} />
           <ProbeMarks built={built} marks={marks} probes={probes} />
-          <WarnedMark built={built} mark={warnedMark} warned={warned} />
+          <PartMark built={built} mark={warnedMark} of={warned} />
+          <PartMark built={built} mark={pressMark} of={invites} />
           {scene === null ? null : (
             <Suspense fallback={null}>
               <SceneView
@@ -938,19 +897,22 @@ export function Viewer({ source, onCreated, pageScroll = false, pressedAt = null
         </Canvas>
       </ShowError>
       {built === null && closed === null ? (
-        <div className="pointer-events-none absolute inset-0 grid place-items-center font-orbe-mono text-[12px] text-orbe-muted" data-testid="loading">
+        <div className="pointer-events-none absolute inset-0 grid place-items-center p-4 text-center font-orbe text-sm text-orbe-muted" data-testid="loading">
           {scene === null ? "Waiting for the session…" : "Loading the scene…"}
         </div>
       ) : null}
       {warned === null || desk.sceneOnly ? null : (
-        <div className="pointer-events-none absolute left-0 top-0 z-[4] rounded-lg border-2 border-orbe-warn" data-ref={warned} data-testid="warned-part" ref={warnedMark} style={{ visibility: "hidden" }}>
-          <span className="absolute -right-2 -top-2 grid h-5 w-5 place-items-center rounded-full bg-orbe-warn text-[13px] font-bold leading-none text-black">!</span>
+        <div className="pointer-events-none absolute left-0 top-0 z-[4] rounded-orbe-bar border-2 border-orbe-warn" data-ref={warned} data-testid="warned-part" ref={warnedMark} style={{ visibility: "hidden" }}>
+          <span className="absolute -right-2 -top-2 grid size-5 place-items-center rounded-full bg-orbe-warn font-orbe text-[13px] font-bold leading-none text-black">!</span>
         </div>
       )}
-      <Errors errors={[...partErrors, ...sendErrors]} />
-      {closed === null && scene !== null && live ? (
+      {invites === null ? null : (
+        <div className="pointer-events-none absolute left-0 top-0 z-[4] grid place-items-center" data-ref={invites} data-testid="press-here" ref={pressMark} style={{ visibility: "hidden" }}>
+          <span className="block size-7 animate-orbe-ring rounded-full border-2 border-orbe-accent motion-reduce:animate-none" />
+        </div>
+      )}
+      {closed === null && box !== null && scene !== null && live ? (
         <DeskLayer
-          bar={bar}
           desk={desk}
           dispatch={dispatch}
           marks={marks}
@@ -965,23 +927,33 @@ export function Viewer({ source, onCreated, pageScroll = false, pressedAt = null
           setProbing={setProbing}
           size={size}
           hold={hold}
-          networked={networked}
-          settable={settable}
+          seen={seen}
+          stage={box}
+          surface={surface}
+          toast={toast}
           touch={touch}
           source={source}
           waiting={waiting}
           unread={unread}
+          view={view}
         />
       ) : closed === null ? (
-        <>
-          <div className="pointer-events-none absolute z-20 flex flex-col items-end" style={{ right: 12, bottom: 56 }}>
-            {padView}
-          </div>
-          <div className="pointer-events-none absolute bottom-3 right-3 z-20">{bar}</div>
-        </>
+        <Overlay
+          bar={
+            <Bar>
+              <ViewTools {...view} />
+              <MoreMenu live={false} probing={probing} size={size} setProbing={setProbing} tools={false} touch={touch} view={view} />
+            </Bar>
+          }
+          onFree={setFree}
+          pad={padView}
+          phone={phone}
+          size={size}
+          toast={toast}
+        />
       ) : null}
       {closed === null ? null : (
-        <div className="absolute inset-0 z-40 grid place-items-center bg-[rgba(16,17,20,0.8)] p-4 font-orbe-mono text-[13px] text-[#e6ebf2]" data-testid="closed">
+        <div className="absolute inset-0 z-40 grid place-items-center bg-orbe-ground/80 p-4 text-center font-orbe text-base text-orbe-fg" data-testid="closed">
           {`the session ended: ${closed}`}
         </div>
       )}
@@ -989,25 +961,17 @@ export function Viewer({ source, onCreated, pageScroll = false, pressedAt = null
         <Tip box={box} interactive testid="probe-tip" x={preview.x} y={preview.y}>
           <div className="flex items-center gap-2">
             <span>{preview.ref}</span>
-            <button aria-label="Cancel" className="ml-auto grid h-6 w-6 place-items-center rounded text-orbe-muted hover:text-orbe-fg" onClick={() => setPreview(null)} type="button">
-              ×
+            <button aria-label="Cancel" className="ml-auto grid size-7 place-items-center rounded-full text-orbe-muted hover:bg-orbe-field hover:text-orbe-fg" onClick={() => setPreview(null)} type="button">
+              <X aria-hidden="true" className="size-4" />
             </button>
           </div>
           <ReadLine refName={preview.ref} scene={scene} source={source} />
-          <button className="mt-1 h-8 w-full rounded border border-orbe-probe/60 bg-orbe-probe/15 text-orbe-probe" data-testid="probe-pin" onClick={pinPreview} type="button">
-            ⌖ Pin this probe
+          <button className="mt-1.5 min-h-9 w-full rounded-full bg-orbe-probe/15 px-4 font-semibold text-orbe-probe hover:bg-orbe-probe/25" data-testid="probe-pin" onClick={pinPreview} type="button">
+            Pin this probe
           </button>
         </Tip>
       )}
       <HoverLabel box={box} hover={hover} probes={probes} probing={probing} scene={scene} source={source} />
-      {hint === null ? null : (
-        <div
-          className="pointer-events-none absolute bottom-16 left-1/2 z-30 max-w-[calc(100%-24px)] -translate-x-1/2 whitespace-nowrap rounded-md border border-orbe-line bg-orbe-panel px-2.5 py-1.5 font-orbe-mono text-[12px] text-orbe-fg"
-          data-testid="gesture-hint"
-        >
-          {hint}
-        </div>
-      )}
     </div>
   );
 }

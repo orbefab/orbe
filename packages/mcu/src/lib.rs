@@ -112,8 +112,16 @@ pub trait Mcu: Clone + Send + std::fmt::Debug + 'static {
     /// Whether the maker's program has driven output `output`'s pin high or low at any stop so
     /// far, however briefly. A pull is no drive, and neither is what the bootloader or the
     /// system start-up did. A pin the chip's hardware makes a program hold at one level does not
-    /// count, such as the `SS` of an ATmega328P's SPI master. A chip that never says drove none.
+    /// count, such as the `SS` of an ATmega328P's SPI master. It stays `true` through a later
+    /// reset, and the bootloader or the start-up that runs again after one still does not count.
+    /// A chip that never says drove none.
     fn drove(&self, _output: usize) -> bool {
+        false
+    }
+    /// [`Mcu::drove`] of the program's run since the chip's last reset, whatever reset it. It
+    /// starts over at the reset, by the next stop at the latest, and stays `false` until the
+    /// program runs again and drives the pin.
+    fn drove_since_reset(&self, _output: usize) -> bool {
         false
     }
     /// Its watches' levels from `at` on, in the order the engine built its watches.

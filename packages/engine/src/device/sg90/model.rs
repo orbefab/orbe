@@ -24,13 +24,13 @@
 //! stays where it was and stops following. The control board in a taken-apart SG90 is an
 //! AA51880. Its sheet gives no operating supply range, no UVLO and no restart level. The 2.3 V
 //! figure is VREG minimum, the regulator output at Vcc 4.8 V. Below 3.0 V the shaft does not
-//! follow and the draw is none. 3.0 V is the bottom of the operating range 4tronix lists for
-//! an SG90, the lowest such minimum among the cited sheets. A supply that
-//! returns above 3.0 V follows the next pulse. When the moving draw itself pulls the supply
+//! follow, and the draw is the 5 mA hold, faded with the supply. 3.0 V is the bottom of the
+//! operating range 4tronix lists for an SG90, the lowest such minimum among the cited sheets. A
+//! supply that returns above 3.0 V follows the next pulse. When the moving draw itself pulls the supply
 //! under 3.0 V, the shaft holds and the part warns that the supply sags under that draw. A
 //! real SG90 browns out and jitters there, because the controller resets and tries again. The
-//! model holds the shaft instead of buzzing, and the draw returns to the 5 mA hold as soon as
-//! the rail recovers. The host samples the supply at every accepted step, and a read of the
+//! model holds the shaft instead of buzzing, and the draw drops to the 5 mA hold until the
+//! next pulse. The host samples the supply at every accepted step, and a read of the
 //! angle is the shaft's place at that read. The shaft powers on at 90°, the centre the horn
 //! is drawn at.
 
@@ -55,8 +55,9 @@ const RATED_MV: i32 = 4_800;
 const WARN_BELOW_MV: i32 = 4_500;
 /// The 6 V figure, millivolts. At and above it the speed holds.
 const FAST_MV: i32 = 6_000;
-/// Below this the shaft does not follow and the draw is none. 4tronix lists 3.0 V.
-const FLOOR_MV: i32 = 3_000;
+/// Below this the shaft does not follow. 4tronix lists 3.0 V, and this is the least supply that
+/// still reads as 3.00 V, so a servo that holds gives a warning.
+const FLOOR_MV: i32 = 2_995;
 /// Volt. The least supply a sample reads as [`FLOOR_MV`], since it rounds to the millivolt. A
 /// pulse that ends under it is not followed.
 pub const FLOOR_V: f64 = (FLOOR_MV as f64 - 0.5) * 1e-3;
@@ -278,11 +279,15 @@ impl Device for Sg90 {
         Drives::OFF
     }
 
+    /// Below the floor it draws what it holds with, faded with the supply. The sheets give no draw
+    /// there. Drawing nothing would let a supply too weak for the hold rise back over the floor and
+    /// fall under it again, at every step. With one load on both sides it settles, and only a new
+    /// pulse starts the moving draw.
     fn draw(&self) -> Draw {
-        let amps = if self.powered() {
-            if self.moving { RUN_A } else { IDLE_A }
-        } else {
-            0.0
+        let amps = match self.supply_mv {
+            None => 0.0,
+            Some(_) if self.moving => RUN_A,
+            Some(_) => IDLE_A,
         };
         Draw {
             amps,
@@ -566,7 +571,7 @@ mod tests {
         pulse(&mut dev, MS, 1_000);
         assert!(dev.command.is_none());
         assert_eq!(degrees(&dev), 90.0);
-        assert_eq!(dev.draw().amps, 0.0);
+        assert_eq!(dev.draw().at(0.0), (0.0, 0.0));
         assert!(run(&mut dev, MS + 500 * MS).is_none());
         assert_eq!(degrees(&dev), 90.0);
     }
@@ -592,7 +597,7 @@ mod tests {
         pulse(&mut dev, MS, 500);
         assert!(dev.command.is_none());
         assert_eq!(degrees(&dev), 90.0);
-        assert_eq!(dev.draw().amps, 0.0);
+        assert_eq!(dev.draw().amps, IDLE_A);
         assert!(run(&mut dev, MS + 500 * MS).is_none());
         assert_eq!(degrees(&dev), 90.0);
     }
@@ -667,7 +672,7 @@ mod tests {
         dev.sample(&mut cx, at(MS + 60 * MS), &[1.44]);
         assert!(run(&mut dev, MS + 500 * MS).is_none());
         assert_eq!(degrees(&dev), held);
-        assert_eq!(dev.draw().amps, 0.0);
+        assert_eq!(dev.draw().amps, IDLE_A);
     }
 
     #[test]
@@ -682,7 +687,7 @@ mod tests {
             cx.broken().is_none(),
             "one low sample is not yet known to be the moving draw"
         );
-        assert_eq!(dev.draw().amps, 0.0);
+        assert_eq!(dev.draw().amps, IDLE_A);
         assert_eq!(degrees(&dev), 90.0);
         let mut cx = Cx::default();
         dev.sample(&mut cx, at(MS + 2), &[5.0]);
@@ -702,7 +707,7 @@ mod tests {
         dev.sample(&mut cx, at(MS), &[2.0]);
         dev.sample(&mut cx, at(MS + 2), &[2.0]);
         assert!(cx.broken().is_none());
-        assert_eq!(dev.draw().amps, 0.0);
+        assert_eq!(dev.draw().amps, IDLE_A);
         assert_eq!(degrees(&dev), 90.0);
     }
 
@@ -721,7 +726,7 @@ mod tests {
         let mut cx = Cx::default();
         dev.sample(&mut cx, stop.at, &[2.52]);
         assert!(cx.broken().is_none());
-        assert_eq!(dev.draw().amps, 0.0);
+        assert_eq!(dev.draw().amps, IDLE_A);
         assert_eq!(degrees(&dev), 90.0);
         let confirm = dev
             .run_until(&mut Cx::default(), at(MS + 10 * MS))

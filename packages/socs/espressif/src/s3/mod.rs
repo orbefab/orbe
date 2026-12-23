@@ -424,6 +424,8 @@ pub struct Esp32s3 {
     crashes: Arc<Vec<Crash>>,
     /// The tick and PC of the store that reset the chip, which holds it in reset from then on.
     restarted: Option<(Tick, Pc)>,
+    /// The tick it last booted at, 0 until its program resets its CPUs.
+    booted: Tick,
     /// The PC after the store that started the last I2C0 or I2C1 transfer, which a setting the
     /// transfer meets later names.
     i2c_pc: [Pc; 2],
@@ -619,6 +621,7 @@ impl Esp32s3 {
         self.take_crash();
         let state: Vec<boot::Value> = boot::state().collect();
         let now = self.soc.restart(at, boot::clock_words(&state));
+        self.booted = now;
         for (addr, bytes) in &rom.data {
             self.soc.poke(*addr, bytes);
         }
@@ -834,6 +837,7 @@ impl Esp32s3 {
             redrawn: None,
             crashes: Arc::default(),
             restarted: None,
+            booted: Tick(0),
             i2c_pc: [Pc {
                 core: CoreId::Pro,
                 pc: 0,
@@ -1351,6 +1355,12 @@ impl Esp32s3 {
     /// The tick and PC of the store that reset the chip, if one did.
     pub fn restart(&self) -> Option<(Tick, Pc)> {
         self.restarted
+    }
+
+    /// The tick it last booted at: 0 at power-on or a `CHIP_PU` release, or the tick of the last
+    /// reset of its CPUs it booted again after.
+    pub(crate) fn booted(&self) -> Tick {
+        self.booted
     }
 
     /// The tick through which both cores have run everything.

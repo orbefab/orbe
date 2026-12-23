@@ -36,18 +36,7 @@ fn project(name: &str) -> tempfile::TempDir {
         &root.join("packages/scene/tests/fixtures").join(name),
         dir.path(),
     );
-    let catalog = root.join("parts");
-    let mut ids: Vec<String> = fs::read_dir(&catalog)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .filter(|id| catalog.join(id).join("part.jsonc").is_file())
-        .collect();
-    ids.sort();
-    for id in &ids {
-        let dest = dir.path().join("parts").join(id);
-        copy_dir(&catalog.join(id), &dest);
-        layout::nest_uses(&catalog, &dest, &mut Vec::new());
-    }
+    layout::install_catalog(dir.path());
     dir
 }
 
@@ -1821,18 +1810,7 @@ fn block_project(name: &str) -> (tempfile::TempDir, PathBuf) {
         dir.path().join("registry.jsonc"),
     )
     .unwrap();
-    let catalog = root.join("parts");
-    let mut ids: Vec<String> = fs::read_dir(&catalog)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .filter(|id| catalog.join(id).join("part.jsonc").is_file())
-        .collect();
-    ids.sort();
-    for id in &ids {
-        let dest = dir.path().join("parts").join(id);
-        copy_dir(&catalog.join(id), &dest);
-        layout::nest_uses(&catalog, &dest, &mut Vec::new());
-    }
+    layout::install_catalog(dir.path());
     (dir, block_dir)
 }
 
@@ -2755,18 +2733,7 @@ fn devkitc_sw_reset_restarts_firmware_holds_in_reset_and_follows_en_rc_delay() {
     let root = repo();
     copy_dir(&root.join("blocks/devkitc-button-led"), dir.path());
     fs::remove_file(dir.path().join("block.jsonc")).unwrap();
-    let catalog = root.join("parts");
-    let mut ids: Vec<String> = fs::read_dir(&catalog)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .filter(|id| catalog.join(id).join("part.jsonc").is_file())
-        .collect();
-    ids.sort();
-    for id in &ids {
-        let dest = dir.path().join("parts").join(id);
-        copy_dir(&catalog.join(id), &dest);
-        layout::nest_uses(&catalog, &dest, &mut Vec::new());
-    }
+    layout::install_catalog(dir.path());
     let path = dir.path();
     let mut live = Live::new("t", Files::disk());
     let Data::Opened { diagnostics, .. } = run(&mut live, path, "open") else {
@@ -2935,18 +2902,7 @@ fn devkitc_sw_reset_reports_esp_rst_poweron_reset_reason() {
 "#,
     )
     .unwrap();
-    let catalog = root.join("parts");
-    let mut ids: Vec<String> = fs::read_dir(&catalog)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .filter(|id| catalog.join(id).join("part.jsonc").is_file())
-        .collect();
-    ids.sort();
-    for id in &ids {
-        let dest = dir.path().join("parts").join(id);
-        copy_dir(&catalog.join(id), &dest);
-        layout::nest_uses(&catalog, &dest, &mut Vec::new());
-    }
+    layout::install_catalog(dir.path());
     let netlist = orbe_scene::read(&Files::disk(), &dir.path().join("scene.jsonc")).unwrap();
     let mut doc: serde_json::Value = serde_json::from_str(&netlist.json).unwrap();
     let parts = doc["parts"].as_array_mut().unwrap();

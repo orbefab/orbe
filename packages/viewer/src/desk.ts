@@ -16,36 +16,64 @@ export interface CardInfo {
   readonly title: string;
   /** The rail it starts on. */
   readonly rail: Rail;
-  /** Whether a chip opens it. The Part card opens from a click on a part. */
-  readonly chip: boolean;
   /** A stream of text, whose body keeps one height however much text has come. */
   readonly stream: boolean;
 }
 
 /** Every card. A new panel is one row here and one case in the card body's switch. */
 export const CARDS: Readonly<Record<CardId, CardInfo>> = {
-  part: { title: "Part", rail: "right", chip: false, stream: false },
-  probes: { title: "Probes", rail: "right", chip: true, stream: false },
-  inputs: { title: "Inputs", rail: "right", chip: true, stream: false },
-  serial: { title: "Serial", rail: "left", chip: true, stream: true },
-  warnings: { title: "Warnings", rail: "left", chip: true, stream: false },
-  network: { title: "Network", rail: "left", chip: true, stream: true },
+  part: { title: "Part", rail: "right", stream: false },
+  probes: { title: "Probes", rail: "right", stream: false },
+  inputs: { title: "Inputs", rail: "right", stream: false },
+  serial: { title: "Serial", rail: "left", stream: true },
+  warnings: { title: "Warnings", rail: "left", stream: false },
+  network: { title: "Network", rail: "left", stream: true },
 };
 
 export const CARD_IDS = Object.keys(CARDS) as readonly CardId[];
 
-/** The chips along the bottom, in their order. Warnings comes early, so a phone shows it whole. */
-export const CHIPS: readonly CardId[] = ["serial", "warnings", "inputs", "probes", "network"];
+/** The cards the bar has a chip for, in their order. A click on a part opens the Part card. */
+const CHIPS: readonly CardId[] = ["serial", "warnings", "inputs", "probes", "network"];
+
+/** What the circuit has given the cards since its scene opened. */
+export interface Seen {
+  /** The sketch printed. */
+  readonly printed: boolean;
+  /** A warning the scene does not accept, or a fault. */
+  readonly warned: boolean;
+  /** Any warning, the ones the scene accepts included. */
+  readonly diagnosed: boolean;
+  /** The scene has something to set. */
+  readonly settable: boolean;
+  /** A board did something on the network. */
+  readonly networked: boolean;
+  readonly probes: number;
+}
+
+/** The chips the bar shows, in their order: a card that holds something, and one that is up. A
+ * person on their own computer also gets Probes from the start, and Warnings for the ones their
+ * scene accepts. */
+export function chips(desk: Desk, surface: Surface, seen: Seen): CardId[] {
+  const own = surface === "cli";
+  const holds: Readonly<Partial<Record<CardId, boolean>>> = {
+    serial: seen.printed,
+    warnings: seen.warned || (own && seen.diagnosed),
+    inputs: seen.settable,
+    probes: seen.probes > 0 || own,
+    network: seen.networked,
+  };
+  return CHIPS.filter((card) => holds[card] === true || desk.cards[card] !== "closed");
+}
 
 export interface Desk {
   readonly cards: Readonly<Record<CardId, CardState>>;
   readonly rail: Readonly<Record<CardId, Rail>>;
   /** Every card in slot order. The right rail stacks its cards down from the top in this order,
-   * and the left rail up from the chips. */
+   * and the left rail up from the bar. */
   readonly order: readonly CardId[];
   /** The cards that are not closed, from the one raised longest ago to the latest. */
   readonly raised: readonly CardId[];
-  /** The camera pad is open, rather than folded into the view bar. */
+  /** The camera's own buttons show. */
   readonly pad: boolean;
   /** Serial opens by itself when the sketch first prints, until the person opens, folds, moves or
    * closes it. */
@@ -196,7 +224,7 @@ export function railCards(desk: Desk, rail: Rail): CardId[] {
 /** A card's least height while open, in CSS px. Below this a rail folds a card. */
 export const CARD_MIN_PX = 190;
 /** A folded card's title bar and the gap under it, in CSS px. */
-export const TITLE_PX = 34;
+export const TITLE_PX = 48;
 export const GAP_PX = 8;
 
 /** The open cards a rail `height` px tall folds for room: those raised longest ago, until the

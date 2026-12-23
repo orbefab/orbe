@@ -126,6 +126,17 @@ opt-level = 3
 [profile.dev.package.sha2]
 opt-level = 3
 
+# Every scene and part a test reads goes through these two parsers, and a motor's or a diode's
+# step through `libm`. They change only when a version does, so a rebuild rarely pays for this.
+[profile.dev.package.jsonc-parser]
+opt-level = 3
+
+[profile.dev.package.serde_json]
+opt-level = 3
+
+[profile.dev.package.libm]
+opt-level = 3
+
 # The binary `scripts/release-build.sh` publishes. Symbols are not part of it.
 [profile.release]
 strip = true

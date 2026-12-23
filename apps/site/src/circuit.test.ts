@@ -51,8 +51,8 @@ function blockItem(name: string, board: string, extra: readonly FileEntry[] = []
   };
 }
 
-function placed(ref: string, id: string, values: SceneValue[] = [], press = false): ScenePart {
-  return { ref, part: id, press, values };
+function placed(ref: string, id: string, values: SceneValue[] = []): ScenePart {
+  return { ref, part: id, press: false, values };
 }
 
 function useOf(
@@ -152,18 +152,6 @@ describe("readCatalogUse", () => {
       [partItem("nano-board"), partItem("trimmer")],
     );
     expect(circuits.light?.placed.find((part) => part.ref === "trim")?.values).toEqual(["10 kΩ", "position 0.5"]);
-  });
-
-  it("holds the first placed part with a press input, in scene order", () => {
-    const { circuits } = useOf(
-      "demo",
-      "nano-board",
-      [placed("nano", "nano-board"), placed("btn1", "switch", [], true), placed("sw", "switch", [], true)],
-      [partItem("nano-board"), partItem("switch")],
-    );
-    expect(circuits.demo?.hold).toBe("@btn1");
-    const quiet = useOf("quiet", "nano-board", [placed("nano", "nano-board")], [partItem("nano-board")]);
-    expect(quiet.circuits.quiet?.hold).toBeNull();
   });
 
   it("shows a sketch's .h and .cpp and counts test files, not expect lines", () => {

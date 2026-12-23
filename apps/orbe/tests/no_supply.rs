@@ -108,7 +108,6 @@ fn an_unpowered_nano_runs_to_its_end_with_the_warning() {
 /// `power_u2` is true.
 fn two_chip_project(power_u2: bool, test: &str) -> TempDir {
     let dir = tempfile::tempdir().unwrap();
-    let catalog = common::repo().join("parts");
     for id in [
         "atmega328p-dip28",
         "battery-9v",
@@ -117,9 +116,7 @@ fn two_chip_project(power_u2: bool, test: &str) -> TempDir {
         "resistor-axial",
         "led-5mm",
     ] {
-        let dest = dir.path().join("parts").join(id);
-        common::copy_dir(&catalog.join(id), &dest);
-        common::nest_uses(&catalog, &dest, &mut Vec::new());
+        common::install_part(id, &dir.path().join("parts").join(id));
     }
     fs::create_dir_all(dir.path().join("build")).unwrap();
     fs::copy(

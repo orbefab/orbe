@@ -38,6 +38,7 @@ mod sheet;
 mod source;
 mod summary;
 mod syntax;
+mod text;
 mod units;
 mod wiring;
 
@@ -87,10 +88,11 @@ pub use project_file::{
 pub use published::is_published;
 pub use shape::NEWER_MAY_READ;
 pub use sheet::{
-    BenchNote, BenchPart, Feed, Keeps, Kept, Place, Placed, Sheet, SheetFile, SheetPart, SheetWire,
-    Supply, sheet,
+    BenchNote, BenchPart, Feed, Jumpers, Keeps, Kept, Place, Placed, Sheet, SheetFile, SheetPart,
+    SheetWire, Supply, sheet,
 };
 pub use syntax::read_value;
+pub use text::{Found, Rank, Text};
 pub use wiring::{WIRE_ALLOWANCES, WireAllowance, wire_allowance};
 /// The SI value of `text` in `unit`, using the grammar a scene param uses: `220`, `10k`,
 /// `10kohm`, `4.7 kΩ`, `3.3V`. `unit` is the part file's unit, such as `V`, `ohm` or `1`.

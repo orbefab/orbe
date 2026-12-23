@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { search, type Searchable } from "./search";
+import { answer, search, type Searchable } from "./search";
 
 const PARTS: readonly Searchable[] = [
   {
@@ -54,5 +54,20 @@ describe("search", () => {
 
   it("does not match across word boundaries inside compacted phrases", () => {
     expect(search(PARTS, "nano").map((p) => p.name)).toEqual(["nano-board"]);
+  });
+});
+
+describe("answer", () => {
+  const parts = PARTS.map((part) => ({ ...part, section: part.name.startsWith("display") ? "Screens" : "Boards" }));
+  const names = (query: string) => answer(parts, query).map((part) => part.name);
+
+  it("finds what orbe search finds", () => {
+    expect(names("joystick")).toEqual(["joystick-ky023"]);
+    expect(names("stepper")).toEqual([]);
+  });
+
+  it("finds a group by its name, and a word in the plural", () => {
+    expect(names("screens")).toEqual(["display-7seg-ca"]);
+    expect(names("joysticks")).toEqual(["joystick-ky023"]);
   });
 });

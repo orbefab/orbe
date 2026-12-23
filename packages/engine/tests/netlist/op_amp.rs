@@ -122,3 +122,43 @@ fn each_field_rejects_a_bad_value_and_the_wrong_unit() {
         .unwrap_or_else(|errors| panic!("{field} 0: {errors:?}"));
     }
 }
+
+/// `inputs_in_range` is one of two words, `both` when left out, and `ratings.input_voltage` is a
+/// positive voltage.
+#[test]
+fn an_op_amp_says_how_many_inputs_its_output_needs_in_range() {
+    use orbe_engine::chip::InputsInRange;
+
+    let with = |words: Option<&str>, volts: f64| {
+        let mut doc: serde_json::Value = serde_json::from_str(&op_amp()).unwrap();
+        let part = (doc["parts"].as_array_mut().unwrap().iter_mut())
+            .find(|part| part["kind"] == "op_amp")
+            .unwrap();
+        if let Some(words) = words {
+            part["inputs_in_range"] = words.into();
+        }
+        part["ratings"] = serde_json::json!({ "input_voltage": { "value": volts, "unit": "V" } });
+        doc.to_string()
+    };
+    for (words, range) in [
+        (None, InputsInRange::Both),
+        (Some("both"), InputsInRange::Both),
+        (Some("one"), InputsInRange::One),
+    ] {
+        let netlist = netlist::parse(with(words, 32.0).as_bytes()).unwrap();
+        let op = netlist
+            .parts()
+            .find_map(|(_, part)| match &part.model {
+                Model::OpAmp(op) => Some(op),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(op.inputs_in_range, range, "{words:?}");
+        assert_eq!(op.max_input.as_ref().unwrap().si.get(), 32.0);
+    }
+    assert!(netlist::parse(with(Some("neither"), 32.0).as_bytes()).is_err());
+    assert_eq!(
+        codes(&with(None, 0.0)),
+        ["netlist.value ratings.input_voltage positive"]
+    );
+}

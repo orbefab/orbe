@@ -10,11 +10,15 @@ A paragraph with \`code\` and [a link](https://example.com).
 arduino-cli compile --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc --output-dir build firmware/dial
 \`\`\`
 
+\`\`\`sh
+orbe run --for 2s
+\`\`\`
+
 Install it with \`orbe add x\`.
 `;
 
 describe("readmeParagraphs", () => {
-  it("keeps a fenced block whole, as its lines, apart from the paragraphs", () => {
+  it("keeps a fenced block apart from the paragraphs, and leaves the line that rebuilds the sketch to the file", () => {
     expect(readmeParagraphs(README, false)).toEqual([
       [
         { kind: "text", text: "A paragraph with " },
@@ -26,7 +30,7 @@ describe("readmeParagraphs", () => {
       [
         {
           kind: "fence",
-          text: "# Rebuild build/ after you change the sketch.\narduino-cli compile --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc --output-dir build firmware/dial",
+          text: "orbe run --for 2s",
         },
       ],
     ]);

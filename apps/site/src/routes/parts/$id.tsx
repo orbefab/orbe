@@ -15,6 +15,7 @@ export const Route = createFileRoute("/parts/$id")({
       description: record?.description ?? "",
       path,
       noindex: loaderData?.item.listed === false,
+      markdown: true,
       jsonLd: breadcrumbJsonLd("Parts", title, path),
     });
   },

@@ -47,6 +47,8 @@ use cores::{Cores, Early};
 use flash::Flash;
 use soc::Soc;
 
+use crate::host::Program;
+
 pub use blocks::Refused;
 pub use bridge::{BROWN_OUT_V, Bridge, PINS, adc_pad};
 pub use draw::Load;
@@ -320,6 +322,15 @@ impl Esp32 {
     /// Whether FreeRTOS has run its tick on a core.
     pub(crate) fn os_ticks(&self) -> bool {
         self.cores.os_ticks()
+    }
+
+    /// How its program stands, for a [`Drove`] that counts from `boot`.
+    pub(crate) fn program(&self, boot: Tick) -> Program {
+        Program {
+            booted: self.cores.booted(),
+            ran: self.cores.ran_since(boot),
+            runs: self.cores.ticks(),
+        }
     }
 
     /// Makes it a copy of `source`, as `clone_from` does. Its cores keep the instructions they

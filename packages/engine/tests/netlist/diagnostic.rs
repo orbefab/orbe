@@ -5,8 +5,8 @@ use orbe_engine::diagnostic::{
     AnalysisRule, BlobRule, BodyDiodeExcursion, CurrentLimitExcursion, Diagnostic, Excursion,
     Feature, FirmwareRule, InputLevel, LinkKind, LinkLevel, LinkLevels, LinkLimit, LowSupplyWork,
     ProtocolRule, ReversedExcursion, ScheduleRule, Severity, SlowEdge, Solve, SupplyExcursion,
-    TemperatureExcursion, UndrivenNet, UndrivenRule, ValueRule, VoltageExcursion, WaveformRule,
-    WorldRule,
+    TemperatureExcursion, UndrivenNet, UndrivenRule, ValueRule, VoltageExcursion, VoltageLimit,
+    WaveformRule, WorldRule,
 };
 use orbe_engine::name::{Name, NameError, Ref};
 use orbe_engine::netlist::{Average, Basis};
@@ -147,6 +147,7 @@ fn samples() -> Vec<Diagnostic> {
             at: Time::from_ps(3_000),
             chips: vec![part("u1"), part("u2")],
             rounds: 8,
+            weak_supply: None,
         },
         Diagnostic::NetlistWaveform {
             part: part("i1"),
@@ -482,7 +483,7 @@ fn other_samples() -> Vec<Diagnostic> {
             peak_at: Time::ZERO,
             first: Time::ZERO,
             over_ps: None,
-            operating: false,
+            limit: VoltageLimit::Rated,
         })),
         Diagnostic::RatingTemperature(TemperatureExcursion {
             part: u1(),

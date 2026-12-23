@@ -1,9 +1,10 @@
 #!/bin/sh
 # Installs a prebuilt orbe, with the viewer built in, into a directory on this machine.
 # It picks the archive for this OS and arch, downloads it from a GitHub release, checks
-# the sha256, and copies the orbe binary. When the archive also holds
+# the sha256, and puts the orbe binary there, also while an older orbe runs. When the archive also holds
 # THIRD_PARTY_LICENSES, that file is copied beside the binary. It never edits
-# shell rc files.
+# shell rc files. The new orbe must run and say its version before it takes the place of the
+# old one. Until then a failure, Ctrl+C, TERM or HUP leaves the old one as it was.
 #
 # Usage:
 #   install.sh [--dir DIR] [--version VERSION] [--base URL] [--tarball FILE]
@@ -180,17 +181,58 @@ fetch() {
   url=$1
   dest=$2
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --connect-timeout 15 --retry 3 --retry-delay 2 --speed-limit 1 --speed-time 30 -o "$dest" "$url" || return 1
+    curl -fsSL --connect-timeout 15 --retry 3 --retry-delay 2 --speed-limit 1 --speed-time 30 -o "$dest" "$url" &
   elif command -v wget >/dev/null 2>&1; then
-    wget -q --timeout=15 --tries=3 -O "$dest" "$url" || return 1
+    wget -q --timeout=15 --tries=3 -O "$dest" "$url" &
   else
     die "need curl or wget to download $url"
   fi
+  # The shell runs a trap only between commands, and a wait ends for one. So a stop does not
+  # have to wait for the download.
+  download=$!
+  wait "$download" || return 1
+  download=
+}
+
+# What a failed or stopped install leaves in $dir.
+kept() {
+  if [ -e "$dir/orbe" ]; then
+    echo "The orbe you had in $dir is as it was."
+  else
+    echo "Nothing was installed."
+  fi
+}
+
+stopped() {
+  trap '' INT TERM HUP PIPE
+  if [ -n "$download" ]; then
+    kill "$download" 2>/dev/null || :
+    wait "$download" 2>/dev/null || :
+  fi
+  # The rename is one step, so the copy is gone only when it is already orbe.
+  if [ -n "$placing" ] && [ ! -e "$new" ]; then
+    echo "install.sh: stopped. The new orbe is already in $dir." >&2 || :
+  else
+    echo "install.sh: stopped. $(kept)" >&2 || :
+  fi
+  exit "$1"
 }
 
 command -v mktemp >/dev/null 2>&1 || die "need mktemp"
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+work=
+new=
+notices=
+download=
+placing=
+# dash runs an EXIT trap when the script exits, and not when a signal ends it.
+trap 'trap "" INT TERM HUP PIPE; rm -rf "$work" "$new" "$notices"' EXIT
+trap 'stopped 130' INT
+trap 'stopped 143' TERM
+trap 'stopped 129' HUP
+# Whatever reads the output, such as head, may close it early.
+trap 'stopped 141' PIPE
+# mktemp ignores a stop, so the folder it makes always has its name in $work.
+work=$(trap '' INT TERM HUP; mktemp -d)
 
 if [ -n "$tarball" ]; then
   [ -f "$tarball" ] || die "no archive at $tarball"
@@ -238,28 +280,40 @@ tar -xzf "$archive" -C "$work/root" || die "could not extract the archive"
 
 mkdir -p "$dir" || die "could not create $dir"
 [ -d "$dir" ] || die "$dir is not a directory"
-cp "$work/root/orbe" "$dir/orbe" || die "could not copy orbe into $dir"
-chmod 755 "$dir/orbe" || die "could not mark $dir/orbe executable"
-if [ -f "$work/root/THIRD_PARTY_LICENSES" ]; then
-  cp "$work/root/THIRD_PARTY_LICENSES" "$dir/THIRD_PARTY_LICENSES" || die "could not copy the license notices into $dir"
-fi
-
+[ ! -d "$dir/orbe" ] || die "$dir/orbe is a folder"
 here=$PWD
-cd "$dir" || die "could not open $dir"
+# With CDPATH set, cd looks for a relative folder in its places first.
+CDPATH='' cd "$dir" || die "could not open $dir"
 abs=$(pwd -P)
 cd "$here" || die "could not return to $here"
 
-installed=$("$dir/orbe" --version) || die "the installed orbe did not run"
+# An open circuit keeps the old orbe running, and Linux refuses to write into a running program.
+# So the new one is copied beside it and renamed over it, which leaves the running one as it is.
+# The rename comes last, once nothing else can fail.
+new=$dir/.orbe.new.$$
+cp "$work/root/orbe" "$new" || die "could not copy orbe into $dir. $(kept)"
+chmod 755 "$new" || die "could not mark $new executable. $(kept)"
+
+installed=$("$new" --version) ||
+  die "orbe from this archive does not run on this machine. $(kept) On Linux it needs glibc 2.35 or newer, which Ubuntu 22.04 and Debian 12 have."
 case $installed in
   "orbe "[0-9]*) ;;
-  *) die "the installed binary printed '$installed', not a version" ;;
+  *) die "orbe from this archive printed '$installed', not a version. $(kept)" ;;
 esac
 if [ "$version" != latest ]; then
   case $installed in
     "orbe $version" | "orbe $version "*) ;;
-    *) die "the binary reports '$installed', and this release is $version" ;;
+    *) die "this archive holds '$installed', and you asked for $version. $(kept) Pass --version to install another release." ;;
   esac
 fi
+
+if [ -f "$work/root/THIRD_PARTY_LICENSES" ]; then
+  notices=$dir/.orbe.licenses.$$
+  cp "$work/root/THIRD_PARTY_LICENSES" "$notices" || die "could not copy the license notices into $dir. $(kept)"
+  mv -f "$notices" "$dir/THIRD_PARTY_LICENSES" || die "could not put the license notices into $dir. $(kept)"
+fi
+placing=1
+mv -f "$new" "$dir/orbe" || die "could not put orbe into $dir. $(kept)"
 
 echo "install.sh: installed $installed ($target) to $abs/orbe"
 echo "install.sh: orbe counts installs anonymously, with no ID and no IP. DO_NOT_TRACK=1 or ORBE_NO_COUNT=1 turns it off. https://orbefab.com/orbe/#privacy"
@@ -276,16 +330,14 @@ while [ -n "$rest" ]; do
     on_path=1
   fi
 done
-if [ "$on_path" -eq 0 ]; then
-  echo "install.sh: $abs is not on PATH. Add it yourself. This script does not edit your shell rc files."
-fi
-echo "install.sh: next, run these:"
-if [ "$on_path" -eq 0 ]; then
-  echo "\"$abs/orbe\" --version"
+if [ "$on_path" -eq 1 ]; then
+  next=orbe
 else
-  echo "orbe --version"
+  next="\"$abs/orbe\""
+  echo "install.sh: $abs is not on PATH, so call orbe by its full path or add that folder yourself. This script does not edit your shell rc files."
 fi
-echo "npx skills add orbefab/orbe"
+echo "install.sh: next, run this. It prints how to use the orbe you installed:"
+echo "$next skills get core"
 }
 
 main "$@"

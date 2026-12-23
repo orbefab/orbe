@@ -251,7 +251,7 @@ fn a_rom_that_breaks_rule_rom_is_an_error_at_the_rom_param() {
         found[0]
             .message
             .starts_with("`u1.rom` is rom.elf; #u1 firmware needs `rom`"),
-        "{}",
+        "{:?}",
         found[0]
     );
 }
@@ -296,7 +296,7 @@ fn without_supply_pin(pin: &str, renamed: &str, mapped: (&str, &str), listed: &s
     );
     let found = errors(project.path());
     assert_eq!(found.len(), 1, "{found:#?}");
-    assert_eq!(found[0].code, Code::UnknownPin, "{}", found[0]);
+    assert_eq!(found[0].code, Code::UnknownPin, "{:?}", found[0]);
     assert_eq!(found[0].file, chip);
     assert_eq!(
         found[0].line,

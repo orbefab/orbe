@@ -19,7 +19,7 @@
 #
 #   1. docs/, .agents/ and .claude/.
 #   2. .github/, but for .github/workflows/release.yml, which builds the release archives.
-#   3. apps/site/. The site deploys from main, and no check builds it.
+#   3. apps/site/ and apps/home/, the two sites. No check builds them.
 #   4. Outside any src/ folder, Markdown, but for apps/orbe/skills/, which orbe compiles in, and
 #      skills/, parts/ and blocks/, which ship.
 #   5. Outside any src/ folder, tests no check runs: an e2e/ folder, scripts/*.test.sh, and Rust
@@ -84,7 +84,7 @@ declare -A harness=(
 feeds_none() {
   case $1 in
     .github/workflows/release.yml | apps/orbe/skills/* | skills/* | parts/* | blocks/*) return 1 ;;
-    docs/* | .agents/* | .claude/* | .github/* | apps/site/*) return 0 ;;
+    docs/* | .agents/* | .claude/* | .github/* | apps/site/* | apps/home/*) return 0 ;;
     */src/*) return 1 ;;
     *.md | e2e/* | */e2e/* | scripts/*.test.sh) return 0 ;;
     scripts/block-timing.sh | scripts/block-speed-floors | scripts/check-speed.sh) return 0 ;;

@@ -20,7 +20,7 @@ fn every_part_under_parts_loads_in_a_format_this_binary_reads() {
     );
     let dir = tempfile::tempdir().unwrap();
     // The probe is a project. Its `parts/` is this repo's, so a scene id and a child both resolve.
-    common::link_parts(dir.path());
+    orbe_scratch::link_parts(dir.path());
     fs::write(
         dir.path().join("probe-ground.jsonc"),
         serde_json::to_string_pretty(&probe_ground()).unwrap(),
@@ -263,11 +263,7 @@ fn passed_to(part: &Value, name: &str) -> Option<(String, String)> {
 
 fn explain(id: &str, diagnostics: &[Diagnostic]) -> String {
     let fields = fields_of(diagnostics);
-    let shown = diagnostics
-        .iter()
-        .map(|d| d.to_string())
-        .collect::<Vec<_>>()
-        .join("\n");
+    let shown = Diagnostic::list(diagnostics);
     format!(
         "{id}: field {fields}. Raise parts/{id}/part.jsonc to the next format, move its model onto what this binary reads, and drop the format that file leaves. Add that format to the formats this binary reads. Drop an older format from those formats only once every part under parts/ has left it. An old copy of {id} is the project's file. The hint says to remove the folder and run `orbe add {id}`.\n{shown}"
     )

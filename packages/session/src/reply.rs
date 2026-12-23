@@ -1,17 +1,18 @@
 //! What a command answers: the session's time and state, the command's data, and an error
 //! with its fix when it failed. Text by default, one JSON envelope with `--json`.
 
-use std::fmt::{self, Write as _};
+use std::fmt::Write as _;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use orbe_engine::diagnostic::{
-    significant, significant_ps, significant_text, sustained_text, while_it_is,
+    Group, significant, significant_ps, significant_text, sustained_text, while_it_is,
 };
 use orbe_engine::netlist::Average;
 use orbe_engine::world::Quantity;
+use orbe_scene::{Rank, Text};
 
 use crate::condition::Unit;
 
@@ -385,19 +386,14 @@ impl Finding {
 }
 
 /// `orbe check`'s own form: `scene.jsonc:4:23: error[part_missing]: ...` and its hint.
-impl fmt::Display for Finding {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{}:{}:{}: {}[{}]: {}\n  hint: {}",
-            self.file,
-            self.line,
-            self.column,
-            if self.warning { "warning" } else { "error" },
-            self.code,
-            self.message,
-            self.hint
-        )
+impl Finding {
+    fn text(&self) -> Text {
+        let severity = if self.warning { "warning" } else { "error" };
+        let said = format!("{severity}[{}]: {}", self.code, self.message);
+        let place = format!("{}:{}:{}", self.file, self.line, self.column);
+        let rank = Rank::of(severity, Group::of(&self.code));
+        let whole = format!("{place}: {said}\n  hint: {}", self.hint);
+        Text::finding(rank, said, whole)
     }
 }
 
@@ -443,15 +439,43 @@ impl Diagnostic {
         Diagnostic { code, json, source }
     }
 
-    pub fn text(&self) -> String {
-        let severity = self.json["severity"].as_str().unwrap_or("warning");
-        let message = self.json["message"].as_str().unwrap_or_default();
+    pub fn text(&self) -> Text {
+        let refs = self.json["refs"].as_array().into_iter().flatten();
+        let names: Vec<&str> = refs.filter_map(Value::as_str).collect();
+        self.finding(self.whole(), &names.join(", "))
+    }
+
+    /// `whole`, a line of this warning, as a finding on `names`.
+    fn finding(&self, whole: String, names: &str) -> Text {
+        let rank = match self.accepted() {
+            Some(_) => Rank::Accepted,
+            None => Rank::of(self.severity(), self.group()),
+        };
+        let names = if names.is_empty() {
+            self.message()
+        } else {
+            names
+        };
+        Text::finding(rank, format!("{} {names}", self.label()), whole)
+    }
+
+    fn severity(&self) -> &str {
+        self.json["severity"].as_str().unwrap_or("warning")
+    }
+
+    /// `warning[rating.voltage]`, with `accepted` before it when something accepts it.
+    fn label(&self) -> String {
         let accepted = if self.accepted().is_some() {
             "accepted "
         } else {
             ""
         };
-        let mut text = format!("{accepted}{severity}[{}] {message}", self.code)
+        format!("{accepted}{}[{}]", self.severity(), self.code)
+    }
+
+    /// Its label and message, then its fix, its odds and its first sign when it has them.
+    fn whole(&self) -> String {
+        let mut text = format!("{} {}", self.label(), self.message())
             .trim_end()
             .to_string();
         if let Some(margin) = self.margin() {
@@ -520,13 +544,14 @@ impl Diagnostic {
     }
 
     /// The rule its `data` names, or the feature of a `chip.unmodeled_feature`, or the kind of a
-    /// `chip.crashed`, or nothing.
+    /// `chip.crashed`, or `input_range` of an op-amp input past its range, or nothing.
     pub fn about(&self) -> &str {
         let data = &self.json["data"];
         let kind = (self.code == "chip.crashed").then(|| data["kind"].as_str());
         (data["rule"].as_str())
             .or(data["feature"].as_str())
             .or(kind.flatten())
+            .or((data["input_range"] == true).then_some("input_range"))
             .unwrap_or_default()
     }
 
@@ -558,10 +583,15 @@ impl Diagnostic {
     }
 
     /// The message with `name`, the first ref's scene name, taken out, so the same warning on
-    /// several copies of a part reads the same. An accepted warning never reads the same as one
-    /// nothing accepted.
-    fn shape(&self) -> (String, Option<String>) {
-        let message = untimed(self.json["message"].as_str().unwrap_or_default());
+    /// several copies of a part reads the same, and with a mark for its time, which
+    /// [`grouped`] prints beside each copy. A message with several times keeps them all, since
+    /// one beside a copy would not say which it is. An accepted warning never reads the same as
+    /// one nothing accepted.
+    fn shape(&self) -> (String, Option<String>, Option<String>) {
+        let (message, time) = match untimed(self.message()) {
+            (message, mut times) if times.len() == 1 => (message, times.pop()),
+            _ => (self.message().to_string(), None),
+        };
         let message = if self.accepted().is_some() {
             format!("\u{3}{message}")
         } else {
@@ -575,8 +605,9 @@ impl Diagnostic {
             Some(name) if message.contains(name) => (
                 format!("{}\u{0}{}", self.code, message.replace(name, "\u{1}")),
                 Some(name.to_string()),
+                time,
             ),
-            _ => (format!("{}\u{0}{message}", self.code), None),
+            _ => (format!("{}\u{0}{message}", self.code), None, time),
         }
     }
 }
@@ -595,10 +626,10 @@ fn names(shown: impl Iterator<Item = String>) -> Vec<String> {
     names
 }
 
-/// `message` with each time, such as `1.5ms` or `2s`, as one mark, so copies that warned at
-/// different times read the same.
-fn untimed(message: &str) -> String {
+/// `message` with each time, such as `1.5ms` or `2s`, as one mark, and the times.
+fn untimed(message: &str) -> (String, Vec<String>) {
     let mut out = String::with_capacity(message.len());
+    let mut times = Vec::new();
     let mut rest = message;
     while let Some(start) = rest.find(|c: char| c.is_ascii_digit()) {
         let before = &rest[..start];
@@ -616,6 +647,7 @@ fn untimed(message: &str) -> String {
         match unit {
             Some(unit) if word_start => {
                 out.push('\u{2}');
+                times.push(after_start[..digits + unit.len()].to_string());
                 rest = &tail[unit.len()..];
             }
             _ => {
@@ -625,7 +657,7 @@ fn untimed(message: &str) -> String {
         }
     }
     out.push_str(rest);
-    out
+    (out, times)
 }
 
 /// Each `*_ps` field, at any depth, as `*_ms` in ms.
@@ -657,25 +689,19 @@ fn in_ms(value: &mut Value) {
 
 /// Findings as they print, each `<line>\n  hint: <hint>`, with a hint several share said once,
 /// after the last finding that gives it.
-pub fn hinted_once(found: &[String]) -> Vec<String> {
-    const HINT: &str = "\n  hint: ";
-    let hint = |text: &str| text.split_once(HINT).map(|(_, hint)| hint.to_string());
+pub fn hinted_once(mut found: Vec<Text>) -> Vec<Text> {
+    let hint = |text: &Text| text.as_str().find("\n  hint: ");
+    for index in 0..found.len() {
+        let Some(at) = hint(&found[index]) else {
+            continue;
+        };
+        let own = &found[index].as_str()[at..];
+        let again = |later: &Text| hint(later).is_some_and(|at| later.as_str()[at..] == *own);
+        if found[index + 1..].iter().any(again) {
+            found[index].truncate(at);
+        }
+    }
     found
-        .iter()
-        .enumerate()
-        .map(|(index, text)| match hint(text) {
-            Some(own)
-                if found[index + 1..]
-                    .iter()
-                    .any(|later| hint(later).as_ref() == Some(&own)) =>
-            {
-                text.split_once(HINT)
-                    .map(|(head, _)| head.to_string())
-                    .unwrap_or_default()
-            }
-            _ => text.clone(),
-        })
-        .collect()
 }
 
 /// A held reading close to a part's limit, the engine's `near` mark, in scene names and ms:
@@ -996,6 +1022,18 @@ pub(crate) fn undriven_margin(rule: orbe_engine::diagnostic::UndrivenRule) -> Op
     Some(json!({ "fix": fix, "odds": NO_ODDS, "first_sign": first_sign }))
 }
 
+/// The margin text for a `chip.protocol` that broke `rule`. `None` for a rule that is a build
+/// problem, which is all but the contrast knob.
+pub(crate) fn protocol_margin(rule: &orbe_engine::diagnostic::ProtocolRule) -> Option<Value> {
+    (*rule == orbe_engine::diagnostic::ProtocolRule::ContrastKnob).then(|| {
+        json!({
+            "fix": "Turn the contrast knob toward VSS until the characters show.",
+            "odds": NO_ODDS,
+            "first_sign": "A lit screen with no characters.",
+        })
+    })
+}
+
 /// The fix as a line says it, with its size when the card gives one, such as
 /// `(small) Buffer DIN through ahct125-dip14.`
 pub fn fix_text(margin: &Value) -> String {
@@ -1008,32 +1046,61 @@ pub fn fix_text(margin: &Value) -> String {
 
 /// Diagnostics with the same warning on several copies of a part, such as `matrix.m0` to
 /// `matrix.m3`, as one line: the first one's, with the other copies named after its own, as
-/// in `matrix.m0, and likewise matrix.m1 to m3, draws`. Its numbers are the first one's. One
-/// entry for each diagnostic, `None` for each one a line before already says.
-pub fn grouped(diagnostics: &[&Diagnostic]) -> Vec<Option<String>> {
-    // (shape, first name, every name, first's text, its index)
-    let mut groups: Vec<(String, String, Vec<String>, String, usize)> = Vec::new();
-    let mut out: Vec<Option<String>> = Vec::with_capacity(diagnostics.len());
+/// in `matrix.m0, and likewise matrix.m1 to m3, draws`. A copy that warned for another time has
+/// its own time beside it, as in `matrix.CLK, and likewise matrix.DIN (0.4ms), held 3.3 V at
+/// 0.2ms`. The same pin's warning with another time is a line of its own. One entry for each diagnostic, `None`
+/// for each one a line before already says.
+pub fn grouped(diagnostics: &[&Diagnostic]) -> Vec<Option<Text>> {
+    struct Group {
+        shape: String,
+        /// Each copy's name and time, the first one's first.
+        copies: Vec<(String, Option<String>)>,
+        index: usize,
+    }
+    let mut groups: Vec<Group> = Vec::new();
+    let mut out: Vec<Option<Text>> = Vec::with_capacity(diagnostics.len());
     for (index, d) in diagnostics.iter().enumerate() {
-        let (shape, name) = d.shape();
-        match (name, groups.iter_mut().find(|(s, ..)| *s == shape)) {
-            (Some(name), Some((_, _, names, _, _))) => {
-                if !names.contains(&name) {
-                    names.push(name);
-                }
-                out.push(None);
-            }
-            (Some(name), None) => {
-                groups.push((shape, name.clone(), vec![name], d.text(), index));
-                out.push(Some(d.text()));
-            }
-            (None, _) => out.push(Some(d.text())),
+        let (shape, name, time) = d.shape();
+        let Some(name) = name else {
+            out.push(Some(d.text()));
+            continue;
+        };
+        let copy = (name, time);
+        let same: Vec<usize> = (0..groups.len())
+            .filter(|&g| groups[g].shape == shape)
+            .collect();
+        if same.iter().any(|&g| groups[g].copies.contains(&copy)) {
+            out.push(None);
+        } else if let Some(&g) = same
+            .iter()
+            .find(|&&g| groups[g].copies.iter().all(|(name, _)| *name != copy.0))
+        {
+            groups[g].copies.push(copy);
+            out.push(None);
+        } else {
+            out.push(Some(d.text()));
+            groups.push(Group {
+                shape,
+                copies: vec![copy],
+                index,
+            });
         }
     }
-    for (_, first, names, text, index) in groups {
-        if names.len() > 1 {
-            let named = format!("{first}, and likewise {},", copies(&names[1..]));
-            out[index] = Some(text.replacen(&first, &named, 1));
+    for group in groups {
+        let (first, at) = &group.copies[0];
+        let others: Vec<String> = group.copies[1..]
+            .iter()
+            .map(|(name, time)| match time {
+                Some(time) if Some(time) != at.as_ref() => format!("{name} ({time})"),
+                _ => name.clone(),
+            })
+            .collect();
+        if !others.is_empty() {
+            let named = format!("{first}, and likewise {}", copies(&others));
+            let whole = diagnostics[group.index].whole();
+            let whole = whole.replacen(first, &format!("{named},"), 1);
+            let line = diagnostics[group.index].finding(whole, &named);
+            out[group.index] = Some(line.said(group.copies.len()));
         }
     }
     out
@@ -1510,7 +1577,7 @@ impl Stepped {
         value
     }
 
-    fn write_text(&self, out: &mut String, t_ps: u64, show: &Show) {
+    fn write_text(&self, out: &mut Text, t_ps: u64, show: &Show) {
         let _ = write!(
             out,
             "t={} (from {})",
@@ -1561,7 +1628,8 @@ impl Stepped {
             match change {
                 Change::Diagnostic { by_ps, .. } => {
                     if let Some(Some(line)) = warnings.next() {
-                        let _ = write!(out, "\n  by {} {line}", t(*by_ps));
+                        let _ = write!(out, "\n  by {} ", t(*by_ps));
+                        out.push(&line);
                     }
                 }
                 change => {
@@ -1757,7 +1825,8 @@ pub struct PartState {
 pub struct Check {
     pub passed: bool,
     pub expected: String,
-    pub actual: String,
+    /// What it read, such as each warning that fails `expect no diagnostics`.
+    pub actual: Text,
     /// A passing compare's reading within 10% of its threshold.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub near: Option<TestNear>,
@@ -2259,8 +2328,7 @@ impl Reading {
 
 impl Check {
     fn json(&self) -> Value {
-        let mut value =
-            json!({ "passed": self.passed, "expected": self.expected, "actual": self.actual });
+        let mut value = json!({ "passed": self.passed, "expected": self.expected, "actual": self.actual.as_str() });
         if !self.notes.is_empty() {
             value["notes"] = json!(self.notes);
         }
@@ -2408,7 +2476,7 @@ impl Change {
                 t(*sent_at_ps)
             ),
             Change::Diagnostic { by_ps, diagnostic } => {
-                format!("by {} {}", t(*by_ps), diagnostic.text())
+                format!("by {} {}", t(*by_ps), diagnostic.whole())
             }
             Change::Network { at_ps, text } => format!("{} network {text}", t(*at_ps)),
         }
@@ -2606,8 +2674,8 @@ impl Data {
         })
     }
 
-    fn text(&self, t_ps: u64, show: &Show) -> String {
-        let mut out = String::new();
+    fn text(&self, t_ps: u64, show: &Show) -> Text {
+        let mut out = Text::default();
         match self {
             Data::None | Data::Invalid(_) => {}
             Data::Opened {
@@ -2636,7 +2704,8 @@ impl Data {
                     .into_iter()
                     .flatten()
                 {
-                    let _ = write!(out, "\n  {line}");
+                    out.push_str("\n  ");
+                    out.push(&line);
                 }
             }
             Data::Closed { at_ps, saw } => {
@@ -2784,8 +2853,8 @@ impl Data {
             Data::Serial(ports) => {
                 for port in ports {
                     if ports.len() > 1 {
-                        if !out.is_empty() && !out.ends_with('\n') {
-                            out.push('\n');
+                        if !out.as_str().is_empty() && !out.as_str().ends_with('\n') {
+                            out.push_str("\n");
                         }
                         let _ = writeln!(out, "{}:", port.label());
                     }
@@ -2793,7 +2862,7 @@ impl Data {
                     out.push_str(&port.text.replace("\r\n", "\n"));
                     if let Some(held) = held(port.held) {
                         if !port.text.is_empty() && !port.text.ends_with('\n') {
-                            out.push('\n');
+                            out.push_str("\n");
                         }
                         let _ = write!(out, "({held})");
                     }
@@ -2851,17 +2920,14 @@ impl Data {
                 }
                 let diagnostics: Vec<&Diagnostic> = snapshot.diagnostics.iter().collect();
                 for line in grouped(&diagnostics).into_iter().flatten() {
-                    let _ = write!(out, "\n{line}");
+                    out.push_str("\n");
+                    out.push(&line);
                 }
             }
             Data::Checked(check) => {
-                let _ = write!(
-                    out,
-                    "passed {} ({}){}",
-                    check.expected,
-                    check.actual,
-                    check.near_text()
-                );
+                let _ = write!(out, "passed {} (", check.expected);
+                out.push(&check.actual);
+                let _ = write!(out, "){}", check.near_text());
             }
         }
         out
@@ -2962,24 +3028,23 @@ impl Reply {
         }
     }
 
+    /// [`Reply::text_with`] by default, as a `String`, which does not say where its warnings are.
+    /// For a test. A command prints [`Reply::text_with`].
     pub fn text(&self) -> String {
-        self.text_with(&Show::default())
+        self.text_with(&Show::default()).as_str().to_string()
     }
 
     /// The text, with what `show` asks for beyond the default.
-    pub fn text_with(&self, show: &Show) -> String {
+    pub fn text_with(&self, show: &Show) -> Text {
         let Some(error) = &self.error else {
-            return with_crash(
-                self.data.text(self.t_ps, show),
-                self.previous_crash.as_deref(),
-            );
+            return self.with_crash(self.data.text(self.t_ps, show));
         };
-        let mut out = String::new();
+        let mut out = Text::default();
         match &self.data {
             Data::Invalid(found) => {
-                let rendered: Vec<String> = found.iter().map(|d| d.to_string()).collect();
-                for d in hinted_once(&rendered) {
-                    let _ = writeln!(out, "{d}");
+                for d in hinted_once(found.iter().map(Finding::text).collect()) {
+                    out.push(&d);
+                    out.push_str("\n");
                 }
                 // One finding whose code, message and hint are this error is already
                 // printed above. A second line would repeat it.
@@ -2988,47 +3053,66 @@ impl Reply {
                     && one.message == error.message
                     && one.hint == error.hint
                 {
-                    out.pop();
-                    return with_crash(out, self.previous_crash.as_deref());
+                    out.truncate(out.as_str().len() - 1);
+                    return self.with_crash(out);
                 }
             }
             Data::Stepped(_) => {
-                let _ = writeln!(out, "{}", self.data.text(self.t_ps, show));
+                out.push(&self.data.text(self.t_ps, show));
+                out.push_str("\n");
             }
             _ => {}
         }
-        let _ = write!(out, "error[{}]: {}", error.code.as_str(), error.message);
+        let mut said = format!("error[{}]: {}", error.code.as_str(), error.message);
         if error.code == Code::ExpectFailed {
-            let _ = write!(out, " at t={}", t(self.t_ps));
+            let _ = write!(said, " at t={}", t(self.t_ps));
         }
+        let brief = said.clone();
+        let mut rest = String::new();
         if let Some(check) = self.check() {
-            let _ = write!(
-                out,
-                "\n  expected: {}\n  actual:   {}",
-                check.expected, check.actual
-            );
+            let _ = write!(said, "\n  expected: {}\n  actual:   ", check.expected);
+            // The warnings a check read are findings of their own.
+            if check.actual.found().is_empty() {
+                said.push_str(check.actual.as_str());
+            } else {
+                out.push(&Text::finding(
+                    Rank::Error,
+                    &brief,
+                    std::mem::take(&mut said),
+                ));
+                out.push(&check.actual);
+            }
             for note in &check.notes {
-                let _ = write!(out, "\n  note: {note}");
+                let _ = write!(rest, "\n  note: {note}");
             }
         }
         if !error.hint.is_empty() {
-            let _ = write!(out, "\n  hint: {}", error.hint);
+            let _ = write!(rest, "\n  hint: {}", error.hint);
         }
-        with_crash(out, self.previous_crash.as_deref())
+        if said.is_empty() {
+            out.push_str(&rest);
+        } else {
+            out.push(&Text::finding(Rank::Error, brief, said + &rest));
+        }
+        self.with_crash(out)
+    }
+
+    /// `text`, then the crash of the session before, when there was one.
+    fn with_crash(&self, mut text: Text) -> Text {
+        if let Some(note) = &self.previous_crash {
+            if !text.as_str().is_empty() {
+                text.push_str("\n");
+            }
+            text.push(&Text::finding(Rank::Problem, note, note));
+        }
+        text
     }
 }
 
 /// The one line a run gives for what it simplifies, such as "3 things not checked in this
 /// scene", with the command that lists them, or `None` when it simplifies nothing.
 pub fn not_checked_line(count: usize) -> Option<String> {
-    let things = match count {
-        0 => return None,
-        1 => "1 thing".to_string(),
-        n => format!("{n} things"),
-    };
-    Some(format!(
-        "{things} not checked in this scene; `orbe sheet --only bench` lists them"
-    ))
+    open_not_checked_line(count, 0)
 }
 
 /// The line `open` gives for what a run simplifies: `count` things whatever the run does, and
@@ -3051,7 +3135,12 @@ fn open_not_checked_line(count: usize, once_records: usize) -> Option<String> {
             things(n)
         ),
     };
-    Some(format!("{what}; `orbe sheet --only bench` lists them"))
+    let them = if count + once_records == 1 {
+        "it"
+    } else {
+        "them"
+    };
+    Some(format!("{what}; `orbe sheet --only bench` lists {them}"))
 }
 
 /// The line `open` prints for the world quantities parts read that the scene leaves unset,
@@ -3096,18 +3185,10 @@ fn made_up_note(made_up: &[orbe_scene::MadeUp]) -> String {
     )
 }
 
-fn with_crash(mut text: String, note: Option<&str>) -> String {
-    if let Some(note) = note {
-        if !text.is_empty() {
-            text.push('\n');
-        }
-        text.push_str(note);
-    }
-    text
-}
-
 #[cfg(test)]
 mod tests {
+    use orbe_scene::Text;
+
     use super::{current, current_beside, current_beside_all, number, number_beside};
     use crate::condition::{Amount, Unit};
 
@@ -3173,11 +3254,58 @@ mod tests {
         let board = warning("board.3V3", true);
         let stick = warning("stick.5V", false);
         let shown = grouped(&[&board, &stick]);
+        let shown: Vec<&str> = shown.iter().flatten().map(Text::as_str).collect();
         assert_eq!(
             shown,
             [
-                Some("accepted warning[rating.supply_low] board.3V3 supply drops to 3.3 V, below its 3.7 V minimum".to_string()),
-                Some("warning[rating.supply_low] stick.5V supply drops to 3.3 V, below its 3.7 V minimum".to_string()),
+                "accepted warning[rating.supply_low] board.3V3 supply drops to 3.3 V, below its 3.7 V minimum",
+                "warning[rating.supply_low] stick.5V supply drops to 3.3 V, below its 3.7 V minimum",
+            ]
+        );
+    }
+
+    /// One line for several pins prints each one's own time, and a pin that warned for two
+    /// times has a line for each.
+    #[test]
+    fn each_copy_a_line_names_has_its_own_time() {
+        use super::{Diagnostic, grouped};
+        let gate = |name: &str, message: &str| Diagnostic {
+            code: "chip.undriven".into(),
+            json: serde_json::json!({
+                "severity": "warning",
+                "message": format!("nothing drives {name} {message}"),
+                "refs": [name],
+            }),
+            source: String::new(),
+        };
+        let shown = |all: &[Diagnostic]| -> Vec<String> {
+            let shown = grouped(&all.iter().collect::<Vec<_>>());
+            assert_eq!(shown.len(), all.len());
+            (shown.iter().flatten().map(|line| line.as_str().to_string())).collect()
+        };
+        assert_eq!(
+            shown(&[
+                gate("q1.gate", "for 10ms"),
+                gate("q2.gate", "for 50ms"),
+                gate("q3.gate", "for 10ms"),
+                gate("q1.gate", "for 50ms"),
+                gate("q1.gate", "for 10ms"),
+            ]),
+            [
+                "warning[chip.undriven] nothing drives q1.gate, and likewise q2.gate (50ms) and q3.gate, for 10ms",
+                "warning[chip.undriven] nothing drives q1.gate for 50ms",
+            ]
+        );
+        // With two times in a message, a time beside a pin would not say which one it is.
+        assert_eq!(
+            shown(&[
+                gate("q1.gate", "for 10ms from 1ms"),
+                gate("q2.gate", "for 50ms from 1ms"),
+                gate("q3.gate", "for 50ms from 1ms"),
+            ]),
+            [
+                "warning[chip.undriven] nothing drives q1.gate for 10ms from 1ms",
+                "warning[chip.undriven] nothing drives q2.gate, and likewise q3.gate, for 50ms from 1ms",
             ]
         );
     }

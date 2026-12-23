@@ -24,6 +24,7 @@ libm.workspace = true
 [dev-dependencies]
 orbe-engine = { workspace = true, features = ["test-live"] }
 orbe-scene = { workspace = true, features = ["rom"] }
+orbe-scratch.workspace = true
 schemars.workspace = true
 tempfile.workspace = true
 

@@ -98,8 +98,10 @@ pub(crate) struct Cores {
     lanes: [Lane; 2],
     /// The cycle through which every core has run everything.
     reached: Cycle,
-    /// FreeRTOS ran its tick on a core that a reset has started over since.
-    ticked: bool,
+    /// The tick of the last reset of a core on which FreeRTOS ran its tick.
+    ticked: Option<Tick>,
+    /// The tick the PRO CPU last started over at.
+    booted: Tick,
     /// A crash the run has not taken.
     pub(crate) crash: Option<Crash>,
     /// The [`Soc::starts`] of the last crash. A panic that itself faults, and the restart after a
@@ -126,7 +128,8 @@ impl Cores {
         Cores {
             lanes: BOTH.map(|id| Lane::new(id, soc.held(id))),
             reached: Cycle(0),
-            ticked: false,
+            ticked: None,
+            booted: Tick(0),
             crash: None,
             crashed: None,
             running: Running::new(1),
@@ -187,7 +190,23 @@ impl Cores {
     /// Whether FreeRTOS has run its tick on a core, which starts just before `setup()` or
     /// `app_main`.
     pub(crate) fn os_ticks(&self) -> bool {
-        self.ticked || self.lanes.iter().any(|lane| lane.ticks())
+        self.ticked.is_some() || self.ticks()
+    }
+
+    /// Whether FreeRTOS runs its tick on a core now, which it does from just before `setup()` or
+    /// `app_main` to the next reset.
+    pub(crate) fn ticks(&self) -> bool {
+        self.lanes.iter().any(Lane::ticks)
+    }
+
+    /// The tick the PRO CPU last started over at, 0 until something resets it.
+    pub(crate) fn booted(&self) -> Tick {
+        self.booted
+    }
+
+    /// Whether a reset since `boot` ended a program that ran FreeRTOS's tick.
+    pub(crate) fn ran_since(&self, boot: Tick) -> bool {
+        self.ticked.is_some_and(|at| at > boot)
     }
 
     /// Each core's decode table, the PRO CPU's first, which leaves them none.
@@ -212,16 +231,22 @@ impl Cores {
     pub(crate) fn reset(&mut self, soc: &mut Soc, at: Cycle) {
         self.crash_at_restart(at, soc);
         for id in BOTH {
-            self.start_over(id, at);
+            self.start_over(id, at, soc);
             self.lanes[id as usize].held = soc.held(id);
         }
         self.reached = at;
         self.recount(at, soc);
     }
 
-    fn start_over(&mut self, id: CoreId, at: Cycle) {
+    fn start_over(&mut self, id: CoreId, at: Cycle, soc: &Soc) {
+        let now = soc.time(at);
         let lane = &mut self.lanes[id as usize];
-        self.ticked |= lane.ticks();
+        if lane.ticks() {
+            self.ticked = Some(now);
+        }
+        if id == CoreId::Pro {
+            self.booted = now;
+        }
         lane.core = Core::reset(id.reset(), at);
         if self.waits {
             lane.core.stop_at_waits();
@@ -340,7 +365,7 @@ impl Cores {
                 lane.rouse(at);
             }
             if reset {
-                self.start_over(id, at);
+                self.start_over(id, at, soc);
             }
         }
     }

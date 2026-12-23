@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { BlockRecord, FileEntry, ItemRecord, PartRecord } from "../src/records.ts";
 import type { Catalog } from "./catalog.ts";
-import { blockPictureKey, parseJsonc } from "./pictures.ts";
+import { blockPictureKey, parseJsonc, pictureFile, withoutProfile } from "./pictures.ts";
 
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
@@ -114,6 +115,22 @@ describe("blockPictureKey", () => {
   it("changes the key when a part it runs changes its model or its simulation", () => {
     expect(blockPictureKey(catalog({ part: { "led-5mm.glb": "glTF other body" } }), "demo")).not.toBe(base);
     expect(blockPictureKey(catalog({ part: { "part.jsonc": LED.replace("2.115", "3.0") } }), "demo")).not.toBe(base);
+  });
+});
+
+describe("withoutProfile", () => {
+  it("leaves the pixels and drops the profile, once", () => {
+    const chunks = (webp: Buffer) => {
+      const found: string[] = [];
+      for (let at = 12; at < webp.length; at += 8 + webp.readUInt32LE(at + 4) + (webp.readUInt32LE(at + 4) % 2)) found.push(webp.toString("latin1", at, at + 4));
+      return found;
+    };
+    const drawn = readFileSync(pictureFile("led-5mm"));
+    const out = withoutProfile(drawn);
+    expect(chunks(out)).toEqual(chunks(drawn).filter((name) => name !== "ICCP"));
+    expect(out.readUInt32LE(4)).toBe(out.length - 8);
+    expect(out.subarray(-1000)).toEqual(drawn.subarray(-1000));
+    expect(withoutProfile(out)).toEqual(out);
   });
 });
 

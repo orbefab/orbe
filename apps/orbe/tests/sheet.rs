@@ -7,7 +7,8 @@ mod common;
 use std::path::Path;
 use std::process::Command;
 
-use serde_json::Value;
+use orbe_scene::Files;
+use serde_json::{Value, json};
 
 struct Run {
     code: i32,
@@ -314,29 +315,40 @@ fn a_scene_that_does_not_read_is_an_error() {
 
 #[test]
 fn every_block_has_a_sheet() {
-    common::in_parallel(&common::block_ids(), |block| {
-        let data = data(block, &[]);
-        let placed: Vec<&str> = data["wiring"]["placed"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|p| p["refs"][0].as_str().unwrap())
-            .collect();
-        let listed: usize = data["parts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|p| p["refs"].as_array().unwrap().len())
-            .sum();
-        assert_eq!(listed, placed.len(), "{block}: {data}");
+    // The call `orbe sheet` makes for its facts, on every Block.
+    let placed = common::in_parallel(&common::block_ids(), |block| {
+        let path = common::repo().join(scene(block));
+        let sheet = orbe_scene::as_command(|| orbe_scene::sheet(&Files::disk(), &path))
+            .unwrap_or_else(|found| panic!("{block}: {found:#?}"));
+        assert!(!sheet.placed.is_empty(), "{block} places no part");
+        let listed: usize = sheet.parts.iter().map(|part| part.refs.len()).sum();
+        assert_eq!(listed, sheet.placed.len(), "{block}: {:?}", sheet.parts);
+        let run: usize = sheet.jumpers.iter().map(|jumpers| jumpers.qty).sum();
+        assert_eq!(
+            run,
+            sheet.split_wires().0.len(),
+            "{block}: {:?}",
+            sheet.jumpers
+        );
         // A board that holds its own supply, such as a charger, names none.
         if block != "knob-dial" {
-            assert!(
-                !data["power"]["supplies"].as_array().unwrap().is_empty(),
-                "{block} names no supply"
-            );
+            assert!(!sheet.supplies.is_empty(), "{block} names no supply");
         }
+        (block.clone(), sheet.placed.len(), sheet.supplies.len())
     });
+    // What the command prints of two of them, one with two supplies and one with none.
+    for (id, named) in [("nano-dc-motor-mosfet", 2), ("knob-dial", 0)] {
+        let (block, placed, supplies) = placed.iter().find(|(block, ..)| block == id).unwrap();
+        assert_eq!(*supplies, named, "{block}");
+        let data = data(block, &[]);
+        let count = |list: &Value| list.as_array().unwrap().len();
+        let listed: usize = (data["parts"].as_array().unwrap().iter())
+            .map(|part| count(&part["refs"]))
+            .sum();
+        assert_eq!(listed, *placed, "{block}: {data}");
+        assert_eq!(count(&data["wiring"]["placed"]), *placed, "{block}: {data}");
+        assert_eq!(count(&data["power"]["supplies"]), named, "{block}: {data}");
+    }
     let run = orbe(&["sheet", &scene("knob-dial"), "--only", "power"]);
     assert!(
         run.stdout.contains("each board's supply is inside it"),
@@ -408,7 +420,8 @@ fn a_part_with_values_takes_a_row_for_each_value() {
     let each: Vec<(Vec<&str>, f64)> = rows
         .iter()
         .map(|row| {
-            assert_eq!(row["buy_example"], true, "{row}");
+            let other = row["values"][0]["amount"] != 220.0;
+            assert_eq!(row["buy_example"] == true, other, "{row}");
             assert_eq!(row["values"][0]["name"], "resistance", "{row}");
             assert_eq!(row["values"][0]["unit"], "ohm", "{row}");
             (
@@ -445,7 +458,7 @@ fn a_part_with_values_takes_a_row_for_each_value() {
         "{text}"
     );
     assert!(
-        text.contains("| 1 | Resistor, 1/4 W axial (`resistor-axial`) | 2.2 kohm | `rbot` | [DigiKey](https://www.digikey.com/en/products/detail/yageo/CFR-25JB-52-220R/1295), an example value, checked 2026-11-08 |"),
+        text.contains("| 1 | Resistor, 1/4 W axial (`resistor-axial`) | 2.2 kohm | `rbot` | [DigiKey](https://www.digikey.com/en/products/detail/yageo/CFR-25JB-52-220R/1295), shows 220 ohm, checked 2026-11-08 |"),
         "{text}"
     );
     assert!(
@@ -456,6 +469,12 @@ fn a_part_with_values_takes_a_row_for_each_value() {
         text.contains("| 1 | Nano (CH340 clone) (`nano-board`) |  | `nano` |"),
         "{text}"
     );
+    let link = |row: &Value| row["buy"][0]["shows"].as_str().map(str::to_string);
+    let shows: Vec<Option<String>> = rows.iter().map(|row| link(row)).collect();
+    let other = Some("220 ohm".to_string());
+    assert_eq!(shows, [other.clone(), other.clone(), other, None]);
+    assert_eq!(rows[1]["bands"]["four"], "yellow violet red gold");
+    assert_eq!(rows[1]["bands"]["five"], "yellow violet black brown brown");
     assert!(
         text.contains("as an example, so order the value in the row."),
         "{text}"
@@ -479,6 +498,98 @@ fn a_part_with_values_takes_a_row_for_each_value() {
             (vec!["r_load"], 25.0)
         ]
     );
+}
+
+/// The jumper wires are on the list, counted by the ends they take. A wire on a part's own lead
+/// is counted apart, and a servo's connector takes a jumper's pin.
+#[test]
+fn the_parts_list_counts_the_jumper_wires() {
+    let jumpers = |block: &str| data(block, &["--only", "parts"])["jumpers"].clone();
+    assert_eq!(
+        jumpers("nano-oled"),
+        json!([{ "qty": 4, "ends": ["pin", "pin"] }])
+    );
+    assert_eq!(
+        jumpers("nano-rotary-encoder"),
+        json!([{ "qty": 3, "ends": ["pin", "pin"] }, { "qty": 5, "ends": ["pin", "socket"] }])
+    );
+    assert_eq!(
+        jumpers("nano-aa-pack"),
+        json!([{ "qty": 9, "ends": ["pin", "pin"] }, { "qty": 2 }])
+    );
+    assert_eq!(jumpers("knob-dial"), json!([]));
+    let wiring = data("nano-oled", &["--only", "wiring"]);
+    assert!(wiring.get("jumpers").is_none(), "{wiring}");
+
+    let text = orbe(&["sheet", &scene("nano-aa-pack"), "--only", "parts"]).stdout;
+    for says in [
+        "| 9 | Jumper wire, pin to pin |  | the scene's wires | any colour |",
+        "2 more wires run from a part's own lead or terminal, which may need no jumper.",
+    ] {
+        assert!(text.contains(says), "no `{says}`:\n{text}");
+    }
+
+    // With no jumper before them, the wires on a part's own lead are not `more` of anything.
+    let dir = block_in_catalog(
+        "leads",
+        r#"{ "format": 1,
+             "parts": { "bat": { "type": "battery-9v" }, "r1": { "type": "resistor-axial", "resistance": "10k" } },
+             "ground": "bat.neg",
+             "wires": [["bat.pos", "r1.a"], ["r1.b", "bat.neg"]] }"#,
+    );
+    let run = orbe_with(
+        &dir.path().join("blocks/leads"),
+        &["sheet", "--only", "parts"],
+        None,
+    );
+    assert!(
+        run.stdout.contains(
+            "\n2 wires run from a part's own lead or terminal, which may need no jumper.\n"
+        ),
+        "{}{}",
+        run.stdout,
+        run.stderr
+    );
+}
+
+/// A link that opens at the value the row takes says nothing of an example.
+#[test]
+fn a_link_at_the_rows_own_value_is_no_example() {
+    let text = orbe(&["sheet", &scene("nano-led-fade"), "--only", "parts"]).stdout;
+    assert!(text.contains(" 220 ohm | "), "{text}");
+    assert!(!text.contains("example"), "{text}");
+    let list = data("nano-button-led", &["--only", "parts"]);
+    let examples: Vec<(&Value, bool)> = (list["parts"].as_array().unwrap().iter())
+        .filter(|row| row["part"] == "resistor-axial")
+        .map(|row| (&row["values"][0]["amount"], row["buy_example"] == true))
+        .collect();
+    assert_eq!(examples, [(&json!(10_000.0), true), (&json!(220.0), false)]);
+}
+
+/// A part with no link says what to search for: its maker and number, or else its title.
+#[test]
+fn a_part_with_no_link_says_what_to_search_for() {
+    for (block, part, words) in [
+        ("nano-buzzer", "npn-2n2222-to92", "onsemi P2N2222A"),
+        (
+            "nano-max7219-matrix",
+            "max7219-matrix-8x8",
+            "MAX7219 8 x 8 LED dot matrix module (FC-16)",
+        ),
+    ] {
+        let list = data(block, &["--only", "parts"]);
+        for row in list["parts"].as_array().unwrap() {
+            let expected = if row["part"] == part {
+                json!(words)
+            } else {
+                Value::Null
+            };
+            assert_eq!(row["search"], expected, "{row}");
+        }
+        let text = orbe(&["sheet", &scene(block), "--only", "parts"]).stdout;
+        let says = format!("| no link yet, search for {words} |");
+        assert!(text.contains(&says), "no `{says}`:\n{text}");
+    }
 }
 
 /// Two parts at the same values share a row, whatever order the scene writes the values in.
@@ -591,14 +702,27 @@ fn only_may_come_before_the_command() {
 /// A part the scene keeps for drawing only goes on the bench list with the scene's reason.
 #[test]
 fn the_bench_lists_a_part_the_scene_does_not_simulate() {
-    let run = orbe(&["sheet", &scene("nano-button-led"), "--only", "bench"]);
+    let dir = block_in_catalog(
+        "open-header",
+        r#"{ "format": 1,
+             "parts": {
+               "bb": { "type": "breadboard-400" },
+               "bat": { "type": "battery-9v" },
+               "r1": { "type": "resistor-axial", "resistance": "10k" },
+               "header": { "type": "pin-header-1x3", "not_simulated": "Nothing in the circuit is wired to it." } },
+             "layout": { "bb": { "at": [0, 0, 0] }, "header": { "on": { "1": "bb.f26" } } },
+             "ground": "bat.neg",
+             "wires": [["bat.pos", "r1.a"], ["r1.b", "bat.neg"]] }"#,
+    );
+    let block = dir.path().join("blocks/open-header");
+    let run = orbe_with(&block, &["sheet", "--only", "bench"], None);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout.contains("### `header`, Pin header, 1 x 3, 2.54 mm\n\n- the whole part: The scene keeps it for drawing only, and orbe simulates none of it. Nothing in the circuit is wired to it.\n"),
         "{}",
         run.stdout
     );
-    let data = data("nano-button-led", &["--only", "bench"]);
+    let data = data_in(dir.path(), "open-header", &["--only", "bench"]);
     let header = data["bench"]["parts"]
         .as_array()
         .unwrap()

@@ -12,6 +12,12 @@
     { "seller": "HandsOn Tech", "url": "https://handsontec.com/index.php/product/10k-single-turn-wh148-potentiometer/", "checked": "2026-12-17" }
   ],
   "pins": { "a": [1], "wiper": [2], "b": [3] },
+  // KLS4-WH148 p2, WH148-1A-1 to -3, front view: terminals 1, 2 and 3 from left to right.
+  "marks": [
+    { "what": "left leg with the shaft toward you and the legs down", "pin": "a" },
+    { "what": "middle leg", "pin": "wiper" },
+    { "what": "right leg with the shaft toward you and the legs down", "pin": "b" },
+  ],
   "params": {
     "resistance": { "unit": "ohm", "required": true, "example": 10000, "min_exclusive": 0, "sets": "/resistance" },
     "position": { "unit": "1", "default": 0.5, "min_exclusive": 0, "max_exclusive": 1, "sets": "/position", "live": true },

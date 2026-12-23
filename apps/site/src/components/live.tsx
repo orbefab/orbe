@@ -1,16 +1,11 @@
 // The 3D views, in a chunk of their own that a page loads once it shows one, so a page without
 // one never loads three.js.
-import { loadBlock, type Ref, type SceneMessage, type SessionSource, Viewer, type ViewerProps, workerSource } from "@orbe/viewer";
-import { useEffect, useState } from "react";
+import { fetchBytes, type Get, loadBlock, type SceneMessage, type SessionSource, Viewer, type ViewerProps, workerSource } from "@orbe/viewer";
+import { useEffect, useRef, useState } from "react";
+import { useHidden } from "./use-hidden";
 
 /** The canvas's live state, for the site's own browser checks, as the viewer page does. */
 const expose: NonNullable<ViewerProps["onCreated"]> = (state) => Object.assign(window, { orbeViewer: { get: state.get } });
-
-/** Press and release of the part the page named. */
-export interface ButtonHold {
-  press: () => void;
-  release: () => void;
-}
 
 /** A Block from the registry, live in orbe-wasm's Worker, playing as soon as it opens. The
  * Worker and its object URLs are freed when the view unmounts or shows another Block. */
@@ -18,79 +13,79 @@ export function BlockView({
   id,
   registry,
   wasm,
-  hold,
-  press,
+  onArrived,
+  onLive,
+  onClosed,
 }: {
   id: string;
   registry: string;
   wasm: string;
-  hold: { current: ButtonHold | null };
-  /** The part the page named. The press waits until the scene is open. */
-  press: Ref | null;
+  /** Called each time a file, a piece of the simulator or a message of its session arrives. */
+  onArrived?: () => void;
+  /** Called once the Block is drawn and its first frame is in. */
+  onLive?: () => void;
+  /** Called when its session ends, as when its files do not load. */
+  onClosed?: () => void;
 }) {
   const [source, setSource] = useState<SessionSource | null>(null);
-  const [pressedAt, setPressedAt] = useState<number | null>(null);
+  const tell = useRef({ onArrived, onLive, onClosed });
+  tell.current = { onArrived, onLive, onClosed };
+  const [drawn, setDrawn] = useState(false);
+  const [framed, setFramed] = useState(false);
+  useEffect(() => {
+    if (drawn && framed) tell.current.onLive?.();
+  }, [drawn, framed]);
+  const unseen = useHidden();
+  const rests = useRef(unseen);
+  rests.current = unseen;
+  // The page paused the Block, or did not start it, because nobody sees it.
+  const waits = useRef(false);
+  useEffect(() => {
+    if (unseen || !waits.current || source === null) return;
+    waits.current = false;
+    source.send({ cmd: "play" }).catch(() => {});
+  }, [unseen, source]);
   useEffect(() => {
     const base = new URL(wasm, document.baseURI);
+    const arrived = () => tell.current.onArrived?.();
+    const get: Get = async (url, init) => {
+      const bytes = await fetchBytes(url, init);
+      arrived();
+      return bytes;
+    };
     const opened = workerSource(
       () => new Worker(new URL("worker.js", base), { type: "module" }),
-      () => loadBlock(new URL("index.json", new URL(registry, document.baseURI)), id)
+      () => loadBlock(new URL("index.json", new URL(registry, document.baseURI)), id, get),
+      arrived
     );
     let started = false;
-    let button: Ref | null = null;
-    let held = false;
-    let want = false;
-    // The session's time while it is paused, so the viewer can say a press waits for Play.
-    let pausedAt: number | null = null;
-    const pressButton = () => {
-      if (button === null || held) return;
-      held = true;
-      if (pausedAt !== null) setPressedAt(pausedAt);
-      opened.send({ cmd: "press", ref: button }).catch(() => {
-        held = false;
-      });
-    };
-    const api: ButtonHold = {
-      press() {
-        want = true;
-        pressButton();
-      },
-      release() {
-        want = false;
-        if (!held || button === null) return;
-        const ref = button;
-        held = false;
-        opened.send({ cmd: "release", ref }).catch(() => {});
-      },
-    };
     const off = opened.subscribe((message) => {
       if (message.type === "scene") {
-        // A new scene follows an open, which restarts the session and drops a held press.
-        button = press;
-        held = false;
-        pausedAt = null;
-        setPressedAt(null);
         if (!started) {
           started = true;
-          opened.send({ cmd: "play" }).catch(() => {});
+          if (rests.current) waits.current = true;
+          else opened.send({ cmd: "play" }).catch(() => {});
         }
-        if (want) pressButton();
       }
-      if (message.type === "frame") pausedAt = message.state === "paused" ? message.t_ps : null;
+      if (message.type === "closed") tell.current.onClosed?.();
+      if (message.type === "frame") {
+        setFramed(true);
+        if (message.state === "playing" && rests.current && !waits.current) {
+          waits.current = true;
+          opened.send({ cmd: "pause" }).catch(() => {});
+        }
+      }
       if (message.type === "frame" && performance.getEntriesByName(`orbe:first-frame:${id}`).length === 0) {
         performance.mark(`orbe:first-frame:${id}`);
       }
     });
-    hold.current = api;
     setSource(opened);
     return () => {
-      api.release();
-      if (hold.current === api) hold.current = null;
       off();
       opened.close();
     };
-  }, [hold, id, press, registry, wasm]);
-  return source === null ? null : <Viewer onCreated={expose} pageScroll pressedAt={pressedAt} source={source} />;
+  }, [id, registry, wasm]);
+  return source === null ? null : <Viewer onCreated={expose} onSceneBuilt={() => setDrawn(true)} pageScroll source={source} />;
 }
 
 /** A source that shows one scene and runs nothing. */
@@ -119,6 +114,6 @@ export function PartView({ url }: { url: string }) {
       current = false;
     };
   }, [url]);
-  if (failed) return <p className="p-6 font-mono text-destructive text-sm">The 3D model could not load.</p>;
+  if (failed) return <p className="absolute inset-x-0 bottom-0 bg-screen px-6 pt-2 pb-4 text-center text-[15px]">The 3D model could not load.</p>;
   return source === null ? null : <Viewer onCreated={expose} pageScroll source={source} />;
 }
