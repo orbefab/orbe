@@ -1001,6 +1001,7 @@ dependencies = [
  "orbe-crypto",
  "orbe-mcu",
  "orbe-model",
+ "orbe-net",
  "orbe-xtensa",
  "sha2",
 ]

@@ -3,8 +3,8 @@
 //! power-off row.
 //!
 //! The chip knows which row it is in and when that changes. The part holds each row's current,
-//! so the chip crate holds no figure. The radio and the sleep modes have no row, since a sketch
-//! that uses one ends its run.
+//! so the chip crate holds no figure. The radio and the sleep modes have no row, so a sketch that
+//! uses one on a chip whose draw is followed ends its run.
 
 use crate::s3::Speed;
 

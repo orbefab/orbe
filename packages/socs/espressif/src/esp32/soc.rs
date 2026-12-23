@@ -12,6 +12,7 @@ use std::sync::Arc;
 use orbe_xtensa::{Bus, Cause, Cycle, Exit, Unimplemented, Width};
 
 use super::adc::{self, Adc};
+use super::aes::{self, Aes};
 use super::analog::{self, Analog};
 use super::blocks::{self, Refused};
 use super::buses::{self, Buses, Reach};
@@ -31,10 +32,12 @@ use super::rtc::{self, ResetCause, Rtc};
 use super::sha::{self, Sha};
 use super::timers::{self, Group};
 use super::uart::{self, Clocks, Uart};
+use super::wifi;
 use crate::host::{panicked, recorded_cause};
 use crate::s3::clock::{CpuClock, Source, XTAL};
 use crate::s3::i2c::Armed;
 use crate::s3::rng::{RNG_EN, Rng};
+use crate::s3::wifi::{Heard, Radio, Received, Store};
 use crate::s3::{CoreId, FlashRefusal, PadDrive, Tick};
 
 /// Why a run ended.
@@ -105,6 +108,7 @@ pub(crate) struct Soc {
     pub(crate) clock: CpuClock,
     pub(crate) dport: Dport,
     pub(crate) flash: Flash,
+    aes: Aes,
     sha: Sha,
     pub(crate) rtc: Rtc,
     kept: Kept,
@@ -112,6 +116,8 @@ pub(crate) struct Soc {
     rng: Rng,
     pub(crate) adc: Adc,
     analog: Analog,
+    /// The Wi-Fi radio, on a chip built with it.
+    radio: Option<Box<Radio>>,
     timers: [Group; 2],
     pins: Pins,
     matrix: Matrix,
@@ -176,6 +182,7 @@ impl Soc {
             clock: CpuClock::new(RESET_CLOCK),
             dport: Dport::default(),
             flash,
+            aes: Aes::default(),
             sha: Sha::default(),
             rtc: Rtc::new(Tick(0)),
             kept: Kept::new(),
@@ -183,6 +190,7 @@ impl Soc {
             rng: Rng::new(RESET_CLOCK.apb()),
             adc: Adc::new(),
             analog: Analog::default(),
+            radio: None,
             timers: [0, 1].map(|index| Group::new(index, Tick(0), RESET_CLOCK.apb())),
             shown: std::array::from_fn(|pad| (pins.drive(pad as u8), pins.weaker(pad as u8))),
             pins,
@@ -228,6 +236,7 @@ impl Soc {
         self.redraw(now);
         self.dport = Dport::default();
         self.flash.reset(now);
+        self.aes = Aes::default();
         self.sha = Sha::default();
         self.analog = Analog::default();
         self.rng.reclock(now, RESET_CLOCK.apb());
@@ -247,6 +256,9 @@ impl Soc {
         (self.buses.whole, self.buses.armed, self.buses.told) = (old.whole, old.armed, old.told);
         self.watch(now);
         self.kept.reset(rtc);
+        if self.radio.is_some() {
+            self.use_radio(now);
+        }
         self.starts += u32::from(rtc);
         self.rtc.reset_core(now);
         if rtc {
@@ -504,6 +516,43 @@ impl Soc {
         self.rtc.supply(self.latest, under);
     }
 
+    /// Gives the chip its Wi-Fi radio, as it powers up at `now`.
+    pub(crate) fn use_radio(&mut self, now: Tick) {
+        let rtc = |register| self.kept.read(register).expect("a kept register");
+        self.radio = Some(Box::new(wifi::radio(now, rtc)));
+        self.analog = Analog::new(true);
+    }
+
+    /// The Wi-Fi radio, on a chip built with it.
+    pub(crate) fn radio(&self) -> Option<&Radio> {
+        self.radio.as_deref()
+    }
+
+    pub(crate) fn radio_mut(&mut self) -> Option<&mut Radio> {
+        self.radio.as_deref_mut()
+    }
+
+    /// The radio hears `frame`, which ended at `now`, and writes what it received into SRAM.
+    /// It returns whether the MAC acknowledges it, or the setting it refused.
+    pub(crate) fn hear(&mut self, now: Tick, frame: Heard<'_>) -> Result<bool, &'static str> {
+        let Some(radio) = self.radio.as_deref_mut() else {
+            return Ok(false);
+        };
+        match radio.hear(now, frame, sram_byte(&self.memory)) {
+            Received::Missed => Ok(false),
+            Received::Refused(setting) => Err(setting),
+            Received::Kept { writes, ack } => {
+                for (at, bytes) in writes {
+                    for (at, byte) in (at..).zip(bytes) {
+                        let place = sram(at).ok_or("rx_buffer")?;
+                        self.memory.write(place, Width::Byte, byte.into());
+                    }
+                }
+                Ok(ack)
+            }
+        }
+    }
+
     /// What the chip draws may have changed at `at`.
     pub(crate) fn redraw(&mut self, at: Tick) {
         if self.draws {
@@ -602,7 +651,8 @@ impl Soc {
         self.run_parts(now);
     }
 
-    fn levels(&self) -> Levels {
+    fn levels(&mut self, now: Tick) -> Levels {
+        let radio = self.radio.as_mut().is_some_and(|radio| radio.line(now));
         let [ledc, rmt, pcnt] = self.outputs.lines();
         Levels {
             timers: self.timers.each_ref().map(Group::lines),
@@ -612,16 +662,22 @@ impl Soc {
             rtc: self.rtc.line(),
             rmt,
             pcnt,
-            buses: self.buses.lines,
+            buses: self.buses.lines | u128::from(radio),
         }
     }
 
     /// The first core cycle at which an interrupt line may move by itself.
-    fn next_event(&self) -> Option<Cycle> {
+    fn next_event(&mut self, cycle: Cycle) -> Option<Cycle> {
+        let now = self.tick(cycle);
+        let radio = self.radio.as_mut().and_then(|radio| radio.next_event(now));
         let timers = self.timers.iter().filter_map(Group::next_event);
         let parts = self.uart_next.min(self.outputs.next).min(self.buses.next);
         let parts = Some(parts).filter(|&at| at < NEVER);
-        let first = timers.chain(self.rtc.next_event()).chain(parts).min()?;
+        let first = timers
+            .chain(self.rtc.next_event())
+            .chain(parts)
+            .chain(radio)
+            .min()?;
         Some(self.clock.cycle_after(first))
     }
 
@@ -750,7 +806,8 @@ impl Soc {
             dport::BASE => (self.dport.read(offset)).or_else(|| {
                 self.timers.iter_mut().for_each(|group| group.settle(now));
                 self.rtc.settle(now);
-                self.matrix.read(offset, &self.levels())
+                let levels = self.levels(now);
+                self.matrix.read(offset, &levels)
             }),
             pins::GPIO => {
                 self.outputs.catch_up(&mut self.pins, now);
@@ -784,8 +841,10 @@ impl Soc {
                 self.bus(block, clock, offset)?;
                 self.buses.read(block, offset)
             }
-            sha::BASE if self.dport.sha_runs() => self.sha.read(offset),
+            sha::BASE if self.dport.crypto_runs(dport::SHA) => self.sha.read(offset),
             sha::BASE => return Err(SHA_OFF),
+            aes::BASE if self.dport.crypto_runs(dport::AES) => self.aes.read(offset),
+            aes::BASE => return Err(AES_OFF),
             flash::SPI1 => self.flash.read_spi1(offset),
             flash::SPI0 => self.flash.read_spi0(offset),
             rtc::BASE if offset < 0x400 => self.rtc.read(now, offset),
@@ -806,6 +865,7 @@ impl Soc {
             }
             _ => None,
         }
+        .or_else(|| wifi::read(self.radio.as_deref_mut()?, now, addr))
         .or_else(|| self.kept.read(addr))
         .ok_or_else(|| blocks::unkept(addr))
     }
@@ -890,8 +950,12 @@ impl Soc {
                 self.route(now);
                 told(stored)
             }
-            sha::BASE if self.dport.sha_runs() => self.sha.write(offset, value).map(Ok),
+            sha::BASE if self.dport.crypto_runs(dport::SHA) => {
+                self.sha.write(offset, value).map(Ok)
+            }
             sha::BASE => return refused(SHA_OFF),
+            aes::BASE if self.dport.crypto_runs(dport::AES) => told(self.aes.write(offset, value)),
+            aes::BASE => return refused(AES_OFF),
             flash::SPI1 => self.write_spi1(now, offset, value),
             flash::SPI0 if offset == flash::EXT3 && value == flash::PSRAM_EXT3 => {
                 return refused(flash::PSRAM_START);
@@ -920,14 +984,56 @@ impl Soc {
             }
             _ => None,
         }
+        .or_else(|| self.write_radio(now, addr, value))
         .or_else(|| {
             let crashed = panicked(self.recorded());
             let stored = self.kept.write(addr, value);
             // IDF's start takes the record of a crash away once it has read it.
             self.starts += u32::from(crashed && !panicked(self.recorded()));
-            told(stored)
+            told(stored).map(|stored| stored.and_then(|()| self.follow_power(now, addr, value)))
         })
         .unwrap_or_else(|| refused(blocks::unkept(addr)))
+    }
+
+    /// A store to a word the radio keeps.
+    fn write_radio(&mut self, now: Tick, addr: u32, value: u32) -> Option<Result<(), Why>> {
+        let radio = self.radio.as_deref_mut()?;
+        let byte = sram_byte(&self.memory);
+        match radio.write(now, wifi::known(addr), value, byte) {
+            Store::Unkept => return None,
+            Store::Kept => {}
+            // The frame's end is a halt of the run.
+            Store::Sent => self.asks = true,
+            Store::Refused(setting) => {
+                return Some(Err(Refused::Setting(wifi::PART, setting).into()));
+            }
+        }
+        Some(Ok(()))
+    }
+
+    /// Has the radio follow a store to a kept word that feeds it or resets its MAC.
+    fn follow_power(&mut self, now: Tick, addr: u32, value: u32) -> Result<(), Why> {
+        let Some(radio) = self.radio.as_deref_mut() else {
+            return Ok(());
+        };
+        let refused = |setting| Err(Refused::Setting(wifi::PART, setting).into());
+        match addr {
+            wifi::ANA_CONF => {
+                if let Some(setting) = radio.power(now, value) {
+                    return refused(setting);
+                }
+                if self.draws && value & wifi::RF_ON != 0 {
+                    return refused("what it draws from the supply");
+                }
+            }
+            wifi::DIG_PWC | wifi::DIG_ISO => {
+                let kept = |register| self.kept.read(register).expect("a kept register");
+                radio.set_domain(now, kept(wifi::DIG_PWC), kept(wifi::DIG_ISO));
+            }
+            wifi::CORE_RST_EN if value & wifi::MAC_RST != 0 => radio.reset_mac(now),
+            _ => {}
+        }
+        Ok(())
     }
 
     fn write_spi1(&mut self, now: Tick, offset: u32, value: u32) -> Option<Result<(), Why>> {
@@ -1024,7 +1130,10 @@ impl Soc {
         if let Err(refused) = self.follow_resets(now) {
             return Some(Err(refused.into()));
         }
-        if self.dport.sha_reset() {
+        if self.dport.crypto_reset(dport::AES) {
+            self.aes = Aes::default();
+        }
+        if self.dport.crypto_reset(dport::SHA) {
             self.sha = Sha::default();
         }
         Some(steer.map_err(Why::Refused).map(|steer| {
@@ -1101,6 +1210,16 @@ const TIMER_GROUPS: [u32; 2] = [13, 15];
 
 const OFF: &str = "a use with its clock off or in reset";
 const SHA_OFF: Refused = Refused::Setting("the SHA accelerator", OFF);
+const AES_OFF: Refused = Refused::Setting(aes::PART, OFF);
+
+/// Where the data bus address `at` lies in SRAM, which the MAC's DMA reaches.
+fn sram(at: u32) -> Option<Place> {
+    memory::place(at).filter(|place| matches!(place, Place::Sram(_)))
+}
+
+fn sram_byte(memory: &Memory) -> impl Fn(u32) -> Option<u8> + '_ {
+    |at| sram(at).map(|place| memory.read(place, Width::Byte) as u8)
+}
 
 fn told(kept: Option<Result<(), Refused>>) -> Option<Result<(), Why>> {
     kept.map(|kept| kept.map_err(Why::Refused))
@@ -1120,7 +1239,7 @@ fn part(word: u32, addr: u32, width: Width) -> u32 {
 /// the other core reads, so it wakes no parked core.
 fn quiet(register: u32) -> bool {
     match register & !0xfff {
-        sha::BASE => true,
+        aes::BASE | sha::BASE => true,
         block if timers::BASES.contains(&block) => timers::quiet(register & 0xfff),
         _ => false,
     }
@@ -1184,7 +1303,8 @@ impl Bus for CoreBus<'_> {
     fn interrupts(&mut self, now: Cycle) -> u32 {
         self.step.start = now;
         self.soc.settle(now);
-        let levels = self.soc.levels();
+        let at = self.soc.tick(now);
+        let levels = self.soc.levels(at);
         self.soc.matrix.lines(self.step.core as usize, &levels)
     }
 
@@ -1205,8 +1325,8 @@ impl Bus for CoreBus<'_> {
         })
     }
 
-    fn next_event(&mut self, _now: Cycle) -> Option<Cycle> {
-        self.soc.next_event()
+    fn next_event(&mut self, now: Cycle) -> Option<Cycle> {
+        self.soc.next_event(now)
     }
 
     fn yields(&self) -> bool {

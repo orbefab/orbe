@@ -150,7 +150,9 @@ pub fn wire_split(
                 }
                 continue;
             }
-            Some(Halt::Sent(_) | Halt::Load(_)) => unreachable!("nothing asks for it"),
+            Some(Halt::Sent(_) | Halt::Load(_) | Halt::Aired(_)) => {
+                unreachable!("nothing asks for it")
+            }
             Some(halt @ Halt::Fault(..)) => {
                 seen.halts.push(halt);
                 break;

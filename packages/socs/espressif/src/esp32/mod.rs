@@ -9,6 +9,7 @@
 //! A part of the chip no model runs ends the run with an error that names it.
 
 mod adc;
+mod aes;
 mod analog;
 mod blocks;
 mod bridge;
@@ -37,6 +38,7 @@ mod spi;
 mod timers;
 mod uart;
 mod watchdog;
+mod wifi;
 mod wire;
 
 use std::sync::Arc;
@@ -60,6 +62,7 @@ pub use spi::{SpiPads, Transfer};
 pub use uart::Sent;
 
 use crate::s3::i2c::Armed;
+use crate::s3::wifi::{Frame, Heard, Radio};
 pub use crate::s3::{
     CoreId, Crash, CrashKind, FlashRefusal, PadDrive, Speed, TICK_HZ, Tick, Train,
 };
@@ -110,6 +113,8 @@ pub enum Halt {
     /// What the chip draws changed at this tick, as [`Esp32::load`] now says. Only a run that
     /// [`Esp32::follow_load`] asked for it halts here.
     Load(Tick),
+    /// A frame the radio sent ended at this tick.
+    Aired(Tick),
     /// The chip did something the model does not, at this tick. It runs no further.
     Fault(Tick, Fault),
 }
@@ -123,6 +128,8 @@ pub struct Esp32 {
     resets: Vec<(Tick, ResetCause)>,
     crashes: Vec<Crash>,
     fault: Option<Fault>,
+    /// A frame the radio could not receive, until the run ends for it.
+    unheard: Option<(Tick, Fault)>,
     /// What was sent whole that the run halted at last, and the I2C controller that waits for an
     /// answer to it.
     told: Option<Record>,
@@ -150,6 +157,7 @@ impl Esp32 {
             resets: Vec::new(),
             crashes: Vec::new(),
             fault: None,
+            unheard: None,
             told: None,
             asks: None,
             drawn: Load::Off,
@@ -181,6 +189,47 @@ impl Esp32 {
             clock: Speed::of(self.soc.clock.source),
             running: self.cores.counted(),
         }
+    }
+
+    /// Gives the chip its Wi-Fi radio, before it runs. A sketch that starts the radio of a chip
+    /// without it ends the run, and so does one on a chip that follows what it draws
+    /// ([`Esp32::follow_load`]), since [`Load`] has no row for the radio.
+    pub fn use_radio(&mut self) {
+        self.soc.use_radio(Tick(0));
+    }
+
+    /// Whether the chip was built with its Wi-Fi radio.
+    pub fn has_radio(&self) -> bool {
+        self.soc.radio().is_some()
+    }
+
+    /// The channel the radio is tuned to, 1 to 14.
+    pub fn tuned(&self) -> Option<u8> {
+        self.soc.radio().and_then(Radio::tuned)
+    }
+
+    /// The frame whose end the last [`Halt::Aired`] told of, once.
+    pub(crate) fn take_aired(&mut self) -> Option<Frame> {
+        self.soc.radio_mut().and_then(Radio::take_aired)
+    }
+
+    /// Whether any station acknowledged the frame that ended at the last [`Halt::Aired`].
+    pub(crate) fn acked(&mut self, ack: orbe_model::air::Ack) {
+        if let Some(radio) = self.soc.radio_mut() {
+            radio.acked(ack);
+        }
+    }
+
+    /// The radio hears `frame`, which ended at `at`, and returns whether the MAC acknowledges it.
+    /// One the model can't receive ends the run at `at`.
+    pub(crate) fn hear(&mut self, at: Tick, frame: Heard<'_>) -> bool {
+        self.soc.hear(at, frame).unwrap_or_else(|setting| {
+            let core = CoreId::Pro;
+            let pc = self.cores.pc(core);
+            let why = Why::Refused(Refused::Setting(wifi::PART, setting));
+            self.unheard.get_or_insert((at, Fault { core, pc, why }));
+            false
+        })
     }
 
     /// The supply stands under the brown-out detector's levels of `under` from `at` on, bit `k`
@@ -283,7 +332,12 @@ impl Esp32 {
 
     /// What the last [`Halt::Record`] told of.
     pub fn take_record(&mut self) -> Record {
-        self.told.take().expect("a record the run halted at")
+        self.recorded().expect("a record the run halted at")
+    }
+
+    /// [`Esp32::take_record`], or `None` where the last halt was of another kind.
+    pub(crate) fn recorded(&mut self) -> Option<Record> {
+        self.told.take()
     }
 
     /// What the targets answered the record the run halted at last.
@@ -327,7 +381,11 @@ impl Esp32 {
     /// Takes the chip's power away and gives it back: the chip as [`Esp32::power_on`] made it, with
     /// the bytes the flash now has and what the host set since. The flash is idle.
     pub(crate) fn power_cycle(&mut self) {
+        let radio = self.has_radio();
         *self = Esp32::from_soc(self.soc.cold());
+        if radio {
+            self.use_radio();
+        }
     }
 
     /// When the program first read `pad` as an input since the pad last stopped driving and pulling.
@@ -384,11 +442,17 @@ impl Esp32 {
             if self.soc.redrawn.is_some() && self.load_now() == self.drawn {
                 self.soc.redrawn = None;
             }
+            if let Some((at, fault)) = self.unheard.take() {
+                self.fault = Some(fault);
+                return Some(Halt::Fault(at, fault));
+            }
             let redrawn = self.soc.redrawn.filter(|&at| at <= limit);
             let sample = self.soc.adc.waits().filter(|&(at, _)| at <= limit);
             let reached = self.tick().min(limit);
             let until = sample.map_or(limit, |(at, _)| at);
             let until = redrawn.map_or(until, |at| at.min(until));
+            let aired = self.soc.radio().and_then(Radio::end);
+            let until = aired.map_or(until, |at| at.min(until));
             // Bytes told at a pad's move come before it, and it before a byte that ends then.
             let ended = self.soc.ended.front().map_or(until, |&at| at.min(until));
             let change = self.soc.changes.front().map_or(ended, |change| change.at);
@@ -419,6 +483,10 @@ impl Esp32 {
             if let Some((at, pad)) = sample.filter(|&(at, _)| at == until) {
                 return Some(Halt::Sample(at, pad));
             }
+            if let Some(at) = aired.filter(|&at| at <= reached) {
+                self.soc.radio_mut().expect("a radio").report(at);
+                return Some(Halt::Aired(at));
+            }
             if self.fault.is_some() {
                 break;
             }
@@ -433,6 +501,7 @@ impl Esp32 {
             let change = self.soc.promise();
             let end = reset.map_or(change, |(at, _)| at.min(change));
             let end = self.cores.settles().map_or(end, |at| at.min(end));
+            let end = aired.map_or(end, |at| at.min(end));
             let until = self.soc.clock.cycle_after(end.min(Tick(limit.0 + 1)));
             let early = self.cores.run_until(&mut self.soc, until);
             let now = self.tick();

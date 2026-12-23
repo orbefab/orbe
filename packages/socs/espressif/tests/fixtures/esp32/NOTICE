@@ -177,3 +177,13 @@ From the README of https://github.com/espressif/esp-rom-elfs:
 The ROMs also include third-party libraries. ESP-IDF v5.5.5 lists them for all its chips under
 "ROM Source Code Copyrights" in docs/en/COPYRIGHT.rst, and does not say which portions each ROM
 has. packages/scene/rom/NOTICE has that text and the notices it names.
+
+The station and joins sketches also link ESP-IDF's Wi-Fi, PHY and coexistence libraries
+(esp_wifi/lib, esp_phy/lib and esp_coex/lib in ESP-IDF v5.5.5), which Espressif ships as object
+code under the Apache License 2.0, and more of Mbed TLS, under the terms above. They link lwIP,
+Copyright (c) 2001, 2002 Swedish Institute of Computer Science, under the BSD 3-clause license
+whose notice is in LICENSE-lwip, wpa_supplicant, Copyright (c) 2002-2022 Jouni Malinen and
+contributors, under the BSD license whose notice is in LICENSE-wpa_supplicant, and cJSON,
+Copyright (c) 2009-2017 Dave Gamble and cJSON contributors, under the MIT license whose notice is
+in LICENSE-cjson. The three files are in
+packages/engine/tests/firmware/esp32s3/arduino/stock/station.

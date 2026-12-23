@@ -101,10 +101,12 @@ impl AppCpu {
 
 const PERI_CLK_EN: u32 = 0x01c;
 const PERI_RST_EN: u32 = 0x020;
-/// `DPORT_PERI_EN_SHA`.
-const SHA: u32 = 1 << 1;
-/// The resets that hold the SHA block: its own, secure boot's and the digital signature's.
-const SHA_HOLDS: u32 = SHA | 1 << 3 | 1 << 4;
+/// `DPORT_PERI_EN_AES` and `DPORT_PERI_EN_SHA`.
+pub(crate) const AES: u32 = 1 << 0;
+pub(crate) const SHA: u32 = 1 << 1;
+/// The resets that hold the AES and the SHA block beside each one's own: secure boot's and the
+/// digital signature's.
+const BOTH: u32 = 1 << 3 | 1 << 4;
 
 /// `DPORT_PRO_CACHE_CTRL_REG` and `DPORT_APP_CACHE_CTRL_REG`, each with its `CTRL1` a word on.
 const CACHE_CTRL: [u32; 2] = [0x040, 0x058];
@@ -180,13 +182,13 @@ impl Dport {
         ctrl & CACHE_ENABLE != 0 && ctrl1 & mask == 0
     }
 
-    /// Whether the SHA block has its clock and is out of reset.
-    pub(crate) fn sha_runs(&self) -> bool {
-        self.crypto_clocks & SHA != 0 && !self.sha_reset()
+    /// Whether the crypto block of `bit`, [`AES`] or [`SHA`], has its clock and is out of reset.
+    pub(crate) fn crypto_runs(&self, bit: u32) -> bool {
+        self.crypto_clocks & bit != 0 && !self.crypto_reset(bit)
     }
 
-    pub(crate) fn sha_reset(&self) -> bool {
-        self.crypto_resets & SHA_HOLDS != 0
+    pub(crate) fn crypto_reset(&self, bit: u32) -> bool {
+        self.crypto_resets & (bit | BOTH) != 0
     }
 
     /// Whether the peripheral of `bit` in `DPORT_PERIP_CLK_EN_REG` has its clock and is out of

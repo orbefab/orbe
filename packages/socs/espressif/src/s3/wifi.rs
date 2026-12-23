@@ -1248,6 +1248,13 @@ impl Radio {
         self.domain_isolated = isolated;
     }
 
+    /// Resets the MAC alone, as its reset bit does on the classic ESP32: its words, the frame on
+    /// the air, the receive list, the events and the key table. The RF stays tuned.
+    pub(crate) fn reset_mac(&mut self, now: Tick) {
+        self.settle(now);
+        self.forget(in_mac);
+    }
+
     /// Puts the words `gone` takes back at their power-up values, and the MAC with them.
     fn forget(&mut self, gone: fn(u32) -> bool) {
         for (word, &addr) in self.words.iter_mut().zip(self.layout.words) {

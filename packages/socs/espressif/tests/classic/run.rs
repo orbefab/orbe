@@ -187,7 +187,7 @@ pub fn run_split(
                     Record::Pulses(train) => seen.trains.push(train),
                     _ => unreachable!("nothing asks for another"),
                 },
-                Halt::Sent(_) | Halt::Load(_) => {
+                Halt::Sent(_) | Halt::Load(_) | Halt::Aired(_) => {
                     unreachable!("nothing asks for it")
                 }
             }

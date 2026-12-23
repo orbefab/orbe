@@ -10,6 +10,7 @@ pub mod run;
 mod spi;
 mod symbols;
 mod together;
+mod wifi;
 pub mod wired;
 
 use std::path::PathBuf;

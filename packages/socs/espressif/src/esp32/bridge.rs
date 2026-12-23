@@ -20,12 +20,14 @@
 use std::collections::VecDeque;
 
 use orbe_mcu::{self as mcu, Frame, I2cEdge, I2cSent, Mcu, Note, Phase, Sent, SentKind, SpiPins};
+use orbe_model::air::{Ack, AirFrame, Channel, Signal};
 use orbe_model::{Cs, Drive, Lanes, Miso, Pulses, Readings, Spi, Stop, Time};
 
 use super::{Esp32, Fault, Halt, Load, Record, Refused, TICK_HZ, Why, pins};
 use crate::host::{
     Drove, crashed, flash_refused, fold_crashes, pad_drive, pc, tick, time, unsupported,
 };
+use crate::s3::wifi::Heard;
 use crate::s3::{PadDrive, Pc, Tick};
 
 /// The supply pins, the GPIOs a board can wire, and the chip's enable and reset pin, `CHIP_PU`,
@@ -302,7 +304,7 @@ impl Bridge {
         let mut first = true;
         while let Some(told) = halt {
             match told {
-                Halt::Record(_) if first => {
+                Halt::Record(_) | Halt::Aired(_) if first => {
                     self.load = self.drawn().index();
                     return Some(Stop {
                         at,
@@ -310,7 +312,7 @@ impl Bridge {
                         record: true,
                     });
                 }
-                Halt::Record(_) => {
+                Halt::Record(_) | Halt::Aired(_) => {
                     self.next = Some((self.no_earlier(at), Next::Halt(told)));
                     break;
                 }
@@ -489,7 +491,7 @@ impl Halt {
         match self {
             Halt::Change(change) => change.at,
             Halt::Sample(at, _) | Halt::Fault(at, _) => at,
-            Halt::Record(at) | Halt::Sent(at) | Halt::Load(at) => at,
+            Halt::Record(at) | Halt::Sent(at) | Halt::Load(at) | Halt::Aired(at) => at,
         }
     }
 }
@@ -535,8 +537,55 @@ impl Mcu for Bridge {
         self.load
     }
 
+    fn radio(&self) -> bool {
+        self.chip.has_radio()
+    }
+
+    fn tuned(&self) -> Option<Channel> {
+        let on = self.power != Power::Off;
+        on.then(|| self.chip.tuned())
+            .flatten()
+            .and_then(Channel::new)
+    }
+
+    fn take_aired(&mut self, mut aired: impl FnMut(AirFrame)) {
+        if let Some(frame) = self.chip.take_aired() {
+            aired(AirFrame {
+                start: self.time(frame.start),
+                end: self.time(frame.end),
+                channel: Channel::new(frame.channel).expect("a tuned channel"),
+                rate: frame.rate,
+                mpdu: frame.mpdu,
+            });
+        }
+    }
+
+    fn hear(&mut self, at: Time, frame: &AirFrame, signal: Signal) -> Ack {
+        if self.power == Power::Off {
+            return Ack::None;
+        }
+        let heard = Heard {
+            start: self.to_tick(frame.start),
+            mpdu: &frame.mpdu,
+            rate: frame.rate,
+            rssi_dbm: signal.rssi_dbm,
+            noise_dbm: signal.noise_dbm,
+        };
+        if self.chip.hear(self.to_tick(at), heard) {
+            Ack::Acked
+        } else {
+            Ack::None
+        }
+    }
+
+    fn acked(&mut self, _at: Time, ack: Ack) {
+        self.chip.acked(ack);
+    }
+
     fn take_sent(&mut self, mut sent: impl FnMut(Sent)) {
-        let record = self.chip.take_record();
+        let Some(record) = self.chip.recorded() else {
+            return;
+        };
         let at = self.served.expect("a stop with a record");
         sent(self.sent(record, at));
     }

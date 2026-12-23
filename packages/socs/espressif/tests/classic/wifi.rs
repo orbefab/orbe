@@ -1,0 +1,442 @@
+//! Stock Arduino sketches that join a simulated network, on the chip's `orbe-mcu` contract.
+
+use std::net::Ipv4Addr;
+
+use super::run::on_both_roms;
+use super::{ROMS, Rom, chip, flash};
+use orbe_espressif::esp32::Bridge;
+use orbe_mcu::{Fault, Mcu, Setting};
+use orbe_model::air::{Ack, AirFrame, Channel, Signal};
+use orbe_model::{Drive, Stop, Time};
+use orbe_net::{Config, Event, Mac, Network, Security};
+
+const MS: u64 = 1_000_000_000;
+
+fn ms(ms: u64) -> Time {
+    Time::from_ps(ms * MS)
+}
+
+/// The station's MAC, which the chip's own eFuses hold, and the access point's.
+const STA: Mac = Mac([2, 0, 0, 0, 0, 1]);
+const AP: Mac = Mac([2, 0, 0, 0, 1, 0]);
+const WPA2: Security<'static> = Security::Wpa2Psk {
+    passphrase: "orbe-password",
+};
+const SIGNAL: Signal = Signal {
+    rssi_dbm: -61,
+    noise_dbm: -95,
+};
+/// The levels of the supply, of each brown-out level and of `CHIP_PU`.
+const POWERED: [bool; 10] = [true; 10];
+
+/// A chip with no net on its pads and the network "orbe" on channel 6, run as the engine runs
+/// them: the network runs ahead on a copy, and it takes each frame that ends by then first.
+#[derive(Clone)]
+struct Air {
+    chip: Bridge,
+    network: Network,
+    /// The network run to its next stop, which it takes once the chip has run there.
+    ahead: Option<(Network, Option<Stop>)>,
+    text: String,
+    rows: Vec<(Time, Event)>,
+    /// Each frame the chip sent, and whether the network acknowledged it.
+    sent: Vec<(AirFrame, Ack)>,
+    /// The first octet of Frame Control of the chip's next frame that the network does not hear.
+    misses: Option<u8>,
+}
+
+impl Air {
+    fn new(rom: &Rom, sketch: &str, security: Security<'_>) -> Air {
+        let mut chip = chip(rom, flash(sketch), &[]);
+        chip.use_radio();
+        let mut chip = Bridge::new(chip, Vec::new());
+        assert_eq!(chip.drive(), [Drive::Off; 0]);
+        chip.input(Time::ZERO, &POWERED);
+        let channel = Channel::new(6).unwrap();
+        Air {
+            chip,
+            network: Network::new(Config::new(b"orbe", AP, channel, security).unwrap()),
+            ahead: None,
+            text: String::new(),
+            rows: Vec::new(),
+            sent: Vec::new(),
+            misses: None,
+        }
+    }
+
+    /// Runs through `end`.
+    fn run(&mut self, end: Time) {
+        loop {
+            let (_, next) = self.ahead.get_or_insert_with(|| {
+                let mut ahead = self.network.clone();
+                let next = ahead.run_until(end);
+                (ahead, next)
+            });
+            let next = *next;
+            let limit = next.map_or(end, |stop| stop.at);
+            let stop = self.chip.run_until(limit);
+            let at = stop.map_or(limit, |stop| stop.at);
+            if let Some(stop) = stop {
+                if stop.record {
+                    self.chip_sent(at);
+                }
+                self.chip.input(at, &POWERED);
+            }
+            let text = &mut self.text;
+            let take = |frame: orbe_mcu::Frame| text.push(char::from(frame.byte));
+            self.chip.deliver(at, take, |_| ());
+            if self.chip.fault().is_some() {
+                return;
+            }
+            if stop.is_none() {
+                // The network stopped here, or ran to the end with no stop.
+                let (ahead, _) = self.ahead.take().expect("the network ran ahead");
+                self.network = ahead;
+                if next.is_some() {
+                    self.network_sent(at);
+                }
+                self.take_rows();
+                if next.is_none() {
+                    return;
+                }
+            }
+        }
+    }
+
+    /// The chip's frame that ended at `at` reaches the network.
+    fn chip_sent(&mut self, at: Time) {
+        let mut frame = None;
+        self.chip.take_aired(|aired| frame = Some(aired));
+        let Some(frame) = frame else {
+            return;
+        };
+        // The network has not reached `at` yet: a stop of it there comes after the chip's.
+        self.ahead = None;
+        assert_eq!(self.network.run_until(at), None);
+        let missed = self.misses.take_if(|&mut kind| kind == frame.mpdu[0]);
+        let hears = self.network.tuned() == Some(frame.channel) && missed.is_none();
+        let ack = if hears {
+            self.network.hear(at, &frame, SIGNAL)
+        } else {
+            Ack::None
+        };
+        self.chip.acked(at, ack);
+        self.sent.push((frame, ack));
+        self.take_rows();
+    }
+
+    /// The network's stop at `at`, whose frame reaches the chip.
+    fn network_sent(&mut self, at: Time) {
+        let mut frame = None;
+        self.network.take_aired(|aired| frame = Some(aired));
+        if let Some(frame) = frame {
+            let ack = if self.chip.tuned() == Some(frame.channel) {
+                self.chip.hear(at, &frame, SIGNAL)
+            } else {
+                Ack::None
+            };
+            self.network.acked(at, ack);
+        }
+    }
+
+    fn take_rows(&mut self) {
+        let rows = &mut self.rows;
+        self.network.take_rows(|row| rows.push((row.at, row.event)));
+    }
+
+    /// Changes the network at the end of the last run.
+    fn network(&mut self, change: impl FnOnce(&mut Network, Time)) {
+        let at = self.network.reached();
+        change(&mut self.network, at);
+        self.ahead = None;
+        self.take_rows();
+    }
+
+    /// The lines the sketch printed.
+    fn lines(&self) -> Vec<&str> {
+        let program = self.text.rsplit_once("entry 0x400805b4\r\n");
+        program.map_or("", |(_, text)| text).lines().collect()
+    }
+
+    /// The network's rows but for the station's sleep between beacons.
+    fn joins(&self) -> Vec<Event> {
+        let rows = self.rows.iter().map(|(_, event)| event.clone());
+        rows.filter(|row| !matches!(row, Event::Doze { .. } | Event::Wake { .. }))
+            .collect()
+    }
+
+    /// The IPv4 packets the chip sent from `from` on over a network with no password, each once.
+    fn packets(&self, from: Time) -> Vec<Vec<u8>> {
+        let data = self.sent.iter().filter(|(frame, ack)| {
+            let mpdu = &frame.mpdu;
+            frame.start >= from && *ack == Ack::Acked && mpdu[0] == 0x08 && mpdu.len() > 32
+        });
+        let msdus = data.map(|(frame, _)| &frame.mpdu[24..]);
+        msdus
+            .filter(|msdu| msdu[..8] == IPV4)
+            .map(|msdu| msdu[8..].to_vec())
+            .collect()
+    }
+
+    fn same(&self, other: &Air) -> bool {
+        self.text == other.text
+            && self.rows == other.rows
+            && self.sent == other.sent
+            && self.chip.same_run(&other.chip)
+    }
+}
+
+/// The first octet of an Authentication's Frame Control (IEEE 802.11-2020, 9.2.4.1.3).
+const AUTHENTICATION: u8 = 0xb0;
+const IP: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 100);
+const ROUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 1);
+/// The LLC and SNAP headers of an IPv4 packet (RFC 1042).
+const IPV4: [u8; 8] = [0xaa, 0xaa, 0x03, 0, 0, 0, 0x08, 0x00];
+
+/// The Internet checksum of `bytes` (RFC 1071).
+fn checksum(bytes: &[u8]) -> [u8; 2] {
+    let words = bytes.chunks(2).map(|pair| {
+        let low = pair.get(1).copied().unwrap_or(0);
+        u32::from(u16::from_be_bytes([pair[0], low]))
+    });
+    let mut sum: u32 = words.sum();
+    while sum > 0xffff {
+        sum = (sum & 0xffff) + (sum >> 16);
+    }
+    (!(sum as u16)).to_be_bytes()
+}
+
+/// An IPv4 packet from the router to the station after its LLC header, with `body` of `protocol`.
+fn packet(protocol: u8, body: &[u8]) -> Vec<u8> {
+    let length = (20 + body.len()) as u16;
+    let mut ip = vec![0x45, 0];
+    ip.extend(length.to_be_bytes());
+    ip.extend([0, 0, 0x40, 0, 64, protocol, 0, 0]);
+    ip.extend(ROUTER.octets());
+    ip.extend(IP.octets());
+    let sum = checksum(&ip);
+    ip[10..12].copy_from_slice(&sum);
+    [&IPV4[..], &ip, body].concat()
+}
+
+/// An ICMP echo request, and a UDP datagram to port 4210 with no checksum.
+fn ping(payload: &[u8]) -> Vec<u8> {
+    let mut icmp = [&[8, 0, 0, 0, 0x12, 0x34, 0, 1], payload].concat();
+    let sum = checksum(&icmp);
+    icmp[2..4].copy_from_slice(&sum);
+    packet(1, &icmp)
+}
+
+fn datagram(payload: &[u8]) -> Vec<u8> {
+    let length = (8 + payload.len()) as u16;
+    let header = [5000u16, 4210, length, 0].map(u16::to_be_bytes).concat();
+    packet(17, &[&header, payload].concat())
+}
+
+/// What the network's log says of a join to its address.
+fn joined(handshake: bool) -> Vec<Event> {
+    let mut rows = vec![
+        Event::Auth {
+            sta: STA,
+            status: 0,
+        },
+        Event::Assoc {
+            sta: STA,
+            status: 0,
+            aid: Some(1),
+        },
+    ];
+    rows.extend(handshake.then_some(Event::Handshake { sta: STA }));
+    rows.push(Event::DhcpAck { sta: STA, ip: IP });
+    rows
+}
+
+/// The scan finds the network with its strength, with and without a password, and the sketch joins
+/// it, takes an address and sets its clock. A ping and a UDP packet then go both ways while the
+/// station sleeps between beacons.
+#[test]
+fn a_station_scans_joins_and_answers_on_an_open_and_a_wpa2_network() {
+    on_both_roms(|rom| {
+        for security in [Security::Open, WPA2] {
+            let open = matches!(security, Security::Open);
+            let mut air = Air::new(rom, "station", security);
+            air.run(ms(9_500));
+            assert_eq!(air.chip.fault(), None, "{}", air.text);
+            let found = format!("ap orbe ch 6 rssi -61 auth {}", if open { 0 } else { 3 });
+            let ip = format!("ip {IP}");
+            let lines = ["ready", "mode 1", "scan 1", &found, &ip, "time 2026-01-01"];
+            assert_eq!(air.lines(), lines, "{}", rom.name);
+            let rows = air.joins();
+            assert_eq!(rows[..rows.len() - 2], joined(!open), "{rows:?}");
+            assert!(
+                matches!(rows[rows.len() - 1], Event::Sntp { .. }),
+                "{rows:?}"
+            );
+            assert_eq!(air.rows.last().unwrap().1, Event::Doze { sta: STA });
+
+            let from = air.network.reached();
+            air.network(|network, at| {
+                network.send_msdu(at, STA, &ping(b"are you there")).unwrap();
+                network.send_msdu(at, STA, &datagram(b"hello")).unwrap();
+            });
+            air.run(ms(10_500));
+            assert_eq!(air.chip.fault(), None, "{}", air.text);
+            assert_eq!(air.lines().last(), Some(&"udp hello"));
+            if open {
+                let packets = air.packets(from);
+                let of = |protocol: u8| {
+                    let mut found = packets.iter().filter(move |ip| ip[9] == protocol);
+                    found.next().expect("an answer")
+                };
+                assert_eq!(of(1)[20..22], [0, 0], "an echo reply");
+                assert!(of(1).ends_with(b"are you there"));
+                assert!(of(17).ends_with(b"hello"));
+                assert_eq!(
+                    of(17)[20..24],
+                    [4210u16, 5000].map(u16::to_be_bytes).concat()
+                );
+            }
+        }
+    });
+}
+
+/// A run to the join and past the first sleeps is one run in one call, a second time, in random
+/// steps, and on from a copy, also one put over a chip that ran ahead of it.
+#[test]
+fn a_join_is_the_same_run_again_in_steps_and_from_a_copy() {
+    let end = ms(5_600);
+    let start = || Air::new(&ROMS[1], "station", WPA2);
+    let run = |mut air: Air, until: Time| {
+        air.run(until);
+        air
+    };
+    let steps = |seed| {
+        let mut air = start();
+        let mut step = super::run::random_steps(seed);
+        let mut at = Time::ZERO;
+        while at < end {
+            at = Time::from_ps((at.as_ps() + step() * 2000).min(end.as_ps()));
+            air.run(at);
+        }
+        air
+    };
+    let copied = || {
+        // In the middle of the handshake, whose third message comes at about 3.71 s.
+        let kept = run(start(), Time::from_ps(3_711_500_000_000));
+        let mut ahead = run(kept.clone(), ms(4_000));
+        ahead.chip.clone_from(&kept.chip);
+        let ahead = Air {
+            chip: ahead.chip,
+            ..kept.clone()
+        };
+        [run(kept, end), run(ahead, end)]
+    };
+    std::thread::scope(|scope| {
+        let again = scope.spawn(|| run(start(), end));
+        let split = [1, 2].map(|seed| scope.spawn(move || steps(seed)));
+        let copied = scope.spawn(copied);
+        let whole = run(start(), end);
+        assert_eq!(whole.chip.fault(), None, "{}", whole.text);
+        assert_eq!(whole.joins(), joined(true));
+        let dozes = whole
+            .rows
+            .iter()
+            .filter(|(_, row)| *row == Event::Doze { sta: STA });
+        assert!(dozes.count() >= 2, "{:?}", whole.rows);
+        assert!(again.join().unwrap().same(&whole), "again");
+        for (seed, split) in (1..).zip(split) {
+            assert!(split.join().unwrap().same(&whole), "seed {seed}");
+        }
+        for (copy, name) in copied.join().unwrap().iter().zip(["on", "put back"]) {
+            assert!(copy.same(&whole), "{name}");
+        }
+    });
+}
+
+/// A network that is not there and a wrong password end a join with the reason IDF gives for each.
+/// An access point that goes down is missed, and joined again once it is back.
+#[test]
+fn each_failed_join_says_why_and_a_lost_network_is_joined_again() {
+    on_both_roms(|rom| {
+        let mut air = Air::new(rom, "joins", WPA2);
+        air.run(ms(9_000));
+        assert_eq!(air.chip.fault(), None, "{}", air.text);
+        let lines = air.lines();
+        let line = |text: &str| {
+            let found = lines.iter().position(|line| *line == text);
+            found.unwrap_or_else(|| panic!("no {text}: {lines:?}"))
+        };
+        let first = line("begin orbe");
+        assert!(line("left 201 NO_AP_FOUND") < first, "{lines:?}");
+        assert!(line("left 15 4WAY_HANDSHAKE_TIMEOUT") > first, "{lines:?}");
+        let ip = format!("ip {IP}");
+        assert!(
+            line(&ip) > line("left 15 4WAY_HANDSHAKE_TIMEOUT"),
+            "{lines:?}"
+        );
+        assert_eq!(lines.last(), Some(&"status 3"));
+
+        let before = lines.len();
+        air.network(|network, at| network.set_up(at, false));
+        air.run(ms(20_000));
+        air.network(|network, at| network.set_up(at, true));
+        air.run(ms(26_000));
+        assert_eq!(air.chip.fault(), None, "{}", air.text);
+        let lines = air.lines();
+        let after = &lines[before..];
+        assert!(after[0].starts_with("left "), "{after:?}");
+        assert!(after.contains(&"left 201 NO_AP_FOUND"), "{after:?}");
+        assert_eq!(after.last(), Some(&&*ip), "{after:?}");
+    });
+}
+
+/// When the ACK of the station's Authentication does not reach it, the driver sends the frame
+/// again with the Retry bit set (IEEE 802.11-2020, 9.2.4.1.6).
+#[test]
+fn a_frame_that_no_one_acknowledges_is_sent_again() {
+    let mut air = Air::new(&ROMS[1], "station", WPA2);
+    air.misses = Some(AUTHENTICATION);
+    air.run(ms(5_000));
+    let kind = |(frame, ack): &(AirFrame, Ack)| (frame.mpdu[0], frame.mpdu[1], *ack);
+    let auth = air
+        .sent
+        .iter()
+        .position(|sent| sent.0.mpdu[0] == AUTHENTICATION)
+        .unwrap();
+    assert_eq!(kind(&air.sent[auth]), (AUTHENTICATION, 0, Ack::None));
+    assert_eq!(
+        kind(&air.sent[auth + 1]),
+        (AUTHENTICATION, 0x08, Ack::Acked)
+    );
+    let sequence = |n: usize| air.sent[n].0.mpdu[22..24].to_vec();
+    assert_eq!(sequence(auth), sequence(auth + 1));
+    assert_eq!(air.joins(), joined(true));
+}
+
+/// Without its radio, and on a chip whose draw from its supply is followed, the sketch ends at the
+/// radio, by name.
+#[test]
+fn a_chip_with_no_radio_or_no_figure_for_its_draw_stops_at_the_radio() {
+    let fault = |radio: bool, draws: bool| -> Fault {
+        let mut chip = chip(&ROMS[1], flash("station"), &[]);
+        if draws {
+            chip.follow_load();
+        }
+        if radio {
+            chip.use_radio();
+        }
+        let mut chip = Bridge::new(chip, Vec::new());
+        chip.input(Time::ZERO, &POWERED);
+        while chip.run_until(ms(600)).is_some() {}
+        chip.fault().expect("the sketch stops").1
+    };
+    let named = |fault| match fault {
+        Fault::UnsupportedSetting { setting, .. } => match setting {
+            Setting::Asked(what) => what.to_string(),
+            other => format!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    };
+    assert!(named(fault(false, false)).contains("Address"));
+    assert_eq!(named(fault(true, true)), "what it draws from the supply");
+}
