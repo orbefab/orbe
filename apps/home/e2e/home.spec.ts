@@ -121,6 +121,22 @@ test("the page works with no JavaScript", async ({ browser, baseURL }) => {
   await context.close();
 });
 
+test("each project leads to its Block", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("link", { name: "See the circuit run" })).toHaveAttribute("href", "/orbe/blocks/nano-theremin/");
+  for (const [name, block] of [
+    ["Robot’s eye", "knob-eye"],
+    ["Pocket Snake", "devkitc-snake"],
+    ["Thermostat", "knob-thermostat"],
+    ["Filament dry box", "devkitc-dry-box"],
+  ]) {
+    await page.locator("#play").getByRole("button", { name }).click();
+    const play = page.locator("[data-project]", { hasText: name }).getByRole("link", { name: "Play with it" });
+    await expect(play).toBeVisible();
+    await expect(play).toHaveAttribute("href", `/orbe/blocks/${block}/`);
+  }
+});
+
 test("every file loads, nothing is logged, and a phone does not scroll sideways", async ({ page, baseURL }) => {
   const wrong: string[] = [];
   page.on("console", (line) => ["error", "warning"].includes(line.type()) && wrong.push(line.text()));

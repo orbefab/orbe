@@ -119,7 +119,14 @@ describe("the search over every Block", () => {
     ["motor", "nano-dc-motor-mosfet"],
     ["motors", "nano-dc-motor-mosfet"],
     ["fan", "nano-dc-motor-mosfet"],
-    ["robot", "nano-servo-sweep"],
+    ["theremin", "nano-theremin"],
+    ["snake", "devkitc-snake"],
+    ["game", "devkitc-snake"],
+    ["eye", "knob-eye"],
+    ["thermostat", "knob-thermostat"],
+    ["humidity", "devkitc-bme280"],
+    ["filament", "devkitc-dry-box"],
+    ["robot", "knob-eye"],
     ["lamp", "nano-led-fade"],
     ["time", "devkitc-wifi-ntp-clock"],
     // A whole group.
@@ -193,17 +200,17 @@ describe("the search over every Block", () => {
 
   it("promises a move to another board only where the board can do it", () => {
     const line = (words: string, board: "arduino" | "esp32-s3") => elsewhereLine(findBlocks(cards, words), board);
-    expect(line("wifi", "arduino")).toBe("An Arduino Nano or Uno has no Wi-Fi. There are 3 for ESP32-S3, which has it.");
-    expect(line("mqtt", "arduino")).toBe("An Arduino Nano or Uno has no Wi-Fi. There is one for ESP32-S3, which has it.");
-    expect(line("touchscreen", "arduino")).toBe("There is one for ESP32-S3, on a device with everything built in.");
-    expect(line("bme280", "arduino")).toBe("There is one for ESP32-S3. Your agent can adapt it to your board.");
+    expect(line("wifi", "arduino")).toBe("An Arduino Nano or Uno has no Wi-Fi. There are 4 for ESP32-S3, which has it.");
+    expect(line("mqtt", "arduino")).toBe("An Arduino Nano or Uno has no Wi-Fi. There are 2 for ESP32-S3, which has it.");
+    expect(line("touchscreen", "arduino")).toBe("There are 2 for ESP32-S3, on a device with everything built in.");
+    expect(line("bme280", "arduino")).toBe("There are 2 for ESP32-S3. Your agent can adapt one to your board.");
     expect(line("keypad", "esp32-s3")).toBe("There is one for Arduino. Your agent can adapt it to your board.");
   });
 });
 
 it("says what else a Block takes, for Blocks it has and in a sentence", () => {
   const said = repoItems("blocks").existing.flatMap((id) => alsoNeeds(id) ?? []);
-  expect(said).toHaveLength(14);
+  expect(said).toHaveLength(19);
   for (const line of said) expect(line).toMatch(/^You also need (a|four) [^.]*\.$/);
   expect(alsoNeeds("nano-aa-pack")).toBe("You also need four AA cells for the holder.");
   expect(alsoNeeds("nano-button-led")).toBeNull();

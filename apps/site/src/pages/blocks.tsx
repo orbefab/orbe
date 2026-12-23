@@ -15,7 +15,7 @@ function Facts({ of }: { of: readonly string[] }) {
   ));
 }
 
-/** The four over the groups, each with its picture on top. */
+/** The ones over the groups, each with its picture on top. */
 export function ChosenBlocks({ blocks }: { blocks: readonly ShownCard[] }) {
   return (
     <ul className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4" data-testid="chosen">

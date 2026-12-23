@@ -3,6 +3,7 @@
  * search data and its Markdown (src/lib/home-markdown.ts) read it too. The message for the agent is
  * in packages/brand.
  */
+import { BLOCKS } from "@orbe/brand/links";
 import { INSTALL_STEPS } from "@orbe/brand/message";
 
 /** What orbe does, at length. */
@@ -18,6 +19,8 @@ export const HERO = {
     "A theremin on a breadboard, with an Arduino Nano, a distance sensor and a ring of 16 lights",
   hand: "Hand in front of the sensor",
   drag: "Drag to play",
+  block: "nano-theremin",
+  play: "See the circuit run",
 };
 
 export const SEARCH = {
@@ -42,12 +45,18 @@ export const CONVERSATION = {
 
 /* More projects */
 
-/** The checks are what each project's own test looks for. */
+/** The page of a Block on the orbe site, where its circuit runs. */
+export const blockPage = (id: string) => `${BLOCKS}${id}/`;
+
+/** The checks are what each project's own test looks for. `block` is the Block that holds it, to
+ * play with in a browser. */
 export const PROJECTS = {
   title: "Four more projects we tested in orbe",
+  play: "Play with it",
   items: [
     {
       id: "eye",
+      block: "knob-eye",
       name: "Robot’s eye",
       wish: "a robot’s eye.",
       alt: "A robot’s eye, orange on a round screen, looking to the side",
@@ -62,6 +71,7 @@ export const PROJECTS = {
     },
     {
       id: "snake",
+      block: "devkitc-snake",
       name: "Pocket Snake",
       wish: "a pocket Snake.",
       alt: "A Snake game on a small screen, wired to an ESP32-S3 board and a joystick",
@@ -76,6 +86,7 @@ export const PROJECTS = {
     },
     {
       id: "thermostat",
+      block: "knob-thermostat",
       name: "Thermostat",
       wish: "a thermostat.",
       alt: "A round thermostat with the temperature on its screen",
@@ -90,6 +101,7 @@ export const PROJECTS = {
     },
     {
       id: "dry-box",
+      block: "devkitc-dry-box",
       name: "Filament dry box",
       wish: "a filament dry box.",
       alt: "A filament dry box controller on a breadboard, its small screen red at 52 %, with a fan’s motor beside it",

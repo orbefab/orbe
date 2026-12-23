@@ -15,11 +15,11 @@
     "stick": { "type": "joystick-ky023" },
   },
   "layout": {
-    "bb": { "at": [0, 0, 0] },
+    "bb": { "at": [0, 0, 0], "rotate": [0, 0, 180] }, // so the player sits at the front
     "board": { "on": { "GPIO8": "bb.h11" }, "rotate": [0, 0, 270] },
     "usb": { "mate": "board.j2" },
     "lcd": { "on": { "VCC": "bb.j23" } }, // GND in j24 and on to BL in j30
-    "stick": { "at": [-10, 84, 0], "rotate": [0, 0, 90] },
+    "stick": { "at": [10, -84, 0], "rotate": [0, 0, 270] },
   },
   "nets": { "GND": "board.GND" },
   "wires": [

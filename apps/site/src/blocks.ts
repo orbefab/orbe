@@ -16,8 +16,17 @@ export const BLOCK_GROUPS = [
 
 export type BlockGroupId = (typeof BLOCK_GROUPS)[number]["id"];
 
-/** The Blocks to start with, over the groups. */
-export const CHOSEN_BLOCKS = ["nano-button-led", "nano-max7219-scroll", "devkitc-wifi-ntp-clock", "knob-dial"] as const;
+/** The Blocks to start with, over the groups: the home page's five projects, then three small circuits. */
+export const CHOSEN_BLOCKS = [
+  "nano-theremin",
+  "knob-eye",
+  "devkitc-snake",
+  "knob-thermostat",
+  "devkitc-dry-box",
+  "nano-button-led",
+  "nano-max7219-scroll",
+  "devkitc-wifi-ntp-clock",
+] as const;
 
 /** Something to build at home that starts from a Block. */
 export interface Project {
@@ -81,17 +90,22 @@ export const BLOCK_NOTES: Readonly<Record<string, BlockNote>> = {
   "nano-max7219-matrix": note("screens", "Desk pet", "a desk pet that smiles when I come close", "hc-sr04"),
   "nano-max7219-scroll": note("screens", "Door sign", "a sign for my door that says if I am busy", "tactile-switch-6mm"),
   "knob-dial": note("screens", "Tea timer", "a tea timer that I set by turning the dial", "jc3636k718"),
+  "knob-eye": note("screens", "Halloween eye", "an eye in a pumpkin that wakes up when someone walks by", "hc-sr501"),
+  "devkitc-snake": note("screens", "Pong", "a Pong game for two players", "joystick-ky023"),
 
   "nano-servo-sweep": note("motors", "Needle thermometer", "a thermometer with a needle that moves", "tmp36"),
   "nano-dc-motor-mosfet": note("motors", "Desk fan", "a desk fan with a knob for the speed", "potentiometer-wh148"),
   "nano-buzzer": note("motors", "Music box", "a music box that plays when I open the lid", "ldr-5mm"),
+  "nano-theremin": note("motors", "Air piano", "an air piano that plays a scale as my hand moves", "hc-sr04"),
   "nano-relay-led": note("motors", "Bathroom fan", "a bathroom fan that turns itself off after ten minutes", "dc-motor-rf300fa"),
   "nano-aa-pack": note("motors", "Hands-free bin", "a bin with a lid that opens when my hand is near", "hc-sr04"),
   "nano-9v-regulator": note("motors", "Lantern", "a small lantern that runs on a battery", "led-5mm-white"),
+  "devkitc-dry-box": note("motors", "Greenhouse fan", "a fan that keeps my greenhouse from getting too damp", "dc-motor-rf300fa"),
 
   "devkitc-wifi-ntp-clock": note("wifi", "Desk clock", "a desk clock that shows the room temperature too", "ds18b20"),
   "devkitc-wifi-bmp280-poster": note("wifi", "Room sensor", "a room sensor that sends its readings to my home server", "gy-bmp280"),
   "devkitc-wifi-mqtt-relay": note("wifi", "Phone switch", "a lamp that I switch on from my phone", "relay-module-1ch"),
+  "knob-thermostat": note("wifi", "Light dial", "a dial that dims the lights in my living room", "jc3636k718"),
 };
 
 export function blockNote(id: string): BlockNote {
@@ -121,6 +135,9 @@ const ALSO: Readonly<Record<string, readonly string[]>> = {
   "nano-lcd-st7789": ["color"],
   "devkitc-lcd-st7789": ["color"],
   "knob-dial": ["touchscreen"],
+  "knob-eye": ["touchscreen"],
+  "devkitc-snake": ["console", "arcade"],
+  "devkitc-dry-box": ["3d printer"],
   "devkitc-gy-bmp280": ["weather"],
 };
 
@@ -141,7 +158,12 @@ const ALSO_TAKES: Readonly<Record<string, string>> = {
   "devkitc-bme280": "a soldering iron, to put on the pins that come with the sensor",
   "devkitc-gy-bmp280": "a soldering iron, to put on the pins that come with the sensor",
   "devkitc-wifi-bmp280-poster": "a soldering iron, to put on the pins that come with the sensor",
+  "nano-theremin": "a soldering iron and a 3 pin header, to put a pin on the ring’s GND, 5V and DIN pads",
+  "devkitc-snake": "a soldering iron and an 8 pin header, to put pins on the display",
+  "devkitc-dry-box": "a 5 V power supply for the fan’s jack, an 8 pin header, and a soldering iron to put pins on the display and the sensor and two wires on the motor",
   "knob-dial": "a USB-C cable to load the sketch",
+  "knob-eye": "a USB-C cable to load the sketch",
+  "knob-thermostat": "a USB-C cable to load the sketch, and an MQTT broker and a room sensor on your Wi-Fi",
 };
 
 /** The line under a Block's list of what to buy, or null when the list has everything. */

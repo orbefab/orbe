@@ -5,6 +5,7 @@ import {
   ABOUT,
   AGENTS_SECTION,
   BOARDS,
+  HERO,
   ORBE_LINKS,
   PROJECTS,
   SEARCH,
@@ -12,13 +13,14 @@ import {
 } from "./orbe";
 
 const PARTS = "https://orbefab.com/orbe/parts/";
+const BLOCKS = "https://orbefab.com/orbe/blocks/";
 
 const [first, ...others] = START.ideas;
 const message = agentMessage(first.text, first.text);
 
 const projects = PROJECTS.items.map(
-  ({ name, wish, checks }) =>
-    `### ${name}\n\nI want ${wish}\n\n${checks.map((check) => `- ${check}`).join("\n")}`,
+  ({ name, wish, checks, block }) =>
+    `### ${name}\n\nI want ${wish}\n\n${checks.map((check) => `- ${check}`).join("\n")}\n\nIt is the Block [${block}](${BLOCKS}${block}/).`,
 );
 
 const boards = BOARDS.items.map(({ id, name, about }) => `- [${name}](${PARTS}${id}/): ${about}`);
@@ -56,7 +58,8 @@ ${START.computer}
 
 ## Projects we tested in orbe
 
-Each list is what the project's own test checks.
+Each list is what the project's own test checks. A theremin, the Block
+[${HERO.block}](${BLOCKS}${HERO.block}/), is the project at the top of the page.
 
 ${projects.join("\n\n")}
 

@@ -4,7 +4,7 @@
   "block": "devkitc-snake",
   "version": "0.1.0",
   "title": "Snake on a DevKitC-1",
-  "summary": "Steer the snake to the apples with the thumb stick, in the Inputs card or by dragging it. The game starts by itself on a 240 x 240 color screen, and a press of the stick plays again.",
+  "summary": "Steer the snake to the apples with the thumb stick's two sliders in the Inputs card. The game starts by itself on a 240 x 240 color screen, and a press of the stick plays again.",
   "board": "esp32s3-devkitc-1",
   "tags": ["game", "snake", "joystick", "ky-023", "display", "st7789", "spi", "esp32-s3"],
   "license": "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND OFL-1.1 AND LicenseRef-newlib AND GPL-3.0-or-later WITH GCC-exception-3.1",

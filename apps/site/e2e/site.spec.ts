@@ -1339,7 +1339,7 @@ test("every Block page shows its README, its summary and no install line", async
   await context.close();
 });
 
-test("the Blocks page starts with four Blocks, then shows every Block in its group once, with its boards and its wires", async ({ browser, host }) => {
+test("the Blocks page starts with the chosen Blocks, then shows every Block in its group once, with its boards and its wires", async ({ browser, host }) => {
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.goto(`${host.base}/orbe/blocks/`);
