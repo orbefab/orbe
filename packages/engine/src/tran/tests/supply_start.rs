@@ -1,6 +1,6 @@
 //! Every catalog chip at every steady supply from 0.2 V to over its minimum either starts or
 //! gives `rating.supply_low`. A part that does neither would be silent for no reason a maker
-//! could see.
+//! could see. And no supply, however weak, has one switch on and off faster than a circuit can.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -19,7 +19,7 @@ use crate::name::Ref;
 use crate::netlist::parse_with;
 use crate::newton::{Circuit, Conditions, Iterate};
 use crate::op;
-use crate::ratings::least_quiet_supply;
+use crate::ratings::{SUPPLY_UNPOWERED_V, least_quiet_supply};
 
 /// How a chip shows that its supply started it.
 #[derive(Clone, Copy)]
@@ -277,6 +277,21 @@ fn sweep(min: f64) -> Vec<f64> {
         .collect()
 }
 
+/// Each supply pin `rating.supply_low` judges on `chip`, with its minimum.
+fn supply_mins(chip: &Value, blobs: &Blobs) -> Vec<(String, f64)> {
+    let plain = parse_with(bench(chip, &[], "", 0.0).to_string().as_bytes(), blobs)
+        .unwrap_or_else(|found| panic!("{chip}: {found:?}"));
+    let rated = plain
+        .parts()
+        .find_map(|(_, part)| match &part.model {
+            crate::netlist::Model::Chip(chip) => crate::chip::pin_ratings(chip),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{chip} has ratings"));
+    let mins = rated.supply_mins.iter();
+    mins.map(|min| (min.pin.to_string(), min.min)).collect()
+}
+
 #[test]
 fn every_chip_starts_or_says_its_supply_is_low() {
     let mut blobs = Blobs::new();
@@ -287,20 +302,7 @@ fn every_chip_starts_or_says_its_supply_is_low() {
         if matches!(start, Start::Always) {
             continue;
         }
-        let plain = parse_with(bench(chip, &[], "", 0.0).to_string().as_bytes(), &blobs)
-            .unwrap_or_else(|found| panic!("{part}: {found:?}"));
-        let rated = plain
-            .parts()
-            .find_map(|(_, part)| match &part.model {
-                crate::netlist::Model::Chip(chip) => crate::chip::pin_ratings(chip),
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("{part} has ratings"));
-        let supplies: Vec<(String, f64)> = rated
-            .supply_mins
-            .iter()
-            .map(|min| (min.pin.to_string(), min.min))
-            .collect();
+        let supplies = supply_mins(chip, &blobs);
         if supplies.is_empty() {
             silent.push(format!("{part} names no least supply"));
         }
@@ -323,6 +325,130 @@ fn every_chip_starts_or_says_its_supply_is_low() {
     }
     silent.sort();
     assert!(silent.is_empty(), "{}", silent.join("\n"));
+}
+
+/// `bench` for `stop_ps`, with `ohm` between the source of `pin` and the chip, and `farad` across
+/// the chip's side of it.
+fn weak(chip: &Value, supplies: &[(String, f64)], at: (&str, f64), ohm: f64, farad: f64) -> Value {
+    let (pin, volts) = at;
+    let mut netlist = bench(chip, supplies, pin, volts);
+    netlist["analysis"] = json!({ "transient": {
+        "stop_ps": WEAK_PS, "max_step_ps": WEAK_PS / 10, "grid_ps": WEAK_PS / 10,
+    } });
+    netlist["nets"].as_array_mut().unwrap().push("feed".into());
+    let parts = netlist["parts"].as_array_mut().unwrap();
+    let name = format!("v_{}", pin.to_lowercase());
+    let source = parts.iter_mut().find(|part| part["name"] == *name).unwrap();
+    let net = std::mem::replace(&mut source["pins"]["p"], "feed".into());
+    parts.push(json!({
+        "name": "r_feed", "kind": "resistor", "pins": { "a": "feed", "b": net },
+        "resistance": { "value": ohm, "unit": "ohm" }, "ratings": { "power": null },
+    }));
+    if farad > 0.0 {
+        parts.push(json!({
+            "name": "c_feed", "kind": "capacitor", "pins": { "a": net, "b": "gnd" },
+            "capacitance": { "value": farad, "unit": "F" }, "initial": null,
+        }));
+    }
+    netlist
+}
+
+const WEAK_PS: u64 = 200_000;
+
+/// The steps a chip may take in [`WEAK_PS`] on a weak supply. One that turns on and off at each
+/// picosecond takes 200 000. A supply gate that closes 16 times in a row ends the run at about
+/// 50, and a chip that runs from power-on stops for its own work.
+const WEAK_STEPS: usize = 1_000;
+
+/// On a supply behind each decade of resistance, bare and with 1 uF, no chip switches on and off
+/// at the solver's pace, and one its supply cannot carry says so.
+#[test]
+fn no_chip_chatters_on_a_supply_too_weak_for_it() {
+    let mut blobs = Blobs::new();
+    let mut wrong = Vec::new();
+    for (part, chip, start) in catalog(&mut blobs) {
+        if matches!(start, Start::Always) {
+            continue;
+        }
+        let supplies = supply_mins(&chip, &blobs);
+        for (pin, min) in &supplies {
+            let ohms = (0..=6).map(|exponent| libm::exp10(f64::from(exponent)));
+            let cases = ohms.flat_map(|ohm| {
+                [1.002, 1.05, 1.5].map(|over| [(ohm, over * min, 0.0), (ohm, over * min, 1e-6)])
+            });
+            wrong.extend(cases.flatten().find_map(|(ohm, volts, farad)| {
+                let netlist = weak(&chip, &supplies, (pin, volts), ohm, farad);
+                let netlist = parse_with(netlist.to_string().as_bytes(), &blobs)
+                    .unwrap_or_else(|found| panic!("{part}: {found:?}\n{netlist}"));
+                let found = crate::simulate_steps(&netlist);
+                let codes = || found.diagnostics().iter().map(Diagnostic::code);
+                let Some(trace) = found.trace() else {
+                    // A supply gate with no state to settle in at t = 0.
+                    assert!(codes().eq(["chip.unsettled"]), "{part}: {found:?}");
+                    return None;
+                };
+                let rail = format!("#net.{}", pin.to_lowercase());
+                let rail = (trace.columns().iter())
+                    .position(|column| column.to_string() == rail)
+                    .unwrap_or_else(|| panic!("{part} has no {rail}"));
+                let least = (trace.column(rail).iter()).fold(f64::INFINITY, |a, &b| a.min(b));
+                let said =
+                    codes().any(|code| matches!(code, "rating.supply_low" | "chip.supply_cycling"));
+                // A supply at 0.1 V or less counts as switched off, and is silent.
+                let low = least > SUPPLY_UNPOWERED_V && least < least_quiet_supply(*min) - 1e-5;
+                let steps = trace.time().len();
+                let case = format!("{part} {pin} at {volts:.4} V through {ohm} ohm, {farad} F");
+                if steps > WEAK_STEPS {
+                    Some(format!("{case}: {steps} steps"))
+                } else if low && !said {
+                    Some(format!("{case}: silent at {least} V"))
+                } else {
+                    None
+                }
+            }));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The supply rises to 0.8 V over the part's minimum and falls back to 0 V, through a resistance
+/// its draw drops millivolts to volts across. The part starts once and stops once.
+#[test]
+fn a_supply_ramped_through_a_series_resistance_switches_a_chip_once() {
+    const STEP_PS: u64 = crate::netlist::MIN_GAP_PS;
+    let mut blobs = Blobs::new();
+    let catalog = catalog(&mut blobs);
+    for (part, pin, ohms) in [
+        ("hd44780-1602-i2c", "VCC", [0.1, 1.0, 10.0]),
+        ("mpu6050", "VDD", [1e3, 1e4, 1e5]),
+        ("bmp280", "VDD", [1e4, 1e5, 1e6]),
+        ("bme280", "VDD", [1e4, 1e5, 1e6]),
+    ] {
+        let (_, chip, _) = catalog.iter().find(|(name, ..)| name == part).unwrap();
+        let supplies = supply_mins(chip, &blobs);
+        let min = supplies.iter().find(|(name, _)| name == pin).unwrap().1;
+        let up = ((min + 0.8) / 0.02).ceil() as u64;
+        let events: Vec<Value> = (1..=2 * up)
+            .map(|k| {
+                let volts = 0.02 * k.min(2 * up - k) as f64;
+                json!({ "t_ps": k * STEP_PS, "level": { "value": volts, "unit": "V" } })
+            })
+            .collect();
+        for ohm in ohms {
+            let mut netlist = weak(chip, &supplies, (pin, 0.0), ohm, 0.0);
+            netlist["analysis"]["transient"]["stop_ps"] = json!((2 * up + 1) * STEP_PS);
+            let source = format!("v_{}", pin.to_lowercase());
+            let mut parts = netlist["parts"].as_array_mut().unwrap().iter_mut();
+            parts.find(|part| part["name"] == *source).unwrap()["voltage"] = json!({
+                "kind": "steps", "initial": { "value": 0.0, "unit": "V" }, "events": events,
+            });
+            let netlist = parse_with(netlist.to_string().as_bytes(), &blobs)
+                .unwrap_or_else(|found| panic!("{part}: {found:?}"));
+            let found = crate::simulate_steps(&netlist);
+            let steps = found.trace().expect("a transient trace").time().len();
+            assert!(steps < 40 * up as usize, "{part}, {ohm} ohm: {steps} steps");
+        }
+    }
 }
 
 /// The start level is where the rating rounds a supply to the minimum. Under a minimum that rounds

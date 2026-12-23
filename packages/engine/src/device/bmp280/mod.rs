@@ -97,8 +97,13 @@ pub(crate) fn chip(part: PartId, dev: &Bmp280, variant: Variant) -> Chip {
         watch(SDI),
         watch(CSB),
         watch(SDO),
-        Watch::supply(pins[VDD], pins[GND], model::VDD_MIN_V, None),
-        Watch::supply(pins[VDDIO], pins[GND], model::VDDIO_MIN_V, None),
+        Watch::supply(pins[VDD], pins[GND], model::VDD_MIN_V, model::VDD_RELEASE_V),
+        Watch::supply(
+            pins[VDDIO],
+            pins[GND],
+            model::VDDIO_MIN_V,
+            model::VDDIO_RELEASE_V,
+        ),
     ];
     Chip {
         part: Some(part),
@@ -141,10 +146,10 @@ pub(crate) fn chip(part: PartId, dev: &Bmp280, variant: Variant) -> Chip {
 /// I2C target at 0x76 when `SDO` is low and at 0x77 when `SDO` is high. `SDI` is open drain
 /// into `GND` through `low_resistance`. `SCK`, `CSB` and `SDO` are inputs. It reads each of
 /// those four through `input_threshold`, fractions of `VDDIO`. `CSB` low is SPI mode, and the
-/// part does not answer on I2C then. It answers while `VDD` and `VDDIO` are at or above their
-/// Table 2 minimums, past the sheet's maximum too, where the ratings warn. Below them it is off
-/// and draws nothing. It reads the netlist's `temperature` and `pressure`. `VDD` draws the
-/// Table 2 typical current.
+/// part does not answer on I2C then. It starts once `VDD` and `VDDIO` reach their Table 2
+/// minimums, answers past the sheet's maximum too, where the ratings warn, and is off once either
+/// falls below 90 % of its minimum. It reads the netlist's `temperature` and `pressure`. `VDD`
+/// draws the Table 2 typical current.
 ///
 /// A `bme280` is the same part with humidity: its I2C, pins, thresholds and supply minimums
 /// match (BST-BME280-DS001-24 Tables 1, 5 and 32, §6.2). It reads the netlist's `humidity` as

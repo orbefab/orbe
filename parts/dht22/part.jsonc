@@ -52,7 +52,7 @@
     { "what": "supply current", "why": "The AM2302 sheets disagree, v1.1 giving 500 uA measuring and 300 uA average and V1.0 1.2 mA and 600 uA, and the simulated one follows v1.1." },
     { "what": "warm-up current", "why": "No sheet gives a real DHT22's draw during its 2 s warm-up, and the simulated one assumes its 500 uA measuring current." },
     { "what": "measuring time", "why": "No sheet gives how long a real DHT22 measures, and the simulated one draws 500 uA for 1.18 s from each read, for v1.1's 300 uA average." },
-    { "what": "brown-out current", "why": "No sheet gives a real DHT22's draw below 3.3 V, and the simulated one keeps its 500 uA warm-up draw there, fading to none at 0 V." },
+    { "what": "brown-out current", "why": "No sheet gives a real DHT22's draw below 3.3 V, and the simulated one fades from there to none at 0 V, at its 500 uA warm-up draw while off." },
     { "what": "timing spread", "why": "A real DHT22's reply timing varies from part to part, and the simulated one always sends the sheet's typical timing." },
   ],
 }

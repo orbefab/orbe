@@ -77,7 +77,7 @@ pub(crate) fn chip(part: PartId, dev: &Dht22) -> Chip {
                 pins[VCC],
                 pins[GND],
                 model::START_SUPPLY_V,
-                Some(model::RELEASE_SUPPLY_V),
+                model::RELEASE_SUPPLY_V,
             ),
         ],
         signals: vec![(Dht22::PINS[DATA], model::WATCH_DATA)],

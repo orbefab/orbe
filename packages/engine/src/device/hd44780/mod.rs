@@ -133,7 +133,7 @@ pub(crate) fn chip(part: PartId, dev: &Hd44780, netlist: &Netlist) -> Chip {
         pins[VDD],
         pins[VSS],
         model::MIN_VDD_V,
-        Some(model::RELEASE_VDD_V),
+        model::RELEASE_VDD_V,
     ));
     watches.push(across(VDD, VSS, VDD_FAST_V));
     watches.push(across(VDD, V0, dev.lcd_voltage.si.get()));

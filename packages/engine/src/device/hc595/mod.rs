@@ -187,7 +187,7 @@ pub(crate) fn chip(part: PartId, dev: &Hc595) -> Chip {
         pins[VCC],
         pins[GND],
         model::MIN_VCC_V,
-        Some(model::RELEASE_VCC_V),
+        model::RELEASE_VCC_V,
     ));
     let mut signals: Vec<(&'static str, usize)> = watched
         .into_iter()

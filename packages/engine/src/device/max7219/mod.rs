@@ -293,7 +293,7 @@ pub(crate) fn chip(part: PartId, dev: &Max7219, netlist: &Netlist) -> Chip {
         pins[VCC],
         pins[GND],
         model::RETENTION_VCC_V,
-        Some(model::RELEASE_VCC_V),
+        model::RELEASE_VCC_V,
     ));
     // The head's `DIN` against this part's own switch points, as the head reads it. The head's
     // own watch there checks its band.

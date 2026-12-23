@@ -90,7 +90,7 @@ pub(crate) fn chip(part: PartId, chain: &Ws2812) -> Chip {
     if let Some(min_supply) = &chain.min_supply {
         let min = min_supply.si.get();
         let release = model::RELEASE_FRACTION * min;
-        watches.push(Watch::supply(pins[VCC], pins[GND], min, Some(release)));
+        watches.push(Watch::supply(pins[VCC], pins[GND], min, release));
     }
     Chip {
         part: Some(part),

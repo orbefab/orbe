@@ -129,8 +129,13 @@ pub(crate) fn chip(part: PartId, dev: &Mpu6050) -> Chip {
         watch(SCL),
         watch(SDA),
         watch(AD0),
-        Watch::supply(pins[VDD], pins[GND], model::VDD_MIN_V, None),
-        Watch::supply(pins[VLOGIC], pins[GND], model::VLOGIC_MIN_V, None),
+        Watch::supply(pins[VDD], pins[GND], model::VDD_MIN_V, model::VDD_RELEASE_V),
+        Watch::supply(
+            pins[VLOGIC],
+            pins[GND],
+            model::VLOGIC_MIN_V,
+            model::VLOGIC_RELEASE_V,
+        ),
     ];
     Chip {
         part: Some(part),
@@ -165,8 +170,8 @@ pub(crate) fn chip(part: PartId, dev: &Mpu6050) -> Chip {
 /// An MPU-6050 six-axis motion sensor, an active chip with no clock of its own. It is an I2C
 /// target at 0x68 when `AD0` is low and at 0x69 when `AD0` is high. `SDA` is open drain into
 /// `GND` through `low_resistance`. `SCL`, `SDA` and `AD0` read through `input_threshold`,
-/// fractions of `VLOGIC`. It answers while `VDD` and `VLOGIC` are at or above their minimums,
-/// and below them it is off and draws nothing. It reads the netlist's `temperature` and its six
+/// fractions of `VLOGIC`. It starts once `VDD` and `VLOGIC` reach their minimums, and
+/// is off once either falls below 90 % of its own. It reads the netlist's `temperature` and its six
 /// live inputs, `accel_x`, `accel_y` and `accel_z` in g and `gyro_x`, `gyro_y` and `gyro_z` in
 /// degrees per second. `VDD` draws the typical current of its mode.
 #[derive(Clone, Debug, PartialEq)]

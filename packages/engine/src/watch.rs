@@ -107,11 +107,12 @@ impl Watch {
     }
 
     /// A part's supply: high once `V(vcc) - V(gnd)` rises to where a part of least supply `min`
-    /// starts, which is [`least_quiet_supply`], and low once it falls below `release`, or below
-    /// where it started without one. Each level sits [`SUPPLY_BOUND_INSIDE_V`] under its figure.
-    pub(crate) fn supply(vcc: NetId, gnd: NetId, min: f64, release: Option<f64>) -> Watch {
+    /// starts, which is [`least_quiet_supply`], and low once it falls below `release`. The band
+    /// between keeps a part on while its own draw pulls the supply down. Each level sits
+    /// [`SUPPLY_BOUND_INSIDE_V`] under its figure.
+    pub(crate) fn supply(vcc: NetId, gnd: NetId, min: f64, release: f64) -> Watch {
         let start = least_quiet_supply(min);
-        let release = release.map_or(start, |release| release.min(start));
+        let release = release.min(start);
         let margin = SUPPLY_BOUND_INSIDE_V.min(0.25 * release);
         let at = |volts: f64| Signal {
             terms: vec![(Node::from(vcc), 1.0), (Node::from(gnd), -1.0)],

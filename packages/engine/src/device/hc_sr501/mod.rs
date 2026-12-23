@@ -83,7 +83,7 @@ pub(crate) fn chip(part: PartId, dev: &HcSr501) -> Chip {
             pins[VCC],
             pins[GND],
             model::MIN_SUPPLY_V,
-            Some(model::RELEASE_SUPPLY_V),
+            model::RELEASE_SUPPLY_V,
         )],
         signals: Vec::new(),
         samples: Vec::new(),

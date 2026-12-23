@@ -33,8 +33,8 @@ use orbe_model::{
     Ack, Cx, Device, Dir, Draw, Drives, Error, I2cTarget, Params, Quantity, State, Stop, Talk, Time,
 };
 
-/// Watch order: SCK, SDI, CSB, SDO, then the two supply minimums. A supply watch is high while
-/// that rail is at or above its minimum.
+/// Watch order: SCK, SDI, CSB, SDO, then the two supplies. A supply watch turns high once that
+/// rail rises to its minimum, and low once it falls below its release level.
 pub const WATCH_SCK: usize = 0;
 pub const WATCH_SDI: usize = 1;
 pub const WATCH_CSB: usize = 2;
@@ -42,13 +42,17 @@ pub const WATCH_SDO: usize = 3;
 pub const WATCH_VDD_MIN: usize = 4;
 pub const WATCH_VDDIO_MIN: usize = 5;
 
-/// BMP280 Table 2 and BME280 Table 1 minimums, the same on both. The part runs while both
+/// BMP280 Table 2 and BME280 Table 1 minimums, the same on both. The part starts once both
 /// supplies are at or above them. Past the sheet's 3.6 V maximum it keeps running, as a real
 /// part mostly does, and the ratings warn.
 pub const VDD_MIN_V: f64 = 1.71;
 pub const VDDIO_MIN_V: f64 = 1.2;
+/// The part stops once either falls below 90 % of its minimum. The sheets give no falling
+/// threshold, so the band is a guess.
+pub const VDD_RELEASE_V: f64 = 0.9 * VDD_MIN_V;
+pub const VDDIO_RELEASE_V: f64 = 0.9 * VDDIO_MIN_V;
 
-/// Full current at and above the VDD minimum. Below that the part is off and draws none.
+/// Full current at and above the VDD minimum, faded below it.
 pub const DRAW_HOLDS_ABOVE_V: f64 = VDD_MIN_V;
 
 /// The device drives no pin of its own. The host's I2C engine drives SDI.
@@ -376,12 +380,11 @@ impl<S: Sensor> Bosch<S> {
         }
     }
 
-    /// Off below the supply minimums, asleep, in the standby between normal-mode measurements,
-    /// or measuring.
+    /// Asleep, in the standby between normal-mode measurements, or measuring. Off, it draws what
+    /// it draws on powering up, asleep. The sheets give no draw there, and with one load on both
+    /// sides of the start no supply can fall back under it.
     fn supply_amps(&self) -> f64 {
-        if !self.alive {
-            0.0
-        } else if self.measuring_until.is_some() {
+        if self.measuring_until.is_some() {
             S::amps(self.phases.steps[self.phase].1)
         } else if self.standby_until.is_some() {
             S::STANDBY_A

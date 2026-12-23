@@ -1047,7 +1047,7 @@ pub(crate) fn supply_watch(chip: &Chip) -> Option<Watch> {
     let (vcc, gnd) = rails(chip)?;
     let release = chip.core.release_supply_v().unwrap_or(min);
     debug_assert!(release <= min, "a chip releases at or below its minimum");
-    Some(Watch::supply(vcc, gnd, min, Some(release)))
+    Some(Watch::supply(vcc, gnd, min, release))
 }
 
 /// The drops are sources, so they scale. A device's draw is linearised at `x`, the iterate:

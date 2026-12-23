@@ -53,6 +53,9 @@ const ADDRESSES: [u8; 2] = [0x3c, 0x3d];
 /// Characteristics, page 35, both 1.65 V. There is no upper bound: over its ratings
 /// the controller keeps running, as the real part mostly does.
 const VDD_MIN_V: f64 = 1.65;
+/// The controller stops once `VDD` falls below 90 % of its minimum. Neither sheet gives a falling
+/// threshold, so the band is a guess.
+const VDD_RELEASE_V: f64 = 0.9 * VDD_MIN_V;
 
 /// No events. A panel takes its commands from the bus.
 pub(crate) const ROW: Row = Row::new(&[]);
@@ -83,7 +86,7 @@ pub(crate) fn chip(part: PartId, dev: &Ssd1306, variant: Variant) -> Chip {
             (against(pin, high), against(pin, low))
         }),
     };
-    let supply = Watch::supply(pins[VDD], pins[VSS], VDD_MIN_V, None);
+    let supply = Watch::supply(pins[VDD], pins[VSS], VDD_MIN_V, VDD_RELEASE_V);
     let mut signals = [
         (Ssd1306::PINS[SCL], model::WATCH_SCL),
         (Ssd1306::PINS[SDA], model::WATCH_SDA),
