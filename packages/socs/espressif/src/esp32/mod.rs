@@ -215,6 +215,12 @@ impl Esp32 {
         self.soc.drive(pad)
     }
 
+    /// How many times `pad`'s drive strength is halved from the strongest, 0 where it does not
+    /// drive.
+    pub fn weaker(&self, pad: u8) -> u8 {
+        self.soc.weaker(pad)
+    }
+
     /// Sets the level of `pad`'s net from `at` on. It takes effect no earlier than the last tick
     /// a part of the chip saw, which is a few cycles past [`Esp32::tick`] at the most.
     pub fn input(&mut self, at: Tick, pad: u8, level: bool) {

@@ -95,6 +95,8 @@ pub struct PadChange {
     pub at: Tick,
     pub pad: u8,
     pub drive: PadDrive,
+    /// How many times its drive strength is halved from the strongest, 0 where it does not drive.
+    pub weaker: u8,
 }
 
 #[derive(Clone, Debug)]
@@ -122,7 +124,7 @@ pub(crate) struct Soc {
     parts: Tick,
     /// The pads with a net, and what the run was last told each drives.
     pads: u64,
-    shown: [PadDrive; 40],
+    shown: [(PadDrive, u8); 40],
     /// The changes of those pads' drives the run has not told yet.
     pub(crate) changes: VecDeque<PadChange>,
     /// Whether the run halts where a byte a UART sent ends, and the ends it has not told yet.
@@ -182,7 +184,7 @@ impl Soc {
             adc: Adc::new(),
             analog: Analog::default(),
             timers: [0, 1].map(|index| Group::new(index, Tick(0), RESET_CLOCK.apb())),
-            shown: *pins.drives(),
+            shown: std::array::from_fn(|pad| (pins.drive(pad as u8), pins.weaker(pad as u8))),
             pins,
             matrix: Matrix::default(),
             uarts: [0, 1, 2].map(|index| Uart::new(index, RESET_CLOCKS)),
@@ -353,12 +355,18 @@ impl Soc {
         let next = self.uarts.iter().filter_map(Uart::next_event).min();
         self.uart_next = next.unwrap_or(NEVER);
         for pad in pins::pads(self.pads) {
-            let drive = self.pins.drive(pad as u8);
-            if std::mem::replace(&mut self.shown[pad], drive) != drive {
+            let (drive, weaker) = (self.pins.drive(pad as u8), self.pins.weaker(pad as u8));
+            if std::mem::replace(&mut self.shown[pad], (drive, weaker)) != (drive, weaker) {
                 self.buses.tell(now, pad);
                 let (at, pad) = (now, pad as u8);
                 let after = self.changes.partition_point(|change| change.at <= at);
-                self.changes.insert(after, PadChange { at, pad, drive });
+                let change = PadChange {
+                    at,
+                    pad,
+                    drive,
+                    weaker,
+                };
+                self.changes.insert(after, change);
                 self.asks = true;
             }
         }
@@ -505,6 +513,10 @@ impl Soc {
 
     pub(crate) fn drive(&self, pad: u8) -> PadDrive {
         self.pins.drive(pad)
+    }
+
+    pub(crate) fn weaker(&self, pad: u8) -> u8 {
+        self.pins.weaker(pad)
     }
 
     /// When the program first read `pad` since the pad last stopped driving and pulling.

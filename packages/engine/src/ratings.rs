@@ -251,8 +251,7 @@ pub(crate) fn rail_margin_pins(
 pub(crate) struct PinRatings {
     /// Each output's package pin, in the order of the chip's outputs.
     pub(crate) outputs: Vec<&'static str>,
-    /// Ampere, through any one output.
-    pub(crate) pin_current: Option<Rating>,
+    pub(crate) pin_current: Option<PinCurrent>,
     /// Ampere, through the supply pin and through the ground pin. Every output draws its high
     /// side, its pull-up and its leakage from the one and sinks its low side and its leakage
     /// into the other, and the chip's own draw passes through both.
@@ -264,6 +263,15 @@ pub(crate) struct PinRatings {
     pub(crate) windows: Vec<PinWindow>,
     pub(crate) supply_mins: Vec<SupplyMin>,
     pub(crate) supply_max: Option<SupplyMax>,
+}
+
+/// Ampere, the most each output may pass.
+pub(crate) enum PinCurrent {
+    /// Through any one output, either way.
+    Each(Rating),
+    /// What each output may source and what it may sink, in the order of the outputs. `None`
+    /// leaves that way unrated.
+    Ways(Vec<[Option<Rating>; 2]>),
 }
 
 /// The voltage a pin may take over the chip's ground.
@@ -402,7 +410,8 @@ struct Gauge {
     /// The columns of its supply and ground nets for a device's `Draw`.
     draw: Option<(usize, usize)>,
     /// Each output's current out of its pin, then the current into the supply pin, then the
-    /// current out of the ground pin. Set by the last sample.
+    /// current out of the ground pin, then what each output sources and what it sinks where
+    /// those are rated apart. Set by the last sample.
     currents: Vec<f64>,
     /// The outputs alone on their nets, each with its pin current rating in ampere. They have
     /// no watch, since such a pin passes only Newton's residual. A debug build checks that each
@@ -1120,24 +1129,38 @@ impl Ratings {
                 let gauge = chips.len();
                 let default = sustained(Average::Rms);
                 let mut alone = Vec::new();
-                if let Some(rating) = &rated.pin_current {
+                let outputs = chip.outputs.len();
+                if let Some(limits) = &rated.pin_current {
                     for (k, &name) in rated.outputs.iter().enumerate() {
+                        let limits = match limits {
+                            PinCurrent::Each(rating) => vec![(k, rating)],
+                            PinCurrent::Ways(limits) => (limits[k].iter().enumerate())
+                                .filter_map(|(way, rating)| {
+                                    Some((outputs + 2 + 2 * k + way, rating.as_ref()?))
+                                })
+                                .collect(),
+                        };
                         if terminals[chip.outputs[k].pin.index()] == 1 {
-                            alone.push((k, rating.si.get()));
+                            alone.extend(limits.iter().map(|(_, rating)| (k, rating.si.get())));
                             continue;
                         }
-                        watch(
-                            &mut watches,
-                            RatingKind::Current,
-                            pin(name),
-                            Read::Gauge { gauge, k },
-                            rating,
-                            default,
-                            true,
-                        );
+                        for (k, rating) in limits {
+                            watch(
+                                &mut watches,
+                                RatingKind::Current,
+                                pin(name),
+                                Read::Gauge { gauge, k },
+                                rating,
+                                default,
+                                true,
+                            );
+                        }
                     }
                 }
-                let outputs = chip.outputs.len();
+                let ways = match rated.pin_current {
+                    Some(PinCurrent::Ways(_)) => 2 * outputs,
+                    Some(PinCurrent::Each(_)) | None => 0,
+                };
                 if let Some(rating) = &rated.supply_current {
                     for (k, name) in [(outputs, rated.vcc.0), (outputs + 1, rated.gnd.0)] {
                         watch(
@@ -1169,7 +1192,7 @@ impl Ratings {
                     draw: chip
                         .draw
                         .map(|(vcc, gnd)| (columns.net(vcc), columns.net(gnd))),
-                    currents: vec![0.0; outputs + 2],
+                    currents: vec![0.0; outputs + 2 + ways],
                     alone: alone.into(),
                     instant: false,
                 });
@@ -4150,8 +4173,14 @@ impl Gauge {
             // The same release as `active::stamp`: with its gate off the stage is off.
             let drive = if released { Drive::Off } else { drive };
             match drive {
-                Drive::High => from_vcc += (vcc - pin.high.drop - vp) / pin.high.resistance,
-                Drive::Low => into_gnd += (vp - gnd - pin.low.drop) / pin.low.resistance,
+                Drive::High => {
+                    let ohm = core.weakened(n, pin.high.resistance);
+                    from_vcc += (vcc - pin.high.drop - vp) / ohm;
+                }
+                Drive::Low => {
+                    let ohm = core.weakened(n, pin.low.resistance);
+                    into_gnd += (vp - gnd - pin.low.drop) / ohm;
+                }
                 Drive::PullUp => {
                     let ohm = if core.pulls_up_strong(n) {
                         pin.strong_pull_up
@@ -4192,6 +4221,10 @@ impl Gauge {
         let outputs = self.outputs.len();
         self.currents[outputs] = supply;
         self.currents[outputs + 1] = ground;
+        let (all, ways) = self.currents.split_at_mut(outputs + 2);
+        for (way, current) in ways.as_chunks_mut::<2>().0.iter_mut().zip(all) {
+            *way = [current.max(0.0), (-*current).max(0.0)];
+        }
         for &(k, rating) in self.alone.iter() {
             debug_assert!(
                 self.currents[k].abs() < rating,

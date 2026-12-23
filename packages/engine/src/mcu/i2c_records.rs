@@ -244,7 +244,7 @@ fn bus_qualifies(
         // each output's own pull-up to its chip's supply, such as the ATmega328P's that
         // `Wire.begin()` turns on.
         let mut amps = rail_volts(netlist, rail?)? * siemens;
-        let mut on: Vec<&Output> = Vec::new();
+        let mut on: Vec<(&Output, f64)> = Vec::new();
         // Each output on the line, the master's one pad and the targets' own.
         let mut mine = 0;
         for (j, other) in actives.iter().enumerate() {
@@ -262,7 +262,7 @@ fn bus_qualifies(
                     amps += rail_volts(netlist, output.vcc)? / ohms;
                     siemens += 1.0 / ohms;
                 }
-                on.push(output);
+                on.push((output, other.core.weakest(output.low.resistance)));
             }
         }
         if mine != 1 {
@@ -270,10 +270,8 @@ fn bus_qualifies(
         }
         let volts = amps / siemens;
         let pull = 1.0 / siemens;
-        for output in on {
-            let low = output.low.drop
-                + (volts - output.low.drop) * output.low.resistance
-                    / (output.low.resistance + pull);
+        for (output, ohms) in on {
+            let low = output.low.drop + (volts - output.low.drop) * ohms / (ohms + pull);
             if low > VOL {
                 return None;
             }

@@ -545,6 +545,32 @@ impl Core {
         self.strong_pull_up().get(output).copied().unwrap_or(false)
     }
 
+    /// How many times each output halves the strength of its stages, or empty when none does.
+    /// Only a microcontroller says so, and only at a stop.
+    pub(crate) fn weaker(&self) -> &[u8] {
+        match *self {
+            Core::Mcu(ref mcu) => mcu.weaker(),
+            Core::Device(_) | Core::Net(_) => &[],
+            #[cfg(test)]
+            Core::Script(_) => &[],
+        }
+    }
+
+    /// `ohms`, a stage's resistance at its strongest, as output `output` drives through it.
+    pub(crate) fn weakened(&self, output: usize, ohms: f64) -> f64 {
+        halved(ohms, self.weaker().get(output).copied().unwrap_or(0))
+    }
+
+    /// `ohms` as the weakest stage its outputs can have drives through it.
+    pub(crate) fn weakest(&self, ohms: f64) -> f64 {
+        match *self {
+            Core::Mcu(ref mcu) => halved(ohms, mcu.weakest()),
+            Core::Device(_) | Core::Net(_) => ohms,
+            #[cfg(test)]
+            Core::Script(_) => ohms,
+        }
+    }
+
     /// Which of its own supply conductances is in force, which changes its draw as a drive
     /// change does. Only a microcontroller says so, and only at a stop.
     pub(crate) fn load(&self) -> u8 {
@@ -1110,12 +1136,12 @@ pub(crate) fn stamp(
         }
         match drive {
             Drive::High => {
-                let g = 1.0 / output.high.resistance;
+                let g = 1.0 / core.weakened(n, output.high.resistance);
                 sys.conductance(output.pin, output.vcc, g);
                 sys.current(output.pin, output.vcc, output.high.drop * g * source_scale);
             }
             Drive::Low => {
-                let g = 1.0 / output.low.resistance;
+                let g = 1.0 / core.weakened(n, output.low.resistance);
                 sys.conductance(output.pin, output.gnd, g);
                 sys.current(output.gnd, output.pin, output.low.drop * g * source_scale);
             }
@@ -1134,6 +1160,11 @@ pub(crate) fn stamp(
             Drive::Off => {}
         }
     }
+}
+
+/// `ohms`, the resistance of a stage, with its strength halved `times` times.
+fn halved(ohms: f64, times: u8) -> f64 {
+    ohms * f64::from(1u32 << times)
 }
 
 /// Whether a chip's [`Draw`] stamps the same current and slope at `after` as at `before`
@@ -1512,11 +1543,13 @@ impl Ahead {
                     self.core.drive(),
                     self.core.pulled_down(),
                     self.core.strong_pull_up(),
+                    self.core.weaker(),
                 ),
                 (
                     committed.drive(),
                     committed.pulled_down(),
                     committed.strong_pull_up(),
+                    committed.weaker(),
                 ),
                 "an input on the held solve never changes an image"
             );
@@ -1529,11 +1562,13 @@ impl Ahead {
                 committed.drive(),
                 committed.pulled_down(),
                 committed.strong_pull_up(),
+                committed.weaker(),
             ),
             (
                 self.core.drive(),
                 self.core.pulled_down(),
                 self.core.strong_pull_up(),
+                self.core.weaker(),
             ),
             "an input on the held solve never changes an image"
         );
@@ -1679,14 +1714,25 @@ impl Actives {
                 let drive = core.drive().to_vec();
                 let pulled_down = core.pulled_down().to_vec();
                 let strong_pull_up = core.strong_pull_up().to_vec();
+                let weaker = core.weaker().to_vec();
                 core.input(
                     env(circuit, k),
                     Time::ZERO,
                     levels.of(circuit.active_watches(k)),
                 );
                 assert_eq!(
-                    (core.drive(), core.pulled_down(), core.strong_pull_up()),
-                    (&drive[..], &pulled_down[..], &strong_pull_up[..]),
+                    (
+                        core.drive(),
+                        core.pulled_down(),
+                        core.strong_pull_up(),
+                        core.weaker()
+                    ),
+                    (
+                        &drive[..],
+                        &pulled_down[..],
+                        &strong_pull_up[..],
+                        &weaker[..]
+                    ),
                     "the power-on input never changes an image"
                 );
                 core
@@ -2141,11 +2187,13 @@ impl Actives {
             let image = ahead.core.drive().to_vec();
             let pulled_down = ahead.core.pulled_down().to_vec();
             let strong_pull_up = ahead.core.strong_pull_up().to_vec();
+            let weaker = ahead.core.weaker().to_vec();
             let draw = ahead.core.draw();
             let load = ahead.core.load();
             changed |= image != committed.drive()
                 || pulled_down != committed.pulled_down()
                 || strong_pull_up != committed.strong_pull_up()
+                || weaker != committed.weaker()
                 || circuit.actives[k]
                     .supply
                     .as_ref()
@@ -2173,6 +2221,7 @@ impl Actives {
                     ahead.core.drive(),
                     ahead.core.pulled_down(),
                     ahead.core.strong_pull_up(),
+                    ahead.core.weaker(),
                     ahead.core.draw(),
                     ahead.core.load()
                 ),
@@ -2180,6 +2229,7 @@ impl Actives {
                     &image[..],
                     &pulled_down[..],
                     &strong_pull_up[..],
+                    &weaker[..],
                     draw,
                     load
                 ),
@@ -2220,11 +2270,13 @@ impl Actives {
                     committed.drive(),
                     committed.pulled_down(),
                     committed.strong_pull_up(),
+                    committed.weaker(),
                 ),
                 (
                     ahead.core.drive(),
                     ahead.core.pulled_down(),
                     ahead.core.strong_pull_up(),
+                    ahead.core.weaker(),
                 ),
                 "an answer never changes an image"
             );

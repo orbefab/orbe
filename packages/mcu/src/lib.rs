@@ -77,6 +77,15 @@ pub trait Mcu: Clone + Send + std::fmt::Debug + 'static {
     fn strong_pull_up(&self) -> &[bool] {
         &[]
     }
+    /// The most [`Mcu::weaker`] says of any output.
+    const WEAKEST: u8 = 0;
+    /// How many times each output halves the strength of its stage, which doubles the resistance
+    /// it drives high and low through each time, in the order the engine built its outputs (such
+    /// as the ESP32's `FUN_DRV`, which halves it once at reset). Like the drives, it changes only
+    /// at a stop. A chip whose stages have one strength keeps the default, which is empty.
+    fn weaker(&self) -> &[u8] {
+        &[]
+    }
     /// Which of its own supply currents it draws now, as an index into the currents its part
     /// names, such as the ATmega328P's 1 while a reset holds it and 0 while it runs. Like the
     /// drives, it changes only at a stop. A chip that never says draws its first.

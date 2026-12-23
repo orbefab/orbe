@@ -7,8 +7,9 @@
 //! sketch that starts that peripheral stops at its registers. The clock outputs have no registers
 //! of their own, so the model refuses them here.
 //!
-//! The pads with an RTC side take their pulls from RTC_IO and the others theirs from IO_MUX. The
-//! model refuses the RTC functions of a pad, which are the DAC, touch and the ULP's pins, and a
+//! The pads with an RTC side take their pulls and their drive strength from RTC_IO, and the others
+//! theirs from IO_MUX. Each of the four strengths gives about half the current of the next, 40 mA
+//! at the most and 20 mA after reset. The model refuses the RTC functions of a pad, which are the DAC, touch and the ULP's pins, and a
 //! hold. The ADC reads a pad whatever has it.
 //!
 //! GPIO6 to GPIO11 carry the flash. A store that takes one of them from it ends the run, since the
@@ -26,7 +27,7 @@
 //!
 //! ESP32 TRM v5.5, chapter 6, IDF v5.5.5,
 //! `components/soc/esp32/register/soc/{gpio,io_mux,rtc_io}_reg.h`, and for the state of the pads
-//! after reset ESP32 datasheet v5.3, table IO_MUX.
+//! after reset and their strengths ESP32 datasheet v5.3, table IO_MUX and its note 8.
 
 use super::blocks::Refused;
 use super::{i2c, spi};
@@ -56,8 +57,10 @@ const MUX_ORDER: [u8; 36] = [
 const FUN_PD: u32 = 1 << 7;
 const FUN_PU: u32 = 1 << 8;
 const FUN_IE: u32 = 1 << 9;
-/// A drive strength of 2, which every pad resets to.
-const FUN_DRV_RESET: u32 = 2 << 10;
+/// A pad's drive strength, 0 to 3. Every pad resets to 2, on both sides.
+const FUN_DRV_SHIFT: u32 = 10;
+const FUN_DRV: u32 = 0x3 << FUN_DRV_SHIFT;
+const FUN_DRV_RESET: u32 = 2 << FUN_DRV_SHIFT;
 const MCU_SEL_SHIFT: u32 = 12;
 /// The pads whose function 0 is GPIO.
 const GPIO_FUNCTION_0: u64 = 1 << 0 | 1 << 2 | 1 << 4 | 1 << 5 | 0x0fff << 16 | 0xff << 32;
@@ -150,6 +153,8 @@ struct RtcPad {
     /// `MUX_SEL`, which gives the pad to the RTC.
     mux_sel: u32,
     hold: u32,
+    /// Where its drive strength's two bits start.
+    strength: u32,
     /// The bits that power the DAC or a touch pad.
     analog: (u32, &'static str),
 }
@@ -162,6 +167,7 @@ const fn touch(offset: u32, pad: usize) -> RtcPad {
         pull_down: 1 << 28,
         mux_sel: 1 << 19,
         hold: 1 << 31,
+        strength: 29,
         analog: (1 << 20 | 1 << 22, "a touch pad"),
     }
 }
@@ -174,6 +180,7 @@ const fn dac(offset: u32, pad: usize) -> RtcPad {
         pull_down: 1 << 28,
         mux_sel: 1 << 17,
         hold: 1 << 29,
+        strength: 30,
         analog: (1 << 10 | 1 << 18, "the DAC"),
     }
 }
@@ -187,6 +194,7 @@ const fn sense(offset: u32, pad: usize, mux_sel: u32, hold: u32) -> RtcPad {
         pull_down: 0,
         mux_sel,
         hold,
+        strength: 0,
         analog: (0, ""),
     }
 }
@@ -209,6 +217,7 @@ const RTC_PADS: [RtcPad; 18] = [
         pull_down: 1 << 23,
         mux_sel: 1 << 17,
         hold: 1 << 24,
+        strength: 25,
         analog: (1 << 19, "the 32 kHz crystal's pads"),
     },
     RtcPad {
@@ -218,6 +227,7 @@ const RTC_PADS: [RtcPad; 18] = [
         pull_down: 1 << 28,
         mux_sel: 1 << 18,
         hold: 1 << 29,
+        strength: 30,
         analog: (1 << 19, "the 32 kHz crystal's pads"),
     },
     touch(0x94, 4),
@@ -296,7 +306,8 @@ pub(crate) struct Pins {
     in_sel: [u32; 256],
     mux: [u32; PADS],
     rtc: [u32; RTC_WORDS.len()],
-    /// Each pad's RTC pulls as `FUN_PU` and `FUN_PD`, for the pads of [`RTC_PADS`].
+    /// Each pad's RTC pulls and strength as `FUN_PU`, `FUN_PD` and `FUN_DRV`, for the pads of
+    /// [`RTC_PADS`].
     rtc_pulls: [Option<u32>; PADS],
     pin: [u32; PADS],
     /// The pads each CPU takes interrupts from, the PRO CPU's first.
@@ -385,10 +396,6 @@ impl Pins {
 
     pub(crate) fn drive(&self, pad: u8) -> PadDrive {
         self.drives[usize::from(pad)]
-    }
-
-    pub(crate) fn drives(&self) -> &[PadDrive; PADS] {
-        &self.drives
     }
 
     /// Sets the level of a pad's net.
@@ -642,6 +649,16 @@ impl Pins {
             return 0;
         }
         self.rtc_pulls[pad].unwrap_or(self.mux[pad]) & (FUN_PU | FUN_PD)
+    }
+
+    /// How many times the pad's strength is halved from the strongest, 0 while it does not drive.
+    pub(crate) fn weaker(&self, pad: u8) -> u8 {
+        let pad = usize::from(pad);
+        if !matches!(self.drives[pad], PadDrive::High | PadDrive::Low) {
+            return 0;
+        }
+        let set = self.rtc_pulls[pad].unwrap_or(self.mux[pad]);
+        3 - ((set & FUN_DRV) >> FUN_DRV_SHIFT) as u8
     }
 
     fn driven(&self, pad: usize) -> PadDrive {
@@ -943,13 +960,15 @@ impl Pins {
         Some(Ok(()))
     }
 
-    /// Takes the pulls RTC_IO's word `word` sets, and returns its pads.
+    /// Takes the pulls and strengths RTC_IO's word `word` sets, and returns its pads.
     fn take_rtc_pulls(&mut self, word: usize) -> u64 {
         let offset = RTC_PADS_AT + 4 * word as u32;
         let mut bits = 0;
         for pad in RTC_PADS.iter().filter(|pad| pad.offset == offset) {
             let on = |bit, pull| if self.rtc[word] & bit != 0 { pull } else { 0 };
-            self.rtc_pulls[pad.pad] = Some(on(pad.pull_up, FUN_PU) | on(pad.pull_down, FUN_PD));
+            let strength = (self.rtc[word] >> pad.strength & 0x3) << FUN_DRV_SHIFT;
+            let pulls = on(pad.pull_up, FUN_PU) | on(pad.pull_down, FUN_PD);
+            self.rtc_pulls[pad.pad] = Some(pulls | strength);
             bits |= 1 << pad.pad;
         }
         bits
@@ -972,7 +991,7 @@ mod tests {
     fn the_pads_start_as_the_datasheet_lists_them() {
         let pins = Pins::new();
         let on = |wanted| {
-            let drives = pins.drives().iter().enumerate();
+            let drives = pins.drives.iter().enumerate();
             let on = drives.filter(|&(_, &drive)| drive == wanted);
             on.map(|(pad, _)| pad).collect::<Vec<_>>()
         };
@@ -1003,6 +1022,34 @@ mod tests {
         assert_eq!(pins.drive(33), PadDrive::Low, "the high word");
         write(&mut pins, 0x30, 1 << 2);
         assert_eq!(pins.drive(34), PadDrive::Off, "an input only pad");
+    }
+
+    #[test]
+    fn a_pads_strength_comes_from_the_side_that_has_its_pulls() {
+        let mut pins = Pins::new();
+        assert_eq!(pins.weaker(18), 0, "it does not drive");
+        for pad in [18, 4, 25, 32, 33] {
+            pins.write_mux(mux(pad), 2 << MCU_SEL_SHIFT | FUN_DRV_RESET);
+            let enable = if pad < 32 { 0x24 } else { 0x30 };
+            write(&mut pins, enable, 1 << (pad % 32));
+            assert_eq!(pins.weaker(pad), 1, "GPIO{pad} at reset");
+            pins.write_mux(mux(pad), 2 << MCU_SEL_SHIFT | 3 << FUN_DRV_SHIFT);
+            assert_eq!(pins.weaker(pad), u8::from(pad != 18), "GPIO{pad}");
+        }
+        let pads = [
+            (0x94, 29, 4),
+            (0x84, 30, 25),
+            (0x8c, 25, 32),
+            (0x8c, 30, 33),
+        ];
+        for (offset, shift, pad) in pads {
+            let kept = pins.read_rtc(offset).unwrap() & !(0x3 << shift);
+            for strength in 0..4 {
+                let store = pins.write_rtc(offset, kept | strength << shift);
+                assert_eq!(store, Some(Ok(())));
+                assert_eq!(pins.weaker(pad), 3 - strength as u8, "GPIO{pad}");
+            }
+        }
     }
 
     #[test]

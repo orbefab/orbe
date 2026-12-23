@@ -1786,13 +1786,17 @@ Each GPIO with a net is a DC path to `VCC` and to `GND` in every drive state, th
 | `input_threshold.low`, `input_threshold.high` | `1` | as an `esp32s3`'s |
 | `mac` | a MAC | optional, as an `esp32s3`'s |
 | `draw.off`, and `idle`, `one_core` and `two_cores` of each of `draw.cpu.mhz_40`, `draw.cpu.mhz_80`, `draw.cpu.mhz_160` and `draw.cpu.mhz_240` | `A` | optional `draw` object, with every key; each greater than 0 |
-| `ratings` | | optional, as an `esp32s3`'s |
+| `ratings` | | optional, as an `esp32s3`'s, with optional `sdio_current` and `sink_current` in `A` |
 
 `rom` picks the chip's revision. Its SHA-256 and length are `bef39889393de40d7ae8dcf1cfe0bba32435a96a0b6ec35839724a9fddd6049f` and 845,900 bytes for revision 1, or `920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31` and 857,500 bytes for revision 3. Another value is `netlist.firmware` rule `rom`. The ROM reads the bootloader at `0x1000`, and the bootloader the partition table at `0x8000`. A flash without either is rule `image`. What the bootloader finds past those it prints, as on a board. A region past the end of the 4 MB, or on a byte an earlier region placed, is rule `region`.
 
 Each GPIO with a net drives, pulls and leaks as an `esp32s3`'s does, but for two groups. GPIO16 and GPIO17, in the `VDD_SDIO` domain, drive high through `sdio_high_resistance`. GPIO34 to GPIO39 neither drive nor pull. A GPIO reads its level through `input_threshold`. The ones an ADC has a channel on, GPIO0, GPIO2, GPIO4, GPIO12 to GPIO15, GPIO25 to GPIO27 and GPIO32 to GPIO39, are also sampled as `V(pin) - V(GND)`.
 
 The values are Table 5-3 of the ESP32 Series Datasheet v5.3, at 3.3 V and 25 C. They are an `esp32s3`'s, with `sdio_high_resistance` 33 ohm beside them, from `IOH` 20 mA at `VOH` 2.64 V.
+
+The table gives them at the most of the pad's four drive strengths, and so do `output` and `sdio_high_resistance`. Table IO_MUX's note 8 puts the strengths at about 5, 10, 20 and 40 mA, so each step down doubles a pad's resistances. A pad starts one step down, at 33 ohm high and 35.36 ohm low, and at 66 ohm high on GPIO16 and GPIO17. `gpio_set_drive_capability()` sets another.
+
+`ratings.pin_current` bounds what a GPIO sources. `ratings.sdio_current` bounds it on GPIO16 and GPIO17, and `ratings.sink_current` what any GPIO sinks. Without either, `pin_current` holds there too. The sheet characterizes 40 mA, 20 mA and 28 mA.
 
 With `draw`, the chip draws the current of the row it stands in, at 3.3 V, as [esp32.md](esp32.md#its-supply-draw) says. Without it, the chip draws only what its pins pass.
 
@@ -1824,7 +1828,7 @@ A rating bounds the stress on a part. Every key of a kind's `ratings` object is 
 | `op_amp` | optional `supply_voltage`, `supply_min`, `input_voltage`, `input_below_gnd` | `vcc` over `gnd`, and `in_p`/`in_n` over and below `gnd` |
 | `analog_temp_sensor` | optional `supply_min`, `supply_max`, `supply_voltage` | `vs` over `gnd`, named `#<part>.pin.vs` |
 | `atmega328p` | `pin_current`, `supply_current`, `rail_margin`, `reset_voltage`, `supply_voltage`, optional `supply_min` | each port pin's current, the current through `VCC` and `GND_8`, and each pin's voltage over `GND_8`, each named `#<part>.pin.<pin>` |
-| `esp32`, `esp32s3` | `rail_margin`, `supply_voltage`, optional `supply_min`, `pin_current`, `supply_current` | each wired GPIO's current, the current through `VCC` and `GND` with the chip's own draw, and `VCC`, each wired GPIO, and `CHIP_PU` when wired, over `GND`, each named `#<part>.pin.<pin>` |
+| `esp32`, `esp32s3` | `rail_margin`, `supply_voltage`, optional `supply_min`, `pin_current`, `supply_current`, and on `esp32` `sdio_current` and `sink_current` | each wired GPIO's current, the current through `VCC` and `GND` with the chip's own draw, and `VCC`, each wired GPIO, and `CHIP_PU` when wired, over `GND`, each named `#<part>.pin.<pin>` |
 | `bmp280`, `bme280` | `supply_voltage`, `pin_margin`, optional `supply_min`, `io_supply_min`, `temperature` | `VDD`, `VDDIO`, `CSB`, `SDI`, `SCK` and `SDO` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `mpu6050` | `supply_voltage`, `pin_margin`, optional `supply_min`, `supply_max`, `io_supply_min`, `temperature` | `VDD`, `VLOGIC`, `SCL`, `SDA` and `AD0` voltage over `GND`, each named `#<part>.pin.<pin>`, and the world's temperature, named `#<part>` |
 | `ssd1306`, `sh1106` | `rail_margin`, `supply_voltage`, optional `supply_min` | `VDD`, `SCL`, `SDA` and `RES` voltage over `VSS`, each named `#<part>.pin.<pin>` |

@@ -20,10 +20,12 @@ use crate::diagnostic::{Diagnostic, FirmwareRule};
 use crate::mna::Node;
 use crate::name::Ref;
 use crate::netlist::json::threshold::{WireThreshold, resolve_threshold};
-use crate::netlist::json::{ParseCtx, PinMap, WireValue, resolve_some_pins, resolve_value};
-use crate::netlist::{Model, NetId, Netlist, PartId, Threshold, Value};
+use crate::netlist::json::{
+    ParseCtx, PinMap, WireRating, WireValue, resolve_rating, resolve_some_pins, resolve_value,
+};
+use crate::netlist::{Model, NetId, Netlist, PartId, Rating, Threshold, Value};
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage};
-use crate::ratings::{PinRatings, least_quiet_supply};
+use crate::ratings::{PinCurrent, PinRatings, least_quiet_supply};
 use crate::watch::{SUPPLY_BOUND_INSIDE_V, Signal, Watch};
 
 const _: () = assert!(Esp32::PINS.len() - 3 <= DC_PATHS.len() / 2);
@@ -244,6 +246,8 @@ pub struct Esp32 {
     /// The name of each of `pins`.
     pub names: Vec<&'static str>,
     pub firmware: Esp32Firmware,
+    /// Each GPIO's stage at its strongest, the drive strength 3 of `FUN_DRV`. Each step below it
+    /// halves the current the stage gives, so it doubles its resistances.
     pub output: OutputStage,
     /// `output`, with the resistance GPIO16 and GPIO17 drive high through.
     pub sdio_output: OutputStage,
@@ -259,7 +263,20 @@ pub struct Esp32 {
     /// leaves it out, and the chip then draws only what its pins pass.
     pub draw: Option<Esp32Draw>,
     /// The ratings the run checks. `None` leaves the chip unrated.
-    pub ratings: Option<Ratings>,
+    pub ratings: Option<Esp32Ratings>,
+}
+
+/// A classic ESP32's ratings. Its datasheet characterizes what a pin sources and what it sinks
+/// apart, and what GPIO16 and GPIO17 source below the others.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Esp32Ratings {
+    /// Its `pin_current` is what each GPIO may source, and what it may sink without
+    /// `sink_current`.
+    pub common: Ratings,
+    /// Ampere. What GPIO16 and GPIO17 may source, `None` for as much as the others.
+    pub sdio_current: Option<Rating>,
+    /// Ampere. What any one GPIO may sink.
+    pub sink_current: Option<Rating>,
 }
 
 /// Ampere, each greater than 0. The chip's own draw at `VCC` = 3.3 V in each row of ESP32 Series
@@ -324,7 +341,24 @@ impl Esp32 {
     /// Its ratings, `None` when it has no `ratings` object.
     pub(crate) fn pin_ratings(&self) -> Option<PinRatings> {
         let ratings = self.ratings.as_ref()?;
-        Some(pin_ratings(ratings, &self.pins, &self.names))
+        let mut rated = pin_ratings(&ratings.common, &self.pins, &self.names);
+        let each = &ratings.common.pin_current;
+        let sink = ratings.sink_current.as_ref().or(each.as_ref());
+        let sdio = ratings.sdio_current.as_ref().or(each.as_ref());
+        if sink.is_none() && sdio.is_none() {
+            return Some(rated);
+        }
+        rated.outputs = self.names[2..2 + gpio_count(&self.names)].to_vec();
+        let ways = gpios(&self.names).map(|gpio| {
+            let source = if SDIO.contains(&gpio) {
+                sdio
+            } else {
+                each.as_ref()
+            };
+            [source.cloned(), sink.cloned()]
+        });
+        rated.pin_current = Some(PinCurrent::Ways(ways.collect()));
+        Some(rated)
     }
 
     /// The pin it draws its supply from, `VCC`, which joins every power pin of the package,
@@ -359,7 +393,27 @@ pub(crate) struct WireEsp32 {
     #[serde(default)]
     draw: Option<WireDraw>,
     #[serde(default)]
-    ratings: Option<WireRatings>,
+    ratings: Option<WireEsp32Ratings>,
+}
+
+/// [`WireRatings`]'s keys, and the two only this chip has.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireEsp32Ratings {
+    #[serde(default)]
+    pin_current: Option<WireRating>,
+    #[serde(default)]
+    sdio_current: Option<WireRating>,
+    #[serde(default)]
+    sink_current: Option<WireRating>,
+    #[serde(default)]
+    supply_current: Option<WireRating>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    rail_margin: Option<WireValue>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    supply_voltage: Option<WireValue>,
+    #[serde(default)]
+    supply_min: Option<WireValue>,
 }
 
 /// Both keys are required.
@@ -411,7 +465,7 @@ pub(crate) fn resolve_esp32(ctx: ParseCtx<'_>, wire: WireEsp32) -> Option<Esp32>
     };
     let ratings = match wire.ratings {
         None => Some(None),
-        Some(wire) => resolve_ratings(part, wire, out).map(Some),
+        Some(wire) => resolve_esp32_ratings(part, wire, out).map(Some),
     };
     let (pins, names) = pins?;
     let output = output?;
@@ -431,6 +485,27 @@ pub(crate) fn resolve_esp32(ctx: ParseCtx<'_>, wire: WireEsp32) -> Option<Esp32>
         mac: wire.mac,
         draw: draw?,
         ratings: ratings?,
+    })
+}
+
+fn resolve_esp32_ratings(
+    part: &Ref,
+    wire: WireEsp32Ratings,
+    out: &mut Vec<Diagnostic>,
+) -> Option<Esp32Ratings> {
+    let sdio = resolve_rating(part, "ratings.sdio_current", "A", wire.sdio_current, out);
+    let sink = resolve_rating(part, "ratings.sink_current", "A", wire.sink_current, out);
+    let common = WireRatings {
+        pin_current: wire.pin_current,
+        supply_current: wire.supply_current,
+        rail_margin: wire.rail_margin,
+        supply_voltage: wire.supply_voltage,
+        supply_min: wire.supply_min,
+    };
+    Some(Esp32Ratings {
+        common: resolve_ratings(part, common, out)?,
+        sdio_current: sdio?,
+        sink_current: sink?,
     })
 }
 

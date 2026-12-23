@@ -85,6 +85,8 @@ pub struct Bridge {
     image: Vec<Drive>,
     /// Whether each output pulls down, beside its drive in `image`.
     pulled_down: Vec<bool>,
+    /// How many times each output's drive strength is halved, beside its drive in `image`.
+    weaker: Vec<u8>,
     /// The GPIOs' levels it last took, in watch order. Empty before the first input.
     levels: Vec<bool>,
     /// The brown-out levels the supply stands under, bit `k` for level `k`.
@@ -118,6 +120,7 @@ impl Clone for Bridge {
             sampled: self.sampled.clone(),
             image: self.image.clone(),
             pulled_down: self.pulled_down.clone(),
+            weaker: self.weaker.clone(),
             levels: self.levels.clone(),
             archived: self.archived.clone(),
             archived_notes: self.archived_notes.clone(),
@@ -135,6 +138,7 @@ impl Clone for Bridge {
             sampled,
             image,
             pulled_down,
+            weaker,
             levels,
             under,
             power,
@@ -153,6 +157,7 @@ impl Clone for Bridge {
         sampled.clone_from(&source.sampled);
         image.clone_from(&source.image);
         pulled_down.clone_from(&source.pulled_down);
+        weaker.clone_from(&source.weaker);
         levels.clone_from(&source.levels);
         archived.clone_from(&source.archived);
         archived_notes.clone_from(&source.archived_notes);
@@ -182,6 +187,7 @@ impl Bridge {
             sampled: gpios.iter().copied().filter(|&pad| adc_pad(pad)).collect(),
             image: vec![Drive::Off; gpios.len()],
             pulled_down: vec![false; gpios.len()],
+            weaker: vec![0; gpios.len()],
             chip,
             gpios,
             outputs,
@@ -238,14 +244,16 @@ impl Bridge {
     /// run yet.
     fn take_pads(&mut self) {
         for k in 0..self.gpios.len() {
-            self.put(k, self.chip.drive(self.gpios[k]));
+            let gpio = self.gpios[k];
+            self.put(k, self.chip.drive(gpio), self.chip.weaker(gpio));
         }
     }
 
-    fn put(&mut self, output: usize, drive: PadDrive) {
+    fn put(&mut self, output: usize, drive: PadDrive, weaker: u8) {
         let (drive, pulled_down, _) = pad_drive(drive);
         self.image[output] = drive;
         self.pulled_down[output] = pulled_down;
+        self.weaker[output] = weaker;
     }
 
     /// What its program drove up to now.
@@ -284,6 +292,7 @@ impl Bridge {
             Next::PowerOff => {
                 self.image.fill(Drive::Off);
                 self.pulled_down.fill(false);
+                self.weaker.fill(0);
                 None
             }
             Next::Halt(halt) => Some(halt),
@@ -308,7 +317,7 @@ impl Bridge {
                 Halt::Change(change) => {
                     self.drove = self.drove_by_now();
                     if let Some(output) = self.outputs[usize::from(change.pad)] {
-                        self.put(output.into(), change.drive);
+                        self.put(output.into(), change.drive, change.weaker);
                     }
                 }
                 Halt::Sent(_) | Halt::Load(_) => {}
@@ -488,6 +497,7 @@ impl Halt {
 impl Mcu for Bridge {
     const USARTS: &'static [&'static str] = &["UART0", "UART1", "UART2"];
     const SENDS: bool = true;
+    const WEAKEST: u8 = 3;
 
     /// Leaves out what no later output reads, as `Esp32::take_bookkeeping` says.
     fn same_run(&self, other: &Self) -> bool {
@@ -513,6 +523,11 @@ impl Mcu for Bridge {
     #[inline]
     fn pulled_down(&self) -> &[bool] {
         &self.pulled_down
+    }
+
+    #[inline]
+    fn weaker(&self) -> &[u8] {
+        &self.weaker
     }
 
     #[inline]

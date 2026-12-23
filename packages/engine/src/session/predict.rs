@@ -200,6 +200,7 @@ fn image(core: &active::Core, out: &mut Vec<u64>) {
             (chunk.iter().enumerate()).fold(0, |word, (k, &on)| word | u64::from(on) << k)
         }));
     }
+    out.extend(core.weaker().iter().map(|&times| u64::from(times)));
     let draw = core.draw();
     out.extend([
         u64::from(core.load()),

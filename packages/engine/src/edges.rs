@@ -606,7 +606,11 @@ impl Edges {
             let rise =
                 drive_of(watched, at, netlist, chips, cores, None).map(|(ohms, _)| (ohms, false));
             let low = (watched.outputs.iter())
-                .map(|on| chips[on.chip].outputs[on.output].low.resistance)
+                .map(|on| {
+                    let ohms = chips[on.chip].outputs[on.output].low.resistance;
+                    let core = cores.get(on.chip);
+                    core.map_or(ohms, |core| core.weakened(on.output, ohms))
+                })
                 .fold(f64::INFINITY, f64::min);
             let fall = rise.map(|(ohms, _)| (1.0 / (1.0 / ohms + 1.0 / low), true));
             let signals: Vec<usize> = (0..self.of_signal.len())
@@ -815,7 +819,7 @@ fn drive_of(
                     &mut g,
                     &mut b,
                     i,
-                    output.high.resistance,
+                    cores[on.chip].weakened(on.output, output.high.resistance),
                     vcc - output.high.drop,
                 );
             }
@@ -825,7 +829,7 @@ fn drive_of(
                     &mut g,
                     &mut b,
                     i,
-                    output.low.resistance,
+                    cores[on.chip].weakened(on.output, output.low.resistance),
                     gnd + output.low.drop,
                 );
             }

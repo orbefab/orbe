@@ -11,7 +11,7 @@ use crate::diagnostic::{BlobRule, Diagnostic};
 use crate::name::Ref;
 use crate::netlist::json::{WireRating, WireValue, resolve_limit, resolve_rating, resolve_value};
 use crate::netlist::{self, Model, NetId, Netlist, PartId, Rating, Value};
-use crate::ratings::{Ceiling, PinRatings, PinWindow, SupplyMin};
+use crate::ratings::{Ceiling, PinCurrent, PinRatings, PinWindow, SupplyMin};
 
 /// The pin pairs the chip joins at DC, for `net.floating`, by pin index: each GPIO to `VCC`
 /// and to `GND` through its leakage. A part's GPIOs with nets take the first `2 * n`.
@@ -128,7 +128,7 @@ pub(crate) fn pin_ratings(ratings: &Ratings, pins: &[NetId], names: &[&'static s
         } else {
             Vec::new()
         },
-        pin_current: ratings.pin_current.clone(),
+        pin_current: ratings.pin_current.clone().map(PinCurrent::Each),
         supply_current: ratings.supply_current.clone(),
         vcc: (names[0], pins[0]),
         gnd: (names[1], pins[1]),
@@ -265,15 +265,15 @@ pub struct Ratings {
 #[serde(deny_unknown_fields)]
 pub(crate) struct WireRatings {
     #[serde(default)]
-    pin_current: Option<WireRating>,
+    pub(super) pin_current: Option<WireRating>,
     #[serde(default)]
-    supply_current: Option<WireRating>,
+    pub(super) supply_current: Option<WireRating>,
     #[serde(deserialize_with = "Option::deserialize")]
-    rail_margin: Option<WireValue>,
+    pub(super) rail_margin: Option<WireValue>,
     #[serde(deserialize_with = "Option::deserialize")]
-    supply_voltage: Option<WireValue>,
+    pub(super) supply_voltage: Option<WireValue>,
     #[serde(default)]
-    supply_min: Option<WireValue>,
+    pub(super) supply_min: Option<WireValue>,
 }
 
 pub(crate) fn resolve_ratings(

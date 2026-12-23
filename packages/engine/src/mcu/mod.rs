@@ -565,6 +565,19 @@ impl Mcu {
     }
 
     #[inline]
+    pub(crate) fn weaker(&self) -> &[u8] {
+        each!(self, host => host.mcu.weaker())
+    }
+
+    /// The most [`Mcu::weaker`] says of any output.
+    pub(crate) fn weakest(&self) -> u8 {
+        fn of<M: orbe_mcu::Mcu>(_: &M) -> u8 {
+            M::WEAKEST
+        }
+        each!(self, host => of(&host.mcu))
+    }
+
+    #[inline]
     pub(crate) fn load(&self) -> u8 {
         each!(self, host => host.mcu.load())
     }

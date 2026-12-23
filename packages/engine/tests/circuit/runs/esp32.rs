@@ -68,6 +68,8 @@ fn draw() -> Value {
 fn ratings() -> Value {
     json!({
         "pin_current": { "value": 0.04, "unit": "A", "characterized": true },
+        "sdio_current": { "value": 0.02, "unit": "A", "characterized": true },
+        "sink_current": { "value": 0.028, "unit": "A", "characterized": true },
         "supply_current": { "value": 1.2, "unit": "A" },
         "rail_margin": volt(0.3), "supply_voltage": volt(3.6), "supply_min": volt(3.0),
     })
@@ -215,9 +217,10 @@ fn message(diagnostic: &Diagnostic) -> String {
     json["message"].as_str().unwrap().to_string()
 }
 
-/// Each pad at the load the datasheet gives its output or its pull at, ESP32 Series Datasheet
-/// v5.3, Table 5-3: 40 mA out of a pin at 2.64 V, 20 mA out of GPIO16, 28 mA into one at 0.495 V,
-/// and 45 kohm pulls. GPIO34 has no pull, so IDF refuses its sketch's `INPUT_PULLUP` and it stays on its
+/// Each pad at the load the datasheet gives its output or its pull at. ESP32 Series Datasheet
+/// v5.3, Table 5-3, has 40 mA out of a pin at 2.64 V, 20 mA out of GPIO16 and 28 mA into one at
+/// 0.495 V, each at the most drive strength, and 45 kohm pulls. A pin starts one strength below,
+/// which gives half the current. GPIO34 has no pull, so IDF refuses its sketch's `INPUT_PULLUP` and it stays on its
 /// load.
 #[test]
 fn each_pad_gives_its_net_what_the_datasheet_says() {
@@ -225,9 +228,9 @@ fn each_pad_gives_its_net_what_the_datasheet_says() {
         "GPIO4", "GPIO5", "GPIO16", "GPIO18", "GPIO19", "GPIO21", "GPIO32", "GPIO34", "GPIO35",
     ];
     let board = Board::new("pads", &pins)
-        .with(resistor("r1", "GPIO4", "gnd", 66.0))
-        .with(resistor("r2", "GPIO5", "vcc", 2.805 / 0.028))
-        .with(resistor("r3", "GPIO16", "gnd", 132.0))
+        .with(resistor("r1", "GPIO4", "gnd", 132.0))
+        .with(resistor("r2", "GPIO5", "vcc", 2.805 / 0.014))
+        .with(resistor("r3", "GPIO16", "gnd", 264.0))
         .with(resistor("r4", "GPIO18", "gnd", 45_000.0))
         .with(resistor("r5", "GPIO19", "vcc", 45_000.0))
         .with(resistor("r6", "GPIO34", "gnd", 45_000.0))
@@ -269,6 +272,76 @@ fn each_pad_gives_its_net_what_the_datasheet_says() {
     assert_eq!(level, "35 reads 1");
     let read: f64 = volt.trim().strip_suffix(" mV").unwrap().parse().unwrap();
     assert!((read - 1000.0).abs() < 40.0, "{read} mV");
+}
+
+/// ESP32 Series Datasheet v5.3, Table IO_MUX's note 8: about 5, 10, 20 and 40 mA, 20 mA where
+/// the sketch sets none.
+#[test]
+fn a_sketch_sets_how_strongly_a_pin_drives() {
+    let pins = ["GPIO4", "GPIO16", "GPIO18"];
+    let mut session = Board::new("strength", &pins)
+        .with(resistor("r1", "GPIO4", "gnd", 66.0))
+        .with(resistor("r2", "GPIO16", "gnd", 132.0))
+        .with(resistor("r3", "GPIO18", "vcc", 2.805 / 0.028))
+        .open();
+    let mut found: Vec<[f64; 3]> = Vec::new();
+    let mut last = [0.0; 3];
+    for at in 100..300 {
+        session.advance_to(ms(at));
+        assert_eq!(session.status(), Status::Running, "{:?}", session.fault());
+        let now = pins.map(|pin| volts(&session, pin));
+        let held = (now.iter().zip(last)).all(|(now, last)| (now - last).abs() < 1e-3);
+        if held && now[0] > 0.1 && found.last() != Some(&now) {
+            found.push(now);
+        }
+        last = now;
+    }
+    let of = |halvings: u32| {
+        let ohms = |at_most: f64| at_most * f64::from(1 << halvings);
+        let high = |load: f64, at_most| 3.3 * load / (load + ohms(at_most));
+        let load = 2.805 / 0.028;
+        let low = 3.3 * ohms(17.68) / (load + ohms(17.68));
+        [high(66.0, 16.5), high(132.0, 33.0), low]
+    };
+    let expected = [1, 3, 2, 1, 0].map(of);
+    assert_eq!(found.len(), expected.len(), "{found:?}");
+    for (found, expected) in found.iter().zip(&expected) {
+        let close = found
+            .iter()
+            .zip(expected)
+            .all(|(a, b)| (a - b).abs() < 1e-3);
+        assert!(close, "{found:?} for {expected:?}");
+    }
+    assert!((found[4][0] - 2.64).abs() < 1e-3, "40 mA at 2.64 V");
+}
+
+/// ESP32 Series Datasheet v5.3, Table 5-3 characterizes 40 mA out of a pin but 20 mA out of
+/// GPIO16 and GPIO17, and 28 mA into any. Each pin here passes less than the 40 mA.
+#[test]
+fn a_pin_is_rated_by_its_supply_and_by_which_way_its_current_goes() {
+    let mut session = Board::new("pads", &["GPIO4", "GPIO5", "GPIO16", "GPIO32"])
+        .chip("ratings", ratings())
+        .with(resistor("r1", "GPIO4", "gnd", 66.0))
+        .with(resistor("r2", "GPIO5", "vcc", 70.0))
+        .with(resistor("r3", "GPIO16", "gnd", 66.0))
+        .with(source("v2", "GPIO32", volt(1.0)))
+        .open();
+    session.advance_to(ms(140));
+    assert_eq!(session.status(), Status::Running, "{:?}", session.fault());
+    let found: Vec<(String, f64)> = (session.diagnostics().iter())
+        .map(|diagnostic| {
+            assert_eq!(diagnostic.code(), "rating.current", "{diagnostic:?}");
+            let json = serde_json::to_value(diagnostic).unwrap();
+            let limit = json["data"]["limit"].as_f64().unwrap();
+            (message(diagnostic), limit)
+        })
+        .collect();
+    let expected = [("GPIO5", 0.028), ("GPIO16", 0.02)];
+    assert_eq!(found.len(), expected.len(), "{found:?}");
+    for (pin, limit) in expected {
+        let named = |(name, at): &(String, f64)| name.contains(pin) && *at == limit;
+        assert!(found.iter().any(named), "{pin} in {found:?}");
+    }
 }
 
 #[test]
