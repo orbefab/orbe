@@ -24,7 +24,6 @@ export function BlockView({
   onArrived,
   onLive,
   onClosed,
-  away = false,
 }: {
   id: string;
   registry: string;
@@ -38,9 +37,6 @@ export function BlockView({
   onLive?: () => void;
   /** Called when its session ends, as when its files do not load. */
   onClosed?: () => void;
-  /** The page shows the view off screen. A Block that plays waits then, as it does in a hidden
-   * tab, and goes on when it is back. One the person paused stays paused. */
-  away?: boolean;
 }) {
   const [source, setSource] = useState<SessionSource | null>(null);
   const [pressedAt, setPressedAt] = useState<number | null>(null);
@@ -51,8 +47,7 @@ export function BlockView({
   useEffect(() => {
     if (drawn && framed) tell.current.onLive?.();
   }, [drawn, framed]);
-  const hidden = useHidden();
-  const unseen = away || hidden;
+  const unseen = useHidden();
   const rests = useRef(unseen);
   rests.current = unseen;
   // The page paused the Block, or did not start it, because nobody sees it.

@@ -122,7 +122,7 @@ export function ItemWords({ name, facts, className }: { name: string; facts: str
   return (
     <span className={cn("block min-w-0", className)}>
       <span className="wrap-anywhere block font-semibold text-base leading-[1.3] tracking-[-0.01em] lg:text-[17px]">{name}</span>
-      {facts === "" ? null : <span className="mt-[3px] block text-[14.5px] text-muted-foreground leading-[1.4] lg:text-[15px]">{facts}</span>}
+      {facts === "" ? null : <span className="mt-[3px] block text-[14.5px] text-muted-foreground leading-[1.4] lg:text-[15px]" data-testid="facts">{facts}</span>}
     </span>
   );
 }
