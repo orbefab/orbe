@@ -4,7 +4,7 @@
 use super::run::random_steps;
 use super::{ROMS, Rom, chip, flash};
 use orbe_espressif::esp32::{BROWN_OUT_V, Bridge, Load, Speed, TICK_HZ, adc_pad};
-use orbe_mcu::{Crash, Fault, Frame, Mcu, Note, Setting};
+use orbe_mcu::{Crash, Fault, Frame, I2cHold, Mcu, Note, Sent, SentKind, Setting};
 use orbe_model::{Drive, Readings, Time};
 
 const MS: u64 = 1_000_000_000;
@@ -35,6 +35,8 @@ struct Told {
     frames: Vec<Frame>,
     /// Each load it moved to, and when.
     loads: Vec<(Time, Load)>,
+    /// Each record, whose targets answer nothing.
+    records: Vec<Sent>,
 }
 
 impl Told {
@@ -113,6 +115,14 @@ impl<'a> Host<'a> {
                 if self.told.loads.last().is_none_or(|&(_, last)| last != load) {
                     self.told.loads.push((stop.at, load));
                 }
+                if stop.record {
+                    let records = &mut self.told.records;
+                    self.bridge.take_sent(|sent| records.push(sent));
+                    let kind = records.last().map(|sent| &sent.kind);
+                    if matches!(kind, Some(SentKind::I2c { i2c, .. }) if i2c.reads()) {
+                        self.bridge.answered(stop.at, &[0xff]);
+                    }
+                }
                 self.settle(stop.at);
             }
             let Host { bridge, told, .. } = self;
@@ -129,9 +139,13 @@ fn whole() -> u64 {
 }
 
 /// The sketch `name` through `end` with nets on `gpios`, whole, in random steps, and by a copy that
-/// runs ahead of it and is put back, all one run.
-fn one_run(name: &str, gpios: &[u8], end: Time) {
-    let start = || Host::new(&ROMS[1], flash(name), gpios, true);
+/// runs ahead of it and is put back, all one run. `tell` has its records asked for.
+fn one_run(name: &str, gpios: &[u8], end: Time, tell: Tell) -> Told {
+    let start = || {
+        let mut host = Host::new(&ROMS[1], flash(name), gpios, true);
+        tell(&mut host.bridge);
+        host
+    };
     let mut first = start();
     first.run(Time::ZERO, end, whole);
     assert_eq!(first.bridge.fault(), None, "{name}: {}", first.told.text());
@@ -160,6 +174,89 @@ fn one_run(name: &str, gpios: &[u8], end: Time) {
     }
     assert!(kept.told == first.told, "{name}, put back");
     assert!(kept.bridge.same_run(&first.bridge), "{name}, put back");
+    first.told
+}
+
+/// Asks a bridge for records.
+type Tell = fn(&mut Bridge);
+
+/// Has the strip's second output told whole, the screen's bus with its CS and reset after the
+/// clock, or Wire's own bus.
+fn strip(bridge: &mut Bridge) {
+    bridge.tell(&[], &[], &[1]);
+}
+
+fn screen(bridge: &mut Bridge) {
+    bridge.tell(&[0], &[2, 4], &[]);
+}
+
+fn wire(bridge: &mut Bridge) {
+    let hold = I2cHold {
+        min_low_ps: 300_001,
+        target_hold_ps: 300_000,
+    };
+    bridge.hold_i2c(&[(1, 0)], hold);
+}
+
+#[test]
+fn a_run_with_records_is_the_same_run_split_anywhere_or_put_back() {
+    let sketches: [(&str, &[u8], u64, Tell); 3] = [
+        ("pixels", &[4, 18], 180, strip),
+        ("screen", &[18, 23, 15, 2, 4], 1100, screen),
+        ("wire", &[21, 22], 160, wire),
+    ];
+    std::thread::scope(|scope| {
+        for (name, gpios, end, tell) in sketches {
+            scope.spawn(move || {
+                let told = one_run(name, gpios, ms(end), tell);
+                assert!(told.records.len() > 1, "{name}");
+                let ends = |sent: &Sent| told.stops.iter().any(|stop| stop.0 == sent.end);
+                assert!(told.records.iter().all(ends));
+            });
+        }
+    });
+}
+
+/// A run that ends in the middle of a send has the sent part of it, one that ends on nothing under
+/// way has none.
+#[test]
+fn a_run_that_ends_inside_a_send_has_what_came_by_then() {
+    let start = |name, gpios, tell: Tell| {
+        let mut host = Host::new(&ROMS[1], flash(name), gpios, true);
+        tell(&mut host.bridge);
+        host
+    };
+    let flying = |mut host: Host<'_>, at: Time| {
+        host.run(Time::ZERO, at, whole);
+        let mut ahead = host.bridge.clone();
+        ahead.run_until(ms(5000));
+        host.bridge.in_flight(&ahead, at)
+    };
+    let mut whole_run = start("pixels", &[4, 18], strip);
+    whole_run.run(Time::ZERO, ms(180), whole);
+    let first = &whole_run.told.records[0];
+    let SentKind::Pulses { pulses: all, .. } = &first.kind else {
+        panic!("{first:?}");
+    };
+    let middle = Time::from_ps(first.start.as_ps() + 500_100_000);
+    let cut = flying(start("pixels", &[4, 18], strip), middle);
+    let [cut] = &cut[..] else {
+        panic!("{cut:?}");
+    };
+    let SentKind::Pulses { pulses, output: 1 } = &cut.kind else {
+        panic!("{cut:?}");
+    };
+    assert_eq!(
+        (cut.start, cut.end.as_ps()),
+        (first.start, middle.as_ps() + 1)
+    );
+    let last = pulses.pulses.len() - 1;
+    assert!(last > 300, "{last}");
+    assert_eq!(pulses.pulses[..last], all.pulses[..last]);
+    let lasts: u64 = pulses.pulses.iter().map(|&(_, lasts)| lasts).sum();
+    assert!(lasts.abs_diff(500_100_000) < 3000, "{lasts}");
+    let before = Time::from_ps(first.start.as_ps() - 1);
+    assert_eq!(flying(start("pixels", &[4, 18], strip), before), []);
 }
 
 #[test]
@@ -176,7 +273,7 @@ fn a_run_split_anywhere_or_put_back_is_the_same_run() {
     ];
     std::thread::scope(|scope| {
         for (name, gpios, end) in sketches {
-            scope.spawn(move || one_run(name, gpios, ms(end)));
+            scope.spawn(move || one_run(name, gpios, ms(end), |_| ()));
         }
     });
 }
