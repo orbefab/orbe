@@ -961,6 +961,18 @@ pub fn margin_json(code: &str, card: Option<&orbe_scene::Margin>) -> Option<Valu
             "fix": card.fix,
             "size": card.size,
             "odds": card.odds.as_deref().unwrap_or(NO_ODDS),
+/// The margin text for a `chip.protocol` that broke `rule`. `None` for a rule that is a build
+/// problem, which is all but the contrast knob.
+pub(crate) fn protocol_margin(rule: &orbe_engine::diagnostic::ProtocolRule) -> Option<Value> {
+    (*rule == orbe_engine::diagnostic::ProtocolRule::ContrastKnob).then(|| {
+        json!({
+            "fix": "Turn the contrast knob toward VSS until the characters show.",
+            "odds": NO_ODDS,
+            "first_sign": "A lit screen with no characters.",
+        })
+    })
+}
+
             "first_sign": card.first_sign,
         });
         if let Some(part) = &card.part {

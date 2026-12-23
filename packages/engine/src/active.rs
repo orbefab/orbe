@@ -10,6 +10,7 @@ use orbe_mcu::{Frame, Phase};
 use orbe_model::air::{Ack, AirFrame, Channel, Signal as Heard};
 use orbe_model::{Draw, Drawn, Drive, Event, Quantity, Shifted, Shows, Stop, Time, View};
 
+use crate::diagnostic::ProtocolRule;
 use crate::netlist::{NetId, Netlist, PartId};
 
 pub(crate) mod duty;
@@ -1921,6 +1922,14 @@ impl Actives {
                 Core::Device(dev) => {
                     let part = || Ref::Part(name(circuit, chip));
                     for (rule, at) in dev.broke() {
+                        let rule = match (rule, model(circuit, chip)) {
+                            (ProtocolRule::Contrast, crate::netlist::Chip::Hd44780(lcd))
+                                if crate::device::hd44780::contrast_knob(&circuit.netlist, lcd) =>
+                            {
+                                ProtocolRule::ContrastKnob
+                            }
+                            (rule, _) => rule,
+                        };
                         found.push(Diagnostic::ChipProtocol {
                             part: part(),
                             at,

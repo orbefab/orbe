@@ -29,7 +29,7 @@ use crate::netlist::json::threshold::{WireThreshold, resolve_threshold};
 use crate::netlist::json::{
     PinMap, WireValue, bounded, resolve_limit, resolve_pins, resolve_value,
 };
-use crate::netlist::{NetId, PartId, Threshold, Value};
+use crate::netlist::{Model, NetId, Netlist, PartId, Threshold, Value};
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage_at};
 use crate::ratings::{PinRatings, rail_margin_pins};
 use crate::watch::{Guaranteed, Signal, Watch};
@@ -142,6 +142,7 @@ pub(crate) fn chip(part: PartId, dev: &Hd44780) -> Chip {
     watches.push(across(VDD, V0, dev.lcd_voltage.si.get()));
     watches.push(across(A, K, dev.backlight_voltage.si.get()));
     watches.push(across(VDD, VSS, dev.operating_voltage.si.get()));
+    watches.push(Watch::driven(pins[E]));
     let mut signals: Vec<(&'static str, usize)> = BUS_PINS
         .into_iter()
         .enumerate()
@@ -166,6 +167,21 @@ pub(crate) fn chip(part: PartId, dev: &Hd44780) -> Chip {
             model::OUTPUTS,
         ))),
     }
+}
+
+/// Whether a potentiometer sets `V0` and its track reaches `VSS`, so a turn toward `VSS` brings
+/// `VDD - V0` over the LCD voltage floor. The wiper is on `V0` with an end on `VSS`, or the
+/// wiper is on `VSS` with an end on `V0`. A wiper with both ends elsewhere, such as on `VDD`,
+/// blanks the glass at every turn.
+pub(crate) fn contrast_knob(netlist: &Netlist, lcd: &Hd44780) -> bool {
+    let (v0, vss) = (lcd.pins[V0], lcd.pins[VSS]);
+    netlist.parts().any(|(_, part)| {
+        let Model::Potentiometer(pot) = &part.model else {
+            return false;
+        };
+        let [a, wiper, b] = pot.pins;
+        (wiper == v0 && [a, b].contains(&vss)) || (wiper == vss && [a, b].contains(&v0))
+    })
 }
 
 fn device(draw: &LcdDraw) -> model::Hd44780 {

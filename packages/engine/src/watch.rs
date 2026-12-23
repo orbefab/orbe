@@ -101,6 +101,22 @@ impl Watch {
         }
     }
 
+    /// High while something holds `net` at a level, and low while nothing but leakage does.
+    pub(crate) fn driven(net: NetId) -> Watch {
+        let fixed = |value: f64| Signal {
+            terms: Vec::new(),
+            offset: -value,
+        };
+        Watch {
+            guaranteed: Some(Box::new(Guaranteed {
+                rise: fixed(-1.0),
+                fall: fixed(-1.0),
+                net,
+            })),
+            ..Watch::comparator(fixed(1.0))
+        }
+    }
+
     /// The value that decides the level next, from the level `high` in force: the level is
     /// high on `x` when it is above 0. From low it is the lower form, which is `rise` on an
     /// ordered band, and from high the higher, `fall` on an ordered band. A closed gate decides
@@ -452,6 +468,19 @@ mod tests {
             watches.levels(&at(2.0, 5.0), Some(&high), Undriven::NONE),
             low
         );
+    }
+
+    /// The watch reads what holds the net, whatever its voltage and the level before.
+    #[test]
+    fn a_driven_watch_reads_whether_anything_holds_its_net() {
+        let watch = Watch::driven(NetId::GROUND);
+        for volts in [0.0, 5.0] {
+            let x = x(volts);
+            for prior in [None, Some(false), Some(true)] {
+                assert!(watch.level(&x, prior, false));
+                assert!(!watch.level(&x, prior, true));
+            }
+        }
     }
 
     /// A typical part switching at 2.5 V inside a guaranteed 0.8 V to 3.5 V band. Undriven,

@@ -64,13 +64,17 @@ impl Group {
             .map(|(_, group)| *group)
     }
 
-    /// The group of a warning of `code` that broke `rule`. A rule of `net.undriven` sets its own.
+    /// The group of a warning of `code` that broke `rule`. A rule of `net.undriven` sets its own,
+    /// and so does a contrast knob.
     pub fn of_rule(code: &str, rule: Option<&str>) -> Option<Group> {
         match (code, rule) {
             ("net.undriven", Some(rule)) => UndrivenRule::ALL
                 .into_iter()
                 .find(|each| each.name() == rule)
                 .map(UndrivenRule::group),
+            ("chip.protocol", Some(rule)) if rule == ProtocolRule::ContrastKnob.name() => {
+                Some(Group::Margin)
+            }
             _ => Group::of(code),
         }
     }
@@ -568,6 +572,9 @@ pub enum ProtocolRule {
     /// An HD44780 display was on with `VDD - V0` under the LCD voltage floor, so its glass
     /// shows no characters.
     Contrast,
+    /// The same with `V0` on a potentiometer that brings the characters back when it is turned.
+    /// It says why the glass is blank, and the build is sound.
+    ContrastKnob,
     /// An HD44780 command or data write arrived inside its internal reset's busy time (10 ms
     /// after VCC reaches 4.5 V, or the 40 ms wait below it), and was dropped.
     InitBusy,
@@ -585,7 +592,7 @@ pub enum ProtocolRule {
 }
 
 impl ProtocolRule {
-    pub(crate) const ALL: [ProtocolRule; 20] = [
+    pub(crate) const ALL: [ProtocolRule; 21] = [
         ProtocolRule::Command,
         ProtocolRule::SdaWhileSclHigh,
         ProtocolRule::Bit,
@@ -601,6 +608,7 @@ impl ProtocolRule {
         ProtocolRule::Setup,
         ProtocolRule::Hold,
         ProtocolRule::Contrast,
+        ProtocolRule::ContrastKnob,
         ProtocolRule::InitBusy,
         ProtocolRule::Converting,
         ProtocolRule::TriggerWidth,
@@ -631,6 +639,7 @@ impl ProtocolRule {
             ProtocolRule::Setup => "setup",
             ProtocolRule::Hold => "hold",
             ProtocolRule::Contrast => "contrast",
+            ProtocolRule::ContrastKnob => "contrast_knob",
             ProtocolRule::InitBusy => "init_busy",
             ProtocolRule::Converting => "converting",
             ProtocolRule::TriggerWidth => "trigger_width",
@@ -1335,6 +1344,7 @@ pub enum Diagnostic {
     /// | `setup` | An `hd44780` `RS` or `RW` moved less than `tAS` before `E` rose, 40 ns or 60 ns, or a write's data less than `tDSW` before `E` fell, 80 ns or 195 ns. The cycle still runs. |
     /// | `hold` | An `hd44780` `RS` or `RW` moved less than `tAH` after `E` fell or while `E` was high, 10 ns or 20 ns, or a write's data less than `tH` after `E` fell, 10 ns. The cycle still runs. |
     /// | `contrast` | An `hd44780` had its display on with `VDD - V0` under its `lcd_voltage`, so its glass shows no characters. Its time is the first such moment. |
+    /// | `contrast_knob` | The same, with `V0` on a potentiometer whose track reaches `VSS`, so turning it toward `VSS` brings the characters back. It is in the group `margin`, since a knob turned to its end is not a build problem. |
     /// | `converting` | A `ds18b20` took Read Scratchpad during a temperature conversion and answered the last finished reading. The conversion runs on. |
     /// | `init_busy` | An `hd44780_i2c` or `hd44780` received a command or data write inside its HD44780U internal reset's busy time, 10 ms after `VCC` reaches 4.5 V (ADE-207-272 p. 23), or the whole 40 ms wait after `VCC` reaches 2.7 V below it (Figs. 23–24). The controller drops the write, and the message says so. Its time is the first such `E` falling edge. |
     /// | `init_wait` | An `hd44780_i2c` or `hd44780` received a command or data write after its internal reset's busy time and before its power-on reset wait elapsed, 15 ms after `VCC` reaches 4.5 V (Figs. 23–24). The controller runs the write, and the message says it ran early. Its time is the first such `E` falling edge. |
@@ -4393,6 +4403,18 @@ impl Diagnostic {
                     "{part} ignored a TRIG pulse shorter than 10 us, breaking rule {} at {}, the first time",
                     rule_text(&ProtocolRule::TriggerWidth),
                     time(at.as_ps())
+            Diagnostic::ChipProtocol {
+                part,
+                at,
+                rule: ProtocolRule::ContrastKnob,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} has its display on with VDD - V0 under the HD44780U LCD voltage floor, so its glass shows no characters where the contrast knob on V0 is set, breaking rule {} at {}, the first time",
+                    rule_text(&ProtocolRule::ContrastKnob),
+                    time(at.as_ps())
+                )
+            }
                 )
             }
             Diagnostic::ChipProtocol {

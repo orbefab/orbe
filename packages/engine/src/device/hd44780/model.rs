@@ -8,6 +8,11 @@
 //! p. 52 at 4.5 V and above and p. 49 below. A cycle that breaks one still runs and warns:
 //! `enable_cycle` (tcycE), `enable_width` (PWEH), `setup` (tAS, tDSW) or `hold` (tAH, tH).
 //!
+//! `E` has no pull-up. While nothing drives it, as when the microcontroller is held in reset, it
+//! keeps the level it was last driven to, since only leakage moves its charge. The leakage of the
+//! simulated pins would take it to half the supply at once, past the part's `VIH`. Bus lines that
+//! move meanwhile, pulled up by the part itself, break no timing.
+//!
 //! `DB0..DB7`, `RS` and `R/W` hold their MOS pull-ups (p. 51), so lines a 4-bit circuit leaves
 //! open read high. The glass shows text only while the backlight is lit and `VDD - V0` is at
 //! least the LCD voltage floor, VLCD1 (p. 51). The display on below that warns `contrast`. The
@@ -30,8 +35,8 @@ use controller::{Controller, HEIGHT, WIDTH};
 
 /// Watch order: `RS`, `R/W`, `E`, `DB0..DB7`, then the supply watch, high from 2.7 V rising to
 /// 2.4 V falling, the 4.5 V supply comparator,
-/// `VDD - V0` at the LCD voltage floor, the backlight's `A - K` at its lit voltage, and `VDD` at
-/// the module's minimum operating voltage.
+/// `VDD - V0` at the LCD voltage floor, the backlight's `A - K` at its lit voltage, `VDD` at the
+/// module's minimum operating voltage, and whether anything drives `E`.
 pub const WATCH_RS: usize = 0;
 pub const WATCH_RW: usize = 1;
 pub const WATCH_E: usize = 2;
@@ -41,6 +46,7 @@ pub const WATCH_VDD_4V5: usize = 12;
 pub const WATCH_CONTRAST: usize = 13;
 pub const WATCH_BACKLIGHT: usize = 14;
 pub const WATCH_OPERATING: usize = 15;
+pub const WATCH_E_DRIVEN: usize = 16;
 /// The bus levels in `prev`: `RS`, `R/W`, `E` and `DB0..DB7`.
 const BUS: usize = 11;
 
@@ -143,6 +149,8 @@ pub struct Hd44780 {
     backlight: bool,
     /// Whether `VDD` is at the module's minimum operating voltage.
     operating: bool,
+    /// Whether anything drives `E`.
+    e_driven: bool,
     /// The byte a read drives, and whether only `DB7..DB4` carry it. `None` while released.
     out: Option<(u8, bool)>,
     /// A read's drive turns on (`true`) or off at this time.
@@ -183,6 +191,7 @@ impl Device for Hd44780 {
             contrast: false,
             backlight: false,
             operating: false,
+            e_driven: false,
             out: None,
             due: None,
         })
@@ -245,10 +254,14 @@ impl Device for Hd44780 {
         self.contrast = levels.high(WATCH_CONTRAST);
         self.backlight = levels.high(WATCH_BACKLIGHT);
         self.operating = levels.high(WATCH_OPERATING);
+        self.e_driven = levels.high(WATCH_E_DRIVEN);
         if !powered {
             return;
         }
-        let now: [bool; BUS] = std::array::from_fn(|watch| levels.high(watch));
+        let mut now: [bool; BUS] = std::array::from_fn(|watch| levels.high(watch));
+        if let Some(prev) = self.prev.filter(|_| !self.e_driven) {
+            now[WATCH_E] = prev[WATCH_E];
+        }
         let Some(prev) = self.prev.replace(now) else {
             self.changed = [at; BUS];
             self.check_contrast(cx, at);
@@ -327,7 +340,8 @@ impl Hd44780 {
 
     /// The bus lines that changed at `at`. A line that moves within its hold after the last
     /// fall breaks `hold`, and so does `RS` or `R/W` moving while `E` is high. `E` high with
-    /// no rise since power-on is an undriven pin, as at a sketch's start, not a cycle.
+    /// no rise since power-on is an undriven pin, as at a sketch's start, not a cycle. While
+    /// nothing drives `E`, a line that moves is one its own pull-up takes, and breaks nothing.
     fn changes(&mut self, cx: &mut Cx, at: Time, prev: &[bool; BUS], now: &[bool; BUS]) {
         let timing = self.timing();
         for watch in 0..BUS {
@@ -340,8 +354,9 @@ impl Hd44780 {
                 Some((_, true)) => timing.data_hold,
                 _ => 0,
             };
-            if self.fell.is_some_and(|(fell, _)| since(at, fell) < hold)
-                || (address && prev[WATCH_E] && now[WATCH_E] && self.rose.is_some())
+            if self.e_driven
+                && (self.fell.is_some_and(|(fell, _)| since(at, fell) < hold)
+                    || (address && prev[WATCH_E] && now[WATCH_E] && self.rose.is_some()))
             {
                 cx.broke(HOLD, at);
             }

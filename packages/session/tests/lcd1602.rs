@@ -225,6 +225,66 @@ fn an_open_v0_leaves_the_glass_blank_and_warns_contrast() {
     assert_eq!(rules(&mut live), ["chip.protocol contrast"]);
 }
 
+/// A knob turned to its blank end is a setting, not a fault of the build. The line still says why
+/// the glass is blank, and the text is back when the knob is.
+#[test]
+fn a_contrast_knob_at_its_end_is_a_line_to_check_and_no_problem() {
+    let mut live = open(HELLO, &BUS4, true);
+    ok(&mut live, "step 1500ms");
+    ok(&mut live, "set @trim.position 0.9");
+    ok(&mut live, "step 100ms");
+    ok(&mut live, "expect @lcd.text line 0 \"\"");
+    assert_eq!(rules(&mut live), ["chip.protocol contrast_knob"]);
+    let reply = live.run(&Command::parse("snapshot", Path::new("")).unwrap().unwrap());
+    let found = reply.json()["data"]["diagnostics"][0].clone();
+    assert_eq!(found["group"], "margin", "{found}");
+    assert!(
+        found["margin"]["fix"]
+            .as_str()
+            .is_some_and(|fix| fix.contains("contrast knob")),
+        "{found}"
+    );
+    ok(&mut live, "set @trim.position 0.1");
+    ok(&mut live, "step 100ms");
+    ok(&mut live, "expect @lcd.text line 0 \"hello, world!\"");
+}
+
+/// A trimmer whose track never reaches VSS blanks the glass at every turn, so it is the wiring.
+#[test]
+fn a_contrast_knob_with_no_way_to_ground_is_a_problem() {
+    let mut wires = BUS4.to_vec();
+    wires.extend([
+        ["trim.a", "nano.5V"],
+        ["trim.b", "nano.5V"],
+        ["trim.wiper", "lcd.V0"],
+    ]);
+    let extra = json!({ "trim": { "type": "trimmer-3362p", "resistance": "10k" } });
+    let mut live = open_with(HELLO, &wires, false, &SUPPLY, extra);
+    ok(&mut live, "step 1500ms");
+    ok(&mut live, "expect @lcd.text line 0 \"\"");
+    assert_eq!(rules(&mut live), ["chip.protocol contrast"]);
+}
+
+/// A reset lets go of the whole bus. The LCD's pull-ups raise RS and the data while E stays
+/// where it was, which is no bus cycle, so the reset button breaks no timing at any moment.
+#[test]
+fn the_reset_button_breaks_no_bus_timing() {
+    let mut live = open(HELLO, &BUS4, true);
+    ok(&mut live, "step 251ms");
+    for _ in 0..12 {
+        ok(&mut live, "press @nano.sw_reset");
+        ok(&mut live, "step 7300us");
+        let e = volts(&mut live, "E");
+        assert!((1.0..3.5).contains(&e), "E floats in reset, at {e} V");
+        ok(&mut live, "release @nano.sw_reset");
+        ok(&mut live, "step 97100us");
+    }
+    assert_eq!(rules(&mut live), [] as [&str; 0]);
+    ok(&mut live, "step 2000ms");
+    ok(&mut live, "expect @lcd.text line 0 \"hello, world!\"");
+    assert_eq!(rules(&mut live), [] as [&str; 0]);
+}
+
 /// The glass's pixel origin of the character cell at `row` and `col`, and its dot pitch: 2 by 2
 /// pixel dots on a 3 px pitch, 14 by 23 px cells 4 px apart across and 6 px apart down, from an
 /// 18 px and 8 px margin.

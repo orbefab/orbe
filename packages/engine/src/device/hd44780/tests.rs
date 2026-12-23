@@ -4,12 +4,12 @@ use super::glass::{backlight_on, glass};
 use super::glass::{text_visible, visible_lines};
 use super::model::controller::BLINK_PS;
 use super::model::{
-    Hd44780, WATCH_BACKLIGHT, WATCH_CONTRAST, WATCH_DB0, WATCH_E, WATCH_OPERATING, WATCH_RS,
-    WATCH_RW, WATCH_VDD, WATCH_VDD_4V5,
+    Hd44780, WATCH_BACKLIGHT, WATCH_CONTRAST, WATCH_DB0, WATCH_E, WATCH_E_DRIVEN, WATCH_OPERATING,
+    WATCH_RS, WATCH_RW, WATCH_VDD, WATCH_VDD_4V5,
 };
 use crate::display;
 
-const WATCHES: usize = 16;
+const WATCHES: usize = 17;
 const NS: u64 = 1_000;
 const US: u64 = 1_000_000;
 
@@ -33,6 +33,7 @@ impl Bench {
         let mut levels = [false; WATCHES];
         levels[WATCH_CONTRAST] = true;
         levels[WATCH_BACKLIGHT] = true;
+        levels[WATCH_E_DRIVEN] = true;
         Bench {
             dev: Hd44780::new(&Fields::new(&fields)).unwrap(),
             t_ps: 0,
@@ -277,6 +278,57 @@ fn bus_timing_breaks_setup_hold_and_cycle() {
     bench.wait(50 * NS);
     bench.set(WATCH_E, true);
     assert_eq!(bench.broke, ["enable_cycle"]);
+}
+
+/// The sketch's pins let go together, as when the reset button goes down: `RS` and the data
+/// lines rise on their pull-ups in the same instant, and `E`, which has none, reads high from the
+/// leakage of the simulated pins.
+fn let_go(bench: &mut Bench) {
+    bench.levels[WATCH_E_DRIVEN] = false;
+    bench.levels[WATCH_E] = true;
+    bench.bus(true, 0xff);
+}
+
+#[test]
+fn a_reset_that_lets_e_go_is_no_bus_cycle() {
+    let mut bench = Bench::new();
+    bench.begin(false);
+    bench.print("hi");
+    bench.bus(false, 0x00);
+    bench.wait(20 * NS);
+    let_go(&mut bench);
+    bench.wait(50_000 * US);
+    // The sketch starts again and drives RS low, then E.
+    bench.set(WATCH_RS, false);
+    bench.wait(US);
+    bench.levels[WATCH_E_DRIVEN] = true;
+    bench.set(WATCH_E, false);
+    bench.set(WATCH_RS, true);
+    assert_eq!(bench.lines()[0], line0("hi"));
+    assert_eq!(bench.broke, Vec::<&str>::new());
+
+    // A real break after the reset still warns.
+    bench.bus(true, 0x40);
+    bench.wait(20 * NS);
+    bench.set(WATCH_E, true);
+    assert_eq!(bench.broke, ["setup"]);
+}
+
+#[test]
+fn a_reset_in_the_middle_of_an_e_pulse_breaks_no_timing() {
+    let mut bench = Bench::new();
+    bench.begin(false);
+    bench.bus(false, 0x80);
+    bench.wait(US);
+    bench.set(WATCH_E, true);
+    bench.wait(100 * NS);
+    let_go(&mut bench);
+    bench.wait(50_000 * US);
+    bench.set(WATCH_RS, false);
+    bench.wait(US);
+    bench.levels[WATCH_E_DRIVEN] = true;
+    bench.set(WATCH_E, false);
+    assert_eq!(bench.broke, Vec::<&str>::new());
 }
 
 #[test]
