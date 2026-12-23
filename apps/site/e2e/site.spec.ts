@@ -1466,6 +1466,27 @@ test.describe("Blocks search", () => {
     const answer = page.getByTestId("no-block");
     await expect(answer).toContainText("An Arduino Nano or Uno has no Wi-Fi. There are 3 for ESP32-S3, which has it.");
     await expect(answer).not.toContainText("adapt");
+    // A browser breaks a line at a hyphen, so the word is kept whole at every phone width.
+    const before = page.viewportSize() ?? VIEW;
+    for (let width = 320; width <= 430; width += 5) {
+      await page.setViewportSize({ width, height: 800 });
+      const lines = await answer.evaluate((node) => {
+        const texts = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+        const lines: number[] = [];
+        while (texts.nextNode()) {
+          const text = texts.currentNode as Text;
+          for (const { index } of text.data.matchAll(/Wi-Fi/g)) {
+            const range = document.createRange();
+            range.setStart(text, index);
+            range.setEnd(text, index + "Wi-Fi".length);
+            lines.push(new Set([...range.getClientRects()].map(({ top }) => top)).size);
+          }
+        }
+        return lines;
+      });
+      expect(lines, `${width} px`).toEqual([1, 1]);
+    }
+    await page.setViewportSize(before);
     await answer.getByRole("button", { name: "Show them" }).click();
     expect((await found())[0]).toBe("devkitc-wifi-ntp-clock");
   });

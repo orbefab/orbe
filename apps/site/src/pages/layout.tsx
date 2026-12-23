@@ -131,12 +131,25 @@ const PILL = cn("cursor-pointer rounded-full px-5 pt-[9px] pb-2.5 font-semibold 
 
 export const PILL_LINE = cn(PILL, "shadow-[inset_0_0_0_1.5px_currentColor] hover:bg-foreground/6");
 
+/** The text with each "Wi-Fi" kept on one line, which a browser would break at its hyphen. */
+function unbroken(text: string): ReactNode[] {
+  return text.split(/(Wi-Fi)/).map((piece, at) =>
+    piece === "Wi-Fi" ? (
+      <span className="whitespace-nowrap" key={at}>
+        {piece}
+      </span>
+    ) : (
+      piece
+    ),
+  );
+}
+
 /** What a search says when the list has nothing for it, and where to go on. */
 export function Answer({ title, text, action, children }: { title: string; text: string; action: ReactNode; children?: ReactNode }) {
   return (
     <div className={cn(CARD, "max-w-[760px] px-[22px] pt-[26px] pb-6 lg:rounded-[24px] lg:px-9 lg:pt-[34px] lg:pb-8")}>
-      <h2 className="wrap-anywhere font-semibold text-[23px] leading-[1.2] tracking-[-0.02em] lg:text-[26px]">{title}</h2>
-      <p className="wrap-anywhere mt-2 text-muted-foreground">{text}</p>
+      <h2 className="wrap-anywhere font-semibold text-[23px] leading-[1.2] tracking-[-0.02em] lg:text-[26px]">{unbroken(title)}</h2>
+      <p className="wrap-anywhere mt-2 text-muted-foreground">{unbroken(text)}</p>
       {children}
       <div className="mt-5 flex flex-wrap gap-2.5">
         <a className={cn(PILL, "bg-foreground text-background hover:opacity-85")} href="/#start">
