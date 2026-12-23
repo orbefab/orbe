@@ -400,7 +400,8 @@ fn an_exception_is_kept_until_its_handler_returns() {
 }
 
 /// In a region the program denies, a load raises `LoadProhibited`, a store and an `s32c1i`
-/// `StoreProhibited` and a fetch `InstFetchProhibited`, unaligned or not.
+/// `StoreProhibited` and a fetch `InstFetchProhibited`, unaligned or not. A fetch leaves its word's
+/// address in `EXCVADDR`.
 #[test]
 fn an_access_to_a_denied_region_is_prohibited() {
     for region in [0, 4, 5, 6, 7] {
@@ -422,7 +423,7 @@ fn an_access_to_a_denied_region_is_prohibited() {
             (store, base + 1, Cause::StoreProhibited),
             (swap, base, Cause::StoreProhibited),
             (base, base, Cause::InstFetchProhibited),
-            (base + 1, base + 1, Cause::InstFetchProhibited),
+            (base + 1, base, Cause::InstFetchProhibited),
         ] {
             core.set_a(3, addr);
             core.set_pc(pc);

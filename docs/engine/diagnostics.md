@@ -545,7 +545,7 @@ A chip's core fetched code at `pc`, where the model maps no memory. It ends the 
 
 Refs are the chip. `t_ps` is the time of the fetch. It ends the run.
 
-`data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. An `esp32s3` fetches only from its instruction-bus SRAM window, as [esp32s3.md](esp32s3.md#what-it-models) says.
+`data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. On an `esp32s3` booted from flash, a jump to data or to most addresses with nothing behind them is `chip.crashed`, as [esp32s3.md](esp32s3.md#what-it-models) says.
 
 ## chip.halted
 
@@ -715,7 +715,7 @@ Refs are the chip. `t_ps` is the time of the first crash of this kind, when the 
 
 `data` holds `kind`, `pc`, `symbol` and `times`. `pc` is the instruction that crashed in the first of them, or `null` where the chip holds none, and `symbol` is written as `chip.unsupported_instruction` writes it. `kind` is one of these.
 
-- `LoadProhibited`, `StoreProhibited`, `InstrFetchProhibited`, `IntegerDivideByZero`, `IllegalInstruction`, `LoadStoreError`, `LoadStoreAlignment` or `Cp0Dis`: the CPU exception, by the name ESP-IDF's panic handler prints. `abort()` ends in an illegal instruction, so a failed `assert`, an uncaught C++ exception and a heap that ESP-IDF finds overwritten are `IllegalInstruction` too. `Cp0Dis` is a floating-point op where none may run, such as in an interrupt handler.
+- `LoadProhibited`, `StoreProhibited`, `InstrFetchProhibited`, `InstructionFetchError`, `IntegerDivideByZero`, `IllegalInstruction`, `LoadStoreError`, `LoadStoreAlignment` or `Cp0Dis`: the CPU exception, by the name ESP-IDF's panic handler prints. `abort()` ends in an illegal instruction, so a failed `assert`, an uncaught C++ exception and a heap that ESP-IDF finds overwritten are `IllegalInstruction` too. `Cp0Dis` is a floating-point op where none may run, such as in an interrupt handler. A jump through a bad pointer is `InstrFetchProhibited` at a null one, `InstructionFetchError` in data, and `IllegalInstruction` at most addresses with nothing behind them.
 - `StackCanary`: a task stored past the end of its stack, where FreeRTOS keeps a data breakpoint.
 - `DebugException`: another debug exception.
 - `InterruptWatchdog`: interrupts were off, or one interrupt ran, for longer than ESP-IDF's interrupt watchdog allows. `pc` is where the code stood.

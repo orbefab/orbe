@@ -62,6 +62,36 @@ pub(crate) const RTC_FAST: Range<u32> = 0x600f_e000..0x6010_0000;
 /// RTC slow memory, on the data bus.
 pub(crate) const RTC_SLOW: Range<u32> = 0x5000_0000..0x5000_2000;
 
+/// Whether `addr` is in the data RAM or the flash data window, where a fetch raises
+/// `InstructionFetchError`.
+///
+/// The bus refuses that fetch, not the region protection. The boot ROM's reset code writes
+/// `_memmap_cacheattr_reset`, `0x2222_211f`, to the instruction side, which gives the region of
+/// both windows attribute 1, and `core-matmap.h` lets that one fetch. ESP-IDF v5.5.5's
+/// `esp_cpu_configure_region_protection` then sets the region with `wdtlb` alone, the data side.
+/// But only the data bus reaches addresses below `0x4000_0000` (ESP32-S3 TRM v1.8, 4.3.1), and
+/// `corebits.h` has a fetch the memory system refuses as `EXCCAUSE_INSTR_ERROR`, 2. ESP-IDF's page
+/// on fatal errors names `InstrFetchProhibited` for a PC like this, but S3 boards print
+/// `InstructionFetchError` with the PC's word in `EXCVADDR`: at `0x3fce_9f00`
+/// (espressif/esp-tflite-micro#10), `0x3fcd_7324` (espressif/esp-webrtc-solution#29) and
+/// `0x3c06_10b8` (espressif/esp-iot-solution#776). ESP-IDF's own panic test expects the same of an
+/// S3 in the flash data window (`tools/test_apps/system/panic/pytest_panic.py`).
+fn holds_data(addr: u32) -> bool {
+    flash::DROM.contains(&addr) || Soc::sram_offset(addr, false).is_some()
+}
+
+/// Addresses with nothing behind them (ESP32-S3 TRM v1.8, tables 4.3-1 to 4.3-3) where an S3
+/// board's panic shows what a fetch does. Each is an `IllegalInstruction`, and those with a register
+/// dump leave `EXCVADDR` at 0, as the zero word does, which is `ill`: at `0x2978_2528`
+/// (espressif/arduino-esp32#7283), `0x4fff_4fff` (waveshareteam/ESP32-S3-Touch-AMOLED-2.06#17),
+/// `0x6c61_5674` (meshtastic/firmware#9880) and `0x6d75_645f` (espressif/esp-idf#13219). No panic
+/// was found for the other gaps, the peripherals or RTC slow memory, so a fetch there ends the run.
+const NOTHING: [Range<u32>; 3] = [
+    0x2000_0000..0x3c00_0000,
+    0x4400_0000..0x5000_0000,
+    0x6010_0000..0x8000_0000,
+];
+
 /// The netted GPIOs fit one mask.
 const _: () = assert!(PADS <= 64);
 
@@ -3039,6 +3069,10 @@ impl Soc {
         } else if RTC_FAST.contains(&addr) {
             self.code.fetched_rtc_fast(addr - RTC_FAST.start);
             Some(self.rtc_fast.read(addr, Width::Word))
+        } else if self.boots_again && holds_data(addr) {
+            return Err(Exit::Fault(Cause::InstructionFetchError));
+        } else if self.boots_again && NOTHING.iter().any(|range| range.contains(&addr)) {
+            Some(0)
         } else {
             None
         };

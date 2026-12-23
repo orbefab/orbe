@@ -284,6 +284,98 @@ fn each_boot_that_panics_is_one_crash() {
     assert!(found.is_sorted_by(|a, b| a.at < b.at));
 }
 
+/// The APP CPU of a booted chip jumps to `target`, with `handler` at its user vector.
+fn jumps(target: u32, handler: &Program) -> Esp32s3 {
+    let mut app_code = Program::at(APP_CODE, &[VECTORS, USER, target]);
+    takes_exceptions(&mut app_code, 0, 1);
+    // jx a2
+    app_code.l32r(2, 2).raw(&[0xa0, 0x02, 0x00]);
+    let pro = starts(app_code.entry());
+    booted(&[&pro, &app_code, handler])
+}
+
+/// A jump to data, as through an overwritten function pointer, is a crash with the address as its
+/// PC. The data RAM and the flash data window refuse the fetch, and `EXCVADDR` holds the word it
+/// asked for. Where nothing is, the fetch reads an illegal instruction, which sets no `EXCVADDR`.
+/// A run split otherwise shows the same.
+#[test]
+fn a_jump_to_data_or_to_nothing_is_a_crash() {
+    let (refused, ill) = (Cause::InstructionFetchError, Cause::IllegalInstruction);
+    let handler = panics(VECTORS + 0x340, PANIC);
+    for (target, cause) in [
+        (0x3fc8_8000, refused),
+        (0x3fc9_6ad8, refused),
+        (0x3fcf_ffff, refused),
+        (0x3c00_0000, refused),
+        (0x3c03_8bd7, refused),
+        (0x3dff_fffc, refused),
+        (0x2000_0000, ill),
+        (0x2978_2528, ill),
+        (0x3bff_fffc, ill),
+        (0x4400_0000, ill),
+        (0x4fff_4fff, ill),
+        (0x6010_0000, ill),
+        (0x6c61_5674, ill),
+        (0x6d75_645f, ill),
+        (0x7fff_fffc, ill),
+    ] {
+        let mut chip = jumps(target, &handler);
+        let crash = (0..20_000).find_map(|cycle| {
+            while let Some(halt) = chip.run_until(c(cycle)) {
+                assert!(!matches!(halt, Halt::Fault(..)), "{halt:?}");
+            }
+            chip.crashes().first().copied()
+        });
+        let crash = crash.expect("a crash");
+        assert_eq!((crash.core, crash.pc), (CoreId::App, Some(target)));
+        assert_eq!(crash.kind, CrashKind::Exception(cause), "at {target:#x}");
+        let core = chip.cores.core(CoreId::App);
+        assert_eq!(core.special(Sr::ExcCause), cause as u32);
+        let word = if cause == refused { target & !3 } else { 0 };
+        assert_eq!(core.special(Sr::ExcVaddr), word, "at {target:#x}");
+    }
+    crashes(|| jumps(0x3fc9_6ad8, &handler), 50_000);
+}
+
+/// Where no board shows what a fetch does, it ends the run: a gap between the data windows, the
+/// ROM's data window, two gaps on the instruction bus, an instruction window page the MMU maps
+/// to nothing, RTC slow memory, a peripheral, and the gap below RTC fast memory.
+#[test]
+fn a_jump_to_an_address_no_board_showed_ends_the_run() {
+    let handler = panics(VECTORS + 0x340, PANIC);
+    for target in [
+        0x3e00_0000,
+        0x3ff0_0000,
+        0x4006_0000,
+        0x4141_4140,
+        0x43ff_0000,
+        0x5000_0000,
+        0x5000_2000,
+        0x6000_4000,
+        0x600f_dffc,
+    ] {
+        let mut chip = jumps(target, &handler);
+        let fault = std::iter::from_fn(|| chip.run_until(c(20_000))).find_map(|halt| match halt {
+            Halt::Fault(_, fault) => Some(fault),
+            _ => None,
+        });
+        assert_eq!(fault, Some(Fault::UnmappedFetch(app(target))));
+        assert_eq!(chip.crashes(), []);
+    }
+}
+
+/// RTC fast memory holds code as well as data, so a jump there runs it.
+#[test]
+fn a_jump_to_rtc_fast_memory_runs_its_code() {
+    let code = pads_high(0x600f_e100, GPIO21);
+    let mut chip = jumps(code.entry(), &code);
+    while let Some(halt) = chip.run_until(c(20_000)) {
+        assert!(!matches!(halt, Halt::Fault(..)), "{halt:?}");
+    }
+    assert_eq!(chip.drive(21), PadDrive::High);
+    assert_eq!(chip.crashes(), []);
+}
+
 /// The task watchdog's handler records its reason and then panics with no exception, so its crash
 /// has no PC.
 #[test]

@@ -1297,6 +1297,12 @@ fn an_esp32s3_refusal_names_its_reason_in_its_message_and_data() {
             "times": 3,
         })
     );
+    let kind = Crash::Exception("InstructionFetchError");
+    let (message, _) = crash(kind, true, Some(0x3fc9_6ad8), None, 1);
+    assert_eq!(
+        message,
+        "#u1 crashed with InstructionFetchError at 0x3fc96ad8 on the APP CPU at 5 ps; it ran on at an address that holds data, as through an overwritten function pointer, and the panic text on its console has the backtrace"
+    );
     let (message, data) = crash(Crash::StackCanary, false, Some(0x4200_1aeb), None, 2);
     assert_eq!(
         message,

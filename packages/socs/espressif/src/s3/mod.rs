@@ -3722,6 +3722,11 @@ mod tests {
             Some(Halt::Fault(c(0), Fault::UnmappedFetch(pro(data)))),
             "the data bus does not fetch"
         );
+        let mut chip = Esp32s3::new(&[], 0x6c61_5674, [], None);
+        assert_eq!(
+            chip.run_until(c(10)),
+            Some(Halt::Fault(c(0), Fault::UnmappedFetch(pro(0x6c61_5674))))
+        );
     }
 
     /// The code window is instruction RAM, all of it on the instruction bus.

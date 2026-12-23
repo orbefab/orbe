@@ -1608,9 +1608,9 @@ pub enum Diagnostic {
     ///
     /// Refs are the chip. `t_ps` is the time of the fetch. It ends the run.
     ///
-    /// `data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. An `esp32s3`
-    /// fetches only from its instruction-bus SRAM window, as
-    /// [esp32s3.md](esp32s3.md#what-it-models) says.
+    /// `data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. On an
+    /// `esp32s3` booted from flash, a jump to data or to most addresses with nothing behind them is
+    /// `chip.crashed`, as [esp32s3.md](esp32s3.md#what-it-models) says.
     ChipUnmappedFetch {
         part: Ref,
         at: Time,
@@ -2103,12 +2103,14 @@ pub enum Diagnostic {
     /// first of them, or `null` where the chip holds none, and `symbol` is written as
     /// `chip.unsupported_instruction` writes it. `kind` is one of these.
     ///
-    /// - `LoadProhibited`, `StoreProhibited`, `InstrFetchProhibited`, `IntegerDivideByZero`,
-    ///   `IllegalInstruction`, `LoadStoreError`, `LoadStoreAlignment` or `Cp0Dis`: the CPU
-    ///   exception, by the name ESP-IDF's panic handler prints. `abort()` ends in an illegal
-    ///   instruction, so a failed `assert`, an uncaught C++ exception and a heap that ESP-IDF finds
-    ///   overwritten are `IllegalInstruction` too. `Cp0Dis` is a floating-point op where none may
-    ///   run, such as in an interrupt handler.
+    /// - `LoadProhibited`, `StoreProhibited`, `InstrFetchProhibited`, `InstructionFetchError`,
+    ///   `IntegerDivideByZero`, `IllegalInstruction`, `LoadStoreError`, `LoadStoreAlignment` or
+    ///   `Cp0Dis`: the CPU exception, by the name ESP-IDF's panic handler prints. `abort()` ends in
+    ///   an illegal instruction, so a failed `assert`, an uncaught C++ exception and a heap that
+    ///   ESP-IDF finds overwritten are `IllegalInstruction` too. `Cp0Dis` is a floating-point op
+    ///   where none may run, such as in an interrupt handler. A jump through a bad pointer is
+    ///   `InstrFetchProhibited` at a null one, `InstructionFetchError` in data, and
+    ///   `IllegalInstruction` at most addresses with nothing behind them.
     /// - `StackCanary`: a task stored past the end of its stack, where FreeRTOS keeps a data
     ///   breakpoint.
     /// - `DebugException`: another debug exception.
@@ -5360,9 +5362,12 @@ fn crash_text(kind: Crash) -> &'static str {
         "InstrFetchProhibited" => {
             "it ran on at an address that holds no code, as through a null function pointer"
         }
+        "InstructionFetchError" => {
+            "it ran on at an address that holds data, as through an overwritten function pointer"
+        }
         "IntegerDivideByZero" => "it divided an integer by zero",
         "IllegalInstruction" => {
-            "it ran an instruction the CPU does not have, as abort(), a failed assert and an uncaught C++ exception do"
+            "it ran an instruction the CPU does not have, as abort(), a failed assert, an uncaught C++ exception and a jump to no code do"
         }
         "Cp0Dis" => "it used the floating-point unit where it may not, as in an interrupt handler",
         "StackCanary" => "a task stored past the end of its stack",

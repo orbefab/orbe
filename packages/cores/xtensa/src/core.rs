@@ -957,7 +957,10 @@ impl<C: Config> Core<C> {
     /// and the table holds the PC at that version, the core runs the kept decode without
     /// fetching, and stops where the fetch would. A fetch the bus times, as
     /// [`Bus::fetch_timed`] says, is made every time, and its stall cycles pass before the op
-    /// runs, or before the handler when the fetch or the decode raises.
+    /// runs, or before the handler when the fetch or the decode raises. A fetch that raises leaves
+    /// the word it asked for in `EXCVADDR`, not the PC, as an ESP32 shows with `0x3f40_2210` for a
+    /// PC of `0x3f40_2211` (nanoframework/Home#1826) and an ESP32-S3 with `0x4c58` for `0x4c5a`
+    /// (lvgl-micropython/lvgl_micropython#66).
     fn fetch<B: Bus>(&mut self, bus: &mut B) -> Result<usize, Trap> {
         let pc = self.pc;
         let version = bus.code_version();
@@ -969,11 +972,11 @@ impl<C: Config> Core<C> {
         }
         let word = pc & !3;
         if self.denied(0, pc) {
-            return Err(Trap::Exception(Cause::InstFetchProhibited, Some(pc)));
+            return Err(Trap::Exception(Cause::InstFetchProhibited, Some(word)));
         }
         let low = bus.fetch(self.cycle, word);
         let mut timed = self.stall_fetch(bus, word);
-        let low = low.map_err(|exit| exit_trap(exit, pc))?;
+        let low = low.map_err(|exit| exit_trap(exit, word))?;
         let offset = pc & 3;
         let Some(len) = C::insn_len((low >> (8 * offset)) as u8) else {
             return Err(Trap::Exception(Cause::IllegalInstruction, None));
