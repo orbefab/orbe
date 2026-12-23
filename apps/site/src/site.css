@@ -4,16 +4,3 @@
 @source "./";
 /* The viewer's cards are styled by this sheet, not one of their own. */
 @source "../../../packages/viewer/src";
-
-/* The stage colors the viewer reads. orbe's window is dark in both themes. */
-:root {
-  --stage: #111216;
-  --stage-mat: #202327;
-  --stage-line: #2c3036;
-  --stage-label-bg: rgba(20, 22, 26, 0.92);
-  --stage-label-fg: #e6ebf2;
-  --stage-label-muted: #c9ced6;
-  --stage-label-border: #3a3f47;
-  --stage-field: #2a2f37;
-  --stage-field-border: #4a5058;
-}

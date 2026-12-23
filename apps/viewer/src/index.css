@@ -2,3 +2,28 @@
 @import "@orbe/viewer/theme.css";
 
 @source "../../../packages/viewer/src";
+
+/* The build puts both files beside the page, so it needs no network. */
+@font-face {
+  font-family: "Schibsted Grotesk";
+  font-weight: 400 900;
+  font-display: swap;
+  src: url("@orbe/brand/fonts/SchibstedGrotesk-latin-wght.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-weight: 100 800;
+  font-display: swap;
+  src: url("@orbe/brand/fonts/JetBrainsMono-latin-wght.woff2") format("woff2");
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+    background: var(--screen);
+  }
+}

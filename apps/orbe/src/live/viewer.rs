@@ -305,6 +305,7 @@ fn content_type(path: &str) -> &'static str {
         Some("png") => "image/png",
         Some("glb") => "model/gltf-binary",
         Some("wasm") => "application/wasm",
+        Some("woff2") => "font/woff2",
         Some(_) => "application/octet-stream",
     }
 }

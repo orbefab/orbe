@@ -21,7 +21,7 @@ export function CircuitStage({ sources, children }: { sources: readonly SourceFi
       className="scheme-dark flex h-[420px] min-w-0 flex-col overflow-hidden rounded-[20px] bg-screen text-screen-foreground shadow-[0_16px_44px_rgba(10,14,25,0.14),0_0_0_1px_var(--border)] lg:h-full lg:min-h-[560px]"
       data-nojs-tall=""
     >
-      <div className="flex flex-none items-center gap-2 whitespace-nowrap py-2.5 pr-2.5 pl-[18px] font-semibold text-[14.5px] max-[359px]:gap-1.5 max-[359px]:pl-3 lg:py-3.5 lg:pr-3.5 lg:pl-5">
+      <div className="flex flex-none flex-wrap items-center gap-2 whitespace-nowrap py-2.5 pr-2.5 pl-[18px] font-semibold text-[14.5px] max-[359px]:gap-1.5 max-[359px]:pl-3 lg:py-3.5 lg:pr-3.5 lg:pl-5">
         <Ring className="size-[23px] flex-none" />
         Live in orbe
         <div aria-label="View" className="ml-auto flex rounded-full bg-[#1f2229] p-1" data-js role="group">
@@ -29,7 +29,7 @@ export function CircuitStage({ sources, children }: { sources: readonly SourceFi
             <button
               aria-pressed={view === name}
               className={cn(
-                "cursor-pointer rounded-full px-[13px] pt-[5px] pb-1.5 text-screen-muted hover:text-screen-foreground aria-pressed:bg-[#3a3e49] aria-pressed:text-screen-foreground",
+                "cursor-pointer rounded-full px-[13px] pt-[5px] pb-1.5 text-screen-muted hover:text-screen-foreground aria-pressed:bg-screen-lift aria-pressed:text-screen-foreground",
                 FOCUS_LIGHT,
               )}
               data-testid={`view-${name}`}
@@ -46,7 +46,7 @@ export function CircuitStage({ sources, children }: { sources: readonly SourceFi
         {children}
       </div>
       <div className={cn("flex min-h-0 flex-1 flex-col", view !== "code" && "hidden")} data-nojs data-testid="view-code-panel">
-        <nav aria-label="Files" className="flex flex-none gap-0.5 overflow-x-auto border-[#2c2f38] border-b px-2.5 pb-2" data-js>
+        <nav aria-label="Files" className="flex flex-none gap-0.5 overflow-x-auto border-screen-border border-b px-2.5 pb-2" data-js>
           {sources.map((source) => (
             <button
               aria-pressed={source.path === path}

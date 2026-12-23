@@ -41,6 +41,8 @@ An app serves `public/` at its root, imports `styles.css` into its own sheet, an
 | Export | What it holds |
 | --- | --- |
 | `@orbe/brand/styles.css` | Tailwind 4 with the colours, the type and the base styles. |
+| `@orbe/brand/screen.css` | The accent, the two faces and the colours of orbe's window, which are the dark theme's, with no Tailwind. `styles.css` imports it, and so does the 3D viewer. |
+| `@orbe/brand/fonts/*` | A face's file, for a page that packs its fonts, as the viewer page `orbe open` serves does. |
 | `@orbe/brand/mark` | `Ring` and `Wordmark`. |
 | `@orbe/brand/theme` | `ThemeHead`, which sets the theme before the first paint, and `ThemeSwitch`, the button. |
 | `@orbe/brand/header`, `@orbe/brand/footer` | The top and the end of a page. The app gives the links. |

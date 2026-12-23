@@ -1,17 +1,53 @@
-/* The viewer's colour tokens. Each is prefixed `orbe-`, so a host's own theme, such as the site's
- * `--color-muted` and `--color-accent`, never shares a name with them. A host imports this file
- * and scans packages/viewer/src with `@source`, so one stylesheet serves both. Each token falls
- * back on the stage colours a host sets, so the cards follow its light and dark themes. */
-@theme inline {
-  --color-orbe-panel: var(--stage-label-bg, rgba(20, 22, 26, 0.92));
-  --color-orbe-fg: var(--stage-label-fg, #e6ebf2);
-  --color-orbe-muted: var(--stage-label-muted, #9aa1ab);
-  --color-orbe-line: var(--stage-label-border, #3a3f47);
-  --color-orbe-field: var(--stage-field, #2a2f37);
-  --color-orbe-field-line: var(--stage-field-border, #4a5058);
-  --color-orbe-accent: #e85d04;
+/* The viewer's look, the same on `orbe open`'s page and on the site, and dark on both. The colours
+ * and the faces of the brand's window come from packages/brand. The rest, which only a circuit
+ * needs, is here. A host imports this file and scans packages/viewer/src with `@source`. Each token
+ * is prefixed `orbe-`, so a host's own theme never shares a name with it. */
+@import "@orbe/brand/screen.css";
+
+@theme static {
+  --color-orbe-ground: var(--screen);
+  --color-orbe-fg: var(--screen-foreground);
+  --color-orbe-muted: var(--screen-muted);
+  --color-orbe-panel: var(--screen-card);
+  --color-orbe-field: var(--screen-secondary);
+  --color-orbe-lift: var(--screen-lift);
+  --color-orbe-line: var(--screen-border);
+  --color-orbe-accent: var(--brand);
   --color-orbe-probe: #22c3e6;
-  --color-orbe-warn: #d99a1e;
-  --color-orbe-bad: #e5534b;
-  --font-orbe-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --color-orbe-warn: #e0a526;
+  --color-orbe-bad: #ff7a70;
+  --radius-orbe-card: 20px;
+  --radius-orbe-bar: 16px;
+  --radius-orbe: 11px;
+  --shadow-orbe: 0 10px 30px rgba(0, 0, 0, 0.4), 0 0 0 1px var(--screen-border);
+  --font-orbe: var(--face-text);
+  --font-orbe-mono: var(--face-code);
+  --animate-orbe-ring: orbe-ring 1.8s ease-out 4;
+
+  @keyframes orbe-ring {
+    from {
+      box-shadow: 0 0 0 0 color-mix(in srgb, var(--brand) 55%, transparent);
+    }
+    to {
+      box-shadow: 0 0 0 16px transparent;
+    }
+  }
+}
+
+/* The floor under the circuit, which stage-theme.ts reads off the page for three.js. */
+:root {
+  --stage: var(--screen);
+  --stage-mat: #16181d;
+  --stage-line: #262931;
+}
+
+@layer base {
+  .orbe-viewer :focus-visible {
+    outline: 3px solid var(--color-orbe-fg);
+    outline-offset: 2px;
+  }
+
+  .orbe-viewer button:enabled {
+    cursor: pointer;
+  }
 }

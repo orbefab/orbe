@@ -17,7 +17,7 @@ export function CopyButton({ text, className }: { text: string; className?: stri
     <button
       aria-label={failed ? "Couldn't copy. The text is selected." : undefined}
       className={cn(
-        "flex-none cursor-pointer rounded-full bg-[#2b2e37] px-[15px] pt-1.5 pb-[7px] font-semibold text-[14.5px] text-screen-foreground leading-normal outline-offset-3 hover:bg-[#3a3e49] focus-visible:outline-3 focus-visible:outline-screen-foreground",
+        "flex-none cursor-pointer rounded-full bg-[#2b2e37] px-[15px] pt-1.5 pb-[7px] font-semibold text-[14.5px] text-screen-foreground leading-normal outline-offset-3 hover:bg-screen-lift focus-visible:outline-3 focus-visible:outline-screen-foreground",
         className,
       )}
       data-copy-state={copied ? "copied" : failed ? "failed" : "idle"}
