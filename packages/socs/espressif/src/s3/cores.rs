@@ -429,8 +429,10 @@ impl Cores {
         stop
     }
 
-    /// [`Cores::run_until`] between its two forgets.
-    fn run_slice(&mut self, soc: &mut Soc, until: Cycle) -> (CoreId, Stop) {
+    /// [`Cores::run_until`] between its two forgets. A new count of running cores brings `until`
+    /// nearer, to the cycle it settles at, so the chip draws for it before anything a core does
+    /// later, such as a change of the clock.
+    fn run_slice(&mut self, soc: &mut Soc, mut until: Cycle) -> (CoreId, Stop) {
         loop {
             if self
                 .app_released()
@@ -523,6 +525,9 @@ impl Cores {
             let steered = soc.steer.take().map(|steer| self.apply(pick, steer, soc));
             if steered.is_some() || stop == Stop::Wait {
                 self.recount(pick, soc);
+                if let Some(at) = self.settles() {
+                    until = until.min(soc.clock.cycle_after(at));
+                }
             }
             if soc.sleep_request.is_some() {
                 let other = other_core(pick);
