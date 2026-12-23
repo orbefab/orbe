@@ -21,13 +21,13 @@ use std::sync::Arc;
 use orbe_mcu::{self as mcu, Frame, Mcu, Note, Phase, Sent, SentKind, SpiPins};
 use orbe_model::air::{Ack, AirFrame, Channel, Signal};
 use orbe_model::{Cs, Drive, Lanes, Pulses, Quantity, Readings, Spi, SpiPhase, Stop, Time};
-use orbe_xtensa::{Cause, Missing};
-
-use super::CoreId;
 
 use super::{
-    Crash, CrashKind, Duty, Esp32s3, Fault, FlashRefusal, Halt, InFlight, Load, PadDrive, Pc,
-    Refused, ResetCause, TICK_HZ, Tick, Touch, Train, Transfer, adc_pad,
+    Duty, Esp32s3, Fault, Halt, InFlight, Load, PadDrive, Refused, ResetCause, Tick, Touch, Train,
+    Transfer, adc_pad,
+};
+use crate::host::{
+    crashed, flash_refused, fold_crashes, pad_drive, pc, tick, tick_at_or_after, time, unsupported,
 };
 
 /// The supply pins, the GPIOs a board can wire, and the optional `CHIP_PU` chip-enable/reset pin.
@@ -195,86 +195,6 @@ enum Held {
     Load,
 }
 
-/// The last tick at or before `at`.
-fn tick(at: Time) -> Tick {
-    let ticks = u128::from(at.as_ps()) * u128::from(TICK_HZ) / 1_000_000_000_000;
-    Tick(u64::try_from(ticks).expect("a tick count fits in u64"))
-}
-
-/// The first tick at or after `at`.
-fn tick_at_or_after(at: Time) -> Tick {
-    let ticks = (u128::from(at.as_ps()) * u128::from(TICK_HZ)).div_ceil(1_000_000_000_000);
-    Tick(u64::try_from(ticks).expect("a tick count fits in u64"))
-}
-
-/// The first picosecond at or after `tick`.
-fn time(tick: Tick) -> Time {
-    let at = (u128::from(tick.0) * 1_000_000_000_000).div_ceil(u128::from(TICK_HZ));
-    Time::from_ps(u64::try_from(at).expect("a tick inside the run"))
-}
-
-/// `pc` with its CPU as an index, the PRO CPU first.
-fn pc(pc: Pc) -> mcu::Pc {
-    mcu::Pc {
-        pc: pc.pc,
-        core: u8::from(pc.core == CoreId::App),
-    }
-}
-
-/// `crash` as a note of one crash. A CPU exception has the name IDF v5.5.5's panic handler prints
-/// for it, from `components/esp_system/port/arch/xtensa/panic_arch.c`.
-fn crashed(crash: &Crash) -> Note {
-    let kind = match crash.kind {
-        CrashKind::Exception(cause) => mcu::Crash::Exception(match cause {
-            Cause::IllegalInstruction => "IllegalInstruction",
-            Cause::Syscall => "Syscall",
-            Cause::InstructionFetchError => "InstructionFetchError",
-            Cause::LoadStoreError => "LoadStoreError",
-            Cause::Level1Interrupt => "Level1Interrupt",
-            Cause::Alloca => "Alloca",
-            Cause::IntegerDivideByZero => "IntegerDivideByZero",
-            Cause::LoadStoreAlignment => "LoadStoreAlignment",
-            Cause::InstFetchProhibited => "InstrFetchProhibited",
-            Cause::LoadProhibited => "LoadProhibited",
-            Cause::StoreProhibited => "StoreProhibited",
-            Cause::Coprocessor0Disabled => "Cp0Dis",
-            Cause::Coprocessor3Disabled => "Cp3Dis",
-        }),
-        CrashKind::StackCanary => mcu::Crash::StackCanary,
-        CrashKind::Debug => mcu::Crash::Debug,
-        CrashKind::InterruptWatchdog => mcu::Crash::InterruptWatchdog,
-        CrashKind::TaskWatchdog => mcu::Crash::TaskWatchdog,
-        CrashKind::Panic => mcu::Crash::Panic,
-    };
-    Note::Crashed {
-        kind,
-        core: u8::from(crash.core == CoreId::App),
-        pc: crash.pc,
-        times: 1,
-    }
-}
-
-/// `notes` with the crashes of each kind as one note, at the first of them.
-fn fold_crashes(notes: Vec<(Time, Note)>) -> Vec<(Time, Note)> {
-    let mut out: Vec<(Time, Note)> = Vec::with_capacity(notes.len());
-    for (at, note) in notes {
-        if let Note::Crashed { kind, times, .. } = note {
-            let first = out.iter_mut().find_map(|(_, seen)| match seen {
-                Note::Crashed {
-                    kind: seen, times, ..
-                } if *seen == kind => Some(times),
-                _ => None,
-            });
-            if let Some(first) = first {
-                *first += times;
-                continue;
-            }
-        }
-        out.push((at, note));
-    }
-    out
-}
-
 /// The GPIOs among `gpios`, in their order, whose voltage the bridge samples: the ADC pads.
 fn sampled(gpios: &[u8]) -> Vec<u8> {
     gpios
@@ -405,16 +325,7 @@ impl Bridge {
             .zip(&self.strong_pull_up)
             .zip(&self.gpios)
             .any(|(((&drive, &pd), &spu), &gpio)| {
-                let want = match self.chip.drive(gpio) {
-                    PadDrive::High => (Drive::High, false, false),
-                    PadDrive::Low => (Drive::Low, false, false),
-                    PadDrive::PullUp => (Drive::PullUp, false, false),
-                    PadDrive::UsbPullUp => (Drive::PullUp, false, true),
-                    PadDrive::PullDown => (Drive::Off, true, false),
-                    PadDrive::PullBoth => (Drive::PullUp, true, false),
-                    PadDrive::Off => (Drive::Off, false, false),
-                };
-                (drive, pd, spu) != want
+                (drive, pd, spu) != pad_drive(self.chip.drive(gpio))
             })
     }
 
@@ -771,15 +682,7 @@ impl Bridge {
             .zip(&mut self.pulled_down)
             .zip(&mut self.strong_pull_up);
         for (((drive, pulled_down), strong_pull_up), &gpio) in outputs.zip(&self.gpios) {
-            (*drive, *pulled_down, *strong_pull_up) = match self.chip.drive(gpio) {
-                PadDrive::High => (Drive::High, false, false),
-                PadDrive::Low => (Drive::Low, false, false),
-                PadDrive::PullUp => (Drive::PullUp, false, false),
-                PadDrive::UsbPullUp => (Drive::PullUp, false, true),
-                PadDrive::PullDown => (Drive::Off, true, false),
-                PadDrive::PullBoth => (Drive::PullUp, true, false),
-                PadDrive::Off => (Drive::Off, false, false),
-            };
+            (*drive, *pulled_down, *strong_pull_up) = pad_drive(self.chip.drive(gpio));
         }
     }
 
@@ -1157,22 +1060,7 @@ impl Mcu for Bridge {
     fn fault(&self) -> Option<(Time, mcu::Fault)> {
         let (at, fault) = self.fault?;
         let fault = match fault {
-            Fault::Unsupported(core, unimplemented) => {
-                let (op, reason) = match unimplemented.missing {
-                    Missing::Op(op) => (op.name(), mcu::Unsupported::Op),
-                    Missing::Unaligned(op) => (op.name(), mcu::Unsupported::Unaligned),
-                    Missing::Litbase => ("l32r", mcu::Unsupported::Litbase),
-                    Missing::LoopEnd(op) => (op.name(), mcu::Unsupported::LoopEnd),
-                };
-                mcu::Fault::UnsupportedInstruction {
-                    op,
-                    reason,
-                    pc: pc(Pc {
-                        core,
-                        pc: unimplemented.pc,
-                    }),
-                }
-            }
+            Fault::Unsupported(core, unimplemented) => unsupported(core, &unimplemented),
             Fault::UnmappedFetch(p) => mcu::Fault::UnmappedFetch(pc(p)),
             Fault::Halted(p) => mcu::Fault::Halted(pc(p)),
             Fault::Setting(peripheral, setting, p) => mcu::Fault::UnsupportedSetting {
@@ -1204,28 +1092,7 @@ impl Mcu for Bridge {
                 reset: reset.name(),
             },
             Fault::EfuseProgram(p) => mcu::Fault::EfuseProgram(pc(p)),
-            Fault::FlashCommand(refusal, p) => {
-                use mcu::FlashRefusal as To;
-                let (command, reason) = match refusal {
-                    FlashRefusal::Command(command) => (Some(command), To::Unsupported),
-                    FlashRefusal::StatusWrite(command) => (Some(command), To::StatusWrite),
-                    FlashRefusal::NoCommandPhase => (None, To::NoCommandPhase),
-                    FlashRefusal::StartBits => (None, To::StartBits),
-                    FlashRefusal::PastEnd(command) => (Some(command), To::PastEnd),
-                    FlashRefusal::AddressBits(command) => (Some(command), To::AddressBits),
-                    FlashRefusal::Spi0 => (None, To::Spi0),
-                    FlashRefusal::Pads => (None, To::Pads),
-                    FlashRefusal::Cs(command) => (Some(command), To::Cs),
-                    FlashRefusal::Busy(command) => (command, To::Busy),
-                    FlashRefusal::Length(command) => (Some(command), To::Length),
-                    FlashRefusal::Mode(command) => (Some(command), To::Mode),
-                };
-                mcu::Fault::FlashCommand {
-                    command,
-                    reason,
-                    pc: pc(p),
-                }
-            }
+            Fault::FlashCommand(refusal, p) => flash_refused(refusal, p),
             Fault::FaultRestart(cause, p) => mcu::Fault::FaultRestart {
                 reason: match cause {
                     ResetCause::Panic => mcu::ResetReason::Panic,
@@ -1288,6 +1155,7 @@ impl Mcu for Bridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::s3::TICK_HZ;
 
     /// A console byte reaches the chip at the first tick at or after its time, never before.
     #[test]

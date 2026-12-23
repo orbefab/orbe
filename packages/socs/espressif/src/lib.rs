@@ -5,4 +5,5 @@
 
 mod crypto;
 pub mod esp32;
+mod host;
 pub mod s3;

@@ -60,12 +60,13 @@
 //! [`APP_RESET_BOUND`] PRO CPU cycles pass with no reset. The bound is the model's, not a chip
 //! figure. A jump to itself while that release is pending ends at the bound, not as a halt.
 
-use orbe_xtensa::{Core, Cycle, Decodes, Raise, RamSpin, Sr, Stop};
+use orbe_xtensa::{Core, Cycle, Decodes, RamSpin, Sr, Stop};
 
 use super::app::{Move, Steer};
 use super::clock::{TICK_HZ, Tick};
 use super::soc::{CoreBus, Ending, Soc, Step};
 use super::{Crash, CrashKind, Refused, ResetCause};
+use crate::host::raised_as;
 
 /// Which of the S3's two CPUs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -154,13 +155,6 @@ struct ProReset {
     /// Whether the APP CPU was reset since, so it runs its program no more.
     app: bool,
 }
-
-/// `DEBUGCAUSE` bit 2 is a data breakpoint, and bits 8 to 11 its number. FreeRTOS guards the end
-/// of the running task's stack with number 1, `XCHAL_NUM_DBREAK - 1`, as IDF v5.5.5's
-/// `components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c` sets it, and its panic handler
-/// reads the same two fields to name the stack canary.
-const DEBUGCAUSE_DBREAK: u32 = 1 << 2;
-const STACK_BREAK: u32 = 1;
 
 /// How long a new count of running cores holds before the chip draws by it, 100 us in ticks.
 /// The datasheet's current tables give steady states, so a core's few microseconds in an
@@ -701,16 +695,7 @@ impl Cores {
         }
         let core = self.core(core);
         if let Some(raised) = core.raised() {
-            let kind = match raised.why {
-                Raise::Fault(cause) => CrashKind::Exception(cause),
-                Raise::Debug(cause)
-                    if cause & DEBUGCAUSE_DBREAK != 0 && (cause >> 8) & 0xf == STACK_BREAK =>
-                {
-                    CrashKind::StackCanary
-                }
-                Raise::Debug(_) => CrashKind::Debug,
-            };
-            return Some((kind, Some(raised.pc)));
+            return Some((raised_as(raised.why), Some(raised.pc)));
         }
         (soc.watchdogs.timg1_raised())
             .then(|| (CrashKind::InterruptWatchdog, Some(core.special(Sr::Epc4))))
