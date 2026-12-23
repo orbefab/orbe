@@ -430,6 +430,8 @@ pub(crate) enum Ending {
     EfuseProgram,
     /// It sent the flash a command the model refuses.
     FlashCommand(FlashRefusal),
+    /// It took this pad of the flash for another use.
+    FlashPin(u8),
     /// It reset the whole chip, or the PRO CPU of a chip not booted from flash, from
     /// `esp_restart` when the cause is `None`.
     Restart(Option<ResetCause>),
@@ -476,6 +478,9 @@ fn quiet(word: u32, write: bool, value: u32) -> bool {
     }
 }
 
+/// GPIO27 to GPIO31, the pads of the flash among the first 32.
+const FLASH_PADS: u32 = 0x1f << 27;
+
 /// What a write does that the model does not run.
 #[derive(Clone, Copy, Debug)]
 enum Effect {
@@ -483,6 +488,9 @@ enum Effect {
     Refuse(u32, Ending),
     /// The write ends the run unless it leaves these bits at this value.
     Pin(u32, u32, Ending),
+    /// A write to the outputs' enables ends the run when it leaves one of [`FLASH_PADS`] on, by
+    /// that pad, or any of these bits.
+    Enables(u32, Ending),
     /// Each write that changes these bits is listed as an unmodeled register, and then kept.
     Report(u32),
     /// A write to SYSTEM's gates is listed when it changes a bit the model keeps without
@@ -496,7 +504,7 @@ fn effect(addr: u32) -> Option<Effect> {
     let interrupt = |peripheral| Ending::Refused(Refused::Interrupt(peripheral));
     let dma = |setting| Ending::Refused(Refused::Register("GDMA", setting));
     let pin_hold = Ending::Refused(Refused::Register("RTC_CNTL", "pin_hold"));
-    let pads = Ending::FlashCommand(FlashRefusal::Pads);
+    let psram_cs = Ending::FlashCommand(FlashRefusal::Pads);
     Some(match (base, offset) {
         (RTC_CNTL, 0x74) => Effect::Report(!(tsens::CLK_CONF_RUN | sleep::CLK_CONF_RUN)),
         // `RTC_CNTL_PAD_FORCE_HOLD` (bit 21), `RTC_CNTL_DG_PAD_FORCE_HOLD` (bit 15) and
@@ -552,12 +560,21 @@ fn effect(addr: u32) -> Option<Effect> {
             Ending::Refused(Refused::Register("SPI1", "auto_suspend")),
         ),
         (SYSTEM, _) if gates::OFFSETS.contains(&offset) => Effect::Gates,
-        // The flash's pads, GPIO26 to GPIO32, keep IO_MUX function 0, SPI0's and SPI1's, their
-        // GPIO output enables clear, and their matrix outputs at the reset value.
-        (IO_MUX, 0x6c..=0x84) => Effect::Pin(gpio::MCU_SEL, 0, pads),
-        (GPIO, 0x20 | 0x24) => Effect::Refuse(0xfc00_0000, pads),
-        (GPIO, 0x2c | 0x30) => Effect::Refuse(1, pads),
-        (GPIO, 0x5bc..=0x5d4) => Effect::Pin(0xfff, 0x100, pads),
+        // GPIO26, a PSRAM's CS, and the flash's pads, GPIO27 to GPIO32, keep IO_MUX function 0,
+        // SPI0's and SPI1's, their GPIO output enables clear, and their matrix outputs at the reset
+        // value.
+        (IO_MUX, 0x6c) => Effect::Pin(gpio::MCU_SEL, 0, psram_cs),
+        (IO_MUX, 0x70..=0x84) => {
+            let pad = 27 + (offset - 0x70) / 4;
+            Effect::Pin(gpio::MCU_SEL, 0, Ending::FlashPin(pad as u8))
+        }
+        (GPIO, 0x20 | 0x24) => Effect::Enables(1 << 26, psram_cs),
+        (GPIO, 0x2c | 0x30) => Effect::Refuse(1, Ending::FlashPin(32)),
+        (GPIO, 0x5bc) => Effect::Pin(0xfff, 0x100, psram_cs),
+        (GPIO, 0x5c0..=0x5d4) => {
+            let pad = 27 + (offset - 0x5c0) / 4;
+            Effect::Pin(0xfff, 0x100, Ending::FlashPin(pad as u8))
+        }
         (GPIO, 0x74..=0x134) => Effect::Report(gpio::PIN_UNRUN),
         (I2C0 | I2C1, 0x04) => Effect::Report(i2c::CTR_UNRUN),
         (I2C0 | I2C1, 0x10 | 0x78 | 0x7c | 0x84) => Effect::Report(u32::MAX),
@@ -3304,6 +3321,15 @@ impl Soc {
         let value = (kept.unwrap_or(0) & !(mask << shift)) | ((value & mask) << shift);
         let change = match effect(word) {
             Some(Effect::Refuse(bits, ending)) if value & bits != 0 => {
+                self.ending = Some(ending);
+                return Err(Exit::Stop);
+            }
+            Some(Effect::Enables(..)) if value & FLASH_PADS != 0 => {
+                let pad = (value & FLASH_PADS).trailing_zeros() as u8;
+                self.ending = Some(Ending::FlashPin(pad));
+                return Err(Exit::Stop);
+            }
+            Some(Effect::Enables(bits, ending)) if value & bits != 0 => {
                 self.ending = Some(ending);
                 return Err(Exit::Stop);
             }

@@ -180,6 +180,8 @@ pub enum Fault {
     EfuseProgram(Pc),
     /// The store at this PC sent the flash a command the model refuses.
     FlashCommand(FlashRefusal, Pc),
+    /// The store at this PC took this pad of the flash, GPIO27 to GPIO32, for another use.
+    FlashPin(u8, Pc),
     /// The store at this PC picked a CPU clock the model does not run: the RC fast clock, or a
     /// reserved setting.
     Clock(Pc),
@@ -1108,6 +1110,7 @@ impl Esp32s3 {
                             }
                             Ending::EfuseProgram => Fault::EfuseProgram(pc),
                             Ending::FlashCommand(refusal) => Fault::FlashCommand(refusal, pc),
+                            Ending::FlashPin(pad) => Fault::FlashPin(pad, pc),
                             Ending::Restart(None) => {
                                 self.hold_in_reset(now, pc);
                                 continue;
@@ -2982,10 +2985,10 @@ mod tests {
         );
     }
 
-    /// A write that would take a flash pad, GPIO26 to GPIO32, from SPI0 and SPI1 ends the run:
-    /// another IO_MUX function, its GPIO output enable, or a matrix output. A write that keeps
-    /// function 0, as IDF's start-up writes those pads, and the same writes on the pads beside
-    /// them, finish.
+    /// A write that would take GPIO26, or a flash pad, GPIO27 to GPIO32, from SPI0 and SPI1 ends
+    /// the run: another IO_MUX function, its GPIO output enable, or a matrix output. A write that
+    /// keeps function 0, as IDF's start-up writes those pads, and the same writes on the pads
+    /// beside them, finish.
     #[test]
     fn a_write_that_takes_a_flash_pad_ends_the_run() {
         let takes = |pad: u32| {
@@ -3008,7 +3011,11 @@ mod tests {
                     program.chip().run_until(c(1000)),
                     Some(Halt::Fault(
                         c(2),
-                        Fault::FlashCommand(FlashRefusal::Pads, pro(program.entry() + 6))
+                        if pad == 26 {
+                            Fault::FlashCommand(FlashRefusal::Pads, pro(program.entry() + 6))
+                        } else {
+                            Fault::FlashPin(pad as u8, pro(program.entry() + 6))
+                        }
                     )),
                     "GPIO{pad} {address:#x}"
                 );

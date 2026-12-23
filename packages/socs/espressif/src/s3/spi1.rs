@@ -182,8 +182,8 @@ pub enum FlashRefusal {
     AddressBits(u8),
     /// A write of SPI0's `SPI_MEM_CMD_REG` that starts a command.
     Spi0,
-    /// A write that would take a flash pad, GPIO26 to GPIO32, from SPI0 and SPI1: another
-    /// IO_MUX function, its output enable, or a matrix output route.
+    /// A write that would take GPIO26, a PSRAM's CS, from SPI0 and SPI1: another IO_MUX function,
+    /// its output enable, or a matrix output route.
     Pads,
     /// A user command while `CS0_DIS` is set or `CS1_DIS` is clear.
     Cs(u8),

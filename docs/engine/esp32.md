@@ -12,6 +12,8 @@ The chip runs while its supply and `CHIP_PU` are both high. It starts at 3.0 V, 
 
 It reads its strapping pins once after each power-on or reset of the whole chip. GPIO0 low, or GPIO12 high, ends the run with [`chip.strap`](diagnostics.md#chipstrap).
 
+GPIO6 to GPIO11 are the flash's. A store that gives one another use, as `pinMode(6, OUTPUT)` does, ends the run with [`chip.flash_pin`](diagnostics.md#chipflash_pin).
+
 Its brown-out detector works while the program has it on, as ESP-IDF's start does. It looks at whether the supply stands under the level the program picked, one of 2.43, 2.48, 2.58, 2.62, 2.67, 2.70, 2.77 and 2.80 V (IDF v5.5.5, `components/esp_hw_support/power_supply/port/esp32/Kconfig.power`). A real chip's level is within 0.05 V of its number. The supply counts as back once it stands 10 mV over the level, which is an assumption, since no Espressif document gives a figure. While the supply is under the level the detector raises its interrupt. The Arduino core picks 2.43 V, and its handler prints `Brownout detector was triggered` and restarts the chip, over and over until the supply is back. A detector set to reset the chip by itself ends the run with `chip.unsupported_setting`. The two bits that have it cut the flash's and the radio's power do nothing.
 
 ## Restarts and crashes

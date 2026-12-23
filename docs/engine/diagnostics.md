@@ -662,10 +662,9 @@ Refs are the chip. `t_ps` is the time of the store that started the transfer or 
 
 The access writes nothing, apart from an `app_cpu_without_reset` store, whose word keeps the value it stored. An `app_cpu_without_reset` at the 1,000-cycle bound is not a store. The run keeps every row before it, as [esp32s3.md](esp32s3.md#what-it-models) says.
 
-An `esp32` names a peripheral and a setting in the words its message uses, such as `UART0` and `a light sleep`, and three settings by a name.
+An `esp32` names a peripheral and a setting in the words its message uses, such as `UART0` and `a light sleep`, and a setting by a name.
 
 - `unsimulated`: a load or a store reached a register the model does not keep. The message gives its address.
-- `flash_pin`, with `peripheral` a pin from `GPIO6` to `GPIO11`: a store gave a pin of the flash the sketch runs from another use, such as `pinMode(6, OUTPUT)`, where a board crashes.
 
 An `atmega328p` ends the run on these, each a firmware store unless it says otherwise. `pc` is the instruction's byte address. The store completes, and nothing the chip does after it shows. [avr.md](avr.md#not-yet-modelled) gives each one's datasheet reason.
 
@@ -721,7 +720,7 @@ Refs are the chip. `t_ps` is the time of the store. It ends the run.
 - `length`: a command with an invalid phase or byte count, such as a page program with zero bytes or more than 64 bytes in one SPI1 transaction.
 - `mode`: an SPI1 command started in octal, DDR, or an unsupported write-width mode.
 - `spi0`: a write of SPI0's `SPI_MEM_CMD_REG` that starts a command. `command` is `null`.
-- `pads`: a write that would take one of the flash's pads, GPIO26 to GPIO32, from SPI0 and SPI1. It gives the pad an IO_MUX function other than 0, sets its `GPIO_ENABLE` bit, or moves its `GPIO_FUNCn_OUT_SEL_CFG_REG` from its reset value, as [esp32s3.md](esp32s3.md#what-it-models) says. `command` is `null`.
+- `pads`: a write that would take GPIO26, which selects a PSRAM, from SPI0 and SPI1, as `chip.flash_pin` says of the flash's own pins. `command` is `null`.
 - `cs`: a user command while `SPI_MEM_MISC_REG` has `CS0_DIS` set or `CS1_DIS` clear. The register resets to `0x2`, so CS0 is on and CS1 is off. The fixed commands do not look at it.
 
 The flash reads, programs, erases, and reports its ID and status, as [esp32s3.md](esp32s3.md#what-it-models) says.
@@ -803,6 +802,16 @@ A chip came out of reset with a strapping pin at a level that does not start the
 Refs are the chip. `t_ps` is when the chip read its strapping pins, some milliseconds after its reset ended. It ends the run.
 
 `pin` is the strapping pin and `level` its level, `high` or `low`. An `esp32` reads its strapping pins at power-on and at each reset of the whole chip. GPIO12 high sets the supply it gives its flash to 1.8 V, on which a 3.3 V flash does not answer. GPIO0 low starts the download mode of its ROM, which waits for a program over serial (ESP32 Series Datasheet v5.3, Section 3).
+
+## chip.flash_pin
+
+Severity `error`. Group `build_problem`. `data` holds `core`, `pc`, `pin` and `symbol`.
+
+A chip's program took `pin`, which the flash it runs from needs, for another use, from the store at `pc`. It ends the run.
+
+Refs are the chip. `t_ps` is the time of the store. It ends the run.
+
+`pin` is `GPIO6` to `GPIO11` on an `esp32` and `GPIO27` to `GPIO32` on an `esp32s3`, which Espressif's datasheets give the flash. `pc` and `symbol` are as `chip.unsupported_instruction` writes them. The store gives the pin an IO_MUX function other than the flash's, turns on its GPIO output, or routes a signal of the GPIO matrix to it, as `pinMode(6, OUTPUT)` does on an `esp32`. It writes nothing.
 
 ## chip.power_on_restart
 
@@ -1244,6 +1253,7 @@ The scene reader's lint codes come last. [Groups](#groups) says what each group 
 | `chip.stack_overflow` | `build_problem` |
 | `chip.fault_restart` | `build_problem` |
 | `chip.strap` | `build_problem` |
+| `chip.flash_pin` | `build_problem` |
 | `chip.power_on_restart` | `build_problem` |
 | `chip.unmapped_load` | `orbe_limit` |
 | `chip.psram_past_end` | `orbe_limit` |

@@ -1118,6 +1118,10 @@ impl Mcu for Bridge {
             },
             Fault::EfuseProgram(p) => mcu::Fault::EfuseProgram(pc(p)),
             Fault::FlashCommand(refusal, p) => flash_refused(refusal, p),
+            Fault::FlashPin(pad, p) => mcu::Fault::FlashPin {
+                pin: pin(pad).expect("a flash pad is a pin"),
+                pc: pc(p),
+            },
             Fault::FaultRestart(cause, p) => mcu::Fault::FaultRestart {
                 reason: match cause {
                     ResetCause::Panic => mcu::ResetReason::Panic,

@@ -9,7 +9,7 @@ use orbe_model::Time;
 
 use crate::runs::common::repo;
 use orbe_engine::blob::{Blobs, Sha256};
-use orbe_engine::diagnostic::Diagnostic;
+use orbe_engine::diagnostic::{Diagnostic, Group};
 use orbe_engine::name::Ref;
 use orbe_engine::{Refused, SerialCursor, Session, Status};
 
@@ -279,12 +279,13 @@ fn a_flash_pin_put_to_another_use_ends_the_run_by_its_name() {
     session.advance_to(ms(300));
     assert_eq!(session.status(), Status::Faulted);
     let fault = session.fault().unwrap();
-    assert_eq!(fault.code(), "chip.unsupported_setting");
+    assert_eq!(fault.code(), "chip.flash_pin");
+    assert_eq!(fault.group(), Group::BuildProblem);
     let message = message(fault);
     assert!(
         message.starts_with(
             "#u1 took GPIO6, a pin of the flash the sketch runs from, for another use at 0x"
-        ),
+        ) && message.contains(" on the APP CPU, where a real chip crashes, at "),
         "{message}"
     );
 }

@@ -633,9 +633,10 @@ impl Mcu for Bridge {
                 setting(part, mcu::Setting::Address(address))
             }
             Why::Refused(Refused::Setting(part, what)) => setting(part, mcu::Setting::Asked(what)),
-            Why::Refused(Refused::FlashPin(pad)) => {
-                setting(super::pins::name(pad), mcu::Setting::Register("flash_pin"))
-            }
+            Why::Refused(Refused::FlashPin(pad)) => mcu::Fault::FlashPin {
+                pin: super::pins::name(pad),
+                pc: pc(from),
+            },
             Why::Refused(Refused::Strap(pad)) => mcu::Fault::Strap {
                 pin: super::pins::name(pad),
                 high: pad != 0,

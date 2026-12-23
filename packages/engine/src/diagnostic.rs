@@ -133,6 +133,7 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("chip.stack_overflow", Group::BuildProblem),
     ("chip.fault_restart", Group::BuildProblem),
     ("chip.strap", Group::BuildProblem),
+    ("chip.flash_pin", Group::BuildProblem),
     ("chip.power_on_restart", Group::BuildProblem),
     ("chip.unmapped_load", Group::OrbeLimit),
     ("chip.psram_past_end", Group::OrbeLimit),
@@ -227,6 +228,7 @@ impl Subject {
             | "chip.crashed"
             | "chip.fault_restart"
             | "chip.strap"
+            | "chip.flash_pin"
             | "chip.power_on_restart"
             | "rating.temperature"
             | "network.http"
@@ -2024,12 +2026,10 @@ pub enum Diagnostic {
     /// says.
     ///
     /// An `esp32` names a peripheral and a setting in the words its message uses, such as `UART0`
-    /// and `a light sleep`, and three settings by a name.
+    /// and `a light sleep`, and a setting by a name.
     ///
     /// - `unsimulated`: a load or a store reached a register the model does not keep. The message
     ///   gives its address.
-    /// - `flash_pin`, with `peripheral` a pin from `GPIO6` to `GPIO11`: a store gave a pin of the
-    ///   flash the sketch runs from another use, such as `pinMode(6, OUTPUT)`, where a board crashes.
     ///
     /// An `atmega328p` ends the run on these, each a firmware store unless it says otherwise. `pc`
     /// is the instruction's byte address. The store completes, and nothing the chip does after it
@@ -2128,10 +2128,8 @@ pub enum Diagnostic {
     ///   bytes or more than 64 bytes in one SPI1 transaction.
     /// - `mode`: an SPI1 command started in octal, DDR, or an unsupported write-width mode.
     /// - `spi0`: a write of SPI0's `SPI_MEM_CMD_REG` that starts a command. `command` is `null`.
-    /// - `pads`: a write that would take one of the flash's pads, GPIO26 to GPIO32, from SPI0 and
-    ///   SPI1. It gives the pad an IO_MUX function other than 0, sets its `GPIO_ENABLE` bit, or
-    ///   moves its `GPIO_FUNCn_OUT_SEL_CFG_REG` from its reset value, as
-    ///   [esp32s3.md](esp32s3.md#what-it-models) says. `command` is `null`.
+    /// - `pads`: a write that would take GPIO26, which selects a PSRAM, from SPI0 and SPI1, as
+    ///   `chip.flash_pin` says of the flash's own pins. `command` is `null`.
     /// - `cs`: a user command while `SPI_MEM_MISC_REG` has `CS0_DIS` set or `CS1_DIS` clear. The
     ///   register resets to `0x2`, so CS0 is on and CS1 is off. The fixed commands do not look at
     ///   it.
@@ -2300,6 +2298,25 @@ pub enum Diagnostic {
         at: Time,
         pin: &'static str,
         high: bool,
+    },
+    /// A chip's program took `pin`, which the flash it runs from needs, for another use, from the
+    /// store at `pc`. It ends the run.
+    ///
+    /// Refs are the chip. `t_ps` is the time of the store. It ends the run.
+    ///
+    /// `pin` is `GPIO6` to `GPIO11` on an `esp32` and `GPIO27` to `GPIO32` on an `esp32s3`, which
+    /// Espressif's datasheets give the flash. `pc` and `symbol` are as
+    /// `chip.unsupported_instruction` writes them. The store gives the pin an IO_MUX function other
+    /// than the flash's, turns on its GPIO output, or routes a signal of the GPIO matrix to it, as
+    /// `pinMode(6, OUTPUT)` does on an `esp32`. It writes nothing.
+    ChipFlashPin {
+        part: Ref,
+        at: Time,
+        pin: &'static str,
+        pc: u32,
+        /// The APP CPU ran the code at `pc`, rather than the PRO CPU.
+        app: bool,
+        symbol: Option<String>,
     },
     /// A chip's supply returned after power loss, and power-on restart is not simulated yet. It
     /// ends the run.
@@ -3523,6 +3540,7 @@ impl Diagnostic {
             Diagnostic::ChipStackOverflow { .. } => "chip.stack_overflow",
             Diagnostic::ChipFaultRestart { .. } => "chip.fault_restart",
             Diagnostic::ChipStrap { .. } => "chip.strap",
+            Diagnostic::ChipFlashPin { .. } => "chip.flash_pin",
             Diagnostic::ChipPowerOnRestart { .. } => "chip.power_on_restart",
             Diagnostic::ChipUnmappedLoad { .. } => "chip.unmapped_load",
             Diagnostic::ChipPsramPastEnd { .. } => "chip.psram_past_end",
@@ -3638,6 +3656,7 @@ impl Diagnostic {
             | Diagnostic::ChipUnsupportedClock { .. }
             | Diagnostic::ChipFaultRestart { .. }
             | Diagnostic::ChipStrap { .. }
+            | Diagnostic::ChipFlashPin { .. }
             | Diagnostic::ChipPowerOnRestart { .. }
             | Diagnostic::ChipUnmappedLoad { .. }
             | Diagnostic::ChipPsramPastEnd { .. }
@@ -3674,6 +3693,7 @@ impl Diagnostic {
             | Diagnostic::ChipStackOverflow { at, .. }
             | Diagnostic::ChipFaultRestart { at, .. }
             | Diagnostic::ChipStrap { at, .. }
+            | Diagnostic::ChipFlashPin { at, .. }
             | Diagnostic::ChipPowerOnRestart { at, .. }
             | Diagnostic::ChipUnmappedLoad { at, .. }
             | Diagnostic::ChipPsramPastEnd { at, .. }
@@ -3775,6 +3795,7 @@ impl Diagnostic {
             | Diagnostic::ChipStackOverflow { part, .. }
             | Diagnostic::ChipFaultRestart { part, .. }
             | Diagnostic::ChipStrap { part, .. }
+            | Diagnostic::ChipFlashPin { part, .. }
             | Diagnostic::ChipPowerOnRestart { part, .. }
             | Diagnostic::ChipUnmappedLoad { part, .. }
             | Diagnostic::ChipPsramPastEnd { part, .. }
@@ -4833,9 +4854,6 @@ impl Diagnostic {
                         format!("started a {peripheral} transfer with setting {setting}")
                     }
                     (_, Setting::Interrupt) => format!("enabled a {peripheral} interrupt"),
-                    (_, Setting::Register("flash_pin")) => format!(
-                        "took {peripheral}, a pin of the flash the sketch runs from, for another use"
-                    ),
                     (_, Setting::Register(setting)) => format!("set {peripheral} {setting}"),
                     (_, Setting::Unsimulated(what)) => format!("used {peripheral}, {what},"),
                     (_, Setting::Address(address)) => {
@@ -4954,8 +4972,8 @@ impl Diagnostic {
                         "which the model does not run",
                     ),
                     FlashRefusal::Pads => (
-                        "took a flash pad from SPI0 and SPI1".to_string(),
-                        "which could send the flash any command",
+                        "took GPIO26, which selects a PSRAM, from SPI0 and SPI1".to_string(),
+                        "which the model does not run",
                     ),
                     FlashRefusal::Cs => (
                         format!("sent the flash {command} with CS0 disabled or CS1 enabled"),
@@ -5107,6 +5125,22 @@ impl Diagnostic {
                 };
                 format!(
                     "{part} came out of reset with its strapping pin {pin} {level}, so {then}, at {}",
+                    time(at.as_ps())
+                )
+            }
+            Diagnostic::ChipFlashPin {
+                part,
+                at,
+                pin,
+                pc,
+                app,
+                symbol,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} took {pin}, a pin of the flash the sketch runs from, for another use at {pc:#010x}{}{}, where a real chip crashes, at {}",
+                    symbol_text(symbol),
+                    core_text(*app),
                     time(at.as_ps())
                 )
             }
@@ -5268,6 +5302,7 @@ impl Diagnostic {
                 | Diagnostic::ChipUnsupportedSetting { app: true, .. }
                 | Diagnostic::ChipEfuseProgram { app: true, .. }
                 | Diagnostic::ChipFlashCommand { app: true, .. }
+                | Diagnostic::ChipFlashPin { app: true, .. }
                 | Diagnostic::ChipUnsupportedClock { app: true, .. }
                 | Diagnostic::ChipRestart { app: true, .. }
                 | Diagnostic::ChipCrashed { app: true, .. }
@@ -5505,6 +5540,9 @@ impl Diagnostic {
                 "reason": reason.name(),
                 "symbol": symbol,
             }),
+            Diagnostic::ChipFlashPin {
+                pin, pc, symbol, ..
+            } => serde_json::json!({ "pc": pc, "pin": pin, "symbol": symbol }),
             Diagnostic::ChipStrap { pin, high, .. } => {
                 serde_json::json!({ "level": if *high { "high" } else { "low" }, "pin": pin })
             }

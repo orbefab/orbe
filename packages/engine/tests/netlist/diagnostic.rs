@@ -440,6 +440,14 @@ fn other_samples() -> Vec<Diagnostic> {
             pin: "GPIO12",
             high: true,
         },
+        Diagnostic::ChipFlashPin {
+            part: u1(),
+            at,
+            pin: "GPIO6",
+            pc,
+            app: true,
+            symbol: None,
+        },
         Diagnostic::ChipPowerOnRestart { part: u1(), at },
         Diagnostic::ChipUnmappedLoad {
             part: u1(),

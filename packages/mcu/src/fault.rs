@@ -41,6 +41,8 @@ pub enum Fault {
         reason: FlashRefusal,
         pc: Pc,
     },
+    /// The store at `pc` took `pin`, which the flash the program runs from needs, for another use.
+    FlashPin { pin: &'static str, pc: Pc },
     /// The store at this PC picked a CPU clock the model does not run.
     UnsupportedClock(Pc),
     /// The store at `pc` reset the chip after the firmware recorded `reason`.
@@ -190,7 +192,7 @@ pub enum FlashRefusal {
     AddressBits,
     /// A command started on SPI0, the controller the cache reads the flash through.
     Spi0,
-    /// A write that would take one of the flash's pads from SPI0 and SPI1.
+    /// A write that would take the pad that selects a PSRAM from SPI0 and SPI1.
     Pads,
     /// A user command while `CS0_DIS` is set or `CS1_DIS` is clear.
     Cs,

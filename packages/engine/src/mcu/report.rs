@@ -143,6 +143,14 @@ pub(crate) fn fault(
             app: app(pc),
             symbol: symbol(pc.pc),
         },
+        Fault::FlashPin { pin, pc } => Diagnostic::ChipFlashPin {
+            part,
+            at,
+            pin,
+            pc: pc.pc,
+            app: app(pc),
+            symbol: symbol(pc.pc),
+        },
         Fault::Strap { pin, high } => Diagnostic::ChipStrap {
             part,
             at,
