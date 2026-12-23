@@ -8,7 +8,7 @@ function subscribe(onChange: () => void): () => void {
   return () => observer.disconnect();
 }
 
-/** The dark/light switch, the same control as the main site: a moon or sun, the word Dark or
+/** The dark/light switch, a moon or sun, the word Dark or
  * Light, and a short dot sweep. The label reads the class on `<html>`, including a change
  * another tab made. The server render is dark, because it cannot see the stored choice. */
 export function ThemeToggle({ className = "" }: { className?: string }) {

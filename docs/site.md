@@ -1,6 +1,8 @@
 # The site
 
-`apps/site` is Get orbe at [orbefab.com/orbe](https://orbefab.com/orbe): how to install orbe and run it, the parts catalog, the Blocks, and the `@orbefab` registry itself. Every page is static and is built from the catalog of the newest published release. A part or Block reaches the site when a published release contains it, and an older release's record stays. The header, footer and theme match orbefab.com.
+Two apps make orbefab.com. [`apps/home`](#the-home-page) is its home page, and `apps/site` is everything under `/orbe/`.
+
+`apps/site` is Get orbe at [orbefab.com/orbe](https://orbefab.com/orbe): how to install orbe and run it, the parts catalog, the Blocks, and the `@orbefab` registry itself. Every page is static and is built from the catalog of the newest published release. A part or Block reaches the site when a published release contains it, and an older release's record stays.
 
 | Path | What it shows |
 | --- | --- |
@@ -25,9 +27,9 @@ scripts/site.sh
 
 `scripts/site.sh` fetches the AVR runtime's source into the blob cache, builds `orbe`, writes this commit's parts and Blocks on the stored catalog with `scripts/registry.sh` into `.scratch/site/registry`, published at this commit's orbe version so the pages and that orbe read one catalog, or copies the folder `ORBE_SITE_CATALOG` names there, builds orbe-wasm with `scripts/wasm.sh .scratch/site/wasm`, then runs `vite build` in `apps/site`. It needs what [wasm.md](wasm.md#build) needs, Node 24 and pnpm, and installs nothing. [registry.md](registry.md#versions) says how a record, once served, stays fetchable.
 
-The site is a [TanStack Start](https://tanstack.com/start/latest) app, set up as the website is: file routes in `src/routes`, `@cloudflare/vite-plugin`, Tailwind 4 and `@vitejs/plugin-react`.
+The site is a [TanStack Start](https://tanstack.com/start/latest) app: file routes in `src/routes`, `@cloudflare/vite-plugin`, Tailwind 4 and `@vitejs/plugin-react`.
 
-- **Inputs.** `build/inputs.ts` is a Vite plugin. It runs `scripts/brand.sh check` and stops on a brand copy that differs from its list. It reads the registry, orbe-wasm and the runtime source from `.scratch/site`. It then writes `.scratch/site/public`, the folder Vite serves at `/orbe/` and copies into the build: the brand's public files, the registry at `r/`, the package at `orbe-wasm/`, Syne's licence beside the font, the runtime source at `sources/`, each part's `view.json`, `_headers` from `apps/site/_headers`, and, when install lines are on, `install.sh`. The catalog reaches the server side as the module `virtual:orbe-site`, and only `src/site.server.ts` imports it.
+- **Inputs.** `build/inputs.ts` is a Vite plugin. It reads the registry, orbe-wasm and the runtime source from `.scratch/site`. It then writes `.scratch/site/public`, the folder Vite serves at `/orbe/` and copies into the build: the brand's public files, the registry at `r/`, the package at `orbe-wasm/`, the runtime source at `sources/`, each part's `view.json`, `_headers` from `apps/site/_headers`, and, when install lines are on, `install.sh`. The catalog reaches the server side as the module `virtual:orbe-site`, and only `src/site.server.ts` imports it.
 - **Pages.** Vite's `base` is `/orbe/`, and Start makes that the router's basepath, so a route file such as `src/routes/parts/$id.tsx` answers `/orbe/parts/<id>/`. Each route's loader is a server function in `src/data.ts` that returns what the page shows. Start prerenders every page at build time: it starts from `/orbe/`, the 404 page, each embed route of a Block in the registry (nothing links to an embed) and each part whose index row sets `listed` to false (the parts list does not link it), and follows each link it finds (`prerender.crawlLinks`). A part or Block that is only in the repo has no page yet. It renders in a Worker built from Start's server entry, and only the build runs that Worker. A loader's result is in the page's HTML, and the browser hydrates the page from it. Pages link to each other with plain anchors, so each navigation loads the next page's HTML and the browser never calls a server function. A click on a same-page hash, including a second click on the hash the page already has, stays on that page: the router keeps the prerendered loader data (`defaultStaleTime` is infinite), so that click does not call a server function either. `scripts/check-site.sh` fails when a page and the registry disagree on how many parts and Blocks there are.
 - **A part's 3D.** The build runs orbe-wasm's `partScene` in Node on each part's files and those of every part it is built from, and writes the scene message to `/orbe/parts/<id>/view.json`, with each model pointed at its file in the registry. The part page draws it with `packages/viewer`, as `orbe show` draws a scene, with no Worker and no WebAssembly.
 - **A part's settings and ratings.** The build runs orbe-wasm's `partText` in Node on each part's record, so the Settings table says what each param takes, and the Ratings table what follows each value, in the words `orbe part` prints. The site has no copy of that text of its own.
@@ -38,7 +40,7 @@ The site is a [TanStack Start](https://tanstack.com/start/latest) app, set up as
 - **The start page's Block.** `src/components/home-player.tsx` draws it. The page's HTML holds the Block's picture. The circuit is about 3.5 MB compressed, so one function, `loadsByItself`, decides who loads it without a click, once the page has loaded and the browser is idle: the stage is in view, the visitor has a mouse, a graphics card draws WebGL 2, and nobody asked for less motion or less data. For everyone else, phones too, the picture stays and a button starts the Block. The picture covers the viewer, which is `inert` under it, until the Block is drawn and its first frame is in. When 30 seconds pass with no file, no piece of the simulator and no message, or a file fails, the picture stays with a line that says so and a button to try again. The Block pauses while the stage is off screen, and the same pause holds it on every page while its tab is hidden.
 - **What orbe checks.** `src/llms.ts` holds the paragraph, which Get orbe, `llms.txt` and `llms-full.txt` read, and `README.md` says the same. The footer and both text files link [limits.md](limits.md), what orbe does not simulate yet.
 - **The build page's picture.** `src/build-page.png` is `nano-button-led` as `orbe draw --width 540 --out build-page.png --show btn1,r2,w1-w4 --fade nano --number w1-w4` draws it, and `WIRES` in `src/pages/home.tsx` holds the same four wires as `orbe facts` prints them. A change to that Block's wiring changes both.
-- **The brand.** [`packages/brand`](../packages/brand/README.md) is the website's brand, copied unchanged. Its `website/public/` files are served at `/orbe/`, and its `styles.css` holds the Tailwind 4 tokens.
+- **The brand.** The wordmark and the files in [`packages/brand/public`](../packages/brand/README.md), served at `/orbe/`, come from the brand. These pages do not have its look yet. Their colours and type are in `src/old-look.css`, and their header and footer in `src/pages/layout.tsx`.
 
 ### Install lines
 
@@ -63,9 +65,9 @@ pnpm exec wrangler dev --local            # the same build, under wrangler
 
 ## Check it
 
-`scripts/check-site.sh` runs the type check, `pnpm --filter @orbe/site test` (the circuit readers, the value formatter and the Worker's registry count) and the brand check. It builds the site with `ORBE_SITE_INSTALL=1` and fails unless every part and Block in the registry has a page, each Block also has an embed page, and `scripts/site-install.sh` passes: every part and Block page shows its `orbe add` line, the Get orbe page shows the install command and links the repo, and `/orbe/install.sh` is `scripts/install.sh`. Playwright then drives that build on `vite preview` (`apps/site/e2e/install.spec.ts`): every part page and every Block page fits a phone width with the install line on screen, Get orbe shows the eight commands and the scene, and Copy says when the write worked and when it did not. `scripts/site-assemble.sh` must take that build, as the deploy job takes the build it uploads. It builds the site again without the flag. That build fails the check if `scripts/site-assemble.sh` refuses it, if it serves `install.sh`, or if a file of the site's own shows `orbe add`, `cargo install` or the install script URL, or if the footer does not link the repo, or if it does not serve the runtime source that sketches.sh pins and every Block's NOTICE names. Then `@playwright/test` (`apps/site/e2e`, including `site.spec.ts`) drives that build in headless Chromium: the `@vite-smoke` subset (home, one part page, one Block page) on `vite preview`, and the full suite on `wrangler dev --local`:
+`scripts/check-site.sh` runs the type check, `pnpm --filter @orbe/site test` (the circuit readers, the value formatter and the Worker's registry count). It builds the site with `ORBE_SITE_INSTALL=1` and fails unless every part and Block in the registry has a page, each Block also has an embed page, and `scripts/site-install.sh` passes: every part and Block page shows its `orbe add` line, the Get orbe page shows the install command and links the repo, and `/orbe/install.sh` is `scripts/install.sh`. Playwright then drives that build on `vite preview` (`apps/site/e2e/install.spec.ts`): every part page and every Block page fits a phone width with the install line on screen, Get orbe shows the eight commands and the scene, and Copy says when the write worked and when it did not. `scripts/site-assemble.sh` must take that build, as the deploy job takes the build it uploads. It builds the site again without the flag. That build fails the check if `scripts/site-assemble.sh` refuses it, if it serves `install.sh`, or if a file of the site's own shows `orbe add`, `cargo install` or the install script URL, or if the footer does not link the repo, or if it does not serve the runtime source that sketches.sh pins and every Block's NOTICE names. Then `@playwright/test` (`apps/site/e2e`, including `site.spec.ts`) drives that build in headless Chromium: the `@vite-smoke` subset (home, one part page, one Block page) on `vite preview`, and the full suite on `wrangler dev --local`:
 
-- Get orbe says what orbe is, shows the three points and five steps, and what it checks. Its Block starts as a picture that covers the viewer while it loads. It plays by itself with a graphics card and a mouse once its stage is in view, waits for a click without one of them or when the visitor asks for less motion, and stays a picture with no WebGL 2, no script, or files that do not load or never come. It pauses off screen and in a hidden tab. Its Privacy section lists every value orbe's count sends and both switches that turn it off. With install lines off, each step says the CLI is coming. The page asks no server for data, loads every file from under `/orbe/`, and draws the wordmark in Syne from `/orbe/fonts/`. The header and footer are the ones shared with orbefab.com;
+- Get orbe says what orbe is, shows the three points and five steps, and what it checks. Its Block starts as a picture that covers the viewer while it loads. It plays by itself with a graphics card and a mouse once its stage is in view, waits for a click without one of them or when the visitor asks for less motion, and stays a picture with no WebGL 2, no script, or files that do not load or never come. It pauses off screen and in a hidden tab. Its Privacy section lists every value orbe's count sends and both switches that turn it off. With install lines off, each step says the CLI is coming. The page asks no server for data, loads every file from under `/orbe/`, and draws the wordmark in Syne from `/orbe/fonts/`;
 - the parts search lists every part whose index row does not set `listed` to false, and for ten queries shows the parts `orbe search --json` gives, in its order;
 - led-5mm's page draws its model, lists its three files (`part.jsonc`, the anchors and the GLB) inside License and files under the shared license expression, serves a download whose SHA-256 is the record's, lists the Blocks that place it, and lists DigiKey with its checked date;
 - nano-board's page draws the board with its children and lists the Blocks that place it. The Uno is titled as a compatible board, shows `MIT OR Apache-2.0` on the license box, lists `part.jsonc` and the GLB, and links the clone schematic it is drawn from;
@@ -96,7 +98,7 @@ It prints each page's requests and bytes, uncompressed and gzipped, and the time
 
 ## Deploy
 
-A push to `main` runs [`.github/workflows/site.yml`](../.github/workflows/site.yml) on GitHub's `ubuntu-24.04` runner, unless it changes only files the build never reads, which the workflow's `paths-ignore` lists: the docs and contributor skills, `parts/`, `blocks/`, `skills/`, `apps/orbe/`, `apps/viewer/`, `packages/cad/` and the other workflows. The workflow also runs when someone starts it by hand. The hand run has one input, `deploy`, which defaults to false. The `site` environment, limited to the `main` branch, holds the two secrets. That is what keeps them from other branches and from pull requests.
+A push to `main` runs [`.github/workflows/site.yml`](../.github/workflows/site.yml) on GitHub's `ubuntu-24.04` runner, unless it changes only files the build never reads, which the workflow's `paths-ignore` lists: the docs and contributor skills, `parts/`, `blocks/`, `skills/`, `apps/orbe/`, `apps/viewer/`, `apps/home/`, `packages/cad/` and the other workflows. The workflow also runs when someone starts it by hand. The hand run has one input, `deploy`, which defaults to false. The `site` environment, limited to the `main` branch, holds the two secrets. That is what keeps them from other branches and from pull requests.
 
 The push starts the workflow only when the repository variable `SITE_DEPLOY` is `1`. Until then the push skips every job and spends nothing. A hand run always builds and checks, and deploys only on `main`, when `SITE_DEPLOY` is `1` and `deploy` is true. Deploy runs on `main` share one concurrency group, and a build that does not deploy does not. A newer pending deploy replaces an older pending one, so the latest commit wins. A deploy that has started is left to finish.
 
@@ -140,3 +142,34 @@ pnpm exec wrangler deploy --config wrangler.jsonc --assets dist/client
 ```
 
 Set `ORBE_SITE_INSTALL=1` beside `ORBE_SITE_CATALOG` when install lines should show, and `scripts/site-install.sh` checks that build. `scripts/site-deployed.sh` runs the live checks.
+
+## The home page
+
+`apps/home` is the page at [orbefab.com](https://orbefab.com/): a theremin to play, the agents orbe works with, a chat beside orbe's window, four projects, the message for an agent, and the boards and parts. It is a TanStack Start app like `apps/site`, and the Worker renders it on each request.
+
+| Address | Answer |
+| --- | --- |
+| `/` | The page. A request whose `Accept` prefers `text/markdown` gets it in Markdown. |
+| `/llms.txt` | What orbe is, how an agent gets it, and where to read on. |
+| `/.well-known/agent-skills/index.json` | The orbe skill, for agents that look there. |
+| `/docs` and below | A redirect to `/orbe/`. |
+| `/brand` | A redirect to [`packages/brand`](../packages/brand/README.md) on GitHub. |
+| Anything else | 404, with links to Blocks, Parts and Docs. |
+
+```sh
+cd apps/home
+pnpm dev                        # http://localhost:5173/
+pnpm build && pnpm preview      # the build, as it deploys
+cd ../.. && scripts/check-home.sh   # the build, the type check and the browser tests
+```
+
+It needs no Rust. `build/public.ts` gathers what the page serves beside itself into `.scratch/home/public`: the brand's files, `apps/home/public`, and `skills/orbe/SKILL.md` with its index.
+
+- **What it says** is in `src/lib/orbe.ts`, which `llms.txt`, the search data and the Markdown read too. The message a visitor copies is in `packages/brand/src/message.ts`, and `src/lib/conversation.ts` holds the chat.
+- **What moves** is in `src/hooks`, and the layout in `src/components`. The header, the footer, the button for light and dark and the message card are in `packages/brand`.
+- **The theremin.** `src/lib/theremin.ts` holds eight distances orbe recorded, each with its note, and where things are in the pictures. Only the ring of lights changes with the hand. So the theremin is one picture, and `theremin-*-ring-*.webp` holds the ring six times, one above the other, from 36 cm at the top to 6 cm. Phones get the `tall` pictures and wider screens the `wide` ones, and only the theme in use loads.
+- **Pictures.** orbe drew the ones in `public/home`. `share.jpg` is what a link to the page shows.
+
+`scripts/check-home.sh` drives the build in headless Chromium on `vite preview`: the copied message, the Markdown answer, the redirects, the 404, the theme, the page with no JavaScript, and that every file comes from the page's own address. CI's `home page` job runs it when a change reaches `apps/home`, `packages/brand` or what the check reads.
+
+`apps/home/wrangler.jsonc` names the Worker `orbefab-docs`, which holds `orbefab.com` as a Custom Domain in Cloudflare. Nothing in this repo deploys it.

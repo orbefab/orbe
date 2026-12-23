@@ -584,7 +584,7 @@ test.describe("landing", () => {
   });
 
   test("the wordmark's font loads from /orbe/fonts/", () => {
-    expect(urls.some((url) => url.endsWith("/orbe/fonts/Syne-VariableFont_wght.ttf"))).toBe(true);
+    expect(urls.some((url) => url.endsWith("/orbe/fonts/Syne-VariableFont_wght.woff2"))).toBe(true);
   });
 });
 

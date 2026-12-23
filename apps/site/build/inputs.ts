@@ -1,7 +1,7 @@
 // The Vite plugin that feeds the site what scripts/site.sh built from this commit: the registry
 // in .scratch/site/registry, orbe-wasm in .scratch/site/wasm and the AVR runtime's source in
-// .scratch/site/sources. It checks the brand copy, then writes the public folder Vite serves and
-// copies under /orbe/, and gives the server side the catalog as `virtual:orbe-site`.
+// .scratch/site/sources. It writes the public folder Vite serves and copies under /orbe/, and gives
+// the server side the catalog as `virtual:orbe-site`.
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -119,7 +119,6 @@ export function sitemapXml(catalog: SitemapCatalog, lastmod?: Readonly<Record<st
 }
 
 async function assemble(install: boolean): Promise<SiteData> {
-  execFileSync(join(REPO, "scripts/brand.sh"), ["check"], { stdio: "inherit" });
   const registry = join(INPUT, "registry");
   const wasm = join(INPUT, "wasm");
   const sources = join(INPUT, "sources");
@@ -153,8 +152,7 @@ async function assemble(install: boolean): Promise<SiteData> {
   const wires = JSON.parse(orbeWasm.wireCard()) as SiteData["wires"];
 
   rmSync(PUBLIC, { recursive: true, force: true });
-  cpSync(join(REPO, "packages/brand/website/public"), PUBLIC, { recursive: true });
-  cpSync(join(REPO, "packages/brand/OFL.txt"), join(PUBLIC, "fonts/OFL.txt"));
+  cpSync(join(REPO, "packages/brand/public"), PUBLIC, { recursive: true });
   cpSync(registry, join(PUBLIC, "r"), { recursive: true });
   for (const file of engine.files) cpSync(join(wasm, file), join(PUBLIC, "orbe-wasm", file));
   cpSync(sources, join(PUBLIC, "sources"), { recursive: true });

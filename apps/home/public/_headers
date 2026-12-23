@@ -1,0 +1,12 @@
+# Cloudflare reads this file at the top of the assets folder.
+# Pictures are not content-hashed: cache a day, serve stale while revalidating for a week.
+/home/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+# Vite build output is content-hashed.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/fonts/*
+  Cache-Control: public, max-age=2592000
+# The orbe skill, for agents that run in a browser too.
+/.well-known/agent-skills/*
+  Access-Control-Allow-Origin: *

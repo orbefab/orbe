@@ -18,7 +18,7 @@
 #
 #   1. docs/, .agents/ and .claude/.
 #   2. .github/, but for .github/workflows/release.yml, which builds the release archives.
-#   3. apps/site/. The site deploys from main, not with a release.
+#   3. apps/site/ and apps/home/. No release holds the two sites.
 #   4. Outside any src/ folder, Markdown, but for apps/orbe/skills/, which orbe compiles in, and
 #      skills/, parts/ and blocks/, which ship.
 #   5. Outside any src/ folder, tests: an e2e/ folder, scripts/*.test.sh, and anything in a
@@ -74,7 +74,7 @@ fi
 ships_nothing() {
   case $1 in
     .github/workflows/release.yml | apps/orbe/skills/* | skills/* | parts/* | blocks/*) return 1 ;;
-    docs/* | .agents/* | .claude/* | .github/* | apps/site/*) return 0 ;;
+    docs/* | .agents/* | .claude/* | .github/* | apps/site/* | apps/home/*) return 0 ;;
     scripts/check-speed.sh | scripts/run-hashes.sh | scripts/block-speed-floors) return 0 ;;
     scripts/block-timing.sh) return 0 ;;
     scripts/diff-esp32s3.sh | scripts/diff_esp32s3.py | scripts/check-release.sh) return 0 ;;

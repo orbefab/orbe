@@ -32,7 +32,7 @@ function NavLink({ href, label, current, accent }: { href: string; label: string
   );
 }
 
-/** The header both sites share. The wordmark goes to the Orbefab home. Get orbe is the one
+/** The wordmark goes to the Orbefab home. Get orbe is the one
  * orange link. The open section keeps an orange underline. On a phone the links drop to a
  * second row. */
 export function Header() {
@@ -72,7 +72,6 @@ function FooterLink({ href, children }: { href: string; children: string }) {
 
 const footerLabel = "font-mono text-[0.6875rem] text-muted-foreground uppercase tracking-[0.16em]";
 
-/** The footer both sites share. */
 export function Footer({ className = "mt-24" }: { className?: string }) {
   return (
     <footer className={`${className} border-border border-t`}>
