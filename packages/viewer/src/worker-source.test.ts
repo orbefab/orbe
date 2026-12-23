@@ -203,4 +203,23 @@ describe("workerSource", () => {
     await settle();
     expect(worker.posted).toEqual([]);
   });
+
+  test("tells the page each piece that arrives, and gives a loading message to no listener", async () => {
+    const worker = new FakeWorker();
+    const arrived = vi.fn();
+    const source = workerSource(
+      () => worker as unknown as Worker,
+      async () => block,
+      arrived
+    );
+    const got: ToViewer[] = [];
+    source.subscribe((message) => got.push(message));
+    worker.receive({ type: "loading" });
+    worker.receive({ type: "loading" });
+    expect(arrived).toHaveBeenCalledTimes(2);
+    expect(got).toEqual([]);
+    worker.receive(scene);
+    expect(arrived).toHaveBeenCalledTimes(3);
+    expect(got.map((message) => message.type)).toEqual(["scene"]);
+  });
 });

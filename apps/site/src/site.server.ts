@@ -91,7 +91,9 @@ export const home = () => {
   const scene = sceneFile === undefined ? undefined : data.texts[sceneFile.sha256];
   if (scene === undefined) throw new Error(`${STARTER} has no scene.jsonc`);
   return {
-    blocks: blockCards(),
+    blocks: blockCards().length,
+    picture: blockPictures.has(STARTER) ? at.blockPicture(STARTER) : null,
+    hold: circuitOf(STARTER).hold,
     parts: data.parts.filter((item) => item.listed !== false).length,
     scene,
   };

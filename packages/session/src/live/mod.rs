@@ -678,7 +678,7 @@ fn faulted(fault: Option<&EngineDiagnostic>, refs: &RefMap) -> Error {
     let code = fault.map_or("unknown", |d| d.code());
     let radio = fault.is_some_and(|d| radio_without_network(refs, d));
     let hint = if radio {
-        "the sketch started the radio and the scene has no `network`; add `network` to scene.jsonc with \"format\": 2, as `orbe skills get wifi` shows"
+        "the sketch started the radio and the scene has no `network`. for Wi-Fi, add `network` to scene.jsonc, as `orbe skills get wifi` shows. Bluetooth is not simulated"
     } else {
         "run `snapshot` to see the diagnostics, fix the scene or firmware, then `open` again"
     };
@@ -707,7 +707,8 @@ fn board(refs: &RefMap, top: &str) -> bool {
     })
 }
 
-/// Whether `d` is a sketch starting the Wi-Fi radio in a scene with no `network`.
+/// Whether `d` is a sketch starting the radio in a scene with no `network`. Wi-Fi and Bluetooth
+/// start with the same registers, so what it says holds for both.
 fn radio_without_network(refs: &RefMap, d: &EngineDiagnostic) -> bool {
     refs.network.is_none()
         && d.code() == "chip.unsupported_setting"
@@ -1109,7 +1110,7 @@ impl Open {
             diagnostic.json["message"] = message
                 .replace(
                     "which the model does not simulate",
-                    "which runs only when the scene has `network`",
+                    "whose Wi-Fi runs only when the scene has `network` and whose Bluetooth is not simulated",
                 )
                 .into();
         }

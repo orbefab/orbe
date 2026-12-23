@@ -115,11 +115,11 @@ pub(crate) fn draw(scene: &Path, aim: &Aim) -> ExitCode {
     };
     let stage = Scene::new(&input);
     let layout = Layout::new(&facts, &message, &stage);
-    let plan = match Plan::new(&layout, aim) {
+    let notes = stage.notes().to_vec();
+    let plan = match Plan::new(&layout, aim, &notes) {
         Ok(plan) => plan,
         Err(message) => return crate::usage_exit(&message, aim.json),
     };
-    let notes = stage.notes().to_vec();
     let shown = stage.shoot(&plan.shot(&layout, aim));
     if let Err(e) = std::fs::write(&aim.out, &shown.png) {
         let message = format!("cannot write `{}`: {e}", aim.out.display());
@@ -433,6 +433,16 @@ impl Words {
     }
 }
 
+/// Why the scene part `name`, or a part inside it, did not draw, from the stage's `notes`.
+fn note_on<'n>(notes: &'n [String], name: &str) -> Option<&'n String> {
+    notes.iter().find(|note| {
+        (note
+            .strip_prefix('@')
+            .and_then(|note| note.strip_prefix(name)))
+        .is_some_and(|rest| rest.starts_with([':', '.']))
+    })
+}
+
 /// What one picture shows, from the flags.
 struct Plan {
     parts: BTreeMap<String, f32>,
@@ -445,10 +455,12 @@ struct Plan {
     labels: BTreeMap<Spot, Words>,
     /// What the flags name and the scene gives no place.
     unplaced: BTreeSet<String>,
+    /// What the flags name and whose 3D file does not draw, as `notes` say.
+    broken: BTreeSet<String>,
 }
 
 impl Plan {
-    fn new(layout: &Layout, aim: &Aim) -> Result<Plan, String> {
+    fn new(layout: &Layout, aim: &Aim, notes: &[String]) -> Result<Plan, String> {
         let (mut show, mut fade) = shown(layout, aim)?;
         let mut unplaced = BTreeSet::new();
         for list in [&mut show, &mut fade] {
@@ -463,8 +475,13 @@ impl Plan {
                 has
             });
         }
+        let (broken, unplaced): (BTreeSet<String>, BTreeSet<String>) = unplaced
+            .into_iter()
+            .partition(|name| note_on(notes, name).is_some());
         if show.is_empty() && fade.is_empty() {
-            let why = if unplaced.is_empty() {
+            let why = if let Some(why) = broken.iter().find_map(|name| note_on(notes, name)) {
+                format!("a 3D file is wrong. {why}")
+            } else if unplaced.is_empty() {
                 "--show and --fade name nothing in the scene".to_string()
             } else {
                 let names: Vec<String> = unplaced.into_iter().collect();
@@ -512,6 +529,7 @@ impl Plan {
             show,
             named: aim.show.is_some(),
             unplaced,
+            broken,
         })
     }
 
@@ -800,6 +818,7 @@ struct Told {
     left_out: Vec<String>,
     hidden: Vec<Covered>,
     unplaced: Vec<String>,
+    broken: Vec<String>,
     /// What of the ruler on its edges had no room.
     unruled: Vec<&'static str>,
     notes: Vec<String>,
@@ -859,7 +878,9 @@ impl Told {
                 .map(|(name, _)| name.clone())
                 .collect(),
             left_out: every()
-                .filter(|(name, k)| k.is_none() && !plan.unplaced.contains(*name))
+                .filter(|(name, k)| {
+                    k.is_none() && !plan.unplaced.contains(*name) && !plan.broken.contains(*name)
+                })
                 .map(|(name, _)| name.clone())
                 .collect(),
             hidden: (shown.hidden.iter())
@@ -875,6 +896,7 @@ impl Told {
                 })
                 .collect(),
             unplaced: plan.unplaced.iter().cloned().collect(),
+            broken: plan.broken.iter().cloned().collect(),
             unruled: [
                 (shown.rows != Ruled::Every).then_some("the row letters"),
                 match shown.columns {
@@ -909,6 +931,12 @@ impl Told {
             lines.push(format!(
                 "Not drawn, since the scene gives no place to: {}",
                 shorten(&self.unplaced)
+            ));
+        }
+        if !self.broken.is_empty() {
+            lines.push(format!(
+                "Not drawn, since a 3D file is wrong: {}",
+                shorten(&self.broken)
             ));
         }
         for hidden in &self.hidden {
@@ -991,6 +1019,7 @@ impl Told {
                 .collect::<Vec<_>>(),
             "not_labelled": shown.no_room,
             "not_placed": self.unplaced,
+            "not_drawn": self.broken,
             "left_off_the_edges": self.unruled,
             "notes": self.notes,
         })

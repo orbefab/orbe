@@ -323,7 +323,7 @@ fn no_network() -> Error {
     Error::new(
         Code::NoReading,
         "the scene has no `network`",
-        "add `network` to scene.jsonc with \"format\": 2; `orbe skills get wifi` shows how",
+        "add `network` to scene.jsonc, as `orbe skills get wifi` shows",
     )
 }
 

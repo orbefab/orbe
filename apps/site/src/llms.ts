@@ -5,6 +5,14 @@ export { ORIGIN };
 export const HOME_DESCRIPTION =
   "orbe runs your firmware on simulated Arduino and ESP32-S3 boards, so your agent can test a project's circuit and code before you buy parts or build it.";
 
+/** What orbe checks, as Get orbe, llms.txt and README.md say it. A link to the parts follows. */
+export const WHAT_IT_CHECKS =
+  "orbe runs your firmware on simulated parts and checks the build against each part's datasheet. It checks the firmware, the wiring, the power and the parts' limits, and says what failed and why. It runs Arduino Nano and Uno boards, and ESP32-S3 boards and devices, with Wi-Fi on the ESP32-S3.";
+
+export const LIMITS = { title: "What orbe does not simulate yet", href: "https://github.com/orbefab/orbe/blob/main/docs/limits.md" };
+
+const CHECKS = `${WHAT_IT_CHECKS} [Parts](${ORIGIN}${at.parts}) lists them all.\n\n[${LIMITS.title}](${LIMITS.href})`;
+
 export const BLOCKS_DESCRIPTION =
   "Small circuits that work. Play each one live in your browser.";
 
@@ -136,6 +144,7 @@ export function llmsTxt(entries: readonly PageEntry[]): string {
   return `${[
     "# Orbe",
     `> ${homeDescriptionOf(site)}`,
+    CHECKS,
     section("Site", [site.map(pageBullet).join("\n")]),
     section("Blocks", [blocks.map(pageBullet).join("\n")]),
     section("Parts", [parts.map(pageBullet).join("\n")]),
@@ -147,6 +156,7 @@ export function llmsFullTxt(entries: readonly PageEntry[]): string {
   return `${[
     "# Orbe",
     `> ${homeDescriptionOf(site)}`,
+    CHECKS,
     section("Site", site.map(fullPageBlock)),
     section("Blocks", blocks.map(fullPageBlock)),
     section("Parts", parts.map(fullPageBlock)),
