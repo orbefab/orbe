@@ -134,6 +134,9 @@ async function openTracked(browser: { newContext(options: { viewport: { width: n
 
 const bodyText = (page: Page) => page.evaluate(() => document.body.innerText);
 
+/** The Block page's circuit runs, and its picture no longer covers it. */
+const circuitLive = (page: Page) => expect(page.getByTestId("live-circuit")).toHaveAttribute("data-player", "live", { timeout: 60_000 });
+
 /** Opens every fold of the page, so its text reads as it does to a visitor who opened them. */
 const openFolds = (page: Page) =>
   page.evaluate(() => {
@@ -1090,7 +1093,7 @@ test.describe("nano-button-led", () => {
   test.beforeAll(async ({ browser, host }) => {
     ({ context, page, errors } = await openTracked(browser, `${host.base}/orbe/blocks/nano-button-led/`));
     await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@btn1") !== undefined, null, { timeout: 120_000 });
-    await expect(page.getByTestId("live-circuit")).toHaveAttribute("data-player", "live", { timeout: 60_000 });
+    await circuitLive(page);
   });
 
   test.afterAll(async () => {
@@ -1555,6 +1558,7 @@ test("a touch drag on empty stage space does not press the button", async ({ bro
   const errors = collectLogs(page, "errors");
   await page.goto(`${host.base}/orbe/blocks/nano-button-led/`);
   await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@btn1") !== undefined, null, { timeout: 30_000 });
+  await circuitLive(page);
   await waitState(page, "playing");
   await waitGlow(page, false);
   const spot = await page.evaluate(() => {
@@ -1573,7 +1577,6 @@ test("a touch drag on empty stage space does not press the button", async ({ bro
     return null;
   });
   if (spot === null) throw new Error("no empty canvas point");
-  await expect(page.getByTestId("live-circuit")).toHaveAttribute("data-player", "live");
   const touchAction = await page.evaluate(() => ({
     box: getComputedStyle(document.querySelector('[data-testid="viewer"]')!).touchAction,
     canvas: getComputedStyle(document.querySelector("canvas")!).touchAction,
@@ -1637,6 +1640,7 @@ test("a plain wheel over the stage scrolls the page and Ctrl + wheel zooms", asy
   const page = await context.newPage();
   await page.goto(`${host.base}/orbe/blocks/nano-button-led/`);
   await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@btn1") !== undefined, null, { timeout: 60_000 });
+  await circuitLive(page);
   const canvas = page.locator("canvas");
   await canvas.scrollIntoViewIfNeeded();
   const box = await canvas.boundingBox();
@@ -1673,6 +1677,7 @@ test("two fingers orbit the stage", async ({ browser, host }) => {
   const page = await context.newPage();
   await page.goto(`${host.base}/orbe/blocks/nano-button-led/`);
   await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@btn1") !== undefined, null, { timeout: 60_000 });
+  await circuitLive(page);
   const spot = await page.evaluate(() => {
     const canvas = document.querySelector("canvas");
     if (canvas === null) return null;
@@ -1724,6 +1729,7 @@ for (const viewport of [
     const page = await context.newPage();
     await page.goto(`${host.base}/orbe/blocks/knob-dial/`);
     await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@knob")?.getObjectByName("ring") !== undefined, null, { timeout: 60_000 });
+    await circuitLive(page);
     const spot = await page.evaluate(() => {
       document.querySelector("canvas")?.scrollIntoView({ block: "center" });
       const { scene, camera, size } = window.orbeViewer.get();
@@ -1794,7 +1800,7 @@ test("hold to press shows an outline on keyboard focus", async ({ browser, host 
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.goto(`${host.base}/orbe/blocks/nano-button-led/`);
-  await expect(page.getByTestId("live-circuit")).toHaveAttribute("data-player", "live", { timeout: 60_000 });
+  await circuitLive(page);
   const hold = page.getByTestId("hold-to-press");
   await hold.evaluate((element) => (element as HTMLElement).focus({ focusVisible: true }));
   const outline = await hold.evaluate((element) => {
