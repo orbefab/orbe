@@ -18,7 +18,7 @@ export function CircuitStage({ sources, children }: { sources: readonly SourceFi
   const [path, setPath] = useState(sources[0]?.path ?? "");
   return (
     <div
-      className="scheme-dark flex h-[420px] min-w-0 flex-col overflow-hidden rounded-[20px] bg-screen text-screen-foreground shadow-[0_16px_44px_rgba(10,14,25,0.14),0_0_0_1px_var(--border)] lg:h-full lg:min-h-[560px]"
+      className="scheme-dark flex h-105 min-w-0 flex-col overflow-hidden rounded-[20px] bg-screen text-screen-foreground shadow-[0_16px_44px_rgba(10,14,25,0.14),0_0_0_1px_var(--border)] lg:h-full lg:min-h-[560px]"
       data-nojs-tall=""
     >
       <div className="flex flex-none flex-wrap items-center gap-2 whitespace-nowrap py-2.5 pr-2.5 pl-[18px] font-semibold text-[14.5px] max-[359px]:gap-1.5 max-[359px]:pl-3 lg:py-3.5 lg:pr-3.5 lg:pl-5">
