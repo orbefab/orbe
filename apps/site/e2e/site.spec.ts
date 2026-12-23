@@ -26,7 +26,7 @@ import {
 } from "../../../e2e/support";
 
 import worker from "../redirect.js";
-import { BLOCK_GROUPS, BLOCK_NOTES, boardName, CHOSEN_BLOCKS, sameBlock, shortTitle, wiresText } from "../src/blocks";
+import { alsoNeeds, BLOCK_GROUPS, BLOCK_NOTES, boardName, CHOSEN_BLOCKS, sameBlock, shortTitle, wiresText } from "../src/blocks";
 import { blockLicenseSummary } from "../src/format";
 import { WHAT_IT_CHECKS } from "../src/llms";
 import { PART_SECTIONS } from "../src/sections";
@@ -1380,6 +1380,9 @@ test.describe("Blocks search", () => {
     ["servo", "nano-servo-sweep"],
     ["buttons", "nano-button-led"],
     ["wifi", "devkitc-wifi-ntp-clock"],
+    ["jc3636k718", "knob-dial"],
+    ["p2n2222a", "nano-buzzer"],
+    ["batteries", "nano-aa-pack"],
   ] as const) {
     test(`"${words}" finds a Block for it first`, async () => {
       await search(words);
@@ -1426,6 +1429,47 @@ test.describe("Blocks search", () => {
     expect(new URL(page.url()).search).toBe("?q=keypad");
   });
 
+  test("the switch and the list of kinds can be read and pressed on a small phone", async () => {
+    const kinds = page.getByRole("combobox", { name: "Kind of Block" });
+    const before = page.viewportSize() ?? VIEW;
+    for (const width of [320, 340, 359, 360, 375, 390, 399, 400, 430]) {
+      await page.setViewportSize({ width, height: 800 });
+      // The room for the text in the box, and what its longest choice takes.
+      const { room, longest, height } = await kinds.evaluate((select: HTMLSelectElement) => {
+        const { font, paddingLeft, paddingRight } = getComputedStyle(select);
+        const pen = document.createElement("canvas").getContext("2d") as CanvasRenderingContext2D;
+        pen.font = font;
+        const longest = Math.max(...[...select.options].map(({ text }) => pen.measureText(text).width));
+        return { room: select.clientWidth - Number.parseFloat(paddingLeft) - Number.parseFloat(paddingRight), longest, height: select.clientHeight };
+      });
+      expect(room, `${width} px`).toBeGreaterThanOrEqual(longest);
+      expect(height, `${width} px`).toBeGreaterThanOrEqual(40);
+      for (const name of ["All", "Arduino", "ESP32-S3"]) {
+        const button = page.getByRole("group", { name: "Board" }).getByRole("button", { name, exact: true });
+        const box = await button.boundingBox();
+        expect(box !== null && box.x >= 0 && box.x + box.width <= width && box.width >= 40 && box.height >= 32, `${name} at ${width} px: ${JSON.stringify(box)}`).toBe(true);
+        expect(await button.evaluate((node) => node.scrollWidth <= node.clientWidth), `${name} at ${width} px`).toBe(true);
+      }
+    }
+    await page.setViewportSize(before);
+  });
+
+  test("a small typo shows the nearest Blocks and says so", async () => {
+    await search("oledd");
+    expect((await found())[0]).toBe("nano-oled");
+    await expect(page.getByTestId("count")).toHaveText(/^\d+ for “oled”, the nearest to “oledd”$/);
+  });
+
+  test("Wi-Fi on an Arduino says those boards have none, and shows the ones that do", async () => {
+    await pick("Arduino");
+    await page.getByRole("combobox", { name: "Kind of Block" }).selectOption("Wi-Fi");
+    const answer = page.getByTestId("no-block");
+    await expect(answer).toContainText("An Arduino Nano or Uno has no Wi-Fi. There are 3 for ESP32-S3, which has it.");
+    await expect(answer).not.toContainText("adapt");
+    await answer.getByRole("button", { name: "Show them" }).click();
+    expect((await found())[0]).toBe("devkitc-wifi-ntp-clock");
+  });
+
   test("a part with no Block shows the part", async () => {
     await search("dht22");
     const answer = page.getByTestId("no-block");
@@ -1462,6 +1506,10 @@ test("each Block's page lists every part of its scene once, with its count, and 
     for (const { part, count, refs } of parts) expect(refs.length, `${id} ${part}`).toBe(count);
     const listed = parts.flatMap(({ part, refs }) => refs.map((ref) => `${ref} ${part}`)).sort();
     expect(listed, id).toEqual(read.parts(id).map(({ ref, part }) => `${ref} ${part}`).sort());
+    // orbe simulates no part of the scene that nothing is wired to, and nobody needs to buy it.
+    expect(servedFile(id, "scene.jsonc"), id).not.toContain("not_simulated");
+    const also = /data-testid="also"[^>]*>([^<]*)</.exec(html)?.[1] ?? null;
+    expect(also, id).toBe(alsoNeeds(id));
     const wires = rows.filter((row) => row.part === "wires").reduce((sum, { count }) => sum + count, 0);
     expect(wires, id).toBe(sceneWires(id));
     const boards = sameBlock(id).length > 1 ? sameBlock(id) : [];

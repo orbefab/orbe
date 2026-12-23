@@ -29,6 +29,18 @@ describe("what a Block needs", () => {
     expect(need).toMatchObject({ count: 2, name: "10 k\u03a9 resistor", detail: "1/4 W axial, bands brown, black, orange, gold", value: "10 k\u03a9", shops: [{ seller: "DigiKey", opens: "220 \u03a9" }] });
   });
 
+  it("takes any resistor: one whose value needs five bands, or none, and one with no more to its title", () => {
+    const need = (bands: SheetPart["bands"], title: string | null = "Resistor, 1/4 W axial") => {
+      const [first] = needs(sheet([{ ...part("resistor-axial", ""), title, values: ohms(49_900), bands }]), "");
+      return [first?.name, first?.detail, first?.bands];
+    };
+    const five = "yellow white white red brown";
+    expect(need({ four: null, five })).toEqual(["49.9 kΩ resistor", "1/4 W axial, bands yellow, white, white, red, brown", five.split(" ")]);
+    expect(need({ four: null, five: null })).toEqual(["49.9 kΩ resistor", "1/4 W axial", []]);
+    expect(need({ five }, "Resistor")).toEqual(["49.9 kΩ resistor", "Bands yellow, white, white, red, brown", five.split(" ")]);
+    expect(need(undefined, null)).toEqual(["49.9 kΩ resistor-axial", "", undefined]);
+  });
+
   it("splits a title at its first comma, unless the comma is inside its brackets", () => {
     const name = (title: string) => {
       const [need] = needs(sheet([part("x", title)]), "");

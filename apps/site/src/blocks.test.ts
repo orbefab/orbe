@@ -1,6 +1,8 @@
 import { agentMessage, INSTALL } from "@orbe/brand/message";
 import { describe, expect, it } from "vitest";
 import {
+  alsoCalled,
+  alsoNeeds,
   BLOCK_GROUPS,
   BLOCK_NOTES,
   type BlockCard,
@@ -8,13 +10,18 @@ import {
   blockNote,
   boardName,
   CHOSEN_BLOCKS,
+  elsewhereLine,
   findBlocks,
   groupBlocks,
+  nearest,
+  partWords,
   sameBlock,
   shortTitle,
   wiresText,
 } from "./blocks";
-import { repoItems } from "./test-repo";
+import { answer, type Searchable } from "./search";
+import { isPlumbing, sectionOfPart } from "./sections";
+import { repoItem, repoItems, repoSceneParts } from "./test-repo";
 
 const on = (block: Partial<BlockOn>): BlockOn => ({ name: "b", title: "", href: "", board: "Nano", kind: "arduino", wires: 4, picture: null, small: null, ...block });
 
@@ -49,6 +56,136 @@ describe("the search on Blocks", () => {
     expect(names("rgb")).toEqual(["devkitc-button-led"]);
     expect(names("motion", "esp32-s3")).toEqual([]);
   });
+});
+
+describe("the search over every Block", () => {
+  const partOf = (id: string) => {
+    const { title, tags, real } = repoItem("parts", id);
+    return { name: id, title, categories: tags, maker: real?.maker, number: real?.number } satisfies Searchable;
+  };
+  const parts = repoItems("parts").listed.map((id) => ({ ...partOf(id), section: sectionOfPart(id) }));
+  const cards = Object.keys(BLOCK_NOTES)
+    .filter((id) => sameBlock(id)[0] === id)
+    .map((id): BlockCard => {
+      const [first, ...rest] = sameBlock(id).map((name) => {
+        const { title, tags = [], board = "" } = repoItem("blocks", name);
+        const its = boardName(board, board);
+        const words = partWords(its, repoSceneParts(name).map((part) => ({ ...partOf(part), plumbing: isPlumbing(part) })));
+        return on({ name, title: shortTitle(title), categories: [...tags, ...alsoCalled(name)], description: words, board: its.short, kind: its.kind, device: its.device });
+      });
+      return { group: blockNote(id).group, on: [first as BlockOn, ...rest] };
+    });
+  const find = (words: string) => findBlocks(cards, words).map(({ name }) => name);
+
+  it.each([
+    ["thermometer", "nano-tmp36"],
+    ["temperature sensor", "nano-tmp36"],
+    ["oled", "nano-oled"],
+    ["lcd", "nano-lcd1602-i2c"],
+    ["led", "nano-led-fade"],
+    ["servo", "nano-servo-sweep"],
+    ["buttons", "nano-button-led"],
+    ["sound", "nano-buzzer"],
+    ["motion", "nano-pir"],
+    ["wifi", "devkitc-wifi-ntp-clock"],
+    // A board, by its name, its maker and its number.
+    ["jc3636k718", "knob-dial"],
+    ["guition", "knob-dial"],
+    ["esp32s3-devkitc-1", "devkitc-button-led"],
+    ["ESP32-S3-DevKitC-1", "devkitc-button-led"],
+    ["espressif", "devkitc-button-led"],
+    ["uno", "uno-button-led"],
+    // A part, by its maker and its number.
+    ["p2n2222a", "nano-buzzer"],
+    ["irlz44n", "nano-dc-motor-mosfet"],
+    ["GL5528", "nano-light-comparator"],
+    ["B3F-1000", "nano-button-led"],
+    ["mabuchi", "nano-dc-motor-mosfet"],
+    ["breadboard", "nano-led-fade"],
+    // One or several.
+    ["battery", "nano-aa-pack"],
+    ["batteries", "nano-aa-pack"],
+    ["switch", "nano-button-led"],
+    ["switches", "nano-button-led"],
+    ["servos", "nano-servo-sweep"],
+    ["relays", "nano-relay-led"],
+    // One thing of a group with several.
+    ["knob", "nano-rotary-encoder"],
+    ["knobs", "nano-rotary-encoder"],
+    ["keys", "nano-keypad"],
+    ["key", "nano-keypad"],
+    ["light sensor", "nano-light-comparator"],
+    ["light sensors", "nano-light-comparator"],
+    ["motor", "nano-dc-motor-mosfet"],
+    ["motors", "nano-dc-motor-mosfet"],
+    ["fan", "nano-dc-motor-mosfet"],
+    ["robot", "nano-servo-sweep"],
+    ["lamp", "nano-led-fade"],
+    ["time", "devkitc-wifi-ntp-clock"],
+    // A whole group.
+    ["lights", "nano-led-fade"],
+    ["screens", "nano-oled"],
+    ["sensors", "nano-tmp36"],
+    ["Wi-Fi", "devkitc-wifi-ntp-clock"],
+  ])("puts first for %s: %s", (words, first) => {
+    expect(find(words)[0]).toBe(first);
+    expect(nearest(cards, parts, words)).toBeUndefined();
+  });
+
+  it("finds each Block with the thing, and all of a group", () => {
+    expect(find("batteries").sort()).toEqual(["nano-9v-regulator", "nano-aa-pack", "nano-dc-motor-mosfet"]);
+    expect(find("knobs").slice(0, 2)).toEqual(["nano-rotary-encoder", "knob-dial"]);
+    for (const id of ["nano-button-led", "nano-keypad", "nano-joystick", "nano-rotary-encoder"]) expect(find("switches")).toContain(id);
+    for (const { id, words } of BLOCK_GROUPS) {
+      const its = cards.filter(({ group }) => group === id).length;
+      for (const word of words) expect(findBlocks(cards, word).slice(0, its).map(({ group }) => group), word).toEqual(Array(its).fill(id));
+    }
+  });
+
+  it("finds every Block by each part in it, its maker and its number", () => {
+    for (const { on: boards } of cards)
+      for (const { name, kind } of boards)
+        for (const id of repoSceneParts(name)) {
+          const { title, maker, number } = partOf(id);
+          for (const words of [id, title, maker, number])
+            if (words != null) expect(findBlocks(cards, words, kind ?? null).map((card) => sameBlock(card.name)[0]), `${name}: ${words}`).toContain(sameBlock(name)[0]);
+        }
+  });
+
+  it("shows the nearest Blocks for a small typo, and never for a word orbe knows", () => {
+    expect(["oledd", "sevro", "buzer", "themometer", "joystik", "temprature sensor"].map((words) => nearest(cards, parts, words))).toEqual([
+      "oled",
+      "servo",
+      "buzzer",
+      "thermometer",
+      "joystick",
+      "temperature sensor",
+    ]);
+    for (const words of ["dht22", "stepper", "submarine", "gps", "camera", "weight", "aosong", ""]) expect(nearest(cards, parts, words), words).toBeUndefined();
+    for (const { name, title, maker, number } of parts) for (const words of [name, title, maker, number]) expect(nearest(cards, parts, words ?? "")).toBeUndefined();
+  });
+
+  it("finds no Block for a thing none has, and the part when orbe has it", () => {
+    for (const words of ["dht22", "stepper", "submarine"]) expect(find(words), words).toEqual([]);
+    expect(answer(parts, "dht22").map(({ name }) => name)).toEqual(["dht22"]);
+  });
+
+  it("promises a move to another board only where the board can do it", () => {
+    const line = (words: string, board: "arduino" | "esp32-s3") => elsewhereLine(findBlocks(cards, words), board);
+    expect(line("wifi", "arduino")).toBe("An Arduino Nano or Uno has no Wi-Fi. There are 3 for ESP32-S3, which has it.");
+    expect(line("mqtt", "arduino")).toBe("An Arduino Nano or Uno has no Wi-Fi. There is one for ESP32-S3, which has it.");
+    expect(line("touchscreen", "arduino")).toBe("There is one for ESP32-S3, on a device with everything built in.");
+    expect(line("bme280", "arduino")).toBe("There is one for ESP32-S3. Your agent can adapt it to your board.");
+    expect(line("keypad", "esp32-s3")).toBe("There is one for Arduino. Your agent can adapt it to your board.");
+  });
+});
+
+it("says what else a Block takes, for Blocks it has and in a sentence", () => {
+  const said = repoItems("blocks").existing.flatMap((id) => alsoNeeds(id) ?? []);
+  expect(said).toHaveLength(5);
+  for (const line of said) expect(line).toMatch(/^You also need (a|four) [^.]*\.$/);
+  expect(alsoNeeds("nano-aa-pack")).toBe("You also need four AA cells for the holder.");
+  expect(alsoNeeds("nano-button-led")).toBeNull();
 });
 
 describe("the Blocks' groups and projects", () => {

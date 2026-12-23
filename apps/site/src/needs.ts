@@ -23,7 +23,7 @@ export interface Need {
   readonly refs: readonly string[];
   /** The value the circuit takes, such as "10 k\u03a9". */
   readonly value?: string;
-  /** A resistor's color bands. */
+  /** A resistor's color bands, or none when no bands show its value. */
   readonly bands?: readonly string[];
   readonly shops: readonly Shop[];
   /** What to type in a shop's search, for a part with no link. */
@@ -44,15 +44,19 @@ const shop = ({ seller, url, shows }: SheetPart["buy"][number]): Shop => {
   return { seller: name ?? seller, url, ...(note === undefined ? {} : { note }), ...(shows === undefined ? {} : { opens: shows.replace(/ohm$/, "\u03a9") }) };
 };
 
+const listed = (texts: readonly (string | undefined)[]) => texts.filter(Boolean).join(", ");
+
+export const bandsText = (bands: readonly string[] = []): string => (bands.length === 0 ? "" : `bands ${bands.join(", ")}`);
+
 function partNeed({ part, title, refs, values = [], bands, buy, search }: SheetPart): Need {
-  const [name, detail] = nameAndDetail(title);
-  const value = values.map((each) => (each.amount === undefined ? (each.text ?? "") : si(each.amount, each.unit))).join(", ");
-  const colors = bands?.four.split(" ");
+  const [name, detail] = nameAndDetail(title ?? part);
+  const value = listed(values.map((each) => (each.amount === undefined ? each.text : si(each.amount, each.unit))));
+  const colors = bands && ((bands.four ?? bands.five)?.split(" ") ?? []);
   return {
     part,
     count: refs.length,
     name: value === "" ? name : `${value} ${name.charAt(0).toLowerCase()}${name.slice(1)}`,
-    detail: colors === undefined ? detail : `${detail}, bands ${colors.join(", ")}`,
+    detail: capital(listed([detail, bandsText(colors)])),
     refs,
     ...(value === "" ? {} : { value }),
     ...(colors === undefined ? {} : { bands: colors }),

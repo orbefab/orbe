@@ -42,3 +42,20 @@ export function repoItems(kind: keyof typeof FILES): { existing: string[]; liste
   for (const name of publishedListed(kind)) listed.add(name);
   return { existing, listed: [...listed].sort() };
 }
+
+/** What `parts/<id>/part.jsonc` or `blocks/<id>/block.jsonc` says of itself, and the parts of a Block's scene. */
+export interface RepoItem {
+  readonly title: string;
+  readonly tags?: readonly string[];
+  readonly real?: { readonly maker?: string | null; readonly number?: string | null };
+  readonly board?: string;
+}
+
+const readJsonc = (...path: readonly string[]) => parseJsonc(readFileSync(join(REPO_ROOT, ...path), "utf8"));
+
+export const repoItem = (kind: keyof typeof FILES, id: string) => readJsonc(kind, id, FILES[kind]) as RepoItem;
+
+/** The ids of the parts a Block's scene places, each once. */
+export const repoSceneParts = (id: string): string[] => [
+  ...new Set(Object.values((readJsonc("blocks", id, "scene.jsonc") as { parts: Readonly<Record<string, { type: string }>> }).parts).map(({ type }) => type)),
+];

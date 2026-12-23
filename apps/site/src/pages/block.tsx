@@ -25,8 +25,9 @@ export interface BlockView {
   readonly wires: number;
   /** The page of the same Block on each of its boards, this one included. */
   readonly boards: readonly { readonly name: string; readonly board: string; readonly href: string }[];
-  /** What to get for it, and when its shop links were last looked at. */
+  /** What to get for it, what else it takes, and when its shop links were last looked at. */
   readonly needs: readonly ShownNeed[];
+  readonly also: string | null;
   readonly checked: string | null;
   /** The Block's picture, or null when it has none. */
   readonly picture: string | null;
@@ -174,7 +175,7 @@ export function BlockPage({ block }: { block: BlockView }) {
       </div>
 
       <Section id="needs" title="What you need">
-        <WhatYouNeed checked={block.checked} needs={block.needs} />
+        <WhatYouNeed also={block.also} checked={block.checked} needs={block.needs} />
       </Section>
 
       <div className={cn(ROWS, "mt-11 lg:mt-[60px]")}>

@@ -54,6 +54,13 @@ describe("a page in Markdown", () => {
     expect(text).not.toContain("button.ino.hex");
   });
 
+  it("says what else a Block takes, and no bands for a resistor that has none", () => {
+    const parts = [{ part: "resistor-axial", title: "Resistor", refs: ["r1"], values: [{ name: "resistance", amount: 12_345, unit: "ohm" }], bands: { four: null, five: null }, buy: [] }];
+    const text = blockMarkdown({ ...facts, record: { ...block, name: "nano-aa-pack" }, sheet: { parts, jumpers: [] }, title: () => "Resistor", install: false });
+    expect(text).toContain("| 1 | [Resistor](https://orbefab.com/orbe/parts/resistor-axial/), 12.345 kΩ | `r1` |  |\n\nYou also need four AA cells for the holder.\n");
+    expect(blockMarkdown({ ...facts, install: false })).not.toContain("You also need");
+  });
+
   it("gives a part's pins, ratings and what it leaves out", () => {
     const text = partMarkdown({ record: part, described: { params: [], ratings: [", continuous"] }, install: true });
     expect(text).toContain("`anode`, `cathode`");

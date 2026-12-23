@@ -11,7 +11,7 @@ export interface Searchable {
   readonly categories?: readonly string[];
 }
 
-const wordsOf = (text: string) =>
+export const wordsOf = (text: string) =>
   text
     .split(/[^A-Za-z0-9]/)
     .filter((word) => word !== "")
@@ -98,13 +98,30 @@ export function search<P extends Searchable>(parts: readonly P[], query: string)
     .map(({ part }) => part);
 }
 
+const singular = (word: string) => {
+  if (/[a-z]{2}ies$/.test(word)) return `${word.slice(0, -3)}y`;
+  if (/(?:ch|sh|ss|x)es$/.test(word)) return word.slice(0, -2);
+  return /[a-z0-9]{2}[a-rt-z0-9]s$/.test(word) ? word.slice(0, -1) : word;
+};
+const plural = (word: string) => {
+  if (/[a-z][^aeiou]y$/.test(word)) return `${word.slice(0, -1)}ies`;
+  return /(?:ch|sh|s|x|z)$/.test(word) ? `${word}es` : `${word}s`;
+};
+
+/** The words of a search as typed, then each for one thing, then each for several. */
+export const forms = (query: string): string[] => {
+  const words = wordsIn(query);
+  if (words.length === 0) return [];
+  return [...new Set([words, words.map(singular), words.map((word) => plural(singular(word)))].map((each) => each.join(" ")))];
+};
+
 /** The parts a search on a page answers with: those `orbe search` finds, or else the parts of a group
- * by that name, such as "screens", or of the same words without a plural "s". */
+ * by that name, such as "screens", or of the same words for one thing or for several. */
 export function answer<P extends Searchable & { readonly section: string }>(parts: readonly P[], query: string): readonly P[] {
   const exact = search(parts, query);
   if (exact.length > 0) return exact;
   const grouped = parts.map((part) => ({ ...part, categories: [...(part.categories ?? []), part.section] }));
-  for (const text of [query, query.replace(/(?<=\w{2})s\b/g, "")]) {
+  for (const text of forms(query)) {
     const found = search(grouped, text);
     if (found.length > 0) return found.map(({ name }) => parts.find((part) => part.name === name) as P);
   }

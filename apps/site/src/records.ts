@@ -174,12 +174,13 @@ export interface ScenePart {
 /** One row of a Block's parts list, as `orbe sheet --json` gives it. */
 export interface SheetPart {
   readonly part: string;
-  readonly title: string;
+  /** Absent or null when the part file has none. */
+  readonly title?: string | null;
   /** Its names in the scene, one for each to get. */
   readonly refs: readonly string[];
   readonly values?: readonly SceneValue[];
-  /** A resistor's color bands, in words. */
-  readonly bands?: { readonly four: string };
+  /** A resistor's color bands, in words. Null where that many bands cannot show its value. */
+  readonly bands?: { readonly four?: string | null; readonly five?: string | null };
   /** `shows` is the value the link opens at, when the row needs another. */
   readonly buy: readonly { readonly seller: string; readonly url: string; readonly checked: string; readonly shows?: string }[];
   /** What to search a shop for, on a part with no link. */

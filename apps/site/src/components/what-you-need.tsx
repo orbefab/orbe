@@ -52,8 +52,9 @@ function Shops({ need }: { need: ShownNeed }) {
   );
 }
 
-/** Each thing to get for a circuit: a row on a phone, a card past it. */
-export function WhatYouNeed({ needs, checked }: { needs: readonly ShownNeed[]; checked: string | null }) {
+/** Each thing to get for a circuit: a row on a phone, a card past it. `also` says what else it takes that
+ * orbe has no part for. */
+export function WhatYouNeed({ needs, also, checked }: { needs: readonly ShownNeed[]; also: string | null; checked: string | null }) {
   return (
     <>
       <ul
@@ -91,6 +92,11 @@ export function WhatYouNeed({ needs, checked }: { needs: readonly ShownNeed[]; c
           </li>
         ))}
       </ul>
+      {also === null ? null : (
+        <p className="mt-4" data-testid="also">
+          {also}
+        </p>
+      )}
       {checked === null ? null : (
         <p className="mt-3.5 text-[15px] text-muted-foreground" data-testid="checked">
           {checked}

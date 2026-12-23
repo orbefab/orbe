@@ -2,9 +2,9 @@
 // index.md, a file like any other, so no Worker runs for it. The page's head and its Link header, in
 // apps/site/_headers, name it.
 import { agentMessage } from "@orbe/brand/message";
-import { blockNote, boardName, wiresText } from "./blocks.ts";
+import { alsoNeeds, blockNote, boardName, wiresText } from "./blocks.ts";
 import { ratingName, si } from "./format.ts";
-import { checkedLine, type Need, needs } from "./needs.ts";
+import { bandsText, checkedLine, type Need, needs } from "./needs.ts";
 import { at, ORIGIN } from "./paths.ts";
 import type { BlockRecord, FileEntry, PartRecord, PartText, Sheet } from "./records.ts";
 
@@ -51,11 +51,12 @@ export function blockMarkdown({ record, sheet, wires, title, install }: BlockFac
       ["How many", "What", "Names in the scene", "Where to buy"],
       needs(sheet, record.board).map((need) => [
         String(need.count),
-        `${need.part === null ? capital(need.name) : link(title(need.part), at.part(need.part))}${need.value === undefined ? "" : `, ${need.value}`}${need.bands === undefined ? "" : `, bands ${need.bands.join(", ")}`}${need.part === null ? `. ${need.detail}` : ""}`,
+        `${need.part === null ? capital(need.name) : link(title(need.part), at.part(need.part))}${need.value === undefined ? "" : `, ${need.value}`}${bandsText(need.bands) === "" ? "" : `, ${bandsText(need.bands)}`}${need.part === null ? `. ${need.detail}` : ""}`,
         need.refs.map((ref) => `\`${ref}\``).join(", "),
         where(need),
       ]),
     )}`,
+    alsoNeeds(record.name) ?? undefined,
     checkedLine(sheet) ?? undefined,
     `## Files\n\n${record.files
       .filter(isSource)

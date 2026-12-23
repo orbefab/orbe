@@ -1,8 +1,8 @@
 // What each page renders, read from the catalog the build gave the server side. Only the server
 // functions in data.ts call these, so none of it reaches the browser.
 import data from "virtual:orbe-site";
-import { alsoCalled, type BlockCard, type BlockOn, blockNote, BLOCK_NOTES, boardName, sameBlock, shortTitle } from "./blocks";
-import { type BlockCircuit, isBoard, type PartUse, readCatalogUse, whereLine } from "./circuit";
+import { alsoCalled, alsoNeeds, type BlockCard, type BlockOn, blockNote, BLOCK_NOTES, boardName, partWords, sameBlock, shortTitle } from "./blocks";
+import { type BlockCircuit, type PartUse, readCatalogUse, whereLine } from "./circuit";
 import { at } from "./paths";
 import { checkedLine, needs } from "./needs";
 import { readmeParagraphs } from "./readme";
@@ -60,23 +60,24 @@ function linked(names: readonly string[]): Record<string, Linked> {
 const blockPictures = new Set(data.pictures.blocks);
 const rowPictures = new Set(data.pictures.rows);
 
-/** A Block on its board, with the words a search reads: its own, then its board's and its parts'. A part
- * most Blocks use, such as the breadboard, says nothing about one of them, so it is left out. */
+/** A Block on its board, with the words a search reads: its own, then its board's and its parts'. */
 const blockOn = ({ record }: Item<BlockRecord>): BlockOn => {
   const { board, placed } = circuitOf(record.name);
-  const its = data.parts.flatMap((item) => {
-    const used = placed.some((part) => part.id === item.record.name) && !isBoard(item.record) && !isPlumbing(item.record.name);
-    return used ? [item.record.title, ...(item.record.categories ?? [])] : [];
-  });
-  const { short, long, kind } = boardName(board.id, board.title);
+  const its = data.parts.flatMap(({ record: part }) =>
+    placed.some(({ id }) => id === part.name)
+      ? [{ name: part.name, title: part.title, maker: part.real.maker, number: part.real.number, categories: part.categories, plumbing: isPlumbing(part.name) }]
+      : [],
+  );
+  const name = boardName(board.id, board.title);
   return {
     name: record.name,
     title: shortTitle(record.title),
     categories: [...(record.categories ?? []), ...alsoCalled(record.name)],
-    description: [...new Set([long, ...its])].join(", "),
+    description: partWords(name, its),
     href: at.block(record.name),
-    board: short,
-    kind,
+    board: name.short,
+    kind: name.kind,
+    device: name.device,
     wires: data.wireCounts[record.name] ?? 0,
     picture: blockPictures.has(record.name) ? at.blockPicture(record.name) : null,
     small: rowPictures.has(record.name) ? at.blockSmallPicture(record.name) : null,
@@ -173,6 +174,7 @@ export function block(id: string) {
     /** The page of the same Block on each of its boards, this one included. */
     boards: onEachBoard(id).map(({ name, board, href }) => ({ name, board, href })),
     needs: needs(sheet, circuit.board.id).map((need) => ({ ...need, picture: need.part !== null && pictures.has(need.part) ? at.partPicture(need.part) : null })),
+    also: alsoNeeds(id),
     /** When its shop links were last looked at. */
     checked: checkedLine(sheet),
     picture,
