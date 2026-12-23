@@ -42,6 +42,37 @@ fn source(name: &str, net: &str, voltage: Value) -> Value {
     })
 }
 
+/// `0 V, 3.3 V` and so on at each time, in ms.
+fn steps(initial: f64, events: &[(u64, f64)]) -> Value {
+    let events: Vec<Value> = (events.iter())
+        .map(|&(at, level)| json!({ "t_ps": at * 1_000_000_000, "level": volt(level) }))
+        .collect();
+    json!({ "kind": "steps", "initial": volt(initial), "events": events })
+}
+
+/// ESP32 Series Datasheet v5.3, Table 4-2: the least and the most of each range for no core and
+/// both, and halfway for one. The 40 MHz row goes on from the 160 MHz and 80 MHz ones.
+fn draw() -> Value {
+    let amp = |value: f64| json!({ "value": value, "unit": "A" });
+    let row = |idle: f64, one: f64, two: f64| json!({ "idle": amp(idle), "one_core": amp(one), "two_cores": amp(two) });
+    json!({
+        "off": amp(1e-6),
+        "cpu": {
+            "mhz_40": row(0.0165, 0.0205, 0.0245), "mhz_80": row(0.020, 0.0255, 0.031),
+            "mhz_160": row(0.027, 0.0355, 0.044), "mhz_240": row(0.030, 0.049, 0.068),
+        },
+    })
+}
+
+/// ESP32 Series Datasheet v5.3, Tables 5-1 to 5-3.
+fn ratings() -> Value {
+    json!({
+        "pin_current": { "value": 0.04, "unit": "A", "characterized": true },
+        "supply_current": { "value": 1.2, "unit": "A" },
+        "rail_margin": volt(0.3), "supply_voltage": volt(3.6), "supply_min": volt(3.0),
+    })
+}
+
 /// A circuit around one chip, `u1`, that runs a sketch of the chip crate's.
 struct Board {
     netlist: Value,
@@ -112,6 +143,13 @@ impl Board {
         self
     }
 
+    /// A supply of `voltage` through `ohms`.
+    fn supply(mut self, voltage: Value, ohms: f64) -> Board {
+        self.netlist["parts"][0]["voltage"] = voltage;
+        self.netlist["parts"][0]["series_resistance"] = ohm(ohms);
+        self
+    }
+
     fn chip(mut self, field: &str, value: Value) -> Board {
         self.netlist["parts"][1][field] = value;
         self
@@ -141,18 +179,35 @@ fn volts(session: &Session, net: &str) -> f64 {
     session.probe().unwrap().get(&net).unwrap().get()
 }
 
-/// What the chip has printed on `Serial` since its program started, after what its ROM and its
-/// bootloader print.
-fn printed(session: &Session) -> String {
+/// Every byte the chip has sent on UART0.
+fn all_printed(session: &Session) -> String {
     let (bytes, _) = session
         .serial_since(SerialCursor::default())
         .expect("no byte was forgotten");
     let text: Vec<u8> = bytes.iter().map(|byte| byte.byte).collect();
-    let text = String::from_utf8_lossy(&text).into_owned();
+    String::from_utf8_lossy(&text).into_owned()
+}
+
+/// What the chip has printed on `Serial` since its program started, after what its ROM and its
+/// bootloader print.
+fn printed(session: &Session) -> String {
+    let text = all_printed(session);
     match text.rsplit_once("entry 0x400805b4\r\n") {
         Some((_, program)) => program.to_string(),
         None => text,
     }
+}
+
+/// When the byte that ends each start of the ROM's banner was sent, in ps.
+fn starts(session: &Session) -> Vec<u64> {
+    let (bytes, _) = session
+        .serial_since(SerialCursor::default())
+        .expect("no byte was forgotten");
+    let banner = b"ets Jul 29 2019";
+    (bytes.windows(banner.len()))
+        .filter(|bytes| bytes.iter().map(|byte| byte.byte).eq(*banner))
+        .map(|bytes| bytes.last().unwrap().at.as_ps())
+        .collect()
 }
 
 fn message(diagnostic: &Diagnostic) -> String {
@@ -307,4 +362,177 @@ fn a_rom_or_a_flash_the_chip_cannot_start_from_is_refused() {
         rule(board().chip("firmware", json!({ "elf": blob }))),
         "rom"
     );
+}
+
+/// `blink` waits in `delay` at 240 MHz, and the ROM runs one core on the 40 MHz crystal. The supply
+/// comes through 1 ohm, so its drop is the current.
+#[test]
+fn the_chip_draws_the_current_of_what_it_does() {
+    let mut session = Board::new("blink", &[])
+        .supply(volt(3.3), 1.0)
+        .chip("draw", draw())
+        .open();
+    for (at, row) in [(1, 0.0205), (900, 0.030)] {
+        session.advance_to(ms(at));
+        assert_eq!(session.status(), Status::Running, "{:?}", session.fault());
+        let vcc = volts(&session, "vcc");
+        let drawn = 3.3 - vcc;
+        // Its own draw is a conductance that takes the row's current at 3.3 V.
+        let expected = row * vcc / 3.3;
+        assert!((drawn - expected).abs() < 1e-5, "{drawn} A at {at} ms");
+    }
+}
+
+/// 10 mF behind 1 ohm takes 24 ms to 3.0 V, and nothing warns on the way up or down.
+#[test]
+fn a_slow_supply_starts_the_chip_once_and_its_end_stops_it() {
+    let mut session = Board::new("blink", &["GPIO2"])
+        .supply(steps(0.0, &[(1, 3.3), (1050, 0.0)]), 1.0)
+        .chip("draw", draw())
+        .chip("ratings", ratings())
+        .with(json!({
+            "name": "c1", "kind": "capacitor", "pins": { "a": "vcc", "b": "gnd" },
+            "capacitance": { "value": 10e-3, "unit": "F" },
+            "initial": volt(0.0),
+            "ratings": { "reverse_voltage": null },
+        }))
+        .open();
+    session.advance_to(ms(20));
+    assert!(starts(&session).is_empty());
+    // Its leakage to each rail holds a pin of a chip in reset halfway.
+    let half = volts(&session, "vcc") / 2.0;
+    assert!((volts(&session, "GPIO2") - half).abs() < 1e-3);
+    session.advance_to(ms(1000));
+    assert_eq!(starts(&session).len(), 1);
+    assert!(volts(&session, "GPIO2") > 3.0);
+    session.advance_to(ms(1300));
+    assert_eq!(session.status(), Status::Running, "{:?}", session.fault());
+    assert!(volts(&session, "GPIO2") < 0.01);
+    assert_eq!(starts(&session).len(), 1);
+    assert_eq!(session.diagnostics(), []);
+}
+
+/// The Arduino core's level 0 is 2.43 V. Its handler prints and restarts the chip, which it finds
+/// too low again until the supply is back.
+#[test]
+fn a_sagging_supply_browns_the_chip_out_until_it_is_back() {
+    let mut session = Board::new("blink", &["GPIO2"])
+        .supply(steps(3.3, &[(900, 2.4), (1200, 3.3)]), 1e-3)
+        .chip("ratings", ratings())
+        .open();
+    session.advance_to(ms(890));
+    assert!(volts(&session, "GPIO2") > 3.2);
+    session.advance_to(ms(1900));
+    assert_eq!(session.status(), Status::Running, "{:?}", session.fault());
+    let starts = starts(&session);
+    assert!(starts.len() >= 3, "{starts:?}");
+    assert!(starts.last().unwrap() < &1_400_000_000_000, "{starts:?}");
+    let text = all_printed(&session);
+    let says = text.matches("Brownout detector was triggered").count();
+    assert_eq!(says, starts.len() - 1, "{text}");
+    assert!(volts(&session, "GPIO2") > 3.2, "blinks again");
+    let found = session.diagnostics();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].code(), "rating.supply_low");
+    let message = message(&found[0]);
+    assert!(
+        message.contains("2.4 V") && message.contains("3 V"),
+        "{message}"
+    );
+}
+
+/// Off in the middle of its run, the chip lets go of its pads, and starts anew as at first.
+#[test]
+fn a_supply_that_goes_and_returns_starts_the_chip_anew() {
+    let mut session = Board::new("blink", &["GPIO2"])
+        .supply(steps(3.3, &[(900, 0.0), (1100, 3.3)]), 1e-3)
+        .chip("draw", draw())
+        .chip("ratings", ratings())
+        .open();
+    session.advance_to(ms(890));
+    assert!(volts(&session, "GPIO2") > 3.2);
+    session.advance_to(ms(901));
+    assert!(volts(&session, "GPIO2").abs() < 1e-3);
+    session.advance_to(ms(1900));
+    assert_eq!(session.status(), Status::Running, "{:?}", session.fault());
+    let starts = starts(&session);
+    assert_eq!(starts.len(), 2, "{starts:?}");
+    assert_eq!(starts[1] - starts[0], 1_100_000_000_000, "{starts:?}");
+    assert!(volts(&session, "GPIO2") > 3.2, "blinks again");
+    assert_eq!(session.diagnostics(), []);
+}
+
+/// The 10 kohm and 100 nF Espressif's boards put on EN: 0.75 of the supply after 1.386 ms, and a
+/// press of the EN button holds the chip in reset.
+#[test]
+fn en_holds_the_chip_in_reset_through_its_pull_up_and_capacitor() {
+    let mut alone = Board::new("blink", &[]).open();
+    alone.advance_to(ms(50));
+    let alone = starts(&alone)[0];
+    let mut session = Board::new("blink", &["GPIO2", "CHIP_PU"])
+        .with(resistor("r1", "vcc", "CHIP_PU", 10_000.0))
+        .with(json!({
+            "name": "c1", "kind": "capacitor", "pins": { "a": "CHIP_PU", "b": "gnd" },
+            "capacitance": { "value": 100e-9, "unit": "F" },
+            "initial": volt(0.0),
+            "ratings": { "reverse_voltage": null },
+        }))
+        .with(json!({
+            "name": "sw1", "kind": "switch", "pins": { "a": "CHIP_PU", "b": "gnd" },
+            "on_resistance": ohm(1.0), "off_resistance": ohm(1e9), "initial": "open",
+            "events": [
+                { "t_ps": 900_000_000_000u64, "state": "closed" },
+                { "t_ps": 950_000_000_000u64, "state": "open" },
+            ],
+            "bounce": null,
+        }))
+        .open();
+    session.advance_to(ms(890));
+    assert!(volts(&session, "GPIO2") > 3.2);
+    session.advance_to(ms(910));
+    assert!(
+        (volts(&session, "GPIO2") - 1.65).abs() < 1e-3,
+        "off while EN is low"
+    );
+    session.advance_to(ms(1300));
+    assert_eq!(session.status(), Status::Running, "{:?}", session.fault());
+    let starts = starts(&session);
+    assert_eq!(starts.len(), 2, "{starts:?}");
+    let release = 1e9 * libm::log(4.0);
+    for (start, from) in starts.iter().zip([0, 950_000_000_000]) {
+        let waited = (start - from - alone) as f64;
+        assert!((waited - release).abs() < 0.01 * release, "{waited} ps");
+    }
+}
+
+/// One call and calls at random times give one run.
+#[test]
+fn a_run_in_any_steps_is_the_same_run_over_a_brown_out_and_a_power_cycle() {
+    let board = || {
+        Board::new("blink", &["GPIO2", "GPIO1"])
+            .supply(
+                steps(3.3, &[(150, 2.4), (250, 3.3), (400, 0.0), (420, 3.3)]),
+                0.5,
+            )
+            .chip("draw", draw())
+            .chip("ratings", ratings())
+    };
+    let mut whole = board().open();
+    whole.advance_to(ms(600));
+    assert_eq!(whole.status(), Status::Running, "{:?}", whole.fault());
+    assert!(starts(&whole).len() >= 3);
+    let mut split = board().open();
+    let mut step = 7_654_321;
+    while split.now() < ms(600) {
+        step = (step * 48_271) % 0x7fff_ffff;
+        let to = split.now().as_ps() + step * 4;
+        split.advance_to(Time::from_ps(to).min(ms(600)));
+        let _ = split.probe();
+    }
+    assert_eq!(all_printed(&split), all_printed(&whole));
+    assert_eq!(starts(&split), starts(&whole));
+    assert_eq!(split.diagnostics(), whole.diagnostics());
+    for net in ["vcc", "GPIO1", "GPIO2"] {
+        assert_eq!(volts(&split, net), volts(&whole, net), "{net}");
+    }
 }

@@ -157,7 +157,9 @@ pub fn run_split(
                 }
                 Halt::Sample(at, pad) => chip.sample(pad, volts(at, pad)),
                 Halt::Change(_) => {}
-                Halt::Transfer(_) | Halt::Sent(_) => unreachable!("nothing asks for it"),
+                Halt::Transfer(_) | Halt::Sent(_) | Halt::Load(_) => {
+                    unreachable!("nothing asks for it")
+                }
             }
         }
         while let Some((when, pad, level)) = inputs.next_if(|&(when, ..)| when.0 - 1 <= at.0) {

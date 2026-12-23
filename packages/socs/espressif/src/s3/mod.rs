@@ -4939,7 +4939,7 @@ mod tests {
     }
 
     /// The core waits from its second step on, so the chip draws for no running core from
-    /// [`cores::SETTLE`] after that step, however the run splits.
+    /// [`SETTLE`](crate::running::SETTLE) after that step, however the run splits.
     #[test]
     fn a_chip_that_follows_its_load_halts_where_its_core_has_waited_100_us() {
         let mut program = Program::new(&[]);
@@ -4948,7 +4948,7 @@ mod tests {
         let mut plain = chip.clone();
         chip.follow_load();
         let mut chunked = chip.clone();
-        let limit = Tick(2 * cores::SETTLE);
+        let limit = Tick(2 * crate::running::SETTLE);
         let seen = loads(&mut chip, limit, limit.0);
         let idle = Load::Cpu {
             clock: Speed::Mhz40,
@@ -4956,7 +4956,7 @@ mod tests {
         };
         assert_eq!(seen.len(), 1, "{seen:?}");
         assert_eq!(seen[0].1, idle);
-        assert_eq!(seen[0].0.at(), Tick(c(2).0 + cores::SETTLE));
+        assert_eq!(seen[0].0.at(), Tick(c(2).0 + crate::running::SETTLE));
         assert_eq!(loads(&mut chunked, limit, 997), seen);
         assert_eq!(loads(&mut plain, limit, limit.0), []);
     }

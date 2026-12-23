@@ -93,7 +93,6 @@ const ROWS: &[Row] = &[
     free(0x3ff4_80b8, 0),
     free(0x3ff4_80bc, 0),
     but(0x3ff4_80c8, 0, 0x0003_ffff, "a hold of the pads"),
-    free(0x3ff4_80d4, 0x13ff_0000),
     // The ROM's check of RTC memory, `set_rtc_memory_crc`, which IDF starts on the way into a deep
     // sleep alone.
     but(0x3ff4_8100, 0, u32::MAX, "a deep sleep"),

@@ -3,7 +3,7 @@
 
 use super::run::random_steps;
 use super::{ROMS, Rom, chip, flash};
-use orbe_espressif::esp32::{Bridge, TICK_HZ, adc_pad};
+use orbe_espressif::esp32::{BROWN_OUT_V, Bridge, Load, Speed, TICK_HZ, adc_pad};
 use orbe_mcu::{Fault, Frame, Mcu, Setting};
 use orbe_model::{Drive, Readings, Time};
 
@@ -14,8 +14,8 @@ fn ms(ms: u64) -> Time {
 }
 
 /// The levels of the nets of `bridge`, each what its pad drives or pulls it to, else what `held`
-/// gives, then the supply and `CHIP_PU`, both `on`.
-fn levels(bridge: &Bridge, held: &[Option<bool>], on: bool) -> Vec<bool> {
+/// gives, then the supply, whether its `volts` are over each brown-out level, and `CHIP_PU`.
+fn levels(bridge: &Bridge, held: &[Option<bool>], on: bool, volts: f64) -> Vec<bool> {
     let drives = bridge.drive().iter().zip(bridge.pulled_down()).zip(held);
     let nets = drives.map(|((drive, _), held)| match (drive, held) {
         (Drive::High, _) => true,
@@ -23,7 +23,9 @@ fn levels(bridge: &Bridge, held: &[Option<bool>], on: bool) -> Vec<bool> {
         (_, Some(held)) => *held,
         (pull, None) => *pull == Drive::PullUp,
     });
-    nets.map(|level| level && on).chain([on, on]).collect()
+    let over = BROWN_OUT_V.map(|level| on && volts > level);
+    let nets = nets.map(|level| level && on);
+    nets.chain([on]).chain(over).chain([on]).collect()
 }
 
 /// What a run gave its host.
@@ -31,6 +33,8 @@ fn levels(bridge: &Bridge, held: &[Option<bool>], on: bool) -> Vec<bool> {
 struct Told {
     stops: Vec<(Time, Vec<Drive>, Vec<bool>)>,
     frames: Vec<Frame>,
+    /// Each load it moved to, and when.
+    loads: Vec<(Time, Load)>,
 }
 
 impl Told {
@@ -61,17 +65,20 @@ struct Host<'a> {
     gpios: &'a [u8],
     held: Vec<Option<bool>>,
     on: bool,
+    volts: f64,
     told: Told,
 }
 
 impl<'a> Host<'a> {
     fn new(rom: &Rom, flash: Vec<u8>, gpios: &'a [u8], on: bool) -> Host<'a> {
-        let chip = chip(rom, flash, gpios);
+        let mut chip = chip(rom, flash, gpios);
+        chip.follow_load();
         let mut host = Host {
             bridge: Bridge::new(chip, gpios.to_vec()),
             gpios,
             held: vec![None; gpios.len()],
             on,
+            volts: 3.3,
             told: Told::default(),
         };
         host.settle(Time::ZERO);
@@ -80,7 +87,7 @@ impl<'a> Host<'a> {
 
     /// Hands the chip its nets' levels at `at`.
     fn settle(&mut self, at: Time) {
-        let levels = levels(&self.bridge, &self.held, self.on);
+        let levels = levels(&self.bridge, &self.held, self.on, self.volts);
         self.bridge.input(at, &levels);
     }
 
@@ -102,6 +109,10 @@ impl<'a> Host<'a> {
                 let drives = self.bridge.drive().to_vec();
                 let downs = self.bridge.pulled_down().to_vec();
                 self.told.stops.push((stop.at, drives, downs));
+                let load = Load::ALL[usize::from(self.bridge.load())];
+                if self.told.loads.last().is_none_or(|&(_, last)| last != load) {
+                    self.told.loads.push((stop.at, load));
+                }
                 self.settle(stop.at);
             }
             let Host { bridge, told, .. } = self;
@@ -130,6 +141,10 @@ fn one_run(name: &str, gpios: &[u8], end: Time) {
         assert!(split.told == first.told, "{name}, seed {seed}");
         assert!(split.bridge.same_run(&first.bridge), "{name}, seed {seed}");
     }
+    let runs = |clock, running| Load::Cpu { clock, running };
+    let loads: Vec<Load> = first.told.loads.iter().map(|&(_, load)| load).collect();
+    assert_eq!(loads[0], runs(Speed::Mhz40, 1), "{name}: {loads:?}");
+    assert!(loads.contains(&runs(Speed::Mhz240, 1)), "{name}: {loads:?}");
     // The engine runs a copy ahead, and puts it back where a net moved behind it.
     let mut kept = start();
     let mut ahead = kept.bridge.clone();
@@ -239,6 +254,57 @@ fn the_chip_is_off_without_its_supply_and_starts_over_when_it_returns() {
     assert_eq!(text.matches("ets Jul 29 2019").count(), 2, "{text}");
     assert_eq!(text.matches("rst:0x1 (POWERON_RESET)").count(), 2, "{text}");
     assert!(host.told.frames.len() > frames);
+}
+
+/// `blink` waits in `delay` on both cores, at the 240 MHz the Arduino core picks, but for a few
+/// microseconds a tick that leave its draw alone.
+#[test]
+fn an_idle_sketch_draws_for_no_core_until_the_power_goes() {
+    let mut host = Host::new(&ROMS[1], flash("blink"), &[2], true);
+    host.run(Time::ZERO, ms(900), whole);
+    let idle = Load::Cpu {
+        clock: Speed::Mhz240,
+        running: 0,
+    };
+    let (since, load) = *host.told.loads.last().unwrap();
+    assert_eq!(load, idle, "{:?}", host.told.loads);
+    assert!(since < ms(400), "{:?}", host.told.loads);
+    host.on = false;
+    host.settle(ms(900));
+    host.run(ms(900), ms(901), whole);
+    let (at, load) = *host.told.loads.last().unwrap();
+    assert_eq!((at.as_ps(), load), (900 * MS + 1, Load::Off));
+}
+
+/// The Arduino core sets the detector to level 0, 2.43 V, and its handler restarts the chip.
+#[test]
+fn a_supply_under_the_brown_out_level_restarts_the_chip_until_it_is_back() {
+    let mut host = Host::new(&ROMS[1], flash("blink"), &[1, 2], true);
+    host.run(Time::ZERO, ms(300), whole);
+    let said = |host: &Host| {
+        let text = host.told.text();
+        let says = text.matches("Brownout detector was triggered").count();
+        assert_eq!(host.bridge.fault(), None, "{text}");
+        (says, text.matches("ets Jul 29 2019").count())
+    };
+    host.volts = 2.45;
+    host.settle(ms(300));
+    host.run(ms(300), ms(600), whole);
+    assert_eq!(said(&host), (0, 1), "over level 0");
+    host.volts = 2.4;
+    host.settle(ms(600));
+    host.run(ms(600), ms(610), whole);
+    assert_eq!(said(&host), (1, 2), "{}", host.told.text());
+    host.run(ms(610), ms(1000), whole);
+    let (says, starts) = said(&host);
+    assert!(says >= 3 && starts == says + 1, "{says} {starts}");
+    host.volts = 3.3;
+    host.settle(ms(1000));
+    host.run(ms(1000), ms(2500), whole);
+    let (after, starts) = said(&host);
+    assert!(after <= says + 1 && starts <= after + 1, "{after} {starts}");
+    let highs = host.told.edges(1);
+    assert!(highs.last().unwrap().0 > ms(1000), "{highs:?}");
 }
 
 #[test]

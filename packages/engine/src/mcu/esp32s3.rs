@@ -5,7 +5,7 @@ use serde::Deserialize;
 
 use orbe_model::Time;
 
-use crate::active::{Chip, Supply};
+use crate::active::Chip;
 use crate::blob::{Blob, Blobs, Role, Sha256};
 use crate::diagnostic::{Diagnostic, FirmwareRule, ScheduleRule, ValueRule};
 use crate::mna::Node;
@@ -25,8 +25,8 @@ use crate::watch::{Signal, Watch};
 use orbe_espressif::s3::{self, Bridge};
 
 use super::espressif::{
-    DC_PATHS, Ratings, WireBlob, WireFirmware, WireRatings, find, gpio_count, gpios, mac,
-    pin_ratings, resolve_ratings,
+    CpuDraw, DC_PATHS, Ratings, WireBlob, WireCpu, WireFirmware, WireRatings, draw_from, find,
+    gpio_count, gpios, mac, pin_ratings, resolve_cpu_draw, resolve_ratings,
 };
 
 const _: () = assert!(Esp32s3::PINS.len() == 3 + DC_PATHS.len() / 2);
@@ -34,19 +34,6 @@ const _: () = assert!(Esp32s3::PINS.len() == 3 + DC_PATHS.len() / 2);
 pub(crate) fn dc_paths(mcu: &Esp32s3) -> &'static [(usize, usize)] {
     &DC_PATHS[..2 * mcu.gpio_count()]
 }
-
-/// The supply at which the chip's own conductance draws each current of `draw`, volt: ESP32-S3
-/// Series Datasheet v2.2 Section 5.6.1 measures every current with a 3.3 V supply.
-const DRAW_AT: f64 = 3.3;
-
-/// Picoseconds the chip's own draw takes to move linearly from one load's current to the next.
-/// ESP32-S3 Series Datasheet v2.2 gives each row's current and not how the chip moves between
-/// them, so this is an assumption, and the part's `not_simulated` says so. A step settles the
-/// DevKitC's 3.3 V rail, 2.5 mohm against about 43 uF, at steps of about 2 ns, and so cost about
-/// 85 to 200 steps a change. 5 us is under a sixth of the shortest frame the chip sends, about
-/// 34 us at an OFDM rate, and a twentieth of the 100 us a new count of running cores holds
-/// before its row applies. Changes inside one another's ramp add, so each row keeps its charge.
-pub(crate) const DRAW_RAMP_PS: u64 = 5_000_000;
 
 /// Margin inside the strict rising supply comparator so an exact 3.0 V supply reads high.
 const SUPPLY_BOUND_INSIDE_V: f64 = 1e-6;
@@ -179,17 +166,9 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
         samples,
         bridge,
     );
-    chip.supply = mcu.draw.as_ref().map(|draw| Supply {
-        vcc,
-        gnd,
-        conductances: s3::Load::ALL
-            .map(|load| draw.current(load).si.get() / DRAW_AT)
-            .into(),
-        ramp: DRAW_RAMP_PS,
-        held: std::sync::Arc::from([]),
-    });
-    if let (Some(_), crate::active::Core::Mcu(mcu)) = (&chip.supply, &mut chip.core) {
-        mcu.ramp_load(DRAW_RAMP_PS);
+    if let Some(draw) = &mcu.draw {
+        let rows = s3::Load::ALL.map(|load| draw.current(load).si.get());
+        draw_from(&mut chip, vcc, gnd, &rows);
     }
     chip
 }
@@ -257,7 +236,7 @@ pub struct Esp32s3Draw {
     /// A frame on the air at an 802.11b, an 802.11g and an 802.11n rate.
     pub wifi_tx: [Value; 3],
     /// The CPUs at 40, 80, 160 and 240 MHz, each with no core running, one, and both.
-    pub cpu: [[Value; 3]; 4],
+    pub cpu: CpuDraw,
 }
 
 impl Esp32s3Draw {
@@ -401,23 +380,6 @@ struct WireTx {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WireCpu {
-    mhz_40: WireCores,
-    mhz_80: WireCores,
-    mhz_160: WireCores,
-    mhz_240: WireCores,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WireCores {
-    idle: WireValue,
-    one_core: WireValue,
-    two_cores: WireValue,
-}
-
-#[derive(Deserialize)]
 enum WirePsram {
     #[serde(rename = "octal_8mb")]
     Octal8mb,
@@ -552,59 +514,14 @@ fn resolve_draw(part: &Ref, wire: WireDraw, out: &mut Vec<Diagnostic>) -> Option
         amp("draw.wifi_tx.ofdm", tx.ofdm),
         amp("draw.wifi_tx.ht", tx.ht),
     ];
-    let cpu = wire.cpu;
-    let mut row = |fields: [&'static str; 3], cores: WireCores| {
-        [
-            amp(fields[0], cores.idle),
-            amp(fields[1], cores.one_core),
-            amp(fields[2], cores.two_cores),
-        ]
-    };
-    let cpu = [
-        row(
-            [
-                "draw.cpu.mhz_40.idle",
-                "draw.cpu.mhz_40.one_core",
-                "draw.cpu.mhz_40.two_cores",
-            ],
-            cpu.mhz_40,
-        ),
-        row(
-            [
-                "draw.cpu.mhz_80.idle",
-                "draw.cpu.mhz_80.one_core",
-                "draw.cpu.mhz_80.two_cores",
-            ],
-            cpu.mhz_80,
-        ),
-        row(
-            [
-                "draw.cpu.mhz_160.idle",
-                "draw.cpu.mhz_160.one_core",
-                "draw.cpu.mhz_160.two_cores",
-            ],
-            cpu.mhz_160,
-        ),
-        row(
-            [
-                "draw.cpu.mhz_240.idle",
-                "draw.cpu.mhz_240.one_core",
-                "draw.cpu.mhz_240.two_cores",
-            ],
-            cpu.mhz_240,
-        ),
-    ];
-    let all = |values: [Option<Value>; 3]| -> Option<[Value; 3]> {
-        let [a, b, c] = values;
-        Some([a?, b?, c?])
-    };
-    let [c40, c80, c160, c240] = cpu.map(all);
+    let [dsss, ofdm, ht] = wifi_tx;
+    let cpu = resolve_cpu_draw(part, wire.cpu, out);
     Some(Esp32s3Draw {
         off: off?,
         light_sleep: light_sleep?,
         wifi_rx: wifi_rx?,
-        wifi_tx: all(wifi_tx)?,
-        cpu: [c40?, c80?, c160?, c240?],
+        wifi_tx: [dsss?, ofdm?, ht?],
+        cpu: cpu?,
     })
 }
 

@@ -10,8 +10,8 @@ use serde::Deserialize;
 use orbe_espressif::esp32::{self as chip_crate, Boot, Bridge, Revision};
 
 use super::espressif::{
-    DC_PATHS, Ratings, WireBlob, WireFirmware, WireRatings, find, gpio_count, gpios, mac,
-    pin_ratings, resolve_ratings,
+    CpuDraw, DC_PATHS, Ratings, WireBlob, WireCpu, WireFirmware, WireRatings, draw_from, find,
+    gpio_count, gpios, mac, pin_ratings, resolve_cpu_draw, resolve_ratings,
 };
 use crate::active::Chip;
 use crate::blob::{Blob, Blobs, Role};
@@ -44,6 +44,11 @@ const SUPPLY_BOUND_INSIDE_V: f64 = 1e-6;
 /// 0.6 V. The sheet gives no hysteresis, so the band between the two is the hysteresis.
 const CHIP_PU_HIGH: f64 = 0.75;
 const CHIP_PU_LOW_V: f64 = 0.6;
+
+/// Volt. How far over a level of its brown-out detector the supply rises before the detector takes
+/// it as back over it. No Espressif document gives a figure, so this is an assumption, a fifth of
+/// the 0.05 V a chip's level may be off by.
+const BROWN_OUT_BAND_V: f64 = 0.01;
 
 /// The pads with no output and no pulls. Datasheet v5.3, Section 2.2.
 const INPUT_ONLY: Range<u8> = 34..40;
@@ -90,6 +95,12 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32) -> Chip {
         gate: None,
         guaranteed: None,
     });
+    watches.extend(chip_crate::BROWN_OUT_V.map(|level| Watch {
+        rise: over_gnd(vcc, level + BROWN_OUT_BAND_V),
+        fall: over_gnd(vcc, level),
+        gate: None,
+        guaranteed: None,
+    }));
     if let Some(chip_pu) = mcu.chip_pu() {
         signals.push(("CHIP_PU", watches.len()));
         watches.push(Watch {
@@ -124,8 +135,12 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32) -> Chip {
     if let Some(mac) = mcu.mac {
         chip.use_mac(mac);
     }
+    // A part with a draw table follows what the chip does, so each change of it is a stop.
+    if mcu.draw.is_some() {
+        chip.follow_load();
+    }
     let output_pins = names.to_vec();
-    super::chip(
+    let mut chip = super::chip(
         part,
         outputs,
         output_pins,
@@ -133,7 +148,12 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32) -> Chip {
         signals,
         samples,
         Bridge::new(chip, gpios),
-    )
+    );
+    if let Some(draw) = &mcu.draw {
+        let rows = chip_crate::Load::ALL.map(|load| draw.current(load).si.get());
+        draw_from(&mut chip, vcc, gnd, &rows);
+    }
+    chip
 }
 
 /// A classic ESP32 with the bytes of its flash, which starts in the mask ROM as the real one does.
@@ -162,8 +182,32 @@ pub struct Esp32 {
     pub input_threshold: Threshold,
     /// The MAC its eFuses hold. `None` keeps the chip crate's own.
     pub mac: Option<[u8; 6]>,
+    /// The chip's own draw from its supply in each row of the datasheet's current tables. `None`
+    /// leaves it out, and the chip then draws only what its pins pass.
+    pub draw: Option<Esp32Draw>,
     /// The ratings the run checks. `None` leaves the chip unrated.
     pub ratings: Option<Ratings>,
+}
+
+/// Ampere, each greater than 0. The chip's own draw at `VCC` = 3.3 V in each row of ESP32 Series
+/// Datasheet v5.3, Table 4-2, that the model can stand in.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Esp32Draw {
+    /// Without its supply, or held in reset by `CHIP_PU`.
+    pub off: Value,
+    pub cpu: CpuDraw,
+}
+
+impl Esp32Draw {
+    /// The current it draws in `load` at 3.3 V.
+    pub fn current(&self, load: chip_crate::Load) -> &Value {
+        match load {
+            chip_crate::Load::Off => &self.off,
+            chip_crate::Load::Cpu { clock, running } => {
+                &self.cpu[clock as usize][usize::from(running)]
+            }
+        }
+    }
 }
 
 /// What an `esp32` starts from.
@@ -240,7 +284,17 @@ pub(crate) struct WireEsp32 {
     #[serde(default, deserialize_with = "mac")]
     mac: Option<[u8; 6]>,
     #[serde(default)]
+    draw: Option<WireDraw>,
+    #[serde(default)]
     ratings: Option<WireRatings>,
+}
+
+/// Both keys are required.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireDraw {
+    off: WireValue,
+    cpu: WireCpu,
 }
 
 impl WireEsp32 {
@@ -278,6 +332,10 @@ pub(crate) fn resolve_esp32(ctx: ParseCtx<'_>, wire: WireEsp32) -> Option<Esp32>
         wire.input_threshold,
         out,
     );
+    let draw = match wire.draw {
+        None => Some(None),
+        Some(wire) => resolve_draw(part, wire, out).map(Some),
+    };
     let ratings = match wire.ratings {
         None => Some(None),
         Some(wire) => resolve_ratings(part, wire, out).map(Some),
@@ -298,7 +356,18 @@ pub(crate) fn resolve_esp32(ctx: ParseCtx<'_>, wire: WireEsp32) -> Option<Esp32>
         leakage_resistance: leakage?,
         input_threshold: input_threshold?,
         mac: wire.mac,
+        draw: draw?,
         ratings: ratings?,
+    })
+}
+
+/// Each current of `wire`, every one greater than 0.
+fn resolve_draw(part: &Ref, wire: WireDraw, out: &mut Vec<Diagnostic>) -> Option<Esp32Draw> {
+    let off = resolve_value(part, "draw.off", "A", true, wire.off, out);
+    let cpu = resolve_cpu_draw(part, wire.cpu, out);
+    Some(Esp32Draw {
+        off: off?,
+        cpu: cpu?,
     })
 }
 

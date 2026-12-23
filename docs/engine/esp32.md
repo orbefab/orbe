@@ -11,3 +11,14 @@ A register no model keeps, or a setting the model does not run, ends the run wit
 The chip runs while its supply and `CHIP_PU` are both high. It starts at 3.0 V, the least the ESP32 Series Datasheet v5.3 recommends with a 3.3 V flash (Table 5-2), and turns off at 2.3 V, the least it recommends for the chip alone. `CHIP_PU` lets it go at 0.75 of the supply and holds it in reset at 0.6 V (Table 5-3). Turned off, it lets go of every pad and forgets all but its flash. When both are high again it starts anew.
 
 It reads its strapping pins once after each power-on or reset of the whole chip. GPIO0 low, or GPIO12 high, ends the run with [`chip.strap`](diagnostics.md#chipstrap).
+
+Its brown-out detector works while the program has it on, as ESP-IDF's start does. It looks at whether the supply stands under the level the program picked, one of 2.43, 2.48, 2.58, 2.62, 2.67, 2.70, 2.77 and 2.80 V (IDF v5.5.5, `components/esp_hw_support/power_supply/port/esp32/Kconfig.power`). A real chip's level is within 0.05 V of its number. The supply counts as back once it stands 10 mV over the level, which is an assumption, since no Espressif document gives a figure. While the supply is under the level the detector raises its interrupt. The Arduino core picks 2.43 V, and its handler prints `Brownout detector was triggered` and restarts the chip, over and over until the supply is back. A detector set to reset the chip by itself ends the run with `chip.unsupported_setting`. The two bits that have it cut the flash's and the radio's power do nothing.
+
+## Its supply draw
+
+A part with [`draw`](netlist.md#esp32) draws its own current from `VCC` to `GND` through a conductance, the current of the row it stands in over 3.3 V. The conductance moves to a new row's over 5 us, as an [ESP32-S3's](esp32s3.md#its-supply-draw) does.
+
+- **Off.** Without its supply, or while `CHIP_PU` holds it in reset.
+- **CPU.** The row of its CPU clock, with no core running, one, or both. The crystal takes the 40 MHz row, and the PLL its 80, 160 or 240 MHz row. A core is idle in its `WAITI`, and while it is held. A new count of running cores takes the row once it has held for 100 us.
+
+Table 4-2 of the ESP32 Series Datasheet v5.3 gives each clock a range, such as 30 mA to 68 mA at 240 MHz, and does not say what the cores do at its ends. A part can take the low end for two idle cores and the high end for two running ones. The radio and the sleep modes have no row, since a sketch that uses one ends its run.

@@ -7,7 +7,8 @@
 //!
 //! The chip is off until its supply and `CHIP_PU` are both high. It then starts as the real one
 //! does, in its mask ROM, with the bytes its flash has. Losing either turns it off again, and
-//! what it holds outside its flash is gone.
+//! what it holds outside its flash is gone. While it runs, its brown-out detector looks at
+//! whether the supply stands over each of [`BROWN_OUT_V`].
 //!
 //! The chip's cores may stand a few cycles past the time of a stop. So a pad's drive comes from the
 //! change the chip tells of, and never from the chip as it stands.
@@ -17,7 +18,7 @@ use std::collections::VecDeque;
 use orbe_mcu::{self as mcu, Frame, Mcu, Note, Phase};
 use orbe_model::{Drive, Readings, Stop, Time};
 
-use super::{Esp32, Fault, Halt, Refused, Why};
+use super::{Esp32, Fault, Halt, Load, Refused, Why};
 use crate::host::{flash_refused, pad_drive, pc, tick, time, unsupported};
 use crate::s3::{PadDrive, Pc, Tick};
 
@@ -30,6 +31,11 @@ pub const PINS: [&str; 31] = [
     "GPIO25", "GPIO26", "GPIO27", "GPIO32", "GPIO33", "GPIO34", "GPIO35", "GPIO36", "GPIO37",
     "GPIO38", "GPIO39", "CHIP_PU",
 ];
+
+/// Volt. The supply the brown-out detector finds too low at each of its levels, the first the one
+/// ESP-IDF's Arduino setting picks. Each chip's is within 0.05 V of it. IDF v5.5.5,
+/// `components/esp_hw_support/power_supply/port/esp32/Kconfig.power`.
+pub const BROWN_OUT_V: [f64; 8] = [2.43, 2.48, 2.58, 2.62, 2.67, 2.70, 2.77, 2.80];
 
 /// Whether `pad` is a channel of an ADC. ESP32 datasheet v5.3, section 4.9.1.
 pub fn adc_pad(pad: u8) -> bool {
@@ -75,7 +81,11 @@ pub struct Bridge {
     pulled_down: Vec<bool>,
     /// The GPIOs' levels it last took, in watch order. Empty before the first input.
     levels: Vec<bool>,
+    /// The brown-out levels the supply stands under, bit `k` for level `k`.
+    under: u8,
     power: Power,
+    /// Its place in [`Load::ALL`], as of the last stop.
+    load: u8,
     next: Option<(Time, Next)>,
     /// The latest time this copy has given the host: its last stop, or the limit of a call
     /// that met none.
@@ -116,7 +126,9 @@ impl Clone for Bridge {
             image,
             pulled_down,
             levels,
+            under,
             power,
+            load,
             next,
             served,
             fault,
@@ -132,7 +144,9 @@ impl Clone for Bridge {
         levels.clone_from(&source.levels);
         archived.clone_from(&source.archived);
         *outputs = source.outputs;
+        *under = source.under;
         *power = source.power;
+        *load = source.load;
         *next = source.next;
         *served = source.served;
         *fault = source.fault;
@@ -158,7 +172,9 @@ impl Bridge {
             gpios,
             outputs,
             levels: Vec::new(),
+            under: 0,
             power: Power::Init,
+            load: 0,
             next: None,
             served: None,
             fault: None,
@@ -167,7 +183,17 @@ impl Bridge {
             drove: 0,
         };
         bridge.take_pads();
+        bridge.load = bridge.drawn().index();
         bridge
+    }
+
+    /// The row of the datasheet's current tables it is in. Held in reset by `CHIP_PU` it draws the
+    /// power-off row.
+    fn drawn(&self) -> Load {
+        match self.power {
+            Power::Init | Power::On { .. } => self.chip.load(),
+            Power::Off => Load::Off,
+        }
     }
 
     fn origin(&self) -> Time {
@@ -265,7 +291,7 @@ impl Bridge {
                         self.put(output.into(), change.drive);
                     }
                 }
-                Halt::Sent(_) => {}
+                Halt::Sent(_) | Halt::Load(_) => {}
                 Halt::Sample(..) => {
                     sample = true;
                     break;
@@ -278,6 +304,7 @@ impl Bridge {
             }
             halt = self.chip.run_until(tick.expect("a halt's tick"));
         }
+        self.load = self.drawn().index();
         Some(Stop {
             at,
             sample,
@@ -317,7 +344,8 @@ impl Halt {
     fn at(self) -> Tick {
         match self {
             Halt::Change(change) => change.at,
-            Halt::Sample(at, _) | Halt::Transfer(at) | Halt::Sent(at) | Halt::Fault(at, _) => at,
+            Halt::Sample(at, _) | Halt::Fault(at, _) => at,
+            Halt::Transfer(at) | Halt::Sent(at) | Halt::Load(at) => at,
         }
     }
 }
@@ -351,6 +379,11 @@ impl Mcu for Bridge {
         &self.pulled_down
     }
 
+    #[inline]
+    fn load(&self) -> u8 {
+        self.load
+    }
+
     /// Once FreeRTOS runs its tick, which starts just before `setup()` or `app_main`.
     fn started(&self) -> bool {
         self.ran || self.chip.os_ticks()
@@ -377,11 +410,16 @@ impl Mcu for Bridge {
             .sample(pad, volts[k.expect("a conversion's pad has a net")]);
     }
 
-    /// Its GPIOs' levels, in watch order, then its supply's and its `CHIP_PU`'s where the host
-    /// watches them.
+    /// Its GPIOs' levels, in watch order, then its supply's, whether the supply is over each of
+    /// [`BROWN_OUT_V`], and its `CHIP_PU`'s where the host watches it.
     fn input(&mut self, at: Time, levels: &[bool]) {
         let (gpios, powers) = levels.split_at(self.gpios.len());
-        let on = powers.iter().all(|&high| high);
+        let (over, chip_pu) = powers[1..].split_at(BROWN_OUT_V.len());
+        let on = powers[0] && chip_pu.iter().all(|&high| high);
+        let over = over
+            .iter()
+            .rev()
+            .fold(0, |bits, &over| bits << 1 | u8::from(over));
         let starts = match (self.power, on) {
             (Power::Init, true) => {
                 self.power = Power::On { origin: Time::ZERO };
@@ -404,6 +442,10 @@ impl Mcu for Bridge {
             if starts || self.levels.get(k) != Some(&level) {
                 self.chip.input(tick, self.gpios[k], level);
             }
+        }
+        if starts || self.under != !over {
+            self.under = !over;
+            self.chip.supply(tick, self.under);
         }
         self.levels.clear();
         self.levels.extend_from_slice(gpios);

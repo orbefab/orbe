@@ -126,6 +126,10 @@ pub(crate) struct Soc {
     pub(crate) ended: VecDeque<Tick>,
     /// The next change of those drives, as the run was last told.
     promised: Tick,
+    /// Whether the run follows what the chip draws, so [`Soc::redraw`] keeps a tick.
+    pub(crate) draws: bool,
+    /// The first tick at which what it draws may have changed since the run last looked.
+    pub(crate) redrawn: Option<Tick>,
     /// The cycle of the clock's last change.
     clock_since: Cycle,
     /// The latest tick a peripheral saw. A later access is never earlier.
@@ -185,6 +189,8 @@ impl Soc {
             hears: false,
             ended: VecDeque::new(),
             promised: NEVER,
+            draws: false,
+            redrawn: None,
             clock_since: Cycle(0),
             latest: Tick(0),
             steer: false,
@@ -210,6 +216,7 @@ impl Soc {
         };
         self.clock.switch(at.max(self.clock_since), RESET_CLOCK);
         self.clock_since = at.max(self.clock_since);
+        self.redraw(now);
         self.dport = Dport::default();
         self.flash.reset(now);
         self.sha = Sha::default();
@@ -232,7 +239,9 @@ impl Soc {
         self.kept.reset(rtc);
         self.rtc.reset_core(now);
         if rtc {
+            let under = self.rtc.under();
             self.rtc = Rtc::new(now);
+            self.rtc.supply(now, under);
             self.adc = Adc::new();
             self.memory.clear_rtc();
         }
@@ -313,6 +322,7 @@ impl Soc {
         }
         self.clock.switch(since, source);
         self.clock_since = since;
+        self.redraw(now);
         self.steer = true;
         self.asks = true;
     }
@@ -441,6 +451,21 @@ impl Soc {
         self.route(at);
     }
 
+    /// The supply stands under the brown-out levels of `under` from `at` on, as
+    /// [`Soc::input`] takes a level.
+    pub(crate) fn supply(&mut self, at: Tick, under: u8) {
+        self.latest = self.latest.max(at);
+        self.run_buses_to(self.latest, at);
+        self.rtc.supply(self.latest, under);
+    }
+
+    /// What the chip draws may have changed at `at`.
+    pub(crate) fn redraw(&mut self, at: Tick) {
+        if self.draws {
+            self.redrawn = Some(self.redrawn.map_or(at, |first| first.min(at)));
+        }
+    }
+
     pub(crate) fn drive(&self, pad: u8) -> PadDrive {
         self.pins.drive(pad)
     }
@@ -459,6 +484,7 @@ impl Soc {
         soc.efuse.reset();
         soc.pads = self.pads;
         soc.hears = self.hears;
+        soc.draws = self.draws;
         soc.buses.whole = self.buses.whole;
         soc
     }

@@ -10,6 +10,11 @@
 //! store to the update register latches the count at the clock's next edge. The watchdog counts
 //! the same clock, and guards the boot from power-on.
 //!
+//! The brown-out detector looks while the program has it on. It raises its interrupt while the
+//! supply stands under the level the program picked, so a clear of the interrupt does not outlast
+//! a supply that stays low. The model refuses its reset of the chip, which no Arduino sketch
+//! turns on, and leaves out what it does to the flash and the radio.
+//!
 //! A store that puts the chip to sleep is refused.
 //!
 //! IDF v5.5.5, `components/soc/esp32/register/soc/rtc_cntl_reg.h` and
@@ -41,6 +46,7 @@ const WDT_CONFIG0: u32 = 0x8c;
 const WDT_FEED: u32 = 0xa0;
 const WDT_WPROTECT: u32 = 0xa4;
 const SW_CPU_STALL: u32 = 0xac;
+const BROWN_OUT: u32 = 0xd4;
 
 const UPDATE: u32 = 1 << 31;
 const TIME_VALID: u32 = 1 << 30;
@@ -53,8 +59,15 @@ const STATE0_RESET: u32 = 0x3 << 20;
 const BBPLL_FORCE_PD: u32 = 1 << 10;
 /// `RTC_CNTL_WDT_INT_ENA` and its fellows.
 const WDT_INT: u32 = 1 << 3;
-/// `RTC_CNTL_BROWN_OUT_INT_ENA`. The supply never browns out here.
+/// `RTC_CNTL_BROWN_OUT_INT_ENA` and its fellows.
 const BROWN_OUT_INT: u32 = 1 << 7;
+/// `RTC_CNTL_BROWN_OUT_DET`, whether the supply is under the level, `RTC_CNTL_BROWN_OUT_ENA`,
+/// `RTC_CNTL_DBROWN_OUT_THRES` and `RTC_CNTL_BROWN_OUT_RST_ENA`.
+const BROWN_OUT_DET: u32 = 1 << 31;
+const BROWN_OUT_ENA: u32 = 1 << 30;
+const BROWN_OUT_LEVEL_SHIFT: u32 = 27;
+const BROWN_OUT_RST_ENA: u32 = 1 << 26;
+const BROWN_OUT_RESET: u32 = 0x13ff_0000;
 /// `RTC_CNTL_ANA_CLK_RTC_SEL`, 0 for the RC oscillator.
 const SLOW_SEL: u32 = 0x3 << 30;
 /// `RTC_CNTL_FAST_CLK_RTC_SEL`, 0 for the crystal over 4 and 1 for the 8 MHz oscillator, and
@@ -126,6 +139,9 @@ pub(crate) struct Rtc {
     unlocked: u32,
     enabled: u32,
     raw: u32,
+    brown_out: u32,
+    /// Bit `k` is level `k` of the brown-out detector, which the supply stands under.
+    under: u8,
 }
 
 impl Rtc {
@@ -143,6 +159,8 @@ impl Rtc {
             unlocked: WDT_KEY,
             enabled: 0,
             raw: 0,
+            brown_out: BROWN_OUT_RESET,
+            under: 0,
         };
         let acts = Rtc::acts(rtc.wdt_config0).expect("the reset value");
         rtc.dog.run(now, acts);
@@ -218,9 +236,39 @@ impl Rtc {
         }
     }
 
+    /// The brown-out levels the supply stands under, bit `k` for level `k`.
+    pub(crate) fn under(&self) -> u8 {
+        self.under
+    }
+
+    /// The supply stands under the levels of `under` from `now` on.
+    pub(crate) fn supply(&mut self, now: Tick, under: u8) {
+        self.settle(now);
+        self.under = under;
+        self.detect();
+    }
+
+    /// Whether the detector is on and the supply is under its level.
+    fn browned_out(&self) -> bool {
+        let level = self.brown_out >> BROWN_OUT_LEVEL_SHIFT & 0x7;
+        self.brown_out & BROWN_OUT_ENA != 0 && self.under >> level & 1 != 0
+    }
+
+    fn detect(&mut self) {
+        if self.browned_out() {
+            self.raw |= BROWN_OUT_INT;
+        }
+    }
+
+    /// The interrupts that hold its line high, `RTC_CNTL_INT_ST_REG`.
+    fn status(&self) -> u32 {
+        let level = self.wdt_config0 & WDT_LEVEL_INT_EN != 0;
+        self.raw & self.enabled & if level { u32::MAX } else { !WDT_INT }
+    }
+
     /// Whether its interrupt line is high.
     pub(crate) fn line(&self) -> bool {
-        self.raw & self.enabled != 0 && self.wdt_config0 & WDT_LEVEL_INT_EN != 0
+        self.status() != 0
     }
 
     /// When its line may rise next.
@@ -244,13 +292,14 @@ impl Rtc {
             STATE0 => STATE0_RESET,
             RESET_STATE => STAT_VECTOR_SEL | (self.causes[1] as u32) << 6 | self.causes[0] as u32,
             INT_ENA => self.enabled,
-            INT_ST => u32::from(self.line()) * WDT_INT,
+            INT_ST => self.status(),
             INT_CLR | WDT_FEED => 0,
             CLK_CONF => self.clk_conf,
             WDT_CONFIG0 => self.wdt_config0,
             0x90..=0x9c => self.dog.holds[(offset - 0x90) as usize / 4],
             WDT_WPROTECT => self.unlocked,
             SW_CPU_STALL => self.sw_cpu_stall,
+            BROWN_OUT => self.brown_out | (u32::from(self.browned_out()) * BROWN_OUT_DET),
             _ => return None,
         })
     }
@@ -292,7 +341,10 @@ impl Rtc {
                 return refused("an interrupt other than the watchdog's and the brown-out's");
             }
             INT_ENA => self.enabled = value,
-            INT_CLR => self.raw &= !value,
+            INT_CLR => {
+                self.raw &= !value;
+                self.detect();
+            }
             CLK_CONF if value & SLOW_SEL != 0 => {
                 return refused("a slow clock other than the 150 kHz oscillator");
             }
@@ -312,6 +364,13 @@ impl Rtc {
             WDT_FEED => self.dog.feed(now),
             WDT_WPROTECT => self.unlocked = value,
             SW_CPU_STALL => self.sw_cpu_stall = value,
+            BROWN_OUT if value & BROWN_OUT_ENA != 0 && value & BROWN_OUT_RST_ENA != 0 => {
+                return refused("a reset of the chip by the brown-out detector");
+            }
+            BROWN_OUT => {
+                self.brown_out = value & !BROWN_OUT_DET;
+                self.detect();
+            }
             _ => return None,
         }
         steer.hold = before != [CoreId::Pro, CoreId::App].map(|id| self.stalled(id));
@@ -363,6 +422,36 @@ mod tests {
         assert_eq!(rtc.read(Tick(11 * SLOW - 1), TIME_UPDATE), Some(0));
         assert_eq!(rtc.read(Tick(11 * SLOW), TIME_UPDATE), Some(TIME_VALID));
         assert_eq!(rtc.read(Tick(20 * SLOW), TIME0), Some(11));
+    }
+
+    /// ESP-IDF's Arduino setting: level 0, the interrupt and no reset.
+    #[test]
+    fn the_brown_out_detector_interrupts_while_the_supply_is_under_its_level() {
+        let on = BROWN_OUT_ENA | 0x3ff << 16;
+        let mut rtc = Rtc::new(Tick(0));
+        let write = |rtc: &mut Rtc, offset, value| {
+            rtc.write(Tick(0), offset, value).unwrap().unwrap();
+        };
+        write(&mut rtc, INT_ENA, BROWN_OUT_INT);
+        rtc.supply(Tick(0), 0xff);
+        assert!(!rtc.line(), "off");
+        rtc.supply(Tick(0), 0xfe);
+        write(&mut rtc, BROWN_OUT, on);
+        assert!(!rtc.line(), "over level 0");
+        rtc.supply(Tick(0), 0xff);
+        assert!(rtc.line());
+        assert_eq!(rtc.read(Tick(0), INT_ST), Some(BROWN_OUT_INT));
+        assert_eq!(rtc.read(Tick(0), BROWN_OUT), Some(on | BROWN_OUT_DET));
+        write(&mut rtc, INT_CLR, BROWN_OUT_INT);
+        assert!(rtc.line(), "still under it");
+        rtc.supply(Tick(0), 0xfe);
+        assert!(rtc.line(), "until a clear");
+        write(&mut rtc, INT_CLR, BROWN_OUT_INT);
+        assert!(!rtc.line());
+        write(&mut rtc, BROWN_OUT, on | 1 << BROWN_OUT_LEVEL_SHIFT);
+        assert!(rtc.line(), "under level 1");
+        let reset = rtc.write(Tick(0), BROWN_OUT, on | BROWN_OUT_RST_ENA);
+        assert!(reset.unwrap().is_err());
     }
 
     #[test]

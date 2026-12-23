@@ -12,11 +12,15 @@
 //! Unlike on the S3, either core can hold or reset the other, since a restart from the APP CPU
 //! resets and stalls the PRO CPU. Both cores exist from power-on, with the APP CPU held. `CCOUNT`
 //! counts through a hold.
+//!
+//! On a chip that follows its draw, each core stops where it enters `WAITI` and where it takes the
+//! interrupt that ends one, so the run sees each change of how many cores run at its cycle.
 
 use orbe_xtensa::{Core, Cycle, Decodes, RamSpin, Sr, Stop};
 
 use super::soc::{CoreBus, Soc, Step};
-use crate::s3::CoreId;
+use crate::running::Running;
+use crate::s3::{CoreId, Tick};
 
 type Xtensa = Core<orbe_xtensa::Esp32>;
 
@@ -92,6 +96,10 @@ pub(crate) struct Cores {
     reached: Cycle,
     /// FreeRTOS ran its tick on a core that a reset has started over since.
     ticked: bool,
+    /// How many cores the chip draws for.
+    running: Running,
+    /// Whether each core stops where its `WAITI` starts and ends, so the run follows `running`.
+    waits: bool,
 }
 
 /// Why [`Cores::run_until`] returned before its limit.
@@ -110,6 +118,50 @@ impl Cores {
             lanes: BOTH.map(|id| Lane::new(id, soc.held(id))),
             reached: Cycle(0),
             ticked: false,
+            running: Running::new(1),
+            waits: false,
+        }
+    }
+
+    /// How many cores run instructions, each while nothing holds it and it is not in `WAITI`. A
+    /// core at a jump to itself runs it.
+    fn count(&self) -> u8 {
+        let runs = |lane: &&Lane| !lane.held && !lane.core.waiting();
+        self.lanes.iter().filter(runs).count() as u8
+    }
+
+    /// Has each core stop where its `WAITI` starts and ends, so the run follows how many run.
+    pub(crate) fn follow_waits(&mut self) {
+        self.waits = true;
+        self.running = Running::new(self.count());
+        for lane in &mut self.lanes {
+            lane.core.stop_at_waits();
+        }
+    }
+
+    /// How many cores the chip draws for, and the tick by which a new count takes its place.
+    pub(crate) fn counted(&self) -> u8 {
+        self.running.counted()
+    }
+
+    pub(crate) fn settles(&self) -> Option<Tick> {
+        self.running.settles()
+    }
+
+    /// Draws for a new count that has held by `now`, from the tick it did, which [`Soc::redraw`]
+    /// takes.
+    pub(crate) fn settle(&mut self, now: Tick, soc: &mut Soc) {
+        if let Some(at) = self.running.settle(now) {
+            soc.redraw(at);
+        }
+    }
+
+    /// The step that ended at `cycle` may have changed how many cores run.
+    fn recount(&mut self, cycle: Cycle, soc: &mut Soc) {
+        if self.waits {
+            let now = soc.time(cycle);
+            self.settle(now, soc);
+            self.running.recount(self.count(), now);
         }
     }
 
@@ -146,18 +198,22 @@ impl Cores {
     }
 
     /// Starts both cores over at `at`, as a reset of the whole chip does.
-    pub(crate) fn reset(&mut self, soc: &Soc, at: Cycle) {
+    pub(crate) fn reset(&mut self, soc: &mut Soc, at: Cycle) {
         for id in BOTH {
             self.start_over(id, at);
             self.lanes[id as usize].held = soc.held(id);
         }
         self.reached = at;
+        self.recount(at, soc);
     }
 
     fn start_over(&mut self, id: CoreId, at: Cycle) {
         let lane = &mut self.lanes[id as usize];
         self.ticked |= lane.ticks();
         lane.core = Core::reset(id.reset(), at);
+        if self.waits {
+            lane.core.stop_at_waits();
+        }
         lane.run = Run::Ready;
     }
 
@@ -166,8 +222,10 @@ impl Cores {
         self.reached = keys.into_iter().flatten().min().unwrap_or(until);
     }
 
-    /// Runs the cores in order until every key reaches `until`, or a core stops early.
-    pub(crate) fn run_until(&mut self, soc: &mut Soc, until: Cycle) -> Option<Early> {
+    /// Runs the cores in order until every key reaches `until`, or a core stops early. A new count
+    /// of running cores brings `until` nearer, to the cycle it settles at, so the chip draws for it
+    /// before anything a core does later.
+    pub(crate) fn run_until(&mut self, soc: &mut Soc, mut until: Cycle) -> Option<Early> {
         loop {
             let keys = self.lanes.each_ref().map(Lane::key);
             let pick = match keys {
@@ -210,6 +268,12 @@ impl Cores {
             let steered = std::mem::take(&mut soc.steer);
             if steered {
                 self.apply(soc, pick, start);
+            }
+            if steered || stop == Stop::Wait {
+                self.recount(self.lanes[pick as usize].core.cycle(), soc);
+                if let Some(at) = self.settles() {
+                    until = until.min(soc.clock.cycle_after(at));
+                }
             }
             let asked = std::mem::take(&mut soc.asks);
             match stop {

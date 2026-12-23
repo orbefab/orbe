@@ -1783,6 +1783,7 @@ Each GPIO with a net is a DC path to `VCC` and to `GND` in every drive state, th
 | `pull_up_resistance`, `pull_down_resistance`, `leakage_resistance` | `ohm` | the resistor's |
 | `input_threshold.low`, `input_threshold.high` | `1` | as an `esp32s3`'s |
 | `mac` | a MAC | optional, as an `esp32s3`'s |
+| `draw.off`, and `idle`, `one_core` and `two_cores` of each of `draw.cpu.mhz_40`, `draw.cpu.mhz_80`, `draw.cpu.mhz_160` and `draw.cpu.mhz_240` | `A` | optional `draw` object, with every key; each greater than 0 |
 | `ratings` | | optional, as an `esp32s3`'s |
 
 `rom` picks the chip's revision. Its SHA-256 and length are `bef39889393de40d7ae8dcf1cfe0bba32435a96a0b6ec35839724a9fddd6049f` and 845,900 bytes for revision 1, or `920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31` and 857,500 bytes for revision 3. Another value is `netlist.firmware` rule `rom`. The ROM reads the bootloader at `0x1000`, and the bootloader the partition table at `0x8000`. A flash without either is rule `image`. What the bootloader finds past those it prints, as on a board. A region past the end of the 4 MB, or on a byte an earlier region placed, is rule `region`.
@@ -1790,6 +1791,8 @@ Each GPIO with a net is a DC path to `VCC` and to `GND` in every drive state, th
 Each GPIO with a net drives, pulls and leaks as an `esp32s3`'s does, but for two groups. GPIO16 and GPIO17, in the `VDD_SDIO` domain, drive high through `sdio_high_resistance`. GPIO34 to GPIO39 neither drive nor pull. A GPIO reads its level through `input_threshold`. The ones an ADC has a channel on, GPIO0, GPIO2, GPIO4, GPIO12 to GPIO15, GPIO25 to GPIO27 and GPIO32 to GPIO39, are also sampled as `V(pin) - V(GND)`.
 
 The values are Table 5-3 of the ESP32 Series Datasheet v5.3, at 3.3 V and 25 C. They are an `esp32s3`'s, with `sdio_high_resistance` 33 ohm beside them, from `IOH` 20 mA at `VOH` 2.64 V.
+
+With `draw`, the chip draws the current of the row it stands in, at 3.3 V, as [esp32.md](esp32.md#its-supply-draw) says. Without it, the chip draws only what its pins pass.
 
 ### Blobs
 

@@ -1,12 +1,15 @@
-//! What the netlist parts of both Espressif chips share: how parse reads their blobs, MAC and
-//! ratings, and which of their nets are GPIOs.
+//! What the netlist parts of both Espressif chips share: how parse reads their blobs, MAC, draw
+//! and ratings, and which of their nets are GPIOs.
+
+use std::sync::Arc;
 
 use serde::Deserialize;
 
+use crate::active::{Chip, Core, Supply};
 use crate::blob::{Blob, Blobs, Role, Sha256};
 use crate::diagnostic::{BlobRule, Diagnostic};
 use crate::name::Ref;
-use crate::netlist::json::{WireRating, WireValue, resolve_limit, resolve_rating};
+use crate::netlist::json::{WireRating, WireValue, resolve_limit, resolve_rating, resolve_value};
 use crate::netlist::{NetId, Rating, Value};
 use crate::ratings::{Ceiling, PinRatings, PinWindow, SupplyMin};
 
@@ -90,6 +93,112 @@ pub(crate) fn pin_ratings(ratings: &Ratings, pins: &[NetId], names: &[&'static s
         supply_mins,
         supply_max: None,
     }
+}
+
+/// The supply at which a chip's own conductance draws each current of its part's `draw`, volt.
+/// ESP32-S3 Series Datasheet v2.2 Section 5.6.1 measures every current with a 3.3 V supply. ESP32
+/// Series Datasheet v5.3 names none for its Table 4-2, and measures its radio with 3.3 V in
+/// Section 5.4.
+const DRAW_AT: f64 = 3.3;
+
+/// Picoseconds a chip's own draw takes to move linearly from one load's current to the next.
+/// The datasheets give each row's current and not how a chip moves between them, so this is an
+/// assumption, and a part's `not_simulated` says so. A step settles the ESP32-S3-DevKitC's 3.3 V
+/// rail, 2.5 mohm against about 43 uF, at steps of about 2 ns, and so cost about 85 to 200 steps a
+/// change. 5 us is under a sixth of the shortest frame an ESP32-S3 sends, about 34 us at an OFDM
+/// rate, and a twentieth of the 100 us a new count of running cores holds before its row applies.
+/// Changes inside one another's ramp add, so each row keeps its charge.
+pub(crate) const DRAW_RAMP_PS: u64 = 5_000_000;
+
+/// Has `chip` draw its own current from `vcc` into `gnd`, the ampere of `rows` at its load's place.
+pub(crate) fn draw_from(chip: &mut Chip, vcc: NetId, gnd: NetId, rows: &[f64]) {
+    chip.supply = Some(Supply {
+        vcc,
+        gnd,
+        conductances: rows.iter().map(|amps| amps / DRAW_AT).collect(),
+        ramp: DRAW_RAMP_PS,
+        held: Arc::from([]),
+    });
+    if let Core::Mcu(mcu) = &mut chip.core {
+        mcu.ramp_load(DRAW_RAMP_PS);
+    }
+}
+
+/// Ampere, each greater than 0: the CPUs at 40, 80, 160 and 240 MHz, each with no core running,
+/// one, and both.
+pub type CpuDraw = [[Value; 3]; 4];
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WireCpu {
+    mhz_40: WireCores,
+    mhz_80: WireCores,
+    mhz_160: WireCores,
+    mhz_240: WireCores,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireCores {
+    idle: WireValue,
+    one_core: WireValue,
+    two_cores: WireValue,
+}
+
+/// Each current of `wire`, every one greater than 0.
+pub(crate) fn resolve_cpu_draw(
+    part: &Ref,
+    wire: WireCpu,
+    out: &mut Vec<Diagnostic>,
+) -> Option<CpuDraw> {
+    let mut amp = |field: &'static str, value| resolve_value(part, field, "A", true, value, out);
+    let mut row = |fields: [&'static str; 3], cores: WireCores| {
+        [
+            amp(fields[0], cores.idle),
+            amp(fields[1], cores.one_core),
+            amp(fields[2], cores.two_cores),
+        ]
+    };
+    let rows = [
+        row(
+            [
+                "draw.cpu.mhz_40.idle",
+                "draw.cpu.mhz_40.one_core",
+                "draw.cpu.mhz_40.two_cores",
+            ],
+            wire.mhz_40,
+        ),
+        row(
+            [
+                "draw.cpu.mhz_80.idle",
+                "draw.cpu.mhz_80.one_core",
+                "draw.cpu.mhz_80.two_cores",
+            ],
+            wire.mhz_80,
+        ),
+        row(
+            [
+                "draw.cpu.mhz_160.idle",
+                "draw.cpu.mhz_160.one_core",
+                "draw.cpu.mhz_160.two_cores",
+            ],
+            wire.mhz_160,
+        ),
+        row(
+            [
+                "draw.cpu.mhz_240.idle",
+                "draw.cpu.mhz_240.one_core",
+                "draw.cpu.mhz_240.two_cores",
+            ],
+            wire.mhz_240,
+        ),
+    ];
+    let all = |values: [Option<Value>; 3]| -> Option<[Value; 3]> {
+        let [a, b, c] = values;
+        Some([a?, b?, c?])
+    };
+    let [c40, c80, c160, c240] = rows.map(all);
+    Some([c40?, c80?, c160?, c240?])
 }
 
 /// An Espressif chip's ratings. Each is `None` when the part leaves it unrated.

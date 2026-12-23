@@ -15,6 +15,7 @@ mod bridge;
 mod buses;
 mod cores;
 mod dport;
+mod draw;
 mod efuse;
 mod flash;
 mod i2c;
@@ -45,14 +46,15 @@ use flash::Flash;
 use soc::Soc;
 
 pub use blocks::Refused;
-pub use bridge::{Bridge, PINS, adc_pad};
+pub use bridge::{BROWN_OUT_V, Bridge, PINS, adc_pad};
+pub use draw::Load;
 pub use efuse::Revision;
 pub use rtc::ResetCause;
 pub use soc::{PadChange, Why};
 pub use spi::{SpiPads, Transfer};
 pub use uart::Sent;
 
-pub use crate::s3::{CoreId, FlashRefusal, PadDrive, TICK_HZ, Tick};
+pub use crate::s3::{CoreId, FlashRefusal, PadDrive, Speed, TICK_HZ, Tick};
 
 /// What a chip starts from.
 #[derive(Clone, Debug)]
@@ -97,6 +99,9 @@ pub enum Halt {
     /// The stop bits of a byte a UART sent ended at this tick. Only a run that
     /// [`Esp32::hear_serial`] asked for it halts here.
     Sent(Tick),
+    /// What the chip draws changed at this tick, as [`Esp32::load`] now says. Only a run that
+    /// [`Esp32::follow_load`] asked for it halts here.
+    Load(Tick),
     /// The chip did something the model does not, at this tick. It runs no further.
     Fault(Tick, Fault),
 }
@@ -111,6 +116,8 @@ pub struct Esp32 {
     fault: Option<Fault>,
     /// The bytes the run halted at last.
     told: Option<Transfer>,
+    /// What it draws from its last [`Halt::Load`] on.
+    drawn: Load,
 }
 
 impl Esp32 {
@@ -126,13 +133,47 @@ impl Esp32 {
     }
 
     fn from_soc(soc: Soc) -> Esp32 {
-        Esp32 {
+        let mut chip = Esp32 {
             cores: Cores::new(&soc),
             soc,
             resets: Vec::new(),
             fault: None,
             told: None,
+            drawn: Load::Off,
+        };
+        if chip.soc.draws {
+            chip.cores.follow_waits();
         }
+        chip.drawn = chip.load_now();
+        chip
+    }
+
+    /// Has the run halt at each change of what the chip draws, which costs it a stop where a core
+    /// starts and ends a wait. Call it before the chip runs.
+    pub fn follow_load(&mut self) {
+        self.soc.draws = true;
+        self.cores.follow_waits();
+        self.drawn = self.load_now();
+    }
+
+    /// What it draws from its supply, as a row of the datasheet's current tables, from its last
+    /// halt on.
+    pub fn load(&self) -> Load {
+        self.drawn
+    }
+
+    /// The row it stands in where its cores do.
+    fn load_now(&self) -> Load {
+        Load::Cpu {
+            clock: Speed::of(self.soc.clock.source),
+            running: self.cores.counted(),
+        }
+    }
+
+    /// The supply stands under the brown-out detector's levels of `under` from `at` on, bit `k`
+    /// for level `k`, as [`Esp32::input`] sets a pad's.
+    pub fn supply(&mut self, at: Tick, under: u8) {
+        self.soc.supply(at, under);
     }
 
     /// The tick through which the chip has run.
@@ -248,16 +289,22 @@ impl Esp32 {
 
     /// Runs through `limit`, or to the first halt before it.
     ///
-    /// The cores run to the next watchdog reset or the next edge a peripheral sends to a net at the
-    /// most, and return after a store that asks for a reset, changes the clock, brings a reset
-    /// nearer, changes a pad with a net or starts the ADC. Where they return depends on the steps alone, so a run
-    /// split at any limits is the same run.
+    /// The cores run to the next watchdog reset, the next edge a peripheral sends to a net or the
+    /// next count of running cores at the most, and return after a store that asks for a reset,
+    /// changes the clock, brings a reset nearer, changes a pad with a net or starts the ADC. Where
+    /// they return depends on the steps alone, so a run split at any limits is the same run.
     pub fn run_until(&mut self, limit: Tick) -> Option<Halt> {
         loop {
             self.soc.settle(self.cores.reached());
+            self.cores.settle(self.tick(), &mut self.soc);
+            if self.soc.redrawn.is_some() && self.load_now() == self.drawn {
+                self.soc.redrawn = None;
+            }
+            let redrawn = self.soc.redrawn.filter(|&at| at <= limit);
             let sample = self.soc.adc.waits().filter(|&(at, _)| at <= limit);
             let reached = self.tick().min(limit);
             let until = sample.map_or(limit, |(at, _)| at);
+            let until = redrawn.map_or(until, |at| at.min(until));
             // Bytes told at a pad's move come before it, and it before a byte that ends then.
             let ended = self.soc.ended.front().map_or(until, |&at| at.min(until));
             let change = self.soc.changes.front().map_or(ended, |change| change.at);
@@ -276,6 +323,11 @@ impl Esp32 {
             if let Some(at) = self.soc.ended.pop_front_if(|&mut at| at <= until) {
                 return Some(Halt::Sent(at));
             }
+            if let Some(at) = redrawn.filter(|&at| at == until) {
+                self.soc.redrawn = None;
+                self.drawn = self.load_now();
+                return Some(Halt::Load(at));
+            }
             if let Some((at, pad)) = sample.filter(|&(at, _)| at == until) {
                 return Some(Halt::Sample(at, pad));
             }
@@ -292,6 +344,7 @@ impl Esp32 {
             }
             let change = self.soc.promise();
             let end = reset.map_or(change, |(at, _)| at.min(change));
+            let end = self.cores.settles().map_or(end, |at| at.min(end));
             let until = self.soc.clock.cycle_after(end.min(Tick(limit.0 + 1)));
             let early = self.cores.run_until(&mut self.soc, until);
             let now = self.tick();
@@ -320,7 +373,7 @@ impl Esp32 {
         let cause = self.soc.reset(cause, at);
         self.resets.push((now, cause));
         self.soc.dport.recorded = recorded;
-        self.cores.reset(&self.soc, at);
+        self.cores.reset(&mut self.soc, at);
     }
 }
 

@@ -39,6 +39,31 @@
       "low": { "value": 0.25, "unit": "1", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-3, VIL at most 0.25 x VDD", "basis": "max" } }, "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so this is the midpoint of its guaranteed low and high." } } } },
       "high": { "value": 0.75, "unit": "1", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-3, VIH at least 0.75 x VDD", "basis": "min" } }, "typical": { "value": 0.5, "unit": "1", "source": { "estimate": { "note": "The sheet gives no typical switch point, so this is the midpoint of its guaranteed low and high." } } } },
     },
+    "draw": {
+      "off": { "value": 1e-6, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, power off, CHIP_PU low, 1 uA", "basis": "typical" } } },
+      "cpu": {
+        "mhz_40": {
+          "idle": { "value": 0.0165, "unit": "A", "source": { "estimate": { "note": "The sheet has no 40 MHz row, so this goes on down the line from its 160 MHz and 80 MHz ones." } } },
+          "one_core": { "value": 0.0205, "unit": "A", "source": { "estimate": { "note": "The sheet has no 40 MHz row, so this goes on down the line from its 160 MHz and 80 MHz ones." } } },
+          "two_cores": { "value": 0.0245, "unit": "A", "source": { "estimate": { "note": "The sheet has no 40 MHz row, so this goes on down the line from its 160 MHz and 80 MHz ones." } } },
+        },
+        "mhz_80": {
+          "idle": { "value": 0.02, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, Modem-sleep, 80 MHz, dual-core chips, 20 mA to 31 mA, the low end, taken as both cores idle", "basis": "typical" } } },
+          "one_core": { "value": 0.0255, "unit": "A", "source": { "estimate": { "note": "The sheet gives a range and no row for one core, so this is halfway along Table 4-2's 80 MHz range." } } },
+          "two_cores": { "value": 0.031, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, Modem-sleep, 80 MHz, dual-core chips, 20 mA to 31 mA, the high end, taken as both cores running", "basis": "typical" } } },
+        },
+        "mhz_160": {
+          "idle": { "value": 0.027, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, Modem-sleep, 160 MHz, dual-core chips, 27 mA to 44 mA, the low end, taken as both cores idle", "basis": "typical" } } },
+          "one_core": { "value": 0.0355, "unit": "A", "source": { "estimate": { "note": "The sheet gives a range and no row for one core, so this is halfway along Table 4-2's 160 MHz range." } } },
+          "two_cores": { "value": 0.044, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, Modem-sleep, 160 MHz, dual-core chips, 27 mA to 44 mA, the high end, taken as both cores running", "basis": "typical" } } },
+        },
+        "mhz_240": {
+          "idle": { "value": 0.03, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, Modem-sleep, 240 MHz, dual-core chips, 30 mA to 68 mA, the low end, taken as both cores idle", "basis": "typical" } } },
+          "one_core": { "value": 0.049, "unit": "A", "source": { "estimate": { "note": "The sheet gives a range and no row for one core, so this is halfway along Table 4-2's 240 MHz range." } } },
+          "two_cores": { "value": 0.068, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, Modem-sleep, 240 MHz, dual-core chips, 30 mA to 68 mA, the high end, taken as both cores running", "basis": "typical" } } },
+        },
+      },
+    },
     "ratings": {
       "pin_current": { "value": 0.04, "unit": "A", "characterized": true, "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-3, IOH 40 mA at VOH >= 2.64 V, the largest pin load the sheet characterizes", "basis": "typical" } } },
       "supply_current": { "value": 1.2, "unit": "A", "basis": { "sustained": { "average": "rms", "tau": { "value": 0.0102, "unit": "s", "source": { "estimate": { "note": "The sheet gives no pulse rating to fit, so this is the 10.2 ms default, five periods of a 490 Hz PWM." } } } } }, "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-1, cumulative IO output current, 1200 mA; VCC and GND carry it here", "basis": "absolute_max" } } },
