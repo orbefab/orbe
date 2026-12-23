@@ -1282,12 +1282,15 @@ pub enum Diagnostic {
     /// below drop-out. When the coil is powered later, it holds its current across each move and
     /// the contact buzzes. So is a supply-gated chip whose outputs or post-reset device draw, once
     /// powered, pull its own supply below its release supply while releasing lets it rise past its
-    /// minimum, at t = 0 or at a later edge with no capacitance on that supply. At t = 0
-    /// `observations.json` is `{}`.
+    /// minimum, at t = 0 or at a later edge with no capacitance on that supply. When the last two
+    /// solves changed nothing but that chip's supply gate, the message names the chip and its
+    /// supply net, and says the supply is too weak for it. At t = 0 `observations.json` is `{}`.
     ChipUnsettled {
         at: Time,
         chips: Vec<Ref>,
         rounds: u32,
+        /// The supply net of the one chip in `chips`, when only its supply gate kept switching.
+        weak_supply: Option<Ref>,
     },
     /// `part`'s supply gate closed sixteen cycles in a row, each shorter than 10 us.
     /// `period_ps` is the last of those cycles. `net` is that supply. It ends the run.
@@ -1336,7 +1339,7 @@ pub enum Diagnostic {
     /// | `interval` | A `dht22` start came within 2 s of power-on or of the last start it answered. The sensor does not answer it, and its time is the end of the start's low. |
     /// | `spi` | A sketch sent a `bmp280` or `bme280` its I2C address while `CSB` was low. That is SPI mode, so it did not answer. The time is that address. |
     /// | `config_in_normal` | A `bmp280` or `bme280` ignored a write to `config` (0xF5) that would change it while `ctrl_meas` was in normal mode (BST-BMP280-DS001 §4.3.5, BST-BME280-DS001 §5.4.6). The message cites the BMP280 sheet on both. Write sleep mode to `ctrl_meas` (0xF4) before `config`. A write that leaves `config` unchanged, or a write in sleep or forced mode, stays silent. The time is the first such write. |
-    /// | `supply_sag` | An `sg90` tried to move and the supply under that moving draw was under 3.0 V. The shaft holds. The message says the supply sags under the servo's moving draw. The draw is the 5 mA hold once the rail has recovered, so a read does not sit on the collapsed current for a solver step. A supply that stays under 3.0 V with the moving draw already dropped draws none and does not raise this rule. A real SG90 browns out and jitters there, because its controller resets. The model holds the shaft instead of buzzing. |
+    /// | `supply_sag` | An `sg90` tried to move and the supply under that moving draw was under 3.0 V. The shaft holds. The message says the supply sags under the servo's moving draw. The draw is the 5 mA hold once the rail has recovered, so a read does not sit on the collapsed current for a solver step. A supply that stays under 3.0 V with the moving draw already dropped does not raise this rule. A real SG90 browns out and jitters there, because its controller resets. The model holds the shaft instead of buzzing. |
     /// | `timing` | An `st7789`, an `ili9341` or a `gc9a01` took a command inside a wait its sheet sets. On an `st7789` that is within 5 ms of a reset ending, of `SWRESET`, `SLPIN` or `SLPOUT`, an `SLPOUT` within 120 ms of a reset ending or of `SWRESET` in sleep, or an `SLPIN` or `SWRESET` within 120 ms of `SLPOUT`. An `ili9341` uses the same 5 ms and 120 ms, and the 120 ms after `SWRESET` applies when that reset was sent while awake. A `gc9a01` has the 5 ms and 120 ms on `SLPIN` and `SLPOUT` only, not after power-on or `RST` rising, and `01h` is not a reset. The command still runs. |
     /// | `bus` | An `st7789`, an `ili9341` or a `gc9a01` took a transaction it cannot read on 4-wire SPI: a phase or data on more than one lane, or phases that are not whole bytes, as 9-bit SPI's are. It drops the transaction. |
     /// | `bus_width` | An `hd44780_i2c` received an 8-bit command or a function set selecting the 8-bit bus (`DL = 1`), which the PCF8574 backpack cannot drive. |
@@ -1391,7 +1394,7 @@ pub enum Diagnostic {
     ///
     /// | `work` | What the part did |
     /// | --- | --- |
-    /// | `move` | An `sg90` ran on at least 3.0 V and below 4.5 V. The shaft keeps moving. Below 4.8 V the speed is the 4.8 V figure times the supply over 4.8 V. 4.5 V is the low end of the range the Nano's 5 V pin can read, so a pin in that range does not warn. Below 3.0 V the shaft does not follow and the draw is none, and a supply that returns above 3.0 V follows the next pulse. The part reports the first sample in the slow range. A supply pulled under 3.0 V by the moving draw is [`chip.protocol`](#chipprotocol) rule `supply_sag` instead. |
+    /// | `move` | An `sg90` ran on at least 3.0 V and below 4.5 V. The shaft keeps moving. Below 4.8 V the speed is the 4.8 V figure times the supply over 4.8 V. 4.5 V is the low end of the range the Nano's 5 V pin can read, so a pin in that range does not warn. Below 3.0 V the shaft does not follow, and a supply that returns above 3.0 V follows the next pulse. The part reports the first sample in the slow range. A supply pulled under 3.0 V by the moving draw is [`chip.protocol`](#chipprotocol) rule `supply_sag` instead. |
     /// | `bus_cycle` | An `hd44780` started a bus cycle, an `E` rise, with `V(VDD) - V(VSS)` under its `operating_voltage`, the module's minimum operating supply, and at or above the controller's 2.7 V. The cycle still runs as the controller runs at that supply. Its time is the first such rise. |
     ChipSupplyLow {
         part: Ref,
@@ -4246,6 +4249,19 @@ impl Diagnostic {
                 let unknown = namer(unknown);
                 format!(
                     "Newton did not converge at {unknown} after {iterations} iterations in the probe at {} locating a chip event",
+                    time(at.as_ps())
+                )
+            }
+            Diagnostic::ChipUnsettled {
+                at,
+                chips,
+                weak_supply: Some(net),
+                ..
+            } => {
+                let part = namer(&chips[0]);
+                let net = namer(net);
+                format!(
+                    "{part} supply {net} is too weak for it at {}: once on, the part pulls it under the voltage it runs from; make the supply stiffer",
                     time(at.as_ps())
                 )
             }

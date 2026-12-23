@@ -6,6 +6,7 @@
 //! accepting a contradicting answer.
 
 use orbe_engine::blob::Blobs;
+use orbe_engine::diagnostic::Diagnostic;
 use orbe_engine::finite::Finite;
 use orbe_engine::netlist::{self, Netlist};
 use orbe_engine::run_folder::Results;
@@ -533,6 +534,18 @@ fn a_supply_hovering_in_the_band_does_not_chatter() {
     }
 }
 
+/// The run ended because one part's own load pulls its supply down, and the message says so by
+/// the names of the part and the supply, with the fix.
+fn says_the_supply_is_weak(found: &Diagnostic, net: &str) {
+    let [part] = &found.refs()[..] else {
+        panic!("one part: {found:?}");
+    };
+    let message = found.message_with(&|name| name.to_string());
+    let start = format!("{part} supply #net.{net} is too weak for it at ");
+    assert!(message.starts_with(&start), "{message}");
+    assert!(message.ends_with("make the supply stiffer"), "{message}");
+}
+
 /// Where neither state is self-consistent (released lets VCC rise past min while driving pulls
 /// VCC below release), the operating point and a capacitorless transient edge both report
 /// `chip.unsettled` loudly rather than silently returning a contradicting state.
@@ -561,6 +574,7 @@ fn an_inconsistent_supply_reports_unsettled_rather_than_contradicting() {
             let op_res = orbe_engine::simulate(&op_netlist);
             let op_codes: Vec<_> = op_res.diagnostics().iter().map(|d| d.code()).collect();
             assert_eq!(op_codes, ["chip.unsettled"], "{kind:?} op cv={cv:?}");
+            says_the_supply_is_weak(&op_res.diagnostics()[0], "vcc");
             assert!(op_res.observations().op().is_none());
 
             let tran_res = orbe_engine::simulate(&rig.netlist());
@@ -585,6 +599,7 @@ fn an_inconsistent_supply_reports_unsettled_rather_than_contradicting() {
         let res = orbe_engine::simulate(&stepped.netlist());
         let codes: Vec<_> = res.diagnostics().iter().map(|d| d.code()).collect();
         assert_eq!(codes, ["chip.unsettled"], "{kind:?} stepped without cap");
+        says_the_supply_is_weak(&res.diagnostics()[0], "vcc");
     }
 }
 
@@ -737,6 +752,7 @@ fn hd44780_device_draw_without_cap_reports_unsettled_promptly() {
     let (dc_res, dc_stats) = orbe_engine::simulate_stats(&dc_netlist);
     let dc_codes: Vec<_> = dc_res.diagnostics().iter().map(|d| d.code()).collect();
     assert_eq!(dc_codes, ["chip.unsettled"], "hd44780 draw dc tran");
+    says_the_supply_is_weak(&dc_res.diagnostics()[0], "vdd");
     assert_eq!(dc_stats.landings, 0, "dc tran must fail at t = 0");
 
     // 2) Starts cleanly off at 0 V, then steps to 2.8 V at 1 ms with no cap.
@@ -866,6 +882,7 @@ fn max7219_device_draw_unsettled_without_cap_and_oscillates_with_cap() {
     );
     let codes: Vec<_> = res.diagnostics().iter().map(|d| d.code()).collect();
     assert_eq!(codes, ["chip.unsettled"], "max7219 draw without cap");
+    says_the_supply_is_weak(&res.diagnostics()[0], "vcc");
     assert_eq!(
         stats.landings, 0,
         "max7219 inconsistent draw must fail at t = 0"
@@ -1324,6 +1341,7 @@ fn ws2812_post_reset_load_without_cap_reports_unsettled() {
         orbe_engine::simulate_stats(&netlist::parse(&serde_json::to_vec(&doc).unwrap()).unwrap());
     let codes: Vec<_> = res.diagnostics().iter().map(|d| d.code()).collect();
     assert_eq!(codes, ["chip.unsettled"], "ws2812 post-reset load");
+    says_the_supply_is_weak(&res.diagnostics()[0], "vcc");
     assert!(
         stats.landings < 100,
         "must stop promptly at the edge, took {} landings",

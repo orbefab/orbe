@@ -1008,12 +1008,18 @@ impl SupplyCycles {
     }
 }
 
-fn supply_cycling(circuit: &Circuit, k: usize, at: Time, period_ps: u64) -> Diagnostic {
+/// Gated chip `k` and its supply net.
+pub(crate) fn gated_supply(circuit: &Circuit, k: usize) -> (Ref, Ref) {
     let chip = &circuit.actives[k];
     let part_id = chip.part.expect("a gated chip is a part");
     let part = Ref::Part(circuit.netlist.part(part_id).name.clone());
     let (vcc, _) = rails(chip).expect("a gated chip has a supply");
     let net = Ref::Net(circuit.netlist.net_name(vcc).clone());
+    (part, net)
+}
+
+fn supply_cycling(circuit: &Circuit, k: usize, at: Time, period_ps: u64) -> Diagnostic {
+    let (part, net) = gated_supply(circuit, k);
     Diagnostic::ChipSupplyCycling {
         part,
         net,
