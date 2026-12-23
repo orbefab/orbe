@@ -37,9 +37,12 @@
 //! - The DMA reads each 64 bytes as their first bit goes out, and stores what a transfer read at
 //!   the transfer's end.
 //!
-//! Where the caller asks for it, a transfer is told whole as its first clock starts, and its SCK
-//! and MOSI rest while it lasts. MISO is then what the caller answers, read as early as the chip
-//! does, and the DMA reads its whole list at the start.
+//! A transfer whose clock only reaches parts that take whole bytes goes to them as its bytes, and
+//! its SCK and MOSI rest on their pads while it lasts. They are told as its last clock ends. When
+//! another pad moves before that, such as a CS or DC the sketch drives, the bytes sent by then are
+//! told first, so each byte meets the levels its edges would. MISO comes from its pad either way,
+//! and so does what a sketch reads of SCK and MOSI. A transfer such a part could not take as bytes
+//! goes by its edges, which are that of modes 1 and 2 and that of a part of a byte.
 //!
 //! A transfer takes its settings and the buffer as they are when it starts. The model refuses the
 //! controller as a slave, two and four data lines, MOSI and MISO on one line, and the settings
@@ -247,27 +250,55 @@ pub struct SpiPads {
     pub cs: [Option<u8>; 3],
 }
 
-/// One transfer of SPI2 or SPI3, told whole as its first clock starts.
-/// [`crate::esp32::Esp32::answer`] gives what comes back.
+/// Bytes SPI2 or SPI3 sent, told whole in place of their edges.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Transfer {
+    /// The controller, 0 or 1.
+    pub spi: usize,
     pub pads: SpiPads,
-    /// When its first clock starts, and when the controller is done.
+    /// When the first clock of them started, and when they are told: as the last clock of the
+    /// transfer ends, or where a pad moved before that.
     pub first: Tick,
     pub end: Tick,
     /// The ticks of a clock.
     pub period: u64,
-    /// The level of SCK at rest, and in the first part of each clock.
-    pub idle: bool,
-    pub starts: bool,
-    pub clocks: u64,
-    /// MOSI in each clock from the first on, the first of eight in a byte's high bit.
-    pub out: Vec<u8>,
-    /// The clocks in which it reads MISO.
-    pub reads: std::ops::Range<u64>,
-    /// How long before the end of a clock it reads MISO. Past a whole clock it reads the bit
-    /// before.
-    pub early: u64,
+    pub bytes: Vec<u8>,
+}
+
+/// What is kept of a transfer to tell its bytes.
+#[derive(Clone, Debug)]
+struct Whole {
+    pads: SpiPads,
+    /// MOSI in each clock so far, the first of eight in a byte's high bit.
+    out: Vec<u8>,
+    /// How many clocks `out` has.
+    clocks: u64,
+    /// The first clock not told yet.
+    from: u64,
+}
+
+impl Whole {
+    fn push(&mut self, level: bool) {
+        if self.clocks.is_multiple_of(8) {
+            self.out.push(0);
+        }
+        let byte = self.out.last_mut().expect("a byte begun");
+        *byte |= u8::from(level) << (7 - self.clocks % 8);
+        self.clocks += 1;
+    }
+
+    /// The whole bytes from the first clock not told yet to before `end`.
+    fn bytes(&self, end: u64) -> Vec<u8> {
+        let count = (end - self.from) / 8;
+        let (at, shift) = ((self.from / 8) as usize, self.from % 8);
+        let bytes = &self.out[at..];
+        (0..count as usize)
+            .map(|n| match shift {
+                0 => bytes[n],
+                _ => bytes[n] << shift | bytes[n + 1] >> (8 - shift),
+            })
+            .collect()
+    }
 }
 
 /// A transfer under way.
@@ -301,14 +332,10 @@ struct Run {
     /// The bits read so far, eight to a byte.
     got: Vec<u8>,
     bits: u64,
-    /// What is told of it in place of its edges, and the answer.
-    told: Option<(Transfer, Option<Vec<u8>>)>,
-}
-
-/// Bit `n` of `bytes`, the first in the first byte's high bit.
-fn bit(bytes: &[u8], n: u64) -> Option<bool> {
-    let byte = bytes.get((n / 8) as usize)?;
-    Some(byte >> (7 - n % 8) & 1 != 0)
+    /// The level of MOSI before it.
+    rests: bool,
+    /// What its bytes are told from in place of its edges.
+    whole: Option<Whole>,
 }
 
 impl Run {
@@ -334,17 +361,17 @@ impl Run {
         }
     }
 
-    /// The level of MOSI in clock `n`, or `None` where it keeps the last.
-    fn mosi(&self, n: u64) -> Option<bool> {
-        if let Some((told, _)) = &self.told {
-            return bit(&told.out, n);
-        }
-        if n < self.heads {
-            return Some(self.head >> (127 - n) & 1 != 0);
-        }
-        if !self.writes.contains(&n) {
-            return None;
-        }
+    /// The level of MOSI in clock `n`, which keeps the last one where it sends nothing.
+    fn mosi(&self, n: u64) -> bool {
+        let n = if n < self.writes.start || self.writes.is_empty() {
+            if self.heads == 0 {
+                return self.rests;
+            }
+            let n = n.min(self.heads - 1);
+            return self.head >> (127 - n) & 1 != 0;
+        } else {
+            n.min(self.writes.end - 1)
+        };
         let bit = n - self.writes.start;
         let byte = self.chunk[(bit / 8) as usize % BUFFER];
         let shift = if self.lsb_first[0] {
@@ -352,7 +379,7 @@ impl Run {
         } else {
             7 - bit % 8
         };
-        Some(byte >> shift & 1 != 0)
+        byte >> shift & 1 != 0
     }
 
     /// The clock under way at `now`, and whether it is past its middle edge.
@@ -366,8 +393,9 @@ impl Run {
     fn edge(&self, now: Tick) -> Tick {
         if now < self.begin {
             self.begin
-        } else if self.told.is_some() {
-            self.end
+        } else if self.whole.is_some() {
+            let last = self.clock(self.clocks);
+            if now < last { last } else { self.end }
         } else if now < self.first {
             self.first
         } else {
@@ -379,33 +407,74 @@ impl Run {
         }
     }
 
-    /// Every level of MOSI, `last` where it keeps the one it had, with the list all read now.
-    fn all_out(&mut self, memory: &Memory, mut last: bool) -> Vec<u8> {
-        let mut out = vec![0; self.clocks.div_ceil(8) as usize];
-        for n in 0..self.clocks {
-            if self.list.is_some() && n == self.refill && n < self.writes.end {
-                self.fill(memory);
-            }
-            last = self.mosi(n).unwrap_or(last);
-            out[(n / 8) as usize] |= u8::from(last) << (7 - n % 8);
+    /// The levels of SCK and MOSI at `now`.
+    fn lines(&self, now: Tick) -> [bool; 2] {
+        match self.under_way(now) {
+            Some((n, late)) => [self.starts ^ late, self.mosi(n)],
+            None if now < self.first => [self.idle, self.rests],
+            None => [self.idle, self.mosi(self.clocks - 1)],
         }
-        out
     }
 
-    /// The level of MISO that is read for clock `n`, where it is known as a whole. `miso` is the
-    /// one from before the first clock.
-    fn answered(&self, n: u64, miso: bool) -> Option<bool> {
-        let (_, answer) = self.told.as_ref()?;
-        let answer = answer.as_ref().expect("an answer before a transfer ends");
-        let n = n.checked_sub(self.early / self.period);
-        Some(n.map_or(miso, |n| bit(answer, n).unwrap_or(true)))
+    /// Keeps MOSI's levels in the clocks before `end`, for a transfer told whole. The bytes they
+    /// come from are in `chunk`.
+    fn keep(&mut self, end: u64) {
+        let Some(mut whole) = self.whole.take() else {
+            return;
+        };
+        while whole.clocks < end {
+            let n = whole.clocks;
+            let bit = n.wrapping_sub(self.writes.start);
+            if self.writes.contains(&n) && n + 8 <= end.min(self.writes.end) && (n | bit) % 8 == 0 {
+                let byte = self.chunk[(bit / 8) as usize % BUFFER];
+                let byte = if self.lsb_first[0] {
+                    byte.reverse_bits()
+                } else {
+                    byte
+                };
+                whole.out.push(byte);
+                whole.clocks += 8;
+            } else {
+                whole.push(self.mosi(n));
+            }
+        }
+        self.whole = Some(whole);
+    }
+
+    /// The bytes a part has by `now` that are not told yet, for a transfer told whole. With
+    /// `anew` the part counts its next byte's bits from `now` on.
+    fn tell(&mut self, spi: usize, now: Tick, anew: bool) -> Option<Transfer> {
+        self.whole.as_ref()?;
+        // A part takes each bit at the middle edge of its clock.
+        let taken = (now.0 + self.period).saturating_sub(self.first.0 + self.part) / self.period;
+        let sent = if self.list.is_some() {
+            self.refill
+        } else {
+            self.clocks
+        };
+        let taken = taken.min(sent).min(self.clocks);
+        self.keep(taken);
+        let (first, period) = (self.first.0, self.period);
+        let whole = self.whole.as_mut()?;
+        let bytes = whole.bytes(taken);
+        let from = whole.from;
+        whole.from = if anew {
+            taken
+        } else {
+            from + 8 * bytes.len() as u64
+        };
+        (!bytes.is_empty()).then(|| Transfer {
+            spi,
+            pads: whole.pads,
+            first: Tick(first + from * period),
+            end: now,
+            period,
+            bytes,
+        })
     }
 
     /// Reads each bit due by `now` from a line that was at `miso` since the last.
     fn sample(&mut self, now: Tick, miso: bool) {
-        if self.told.is_some() && now < self.end {
-            return;
-        }
         let count = self.reads.end - self.reads.start;
         // The clocks whose reading on the pad is due by now.
         let ended = (now.0 + self.early).saturating_sub(self.first.0) / self.period;
@@ -419,8 +488,7 @@ impl Run {
             } else {
                 7 - bit % 8
             };
-            let level = self.answered(self.reads.start + bit, miso).unwrap_or(miso);
-            *self.got.last_mut().expect("a byte begun") |= u8::from(level) << shift;
+            *self.got.last_mut().expect("a byte begun") |= u8::from(miso) << shift;
         }
         self.bits = self.bits.max(due);
     }
@@ -452,6 +520,8 @@ pub(crate) struct Spi {
     seen: bool,
     /// The pads of its lines, where the next transfers are told whole.
     whole: Option<SpiPads>,
+    /// The bytes told since the last [`Spi::take_told`].
+    told: Vec<Transfer>,
     /// The tick of the last step.
     at: Tick,
     run: Option<Run>,
@@ -485,6 +555,7 @@ impl Spi {
             miso: false,
             seen: false,
             whole: None,
+            told: Vec::new(),
             at: Tick(0),
             run: None,
         }
@@ -496,6 +567,7 @@ impl Spi {
             miso: self.miso,
             seen: self.seen,
             whole: self.whole,
+            told: std::mem::take(&mut self.told),
             at: self.at,
             ..Spi::new(self.index, self.clock)
         };
@@ -545,27 +617,38 @@ impl Spi {
         run.end.min(run.refills()).min(edge)
     }
 
-    /// The start of the first clock of the transfer that waits for its answer.
-    pub(crate) fn waits(&self) -> Option<Tick> {
+    /// Tells the bytes sent by `now`, before a pad moves then. With `anew` a part on the bus counts
+    /// its next byte's bits from there on, as one does whose CS moves.
+    pub(crate) fn tell(&mut self, now: Tick, anew: bool) {
+        let told = self
+            .run
+            .as_mut()
+            .and_then(|run| run.tell(self.index, now, anew));
+        self.told.extend(told);
+    }
+
+    pub(crate) fn take_told(&mut self) -> std::vec::Drain<'_, Transfer> {
+        self.told.drain(..)
+    }
+
+    /// The levels of SCK and MOSI at `now`, where [`Spi::out`] may not have them.
+    pub(crate) fn hidden(&self, now: Tick) -> Option<[bool; 2]> {
         let run = self.run.as_ref()?;
-        matches!(run.told, Some((_, None))).then_some(run.first)
-    }
-
-    pub(crate) fn transfer(&self) -> Option<&Transfer> {
-        Some(&self.run.as_ref()?.told.as_ref()?.0)
-    }
-
-    /// Takes the levels of MISO in each clock, as [`Transfer::out`] has them.
-    pub(crate) fn answer(&mut self, miso: &[u8]) {
-        let told = self.run.as_mut().and_then(|run| run.told.as_mut());
-        told.expect("a transfer to answer").1 = Some(miso.into());
+        (!self.seen || run.whole.is_some()).then(|| run.lines(now))
     }
 
     /// Whether something sees the outputs from `now` on. With `whole`, its pads, the next transfers
-    /// are told whole.
+    /// are told whole. One told whole goes on by its edges when its pads change or something else
+    /// comes to see them.
     pub(crate) fn watch(&mut self, now: Tick, seen: bool, whole: Option<SpiPads>) {
         self.whole = whole;
-        if seen && !self.seen {
+        let told = self.run.as_ref().and_then(|run| run.whole.as_ref());
+        let changed = told.is_some_and(|told| Some(told.pads) != whole);
+        if changed {
+            self.tell(now, true);
+            self.run.as_mut().expect("a transfer").whole = None;
+        }
+        if seen && (changed || !self.seen) {
             self.at = self.at.max(now);
             self.put();
         }
@@ -589,22 +672,11 @@ impl Spi {
         self.out[0] = pin & CK_IDLE_EDGE != 0;
         if let Some(run) = &self.run {
             active |= self.at >= run.begin;
-            self.out[0] = run.idle;
-            if run.told.is_some() && self.at < run.end {
-                // Its lines rest.
-            } else if let Some((n, late)) = run.under_way(self.at) {
-                self.out[0] = run.starts ^ late;
-                self.out[1] = run.mosi(n).unwrap_or(self.out[1]);
-            } else if self.at >= run.first {
-                // What went out last, when no step came for it.
-                let last = if run.writes.is_empty() {
-                    run.heads
-                } else {
-                    run.writes.end
-                };
-                let mosi = last.checked_sub(1).and_then(|n| run.mosi(n));
-                self.out[1] = mosi.unwrap_or(self.out[1]);
-            }
+            [self.out[0], self.out[1]] = if run.whole.is_some() && self.at < run.end {
+                [run.idle, run.rests]
+            } else {
+                run.lines(self.at)
+            };
         }
         for cs in 0..3 {
             let on = active && pin >> cs & 1 == 0;
@@ -619,7 +691,11 @@ impl Spi {
             return;
         };
         if run.refills() <= now {
+            run.keep(run.refill);
             run.fill(memory);
+        }
+        if now >= run.clock(run.clocks) {
+            self.told.extend(run.tell(self.index, now, false));
         }
         if now >= run.end {
             run.sample(now, self.miso);
@@ -855,24 +931,19 @@ impl Spi {
             early: delay + fixed * self.clock,
             got: Vec::new(),
             bits: 0,
-            told: None,
+            rests: self.out[1],
+            whole: None,
         };
-        if let Some(pads) = self.whole {
-            let out = run.all_out(memory, self.out[1]);
-            let told = Transfer {
+        // A part takes MOSI as SCK rises, which modes 0 and 3 are made for.
+        if clocks.is_multiple_of(8) && !starts {
+            run.whole = self.whole.map(|pads| Whole {
                 pads,
-                first: run.first,
-                end: run.end,
-                period,
-                idle: run.idle,
-                starts,
-                clocks,
-                out,
-                reads: run.reads.clone(),
-                early: run.early,
-            };
-            run.told = Some((told, None));
-        } else if run.list.is_some() {
+                out: Vec::new(),
+                clocks: 0,
+                from: 0,
+            });
+        }
+        if run.list.is_some() {
             run.fill(memory);
         }
         self.at = now;

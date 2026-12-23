@@ -14,6 +14,9 @@ pub type Put = (Tick, u8, Option<bool>);
 pub trait Device {
     /// The net of `pad` has `level` from `at` on.
     fn see(&mut self, at: Tick, pad: u8, level: bool) -> Vec<Put>;
+
+    /// The chip sent these bytes whole.
+    fn take(&mut self, _transfer: &Transfer) {}
 }
 
 /// The chip's nets, which rest high where nothing else holds them.
@@ -61,41 +64,6 @@ impl Nets<'_, '_> {
                     let order = self.later.len() + self.changes.len();
                     self.later.insert((put.0, order), (device, put));
                 }
-            }
-        }
-    }
-
-    /// Plays a transfer told whole to the devices, and returns what they put on MISO.
-    fn play(&mut self, transfer: &Transfer) -> Vec<u8> {
-        let pads = transfer.pads;
-        let mut miso = vec![0; transfer.out.len()];
-        let mut clock = transfer.idle;
-        for n in 0..transfer.clocks {
-            let at = Tick(transfer.first.0 + n * transfer.period);
-            let (byte, shift) = ((n / 8) as usize, 7 - n % 8);
-            self.tell(at, pads.mosi, transfer.out[byte] >> shift & 1 != 0);
-            for level in [transfer.starts, !transfer.starts] {
-                if std::mem::replace(&mut clock, level) != level {
-                    self.tell(at, pads.sck, level);
-                }
-            }
-            let level = pads.miso.is_some_and(|pad| self.level(pad));
-            miso[byte] |= u8::from(level) << shift;
-        }
-        if clock != transfer.idle {
-            self.tell(transfer.end, pads.sck, transfer.idle);
-        }
-        miso
-    }
-
-    /// Tells every device of a level, and takes what each answers at once.
-    fn tell(&mut self, at: Tick, pad: Option<u8>, level: bool) {
-        let Some(pad) = pad else {
-            return;
-        };
-        for (device, holds) in self.devices.iter_mut().zip(&mut self.holds) {
-            for (_, pad, hold) in device.see(at, pad, level) {
-                holds[usize::from(pad)] = hold;
             }
         }
     }
@@ -154,10 +122,11 @@ pub fn wire_split(
                 wires.chip.sample(pad, volts(at, pad));
                 continue;
             }
-            Some(Halt::Transfer(_, spi)) => {
-                let transfer = wires.chip.transfer(spi).expect("a transfer").clone();
-                let miso = wires.play(&transfer);
-                wires.chip.answer(spi, &miso);
+            Some(Halt::Transfer(_)) => {
+                let transfer = wires.chip.take_transfer();
+                for device in wires.devices.iter_mut() {
+                    device.take(&transfer);
+                }
                 continue;
             }
             Some(halt @ Halt::Fault(..)) => {

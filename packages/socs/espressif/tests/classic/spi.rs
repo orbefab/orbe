@@ -3,7 +3,7 @@
 use super::run::{MS, on_both_roms, random_steps};
 use super::wired::{Device, Put, Wired, wire, wire_split};
 use super::{ROMS, chip, flash};
-use orbe_espressif::esp32::{Esp32, Tick};
+use orbe_espressif::esp32::{Esp32, Tick, Transfer};
 
 /// What an SPI device does with the bytes it gets.
 pub trait Bytes {
@@ -58,6 +58,17 @@ impl<B: Bytes> Port<B> {
 }
 
 impl<B: Bytes> Device for Port<B> {
+    fn take(&mut self, transfer: &Transfer) {
+        if transfer.pads.sck == Some(self.sck) && self.selected {
+            assert_eq!(transfer.pads.mosi, Some(self.mosi));
+            assert_eq!(self.bits, 0, "bytes in the middle of one");
+            transfer
+                .bytes
+                .iter()
+                .for_each(|&byte| self.bytes.take(byte));
+        }
+    }
+
     fn see(&mut self, at: Tick, pad: u8, level: bool) -> Vec<Put> {
         let late = self.mode & 1 != 0;
         if pad == self.mosi {
@@ -329,27 +340,90 @@ fn on(run: &Wired, pads: &[u8]) -> Vec<(Tick, u8, bool)> {
     changes.filter(|change| pads.contains(&change.1)).collect()
 }
 
+/// Takes bytes as a display does, each with the level of DC at its last bit.
+struct Panel {
+    dc: bool,
+    got: Vec<Vec<(bool, u8)>>,
+}
+
+impl Bytes for Panel {
+    fn select(&mut self) {
+        self.got.push(Vec::new());
+    }
+
+    fn next(&mut self) -> u8 {
+        0
+    }
+
+    fn take(&mut self, byte: u8) {
+        let selected = self.got.last_mut().expect("a fall of CS");
+        selected.push((self.dc, byte));
+    }
+}
+
+struct Display(Port<Panel>);
+
+impl Device for Display {
+    fn see(&mut self, at: Tick, pad: u8, level: bool) -> Vec<Put> {
+        if pad == 2 {
+            self.0.bytes.dc = level;
+        }
+        self.0.see(at, pad, level);
+        Vec::new()
+    }
+
+    fn take(&mut self, transfer: &Transfer) {
+        self.0.take(transfer);
+    }
+}
+
+const PANEL_NETS: [u8; 6] = [14, 13, 4, 2, 5, 1];
+
+fn panel(chip: &mut Esp32, step: impl FnMut() -> u64) -> (Wired, Vec<Vec<(bool, u8)>>) {
+    let panel = Panel {
+        dc: false,
+        got: Vec::new(),
+    };
+    // It has no MISO, which `see` drops.
+    let mut display = Display(Port::new([14, 12, 13, 4], 0, panel));
+    let run = wire_split(chip, &PANEL_NETS, &mut [&mut display], Tick(135 * MS), step);
+    assert_eq!(run.seen.fault(), None);
+    // GPIO4's pull-down selects it until the sketch starts.
+    let got = display.0.bytes.got.into_iter();
+    (run, got.filter(|got| !got.is_empty()).collect())
+}
+
 #[test]
-fn a_transfer_told_whole_comes_out_as_its_edges_do() {
-    let mut start = chip(&ROMS[1], flash("spi"), &NETS);
-    let edges = talk(&mut start.clone());
-    start.tell_transfers(true);
-    let whole = talk(&mut start);
+fn bytes_told_whole_come_out_as_their_edges_do() {
+    let mut start = chip(&ROMS[1], flash("spimiddle"), &PANEL_NETS);
+    let edges = panel(&mut start.clone(), || u64::MAX);
+    start.tell_transfers(&[14], &[4]);
+    let whole = panel(&mut start.clone(), || u64::MAX);
     assert_eq!(whole.0.seen.app(), edges.0.seen.app());
+    assert_eq!(whole.0.seen.app().last().unwrap(), "done");
     assert!(whole.0.seen.sent == edges.0.seen.sent, "the prints' times");
     assert_eq!(whole.1, edges.1);
-    let selects = [5, 4, 16, 17, 15, 33];
-    assert_eq!(on(&whole.0, &selects), on(&edges.0, &selects));
-    assert!(on(&whole.0, &[18]).len() < 20, "SCK rests");
+    let others = [4, 2, 5, 1];
+    assert!(on(&whole.0, &others) == on(&edges.0, &others));
+    assert!(on(&whole.0, &[14]).len() < 4, "SCK rests");
+    let counts: Vec<usize> = whole.1.iter().map(Vec::len).collect();
+    assert_eq!(counts[0], 256);
+    assert!(counts[1] > 60 && counts[2] > 40, "{counts:?}");
+    assert_eq!(counts[3..], [256, 256]);
+    for seed in 1..=3 {
+        let split = panel(&mut start.clone(), random_steps(seed));
+        assert!(whole == split, "with steps from seed {seed}");
+    }
+}
 
+#[test]
+fn long_blocks_told_whole_come_out_as_their_edges_do() {
     let mut start = chip(&ROMS[1], flash("spidma"), &DMA_NETS);
     let edges = long_blocks(&mut start.clone(), || u64::MAX);
-    start.tell_transfers(true);
+    start.tell_transfers(&[14, 25], &[15, 32, 33]);
     let whole = long_blocks(&mut start.clone(), || u64::MAX);
-    assert_eq!(whole.0.seen.app(), edges.0.seen.app());
-    assert!(whole.0.seen.sent == edges.0.seen.sent, "the prints' times");
+    // A device gives nothing back in a transfer told whole, so only what it got is the same.
     assert!(whole.1 == edges.1, "what the devices got");
-    assert_eq!(on(&whole.0, &[15, 33, 32]), on(&edges.0, &[15, 33, 32]));
     let split = long_blocks(&mut start, random_steps(3));
     assert!(whole == split, "with steps from a seed");
 }

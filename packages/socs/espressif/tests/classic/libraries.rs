@@ -383,8 +383,8 @@ fn card() -> Card {
     }
 }
 
-/// Runs the sketch, checks the picture and the card it leaves, and returns what it printed.
-fn draw_and_save(rom: &Rom, whole: bool) -> [Vec<(Tick, u8)>; 3] {
+/// Runs the sketch, and checks the picture and the card it leaves.
+fn draw_and_save(rom: &Rom) {
     let nets = [18, 19, 23, 5, 15, 2, 4];
     let tft = Tft {
         data: false,
@@ -401,7 +401,6 @@ fn draw_and_save(rom: &Rom, whole: bool) -> [Vec<(Tick, u8)>; 3] {
     };
     let mut card = Port::new([18, 19, 23, 5], 0, card());
     let chip = &mut chip(rom, flash("screen"), &nets);
-    chip.tell_transfers(whole);
     let run = wire(chip, &nets, &mut [&mut screen, &mut card], 1500);
     let lines = [
         "card: 1",
@@ -437,14 +436,9 @@ fn draw_and_save(rom: &Rom, whole: bool) -> [Vec<(Tick, u8)>; 3] {
     assert_eq!(written[..HELLO.len()], *HELLO);
     assert_eq!(written[512..512 + sent.len()], *sent.as_bytes());
     assert_eq!(card.bytes.log[..3], [0, 0, 59]);
-    run.seen.sent
 }
 
 #[test]
 fn a_screen_and_an_sd_card_share_spi() {
-    on_both_roms(|rom| {
-        // Once with each edge of a transfer, and once with each transfer told whole.
-        let [edges, whole] = [false, true].map(|whole| draw_and_save(rom, whole));
-        assert!(edges == whole, "the prints and their times");
-    });
+    on_both_roms(draw_and_save);
 }

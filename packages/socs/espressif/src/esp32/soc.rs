@@ -198,6 +198,7 @@ impl Soc {
     /// the RTC domain too.
     pub(crate) fn reset(&mut self, cause: ResetCause, at: Cycle) -> ResetCause {
         let now = self.stamp(at);
+        self.buses.tell(now, 0);
         let cause = match self.rtc.resets_at() {
             Some((due, ResetCause::RtcWatchdogRtc)) if due <= now => ResetCause::RtcWatchdogRtc,
             _ => cause,
@@ -219,9 +220,9 @@ impl Soc {
             uart.reset();
         });
         self.outputs = Outputs::new(RESET_CLOCKS);
-        let whole = self.buses.whole;
-        self.buses = Buses::new(RESET_CLOCK.apb());
-        self.buses.whole = whole;
+        let buses = Buses::new(RESET_CLOCK.apb());
+        let old = std::mem::replace(&mut self.buses, buses);
+        (self.buses.whole, self.buses.told) = (old.whole, old.told);
         self.watch(now);
         self.kept.reset(rtc);
         self.rtc.reset_core(now);
@@ -329,12 +330,14 @@ impl Soc {
         for pad in pins::pads(self.pads) {
             let drive = self.pins.drive(pad as u8);
             if std::mem::replace(&mut self.shown[pad], drive) != drive {
+                self.buses.tell(now, pad);
                 let (at, pad) = (now, pad as u8);
                 let after = self.changes.partition_point(|change| change.at <= at);
                 self.changes.insert(after, PadChange { at, pad, drive });
                 self.asks = true;
             }
         }
+        self.asks |= !self.buses.told.is_empty();
     }
 
     /// Brings the waveforms to `now`, on the pads that something watches.
@@ -373,11 +376,8 @@ impl Soc {
     fn run_buses_to(&mut self, now: Tick, end: Tick) {
         loop {
             let bus = self.buses.next;
-            let waits = || {
-                let asks = self.buses.waits().is_some_and(|(at, _)| at < bus);
-                asks || self.changes.front().is_some_and(|change| change.at <= bus)
-            };
-            let bus = if bus > end || waits() { NEVER } else { bus };
+            let waits = (self.changes.front()).is_some_and(|change| change.at <= bus);
+            let bus = if bus > end || waits { NEVER } else { bus };
             let at = self.uart_next.min(self.outputs.next).min(bus);
             if at > now {
                 break;
@@ -400,16 +400,15 @@ impl Soc {
 
     /// The next tick at which a peripheral may change a pad with a net, or tell of a transfer.
     fn next_change(&self) -> Tick {
-        let told = self.buses.waits().map_or(NEVER, |(at, _)| at);
         if self.pads == 0 {
-            return told;
+            return NEVER;
         }
         let reaches = |signal| self.pins.route(signal) & self.pads != 0;
         let sending = (self.uarts.iter().zip(UART_SIGNALS)).filter(|&(_, signal)| reaches(signal));
         let uarts = sending.filter_map(|(uart, _)| uart.next_edge()).min();
         let outputs = self.outputs.next_change(&self.pins, self.pads);
         let buses = self.buses.next_change(&self.pins, self.pads);
-        uarts.unwrap_or(NEVER).min(outputs).min(buses).min(told)
+        uarts.unwrap_or(NEVER).min(outputs).min(buses)
     }
 
     /// The next tick at which a pad with a net may change, for a run that goes no further.
@@ -418,9 +417,10 @@ impl Soc {
         self.promised
     }
 
-    /// Has each SPI transfer told whole, or no longer.
-    pub(crate) fn tell_transfers(&mut self, whole: bool) {
-        self.buses.whole = whole;
+    /// Has the SPI transfers whose clock is on a pad of `clocks` told whole. `frames` has the pads
+    /// that hold a CS or a reset of a part they go to.
+    pub(crate) fn tell_transfers(&mut self, clocks: u64, frames: u64) {
+        self.buses.whole = [clocks, frames];
         self.watch(self.latest);
     }
 
@@ -626,7 +626,13 @@ impl Soc {
             }),
             pins::GPIO => {
                 self.outputs.catch_up(&mut self.pins, now);
-                self.pins.read(offset)
+                match offset {
+                    pins::IN | pins::IN1 => {
+                        let hidden = self.buses.hidden(&self.pins, now);
+                        Some(self.pins.inputs(hidden)[usize::from(offset == pins::IN1)])
+                    }
+                    _ => self.pins.read(offset),
+                }
             }
             pins::IO_MUX => self.pins.read_mux(offset),
             _ if pins::RTC_IO.contains(&addr) => self.pins.read_rtc(offset - 0x400),
@@ -860,7 +866,7 @@ impl Soc {
         }
         for (bit, base) in buses::CLOCKS {
             if self.dport.in_reset() & 1 << bit != 0 {
-                self.buses.reset(base);
+                self.buses.reset(now, base);
                 self.buses.show(&mut self.pins);
                 self.route(now);
             } else if !self.dport.runs(bit) && self.buses.runs(base) {

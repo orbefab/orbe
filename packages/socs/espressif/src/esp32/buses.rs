@@ -4,6 +4,8 @@
 //! these comes after a change of a pad the run has yet to tell of, though the cores may stand a
 //! few cycles past it by then.
 
+use std::collections::VecDeque;
+
 use super::blocks::Refused;
 use super::i2c::{self, I2c};
 use super::matrix;
@@ -77,8 +79,11 @@ pub(crate) struct Buses {
     spi: [Spi; 2],
     /// The controllers a pad gives a level to, one bit each, I2C's first.
     listening: u8,
-    /// The caller asks for each SPI transfer whole.
-    pub(crate) whole: bool,
+    /// The pads whose net clocks a part that takes SPI as whole bytes, and those that hold such a
+    /// part's CS or reset.
+    pub(crate) whole: [u64; 2],
+    /// The bytes sent whole that the run has yet to tell of.
+    pub(crate) told: VecDeque<Transfer>,
     /// The tick of the next step.
     pub(crate) next: Tick,
     /// The interrupt lines, each at the bit of its source. The cores read them far more often than
@@ -95,7 +100,8 @@ impl Buses {
             i2c: [0, 1].map(|index| I2c::new(index, clock)),
             spi: [0, 1].map(|index| Spi::new(index, clock)),
             listening: 0,
-            whole: false,
+            whole: [0; 2],
+            told: VecDeque::new(),
             next: NEVER,
             lines: 0,
             at: Tick(0),
@@ -133,10 +139,11 @@ impl Buses {
         for (index, spi) in self.spi.iter_mut().enumerate() {
             let signals = spi::OUTPUTS[index];
             let reaches = |pads| signals.iter().any(|&line| pins.route(line) & pads != 0);
-            let whole = self.whole && !reaches(heard);
+            let whole = pins.route(signals[0]) & self.whole[0] != 0 && !reaches(heard);
             let whole = whole.then(|| lines(pins, index)).flatten();
             spi.watch(self.at, reaches(nets | heard), whole);
         }
+        self.gather();
         self.listening = 0b1111;
         self.hear(pins, now);
         let i2c = i2c::SIGNALS.map(|signals| signals.iter().any(|&line| pins.gives(line)));
@@ -147,19 +154,32 @@ impl Buses {
         self.plan();
     }
 
-    /// The first tick at which an SPI transfer waits for its answer, and its controller.
-    pub(crate) fn waits(&self) -> Option<(Tick, usize)> {
-        let spi = self.spi.iter().enumerate();
-        spi.filter_map(|(index, spi)| Some((spi.waits()?, index)))
-            .min()
+    /// Tells the bytes the SPI controllers sent whole by `now`, before `pad` moves then.
+    pub(crate) fn tell(&mut self, now: Tick, pad: usize) {
+        for spi in &mut self.spi {
+            spi.tell(now, self.whole[1] >> pad & 1 != 0);
+        }
+        self.gather();
     }
 
-    pub(crate) fn transfer(&self, index: usize) -> Option<&Transfer> {
-        self.spi[index].transfer()
+    fn gather(&mut self) {
+        for spi in &mut self.spi {
+            self.told.extend(spi.take_told());
+        }
     }
 
-    pub(crate) fn answer(&mut self, index: usize, miso: &[u8]) {
-        self.spi[index].answer(miso);
+    /// The pads whose level at `now` only the transfer under way knows, and those of them that are
+    /// high.
+    pub(crate) fn hidden(&self, pins: &Pins, now: Tick) -> [u64; 2] {
+        let spi = self.spi.iter().zip(spi::OUTPUTS);
+        let lines =
+            spi.filter_map(|(spi, signals)| Some(signals.into_iter().zip(spi.hidden(now)?)));
+        lines
+            .flatten()
+            .fold([0; 2], |[hidden, high], (signal, level)| {
+                let [pads, up] = pins.shown(signal, level);
+                [hidden | pads, high | up]
+            })
     }
 
     /// Takes the levels of the inputs at `now`.
@@ -209,6 +229,7 @@ impl Buses {
                 spi.step(self.at, memory);
             }
         }
+        self.gather();
         self.show(pins);
         self.plan();
     }
@@ -262,12 +283,16 @@ impl Buses {
         stored
     }
 
-    /// Resets the part at `base`.
-    pub(crate) fn reset(&mut self, base: u32) {
+    /// Resets the part at `base` at `now`.
+    pub(crate) fn reset(&mut self, now: Tick, base: u32) {
         match Part::at(base) {
             Part::I2c(index) => self.i2c[index].reset(),
-            Part::Spi(index) => self.spi[index].reset(),
+            Part::Spi(index) => {
+                self.spi[index].tell(now, true);
+                self.spi[index].reset();
+            }
         }
+        self.gather();
         self.plan();
     }
 

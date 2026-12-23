@@ -89,10 +89,8 @@ pub enum Halt {
     /// The ADC began a conversion of this pad at this tick. [`Esp32::sample`] gives it the pad's
     /// voltage, and the run halts here again until it does.
     Sample(Tick, u8),
-    /// SPI2 or SPI3, 0 or 1, begins the first clock of a transfer that [`Esp32::transfer`] has
-    /// whole. [`Esp32::answer`] gives it what comes back, and the run halts here again until it
-    /// does.
-    Transfer(Tick, usize),
+    /// SPI2 or SPI3 sent bytes by this tick that [`Esp32::take_transfer`] has whole.
+    Transfer(Tick),
     /// The chip did something the model does not, at this tick. It runs no further.
     Fault(Tick, Fault),
 }
@@ -105,6 +103,8 @@ pub struct Esp32 {
     /// Each reset of the whole chip, power-on apart.
     resets: Vec<(Tick, ResetCause)>,
     fault: Option<Fault>,
+    /// The bytes the run halted at last.
+    told: Option<Transfer>,
 }
 
 impl Esp32 {
@@ -125,6 +125,7 @@ impl Esp32 {
             soc,
             resets: Vec::new(),
             fault: None,
+            told: None,
         }
     }
 
@@ -161,23 +162,24 @@ impl Esp32 {
         self.soc.adc.sample(pad, volts);
     }
 
-    /// Has the run halt once at each transfer of SPI2 and SPI3 in place of at every edge of SCK
-    /// and MOSI, which rest while it lasts. It is off at first. A transfer still shows its edges
-    /// where a part of the chip watches one of its pads, or a line of its is inverted or on
-    /// several pads. One under way goes on as it began.
-    pub fn tell_transfers(&mut self, whole: bool) {
-        self.soc.tell_transfers(whole);
+    /// Has the run halt once at each SPI transfer in place of at every edge of SCK and MOSI, which
+    /// rest while it lasts. It holds for the transfers with SCK on a pad of `clocks`, which are
+    /// the pads whose net clocks a part that takes whole bytes and gives none back. `frames` are
+    /// the pads that hold such a part's CS or reset, after whose moves it counts a byte's bits
+    /// anew. Nothing is told whole at first.
+    ///
+    /// The bytes come out as the edges would give them. Where a pad with a net moves in the middle
+    /// of a transfer, the bytes sent by then are told before it moves. A transfer shows its edges
+    /// in mode 1 or 2, with a part of a byte, where a part of the chip watches one of its pads, or
+    /// where a line of its is inverted or on several pads.
+    pub fn tell_transfers(&mut self, clocks: &[u8], frames: &[u8]) {
+        let bits = |pads: &[u8]| pads.iter().fold(0, |bits, pad| bits | 1 << pad);
+        self.soc.tell_transfers(bits(clocks), bits(frames));
     }
 
-    /// The transfer of SPI2 or SPI3, 0 or 1, that a [`Halt::Transfer`] told of, until it ends.
-    pub fn transfer(&self, spi: usize) -> Option<&Transfer> {
-        self.soc.buses.transfer(spi)
-    }
-
-    /// Answers the transfer a [`Halt::Transfer`] told of with the level of MISO in each of its
-    /// clocks, as [`Transfer::out`] has MOSI's. A clock past the end of `miso` is high.
-    pub fn answer(&mut self, spi: usize, miso: &[u8]) {
-        self.soc.buses.answer(spi, miso);
+    /// The bytes the last [`Halt::Transfer`] told of.
+    pub fn take_transfer(&mut self) -> Transfer {
+        self.told.take().expect("a transfer the run halted at")
     }
 
     /// The bytes UART `uart` has sent since the last call, each with the end of its stop bits.
@@ -196,9 +198,16 @@ impl Esp32 {
             self.soc.settle(self.cores.reached());
             let sample = self.soc.adc.waits().filter(|&(at, _)| at <= limit);
             let reached = self.tick().min(limit);
-            let transfer = self.soc.buses.waits().filter(|&(at, _)| at <= reached);
-            let waits = [sample.map(|(at, _)| at), transfer.map(|(at, _)| at)];
-            let until = waits.into_iter().flatten().min().unwrap_or(limit);
+            let until = sample.map_or(limit, |(at, _)| at);
+            let change = self.soc.changes.front().map_or(until, |change| change.at);
+            // Bytes told at a pad's move come before it.
+            if let Some(told) =
+                (self.soc.buses.told).pop_front_if(|told| told.end <= change.min(until))
+            {
+                let at = told.end;
+                self.told = Some(told);
+                return Some(Halt::Transfer(at));
+            }
             if let Some(change) = self.soc.changes.front().filter(|change| change.at <= until) {
                 let change = *change;
                 self.soc.changes.pop_front();
@@ -206,9 +215,6 @@ impl Esp32 {
             }
             if let Some((at, pad)) = sample.filter(|&(at, _)| at == until) {
                 return Some(Halt::Sample(at, pad));
-            }
-            if let Some((at, spi)) = transfer {
-                return Some(Halt::Transfer(at, spi));
             }
             if self.fault.is_some() {
                 break;

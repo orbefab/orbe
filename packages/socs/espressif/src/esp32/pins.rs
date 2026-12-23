@@ -247,6 +247,10 @@ const RTC_WORDS: [u32; 14] = [
     0x4200_0000,
 ];
 
+/// `GPIO_IN_REG` and `GPIO_IN1_REG`.
+pub(crate) const IN: u32 = 0x3c;
+pub(crate) const IN1: u32 = 0x40;
+
 const PART: &str = "GPIO";
 const RTC_PART: &str = "the RTC pins (RTC_IO)";
 
@@ -449,6 +453,17 @@ impl Pins {
         }
     }
 
+    /// The pads that put out peripheral output `signal` with their input on, and those of them
+    /// that `level` of it puts high.
+    pub(crate) fn shown(&self, signal: u8, level: bool) -> [u64; 2] {
+        let on = |&pad: &usize| self.output(pad).is_some() && self.mux[pad] & FUN_IE != 0;
+        let shown = pads(self.route(signal)).filter(on);
+        shown.fold([0; 2], |[all, high], pad| {
+            let inverted = self.is_gpio(pad) && self.out_sel[pad] & OUT_INV != 0;
+            [all | 1 << pad, high | u64::from(level ^ inverted) << pad]
+        })
+    }
+
     /// The pad that gives a peripheral input its level as it is, if any, or `None` where it is
     /// inverted.
     pub(crate) fn plain_input(&self, signal: u8) -> Option<Option<u8>> {
@@ -618,10 +633,13 @@ impl Pins {
         held.fold(self.status & among, |bits, pad| bits | 1 << pad)
     }
 
-    /// The levels `GPIO_IN` and `GPIO_IN1` read.
-    fn inputs(&self) -> u64 {
+    /// The levels `GPIO_IN` and `GPIO_IN1` read, with those `hidden` has of [`Buses::hidden`].
+    ///
+    /// [`Buses::hidden`]: super::buses::Buses::hidden
+    pub(crate) fn inputs(&self, [hidden, high]: [u64; 2]) -> [u32; 2] {
         let on = pads(self.levels).filter(|&pad| self.input(pad));
-        on.fold(0, |bits, pad| bits | 1 << pad)
+        let levels = on.fold(0, |bits, pad| bits | 1 << pad) & !hidden | high;
+        [levels as u32, (levels >> 32) as u32]
     }
 
     /// The register at `offset` in the GPIO block.
@@ -635,8 +653,7 @@ impl Pins {
             // GPIO5, GPIO0 and GPIO15 high and GPIO2, GPIO4 and GPIO12 low, as their pulls hold
             // them at power-on: a boot from flash at 3.3 V.
             0x38 => 0x13,
-            0x3c => low(self.inputs()),
-            0x40 => high(self.inputs()),
+            IN | IN1 => self.inputs([0; 2])[usize::from(offset == IN1)],
             0x44 => low(self.pending(ALL)),
             0x50 => high(self.pending(ALL)),
             0x60 => low(self.pending(self.enabled[1])),
