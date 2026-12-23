@@ -73,7 +73,7 @@ struct Ran {
     frames: Vec<BTreeMap<String, Vec<u8>>>,
     /// Each warning's code and refs, and each reading near a limit.
     warned: Vec<Value>,
-    serial: Vec<u8>,
+    serial: String,
     /// Whether a display's memory held a lit dot.
     lit: bool,
     /// Whether its bus sent records.
@@ -87,7 +87,7 @@ fn run(case: &Case, netlist: &Value, blobs: &Blobs) -> Ran {
         volts: Vec::new(),
         frames: Vec::new(),
         warned: Vec::new(),
-        serial: Vec::new(),
+        serial: String::new(),
         lit: false,
         records: false,
     };
@@ -127,7 +127,7 @@ fn run(case: &Case, netlist: &Value, blobs: &Blobs) -> Ran {
             .map(|near| json!([format!("{:?}", near.limit), near.subject.to_string()])),
     );
     let (bytes, _) = session.serial_since(Default::default()).unwrap();
-    ran.serial = bytes.iter().map(|sent| sent.byte).collect();
+    ran.serial = bytes.iter().map(|sent| char::from(sent.byte)).collect();
     ran.records = (case.sent)(&session);
     ran
 }
