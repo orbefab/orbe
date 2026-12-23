@@ -8,7 +8,6 @@
 //! IDF v5.5.5, `components/soc/esp32/include/soc/interrupts.h` and `dport_reg.h`.
 
 use super::blocks::Refused;
-use super::buses;
 
 /// `ETS_MAX_INTR_SOURCE`.
 const SOURCES: usize = 69;
@@ -29,9 +28,9 @@ const RTC_CORE: u32 = 46;
 const RMT: u32 = 47;
 const PCNT: u32 = 48;
 /// `ETS_I2C_EXT0_INTR_SOURCE` and the one after it.
-const I2C: u32 = 49;
+pub(crate) const I2C: u32 = 49;
 /// `ETS_SPI2_INTR_SOURCE` and SPI3's.
-const SPI: u32 = 30;
+pub(crate) const SPI: u32 = 30;
 
 /// `DPORT_CPU_INTR_FROM_CPU_0_REG` to `3`.
 const FROM_CPU: std::ops::Range<u32> = 0x0dc..0x0ec;
@@ -58,7 +57,8 @@ pub(crate) struct Levels {
     pub(crate) rtc: bool,
     pub(crate) rmt: bool,
     pub(crate) pcnt: bool,
-    pub(crate) buses: buses::Lines,
+    /// The I2C and SPI controllers' lines, each at the bit of its source.
+    pub(crate) buses: u128,
 }
 
 #[derive(Clone, Debug)]
@@ -92,14 +92,10 @@ impl Matrix {
             (levels.rtc, RTC_CORE),
             (levels.rmt, RMT),
             (levels.pcnt, PCNT),
-            (levels.buses.i2c[0], I2C),
-            (levels.buses.i2c[1], I2C + 1),
-            (levels.buses.spi[0], SPI),
-            (levels.buses.spi[1], SPI + 1),
         ] {
             sources |= u128::from(line) << source;
         }
-        sources
+        sources | levels.buses
     }
 
     /// The CPU interrupts that are high on CPU `core`.

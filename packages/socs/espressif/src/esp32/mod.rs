@@ -89,8 +89,9 @@ pub enum Halt {
     /// The ADC began a conversion of this pad at this tick. [`Esp32::sample`] gives it the pad's
     /// voltage, and the run halts here again until it does.
     Sample(Tick, u8),
-    /// SPI2 or SPI3, 0 or 1, begins the first clock of a transfer that [`Esp32::transfer`] has whole.
-    /// [`Esp32::answer`] gives it what comes back, and the run halts here again until it does.
+    /// SPI2 or SPI3, 0 or 1, begins the first clock of a transfer that [`Esp32::transfer`] has
+    /// whole. [`Esp32::answer`] gives it what comes back, and the run halts here again until it
+    /// does.
     Transfer(Tick, usize),
     /// The chip did something the model does not, at this tick. It runs no further.
     Fault(Tick, Fault),

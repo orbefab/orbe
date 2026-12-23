@@ -361,6 +361,10 @@ impl Soc {
 
     /// Runs the peripherals' own steps through `now`.
     fn run_parts(&mut self, now: Tick) {
+        if self.uart_next.min(self.outputs.next).min(self.buses.next) > now {
+            self.parts = self.parts.max(now);
+            return;
+        }
         self.run_buses_to(now, now);
     }
 
@@ -480,7 +484,7 @@ impl Soc {
             rtc: self.rtc.line(),
             rmt,
             pcnt,
-            buses: self.buses.lines(),
+            buses: self.buses.lines,
         }
     }
 

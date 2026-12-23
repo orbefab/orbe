@@ -6,6 +6,7 @@
 
 use super::blocks::Refused;
 use super::i2c::{self, I2c};
+use super::matrix;
 use super::memory::Memory;
 use super::outputs::NEVER;
 use super::pins::Pins;
@@ -29,13 +30,6 @@ pub(crate) fn clock(base: u32) -> Option<u32> {
 /// The peripheral inputs these follow, one bit for each signal.
 pub(crate) const INPUTS: u128 =
     0b11 << i2c::SIGNALS[0][0] | 0b11 << i2c::SIGNALS[1][0] | 1 << spi::MISO[0] | 1 << spi::MISO[1];
-
-/// The levels of the interrupt lines.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Lines {
-    pub(crate) i2c: [bool; 2],
-    pub(crate) spi: [bool; 2],
-}
 
 /// One of the controllers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +81,9 @@ pub(crate) struct Buses {
     pub(crate) whole: bool,
     /// The tick of the next step.
     pub(crate) next: Tick,
+    /// The interrupt lines, each at the bit of its source. The cores read them far more often than
+    /// they change.
+    pub(crate) lines: u128,
     /// The tick of the last step or level.
     at: Tick,
 }
@@ -100,6 +97,7 @@ impl Buses {
             listening: 0,
             whole: false,
             next: NEVER,
+            lines: 0,
             at: Tick(0),
         }
     }
@@ -110,6 +108,12 @@ impl Buses {
             self.spi[0].next().min(self.spi[1].next()),
         ];
         self.next = i2c.min(spi);
+        let i2c = self.i2c.iter().map(I2c::interrupt).zip(matrix::I2C..);
+        let spi = self.spi.iter().map(Spi::interrupt).zip(matrix::SPI..);
+        let lines = i2c.chain(spi);
+        self.lines = lines.fold(0, |lines, (line, source)| {
+            lines | u128::from(line) << source
+        });
     }
 
     /// Follows a change of the APB clock.
@@ -120,13 +124,6 @@ impl Buses {
         }
         self.plan();
         Ok(())
-    }
-
-    pub(crate) fn lines(&self) -> Lines {
-        Lines {
-            i2c: self.i2c.each_ref().map(I2c::interrupt),
-            spi: self.spi.each_ref().map(Spi::interrupt),
-        }
     }
 
     /// Looks again at which inputs a pad gives a level to, and takes every level. `nets` has the
@@ -231,7 +228,11 @@ impl Buses {
     /// The register at `offset` of the part at `base`.
     pub(crate) fn read(&mut self, base: u32, offset: u32) -> Option<u32> {
         match Part::at(base) {
-            Part::I2c(index) => self.i2c[index].read(offset),
+            Part::I2c(index) => {
+                let read = self.i2c[index].read(offset);
+                self.plan();
+                read
+            }
             Part::Spi(index) => self.spi[index].read(offset),
         }
     }

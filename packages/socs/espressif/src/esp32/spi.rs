@@ -33,9 +33,9 @@
 //! - The DMA reads each 64 bytes as their first bit goes out, and stores what a transfer read at
 //!   the transfer's end.
 //!
-//! Where the caller asks for it, a transfer is told whole as its first clock starts, and its SCK and
-//! MOSI rest while it lasts. MISO is then what the caller answers, read as early as the chip does,
-//! and the DMA reads its whole list at the start.
+//! Where the caller asks for it, a transfer is told whole as its first clock starts, and its SCK
+//! and MOSI rest while it lasts. MISO is then what the caller answers, read as early as the chip
+//! does, and the DMA reads its whole list at the start.
 //!
 //! A transfer takes its settings and the buffer as they are when it starts. The model refuses the
 //! controller as a slave, two and four data lines, MOSI and MISO on one line, and the settings
@@ -243,8 +243,8 @@ pub struct SpiPads {
     pub cs: [Option<u8>; 3],
 }
 
-/// One transfer of SPI2 or SPI3, told whole as its first clock starts. [`crate::esp32::Esp32::answer`] gives
-/// what comes back.
+/// One transfer of SPI2 or SPI3, told whole as its first clock starts.
+/// [`crate::esp32::Esp32::answer`] gives what comes back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Transfer {
     pub pads: SpiPads,
