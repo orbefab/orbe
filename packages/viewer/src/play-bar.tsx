@@ -137,27 +137,29 @@ export function PlayControls({
 }
 
 /** What a press while paused waits for, the newest warning, and the fault once the session
- * faulted. */
+ * faulted. With only the circuit showing, the fault alone stays, so a run that stopped says why. */
 export function Notices({
   source,
   waiting,
+  onlyFault,
   onWarning,
 }: {
   source: SessionSource;
   /** The session's time, in ps, when a part was last pressed while paused, or null. */
   waiting: number | null;
+  onlyFault: boolean;
   onWarning: () => void;
 }) {
   const now = useFrameNow(source);
   if (now === null) return null;
   return (
     <>
-      {now.state === "paused" && waiting === now.t_ps ? (
+      {!onlyFault && now.state === "paused" && waiting === now.t_ps ? (
         <div className={NOTE} data-testid="paused-press" role="status">
           Paused. Press Play first.
         </div>
       ) : null}
-      {now.warning === undefined ? null : (
+      {onlyFault || now.warning === undefined ? null : (
         <button className={`${NOTE} flex items-start gap-2 text-left hover:bg-orbe-field`} data-testid="newest-warning" onClick={onWarning} title={now.warning.message} type="button">
           <span aria-hidden="true" className="mt-px grid size-[1.125rem] shrink-0 place-items-center rounded-full bg-orbe-warn text-xs font-bold leading-none text-black">
             !

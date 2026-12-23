@@ -8,20 +8,18 @@ const SWITCH: Record<string, string> = { "@btn1": "stem", "@nano.sw_reset": "but
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
-/** Serves nano-button-led with a pin header on its breadboard that nothing is wired to. */
-async function serveOpenHeader(context: BrowserContext, base: string) {
+/** Serves nano-button-led with `part` of the registry too, and its scene as `edit` leaves it. */
+async function serveWith(context: BrowserContext, base: string, part: string, edit: (scene: string) => string) {
   const registry = `${base}/registry`;
   const json = async (path: string) => (await fetch(`${registry}/${path}`)).json();
   const index = await json("index.json");
   const row = index.items.find(({ name }: { name: string }) => name === "nano-button-led");
-  const header = index.items.find(({ name }: { name: string }) => name === "pin-header-1x3");
+  const added = index.items.find(({ name }: { name: string }) => name === part);
   const record = await json(row.url);
   const file = record.files.find(({ path }: { path: string }) => path === "scene.jsonc");
-  const scene = (await (await fetch(`${registry}/${file.url}`)).text())
-    .replace('"parts": {', '"parts": { "header": { "type": "pin-header-1x3", "not_simulated": "Nothing in the circuit is wired to it." },')
-    .replace('"layout": {', '"layout": { "header": { "on": { "1": "bb.f26" } },');
+  const scene = edit(await (await fetch(`${registry}/${file.url}`)).text());
   Object.assign(file, { sha256: sha256(scene), url: `files/${sha256(scene)}`, bytes: Buffer.byteLength(scene) });
-  record.registryDependencies.push(`${header.name}@${header.version}`);
+  record.registryDependencies.push(`${added.name}@${added.version}`);
   const files = [...record.files].sort((a, b) => (a.path < b.path ? -1 : 1));
   record.hash = `sha256:${sha256(files.map(({ sha256, path }) => `${sha256}  ${path}\n`).join(""))}`;
   const text = JSON.stringify(record);
@@ -29,6 +27,20 @@ async function serveOpenHeader(context: BrowserContext, base: string) {
   for (const [path, body] of [["index.json", JSON.stringify(index)], [row.url, text], [file.url, scene]] as const)
     await context.route(`${registry}/${path}`, (route) => route.fulfill({ body }));
 }
+
+/** A pin header on the breadboard that nothing is wired to. */
+const serveOpenHeader = (context: BrowserContext, base: string) =>
+  serveWith(context, base, "pin-header-1x3", (scene) =>
+    scene
+      .replace('"parts": {', '"parts": { "header": { "type": "pin-header-1x3", "not_simulated": "Nothing in the circuit is wired to it." },')
+      .replace('"layout": {', '"layout": { "header": { "on": { "1": "bb.f26" } },'),
+  );
+
+/** A capacitor no solver can charge on D13, so the session faults as it opens. */
+const serveFault = (context: BrowserContext, base: string) =>
+  serveWith(context, base, "capacitor-ceramic-disc", (scene) =>
+    scene.replace('"parts": {', '"parts": { "c1": { "type": "capacitor-ceramic-disc", "capacitance": "1e300" },').replace('"wires": [', '"wires": [["c1.a", "nano.D13"], ["c1.b", "nano.GND"],'),
+  );
 
 /** The page with no token and no `?block=`, which runs nano-button-led in the Worker. */
 async function open(browser: Browser, base: string, { touch = false, openHeader = false } = {}) {
@@ -1212,6 +1224,26 @@ test.describe("viewer page", () => {
           }
         }
       }
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("a session that faulted says why with Only the circuit on, and shows no warning and no Play", async ({ browser, host }) => {
+    const context = await browser.newContext({ viewport: VIEW });
+    await serveFault(context, host.base);
+    const page = await context.newPage();
+    try {
+      await page.goto(`${host.base}/`);
+      const fault = page.getByTestId("fault");
+      await expect(fault).toContainText("error[", { timeout: 120_000 });
+      await expect(page.getByTestId("play")).toBeVisible();
+      await page.keyboard.press("h");
+      await expect(page.getByTestId("play")).toHaveCount(0);
+      await expect(fault).toBeInViewport({ ratio: 1 });
+      await expect(page.getByTestId("newest-warning")).toHaveCount(0);
+      await expect(page.locator("[data-testid^=chip-]")).toHaveCount(0);
+      await shot(page, "fault-only-the-circuit");
     } finally {
       await context.close();
     }

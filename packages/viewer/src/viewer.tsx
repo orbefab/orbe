@@ -500,24 +500,21 @@ function DeskLayer({ stage, scene, source, send, desk, dispatch, phone, size, su
         }
         head={
           <>
-            {hide ? null : (
-              <>
-                {own ? (
-                  <div className="flex max-w-full items-center gap-3">
-                    <Project name={scene.project} />
-                    {phone ? <Clock source={source} /> : null}
-                  </div>
-                ) : null}
-                <Notices
-                  onWarning={() => {
-                    if (desk.cards.warnings === "folded") dispatch({ type: "fold", card: "warnings" });
-                    else dispatch({ type: "raise", card: "warnings" });
-                  }}
-                  source={source}
-                  waiting={waiting}
-                />
-              </>
-            )}
+            {own && !hide ? (
+              <div className="flex max-w-full items-center gap-3">
+                <Project name={scene.project} />
+                {phone ? <Clock source={source} /> : null}
+              </div>
+            ) : null}
+            <Notices
+              onlyFault={hide}
+              onWarning={() => {
+                if (desk.cards.warnings === "folded") dispatch({ type: "fold", card: "warnings" });
+                else dispatch({ type: "raise", card: "warnings" });
+              }}
+              source={source}
+              waiting={waiting}
+            />
             {probing ? <ProbingNote end={() => setProbing(false)} touch={touch} /> : null}
           </>
         }

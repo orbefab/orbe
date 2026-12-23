@@ -29,9 +29,10 @@ interface Props {
   readonly hold: Hold | null;
   readonly clock: boolean;
   readonly waiting: number | null;
+  readonly onlyFault: boolean;
 }
 
-function shown(first: FrameMessage, { hold = null, clock = false, waiting = null }: Partial<Props> = {}) {
+function shown(first: FrameMessage, { hold = null, clock = false, waiting = null, onlyFault = false }: Partial<Props> = {}) {
   const sent: Command[] = [];
   const onWarning = vi.fn();
   const listeners = new Set<(message: ToViewer) => void>();
@@ -51,7 +52,7 @@ function shown(first: FrameMessage, { hold = null, clock = false, waiting = null
   act(() =>
     root.render(
       <>
-        <Notices onWarning={onWarning} source={source} waiting={waiting} />
+        <Notices onlyFault={onlyFault} onWarning={onWarning} source={source} waiting={waiting} />
         <PlayControls clock={clock} hold={hold} phone={false} send={(command) => void sent.push(command)} source={source} />
       </>,
     ),
@@ -85,6 +86,14 @@ test("the count takes every warning nothing accepted, and the fault, from before
 test("a stopped run shows the fault with its hint", () => {
   const fault = "error[solver.convergence] Newton did not converge\n  hint: run `snapshot`";
   expect(shown(frame({ state: "faulted", fault })).at("fault")?.textContent).toBe(fault);
+});
+
+test("with only the circuit showing, a fault still shows, and no warning or paused press does", () => {
+  const { at, next } = shown(frame({ diagnostics: 3, warning: burning }), { waiting: 0, onlyFault: true });
+  for (const note of ["newest-warning", "paused-press", "fault"]) expect(at(note), note).toBeNull();
+  next(frame({ diagnostics: 4, warning: burning, state: "faulted", fault: "error[x] y" }));
+  expect(at("fault")?.textContent).toBe("error[x] y");
+  expect(at("newest-warning")).toBeNull();
 });
 
 test("a press while paused says what to press, and the note goes once time runs", () => {
