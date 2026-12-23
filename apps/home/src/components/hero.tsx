@@ -5,7 +5,7 @@ import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { useOnScreen } from "../hooks/use-on-screen";
 import { useTheremin } from "../hooks/use-theremin";
 import { useTone } from "../hooks/use-tone";
-import { blockPage, HERO } from "../lib/orbe";
+import { HERO } from "../lib/orbe";
 import { handAt, READINGS, TALL, type View, WIDE } from "../lib/theremin";
 import { PillLink } from "./controls";
 import { Words } from "./section";
@@ -41,9 +41,6 @@ export function Hero() {
               {HERO.more}
             </PillLink>
           </div>
-          <a className={cn("mt-4 inline-block rounded font-semibold text-[15px] underline underline-offset-4 lg:text-base", FOCUS)} href={blockPage(HERO.block)}>
-            {HERO.play}
-          </a>
         </div>
         <div className="relative z-10 mt-5 flex items-center gap-3 px-5 text-[15px] text-muted-foreground lg:absolute lg:top-[9.7cqw] lg:right-12 lg:mt-0 lg:block lg:px-0 lg:text-right lg:text-base">
           <span className="block min-w-[104px] font-[650] text-[30px] text-foreground tabular-nums leading-[1.05] tracking-[-0.04em] lg:text-[46px]">

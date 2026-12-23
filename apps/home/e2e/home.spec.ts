@@ -123,7 +123,8 @@ test("the page works with no JavaScript", async ({ browser, baseURL }) => {
 
 test("each project leads to its Block", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("link", { name: "See the circuit run" })).toHaveAttribute("href", "/orbe/blocks/nano-theremin/");
+  // The theremin at the top is a recording, with no Block to open.
+  await expect(page.locator("a[href*='theremin']")).toHaveCount(0);
   for (const [name, block] of [
     ["Robot’s eye", "knob-eye"],
     ["Pocket Snake", "devkitc-snake"],

@@ -5,7 +5,6 @@ import {
   ABOUT,
   AGENTS_SECTION,
   BOARDS,
-  HERO,
   ORBE_LINKS,
   PROJECTS,
   SEARCH,
@@ -58,8 +57,7 @@ ${START.computer}
 
 ## Projects we tested in orbe
 
-Each list is what the project's own test checks. A theremin, the Block
-[${HERO.block}](${BLOCKS}${HERO.block}/), is the project at the top of the page.
+Each list is what the project's own test checks.
 
 ${projects.join("\n\n")}
 

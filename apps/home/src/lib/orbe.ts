@@ -19,8 +19,6 @@ export const HERO = {
     "A theremin on a breadboard, with an Arduino Nano, a distance sensor and a ring of 16 lights",
   hand: "Hand in front of the sensor",
   drag: "Drag to play",
-  block: "nano-theremin",
-  play: "See the circuit run",
 };
 
 export const SEARCH = {

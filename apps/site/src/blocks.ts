@@ -16,9 +16,8 @@ export const BLOCK_GROUPS = [
 
 export type BlockGroupId = (typeof BLOCK_GROUPS)[number]["id"];
 
-/** The Blocks to start with, over the groups: the home page's five projects, then three small circuits. */
+/** The Blocks to start with, over the groups: the home page's four projects, then four more. */
 export const CHOSEN_BLOCKS = [
-  "nano-theremin",
   "knob-eye",
   "devkitc-snake",
   "knob-thermostat",
@@ -26,6 +25,7 @@ export const CHOSEN_BLOCKS = [
   "nano-button-led",
   "nano-max7219-scroll",
   "devkitc-wifi-ntp-clock",
+  "knob-dial",
 ] as const;
 
 /** Something to build at home that starts from a Block. */
@@ -96,7 +96,6 @@ export const BLOCK_NOTES: Readonly<Record<string, BlockNote>> = {
   "nano-servo-sweep": note("motors", "Needle thermometer", "a thermometer with a needle that moves", "tmp36"),
   "nano-dc-motor-mosfet": note("motors", "Desk fan", "a desk fan with a knob for the speed", "potentiometer-wh148"),
   "nano-buzzer": note("motors", "Music box", "a music box that plays when I open the lid", "ldr-5mm"),
-  "nano-theremin": note("motors", "Air piano", "an air piano that plays a scale as my hand moves", "hc-sr04"),
   "nano-relay-led": note("motors", "Bathroom fan", "a bathroom fan that turns itself off after ten minutes", "dc-motor-rf300fa"),
   "nano-aa-pack": note("motors", "Hands-free bin", "a bin with a lid that opens when my hand is near", "hc-sr04"),
   "nano-9v-regulator": note("motors", "Lantern", "a small lantern that runs on a battery", "led-5mm-white"),
@@ -158,7 +157,6 @@ const ALSO_TAKES: Readonly<Record<string, string>> = {
   "devkitc-bme280": "a soldering iron, to put on the pins that come with the sensor",
   "devkitc-gy-bmp280": "a soldering iron, to put on the pins that come with the sensor",
   "devkitc-wifi-bmp280-poster": "a soldering iron, to put on the pins that come with the sensor",
-  "nano-theremin": "a soldering iron and a 3 pin header, to put a pin on the ring’s GND, 5V and DIN pads",
   "devkitc-snake": "a soldering iron and an 8 pin header, to put pins on the display",
   "devkitc-dry-box": "a 5 V power supply for the fan’s jack, an 8 pin header, and a soldering iron to put pins on the display and the sensor and two wires on the motor",
   "knob-dial": "a USB-C cable to load the sketch",
