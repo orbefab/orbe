@@ -1,7 +1,8 @@
 // Snake on a pocket console: an ESP32-S3, a 240 x 240 color screen and a thumb stick. Steer with
 // the stick and eat the apples. The snake leaves the field at one edge and comes back in at the
-// other, and the game ends when it bites itself. Press the stick to play again. Each step sends
-// the screen only the squares that look different, so the game stays quick as the snake grows.
+// other, and the game ends when it bites itself or fills the whole field. Press the stick to play
+// again. Each step sends the screen only the squares that look different, so the game stays quick
+// as the snake grows.
 #include <Adafruit_GFX.h>
 #include <Adafruit_ST7789.h>
 #include <SPI.h>
@@ -157,15 +158,26 @@ void new_game()
   Serial.println("play");
 }
 
-void game_over()
+// Puts the apple in its next place, or on the first free square after it when the snake lies there.
+void place_apple()
+{
+  apple = APPLES[++turn % 10];
+  while (on_snake(apple.x, apple.y)) {
+    if (++apple.x < COLS) continue;
+    apple.x = 0;
+    apple.y = (apple.y + 1) % ROWS;
+  }
+}
+
+void game_over(const char *text, int x)
 {
   over = true;
   message.fillScreen(FIELD_A);
   message.fillRoundRect(0, 0, 160, 60, 12, BAR);
   message.setFont(&BigLetters);
   message.setTextColor(WHITE);
-  message.setCursor(22, 41);
-  message.print("Ouch!");
+  message.setCursor(x, 41);
+  message.print(text);
   send(message, 40, TOP + 3 * CELL);
   Serial.printf("over score=%d\n", score);
 }
@@ -175,7 +187,7 @@ void step_snake()
   heading = next_;
   const Cell head = {(int8_t)((snake[0].x + heading.x + COLS) % COLS), (int8_t)((snake[0].y + heading.y + ROWS) % ROWS)};
   if (on_snake(head.x, head.y)) {
-    game_over();
+    game_over("Ouch!", 22);
     return;
   }
   const bool ate = head.x == apple.x && head.y == apple.y;
@@ -185,19 +197,23 @@ void step_snake()
   if (ate) {
     score++;
     best = max(best, score);
-    for (int tries = 0; tries < 10; tries++) {
-      apple = APPLES[++turn % 10];
-      if (!on_snake(apple.x, apple.y)) break;
-    }
     draw_score();
     Serial.printf("score=%d\n", score);
   }
+  const bool full = length_ == COLS * ROWS;
+  if (ate && !full) place_apple();
   draw_field();
+  if (full) game_over("Winner!", 8);
 }
 
 void setup()
 {
   Serial.begin(115200);
+  for (GFXcanvas16 *canvas : {&tile, &bar, &number, &message}) {
+    if (canvas->getBuffer()) continue;
+    Serial.println("no memory for the pictures");
+    for (;;) delay(1000);
+  }
   pinMode(STICK_PRESS, INPUT_PULLUP);
   pinMode(LCD_BL, OUTPUT);
   digitalWrite(LCD_BL, LOW);
