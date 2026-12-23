@@ -194,8 +194,8 @@ pub const TOUCH_REPORT: Duration = Duration::from_ms(10);
 
 /// A rating over now and the same rating's window warning are two keys, so a step lists the
 /// window warning when it crosses after the rating was listed over now. A peak limit's warning
-/// on the same quantity is a third.
-type Key = (&'static str, Vec<String>, bool, bool);
+/// on the same quantity is a third. Each kind of crash of a chip is its own.
+type Key = (&'static str, Vec<String>, bool, bool, Option<&'static str>);
 
 fn key(d: &EngineDiagnostic) -> Key {
     (
@@ -203,6 +203,7 @@ fn key(d: &EngineDiagnostic) -> Key {
         d.refs().iter().map(ToString::to_string).collect(),
         d.over_now(),
         d.peak(),
+        d.crash(),
     )
 }
 

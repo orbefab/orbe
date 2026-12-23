@@ -19,7 +19,7 @@ use super::CoreId;
 
 use super::aes::{self, Aes};
 use super::analog::Analog;
-use super::app::{self, AppControl, Hold, Steer};
+use super::app::{self, AppControl, Hold, Move, Steer};
 use super::blocks;
 use super::calibration::{self, Calibration};
 use super::clock::{CpuClock, Source, Tick};
@@ -61,6 +61,36 @@ pub(crate) const SRAM: usize = 512 * 1024;
 pub(crate) const RTC_FAST: Range<u32> = 0x600f_e000..0x6010_0000;
 /// RTC slow memory, on the data bus.
 pub(crate) const RTC_SLOW: Range<u32> = 0x5000_0000..0x5000_2000;
+
+/// Whether `addr` is in the data RAM or the flash data window, where a fetch raises
+/// `InstructionFetchError`.
+///
+/// The bus refuses that fetch, not the region protection. The boot ROM's reset code writes
+/// `_memmap_cacheattr_reset`, `0x2222_211f`, to the instruction side, which gives the region of
+/// both windows attribute 1, and `core-matmap.h` lets that one fetch. ESP-IDF v5.5.5's
+/// `esp_cpu_configure_region_protection` then sets the region with `wdtlb` alone, the data side.
+/// But only the data bus reaches addresses below `0x4000_0000` (ESP32-S3 TRM v1.8, 4.3.1), and
+/// `corebits.h` has a fetch the memory system refuses as `EXCCAUSE_INSTR_ERROR`, 2. ESP-IDF's page
+/// on fatal errors names `InstrFetchProhibited` for a PC like this, but S3 boards print
+/// `InstructionFetchError` with the PC's word in `EXCVADDR`: at `0x3fce_9f00`
+/// (espressif/esp-tflite-micro#10), `0x3fcd_7324` (espressif/esp-webrtc-solution#29) and
+/// `0x3c06_10b8` (espressif/esp-iot-solution#776). ESP-IDF's own panic test expects the same of an
+/// S3 in the flash data window (`tools/test_apps/system/panic/pytest_panic.py`).
+fn holds_data(addr: u32) -> bool {
+    flash::DROM.contains(&addr) || Soc::sram_offset(addr, false).is_some()
+}
+
+/// Addresses with nothing behind them (ESP32-S3 TRM v1.8, tables 4.3-1 to 4.3-3) where an S3
+/// board's panic shows what a fetch does. Each is an `IllegalInstruction`, and those with a register
+/// dump leave `EXCVADDR` at 0, as the zero word does, which is `ill`: at `0x2978_2528`
+/// (espressif/arduino-esp32#7283), `0x4fff_4fff` (waveshareteam/ESP32-S3-Touch-AMOLED-2.06#17),
+/// `0x6c61_5674` (meshtastic/firmware#9880) and `0x6d75_645f` (espressif/esp-idf#13219). No panic
+/// was found for the other gaps, the peripherals or RTC slow memory, so a fetch there ends the run.
+const NOTHING: [Range<u32>; 3] = [
+    0x2000_0000..0x3c00_0000,
+    0x4400_0000..0x5000_0000,
+    0x6010_0000..0x8000_0000,
+];
 
 /// The netted GPIOs fit one mask.
 const _: () = assert!(PADS <= 64);
@@ -326,6 +356,8 @@ pub(crate) struct Soc {
     /// A store ended the run, and stopped the core.
     pub(crate) ending: Option<Ending>,
     app: AppControl,
+    /// The chip booted from flash, so a reset of its CPUs boots it again.
+    pub(crate) boots_again: bool,
     /// Taken by the scheduler after every slice. A step keeps the strongest of its steers.
     pub(crate) steer: Option<Steer>,
     /// The latest tick a peripheral saw. A later access is never earlier. A run split at a
@@ -397,8 +429,11 @@ pub(crate) enum Ending {
     EfuseProgram,
     /// It sent the flash a command the model refuses.
     FlashCommand(FlashRefusal),
-    /// It reset the core or the whole chip, from `esp_restart` when the cause is `None`.
+    /// It reset the whole chip, or the PRO CPU of a chip not booted from flash, from
+    /// `esp_restart` when the cause is `None`.
     Restart(Option<ResetCause>),
+    /// Both CPUs were reset, so the chip boots again.
+    Reboot,
     /// It set something the model does not run.
     Refused(Refused),
     /// It loaded from this address in a cache window, where the MMU maps no flash.
@@ -409,9 +444,9 @@ pub(crate) enum Ending {
     Clock,
 }
 
-/// `RTC_CNTL_OPTIONS0_REG`, and its bits that reset the PRO CPU and the whole chip.
+/// `RTC_CNTL_OPTIONS0_REG`, and its bit that resets the whole chip.
 const OPTIONS0: u32 = 0x0;
-const RESETS: u32 = 1 << 31 | 1 << 5;
+const SYS_RST: u32 = 1 << 31;
 /// `RTC_CNTL_STORE6_REG`, where ESP-IDF records why it resets the chip. IDF v5.5.5,
 /// `components/esp_system/port/soc/esp32s3/reset_reason.c`.
 const STORE6: u32 = 0xc8;
@@ -637,6 +672,7 @@ impl Soc {
             sleep_request: None,
             ending: None,
             app: AppControl::default(),
+            boots_again: false,
             steer: None,
             latest: Tick(0),
         };
@@ -797,10 +833,10 @@ impl Soc {
         self.efuse.set = set;
     }
 
-    pub(crate) fn use_radio(&mut self) {
+    pub(crate) fn use_radio(&mut self, now: Tick) {
         let mut radio = Box::new(Radio::new());
         let ana_conf = self.plain.get(&(RTC_CNTL + wifi::ANA_CONF)).copied();
-        radio.power(Tick(0), ana_conf.unwrap_or(0));
+        radio.power(now, ana_conf.unwrap_or(0));
         let dig_pwc = self
             .plain
             .get(&(RTC_CNTL + wifi::DIG_PWC))
@@ -811,7 +847,7 @@ impl Soc {
             .get(&(RTC_CNTL + wifi::DIG_ISO))
             .copied()
             .unwrap_or(0);
-        radio.set_domain(Tick(0), dig_pwc, dig_iso);
+        radio.set_domain(now, dig_pwc, dig_iso);
         self.radio = Some(radio);
     }
 
@@ -1345,6 +1381,27 @@ impl Soc {
         self.hold().runs()
     }
 
+    /// Whether the RTC stall of `core` is on.
+    pub(crate) fn stalled(&self, core: CoreId) -> bool {
+        let (options0, sw_cpu_stall) = self.stall_words();
+        match core {
+            CoreId::Pro => app::pro_stalled(options0, sw_cpu_stall),
+            CoreId::App => app::app_stalled(options0, sw_cpu_stall),
+        }
+    }
+
+    /// Whether a CPU is stalled through RTC_CNTL on a chip that boots again after its program
+    /// resets it. ESP-IDF stalls the CPU it does not run on so, on its way to a restart.
+    fn restarting(&self) -> bool {
+        self.boots_again && (self.stalled(CoreId::Pro) || self.stalled(CoreId::App))
+    }
+
+    /// Why the program resets the chip, as `RTC_CNTL_STORE6_REG` holds it, which is `None` from
+    /// `esp_restart`.
+    pub(crate) fn reset_cause(&self) -> Option<ResetCause> {
+        reset_cause(self.plain.get(&(RTC_CNTL + STORE6)).copied())
+    }
+
     /// Keeps `steer` unless the step already has a stronger one.
     fn steer(&mut self, steer: Steer) {
         if self.steer.is_none_or(|kept| kept.rank() < steer.rank()) {
@@ -1595,11 +1652,60 @@ impl Soc {
         self.plain.insert(SYSTEM + CPU_PER_CONF, 0xc);
     }
 
-    /// Keeps the register at `addr` with `value`, as the boot left it: in the model that owns
-    /// it, or as a plain word.
+    /// The clock gate word at `addr` in SYSTEM.
+    pub(crate) fn clock_gates(&self, addr: u32) -> u32 {
+        self.gates.read(addr - SYSTEM)
+    }
+
+    /// What a reset of both CPUs at `at`, and the boot ROM after it, put back to power-on before
+    /// the captured state goes over the chip: the flash's MMU and SPI1, the interrupt matrix, the
+    /// timer groups, the system timer, UART0, PSRAM's caches and the radio. IDF v5.5.5's
+    /// `esp_system_reset_modules_on_exit` resets those peripherals before it resets the CPUs, and
+    /// its "Software Reset" text says the others keep running. The CPU clock switches there to the
+    /// one `sysclk_conf` and `cpu_per_conf` select. Gives the tick of the switch.
+    pub(crate) fn restart(&mut self, at: Cycle, [sysclk_conf, cpu_per_conf]: [u32; 2]) -> Tick {
+        let now = self.stamp(at);
+        self.plain.insert(SYSTEM + SYSCLK_CONF, sysclk_conf);
+        self.plain.insert(SYSTEM + CPU_PER_CONF, cpu_per_conf);
+        self.switch_clock(at, now);
+        let flash = self.flash.as_mut().expect("a chip booted from flash");
+        flash.reset_mmu();
+        self.spi1 = Spi1::default();
+        self.matrix = Matrix::default();
+        self.calibration = Default::default();
+        self.systimer.set_reset(now, true);
+        self.systimer.set_reset(now, false);
+        self.watchdogs.apply_gates(now, [true; 2], [true; 2]);
+        self.watchdogs.apply_gates(now, [true; 2], [false; 2]);
+        self.rmt.feed(now, false);
+        self.uart.restart(0);
+        self.gpio.set_signal(uart::SIGNAL[0], true);
+        if let Some(psram) = &mut self.psram {
+            psram.restart();
+        }
+        self.code.moved();
+        self.events.forget();
+        now
+    }
+
+    /// Finishes [`Soc::restart`] at `now`, over the captured registers.
+    pub(crate) fn restarted(&mut self, now: Tick) {
+        if self.radio.is_some() {
+            self.use_radio(now);
+        }
+        self.sync_psram_timing();
+        self.reclocked = false;
+    }
+
+    /// [`Soc::restore_at`] at power-on.
     pub(crate) fn restore(&mut self, addr: u32, value: u32) {
+        self.restore_at(Tick(0), addr, value);
+    }
+
+    /// Keeps the register at `addr` with `value` at `now`, as the boot left it: in the model that
+    /// owns it, or as a plain word.
+    pub(crate) fn restore_at(&mut self, now: Tick, addr: u32, value: u32) {
         let (base, offset) = (addr & !(BLOCK - 1), addr & (BLOCK - 1));
-        let now = Tick(0);
         match base {
             TIMG0 | TIMG1
                 if offset <= 0x44
@@ -2088,6 +2194,8 @@ impl Soc {
                 let sha_dma = self.sha.dma_busy(now);
                 let rsa_busy = self.rsa.busy(now);
                 let usb_busy = self.usb.tx_busy();
+                // ESP-IDF resets both units on its way to a restart, and what they drive ends.
+                let restarting = self.restarting();
                 let refused = [
                     (
                         sending0 && held.contains(&Block::Spi2),
@@ -2169,7 +2277,8 @@ impl Soc {
                     (
                         held.contains(&Block::Mcpwm0)
                             && !self.gates.held(Block::Mcpwm0)
-                            && self.mcpwm_runs(0),
+                            && self.mcpwm_runs(0)
+                            && !restarting,
                         "MCPWM0",
                         "reset_while_running",
                     ),
@@ -2181,7 +2290,8 @@ impl Soc {
                     (
                         held.contains(&Block::Mcpwm1)
                             && !self.gates.held(Block::Mcpwm1)
-                            && self.mcpwm_runs(1),
+                            && self.mcpwm_runs(1)
+                            && !restarting,
                         "MCPWM1",
                         "reset_while_running",
                     ),
@@ -2719,9 +2829,11 @@ impl Soc {
     /// A clock store whose new APB rate differs while channel 0 sends, while an LEDC timer
     /// counts that clock, or while an MCPWM timer counts `CRYPTO_PWM_CLK`, which changes with
     /// it. The store writes nothing. A source the model does not run still writes, and
-    /// `switch_clock` ends that run.
+    /// `switch_clock` ends that run. ESP-IDF goes to the crystal just before it resets the CPUs,
+    /// and the boot after that, which takes no time here, sets the clock back. So what runs through
+    /// a restart keeps its rate, and that store is not refused.
     fn refuse_clock_change(&mut self, word: u32, value: u32, now: Tick) -> Result<(), Exit> {
-        if word != SYSTEM + SYSCLK_CONF && word != SYSTEM + CPU_PER_CONF {
+        if word != SYSTEM + SYSCLK_CONF && word != SYSTEM + CPU_PER_CONF || self.restarting() {
             return Ok(());
         }
         let sysclk = if word == SYSTEM + SYSCLK_CONF {
@@ -2962,6 +3074,10 @@ impl Soc {
         } else if RTC_FAST.contains(&addr) {
             self.code.fetched_rtc_fast(addr - RTC_FAST.start);
             Some(self.rtc_fast.read(addr, Width::Word))
+        } else if self.boots_again && holds_data(addr) {
+            return Err(Exit::Fault(Cause::InstructionFetchError));
+        } else if self.boots_again && NOTHING.iter().any(|range| range.contains(&addr)) {
+            Some(0)
         } else {
             None
         };
@@ -3194,9 +3310,13 @@ impl Soc {
             cycle
         };
         let now = self.stamp(at);
-        if word == RTC_CNTL + OPTIONS0 && ((value & mask) << shift) & RESETS != 0 {
-            let store6 = self.read_kept(now, RTC_CNTL + STORE6);
-            self.ending = Some(Ending::Restart(reset_cause(store6)));
+        let ends = if self.boots_again {
+            SYS_RST
+        } else {
+            SYS_RST | app::PROCPU_RST
+        };
+        if word == RTC_CNTL + OPTIONS0 && ((value & mask) << shift) & ends != 0 {
+            self.ending = Some(Ending::Restart(self.reset_cause()));
             return Err(Exit::Stop);
         }
         let kept = self.read_kept(now, word);
@@ -3216,7 +3336,10 @@ impl Soc {
             {
                 self.report(now, word, value)?
             }
-            Some(Effect::Gates) if self.gates.reports(word - SYSTEM, value) => {
+            Some(Effect::Gates)
+                if self.gates.reports(word - SYSTEM, value)
+                    && !(gates::RESETS.contains(&(word - SYSTEM)) && self.restarting()) =>
+            {
                 self.report(now, word, value)?
             }
             _ => None,
@@ -3244,14 +3367,14 @@ impl Soc {
                 RTC_CNTL + app::SW_CPU_STALL,
             ]
             .contains(&word)
-            .then(|| self.hold());
-            let reset = word == RTC_CNTL + OPTIONS0 && value & app::APPCPU_RST != 0;
-            let control_store = word == SYSTEM + app::CONTROL_0;
-            let kept = if reset {
-                value & !app::APPCPU_RST
+            .then(|| (self.hold(), self.stalled(CoreId::Pro)));
+            let resets = if word == RTC_CNTL + OPTIONS0 {
+                value & (app::APPCPU_RST | app::PROCPU_RST)
             } else {
-                value
+                0
             };
+            let control_store = word == SYSTEM + app::CONTROL_0;
+            let kept = value & !resets;
             let usb_due = self.usb.next_event(now);
             self.refuse_clock_change(word, kept, now)?;
             let tuned = self.draws.then(|| self.radio.as_deref().map(Radio::tuned));
@@ -3264,7 +3387,7 @@ impl Soc {
                 self.switch_clock(at, now);
             }
             if let Some(before) = app {
-                self.steer_app(step, before, reset, control_store);
+                self.steer_cores(now, step, before, resets, control_store);
             }
             if self.ending.is_some() {
                 return Err(Exit::Stop);
@@ -3388,31 +3511,38 @@ impl Soc {
         }
     }
 
-    /// Steers the run after a store took the APP CPU's hold from `before`, with `reset` a write
-    /// of `RTC_CNTL_SW_APPCPU_RST` and `control_store` a write of `SYSTEM_CORE_1_CONTROL_0_REG`.
-    /// A store that would stall the PRO CPU ends the run, which the model does not stall. A
-    /// `CONTROL_0` store that does not set `RESETING`, while an earlier store already made an
+    /// Steers the run after a store took the APP CPU's hold and the PRO CPU's stall from `before`,
+    /// with `resets` the bits it set that reset a CPU, and `control_store` a write of
+    /// `SYSTEM_CORE_1_CONTROL_0_REG`. A `CONTROL_0` store that does not set `RESETING`, while an earlier store already made an
     /// unstarted APP CPU runnable, ends the run too. The release store itself sees no such
     /// cycle and does not end it.
-    fn steer_app(&mut self, step: &Step, before: Hold, reset: bool, control_store: bool) {
-        let (options0, sw_cpu_stall) = self.stall_words();
-        if app::pro_stalled(options0, sw_cpu_stall) {
-            let refused = Refused::Register("RTC_CNTL", "pro_cpu_stall");
-            self.ending = Some(Ending::Refused(refused));
-            return;
-        }
+    fn steer_cores(
+        &mut self,
+        now: Tick,
+        step: &Step,
+        (hold, stalled): (Hold, bool),
+        resets: u32,
+        control_store: bool,
+    ) {
         let after = self.hold();
-        let steer = Steer::of_store(before, after, reset, step.start);
+        let app = Move::of_app(hold, after, resets & app::APPCPU_RST != 0);
+        let pro = Move::of_pro(
+            stalled,
+            self.stalled(CoreId::Pro),
+            resets & app::PROCPU_RST != 0,
+        );
+        let restarting = self.restarting();
+        self.rmt.feed(now, !restarting);
         let later = control_store
             && step.app_released.is_some()
             && !after.resetting()
-            && !matches!(steer, Some(Steer::Reset(_)));
+            && app != Some(Move::Reset);
         if later {
             let refused = Refused::Register("SYSTEM", "app_cpu_without_reset");
             self.ending = Some(Ending::Refused(refused));
             return;
         }
-        if let Some(steer) = steer {
+        if let Some(steer) = Steer::of_moves(step.start, pro, app) {
             self.steer(steer);
         }
     }

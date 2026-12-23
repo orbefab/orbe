@@ -21,13 +21,13 @@ use std::sync::Arc;
 use orbe_mcu::{self as mcu, Frame, Mcu, Note, Phase, Sent, SentKind, SpiPins};
 use orbe_model::air::{Ack, AirFrame, Channel, Signal};
 use orbe_model::{Cs, Drive, Lanes, Pulses, Quantity, Readings, Spi, SpiPhase, Stop, Time};
-use orbe_xtensa::Missing;
+use orbe_xtensa::{Cause, Missing};
 
 use super::CoreId;
 
 use super::{
-    Duty, Esp32s3, Fault, FlashRefusal, Halt, InFlight, Load, PadDrive, Pc, Refused, ResetCause,
-    TICK_HZ, Tick, Touch, Train, Transfer, adc_pad,
+    Crash, CrashKind, Duty, Esp32s3, Fault, FlashRefusal, Halt, InFlight, Load, PadDrive, Pc,
+    Refused, ResetCause, TICK_HZ, Tick, Touch, Train, Transfer, adc_pad,
 };
 
 /// The supply pins, the GPIOs a board can wire, and the optional `CHIP_PU` chip-enable/reset pin.
@@ -219,6 +219,60 @@ fn pc(pc: Pc) -> mcu::Pc {
         pc: pc.pc,
         core: u8::from(pc.core == CoreId::App),
     }
+}
+
+/// `crash` as a note of one crash. A CPU exception has the name IDF v5.5.5's panic handler prints
+/// for it, from `components/esp_system/port/arch/xtensa/panic_arch.c`.
+fn crashed(crash: &Crash) -> Note {
+    let kind = match crash.kind {
+        CrashKind::Exception(cause) => mcu::Crash::Exception(match cause {
+            Cause::IllegalInstruction => "IllegalInstruction",
+            Cause::Syscall => "Syscall",
+            Cause::InstructionFetchError => "InstructionFetchError",
+            Cause::LoadStoreError => "LoadStoreError",
+            Cause::Level1Interrupt => "Level1Interrupt",
+            Cause::Alloca => "Alloca",
+            Cause::IntegerDivideByZero => "IntegerDivideByZero",
+            Cause::LoadStoreAlignment => "LoadStoreAlignment",
+            Cause::InstFetchProhibited => "InstrFetchProhibited",
+            Cause::LoadProhibited => "LoadProhibited",
+            Cause::StoreProhibited => "StoreProhibited",
+            Cause::Coprocessor0Disabled => "Cp0Dis",
+            Cause::Coprocessor3Disabled => "Cp3Dis",
+        }),
+        CrashKind::StackCanary => mcu::Crash::StackCanary,
+        CrashKind::Debug => mcu::Crash::Debug,
+        CrashKind::InterruptWatchdog => mcu::Crash::InterruptWatchdog,
+        CrashKind::TaskWatchdog => mcu::Crash::TaskWatchdog,
+        CrashKind::Panic => mcu::Crash::Panic,
+    };
+    Note::Crashed {
+        kind,
+        core: u8::from(crash.core == CoreId::App),
+        pc: crash.pc,
+        times: 1,
+    }
+}
+
+/// `notes` with the crashes of each kind as one note, at the first of them.
+fn fold_crashes(notes: Vec<(Time, Note)>) -> Vec<(Time, Note)> {
+    let mut out: Vec<(Time, Note)> = Vec::with_capacity(notes.len());
+    for (at, note) in notes {
+        if let Note::Crashed { kind, times, .. } = note {
+            let first = out.iter_mut().find_map(|(_, seen)| match seen {
+                Note::Crashed {
+                    kind: seen, times, ..
+                } if *seen == kind => Some(times),
+                _ => None,
+            });
+            if let Some(first) = first {
+                *first += times;
+                continue;
+            }
+        }
+        out.push((at, note));
+    }
+    out
 }
 
 /// The GPIOs among `gpios`, in their order, whose voltage the bridge samples: the ADC pads.
@@ -423,7 +477,13 @@ impl Bridge {
             .restart()
             .filter(|&(at, _)| self.tick_time(at) <= bound)
             .map(|(at, at_pc)| (self.tick_time(at), Note::Restart(pc(at_pc))));
-        unmodeled.chain(restart).collect()
+        let crashes = self
+            .chip
+            .crashes()
+            .iter()
+            .map(|crash| (self.tick_time(crash.at), crashed(crash)))
+            .filter(|&(at, _)| at <= bound);
+        unmodeled.chain(restart).chain(crashes).collect()
     }
 
     /// Saves completed serial frames and notes up to `at` before resetting `self.chip` for
@@ -1207,7 +1267,7 @@ impl Mcu for Bridge {
     }
 
     /// Each unmodeled register first touched at or before `through`, then the restart, when
-    /// the firmware reset the chip by then.
+    /// the firmware reset the chip by then, and each kind of crash by then, at its first.
     fn notes(&self, through: Time) -> Vec<(Time, Note)> {
         let mut out: Vec<(Time, Note)> = self
             .archived_notes
@@ -1216,12 +1276,12 @@ impl Mcu for Bridge {
             .cloned()
             .collect();
         let bound = match self.power {
-            Power::Init | Power::Waiting | Power::ResetHeld { .. } => return out,
+            Power::Init | Power::Waiting | Power::ResetHeld { .. } => return fold_crashes(out),
             Power::On { .. } => through,
             Power::Lost { lost_at, .. } | Power::Restarted { lost_at, .. } => through.min(lost_at),
         };
         out.extend(self.collect_chip_notes(bound));
-        out
+        fold_crashes(out)
     }
 }
 

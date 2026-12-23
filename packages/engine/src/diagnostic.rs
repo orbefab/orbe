@@ -1,4 +1,4 @@
-use orbe_mcu::{FlashRefusal, ResetReason, Setting, Unsupported};
+use orbe_mcu::{Crash, FlashRefusal, ResetReason, Setting, Unsupported};
 use orbe_model::Time;
 
 use crate::netlist::{Average, Basis, MIN_GAP_PS};
@@ -129,6 +129,7 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("chip.flash_command", Group::OrbeLimit),
     ("chip.unsupported_clock", Group::OrbeLimit),
     ("chip.restart", Group::BuildProblem),
+    ("chip.crashed", Group::BuildProblem),
     ("chip.stack_overflow", Group::BuildProblem),
     ("chip.fault_restart", Group::BuildProblem),
     ("chip.power_on_restart", Group::BuildProblem),
@@ -222,6 +223,7 @@ impl Subject {
             | "chip.watchdog"
             | "chip.restart"
             | "chip.stack_overflow"
+            | "chip.crashed"
             | "chip.fault_restart"
             | "chip.power_on_restart"
             | "rating.temperature"
@@ -1664,9 +1666,9 @@ pub enum Diagnostic {
     ///
     /// Refs are the chip. `t_ps` is the time of the fetch. It ends the run.
     ///
-    /// `data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. An `esp32s3`
-    /// fetches only from its instruction-bus SRAM window, as
-    /// [esp32s3.md](esp32s3.md#what-it-models) says.
+    /// `data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. On an
+    /// `esp32s3` booted from flash, a jump to data or to most addresses with nothing behind them is
+    /// `chip.crashed`, as [esp32s3.md](esp32s3.md#what-it-models) says.
     ChipUnmappedFetch {
         part: Ref,
         at: Time,
@@ -1687,7 +1689,7 @@ pub enum Diagnostic {
     /// the current interrupt level, `PS.INTLEVEL` or `EXCMLEVEL` while `PS.EXCM` is set, the
     /// interrupt matrix mapped no source to that core's CPU interrupt 14, the non-maskable one, and
     /// no watchdog ran. ESP-IDF's panic handler ends in such a loop when the app is built to print
-    /// and halt, so a panic there ends the run with this error. A bare-metal program that ends in
+    /// and halt, so a panic there is `chip.crashed` and then ends the run with this error. A bare-metal program that ends in
     /// such a loop does too.
     ChipHalted {
         part: Ref,
@@ -1819,13 +1821,13 @@ pub enum Diagnostic {
     ///   not a chip figure. ESP-IDF's `cpu_utility_ll_enable_clock_and_reset_app_cpu` sets
     ///   `CLKGATE_EN`, clears `RUNSTALL`, then sets and clears `RESETING`, and the APP CPU starts
     ///   at that clear, as [esp32s3.md](esp32s3.md#the-two-cores) says.
-    /// - `pro_cpu_stall`, with `peripheral` `RTC_CNTL`: the store left
-    ///   `RTC_CNTL_SW_STALL_PROCPU_C0` at 2 and `RTC_CNTL_SW_STALL_PROCPU_C1` at `0x21`, which
-    ///   would stall the PRO CPU. The model does not stall it.
-    /// - `watchpoint`, with `peripheral` `CPU`: a load or a store reached a byte of a window
-    ///   `DBREAKAn` and `DBREAKCn` name. `pc` is that instruction, and the access does not
-    ///   complete. `DBREAKCn` bits 0 to 5 select which low address bits are compared, a set bit
-    ///   compared and a clear bit ignored. Bit 30 arms a load and bit 31 a store.
+    /// - `pro_cpu_stall`, with `peripheral` `RTC_CNTL`: the PRO CPU's stall fields,
+    ///   `RTC_CNTL_SW_STALL_PROCPU_C0` at 2 and `RTC_CNTL_SW_STALL_PROCPU_C1` at `0x21`, hold it,
+    ///   the APP CPU cannot run either, and no watchdog runs, so nothing can let them go. `pc` is
+    ///   where the PRO CPU stands, which need not be a store.
+    /// - `pro_cpu_reset`, with `peripheral` `RTC_CNTL`: the APP CPU reset the PRO CPU and ran on
+    ///   for 1,000 cycles, beside a boot ROM the model does not run. `pc` is the instruction the
+    ///   APP CPU had reached. The 1,000 cycles are the model's bound.
     /// - `hpoint` and `duty_fraction`, with `peripheral` `LEDC`: the store sent a channel's update
     ///   with a nonzero `LEDC_HPOINT_LSCHn` or with a duty that has a fraction.
     /// - `clock`, `tick_sel`, `clock_divider`, `duty_resolution`, `fractional_divider`,
@@ -1990,9 +1992,8 @@ pub enum Diagnostic {
     ///   `ENCAL_GND` was set. A bit of the analog test mux, bits 0 to 4 of the SAR block's register
     ///   7, was set.
     ///
-    /// The access writes nothing, apart from an `app_cpu_without_reset` or `pro_cpu_stall` store,
-    /// whose word keeps the value it stored. An `app_cpu_without_reset` at the 1,000-cycle bound is
-    /// not a store. The run keeps every row before it, as [esp32s3.md](esp32s3.md#what-it-models)
+    /// The access writes nothing, apart from an `app_cpu_without_reset` store, whose word keeps the
+    /// value it stored. An `app_cpu_without_reset` at the 1,000-cycle bound is not a store. The run keeps every row before it, as [esp32s3.md](esp32s3.md#what-it-models)
     /// says.
     ///
     /// An `atmega328p` ends the run on these, each a firmware store unless it says otherwise. `pc`
@@ -2129,16 +2130,18 @@ pub enum Diagnostic {
         app: bool,
         symbol: Option<String>,
     },
-    /// A chip's firmware reset the chip from the store at `pc`. The model does not run the boot
-    /// ROM, so the chip stays in reset to the end of the run.
+    /// A chip's firmware reset the chip from the store at `pc`, in a way the model does not run on
+    /// from. The chip stays in reset to the end of the run.
     ///
     /// Refs are the chip. `t_ps` is the time of the store.
     ///
     /// `data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. The store set
-    /// `RTC_CNTL_SW_PROCPU_RST` or `RTC_CNTL_SW_SYS_RST` in `RTC_CNTL_OPTIONS0_REG` while
-    /// `RTC_CNTL_STORE6_REG` held 0 or the hint `ESP_RST_SW`, as `esp_restart` leaves it. From that
+    /// `RTC_CNTL_SW_SYS_RST` in `RTC_CNTL_OPTIONS0_REG`, or `RTC_CNTL_SW_PROCPU_RST` there on a
+    /// chip not booted from flash, while `RTC_CNTL_STORE6_REG` held 0 or the hint `ESP_RST_SW`, as `esp_restart` leaves it. From that
     /// cycle the core runs no further and each pad drives as at power-on, while the rest of the
-    /// circuit runs on to `stop_ps`. Any other reset is `chip.fault_restart`.
+    /// circuit runs on to `stop_ps`. Any other such reset is `chip.fault_restart`. The restart
+    /// ESP-IDF makes, `ESP.restart()` or a panic's, boots a chip booted from flash again and is
+    /// neither.
     ChipRestart {
         part: Ref,
         at: Time,
@@ -2146,6 +2149,46 @@ pub enum Diagnostic {
         /// The APP CPU ran the code at `pc`, rather than the PRO CPU.
         app: bool,
         symbol: Option<String>,
+    },
+    /// A chip's firmware crashed, `times` times in the way `kind` names, first at `at` and from
+    /// `pc`. Its panic handler took each crash, and the run goes on as the chip does.
+    ///
+    /// Refs are the chip. `t_ps` is the time of the first crash of this kind, when the panic
+    /// handler stopped the other CPU, some microseconds after the fault itself. Each kind is
+    /// listed once per run and chip.
+    ///
+    /// `data` holds `kind`, `pc`, `symbol` and `times`. `pc` is the instruction that crashed in the
+    /// first of them, or `null` where the chip holds none, and `symbol` is written as
+    /// `chip.unsupported_instruction` writes it. `kind` is one of these.
+    ///
+    /// - `LoadProhibited`, `StoreProhibited`, `InstrFetchProhibited`, `InstructionFetchError`,
+    ///   `IntegerDivideByZero`, `IllegalInstruction`, `LoadStoreError`, `LoadStoreAlignment` or
+    ///   `Cp0Dis`: the CPU exception, by the name ESP-IDF's panic handler prints. `abort()` ends in
+    ///   an illegal instruction, so a failed `assert`, an uncaught C++ exception and a heap that
+    ///   ESP-IDF finds overwritten are `IllegalInstruction` too. `Cp0Dis` is a floating-point op
+    ///   where none may run, such as in an interrupt handler. A jump through a bad pointer is
+    ///   `InstrFetchProhibited` at a null one, `InstructionFetchError` in data, and
+    ///   `IllegalInstruction` at most addresses with nothing behind them.
+    /// - `StackCanary`: a task stored past the end of its stack, where FreeRTOS keeps a data
+    ///   breakpoint.
+    /// - `DebugException`: another debug exception.
+    /// - `InterruptWatchdog`: interrupts were off, or one interrupt ran, for longer than ESP-IDF's
+    ///   interrupt watchdog allows. `pc` is where the code stood.
+    /// - `TaskWatchdog`: a task kept the idle task from running for longer than ESP-IDF's task
+    ///   watchdog allows. `pc` is `null`, and the console names the task.
+    /// - `Panic`: ESP-IDF recorded a panic before it reset the chip, and the chip shows no more.
+    ///
+    /// The chip takes the sign of a crash from its registers, never from the console's text, as
+    /// [esp32s3.md](esp32s3.md#what-it-models) says. `ESP.restart()` is no crash.
+    ChipCrashed {
+        part: Ref,
+        at: Time,
+        kind: Crash,
+        pc: Option<u32>,
+        /// The APP CPU crashed, rather than the PRO CPU.
+        app: bool,
+        symbol: Option<String>,
+        times: u32,
     },
     /// A push or a frame store from `pc` found the stack pointer at `sp`, under the chip's RAM. The
     /// firmware's stack ran out of RAM and its pushes overwrite the registers below it. The run
@@ -2179,7 +2222,8 @@ pub enum Diagnostic {
     /// Refs are the chip. `t_ps` is the time of the store. It ends the run.
     ///
     /// `pc` and `symbol` are as `chip.unsupported_instruction` writes them. The store set
-    /// `RTC_CNTL_SW_PROCPU_RST` or `RTC_CNTL_SW_SYS_RST`, and `RTC_CNTL_STORE6_REG` held what
+    /// `RTC_CNTL_SW_SYS_RST`, or `RTC_CNTL_SW_PROCPU_RST` on a chip not booted from flash, whose
+    /// restarts by ESP-IDF run on, and `RTC_CNTL_STORE6_REG` held what
     /// ESP-IDF records before such a reset, `hint | hint << 16 | 1 << 31`, as
     /// [esp32s3.md](esp32s3.md#what-it-models) says. `reason` is one of these.
     ///
@@ -3420,6 +3464,7 @@ impl Diagnostic {
             Diagnostic::ChipFlashCommand { .. } => "chip.flash_command",
             Diagnostic::ChipUnsupportedClock { .. } => "chip.unsupported_clock",
             Diagnostic::ChipRestart { .. } => "chip.restart",
+            Diagnostic::ChipCrashed { .. } => "chip.crashed",
             Diagnostic::ChipStackOverflow { .. } => "chip.stack_overflow",
             Diagnostic::ChipFaultRestart { .. } => "chip.fault_restart",
             Diagnostic::ChipPowerOnRestart { .. } => "chip.power_on_restart",
@@ -3450,6 +3495,14 @@ impl Diagnostic {
         Group::of_rule(self.code(), self.rule()).expect("GROUPS names every engine code")
     }
 
+    /// How the firmware crashed, for `chip.crashed`, whose kinds are listed one by one.
+    pub fn crash(&self) -> Option<&'static str> {
+        match self {
+            Diagnostic::ChipCrashed { kind, .. } => Some(kind.name()),
+            _ => None,
+        }
+    }
+
     /// The rule of its code this warning broke, one of [`rules`] its code has. `None` for a code
     /// with no rules.
     pub fn rule(&self) -> Option<&'static str> {
@@ -3477,6 +3530,7 @@ impl Diagnostic {
             | Diagnostic::ChipFloatingInput { .. }
             | Diagnostic::ChipUnmodeledRegister { .. }
             | Diagnostic::ChipRestart { .. }
+            | Diagnostic::ChipCrashed { .. }
             | Diagnostic::ChipStackOverflow { .. }
             | Diagnostic::TraceRowInterpolated { .. }
             | Diagnostic::RatingCurrent(_)
@@ -3559,6 +3613,7 @@ impl Diagnostic {
             | Diagnostic::ChipFlashCommand { at, .. }
             | Diagnostic::ChipUnsupportedClock { at, .. }
             | Diagnostic::ChipRestart { at, .. }
+            | Diagnostic::ChipCrashed { at, .. }
             | Diagnostic::ChipStackOverflow { at, .. }
             | Diagnostic::ChipFaultRestart { at, .. }
             | Diagnostic::ChipPowerOnRestart { at, .. }
@@ -3658,6 +3713,7 @@ impl Diagnostic {
             | Diagnostic::ChipFlashCommand { part, .. }
             | Diagnostic::ChipUnsupportedClock { part, .. }
             | Diagnostic::ChipRestart { part, .. }
+            | Diagnostic::ChipCrashed { part, .. }
             | Diagnostic::ChipStackOverflow { part, .. }
             | Diagnostic::ChipFaultRestart { part, .. }
             | Diagnostic::ChipPowerOnRestart { part, .. }
@@ -4866,6 +4922,36 @@ impl Diagnostic {
                     time(at.as_ps())
                 )
             }
+            Diagnostic::ChipCrashed {
+                part,
+                at,
+                kind,
+                pc,
+                app,
+                symbol,
+                times,
+            } => {
+                let part = namer(part);
+                let place = pc.map_or(String::new(), |pc| {
+                    format!(" at {pc:#010x}{}", symbol_text(symbol))
+                });
+                // Without a PC, the PRO CPU is only the core that found the crash.
+                let core = match (app, pc) {
+                    (false, Some(_)) => " on the PRO CPU",
+                    _ => core_text(*app),
+                };
+                let again = match times {
+                    1 => String::new(),
+                    2 => ", and once more since".to_string(),
+                    times => format!(", and {} more times since", times - 1),
+                };
+                format!(
+                    "{part} crashed with {}{place}{core} at {}{again}; {}, and the panic text on its console has the backtrace",
+                    kind.name(),
+                    time(at.as_ps()),
+                    crash_text(*kind)
+                )
+            }
             Diagnostic::ChipStackOverflow {
                 part,
                 at,
@@ -5064,6 +5150,7 @@ impl Diagnostic {
                 | Diagnostic::ChipFlashCommand { app: true, .. }
                 | Diagnostic::ChipUnsupportedClock { app: true, .. }
                 | Diagnostic::ChipRestart { app: true, .. }
+                | Diagnostic::ChipCrashed { app: true, .. }
                 | Diagnostic::ChipFaultRestart { app: true, .. }
                 | Diagnostic::ChipUnmappedLoad { app: true, .. }
                 | Diagnostic::ChipPsramPastEnd { app: true, .. }
@@ -5271,6 +5358,18 @@ impl Diagnostic {
             | Diagnostic::ChipRestart { pc, symbol, .. } => {
                 serde_json::json!({ "pc": pc, "symbol": symbol })
             }
+            Diagnostic::ChipCrashed {
+                kind,
+                pc,
+                symbol,
+                times,
+                ..
+            } => serde_json::json!({
+                "kind": kind.name(),
+                "pc": pc,
+                "symbol": symbol,
+                "times": times,
+            }),
             Diagnostic::ChipStackOverflow { sp, pc, symbol, .. } => {
                 serde_json::json!({ "sp": sp, "pc": pc, "symbol": symbol })
             }
@@ -5452,6 +5551,31 @@ impl Diagnostic {
 /// ` on the APP CPU` for code the APP CPU ran, or nothing.
 fn core_text(app: bool) -> &'static str {
     if app { " on the APP CPU" } else { "" }
+}
+
+/// What a crash of `kind` says of the firmware.
+fn crash_text(kind: Crash) -> &'static str {
+    match kind.name() {
+        "LoadProhibited" => "it read an address it may not read, as through a null pointer",
+        "StoreProhibited" => "it wrote an address it may not write, as through a null pointer",
+        "InstrFetchProhibited" => {
+            "it ran on at an address that holds no code, as through a null function pointer"
+        }
+        "InstructionFetchError" => {
+            "it ran on at an address that holds data, as through an overwritten function pointer"
+        }
+        "IntegerDivideByZero" => "it divided an integer by zero",
+        "IllegalInstruction" => {
+            "it ran an instruction the CPU does not have, as abort(), a failed assert, an uncaught C++ exception and a jump to no code do"
+        }
+        "Cp0Dis" => "it used the floating-point unit where it may not, as in an interrupt handler",
+        "StackCanary" => "a task stored past the end of its stack",
+        "InterruptWatchdog" => "interrupts were off, or one interrupt ran, for too long",
+        "TaskWatchdog" => "a task kept the idle task from running for too long",
+        "DebugException" => "it raised a debug exception that no debugger took",
+        "Panic" => "ESP-IDF recorded a panic before it reset the chip",
+        _ => "nothing in the firmware handles that CPU exception",
+    }
 }
 
 /// ` in name+0x1c`, or nothing with no symbol.

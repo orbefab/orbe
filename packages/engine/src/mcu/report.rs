@@ -195,6 +195,20 @@ pub(crate) fn note(
             app: app(pc),
             symbol: symbol(pc.pc),
         },
+        Note::Crashed {
+            kind,
+            core,
+            pc,
+            times,
+        } => Diagnostic::ChipCrashed {
+            part,
+            at,
+            kind,
+            pc,
+            app: core == 1,
+            symbol: pc.and_then(symbol),
+            times,
+        },
         Note::StackOverflow { sp, pc } => Diagnostic::ChipStackOverflow {
             part,
             at,
