@@ -506,6 +506,46 @@ fn en_holds_the_chip_in_reset_through_its_pull_up_and_capacitor() {
     }
 }
 
+/// The capacitor on EN keeps its charge a moment longer than a supply that is cut, and gives it
+/// back through the pull-up. That is Espressif's own circuit, so nothing warns of it. A source of
+/// its own that holds EN up without the supply does get the warning.
+#[test]
+fn en_outlives_a_cut_supply_with_no_warning() {
+    let warned = |held: bool| {
+        let mut board = Board::new("blink", &["GPIO2", "CHIP_PU"])
+            .supply(steps(3.3, &[(300, 0.0), (400, 3.3)]), 0.1)
+            .chip("ratings", ratings())
+            .with(resistor("r1", "vcc", "CHIP_PU", 10_000.0))
+            .with(json!({
+                "name": "c1", "kind": "capacitor", "pins": { "a": "CHIP_PU", "b": "gnd" },
+                "capacitance": { "value": 100e-9, "unit": "F" },
+                "initial": null,
+                "ratings": { "reverse_voltage": null },
+            }));
+        if held {
+            board.netlist["nets"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("own"));
+            board = board
+                .with(source("v2", "own", volt(3.3)))
+                .with(resistor("r2", "own", "CHIP_PU", 1_000.0));
+        }
+        let mut session = board.open();
+        session.advance_to(ms(700));
+        assert_eq!(session.status(), Status::Running, "{:?}", session.fault());
+        assert_eq!(starts(&session).len(), 2);
+        let found: Vec<_> = session.diagnostics().iter().map(message).collect();
+        found
+    };
+    assert_eq!(warned(false), [""; 0]);
+    let held = warned(true);
+    assert!(
+        held.iter().any(|found| found.contains("CHIP_PU")),
+        "{held:?}"
+    );
+}
+
 /// One call and calls at random times give one run.
 #[test]
 fn a_run_in_any_steps_is_the_same_run_over_a_brown_out_and_a_power_cycle() {
