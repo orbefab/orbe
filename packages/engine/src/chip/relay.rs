@@ -26,7 +26,7 @@ use crate::mna::{Node, Probe, Stamp, Unknowns};
 use crate::name::Quantity;
 use crate::netlist::json::ParseCtx;
 use crate::netlist::{Conduction, Kind};
-use crate::newton::Side;
+use crate::newton::{History, Side};
 use crate::watch::{Signal, Watch};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,7 +78,10 @@ pub(crate) fn stamp(relay: &Relay, state: State, stamp: &mut Stamp<'_>) {
     let pin = |k: usize| relay.pins[k];
     element::stamp_coil(stamp, pin(Relay::COIL_A), coil(relay));
     let on = 1.0 / relay.on_resistance.si.get();
-    let off = 1.0 / relay.off_resistance.si.get();
+    let off = match stamp.conditions.history {
+        History::Leaky => 0.0,
+        _ => 1.0 / relay.off_resistance.si.get(),
+    };
     let (no, nc) = match state.contact {
         Contact::Closed => (on, off),
         Contact::Open => (off, on),

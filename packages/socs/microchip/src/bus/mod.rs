@@ -439,14 +439,14 @@ impl Bus {
     /// `drive_pin` replaces a voltage. The ADC reads a digital high as 5.0 V
     /// and a digital low or a float as 0.
     pub(crate) fn drive_pin(&mut self, pin: u32, level: Level) {
-        self.drive_pin_at(pin, level, self.cycle);
+        self.drive_pin_at(pin, level, self.cycle, false);
     }
 
     /// [`Self::drive_pin`] from `at`, a cycle at or before this one. The synchronizer and every
     /// edge detector count from `at`.
-    pub(crate) fn drive_pin_at(&mut self, pin: u32, level: Level, at: u64) {
+    pub(crate) fn drive_pin_at(&mut self, pin: u32, level: Level, at: u64, inside: bool) {
         self.analog.set_pin_level(pin, level);
-        self.drive_mux(pin, level, at);
+        self.drive_mux(pin, level, at, inside);
         self.refresh_acmp();
         self.note_schedule();
     }
@@ -458,7 +458,7 @@ impl Bus {
         let Some(level) = self.analog.set_pin_voltage(pin, uv) else {
             return;
         };
-        self.drive_mux(pin, level, self.cycle);
+        self.drive_mux(pin, level, self.cycle, false);
         self.refresh_acmp();
         self.note_schedule();
     }
@@ -497,12 +497,12 @@ impl Bus {
         }
     }
 
-    fn drive_mux(&mut self, pin: u32, level: Level, at: u64) {
+    fn drive_mux(&mut self, pin: u32, level: Level, at: u64, inside: bool) {
         let Bus {
             mux, host, epochs, ..
         } = self;
         let mut ctx = host.ctx(epochs);
-        mux.drive(pin, level, &mut ctx, at);
+        mux.drive(pin, level, &mut ctx, at, inside);
         self.dispatch_edges();
         self.deliver_notices(at);
     }
@@ -1196,7 +1196,7 @@ impl Bus {
         } = self;
         let mut ctx = host.ctx(epochs);
         for (pin, level) in drives.iter() {
-            mux.drive(u32::from(pin), level, &mut ctx, at);
+            mux.drive(u32::from(pin), level, &mut ctx, at, false);
         }
     }
 
@@ -1588,7 +1588,7 @@ impl Bus {
             for edge in edges {
                 at = edge.at;
                 for dev in self.devices.iter_mut() {
-                    let touch = dev.on_pad(edge.pin, edge.level, edge.at);
+                    let touch = dev.on_pad(edge);
                     schedule |= touch.schedule;
                     irq |= touch.irq;
                 }

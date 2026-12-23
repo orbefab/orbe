@@ -117,6 +117,30 @@ pub trait Device: State {
     fn angle_at(&self, _at: Time) -> Option<i32> {
         None
     }
+    /// What went through its serial shift register so far. `None` for a device with none.
+    fn shifted(&self) -> Option<Shifted> {
+        None
+    }
+}
+
+/// The bits a device's serial shift register took, whether from its pins or from a record,
+/// counted from the start of the run and through a loss of power. The host tells from it which
+/// bits the device acted on, so it can say what drove the data pin for each.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Shifted {
+    /// How many bits it took.
+    pub bits: u64,
+    /// How many it had taken when it was last cleared.
+    pub cleared: u64,
+    /// How many the register had taken in when it last latched.
+    pub latched: u64,
+}
+
+impl Shifted {
+    /// The register is cleared, so it holds none of the bits it took.
+    pub fn clear(&mut self) {
+        self.cleared = self.bits;
+    }
 }
 
 /// A device's draw from its supply: `amps` from its supply pin into its ground pin while the

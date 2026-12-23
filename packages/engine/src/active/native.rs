@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use orbe_model::{
     Cx, Device, Draw, Drawn, Drive, Drives, Event, Inputs, Levels, Pulses, Quantity, Readings,
-    Shows, Stop, Time, View,
+    Shifted, Shows, Stop, Time, View,
 };
 
 use crate::device::{LiveInputs, NO_INPUTS};
@@ -91,6 +91,10 @@ pub(crate) trait Hosted: Send + fmt::Debug {
     }
     /// [`orbe_model::Device::angle_at`].
     fn angle_at(&self, _at: Time) -> Option<i32> {
+        None
+    }
+    /// [`orbe_model::Device::shifted`].
+    fn shifted(&self) -> Option<Shifted> {
         None
     }
     /// Each time what an LED chain shows changed, in time order. A core keeps every one only
@@ -851,6 +855,10 @@ impl<D: Device, P: Port<D>> Hosted for Native<D, P> {
 
     fn angle_at(&self, at: Time) -> Option<i32> {
         self.dev.device.angle_at(at)
+    }
+
+    fn shifted(&self) -> Option<Shifted> {
+        self.dev.device.shifted()
     }
 
     fn shown(&self) -> Vec<Shown> {

@@ -134,6 +134,12 @@ fn netlist_with(board: &str, host: Host, stop_ps: u64) -> Netlist {
             "voltage": { "value": volts, "unit": "V" },
         }));
     }
+    // Each press here lands and settles inside its own millisecond.
+    for part in json["parts"].as_array_mut().unwrap() {
+        if part["kind"] == "switch" {
+            part["bounce"] = serde_json::Value::Null;
+        }
+    }
     let transient = &mut json["analysis"]["transient"];
     transient["stop_ps"] = stop_ps.into();
     for field in ["max_step_ps", "grid_ps"] {

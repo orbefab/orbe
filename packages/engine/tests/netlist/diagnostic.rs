@@ -5,7 +5,8 @@ use orbe_engine::diagnostic::{
     AnalysisRule, BlobRule, BodyDiodeExcursion, CurrentLimitExcursion, Diagnostic, Excursion,
     Feature, FirmwareRule, InputLevel, LinkKind, LinkLevel, LinkLevels, LinkLimit, LowSupplyWork,
     ProtocolRule, ReversedExcursion, ScheduleRule, Severity, SlowEdge, Solve, SupplyExcursion,
-    TemperatureExcursion, ValueRule, VoltageExcursion, WaveformRule, WorldRule,
+    TemperatureExcursion, UndrivenNet, UndrivenRule, ValueRule, VoltageExcursion, WaveformRule,
+    WorldRule,
 };
 use orbe_engine::name::{Name, NameError, Ref};
 use orbe_engine::netlist::{Average, Basis};
@@ -187,6 +188,21 @@ fn samples() -> Vec<Diagnostic> {
             farads: 67e-12,
             wiring: 47e-12,
         })),
+        Diagnostic::NetUndriven(Box::new(UndrivenNet {
+            rule: UndrivenRule::Gate,
+            pin: Ref::Pin(name("q1"), name("gate")),
+            net: Ref::Net(name("g1")),
+            at: Time::from_ps(5_500),
+            over_ps: 66_000_000_000,
+            volts: 2.38,
+            amps: Some(0.7),
+            clock: None,
+        })),
+        Diagnostic::CapacitorPowerOnSurge {
+            part: part("c1"),
+            farads: 1e-3,
+            volts: 4.77,
+        },
         Diagnostic::ChipLinkMiswired {
             part: part("lcd1"),
             at: Time::from_ps(6_000),
@@ -714,6 +730,8 @@ fn refs_and_time_follow_the_variant() {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(4_500)));
         } else if code == "net.slow_edge" {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(5_000)));
+        } else if code == "net.undriven" {
+            assert_eq!(diagnostic.at(), Some(Time::from_ps(5_500)));
         } else if code == "chip.link_miswired" {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(6_000)));
         } else if code == "chip.link_unsupported" {

@@ -13,7 +13,7 @@
   ],
   "pins": { "a": [1, 2], "b": [3, 4] },
   "params": {
-    "bounce": { "unit": "s", "default": null, "sets": "/bounce/window" },
+    "bounce": { "unit": "s", "default": "5ms", "sets": "/bounce/window" },
     "max_bounces": { "unit": "1", "default": 2, "sets": "/bounce/max_bounces" },
   },
   "model": {

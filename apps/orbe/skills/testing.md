@@ -38,7 +38,7 @@ A test is `tests/<name>.test`. Each line is a live command without `orbe`. `#` s
 - An orbe limit, something orbe does not run or model, passes as not fully checked, `expect no diagnostics` too. A run one ends prints `STOPPED (orbe cannot run this)` and exits 1.
 - A solver error ends the run and fails it.
 
-A test that provokes a warning on purpose has `expect warning <code> @<pin>`, for that test only. `chip.protocol` and `net.slow_edge` take the rule the message names after the code, and an accept takes it as `"rule"`.
+A test that provokes a warning on purpose has `expect warning <code> @<pin>`, for that test only. `chip.protocol`, `net.slow_edge` and `net.undriven` take the rule the message names after the code, and an accept takes it as `"rule"`.
 
 A choice the maker made is accepted on the scene's part, as `"accept": [{ "warning": "rating.voltage", "pin": "VCC", "why": "<the maker's reason>", "up_to": "5.25V" }]`. `pin` is what the warning prints after the part's name, such as `D13` or `red.i`. It never covers a pin the scene wires to it. A reading past `up_to` is a problem again. An accepted warning prints `accepted` and passes `expect no diagnostics`.
 
@@ -53,41 +53,13 @@ A reading held within 10% of a limit of a part you place, or a board part you fe
 - `orbe step <duration>` takes `ps`, `ns`, `us`, `ms` or `s`. It lists every LED change, serial line and warning, with times in ms, then how many edges each pin made, then each LED's `brightness`, a board's own LEDs only when they changed. `--edges` lists the edges, and `--edges=nano.D13,nano.D2` only those pins'. `orbe pause` lists what `play` ran the same way. A reply past 8,000 characters goes to a file, and the reply prints its path.
 - An input lands at the session's time or later, and the reply gives that time. A live session can land it up to one engine step late. In `orbe test`, each `press`, `release` and `set` lands at the time its line runs, unless it follows a `step --until`.
 - A world `set` drops that quantity's later scheduled steps, even when its value is already in force. The reply then says `already` and how many steps it dropped.
-- `step --until` reads the condition now and takes no time when it holds. A pin condition stops 1 ps after the edge. `@led lit` and `@led off` follow a 20 ms average, so a timing-sensitive test waits on the driving pin instead. Other conditions are read every 1 ms, so the reply says `by 104ms`.
+- `step --until` reads the condition now and takes no time when it holds. A pin condition stops 1 ps after the edge. `@led lit` and `@led off` follow a 20 ms average, so a timing-sensitive test waits on the driving pin instead. Other conditions are read every 1 ms, so the reply says `by 106ms`.
 - A serial byte reaches the session when its stop bit ends.
 - A session stops at 2 hours. Reads still work, and inputs and steps fail with `ended` or `past_stop`.
 
 ## Bounce
 
-A switch with `bounce` set bounces inside that window after each `press` and `release`, and the next input lands after the window. With this change to the core scene, a `release` and a `press` with no `step` between land 2 ms apart.
-
-```diff scene.jsonc
--    "btn1": { "type": "tactile-switch-6mm" },
-+    "btn1": { "type": "tactile-switch-6mm", "bounce": "2ms" },
-```
-
-```console
-$ orbe open
-opened scene.jsonc at t=0: bb, nano, usb, btn1, r2, r1, led1 (7 scene parts, expanding to 23 engine parts, 36 nets)
-...
-$ orbe step 100ms
-...
-$ orbe press @btn1
-pressed btn1 at t=100ms; reads show it after t=100ms
-$ orbe step --until @led1 lit
-t=105ms (from 100ms), @led1 lit by 105ms
-...
-$ orbe release @btn1
-released btn1 at t=105ms; reads show it after t=105ms
-$ orbe press @btn1
-...
-$ orbe step 6ms
-...
-$ orbe close
-closed at t=111ms; this session saw no warnings
-```
-
-To read the switch settled, step past the last input's landed time plus the window.
+A catalog switch bounces after each `press` and `release`, for the `bounce` its card gives. Step past that time before an `expect` on what the input did. The next input lands after it too. In the scene, `"bounce": "1ms"` on the part sets it and `"bounce": null` turns it off. A sketch that counts one press as several does the same on the bench, so it needs a debounce.
 
 ## Sessions
 

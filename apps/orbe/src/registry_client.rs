@@ -4077,7 +4077,10 @@ mod tests {
             // A model of identical bodies, such as a display's segments, shows their ratings
             // once.
             for (path, note) in &in_file {
-                if path.starts_with(".model.") || path.starts_with(".holes.") {
+                if path.starts_with(".model.")
+                    || path.starts_with(".holes.")
+                    || path == ".facts.bounce_time"
+                {
                     assert!(
                         on_card.iter().any(|(_, shown)| shown == note),
                         "{}: {path} is an estimate the card does not show",

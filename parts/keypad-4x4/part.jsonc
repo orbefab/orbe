@@ -31,10 +31,10 @@
     { "seller": "Adafruit", "url": "https://www.adafruit.com/product/3844", "checked": "2026-11-26" },
   ],
   "uses": {
-    "keypad-4x4-key": "0.1.2",
+    "keypad-4x4-key": "0.1.3",
   },
   "params": {
-    "bounce": { "default": null },
+    "bounce": { "default": "5ms" },
     "max_bounces": { "default": 2 },
   },
   "parts": {
@@ -111,10 +111,6 @@
     {
       "what": "operating force and tactile snap",
       "why": "A real key needs a firm press and snaps, and the simulated press is only a contact change.",
-    },
-    {
-      "what": "contact bounce by default",
-      "why": "Real membrane keys bounce for up to 5 ms, and the simulated keys do not bounce unless the bounce param is set.",
     },
     {
       "what": "contact resistance variation",

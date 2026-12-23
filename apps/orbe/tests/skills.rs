@@ -52,7 +52,7 @@ fn the_topic_examples_run_as_shown() {
     for name in &names {
         let project = worked_example();
         let sessions = run_blocks(&skill(name), project.path());
-        if matches!(name.as_str(), "scenes" | "parts" | "testing") {
+        if matches!(name.as_str(), "scenes" | "parts") {
             assert!(!sessions.is_empty(), "{name} shows no console example");
         }
     }

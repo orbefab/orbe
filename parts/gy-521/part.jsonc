@@ -36,7 +36,7 @@
     "lp2985-sot23-5": "0.2.4",
     "resistor-0603": "0.2.0",
     "capacitor-0603": "0.2.0",
-    "capacitor-tantalum-3216": "0.2.3",
+    "capacitor-tantalum-3216": "0.2.4",
     "led-0603": "0.2.4"
   },
   "params": {

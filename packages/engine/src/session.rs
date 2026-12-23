@@ -31,9 +31,11 @@ use crate::mna::{Solution, Solver};
 use crate::newton::{Circuit, Conditions, Converged, Failure, History, Iterate, Side, newton};
 use crate::observe::{self, Columns};
 use crate::op;
+use crate::power_on;
 use crate::ratings::{Ratings, Sample, StepRows, SupplyMark, Timing};
 use crate::step::Plan;
 use crate::tran::{Breakpoints, Outcome, Record, Rows};
+use crate::undriven::Undriven;
 use crate::watch::{self, Levels};
 
 mod input;
@@ -428,6 +430,8 @@ pub struct Session {
     /// The digital inputs a firmware read with nothing driving them, checked on each accepted
     /// step.
     inputs: Inputs,
+    /// The pins that acted on a net nothing drove, checked on each accepted step.
+    unheld: Undriven,
     /// The edge check of each logic line, noted at each accepted step's signal changes.
     edge_check: crate::edges::Edges,
     /// Which inputs read against their guaranteed band, for the drives and contacts last asked.
@@ -631,7 +635,7 @@ impl Session {
         columns: Columns,
         rows: Option<Rows>,
     ) -> Result<Session, Box<StartFailure>> {
-        let warnings = crate::topology::static_warnings(&netlist);
+        let mut warnings = crate::topology::static_warnings(&netlist);
         let fail = |error| {
             Box::new(StartFailure {
                 error,
@@ -641,23 +645,11 @@ impl Session {
         let circuit = Circuit::with_actives(netlist, actives).map_err(fail)?;
         let stores = Stores::new(&circuit.netlist, &circuit.layout);
         let across = crate::topology::sources_across_capacitance(&circuit.netlist, &circuit.layout);
-        let start = Iterate::initial(&circuit);
         let mut solver = Solver::new(&circuit.layout);
         let mut cores = Actives::power_on(&circuit);
         let power_on = circuit.power_on();
-        let start = op::settle(
-            &circuit,
-            &mut solver,
-            Conditions::NOMINAL,
-            start,
-            None,
-            power_on.clone(),
-            &cores,
-            &[],
-            None,
-            op::OP_BUDGET,
-        )
-        .map_err(fail)?;
+        let start = power_on::start(&circuit, &mut solver, &cores).map_err(fail)?;
+        let surges = power_on::surges(&circuit.netlist, &start.iterate.solution);
         for &(k, switch) in &start.switched {
             cores[k].apply_gate_switch(switch);
         }
@@ -712,6 +704,12 @@ impl Session {
             &circuit.drivers,
             &columns,
         );
+        let unheld = Undriven::new(
+            &circuit.netlist,
+            &circuit.actives,
+            &circuit.drivers,
+            &columns,
+        );
         let record = rows
             .map(|rows| Record::start(transient, &columns, rows, &row, &signals, &logic))
             .transpose()
@@ -736,6 +734,7 @@ impl Session {
         };
         let leaders = Leaders::new(&stores);
         let predictor = predict::Predictor::new(actives.cores());
+        warnings.extend(surges);
         let joined = Arc::new(
             (actives.network())
                 .map(orbe_net::Network::joined)
@@ -784,6 +783,7 @@ impl Session {
             ratings,
             across,
             inputs,
+            unheld,
             undriven: Default::default(),
             predictor,
             declared: BTreeMap::new(),
@@ -878,6 +878,7 @@ impl Session {
                 .temperatures(self.circuit.netlist.world(), None, None),
         );
         found.extend_from_slice(self.inputs.findings());
+        found.extend(self.unheld.findings(&self.circuit.netlist));
         found.extend_from_slice(self.edge_check.findings());
         found.extend(self.actives.warnings(&self.circuit, self.accepted()));
         crate::run_folder::sort_diagnostics(&mut found);
@@ -924,6 +925,19 @@ impl Session {
                 .temperatures(self.world(), after, as_rows(&mut rows)),
         );
         found
+    }
+
+    /// Each `net.undriven` warning about a MOSFET's gate through `probe`, so a stretch under way
+    /// runs to the probe. Empty at an accepted step, whose own [`Self::diagnostics`] has them.
+    pub fn undriven_gates(&self, probe: &Probe<'_>) -> Vec<Diagnostic> {
+        match &self.state {
+            State::Running { accepted, .. } if probe.at() > accepted.at => {
+                let (circuit, actives) = (&self.circuit, &self.actives);
+                let step = undriven_step(circuit, actives, accepted, probe.at(), probe.values());
+                self.unheld.gates_through(&step)
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// Each chip supply pin's visits below its minimum through `probe`, read as
@@ -1668,6 +1682,7 @@ impl Session {
                 .temperatures(self.circuit.netlist.world(), None, None),
         );
         diagnostics.extend_from_slice(self.inputs.findings());
+        diagnostics.extend(self.unheld.findings(&self.circuit.netlist));
         diagnostics.extend_from_slice(self.edge_check.findings());
         diagnostics.extend(self.actives.warnings(&self.circuit, at));
         let (mut observations, mut trace) =
@@ -1923,7 +1938,8 @@ impl Session {
                     self.stats.landing_iterations += solved;
                     // A drive or a contact changes only where a step starts, so one set of
                     // undriven inputs holds for the whole step.
-                    let undriven = self.undriven.get(circuit, at, cores);
+                    let now = circuit.moment(at, Side::Before, cores, &from.chips);
+                    let undriven = self.undriven.get(circuit, now);
                     let levels = circuit.watches.levels(
                         &converged.iterate.solution,
                         Some(&from.levels),
@@ -2079,16 +2095,21 @@ impl Session {
                 &mut rows,
             );
         });
-        self.inputs.sample(
+        let step = undriven_step(
+            &self.circuit,
+            &self.actives,
+            &accepted,
             landing.at,
             &landing.row,
-            &self.circuit.netlist,
-            &self.circuit.actives,
+        );
+        self.inputs.sample(
+            &step.now,
+            &landing.row,
             &self.circuit.drivers,
-            self.actives.cores(),
             |k, output| self.actives.read(k, output),
             &mut rows,
         );
+        self.unheld.sample(&step);
         self.stats.rating_probes += rows.probes;
         self.stats.rating_iterations += rows.iterations;
         // A refused step ends on the accepted row, so it is not counted. The count is before
@@ -2234,6 +2255,7 @@ impl Session {
         // solve is back across the threshold. The restart's level is the next step's
         // prior, so the return is recorded on the next row.
         let recorded = next.levels.with_flips(&before, &levels);
+        (self.unheld).clock(at, &circuit.netlist, self.actives.cores());
         let logic = circuit.logic_levels(&next.chips, &recorded);
         debug_assert_eq!(logic.len(), self.logic.len());
         let changed: Vec<usize> = (self.logic.iter().zip(&logic).enumerate())
@@ -2489,6 +2511,23 @@ impl Session {
             to,
             probes: Cell::new(Probes::default()),
         }
+    }
+}
+
+/// The step from `accepted` to `row` at `at`, as the checks of what drives a net read it.
+fn undriven_step<'a>(
+    circuit: &'a Circuit,
+    actives: &'a Actives,
+    accepted: &'a Accepted,
+    at: Time,
+    row: &'a [Finite],
+) -> crate::undriven::Step<'a> {
+    crate::undriven::Step {
+        from: accepted.at,
+        now: circuit.moment(at, Side::Before, actives.cores(), &accepted.chips),
+        row,
+        circuit,
+        actives,
     }
 }
 

@@ -103,8 +103,11 @@ fn scene_params_are_user_values_and_defaults_fill_the_rest() {
     assert_eq!(part("led1")["saturation_current"]["value"], 6.711e-10);
     assert_eq!(
         part("btn1")["bounce"],
-        Value::Null,
-        "bounce stays off without `bounce`"
+        serde_json::json!({
+            "window": { "value": 5_000_000_000u64, "unit": "ps" },
+            "max_bounces": { "value": 2, "unit": "1" }
+        }),
+        "a switch bounces for its card's time"
     );
     assert!(
         json["parts"]
@@ -272,7 +275,7 @@ fn max_bounces_without_bounce_is_a_finding() {
         &scene,
         text.replacen(
             "{ \"type\": \"tactile-switch-6mm\" }",
-            "{ \"type\": \"tactile-switch-6mm\", \"max_bounces\": 4 }",
+            "{ \"type\": \"tactile-switch-6mm\", \"bounce\": null, \"max_bounces\": 4 }",
             1,
         ),
     )
@@ -281,12 +284,50 @@ fn max_bounces_without_bounce_is_a_finding() {
     assert_eq!(found.len(), 1, "{found:#?}");
     assert_eq!(found[0].code, orbe_scene::Code::Param);
     assert_eq!(found[0].file, "scene.jsonc");
-    assert_eq!((found[0].line, found[0].column), (7, 60));
+    assert_eq!((found[0].line, found[0].column), (7, 76));
     assert_eq!(
         found[0].message,
-        "`btn1.max_bounces` has no effect while `bounce` is off; set `bounce` too"
+        "`btn1.max_bounces` has no effect while `btn1.bounce` is null, which turns `bounce` off"
     );
-    assert!(found[0].hint.contains("\"1ms\""), "{}", found[0].hint);
+    assert!(found[0].hint.contains("`btn1.bounce`"), "{}", found[0].hint);
+}
+
+/// `"bounce": null` turns a switch's bounce off, on the switch and through a part that passes
+/// its own `bounce` on.
+#[test]
+fn a_null_bounce_turns_a_bouncing_switch_off() {
+    let direct = with_scene(
+        BTN1,
+        "{ \"type\": \"tactile-switch-6mm\", \"bounce\": null }",
+    );
+    let netlist = orbe_scene::read(&Files::disk(), &direct.path().join("scene.jsonc"))
+        .unwrap_or_else(|d| panic!("{d:#?}"));
+    assert_eq!(engine_part(&netlist, "btn1")["bounce"], Value::Null);
+
+    for (set, window) in [
+        ("", Some(1_000_000_000)),
+        (", \"bounce\": null", None),
+        (", \"bounce\": \"3ms\"", Some(3_000_000_000u64)),
+    ] {
+        let via = with_scene(
+            BTN1,
+            &format!("{{ \"type\": \"./parts/bouncy.jsonc\"{set} }}"),
+        );
+        fs::write(
+            via.path().join("parts/bouncy.jsonc"),
+            "{\n  \"format\": 1,\n  \"params\": { \"bounce\": { \"default\": \"1ms\" } },\n  \"parts\": { \"sw\": { \"type\": \"tactile-switch-6mm\", \"bounce\": { \"param\": \"bounce\" } } },\n  \"pins\": { \"a\": \"sw.a\", \"b\": \"sw.b\" }\n}\n",
+        )
+        .unwrap();
+        let netlist = orbe_scene::read(&Files::disk(), &via.path().join("scene.jsonc"))
+            .unwrap_or_else(|d| panic!("{set}: {d:#?}"));
+        let bounce = &engine_part(&netlist, "btn1__sw")["bounce"];
+        assert_eq!(
+            bounce["window"]["value"].as_u64(),
+            window,
+            "{set}: {bounce}"
+        );
+        assert_eq!(bounce.is_null(), window.is_none(), "{set}: {bounce}");
+    }
 }
 
 /// The project as the fixture leaves it, with `from` replaced by `to` in the scene.

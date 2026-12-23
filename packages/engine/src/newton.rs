@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use orbe_model::Time;
 
 use crate::netlist::{Contact, Model, Netlist, PartId, Schedule, Waveform};
@@ -132,7 +134,7 @@ impl Circuit {
         for (g, &(k, _)) in gated.iter().enumerate() {
             gate_states[k] = Some(passives + g);
         }
-        let drivers = crate::inputs::Drivers::new(&netlist, &actives);
+        let drivers = crate::inputs::Drivers::new(&netlist, &actives, layout.chips());
         let mut circuit = Circuit {
             drivers,
             netlist,
@@ -154,6 +156,25 @@ impl Circuit {
             .collect();
         circuit.watches = Watches::new(watches);
         Ok(circuit)
+    }
+
+    /// The circuit at `at`, on its `side`, with the drives `cores` hold and the chip states
+    /// `chips`.
+    pub(crate) fn moment<'a>(
+        &'a self,
+        at: Time,
+        side: Side,
+        cores: &'a [active::Core],
+        chips: &'a [chip::State],
+    ) -> crate::inputs::Moment<'a> {
+        crate::inputs::Moment {
+            at,
+            side,
+            netlist: &self.netlist,
+            actives: &self.actives,
+            cores,
+            chips,
+        }
     }
 
     pub(crate) fn active_watches(&self, k: usize) -> std::ops::Range<usize> {
@@ -328,7 +349,7 @@ impl Conditions<'_> {
     pub(crate) fn side(&self) -> Side {
         match self.history {
             History::Restart { .. } => Side::After,
-            History::Start | History::Step(_) => Side::Before,
+            History::Start | History::Leaky | History::Empty(_) | History::Step(_) => Side::Before,
         }
     }
 
@@ -385,6 +406,12 @@ pub(crate) enum History<'h> {
     /// t = 0. A capacitor with `initial` is held there, and any other is open. An inductor is a
     /// short.
     Start,
+    /// [`Start`](Self::Start) with every open contact passing nothing, and
+    /// [`BLEED`](crate::power_on::BLEED) across each [`Capacitor`](crate::passive::Capacitor)
+    /// with no `initial`. It shows which of them only leakage charges.
+    Leaky,
+    /// [`Start`](Self::Start) with each of these capacitors held at 0 V.
+    Empty(&'h BTreeSet<PartId>),
     /// Just after a switch edge, a source jump or a chip drive change at `at`. Every capacitor is
     /// held at its voltage in `previous`, every inductor at its current there, and every contact
     /// and source is after the changes at or before `at`. The solve is algebraic. Its capacitor
@@ -697,7 +724,7 @@ fn nonlinear_settled(
 /// Confirms in debug builds that the skipped confirmation solve would have converged immediately
 /// with every nonlinear device equation and every unknown within tolerance.
 #[cfg(debug_assertions)]
-fn debug_check_settled(
+pub(crate) fn debug_check_settled(
     circuit: &Circuit,
     solver: &Solver,
     conditions: &Conditions,
@@ -736,12 +763,76 @@ fn debug_check_settled(
             part.name
         );
     }
-    let (row, ratio) = worst_row(layout, settled.solution.components(), &solution);
-    assert!(
-        ratio <= 1.0,
-        "debug check: skipped Newton iteration moved {} by ratio {ratio}",
-        layout.describe(&circuit.netlist, row)
-    );
+    let old = settled.solution.components();
+    let over: Vec<(usize, f64)> = row_ratios(layout, old, &solution)
+        .filter(|&(_, ratio)| ratio > 1.0)
+        .collect();
+    if over.is_empty() {
+        return;
+    }
+    let rounded = rounded(circuit, solver, conditions, settled, &solution);
+    for (row, ratio) in over {
+        assert!(
+            rounded[row],
+            "debug check: skipped Newton iteration moved {} by ratio {ratio}",
+            layout.describe(&circuit.netlist, row)
+        );
+    }
+}
+
+/// Whether rounding alone can move each unknown from `settled` to `solution`, the next solve.
+///
+/// A double holds each current that meets at a net to 1 part in 2^53 of its size, and a solve
+/// rounds each row at most once for each unknown it eliminates. So a net may be left with that
+/// much current that belongs nowhere, and an unknown may move as far as that much into every net
+/// at once moves it. On a net a circuit holds that is far below a tolerance. Two boards that
+/// share no ground hold each other through leakage alone, and there the last digit of the
+/// currents inside one board moves all of it by microvolts, which no iteration settles closer.
+///
+/// Such a board moves as one. So the move may push no more through what meets at a net than a
+/// tolerance at each of its ends does, and a net that is wrong inside its board pushes more.
+#[cfg(debug_assertions)]
+fn rounded(
+    circuit: &Circuit,
+    solver: &Solver,
+    conditions: &Conditions,
+    settled: &Iterate,
+    solution: &Solution,
+) -> Vec<bool> {
+    let layout = &circuit.layout;
+    let old = settled.solution.components();
+    let mut check = solver.scratch();
+    let system = check.reset(layout, conditions.gmin);
+    stamp(circuit, system, conditions, settled);
+
+    let moved: Vec<f64> = (old.iter().zip(solution.components()))
+        .map(|(old, new)| new - old)
+        .collect();
+    // A capacitor's current has no tolerance, so it may move as it did.
+    let tolerances: Vec<f64> = (old.iter().zip(&moved).zip(layout.floors()))
+        .map(|((old, moved), floor)| floor.map_or(moved.abs(), |floor| RELTOL * old.abs() + floor))
+        .collect();
+    let share = layout.size() as f64 * (f64::EPSILON / 2.0);
+    let left: Vec<f64> = (system.terms(old).into_iter())
+        .map(|(_, size)| size * share)
+        .collect();
+    let pushed = system.terms(&moved);
+    let allowed = system.terms(&tolerances);
+
+    system.set_rhs(left.clone());
+    #[cfg(test)]
+    let saved_solves = crate::mna::SOLVES.with(std::cell::Cell::get);
+    let reach = check
+        .solve(false)
+        .expect("debug check: settled linear step must solve cleanly");
+    #[cfg(test)]
+    crate::mna::SOLVES.with(|solves| solves.set(saved_solves));
+    (0..layout.size())
+        .map(|row| {
+            moved[row].abs() <= reach.get(row).abs()
+                && pushed[row].0.abs() <= allowed[row].1 + left[row]
+        })
+        .collect()
 }
 
 /// Stamps every part and every active chip into `system`, linearised at `iterate`.
@@ -777,16 +868,25 @@ fn stamp_parts(circuit: &Circuit, system: &mut System, conditions: &Conditions, 
 /// for 10 uF at 1 ps, far below one ulp of a volt.
 fn worst_row(layout: &Layout, old: &[f64], new: &Solution) -> (usize, f64) {
     let mut worst = (0, 0.0);
-    let rows = old.iter().zip(new.components()).zip(layout.floors());
-    for (row, ((&before, &after), &floor)) in rows.enumerate() {
-        let Some(floor) = floor else {
-            continue;
-        };
-        let tolerance = RELTOL * before.abs().max(after.abs()) + floor;
-        let ratio = (after - before).abs() / tolerance;
+    for (row, ratio) in row_ratios(layout, old, new) {
         if ratio > worst.1 {
             worst = (row, ratio);
         }
     }
     worst
+}
+
+/// Each row with a tolerance, and how far `new` moved it from `old` over that tolerance.
+#[inline]
+fn row_ratios<'r>(
+    layout: &'r Layout,
+    old: &'r [f64],
+    new: &'r Solution,
+) -> impl Iterator<Item = (usize, f64)> + 'r {
+    let rows = old.iter().zip(new.components()).zip(layout.floors());
+    rows.enumerate()
+        .filter_map(|(row, ((&before, &after), &floor))| {
+            let tolerance = RELTOL * before.abs().max(after.abs()) + floor?;
+            Some((row, (after - before).abs() / tolerance))
+        })
 }

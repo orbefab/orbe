@@ -122,6 +122,12 @@ pub trait Mcu: Clone + Send + std::fmt::Debug + 'static {
     /// the engine built its samples, and each of its [`WORLD`](Self::WORLD) quantities the scene
     /// declares, as it stands just before `at`. A chip that never asks takes none.
     fn sample(&mut self, _at: Time, _volts: &[f64], _world: &Readings) {}
+    /// Which of its samples the stop it waits at reads, bit `k` for sample `k`, before
+    /// [`sample`](Self::sample) answers it. An engine that says a pin was measured with nothing
+    /// driving it asks. A chip that never says reads none.
+    fn sampling(&self) -> u32 {
+        0
+    }
     /// Hands over each byte a USART sent whose stop bit ended at or before `through`, in the
     /// order they ended on each USART, and each TWI phase that ended by then, in the order they
     /// ended.

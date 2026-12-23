@@ -248,6 +248,14 @@ pub(crate) fn assert_transient_example_folder(name: &str, out: &Path, results: &
             "{name}: {}",
             doc["diagnostics"]
         );
+    } else if name == "diode-led-two-caps" {
+        // Its 100 uF starts charged from the 5 V supply.
+        assert_eq!(
+            found,
+            vec![("capacitor.power_on_surge".to_string(), "#c2".to_string())],
+            "{name}: {}",
+            doc["diagnostics"]
+        );
     } else if name == "esp32s3-dualcore" {
         // Start-up's radio, debug-trace and reset writes are quiet.
         assert!(found.is_empty(), "{name}: {}", doc["diagnostics"]);

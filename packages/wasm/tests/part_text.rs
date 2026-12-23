@@ -103,7 +103,7 @@ fn a_record_from_before_bool_and_ranges_still_reads() {
 fn a_null_default_reads_as_not_set_by_default() {
     assert_eq!(
         lines("tactile-switch-6mm")["params"][0],
-        "a value in s, not set by default"
+        "a value in s, \"5ms\" by default"
     );
     let record = json!({
         "params": [
