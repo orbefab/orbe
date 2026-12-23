@@ -1,0 +1,29 @@
+# A hand 25 cm away plays about 440 Hz, and half the ring is lit, from violet up to green.
+open
+step 300ms
+expect @bz.hz > 425Hz
+expect @bz.hz < 455Hz
+expect @ring.px1 rgb(116,0,240)
+expect @ring.px8 rgb(0,240,94)
+expect @ring.px12 rgb(0,0,0)
+# Farther, at 40 cm, the note is lower, about 262 Hz, and two lights stay on.
+set @hand.distance 40cm
+step 200ms
+expect @bz.hz > 250Hz
+expect @bz.hz < 275Hz
+expect @ring.px1 rgb(116,0,240)
+expect @ring.px4 rgb(0,0,0)
+# At 6 cm it is near the top, and the whole ring glows, up to red.
+set @hand.distance 6cm
+step 200ms
+expect @bz.hz > 830Hz
+expect @bz.hz < 870Hz
+expect @ring.px1 rgb(116,0,240)
+expect @ring.px16 rgb(150,0,0)
+# The hand goes away, and it is quiet and dark.
+set @hand.distance 1m
+step 200ms
+expect @bz.hz < 1Hz
+expect @ring.px1 rgb(0,0,0)
+expect @ring.px16 rgb(0,0,0)
+expect no diagnostics
