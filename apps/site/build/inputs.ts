@@ -9,10 +9,11 @@ import { pathToFileURL } from "node:url";
 import { compareVersions } from "@orbe/viewer/registry";
 import type { Plugin } from "vite";
 import { discoveryEntries, llmsFullTxt, llmsTxt, type SitemapCatalog, sitemapPaths } from "../src/llms.ts";
+import { blockMarkdown, partMarkdown } from "../src/markdown.ts";
 import { at, ORIGIN } from "../src/paths.ts";
 import type { SiteData } from "../src/records.ts";
 import { blockScenes, blockSpeeds, type Catalog, partTexts, partViews, readCatalog, siteData } from "./catalog.ts";
-import { blockPicture, listedBlocks, listedParts, pictureFile } from "./pictures.ts";
+import { blockPicture, linkPicture, listedBlocks, listedParts, pictureFile } from "./pictures.ts";
 
 const REPO = resolve(import.meta.dirname, "../../..");
 const INPUT = join(REPO, ".scratch/site");
@@ -136,7 +137,6 @@ async function assemble(install: boolean): Promise<SiteData> {
     partScene(id: string, block: unknown): string;
     sceneParts(block: unknown): string;
     partText(record: string): string;
-    wireCard(): string;
   };
   orbeWasm.initSync({ module: readFileSync(join(wasm, "orbe_wasm_bg.wasm")) });
 
@@ -149,7 +149,6 @@ async function assemble(install: boolean): Promise<SiteData> {
   const views = partViews(catalog, (id, files) => orbeWasm.partScene(id, open(files)));
   const scenes = blockScenes(catalog, (files) => orbeWasm.sceneParts(open(files)));
   const described = partTexts(catalog, (record) => orbeWasm.partText(record));
-  const wires = JSON.parse(orbeWasm.wireCard()) as SiteData["wires"];
 
   rmSync(PUBLIC, { recursive: true, force: true });
   cpSync(join(REPO, "packages/brand/public"), PUBLIC, { recursive: true });
@@ -168,18 +167,18 @@ async function assemble(install: boolean): Promise<SiteData> {
   const pictures = {
     parts: listedParts(catalog).filter((id) => existsSync(pictureFile(id))),
     blocks: listedBlocks(catalog).filter((id) => existsSync(pictureFile(blockPicture(id)))),
+    links: listedBlocks(catalog).filter((id) => existsSync(pictureFile(linkPicture(id)))),
   };
   for (const id of pictures.parts) cpSync(pictureFile(id), join(PUBLIC, "parts", id, "picture.webp"));
-  for (const id of pictures.blocks) {
-    mkdirSync(join(PUBLIC, "blocks", id), { recursive: true });
-    cpSync(pictureFile(blockPicture(id)), join(PUBLIC, "blocks", id, "picture.webp"));
-  }
+  for (const id of catalog.blocks.map(({ record }) => record.name)) mkdirSync(join(PUBLIC, "blocks", id), { recursive: true });
+  for (const id of pictures.blocks) cpSync(pictureFile(blockPicture(id)), join(PUBLIC, "blocks", id, "picture.webp"));
+  for (const id of pictures.links) cpSync(pictureFile(linkPicture(id)), join(PUBLIC, "blocks", id, "link.jpg"));
   if (install) cpSync(join(REPO, "scripts/install.sh"), join(PUBLIC, "install.sh"));
   cpSync(join(REPO, "apps/site/_headers"), join(PUBLIC, "_headers"));
   writeFileSync(join(PUBLIC, "sitemap.xml"), sitemapXml(catalog, releaseLastmod(REPO, catalog)));
   const entries = discoveryEntries(catalog);
-  writeFileSync(join(PUBLIC, "llms.txt"), llmsTxt(entries));
-  writeFileSync(join(PUBLIC, "llms-full.txt"), llmsFullTxt(entries));
+  writeFileSync(join(PUBLIC, "llms.txt"), llmsTxt(entries, install));
+  writeFileSync(join(PUBLIC, "llms-full.txt"), llmsFullTxt(entries, install));
 
   const commit = engine.orbe?.commit ?? null;
   console.log(`site: ${catalog.parts.length} parts and ${catalog.blocks.length} Blocks from ${catalog.name}, sources ${readdirSync(sources).join(", ")}`);
@@ -192,7 +191,18 @@ async function assemble(install: boolean): Promise<SiteData> {
     floors,
     catalog.blocks.map(({ record }) => record.name),
   );
-  return siteData(catalog, { registry: catalog.name, engine: { version: engine.version, commit } }, shown, scenes, described, pictures, speeds, wires);
+  const site = siteData(catalog, { registry: catalog.name, engine: { version: engine.version, commit } }, shown, scenes, described, pictures, speeds);
+  const title = (id: string) => catalog.parts.find(({ record }) => record.name === id)?.record.title ?? id;
+  for (const { record } of catalog.blocks) {
+    const text = blockMarkdown({ record, scene: scenes[record.name] ?? [], wires: site.wireCounts[record.name] ?? 0, title, install });
+    writeFileSync(join(PUBLIC, "blocks", record.name, "index.md"), text);
+  }
+  for (const { record } of catalog.parts) {
+    const text = partMarkdown({ record, described: site.described[record.name] ?? { params: [], ratings: [] }, install });
+    mkdirSync(join(PUBLIC, "parts", record.name), { recursive: true });
+    writeFileSync(join(PUBLIC, "parts", record.name, "index.md"), text);
+  }
+  return site;
 }
 
 /** `install` is ORBE_SITE_INSTALL=1: install lines show. The footer links the repo either way. */

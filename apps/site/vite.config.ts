@@ -40,7 +40,7 @@ const unlistedPartPages = names(registryItems.filter((row) => row.type === "part
 const renderer = { name: "orbefab-embedded-render", main: "@tanstack/react-start/server-entry" };
 
 // Start derives the router's basepath, /orbe, from `base`, and renders every page at build
-// time by crawling the links from Get orbe, in a Worker built only for that. The Worker
+// time by crawling the links from Docs, in a Worker built only for that. The Worker
 // that deploys serves dist/client as static assets, mounted at /orbe by wrangler.jsonc's
 // `assets.base_path`. redirect.js answers /embedded. `vite dev` renders each page on request
 // in the prerender Worker.

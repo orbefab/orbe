@@ -6,8 +6,8 @@
 //! default length when an end has no place, times its kind's slack for the way a real wire runs
 //! longer than its ends are apart. A breadboard strip adds its board's
 //! allowance once for each strip a net reaches. The values are estimates, since no sheet in
-//! the catalog gives them. Each says what it rests on, and `orbe part` and the site's wire
-//! card show them.
+//! the catalog gives them. Each says what it rests on, and `orbe part` and the table in
+//! `docs/engine/diagnostics.md` show them.
 
 use serde::Serialize;
 
@@ -114,6 +114,19 @@ mod tests {
         assert!((farads - 15e-12).abs() < 1e-18, "{farads}");
         assert_eq!(wire_farads("contact", Some(1.0), None), 0.0);
         assert_eq!(wire_farads("trace", None, Some(1.0)), 0.0);
+    }
+
+    #[test]
+    fn the_docs_table_has_each_kind_as_it_is() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../docs/engine/diagnostics.md"
+        );
+        let docs = std::fs::read_to_string(path).unwrap();
+        for wire in &WIRE_ALLOWANCES {
+            let row = format!("| `{}` | {} | {} |", wire.kind, wire.text(), wire.basis);
+            assert!(docs.contains(&row), "{path} has no row {row}");
+        }
     }
 
     #[test]

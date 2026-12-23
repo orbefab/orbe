@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks the site. It runs the type check, the circuit unit tests and the asset-step tests, then a build with ORBE_SITE_INSTALL=1. scripts/site-install.sh checks that build:
-# every part and Block page shows its orbe add line, and Get orbe shows the install command, the
+# every part and Block page shows its orbe add line, and Docs shows the install command, the
 # repo link and install.sh. The site workflow runs the same script on the build it uploads.
 # scripts/site-assemble.sh, which picks what the site workflow deploys from a build, must take
 # both builds.

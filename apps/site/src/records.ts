@@ -181,14 +181,6 @@ export interface PartText {
 /** Everything the pages render from, as the build reads it from one registry build. `texts`
  * holds each Block text file a page can show, by its SHA-256. `scenes` is each Block's placed
  * parts, from the scene reader. */
-/** One wire kind a scene names, with what a wire of that kind adds to the edge check's load,
- * from orbe-wasm's `wireCard`. */
-export interface WireKind {
-  readonly kind: string;
-  readonly allowance: string;
-  readonly basis: string;
-}
-
 export interface SiteData {
   readonly site: Site;
   readonly parts: readonly Item<PartRecord>[];
@@ -202,11 +194,12 @@ export interface SiteData {
   /** Each part's model values and inner notes, by part id. */
   readonly cards: Readonly<Record<string, PartCard>>;
   /** Each listed part id that has a picture at /orbe/parts/<id>/picture.webp, and each Block id
-   * that has one at /orbe/blocks/<id>/picture.webp. */
-  readonly pictures: { readonly parts: readonly string[]; readonly blocks: readonly string[] };
+   * that has one at /orbe/blocks/<id>/picture.webp. `links` are the Blocks with one for a link to
+   * their page, at /orbe/blocks/<id>/link.jpg. */
+  readonly pictures: { readonly parts: readonly string[]; readonly blocks: readonly string[]; readonly links: readonly string[] };
   /** Each Block that plays below real time on the slowest CI runner measured, with its card speed
    * from scripts/block-speed-floors, in simulated seconds per wall second. */
   readonly speeds: Readonly<Record<string, number>>;
-  /** The wire card: each wire kind's allowance for the edge check. */
-  readonly wires: readonly WireKind[];
+  /** How many wires each Block's scene draws, by Block id. */
+  readonly wireCounts: Readonly<Record<string, number>>;
 }

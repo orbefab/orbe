@@ -3,13 +3,7 @@
  * search data and its Markdown (src/lib/home-markdown.ts) read it too. The message for the agent is
  * in packages/brand.
  */
-import { INSTALL } from "@orbe/brand/message";
-
-
-export const GITHUB = "https://github.com/orbefab/orbe";
-export const GET_ORBE = "/orbe/";
-export const BLOCKS = "/orbe/blocks/";
-export const ALL_PARTS = "/orbe/parts/";
+import { INSTALL_STEPS } from "@orbe/brand/message";
 
 /** What orbe does, at length. */
 export const ABOUT =
@@ -185,46 +179,11 @@ export const CLOSING = {
   picture: "The theremin’s ring of 16 lights, all lit",
 };
 
-/** How an agent gets orbe and where it reads on, in Markdown. */
-export const INSTALL_STEPS = `Install it on Linux or on a Mac with Apple silicon:
-
-    ${INSTALL}
-
-Then run \`orbe skills get core\` and follow it. It tells an agent how to use orbe.`;
-
+/** Where an agent reads on, in Markdown. */
 export const ORBE_LINKS = `- [orbe for agents](https://orbefab.com/orbe/llms.txt): every page, Block and part
-- [Get orbe](https://orbefab.com/orbe/): the install, step by step
+- [Docs](https://orbefab.com/orbe/): install orbe, update it, and what to ask your agent
 - [Blocks](https://orbefab.com/orbe/blocks/): small circuits that work, to play with in a browser
 - [Parts](https://orbefab.com/orbe/parts/): the catalog`;
-
-/* The menu and the footer. /orbe/ is another site, so each link loads a whole page. */
-
-export const MENU = [
-  { label: "Blocks", href: BLOCKS },
-  { label: "Parts", href: ALL_PARTS },
-  { label: "Docs", href: GET_ORBE },
-];
-
-export const FOOTER = [
-  {
-    name: "orbe",
-    links: [
-      { label: "Get orbe", href: GET_ORBE },
-      { label: "Blocks", href: BLOCKS },
-      { label: "Parts", href: ALL_PARTS },
-      { label: "Releases", href: `${GITHUB}/releases` },
-      { label: "GitHub", href: GITHUB },
-    ],
-  },
-  {
-    name: "Orbefab",
-    links: [
-      { label: "Home", href: "/" },
-      { label: "Brand", href: "/brand" },
-      { label: "License", href: `${GITHUB}/blob/main/LICENSE-MIT` },
-    ],
-  },
-];
 
 /** What /llms.txt says. */
 export const LLMS = `# Orbefab

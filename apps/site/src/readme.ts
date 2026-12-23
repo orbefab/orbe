@@ -26,10 +26,11 @@ function runs(text: string): readonly ReadmeRun[] {
   return out;
 }
 
-/** The paragraphs the page shows, each fenced code block one `fence` run on its own. `showInstall`
- * keeps a paragraph or block that says `orbe add`. */
+/** The paragraphs the page shows, each fenced code block one `fence` run on its own. The line that
+ * rebuilds the sketch is the same in every README and is for whoever changes it, so the page leaves it
+ * to the file. `showInstall` keeps a paragraph or block that says `orbe add`. */
 export function readmeParagraphs(markdown: string, showInstall: boolean): readonly (readonly ReadmeRun[])[] {
-  const shown = (text: string) => text !== "" && (showInstall || !text.includes("orbe add"));
+  const shown = (text: string) => text !== "" && !text.includes("arduino-cli compile") && (showInstall || !text.includes("orbe add"));
   const prose = (text: string) =>
     text
       .split(/\n\s*\n/)

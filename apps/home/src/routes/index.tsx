@@ -1,3 +1,4 @@
+import { GITHUB } from "@orbe/brand/links";
 import { createFileRoute } from "@tanstack/react-router";
 import { Agents } from "../components/agents";
 import { Boards } from "../components/boards";
@@ -6,7 +7,7 @@ import { Conversation } from "../components/conversation";
 import { Hero } from "../components/hero";
 import { Projects } from "../components/projects";
 import { StartProject } from "../components/start";
-import { ABOUT, GITHUB, SEARCH } from "../lib/orbe";
+import { ABOUT, SEARCH } from "../lib/orbe";
 
 const SITE_URL = "https://orbefab.com/";
 

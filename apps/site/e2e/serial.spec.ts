@@ -15,12 +15,15 @@ test.describe("serial output", () => {
 
     await setLight(page, "10");
     await expect(page.locator('[data-testid="world-light-value"]')).toHaveAttribute("data-frame", "10", { timeout: 15_000 });
+    // The Block page's window holds one side's cards at a time, so Inputs folded Serial.
+    await openCard(page, "serial");
     await expect(strip).toContainText("dark", { timeout: 30_000 });
     await shot(page, `${shotName}-serial-10-dark`);
 
     const dark = await strip.innerText();
     await setLight(page, "300");
     await expect(page.locator('[data-testid="world-light-value"]')).toHaveAttribute("data-frame", "300", { timeout: 15_000 });
+    await openCard(page, "serial");
     await expect.poll(async () => strip.innerText(), { timeout: 30_000 }).toMatch(/dark[\s\S]*light/);
     expect(await strip.innerText()).not.toBe(dark);
     await shot(page, `${shotName}-serial-300-again`);
@@ -29,12 +32,11 @@ test.describe("serial output", () => {
   test("a reload shows the new session's text", async ({ page, host }) => {
     await page.goto(`${host.base}/orbe/blocks/nano-light-comparator/`);
     await waitState(page, "playing");
-    await openCard(page, "serial");
     await setLight(page, "10");
+    await openCard(page, "serial");
     await expect(page.locator('[data-testid="serial"]')).toContainText("dark", { timeout: 30_000 });
     await page.reload();
     await waitState(page, "playing");
-    // The stage keeps the cards it had open.
     // The site's stage starts with every card closed.
     await openCard(page, "serial");
     const strip = page.locator('[data-testid="serial"]');
@@ -102,7 +104,7 @@ test.describe("serial output", () => {
     await shot(page, `${host.name.replaceAll(" ", "-")}-serial-phone`);
   });
 
-  test("the strip follows both themes", async ({ page, host }) => {
+  test("the strip is light on dark in both themes, as the circuit is", async ({ page, host }) => {
     const shotName = host.name.replaceAll(" ", "-");
     await page.goto(`${host.base}/orbe/blocks/nano-light-comparator/`);
     await waitState(page, "playing");
@@ -110,17 +112,15 @@ test.describe("serial output", () => {
     await openCard(page, "serial");
     const strip = page.locator('[data-testid="serial"]');
     await expect(strip).toContainText("light", { timeout: 30_000 });
-    const dark = await ink(strip);
-    expect(luma(dark.color)).toBeGreaterThan(luma(dark.background));
-    await shot(page, `${shotName}-serial-theme-dark`);
-    await page.evaluate(() => {
-      localStorage.setItem("theme", "light");
-      document.documentElement.classList.remove("dark");
-      document.documentElement.classList.add("light");
-    });
-    const light = await ink(strip);
-    expect(luma(light.color)).toBeLessThan(luma(light.background));
-    await shot(page, `${shotName}-serial-theme-light`);
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate((theme) => {
+        document.documentElement.classList.remove("light", "dark");
+        document.documentElement.classList.add(theme);
+      }, theme);
+      const { color, background } = await ink(strip);
+      expect(luma(color), theme).toBeGreaterThan(luma(background));
+      await shot(page, `${shotName}-serial-theme-${theme}`);
+    }
   });
 });
 

@@ -1,6 +1,7 @@
 import { cn, FOCUS } from "@orbe/brand/classes";
+import { DOCS } from "@orbe/brand/links";
 import { MessageCard } from "@orbe/brand/message-card";
-import { GET_ORBE, START } from "../lib/orbe";
+import { START } from "../lib/orbe";
 import { Lead, Title } from "./section";
 
 /** The visitor says what they want to build, and takes the whole message to their agent. */
@@ -16,7 +17,7 @@ export function StartProject() {
         <MessageCard className="relative mx-auto mt-[26px] w-full max-w-[720px] lg:mt-[49px]" ideas={START.ideas} />
         <p className="relative mt-[18px] text-[15px] text-muted-foreground lg:mt-auto lg:pt-8">
           {START.computer}{" "}
-          <a className={cn("underline hover:text-foreground", FOCUS)} href={GET_ORBE}>
+          <a className={cn("underline hover:text-foreground", FOCUS)} href={DOCS}>
             {START.install}
           </a>
         </p>

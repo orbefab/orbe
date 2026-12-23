@@ -44,7 +44,7 @@ home_ok() {
   local code
   code=$(curl_body "$base/orbe/" "$work/home.html") || return 1
   [[ $code == 200 ]] || return 1
-  grep -q 'Get orbe | Orbefab' "$work/home.html" || return 1
+  grep -q '<title>Docs | Orbefab</title>' "$work/home.html" || return 1
   if [[ ${ORBE_SITE_INSTALL:-} == 1 ]]; then
     grep -q 'curl -fsSL https://orbefab.com/orbe/install.sh | sh' "$work/home.html" || return 1
     grep -q 'The orbe CLI is coming' "$work/home.html" && return 1
@@ -64,7 +64,7 @@ root_ok() {
   code=$(curl_body "$base/" "$work/root.html") || return 1
   [[ $code == 200 ]] || return 1
   grep -q '<title>[^<]*Orbefab[^<]*</title>' "$work/root.html" || return 1
-  ! grep -q '<title>[^<]*Get orbe' "$work/root.html"
+  ! grep -q '<title>Docs | Orbefab</title>' "$work/root.html"
 }
 
 elsewhere_ok() {
@@ -72,7 +72,7 @@ elsewhere_ok() {
   for path in /orbefoo /embeddedfoo; do
     code=$(curl_body "$base$path" "$work/foo.html") || return 1
     [[ $code == 404 ]] || return 1
-    ! grep -q 'name="orbe-not-found"' "$work/foo.html" && ! grep -q 'Get orbe | Orbefab' "$work/foo.html" || return 1
+    ! grep -q 'name="orbe-not-found"' "$work/foo.html" && ! grep -q '<title>Docs | Orbefab</title>' "$work/foo.html" || return 1
   done
 }
 
@@ -139,7 +139,7 @@ missing_ok() {
 }
 
 try 12 index_ok || fail "the live index.json is not the index this build wrote"
-try 6 home_ok || fail "Get orbe is not what this build serves at /orbe/"
+try 6 home_ok || fail "Docs is not what this build serves at /orbe/"
 try 6 root_ok || fail "orbefab.com/ is not the website"
 try 6 elsewhere_ok || fail "orbefab.com/orbefoo or /embeddedfoo did not answer 404 outside this site"
 try 6 redirect_ok /embedded /orbe || fail "/embedded did not redirect to /orbe"
