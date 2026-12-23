@@ -184,7 +184,7 @@ fn zener_examples_solve() {
         stats.landings, stats.stops
     );
     // The solver takes 190 steps today. Fewer is no loss, and many more is a slower run.
-    assert!(stats.landings <= 210, "{} landings", stats.landings);
+    assert!(stats.landings <= 200, "{} landings", stats.landings);
     assert_eq!(stats.stops, 0);
 }
 
