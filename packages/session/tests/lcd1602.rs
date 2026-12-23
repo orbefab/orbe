@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use orbe_engine::diagnostic::Group;
 use orbe_session::{Command, Files, Live, Show};
 use serde_json::{Value, json};
 
@@ -232,12 +233,17 @@ fn a_contrast_knob_at_its_end_is_a_line_to_check_and_no_problem() {
     let mut live = open(HELLO, &BUS4, true);
     ok(&mut live, "step 1500ms");
     ok(&mut live, "set @trim.position 0.9");
-    ok(&mut live, "step 100ms");
+    let step = live.run(
+        &Command::parse("step 100ms", Path::new(""))
+            .unwrap()
+            .unwrap(),
+    );
+    let groups: Vec<_> = step.warnings().iter().map(|d| d.group()).collect();
+    assert_eq!(groups, [Some(Group::Margin)], "{}", step.text());
     ok(&mut live, "expect @lcd.text line 0 \"\"");
     assert_eq!(rules(&mut live), ["chip.protocol contrast_knob"]);
     let reply = live.run(&Command::parse("snapshot", Path::new("")).unwrap().unwrap());
     let found = reply.json()["data"]["diagnostics"][0].clone();
-    assert_eq!(found["group"], "margin", "{found}");
     assert!(
         found["margin"]["fix"]
             .as_str()

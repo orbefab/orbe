@@ -282,7 +282,7 @@ else
   next="\"$abs/orbe\""
   echo "install.sh: $abs is not on PATH, so call orbe by its full path or add that folder yourself. This script does not edit your shell rc files."
 fi
-echo "install.sh: next, run this. It prints how an agent uses orbe:"
+echo "install.sh: next, run this. It prints how to use the orbe you installed:"
 echo "$next skills get core"
 }
 
