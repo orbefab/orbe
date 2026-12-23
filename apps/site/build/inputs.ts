@@ -12,8 +12,8 @@ import { discoveryEntries, llmsFullTxt, llmsTxt, type SitemapCatalog, sitemapPat
 import { blockMarkdown, partMarkdown } from "../src/markdown.ts";
 import { at, ORIGIN } from "../src/paths.ts";
 import type { SiteData } from "../src/records.ts";
-import { blockScenes, blockSpeeds, type Catalog, partTexts, partViews, readCatalog, siteData } from "./catalog.ts";
-import { blockPicture, linkPicture, listedBlocks, listedParts, pictureFile } from "./pictures.ts";
+import { blockScenes, blockSheets, blockSpeeds, type Catalog, partTexts, partViews, readCatalog, siteData } from "./catalog.ts";
+import { blockPicture, linkPicture, listedBlocks, listedParts, pictureFile, rowPicture } from "./pictures.ts";
 
 const REPO = resolve(import.meta.dirname, "../../..");
 const INPUT = join(REPO, ".scratch/site");
@@ -133,9 +133,11 @@ async function assemble(install: boolean): Promise<SiteData> {
   };
   const orbeWasm = (await import(pathToFileURL(join(wasm, "orbe_wasm.js")).href)) as {
     initSync(options: { module: Uint8Array }): void;
-    Block: new () => { add(path: string, bytes: Uint8Array): void };
+    Block: new () => { add(path: string, bytes: Uint8Array): void; builtInsNeeded(): string[] };
+    giveBuiltIn(file: string, bytes: Uint8Array): void;
     partScene(id: string, block: unknown): string;
     sceneParts(block: unknown): string;
+    sheetParts(block: unknown): string;
     partText(record: string): string;
   };
   orbeWasm.initSync({ module: readFileSync(join(wasm, "orbe_wasm_bg.wasm")) });
@@ -148,6 +150,11 @@ async function assemble(install: boolean): Promise<SiteData> {
   };
   const views = partViews(catalog, (id, files) => orbeWasm.partScene(id, open(files)));
   const scenes = blockScenes(catalog, (files) => orbeWasm.sceneParts(open(files)));
+  const sheets = blockSheets(catalog, (files) => {
+    const block = open(files);
+    for (const file of block.builtInsNeeded()) orbeWasm.giveBuiltIn(file, readFileSync(join(wasm, file)));
+    return orbeWasm.sheetParts(block);
+  });
   const described = partTexts(catalog, (record) => orbeWasm.partText(record));
 
   rmSync(PUBLIC, { recursive: true, force: true });
@@ -167,11 +174,13 @@ async function assemble(install: boolean): Promise<SiteData> {
   const pictures = {
     parts: listedParts(catalog).filter((id) => existsSync(pictureFile(id))),
     blocks: listedBlocks(catalog).filter((id) => existsSync(pictureFile(blockPicture(id)))),
+    rows: listedBlocks(catalog).filter((id) => existsSync(pictureFile(rowPicture(id)))),
     links: listedBlocks(catalog).filter((id) => existsSync(pictureFile(linkPicture(id)))),
   };
   for (const id of pictures.parts) cpSync(pictureFile(id), join(PUBLIC, "parts", id, "picture.webp"));
   for (const id of catalog.blocks.map(({ record }) => record.name)) mkdirSync(join(PUBLIC, "blocks", id), { recursive: true });
   for (const id of pictures.blocks) cpSync(pictureFile(blockPicture(id)), join(PUBLIC, "blocks", id, "picture.webp"));
+  for (const id of pictures.rows) cpSync(pictureFile(rowPicture(id)), join(PUBLIC, "blocks", id, "small.webp"));
   for (const id of pictures.links) cpSync(pictureFile(linkPicture(id)), join(PUBLIC, "blocks", id, "link.jpg"));
   if (install) cpSync(join(REPO, "scripts/install.sh"), join(PUBLIC, "install.sh"));
   cpSync(join(REPO, "apps/site/_headers"), join(PUBLIC, "_headers"));
@@ -191,10 +200,10 @@ async function assemble(install: boolean): Promise<SiteData> {
     floors,
     catalog.blocks.map(({ record }) => record.name),
   );
-  const site = siteData(catalog, { registry: catalog.name, engine: { version: engine.version, commit } }, shown, scenes, described, pictures, speeds);
+  const site = siteData(catalog, { registry: catalog.name, engine: { version: engine.version, commit } }, shown, scenes, sheets, described, pictures, speeds);
   const title = (id: string) => catalog.parts.find(({ record }) => record.name === id)?.record.title ?? id;
   for (const { record } of catalog.blocks) {
-    const text = blockMarkdown({ record, scene: scenes[record.name] ?? [], wires: site.wireCounts[record.name] ?? 0, title, install });
+    const text = blockMarkdown({ record, sheet: sheets[record.name] ?? { parts: [], jumpers: [] }, wires: site.wireCounts[record.name] ?? 0, title, install });
     writeFileSync(join(PUBLIC, "blocks", record.name, "index.md"), text);
   }
   for (const { record } of catalog.parts) {

@@ -2,10 +2,11 @@
 // index.md, a file like any other, so no Worker runs for it. The page's head and its Link header, in
 // apps/site/_headers, name it.
 import { agentMessage } from "@orbe/brand/message";
-import { blockNote, boardName, wiresText } from "./blocks.ts";
+import { alsoNeeds, blockNote, boardName, wiresText } from "./blocks.ts";
 import { ratingName, si } from "./format.ts";
+import { bandsText, checkedLine, type Need, needs } from "./needs.ts";
 import { at, ORIGIN } from "./paths.ts";
-import type { BlockRecord, FileEntry, PartRecord, PartText, ScenePart } from "./records.ts";
+import type { BlockRecord, FileEntry, PartRecord, PartText, Sheet } from "./records.ts";
 
 const link = (text: string, path: string) => `[${text.replaceAll("[", "\\[").replaceAll("]", "\\]")}](${path.startsWith("/") ? `${ORIGIN}${path}` : path})`;
 const cell = (text: string) => text.replace(/\s+/g, " ").replaceAll("|", "\\|");
@@ -13,12 +14,15 @@ const table = (head: readonly string[], rows: readonly (readonly string[])[]) =>
   [head, head.map(() => "---"), ...rows.map((row) => row.map(cell))].map((row) => `| ${row.join(" | ")} |`).join("\n");
 const page = (sections: readonly (string | undefined)[]) => `${sections.filter((section) => section !== undefined).join("\n\n")}\n`;
 
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
 /** The files a person reads first: the sketch, the scene and the tests. */
 const isSource = ({ path }: FileEntry) => path === "scene.jsonc" || path === "README.md" || path.startsWith("tests/") || /^firmware\/.+\.(?:ino|c|cpp|h)$/.test(path);
 
 export interface BlockFacts {
   readonly record: BlockRecord;
-  readonly scene: readonly ScenePart[];
+  /** What it takes to build. */
+  readonly sheet: Sheet;
   readonly wires: number;
   /** The title of a part, by its id. */
   readonly title: (id: string) => string;
@@ -26,7 +30,14 @@ export interface BlockFacts {
   readonly install: boolean;
 }
 
-export function blockMarkdown({ record, scene, wires, title, install }: BlockFacts): string {
+const where = ({ value, shops, search }: Need) =>
+  search === undefined
+    ? shops
+        .map(({ seller, url, note, opens }) => `${link(seller, url)}${note === undefined ? "" : `, ${note}`}${opens === undefined ? "" : `, which opens at ${opens}, so pick ${value}`}`)
+        .join(" or ")
+    : `Search for ${search}`;
+
+export function blockMarkdown({ record, sheet, wires, title, install }: BlockFacts): string {
   const { project } = blockNote(record.name);
   const message = agentMessage("", project.text, record.name);
   return page([
@@ -36,7 +47,17 @@ export function blockMarkdown({ record, scene, wires, title, install }: BlockFac
     install
       ? `## Make it yours\n\nThis message starts from the Block. Put your own project in its first line.\n\n\`\`\`text\n${message.before}${message.idea}${message.after}\n\`\`\`\n\nOr add it yourself, in an empty folder: \`orbe add ${record.name}\``
       : undefined,
-    `## Parts\n\n${table(["Name in the scene", "Part"], scene.map(({ ref, part }) => [`\`${ref}\``, link(title(part), at.part(part))]))}`,
+    `## What you need\n\n${table(
+      ["How many", "What", "Names in the scene", "Where to buy"],
+      needs(sheet, record.board).map((need) => [
+        String(need.count),
+        `${need.part === null ? capital(need.name) : link(title(need.part), at.part(need.part))}${need.value === undefined ? "" : `, ${need.value}`}${bandsText(need.bands) === "" ? "" : `, ${bandsText(need.bands)}`}${need.part === null ? `. ${need.detail}` : ""}`,
+        need.refs.map((ref) => `\`${ref}\``).join(", "),
+        where(need),
+      ]),
+    )}`,
+    alsoNeeds(record.name) ?? undefined,
+    checkedLine(sheet) ?? undefined,
     `## Files\n\n${record.files
       .filter(isSource)
       .map((file) => `- ${link(file.path, at.file(file.sha256))}`)

@@ -2,7 +2,7 @@
 // or one Block's scene as the Block runs, with the part page's look, the viewer's room light, key
 // light and materials, on a clear background with no floor, from the part page's camera angle
 // framed tight on what it draws, and returns the picture as WebP. `window.drawPart(viewUrl)`
-// draws a part. `window.drawBlock(id, atMs, press, limitMs, title)` runs a Block in orbe-wasm's Worker as
+// draws a part. `window.drawBlock(id, atMs, press, limitMs, width, title)` runs a Block in orbe-wasm's Worker as
 // the Block page's player does, holding `press` down from the start when it names a part, pauses
 // it on the first frame at or past `atMs` of simulated time, and draws the scene as that frame
 // shows it. With a `title` the picture is the one a link to the Block shows, a JPEG on the site's
@@ -20,7 +20,7 @@ import { BackSide, Box3, type Group, Mesh, MeshStandardMaterial, type Object3D, 
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { at } from "../src/paths.ts";
 
-/** A picture's size in pixels. The canvas draws at twice that and is scaled down once. */
+/** The size the canvas draws a card's picture for, at twice the pixels. The picture is scaled down from it once. */
 const CARD = { width: 480, height: 360 };
 const SCALE = 2;
 /** The picture a link to a Block shows, and the box of the circuit in it. */
@@ -41,6 +41,8 @@ interface Drawn {
   readonly root: Group;
   readonly wires: readonly DrawnWire[];
   readonly boxes: Parameters<typeof StageLights>[0]["boxes"];
+  /** A card's picture's width in pixels. Its height is three quarters of it. */
+  readonly width: number;
   /** The name under the circuit of a link's picture, or null for a card's. */
   readonly title: string | null;
   readonly done: (picture: string) => void;
@@ -136,13 +138,13 @@ function frame(camera: PerspectiveCamera, root: Object3D, size: { width: number;
 }
 
 /** A card's picture: the drawing on a clear background. */
-function cardPicture(canvas: HTMLCanvasElement): string {
+function cardPicture(canvas: HTMLCanvasElement, width: number): string {
   const out = document.createElement("canvas");
-  Object.assign(out, CARD);
+  Object.assign(out, { width, height: (width * CARD.height) / CARD.width });
   const context = out.getContext("2d");
   if (context === null) throw new Error("no 2d canvas");
   context.imageSmoothingQuality = "high";
-  context.drawImage(canvas, 0, 0, CARD.width, CARD.height);
+  context.drawImage(canvas, 0, 0, out.width, out.height);
   return out.toDataURL("image/webp", QUALITY);
 }
 
@@ -230,7 +232,7 @@ function Picture({ drawn }: { drawn: Drawn }) {
         handle = requestAnimationFrame(wait);
         return;
       }
-      if (drawn.title === null) drawn.done(cardPicture(gl.domElement));
+      if (drawn.title === null) drawn.done(cardPicture(gl.domElement, drawn.width));
       else void linkPicture(gl.domElement, drawn.title).then(drawn.done, drawn.failed);
     };
     handle = requestAnimationFrame(wait);
@@ -264,12 +266,12 @@ function App() {
           turned.setFromAxisAngle(turn.axis, turn.angle(turn.value));
           turn.node.quaternion.copy(turned).multiply(turn.rest);
         }
-        return new Promise<string>((resolve, reject) => setDrawn({ root: built.root, wires: [], boxes: built.boxes, title: null, done: resolve, failed: reject }));
+        return new Promise<string>((resolve, reject) => setDrawn({ root: built.root, wires: [], boxes: built.boxes, width: CARD.width, title: null, done: resolve, failed: reject }));
       },
 
       /** Runs Block `id` until `atMs` of simulated time, or rejects once `limitMs` of wall time
        * passed first, or the Block did not open, or its session faulted or stopped. */
-      drawBlock(id: string, atMs: number, press: Ref | null, limitMs: number, title: string | null): Promise<BlockPicture> {
+      drawBlock(id: string, atMs: number, press: Ref | null, limitMs: number, width: number, title: string | null): Promise<BlockPicture> {
         const source = workerSource(
           () => new Worker(new URL(`${at.wasm}worker.js`, document.baseURI), { type: "module" }),
           () => loadBlock(new URL(at.index, document.baseURI), id),
@@ -325,6 +327,7 @@ function App() {
                     root: built.root,
                     wires: built.wires,
                     boxes: built.boxes,
+                    width,
                     title,
                     failed: reject,
                     done: (picture) => {

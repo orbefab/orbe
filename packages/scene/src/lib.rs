@@ -87,8 +87,8 @@ pub use project_file::{
 pub use published::is_published;
 pub use shape::NEWER_MAY_READ;
 pub use sheet::{
-    BenchNote, BenchPart, Feed, Keeps, Kept, Place, Placed, Sheet, SheetFile, SheetPart, SheetWire,
-    Supply, sheet,
+    BenchNote, BenchPart, Feed, Jumpers, Keeps, Kept, Place, Placed, Sheet, SheetFile, SheetPart,
+    SheetWire, Supply, sheet,
 };
 pub use syntax::read_value;
 pub use wiring::{WIRE_ALLOWANCES, WireAllowance, wire_allowance};

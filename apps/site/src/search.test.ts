@@ -59,26 +59,15 @@ describe("search", () => {
 
 describe("answer", () => {
   const parts = PARTS.map((part) => ({ ...part, section: part.name.startsWith("display") ? "Screens" : "Boards" }));
-  const blocks: readonly Searchable[] = [
-    { name: "devkitc-wifi-ntp-clock", title: "Wi-Fi clock", categories: ["ntp", "Wi-Fi"] },
-    { name: "nano-oled", title: "Hello on a 0.96 inch OLED", categories: ["Screens"] },
-  ];
-  const names = (query: string) => {
-    const found = answer(parts, blocks, query);
-    return { parts: found.parts.map((part) => part.name), blocks: found.blocks.map((block) => block.name) };
-  };
+  const names = (query: string) => answer(parts, query).map((part) => part.name);
 
-  it("finds what orbe search finds, and then no Blocks", () => {
-    expect(names("joystick")).toEqual({ parts: ["joystick-ky023"], blocks: [] });
+  it("finds what orbe search finds", () => {
+    expect(names("joystick")).toEqual(["joystick-ky023"]);
+    expect(names("stepper")).toEqual([]);
   });
 
   it("finds a group by its name, and a word in the plural", () => {
-    expect(names("screens").parts).toEqual(["display-7seg-ca"]);
-    expect(names("joysticks").parts).toEqual(["joystick-ky023"]);
-  });
-
-  it("finds the Blocks when orbe has no such part", () => {
-    expect(names("wifi")).toEqual({ parts: [], blocks: ["devkitc-wifi-ntp-clock"] });
-    expect(names("stepper")).toEqual({ parts: [], blocks: [] });
+    expect(names("screens")).toEqual(["display-7seg-ca"]);
+    expect(names("joysticks")).toEqual(["joystick-ky023"]);
   });
 });

@@ -6,13 +6,14 @@ import { blockGroupName, type BlockGroupId, shortTitle, wiresText } from "../blo
 import type { BlockCircuit } from "../circuit";
 import { CircuitStage } from "../components/circuit-stage";
 import { LiveCircuit } from "../components/live-circuit";
+import { type ShownNeed, WhatYouNeed } from "../components/what-you-need";
 import type { Linked } from "../data";
 import { blockLicenseSummary, realTimeText } from "../format";
 import { at } from "../paths";
 import type { ReadmeRun } from "../readme";
 import type { BlockRecord, FileEntry, Item } from "../records";
 import { Files, LicenseBox } from "./files";
-import { CliComing, Crumb, Fold, Install, LINK, PageTitle, ROWS, Section } from "./layout";
+import { CliComing, Crumb, Fold, Install, LINK, PageTitle, ROWS, Section, SWITCH, SWITCH_CHOICE } from "./layout";
 
 export interface BlockView {
   readonly item: Item<BlockRecord>;
@@ -22,6 +23,12 @@ export interface BlockView {
   /** The board's name, such as "Arduino Nano". */
   readonly board: string;
   readonly wires: number;
+  /** The page of the same Block on each of its boards, this one included. */
+  readonly boards: readonly { readonly name: string; readonly board: string; readonly href: string }[];
+  /** What to get for it, what else it takes, and when its shop links were last looked at. */
+  readonly needs: readonly ShownNeed[];
+  readonly also: string | null;
+  readonly checked: string | null;
   /** The Block's picture, or null when it has none. */
   readonly picture: string | null;
   /** The project that starts from it, then the Block as it is. */
@@ -85,7 +92,7 @@ function Readme({ paragraphs, files }: { paragraphs: BlockView["readme"]; files:
 function SceneParts({ circuit, links }: { circuit: BlockCircuit; links: BlockView["links"] }) {
   const { placed } = circuit;
   return (
-    <ul className={ROWS} data-scene-parts={placed.length} data-testid="scene-parts">
+    <ul className="[&>*+*]:border-t" data-scene-parts={placed.length} data-testid="scene-parts">
       {placed.map((part) => (
         <li
           className="grid gap-x-5 px-5 py-[11px] max-[359px]:px-3.5 sm:grid-cols-[90px_minmax(0,1fr)_minmax(0,auto)]"
@@ -133,13 +140,25 @@ export function BlockPage({ block }: { block: BlockView }) {
   const { item, links, circuit, group } = block;
   const { record } = item;
   const add = `orbe add ${record.name}`;
+  const onBoards = block.boards.length > 1;
   return (
     <article className="min-w-0">
       <Crumb group={{ href: `${at.blocks}#${group}`, label: blockGroupName(group) }} list={{ href: at.blocks, label: "Blocks" }} />
       <PageTitle>{shortTitle(record.title)}</PageTitle>
-      <p className="mt-2 text-muted-foreground" data-testid="about">
-        {[block.board, wiresText(block.wires), ...(circuit.tests > 0 ? ["tested in orbe"] : [])].join(" · ")}
-      </p>
+      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2.5 text-muted-foreground">
+        {onBoards ? (
+          <nav aria-label="Board" className={cn(SWITCH, "text-[15px]")}>
+            {block.boards.map(({ name, board, href }) => (
+              <a aria-current={name === record.name ? "page" : undefined} className={cn(SWITCH_CHOICE, "px-3.5 pt-[5px] pb-1.5")} href={href} key={name}>
+                {board}
+              </a>
+            ))}
+          </nav>
+        ) : null}
+        <p data-testid="about">
+          {[...(onBoards ? [] : [block.board]), wiresText(block.wires), ...(circuit.tests > 0 ? ["tested in orbe"] : [])].join(" · ")}
+        </p>
+      </div>
 
       <div className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-4 lg:mt-6 lg:grid-cols-[minmax(0,1fr)_464px] lg:gap-5">
         <CircuitStage sources={circuit.sources}>
@@ -155,8 +174,8 @@ export function BlockPage({ block }: { block: BlockView }) {
         <MakeItYours ideas={block.ideas} name={record.name} />
       </div>
 
-      <Section title="Parts in this circuit">
-        <SceneParts circuit={circuit} links={links} />
+      <Section id="needs" title="What you need">
+        <WhatYouNeed also={block.also} checked={block.checked} needs={block.needs} />
       </Section>
 
       <div className={cn(ROWS, "mt-11 lg:mt-[60px]")}>
@@ -181,6 +200,9 @@ export function BlockPage({ block }: { block: BlockView }) {
             </p>
           </Fold>
         ) : null}
+        <Fold flush side="The name of each part in scene.jsonc" title="Names in the code">
+          <SceneParts circuit={circuit} links={links} />
+        </Fold>
         <LicenseBox expression={record.license} summary={blockLicenseSummary(record.license)}>
           <Files expression={record.license} files={record.files} />
         </LicenseBox>

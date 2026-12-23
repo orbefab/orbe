@@ -100,7 +100,7 @@ export const SIDE_ROW = cn(
   "max-sm:-outline-offset-4 max-sm:rounded-[20px]",
 );
 
-/** An item's picture in a list. Its box keeps its place when the build has no picture. */
+/** An item's picture in a list, three quarters as high as it is wide. Its box keeps its place when the build has no picture. */
 export function ItemPicture({ src, className, lazy = false }: { src: string | null; className: string; lazy?: boolean }) {
   if (src === null) return <span className={cn("block", className)} />;
   return (
@@ -118,7 +118,7 @@ export function ItemPicture({ src, className, lazy = false }: { src: string | nu
 }
 
 /** An item's name, with a line of facts under it. */
-export function ItemWords({ name, facts, className }: { name: string; facts: string; className?: string }) {
+export function ItemWords({ name, facts, className }: { name: string; facts: ReactNode; className?: string }) {
   return (
     <span className={cn("block min-w-0", className)}>
       <span className="wrap-anywhere block font-semibold text-base leading-[1.3] tracking-[-0.01em] lg:text-[17px]">{name}</span>
@@ -126,6 +126,51 @@ export function ItemWords({ name, facts, className }: { name: string; facts: str
     </span>
   );
 }
+
+const PILL = cn("cursor-pointer rounded-full px-5 pt-[9px] pb-2.5 font-semibold text-base max-sm:px-[15px] max-sm:text-[15px]", FOCUS);
+
+export const PILL_LINE = cn(PILL, "shadow-[inset_0_0_0_1.5px_currentColor] hover:bg-foreground/6");
+
+/** The text with each "Wi-Fi" kept on one line, which a browser would break at its hyphen. */
+function unbroken(text: string): ReactNode[] {
+  return text.split(/(Wi-Fi)/).map((piece, at) =>
+    piece === "Wi-Fi" ? (
+      <span className="whitespace-nowrap" key={at}>
+        {piece}
+      </span>
+    ) : (
+      piece
+    ),
+  );
+}
+
+/** What a search says when the list has nothing for it, and where to go on. */
+export function Answer({ title, text, action, children }: { title: string; text: string; action: ReactNode; children?: ReactNode }) {
+  return (
+    <div className={cn(CARD, "max-w-[760px] px-[22px] pt-[26px] pb-6 lg:rounded-[24px] lg:px-9 lg:pt-[34px] lg:pb-8")}>
+      <h2 className="wrap-anywhere font-semibold text-[23px] leading-[1.2] tracking-[-0.02em] lg:text-[26px]">{unbroken(title)}</h2>
+      <p className="wrap-anywhere mt-2 text-muted-foreground">{unbroken(text)}</p>
+      {children}
+      <div className="mt-5 flex flex-wrap gap-2.5">
+        <a className={cn(PILL, "bg-foreground text-background hover:opacity-85")} href="/#start">
+          Start a project
+        </a>
+        {action}
+      </div>
+    </div>
+  );
+}
+
+/** A row of choices in a round frame. Each is a button with `aria-pressed`, or a link, where the page
+ * that is open has `aria-current`. */
+export const SWITCH = "inline-flex rounded-full bg-secondary p-1 font-semibold";
+
+export const SWITCH_CHOICE = cn(
+  "cursor-pointer whitespace-nowrap rounded-full text-muted-foreground hover:text-foreground",
+  "aria-pressed:bg-[light-dark(#ffffff,#454a57)] aria-pressed:text-foreground aria-pressed:shadow-[0_1px_4px_rgba(20,22,30,0.14)]",
+  "aria-[current=page]:bg-[light-dark(#ffffff,#454a57)] aria-[current=page]:text-foreground aria-[current=page]:shadow-[0_1px_4px_rgba(20,22,30,0.14)]",
+  FOCUS,
+);
 
 export function Section({ title, id, children }: { title: string; id?: string; children: ReactNode }) {
   return (

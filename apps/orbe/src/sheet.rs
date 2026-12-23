@@ -113,6 +113,9 @@ pub(crate) fn sheet(
         }
         for section in &sections {
             data[section.key()] = section_json(*section, &sheet, &warnings, &record, &simplified);
+            if *section == Section::Parts {
+                data["jumpers"] = json!(sheet.jumpers);
+            }
         }
         if !unbuilt.is_empty() {
             data["unbuilt"] = unbuilt.iter().map(crate::diagnostic_json).collect();
@@ -344,22 +347,25 @@ fn parts_text(text: &mut String, sheet: &Sheet) {
             Some(title) => format!("{} (`{}`)", cell(title), part.part),
             None => format!("`{}`", part.part),
         };
-        let example = if part.buy_example {
-            ", an example value"
-        } else {
-            ""
-        };
         let buy = if part.buy.is_empty() {
             // A part at several values takes several rows and counts once.
             if !unlinked_ids.contains(&part.part.as_str()) {
                 unlinked_ids.push(&part.part);
                 unlinked += 1;
             }
-            "no link yet".to_string()
+            match &part.search {
+                Some(words) => format!("no link yet, search for {}", cell(words)),
+                None => "no link yet".to_string(),
+            }
         } else {
             part.buy
                 .iter()
                 .map(|b| {
+                    let example = match &b.shows {
+                        Some(shows) => format!(", shows {}", cell(shows)),
+                        None if part.buy_example => ", an example value".to_string(),
+                        None => String::new(),
+                    };
                     format!(
                         "[{}]({}){example}, checked {}",
                         cell(&b.seller),
@@ -378,7 +384,33 @@ fn parts_text(text: &mut String, sheet: &Sheet) {
             refs(&part.refs)
         );
     }
+    let mut own = 0;
+    let mut more = "";
+    for jumpers in &sheet.jumpers {
+        match jumpers.ends {
+            Some([from, to]) => {
+                more = "more ";
+                let _ = writeln!(
+                    text,
+                    "| {} | Jumper wire, {from} to {to} |  | the scene's wires | any colour |",
+                    jumpers.qty
+                );
+            }
+            None => own += jumpers.qty,
+        }
+    }
     text.push('\n');
+    if own > 0 {
+        let run = if own == 1 {
+            format!("1 {more}wire runs")
+        } else {
+            format!("{own} {more}wires run")
+        };
+        let _ = writeln!(
+            text,
+            "{run} from a part's own lead or terminal, which may need no jumper."
+        );
+    }
     let _ = writeln!(
         text,
         "Each part inside a board or a module comes with it. A link was a seller's page on the day it was checked; check the stock and the part number before you order."
@@ -397,7 +429,7 @@ fn parts_text(text: &mut String, sheet: &Sheet) {
         };
         let _ = writeln!(
             text,
-            "{unlinked} {has} no link yet. `orbe part <id>` names the maker and the part number to search for."
+            "{unlinked} {has} no link yet. Search a shop for the words in the row."
         );
     }
 }

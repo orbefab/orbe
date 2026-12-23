@@ -1,28 +1,19 @@
 // What each page renders, read from the catalog the build gave the server side. Only the server
 // functions in data.ts call these, so none of it reaches the browser.
 import data from "virtual:orbe-site";
-import { blockGroupName, blockNote, boardName, shortTitle, wiresText } from "./blocks";
+import { alsoCalled, alsoNeeds, type BlockCard, type BlockOn, blockNote, BLOCK_NOTES, boardName, partWords, sameBlock, shortTitle } from "./blocks";
 import { type BlockCircuit, type PartUse, readCatalogUse, whereLine } from "./circuit";
 import { at } from "./paths";
+import { checkedLine, needs } from "./needs";
 import { readmeParagraphs } from "./readme";
 import { type BlockRecord, dependencyId, type Item, type PartRecord } from "./records";
 import type { Searchable } from "./search";
-import { type PartSection, sectionOfPart } from "./sections";
+import { isPlumbing, type PartSection, sectionOfPart } from "./sections";
 
 /** A link to an item's page, with its title. */
 export interface Linked {
   readonly title: string;
   readonly href: string;
-}
-
-export interface BlockCard extends Searchable {
-  readonly href: string;
-  /** The board as its card says it, such as "Nano". */
-  readonly board: string;
-  /** Its wires, in words. */
-  readonly wires: string;
-  /** The Block's picture, drawn ahead of time from its scene as it runs, or null when it has none. */
-  readonly picture: string | null;
 }
 
 /** A part as the parts list shows it and the search reads it. */
@@ -34,6 +25,10 @@ export interface Listed extends Searchable {
   /** The part's picture, drawn ahead of time from its 3D model, or null when it has none. */
   readonly picture: string | null;
 }
+
+/** A part as the Blocks page offers it to a search no Block answers. Its summary is left out, since a word
+ * there, such as "water-clear", does not make it a part for water. */
+export type NamedPart = Omit<Listed, "description" | "use">;
 
 let catalogUse: ReturnType<typeof readCatalogUse> | undefined;
 
@@ -63,24 +58,44 @@ function linked(names: readonly string[]): Record<string, Linked> {
 }
 
 const blockPictures = new Set(data.pictures.blocks);
+const rowPictures = new Set(data.pictures.rows);
 
-const card = ({ record }: Item<BlockRecord>): BlockCard => {
-  const { board } = circuitOf(record.name);
+/** A Block on its board, with the words a search reads: its own, then its board's and its parts'. */
+const blockOn = ({ record }: Item<BlockRecord>): BlockOn => {
+  const { board, placed } = circuitOf(record.name);
+  const its = data.parts.flatMap(({ record: part }) =>
+    placed.some(({ id }) => id === part.name)
+      ? [{ name: part.name, title: part.title, maker: part.real.maker, number: part.real.number, categories: part.categories, plumbing: isPlumbing(part.name) }]
+      : [],
+  );
+  const name = boardName(board.id, board.title);
   return {
     name: record.name,
     title: shortTitle(record.title),
-    // The parts search reads these, so a kind such as Wi-Fi finds its Blocks.
-    categories: [...(record.categories ?? []), blockGroupName(blockNote(record.name).group)],
+    categories: [...(record.categories ?? []), ...alsoCalled(record.name)],
+    description: partWords(name, its),
     href: at.block(record.name),
-    board: boardName(board.id, board.title).short,
-    wires: wiresText(data.wireCounts[record.name] ?? 0),
+    board: name.short,
+    kind: name.kind,
+    device: name.device,
+    wires: data.wireCounts[record.name] ?? 0,
     picture: blockPictures.has(record.name) ? at.blockPicture(record.name) : null,
+    small: rowPictures.has(record.name) ? at.blockSmallPicture(record.name) : null,
   };
 };
 
+/** The same Block on each board the catalog has it on, in the list's order. */
+const onEachBoard = (id: string): BlockOn[] =>
+  sameBlock(id).flatMap((name) => data.blocks.filter((item) => item.record.name === name).map(blockOn));
+
 const dependencyIds = (record: PartRecord | BlockRecord) => record.registryDependencies.map(dependencyId);
 
-export const blockCards = () => data.blocks.map(card);
+/** One card for each Block, whatever number of boards it runs on, in the list's order. */
+export const blockCards = (): BlockCard[] =>
+  Object.keys(BLOCK_NOTES).flatMap((id) => {
+    const [first, ...rest] = onEachBoard(id);
+    return first?.name === id ? [{ group: blockNote(id).group, on: [first, ...rest] }] : [];
+  });
 
 const pictures = new Set(data.pictures.parts);
 
@@ -103,6 +118,8 @@ export const parts = (): Listed[] =>
         picture: pictures.has(record.name) ? at.partPicture(record.name) : null,
       };
     });
+
+export const namedParts = (): NamedPart[] => parts().map(({ description: _, use: __, ...named }) => named);
 
 export function part(id: string) {
   const item = data.parts.find((entry) => entry.record.name === id);
@@ -144,6 +161,8 @@ export function block(id: string) {
   if (readmeText === undefined) throw new Error(`${id} has no README.md`);
   const names = circuit.placed.map((placed) => placed.id);
   const { group, project } = blockNote(id);
+  const sheet = data.sheets[id];
+  if (sheet === undefined) throw new Error(`${id} has no parts list`);
   const picture = blockPictures.has(id) ? at.blockPicture(id) : null;
   return {
     item,
@@ -152,6 +171,12 @@ export function block(id: string) {
     group,
     board: boardName(circuit.board.id, circuit.board.title).long,
     wires: data.wireCounts[id] ?? 0,
+    /** The page of the same Block on each of its boards, this one included. */
+    boards: onEachBoard(id).map(({ name, board, href }) => ({ name, board, href })),
+    needs: needs(sheet, circuit.board.id).map((need) => ({ ...need, picture: need.part !== null && pictures.has(need.part) ? at.partPicture(need.part) : null })),
+    also: alsoNeeds(id),
+    /** When its shop links were last looked at. */
+    checked: checkedLine(sheet),
     picture,
     /** The picture an app shows for a link to the page, or null when it has none. */
     link: data.pictures.links.includes(id) ? at.blockLink(id) : null,

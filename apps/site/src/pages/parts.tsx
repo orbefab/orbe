@@ -1,5 +1,6 @@
+import type { BlockCard } from "../blocks";
 import { PartSearch } from "../components/part-search";
-import type { BlockCard, Listed } from "../data";
+import type { Listed } from "../data";
 import { Lead, PageTitle } from "./layout";
 
 export function PartsPage({ parts, blocks }: { parts: readonly Listed[]; blocks: readonly BlockCard[] }) {

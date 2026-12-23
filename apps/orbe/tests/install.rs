@@ -119,6 +119,38 @@ fn the_next_command_names_the_binary_when_its_folder_is_not_on_path() {
     assert!(!stdout.contains("is not on PATH"), "{stdout}");
 }
 
+/// A relative `--dir` is the folder it installs into, whatever CDPATH holds.
+#[cfg(unix)]
+#[test]
+fn the_next_command_names_a_relative_folder_with_cdpath_set() {
+    let root = tempfile::tempdir().unwrap();
+    let release = Release {
+        dest: PathBuf::from("bin"),
+        ..Release::new(root.path())
+    };
+    let elsewhere = root.path().join("elsewhere");
+    fs::create_dir_all(elsewhere.join("bin")).unwrap();
+    for shell in ["sh", "bash"] {
+        let output = release
+            .command(shell, "/usr/bin:/bin")
+            .arg("--tarball")
+            .arg(&release.archive)
+            .env("CDPATH", &elsewhere)
+            .current_dir(root.path())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(output.status.success(), "{shell}: {stdout}");
+        let abs = root.path().join("bin").canonicalize().unwrap();
+        let next = format!("\"{}/orbe\" skills get core", abs.display());
+        assert_eq!(
+            stdout.lines().last(),
+            Some(next.as_str()),
+            "{shell}: {stdout}"
+        );
+    }
+}
+
 /// An open circuit keeps the old orbe running. Installing over it puts the new one in its place,
 /// leaves the running one alone, and leaves no copy behind.
 #[cfg(unix)]
@@ -200,6 +232,7 @@ impl Old {
 /// Stopped while it downloads, while it copies orbe and while the new orbe says its version, the
 /// script leaves nothing behind and ends with the status of the signal. The signal goes to the
 /// whole group, as Ctrl+C does, or to the shell alone, which then does not wait for the download.
+/// A shell cannot catch a signal its caller ignores, as `nohup` ignores HUP, so HUP is left out then.
 #[cfg(unix)]
 #[test]
 fn a_stopped_install_leaves_the_old_orbe_and_nothing_else() {
@@ -266,13 +299,17 @@ fn a_stopped_install_leaves_the_old_orbe_and_nothing_else() {
         );
         old.is_as_it_was(&name);
     };
+    let ended = Command::new("sh").args(["-c", "kill -s HUP $$"]).status();
+    let hup = !ended.unwrap().success();
     std::thread::scope(|scope| {
         for shell in ["sh", "bash"] {
             scope.spawn(move || {
                 for step in ["curl", "cp", "orbe"] {
                     case(shell, step, "INT", 130);
                     case(shell, step, "TERM", 143);
-                    case(shell, step, "HUP", 129);
+                    if hup {
+                        case(shell, step, "HUP", 129);
+                    }
                 }
                 case(shell, "curl", "TERM to the shell", 143);
             });

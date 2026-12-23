@@ -1,6 +1,6 @@
 // The pictures on the parts list's and the Blocks list's cards, and the one a link to a Block
 // shows. apps/site/scripts/pictures.ts draws them into apps/site/pictures: one per listed part from
-// its 3D model, and a card's and a link's per Block from its scene as the Block runs. manifest.json
+// its 3D model, and a card's, a list row's and a link's per Block from its scene as the Block runs. manifest.json
 // there keys each picture to what it was drawn from. The build copies the pictures it finds, and the
 // check fails while a listed part or a Block has no picture or its key differs from the registry the
 // site is built from. A release draws them on main before its tag, so between releases a card may
@@ -17,9 +17,16 @@ export const MANIFEST = join(PICTURES, "manifest.json");
 /** What a person runs to draw missing or stale pictures, after scripts/site.sh. */
 export const RENDER_COMMAND = "pnpm --filter @orbe/site pictures";
 
-/** A picture's name in the manifest: a part's id, or `blocks/` and a Block's id, or `links/` and a
- * Block's id for the one a link to its page shows. */
+/** The width of a card's picture, and of a row's, which the list shows 124 wide on a screen of up to two
+ * pixels to one. Each is three quarters as high. */
+export const CARD_WIDTH = 480;
+export const ROW_WIDTH = 248;
+
+/** A picture's name in the manifest: a part's id, or `blocks/` and a Block's id, or `rows/` and a
+ * Block's id for the small one in a row, or `links/` and a Block's id for the one a link to its page
+ * shows. */
 export const blockPicture = (id: string) => `blocks/${id}`;
+export const rowPicture = (id: string) => `rows/${id}`;
 export const linkPicture = (id: string) => `links/${id}`;
 /** A link's picture is a JPEG, which every app that shows links reads. */
 export const pictureFile = (name: string) => join(PICTURES, `${name}.${name.startsWith("links/") ? "jpg" : "webp"}`);
@@ -53,7 +60,7 @@ export const momentOf = (id: string): Moment => ({ ...MOMENT, ...MOMENT_OF[id] }
 /** One picture the site wants: its manifest name, the key it is drawn from, and what to draw. */
 export type Wanted =
   | { readonly kind: "part"; readonly name: string; readonly id: string; readonly key: string }
-  | { readonly kind: "block"; readonly name: string; readonly id: string; readonly key: string; readonly moment: Moment }
+  | { readonly kind: "block" | "row"; readonly name: string; readonly id: string; readonly key: string; readonly moment: Moment }
   | { readonly kind: "link"; readonly name: string; readonly id: string; readonly key: string; readonly moment: Moment; readonly title: string };
 
 /** Each listed part id, in id order. */
@@ -181,7 +188,7 @@ export function blockPictureKey(catalog: Catalog, id: string): string {
   return `sha256:${sha256(lines.sort().join("\n"))} at ${atMs} ms${press === null ? "" : ` holding ${press}`}`;
 }
 
-/** Every picture the site wants: the parts', the Blocks' and their links', each in id order. A part with no model has none. */
+/** Every picture the site wants: the parts', the Blocks', their rows' and their links', each in id order. A part with no model has none. */
 export function wantedPictures(catalog: Catalog): Wanted[] {
   const parts = listedParts(catalog).flatMap((id): Wanted[] => {
     const key = pictureKey(catalog, id);
@@ -193,6 +200,7 @@ export function wantedPictures(catalog: Catalog): Wanted[] {
   return [
     ...parts,
     ...blocks.map(({ id, key, moment }): Wanted => ({ kind: "block", name: blockPicture(id), id, key, moment })),
+    ...blocks.map(({ id, key, moment }): Wanted => ({ kind: "row", name: rowPicture(id), id, key, moment })),
     ...blocks.map(({ id, key, moment, title }): Wanted => ({ kind: "link", name: linkPicture(id), id, key: `${key} named ${title}`, moment, title })),
   ];
 }
@@ -217,7 +225,7 @@ export function pictureProblems(catalog: Catalog): string[] {
   for (const { kind, name, id, key } of wanted) {
     const had = manifest[name];
     const what = kind === "part" ? id : `Block ${id}`;
-    const picture = kind === "link" ? "link picture" : "picture";
+    const picture = kind === "link" ? "link picture" : kind === "row" ? "small picture" : "picture";
     if (had === undefined || !existsSync(pictureFile(name))) problems.push(`${what} has no ${picture}`);
     else if (had !== key)
       problems.push(
@@ -229,4 +237,22 @@ export function pictureProblems(catalog: Catalog): string[] {
   const names = new Set(wanted.map((each) => each.name));
   for (const name of Object.keys(manifest)) if (!names.has(name)) problems.push(`${name} has a picture, and the site does not list it`);
   return problems;
+}
+
+/** A WebP without the sRGB profile Chromium writes in it. A browser reads a picture with none as sRGB,
+ * so it looks the same, 464 bytes smaller. */
+export function withoutProfile(webp: Buffer): Buffer {
+  const chunks = [webp.subarray(0, 12)];
+  for (let at = 12; at < webp.length; ) {
+    const size = webp.readUInt32LE(at + 4);
+    const chunk = Buffer.from(webp.subarray(at, at + 8 + size + (size % 2)));
+    const name = chunk.toString("latin1", 0, 4);
+    // The first byte of VP8X says which chunks follow, and 0x20 is the profile.
+    if (name === "VP8X") chunk.writeUInt8(chunk.readUInt8(8) & ~0x20, 8);
+    if (name !== "ICCP") chunks.push(chunk);
+    at += chunk.length;
+  }
+  const out = Buffer.concat(chunks);
+  out.writeUInt32LE(out.length - 8, 4);
+  return out;
 }

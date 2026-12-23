@@ -170,3 +170,6 @@ export function validatePartSections(
     throw new Error(`PART_SECTION_BY_ID names part(s) that do not exist: ${unknown.join(", ")}`);
   }
 }
+
+/** What nearly every circuit uses whatever it does, so it says nothing about one. */
+export const isPlumbing = (id: string): boolean => /^(breadboard|usb-cable|pin-header|resistor-axial)/.test(id);

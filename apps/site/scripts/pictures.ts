@@ -1,7 +1,7 @@
 // The pictures on the parts list's and the Blocks list's cards: one WebP per listed part, drawn
-// ahead of time from the part's own 3D model, and one per Block, drawn from its scene as it runs
-// about a second in. Each Block has a second one, a 1200 x 630 JPEG with its name, which an app
-// shows for a link to its page. They are kept in apps/site/pictures with manifest.json, which keys each
+// ahead of time from the part's own 3D model, and two per Block, drawn from its scene as it runs
+// about a second in: one for its page and a large card, and a smaller one for a row of the list. Each
+// Block has a third one, a 1200 x 630 JPEG with its name, which an app shows for a link to its page. They are kept in apps/site/pictures with manifest.json, which keys each
 // picture to what it was drawn from (build/pictures.ts says how).
 //
 // The release runs it on main before the tag, after scripts/site.sh, so the pictures match the
@@ -23,7 +23,20 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readCatalog } from "../build/catalog.ts";
 import { PUBLIC } from "../build/inputs.ts";
-import { MANIFEST, manifestText, PICTURES, pictureFile, pictureProblems, readManifest, RENDER_COMMAND, type Wanted, wantedPictures } from "../build/pictures.ts";
+import {
+  CARD_WIDTH,
+  MANIFEST,
+  manifestText,
+  PICTURES,
+  pictureFile,
+  pictureProblems,
+  readManifest,
+  RENDER_COMMAND,
+  ROW_WIDTH,
+  type Wanted,
+  wantedPictures,
+  withoutProfile,
+} from "../build/pictures.ts";
 import { at } from "../src/paths.ts";
 
 const REPO = resolve(import.meta.dirname, "../../..");
@@ -38,7 +51,7 @@ const BATCH = 6;
 /** What picture-page.tsx puts on `window`. */
 interface PicturePage {
   drawPart(viewUrl: string): Promise<string>;
-  drawBlock(id: string, atMs: number, press: string | null, limitMs: number, title: string | null): Promise<{ picture: string; t_ps: number }>;
+  drawBlock(id: string, atMs: number, press: string | null, limitMs: number, width: number, title: string | null): Promise<{ picture: string; t_ps: number }>;
 }
 
 function fail(message: string): never {
@@ -76,7 +89,7 @@ async function render(all: boolean): Promise<void> {
     if (each.kind === "part" && !existsSync(join(PUBLIC, "parts", each.id, "view.json"))) fail(`no view of ${each.id} in ${PUBLIC}. Run scripts/site.sh first.`);
     if (each.kind !== "part" && !existsSync(join(PUBLIC, "orbe-wasm", "worker.js"))) fail(`no orbe-wasm in ${PUBLIC}. Run scripts/site.sh first.`);
   }
-  for (const folder of ["blocks", "links"]) mkdirSync(join(PICTURES, folder), { recursive: true });
+  for (const folder of ["blocks", "rows", "links"]) mkdirSync(join(PICTURES, folder), { recursive: true });
   if (todo.length > 0) {
     const { createServer } = await import("vite");
     const { default: react } = await import("@vitejs/plugin-react");
@@ -128,8 +141,8 @@ async function render(all: boolean): Promise<void> {
             const { atMs, press } = each.moment;
             const drawn = await tab
               .evaluate(
-                ([id, at, held, limit, title]) => (window as unknown as PicturePage).drawBlock(id, at, held, limit, title),
-                [each.id, atMs, press, BLOCK_LIMIT_MS, each.kind === "link" ? each.title : null] as const,
+                ([id, at, held, limit, width, title]) => (window as unknown as PicturePage).drawBlock(id, at, held, limit, width, title),
+                [each.id, atMs, press, BLOCK_LIMIT_MS, each.kind === "row" ? ROW_WIDTH : CARD_WIDTH, each.kind === "link" ? each.title : null] as const,
               )
               .catch((error: unknown) => fail(`Block ${each.id}: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`));
             data = drawn.picture;
@@ -140,7 +153,8 @@ async function render(all: boolean): Promise<void> {
           const type = each.kind === "link" ? "jpeg" : "webp";
           const prefix = `data:image/${type};base64,`;
           if (!data.startsWith(prefix)) fail(`${each.name}: the page returned no ${type}`);
-          writeFileSync(pictureFile(each.name), Buffer.from(data.slice(prefix.length), "base64"));
+          const drawn = Buffer.from(data.slice(prefix.length), "base64");
+          writeFileSync(pictureFile(each.name), type === "webp" ? withoutProfile(drawn) : drawn);
           manifest[each.name] = each.key;
           console.log(`pictures: drew ${each.name}${shown}`);
         }

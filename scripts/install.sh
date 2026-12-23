@@ -282,7 +282,8 @@ mkdir -p "$dir" || die "could not create $dir"
 [ -d "$dir" ] || die "$dir is not a directory"
 [ ! -d "$dir/orbe" ] || die "$dir/orbe is a folder"
 here=$PWD
-cd "$dir" || die "could not open $dir"
+# With CDPATH set, cd looks for a relative folder in its places first.
+CDPATH='' cd "$dir" || die "could not open $dir"
 abs=$(pwd -P)
 cd "$here" || die "could not return to $here"
 

@@ -11,9 +11,15 @@ export interface Searchable {
   readonly categories?: readonly string[];
 }
 
-const wordsOf = (text: string) =>
+export const wordsOf = (text: string) =>
   text
     .split(/[^A-Za-z0-9]/)
+    .filter((word) => word !== "")
+    .map((word) => word.toLowerCase());
+
+const wordsIn = (query: string) =>
+  query
+    .split(/\s+/)
     .filter((word) => word !== "")
     .map((word) => word.toLowerCase());
 
@@ -29,8 +35,11 @@ const hyphenTokens = (text: string) =>
 const pairsOf = (words: readonly string[]) => words.slice(0, -1).map((word, index) => `${word}${words[index + 1] ?? ""}`);
 
 /** 0 for an exact id, 1 when every word is a whole word of the id, the title or a tag, 2 for
- * the rest, or undefined when a word is in none of the fields. */
-function rank(part: Searchable, words: readonly string[], joined: string): number | undefined {
+ * the rest, or undefined when a word is in none of the fields, or there is no word. */
+export function rank(part: Searchable, query: string): number | undefined {
+  const words = wordsIn(query);
+  if (words.length === 0) return undefined;
+  const joined = words.join(" ");
   const categories = part.categories ?? [];
   const fields = [part.name, part.title, part.maker ?? "", part.number ?? "", part.description ?? "", ...categories];
   const haystack = fields.join("\n").toLowerCase();
@@ -80,34 +89,41 @@ function rank(part: Searchable, words: readonly string[], joined: string): numbe
 /** The parts whose id, title, maker, number, summary or tags hold every word of `query`, best
  * first, ids breaking ties. No words find nothing, as `orbe search` does. */
 export function search<P extends Searchable>(parts: readonly P[], query: string): P[] {
-  const words = query
-    .split(/\s+/)
-    .filter((word) => word !== "")
-    .map((word) => word.toLowerCase());
-  if (words.length === 0) return [];
-  const joined = words.join(" ");
   return parts
     .flatMap((part) => {
-      const at = rank(part, words, joined);
+      const at = rank(part, query);
       return at === undefined ? [] : [{ at, part }];
     })
     .sort((a, b) => a.at - b.at || (a.part.name < b.part.name ? -1 : a.part.name > b.part.name ? 1 : 0))
     .map(({ part }) => part);
 }
 
-/** What the parts page answers. The parts are those `orbe search` finds. When it finds none, they are
- * the parts of a group by that name, such as "screens", or of the same words without a plural "s". With
- * no part either way, the Blocks that match answer. */
-export function answer<P extends Searchable & { readonly section: string }, B extends Searchable>(
-  parts: readonly P[],
-  blocks: readonly B[],
-  query: string,
-): { readonly parts: readonly P[]; readonly blocks: readonly B[] } {
-  const queries = [query, query.replace(/(?<=\w{2})s\b/g, "")];
-  const first = <T extends Searchable>(items: readonly T[], tried: readonly string[]) => tried.map((text) => search(items, text)).find((found) => found.length > 0) ?? [];
+const singular = (word: string) => {
+  if (/[a-z]{2}ies$/.test(word)) return `${word.slice(0, -3)}y`;
+  if (/(?:ch|sh|ss|x)es$/.test(word)) return word.slice(0, -2);
+  return /[a-z0-9]{2}[a-rt-z0-9]s$/.test(word) ? word.slice(0, -1) : word;
+};
+const plural = (word: string) => {
+  if (/[a-z][^aeiou]y$/.test(word)) return `${word.slice(0, -1)}ies`;
+  return /(?:ch|sh|s|x|z)$/.test(word) ? `${word}es` : `${word}s`;
+};
+
+/** The words of a search as typed, then each for one thing, then each for several. */
+export const forms = (query: string): string[] => {
+  const words = wordsIn(query);
+  if (words.length === 0) return [];
+  return [...new Set([words, words.map(singular), words.map((word) => plural(singular(word)))].map((each) => each.join(" ")))];
+};
+
+/** The parts a search on a page answers with: those `orbe search` finds, or else the parts of a group
+ * by that name, such as "screens", or of the same words for one thing or for several. */
+export function answer<P extends Searchable & { readonly section: string }>(parts: readonly P[], query: string): readonly P[] {
   const exact = search(parts, query);
-  if (exact.length > 0) return { parts: exact, blocks: [] };
+  if (exact.length > 0) return exact;
   const grouped = parts.map((part) => ({ ...part, categories: [...(part.categories ?? []), part.section] }));
-  const found = first(grouped, queries);
-  return { parts: found.map(({ name }) => parts.find((part) => part.name === name) as P), blocks: found.length > 0 ? [] : first(blocks, queries) };
+  for (const text of forms(query)) {
+    const found = search(grouped, text);
+    if (found.length > 0) return found.map(({ name }) => parts.find((part) => part.name === name) as P);
+  }
+  return [];
 }

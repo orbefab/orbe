@@ -33,7 +33,10 @@ const part: PartRecord = {
 
 const facts = {
   record: block,
-  scene: [{ ref: "led1", part: "led-5mm", press: false, values: [] }],
+  sheet: {
+    parts: [{ part: "led-5mm", title: "5 mm LED, red", refs: ["led1", "led2"], buy: [{ seller: "DigiKey", url: "https://example.com/led", checked: "2026-12-17" }] }],
+    jumpers: [{ qty: 6, ends: ["pin", "pin"] }],
+  },
   wires: 6,
   title: () => "5 mm LED | red",
 };
@@ -44,9 +47,18 @@ describe("a page in Markdown", () => {
     expect(text).toContain("Start from the orbe Block nano-button-led.");
     expect(text).toContain(INSTALL);
     expect(text).toContain("Arduino Nano, 6 wires.");
-    expect(text).toContain("| `led1` | [5 mm LED \\| red](https://orbefab.com/orbe/parts/led-5mm/) |");
+    expect(text).toContain("| 2 | [5 mm LED \\| red](https://orbefab.com/orbe/parts/led-5mm/) | `led1`, `led2` | [DigiKey](https://example.com/led) |");
+    expect(text).toContain("| 6 | Jumper wires. Pin to pin (male to male), any color |  |  |");
+    expect(text).toContain("Shop links checked on 17 December 2026.");
     expect(text).toContain(`[scene.jsonc](https://orbefab.com/orbe/r/files/${"a".repeat(64)})`);
     expect(text).not.toContain("button.ino.hex");
+  });
+
+  it("says what else a Block takes, and no bands for a resistor that has none", () => {
+    const parts = [{ part: "resistor-axial", title: "Resistor", refs: ["r1"], values: [{ name: "resistance", amount: 12_345, unit: "ohm" }], bands: { four: null, five: null }, buy: [] }];
+    const text = blockMarkdown({ ...facts, record: { ...block, name: "nano-aa-pack" }, sheet: { parts, jumpers: [] }, title: () => "Resistor", install: false });
+    expect(text).toContain("| 1 | [Resistor](https://orbefab.com/orbe/parts/resistor-axial/), 12.345 kΩ | `r1` |  |\n\nYou also need four AA cells for the holder.\n");
+    expect(blockMarkdown({ ...facts, install: false })).not.toContain("You also need");
   });
 
   it("gives a part's pins, ratings and what it leaves out", () => {

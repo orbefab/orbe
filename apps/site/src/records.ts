@@ -171,6 +171,29 @@ export interface ScenePart {
   readonly values: readonly SceneValue[];
 }
 
+/** One row of a Block's parts list, as `orbe sheet --json` gives it. */
+export interface SheetPart {
+  readonly part: string;
+  /** Absent or null when the part file has none. */
+  readonly title?: string | null;
+  /** Its names in the scene, one for each to get. */
+  readonly refs: readonly string[];
+  readonly values?: readonly SceneValue[];
+  /** A resistor's color bands, in words. Null where that many bands cannot show its value. */
+  readonly bands?: { readonly four?: string | null; readonly five?: string | null };
+  /** `shows` is the value the link opens at, when the row needs another. */
+  readonly buy: readonly { readonly seller: string; readonly url: string; readonly checked: string; readonly shows?: string }[];
+  /** What to search a shop for, on a part with no link. */
+  readonly search?: string;
+}
+
+/** What a Block takes to build, from orbe-wasm's `sheetParts`: the parts, and the jumper wires by the
+ * ends each needs, or with none for the wires on a part's own lead or terminal. */
+export interface Sheet {
+  readonly parts: readonly SheetPart[];
+  readonly jumpers: readonly { readonly qty: number; readonly ends?: readonly string[] }[];
+}
+
 /** What `orbe part` prints for a part, from orbe-wasm's `partText`: each param's sentence, and
  * what follows each rating's value, such as ", peak", in the record's order. */
 export interface PartText {
@@ -187,6 +210,8 @@ export interface SiteData {
   readonly blocks: readonly Item<BlockRecord>[];
   readonly texts: Readonly<Record<string, string>>;
   readonly scenes: Readonly<Record<string, readonly ScenePart[]>>;
+  /** What each Block takes to build, by Block id. */
+  readonly sheets: Readonly<Record<string, Sheet>>;
   /** A sentence such as "Shown at 220 Ω." for a part page whose view draws a supplied value. */
   readonly shown: Readonly<Record<string, string>>;
   /** Each part's params and ratings in the words `orbe part` prints, by part id. */
@@ -194,9 +219,10 @@ export interface SiteData {
   /** Each part's model values and inner notes, by part id. */
   readonly cards: Readonly<Record<string, PartCard>>;
   /** Each listed part id that has a picture at /orbe/parts/<id>/picture.webp, and each Block id
-   * that has one at /orbe/blocks/<id>/picture.webp. `links` are the Blocks with one for a link to
-   * their page, at /orbe/blocks/<id>/link.jpg. */
-  readonly pictures: { readonly parts: readonly string[]; readonly blocks: readonly string[]; readonly links: readonly string[] };
+   * that has one at /orbe/blocks/<id>/picture.webp. `rows` are the Blocks with a small one for the
+   * list, at /orbe/blocks/<id>/small.webp, and `links` those with one for a link to their page, at
+   * /orbe/blocks/<id>/link.jpg. */
+  readonly pictures: Readonly<Record<"parts" | "blocks" | "rows" | "links", readonly string[]>>;
   /** Each Block that plays below real time on the slowest CI runner measured, with its card speed
    * from scripts/block-speed-floors, in simulated seconds per wall second. */
   readonly speeds: Readonly<Record<string, number>>;
