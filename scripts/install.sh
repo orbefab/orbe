@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs a prebuilt orbe, with the viewer built in, into a directory on this machine.
 # It picks the archive for this OS and arch, downloads it from a GitHub release, checks
-# the sha256, and copies the orbe binary. When the archive also holds
+# the sha256, and puts the orbe binary there, also while an older orbe runs. When the archive also holds
 # THIRD_PARTY_LICENSES, that file is copied beside the binary. It never edits
 # shell rc files.
 #
@@ -238,8 +238,14 @@ tar -xzf "$archive" -C "$work/root" || die "could not extract the archive"
 
 mkdir -p "$dir" || die "could not create $dir"
 [ -d "$dir" ] || die "$dir is not a directory"
-cp "$work/root/orbe" "$dir/orbe" || die "could not copy orbe into $dir"
-chmod 755 "$dir/orbe" || die "could not mark $dir/orbe executable"
+[ ! -d "$dir/orbe" ] || die "$dir/orbe is a folder"
+# An open circuit keeps the old orbe running, and Linux refuses to write into a running program.
+# So the new one is copied beside it and renamed over it, which leaves the running one as it is.
+new=$dir/.orbe.new.$$
+trap 'rm -rf "$work" "$new"' EXIT
+cp "$work/root/orbe" "$new" || die "could not copy orbe into $dir"
+chmod 755 "$new" || die "could not mark $new executable"
+mv -f "$new" "$dir/orbe" || die "could not put orbe into $dir"
 if [ -f "$work/root/THIRD_PARTY_LICENSES" ]; then
   cp "$work/root/THIRD_PARTY_LICENSES" "$dir/THIRD_PARTY_LICENSES" || die "could not copy the license notices into $dir"
 fi
