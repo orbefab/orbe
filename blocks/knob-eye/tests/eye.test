@@ -1,0 +1,44 @@
+# The eye opens and looks straight ahead: the pupil is dark in the middle of the glass, and the
+# white shows at the right.
+open
+step --until serial contains "eye awake" --timeout 3s
+step 500ms
+expect @eye.lcd.screen pixel 180 180 rgb(0,4,8)
+expect @eye.lcd.screen pixel 300 180 rgb(222,215,214)
+expect @eye.px1 rgb(107,35,0)
+# A finger at the right of the glass. The eye turns right to look at it: the pupil is there now,
+# and the lights glow the most on that side and the least on the other.
+press @eye.tp 300 180
+step 500ms
+expect @eye.lcd.screen pixel 238 180 rgb(0,4,8)
+expect @eye.px1 rgb(107,35,0)
+expect @eye.px2 rgb(181,59,0)
+expect @eye.px3 rgb(235,77,0)
+expect @eye.px4 rgb(255,84,0)
+expect @eye.px5 rgb(235,77,0)
+expect @eye.px6 rgb(181,59,0)
+expect @eye.px7 rgb(107,35,0)
+expect @eye.px8 rgb(33,10,0)
+expect @eye.px9 rgb(15,5,0)
+expect @eye.px10 rgb(15,5,0)
+expect @eye.px11 rgb(15,5,0)
+expect @eye.px12 rgb(33,10,0)
+# The finger moves to the lower left, and the eye follows it.
+press @eye.tp 90 270
+step 500ms
+expect @eye.lcd.screen pixel 139 221 rgb(0,4,8)
+# With no finger it looks straight ahead again.
+release @eye.tp
+step 500ms
+expect @eye.lcd.screen pixel 180 180 rgb(0,4,8)
+# By itself it blinks: for a moment the dark lid covers the middle of the glass, and then the
+# pupil is back.
+step --until @eye.lcd.screen pixel 180 100 rgb(33,36,41) --timeout 6s
+step 400ms
+expect @eye.lcd.screen pixel 180 180 rgb(0,4,8)
+# One click of the ring turns the amber eye and its lights green.
+set @eye.detents 1
+step 300ms
+expect serial contains "color green"
+expect @eye.px1 rgb(8,107,25)
+expect no diagnostics
