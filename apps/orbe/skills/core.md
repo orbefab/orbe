@@ -14,7 +14,7 @@ orbe simulates a circuit and the firmware on its microcontroller. This text is f
 
 ## Commands and the check loop
 
-`orbe add <id>…` installs a part. To change a part, run `orbe part copy <id> <name>` first. `orbe add <block>` in an empty folder writes a Block's scene, firmware and a test that already work. Start from one only when it is close and the user did not ask to build from parts, and say which Block you changed. `orbe open` starts a session at t = 0, paused. Drive it with `step`, `press`, `release`, `set`, `get`, `expect` and `snapshot`. Save repeatable checks as `tests/<name>.test`. `orbe test` ends with the build verdict. Run `orbe sheet` before the user buys parts.
+`orbe add <id>…` installs a part. To change a part, run `orbe part copy <id> <name>` first. `orbe add <block>` in an empty folder writes a Block's scene, firmware and a test that already work. Start from one only when it is close and the user did not ask to build from parts, and say which Block you changed. `orbe open` starts a session at t = 0, paused. Drive it with `step`, `press`, `release`, `set`, `get`, `expect` and `snapshot`. Save repeatable checks as `tests/<name>.test`. `orbe test` ends with the build verdict. Run `orbe sheet` before the user buys parts. When the build passes and a person will build it, load `orbe skills get instructions`, make the build page, and hand over its path with the parts to buy.
 
 | Change | Check with | What a clean check does not establish |
 | --- | --- | --- |
