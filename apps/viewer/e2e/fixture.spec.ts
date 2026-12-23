@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Browser, BrowserContext, CDPSession, Page } from "@playwright/test";
 import { collectLogs, expect, pointOn, rendersDir, shot, startCards, test, textOf, twoFrames, viewSettled, waitState } from "../../../e2e/support";
 
@@ -5,9 +6,34 @@ const VIEW = { width: 1280, height: 720 };
 const near = (a: number[], b: number[], tolerance = 1e-3) => a.length === b.length && a.every((value, i) => Math.abs(value - b[i]) <= tolerance);
 const SWITCH: Record<string, string> = { "@btn1": "stem", "@nano.sw_reset": "button" };
 
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/** Serves nano-button-led with a pin header on its breadboard that nothing is wired to. */
+async function serveOpenHeader(context: BrowserContext, base: string) {
+  const registry = `${base}/registry`;
+  const json = async (path: string) => (await fetch(`${registry}/${path}`)).json();
+  const index = await json("index.json");
+  const row = index.items.find(({ name }: { name: string }) => name === "nano-button-led");
+  const header = index.items.find(({ name }: { name: string }) => name === "pin-header-1x3");
+  const record = await json(row.url);
+  const file = record.files.find(({ path }: { path: string }) => path === "scene.jsonc");
+  const scene = (await (await fetch(`${registry}/${file.url}`)).text())
+    .replace('"parts": {', '"parts": { "header": { "type": "pin-header-1x3", "not_simulated": "Nothing in the circuit is wired to it." },')
+    .replace('"layout": {', '"layout": { "header": { "on": { "1": "bb.f26" } },');
+  Object.assign(file, { sha256: sha256(scene), url: `files/${sha256(scene)}`, bytes: Buffer.byteLength(scene) });
+  record.registryDependencies.push(`${header.name}@${header.version}`);
+  const files = [...record.files].sort((a, b) => (a.path < b.path ? -1 : 1));
+  record.hash = `sha256:${sha256(files.map(({ sha256, path }) => `${sha256}  ${path}\n`).join(""))}`;
+  const text = JSON.stringify(record);
+  Object.assign(row, { sha256: sha256(text), bytes: Buffer.byteLength(text) });
+  for (const [path, body] of [["index.json", JSON.stringify(index)], [row.url, text], [file.url, scene]] as const)
+    await context.route(`${registry}/${path}`, (route) => route.fulfill({ body }));
+}
+
 /** The page with no token and no `?block=`, which runs nano-button-led in the Worker. */
-async function open(browser: Browser, base: string, { touch = false } = {}) {
+async function open(browser: Browser, base: string, { touch = false, openHeader = false } = {}) {
   const context = await browser.newContext({ viewport: VIEW, hasTouch: touch });
+  if (openHeader) await serveOpenHeader(context, base);
   // No card covers the scene, so a press lands where the test aims it.
   await startCards(context, []);
   const page = await context.newPage();
@@ -953,7 +979,7 @@ test.describe("viewer page", () => {
     let page: Page;
 
     test.beforeAll(async ({ browser, host }) => {
-      const opened = await open(browser, host.base);
+      const opened = await open(browser, host.base, { openHeader: true });
       context = opened.context;
       page = opened.page;
     });
