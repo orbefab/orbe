@@ -1,9 +1,9 @@
 // orbe 0.2.0 fetches /embedded/r/, and the install line fetches /embedded/install.sh.
 // Response.redirect drops a trailing slash, so /embedded/ would send people to /orbe.
 // Only r/files/<sha256> is named by its bytes, so only those 200s keep for a year.
-// A name@version.json record keeps its bytes until the catalog starts again, which writes
-// the same URL anew, so it revalidates like the index. A year-long immutable cache kept the old bytes, and
-// the Block page refused them. A path with @ is fetched already percent-encoded, so
+// A name@version.json record keeps its bytes from 1.0.0 on. It revalidates like the index, since a
+// catalog before 1.0.0 could write its URL anew: a year-long immutable cache then kept the old
+// bytes, and the Block page refused them. A path with @ is fetched already percent-encoded, so
 // the asset server's 307 to %40 never happens.
 const IMMUTABLE = /^\/orbe\/r\/files\/[0-9a-f]{64}$/;
 

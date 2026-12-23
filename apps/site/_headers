@@ -3,7 +3,7 @@
 # folder it uploads. Hashed build files keep for a year. A file at r/files/<sha256> keeps for a
 # year too, set on the 200 by the Worker, since a rule here would also reach a 404 at the same
 # path. A name@version.json record revalidates like the index and the schemas, against its
-# ETag. A rebuild can replace those bytes at the same URL, so the record is not immutable.
+# ETag. A catalog before 1.0.0 could write that URL anew, so the record is not immutable.
 /orbe/*
   X-Content-Type-Options: nosniff
 # What an agent finds from a page (RFC 8288): llms.txt from every page, and the page itself in Markdown
