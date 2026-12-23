@@ -196,7 +196,7 @@ test.describe("light divider", () => {
     const left = sets.length;
     await field.click();
     await field.fill("50");
-    await page.locator('[data-testid="time"]').click();
+    await page.locator('[data-testid="clock"]').click();
     expect(await landed(left, 50)).toEqual({ sent: ["50"], ...shown("50") });
 
     const entered = sets.length;

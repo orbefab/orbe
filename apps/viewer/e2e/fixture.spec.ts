@@ -1421,7 +1421,7 @@ test.describe("viewer page", () => {
         await page.goto(`${host.base}/`);
         await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@bb") !== undefined, null, { timeout: 120_000 });
         await waitState(page, "paused");
-        await page.getByRole("button", { name: "⌖ probe (P)" }).tap();
+        await page.getByRole("button", { name: "Probe (P)" }).tap();
         const note = page.getByTestId("probing");
         await expect(note).toContainText("Tap a pin, a hole or a part");
         await expect(note).not.toContainText("Esc");

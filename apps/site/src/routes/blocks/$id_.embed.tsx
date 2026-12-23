@@ -22,13 +22,7 @@ function EmbedPage() {
   const block = Route.useLoaderData();
   return (
     <div className="h-dvh min-w-0 bg-screen" data-testid="block-embed">
-      <BlockPlayer
-        hold={block.hold}
-        name={block.name}
-        registry={at.registry}
-        summary={block.description}
-        wasm={at.wasm}
-      />
+      <BlockPlayer name={block.name} registry={at.registry} summary={block.description} wasm={at.wasm} />
     </div>
   );
 }

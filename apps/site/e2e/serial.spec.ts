@@ -45,7 +45,7 @@ test.describe("serial output", () => {
     await shot(page, `${host.name.replaceAll(" ", "-")}-serial-reloaded`);
   });
 
-  test("a Block that prints nothing counts no unread serial, and its card says so", async ({ page, host }) => {
+  test("a Block that prints nothing has no Serial chip", async ({ page, host }) => {
     await page.goto(`${host.base}/orbe/blocks/nano-button-led/`);
     await waitState(page, "playing");
     await page.waitForFunction(
@@ -56,9 +56,8 @@ test.describe("serial output", () => {
       null,
       { timeout: 30_000 },
     );
-    await expect(page.locator('[data-testid="chip-serial"] [data-testid="badge"]')).toHaveCount(0);
-    await openCard(page, "serial");
-    await expect(page.locator('[data-testid="serial"]')).toHaveText("No serial output yet.");
+    await expect(page.getByTestId("play")).toBeVisible();
+    await expect(page.locator('[data-testid="chip-serial"]')).toHaveCount(0);
     await shot(page, `${host.name.replaceAll(" ", "-")}-serial-silent`);
   });
 

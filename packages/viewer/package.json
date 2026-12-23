@@ -3,7 +3,7 @@
   "private": true,
   "license": "MIT OR Apache-2.0",
   "type": "module",
-  "exports": { ".": "./src/index.ts", "./draw": "./src/draw.ts", "./hold-button": "./src/hold-button.tsx", "./camera-frame": "./src/camera-frame.ts", "./refs": "./src/refs.ts", "./pose": "./src/pose.ts", "./registry": "./src/registry.ts", "./stage": "./src/stage.tsx", "./theme.css": "./src/theme.css", "./wire-mesh": "./src/wire-mesh.tsx" },
+  "exports": { ".": "./src/index.ts", "./draw": "./src/draw.ts", "./camera-frame": "./src/camera-frame.ts", "./refs": "./src/refs.ts", "./pose": "./src/pose.ts", "./registry": "./src/registry.ts", "./stage": "./src/stage.tsx", "./theme.css": "./src/theme.css", "./wire-mesh": "./src/wire-mesh.tsx" },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run"

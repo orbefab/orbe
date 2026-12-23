@@ -1302,11 +1302,10 @@ function expectedReadmeParagraphs(id: string): string[] {
     );
 }
 
-test("every Block page shows its README, its summary, the hold control only when the scene has a press, and no install line", async ({ browser, host }) => {
+test("every Block page shows its README, its summary and no install line", async ({ browser, host }) => {
   test.setTimeout(180_000);
   const context = await browser.newContext();
   const page = await context.newPage();
-  const read = await sceneReader();
   for (const id of blockIds()) {
     const path = `/orbe/blocks/${id}/`;
     await page.goto(`${host.base}${path}`);
@@ -1315,8 +1314,6 @@ test("every Block page shows its README, its summary, the hold control only when
     const summary = summaries().get(id);
     if (summary === undefined) await expect(page.getByTestId("summary"), path).toHaveCount(0);
     else await expect(page.getByTestId("summary"), path).toHaveText(summary);
-    if (read.parts(id).some((part) => part.press)) await expect(page.getByTestId("hold-to-press"), path).toHaveText("Hold to press");
-    else await expect(page.getByTestId("hold-to-press"), path).toHaveCount(0);
     const body = await bodyText(page);
     const readme = await page.getByTestId("readme").innerText();
     const paragraphs = (await page.getByTestId("readme").locator("p").allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
@@ -2177,6 +2174,29 @@ test("the theme choice persists across a reload and between pages", async ({ bro
   await page.goto(`${host.base}/orbe/blocks/`);
   expect(await page.evaluate(() => document.documentElement.classList.contains("light"))).toBe(true);
   expect(await page.evaluate(() => localStorage.getItem("theme"))).toBe("light");
+  await context.close();
+});
+
+test("a Block's page has Hold to press once, beside Play, and only when its scene has a button", async ({ browser, host }) => {
+  const context = await browser.newContext({ viewport: VIEW });
+  const page = await context.newPage();
+  await page.goto(`${host.base}/orbe/blocks/nano-button-led/`);
+  await circuitLive(page);
+  await expect(page.getByTestId("hold-to-press")).toHaveText("Hold to press");
+  await expect(page.getByTestId("controls").getByTestId("hold-to-press")).toBeVisible();
+  // The ring stands on the button until it is pressed.
+  await expect(page.getByTestId("press-here")).toHaveAttribute("data-ref", "@btn1");
+  await page.getByTestId("hold-to-press").click();
+  await expect(page.getByTestId("press-here")).toHaveCount(0);
+  // The page has no clock, no speed and no Probes chip.
+  for (const id of ["clock", "speed", "chip-probes", "chip-serial", "chip-warnings", "chip-inputs", "chip-network"]) await expect(page.getByTestId(id), id).toHaveCount(0);
+
+  await page.goto(`${host.base}/orbe/blocks/nano-light-comparator/`);
+  await circuitLive(page);
+  await expect(page.getByTestId("play")).toBeVisible();
+  await expect(page.getByTestId("hold-to-press")).toHaveCount(0);
+  await expect(page.getByTestId("chip-inputs")).toBeVisible();
+  await expect(page.getByTestId("chip-serial")).toBeVisible();
   await context.close();
 });
 
