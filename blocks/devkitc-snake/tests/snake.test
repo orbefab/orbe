@@ -1,0 +1,36 @@
+# The game starts by itself: the lime head in the middle of the field, and an apple to its right.
+open
+step --until serial contains "play" --timeout 3s
+step 50ms
+expect @lcd.display.screen lit
+expect @lcd.display.screen pixel 129 89 rgb(173,251,66)
+expect @lcd.display.screen pixel 69 88 rgb(255,69,57)
+# The snake goes right by itself, eats the apple and scores 1.
+step --until serial contains "score=1" --timeout 1s
+step 50ms
+expect @lcd.display.screen pixel 69 89 rgb(173,251,66)
+# The stick goes up. The snake turns up to the next apple and scores 2.
+set @stick.x.position 0.1
+step --until serial contains "score=2" --timeout 1s
+step 50ms
+expect @lcd.display.screen shows tests/two.screen
+expect @lcd.display.screen pixel 69 149 rgb(173,251,66)
+# Left, down and right again, and it bites itself. The game is over.
+set @stick.x.position 0.5
+set @stick.y.position 0.9
+step 180ms
+set @stick.y.position 0.5
+set @stick.x.position 0.9
+step 180ms
+set @stick.x.position 0.5
+set @stick.y.position 0.1
+step --until serial contains "over score=2" --timeout 500ms
+step 50ms
+expect @lcd.display.screen pixel 190 130 rgb(8,12,24)
+# A press of the stick plays again, from the middle of the field.
+set @stick.y.position 0.5
+press @stick.sw
+step --until @lcd.display.screen pixel 129 89 rgb(173,251,66) --timeout 500ms
+release @stick.sw
+step --until @lcd.display.screen pixel 69 89 rgb(173,251,66) --timeout 1s
+expect no diagnostics
