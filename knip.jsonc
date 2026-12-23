@@ -27,7 +27,9 @@
     },
     "apps/site": {
       // The pictures script runs scripts/pictures.ts. It loads picture-page.tsx from an HTML string.
-      "entry": ["scripts/picture-page.tsx", "e2e/**/*.spec.ts"]
+      "entry": ["scripts/picture-page.tsx", "e2e/**/*.spec.ts"],
+      // @tailwindcss/vite loads tailwindcss. Brand CSS also imports it.
+      "ignoreDependencies": ["tailwindcss"]
     },
     "apps/home": {
       "entry": ["e2e/**/*.spec.ts"],
