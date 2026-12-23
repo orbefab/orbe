@@ -6,7 +6,7 @@ orbe simulates a circuit and the firmware on its microcontroller. This text is f
 
 - For a part, run `orbe part <id>`. It prints the pins, params, ratings and what it does not simulate.
 - If orbe cannot simulate or check what was asked, stop and say what is not simulated and why. A test that checks only text the firmware prints about itself does not prove the circuit works. Expect a pin, an LED or another output.
-- Keep one session. `orbe open` again reloads the scene and firmware, restarts at t = 0 and keeps the address. It starts a fresh chip with EEPROM erased to 0xFF, while a reset or power cut inside the session keeps EEPROM. Never `orbe close` and reopen to refresh or to restart. The address holds a local key, so give it only to this machine's user.
+- Keep one session. `orbe open` again reloads the scene and firmware, restarts at t = 0 and keeps the address. It starts a fresh chip with EEPROM erased to 0xFF, while a reset or power cut inside the session keeps EEPROM. Never `orbe close` to refresh or restart. The address holds a local key, so give it only to this machine's user.
 - Quote only numbers orbe printed. Never invent a count, a current or a reading.
 - Never design a damage case, a part past its absolute maximum, unasked. When the scene holds one, say so first, with the fix.
 - Never change the circuit or the firmware to make orbe faster.
@@ -14,7 +14,7 @@ orbe simulates a circuit and the firmware on its microcontroller. This text is f
 
 ## Commands and the check loop
 
-`orbe add <id>…` installs a part. To change a part, run `orbe part copy <id> <name>` first. `orbe add <block>` in an empty folder writes a Block's scene, firmware and a test that already work. Start from one only when it is close and the user did not ask to build from parts, and say which Block you changed. `orbe open` starts a session at t = 0, paused. Drive it with `step`, `press`, `release`, `set`, `get`, `expect` and `snapshot`. Save repeatable checks as `tests/<name>.test`. `orbe test` ends with the build verdict. Run `orbe sheet` before the user buys parts. When the build passes and a person will build it, load `orbe skills get instructions`, make the build instructions, and hand over the page's path with the parts to buy.
+`orbe add <id>…` installs a part. To change a part, run `orbe part copy <id> <name>` first. `orbe add <block>` in an empty folder writes a Block's scene, firmware and a test that already work. Start from one only when it is close and the user did not ask to build from parts, and say which Block you changed. `orbe open` starts a session at t = 0, paused. Drive it with `step`, `press`, `release`, `set`, `get`, `expect` and `snapshot`. Save repeatable checks as `tests/<name>.test`. `orbe test` ends with the build verdict. Run `orbe sheet` before the user buys parts. When the build passes and a person will build it, load `orbe skills get instructions`, make the page, and hand over its path with the parts to buy.
 
 | Change | Check with | What a clean check does not establish |
 | --- | --- | --- |
@@ -27,7 +27,7 @@ Before hand-back, run `orbe play` and paste the address if a page is open, else 
 
 ## Worked example
 
-A button on D2 lights an LED on D13 of a Nano on a breadboard. A board's sockets hold no supply, so a USB cable mated into its socket powers it, as `usb` does here. The folder holds `scene.jsonc`, the sketch from `orbe skills get arduino`, `build/button.ino.hex` and `tests/button.test`.
+A button on D2 lights an LED on D13 of a Nano on a breadboard. A board's sockets hold no supply, so a mated USB cable powers it. The folder holds `scene.jsonc`, the sketch from `orbe skills get arduino`, `build/button.ino.hex` and `tests/button.test`.
 
 ```jsonc scene.jsonc
 {
@@ -35,7 +35,7 @@ A button on D2 lights an LED on D13 of a Nano on a breadboard. A board's sockets
   "parts": {
     "bb": { "type": "breadboard-400" },
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
-    "usb": { "type": "usb-cable-mini-b" }, // USB power, plugged into the Nano
+    "usb": { "type": "usb-cable-mini-b" },
     "btn1": { "type": "tactile-switch-6mm" },
     "r2": { "type": "resistor-axial", "resistance": "10k" }, // pulls D2 low while open
     "r1": { "type": "resistor-axial", "resistance": "220" }, // keeps led1 under its rating
@@ -62,7 +62,7 @@ A button on D2 lights an LED on D13 of a Nano on a breadboard. A board's sockets
 ```
 
 ```text tests/button.test
-# Pressing the button lights the LED, and releasing it turns the LED off.
+# The LED is lit only while the button is pressed.
 open
 step 100ms
 expect @led1 off
@@ -139,4 +139,4 @@ An error prints `error[<code>]: <message>` and usually a `hint:`. Do what the hi
 | `orbe skills get parts` | A part orbe does not have, or a part you change |
 | `orbe skills get testing` | A test file, when a step or a set lands, a session, the page, or a session error |
 | `orbe skills get wifi` | A board on Wi-Fi, the scene's `network`, its servers and what they saw |
-| `orbe skills get instructions` | Build instructions, with pictures, for a person to build the real circuit |
+| `orbe skills get instructions` | Build instructions with pictures, for a person |
