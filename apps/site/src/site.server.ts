@@ -1,7 +1,7 @@
 // What each page renders, read from the catalog the build gave the server side. Only the server
 // functions in data.ts call these, so none of it reaches the browser.
 import data from "virtual:orbe-site";
-import { blockNote, boardName } from "./blocks";
+import { blockGroupName, blockNote, boardName, shortTitle, wiresText } from "./blocks";
 import { type BlockCircuit, type PartUse, readCatalogUse, whereLine } from "./circuit";
 import { at } from "./paths";
 import { readmeParagraphs } from "./readme";
@@ -15,18 +15,14 @@ export interface Linked {
   readonly href: string;
 }
 
-export interface BlockCard {
-  readonly name: string;
-  readonly title: string;
-  readonly description?: string;
-  /** The board's title, the same name the Block page uses. */
+export interface BlockCard extends Searchable {
+  readonly href: string;
+  /** The board as its card says it, such as "Nano". */
   readonly board: string;
-  /** How many parts the scene places. The Block page's list is this long. */
-  readonly parts: number;
+  /** Its wires, in words. */
+  readonly wires: string;
   /** The Block's picture, drawn ahead of time from its scene as it runs, or null when it has none. */
   readonly picture: string | null;
-  /** Its speed on the CI runner when below real time, or null. */
-  readonly speed: number | null;
 }
 
 /** A part as the parts list shows it and the search reads it. */
@@ -69,15 +65,16 @@ function linked(names: readonly string[]): Record<string, Linked> {
 const blockPictures = new Set(data.pictures.blocks);
 
 const card = ({ record }: Item<BlockRecord>): BlockCard => {
-  const circuit = circuitOf(record.name);
+  const { board } = circuitOf(record.name);
   return {
     name: record.name,
-    title: record.title,
-    description: record.description,
-    board: circuit.board.title,
-    parts: circuit.placed.length,
+    title: shortTitle(record.title),
+    // The parts search reads these, so a kind such as Wi-Fi finds its Blocks.
+    categories: [...(record.categories ?? []), blockGroupName(blockNote(record.name).group)],
+    href: at.block(record.name),
+    board: boardName(board.id, board.title).short,
+    wires: wiresText(data.wireCounts[record.name] ?? 0),
     picture: blockPictures.has(record.name) ? at.blockPicture(record.name) : null,
-    speed: data.speeds[record.name] ?? null,
   };
 };
 
@@ -86,9 +83,6 @@ const dependencyIds = (record: PartRecord | BlockRecord) => record.registryDepen
 export const blockCards = () => data.blocks.map(card);
 
 const pictures = new Set(data.pictures.parts);
-
-/** The wire card: each wire kind's allowance for the edge check. */
-export const wires = () => data.wires;
 
 export const parts = (): Listed[] =>
   [...data.parts]

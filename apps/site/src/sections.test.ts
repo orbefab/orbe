@@ -12,7 +12,7 @@ describe("part sections", () => {
   it("fails with the part name when a listed part has no section", () => {
     expect(() =>
       validatePartSections(["led-5mm", "new-unmapped-sensor"], ["led-5mm", "new-unmapped-sensor"], {
-        "led-5mm": "LEDs and lights",
+        "led-5mm": "Lights",
       }),
     ).toThrow(/new-unmapped-sensor/);
   });
@@ -20,7 +20,7 @@ describe("part sections", () => {
   it("fails with the part name when the table names a part that does not exist", () => {
     expect(() =>
       validatePartSections(["led-5mm"], ["led-5mm"], {
-        "led-5mm": "LEDs and lights",
+        "led-5mm": "Lights",
         "ghost-part-99": "Sensors",
       }),
     ).toThrow(/ghost-part-99/);
@@ -37,11 +37,11 @@ describe("part sections", () => {
       PART_SECTION_BY_ID,
     );
     expect(groups.map((group) => group.section)).toEqual([
-      "Boards and microcontrollers",
-      "LEDs and lights",
-      "Connectors and sockets",
+      "Lights",
+      "Boards",
+      "Small parts",
     ]);
-    expect(groups[1]?.parts.map((part) => part.name)).toEqual(["led-5mm", "led-3mm"]);
+    expect(groups[0]?.parts.map((part) => part.name)).toEqual(["led-5mm", "led-3mm"]);
   });
 
   it("throws naming the part when looking up an unmapped part", () => {

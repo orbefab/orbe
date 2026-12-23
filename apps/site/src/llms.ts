@@ -17,7 +17,7 @@ export const WHAT_IT_CHECKS =
 const CHECKS = `${WHAT_IT_CHECKS} [Parts](${ORIGIN}${at.parts}) lists them all.\n\n[${LIMITS.title}](${LIMITS.href})`;
 
 export const BLOCKS_DESCRIPTION =
-  "Small circuits that work. Play each one live in your browser.";
+  "Small circuits that work. Play one in your browser, then make it yours.";
 
 export const partsDescription = (count: number) =>
   `The ${count} parts of the catalog, each with its pins, ratings, 3D model and files.`;

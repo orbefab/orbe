@@ -181,14 +181,6 @@ export interface PartText {
 /** Everything the pages render from, as the build reads it from one registry build. `texts`
  * holds each Block text file a page can show, by its SHA-256. `scenes` is each Block's placed
  * parts, from the scene reader. */
-/** One wire kind a scene names, with what a wire of that kind adds to the edge check's load,
- * from orbe-wasm's `wireCard`. */
-export interface WireKind {
-  readonly kind: string;
-  readonly allowance: string;
-  readonly basis: string;
-}
-
 export interface SiteData {
   readonly site: Site;
   readonly parts: readonly Item<PartRecord>[];
@@ -209,6 +201,4 @@ export interface SiteData {
   readonly speeds: Readonly<Record<string, number>>;
   /** How many wires each Block's scene draws, by Block id. */
   readonly wireCounts: Readonly<Record<string, number>>;
-  /** The wire card: each wire kind's allowance for the edge check. */
-  readonly wires: readonly WireKind[];
 }

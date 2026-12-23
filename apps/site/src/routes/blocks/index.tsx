@@ -9,7 +9,7 @@ export const Route = createFileRoute("/blocks/")({
   head: () =>
     head({
       title: "Blocks",
-      description: "Small circuits that work. Play each one live in your browser.",
+      description: "Small circuits that work. Play one in your browser, then make it yours.",
       path: at.blocks,
     }),
   component: () => <BlocksPage blocks={Route.useLoaderData()} />,

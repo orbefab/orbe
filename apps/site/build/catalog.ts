@@ -101,14 +101,13 @@ export function siteData(
   described: Readonly<Record<string, PartText>>,
   pictures: SiteData["pictures"] = { parts: [], blocks: [] },
   speeds: SiteData["speeds"] = {},
-  wires: SiteData["wires"] = [],
 ): SiteData {
   const decoder = new TextDecoder("utf-8", { fatal: true });
   const texts: Record<string, string> = {};
   for (const { record } of catalog.blocks) {
     for (const file of record.files) if (isText(file.path)) texts[file.sha256] = decoder.decode(catalog.bytes(file.sha256));
   }
-  return { site, parts: catalog.parts, blocks: catalog.blocks, texts, scenes, shown, described, cards: partCards(catalog), pictures, speeds, wireCounts: wireCounts(catalog), wires };
+  return { site, parts: catalog.parts, blocks: catalog.blocks, texts, scenes, shown, described, cards: partCards(catalog), pictures, speeds, wireCounts: wireCounts(catalog) };
 }
 
 /** How many wires each Block's scene lists, which are the ones a person puts in. */

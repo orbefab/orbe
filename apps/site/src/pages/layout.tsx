@@ -72,6 +72,61 @@ export function Crumb({ list, group }: { list: { href: string; label: string }; 
 
 export const SECTION_TITLE = "font-semibold text-[21px] leading-[1.2] tracking-[-0.015em] lg:text-[23px]";
 
+/** How many a group holds, beside its name. */
+export function Count({ of }: { of: number }) {
+  return <span className="ml-2.5 font-normal text-[15px] text-muted-foreground tracking-normal">{of}</span>;
+}
+
+/** One kind of a list, such as the Blocks with a screen. */
+export function Group({ title, id, count, children }: { title: string; id?: string; count?: number; children: ReactNode }) {
+  return (
+    <section className="mt-[38px] scroll-mt-6 lg:mt-[54px]" id={id}>
+      <h2 className={SECTION_TITLE}>
+        {title}
+        {count === undefined ? null : <Count of={count} />}
+      </h2>
+      <div className="mt-3 lg:mt-4">{children}</div>
+    </section>
+  );
+}
+
+/** Items with a picture at the side: one card with a row for each on a phone, a card each past it. */
+export const SIDE_LIST =
+  "max-sm:relative max-sm:overflow-hidden max-sm:rounded-[20px] max-sm:bg-card max-sm:after:pointer-events-none max-sm:after:absolute max-sm:after:inset-0 max-sm:after:rounded-[inherit] max-sm:after:shadow-[inset_0_0_0_1px_var(--border)] max-sm:[&>*+*]:border-t sm:grid sm:grid-cols-2 sm:gap-3 lg:grid-cols-3 lg:gap-3.5";
+
+export const SIDE_ROW = cn(
+  "flex h-full min-w-0 items-center gap-3.5 py-[9px] pr-[18px] pl-3 max-sm:hover:bg-foreground/3 sm:rounded-[20px] sm:bg-card sm:shadow-[inset_0_0_0_1px_var(--border)] sm:hover:shadow-[inset_0_0_0_1.5px_var(--muted-foreground)] lg:gap-4 lg:rounded-[22px] lg:py-3 lg:pr-5 lg:pl-3.5",
+  FOCUS,
+  "max-sm:-outline-offset-4 max-sm:rounded-[20px]",
+);
+
+/** An item's picture in a list. Its box keeps its place when the build has no picture. */
+export function ItemPicture({ src, className, lazy = false }: { src: string | null; className: string; lazy?: boolean }) {
+  if (src === null) return <span className={cn("block", className)} />;
+  return (
+    <img
+      alt=""
+      className={cn("block object-contain", className)}
+      data-testid="item-picture"
+      decoding="async"
+      height={360}
+      loading={lazy ? "lazy" : undefined}
+      src={src}
+      width={480}
+    />
+  );
+}
+
+/** An item's name, with a line of facts under it. */
+export function ItemWords({ name, facts, className }: { name: string; facts: string; className?: string }) {
+  return (
+    <span className={cn("block min-w-0", className)}>
+      <span className="wrap-anywhere block font-semibold text-base leading-[1.3] tracking-[-0.01em] lg:text-[17px]">{name}</span>
+      {facts === "" ? null : <span className="mt-[3px] block text-[14.5px] text-muted-foreground leading-[1.4] lg:text-[15px]">{facts}</span>}
+    </span>
+  );
+}
+
 export function Section({ title, id, children }: { title: string; id?: string; children: ReactNode }) {
   return (
     <section className="mt-12 min-w-0 scroll-mt-6 lg:mt-[60px]" id={id}>
