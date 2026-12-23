@@ -1,10 +1,11 @@
-//! The registry this repo's `parts/` and `blocks/` build into, and registries of other folders.
+//! What a build writes from a folder, and what it refuses. `contract.rs` checks the registry this
+//! repo's own `parts/` and `blocks/` build into.
 
 mod common;
 
 use std::fs;
 
-use common::{LAMP, MANIFEST, invalid, put, record, repo, sha256, third_party, written};
+use common::{LAMP, MANIFEST, invalid, put, record, sha256, third_party, written};
 use orbe_registry::{Error, INDEX_SCHEMA, ITEM_SCHEMA, Item, LARGE, Why, build};
 use orbe_scene::{Code, Diagnostic};
 use serde_json::Value;
@@ -57,132 +58,6 @@ fn a_third_party_part_and_block_are_the_registry() {
     );
     assert!(registry.output.contains_key(ITEM_SCHEMA));
     assert!(registry.output.contains_key(INDEX_SCHEMA));
-}
-
-#[test]
-fn two_builds_write_the_same_bytes() {
-    let first = tempfile::tempdir().unwrap();
-    let second = tempfile::tempdir().unwrap();
-    let once = build(&repo()).unwrap();
-    once.write(first.path()).unwrap();
-    build(&repo()).unwrap().write(second.path()).unwrap();
-    let a = written(first.path());
-    let b = written(second.path());
-    assert_eq!(a.keys().collect::<Vec<_>>(), b.keys().collect::<Vec<_>>());
-    for (path, bytes) in &a {
-        assert!(&b[path] == bytes, "{path} differs between two builds");
-    }
-    assert_eq!(a.len(), once.report.files);
-}
-
-/// Every row's record and every record's file is in the output, under the URL the row or
-/// record gives, with the SHA-256 and size it gives.
-#[test]
-fn every_url_holds_the_bytes_its_hash_names() {
-    let registry = build(&repo()).unwrap();
-    let index: Value = serde_json::from_slice(&registry.output["index.json"]).unwrap();
-    assert_eq!(index["$schema"], INDEX_SCHEMA);
-    assert_eq!(index["format"], 1);
-    assert_eq!(index["name"], orbe_scene::REGISTRY);
-    assert_eq!(index["homepage"], "https://orbefab.com/orbe");
-    let rows = index["items"].as_array().unwrap();
-    assert_eq!(rows.len(), registry.items.len());
-    for row in rows {
-        let url = row["url"].as_str().unwrap();
-        assert_eq!(
-            url,
-            format!(
-                "{}@{}.json",
-                row["name"].as_str().unwrap(),
-                row["version"].as_str().unwrap()
-            )
-        );
-        let bytes = &registry.output[url];
-        assert_eq!(row["sha256"], sha256(bytes), "{url}");
-        assert_eq!(row["bytes"], bytes.len(), "{url}");
-        let record: Value = serde_json::from_slice(bytes).unwrap();
-        for key in ["name", "type", "version"] {
-            assert_eq!(record[key], row[key], "{url} {key}");
-        }
-        assert_eq!(record["$schema"], ITEM_SCHEMA, "{url}");
-        assert_eq!(record["format"], 1, "{url}");
-        let mut listed = String::new();
-        for file in record["files"].as_array().unwrap() {
-            let sha = file["sha256"].as_str().unwrap();
-            assert_eq!(file["url"], format!("files/{sha}"));
-            let stored = &registry.output[&format!("files/{sha}")];
-            assert_eq!(sha256(stored), sha, "{url} {}", file["path"]);
-            assert_eq!(file["bytes"], stored.len(), "{url} {}", file["path"]);
-            assert!(!file["license"].as_str().unwrap().is_empty());
-            listed.push_str(&format!("{sha}  {}\n", file["path"].as_str().unwrap()));
-        }
-        assert_eq!(
-            record["hash"],
-            format!("sha256:{}", sha256(listed.as_bytes())),
-            "{url}: the folder hash is over the files it lists"
-        );
-    }
-    let block = record(&registry.output, "nano-button-led@0.4.4");
-    assert_eq!(
-        block["license"],
-        "(MIT OR Apache-2.0) AND LGPL-2.1-or-later AND BSD-3-Clause AND GPL-3.0-or-later WITH GCC-exception-3.1"
-    );
-    let mut paths = Vec::new();
-    for file in block["files"].as_array().unwrap() {
-        assert_eq!(file["license"], block["license"], "{}", file["path"]);
-        paths.push(file["path"].as_str().unwrap());
-    }
-    assert!(!paths.contains(&"REUSE.toml"));
-    assert!(paths.contains(&"firmware/NOTICE"));
-    assert!(paths.contains(&"build/button.ino.hex"));
-}
-
-#[test]
-fn the_repo_names_the_official_registry() {
-    let registry = build(&repo()).unwrap();
-    let index: Value = serde_json::from_slice(&registry.output["index.json"]).unwrap();
-    assert_eq!(index["name"], "@orbefab");
-    assert_eq!(index["name"], orbe_scene::REGISTRY);
-}
-
-#[test]
-fn a_block_depends_on_every_part_it_runs_at_the_versions_in_the_same_build() {
-    let registry = build(&repo()).unwrap();
-    let block = record(&registry.output, "nano-button-led@0.4.4");
-    let deps: Vec<&str> = block["registryDependencies"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|dep| dep.as_str().unwrap())
-        .collect();
-    for direct in [
-        "nano-board@0.3.4",
-        "usb-cable-mini-b@0.1.1",
-        "tactile-switch-6mm@0.2.3",
-        "resistor-axial@0.2.3",
-        "led-5mm@0.3.4",
-    ] {
-        assert!(deps.contains(&direct), "{direct} in {deps:?}");
-    }
-    let board = record(&registry.output, "nano-board@0.3.4");
-    for through_the_board in board["registryDependencies"].as_array().unwrap() {
-        assert!(deps.contains(&through_the_board.as_str().unwrap()));
-    }
-    assert_eq!(block["board"], "nano-board");
-    assert_eq!(block["version"], "0.4.4");
-}
-
-#[test]
-fn the_item_schema_has_the_part_and_block_types() {
-    let registry = build(&repo()).unwrap();
-    let schema: Value = serde_json::from_slice(&registry.output[ITEM_SCHEMA]).unwrap();
-    let types: Vec<&Value> = schema["oneOf"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|variant| &variant["properties"]["type"]["const"])
-        .collect();
-    assert_eq!(types, ["part", "block"]);
 }
 
 #[test]
@@ -795,54 +670,6 @@ fn step_that_does_not_divide_range_is_refused_at_registry_build() {
     put(src.path(), "parts/lamp/part.jsonc", valid);
     fs::remove_dir_all(src.path().join("blocks")).unwrap();
     build(src.path()).expect("0.02..4 step 0.01 must build cleanly");
-}
-
-#[test]
-fn every_item_is_a_part_or_a_block_of_the_repo() {
-    let registry = build(&repo()).unwrap();
-    // A file beside the folders, such as blocks/README.md, is not an item.
-    let folders = |kind: &str| {
-        fs::read_dir(repo().join(kind))
-            .unwrap()
-            .filter(|entry| entry.as_ref().unwrap().path().is_dir())
-            .count()
-    };
-    let parts = folders("parts");
-    let blocks = folders("blocks");
-    let (mut p, mut b) = (0, 0);
-    for item in &registry.items {
-        match item {
-            Item::Part(_) => p += 1,
-            Item::Block(_) => b += 1,
-        }
-    }
-    assert_eq!((p, b), (parts, blocks));
-}
-
-/// A listed part's description is a catalog line: what the part is and the numbers that
-/// define it. Ratings, what is not simulated and how to wire it have their own places, so
-/// the longest description holds 30 words and 200 characters.
-#[test]
-fn a_listed_parts_description_is_one_or_two_short_sentences() {
-    let registry = build(&repo()).unwrap();
-    let index: Value = serde_json::from_slice(&registry.output["index.json"]).unwrap();
-    let mut over = Vec::new();
-    for row in index["items"].as_array().unwrap() {
-        if row["type"] != "part" || row["listed"] == false {
-            continue;
-        }
-        let name = row["name"].as_str().unwrap();
-        let text = row["description"].as_str().unwrap_or_default();
-        let (words, chars) = (text.split_whitespace().count(), text.chars().count());
-        if words > 30 || chars > 200 {
-            over.push(format!("{name}: {words} words, {chars} characters"));
-        }
-    }
-    assert!(
-        over.is_empty(),
-        "every listed part's description holds at most 30 words and 200 characters:\n{}",
-        over.join("\n")
-    );
 }
 
 /// Files that reach an editor, an agent or CI from a project folder. A Block that holds one is

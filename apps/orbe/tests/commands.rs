@@ -20,7 +20,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use harness::{Run, Runtime, wait_until};
-use serde_json::Value;
+use serde_json::{Value, json};
 use shown::*;
 
 #[test]
@@ -287,10 +287,11 @@ fn a_flag_on_a_test_line_is_a_usage_error_except_as_serial_text() {
         for flag in ["--json", "--session x", "--help", "-h"] {
             for written in [format!("{name} {flag}"), format!("{line} {flag}")] {
                 files += 1;
-                let opened = if name == "open" { "" } else { "open\n" };
+                // A line is parsed before it runs, so none of these needs an `open` before it,
+                // which would build the scene once a file.
                 fs::write(
                     dir.join(format!("tests/f{files}.test")),
-                    format!("{opened}{written}\n"),
+                    format!("{written}\n"),
                 )
                 .unwrap();
             }
@@ -1490,3 +1491,129 @@ const WIRED: &str = r#"{
   },
 }
 "#;
+
+/// The Block's project with a copy of each catalog part, as `orbe add` leaves it.
+fn block_project(block: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    common::copy_dir(&common::repo().join("blocks").join(block), dir.path());
+    fs::remove_file(dir.path().join("block.jsonc")).unwrap();
+    common::install_catalog(dir.path());
+    dir
+}
+
+/// `orbe render` with `args`, and the PNG it wrote.
+fn rendered(runtime: &Runtime, dir: &Path, args: &[&str]) -> (Value, Vec<u8>) {
+    let mut words = vec!["render", "--json", "--size", "640x480", "--out", "p.png"];
+    words.extend(args);
+    let reply = runtime.orbe(dir, &words).ok().json();
+    let png = fs::read(dir.join("p.png")).unwrap();
+    assert!(png.starts_with(b"\x89PNG"), "{reply}");
+    (reply, png)
+}
+
+/// The labels come from the scene the session opened, so an edit to the file on disk shows once
+/// it is opened again.
+#[test]
+fn a_render_labels_the_pins_of_the_scene_open_and_not_of_the_file_on_disk() {
+    let runtime = Runtime::new();
+    let project = block_project("nano-button-led");
+    let dir = project.path();
+    runtime.orbe(dir, &["open"]).ok();
+    let (_, plain) = rendered(&runtime, dir, &["--labels", "none"]);
+    let (_, open) = rendered(&runtime, dir, &["--labels", "pins"]);
+    assert!(open != plain, "`--labels pins` draws no label");
+    let scene = dir.join("scene.jsonc");
+    let text = fs::read_to_string(&scene).unwrap();
+    let edited = text.replacen("[\"bb.c1\"", "[\"bb.c2\"", 1);
+    assert_ne!(edited, text);
+    fs::remove_file(&scene).unwrap();
+    fs::write(&scene, edited).unwrap();
+    let (_, still) = rendered(&runtime, dir, &["--labels", "pins"]);
+    assert!(still == open, "the picture follows the file on disk");
+    runtime.orbe(dir, &["open"]).ok();
+    let (_, again) = rendered(&runtime, dir, &["--labels", "pins"]);
+    assert!(again != open, "the edit draws the same picture");
+}
+
+/// A GLB of `json` and the bytes `data`.
+fn glb(json: &Value, data: &[u8]) -> Vec<u8> {
+    let mut text = json.to_string().into_bytes();
+    text.resize(text.len().next_multiple_of(4), b' ');
+    let word = |n: usize| u32::try_from(n).unwrap().to_le_bytes();
+    let mut file = b"glTF".to_vec();
+    file.extend(word(2));
+    file.extend(word(12 + 8 + text.len() + 8 + data.len()));
+    file.extend(word(text.len()));
+    file.extend(b"JSON");
+    file.extend(&text);
+    file.extend(word(data.len()));
+    file.extend(b"BIN\0");
+    file.extend(data);
+    file
+}
+
+/// A small model whose mesh claims a billion positions, and one whose mesh ten thousand
+/// nodes draw, each draw as a note in place of the part. The session is held to 2 GiB, and
+/// goes on.
+#[test]
+fn a_model_too_large_to_draw_leaves_a_note_and_the_session_running() {
+    let turned = std::f64::consts::FRAC_1_SQRT_2;
+    let model = |nodes: usize, count: u64, stride: u64| {
+        let mut all = vec![json!({
+            "rotation": [-turned, 0.0, 0.0, turned],
+            "children": (1..=nodes).collect::<Vec<_>>(),
+        })];
+        all.extend(vec![json!({ "mesh": 0 }); nodes]);
+        all[1]["name"] = "body".into();
+        let json = json!({
+            "asset": { "version": "2.0" },
+            "scene": 0,
+            "scenes": [{ "nodes": [0] }],
+            "nodes": all,
+            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 } }] }],
+            "accessors": [{
+                "bufferView": 0, "componentType": 5126, "count": count, "type": "VEC3",
+                "min": [0, 0, 0], "max": [0.01, 0.01, 0.01],
+            }],
+            "bufferViews": [{ "buffer": 0, "byteLength": 36_000, "byteStride": stride }],
+            "buffers": [{ "byteLength": 36_000 }],
+        });
+        glb(&json, &[0; 36_000])
+    };
+    let project = block_project("nano-button-led");
+    let dir = project.path();
+    let file = dir.join("parts/led-5mm/led-5mm.glb");
+    for (bytes, why) in [
+        (
+            model(1, 1_000_000_000, 0),
+            "an accessor's elements are 0 bytes apart",
+        ),
+        (
+            model(10_000, 3_000, 12),
+            "the GLB's drawn meshes hold over 10000000 values",
+        ),
+    ] {
+        fs::remove_file(&file).unwrap();
+        fs::write(&file, bytes).unwrap();
+        let runtime = Runtime::new();
+        let open = runtime.command(dir, &["open"]);
+        let mut capped = Command::new("sh");
+        capped
+            .args(["-c", "ulimit -v 2097152 && exec \"$0\" \"$@\""])
+            .arg(open.get_program())
+            .args(open.get_args())
+            .current_dir(dir);
+        for (name, value) in open.get_envs() {
+            match value {
+                Some(value) => capped.env(name, value),
+                None => capped.env_remove(name),
+            };
+        }
+        Run::new(capped.output().unwrap()).ok();
+        let (reply, _) = rendered(&runtime, dir, &[]);
+        let notes = reply["data"]["notes"].to_string();
+        assert!(notes.contains(why), "{notes}");
+        let step = runtime.orbe(dir, &["step", "5ms"]).ok().stdout;
+        assert!(step.contains("t=5ms"), "{step}");
+    }
+}

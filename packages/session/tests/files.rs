@@ -6,6 +6,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use orbe_session::{Files, test};
 use tempfile::TempDir;
@@ -76,13 +77,9 @@ fn install(base: &Path, block: &str) -> PathBuf {
     let scene = fs::read_to_string(src.join("scene.jsonc")).unwrap_or_default();
     let catalog = repo().join("parts");
     for id in scene_part_ids(&scene) {
-        let from = catalog.join(&id);
-        if !from.join("part.jsonc").is_file() {
-            continue;
+        if catalog.join(&id).join("part.jsonc").is_file() {
+            layout::install_part(&id, &dir.join("parts").join(&id));
         }
-        let dest = dir.join("parts").join(&id);
-        layout::copy_dir(&from, &dest);
-        layout::nest_uses(&catalog, &dest, &mut Vec::new());
     }
     dir
 }
@@ -222,58 +219,53 @@ fn shown(base: &Path, lines: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-fn same_lines(block: &str, disk: Vec<String>, memory: Vec<String>) -> Vec<String> {
-    assert_eq!(disk.len(), memory.len(), "{block}");
-    for (disk, memory) in disk.iter().zip(&memory) {
-        assert_eq!(disk, memory, "{block}");
+/// `disk` and `memory` line by line. `what` names the reading that differs.
+fn same_lines(block: &str, what: &str, disk: &[String], memory: &[String]) {
+    assert_eq!(disk.len(), memory.len(), "{block}: {what}");
+    for (disk, memory) in disk.iter().zip(memory) {
+        assert_eq!(disk, memory, "{block}: {what}");
     }
+}
+
+/// What disk makes of the Block installed at `base`, which is what memory makes of it.
+fn installed_both_ways(base: &Path, block: &str, what: &str, play: bool) -> Vec<String> {
+    let disk = shown(base, outcome(&Files::disk(), base, block, play));
+    let memory = outcome(&memory(base, block), Path::new(""), block, play);
+    same_lines(block, what, &disk, &memory);
     disk
 }
 
-fn same_both_ways(base: &Path, block: &str, play: bool) -> Vec<String> {
-    let folder = base.join("blocks").join(block);
-    if folder.join(orbe_scene::BLOCK).is_file() {
-        // A Block reads the `parts/` beside `blocks/`. Memory holds those files at the same
-        // absolute paths disk reads, so the two readings name the same files.
-        return same_lines(
-            block,
-            outcome(&Files::disk(), base, block, play),
-            outcome(&memory_with_parts(base, block), base, block, play),
-        );
-    }
-    same_lines(
-        block,
-        shown(base, outcome(&Files::disk(), base, block, play)),
-        outcome(&memory(base, block), Path::new(""), block, play),
-    )
+/// The repo's `parts/` and `registry.jsonc`, read once for every Block.
+struct Catalog {
+    /// Each file at its absolute path, as a Block in the repo reads it from disk.
+    beside: Vec<(PathBuf, Arc<[u8]>)>,
+    /// Each part file by `<id>/<path>`, as a catalog handed in.
+    given: Vec<(String, Vec<u8>)>,
 }
 
-/// The Block's files, the `parts/` beside `blocks/` and the `registry.jsonc` that makes that
-/// folder a registry's, each at its absolute path.
-fn memory_with_parts(base: &Path, block: &str) -> Files {
-    let mut files = Vec::new();
-    let folder = base.join("blocks").join(block);
-    walk_abs(&folder, &mut files);
-    let registry = base.join("registry.jsonc");
-    files.push((registry.clone(), fs::read(&registry).unwrap()));
-    if let Some(parts) = folder
-        .parent()
-        .and_then(|dir| dir.parent())
-        .map(|dir| dir.join("parts"))
-        && parts.is_dir()
-    {
-        walk_abs(&parts, &mut files);
-    }
-    Files::memory(files)
-}
-
-fn walk_abs(path: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
-    if path.is_dir() {
-        for entry in fs::read_dir(path).unwrap() {
-            walk_abs(&entry.unwrap().path(), out);
+impl Catalog {
+    fn read() -> Catalog {
+        let registry = repo().join("registry.jsonc");
+        let given = given_catalog("");
+        let mut beside = vec![(registry.clone(), fs::read(&registry).unwrap().into())];
+        for (path, bytes) in &given {
+            beside.push((repo().join("parts").join(path), bytes.clone().into()));
         }
-    } else if path.is_file() {
-        out.push((path.to_path_buf(), fs::read(path).unwrap()));
+        Catalog { beside, given }
+    }
+
+    /// The Block's files, the `parts/` beside `blocks/` and the `registry.jsonc` that makes that
+    /// folder a registry's, each at the absolute path disk reads it from, so the two readings
+    /// name the same files.
+    fn with(&self, block: &str) -> Files {
+        let mut files = Vec::new();
+        walk(
+            Path::new(""),
+            &repo().join("blocks").join(block),
+            &mut files,
+        );
+        let block = files.into_iter().map(|(path, bytes)| (path, bytes.into()));
+        Files::shared(self.beside.iter().cloned().chain(block))
     }
 }
 
@@ -321,15 +313,6 @@ fn each_folder_with_block_jsonc_is_a_block() {
     assert_eq!(blocks_in(tmp.path()), ["alpha", "zeta"]);
 }
 
-#[test]
-fn each_block_reads_and_runs_the_same_from_memory() {
-    layout::in_parallel(&blocks(), |block| {
-        let block = block.as_str();
-        let play = block == PLAY_BLOCK;
-        reads_and_passes(&same_both_ways(&repo(), block, play), block, play);
-    });
-}
-
 /// The repo's part folders, as a catalog handed in, each file by `<id>/<path>`.
 fn given_catalog(skip: &str) -> Vec<(String, Vec<u8>)> {
     let parts = repo().join("parts");
@@ -340,26 +323,6 @@ fn given_catalog(skip: &str) -> Vec<(String, Vec<u8>)> {
         .map(|(path, bytes)| (path.to_str().unwrap().to_string(), bytes))
         .filter(|(path, _)| !path.starts_with(&format!("{skip}/")))
         .collect()
-}
-
-/// A Block handed its catalog as part folders, as a browser is, reads and runs as it does from
-/// the `parts/` beside `blocks/`. The scene hash names the files that were read, and a handed-in
-/// catalog records those files at `parts/<id>/` inside the Block, so that hash is set aside.
-#[test]
-fn each_block_reads_and_runs_the_same_from_a_given_catalog() {
-    let catalog = given_catalog("");
-    layout::in_parallel(&blocks(), |block| {
-        let block = block.as_str();
-        let play = block == PLAY_BLOCK;
-        let disk = shown(&repo(), outcome(&Files::disk(), &repo(), block, play));
-        let given = memory(&repo(), block).with_catalog(catalog.clone());
-        let from_catalog = outcome(&given, Path::new(""), block, play);
-        assert_eq!(
-            scrub_scene_hash(&from_catalog),
-            scrub_scene_hash(&disk),
-            "{block}"
-        );
-    });
 }
 
 /// `scene_hash` covers the paths of the files that were read. A handed-in catalog and a Block
@@ -393,27 +356,6 @@ fn a_given_catalog_without_a_part_finds_it_missing() {
         messages(&files, scene),
         ["part `led-5mm` is not in the catalog this Block reads"]
     );
-}
-
-/// An installed Block reads its own copies, and reads and runs as the Block does.
-#[test]
-fn each_installed_block_reads_and_runs_the_same_from_memory() {
-    let tmp = TempDir::new().unwrap();
-    let base = tmp.path().canonicalize().unwrap();
-    layout::in_parallel(&blocks(), |block| {
-        let block = block.as_str();
-        let play = block == PLAY_BLOCK;
-        install(&base, block);
-        let found = same_both_ways(&base, block, play);
-        reads_and_passes(&found, block, play);
-        let ours = shown(&repo(), reading(&Files::disk(), &repo(), block));
-        let netlist = |found: &[String]| found[0].rsplit_once('\n').unwrap().0.to_string();
-        assert_eq!(
-            netlist(&found),
-            netlist(&ours),
-            "{block}: the installed netlist"
-        );
-    });
 }
 
 /// Part folders `install` wrote, sorted by folder name. A directory with no `part.jsonc` is not one.
@@ -462,6 +404,8 @@ fn edit_part(part: &Path) -> bool {
     {
         let mut bytes = fs::read(file).unwrap();
         bytes.push(0);
+        // The file is a link to the parts every test reads, so the edit is a new file.
+        fs::remove_file(file).unwrap();
         fs::write(file, bytes).unwrap();
     }
     fs::write(part.join("notes.txt"), "mine").unwrap();
@@ -519,22 +463,56 @@ fn finds(block: &str, reading: &str, code: &str, present: bool, lack: &str) {
     }
 }
 
-/// A missing part, an edited copy, and no firmware, each found the same way in memory as on
-/// disk, and so is the test transcript. The part removed is the first folder `install` wrote.
-/// The next folder is edited, and that edit is not a finding. A Block with no part folder or
-/// no image under `build/` says so, and the read still has to show every finding that Block can
-/// produce. The transcript is the window of the Block's own test file: its passed or failed
-/// line, each source line's number, and every reply. The read has already failed, so the run does not
-/// start.
+/// Every Block, read and linted six ways. One test holds them all, because each compares its
+/// reading with the one from disk, and one read of the repo's parts serves every Block.
+///
+/// - Memory holds the Block and the `parts/` beside `blocks/`, and reads as disk does.
+/// - A catalog handed in as part folders, as a browser's is, reads as that `parts/` does. The
+///   scene hash names the files that were read, and a handed-in catalog records those files at
+///   `parts/<id>/` inside the Block, so that hash is set aside.
+/// - The Block installed into a project reads its own copies, the same from disk and from
+///   memory, and its netlist is the Block's.
+/// - That install, broken as [`break_install`] breaks it, finds the same from memory as from
+///   disk, and so does its test transcript. A Block with no part folder or no image under
+///   `build/` says so, and the read still shows every finding that Block can produce. The
+///   transcript is the window of the Block's own test file: its passed or failed line, each
+///   source line's number, and every reply. The read has already failed, so the run does not
+///   start.
 #[test]
-fn a_broken_install_finds_the_same_from_memory() {
+fn each_block_reads_and_runs_the_same_from_memory_a_given_catalog_and_an_install() {
+    let catalog = Catalog::read();
     let tmp = TempDir::new().unwrap();
     let base = tmp.path().canonicalize().unwrap();
     layout::in_parallel(&blocks(), |block| {
         let block = block.as_str();
+        let play = block == PLAY_BLOCK;
+        let disk = outcome(&Files::disk(), &repo(), block, play);
+        reads_and_passes(&disk, block, play);
+        let memory_reads = outcome(&catalog.with(block), &repo(), block, play);
+        same_lines(block, "from memory", &disk, &memory_reads);
+
+        let disk = shown(&repo(), disk);
+        let given = memory(&repo(), block).with_catalog(catalog.given.clone());
+        let given = outcome(&given, Path::new(""), block, play);
+        same_lines(
+            block,
+            "from a given catalog",
+            &scrub_scene_hash(&disk),
+            &scrub_scene_hash(&given),
+        );
+
         let dir = install(&base, block);
+        let installed = installed_both_ways(&base, block, "installed", play);
+        reads_and_passes(&installed, block, play);
+        let netlist = |found: &[String]| found[0].rsplit_once('\n').unwrap().0.to_string();
+        assert_eq!(
+            netlist(&installed),
+            netlist(&disk),
+            "{block}: the installed netlist"
+        );
+
         let broken = break_install(&dir);
-        let found = same_both_ways(&base, block, true);
+        let found = installed_both_ways(&base, block, "a broken install", true);
         for (code, present, lack) in broken {
             finds(block, &found[0], code, present, lack);
         }

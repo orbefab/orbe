@@ -872,6 +872,9 @@ fn an_lc_ring_decays_by_bdf2_s_damping_whatever_its_dc_level() {
     let (low, want, steps) = decay(0.0);
     let (high, _, steps_high) = decay(5.0);
     assert_eq!(steps, steps_high, "steps at 0 V and at 5 V");
+    // The solver takes 11,035 steps today. Fewer is no loss, and more than a tenth more is a
+    // slower run.
+    assert!(steps <= 12_100, "{steps}");
     assert!(
         (high - low).abs() <= 0.01 * low,
         "{low:e} at 0 V, {high:e} at 5 V"

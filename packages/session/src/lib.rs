@@ -33,6 +33,9 @@ pub use command::{
 pub use condition::{Amount, Condition, Needle, Op, Rgb, State as Want, Unit};
 pub use duration::{Duration, ms_text, ms_value, shown as time_text};
 pub use layout::{LayoutAtError, layout_at};
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub use live::scenes_built;
 pub use live::{
     BRIGHTNESS_WINDOW, Channels, EDGES, EVENTS, FrameState, Glass, Live, NetworkLines, Pace,
     Progress, SERIAL_LINES, SPEED_SHOWN_AFTER, STEP_BUDGET, Sample, StepTimeoutHint,

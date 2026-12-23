@@ -270,27 +270,3 @@ fn a_required_blob_param_is_read_at_its_example() {
         ]
     );
 }
-
-/// The catalog's ESP32-S3 chips, module and boards build with no ROM and no app image: orbe
-/// carries the ROM, and the `app` and `partitions` a scene sets are the files the user built.
-#[test]
-fn the_catalog_esp32s3_parts_build_with_no_rom_and_no_app() {
-    let registry = build(&repo()).unwrap();
-    for id in [
-        "esp32s3-qfn56",
-        "esp32s3r8-qfn56",
-        "esp32s3-wroom-1-n16r8",
-        "esp32s3-devkitc-1",
-        "jc3636k718",
-    ] {
-        let version = common::newest(&registry.output, id);
-        let item = record(&registry.output, &format!("{id}@{version}"));
-        for file in item["files"].as_array().unwrap() {
-            let path = file["path"].as_str().unwrap();
-            assert!(
-                !path.ends_with(".bin") && !path.ends_with(".elf") && !path.starts_with("LICENSE"),
-                "{id} ships {path}"
-            );
-        }
-    }
-}

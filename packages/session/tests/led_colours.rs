@@ -7,27 +7,6 @@ use std::path::Path;
 use orbe_session::{Command, Data, Files, Got, Live, Reading};
 use serde_json::{Value, json};
 
-/// This repo's `parts/` as `dir/parts`, each file a hard link to the repo's, or a copy where a
-/// link cannot be made. A project reads no link that leads out of its folder.
-fn link_parts(dir: &Path) {
-    fn mirror(from: &Path, to: &Path) {
-        std::fs::create_dir_all(to).unwrap();
-        for entry in std::fs::read_dir(from).unwrap() {
-            let path = entry.unwrap().path();
-            let target = to.join(path.file_name().unwrap());
-            if path.is_dir() {
-                mirror(&path, &target);
-            } else if std::fs::hard_link(&path, &target).is_err() {
-                std::fs::copy(&path, &target).unwrap();
-            }
-        }
-    }
-    mirror(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../parts"),
-        &dir.join("parts"),
-    );
-}
-
 /// A 5 V source through `ohms` into red, then blue, then back to the source.
 fn series(ohms: &str) -> (tempfile::TempDir, Live) {
     let dir = tempfile::tempdir().unwrap();
@@ -35,7 +14,7 @@ fn series(ohms: &str) -> (tempfile::TempDir, Live) {
     for file in ["resistor.jsonc", "source.jsonc"] {
         std::fs::copy(fixture.join(file), dir.path().join(file)).unwrap();
     }
-    link_parts(dir.path());
+    orbe_scratch::link_parts(dir.path());
     let scene = json!({
         "format": 1,
         "parts": {
@@ -136,7 +115,7 @@ fn reversed_supply_past_vr_warns_on_3mm_and_5mm_leds_and_under_vr_stays_quiet() 
         for file in ["resistor.jsonc", "source.jsonc"] {
             std::fs::copy(fixture.join(file), dir.path().join(file)).unwrap();
         }
-        link_parts(dir.path());
+        orbe_scratch::link_parts(dir.path());
         let scene = json!({
             "format": 1,
             "parts": {

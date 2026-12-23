@@ -28,7 +28,7 @@ Before a push, run `scripts/check.sh lint` and the tests of the crates you chang
 | [`packages/engine`](../packages/engine/) | The simulation engine in Rust: the netlist and run folder, the circuit solver, and its test circuits and firmware. [`docs/engine`](engine/README.md) says how it fits together. |
 | [`packages/cores`](../packages/cores/) | Instruction-set cores. `xtensa` runs the ESP32 and ESP32-S3 cores, and `avr` runs the AVR instruction set. A core never names a vendor's registers. |
 | [`packages/socs`](../packages/socs/) | Chips around a core. `espressif` is the ESP32-S3 and `microchip` is the ATmega328P. A chip never decodes a CPU's instructions. |
-| [`packages/scratch`](../packages/scratch/) | `orbe-scratch`, the temp folder the tests use. It is removed when it drops, even when a test panics, and folders a test locked are opened first. |
+| [`packages/scratch`](../packages/scratch/) | `orbe-scratch`, the temp folder the tests use. It is removed when it drops, even when a test panics, and folders a test locked are opened first. It also holds one read-only copy of `parts/` per test run, which test projects hard-link to, so no test can change the checkout. |
 | [`packages/viewer`](../packages/viewer/) | The 3D scene viewer, in React and three.js. |
 | [`packages/brand`](../packages/brand/README.md) | The Orbefab brand, copied unchanged from the website repo, with `scripts/brand.sh` to check and refresh the copy. |
 | [`packages/asset-step`](../packages/asset-step/) | Imports each part's 3D model and checks it against the part's pins. |

@@ -26,8 +26,20 @@ impl Run {
 
 /// Runs `orbe` in `dir`.
 pub fn orbe(dir: &Path, args: &[&str]) -> Run {
+    run(dir, args, None)
+}
+
+/// [`orbe`] with its cache in the folder `cache`, so runs that share it fetch each file once.
+pub fn orbe_cached(dir: &Path, cache: &Path, args: &[&str]) -> Run {
+    run(dir, args, Some(cache))
+}
+
+fn run(dir: &Path, args: &[&str], cache: Option<&Path>) -> Run {
     let mut command = Command::new(env!("CARGO_BIN_EXE_orbe"));
     crate::registry_env::apply(&mut command);
+    if let Some(cache) = cache {
+        command.env("XDG_CACHE_HOME", cache);
+    }
     let output = command
         .args(args)
         .current_dir(dir)
