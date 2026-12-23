@@ -133,10 +133,10 @@ The 3D view fills the page, and one bar along its lower edge holds the controls.
 | 3D or Top, and the button that frames the circuit | From 900 px wide. Below that both are under More. |
 | More | Always. It holds the probe tool, the camera buttons, Only the circuit and, for a scene with a printed case, See through the case. |
 
-- A chip that has come stays until a new scene, and so does the chip of a card that is up. A chip opens its card, or closes it when it shows open. A chip on a card folded to its title, by the title or by a stage short of room, reads unpressed, and a press unfolds and raises the card. A chip whose card is out of sight counts the serial lines, warnings and network lines that arrived since, as a badge.
+- A chip that something came for stays until a new scene, and the chip of a card that is up stays as long as the card. On the site, Probes goes once its last probe and its card do. A chip opens its card, or closes it when it shows open. A chip on a card folded to its title, by the title or by a stage short of room, reads unpressed, and a press unfolds and raises the card. A chip whose card is out of sight counts the serial lines, warnings and network lines that arrived since, as a badge.
 - The top left holds the project's folder name, and under it what the session has to say: a press that waits for Play, the newest warning and the fault. A Block a page runs itself has no folder, so it shows no name. On a phone the time stands beside the name.
 - A ring stands on the part to press until something is pressed. It pulses four times, and stands still for a person who asks for less motion.
-- A choice in More, a press outside it or Escape closes it, and the keyboard's focus goes back to its button.
+- A choice in More or Escape closes it, and the keyboard's focus goes back to its button. A press outside closes it too, and the focus goes where the press puts it. The menu is whole inside the view however narrow the bar is.
 
 ## Cards
 
