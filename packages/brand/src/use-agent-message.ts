@@ -17,16 +17,17 @@ const NOTES = {
 /**
  * The message for the agent, with the visitor's words in it, and copying it. Put `formProps` on the
  * form, `inputProps` on its text box and `messageRef` on the element that shows the message. Where
- * the browser refuses to copy, the shown message is selected instead, and `note` says so.
+ * the browser refuses to copy, the shown message is selected instead, and `note` says so. `block` is
+ * the Block the message starts from.
  */
-export function useAgentMessage(ideas: readonly [Idea, ...Idea[]]) {
+export function useAgentMessage(ideas: readonly [Idea, ...Idea[]], block?: string) {
   const first = ideas[0].text;
   const [typed, setTyped] = useState(first);
   const [note, setNote] = useState<keyof typeof NOTES>("ready");
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const messageRef = useRef<HTMLParagraphElement>(null);
   const justFocused = useRef(false);
-  const message = agentMessage(typed, first);
+  const message = agentMessage(typed, first, block);
 
   useEffect(() => {
     // Words typed before the page was ready, or that the browser put back.

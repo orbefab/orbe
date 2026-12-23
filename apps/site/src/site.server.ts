@@ -1,6 +1,7 @@
 // What each page renders, read from the catalog the build gave the server side. Only the server
 // functions in data.ts call these, so none of it reaches the browser.
 import data from "virtual:orbe-site";
+import { blockNote, boardName } from "./blocks";
 import { type BlockCircuit, type PartUse, readCatalogUse, whereLine } from "./circuit";
 import { at } from "./paths";
 import { readmeParagraphs } from "./readme";
@@ -148,10 +149,20 @@ export function block(id: string) {
   const readmeText = readmeFile === undefined ? undefined : data.texts[readmeFile.sha256];
   if (readmeText === undefined) throw new Error(`${id} has no README.md`);
   const names = circuit.placed.map((placed) => placed.id);
+  const { group, project } = blockNote(id);
+  const picture = blockPictures.has(id) ? at.blockPicture(id) : null;
   return {
     item,
     links: linked(names),
     circuit,
+    group,
+    board: boardName(circuit.board.id, circuit.board.title).long,
+    wires: data.wireCounts[id] ?? 0,
+    picture,
+    ideas: [
+      { name: project.name, text: project.text, picture: at.partPicture(project.part) },
+      { name: "As it is", text: "this circuit, just as it is", picture: picture ?? at.partPicture(project.part) },
+    ] as const,
     readme: readmeParagraphs(readmeText, __ORBE_SITE_INSTALL__),
     speed: data.speeds[id] ?? null,
   };

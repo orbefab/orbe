@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { getBlock } from "../../data";
 import { breadcrumbJsonLd, head } from "../../head";
-import { BlockPage } from "../../pages/blocks";
+import { BlockPage } from "../../pages/block";
 import { at } from "../../paths";
 
 export const Route = createFileRoute("/blocks/$id")({

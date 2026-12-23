@@ -13,22 +13,19 @@ export interface BlockPlayerProps {
   readonly hold: `@${string}` | null;
   readonly registry: string;
   readonly wasm: string;
-  /** Fill the frame: the stage grows, and the summary and hold control sit under it. */
-  readonly fill?: boolean;
 }
 
-/** One Block live in 3D. The line under the stage is the Block's summary. Hold to press drives
- * the part the page named. */
-export function BlockPlayer({ name, summary: rawSummary, hold: press, registry, wasm, fill = false }: BlockPlayerProps) {
+/** One Block live in 3D, filling its frame. Its summary and Hold to press sit under it. */
+export function BlockPlayer({ name, summary: rawSummary, hold: press, registry, wasm }: BlockPlayerProps) {
   const [webgl, setWebgl] = useState<boolean | null>(null);
   const hold = useRef<ButtonHold | null>(null);
   const summary = rawSummary?.trim() ?? "";
   const pressable = press !== null && webgl === true;
 
   return (
-    <div className={fill ? "flex h-full min-h-0 min-w-0 flex-col text-screen-foreground" : undefined}>
-      <div className={fill ? "min-h-0 min-w-0 flex-1" : undefined} data-testid="block-stage">
-        <Stage fill={fill} label="Loading the Block" onWebgl={setWebgl}>
+    <div className="flex h-full min-h-0 min-w-0 flex-col text-screen-foreground">
+      <div className="min-h-0 min-w-0 flex-1" data-testid="block-stage">
+        <Stage fill label="Loading the Block" onWebgl={setWebgl}>
           {() => (
             <Suspense fallback={null}>
               <BlockView hold={hold} id={name} key={name} press={press} registry={registry} wasm={wasm} />
@@ -37,12 +34,12 @@ export function BlockPlayer({ name, summary: rawSummary, hold: press, registry, 
         </Stage>
       </div>
       {webgl === false || summary === "" ? null : (
-        <p className={`text-[15px] ${fill ? "wrap-anywhere shrink-0 px-3 pt-3 text-screen-muted" : "mt-3 text-muted-foreground"}`} data-testid="block-caption">
+        <p className="wrap-anywhere shrink-0 px-3 pt-3 text-[15px] text-screen-muted" data-testid="block-caption">
           {summary}
         </p>
       )}
       {pressable ? (
-        <div className={fill ? "shrink-0 px-3 pb-3" : undefined} key={name}>
+        <div className="shrink-0 px-3 pb-3" key={name}>
           <HoldButton
             className="mt-3 cursor-pointer rounded-full px-5 py-[9px] font-semibold text-base shadow-[inset_0_0_0_1.5px_currentColor] outline-offset-3 hover:bg-current/8 focus-visible:outline-3 focus-visible:outline-current"
             target={{ press: () => hold.current?.press(), release: () => hold.current?.release() }}

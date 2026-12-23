@@ -207,6 +207,8 @@ export interface SiteData {
   /** Each Block that plays below real time on the slowest CI runner measured, with its card speed
    * from scripts/block-speed-floors, in simulated seconds per wall second. */
   readonly speeds: Readonly<Record<string, number>>;
+  /** How many wires each Block's scene draws, by Block id. */
+  readonly wireCounts: Readonly<Record<string, number>>;
   /** The wire card: each wire kind's allowance for the edge check. */
   readonly wires: readonly WireKind[];
 }

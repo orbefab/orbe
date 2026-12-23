@@ -108,7 +108,20 @@ export function siteData(
   for (const { record } of catalog.blocks) {
     for (const file of record.files) if (isText(file.path)) texts[file.sha256] = decoder.decode(catalog.bytes(file.sha256));
   }
-  return { site, parts: catalog.parts, blocks: catalog.blocks, texts, scenes, shown, described, cards: partCards(catalog), pictures, speeds, wires };
+  return { site, parts: catalog.parts, blocks: catalog.blocks, texts, scenes, shown, described, cards: partCards(catalog), pictures, speeds, wireCounts: wireCounts(catalog), wires };
+}
+
+/** How many wires each Block's scene lists, which are the ones a person puts in. */
+function wireCounts(catalog: Catalog): Record<string, number> {
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const counts: Record<string, number> = {};
+  for (const { record } of catalog.blocks) {
+    const file = record.files.find((entry) => entry.path === "scene.jsonc");
+    if (file === undefined) throw new Error(`${record.name} has no scene.jsonc`);
+    const scene = parseJsonc(decoder.decode(catalog.bytes(file.sha256))) as { wires?: readonly unknown[] };
+    counts[record.name] = scene.wires?.length ?? 0;
+  }
+  return counts;
 }
 
 /** Each `{ value, unit }` in a part file's `model`, in file order. A value under `ratings` the

@@ -3,7 +3,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "re
 
 /** True when this browser can create a WebGL 2 context. The current three.js needs WebGL 2, so a
  * WebGL 1 context is a blank view, not a scene that is still loading. */
-function hasWebgl(): boolean {
+export function hasWebgl(): boolean {
   try {
     const canvas = document.createElement("canvas");
     const gl = canvas.getContext("webgl2");

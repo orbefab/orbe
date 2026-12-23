@@ -23,7 +23,6 @@ function EmbedPage() {
   return (
     <div className="h-dvh min-w-0 bg-screen" data-testid="block-embed">
       <BlockPlayer
-        fill
         hold={block.hold}
         name={block.name}
         registry={at.registry}

@@ -13,9 +13,9 @@ export interface Idea {
 
 /**
  * Cut around the visitor's own words, so a page can mark them. `instead` takes their place when there
- * are none.
+ * are none. `block` is the id of an orbe Block to start from.
  */
-export function agentMessage(typed: string, instead: string): { before: string; idea: string; after: string } {
+export function agentMessage(typed: string, instead: string, block?: string): { before: string; idea: string; after: string } {
   const idea = typed
     .replace(/\s+/g, " ")
     .trim()
@@ -24,7 +24,7 @@ export function agentMessage(typed: string, instead: string): { before: string; 
   return {
     before: "I want to build ",
     idea: idea || instead,
-    after: `.
+    after: `.${block === undefined ? "" : `\nStart from the orbe Block ${block}.`}
 Use orbe to design and test it before I buy parts.
 If orbe is not installed, run: ${INSTALL}
 Then run \`orbe skills get core\` and follow it.`,

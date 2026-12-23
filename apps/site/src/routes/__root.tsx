@@ -6,6 +6,12 @@ import { Shell } from "../pages/layout";
 import { at, sitePath } from "../paths";
 import css from "../site.css?url";
 
+/** With no script, a Block's files show in full under its picture, and nothing stretches beside them. */
+const NO_SCRIPT = `[data-nojs],[data-nojs-tall]{display:block!important;height:auto!important}
+[data-nojs-tall],[data-nojs-tall]+*{align-self:start}
+[data-nojs-tall] [data-testid=block-stage]{height:400px;flex:none}
+[data-nojs] pre{height:auto;max-height:400px}`;
+
 /** The embed is the player alone, so the home page can frame it. */
 const isEmbed = (pathname: string) => /^\/blocks\/[^/]+\/embed\/?$/.test(sitePath(pathname));
 
@@ -46,6 +52,9 @@ function Document({ children }: { children: ReactNode }) {
       <head>
         <HeadContent />
         <ThemeHead />
+        <noscript>
+          <style>{NO_SCRIPT}</style>
+        </noscript>
       </head>
       <body>
         {children}
