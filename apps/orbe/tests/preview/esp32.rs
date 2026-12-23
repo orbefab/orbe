@@ -10,6 +10,10 @@ use tempfile::TempDir;
 
 use super::{SUPPLY, common, orbe, project};
 
+#[cfg(feature = "preview")]
+#[path = "esp32/runs.rs"]
+mod runs;
+
 const CHIP: &str = include_str!("esp32-chip/part.jsonc");
 /// Revision 3's ROM, as `packages/engine/scripts/blobs.sh` files it. No part carries it yet.
 #[cfg(feature = "preview")]
