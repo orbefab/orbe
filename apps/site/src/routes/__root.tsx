@@ -22,7 +22,6 @@ export const Route = createRootRoute({
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
       { property: "og:type", content: "website" },
       { property: "og:site_name", content: "Orbefab" },
-      { property: "og:image", content: `https://orbefab.com${at.asset("logo.png")}` },
     ],
     links: [
       { rel: "stylesheet", href: css },

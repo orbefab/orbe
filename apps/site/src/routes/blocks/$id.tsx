@@ -14,6 +14,7 @@ export const Route = createFileRoute("/blocks/$id")({
       title,
       description: record?.description ?? record?.title ?? "",
       path,
+      ...(loaderData?.link ? { picture: { path: loaderData.link, alt: `${title}, running in orbe.` } } : {}),
       jsonLd: breadcrumbJsonLd("Blocks", title, path),
     });
   },

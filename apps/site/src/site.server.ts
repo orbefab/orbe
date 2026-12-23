@@ -153,6 +153,8 @@ export function block(id: string) {
     board: boardName(circuit.board.id, circuit.board.title).long,
     wires: data.wireCounts[id] ?? 0,
     picture,
+    /** The picture an app shows for a link to the page, or null when it has none. */
+    link: data.pictures.links.includes(id) ? at.blockLink(id) : null,
     ideas: [
       { name: project.name, text: project.text, picture: at.partPicture(project.part) },
       { name: "As it is", text: "this circuit, just as it is", picture: picture ?? at.partPicture(project.part) },

@@ -99,7 +99,7 @@ export function siteData(
   shown: Readonly<Record<string, string>>,
   scenes: Readonly<Record<string, readonly ScenePart[]>>,
   described: Readonly<Record<string, PartText>>,
-  pictures: SiteData["pictures"] = { parts: [], blocks: [] },
+  pictures: SiteData["pictures"] = { parts: [], blocks: [], links: [] },
   speeds: SiteData["speeds"] = {},
 ): SiteData {
   const decoder = new TextDecoder("utf-8", { fatal: true });

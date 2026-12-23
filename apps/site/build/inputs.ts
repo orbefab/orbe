@@ -12,7 +12,7 @@ import { discoveryEntries, llmsFullTxt, llmsTxt, type SitemapCatalog, sitemapPat
 import { at, ORIGIN } from "../src/paths.ts";
 import type { SiteData } from "../src/records.ts";
 import { blockScenes, blockSpeeds, type Catalog, partTexts, partViews, readCatalog, siteData } from "./catalog.ts";
-import { blockPicture, listedBlocks, listedParts, pictureFile } from "./pictures.ts";
+import { blockPicture, linkPicture, listedBlocks, listedParts, pictureFile } from "./pictures.ts";
 
 const REPO = resolve(import.meta.dirname, "../../..");
 const INPUT = join(REPO, ".scratch/site");
@@ -166,12 +166,12 @@ async function assemble(install: boolean): Promise<SiteData> {
   const pictures = {
     parts: listedParts(catalog).filter((id) => existsSync(pictureFile(id))),
     blocks: listedBlocks(catalog).filter((id) => existsSync(pictureFile(blockPicture(id)))),
+    links: listedBlocks(catalog).filter((id) => existsSync(pictureFile(linkPicture(id)))),
   };
   for (const id of pictures.parts) cpSync(pictureFile(id), join(PUBLIC, "parts", id, "picture.webp"));
-  for (const id of pictures.blocks) {
-    mkdirSync(join(PUBLIC, "blocks", id), { recursive: true });
-    cpSync(pictureFile(blockPicture(id)), join(PUBLIC, "blocks", id, "picture.webp"));
-  }
+  for (const id of catalog.blocks.map(({ record }) => record.name)) mkdirSync(join(PUBLIC, "blocks", id), { recursive: true });
+  for (const id of pictures.blocks) cpSync(pictureFile(blockPicture(id)), join(PUBLIC, "blocks", id, "picture.webp"));
+  for (const id of pictures.links) cpSync(pictureFile(linkPicture(id)), join(PUBLIC, "blocks", id, "link.jpg"));
   if (install) cpSync(join(REPO, "scripts/install.sh"), join(PUBLIC, "install.sh"));
   cpSync(join(REPO, "apps/site/_headers"), join(PUBLIC, "_headers"));
   writeFileSync(join(PUBLIC, "sitemap.xml"), sitemapXml(catalog, releaseLastmod(REPO, catalog)));
