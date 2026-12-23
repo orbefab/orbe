@@ -126,7 +126,7 @@ pub struct SheetPart {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub search: Option<String>,
     /// The links show the part at one value, as an example, so a maker orders the value in
-    /// `values` instead. True on a row with values and a link.
+    /// `values` instead. True on a row with values and a link, unless the link shows those values.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub buy_example: bool,
 }
@@ -458,8 +458,9 @@ pub(crate) fn text(node: &Node, key: &str) -> Option<String> {
     node.get(key).and_then(Node::str).map(str::to_string)
 }
 
-/// The shop links of a part at `values`. A param's `example` is the value its links show.
-fn shops(node: &Node, values: &[WrittenValue]) -> Vec<Shop> {
+/// The shop links of a part at `values`, and whether they are only an example of it. A param's
+/// `example` is the value its links show.
+fn shops(node: &Node, values: &[WrittenValue]) -> (Vec<Shop>, bool) {
     let example = |value: &WrittenValue| -> Option<WrittenValue> {
         let example = node.get("params")?.get(&value.name)?.get("example")?;
         Some(WrittenValue {
@@ -476,9 +477,11 @@ fn shops(node: &Node, values: &[WrittenValue]) -> Vec<Shop> {
         near && a.text == b.text
     };
     let shown: Vec<WrittenValue> = values.iter().filter_map(example).collect();
-    let differs = shown.len() == values.len() && shown.iter().zip(values).any(|(a, b)| !same(a, b));
+    let known = shown.len() == values.len();
+    let differs = known && shown.iter().zip(values).any(|(a, b)| !same(a, b));
     let words: Vec<String> = shown.iter().filter_map(value_words).collect();
-    node.get("buy")
+    let links: Vec<Shop> = node
+        .get("buy")
         .and_then(Node::items)
         .into_iter()
         .flatten()
@@ -490,7 +493,9 @@ fn shops(node: &Node, values: &[WrittenValue]) -> Vec<Shop> {
                 shows: differs.then(|| words.join(", ")),
             })
         })
-        .collect()
+        .collect();
+    let example = !links.is_empty() && (differs || !known);
+    (links, example)
 }
 
 /// The words a shop's search finds a part by: its maker and part number, or else its title.
@@ -541,7 +546,7 @@ fn parts_list(
             continue;
         }
         let tree = trees.get(&instance.part);
-        let buy = tree.map(|t| shops(t, &written)).unwrap_or_default();
+        let (buy, buy_example) = tree.map(|t| shops(t, &written)).unwrap_or_default();
         let at = list
             .iter()
             .rposition(|row| row.part == instance.part)
@@ -552,7 +557,7 @@ fn parts_list(
                 part: instance.part.clone(),
                 title: tree.and_then(|t| text(t, "title")),
                 version: tree.and_then(|t| text(t, "version")),
-                buy_example: !written.is_empty() && !buy.is_empty(),
+                buy_example,
                 bands: (netlist.view.parts.get(&instance.part))
                     .and_then(|data| value_bands(data, &written)),
                 search: tree.filter(|_| buy.is_empty()).and_then(search_words),

@@ -385,9 +385,11 @@ fn parts_text(text: &mut String, sheet: &Sheet) {
         );
     }
     let mut own = 0;
+    let mut more = "";
     for jumpers in &sheet.jumpers {
         match jumpers.ends {
             Some([from, to]) => {
+                more = "more ";
                 let _ = writeln!(
                     text,
                     "| {} | Jumper wire, {from} to {to} |  | the scene's wires | any colour |",
@@ -400,9 +402,9 @@ fn parts_text(text: &mut String, sheet: &Sheet) {
     text.push('\n');
     if own > 0 {
         let run = if own == 1 {
-            "1 more wire runs"
+            format!("1 {more}wire runs")
         } else {
-            &format!("{own} more wires run")
+            format!("{own} {more}wires run")
         };
         let _ = writeln!(
             text,

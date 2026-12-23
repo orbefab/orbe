@@ -420,7 +420,8 @@ fn a_part_with_values_takes_a_row_for_each_value() {
     let each: Vec<(Vec<&str>, f64)> = rows
         .iter()
         .map(|row| {
-            assert_eq!(row["buy_example"], true, "{row}");
+            let other = row["values"][0]["amount"] != 220.0;
+            assert_eq!(row["buy_example"] == true, other, "{row}");
             assert_eq!(row["values"][0]["name"], "resistance", "{row}");
             assert_eq!(row["values"][0]["unit"], "ohm", "{row}");
             (
@@ -527,6 +528,42 @@ fn the_parts_list_counts_the_jumper_wires() {
     ] {
         assert!(text.contains(says), "no `{says}`:\n{text}");
     }
+
+    // With no jumper before them, the wires on a part's own lead are not `more` of anything.
+    let dir = block_in_catalog(
+        "leads",
+        r#"{ "format": 1,
+             "parts": { "bat": { "type": "battery-9v" }, "r1": { "type": "resistor-axial", "resistance": "10k" } },
+             "ground": "bat.neg",
+             "wires": [["bat.pos", "r1.a"], ["r1.b", "bat.neg"]] }"#,
+    );
+    let run = orbe_with(
+        &dir.path().join("blocks/leads"),
+        &["sheet", "--only", "parts"],
+        None,
+    );
+    assert!(
+        run.stdout.contains(
+            "\n2 wires run from a part's own lead or terminal, which may need no jumper.\n"
+        ),
+        "{}{}",
+        run.stdout,
+        run.stderr
+    );
+}
+
+/// A link that opens at the value the row takes says nothing of an example.
+#[test]
+fn a_link_at_the_rows_own_value_is_no_example() {
+    let text = orbe(&["sheet", &scene("nano-led-fade"), "--only", "parts"]).stdout;
+    assert!(text.contains(" 220 ohm | "), "{text}");
+    assert!(!text.contains("example"), "{text}");
+    let list = data("nano-button-led", &["--only", "parts"]);
+    let examples: Vec<(&Value, bool)> = (list["parts"].as_array().unwrap().iter())
+        .filter(|row| row["part"] == "resistor-axial")
+        .map(|row| (&row["values"][0]["amount"], row["buy_example"] == true))
+        .collect();
+    assert_eq!(examples, [(&json!(10_000.0), true), (&json!(220.0), false)]);
 }
 
 /// A part with no link says what to search for: its maker and number, or else its title.
@@ -665,14 +702,27 @@ fn only_may_come_before_the_command() {
 /// A part the scene keeps for drawing only goes on the bench list with the scene's reason.
 #[test]
 fn the_bench_lists_a_part_the_scene_does_not_simulate() {
-    let run = orbe(&["sheet", &scene("nano-button-led"), "--only", "bench"]);
+    let dir = block_in_catalog(
+        "open-header",
+        r#"{ "format": 1,
+             "parts": {
+               "bb": { "type": "breadboard-400" },
+               "bat": { "type": "battery-9v" },
+               "r1": { "type": "resistor-axial", "resistance": "10k" },
+               "header": { "type": "pin-header-1x3", "not_simulated": "Nothing in the circuit is wired to it." } },
+             "layout": { "bb": { "at": [0, 0, 0] }, "header": { "on": { "1": "bb.f26" } } },
+             "ground": "bat.neg",
+             "wires": [["bat.pos", "r1.a"], ["r1.b", "bat.neg"]] }"#,
+    );
+    let block = dir.path().join("blocks/open-header");
+    let run = orbe_with(&block, &["sheet", "--only", "bench"], None);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout.contains("### `header`, Pin header, 1 x 3, 2.54 mm\n\n- the whole part: The scene keeps it for drawing only, and orbe simulates none of it. Nothing in the circuit is wired to it.\n"),
         "{}",
         run.stdout
     );
-    let data = data("nano-button-led", &["--only", "bench"]);
+    let data = data_in(dir.path(), "open-header", &["--only", "bench"]);
     let header = data["bench"]["parts"]
         .as_array()
         .unwrap()
