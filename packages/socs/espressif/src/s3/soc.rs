@@ -1129,6 +1129,11 @@ impl Soc {
             && value & sar::IOMUX_CLK_EN != 0
     }
 
+    /// The pad of each ADC conversion that waits for its sample.
+    pub(crate) fn sampling(&self) -> impl Iterator<Item = u8> {
+        self.sar.sampling()
+    }
+
     /// Gives each ADC conversion that waits for its sample the code at its pad's `volts`.
     pub(crate) fn sample(&mut self, volts: impl Fn(u8) -> f64) {
         self.sar.sample(volts);

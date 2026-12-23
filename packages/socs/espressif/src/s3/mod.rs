@@ -695,6 +695,12 @@ impl Esp32s3 {
         }
     }
 
+    /// The GPIO of each ADC conversion the chip reported a `sample` halt for, until
+    /// [`sample`](Self::sample) answers it.
+    pub(crate) fn sampling(&self) -> impl Iterator<Item = u8> {
+        self.soc.sampling()
+    }
+
     /// Gives each ADC conversion the chip reported a `sample` halt for the code at its pad's
     /// voltage: `volts` of a GPIO that [`adc_pad`] names, against `GND`.
     pub fn sample(&mut self, volts: impl Fn(u8) -> f64) {

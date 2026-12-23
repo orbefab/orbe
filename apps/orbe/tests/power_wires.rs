@@ -334,6 +334,30 @@ fn a_doubtful_supply_or_ground_is_a_seen_line_and_a_lint() {
     }
 }
 
+/// A ring with no ground wire sets off many warnings, and the wire left out leads the verdict.
+#[test]
+fn a_missing_wire_leads_the_problems_it_causes() {
+    let ground = r##"["bb.Z29", "ring.GND", { "color": "#161616" }],"##;
+    let dir = block("nano-neopixel-ring", &[(ground, "")]);
+    let found = problems(&dir);
+    assert!(found.len() > 5, "{found:#?}");
+    assert_eq!(found[0], "scene.unconnected: `ring` has no wire on GND");
+}
+
+/// A BMP280 with its core and its I/O supply on one 5 V rail is over its limit once.
+#[test]
+fn two_supply_pins_on_one_rail_say_an_overvoltage_once() {
+    let dir = bench(
+        r#""v1": { "type": "./supply", "voltage": 5 }, "u": { "type": "bmp280" }"#,
+        r#"["v1.pos", "u.VDD"], ["v1.pos", "u.VDDIO"], ["v1.neg", "u.GND"], ["v1.pos", "u.CSB"], ["v1.pos", "u.SDI"], ["v1.pos", "u.SCK"], ["v1.neg", "u.SDO"]"#,
+        "v1.neg",
+        &[],
+    );
+    let found = problems(&dir);
+    let supply = found.iter().filter(|line| line.contains("u.VDD"));
+    assert_eq!(supply.count(), 1, "{found:#?}");
+}
+
 /// No hint joins two supplies: a loose battery lead goes to what the battery powers, and a
 /// ground pin on a supply's wire moves off it.
 #[test]

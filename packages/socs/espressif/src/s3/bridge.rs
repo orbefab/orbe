@@ -799,6 +799,13 @@ impl Mcu for Bridge {
         (self.drove | now) >> output & 1 == 1
     }
 
+    fn sampling(&self) -> u32 {
+        self.chip
+            .sampling()
+            .filter_map(|pad| self.sampled.iter().position(|&gpio| gpio == pad))
+            .fold(0, |mask, k| mask | 1 << k)
+    }
+
     /// Its ADC pads' voltages, in `sampled` order, and the scene's ambient temperature.
     fn sample(&mut self, _at: Time, volts: &[f64], world: &Readings) {
         let sampled = &self.sampled;

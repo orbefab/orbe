@@ -103,8 +103,10 @@ struct Open {
     unlisted: Option<Stepped>,
     /// Each supply pin's low episodes as `open`, a CLI `step` or a `pause` last listed them.
     /// `rating.supply_low` merges a pin's episodes, so its key cannot tell a new one from one
-    /// already listed. See [`Self::list_supply`].
+    /// already listed. See [`Self::list_open`].
     listed_supply: Vec<SupplyMark>,
+    /// Each gate nothing drives as one of those last listed it.
+    listed_gates: BTreeMap<Key, step::ListedGate>,
     /// The `near` marks a reply listed, by code and ref.
     listed_near: BTreeSet<(String, String)>,
     /// The findings when the last step ended, or at `open`. One a step finds at its start but
@@ -875,6 +877,7 @@ impl Open {
             owed: std::time::Duration::ZERO,
             unlisted: None,
             listed_supply: Vec::new(),
+            listed_gates: BTreeMap::new(),
             listed_near: BTreeSet::new(),
             seen: BTreeSet::new(),
             scene,
@@ -988,7 +991,7 @@ impl Open {
         self.playing = false;
         let mut played = self.unlisted.take();
         let listed = match &mut played {
-            Some(held) => self.list_supply(held),
+            Some(held) => self.list_open(held),
             None => Ok(()),
         };
         let data = Data::Paced {
@@ -1043,12 +1046,14 @@ impl Open {
             .collect()
     }
 
-    /// The engine's diagnostics, the fault, and each rating through the probe. A rating the
-    /// engine found on an accepted step is the probe's copy, so the time it is still over runs
-    /// to now, not to the last accepted step. A rating over now is the probe's too.
+    /// The engine's diagnostics, the fault, and each rating and each gate nothing drives through
+    /// the probe. One the engine found on an accepted step is the probe's copy, so the time it
+    /// still lasts runs to now, not to the last accepted step. A rating over now is the probe's
+    /// too.
     fn findings(&self, probe: &Probe) -> Vec<EngineDiagnostic> {
         let mut found = self.engine.diagnostics();
-        let over = self.engine.over_ratings(probe);
+        let mut over = self.engine.over_ratings(probe);
+        over.extend(self.engine.undriven_gates(probe));
         let probed: BTreeSet<Key> = over.iter().map(key).collect();
         // The probe's `rating.supply_low` comes with the ratings over now.
         found.retain(|diagnostic| {
@@ -1091,6 +1096,7 @@ impl Open {
         let by_design = diagnostic.accepted().is_some_and(|by| by["by"] == "part");
         let margin = crate::reply::margin_json(d.code(), self.card_margin(d)).or_else(|| match d {
             EngineDiagnostic::NetSlowEdge(edge) => Some(crate::reply::slow_edge_margin(edge)),
+            EngineDiagnostic::NetUndriven(undriven) => crate::reply::undriven_margin(undriven.rule),
             _ => None,
         });
         if !by_design && let Some(margin) = margin {

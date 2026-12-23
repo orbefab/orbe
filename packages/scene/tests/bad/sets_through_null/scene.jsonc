@@ -5,7 +5,7 @@
     "nano": { "type": "nano-board", "firmware": "build/button.ino.hex" },
     "btn1": { "type": "tactile-switch-6mm" },
     "r2": { "type": "resistor-axial", "resistance": "10k" }, // pull-down, so D2 reads low while open
-    "r1": { "type": "./parts/myres.jsonc", "resistance": "220", "power": "0.5" },
+    "r1": { "type": "./parts/myres.jsonc", "resistance": "220" },
     "led1": { "type": "led-5mm" },
   },
   "wires": [

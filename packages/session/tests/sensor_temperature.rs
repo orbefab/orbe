@@ -142,16 +142,12 @@ fn a_world_that_leaves_mid_run_counts_from_the_change_to_the_snapshot() {
 
 /// The BMP280's supply pins at 5 V are over their 4.25 V rating from t = 0: the first step's
 /// row, 1 ps after it, already reads them over. Their time over runs from there to the snapshot.
+/// `VDD` and `VDDIO` share the rail, so `VDD` says it for both.
 #[test]
 fn a_pin_over_its_voltage_rating_counts_its_time_up_to_the_snapshot() {
     let mut live = open("5", true, "25");
     run(&mut live, "step 10ms");
-    let over = |ms: u64| {
-        vec![
-            ("u2.VDD".to_string(), self::ms(ms * MS)),
-            ("u2.VDDIO".to_string(), self::ms(ms * MS)),
-        ]
-    };
+    let over = |ms: u64| vec![("u2.VDD".to_string(), self::ms(ms * MS))];
     assert_eq!(snapshot(&mut live, "rating.voltage"), over(10));
     run(&mut live, "step 1ms");
     assert_eq!(snapshot(&mut live, "rating.voltage"), over(11));

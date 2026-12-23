@@ -528,6 +528,12 @@ fn check_tran(
             vec![("rating.current".to_string(), "#u1.iout".to_string())],
             "{label}"
         );
+    } else if label.ends_with("diode-led-two-caps") {
+        assert_eq!(
+            found,
+            vec![("capacitor.power_on_surge".to_string(), "#c2".to_string())],
+            "{label}"
+        );
     } else {
         assert!(found.is_empty(), "{label}: {found:?}");
     }

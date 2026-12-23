@@ -8,8 +8,9 @@ use super::active::{US, capacitor, resistor, volts};
 use super::avr::stepped_board;
 use super::fixtures::open;
 use super::max7219_records::{at_each_latch, edge_count, led, max7219_on, rated_atmega_on, source};
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Diagnostic, Group, UndrivenRule};
 use crate::display::lit_count;
+use crate::logic::Level;
 use crate::name::{Name, Ref};
 use crate::netlist::Netlist;
 use crate::session::BUDGET;
@@ -20,6 +21,10 @@ const HC595: &str = include_str!("../../../tests/firmware/hc595_bang.hex");
 const HC595_SPI: &str = include_str!("../../../tests/firmware/hc595_spi.hex");
 const HC595_PULLUP: &str = include_str!("../../../tests/firmware/hc595_pullup.hex");
 const HC595_IDLE_HIGH: &str = include_str!("../../../tests/firmware/hc595_idle_high.hex");
+const HC595_NO_SER: &str = include_str!("../../../tests/firmware/hc595_no_ser.hex");
+const HC595_LATE_SER: &str = include_str!("../../../tests/firmware/hc595_late_ser.hex");
+const LATE_DIN: &str = include_str!("../../../tests/firmware/max7219_late_din.hex");
+const HC595_READBACK: &str = include_str!("../../../tests/firmware/hc595_readback.hex");
 
 /// Long enough for [`CHAIN`]'s five frames.
 const CHAIN_STOP: u64 = 200 * US;
@@ -298,13 +303,26 @@ fn hc595(vcc: &str, srclk: &str, qhp: &str, nets: &[&str], parts: &[String]) -> 
     hc595_running(HC595, HC595_STOP, vcc, srclk, qhp, nets, parts)
 }
 
-/// [`hc595`] with the chip running `firmware` to `stop`.
+/// [`hc595`] with the chip running `firmware` to `stop`. `qhp` is a net of its own or one of the
+/// chip's port pins, such as `pb4`.
 fn hc595_running(
     firmware: &str,
     stop: u64,
     vcc: &str,
     srclk: &str,
     qhp: &str,
+    nets: &[&str],
+    parts: &[String],
+) -> Netlist {
+    let mcu = rated_atmega_on("vcc", firmware);
+    hc595_on(mcu, stop, [vcc, srclk, qhp], nets, parts)
+}
+
+/// [`hc595_running`] on the chip `mcu`, with the register's supply, clock and `QHp` nets.
+fn hc595_on(
+    mcu: String,
+    stop: u64,
+    [vcc, srclk, qhp]: [&str; 3],
     nets: &[&str],
     parts: &[String],
 ) -> Netlist {
@@ -316,10 +334,11 @@ fn hc595_running(
         all.push(resistor(&format!("r{net}"), net, "half", 10e3));
     }
     all.extend_from_slice(parts);
-    let mut named = vec!["half", qhp];
+    let mut named = vec!["half"];
+    named.extend((!qhp.starts_with('p')).then_some(qhp));
     named.extend(OUTPUTS);
     named.extend_from_slice(nets);
-    let mut netlist = stepped_board(stop, US, &named, &all, rated_atmega_on("vcc", firmware));
+    let mut netlist = stepped_board(stop, US, &named, &all, mcu);
     wire(&mut netlist, &[], &[]);
     netlist
 }
@@ -351,6 +370,148 @@ fn ends_on_0x0f(levels: &[Vec<f64>]) -> bool {
         let last = *rows.last().unwrap();
         if k >= 4 { last > 4.5 } else { last < 0.5 }
     })
+}
+
+/// `mcu` started from power-on, with the shortest start from reset, 1,038 cycles.
+fn from_power_on(mcu: &str) -> serde_json::Value {
+    let mut mcu: serde_json::Value = serde_json::from_str(mcu).unwrap();
+    mcu["start"] = "power_on".into();
+    mcu["fuses"]["low"] = 0xEE.into();
+    mcu
+}
+
+/// The `net.undriven` warnings of [`hc595_on`] running `firmware` from power-on, with the clock
+/// on `srclk`.
+fn undriven_on(firmware: &str, srclk: &str, nets: &[&str], parts: &[String]) -> Vec<Diagnostic> {
+    let mcu = from_power_on(&rated_atmega_on("vcc", firmware)).to_string();
+    let netlist = hc595_on(mcu, HC595_STOP, ["vcc", srclk, "qhp"], nets, parts);
+    undriven(outputs(&netlist).1)
+}
+
+fn undriven(mut warnings: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    warnings.retain(|warning| warning.code() == "net.undriven");
+    warnings
+}
+
+/// A sketch that never makes `SER`'s pin an output clocks in the bits it leaves to nothing. The
+/// ones it leaves to the pull-up are driven.
+#[test]
+fn a_shift_register_that_latches_bits_nothing_drove_warns_once() {
+    let found = undriven_on(HC595_NO_SER, "pb4", &[], &[]);
+    let [Diagnostic::NetUndriven(undriven)] = &found[..] else {
+        panic!("{found:?}");
+    };
+    assert_eq!(undriven.rule, UndrivenRule::ClockedInput);
+    assert_eq!(undriven.pin.to_string(), "#sr.pin.SER");
+    assert_eq!(undriven.net.to_string(), "#net.pb3");
+    assert_eq!(
+        undriven.clock.as_ref().unwrap().to_string(),
+        "#sr.pin.SRCLK"
+    );
+    assert_eq!(found[0].group(), Group::BuildProblem);
+
+    // A resistor on the line drives it, and so does a sketch that sets its pins as outputs.
+    let pull_down = resistor("rser", "pb3", "gnd", 10e3);
+    assert_eq!(undriven_on(HC595_NO_SER, "pb4", &[], &[pull_down]), []);
+    assert_eq!(undriven_on(HC595, "pb4", &[], &[]), []);
+}
+
+/// [`HC595_SPI`] with `MOSI` left an input: `ldi r16,0x2D` made `ldi r16,0x25`, its checksum 8 up.
+fn spi_with_mosi_an_input() -> String {
+    let changed = (HC595_SPI.replace("0CBD0DE2", "0CBD05E2")).replace("0DB507FF17", "0DB507FF1F");
+    assert_ne!(changed, HC595_SPI);
+    changed
+}
+
+/// The SPI hardware sends its bytes as records, from a pin the sketch left an input as from one
+/// it drives.
+#[test]
+fn bytes_the_spi_hardware_sends_count_as_the_pins_edges_do() {
+    let spi = spi_with_mosi_an_input();
+    let found = undriven_on(&spi, "pb5", &[], &[]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].rule(), Some("clocked_input"));
+    assert_eq!(undriven_on(HC595_SPI, "pb5", &[], &[]), []);
+    let pull_down = resistor("rser", "pb3", "gnd", 10e3);
+    assert_eq!(undriven_on(&spi, "pb5", &[], &[pull_down]), []);
+}
+
+/// Bits nothing drove that a driven byte pushes out, or that `SRCLR` clears, before the register
+/// latches reach no output. The third time the sketch latches them.
+#[test]
+fn bits_nothing_drove_count_only_while_the_register_holds_them() {
+    // A capacitor on the clock keeps its edges, so the same bits come the other way too.
+    for parts in [vec![], vec![capacitor("cclk", "pb4", 1e-18)]] {
+        let mcu = from_power_on(&rated_atmega_on("vcc", HC595_LATE_SER)).to_string();
+        let netlist = hc595_on(mcu, HC595_STOP, ["vcc", "pb4", "qhp"], &[], &parts);
+        let run = finish(&netlist, HC595_STOP, &[]);
+        let latches = rises_of(&run.trace, "PB0");
+        assert_eq!(latches.len(), 3, "{latches:?}");
+        let found = undriven(run.diagnostics);
+        let [warning] = &found[..] else {
+            panic!("{found:?}");
+        };
+        let at = warning.at().unwrap().as_ps();
+        assert!(
+            (latches[1]..latches[2]).contains(&at),
+            "{at} ps against latches at {latches:?}"
+        );
+    }
+}
+
+/// When the pin `pin` of the chip rose.
+fn rises_of(trace: &Trace, pin: &str) -> Vec<u64> {
+    let logic = trace.logic().unwrap();
+    let signal: Ref = format!("#u1.logic.{pin}").parse().unwrap();
+    let index = logic.signals().iter().position(|s| *s == signal).unwrap();
+    (logic.changes().iter())
+        .filter(|change| change.signal == index && change.level == Level::High)
+        .map(|change| change.at.as_ps())
+        .collect()
+}
+
+/// A MAX7219 does not read the top four bits of a word, so only the second word, whose fifth bit
+/// comes from a pin nothing drives, counts.
+#[test]
+fn a_max7219_counts_only_the_bits_it_reads() {
+    for parts in [vec![], vec![capacitor("cclk", "pb0", 1e-18)]] {
+        let mut all = max7219_on("m0", "vcc", "pb0", "pb1", "out").to_vec();
+        all.extend(parts);
+        let mcu = from_power_on(&rated_atmega_on("vcc", LATE_DIN)).to_string();
+        let mut netlist = stepped_board(HC595_STOP, US, &["out", "m0_iset"], &all, mcu);
+        wire(&mut netlist, &[], &[]);
+        let run = finish(&netlist, HC595_STOP, &[]);
+        let latches = rises_of(&run.trace, "PB2");
+        assert_eq!(latches.len(), 2, "{latches:?}");
+        let found = undriven(run.diagnostics);
+        let [Diagnostic::NetUndriven(warning)] = &found[..] else {
+            panic!("{found:?}");
+        };
+        assert_eq!(warning.pin.to_string(), "#m0.pin.DIN");
+        assert!((latches[0]..latches[1]).contains(&warning.at.as_ps()));
+    }
+}
+
+/// Another chip that has no power runs no sketch, and drives nothing here.
+#[test]
+fn a_chip_that_is_off_does_not_hide_the_bits_another_clocks() {
+    let mut other: serde_json::Value =
+        serde_json::from_str(&rated_atmega_on("off", HC595)).unwrap();
+    other["name"] = "u2".into();
+    let mut nets = vec!["off".to_string()];
+    for net in other["pins"].as_object_mut().unwrap().values_mut() {
+        let name = net.as_str().unwrap();
+        if name != "off" && name != "gnd" {
+            let own = format!("u2_{name}");
+            nets.push(own.clone());
+            *net = own.into();
+        }
+    }
+    let nets: Vec<&str> = nets.iter().map(String::as_str).collect();
+    let parts = [other.to_string(), resistor("roff", "off", "gnd", 10e3)];
+    let found = undriven_on(HC595_NO_SER, "pb4", &nets, &parts);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].rule(), Some("clocked_input"));
 }
 
 /// A 74HC595 takes the sketch's bits as records and drives its outputs as on the edges, through
@@ -566,4 +727,34 @@ fn a_clock_that_idles_high_after_it_became_an_output_reads_as_its_edges() {
     let mut shown = register(&levels);
     shown.dedup();
     assert_eq!(shown, [0x00, 0x01, 0xA5, 0x4B, 0x0F]);
+}
+
+/// A 74HC595 gives each byte back on `QH'` while the next one shifts in. `QH'` answers a clock
+/// rise 17 ns after it, less than a cycle. Modes 0 and 3 sample on the rise, before the answer,
+/// so 0xC1 and 0x35 come back whole. Modes 1 and 2 sample on the fall, after it, so they read
+/// from bit 6 on. The last bit of mode 1 is then bit 7 of the next byte sent, 0 both times. In
+/// mode 2 `MOSI` moves to the next bit on the rise that shifts it in, so the register holds bit 0
+/// twice, which is 1 both times. An unused diode on the clock is a part no fast path takes.
+#[test]
+fn hardware_spi_reads_a_74hc595_back_in_every_mode() {
+    let diode = serde_json::json!({
+        "name": "d1", "kind": "diode", "pins": { "anode": "gnd", "cathode": "pb5" },
+        "saturation_current": { "value": 1e-14, "unit": "A" },
+        "emission_coefficient": { "value": 1.0, "unit": "1" },
+        "series_resistance": { "value": 1.0, "unit": "ohm" },
+        "ratings": { "current": null, "power": null },
+    });
+    for parts in [vec![], vec![diode.to_string()]] {
+        let netlist = hc595_running(HC595_READBACK, 600 * US, "vcc", "pb5", "pb4", &[], &parts);
+        let mut session = open(&netlist, Vec::new(), BUDGET);
+        session.advance_to(Time::from_ps(600 * US));
+        let (bytes, _) = (session.serial_since(Default::default())).expect("no byte was dropped");
+        let read: Vec<u8> = bytes.iter().map(|byte| byte.byte).collect();
+        assert_eq!(
+            read,
+            [0xC1, 0x35, 0x82, 0x6A, 0x83, 0x6B, 0xC1, 0x35],
+            "modes 0 to 3, with {} parts more",
+            parts.len()
+        );
+    }
 }

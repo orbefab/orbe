@@ -15,7 +15,7 @@ A diagnostic is one JSON object. The fields are written in this order.
 
 The run sorts diagnostics by `t_ps`, then `code`, then `refs`, then the JSON bytes of the whole object. A `null` time sorts before a number, so every input finding precedes a solver finding.
 
-A session's `diagnostics()` returns the warnings found so far, and once the session ends they are that list's. While it runs, a `Pulses` record still in flight is not yet counted, as the rustdoc of `Session::diagnostics` in [session.rs](../../packages/engine/src/session.rs) says. The folder's warnings are `net.floating`, `scene.no_supply`, `trace.row_interpolated`, `rating.current`, `rating.power`, `rating.voltage`, `rating.supply_low`, `rating.supply_reversed`, `rating.temperature`, `regulator.current_limit`, `mosfet.body_diode`, `chip.protocol`, `chip.unmodeled_feature`, `chip.supply_low`, `chip.input_level`, `chip.link_miswired`, `chip.link_levels`, `chip.floating_input`, `chip.unmodeled_register`, `chip.restart`, `network.http`, `network.tls`, `network.dns` and `network.join`. `diagnostics()` returns all but `trace.row_interpolated`. It leaves out `trace.row_interpolated`, because that warning names a grid row whose probe failed twice, and only a recorded trace defines those rows. An open session has no grid. The accepted steps do not depend on the grid, and neither do the warnings `diagnostics()` returns. Every other code on this page is an error. The error that ends a run is `fault` on the session, and `diagnostics()` does not return it. [rating.current](#ratingcurrent) says when the samples are taken.
+A session's `diagnostics()` returns the warnings found so far, and once the session ends they are that list's. While it runs, a `Pulses` record still in flight is not yet counted, as the rustdoc of `Session::diagnostics` in [session.rs](../../packages/engine/src/session.rs) says. The folder's warnings are `net.floating`, `scene.no_supply`, `trace.row_interpolated`, `rating.current`, `rating.power`, `rating.voltage`, `rating.supply_low`, `rating.supply_reversed`, `rating.temperature`, `regulator.current_limit`, `mosfet.body_diode`, `net.undriven`, `capacitor.power_on_surge`, `chip.protocol`, `chip.unmodeled_feature`, `chip.supply_low`, `chip.input_level`, `chip.link_miswired`, `chip.link_levels`, `chip.floating_input`, `chip.unmodeled_register`, `chip.restart`, `network.http`, `network.tls`, `network.dns` and `network.join`. `diagnostics()` returns all but `trace.row_interpolated`. It leaves out `trace.row_interpolated`, because that warning names a grid row whose probe failed twice, and only a recorded trace defines those rows. An open session has no grid. The accepted steps do not depend on the grid, and neither do the warnings `diagnostics()` returns. Every other code on this page is an error. The error that ends a run is `fault` on the session, and `diagnostics()` does not return it. [rating.current](#ratingcurrent) says when the samples are taken.
 
 A run whose diagnostics are all warnings still writes the operating point. A run with an error writes the observations it reached, as [run-folder.md](run-folder.md#observationsjson) says. That is `{}` when nothing solved, as at t = 0. A transient keeps its grid rows before the error, and its last accepted step is the last row. Its observations end there. A warning found before that error is kept, including a rating sampled on any accepted step before it.
 
@@ -465,6 +465,25 @@ A 1-Wire line on a chip pin `DQ`, a single-wire `DATA` line, a latch's `RCLK` or
 Refs are the net. `t_ps` is the edge or the clock edge at which the line first fails.
 
 `data` holds `seconds`, the edge's time, `limit`, the longest it may take, `rule`, what sets that limit, `quarter_gap`, `i2c_standard_mode`, `i2c_fast_mode` or `i2c_fast_mode_plus`, `ohms` and `farads`, the resistance and capacitance it comes from, and `wiring`, the farads of that capacitance the scene's wiring adds. Once per net.
+
+## net.undriven
+
+Severity `warning`. Group `build_problem`. `data` holds `amps`, `clock`, `over_ps`, `rule` and `volts`.
+
+A pin acted on its net's level while nothing drove the net.
+
+Refs are the pin and its net. `t_ps` is when nothing first drove the net in the stretch this names for a gate, and when the pin was first read for the other rules.
+
+`data` holds `rule`, `over_ps`, how long nothing had driven the net, up to the time of the read for a gate nothing drives still, `volts`, the level the run shows there over ground, `amps`, the most the transistor carried in the run or null, and `clock`, the pin that clocked the level in or null.
+
+Nothing drives a net while its only paths to ground, or from a gate to its own source, are the leakage of chips' pins that are off and of open contacts, a switch's or a relay's. A resistor, a pull-up, a zener, a transistor, a closed contact, a source and a pin that drives high or low each count as a drive, and so does a chip with no power. A transistor counts while it is off too, so a gate on an open collector with no pull-up does not warn. The level the run shows there is what leakage leaves, which a bench does not repeat.
+
+- `gate`: a MOSFET's gate for at least 1 ms, while its drain and source stand 0.5 V apart or it carries 1 mA. An MCU's pins are off while it resets and boots, so a gate with no resistor on it stands so at each power-on. It is a build problem.
+- `gate_light_load`: the same, for a MOSFET that never carries more than 40 mA in the run, or whose gate has a capacitor that holds its level. It is a margin warning.
+- `clocked_input`: a 74HC595's `SER` or a MAX7219's `DIN` as its clock shifts in a bit that the latch pin then latches, one of the last 8 bits for a 74HC595 and of the last 12 for a MAX7219, which does not read the top 4 of its 16. It counts bits from the time a sketch first drives the clock, whatever any other chip does. `t_ps` is when the first such bit shifted in. It is a build problem.
+- `analog_read`: an analog pin a firmware measures after nothing drove it for 1 ms. A sketch may do so on purpose, to seed `random`. It is a margin warning.
+
+Once per pin and rule. A net with no DC path at all warns [`net.floating`](#netfloating) and not this.
 
 ## chip.link_miswired
 
@@ -1046,6 +1065,18 @@ Refs is the MOSFET part, `#<part>`. `t_ps` is the first time the MOSFET's revers
 
 The Level-1 `nmos` and `pmos` models omit the intrinsic body diode, so an off MOSFET reverse-biased past its datasheet diode knee shows no diode current where a real part conducts freely (such as in H-bridges, reverse-polarity wiring, or inductive kickback through a switch). A MOSFET without `body_diode_forward_voltage` is not checked. Reverse bias is past the threshold when, rounded to 3 significant digits, it is strictly greater than the rounded `body_diode_forward_voltage`; unpowered devices (0 V) and reverse voltages at or below the threshold stay quiet. An operating point warns at once. In a transient, reverse bias must hold continuously for at least 1 us before warning, so single solver steps and nanosecond switching edges (such as a bidirectional level shifter pulling low) stay quiet. The bias passing the threshold and falling back are found inside their steps, as [`rating.current`](#ratingcurrent) finds a crossing, so a spell that held 1 us warns though no accepted step fell 1 us into it. The part keeps running as its model behaves; add an external `diode` from source to drain (for `nmos`) or drain to source (for `pmos`) if the circuit relies on the body diode path.
 
+## capacitor.power_on_surge
+
+Severity `warning`. Group `orbe_limit`. `data` holds `farads` and `volts`.
+
+A capacitor placed in the scene starts the run charged, so what it draws as a supply charges it from empty is not in the run.
+
+Refs are the capacitor. `t_ps` is null, because the start holds for the whole run.
+
+`data` holds `volts`, what it starts at, and `farads`, its capacitance. A run starts with each capacitor that has no `initial` charged to where the supplies leave it. A real one starts empty, and one of more than 47 uF takes a surge that can pull a supply down or restart a board. This names each such capacitor that is not inside a board or a module and that a source charges round a loop whose steps, before the capacitor and after it, are less than 100 ohm each. With `"initial": "0V"` it starts empty, the run charges it, and this does not warn.
+
+A capacitor that only an open contact's or an off transistor's leakage would charge starts empty on its own, so the surge when the contact closes is in the run. The check asks the operating point again with open contacts passing nothing and 1 nS across each capacitor. One that keeps less than a tenth of its voltage there starts at 0 V. With that one empty, leakage may charge the next one in series with it, so the check goes on until it finds no more.
+
 ## network.http
 
 Severity `warning`. Group `build_problem`. `data` holds `host`, `method`, `path`, `rule` and `status`.
@@ -1129,6 +1160,7 @@ The scene reader's lint codes come last. [Groups](#groups) says what each group 
 | `netlist.world` | `input` |
 | `netlist.waveform` | `input` |
 | `net.floating` | `build_problem` |
+| `net.undriven` | `build_problem` |
 | `scene.no_supply` | `build_problem` |
 | `net.short` | `build_problem` |
 | `solver.singular` | `solver` |
@@ -1173,6 +1205,7 @@ The scene reader's lint codes come last. [Groups](#groups) says what each group 
 | `regulator.current_limit` | `build_problem` |
 | `rating.temperature` | `build_problem` |
 | `mosfet.body_diode` | `orbe_limit` |
+| `capacitor.power_on_surge` | `orbe_limit` |
 | `network.http` | `build_problem` |
 | `network.tls` | `build_problem` |
 | `network.dns` | `build_problem` |

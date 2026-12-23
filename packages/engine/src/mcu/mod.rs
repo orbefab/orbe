@@ -565,6 +565,10 @@ impl Mcu {
         each!(self, host => host.mcu.started())
     }
 
+    pub(crate) fn sampling(&self) -> u32 {
+        each!(self, host => host.mcu.sampling())
+    }
+
     pub(crate) fn drove(&self, output: usize) -> bool {
         each!(self, host => host.mcu.drove(output))
     }

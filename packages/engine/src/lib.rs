@@ -37,6 +37,7 @@ mod observe;
 mod op;
 mod output_stage;
 pub mod passive;
+mod power_on;
 pub mod profile;
 mod ratings;
 #[cfg(feature = "runner")]
@@ -47,6 +48,7 @@ mod sparse;
 mod step;
 mod topology;
 mod tran;
+mod undriven;
 mod watch;
 pub mod world;
 

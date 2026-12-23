@@ -29,6 +29,7 @@ Equal generations mean equal pages only between a state and a copy made before o
 | `event(cx, at, event)` | An event it declares, with fields the engine has checked against the declaration. |
 | `shows()` | What this device shows, `SHOWS` by default. A device whose params size its screen returns that size, with the same variant and kind. The engine reads this and not the const. |
 | `view()` | What it shows now, the `View` that `shows()` declares. `View::Nothing` by default. |
+| `shifted()` | The bits its serial shift register took from its pins or from a record, how many it had taken when it was last cleared, and how many when it last latched, as `Shifted`. `None` by default. `net.undriven` reads it. |
 
 `SHOWS` is what a device shows besides its drives, and `view()` returns the matching `View`.
 

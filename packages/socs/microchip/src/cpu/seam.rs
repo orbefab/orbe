@@ -36,6 +36,11 @@ impl Cpu {
         self.bus.sample_due()
     }
 
+    /// The ADC channel the conversion under way is on. `None` for an internal input.
+    pub(crate) fn sampling(&self) -> Option<u8> {
+        self.bus.sampling()
+    }
+
     /// The volts of ADC0 to ADC7, `AVCC`, and `AREF`, each against `GND`, at the waiting
     /// sample-and-hold. Ignored when none waits.
     pub fn answer_sample(&mut self, channels: [f32; 8], avcc: f32, aref: f32) {
@@ -50,9 +55,11 @@ impl Cpu {
     /// edge detectors, input capture, and the `T0`/`T1` inputs count from `cycle`, whatever
     /// instruction the core ran across it. What they made by [`Self::cycles`] is in place
     /// before the next instruction, and the next run takes an interrupt it raised at this
-    /// boundary.
-    pub(crate) fn drive_pin_at(&mut self, pin: u32, level: Level, cycle: u64) {
-        self.bus.drive_pin_at(pin, level, cycle.min(self.cycles()));
+    /// boundary. With `inside`, the change came after `cycle`'s start, so a bit the SPI module
+    /// sampled on `cycle` keeps the level before it.
+    pub(crate) fn drive_pin_at(&mut self, pin: u32, level: Level, cycle: u64, inside: bool) {
+        self.bus
+            .drive_pin_at(pin, level, cycle.min(self.cycles()), inside);
         if !self.counters_held() {
             self.bus.fire_overdue();
         }
@@ -141,7 +148,7 @@ mod tests {
         cpu.drive_pin(PD2, Level::Low);
         cpu.run_until(SAMPLE - 1);
         assert_eq!((cpu.cycles(), cpu.sample_due()), (SAMPLE - 1, None));
-        cpu.drive_pin_at(PD2, Level::High, 51);
+        cpu.drive_pin_at(PD2, Level::High, 51, false);
         cpu
     }
 
