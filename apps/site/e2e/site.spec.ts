@@ -1499,7 +1499,7 @@ test.describe("Blocks search", () => {
     await pick("Arduino");
     await page.getByRole("combobox", { name: "Kind of Block" }).selectOption("Wi-Fi");
     const answer = page.getByTestId("no-block");
-    await expect(answer).toContainText("An Arduino Nano or Uno has no Wi-Fi. There are 3 for ESP32-S3, which has it.");
+    await expect(answer).toContainText("An Arduino Nano or Uno has no Wi-Fi. There are 4 for ESP32-S3, which has it.");
     await expect(answer).not.toContainText("adapt");
     // A browser breaks a line at a hyphen, so the word is kept whole at every phone width.
     const before = page.viewportSize() ?? VIEW;

@@ -238,6 +238,9 @@ pub fn block_ids() -> Vec<String> {
     ids
 }
 
+/// The Blocks that are the round knob display alone: its supply is inside it, and it has no wire.
+pub const ON_THE_KNOB: [&str; 3] = ["knob-dial", "knob-eye", "knob-thermostat"];
+
 /// The hash of `dir`'s published files, each named by its `/`-separated path below `dir`.
 pub fn folder_hash(dir: &Path) -> String {
     let mut files = Vec::new();
