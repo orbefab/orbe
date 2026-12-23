@@ -399,6 +399,15 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
                 FAILED,
             ));
         }
+        // A notice the old copy and the new one share is no reason to replace it. It still holds
+        // after, so it prints once, beside the version written.
+        let kept: Vec<Notice> = (writes.iter())
+            .flat_map(|(id, _, _, version)| {
+                catalog.notices(id, version, &inner_fetched(id, version, &forest))
+            })
+            .collect();
+        notices.retain(|notice| !kept.contains(notice));
+        lines.retain(|line| !kept.iter().any(|notice| notice.line() == *line));
         // What is wrong with each version to write, said beside it.
         let mut written = |id: &str, version: &str, lines: &mut Vec<String>| {
             let on = catalog.notices(id, version, &inner_fetched(id, version, &forest));
@@ -645,7 +654,22 @@ pub(super) fn local_card(id: &str, more: part::More) -> Result<Option<Done>, Fai
     let entry = project.as_ref().and_then(|project| project.parts.get(id));
     let card_id = if own { own_id(&folder) } else { id.to_string() };
     let folders = local_folders(&root, &folder, &card_id)?;
-    let facts = facts_from(&card_id, &folders, "part_unread")?;
+    // The reader is given each part as `parts/<id>/`, and a part of the project's own is at the
+    // path the command names.
+    let at_its_path = |mut failed: Fail| {
+        if own {
+            let (read_as, at) = (format!("parts/{card_id}/"), format!("{shown}/"));
+            failed.message = (failed.message.split('\n'))
+                .map(|line| match line.strip_prefix(&read_as) {
+                    Some(rest) => format!("{at}{rest}"),
+                    None => line.to_string(),
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+        }
+        failed
+    };
+    let facts = facts_from(&card_id, &folders, "part_unread").map_err(at_its_path)?;
     let cards = orbe_scene::cards(&folders).map_err(|detail| {
         fail(
             "part_unread",

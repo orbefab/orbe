@@ -582,7 +582,7 @@ function DeskLayer({ scene, source, send, desk, dispatch, phone, size, probes, s
       <div className="pointer-events-none absolute z-20 flex flex-col items-end" ref={setPadBox} style={{ right: gutter, bottom: phone ? 52 : 56 }}>
         {pad}
       </div>
-      <div className="pointer-events-none absolute z-20 flex items-center gap-2" ref={bottom} style={{ left: gutter, right: gutter, bottom: gutter }}>
+      <div className="@container pointer-events-none absolute z-20 flex items-center gap-2" ref={bottom} style={{ left: gutter, right: gutter, bottom: gutter }}>
         <div className="min-w-0 flex-1">{hide ? null : <ChipRow desk={desk} dispatch={dispatch} folds={phone ? NO_FOLDS : folds} networked={networked} phone={phone} settable={settable} unread={unread} />}</div>
         {bar}
       </div>
@@ -594,6 +594,9 @@ export interface ViewerProps {
   readonly source: SessionSource;
   /** Called once the canvas has its renderer, scene and camera. */
   readonly onCreated?: (state: RootState) => void;
+  /** Called each time a scene's parts and wires are built. A page that shows a picture until then
+   * holds the viewer `inert` under it, which turns its keys off too. */
+  readonly onSceneBuilt?: () => void;
   /** A wheel scrolls the page, and zooms only with Ctrl or ⌘. One finger scrolls the page,
    * unless it lands on a dial, a glass or a button. Two fingers orbit and zoom. The site starts
    * with every card closed. The viewer's own page leaves this off. */
@@ -610,7 +613,7 @@ const KEYS = new Set(["t", "h", "f", "p", "escape"]);
 /** Draws the session's scene and its frames, sends presses, `set`, `play`, `pause` and `get`
  * back, and floats the cards over it. `T` toggles the top view, `H` the scene alone, `F` frames
  * the scene and `P` the probe. */
-export function Viewer({ source, onCreated, pageScroll = false, pressedAt = null }: ViewerProps) {
+export function Viewer({ source, onCreated, onSceneBuilt, pageScroll = false, pressedAt = null }: ViewerProps) {
   const surface: Surface = pageScroll ? "site" : "cli";
   const stage = useStageTheme();
   const [box, setBox] = useState<HTMLDivElement | null>(null);
@@ -665,11 +668,14 @@ export function Viewer({ source, onCreated, pageScroll = false, pressedAt = null
     if (pressedAt !== null) setWaiting(pressedAt);
   }, [pressedAt]);
 
+  const sceneBuilt = useRef(onSceneBuilt);
+  sceneBuilt.current = onSceneBuilt;
   const onBuilt = useCallback(
     (next: DrawnScene) => {
       setPartErrors(next.errors);
       setBuilt(next);
       framing.set(drawnBoxes(next));
+      sceneBuilt.current?.();
     },
     [framing],
   );
@@ -798,6 +804,8 @@ export function Viewer({ source, onCreated, pageScroll = false, pressedAt = null
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      // A page that covers the view while it loads holds it inert, and its keys with it.
+      if (box?.closest("[inert]") != null) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, textarea, select, [contenteditable=true]") != null || event.ctrlKey || event.metaKey || event.altKey) return;
       const key = event.key.toLowerCase();
@@ -814,7 +822,7 @@ export function Viewer({ source, onCreated, pageScroll = false, pressedAt = null
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pad, preview, probing]);
+  }, [box, pad, preview, probing]);
 
   // The pointer last used, so the page says tap or click.
   useEffect(() => {

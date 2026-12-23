@@ -1,7 +1,8 @@
 // The 3D views, in a chunk of their own that a page loads once it shows one, so a page without
 // one never loads three.js.
-import { loadBlock, type Ref, type SceneMessage, type SessionSource, Viewer, type ViewerProps, workerSource } from "@orbe/viewer";
-import { useEffect, useState } from "react";
+import { fetchBytes, type Get, loadBlock, type Ref, type SceneMessage, type SessionSource, Viewer, type ViewerProps, workerSource } from "@orbe/viewer";
+import { useEffect, useRef, useState } from "react";
+import { useHidden } from "./use-hidden";
 
 /** The canvas's live state, for the site's own browser checks, as the viewer page does. */
 const expose: NonNullable<ViewerProps["onCreated"]> = (state) => Object.assign(window, { orbeViewer: { get: state.get } });
@@ -20,6 +21,10 @@ export function BlockView({
   wasm,
   hold,
   press,
+  onArrived,
+  onLive,
+  onClosed,
+  away = false,
 }: {
   id: string;
   registry: string;
@@ -27,14 +32,48 @@ export function BlockView({
   hold: { current: ButtonHold | null };
   /** The part the page named. The press waits until the scene is open. */
   press: Ref | null;
+  /** Called each time a file, a piece of the simulator or a message of its session arrives. */
+  onArrived?: () => void;
+  /** Called once the Block is drawn and its first frame is in. */
+  onLive?: () => void;
+  /** Called when its session ends, as when its files do not load. */
+  onClosed?: () => void;
+  /** The page shows the view off screen. A Block that plays waits then, as it does in a hidden
+   * tab, and goes on when it is back. One the person paused stays paused. */
+  away?: boolean;
 }) {
   const [source, setSource] = useState<SessionSource | null>(null);
   const [pressedAt, setPressedAt] = useState<number | null>(null);
+  const tell = useRef({ onArrived, onLive, onClosed });
+  tell.current = { onArrived, onLive, onClosed };
+  const [drawn, setDrawn] = useState(false);
+  const [framed, setFramed] = useState(false);
+  useEffect(() => {
+    if (drawn && framed) tell.current.onLive?.();
+  }, [drawn, framed]);
+  const hidden = useHidden();
+  const unseen = away || hidden;
+  const rests = useRef(unseen);
+  rests.current = unseen;
+  // The page paused the Block, or did not start it, because nobody sees it.
+  const waits = useRef(false);
+  useEffect(() => {
+    if (unseen || !waits.current || source === null) return;
+    waits.current = false;
+    source.send({ cmd: "play" }).catch(() => {});
+  }, [unseen, source]);
   useEffect(() => {
     const base = new URL(wasm, document.baseURI);
+    const arrived = () => tell.current.onArrived?.();
+    const get: Get = async (url, init) => {
+      const bytes = await fetchBytes(url, init);
+      arrived();
+      return bytes;
+    };
     const opened = workerSource(
       () => new Worker(new URL("worker.js", base), { type: "module" }),
-      () => loadBlock(new URL("index.json", new URL(registry, document.baseURI)), id)
+      () => loadBlock(new URL("index.json", new URL(registry, document.baseURI)), id, get),
+      arrived
     );
     let started = false;
     let button: Ref | null = null;
@@ -72,11 +111,20 @@ export function BlockView({
         setPressedAt(null);
         if (!started) {
           started = true;
-          opened.send({ cmd: "play" }).catch(() => {});
+          if (rests.current) waits.current = true;
+          else opened.send({ cmd: "play" }).catch(() => {});
         }
         if (want) pressButton();
       }
-      if (message.type === "frame") pausedAt = message.state === "paused" ? message.t_ps : null;
+      if (message.type === "closed") tell.current.onClosed?.();
+      if (message.type === "frame") {
+        setFramed(true);
+        pausedAt = message.state === "paused" ? message.t_ps : null;
+        if (message.state === "playing" && rests.current && !waits.current) {
+          waits.current = true;
+          opened.send({ cmd: "pause" }).catch(() => {});
+        }
+      }
       if (message.type === "frame" && performance.getEntriesByName(`orbe:first-frame:${id}`).length === 0) {
         performance.mark(`orbe:first-frame:${id}`);
       }
@@ -90,7 +138,7 @@ export function BlockView({
       opened.close();
     };
   }, [hold, id, press, registry, wasm]);
-  return source === null ? null : <Viewer onCreated={expose} pageScroll pressedAt={pressedAt} source={source} />;
+  return source === null ? null : <Viewer onCreated={expose} onSceneBuilt={() => setDrawn(true)} pageScroll pressedAt={pressedAt} source={source} />;
 }
 
 /** A source that shows one scene and runs nothing. */

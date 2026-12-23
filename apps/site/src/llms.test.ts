@@ -10,12 +10,15 @@ import {
   discoveryEntries,
   discoveryPaths,
   HOME_DESCRIPTION,
+  LIMITS,
   llmsFullTxt,
   llmsTxt,
   ORIGIN,
   partsDescription,
   sitemapPaths,
+  WHAT_IT_CHECKS,
 } from "./llms.ts";
+import { at } from "./paths.ts";
 import type { BlockRecord, Item, PartRecord } from "./records.ts";
 
 function blockItem(name: string, title: string, description?: string): Item<BlockRecord> {
@@ -166,7 +169,7 @@ describe("discoveryPaths, sitemapXml and llms output", () => {
     const txt = llmsTxt(entries);
     const full = llmsFullTxt(entries);
 
-    expect(extractLinks(txt)).toEqual(expectedDiscovery.map((path) => `${ORIGIN}${path}`));
+    expect(extractLinks(txt)).toEqual([`${ORIGIN}${at.parts}`, LIMITS.href, ...expectedDiscovery.map((path) => `${ORIGIN}${path}`)]);
     expect(txt).toContain("/orbe/parts/atmega328p/");
     expect(full).toContain("/orbe/parts/atmega328p/");
     expect(txt).not.toContain("/embed/");
@@ -176,6 +179,9 @@ describe("discoveryPaths, sitemapXml and llms output", () => {
     expect(txt).not.toContain("orbe skills get");
     expect(full).not.toContain("orbe skills get");
 
+    for (const text of [txt, full]) {
+      expect(text).toContain(`\n\n${WHAT_IT_CHECKS} [Parts](${ORIGIN}${at.parts}) lists them all.\n\n[${LIMITS.title}](${LIMITS.href})\n\n`);
+    }
     expect(txt).toContain(partsDescription(2));
     expect(txt).toContain("- [Nano [button\\] LED](https://orbefab.com/orbe/blocks/nano-button-led/): Press a button to light an LED.");
     expect(txt).toContain("- [Uno blink](https://orbefab.com/orbe/blocks/uno-blink/): Blinks the on-board LED.");

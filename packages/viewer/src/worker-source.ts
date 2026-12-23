@@ -3,6 +3,9 @@ import type { SceneMessage } from "./protocol";
 import type { BlockFiles } from "./registry";
 import type { SessionSource } from "./session";
 
+/** What `worker.js` posts for each piece of the simulator that arrives, before the session opens. */
+const LOADING = '{"type":"loading"}';
+
 /** What the source posts a Worker running orbe-wasm's `worker.js` first, before any command. */
 export interface OpenMessage {
   readonly type: "open";
@@ -17,8 +20,10 @@ export interface OpenMessage {
  * `/parts/led-5mm/led-5mm.glb`, is served from those files as an object URL. A Block that does
  * not load or open, a Worker that fails, or a message that is not a JSON message ends the session
  * with why, and frees it as `close` does. `close` terminates the Worker and revokes the object
- * URLs, and a message the Worker sent before it ended is dropped unread. */
-export function workerSource(open: () => Worker, load: () => Promise<BlockFiles>): SessionSource {
+ * URLs, and a message the Worker sent before it ended is dropped unread. `arrived` is called on
+ * every message, and the Worker posts a `loading` one for each piece of the simulator it reads, so
+ * a page can tell a slow line from a dead one. */
+export function workerSource(open: () => Worker, load: () => Promise<BlockFiles>, arrived?: () => void): SessionSource {
   return channelSource((inbox) => {
     const worker = open();
     const queued: string[] = [];
@@ -43,6 +48,8 @@ export function workerSource(open: () => Worker, load: () => Promise<BlockFiles>
 
     worker.onmessage = (event: MessageEvent<string>) => {
       if (closed) return;
+      arrived?.();
+      if (event.data === LOADING) return;
       receive(
         { message: (message) => inbox.message(message.type === "scene" ? served(message) : message), drop: inbox.drop },
         event.data,

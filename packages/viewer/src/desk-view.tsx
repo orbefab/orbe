@@ -15,7 +15,8 @@ export const BAR = "pointer-events-auto rounded-md border border-orbe-line bg-or
 
 /** One chip per card a chip opens, pressed while its card shows open, with what arrived while it
  * was out of sight. `folds` are the cards the stage folds to their titles. The row scrolls
- * sideways when it is wider than its room. */
+ * sideways when it is wider than its room. On a phone held upright the chips are narrower,
+ * so the usual three show whole beside the view bar. */
 export function ChipRow({
   desk,
   dispatch,
@@ -39,7 +40,7 @@ export function ChipRow({
   return (
     <div
       aria-label="Panels"
-      className="pointer-events-auto flex min-w-0 gap-1.5 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      className="pointer-events-auto flex min-w-0 gap-1.5 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden @max-[360px]:gap-1"
       data-testid="chips"
       role="toolbar"
       style={{ touchAction: "pan-x" }}
@@ -51,7 +52,7 @@ export function ChipRow({
         return (
           <button
             aria-pressed={on}
-            className={`flex h-8 shrink-0 items-center rounded-full border px-3 text-[12px] shadow-[0_2px_8px_rgba(0,0,0,0.2)] backdrop-blur-sm ${
+            className={`flex h-8 shrink-0 items-center rounded-full border px-3 text-[12px] shadow-[0_2px_8px_rgba(0,0,0,0.2)] backdrop-blur-sm @max-[360px]:px-1.5 @max-[360px]:text-[11px] ${
               on ? "border-orbe-accent/70 bg-orbe-accent/15 text-orbe-fg" : "border-orbe-line bg-orbe-panel text-orbe-muted hover:text-orbe-fg"
             }`}
             data-testid={`chip-${card}`}
@@ -96,7 +97,7 @@ export function ViewBar({
   sceneOnlyOnly: boolean;
 }) {
   return (
-    <Toolbar aria-label="View" className={`${BAR} flex items-center gap-0.5 p-0.5`} data-testid="view-bar">
+    <Toolbar aria-label="View" className={`${BAR} flex items-center gap-0.5 p-0.5 @max-[360px]:gap-0`} data-testid="view-bar">
       <Toggle aria-label="Top view (T)" className={TOOL} onPressedChange={(on) => setMode(on ? "top" : "tilted")} pressed={mode === "top"} title="Top view (T)">
         {mode === "top" ? "Top" : "3D"}
       </Toggle>
