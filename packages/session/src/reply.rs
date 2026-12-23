@@ -555,14 +555,15 @@ impl Diagnostic {
     }
 
     /// The message with `name`, the first ref's scene name, taken out, so the same warning on
-    /// several copies of a part reads the same. An accepted warning never reads the same as one
+    /// several copies of a part reads the same. Its numbers and its times stay in, so one line
+    /// never gives a pin another pin's time. An accepted warning never reads the same as one
     /// nothing accepted.
     fn shape(&self) -> (String, Option<String>) {
-        let message = untimed(self.json["message"].as_str().unwrap_or_default());
+        let message = self.message();
         let message = if self.accepted().is_some() {
             format!("\u{3}{message}")
         } else {
-            message
+            message.to_string()
         };
         let message = message.as_str();
         let first = self.json["refs"][0]
@@ -590,39 +591,6 @@ fn names(shown: impl Iterator<Item = String>) -> Vec<String> {
         }
     }
     names
-}
-
-/// `message` with each time, such as `1.5ms` or `2s`, as one mark, so copies that warned at
-/// different times read the same.
-fn untimed(message: &str) -> String {
-    let mut out = String::with_capacity(message.len());
-    let mut rest = message;
-    while let Some(start) = rest.find(|c: char| c.is_ascii_digit()) {
-        let before = &rest[..start];
-        let after_start = &rest[start..];
-        let digits = after_start
-            .find(|c: char| !(c.is_ascii_digit() || c == '.'))
-            .unwrap_or(after_start.len());
-        let tail = &after_start[digits..];
-        let unit = ["ms", "s"].into_iter().find(|u| {
-            tail.strip_prefix(u)
-                .is_some_and(|end| !end.starts_with(|c: char| c.is_alphanumeric()))
-        });
-        let word_start = before.chars().last().is_none_or(|c| !c.is_alphanumeric());
-        out.push_str(before);
-        match unit {
-            Some(unit) if word_start => {
-                out.push('\u{2}');
-                rest = &tail[unit.len()..];
-            }
-            _ => {
-                out.push_str(&after_start[..digits]);
-                rest = tail;
-            }
-        }
-    }
-    out.push_str(rest);
-    out
 }
 
 /// Each `*_ps` field, at any depth, as `*_ms` in ms.
@@ -961,18 +929,6 @@ pub fn margin_json(code: &str, card: Option<&orbe_scene::Margin>) -> Option<Valu
             "fix": card.fix,
             "size": card.size,
             "odds": card.odds.as_deref().unwrap_or(NO_ODDS),
-/// The margin text for a `chip.protocol` that broke `rule`. `None` for a rule that is a build
-/// problem, which is all but the contrast knob.
-pub(crate) fn protocol_margin(rule: &orbe_engine::diagnostic::ProtocolRule) -> Option<Value> {
-    (*rule == orbe_engine::diagnostic::ProtocolRule::ContrastKnob).then(|| {
-        json!({
-            "fix": "Turn the contrast knob toward VSS until the characters show.",
-            "odds": NO_ODDS,
-            "first_sign": "A lit screen with no characters.",
-        })
-    })
-}
-
             "first_sign": card.first_sign,
         });
         if let Some(part) = &card.part {
@@ -1005,6 +961,18 @@ pub(crate) fn undriven_margin(rule: orbe_engine::diagnostic::UndrivenRule) -> Op
     Some(json!({ "fix": fix, "odds": NO_ODDS, "first_sign": first_sign }))
 }
 
+/// The margin text for a `chip.protocol` that broke `rule`. `None` for a rule that is a build
+/// problem, which is all but the contrast knob.
+pub(crate) fn protocol_margin(rule: &orbe_engine::diagnostic::ProtocolRule) -> Option<Value> {
+    (*rule == orbe_engine::diagnostic::ProtocolRule::ContrastKnob).then(|| {
+        json!({
+            "fix": "Turn the contrast knob toward VSS until the characters show.",
+            "odds": NO_ODDS,
+            "first_sign": "A lit screen with no characters.",
+        })
+    })
+}
+
 /// The fix as a line says it, with its size when the card gives one, such as
 /// `(small) Buffer DIN through ahct125-dip14.`
 pub fn fix_text(margin: &Value) -> String {
@@ -1017,8 +985,8 @@ pub fn fix_text(margin: &Value) -> String {
 
 /// Diagnostics with the same warning on several copies of a part, such as `matrix.m0` to
 /// `matrix.m3`, as one line: the first one's, with the other copies named after its own, as
-/// in `matrix.m0, and likewise matrix.m1 to m3, draws`. Its numbers are the first one's. One
-/// entry for each diagnostic, `None` for each one a line before already says.
+/// in `matrix.m0, and likewise matrix.m1 to m3, draws`. Its numbers and times are true of every
+/// copy it names. One entry for each diagnostic, `None` for each one a line before already says.
 pub fn grouped(diagnostics: &[&Diagnostic]) -> Vec<Option<String>> {
     // (shape, first name, every name, first's text, its index)
     let mut groups: Vec<(String, String, Vec<String>, String, usize)> = Vec::new();
@@ -3187,6 +3155,39 @@ mod tests {
             [
                 Some("accepted warning[rating.supply_low] board.3V3 supply drops to 3.3 V, below its 3.7 V minimum".to_string()),
                 Some("warning[rating.supply_low] stick.5V supply drops to 3.3 V, below its 3.7 V minimum".to_string()),
+            ]
+        );
+    }
+
+    /// A line names several pins only while its time is each one's own.
+    #[test]
+    fn copies_that_warned_for_other_times_print_apart() {
+        use super::{Diagnostic, grouped};
+        let gate = |name: &str, time: &str| Diagnostic {
+            code: "chip.undriven".into(),
+            json: serde_json::json!({
+                "severity": "warning",
+                "message": format!("nothing drives {name} for {time}"),
+                "refs": [name],
+            }),
+            source: String::new(),
+        };
+        let all = [
+            gate("q1.gate", "10ms"),
+            gate("q2.gate", "50ms"),
+            gate("q3.gate", "50ms"),
+            gate("q1.gate", "50ms"),
+            gate("q1.gate", "10ms"),
+        ];
+        let shown = grouped(&all.iter().collect::<Vec<_>>());
+        assert_eq!(
+            shown,
+            [
+                Some("warning[chip.undriven] nothing drives q1.gate for 10ms".to_string()),
+                Some("warning[chip.undriven] nothing drives q2.gate, and likewise q3.gate and q1.gate, for 50ms".to_string()),
+                None,
+                None,
+                None,
             ]
         );
     }
