@@ -37,7 +37,7 @@ function drawnOrRefused(page: Page): Promise<"board" | "refused"> {
     .waitForFunction(
       () => {
         if (window.orbeViewer?.get().scene.getObjectByName("@nano") !== undefined) return "board";
-        if (document.querySelector("[data-testid='no-webgl']") !== null) return "refused";
+        if (document.querySelector("[data-player='no-webgl']") !== null) return "refused";
         if (document.body.textContent?.includes("Error creating WebGL context")) return "refused";
         return false;
       },
@@ -98,15 +98,14 @@ test("a Block page draws in WebKit", async ({ page }, info) => {
   const errors = collectLogs(page, "errors");
   const response = await page.goto(`${site}/orbe/blocks/nano-button-led/`);
   expectLoaded(response, "block");
-  await expect(page.locator("h1")).toHaveText("Button and LED on a Nano");
+  await expect(page.locator("h1")).toHaveText("Button and LED");
   const outcome = await drawnOrRefused(page);
   if (outcome === "board") {
     expect(errors, JSON.stringify(errors)).toEqual([]);
     return;
   }
   expect(info.project.name).toBe("firefox");
-  await expect(page.getByTestId("no-webgl")).toHaveText("Your browser can't show 3D here.");
-  await expect(page.getByTestId("block-caption")).toHaveCount(0);
+  await expect(page.getByTestId("live-circuit")).toContainText("Your browser can't show 3D here, so this is a picture.");
   await expect(page.getByTestId("hold-to-press")).toHaveCount(0);
   expect(errors, JSON.stringify(errors)).toEqual([]);
 });

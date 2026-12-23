@@ -34,7 +34,6 @@ test.describe("serial output", () => {
     await expect(page.locator('[data-testid="serial"]')).toContainText("dark", { timeout: 30_000 });
     await page.reload();
     await waitState(page, "playing");
-    // The stage keeps the cards it had open.
     // The site's stage starts with every card closed.
     await openCard(page, "serial");
     const strip = page.locator('[data-testid="serial"]');
@@ -102,7 +101,7 @@ test.describe("serial output", () => {
     await shot(page, `${host.name.replaceAll(" ", "-")}-serial-phone`);
   });
 
-  test("the strip follows both themes", async ({ page, host }) => {
+  test("the strip is light on dark in both themes, as the circuit is", async ({ page, host }) => {
     const shotName = host.name.replaceAll(" ", "-");
     await page.goto(`${host.base}/orbe/blocks/nano-light-comparator/`);
     await waitState(page, "playing");
@@ -110,17 +109,15 @@ test.describe("serial output", () => {
     await openCard(page, "serial");
     const strip = page.locator('[data-testid="serial"]');
     await expect(strip).toContainText("light", { timeout: 30_000 });
-    const dark = await ink(strip);
-    expect(luma(dark.color)).toBeGreaterThan(luma(dark.background));
-    await shot(page, `${shotName}-serial-theme-dark`);
-    await page.evaluate(() => {
-      localStorage.setItem("theme", "light");
-      document.documentElement.classList.remove("dark");
-      document.documentElement.classList.add("light");
-    });
-    const light = await ink(strip);
-    expect(luma(light.color)).toBeLessThan(luma(light.background));
-    await shot(page, `${shotName}-serial-theme-light`);
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate((theme) => {
+        document.documentElement.classList.remove("light", "dark");
+        document.documentElement.classList.add(theme);
+      }, theme);
+      const { color, background } = await ink(strip);
+      expect(luma(color), theme).toBeGreaterThan(luma(background));
+      await shot(page, `${shotName}-serial-theme-${theme}`);
+    }
   });
 });
 
