@@ -491,7 +491,7 @@ Nothing drives a net while its only paths to ground, or from a gate to its own s
 
 - `gate`: a MOSFET's gate for at least 1 ms, while its drain and source stand 0.5 V apart or it carries 1 mA. An MCU's pins are off while it resets and boots, so a gate with no resistor on it stands so at each power-on. It is a build problem.
 - `gate_light_load`: the same, for a MOSFET that never carries more than 40 mA in the run, or whose gate has a capacitor that holds its level. It is a margin warning.
-- `clocked_input`: a 74HC595's `SER` or a MAX7219's `DIN` as its clock shifts in a bit that the latch pin then latches, one of the last 8 bits for a 74HC595 and of the last 12 for a MAX7219, which does not read the top 4 of its 16. It counts bits from the time a sketch first drives the clock, whatever any other chip does. `t_ps` is when the first such bit shifted in. It is a build problem.
+- `clocked_input`: a 74HC595's `SER` or a MAX7219's `DIN` as its clock shifts in a bit that the latch pin then latches, one of the last 8 bits for a 74HC595 and of the last 12 for a MAX7219, which does not read the top 4 of its 16. It counts bits from the time a sketch first drives the clock after its chip's last reset, whatever any other chip does. So the bits a bootloader's blinks shift in count neither at power-on nor after a reset, and the bits a sketch shifted before a reset still do. `t_ps` is when the first such bit shifted in. It is a build problem.
 - `analog_read`: an analog pin a firmware measures after nothing drove it for 1 ms. A sketch may do so on purpose, to seed `random`. It is a margin warning.
 
 Once per pin and rule. A net with no DC path at all warns [`net.floating`](#netfloating) and not this.

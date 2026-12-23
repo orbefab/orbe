@@ -35,6 +35,27 @@ mod each_block_passes {
     }
 }
 
+/// `nano-max7219-matrix`, a sound circuit with the stock LedControl sketch, with its reset held
+/// and then pressed. Optiboot blinks D13, the matrix's CLK, after each, and the sketch raises CS
+/// before it sends a word. The picture comes back, and nothing warns.
+#[test]
+fn the_reset_of_a_sound_led_matrix_raises_no_diagnostic() {
+    let dir = project(
+        "open\nstep 200ms\npress @nano.sw_reset\nstep 1s\nrelease @nano.sw_reset\n\
+         step 1700ms\nexpect @matrix shows tests/matrix.screen\n\
+         press @nano.sw_reset\nstep 100ms\nrelease @nano.sw_reset\nstep 700ms\n\
+         press @nano.sw_reset\nstep 100ms\nrelease @nano.sw_reset\nstep 1700ms\n\
+         expect @matrix shows tests/matrix.screen\nexpect no diagnostics\n",
+    );
+    let block = common::repo().join("blocks/nano-max7219-matrix");
+    for file in ["scene.jsonc", "build/matrix.ino.hex", "tests/matrix.screen"] {
+        fs::copy(block.join(file), dir.path().join(file)).unwrap();
+    }
+    let run = orbe(dir.path(), &["test"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(!run.stdout.contains("net.undriven"), "{}", run.stdout);
+}
+
 /// `board` and its USB cable alone, with `wires`.
 fn board_alone(board: &str, wires: &str, test: &str) -> tempfile::TempDir {
     let dir = project(test);

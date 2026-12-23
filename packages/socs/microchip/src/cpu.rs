@@ -133,6 +133,8 @@ pub struct Cpu {
     booting: Option<Boot>,
     /// The sketch's first instruction has been reached since the start of the run.
     started: bool,
+    /// The cycle the sketch started on after the last reset. `None` until it does.
+    sketch_from: Option<u64>,
 }
 
 /// What the bootloader does while the core waits on it.
@@ -157,7 +159,8 @@ clone_fields!(Cpu {
     por_low,
     bootloader,
     booting,
-    started
+    started,
+    sketch_from
 });
 
 /// Why [`Cpu::reset_as`] ran.
@@ -198,6 +201,7 @@ impl Cpu {
             bootloader: Bootloader::None,
             booting: None,
             started: false,
+            sketch_from: None,
         }
     }
 
@@ -214,6 +218,13 @@ impl Cpu {
     /// Whether the sketch's first instruction has been reached since [`Self::power_on`].
     pub(crate) fn started(&self) -> bool {
         self.started
+    }
+
+    /// The cycle the sketch started on after the last reset, whatever caused it. `None` while a
+    /// reset holds the chip and while its bootloader runs, and for a chip that runs from its
+    /// first instruction with no power-on, until its first reset.
+    pub(crate) fn sketch_from(&self) -> Option<u64> {
+        self.sketch_from
     }
 
     /// What the boot section holds. See [`crate::Bootloader`].
@@ -698,7 +709,9 @@ impl Cpu {
             self.core.set_activity(Activity::Fetch);
             self.bus.arm_watchdog();
             self.start_bootloader();
-            self.started |= self.booting.is_none();
+            if self.booting.is_none() {
+                self.start_sketch();
+            }
             return;
         }
         match self.booting {
@@ -734,6 +747,11 @@ impl Cpu {
         });
     }
 
+    fn start_sketch(&mut self) {
+        self.started = true;
+        self.sketch_from = Some(self.cycles());
+    }
+
     /// What Optiboot leaves for the sketch. Its stores, each on its own cycle counted back from
     /// the sketch's first fetch: `MCUSR = 0`, then `WDTCSR = WDCE | WDE` and `WDTCSR = 0`, which
     /// turns the watchdog off now that `WDRF` is clear, unless `WDTON` holds it on (Table 11-1).
@@ -743,7 +761,7 @@ impl Cpu {
     /// `0x3F05`, and the return address of `rcall watchdogConfig`, `0x3FF7`, sits below it.
     fn finish_bootloader(&mut self) {
         self.booting = None;
-        self.started = true;
+        self.start_sketch();
         let start = self.cycles() - OPTIBOOT_TO_APP;
         const { assert!(OPTIBOOT_MCUSR_AT < OPTIBOOT_WDCE_AT) };
         self.bus.set_mcusr(0);
