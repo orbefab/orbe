@@ -29,7 +29,7 @@ scripts/release-checks.sh origin/main
 
 ## Before the tag
 
-1. Read what the tag will ship. Every new part, Block and skill has to work end to end, and work that is not ready stays unwired, with no scene key, Block, skill or README line. Each unwired feature whose GitHub milestone is this release is launched or deleted before the tag.
+1. Read what the tag will ship. Every new part, Block and skill has to work end to end, and work that is not ready stays unwired, with no scene key, Block, skill or README line. Each unwired feature whose GitHub milestone is this release is launched or deleted before the tag. Update [docs/limits.md](../../../docs/limits.md) when a limit goes away.
 
 ```sh
 git diff --stat vPREV..main -- parts blocks apps/orbe/skills skills README.md registry.jsonc
@@ -73,7 +73,7 @@ node apps/site/scripts/pictures.ts check
 git status --short apps/site/pictures
 ```
 
-When it drew new pictures, look at a few, commit `apps/site/pictures`, open the pull request and merge it once CI passes. When `git status` lists nothing, there is no pull request. From this merge until publishing, a push to main does not deploy, since the Site workflow checks the pictures against the published catalog and that check fails, so the site keeps the last release.
+When it drew new pictures, look at a few, commit `apps/site/pictures`, open the pull request and merge it once CI passes. When `git status` lists nothing, there is no pull request. From this merge until publishing, a push to main does not deploy, and the site keeps the last release. The Site workflow builds on the published catalog, and its pictures check fails there. Its build may fail before that, when main refuses a part of that catalog, as after a rule for parts got stricter. Either one ends when the release is published, so there is nothing to fix.
 
 6. Bump the workspace version with `scripts/bump-version.sh`, and merge that pull request before the tag. The script updates `Cargo.toml`, `docs/engine/run-folder.md` and `Cargo.lock`, and fails if `Cargo.lock` changes anything other than workspace crate `version` lines.
 

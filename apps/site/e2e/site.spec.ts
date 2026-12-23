@@ -26,6 +26,7 @@ import {
 
 import worker from "../redirect.js";
 import { blockLicenseSummary } from "../src/format";
+import { LIMITS, WHAT_IT_CHECKS } from "../src/llms";
 import { PART_SECTIONS } from "../src/sections";
 
 const INSTALL = /orbe add|cargo install|orbefab\.com\/orbe\/install\.sh/;
@@ -518,10 +519,20 @@ test.describe("landing", () => {
     }
   });
 
-  test("the start page has no player and no Block cards", async () => {
-    await expect(page.getByTestId("block-stage")).toHaveCount(0);
+  test("the start page says what orbe checks and links the parts", async () => {
+    const checks = page.locator("#what-orbe-checks");
+    await expect(checks.locator("p")).toHaveText(`${WHAT_IT_CHECKS} Parts lists them all.`);
+    await expect(checks.getByRole("link", { name: "Parts" })).toHaveAttribute("href", "/orbe/parts/");
+  });
+
+  // This browser draws 3D on the processor, so the Block waits for a click.
+  test("the start page shows its Block as a picture and loads no 3D until a click", async () => {
+    const player = page.getByTestId("home-player");
+    await expect(player).toHaveAttribute("data-player", "play");
+    await expect(player.getByRole("img")).toBeVisible();
     await expect(page.locator("canvas")).toHaveCount(0);
     await expect(page.locator("[data-scene-parts]")).toHaveCount(0);
+    expect(urls.filter((url) => /\/live-|\/orbe-wasm\//.test(url))).toEqual([]);
   });
 
   test("the start page shows no install command", async () => {
@@ -548,6 +559,7 @@ test.describe("landing", () => {
     expect(footer).toContain("Open source under MIT or Apache-2.0.");
     expect(footer).not.toContain("unless a file says otherwise");
     expect(footer).not.toContain("not affiliated");
+    await expect(page.locator(`footer a[href="${LIMITS.href}"]`)).toHaveText(LIMITS.title);
     await expect(page.locator('footer a[href="https://github.com/orbefab/orbe/releases"]')).toHaveText("Releases");
     await expect(page.locator('footer a[href="https://github.com/orbefab/orbe"]')).toHaveText("GitHub");
     await expect(page.locator('footer a[href="/brand"]')).toHaveText("Brand");
@@ -574,6 +586,187 @@ test.describe("landing", () => {
   test("the wordmark's font loads from /orbe/fonts/", () => {
     expect(urls.some((url) => url.endsWith("/orbe/fonts/Syne-VariableFont_wght.ttf"))).toBe(true);
   });
+});
+
+/** Opens the start page in a browser that says a graphics card draws its 3D, and that it has a
+ * mouse or none. */
+async function openWithCard(context: BrowserContext, base: string, { mouse = true, at = "" } = {}): Promise<{ page: Page; circuit: string[] }> {
+  await context.addInitScript((mouse) => {
+    const real = WebGL2RenderingContext.prototype.getParameter;
+    WebGL2RenderingContext.prototype.getParameter = function (name: number) {
+      const UNMASKED_RENDERER_WEBGL = 0x9246;
+      return name === UNMASKED_RENDERER_WEBGL ? "A graphics card" : real.call(this, name);
+    };
+    const media = window.matchMedia.bind(window);
+    window.matchMedia = (query) => media(query === "(hover: hover) and (pointer: fine)" ? (mouse ? "all" : "not all") : query);
+  }, mouse);
+  const page = await context.newPage();
+  // What only the circuit loads.
+  const circuit: string[] = [];
+  page.on("request", (request) => {
+    if (/\/live-|\/orbe-wasm\/|\/orbe\/r\//.test(request.url())) circuit.push(request.url());
+  });
+  await page.goto(`${base}/orbe/${at}`);
+  return { page, circuit };
+}
+
+/** Says the tab is hidden, or shown again, as the browser does when another tab covers it. */
+function setHidden(page: Page, hidden: boolean): Promise<void> {
+  return page.evaluate((hidden) => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: hidden ? "hidden" : "visible" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+}
+
+test("the start page's Block plays by itself with a graphics card and a mouse, and Hold to press lights its LED", async ({ browser, host }) => {
+  const context = await browser.newContext({ viewport: VIEW });
+  const { page } = await openWithCard(context, host.base);
+  const player = page.getByTestId("home-player");
+  await expect(player).toHaveAttribute("data-player", "live", { timeout: 60_000 });
+  await expect(player.getByRole("img")).toHaveCount(0);
+  const hold = player.getByRole("button", { name: "Hold to press" });
+  await hold.hover();
+  await page.mouse.down();
+  await waitGlow(page, true);
+  await page.mouse.up();
+  await waitGlow(page, false);
+
+  // It waits off screen and in a hidden tab, and goes on where it was.
+  await waitState(page, "playing");
+  await page.locator("#privacy").scrollIntoViewIfNeeded();
+  await waitState(page, "paused");
+  await player.scrollIntoViewIfNeeded();
+  await waitState(page, "playing");
+  await setHidden(page, true);
+  await waitState(page, "paused");
+  await setHidden(page, false);
+  await waitState(page, "playing");
+  await context.close();
+});
+
+test("the start page's Block waits for a click with no mouse, or when the visitor asks for less motion", async ({ browser, host }) => {
+  for (const [mouse, reducedMotion] of [
+    [false, "no-preference"],
+    [true, "reduce"],
+  ] as const) {
+    const context = await browser.newContext({ reducedMotion });
+    const { page, circuit } = await openWithCard(context, host.base, { mouse });
+    const player = page.getByTestId("home-player");
+    await expect(player).toHaveAttribute("data-player", "play");
+    await page.waitForLoadState("networkidle");
+    await expect(player).toHaveAttribute("data-player", "play");
+    expect(circuit).toEqual([]);
+    await player.getByRole("button", { name: "Play it here" }).click();
+    await expect(player).toHaveAttribute("data-player", /loading|live/);
+    await context.close();
+  }
+});
+
+test("the start page's Block loads nothing until the stage comes into view", async ({ browser, host }) => {
+  const context = await browser.newContext({ viewport: VIEW });
+  const { page, circuit } = await openWithCard(context, host.base, { at: "#privacy" });
+  const player = page.getByTestId("home-player");
+  await expect(player).toHaveAttribute("data-player", "play");
+  await page.waitForLoadState("networkidle");
+  await expect(player).toHaveAttribute("data-player", "play");
+  expect(circuit).toEqual([]);
+  await player.scrollIntoViewIfNeeded();
+  await expect(player).toHaveAttribute("data-player", /loading|live/);
+  await context.close();
+});
+
+test("the start page's picture covers a Block that loads, and a file that never comes ends in the picture", async ({ browser, host }) => {
+  const context = await browser.newContext({ viewport: VIEW });
+  let answer = () => {};
+  const index = new Promise<void>((done) => (answer = done));
+  await context.route("**/orbe/r/index.json", async (route) => {
+    await index;
+    await route.continue();
+  });
+  await context.route("**/orbe-wasm/orbe_wasm_bg.wasm", () => {});
+  const page = await context.newPage();
+  let files = 0;
+  page.on("requestfinished", (request) => {
+    if (request.url().includes("/orbe/r/files/")) files += 1;
+  });
+  await page.clock.install();
+  await page.goto(`${host.base}/orbe/`);
+  const player = page.getByTestId("home-player");
+  const stage = page.getByTestId("home-stage");
+  await player.getByRole("button", { name: "Play it here" }).click();
+  await expect(player).toHaveAttribute("data-player", "loading");
+  await expect(stage.getByTestId("viewer")).toBeAttached();
+  await expect(stage.locator("button").first()).toBeAttached();
+
+  // Every point of the stage is the picture, and none of the viewer's controls takes the focus.
+  const reached = await stage.evaluate((stage) => {
+    const { left, top, width, height } = stage.getBoundingClientRect();
+    const seen = new Set<string>();
+    for (let x = 0.02; x < 1; x += 0.04) {
+      for (let y = 0.02; y < 1; y += 0.04) seen.add(document.elementFromPoint(left + x * width, top + y * height)?.tagName ?? "nothing");
+    }
+    const focused = [...stage.querySelectorAll("button")].filter((button) => {
+      button.focus();
+      return document.activeElement === button;
+    });
+    return { seen: [...seen], focused: focused.length };
+  });
+  expect(reached).toEqual({ seen: ["IMG"], focused: 0 });
+
+  // Files that still arrive start the wait again.
+  await page.clock.fastForward(20_000);
+  answer();
+  await expect.poll(() => files).toBeGreaterThan(20);
+  await page.clock.fastForward(20_000);
+  await expect(player).toHaveAttribute("data-player", "loading");
+
+  await page.clock.fastForward(30_000);
+  await expect(player).toHaveAttribute("data-player", "failed");
+  await expect(player.getByRole("img")).toBeVisible();
+  await expect(player).toContainText("The circuit did not load, so this is a picture.");
+  await expect(stage.getByTestId("viewer")).toHaveCount(0);
+
+  await context.unrouteAll({ behavior: "ignoreErrors" });
+  await player.getByRole("button", { name: "Try again" }).click();
+  await expect(player).toHaveAttribute("data-player", /loading|live/);
+  await context.close();
+});
+
+test("the start page's Block goes back to its picture when it does not load", async ({ browser, host }) => {
+  for (const missing of ["**/assets/live-*.js", "**/orbe-wasm/**"]) {
+    const context = await browser.newContext();
+    await context.route(missing, (route) => route.abort());
+    const page = await context.newPage();
+    await page.goto(`${host.base}/orbe/`);
+    const player = page.getByTestId("home-player");
+    await player.getByRole("button", { name: "Play it here" }).click();
+    await expect(player, missing).toHaveAttribute("data-player", "failed", { timeout: 30_000 });
+    await expect(player.getByRole("img")).toBeVisible();
+    await expect(player).toContainText("The circuit did not load, so this is a picture.");
+    await expect(page.locator("h1")).toBeVisible();
+    await context.close();
+  }
+});
+
+test("the start page shows its Block's picture with no WebGL 2 and with no script", async ({ browser, host }) => {
+  const plain = await browser.newContext({ javaScriptEnabled: false });
+  const still = await plain.newPage();
+  await still.goto(`${host.base}/orbe/`);
+  await expect(still.getByTestId("home-player").getByRole("img")).toBeVisible();
+  await expect(still.getByTestId("home-player").getByRole("button")).toHaveCount(0);
+  await expect(still.locator("#what-orbe-checks")).toContainText(WHAT_IT_CHECKS);
+  await plain.close();
+
+  const context = await browser.newContext();
+  await context.addInitScript(noWebgl2);
+  const page = await context.newPage();
+  await page.goto(`${host.base}/orbe/`);
+  const player = page.getByTestId("home-player");
+  await expect(player).toHaveAttribute("data-player", "no-webgl");
+  await expect(player.getByRole("img")).toBeVisible();
+  await expect(player).toContainText("Your browser can't show 3D here, so this is a picture.");
+  await expect(player.getByRole("button")).toHaveCount(0);
+  await context.close();
 });
 
 test.describe("parts search", () => {
@@ -1019,6 +1212,24 @@ test.describe("nano-button-led", () => {
     await waitGlow(page, false);
     await page.mouse.up();
     expect(await ledGlow(page)).toBeLessThan(0.05);
+  });
+
+  test("a hidden tab pauses the Block, and one the person paused stays paused", async () => {
+    await waitState(page, "playing");
+    await setHidden(page, true);
+    await waitState(page, "paused");
+    await setHidden(page, false);
+    await waitState(page, "playing");
+    await page.getByTestId("play").click();
+    await waitState(page, "paused");
+    await setHidden(page, true);
+    await setHidden(page, false);
+    const time = (await page.getByTestId("time").textContent()) ?? "";
+    await page.waitForTimeout(300);
+    await expect(page.getByTestId("state")).toHaveText("paused");
+    await expect(page.getByTestId("time")).toHaveText(time);
+    await page.getByTestId("play").click();
+    await waitState(page, "playing");
   });
 
   test("an untrusted script click, with no key or pointer before it, presses briefly", async () => {
@@ -1610,15 +1821,18 @@ test("pages emit valid JSON-LD and listed parts stay indexable", async ({ host }
   expect(block.ld["@type"]).toBe("BreadcrumbList");
 });
 
+/** Runs in the page before its scripts, and takes WebGL 2 away. */
+function noWebgl2(): void {
+  const real = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, kind: string, ...rest: unknown[]) {
+    if (kind === "webgl2") return null;
+    return (real as (...args: unknown[]) => unknown).call(this, kind, ...rest);
+  } as typeof real;
+}
+
 test("with no WebGL 2 a part page says so and does not say which value it shows", async ({ browser, host }) => {
   const context = await browser.newContext();
-  await context.addInitScript(() => {
-    const real = HTMLCanvasElement.prototype.getContext;
-    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, kind: string, ...rest: unknown[]) {
-      if (kind === "webgl2") return null;
-      return (real as (...args: unknown[]) => unknown).call(this, kind, ...rest);
-    } as typeof real;
-  });
+  await context.addInitScript(noWebgl2);
   const page = await context.newPage();
   await page.goto(`${host.base}/orbe/parts/resistor-axial/`);
   await expect(page.getByTestId("no-webgl")).toHaveText("Your browser can't show 3D here.");

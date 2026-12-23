@@ -119,9 +119,7 @@ fn text(scene: &Path, facts: &Facts, verdict: &[String], sketches: &[Option<Sket
     let look: Vec<(&PartRow, &orbe_scene::Look)> = (facts.parts.iter())
         .flat_map(|row| row.look.iter().map(move |look| (row, look)))
         .collect();
-    if look.is_empty() {
-        out.push_str("\nLook at the real part before you wire it: no part here has such a note.\n");
-    } else {
+    if !look.is_empty() {
         out.push_str("\nLook at the real part before you wire it\n");
         for (row, look) in look {
             let refs: Vec<&str> = row.uses.iter().map(|u| u.r#ref.as_str()).collect();
@@ -238,6 +236,10 @@ fn row_text(out: &mut String, row: &PartRow) {
             "its two pins differ, and orbe does not say what marks each on the real part"
         }
         Way::One => "one way round only",
+        Way::Reverses if row.legs_look_alike => {
+            "swapping its two wires only turns it the other way, and orbe does not say what marks each on the real part"
+        }
+        Way::Reverses => "swapping its two wires only turns it the other way",
         Way::HalfTurn => "half a turn makes no difference, a quarter turn does",
         Way::Unknown => "orbe does not say what marks its front, so go by the pin names",
     };

@@ -203,6 +203,8 @@ pub enum Way {
     Either,
     /// It goes in one way round only.
     One,
+    /// Its two pins differ only in which way it turns, as a DC motor's do.
+    Reverses,
     /// Half a turn puts every pin back in its own holes.
     HalfTurn,
     /// Nothing orbe holds says.
@@ -687,7 +689,7 @@ impl<'a> Reader<'a> {
         let marks = instance.map(|i| self.pin_marks(i)).unwrap_or_default();
         let way_round = instance.map_or(Way::Unknown, |i| self.way(i, !marks.is_empty()));
         let values: Vec<String> = row.values.iter().filter_map(value_words).collect();
-        let legs_look_alike = way_round == Way::One
+        let legs_look_alike = matches!(way_round, Way::One | Way::Reverses)
             && marks.is_empty()
             && instance.is_some_and(|i| self.faces(i).is_empty());
         // The row says it of two pins that differ, and pins that are the same need no mark.
@@ -909,6 +911,12 @@ impl<'a> Reader<'a> {
     }
 
     fn way(&self, instance: &Instance, marked: bool) -> Way {
+        let kinds: Vec<&str> = (self.netlist.refs.parts.get(&instance.name))
+            .map(|part| part.engine.iter().map(|e| e.kind.as_str()).collect())
+            .unwrap_or_default();
+        if kinds == ["dc_motor"] {
+            return Way::Reverses;
+        }
         if marked || !self.faces(instance).is_empty() {
             return Way::One;
         }
@@ -919,9 +927,6 @@ impl<'a> Reader<'a> {
         if pins.len() == 2 && pins.iter().all(polar) {
             return Way::One;
         }
-        let kinds: Vec<&str> = (self.netlist.refs.parts.get(&instance.name))
-            .map(|part| part.engine.iter().map(|e| e.kind.as_str()).collect())
-            .unwrap_or_default();
         let legs = (self.data(instance)).map_or(0, |data| {
             (data.anchors.iter()).filter(|a| a["kind"] == "leg").count()
         });

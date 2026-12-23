@@ -4,17 +4,11 @@ A hardware simulator for maker projects, driven by the AI agent you already use.
 
 orbe runs your firmware on simulated Arduino and ESP32-S3 boards, so your agent can test a project's circuit and code before you buy parts or build it. orbe checks your agent's work, so the agent does not grade its own design. Your agent drives it from the command line, headless. You can watch the same circuit live in 3D. It works with any agent, on your own subscription. orbe is made by [Orbefab](https://orbefab.com), and its parts and Blocks are at [orbefab.com/orbe](https://orbefab.com/orbe/).
 
-It runs the Arduino Nano, the Arduino Uno, the ESP32-S3 DevKitC-1 and the Guition JC3636K718 round knob display. `orbe add knob-dial` draws a dial with LVGL on the knob's round screen.
+## What orbe checks
 
-The ESP32-S3 joins Wi-Fi on a network the scene describes: an access point, DHCP, DNS, SNTP time, HTTP and HTTPS servers, and an MQTT broker. `orbe add devkitc-wifi-mqtt-relay` switches a relay from MQTT, and `orbe skills get wifi` says how.
+orbe runs your firmware on simulated parts and checks the build against each part's datasheet. It checks the firmware, the wiring, the power and the parts' limits, and says what failed and why. It runs Arduino Nano and Uno boards, and ESP32-S3 boards and devices, with Wi-Fi on the ESP32-S3. [Parts](https://orbefab.com/orbe/parts/) lists them all.
 
-A DC motor's winding, back-EMF, inertia and friction are solved with the circuit. `orbe add nano-dc-motor-mosfet` sets a motor's speed by PWM through a MOSFET, and reads its inrush, its flyback and its rpm.
-
-A 1.3 inch ST7789 colour TFT takes the stock Adafruit ST7789 library on hardware SPI. `orbe add nano-lcd-st7789` draws coloured squares and a word on it from a Nano, and `orbe add devkitc-lcd-st7789` does the same from a DevKitC-1.
-
-A BME280 module reads temperature, humidity and pressure with the stock Adafruit BME280 library. `orbe add devkitc-bme280` prints all three from a DevKitC-1, and `orbe set humidity 60` changes what it prints.
-
-The common 4-pin 1.3 inch SH1106 OLED module takes the stock Adafruit SH110X library on I2C. `orbe add nano-oled-sh1106` draws a frame, a word and a circle on it from a Nano, and `orbe add devkitc-oled-sh1106` does the same from a DevKitC-1.
+`orbe search <words>` finds a part or a [Block](https://orbefab.com/orbe/blocks/).
 
 ## Install
 
@@ -39,21 +33,25 @@ orbe play
 orbe close
 ```
 
-`orbe sheet` prints the build sheet, with the parts to buy, the wiring, the power and what to check on the bench. Your agent can write build instructions with pictures from `orbe facts`, `orbe draw` and `orbe pack`, and `orbe skills get instructions` says how. `orbe render` draws the running session's 3D view into a PNG. `orbe search <words>` finds parts, and `orbe part <id>` prints one. `orbe add` records each part in `orbe.jsonc`, with its version and hash. `orbe outdated` lists newer versions and copies you edited, `orbe update` replaces the copies you did not edit, and `orbe part copy <id> <new-name>` makes a part of your own to change. [Parts of your own](docs/parts.md) says what such a part holds and what orbe promises it.
+`orbe sheet` prints the build sheet, with the parts to buy, the wiring, the power and what to check on the bench. Your agent can write build instructions with pictures from `orbe facts`, `orbe draw` and `orbe pack`, and `orbe skills get instructions` says how. `orbe render` draws the running session's 3D view into a PNG. `orbe part <id>` prints a part's card. `orbe add` records each part in `orbe.jsonc`, with its version and hash. `orbe outdated` lists newer versions and copies you edited, `orbe update` replaces the copies you did not edit, and `orbe part copy <id> <new-name>` makes a part of your own to change. [Parts of your own](docs/parts.md) says what such a part holds and what orbe promises it.
 
 ## Give it to your agent
 
-```sh
-orbe skills get core
+Tell your agent what you want to build, then paste this. The command prints how to use the orbe you installed.
+
+```text
+Use orbe to design and test this. Run `orbe skills get core` first.
 ```
 
-That prints how an agent uses `orbe`, for the version installed. To install a small skill that tells your agents to run it:
+To install a small skill that tells your agents to run that command:
 
 ```sh
 npx skills add orbefab/orbe
 ```
 
-## Contribute
+## Docs and contributing
+
+[What orbe does not simulate yet](docs/limits.md) says what is left to check on the real build.
 
 [docs/contributing.md](docs/contributing.md) says how to build `orbe` from source, run the checks, and find your way around the repo.
 
