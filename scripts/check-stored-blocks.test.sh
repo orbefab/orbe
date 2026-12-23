@@ -46,7 +46,7 @@ expect() {
 
 none="the catalog stores no Block that orbe 1.0.0 or newer installs, so nothing was checked"
 pids=()
-# The 1.0.0 release adds to a catalog of older Blocks, and orbe 1.0.0 installs the newest of each.
+# With a Block older than --since in the catalog, orbe 1.0.0 installs the newest it reads.
 expect 0 1.0.0 "a@0.1.0:0.12.0 a@0.2.0:0.13.0 b@0.1.0:1.0.0" \
   "a@0.2.0 checks" "b@0.1.0 checks" "2 of 2 Blocks installed since 1.0.0 check with orbe 1.0.0" &
 pids+=($!)
