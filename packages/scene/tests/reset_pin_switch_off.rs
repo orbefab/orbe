@@ -1,6 +1,7 @@
 //! An ESP32-S3's reset pin when its supply is switched off. Espressif's circuit, 10 kohm to the
 //! 3.3 V supply and 1 uF to ground, holds the pin over the falling supply for a few milliseconds
-//! at every switch-off, which is no fault. A pin another supply holds up is one.
+//! at every switch-off, which is no fault. A pin another supply holds up is one. The DevKitC's
+//! USB bridge has the board's own supply, so its line falls with it.
 
 mod common;
 
@@ -80,19 +81,37 @@ fn chip(farads: &str, parts: &str, wires: &str) -> Vec<String> {
 }
 
 #[test]
-fn a_switched_off_devkitc_does_not_warn_about_its_own_reset_circuit() {
+fn a_switched_off_devkitc_does_not_warn_about_its_own_circuit() {
     let found = over(
         &format!(r#""board": {{ "type": "esp32s3-devkitc-1", {APP} }}"#),
         r#"["off.pos", "board.3V3"], ["off.neg", "board.GND"]"#,
     );
-    let reset = |pin: &&String| pin.contains("CHIP_PU");
-    assert_eq!(found.iter().find(reset), None, "{found:?}");
+    assert_eq!(found, [""; 0]);
 }
 
 #[test]
 fn espressif_s_reset_circuit_does_not_warn_and_a_larger_capacitor_does() {
     assert_eq!(chip("1u", "", ""), [""; 0]);
     assert_eq!(chip("10u", "", ""), ["#u1.pin.CHIP_PU"]);
+}
+
+/// A GPIO that shares the reset pin's net is no part of Espressif's circuit, and can drive it.
+#[test]
+fn a_reset_pin_wired_to_one_of_the_chip_s_own_pins_warns_and_so_does_that_pin() {
+    let both = ["#u1.pin.CHIP_PU", "#u1.pin.GPIO4"];
+    let mut found = chip("1u", "", r#", ["u1.GPIO4", "u1.CHIP_PU"]"#);
+    found.sort();
+    assert_eq!(found, both);
+    let found = over(
+        &format!(r#""board": {{ "type": "esp32s3-devkitc-1", {APP} }}"#),
+        r#"["off.pos", "board.3V3"], ["off.neg", "board.GND"], ["board.GPIO4", "board.RST"]"#,
+    );
+    for pin in ["CHIP_PU", "GPIO4"] {
+        assert!(
+            found.iter().any(|found| found.ends_with(pin)),
+            "{pin}: {found:?}"
+        );
+    }
 }
 
 #[test]

@@ -207,13 +207,17 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
 /// ESP32-S3-DevKitC-1 has both.
 const RESET_DELAY_F: f64 = 1e-6;
 
-/// The net of `CHIP_PU` when nothing but the chip's own supply can charge it, through resistors,
-/// into at most [`RESET_DELAY_F`]. A supply that falls faster than that capacitor empties leaves
+/// Whether nothing but the chip's own supply can charge `CHIP_PU`, through resistors, into at
+/// most [`RESET_DELAY_F`]. A supply that falls faster than that capacitor empties leaves
 /// the pin over `VCC` for a few milliseconds, at each switch-off of Espressif's own circuit, so
 /// the pin's ceiling over `VCC` is not judged there. Any other part on the net, such as a source,
-/// another chip or a larger capacitor, keeps the ceiling, and so does any resistor to another net.
-pub(crate) fn delayed_reset(netlist: &Netlist, id: PartId, mcu: &Esp32s3) -> Option<NetId> {
-    let reset = mcu.chip_pu()?;
+/// another chip or a larger capacitor, keeps the ceiling, and so do another pin of this chip and
+/// any resistor to another net.
+pub(crate) fn delayed_reset(netlist: &Netlist, id: PartId, mcu: &Esp32s3) -> bool {
+    let Some(reset) = mcu.chip_pu() else {
+        return false;
+    };
+    let alone = mcu.pins.iter().filter(|&&net| net == reset).count() == 1;
     let (vcc, gnd) = (mcu.pins[0], mcu.pins[1]);
     let across = |pins: [NetId; 2], rail| pins == [reset, rail] || pins == [rail, reset];
     let mut farads = 0.0;
@@ -228,7 +232,7 @@ pub(crate) fn delayed_reset(netlist: &Netlist, id: PartId, mcu: &Esp32s3) -> Opt
             }
             _ => false,
         });
-    (own && farads <= RESET_DELAY_F).then_some(reset)
+    alone && own && farads <= RESET_DELAY_F
 }
 
 /// The part's ratings on `VCC` and each wired GPIO, `None` when it has no `ratings` object.

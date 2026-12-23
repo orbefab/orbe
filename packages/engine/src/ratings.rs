@@ -1178,10 +1178,10 @@ impl Ratings {
                 crate::netlist::Chip::Esp32s3(mcu) => {
                     crate::mcu::esp32s3::delayed_reset(netlist, id, mcu)
                 }
-                _ => None,
+                _ => false,
             };
             for window in &rated.windows {
-                let above = window.above.filter(|_| delayed != Some(window.net));
+                let above = (window.above).filter(|_| !(delayed && window.pin == "CHIP_PU"));
                 windows.push(Window::new(
                     pin(window.pin),
                     [net(window.net), net(rated.vcc.1), net(rated.gnd.1)],
