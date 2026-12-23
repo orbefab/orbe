@@ -2163,10 +2163,12 @@ fn finish(outcome: registry_client::Outcome, json: bool) -> ExitCode {
 }
 
 fn build_registry(src: &Path, out: &Path, json: bool) -> ExitCode {
-    let built = orbe_registry::build(src).and_then(|registry| {
-        registry.write(out)?;
-        Ok(registry)
-    });
+    let built = orbe_registry::out_exists(out)
+        .and_then(|_| orbe_registry::build(src))
+        .and_then(|registry| {
+            registry.write(out)?;
+            Ok(registry)
+        });
     let registry = match built {
         Ok(registry) => registry,
         Err(error) => {

@@ -509,21 +509,26 @@ fn notice(item: &Item, file: &File) -> Vec<Notice> {
     found
 }
 
+/// Whether `out` is a folder already. One that holds anything is [`Error::NotEmpty`], since
+/// [`Registry::write`] never mixes a registry with files of an earlier one. A caller asks before
+/// [`build`], which takes seconds.
+pub fn out_exists(out: &Path) -> Result<bool, Error> {
+    match fs::read_dir(out) {
+        Ok(mut entries) => match entries.next() {
+            Some(_) => Err(Error::NotEmpty(out.to_path_buf())),
+            None => Ok(true),
+        },
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(io_error(out, error)),
+    }
+}
+
 impl Registry {
     /// Writes every file into `out`, which must be missing or empty, so a registry never mixes
     /// with files of an earlier one. The files go into a sibling folder first, which becomes
     /// `out` once all are written, so a failed write leaves no partial registry to serve.
     pub fn write(&self, out: &Path) -> Result<(), Error> {
-        let exists = match fs::read_dir(out) {
-            Ok(mut entries) => {
-                if entries.next().is_some() {
-                    return Err(Error::NotEmpty(out.to_path_buf()));
-                }
-                true
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-            Err(error) => return Err(io_error(out, error)),
-        };
+        let exists = out_exists(out)?;
         let out = std::path::absolute(out).map_err(|e| io_error(out, e))?;
         let (Some(parent), Some(name)) = (out.parent(), out.file_name()) else {
             return Err(Error::Io(format!("{} names no folder", out.display())));

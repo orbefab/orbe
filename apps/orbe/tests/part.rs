@@ -4,6 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
+use orbe_scene::{Files, PlugPart, breadboard_line};
 use serde_json::Value;
 
 #[path = "../../../packages/scene/tests/common/mod.rs"]
@@ -979,40 +980,50 @@ fn seats_as_printed(
     let scene_path = project.join("scene.jsonc");
     fs::write(&scene_path, serde_json::to_string_pretty(&scene).unwrap()).unwrap();
 
-    let output = Command::new(env!("CARGO_BIN_EXE_orbe"))
-        .args(["lint", "scene.jsonc", "--json"])
-        .current_dir(project)
-        .output()
-        .unwrap();
-    let lint_out = String::from_utf8(output.stdout).unwrap();
-    let lint_err = String::from_utf8(output.stderr).unwrap();
-    let envelope: Value = serde_json::from_str(&lint_out)
-        .unwrap_or_else(|e| panic!("{id}: bad lint json ({e}): {lint_out}{lint_err}"));
-    if envelope["ok"] != true {
-        return Err(format!("{id}: failed to load ({line})\n  {lint_out}"));
-    }
-    let bad: Vec<&Value> = envelope["data"]["diagnostics"]
-        .as_array()
-        .unwrap()
+    // The call `orbe lint` makes.
+    let warnings = orbe_scene::as_command(|| orbe_scene::lint(&Files::disk(), &scene_path))
+        .map_err(|errors| format!("{id}: failed to load ({line})\n  {errors:#?}"))?;
+    let bad: Vec<_> = warnings
         .iter()
         .filter(|d| {
             matches!(
-                d["code"].as_str(),
-                Some("scene.unplaced" | "scene.shorted" | "scene.covered_hole" | "scene.overlap")
+                d.code.as_str(),
+                "scene.unplaced" | "scene.shorted" | "scene.covered_hole" | "scene.overlap"
             )
         })
         .collect();
     if !bad.is_empty() {
-        return Err(format!(
-            "{id}: lint warnings ({line})\n  {}",
-            serde_json::to_string_pretty(&bad).unwrap()
-        ));
+        return Err(format!("{id}: lint warnings ({line})\n  {bad:#?}"));
     }
     Ok(())
 }
 
+/// Part `id` of the catalog as the breadboard line reads one: its `part.jsonc` and anchors.
+fn plug(parts_dir: &std::path::Path, id: &str) -> Option<PlugPart> {
+    let read = |name: &str| {
+        let text = fs::read_to_string(parts_dir.join(id).join(name)).ok()?;
+        jsonc_parser::parse_to_serde_value::<Value>(&text, &Default::default()).ok()
+    };
+    let anchors = read(&format!("{id}.anchors.json"))
+        .and_then(|value| value["anchors"].as_array().cloned())
+        .unwrap_or_default();
+    Some(PlugPart {
+        value: read("part.jsonc")?,
+        anchors,
+    })
+}
+
+/// The parts whose line is also read from what `orbe part` prints.
+const PRINTED: [&str; 3] = [
+    "esp32s3-devkitc-1",
+    "tactile-switch-6mm",
+    "neopixel-stick-8",
+];
+
 /// Every catalog part whose card prints a breadboard seating line seats as printed on a
 /// breadboard-830 (or the board the card names) with no layout error and no placement warning.
+/// The line and the lint come from the calls `orbe part` and `orbe lint` make, since a process
+/// for each of the catalog's parts costs far more than the check.
 #[test]
 fn every_part_card_breadboard_line_seats_as_printed() {
     let repo = common::repo();
@@ -1024,9 +1035,8 @@ fn every_part_card_breadboard_line_seats_as_printed() {
         .collect();
     ids.sort();
 
-    let registry = registry_env::template();
     let devkitc_build = repo.join("blocks/devkitc-button-led/build");
-    // Each thread lints in its own project, with its own cache.
+    // Each thread lints in its own project.
     let new_project = || {
         let project = common::project("nano-button");
         fs::copy(
@@ -1039,25 +1049,22 @@ fn every_part_card_breadboard_line_seats_as_printed() {
             project.path().join("build/button.ino.partitions.bin"),
         )
         .unwrap();
-        (project, tempfile::tempdir().unwrap())
+        project
     };
 
     // Each part's line, when its card prints one, and what failed for it.
-    let seated = common::in_parallel_with(&ids, new_project, |(project, cache), id| {
-        let output = Command::new(env!("CARGO_BIN_EXE_orbe"))
-            .args(["part", id])
-            .env("ORBE_REGISTRY", &registry)
-            .env("XDG_CACHE_HOME", cache.path())
-            .output()
-            .unwrap();
-        let code = output.status.code().unwrap();
-        let stdout = String::from_utf8(output.stdout).unwrap();
-        let stderr = String::from_utf8(output.stderr).unwrap();
-        assert_eq!(code, 0, "{id}: {stderr}");
-        let line = stdout
-            .lines()
-            .find(|line| line.starts_with("plugs into a breadboard:"))?;
-        Some(seats_as_printed(&parts_dir, project.path(), id, line).err())
+    let seated = common::in_parallel_with(&ids, new_project, |project, id| {
+        let line = breadboard_line(id, &|id| plug(&parts_dir, id))
+            .unwrap_or_else(|| panic!("{id} has no breadboard line"));
+        if PRINTED.contains(&id.as_str()) {
+            let (code, stdout, stderr) = orbe(&["part", id]);
+            assert_eq!(code, 0, "{id}: {stderr}");
+            assert!(stdout.lines().any(|l| l == line), "{id}: {line}\n{stdout}");
+        }
+        if !line.starts_with("plugs into a breadboard:") {
+            return None;
+        }
+        Some(seats_as_printed(&parts_dir, project.path(), id, &line).err())
     });
     let mut checked = Vec::new();
     let mut failures = Vec::new();
@@ -1070,9 +1077,7 @@ fn every_part_card_breadboard_line_seats_as_printed() {
     }
 
     assert!(
-        checked.contains(&"esp32s3-devkitc-1")
-            && checked.contains(&"tactile-switch-6mm")
-            && checked.contains(&"neopixel-stick-8"),
+        PRINTED.iter().all(|id| checked.contains(id)),
         "checked parts: {checked:?}"
     );
     assert!(

@@ -36,15 +36,10 @@ fn read_angles(steps: &[u64]) -> Vec<f64> {
 
 #[test]
 fn the_horn_turns_to_the_angle_the_test_reads_at_that_time() {
-    // The Block's test steps 1000, 1700, 1300, 1500 and 1500 ms, with its bounds at each.
-    let steps = [1000, 1700, 1300, 1500, 1500];
-    let bounds = [
-        (60.0, 75.0),
-        (170.0, 180.0),
-        (90.0, 105.0),
-        (0.0, 15.0),
-        (95.0, 112.0),
-    ];
+    // The Block's test steps 1000 then 1700 ms, with its bounds at each. Its later steps would
+    // run the scene from the start three more times, and the Block's own test reads the horn there.
+    let steps = [1000, 1700];
+    let bounds = [(60.0, 75.0), (170.0, 180.0)];
     let read = read_angles(&steps);
     let mut at = 0;
     for ((ms, (low, high)), read) in steps.iter().zip(bounds).zip(read) {

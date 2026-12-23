@@ -7,6 +7,7 @@ mod common;
 use std::path::Path;
 use std::process::Command;
 
+use orbe_scene::Files;
 use serde_json::Value;
 
 struct Run {
@@ -314,29 +315,32 @@ fn a_scene_that_does_not_read_is_an_error() {
 
 #[test]
 fn every_block_has_a_sheet() {
-    common::in_parallel(&common::block_ids(), |block| {
-        let data = data(block, &[]);
-        let placed: Vec<&str> = data["wiring"]["placed"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|p| p["refs"][0].as_str().unwrap())
-            .collect();
-        let listed: usize = data["parts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|p| p["refs"].as_array().unwrap().len())
-            .sum();
-        assert_eq!(listed, placed.len(), "{block}: {data}");
+    // The call `orbe sheet` makes for its facts, on every Block.
+    let placed = common::in_parallel(&common::block_ids(), |block| {
+        let path = common::repo().join(scene(block));
+        let sheet = orbe_scene::as_command(|| orbe_scene::sheet(&Files::disk(), &path))
+            .unwrap_or_else(|found| panic!("{block}: {found:#?}"));
+        assert!(!sheet.placed.is_empty(), "{block} places no part");
+        let listed: usize = sheet.parts.iter().map(|part| part.refs.len()).sum();
+        assert_eq!(listed, sheet.placed.len(), "{block}: {:?}", sheet.parts);
         // A board that holds its own supply, such as a charger, names none.
         if block != "knob-dial" {
-            assert!(
-                !data["power"]["supplies"].as_array().unwrap().is_empty(),
-                "{block} names no supply"
-            );
+            assert!(!sheet.supplies.is_empty(), "{block} names no supply");
         }
+        (block.clone(), sheet.placed.len(), sheet.supplies.len())
     });
+    // What the command prints of one of them.
+    let (block, placed, supplies) = (placed.iter())
+        .find(|(block, ..)| block == "nano-dc-motor-mosfet")
+        .unwrap();
+    let data = data(block, &[]);
+    let count = |list: &Value| list.as_array().unwrap().len();
+    let listed: usize = (data["parts"].as_array().unwrap().iter())
+        .map(|part| count(&part["refs"]))
+        .sum();
+    assert_eq!(listed, *placed, "{data}");
+    assert_eq!(count(&data["wiring"]["placed"]), *placed, "{data}");
+    assert_eq!(count(&data["power"]["supplies"]), *supplies, "{data}");
     let run = orbe(&["sheet", &scene("knob-dial"), "--only", "power"]);
     assert!(
         run.stdout.contains("each board's supply is inside it"),
