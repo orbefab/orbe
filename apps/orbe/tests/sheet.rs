@@ -329,18 +329,19 @@ fn every_block_has_a_sheet() {
         }
         (block.clone(), sheet.placed.len(), sheet.supplies.len())
     });
-    // What the command prints of one of them.
-    let (block, placed, supplies) = (placed.iter())
-        .find(|(block, ..)| block == "nano-dc-motor-mosfet")
-        .unwrap();
-    let data = data(block, &[]);
-    let count = |list: &Value| list.as_array().unwrap().len();
-    let listed: usize = (data["parts"].as_array().unwrap().iter())
-        .map(|part| count(&part["refs"]))
-        .sum();
-    assert_eq!(listed, *placed, "{data}");
-    assert_eq!(count(&data["wiring"]["placed"]), *placed, "{data}");
-    assert_eq!(count(&data["power"]["supplies"]), *supplies, "{data}");
+    // What the command prints of two of them, one with two supplies and one with none.
+    for (id, named) in [("nano-dc-motor-mosfet", 2), ("knob-dial", 0)] {
+        let (block, placed, supplies) = placed.iter().find(|(block, ..)| block == id).unwrap();
+        assert_eq!(*supplies, named, "{block}");
+        let data = data(block, &[]);
+        let count = |list: &Value| list.as_array().unwrap().len();
+        let listed: usize = (data["parts"].as_array().unwrap().iter())
+            .map(|part| count(&part["refs"]))
+            .sum();
+        assert_eq!(listed, *placed, "{block}: {data}");
+        assert_eq!(count(&data["wiring"]["placed"]), *placed, "{block}: {data}");
+        assert_eq!(count(&data["power"]["supplies"]), named, "{block}: {data}");
+    }
     let run = orbe(&["sheet", &scene("knob-dial"), "--only", "power"]);
     assert!(
         run.stdout.contains("each board's supply is inside it"),

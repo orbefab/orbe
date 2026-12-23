@@ -151,8 +151,8 @@ fn a_source_jump_rows_the_old_value_and_restarts_on_backward_euler() {
         let got = at(vout, jump + 1_000);
         assert!((got - euler).abs() <= 1e-12, "{jump}: {got} vs {euler}");
     }
-    // After a restart the steps grow from 1 ns while the error allows. Doubling, they cross
-    // 15 ns in four. A solver that takes more than five has slowed down.
+    // After a restart the steps grow from 1 ns while the error allows, each to at most twice the
+    // last. Doubling, they cross 15 ns in four. A solver that takes more than five has slowed down.
     let after = rows.partition_point(|&t| t < 2_000_000);
     let across = rows.partition_point(|&t| t < 2_000_000 + 15_000);
     let steps: Vec<u64> = rows[after..=across]
@@ -160,7 +160,10 @@ fn a_source_jump_rows_the_old_value_and_restarts_on_backward_euler() {
         .map(|w| w[1] - w[0])
         .collect();
     assert_eq!(steps[0], 1_000);
-    assert!(steps.is_sorted_by(|a, b| a < b), "{steps:?}");
+    assert!(
+        steps.windows(2).all(|w| w[0] < w[1] && w[1] <= 2 * w[0]),
+        "{steps:?}"
+    );
     assert!(steps.len() <= 5, "{steps:?}");
 }
 

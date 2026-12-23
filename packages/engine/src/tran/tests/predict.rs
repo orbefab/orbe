@@ -148,8 +148,8 @@ fn a_restart_from_its_guess_lands_within_the_bound_of_one_from_the_landing() {
 }
 
 /// A guess a kilovolt off on every row, its junctions a volt off, never converges within its
-/// budget. Each restart then solves from the landing as it would with no guess, and costs at most
-/// the two iterations of the guess more.
+/// budget. Each restart then solves from the landing as it would with no guess, and costs the
+/// iterations of the guess more, one or two of them.
 #[test]
 fn a_wrong_guess_falls_back_to_the_landing() {
     let (netlist, chip) = pumped(200 * US);
@@ -159,7 +159,7 @@ fn a_wrong_guess_falls_back_to_the_landing() {
     assert_eq!(with.guessed, 0, "{with:?}");
     assert_eq!(with.restarts, without.restarts);
     let (least, most) = (
-        without.restart_iterations,
+        without.restart_iterations + with.guesses,
         without.restart_iterations + 2 * with.guesses,
     );
     assert!(

@@ -38,9 +38,16 @@ fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     files
 }
 
-/// The Blocks whose install `orbe check` and a second `orbe add` also run on, one per board. The
-/// others' scenes are read by the call `orbe check` makes.
-const CHECKED: [&str; 3] = ["nano-button-led", "uno-button-led", "devkitc-button-led"];
+/// The Blocks whose install `orbe check` and a second `orbe add` also run on: one for each of the
+/// four boards, and the one Block whose scene has an `accept`. The others' scenes are read by the
+/// call `orbe check` makes.
+const CHECKED: [&str; 5] = [
+    "nano-button-led",
+    "uno-button-led",
+    "devkitc-button-led",
+    "knob-dial",
+    "devkitc-gy-bmp280",
+];
 
 /// Each thread installs with one cache, so a part many Blocks use is fetched once.
 #[test]

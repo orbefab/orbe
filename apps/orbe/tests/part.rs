@@ -983,20 +983,42 @@ fn seats_as_printed(
     let scene_path = project.join("scene.jsonc");
     fs::write(&scene_path, serde_json::to_string_pretty(&scene).unwrap()).unwrap();
 
-    // The call `orbe lint` makes.
+    let misplaced = |code: &str| {
+        matches!(
+            code,
+            "scene.unplaced" | "scene.shorted" | "scene.covered_hole" | "scene.overlap"
+        )
+    };
+    // `orbe lint` calls `lint_unbuilt`, which is `lint` on a scene whose firmware is built.
     let warnings = orbe_scene::as_command(|| orbe_scene::lint(&Files::disk(), &scene_path))
         .map_err(|errors| format!("{id}: failed to load ({line})\n  {errors:#?}"))?;
-    let bad: Vec<_> = warnings
-        .iter()
-        .filter(|d| {
-            matches!(
-                d.code.as_str(),
-                "scene.unplaced" | "scene.shorted" | "scene.covered_hole" | "scene.overlap"
-            )
-        })
+    let bad: Vec<_> = (warnings.iter())
+        .filter(|d| misplaced(d.code.as_str()))
         .collect();
     if !bad.is_empty() {
         return Err(format!("{id}: lint warnings ({line})\n  {bad:#?}"));
+    }
+    if !PRINTED.contains(&id) {
+        return Ok(());
+    }
+
+    let output = Command::new(env!("CARGO_BIN_EXE_orbe"))
+        .args(["lint", "scene.jsonc", "--json"])
+        .current_dir(project)
+        .output()
+        .unwrap();
+    let lint_out = String::from_utf8(output.stdout).unwrap();
+    let lint_err = String::from_utf8(output.stderr).unwrap();
+    let envelope: Value = serde_json::from_str(&lint_out)
+        .unwrap_or_else(|e| panic!("{id}: bad lint json ({e}): {lint_out}{lint_err}"));
+    if envelope["ok"] != true {
+        return Err(format!(
+            "{id}: `orbe lint` failed to load ({line})\n  {lint_out}"
+        ));
+    }
+    let printed = envelope["data"]["diagnostics"].as_array().unwrap();
+    if (printed.iter()).any(|d| misplaced(d["code"].as_str().unwrap())) {
+        return Err(format!("{id}: `orbe lint` warnings ({line})\n  {lint_out}"));
     }
     Ok(())
 }
@@ -1016,7 +1038,8 @@ fn plug(parts_dir: &std::path::Path, id: &str) -> Option<PlugPart> {
     })
 }
 
-/// The parts whose line is also read from what `orbe part` prints.
+/// The parts whose line is also read from what `orbe part` prints, and whose scene `orbe lint`
+/// also lints.
 const PRINTED: [&str; 3] = [
     "esp32s3-devkitc-1",
     "tactile-switch-6mm",
@@ -1025,8 +1048,8 @@ const PRINTED: [&str; 3] = [
 
 /// Every catalog part whose card prints a breadboard seating line seats as printed on a
 /// breadboard-830 (or the board the card names) with no layout error and no placement warning.
-/// The line and the lint come from the calls `orbe part` and `orbe lint` make, since a process
-/// for each of the catalog's parts costs far more than the check.
+/// The line and the lint are read in process, since a process for each of the catalog's parts
+/// costs far more than the check. The commands run on [`PRINTED`].
 #[test]
 fn every_part_card_breadboard_line_seats_as_printed() {
     let repo = common::repo();
