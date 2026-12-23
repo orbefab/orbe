@@ -1,17 +1,11 @@
 // The 3D views, in a chunk of their own that a page loads once it shows one, so a page without
 // one never loads three.js.
-import { fetchBytes, type Get, loadBlock, type Ref, type SceneMessage, type SessionSource, Viewer, type ViewerProps, workerSource } from "@orbe/viewer";
+import { fetchBytes, type Get, loadBlock, type SceneMessage, type SessionSource, Viewer, type ViewerProps, workerSource } from "@orbe/viewer";
 import { useEffect, useRef, useState } from "react";
 import { useHidden } from "./use-hidden";
 
 /** The canvas's live state, for the site's own browser checks, as the viewer page does. */
 const expose: NonNullable<ViewerProps["onCreated"]> = (state) => Object.assign(window, { orbeViewer: { get: state.get } });
-
-/** Press and release of the part the page named. */
-export interface ButtonHold {
-  press: () => void;
-  release: () => void;
-}
 
 /** A Block from the registry, live in orbe-wasm's Worker, playing as soon as it opens. The
  * Worker and its object URLs are freed when the view unmounts or shows another Block. */
@@ -19,8 +13,6 @@ export function BlockView({
   id,
   registry,
   wasm,
-  hold,
-  press,
   onArrived,
   onLive,
   onClosed,
@@ -28,9 +20,6 @@ export function BlockView({
   id: string;
   registry: string;
   wasm: string;
-  hold: { current: ButtonHold | null };
-  /** The part the page named. The press waits until the scene is open. */
-  press: Ref | null;
   /** Called each time a file, a piece of the simulator or a message of its session arrives. */
   onArrived?: () => void;
   /** Called once the Block is drawn and its first frame is in. */
@@ -39,7 +28,6 @@ export function BlockView({
   onClosed?: () => void;
 }) {
   const [source, setSource] = useState<SessionSource | null>(null);
-  const [pressedAt, setPressedAt] = useState<number | null>(null);
   const tell = useRef({ onArrived, onLive, onClosed });
   tell.current = { onArrived, onLive, onClosed };
   const [drawn, setDrawn] = useState(false);
@@ -71,50 +59,17 @@ export function BlockView({
       arrived
     );
     let started = false;
-    let button: Ref | null = null;
-    let held = false;
-    let want = false;
-    // The session's time while it is paused, so the viewer can say a press waits for Play.
-    let pausedAt: number | null = null;
-    const pressButton = () => {
-      if (button === null || held) return;
-      held = true;
-      if (pausedAt !== null) setPressedAt(pausedAt);
-      opened.send({ cmd: "press", ref: button }).catch(() => {
-        held = false;
-      });
-    };
-    const api: ButtonHold = {
-      press() {
-        want = true;
-        pressButton();
-      },
-      release() {
-        want = false;
-        if (!held || button === null) return;
-        const ref = button;
-        held = false;
-        opened.send({ cmd: "release", ref }).catch(() => {});
-      },
-    };
     const off = opened.subscribe((message) => {
       if (message.type === "scene") {
-        // A new scene follows an open, which restarts the session and drops a held press.
-        button = press;
-        held = false;
-        pausedAt = null;
-        setPressedAt(null);
         if (!started) {
           started = true;
           if (rests.current) waits.current = true;
           else opened.send({ cmd: "play" }).catch(() => {});
         }
-        if (want) pressButton();
       }
       if (message.type === "closed") tell.current.onClosed?.();
       if (message.type === "frame") {
         setFramed(true);
-        pausedAt = message.state === "paused" ? message.t_ps : null;
         if (message.state === "playing" && rests.current && !waits.current) {
           waits.current = true;
           opened.send({ cmd: "pause" }).catch(() => {});
@@ -124,16 +79,13 @@ export function BlockView({
         performance.mark(`orbe:first-frame:${id}`);
       }
     });
-    hold.current = api;
     setSource(opened);
     return () => {
-      api.release();
-      if (hold.current === api) hold.current = null;
       off();
       opened.close();
     };
-  }, [hold, id, press, registry, wasm]);
-  return source === null ? null : <Viewer onCreated={expose} onSceneBuilt={() => setDrawn(true)} pageScroll pressedAt={pressedAt} source={source} />;
+  }, [id, registry, wasm]);
+  return source === null ? null : <Viewer onCreated={expose} onSceneBuilt={() => setDrawn(true)} pageScroll source={source} />;
 }
 
 /** A source that shows one scene and runs nothing. */

@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@orbe/brand": "workspace:*",
     "@orbe/viewer": "workspace:*",
     "react": "19.2.7",
     "react-dom": "19.2.7"

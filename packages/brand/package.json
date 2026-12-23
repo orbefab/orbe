@@ -5,6 +5,8 @@
   "type": "module",
   "exports": {
     "./styles.css": "./src/styles.css",
+    "./screen.css": "./src/screen.css",
+    "./fonts/*": "./public/fonts/*",
     "./mark": "./src/mark.tsx",
     "./classes": "./src/classes.ts",
     "./theme": "./src/theme.tsx",

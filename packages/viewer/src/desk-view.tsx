@@ -1,67 +1,65 @@
-// The bars around the view: the chips that open cards, the view bar, and the camera pad that
-// folds into it.
+// What the bar holds beside Play: the chips that open cards, 3D or Top, and More, with the camera's
+// own buttons that More opens.
 
-import { Toggle } from "@ui-sdk/react/toggle";
-import { Toolbar, ToolbarButton } from "@ui-sdk/react/toolbar";
-import type { ReactNode } from "react";
-import { Badge } from "./cards";
+import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronsLeft, ChevronsRight, Ellipsis, House, Minus, Plus } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { CameraMode } from "./camera-frame";
 import type { CameraPad } from "./camera-rig";
-import { type CardId, CARDS, CHIPS, type Desk, type DeskAction, pressed } from "./desk";
+import { Badge } from "./cards";
+import { type CardId, CARDS, type Desk, type DeskAction, pressed } from "./desk";
 import { useRepeat } from "./hooks";
+import { menuPlace, type Size } from "./overlay";
+import { PANEL } from "./play-bar";
 
-/** The bar every overlay shares. */
-export const BAR = "pointer-events-auto rounded-md border border-orbe-line bg-orbe-panel text-orbe-fg shadow-[0_4px_16px_rgba(0,0,0,0.25)] backdrop-blur-sm";
+/** The bar over the view's lower edge. What does not fit its width goes on a second row, so
+ * nothing in it is ever cut or scrolled out of sight. `full` spans the view. */
+export function Bar({ full = false, children }: { full?: boolean; children: ReactNode }) {
+  return (
+    <div className={`${PANEL} relative flex max-w-full flex-wrap items-center gap-1.5 rounded-orbe-bar p-1.5 ${full ? "w-full" : "w-fit"}`} data-testid="bar">
+      {children}
+    </div>
+  );
+}
 
-/** One chip per card a chip opens, pressed while its card shows open, with what arrived while it
- * was out of sight. `folds` are the cards the stage folds to their titles. The row scrolls
- * sideways when it is wider than its room. On a phone held upright the chips are narrower,
- * so the usual three show whole beside the view bar. */
+/** The line between two groups of the bar. */
+export const Rule = () => <span aria-hidden="true" className="h-6 w-px shrink-0 bg-orbe-line" />;
+
+const ICON = "size-[1.125rem]";
+const TOOL = "grid size-9 shrink-0 place-items-center rounded-full text-orbe-muted hover:bg-orbe-field hover:text-orbe-fg aria-expanded:bg-orbe-field aria-expanded:text-orbe-fg";
+
+/** One chip per card in `cards`, pressed while its card shows open, with what arrived while it was
+ * out of sight. `folds` are the cards the stage folds to their titles. */
 export function ChipRow({
+  cards,
   desk,
   dispatch,
   phone,
   folds,
-  networked,
-  settable,
   unread,
 }: {
+  cards: readonly CardId[];
   desk: Desk;
   dispatch: (action: DeskAction) => void;
   phone: boolean;
   folds: ReadonlySet<CardId>;
-  /** The session has sent a network line. Until then the Network chip stays out of the row,
-   * unless its card is open or folded. */
-  networked: boolean;
-  /** The scene has something to set. Without it there is no Inputs chip. */
-  settable: boolean;
   unread: Readonly<Partial<Record<CardId, number>>>;
 }) {
   return (
-    <div
-      aria-label="Panels"
-      className="pointer-events-auto flex min-w-0 gap-1.5 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden @max-[360px]:gap-1"
-      data-testid="chips"
-      role="toolbar"
-      style={{ touchAction: "pan-x" }}
-    >
-      {CHIPS.map((card) => {
+    <div aria-label="Panels" className={phone ? "contents" : "flex min-w-0 flex-wrap gap-0.5"} data-testid="chips" role="group">
+      {cards.map((card) => {
         const on = pressed(desk, card, phone, folds);
-        if (card === "network" && !networked && desk.cards.network === "closed") return null;
-        if (card === "inputs" && !settable) return null;
         return (
           <button
             aria-pressed={on}
-            className={`flex h-8 shrink-0 items-center rounded-full border px-3 text-[12px] shadow-[0_2px_8px_rgba(0,0,0,0.2)] backdrop-blur-sm @max-[360px]:px-1.5 @max-[360px]:text-[11px] ${
-              on ? "border-orbe-accent/70 bg-orbe-accent/15 text-orbe-fg" : "border-orbe-line bg-orbe-panel text-orbe-muted hover:text-orbe-fg"
-            }`}
+            className="flex min-h-9 items-center rounded-full px-3 text-sm font-semibold text-orbe-muted hover:bg-orbe-field hover:text-orbe-fg aria-pressed:bg-orbe-field aria-pressed:text-orbe-fg"
             data-testid={`chip-${card}`}
             key={card}
             onClick={() => dispatch({ type: "chip", card, phone, folds })}
             type="button"
           >
             {CARDS[card].title}
-            {on ? null : <Badge count={unread[card] ?? 0} />}
+            {on ? null : <Badge count={unread[card] ?? 0} warn={card === "warnings"} />}
           </button>
         );
       })}
@@ -69,79 +67,145 @@ export function ChipRow({
   );
 }
 
-const TOOL = "grid h-8 min-w-8 place-items-center rounded px-2 text-[12px] text-orbe-muted hover:bg-orbe-field hover:text-orbe-fg data-[pressed]:bg-orbe-field data-[pressed]:text-orbe-fg aria-pressed:bg-orbe-field aria-pressed:text-orbe-fg";
+export interface ViewProps {
+  readonly mode: CameraMode;
+  readonly setMode: (mode: CameraMode) => void;
+  readonly pad: CameraPad;
+  readonly desk: Desk;
+  readonly dispatch: (action: DeskAction) => void;
+  /** The scene draws a printed part, such as a case, so More offers to draw it solid. */
+  readonly printed: boolean;
+  readonly seeThrough: boolean;
+  readonly setSeeThrough: (on: boolean) => void;
+}
 
-/** Top or 3D, frame, the camera pad, printed parts see-through or solid, and scene only.
- * Scene only keeps only this bar. */
-export function ViewBar({
-  mode,
-  setMode,
-  pad,
-  desk,
-  dispatch,
-  printed,
-  seeThrough,
-  setSeeThrough,
-  sceneOnlyOnly,
-}: {
-  mode: CameraMode;
-  setMode: (mode: CameraMode) => void;
-  pad: CameraPad;
-  desk: Desk;
-  dispatch: (action: DeskAction) => void;
-  /** The scene draws a printed part, such as a case, so the bar offers to draw it solid. */
-  printed: boolean;
-  seeThrough: boolean;
-  setSeeThrough: (on: boolean) => void;
-  /** The pad and the panels need a live session; a still scene shows the camera's own buttons. */
-  sceneOnlyOnly: boolean;
-}) {
+const SEGMENT = "grid min-h-7 place-items-center rounded-full px-2.5 text-orbe-muted hover:text-orbe-fg data-[checked]:bg-orbe-lift data-[checked]:text-orbe-fg";
+
+/** 3D or Top, and a button that frames the circuit. */
+export function ViewTools({ mode, setMode, pad }: ViewProps) {
   return (
-    <Toolbar aria-label="View" className={`${BAR} flex items-center gap-0.5 p-0.5 @max-[360px]:gap-0`} data-testid="view-bar">
-      <Toggle aria-label="Top view (T)" className={TOOL} onPressedChange={(on) => setMode(on ? "top" : "tilted")} pressed={mode === "top"} title="Top view (T)">
-        {mode === "top" ? "Top" : "3D"}
-      </Toggle>
-      <ToolbarButton aria-label="Frame the scene (F)" className={TOOL} onClick={() => pad.reframe()} title="Frame the scene (F)">
-        ⌂
-      </ToolbarButton>
-      <Toggle aria-label="Camera pad" className={TOOL} onPressedChange={(open) => dispatch({ type: "pad", open })} pressed={desk.pad} title="Camera pad">
-        ✥
-      </Toggle>
-      {printed ? (
-        <Toggle
-          aria-label="See-through printed parts"
-          className={TOOL}
-          data-testid="see-through"
-          onPressedChange={setSeeThrough}
-          pressed={seeThrough}
-          title="See-through printed parts"
+    <div aria-label="View" className="flex shrink-0 items-center gap-0.5 text-sm" data-testid="view-bar" role="group">
+      <SegmentedControl aria-label="View from" className="flex rounded-full bg-orbe-field p-1 font-semibold" onValueChange={(value) => value !== null && setMode(value)} value={mode}>
+        <SegmentedControlItem className={SEGMENT} title="3D view (T)" value="tilted">
+          3D
+        </SegmentedControlItem>
+        <SegmentedControlItem className={SEGMENT} title="Top view (T)" value="top">
+          Top
+        </SegmentedControlItem>
+      </SegmentedControl>
+      <button aria-label="Frame the circuit (F)" className={TOOL} onClick={() => pad.reframe()} title="Frame the circuit (F)" type="button">
+        <House aria-hidden="true" className={ICON} />
+      </button>
+    </div>
+  );
+}
+
+/** One row of More: what it does, the key that does it too, and a dot while it is on. */
+function Row({ label, hint, on, act, testid }: { label: string; hint?: string | false; on?: boolean; act: () => void; testid?: string }) {
+  return (
+    <button
+      aria-pressed={on}
+      className="flex min-h-10 w-full items-center gap-3 rounded-orbe px-3 text-left font-semibold hover:bg-orbe-field"
+      data-testid={testid}
+      onClick={act}
+      type="button"
+    >
+      <span className="flex-1">{label}</span>
+      {on === true ? <span className="size-2 shrink-0 rounded-full bg-orbe-accent" /> : null}
+      {hint ? <kbd className="grid min-h-6 min-w-6 place-items-center rounded-md bg-orbe-field px-1.5 font-orbe text-xs font-semibold text-orbe-muted">{hint}</kbd> : null}
+    </button>
+  );
+}
+
+/** The controls the bar keeps out of the way. A choice, a press outside or Escape closes it. */
+export function MoreMenu({
+  view,
+  tools,
+  live,
+  touch,
+  probing,
+  setProbing,
+  size,
+}: {
+  view: ViewProps;
+  /** The bar has no room for {@link ViewTools}, so its two are here. */
+  tools: boolean;
+  /** A running session, which a probe and the cards need. */
+  live: boolean;
+  /** The last pointer was a finger, so no row names a key. */
+  touch: boolean;
+  probing: boolean;
+  setProbing: (on: boolean) => void;
+  /** The view's size, which the menu stays inside. */
+  size: Size;
+}) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const close = () => {
+    setOpen(false);
+    button.current?.focus({ preventScroll: true });
+  };
+  useEffect(() => {
+    if (!open) return;
+    const away = (event: PointerEvent) => {
+      if (event.target instanceof Node && box.current?.contains(event.target) !== true) setOpen(false);
+    };
+    // It runs before the viewer's own keys, so this Escape closes More and nothing else.
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      close();
+    };
+    window.addEventListener("pointerdown", away, { capture: true });
+    window.addEventListener("keydown", onKey, { capture: true });
+    return () => {
+      window.removeEventListener("pointerdown", away, { capture: true });
+      window.removeEventListener("keydown", onKey, { capture: true });
+    };
+  }, [open]);
+  const { mode, setMode, pad, desk, dispatch, printed, seeThrough, setSeeThrough } = view;
+  const then = (act: () => void) => () => {
+    act();
+    close();
+  };
+  const key = (name: string) => !touch && name;
+  return (
+    <div className="ml-auto shrink-0" ref={box}>
+      <button aria-expanded={open} aria-label="More" className={TOOL} data-testid="more" onClick={() => setOpen((was) => !was)} ref={button} title="More" type="button">
+        <Ellipsis aria-hidden="true" className="size-5" />
+      </button>
+      {open ? (
+        <div
+          aria-label="More"
+          className={`${PANEL} absolute overflow-y-auto rounded-orbe-bar p-1.5 text-sm`}
+          data-testid="more-menu"
+          role="group"
+          style={menuPlace(size)}
         >
-          {seeThrough ? "See-through" : "Solid"}
-        </Toggle>
+          {tools ? (
+            <>
+              <Row act={then(() => setMode(mode === "top" ? "tilted" : "top"))} hint={key("T")} label={mode === "top" ? "View in 3D" : "View from the top"} />
+              <Row act={then(() => pad.reframe())} hint={key("F")} label="Frame the circuit" />
+            </>
+          ) : null}
+          {live ? <Row act={then(() => setProbing(!probing))} hint={key("P")} label="Probe a pin" on={probing} testid="probe" /> : null}
+          <Row act={then(() => dispatch({ type: "pad", open: !desk.pad }))} label="Camera buttons" on={desk.pad} testid="pad" />
+          {printed ? <Row act={then(() => setSeeThrough(!seeThrough))} label="See through the case" on={seeThrough} testid="see-through" /> : null}
+          {live ? <Row act={then(() => dispatch({ type: "sceneOnly", on: !desk.sceneOnly }))} hint={key("H")} label="Only the circuit" on={desk.sceneOnly} testid="scene-only" /> : null}
+        </div>
       ) : null}
-      {sceneOnlyOnly ? null : (
-        <Toggle
-          aria-label="Scene only (H)"
-          className={TOOL}
-          data-testid="scene-only"
-          onPressedChange={(on) => dispatch({ type: "sceneOnly", on })}
-          pressed={desk.sceneOnly}
-          title="Scene only (H)"
-        >
-          {desk.sceneOnly ? "Show panels" : "Hide"}
-        </Toggle>
-      )}
-    </Toolbar>
+    </div>
   );
 }
 
 /** A pad button that moves the view while it is held. */
-function Hold({ label, act, children, className = "" }: { label: string; act: () => void; children: ReactNode; className?: string }) {
+function Hold({ label, act, children }: { label: string; act: () => void; children: ReactNode }) {
   const hold = useRepeat(act, undefined, 33);
   return (
     <button
       aria-label={label}
-      className={`grid h-11 w-11 select-none place-items-center rounded-md border border-orbe-line bg-orbe-field text-[16px] text-orbe-fg active:bg-orbe-accent/25 ${className}`}
+      className="grid size-11 select-none place-items-center rounded-orbe bg-orbe-field hover:bg-orbe-lift active:bg-orbe-accent active:text-black"
       style={{ touchAction: "none" }}
       title={label}
       type="button"
@@ -152,17 +216,6 @@ function Hold({ label, act, children, className = "" }: { label: string; act: ()
   );
 }
 
-/** A filled triangle pointing `to`. Drawn, since a font may show the left and right triangle
- * characters as colour emoji. */
-function Arrow({ to }: { to: "up" | "down" | "left" | "right" }) {
-  const turn = { up: 0, right: 90, down: 180, left: 270 }[to];
-  return (
-    <svg aria-hidden="true" height="12" style={{ transform: `rotate(${turn}deg)` }} viewBox="0 0 12 12" width="12">
-      <path d="M6 1.5 11 10.5H1Z" fill="currentColor" />
-    </svg>
-  );
-}
-
 const TURN = 0.045;
 const MOVE = 0.02;
 const ZOOM = 1.04;
@@ -170,37 +223,37 @@ const ZOOM = 1.04;
 /** Large buttons that orbit, pan and zoom the view, for a finger or a person with no wheel. */
 export function CameraPadView({ pad, top }: { pad: CameraPad; top: boolean }) {
   return (
-    <div aria-label="Camera pad" className={`${BAR} grid grid-cols-[repeat(3,2.75rem)_0.25rem_2.75rem] gap-1 p-1.5`} data-testid="camera-pad" role="group">
+    <div aria-label="Camera pad" className={`${PANEL} grid grid-cols-[repeat(3,2.75rem)_0.25rem_2.75rem] gap-1 rounded-orbe-bar p-2`} data-testid="camera-pad" role="group">
       <span />
       <Hold act={() => pad.orbit(0, TURN)} label={top ? "Move up" : "Orbit up"}>
-        <Arrow to="up" />
+        <ArrowUp aria-hidden="true" className={ICON} />
       </Hold>
       <span />
       <span />
       <Hold act={() => pad.zoom(ZOOM)} label="Zoom in">
-        +
+        <Plus aria-hidden="true" className={ICON} />
       </Hold>
       <Hold act={() => pad.orbit(TURN, 0)} label={top ? "Move left" : "Orbit left"}>
-        <Arrow to="left" />
+        <ArrowLeft aria-hidden="true" className={ICON} />
       </Hold>
       <Hold act={() => pad.reframe()} label="Frame the scene">
-        ⌂
+        <House aria-hidden="true" className={ICON} />
       </Hold>
       <Hold act={() => pad.orbit(-TURN, 0)} label={top ? "Move right" : "Orbit right"}>
-        <Arrow to="right" />
+        <ArrowRight aria-hidden="true" className={ICON} />
       </Hold>
       <span />
       <Hold act={() => pad.zoom(1 / ZOOM)} label="Zoom out">
-        −
+        <Minus aria-hidden="true" className={ICON} />
       </Hold>
-      <Hold act={() => pad.pan(MOVE, 0)} className="text-[12px]" label="Pan left">
-        ⇠
+      <Hold act={() => pad.pan(MOVE, 0)} label="Pan left">
+        <ChevronsLeft aria-hidden="true" className={ICON} />
       </Hold>
       <Hold act={() => pad.orbit(0, -TURN)} label={top ? "Move down" : "Orbit down"}>
-        <Arrow to="down" />
+        <ArrowDown aria-hidden="true" className={ICON} />
       </Hold>
-      <Hold act={() => pad.pan(-MOVE, 0)} className="text-[12px]" label="Pan right">
-        ⇢
+      <Hold act={() => pad.pan(-MOVE, 0)} label="Pan right">
+        <ChevronsRight aria-hidden="true" className={ICON} />
       </Hold>
       <span />
       <span />

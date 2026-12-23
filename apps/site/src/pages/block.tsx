@@ -164,7 +164,6 @@ export function BlockPage({ block }: { block: BlockView }) {
         <CircuitStage sources={circuit.sources}>
           <LiveCircuit
             alt={record.description ?? record.title}
-            hold={circuit.hold}
             name={record.name}
             picture={block.picture}
             registry={at.registry}

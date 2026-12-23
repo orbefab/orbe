@@ -1,5 +1,5 @@
-import { expect, test } from "vitest";
-import { CARD_MIN_PX, crowded, defaultDesk, type Desk, type DeskAction, deskReducer, GAP_PX, phoneCard, pressed, railCards, readDesk, shows, squeezed, TITLE_PX, titleAction, withoutInputs } from "./desk";
+import { describe, expect, test } from "vitest";
+import { CARD_MIN_PX, type CardId, chips, crowded, defaultDesk, type Desk, type DeskAction, deskReducer, GAP_PX, phoneCard, pressed, railCards, readDesk, type Seen, shows, squeezed, type Surface, TITLE_PX, titleAction, withoutInputs } from "./desk";
 
 const run = (desk: Desk, ...actions: DeskAction[]) => actions.reduce(deskReducer, desk);
 const openCards = (desk: Desk) => Object.entries(desk.cards).filter(([, state]) => state !== "closed").map(([card]) => card);
@@ -175,4 +175,50 @@ test("a chip on a card the stage folds to its title reads unpressed, and one pre
   expect(pressed(folded, "serial", false, new Set())).toBe(false);
   expect(run(folded, { type: "chip", card: "serial", phone: false, folds: new Set() }).cards.serial).toBe("open");
   expect(run(back, { type: "chip", card: "serial", phone: false, folds: now }).cards.serial).toBe("closed");
+});
+
+describe("the chips", () => {
+  const nothing: Seen = { printed: false, warned: false, diagnosed: false, settable: false, networked: false, probes: 0 };
+  const shown = (surface: Surface, seen: Partial<Seen> = {}, open: CardId[] = []) =>
+    chips(open.reduce((desk, card) => deskReducer(desk, { type: "raise", card }), defaultDesk(surface)), surface, { ...nothing, ...seen });
+
+  test("shows none on the site for a circuit that gives nothing, and Probes on a person's own computer", () => {
+    expect(shown("site")).toEqual([]);
+    expect(shown("cli")).toEqual(["probes"]);
+  });
+
+  test("shows Serial once the sketch printed", () => {
+    expect(shown("site", { printed: true })).toEqual(["serial"]);
+    expect(shown("cli", { printed: true })).toEqual(["serial", "probes"]);
+  });
+
+  test("shows Warnings on both for one the scene does not accept", () => {
+    expect(shown("site", { warned: true, diagnosed: true })).toEqual(["warnings"]);
+    expect(shown("cli", { warned: true, diagnosed: true })).toEqual(["warnings", "probes"]);
+  });
+
+  test("shows a warning the scene accepts only on a person's own computer", () => {
+    expect(shown("site", { diagnosed: true })).toEqual([]);
+    expect(shown("cli", { diagnosed: true })).toEqual(["warnings", "probes"]);
+  });
+
+  test("shows Inputs when the scene has something to set", () => {
+    expect(shown("site", { settable: true })).toEqual(["inputs"]);
+  });
+
+  test("shows Network once a board did something on one", () => {
+    expect(shown("site", { networked: true })).toEqual(["network"]);
+  });
+
+  test("shows Probes on the site once one is pinned", () => {
+    expect(shown("site", { probes: 1 })).toEqual(["probes"]);
+  });
+
+  test("keeps the chip of a card that is up, in one order", () => {
+    expect(shown("site", { settable: true, printed: true }, ["network", "warnings"])).toEqual(["serial", "warnings", "inputs", "network"]);
+  });
+
+  test("gives the Part card none", () => {
+    expect(shown("site", {}, ["part"])).toEqual([]);
+  });
 });

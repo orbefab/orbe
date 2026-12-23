@@ -18,6 +18,10 @@ const CAMERA_TILT_DEG = 40;
 const CAMERA_AZIMUTH_DEG = -35;
 const CAMERA_DISTANCE_MM = 110;
 const FRAME_INSET_PX = 56;
+// On a phone the inset would leave a board too small to press, so a picture up to this wide keeps
+// a twentieth of its width clear on each side.
+const PHONE_PX = 480;
+const PHONE_SPAN = 0.9;
 // Top-view zoom treats the whole scene's span as at least this wide, so a small scene stays
 // readable without filling the view. The span is every drawn box together, not one part.
 const MIN_FRAME_MM = 16;
@@ -77,8 +81,12 @@ export function tiltedOffset(): Vec3 {
   return [horizontal * Math.sin(AZIMUTH), CAMERA_DISTANCE_MM * Math.cos(TILT), horizontal * Math.cos(AZIMUTH)];
 }
 
-function usableSpan(length: number): number {
-  return Math.max(length - 2 * FRAME_INSET_PX, length / 2);
+/** The width and height of the picture the scene may fill. */
+function usable({ width, height }: Viewport): Viewport {
+  return {
+    width: Math.max(width - 2 * FRAME_INSET_PX, Math.min(width, PHONE_PX) * PHONE_SPAN),
+    height: Math.max(height - 2 * FRAME_INSET_PX, height / 2),
+  };
 }
 
 export function cameraPosition(view: CameraView): Vec3 {
@@ -113,8 +121,7 @@ export function frameView(mode: CameraMode, boxes: readonly Box[], viewport: Vie
   const min: Vec3 = [all.min[0] - padX, all.min[1], all.min[2] - padZ];
   const max: Vec3 = [all.max[0] + padX, all.max[1], all.max[2] + padZ];
   const target: Vec3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
-  const usableW = usableSpan(viewport.width);
-  const usableH = usableSpan(viewport.height);
+  const { width: usableW, height: usableH } = usable(viewport);
   if (mode === "top") {
     const spanX = Math.max(max[0] - min[0], 1);
     const spanZ = Math.max(max[2] - min[2], 1);

@@ -244,7 +244,7 @@ export function skyPoints(page: Page): Promise<{ x: number; y: number }[]> {
 /** Sets the page's stage colours, as the site's light or dark theme does, and waits until the
  * canvas draws them. */
 export async function stageTheme(page: Page, theme: "light" | "dark"): Promise<void> {
-  const colours = theme === "light" ? ["#e9e9ec", "#e2e2e6", "#d2d2d8"] : ["#17191c", "#202327", "#2c3036"];
+  const colours = theme === "light" ? ["#e9e9ec", "#e2e2e6", "#d2d2d8"] : ["#111216", "#16181d", "#262931"];
   await page.evaluate(
     ([theme, stage, mat, line]) => {
       const root = document.documentElement;
@@ -501,6 +501,28 @@ export async function showBlock(page: Page, block: RepoBlock, shotName: string |
   await page.mouse.up();
   await waitGlow(page, false);
   expect(await ledGlow(page)).toBeLessThan(0.05);
+}
+
+/** Opens More, checks its whole menu is inside the view, and closes it. */
+export async function menuFits(page: Page, at: string): Promise<void> {
+  const menu = page.getByTestId("more-menu");
+  await page.getByTestId("more").click();
+  await expect(menu, at).toBeVisible();
+  // The view takes a new width a frame after the page does.
+  await expect
+    .poll(
+      () =>
+        menu.evaluate((node) => {
+          const view = node.closest("[data-testid=viewer]")!.getBoundingClientRect();
+          const box = node.getBoundingClientRect();
+          return Math.max(view.left - box.left, box.right - view.right, view.top - box.top, box.bottom - view.bottom);
+        }),
+      { message: `how far the menu passes the view's edge, ${at}` },
+    )
+    .toBeLessThanOrEqual(0);
+  expect(await menu.evaluate((node) => node.scrollWidth - node.clientWidth), `what the menu cuts, ${at}`).toBeLessThanOrEqual(0);
+  await page.keyboard.press("Escape");
+  await expect(menu, at).toHaveCount(0);
 }
 
 export interface Camera {

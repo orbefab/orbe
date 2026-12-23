@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./screen.css";
 
 @source "./";
 
@@ -37,10 +38,9 @@
   font-display: swap;
 }
 
-/* theme.tsx holds the two --background values too, for what a phone's browser paints. */
+/* theme.tsx holds the page's two grounds too, for what a phone's browser paints. */
 :root {
   color-scheme: light;
-  --brand: #e85d04;
   --background: #f4f4f1;
   --foreground: #17181c;
   --card: #ffffff;
@@ -53,14 +53,14 @@
 
   @variant dark {
     color-scheme: dark;
-    --background: #111216;
-    --foreground: #f3f2ee;
-    --card: #1b1d23;
-    --primary: #f3f2ee;
-    --primary-foreground: #111216;
-    --secondary: #282b33;
-    --muted-foreground: #a4a7b0;
-    --border: #2c2f38;
+    --background: var(--screen);
+    --foreground: var(--screen-foreground);
+    --card: var(--screen-card);
+    --primary: var(--screen-foreground);
+    --primary-foreground: var(--screen);
+    --secondary: var(--screen-secondary);
+    --muted-foreground: var(--screen-muted);
+    --border: var(--screen-border);
     --panel: #191b21;
   }
 }
@@ -81,15 +81,18 @@
   --color-action: #c95103;
 
   /* orbe's window and its commands, dark in both themes. */
-  --color-screen: #111216;
-  --color-screen-foreground: #f3f2ee;
-  --color-screen-muted: #a4a7b0;
+  --color-screen: var(--screen);
+  --color-screen-foreground: var(--screen-foreground);
+  --color-screen-muted: var(--screen-muted);
+  --color-screen-card: var(--screen-card);
+  --color-screen-lift: var(--screen-lift);
+  --color-screen-border: var(--screen-border);
   --color-pass: #1f9d55;
   --color-fail: #d12b2b;
   --shadow-window: 0 30px 80px rgba(10, 14, 25, 0.22), 0 0 0 1px var(--border);
 
-  --font-sans: "Schibsted Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --font-sans: var(--face-text);
+  --font-mono: var(--face-code);
   --font-wordmark: "Syne", sans-serif;
 
   --animate-caret: caret 1.1s steps(1) infinite;

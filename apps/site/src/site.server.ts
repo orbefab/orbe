@@ -146,7 +146,6 @@ export function blockPlayer(id: string) {
     name: item.record.name,
     title: item.record.title,
     description: item.record.description,
-    hold: circuitOf(id).hold,
   };
 }
 

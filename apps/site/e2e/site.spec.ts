@@ -15,6 +15,7 @@ import {
   compareVersions,
   expect,
   ledGlow,
+  menuFits,
   orbeJson,
   registryDir,
   registryIds,
@@ -605,9 +606,14 @@ test("a Block's picture covers it while it loads, and a file that never comes en
   });
   await context.route("**/orbe-wasm/orbe_wasm_bg.wasm", () => {});
   const page = await context.newPage();
-  let files = 0;
-  page.on("requestfinished", (request) => {
-    if (request.url().includes("/orbe/r/files/")) files += 1;
+  // The page posts the Block to its Worker once every file is in, so after that the simulator is
+  // all it waits for.
+  await page.addInitScript(() => {
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]) {
+      if ((args[0] as { type?: string }).type === "open") document.documentElement.dataset.blockIn = "";
+      (post as (...args: unknown[]) => void).apply(this, args);
+    };
   });
   await page.clock.install();
   await page.goto(`${host.base}/orbe/blocks/nano-button-led/`);
@@ -632,10 +638,10 @@ test("a Block's picture covers it while it loads, and a file that never comes en
   });
   expect(reached).toEqual({ seen: ["the picture"], focused: 0 });
 
-  // Files that still arrive start the wait again.
+  // The files arrive 20 s in and start the wait again, so 20 s more is not yet too long.
   await page.clock.fastForward(20_000);
   answer();
-  await expect.poll(() => files).toBeGreaterThan(20);
+  await expect(page.locator("html[data-block-in]")).toBeAttached({ timeout: 30_000 });
   await page.clock.fastForward(20_000);
   await expect(player).toHaveAttribute("data-player", "loading");
 
@@ -1302,11 +1308,10 @@ function expectedReadmeParagraphs(id: string): string[] {
     );
 }
 
-test("every Block page shows its README, its summary, the hold control only when the scene has a press, and no install line", async ({ browser, host }) => {
+test("every Block page shows its README, its summary and no install line", async ({ browser, host }) => {
   test.setTimeout(180_000);
   const context = await browser.newContext();
   const page = await context.newPage();
-  const read = await sceneReader();
   for (const id of blockIds()) {
     const path = `/orbe/blocks/${id}/`;
     await page.goto(`${host.base}${path}`);
@@ -1315,8 +1320,6 @@ test("every Block page shows its README, its summary, the hold control only when
     const summary = summaries().get(id);
     if (summary === undefined) await expect(page.getByTestId("summary"), path).toHaveCount(0);
     else await expect(page.getByTestId("summary"), path).toHaveText(summary);
-    if (read.parts(id).some((part) => part.press)) await expect(page.getByTestId("hold-to-press"), path).toHaveText("Hold to press");
-    else await expect(page.getByTestId("hold-to-press"), path).toHaveCount(0);
     const body = await bodyText(page);
     const readme = await page.getByTestId("readme").innerText();
     const paragraphs = (await page.getByTestId("readme").locator("p").allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
@@ -1668,9 +1671,12 @@ test("no page scrolls sideways or cuts a word from 320 px up", async ({ browser,
       await page.setViewportSize({ width, height: 800 });
       const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(wide, `${path} at ${width}`).toBeLessThanOrEqual(0);
-      // A box that hides what runs over its side cuts text. One that scrolls does not.
+      // A box that hides what runs over its side cuts text. One that scrolls does not. The 3D view's
+      // canvas is no text: it is 300 px wide and empty until the view sizes it, and takes a new
+      // width a frame after its box does.
       const cutOff = await page.locator("main *").evaluateAll((nodes) =>
         nodes
+          .filter((node) => node.querySelector(":scope > div > canvas") === null)
           .filter((node) => node.scrollWidth > node.clientWidth + 1 && ["hidden", "clip"].includes(getComputedStyle(node).overflowX) && node.clientWidth > 1)
           .map((node) => node.outerHTML.slice(0, 120)),
       );
@@ -2177,6 +2183,50 @@ test("the theme choice persists across a reload and between pages", async ({ bro
   await page.goto(`${host.base}/orbe/blocks/`);
   expect(await page.evaluate(() => document.documentElement.classList.contains("light"))).toBe(true);
   expect(await page.evaluate(() => localStorage.getItem("theme"))).toBe("light");
+  await context.close();
+});
+
+test("a Block's page has Hold to press once, beside Play, and only when its scene has a button", async ({ browser, host }) => {
+  const context = await browser.newContext({ viewport: VIEW });
+  const page = await context.newPage();
+  await page.goto(`${host.base}/orbe/blocks/nano-button-led/`);
+  await circuitLive(page);
+  await expect(page.getByTestId("hold-to-press")).toHaveText("Hold to press");
+  await expect(page.getByTestId("controls").getByTestId("hold-to-press")).toBeVisible();
+  // The ring stands on the button until it is pressed.
+  await expect(page.getByTestId("press-here")).toHaveAttribute("data-ref", "@btn1");
+  await page.getByTestId("hold-to-press").click();
+  await expect(page.getByTestId("press-here")).toHaveCount(0);
+  // The page has no clock, no speed and no Probes chip.
+  for (const id of ["clock", "speed", "chip-probes", "chip-serial", "chip-warnings", "chip-inputs", "chip-network"]) await expect(page.getByTestId(id), id).toHaveCount(0);
+
+  await page.goto(`${host.base}/orbe/blocks/nano-light-comparator/`);
+  await circuitLive(page);
+  await expect(page.getByTestId("play")).toBeVisible();
+  await expect(page.getByTestId("hold-to-press")).toHaveCount(0);
+  await expect(page.getByTestId("chip-inputs")).toBeVisible();
+  await expect(page.getByTestId("chip-serial")).toBeVisible();
+  await context.close();
+});
+
+test("More's menu is whole on a phone and in larger text, on a Block's page and on a part's", async ({ browser, host }) => {
+  const context = await browser.newContext({ viewport: VIEW });
+  const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  for (const [path, only] of [["blocks/nano-button-led", [false, true]], ["parts/led-5mm", [false]]] as const) {
+    await page.goto(`${host.base}/orbe/${path}/`);
+    if (only.length > 1) await circuitLive(page);
+    for (const standard of [16, 24]) {
+      await cdp.send("Page.setFontSizes", { fontSizes: { standard } });
+      for (const width of [320, 390, 620]) {
+        await page.setViewportSize({ width, height: 800 });
+        for (const on of only) {
+          await menuFits(page, `${path} at ${width} px, text ${standard}, Only the circuit ${on ? "on" : "off"}`);
+          if (only.length > 1) await page.keyboard.press("h");
+        }
+      }
+    }
+  }
   await context.close();
 });
 

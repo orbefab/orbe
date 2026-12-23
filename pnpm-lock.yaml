@@ -133,6 +133,9 @@ importers:
 
   apps/viewer:
     dependencies:
+      '@orbe/brand':
+        specifier: workspace:*
+        version: link:../../packages/brand
       '@orbe/viewer':
         specifier: workspace:*
         version: link:../../packages/viewer
@@ -201,6 +204,9 @@ importers:
 
   packages/viewer:
     dependencies:
+      '@orbe/brand':
+        specifier: workspace:*
+        version: link:../brand
       '@react-three/drei':
         specifier: 10.7.9
         version: 10.7.9(@react-three/fiber@9.8.2(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(three@0.186.1))(@types/react@19.2.17)(@types/three@0.186.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(three@0.186.1)
@@ -211,11 +217,14 @@ importers:
         specifier: 3.2.0
         version: 3.2.0(@react-three/fiber@9.8.2(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(three@0.186.1))(@types/three@0.186.0)(postprocessing@6.39.5(three@0.186.1))(react@19.2.7)(three@0.186.1)
       '@ui-sdk/core':
-        specifier: 0.1.0-beta.24
-        version: 0.1.0-beta.24
+        specifier: 0.1.0-beta.26
+        version: 0.1.0-beta.26
       '@ui-sdk/react':
-        specifier: 0.1.0-beta.24
-        version: 0.1.0-beta.24(@types/react@19.2.17)(@ui-sdk/core@0.1.0-beta.24)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+        specifier: 0.1.0-beta.26
+        version: 0.1.0-beta.26(@types/react@19.2.17)(@ui-sdk/core@0.1.0-beta.26)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      lucide-react:
+        specifier: 0.576.0
+        version: 0.576.0(react@19.2.7)
       postprocessing:
         specifier: 6.39.5
         version: 6.39.5(three@0.186.1)
@@ -1565,14 +1574,14 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@ui-sdk/core@0.1.0-beta.24':
-    resolution: {integrity: sha512-TuWtM1As1YzkciHUqEgdNho7KbhPYa23LDHAHZTc+Yo+epnKhEYP9EHJxHJaBc0DNqzkAueF+cnNnWSebCIKTQ==}
+  '@ui-sdk/core@0.1.0-beta.26':
+    resolution: {integrity: sha512-VP0AQxU2PBtFuVSXFUew4p80KVy0HuQY9rDKTgqO6C3ipRDeVSEsG7gX/nT3pJmm0Lb0ecXF6aJnURHsvcUuqw==}
 
-  '@ui-sdk/react@0.1.0-beta.24':
-    resolution: {integrity: sha512-6vYEgrOlZV+pj9JD4+f2WSAgLlq1ILoX6COdzfB0dawks/mnlcOUWGRVlWJd2mFVYkf5YMfMA841D6rrrCPHcA==}
+  '@ui-sdk/react@0.1.0-beta.26':
+    resolution: {integrity: sha512-Msmdanp+He6IDc8A45BkzHRaLkXZ9yi3v4PTxl6/+0WJYcLjhPiTUlFEcYUmUFK0ixP6/TBp07ImihhbWYwuTg==}
     peerDependencies:
       '@types/react': '>=19.2.10'
-      '@ui-sdk/core': ^0.1.0-beta.24
+      '@ui-sdk/core': ^0.1.0-beta.26
       react: '>=19'
       react-dom: '>=19'
     peerDependenciesMeta:
@@ -3649,11 +3658,11 @@ snapshots:
   '@typescript/typescript-win32-x64@7.0.2':
     optional: true
 
-  '@ui-sdk/core@0.1.0-beta.24': {}
+  '@ui-sdk/core@0.1.0-beta.26': {}
 
-  '@ui-sdk/react@0.1.0-beta.24(@types/react@19.2.17)(@ui-sdk/core@0.1.0-beta.24)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)':
+  '@ui-sdk/react@0.1.0-beta.26(@types/react@19.2.17)(@ui-sdk/core@0.1.0-beta.26)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)':
     dependencies:
-      '@ui-sdk/core': 0.1.0-beta.24
+      '@ui-sdk/core': 0.1.0-beta.26
       react: 19.2.7
       react-dom: 19.2.7(react@19.2.7)
     optionalDependencies:

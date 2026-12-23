@@ -1,7 +1,5 @@
-import { cn } from "@orbe/brand/classes";
-import { HoldButton } from "@orbe/viewer/hold-button";
 import { Component, type ReactNode, useEffect, useRef, useState } from "react";
-import type { BlockView, ButtonHold } from "./live";
+import type { BlockView } from "./live";
 import { hasWebgl, StagePicture } from "./stage";
 import { useHidden } from "./use-hidden";
 
@@ -29,8 +27,6 @@ export interface LiveCircuitProps {
   /** The Block's picture, or null when the build has none. */
   readonly picture: string | null;
   readonly alt: string;
-  /** The part Hold to press drives, or null when the scene places nothing pressable. */
-  readonly hold: `@${string}` | null;
   readonly registry: string;
   readonly wasm: string;
 }
@@ -41,11 +37,10 @@ const PILL =
 /** A Block's circuit, filling the box it is in. The page's HTML holds its picture, so a browser with
  * no script or no WebGL still shows the circuit. The picture covers the 3D view and its controls until
  * the Block runs, and comes back when it does not load, so nothing on the page moves. */
-export function LiveCircuit({ name, picture, alt, hold: press, registry, wasm }: LiveCircuitProps) {
+export function LiveCircuit({ name, picture, alt, registry, wasm }: LiveCircuitProps) {
   const [step, setStep] = useState<"start" | "no-webgl" | "loading" | "live" | "failed">("start");
   const [View, setView] = useState<typeof BlockView | null>(null);
   const hidden = useHidden();
-  const hold = useRef<ButtonHold | null>(null);
   const arrived = useRef(() => {});
   useEffect(() => setStep(hasWebgl() ? "loading" : "no-webgl"), []);
   const fail = () => setStep("failed");
@@ -92,12 +87,10 @@ export function LiveCircuit({ name, picture, alt, hold: press, registry, wasm }:
           <div className="absolute inset-0 isolate" inert={!live}>
             <Guard onFail={fail}>
               <View
-                hold={hold}
                 id={name}
                 onArrived={() => arrived.current()}
                 onClosed={fail}
                 onLive={() => setStep("live")}
-                press={press}
                 registry={registry}
                 wasm={wasm}
               />
@@ -118,15 +111,6 @@ export function LiveCircuit({ name, picture, alt, hold: press, registry, wasm }:
           </div>
         )}
       </div>
-      {press === null || step === "no-webgl" ? null : (
-        // Its row is in the page's HTML, so the circuit does not move when it is ready.
-        <div className="flex-none px-3 py-3 lg:px-3.5 lg:pb-3.5" data-js inert={!live}>
-          <HoldButton
-            className={cn(PILL, !live && "opacity-40")}
-            target={{ press: () => hold.current?.press(), release: () => hold.current?.release() }}
-          />
-        </div>
-      )}
     </div>
   );
 }
