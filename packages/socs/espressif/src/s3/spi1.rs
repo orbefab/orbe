@@ -235,6 +235,17 @@ impl Spi1 {
         self.busy_until.is_some_and(|until| now < until)
     }
 
+    /// When the program or erase under way at `now` ends.
+    pub(crate) fn busy_until(&self, now: Tick) -> Option<Tick> {
+        self.busy_until.filter(|&until| now < until)
+    }
+
+    /// Puts the flash chip in the middle of a program or an erase that ends at `until`.
+    pub(crate) fn hold_busy(&mut self, until: Tick) {
+        self.status[0] |= WEL;
+        self.busy_until = Some(until);
+    }
+
     pub(crate) fn settle(&mut self, now: Tick) {
         if let Some(until) = self.busy_until
             && now >= until

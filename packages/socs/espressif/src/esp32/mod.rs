@@ -308,8 +308,18 @@ impl Esp32 {
         self.soc.efuse.mac = mac;
     }
 
+    /// When the program or erase the flash is in the middle of at `now` ends.
+    pub(crate) fn flash_busy_until(&self, now: Tick) -> Option<Tick> {
+        self.soc.flash.busy_until(now)
+    }
+
+    /// Has the chip start with its flash in the middle of a program or an erase through `until`.
+    pub(crate) fn hold_flash(&mut self, until: Tick) {
+        self.soc.flash.hold_busy(until);
+    }
+
     /// Takes the chip's power away and gives it back: the chip as [`Esp32::power_on`] made it, with
-    /// the bytes the flash now has and what the host set since.
+    /// the bytes the flash now has and what the host set since. The flash is idle.
     pub(crate) fn power_cycle(&mut self) {
         *self = Esp32::from_soc(self.soc.cold());
     }

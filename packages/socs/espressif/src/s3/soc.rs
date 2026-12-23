@@ -284,7 +284,7 @@ pub(crate) struct Soc {
     tsens: Tsens,
     /// The Wi-Fi radio's registers, on a chip built with its radio.
     radio: Option<Box<Radio>>,
-    spi1: Spi1,
+    pub(super) spi1: Spi1,
     matrix: Matrix,
     /// Each timer group's RTC clock calibration.
     calibration: [Calibration; 2],

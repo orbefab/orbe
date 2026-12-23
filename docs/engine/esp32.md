@@ -8,7 +8,7 @@ A register no model keeps, or a setting the model does not run, ends the run wit
 
 ## Power and reset
 
-The chip runs while its supply and `CHIP_PU` are both high. It starts at 3.0 V, the least the ESP32 Series Datasheet v5.3 recommends with a 3.3 V flash (Table 5-2), and turns off at 2.3 V, the least it recommends for the chip alone. `CHIP_PU` lets it go at 0.75 of the supply and holds it in reset at 0.6 V (Table 5-3). Turned off, it lets go of every pad and forgets all but its flash. When both are high again it starts anew.
+The chip runs while its supply and `CHIP_PU` are both high. It starts at 3.0 V, the least the ESP32 Series Datasheet v5.3 recommends with a 3.3 V flash (Table 5-2), and turns off at 2.3 V, the least it recommends for the chip alone. `CHIP_PU` lets it go at 0.75 of the supply and holds it in reset at 0.6 V (Table 5-3). Turned off, it lets go of every pad and forgets all but its flash. When both are high again it starts anew. The flash has no reset pin, so a program or an erase that `CHIP_PU` cut the chip off from goes on, and a chip let go before its end reads a busy flash, as a board does. Losing the supply ends it.
 
 It reads its strapping pins once after each power-on or reset of the whole chip. GPIO0 low, or GPIO12 high, ends the run with [`chip.strap`](diagnostics.md#chipstrap).
 

@@ -102,6 +102,8 @@ pub struct Bridge {
     archived: VecDeque<Frame>,
     /// The program's crashes before the chip last turned off.
     archived_notes: Vec<(Time, Note)>,
+    /// When the flash ends the program or erase that `CHIP_PU` cut the chip off from.
+    flash_free: Option<Time>,
     /// Its program had started before the chip last turned off.
     ran: bool,
     /// What its program drove up to some stop. What it drives now joins when it changes.
@@ -142,6 +144,7 @@ impl Clone for Bridge {
             fault,
             archived,
             archived_notes,
+            flash_free,
             ran,
             drove,
         } = self;
@@ -160,6 +163,7 @@ impl Clone for Bridge {
         *next = source.next;
         *served = source.served;
         *fault = source.fault;
+        *flash_free = source.flash_free;
         *ran = source.ran;
         *drove = source.drove;
     }
@@ -190,6 +194,7 @@ impl Bridge {
             fault: None,
             archived: VecDeque::new(),
             archived_notes: Vec::new(),
+            flash_free: None,
             ran: false,
             drove: Drove::default(),
         };
@@ -425,7 +430,8 @@ impl Bridge {
         }
     }
 
-    /// Turns the chip off at `at`. Its pads let go 1 ps later.
+    /// Turns the chip off at `at`. Its pads let go 1 ps later. The flash, which has no reset pin,
+    /// goes on with a program or an erase.
     fn turn_off(&mut self, at: Time) {
         self.ran = self.started();
         self.drove = Drove {
@@ -440,6 +446,8 @@ impl Bridge {
         self.archived.extend(sent);
         let notes: Vec<_> = self.crashes(at).collect();
         self.archived_notes.extend(notes);
+        let busy = self.chip.flash_busy_until(through);
+        self.flash_free = busy.map(|until| self.time(until));
         self.chip.power_cycle();
         self.power = Power::Off;
         self.next = Some((Time::from_ps(at.as_ps() + 1), Next::PowerOff));
@@ -577,6 +585,7 @@ impl Mcu for Bridge {
             .iter()
             .rev()
             .fold(0, |bits, &over| bits << 1 | u8::from(over));
+        let supplied = powers[0];
         let starts = match (self.power, on) {
             (Power::Init, true) => {
                 self.power = Power::On { origin: Time::ZERO };
@@ -585,12 +594,19 @@ impl Mcu for Bridge {
             (Power::Off, true) => {
                 self.power = Power::On { origin: at };
                 self.next = Some((Time::from_ps(at.as_ps() + 1), Next::PowerOn));
+                if let Some(free) = self.flash_free.take().filter(|&free| free > at) {
+                    self.chip.hold_flash(self.to_tick(free));
+                }
                 true
             }
             (Power::On { .. }, true) => false,
-            (Power::Off, false) => return,
-            (Power::Init | Power::On { .. }, false) => {
-                self.turn_off(at);
+            (_, false) => {
+                if self.power != Power::Off {
+                    self.turn_off(at);
+                }
+                if !supplied {
+                    self.flash_free = None;
+                }
                 return;
             }
         };

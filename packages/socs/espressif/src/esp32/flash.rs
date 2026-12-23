@@ -7,7 +7,8 @@
 //! manufacturer's ID at `0x10`, the one byte the bootloader reads there. Program and erase take
 //! the typical times `s3/spi1.rs` gives.
 //!
-//! The flash has no reset line, so a program or an erase goes on through a reset of the chip.
+//! The flash has no reset line, so a program or an erase goes on through a reset of the chip, and
+//! through `CHIP_PU` low while the supply holds. Losing its supply ends it.
 //! Until it ends, the flash answers only a status read to the ROM and the bootloader that then
 //! start, and ignores every other command. A read finds its data lines high, as their pull-ups
 //! hold them. A command to a busy flash with no reset in between ends the run. The bytes change
@@ -190,6 +191,17 @@ impl Flash {
     #[inline]
     pub(crate) fn is_busy(&self, now: Tick) -> bool {
         self.chip.is_busy(now)
+    }
+
+    /// When the program or erase under way at `now` ends.
+    pub(crate) fn busy_until(&self, now: Tick) -> Option<Tick> {
+        self.chip.busy_until(now)
+    }
+
+    /// Puts the flash in the middle of what it was asked before the chip started, through `until`.
+    pub(crate) fn hold_busy(&mut self, until: Tick) {
+        self.chip.hold_busy(until);
+        self.cut = true;
     }
 
     /// Whether the flash is still busy with what it did when the chip reset, so it ignores all

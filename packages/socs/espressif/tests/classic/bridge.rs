@@ -1,9 +1,10 @@
 //! The chip on the `orbe-mcu` contract, run as the engine runs it: a level goes back to it after
 //! each stop, and a run split anywhere is the same run.
 
-use super::run::random_steps;
+use super::run::{on_both_roms, random_steps};
 use super::{ROMS, Rom, chip, flash};
-use orbe_espressif::esp32::{BROWN_OUT_V, Bridge, Load, Speed, TICK_HZ, adc_pad};
+use crate::UART0;
+use orbe_espressif::esp32::{BROWN_OUT_V, Bridge, Load, Speed, TICK_HZ, Tick, adc_pad};
 use orbe_mcu::{Crash, Fault, Frame, I2cHold, Mcu, Note, Sent, SentKind, Setting};
 use orbe_model::{Drive, Readings, Time};
 
@@ -14,8 +15,15 @@ fn ms(ms: u64) -> Time {
 }
 
 /// The levels of the nets of `bridge`, each what its pad drives or pulls it to, else what `held`
-/// gives, then the supply, whether its `volts` are over each brown-out level, and `CHIP_PU`.
-fn levels(bridge: &Bridge, held: &[Option<bool>], on: bool, volts: f64) -> Vec<bool> {
+/// gives, then the supply, whether its `volts` are over each brown-out level, and `CHIP_PU`, which
+/// is up with the supply while `enabled`.
+fn levels(
+    bridge: &Bridge,
+    held: &[Option<bool>],
+    on: bool,
+    volts: f64,
+    enabled: bool,
+) -> Vec<bool> {
     let drives = bridge.drive().iter().zip(bridge.pulled_down()).zip(held);
     let nets = drives.map(|((drive, _), held)| match (drive, held) {
         (Drive::High, _) => true,
@@ -25,7 +33,8 @@ fn levels(bridge: &Bridge, held: &[Option<bool>], on: bool, volts: f64) -> Vec<b
     });
     let over = BROWN_OUT_V.map(|level| on && volts > level);
     let nets = nets.map(|level| level && on);
-    nets.chain([on]).chain(over).chain([on]).collect()
+    let powers = [on].into_iter().chain(over).chain([on && enabled]);
+    nets.chain(powers).collect()
 }
 
 /// What a run gave its host.
@@ -67,6 +76,7 @@ struct Host<'a> {
     gpios: &'a [u8],
     held: Vec<Option<bool>>,
     on: bool,
+    enabled: bool,
     volts: f64,
     told: Told,
 }
@@ -80,6 +90,7 @@ impl<'a> Host<'a> {
             gpios,
             held: vec![None; gpios.len()],
             on,
+            enabled: true,
             volts: 3.3,
             told: Told::default(),
         };
@@ -89,7 +100,7 @@ impl<'a> Host<'a> {
 
     /// Hands the chip its nets' levels at `at`.
     fn settle(&mut self, at: Time) {
-        let levels = levels(&self.bridge, &self.held, self.on, self.volts);
+        let levels = levels(&self.bridge, &self.held, self.on, self.volts, self.enabled);
         self.bridge.input(at, &levels);
     }
 
@@ -132,6 +143,56 @@ impl<'a> Host<'a> {
             }
         }
     }
+}
+
+/// The flash goes on with an erase while `CHIP_PU` holds the chip in reset, so the ROM that starts
+/// then finds no program. Losing its supply ends the erase, and the program starts at once.
+#[test]
+fn a_reset_by_chip_pu_in_an_erase_starts_into_a_busy_flash() {
+    on_both_roms(|rom| {
+        let mut asked = Host::new(rom, flash("mishaps"), &[3], true);
+        asked.held = vec![Some(true)];
+        asked.settle(Time::ZERO);
+        let mut at = Time::ZERO;
+        // The letter that erases a sector, which takes 40 ms.
+        for (tick, _, level) in UART0.send(3, Tick(160 * TICK_HZ / 1000), b"e") {
+            let next = Time::from_ps(
+                (u128::from(tick.0) * 1_000_000_000_000 / u128::from(TICK_HZ)) as u64,
+            );
+            asked.run(at, next, whole);
+            asked.held = vec![Some(level)];
+            asked.settle(next);
+            at = next;
+        }
+        asked.run(at, ms(175), whole);
+        assert_eq!(asked.told.text().matches("ready 1").count(), 1);
+
+        let busy = if rom.name == ROMS[0].name {
+            "flash read err, 1000"
+        } else {
+            "invalid header: 0xffffffff"
+        };
+        for (supply, waits) in [(true, true), (false, false)] {
+            let mut host = Host {
+                bridge: asked.bridge.clone(),
+                gpios: asked.gpios,
+                held: asked.held.clone(),
+                on: supply,
+                enabled: false,
+                volts: 3.3,
+                told: Told::default(),
+            };
+            host.settle(ms(175));
+            host.run(ms(175), ms(180), whole);
+            (host.on, host.enabled) = (true, true);
+            host.settle(ms(180));
+            host.run(ms(180), ms(1500), whole);
+            let text = host.told.text();
+            assert_eq!(host.bridge.fault(), None, "{}: {text}", rom.name);
+            assert_eq!(text.contains(busy), waits, "{}: {text}", rom.name);
+            assert_eq!(text.matches("ready").count(), 1, "{}: {text}", rom.name);
+        }
+    });
 }
 
 fn whole() -> u64 {

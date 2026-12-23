@@ -574,6 +574,11 @@ impl Esp32s3 {
         self.soc.systimer.os_ticks()
     }
 
+    /// When the program or erase the flash is in the middle of at `now` ends.
+    pub(crate) fn flash_busy_until(&self, now: Tick) -> Option<Tick> {
+        self.soc.spi1.busy_until(now)
+    }
+
     /// Resets the chip as a `CHIP_PU` low-to-high chip reset does: clears cores, SRAM, RTC memory
     /// and all internal peripherals, preserves external SPI flash contents (with MMU entries
     /// invalidated and remapped by the boot path), and sets `RTC_CNTL_RESET_STATE_REG` to

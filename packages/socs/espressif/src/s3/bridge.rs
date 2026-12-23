@@ -79,6 +79,8 @@ pub struct Bridge {
     /// `CHIP_PU` released and the boot strap on GPIO0 not read yet. The first run after the
     /// release reads it, once the power-on pull-up has landed.
     strap_pending: bool,
+    /// When the flash ends the program or erase that `CHIP_PU` cut the chip off from.
+    flash_free: Option<Time>,
     /// Its program had started before the last `CHIP_PU` reset or supply loss.
     ran: bool,
     /// What its program drove up to some stop. What it drives now joins when it changes.
@@ -109,6 +111,7 @@ impl Clone for Bridge {
             power: self.power,
             load: self.load,
             strap_pending: self.strap_pending,
+            flash_free: self.flash_free,
             ran: self.ran,
             drove: self.drove,
         }
@@ -134,6 +137,7 @@ impl Clone for Bridge {
             power,
             load,
             strap_pending,
+            flash_free,
             ran,
             drove,
         } = self;
@@ -155,6 +159,7 @@ impl Clone for Bridge {
         *power = source.power;
         *load = source.load;
         *strap_pending = source.strap_pending;
+        *flash_free = source.flash_free;
         *ran = source.ran;
         *drove = source.drove;
     }
@@ -188,6 +193,8 @@ enum Held {
     Moved,
     /// All pads release to off (no drive, no pulls) 1 ps after supply loss.
     PowerDown,
+    /// The flash is done with what a `CHIP_PU` reset cut the chip off from, so the chip starts.
+    Boot,
     /// A fault ends the run at this stop.
     Fault(Fault),
     /// What the chip draws from its supply changes with its supply state, 1 ps after the input
@@ -240,6 +247,7 @@ impl Bridge {
             power: Power::Init,
             load: 0,
             strap_pending: false,
+            flash_free: None,
             ran: false,
             drove: Drove::default(),
         };
@@ -304,6 +312,11 @@ impl Bridge {
         if self.chip.follows_load() && self.held.is_none() && self.drawn().index() != self.load {
             self.held = Some((Time::from_ps(at.as_ps() + 1), Held::Load));
         }
+    }
+
+    /// Forgets the start that waits for the flash.
+    fn drop_boot(&mut self) {
+        self.held.take_if(|(_, held)| matches!(held, Held::Boot));
     }
 
     fn any_driven(&self) -> bool {
@@ -416,6 +429,10 @@ impl Bridge {
         match held {
             Held::Moved => self.refresh(),
             Held::PowerDown => self.clear_drives(),
+            Held::Boot => {
+                self.boot(at, &self.levels.clone());
+                self.refresh();
+            }
             Held::Fault(fault) => self.fault = Some((at, fault)),
             Held::Load => {}
         }
@@ -425,6 +442,16 @@ impl Bridge {
             sample: false,
             record: false,
         })
+    }
+
+    /// Starts the chip after `CHIP_PU` held it in reset, with its tick 0 at `at` and its GPIOs at
+    /// `levels`, in watch order.
+    fn boot(&mut self, at: Time, levels: &[bool]) {
+        self.queue_console(at);
+        self.power = Power::On { origin: at };
+        self.strap_pending = self.output(0).is_some();
+        let all = self.gpios.iter().copied().zip(levels.iter().copied());
+        self.chip.input(Tick(0), all);
     }
 
     /// After a `CHIP_PU` release, reads the boot strap on GPIO0 before the chip runs, by then
@@ -887,6 +914,8 @@ impl Mcu for Bridge {
             (Power::On { origin }, true, false) => {
                 self.end_run();
                 self.archive_before_reset(at);
+                let busy = self.chip.flash_busy_until(self.to_tick(at));
+                self.flash_free = busy.map(|until| self.tick_time(until));
                 self.chip.reset_chip_pu();
                 self.drove.boot = self.chip.booted();
                 self.power = Power::ResetHeld {
@@ -899,7 +928,7 @@ impl Mcu for Bridge {
                     .any_driven()
                     .then_some((Time::from_ps(at.as_ps() + 1), Held::PowerDown));
             }
-            (Power::ResetHeld { .. }, true, false) => {}
+            (Power::ResetHeld { .. }, true, false) => self.drop_boot(),
             (
                 Power::ResetHeld {
                     has_booted,
@@ -909,6 +938,9 @@ impl Mcu for Bridge {
                 false,
                 _,
             ) => {
+                // The flash loses its supply too, and what it was in the middle of.
+                self.flash_free = None;
+                self.drop_boot();
                 self.power = if has_booted {
                     Power::Lost {
                         origin,
@@ -919,16 +951,15 @@ impl Mcu for Bridge {
                 };
             }
             (Power::ResetHeld { .. }, true, true) => {
-                let has_drive = self.drives_differ_from_chip();
-                self.queue_console(at);
-                self.power = Power::On { origin: at };
-                self.strap_pending = self.output(0).is_some();
-                let all = gpio_levels
-                    .iter()
-                    .enumerate()
-                    .map(|(k, &level)| (self.gpios[k], level));
-                self.chip.input(Tick(0), all);
-                self.held = has_drive.then_some((Time::from_ps(at.as_ps() + 1), Held::Moved));
+                // The flash has no reset pin and answers nothing until it is done, so the ROM
+                // finds no program before then.
+                if let Some(free) = self.flash_free.filter(|&free| free > at) {
+                    self.held = Some((free, Held::Boot));
+                } else {
+                    let has_drive = self.drives_differ_from_chip();
+                    self.boot(at, gpio_levels);
+                    self.held = has_drive.then_some((Time::from_ps(at.as_ps() + 1), Held::Moved));
+                }
             }
             (Power::Lost { .. }, false, _) => {}
             (Power::Lost { origin, lost_at }, true, _) => {
@@ -2410,6 +2441,58 @@ mod tests {
 
     /// Starting with `CHIP_PU` low at t = 0 keeps the chip held in reset with all pads Off until
     /// `CHIP_PU` rises, then boots cleanly with `POWERON_RESET`.
+    /// The flash goes on with an erase while `CHIP_PU` is low, so a chip let go before it is done
+    /// starts when it is, however the run splits. A chip that also lost its supply lost the erase.
+    #[test]
+    fn a_chip_let_go_in_a_flash_erase_starts_when_the_flash_answers() {
+        const GPIO: u32 = 0x6000_4000;
+        const IO_MUX: u32 = 0x6000_9000;
+        let us = |us: u64| Time::from_ps(us * 1_000_000);
+        let stores = [(IO_MUX + 4, 1 << 12), (GPIO + 0x20, 1), (GPIO + 0x04, 1)];
+        let on = [true, true, true, true];
+        let off = [false, false, true, false];
+        let mut held = bridge(&[0, 20], &stores);
+        held.input(Time::ZERO, &on);
+        while held.run_until(us(5)).is_some() {}
+        held.chip.soc.spi1.hold_busy(tick(us(100)));
+        held.input(us(5), &off);
+        while held.run_until(us(55)).is_some() {}
+
+        for step in [1000, 7] {
+            let mut core = held.clone();
+            core.input(us(55), &[false, false, true, true]);
+            // A second pulse while it waits changes nothing.
+            assert_eq!(core.run_until(us(60)), None);
+            core.input(us(60), &off);
+            assert_eq!(core.run_until(us(70)), None);
+            core.input(us(70), &[false, false, true, true]);
+            let mut stops = Vec::new();
+            let mut at = 70;
+            while at < 200 {
+                at = (at + step).min(200);
+                while let Some(stop) = core.run_until(us(at)) {
+                    stops.push((stop.at, core.drive().to_vec()));
+                    core.input(stop.at, &on);
+                }
+            }
+            assert_eq!(stops[0], (us(100), vec![Drive::PullUp; 2]), "step {step}");
+            assert_eq!(core.drive()[0], Drive::High, "step {step}: {stops:?}");
+            assert_eq!(core.fault(), None);
+        }
+
+        // The erase ends before the release.
+        let mut core = held.clone();
+        assert_eq!(core.run_until(us(120)), None);
+        core.input(us(120), &[false, false, true, true]);
+        let stop = core.run_until(us(130)).expect("the power-on drives");
+        assert_eq!(stop.at.as_ps(), us(120).as_ps() + 1);
+
+        let mut core = held.clone();
+        core.input(us(55), &[false, false, true, true]);
+        core.input(us(56), &[false, false, false, false]);
+        assert_eq!(core.run_until(us(200)), None, "no start without a supply");
+    }
+
     #[test]
     fn chip_pu_starting_low_holds_until_released() {
         const GPIO: u32 = 0x6000_4000;
