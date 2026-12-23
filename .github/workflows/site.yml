@@ -46,6 +46,7 @@ on:
       - skills/**
       - apps/orbe/**
       - apps/viewer/**
+      - apps/home/**
       - packages/cad/**
       - .github/workflows/ci.yml
       - .github/workflows/release.yml

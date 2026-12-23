@@ -1,4 +1,4 @@
-@import "@orbe/brand/styles.css";
+@import "./old-look.css";
 @import "@orbe/viewer/theme.css";
 
 @source "./";

@@ -1,0 +1,138 @@
+@import "tailwindcss";
+
+@source "./";
+
+/* The theme's class is on the page's root. Without one, the visitor's system decides. */
+@custom-variant dark {
+  &:is(.dark, .dark *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:is(:root:not(.light, .dark), :root:not(.light, .dark) *) {
+      @slot;
+    }
+  }
+}
+
+/* An app serves public/ at its root, so each face is at /fonts/ there. */
+@font-face {
+  font-family: "Syne";
+  src: url("/fonts/Syne-VariableFont_wght.woff2") format("woff2");
+  font-weight: 400 800;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Schibsted Grotesk";
+  src: url("/fonts/SchibstedGrotesk-latin-wght.woff2") format("woff2");
+  font-weight: 400 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/JetBrainsMono-latin-wght.woff2") format("woff2");
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* theme.tsx holds the two --background values too, for what a phone's browser paints. */
+:root {
+  color-scheme: light;
+  --brand: #e85d04;
+  --background: #f4f4f1;
+  --foreground: #17181c;
+  --card: #ffffff;
+  --primary: #17181c;
+  --primary-foreground: #ffffff;
+  --secondary: #eeeeea;
+  --muted-foreground: #5d6068;
+  --border: #dddcd6;
+  --panel: #e9e8e2;
+
+  @variant dark {
+    color-scheme: dark;
+    --background: #111216;
+    --foreground: #f3f2ee;
+    --card: #1b1d23;
+    --primary: #f3f2ee;
+    --primary-foreground: #111216;
+    --secondary: #282b33;
+    --muted-foreground: #a4a7b0;
+    --border: #2c2f38;
+    --panel: #191b21;
+  }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-panel: var(--panel);
+
+  /* The one accent, and the darker one a button with white text takes. The same on both grounds. */
+  --color-brand: var(--brand);
+  --color-action: #c95103;
+
+  /* orbe's window and its commands, dark in both themes. */
+  --color-screen: #111216;
+  --color-screen-foreground: #f3f2ee;
+  --color-screen-muted: #a4a7b0;
+  --color-pass: #1f9d55;
+  --color-fail: #d12b2b;
+  --shadow-window: 0 30px 80px rgba(10, 14, 25, 0.22), 0 0 0 1px var(--border);
+
+  --font-sans: "Schibsted Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --font-wordmark: "Syne", sans-serif;
+
+  --animate-caret: caret 1.1s steps(1) infinite;
+  @keyframes caret {
+    50% {
+      opacity: 0;
+    }
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    @apply bg-background font-sans text-foreground;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  ::selection {
+    color: #111111;
+    background: var(--brand);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}

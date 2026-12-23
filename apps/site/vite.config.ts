@@ -8,7 +8,6 @@ import { defineConfig } from "vite";
 import { PUBLIC, siteInputs } from "./build/inputs.ts";
 import type { IndexRow } from "./src/records.ts";
 
-const BRAND = resolve(import.meta.dirname, "../../packages/brand/website");
 const flag = process.env.ORBE_SITE_INSTALL ?? "";
 if (!["", "0", "1"].includes(flag)) {
   throw new Error(`ORBE_SITE_INSTALL is ${JSON.stringify(flag)}. Set it to 1 to show install lines, or leave it unset.`);
@@ -65,8 +64,6 @@ export default defineConfig(({ command }) => ({
     }),
     react(),
   ],
-  // The brand's wordmark imports `@/lib/cn`, as it does in the website repo.
-  resolve: { alias: [{ find: /^@\//, replacement: `${BRAND}/src/` }] },
   // The 3D views' chunk holds three.js and loads only on a page that shows one.
   build: { chunkSizeWarningLimit: 1200 },
 }));

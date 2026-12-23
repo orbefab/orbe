@@ -10,6 +10,7 @@
 #   wasm    the WASI and wasm package checks, `scripts/check.sh engine-wasm`
 #   viewer  the viewer checks and the Block browser suites
 #   site    the site build and its suites
+#   home    the home page's build and its browser tests
 #   speed   the Block speed check
 # With two commits, the diff is the changes <head> made since the merge base of the two
 # commits; an empty diff prints every name false. With --worktree, it compares committed,
@@ -28,7 +29,7 @@
 # Sourced, it only defines NAMES and the functions below, which is how scripts/ci-scope.test.sh
 # asks about one path at a time.
 
-NAMES=(rust engine wasm viewer site speed)
+NAMES=(rust engine wasm viewer site home speed)
 
 under() {
   local path=$1 prefix=$2
@@ -57,6 +58,11 @@ none() {
 site_own() {
   local path=$1
   under "$path" apps/site || under "$path" .github/wrangler || [[ $path == .github/workflows/site.yml ]]
+}
+
+# The home page's own source and its check, which only its own job reads.
+home_own() {
+  under "$1" apps/home || [[ $1 == scripts/check-home.sh ]]
 }
 
 # The contributor skills. A Rust test checks their folders and links.
@@ -108,7 +114,7 @@ whole_tree() {
 free_rust() {
   local path=$1
   whole_tree "$path" && return 1
-  none "$path" || site_own "$path" || web_only "$path" || node_packages "$path" && return 0
+  none "$path" || site_own "$path" || home_own "$path" || web_only "$path" || node_packages "$path" && return 0
   under "$path" scripts && ! rust_script "$path"
 }
 
@@ -132,14 +138,14 @@ free_engine() {
 # Files the WASI and wasm package checks never read.
 free_wasm() {
   local path=$1
-  none "$path" || site_own "$path" || web_only "$path" || contributor_skills "$path" && return 0
+  none "$path" || site_own "$path" || home_own "$path" || web_only "$path" || contributor_skills "$path" && return 0
   under "$path" skills || [[ $path == docs/registry.md ]]
 }
 
 # Files the viewer checks and the Block browser suites never read.
 free_viewer() {
   local path=$1
-  none "$path" || site_own "$path" || contributor_skills "$path" || [[ $path == docs/registry.md ]] && return 0
+  none "$path" || site_own "$path" || home_own "$path" || contributor_skills "$path" || [[ $path == docs/registry.md ]] && return 0
   under "$path" packages/cad || under "$path" packages/asset-step
 }
 
@@ -147,14 +153,33 @@ free_viewer() {
 # viewer page in apps/viewer.
 free_site() {
   local path=$1
-  none "$path" || contributor_skills "$path" || [[ $path == docs/registry.md ]] && return 0
+  none "$path" || home_own "$path" || contributor_skills "$path" || [[ $path == docs/registry.md ]] && return 0
   under "$path" apps/viewer || under "$path" packages/cad
+}
+
+# Files the home page's build and its browser tests never read. They read apps/home,
+# packages/brand, the orbe skill, the Node packages, the config they extend and the scripts
+# scripts/check-home.sh runs.
+free_home() {
+  local path=$1
+  case $path in
+    skills/orbe/SKILL.md | packages/viewer/tsconfig.json | packages/viewer/src/registry.ts) return 1 ;;
+    scripts/check-home.sh | scripts/check-lock.sh | scripts/need-node-deps.sh | scripts/site-port.sh) return 1 ;;
+    docs/registry.md) return 0 ;;
+  esac
+  none "$path" || site_own "$path" || contributor_skills "$path" && return 0
+  local folder
+  for folder in apps/orbe apps/viewer blocks docs parts scripts skills; do
+    under "$path" "$folder" && return 0
+  done
+  # Every package but the brand is the simulator, its viewer or a tool for parts.
+  under "$path" packages && ! under "$path" packages/brand
 }
 
 # Files the Block speed check never reads: it builds release orbe and times every Block.
 free_speed() {
   local path=$1
-  none "$path" || site_own "$path" || web_only "$path" || node_packages "$path" || contributor_skills "$path" && return 0
+  none "$path" || site_own "$path" || home_own "$path" || web_only "$path" || node_packages "$path" || contributor_skills "$path" && return 0
   under "$path" docs || under "$path" packages/viewer
 }
 
