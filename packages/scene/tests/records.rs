@@ -1,0 +1,198 @@
+//! A Block whose bus runs as records reads what the same Block reads with its bus on its edges.
+//! A Nano's I2C, its SPI hardware and `shiftOut` each have a path of their own, and each has a
+//! Block here.
+
+mod common;
+
+use std::collections::BTreeMap;
+
+use orbe_engine::blob::Blobs;
+use orbe_engine::name::Name;
+use orbe_engine::{Session, Status};
+use orbe_model::Time;
+use orbe_scene::Files;
+use serde_json::{Value, json};
+
+const MS: u64 = 1_000_000_000;
+
+/// How far a net may read from the same net on its edges, in volts.
+const NET_VOLTS: f64 = 2e-3;
+
+/// A Block, the part whose bus it runs, that part's clock pin, the moments to read it at in
+/// milliseconds, and whether a run has sent records.
+struct Case {
+    block: &'static str,
+    part: &'static str,
+    clock: &'static str,
+    stops: &'static [u64],
+    sent: fn(&Session) -> bool,
+    /// The part that keeps its bus on its edges.
+    keeps_edges: fn() -> Value,
+}
+
+const CASES: &[Case] = &[
+    Case {
+        block: "nano-oled",
+        part: "oled__display",
+        clock: "SCL",
+        stops: &[90, 300],
+        sent: Session::sent_i2c_records,
+        keeps_edges: resistor,
+    },
+    Case {
+        block: "nano-mpu6050",
+        part: "imu__u",
+        clock: "SCL",
+        stops: &[90, 290],
+        sent: Session::sent_i2c_records,
+        keeps_edges: resistor,
+    },
+    Case {
+        block: "nano-max7219-matrix",
+        part: "matrix__matrix",
+        clock: "CLK",
+        stops: &[90],
+        sent: Session::sent_bang_records,
+        keeps_edges: capacitor,
+    },
+    Case {
+        block: "nano-max7219-scroll",
+        part: "matrix__m0",
+        clock: "CLK",
+        stops: &[80, 110],
+        sent: Session::sent_spi_records,
+        keeps_edges: capacitor,
+    },
+];
+
+/// What a run shows a user.
+struct Ran {
+    /// Each net's voltage at each stop.
+    volts: Vec<BTreeMap<String, f64>>,
+    /// What each display's glass shows at each stop, by part.
+    frames: Vec<BTreeMap<String, Vec<u8>>>,
+    /// Each warning's code and refs, and each reading near a limit.
+    warned: Vec<Value>,
+    serial: Vec<u8>,
+    /// Whether a display's memory held a lit dot.
+    lit: bool,
+    /// Whether its bus sent records.
+    records: bool,
+}
+
+fn run(case: &Case, netlist: &Value, blobs: &Blobs) -> Ran {
+    let json = serde_json::to_vec(netlist).unwrap();
+    let mut session = Session::open_json(&json, blobs).unwrap();
+    let mut ran = Ran {
+        volts: Vec::new(),
+        frames: Vec::new(),
+        warned: Vec::new(),
+        serial: Vec::new(),
+        lit: false,
+        records: false,
+    };
+    for ms in case.stops {
+        let status = session.advance_to(Time::from_ps(ms * MS));
+        assert_eq!(
+            status,
+            Status::Running,
+            "{}: {:?}",
+            case.block,
+            session.fault()
+        );
+        let probe = session.probe().unwrap();
+        ran.volts.push(
+            (probe.refs().iter())
+                .map(|column| (column.to_string(), probe.get(column).unwrap().get()))
+                .filter(|(column, _)| column.starts_with("#net."))
+                .collect(),
+        );
+        ran.frames.push(
+            (netlist["parts"].as_array().unwrap().iter())
+                .map(|part| part["name"].as_str().unwrap())
+                .filter_map(|name| {
+                    let display = session.display(&Name::new(name).unwrap())?;
+                    ran.lit |= display.image().iter().any(|byte| *byte > 0);
+                    Some((name.to_string(), display.pixels()))
+                })
+                .collect(),
+        );
+    }
+    let warnings = session.diagnostics();
+    ran.warned = (warnings.iter())
+        .map(|warning| json!([warning.code(), warning.refs()]))
+        .collect();
+    ran.warned.extend(
+        (session.near().iter())
+            .map(|near| json!([format!("{:?}", near.limit), near.subject.to_string()])),
+    );
+    let (bytes, _) = session.serial_since(Default::default()).unwrap();
+    ran.serial = bytes.iter().map(|sent| sent.byte).collect();
+    ran.records = (case.sent)(&session);
+    ran
+}
+
+/// The same netlist with a part on the clock that keeps the bus on its edges and is too small to
+/// move a reading.
+fn on_edges(case: &Case, netlist: &Value) -> Value {
+    let mut netlist = netlist.clone();
+    let parts = netlist["parts"].as_array_mut().unwrap();
+    let clock = (parts.iter())
+        .find(|part| part["name"] == case.part)
+        .unwrap_or_else(|| panic!("{} has no {}", case.block, case.part))["pins"][case.clock]
+        .clone();
+    let mut keeps = (case.keeps_edges)();
+    keeps["name"] = "keeps_edges".into();
+    keeps["pins"] = json!({ "a": clock, "b": "GND" });
+    parts.push(keeps);
+    netlist
+}
+
+/// 1 Gohm, which draws 5 nA.
+fn resistor() -> Value {
+    json!({ "kind": "resistor", "resistance": { "value": 1e9, "unit": "ohm" }, "ratings": { "power": null } })
+}
+
+/// 1e-18 F, since the bits a sketch shifts out run as records past a resistor.
+fn capacitor() -> Value {
+    json!({ "kind": "capacitor", "capacitance": { "value": 1e-18, "unit": "F" }, "initial": null })
+}
+
+#[test]
+fn a_nanos_bus_reads_the_same_as_records_and_on_its_edges() {
+    for case in CASES {
+        let block = case.block;
+        let scene = common::repo()
+            .join("blocks")
+            .join(block)
+            .join("scene.jsonc");
+        let read = orbe_scene::read(&Files::disk(), &scene).unwrap();
+        let netlist: Value = serde_json::from_str(&read.json).unwrap();
+        let records = run(case, &netlist, &read.blobs);
+        let edges = run(case, &on_edges(case, &netlist), &read.blobs);
+        assert!(records.records, "{block}: the bus sent no record");
+        assert!(!edges.records, "{block}: the bus left its edges");
+        assert!(
+            records.lit || !records.serial.is_empty(),
+            "{block}: no screen drew and no text was sent"
+        );
+
+        assert_eq!(records.serial, edges.serial, "{block}: the serial text");
+        assert_eq!(records.warned, edges.warned, "{block}: the warnings");
+        for (k, ms) in case.stops.iter().enumerate() {
+            for (part, frame) in &records.frames[k] {
+                assert!(
+                    frame == &edges.frames[k][part],
+                    "{block}: {part} at {ms} ms"
+                );
+            }
+            for (net, volts) in &records.volts[k] {
+                let edge = edges.volts[k][net];
+                assert!(
+                    (volts - edge).abs() <= NET_VOLTS,
+                    "{block}: {net} at {ms} ms reads {volts} V as records and {edge} V on its edges"
+                );
+            }
+        }
+    }
+}

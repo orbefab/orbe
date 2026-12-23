@@ -1113,4 +1113,52 @@ mod tests {
         ))));
         assert!(super::super::reply_deadline(&step) > STEP_BUDGET);
     }
+
+    /// `open` hands the page's models over without the viewer's `scene` message, which places
+    /// every part and reads its model, and builds it once a viewer joins.
+    #[test]
+    #[cfg(debug_assertions)]
+    fn an_open_builds_the_viewers_scene_once_a_viewer_joins() {
+        let block = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../blocks/nano-button-led");
+        let state = tempfile::tempdir().unwrap();
+        let (events, _queue) = mpsc::channel();
+        let mut held = Held {
+            live: Live::new("t", Files::disk()),
+            scene: None,
+            watchers: Watchers::default(),
+            url: None,
+            models: Arc::new(Mutex::new(BTreeMap::new())),
+            events,
+            ticked: None,
+            played: None,
+            closing: Arc::new(AtomicBool::new(false)),
+            watch: Watch::start(|_| Look::Going, |_| {}, |_, _| {}),
+            seams: Seams::from_env(),
+            scene_file: state.path().join("scene"),
+        };
+        for command in [
+            Command::Open(block.join("scene.jsonc")),
+            Command::Step(Step::For(orbe_session::Duration::from_ms(5))),
+        ] {
+            let job = Job {
+                request: Ok(Request {
+                    cwd: block.display().to_string(),
+                    ask: Ask::Run(Ok(command)),
+                    stop: None,
+                    step_budget: None,
+                }),
+                hung_up: Arc::new(AtomicBool::new(false)),
+                client: UnixStream::pair().unwrap().0,
+            };
+            let reply = held.run(&job);
+            assert!(reply.ok(), "{}", reply.text());
+            held.after(&reply);
+        }
+        assert!(!held.models.lock().unwrap().is_empty());
+        assert_eq!(orbe_session::scenes_built(), 0);
+        let (out, shown) = mpsc::channel();
+        held.viewer(Viewer::Joined(1, out));
+        assert!(matches!(shown.try_recv(), Ok(Out::Text(scene)) if scene.contains("\"scene\"")));
+        assert_eq!(orbe_session::scenes_built(), 1);
+    }
 }

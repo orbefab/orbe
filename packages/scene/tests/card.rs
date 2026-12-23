@@ -920,3 +920,171 @@ fn every_limit_a_margin_warning_reads_gives_its_typical_value() {
          beside it, as write-part says: {missing:#?}"
     );
 }
+
+/// The limits past which a real part of each kind is damaged, by the engine's names. The engine
+/// takes most of them as optional and checks nothing where one is missing, so a part without one
+/// would burn on the bench after a build that passed. `null` says the sheet gives none, and the
+/// card then prints `unrated`.
+const DAMAGE_LIMITS: &[(&str, &[&str])] = &[
+    (
+        "ahct125",
+        &[
+            "pin_current",
+            "supply_current",
+            "rail_margin",
+            "supply_voltage",
+            "input_voltage",
+        ],
+    ),
+    ("analog_temp_sensor", &["supply_voltage"]),
+    (
+        "atmega328p",
+        &[
+            "pin_current",
+            "supply_current",
+            "rail_margin",
+            "reset_voltage",
+            "supply_voltage",
+        ],
+    ),
+    ("dc_motor", &["current", "voltage"]),
+    ("detent_knob", &["current", "voltage"]),
+    ("diode", &["current", "power"]),
+    ("ds18b20", &["supply_voltage", "pin_margin"]),
+    (
+        "esp32s3",
+        &[
+            "pin_current",
+            "supply_current",
+            "rail_margin",
+            "supply_voltage",
+        ],
+    ),
+    (
+        "hc595",
+        &[
+            "pin_current",
+            "supply_current",
+            "input_margin",
+            "output_margin",
+        ],
+    ),
+    ("hd44780", &["rail_margin", "supply_voltage"]),
+    ("hd44780_i2c", &["rail_margin", "supply_voltage"]),
+    ("led", &["current", "power", "reverse_voltage"]),
+    ("linear_regulator", &["current", "power", "input_voltage"]),
+    (
+        "max7219",
+        &[
+            "rail_margin",
+            "supply_voltage",
+            "input_voltage",
+            "supply_current",
+        ],
+    ),
+    ("mpu6050", &["supply_voltage", "pin_margin"]),
+    ("nmos", FET_LIMITS),
+    ("npn", BJT_LIMITS),
+    ("pmos", FET_LIMITS),
+    ("pnp", BJT_LIMITS),
+    ("potentiometer", &["voltage"]),
+    ("quadrature_encoder", &["current", "voltage"]),
+    (
+        "relay",
+        &["contact_current", "contact_voltage", "current", "power"],
+    ),
+    ("resistor", &["power"]),
+    ("sg90", &["supply_voltage"]),
+    ("sh1106", &["rail_margin", "supply_voltage"]),
+    ("ssd1306", &["rail_margin", "supply_voltage"]),
+    ("st7789", &["rail_margin", "supply_voltage"]),
+    ("switch", &["current", "voltage"]),
+    ("voltage_source", &["current"]),
+    ("ws2812", &["rail_margin", "supply_voltage"]),
+    ("zener", &["current", "power"]),
+];
+
+const FET_LIMITS: &[&str] = &[
+    "drain_source_voltage",
+    "gate_source_voltage",
+    "drain_gate_voltage",
+    "current",
+    "power",
+];
+const BJT_LIMITS: &[&str] = &[
+    "collector_emitter_voltage",
+    "collector_base_voltage",
+    "emitter_base_voltage",
+    "current",
+    "power",
+];
+
+/// Kinds the engine has no damage limit for on every part: a capacitor's only one is for a
+/// polarized part, and the others take none, or only the range they work in.
+const NO_DAMAGE_LIMIT: &[&str] = &[
+    "capacitor",
+    "cst816",
+    "hc_sr04",
+    "hc_sr501",
+    "inductor",
+    "st77916",
+];
+
+/// Parts that leave a limit of their kind out: the two backlights sit behind a module's own
+/// resistor or transistor, and say nothing of reverse voltage.
+const LEFT_OUT: &[(&str, &str)] = &[
+    ("lcd1602-backlight", "reverse_voltage"),
+    ("st7789-tft-backlight", "reverse_voltage"),
+];
+
+#[test]
+fn every_part_gives_each_damage_limit_of_its_kind_or_says_it_has_none() {
+    let mut missing = Vec::new();
+    let mut left_out = Vec::new();
+    let mut kinds = std::collections::BTreeSet::new();
+    for entry in fs::read_dir(parts_dir()).unwrap() {
+        let folder = entry.unwrap();
+        let Ok(text) = fs::read_to_string(folder.path().join("part.jsonc")) else {
+            continue;
+        };
+        let id = folder.file_name().into_string().unwrap();
+        let part: serde_json::Value =
+            jsonc_parser::parse_to_serde_value(&text, &ParseOptions::default()).unwrap();
+        // A part with no model of its own is made of parts, and each gives its own.
+        let Some(kind) = part["model"]["kind"].as_str() else {
+            continue;
+        };
+        kinds.insert(kind.to_string());
+        let Some((_, limits)) = DAMAGE_LIMITS.iter().find(|(of, _)| *of == kind) else {
+            if !NO_DAMAGE_LIMIT.contains(&kind) {
+                missing.push(format!(
+                    "{id}: add `{kind}` to DAMAGE_LIMITS, or to NO_DAMAGE_LIMIT"
+                ));
+            }
+            continue;
+        };
+        for limit in *limits {
+            if part["model"]["ratings"].get(limit).is_some() {
+                continue;
+            }
+            match LEFT_OUT.iter().find(|(of, key)| *of == id && key == limit) {
+                Some(known) => left_out.push(*known),
+                None => missing.push(format!("{id}: `ratings.{limit}`")),
+            }
+        }
+    }
+    missing.sort();
+    assert!(
+        missing.is_empty(),
+        "each part gives every damage limit of its kind, or `null` where its sheet has none:\n{}",
+        missing.join("\n")
+    );
+    left_out.sort_unstable();
+    assert_eq!(
+        left_out, LEFT_OUT,
+        "a part that gives its limit now leaves the list"
+    );
+    for kind in DAMAGE_LIMITS.iter().map(|(kind, _)| *kind) {
+        assert!(kinds.contains(kind), "no part is a `{kind}` any more");
+    }
+}
