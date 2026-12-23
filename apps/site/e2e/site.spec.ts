@@ -1429,35 +1429,63 @@ test.describe("Blocks search", () => {
     expect(new URL(page.url()).search).toBe("?q=keypad");
   });
 
-  test("the switch and the list of kinds can be read and pressed on a small phone", async () => {
+  test("the switch and the list of kinds can be read and pressed on a small phone, in larger text too", async () => {
     const kinds = page.getByRole("combobox", { name: "Kind of Block" });
     const before = page.viewportSize() ?? VIEW;
-    for (const width of [320, 340, 359, 360, 375, 390, 399, 400, 430]) {
-      await page.setViewportSize({ width, height: 800 });
-      // The room for the text in the box, and what its longest choice takes.
-      const { room, longest, height } = await kinds.evaluate((select: HTMLSelectElement) => {
-        const { font, paddingLeft, paddingRight } = getComputedStyle(select);
-        const pen = document.createElement("canvas").getContext("2d") as CanvasRenderingContext2D;
-        pen.font = font;
-        const longest = Math.max(...[...select.options].map(({ text }) => pen.measureText(text).width));
-        return { room: select.clientWidth - Number.parseFloat(paddingLeft) - Number.parseFloat(paddingRight), longest, height: select.clientHeight };
-      });
-      expect(room, `${width} px`).toBeGreaterThanOrEqual(longest);
-      expect(height, `${width} px`).toBeGreaterThanOrEqual(40);
-      for (const name of ["All", "Arduino", "ESP32-S3"]) {
-        const button = page.getByRole("group", { name: "Board" }).getByRole("button", { name, exact: true });
-        const box = await button.boundingBox();
-        expect(box !== null && box.x >= 0 && box.x + box.width <= width && box.width >= 40 && box.height >= 32, `${name} at ${width} px: ${JSON.stringify(box)}`).toBe(true);
-        expect(await button.evaluate((node) => node.scrollWidth <= node.clientWidth), `${name} at ${width} px`).toBe(true);
+    const browser = await context.newCDPSession(page);
+    const textSize = (standard: number) => browser.send("Page.setFontSizes", { fontSizes: { standard } });
+    for (const size of [16, 20, 24]) {
+      await textSize(size);
+      await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe(`${size}px`);
+      for (const width of [320, 340, 359, 360, 375, 390, 399, 400, 414, 430]) {
+        const at = `${width} px, text ${size}`;
+        await page.setViewportSize({ width, height: 800 });
+        // The room for the text in the box, and what its longest choice takes.
+        const { room, longest, height, right } = await kinds.evaluate((select: HTMLSelectElement) => {
+          const { font, paddingLeft, paddingRight } = getComputedStyle(select);
+          const pen = document.createElement("canvas").getContext("2d") as CanvasRenderingContext2D;
+          pen.font = font;
+          const longest = Math.max(...[...select.options].map(({ text }) => pen.measureText(text).width));
+          return {
+            room: select.clientWidth - Number.parseFloat(paddingLeft) - Number.parseFloat(paddingRight),
+            longest,
+            height: select.clientHeight,
+            right: select.getBoundingClientRect().right,
+          };
+        });
+        expect(room, at).toBeGreaterThanOrEqual(longest);
+        expect(height, at).toBeGreaterThanOrEqual(40);
+        expect(right, at).toBeLessThanOrEqual(width);
+        for (const name of ["All", "Arduino", "ESP32-S3"]) {
+          const button = page.getByRole("group", { name: "Board" }).getByRole("button", { name, exact: true });
+          const box = await button.boundingBox();
+          expect(box !== null && box.x >= 0 && box.x + box.width <= width && box.width >= 40 && box.height >= 32, `${name} at ${at}: ${JSON.stringify(box)}`).toBe(true);
+          expect(await button.evaluate((node) => node.scrollWidth <= node.clientWidth), `${name} at ${at}`).toBe(true);
+        }
       }
     }
+    await textSize(16);
+    await browser.detach();
     await page.setViewportSize(before);
   });
 
-  test("a small typo shows the nearest Blocks and says so", async () => {
-    await search("oledd");
-    expect((await found())[0]).toBe("nano-oled");
-    await expect(page.getByTestId("count")).toHaveText(/^\d+ for “oled”, the nearest to “oledd”$/);
+  test("a small typo offers the word it may have meant, and shows its Blocks only when asked", async () => {
+    await search("buzer");
+    const answer = page.getByTestId("no-block");
+    await expect(answer).toContainText("No Block for “buzer” yet");
+    await expect(answer.getByRole("link", { name: "Start a project" })).toBeVisible();
+    expect(await found()).toEqual([]);
+    await answer.getByRole("button", { name: "Did you mean “buzzer”?" }).click();
+    expect((await found())[0]).toBe("nano-buzzer");
+    await expect(page.getByTestId("count")).toHaveText(/^\d+ for “buzzer”$/);
+    expect(new URL(page.url()).search).toBe("?q=buzzer");
+    for (const words of ["wired", "solar"]) {
+      await search(words);
+      await expect(answer).toContainText(`No Block for “${words}” yet`);
+      await expect(answer.getByRole("button", { name: "Did you mean" })).toHaveCount(0);
+    }
+    await search("wired");
+    await expect(answer.getByRole("link", { name: "DS18B20" })).toHaveAttribute("href", "/orbe/parts/ds18b20/");
   });
 
   test("Wi-Fi on an Arduino says those boards have none, and shows the ones that do", async () => {

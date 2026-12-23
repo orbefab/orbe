@@ -29,11 +29,11 @@ const boardOf = (kind: BoardKind | null) => BOARD_KINDS.find(({ id }) => id === 
 
 function BoardSwitch({ board, pick }: { board: BoardKind | null; pick: (board: BoardKind | null) => void }) {
   return (
-    <div aria-label="Board" className={cn(SWITCH, "text-[15px] lg:p-[5px] lg:text-base")} role="group">
+    <div aria-label="Board" className={cn(SWITCH, "text-[15px] max-lg:grow lg:p-[5px] lg:text-base")} role="group">
       {[{ id: null, name: "All" }, ...BOARD_KINDS].map(({ id, name }) => (
         <button
           aria-pressed={board === id}
-          className={cn(SWITCH_CHOICE, "px-3 pt-1.5 pb-[7px] max-[399px]:flex-1 lg:px-[18px] lg:pt-2 lg:pb-[9px]")}
+          className={cn(SWITCH_CHOICE, "px-3 pt-1.5 pb-[7px] max-lg:flex-1 lg:px-[18px] lg:pt-2 lg:pb-[9px]")}
           key={name}
           onClick={() => pick(id)}
           type="button"
@@ -47,7 +47,7 @@ function BoardSwitch({ board, pick }: { board: BoardKind | null; pick: (board: B
 
 function KindSelect({ kind, pick }: { kind: BlockGroupId | null; pick: (kind: BlockGroupId | null) => void }) {
   return (
-    <label className="relative min-w-0">
+    <label className="relative max-lg:grow-[999] lg:min-w-0">
       <span className="sr-only">Kind of Block</span>
       <select
         className={cn(
@@ -99,7 +99,7 @@ function PartsForIt({ parts }: { parts: readonly NamedPart[] }) {
 
 /** What the page says when no Block fits: the Blocks past the filters, or else the parts of that name,
  * or else how to start without one. */
-function NoBlock({ asked, blocks, parts, ask }: { asked: Asked; blocks: readonly BlockCard[]; parts: readonly NamedPart[]; ask: (asked: Asked) => void }) {
+function NoBlock({ asked, near, blocks, parts, ask }: { asked: Asked; near: string | undefined; blocks: readonly BlockCard[]; parts: readonly NamedPart[]; ask: (asked: Asked) => void }) {
   const { q, board, kind } = asked;
   const other = board === null ? [] : findBlocks(blocks, q, null, kind);
   const elsewhere = other.length > 0 ? other.length : findBlocks(blocks, q).length;
@@ -119,9 +119,16 @@ function NoBlock({ asked, blocks, parts, ask }: { asked: Asked; blocks: readonly
     <div className="mt-6 lg:mt-[46px]" data-testid="no-block">
       <Answer
         action={
-          <button className={PILL_LINE} onClick={() => ask(elsewhere > 0 ? { q, board: null, kind: other.length > 0 ? kind : null } : ALL)} type="button">
-            {elsewhere === 0 ? "See all Blocks" : one ? "Show it" : "Show them"}
-          </button>
+          <>
+            {near === undefined ? null : (
+              <button className={PILL_LINE} onClick={() => ask({ ...asked, q: near })} type="button">
+                Did you mean “{near}”?
+              </button>
+            )}
+            <button className={PILL_LINE} onClick={() => ask(elsewhere > 0 ? { q, board: null, kind: other.length > 0 ? kind : null } : ALL)} type="button">
+              {elsewhere === 0 ? "See all Blocks" : one ? "Show it" : "Show them"}
+            </button>
+          </>
         }
         text={text}
         title={nothingFor(asked)}
@@ -153,22 +160,19 @@ export function BlockSearch({ blocks, parts }: { blocks: readonly BlockCard[]; p
   const { q, board, kind } = asked;
   const searching = q.trim() !== "";
   const filtered = searching || board !== null || kind !== null;
-  const typed = `“${q.trim()}”`;
-  const near = nearest(blocks, parts, q);
-  const meant = near === undefined ? asked : { ...asked, q: near };
-  const found = findBlocks(blocks, meant.q, board, kind);
+  const found = findBlocks(blocks, q, board, kind);
   const every = findBlocks(blocks);
   const chosen = CHOSEN_BLOCKS.flatMap((name) => every.filter((block) => block.name === name));
   const shown = searching && found.length > 0;
   return (
     <div>
       <div
-        className="mt-5 grid grid-cols-[auto_minmax(0,1fr)] gap-2.5 max-[399px]:grid-cols-1 lg:mt-7 lg:grid-cols-[minmax(0,1fr)_auto_236px] lg:gap-3"
+        className="mt-5 flex flex-wrap gap-2.5 lg:mt-7 lg:grid lg:grid-cols-[minmax(0,1fr)_auto_236px] lg:gap-3"
         data-js
         data-testid="find"
       >
         <SearchField
-          className="max-lg:col-span-full"
+          className="max-lg:basis-full"
           label="Search the Blocks"
           onChange={(text) => ask({ ...asked, q: text })}
           placeholder="oled, servo, temperature"
@@ -178,10 +182,10 @@ export function BlockSearch({ blocks, parts }: { blocks: readonly BlockCard[]; p
         <KindSelect kind={kind} pick={(to) => ask({ ...asked, kind: to })} />
       </div>
       <p className={shown ? "wrap-anywhere mt-[18px] pl-5 text-[15px] text-muted-foreground" : "sr-only"} data-testid="count" role="status">
-        {!filtered ? "" : found.length === 0 ? nothingFor(meant) : searching ? `${found.length} for ${near === undefined ? typed : `“${near}”, the nearest to ${typed}`}` : `${found.length} ${found.length === 1 ? "Block" : "Blocks"}`}
+        {!filtered ? "" : found.length === 0 ? nothingFor(asked) : searching ? `${found.length} for “${q.trim()}”` : `${found.length} ${found.length === 1 ? "Block" : "Blocks"}`}
       </p>
       {found.length === 0 ? (
-        <NoBlock ask={ask} asked={meant} blocks={blocks} parts={parts} />
+        <NoBlock ask={ask} asked={asked} blocks={blocks} near={nearest(blocks, parts, q)} parts={parts} />
       ) : searching ? (
         <div className="mt-3 sm:mt-3.5">
           <BlockList blocks={found} />

@@ -152,15 +152,36 @@ describe("the search over every Block", () => {
         }
   });
 
-  it("shows the nearest Blocks for a small typo, and never for a word orbe knows", () => {
-    expect(["oledd", "sevro", "buzer", "themometer", "joystik", "temprature sensor"].map((words) => nearest(cards, parts, words))).toEqual([
-      "oled",
-      "servo",
-      "buzzer",
-      "thermometer",
-      "joystick",
-      "temperature sensor",
-    ]);
+  it.each([
+    // A letter too many, one missing, two swapped.
+    ["olled", "oled"],
+    ["servoo", "servo"],
+    ["buzer", "buzzer"],
+    ["themometer", "thermometer"],
+    ["joystik", "joystick"],
+    ["temprature sensor", "temperature sensor"],
+    ["sevro", "servo"],
+  ])("offers for %s: %s", (words, meant) => {
+    expect(find(words)).toEqual([]);
+    expect(nearest(cards, parts, words)).toBe(meant);
+  });
+
+  it.each(["solar", "torch", "sleep", "shaft", "seeed", "lever", "width", "though", "fan", "pump", "gps", "relay", "heart"])("offers nothing for %s", (words) => {
+    expect(nearest(cards, parts, words)).toBeUndefined();
+  });
+
+  it("shows the part a word finds before it takes the word for a typo", () => {
+    for (const [words, part] of [
+      ["wired", "ds18b20"],
+      ["oledd", "oled-ssd1306-128x64"],
+    ] as const) {
+      expect(find(words), words).toEqual([]);
+      expect(answer(parts, words).map(({ name }) => name), words).toContain(part);
+      expect(nearest(cards, parts, words), words).toBeUndefined();
+    }
+  });
+
+  it("offers nothing for a word orbe knows, or one far from them all", () => {
     for (const words of ["dht22", "stepper", "submarine", "gps", "camera", "weight", "aosong", ""]) expect(nearest(cards, parts, words), words).toBeUndefined();
     for (const { name, title, maker, number } of parts) for (const words of [name, title, maker, number]) expect(nearest(cards, parts, words ?? "")).toBeUndefined();
   });
@@ -182,10 +203,14 @@ describe("the search over every Block", () => {
 
 it("says what else a Block takes, for Blocks it has and in a sentence", () => {
   const said = repoItems("blocks").existing.flatMap((id) => alsoNeeds(id) ?? []);
-  expect(said).toHaveLength(5);
+  expect(said).toHaveLength(14);
   for (const line of said) expect(line).toMatch(/^You also need (a|four) [^.]*\.$/);
   expect(alsoNeeds("nano-aa-pack")).toBe("You also need four AA cells for the holder.");
   expect(alsoNeeds("nano-button-led")).toBeNull();
+  // Modules whose shop sells them without pins, or with the pins loose, so they need soldering first.
+  const bare = ["neopixel-stick-8", "neopixel-ring-16", "lcd-st7789-240x240", "lcd1602", "keypad-4x4", "gy-521", "gy-bme280", "gy-bmp280"];
+  for (const id of repoItems("blocks").listed)
+    if (repoSceneParts(id).some((part) => bare.includes(part))) expect(alsoNeeds(id), id).toMatch(/a soldering iron.* pins? /);
 });
 
 describe("the Blocks' groups and projects", () => {

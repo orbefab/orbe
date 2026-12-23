@@ -1,7 +1,7 @@
 // What the Blocks page and a Block's page say beyond a Block's own record: its group, and a project
 // that starts from it. Keeping them here avoids adding keys to blocks/*/block.jsonc, which would bump
 // the Block format. A new Block takes one line.
-import { forms, rank, type Searchable, wordsOf } from "./search.ts";
+import { answer, forms, rank, type Searchable, wordsOf } from "./search.ts";
 
 /** `short` is its name in the list of kinds. A search for a word in `words` finds the whole group. A word
  * for one thing in it, such as "knobs", is not there, so it finds the Blocks with that thing. */
@@ -131,7 +131,16 @@ const ALSO_TAKES: Readonly<Record<string, string>> = {
   "nano-9v-regulator": "a snap connector with wires for the battery, and a USB cable with a mini-B plug to load the sketch",
   "nano-aa-pack": "four AA cells for the holder",
   "nano-dc-motor-mosfet": "four AA cells for the holder, and a soldering iron to put the two wires on the motor",
+  "nano-neopixel-stick": "a soldering iron and a 3 pin header, to put a pin on the stick’s GND, 5V and DIN pads",
   "nano-neopixel-ring": "a soldering iron and a 3 pin header, to put a pin on the ring’s GND, 5V and DIN pads",
+  "nano-lcd-st7789": "a soldering iron and an 8 pin header, to put pins on the display",
+  "devkitc-lcd-st7789": "a soldering iron and an 8 pin header, to put pins on the display",
+  "nano-lcd1602": "a soldering iron, to put on the pins that come with the display",
+  "nano-keypad": "a soldering iron, to put on the pins that come with the keypad",
+  "nano-mpu6050": "a soldering iron, to put on the pins that come with the sensor",
+  "devkitc-bme280": "a soldering iron, to put on the pins that come with the sensor",
+  "devkitc-gy-bmp280": "a soldering iron, to put on the pins that come with the sensor",
+  "devkitc-wifi-bmp280-poster": "a soldering iron, to put on the pins that come with the sensor",
   "knob-dial": "a USB-C cable to load the sketch",
 };
 
@@ -244,19 +253,23 @@ export function findBlocks(cards: readonly BlockCard[], query = "", board: Board
     .map(({ shown }) => shown);
 }
 
-/** One letter more, less or other, or two swapped, after the first. */
+/** One letter too many, one missing or two swapped, after the first. A letter in place of another makes
+ * a word of its own too often, as "solar" is not "sonar". */
 function oneOff(a: string, b: string): boolean {
   let at = 0;
   while (at < a.length && a[at] === b[at]) at += 1;
   if (at === 0) return false;
   const [x, y] = [a.slice(at), b.slice(at)];
-  return x.slice(1) === y || x === y.slice(1) || x.slice(1) === y.slice(1) || (x[0] === y[1] && x[1] === y[0] && x.slice(2) === y.slice(2));
+  return x.slice(1) === y || x === y.slice(1) || (x[0] === y[1] && x[1] === y[0] && x.slice(2) === y.slice(2));
 }
 
-/** The search a typo meant, such as "oled" for "oledd", when no Block fits it as typed. A word that a
- * Block or a part has is no typo. */
-export function nearest(cards: readonly BlockCard[], parts: readonly Searchable[], query: string): string | undefined {
-  if (findBlocks(cards, query).length > 0) return undefined;
+/** Little words of a title. Nobody looks for one, so none is what a typo meant. */
+const LITTLE: readonly string[] = ["over", "through", "with"];
+
+/** The search a typo may have meant, such as "oled" for "oledd", when neither a Block nor a part fits it
+ * as typed. The page offers it and does not run it by itself. */
+export function nearest(cards: readonly BlockCard[], parts: readonly (Searchable & { readonly section: string })[], query: string): string | undefined {
+  if (findBlocks(cards, query).length > 0 || answer(parts, query).length > 0) return undefined;
   const wordsIn = (items: readonly Searchable[]) =>
     items.flatMap(({ name, title, maker, number, description, categories }) => [title, ...(categories ?? []), name, maker ?? "", number ?? "", description ?? ""].flatMap(wordsOf));
   const ours = new Set(wordsIn(cards.flatMap((card) => card.on)));
@@ -264,7 +277,7 @@ export function nearest(cards: readonly BlockCard[], parts: readonly Searchable[
   const [words = ""] = forms(query);
   const meant = words
     .split(" ")
-    .map((word) => (/^[a-z]{5,}$/.test(word) && !known.has(word) ? [...ours].find((each) => each.length > 3 && oneOff(word, each)) : undefined) ?? word)
+    .map((word) => (/^[a-z]{5,}$/.test(word) && !known.has(word) ? [...ours].find((each) => each.length > 3 && !LITTLE.includes(each) && oneOff(word, each)) : undefined) ?? word)
     .join(" ");
   return meant !== words && findBlocks(cards, meant).length > 0 ? meant : undefined;
 }
