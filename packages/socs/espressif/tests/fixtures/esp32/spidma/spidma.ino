@@ -62,6 +62,25 @@ void read(const char *what, spi_device_handle_t device, int dummy) {
   Serial.printf("%s: %d %02x %02x %02x %02x\n", what, error, data[0], data[1], data[2], data[3]);
 }
 
+// Two transfers with CS low from the first to the end of the second, as a display's command and what
+// it answers are.
+void chain(spi_device_handle_t device) {
+  spi_device_acquire_bus(device, portMAX_DELAY);
+  spi_transaction_t first = {}, last = {};
+  first.flags = SPI_TRANS_CS_KEEP_ACTIVE | SPI_TRANS_USE_TXDATA | SPI_TRANS_USE_RXDATA;
+  last.flags = SPI_TRANS_USE_TXDATA | SPI_TRANS_USE_RXDATA;
+  first.length = last.length = 32;
+  for (int i = 0; i < 4; i++) {
+    first.tx_data[i] = 0x11 * (i + 1);
+    last.tx_data[i] = 0x11 * (i + 5);
+  }
+  spi_device_transmit(device, &first);
+  spi_device_transmit(device, &last);
+  spi_device_release_bus(device);
+  uint8_t *a = first.rx_data, *b = last.rx_data;
+  Serial.printf("chain: %02x %02x %02x %02x, %02x %02x %02x %02x\n", a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3]);
+}
+
 void setup() {
   Serial.begin(115200);
   out = (uint8_t *)heap_caps_malloc(SIZE, MALLOC_CAP_DMA);
@@ -76,6 +95,7 @@ void setup() {
   // own before a read on these pins.
   read("read", open(SPI3_HOST, 25, 26, 27, 33, 10000000, SPI_DEVICE_HALFDUPLEX), 8);
   read("at 40 MHz", open(SPI3_HOST, 25, 26, 27, 32, 40000000, SPI_DEVICE_HALFDUPLEX), 0);
+  chain(direct);
   Serial.println("done");
 }
 

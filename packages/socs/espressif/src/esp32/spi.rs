@@ -28,6 +28,10 @@
 //!
 //! - CS falls one APB clock after the store that starts a transfer. It falls at least one APB
 //!   clock before the first clock, and rises one after the last or after its hold time.
+//! - `SPI_CS_KEEP_ACTIVE` counts as a transfer ends. IDF clears it before it starts the last
+//!   transfer of a chain, and a display that answers a command in the next transfer has CS low all
+//!   along (`examples/peripherals/spi_master/lcd`). So clearing it does not raise CS, and with no
+//!   transfer after it CS stays low.
 //! - MOSI keeps its last level through a dummy or read phase and after the transfer.
 //! - The two counts mark SCK's edges, and the time between them is high in every mode.
 //! - The DMA reads each 64 bytes as their first bit goes out, and stores what a transfer read at
@@ -441,7 +445,7 @@ pub(crate) struct Spi {
     links: [Option<u32>; 2],
     /// The levels it puts on [`OUTPUTS`].
     out: [bool; 5],
-    /// CS stays active after a transfer.
+    /// CS stays active after the last transfer.
     kept: bool,
     miso: bool,
     /// Whether anything sees each edge of the outputs.
@@ -935,7 +939,6 @@ impl Spi {
             _ if kept(offset) => {
                 self.regs[word] = value;
                 if offset == PIN {
-                    self.kept &= value & CS_KEEP_ACTIVE != 0;
                     self.put();
                 }
             }

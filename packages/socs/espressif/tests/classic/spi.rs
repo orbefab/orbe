@@ -276,7 +276,7 @@ fn long_blocks(chip: &mut Esp32, step: impl FnMut() -> u64) -> (Wired, [Vec<Vec<
     devices[1].bytes.answers = vec![0, 0, 0, 0, 0, 0xef, 0x40, 0x18, 0x77];
     devices[2].bytes.answers = vec![0, 0, 0, 0, 0xef, 0x40, 0x18, 0x77];
     let mut all = devices.each_mut().map(|device| device as &mut dyn Device);
-    let run = wire_split(chip, &DMA_NETS, &mut all, Tick(120 * MS), step);
+    let run = wire_split(chip, &DMA_NETS, &mut all, Tick(125 * MS), step);
     (run, devices.map(|device| device.bytes.got))
 }
 
@@ -293,12 +293,15 @@ fn spi_sends_long_blocks_with_its_dma() {
             "read: 0 ef 40 18 77",
             "open: 0",
             "at 40 MHz: 0 ef 40 18 77",
+            "chain: 5a 11 22 33, 44 55 66 77",
             "done",
         ];
         assert_eq!(run.seen.app(), lines, "{}", rom.name);
         let sent: Vec<u8> = (0..6000).map(|n: u32| (n * 7 + (n >> 8)) as u8).collect();
+        // CS stays low between the two transfers of the chain.
+        let chain = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88];
         assert!(
-            got[0] == [&sent[..5000], &sent[..]],
+            got[0] == [&sent[..5000], &sent[..], &chain],
             "what the first device got"
         );
         for got in &got[1..] {
