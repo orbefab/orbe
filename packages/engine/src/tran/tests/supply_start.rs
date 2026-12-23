@@ -20,6 +20,8 @@ use crate::netlist::parse_with;
 use crate::newton::{Circuit, Conditions, Iterate};
 use crate::op;
 use crate::ratings::{SUPPLY_UNPOWERED_V, least_quiet_supply};
+use crate::session::{BUDGET, Budget};
+use crate::tran::Rows;
 
 /// How a chip shows that its supply started it.
 #[derive(Clone, Copy)]
@@ -449,6 +451,57 @@ fn a_supply_ramped_through_a_series_resistance_switches_a_chip_once() {
             assert!(steps < 40 * up as usize, "{part}, {ohm} ohm: {steps} steps");
         }
     }
+}
+
+/// An SG90 holds at 5 mA, enough to pull a weak supply back under the 3.0 V it follows from. Were
+/// that draw to stop there, a capacitor on the supply would switch it at every picosecond and the
+/// run would not end. The supply starts charged, or ramps up to 3.8 V and down over 21 ms.
+#[test]
+fn a_servo_on_a_weak_supply_with_a_capacitor_does_not_chatter() {
+    const MS: u64 = 1_000_000_000;
+    let mut blobs = Blobs::new();
+    let catalog = catalog(&mut blobs);
+    let (_, chip, _) = (catalog.iter().find(|(name, ..)| name == "servo-sg90")).unwrap();
+    let supplies = supply_mins(chip, &blobs);
+    let ramp: Vec<Value> = (1..=210u64)
+        .map(|k| {
+            let volts = 3.8 * k.min(210 - k) as f64 / 105.0;
+            json!({ "t_ps": k * MS / 10, "level": { "value": volts, "unit": "V" } })
+        })
+        .collect();
+    let ramp = json!({
+        "kind": "steps", "initial": { "value": 0.0, "unit": "V" }, "events": ramp,
+    });
+    let steady = |volts: f64| json!({ "value": volts, "unit": "V" });
+    let mut stuck = Vec::new();
+    for (volts, ohm, farad, stop) in [
+        (steady(3.3), 100.0, 1e-6, 10 * MS),
+        (steady(5.0), 1e3, 1e-7, 10 * MS),
+        (steady(5.0), 1e3, 1e-6, 10 * MS),
+        (ramp.clone(), 100.0, 1e-6, 22 * MS),
+        (ramp, 1e3, 1e-6, 22 * MS),
+    ] {
+        let mut netlist = weak(chip, &supplies, ("VCC", 0.0), ohm, farad);
+        netlist["analysis"]["transient"] =
+            json!({ "stop_ps": stop, "max_step_ps": MS, "grid_ps": MS });
+        let mut parts = netlist["parts"].as_array_mut().unwrap().iter_mut();
+        parts.find(|part| part["name"] == "v_vcc").unwrap()["voltage"] = volts.clone();
+        let netlist = parse_with(netlist.to_string().as_bytes(), &blobs)
+            .unwrap_or_else(|found| panic!("{found:?}\n{netlist}"));
+        let budget = Budget {
+            steps: 20_000,
+            ..BUDGET
+        };
+        let (found, _) = crate::simulate_budget(&netlist, Rows::Grid, budget);
+        let codes: Vec<&str> = found.diagnostics().iter().map(Diagnostic::code).collect();
+        let kind = volts["kind"].as_str().unwrap_or("steady");
+        // At 100 ohm the ramp carries the 5 mA past 3.0 V and back, a normal power cycle.
+        if codes.contains(&"solver.step_limit") || !codes.iter().any(|c| c.ends_with("supply_low"))
+        {
+            stuck.push(format!("{kind}, {ohm} ohm, {farad} F: {codes:?}"));
+        }
+    }
+    assert!(stuck.is_empty(), "{}", stuck.join("\n"));
 }
 
 /// The start level is where the rating rounds a supply to the minimum. Under a minimum that rounds
