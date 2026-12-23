@@ -4,12 +4,12 @@ use super::glass::{backlight_on, glass};
 use super::glass::{text_visible, visible_lines};
 use super::model::controller::BLINK_PS;
 use super::model::{
-    Hd44780, WATCH_BACKLIGHT, WATCH_CONTRAST, WATCH_DB0, WATCH_E, WATCH_OPERATING, WATCH_RS,
-    WATCH_RW, WATCH_VDD, WATCH_VDD_4V5,
+    Hd44780, WATCH_BACKLIGHT, WATCH_CONTRAST, WATCH_DB0, WATCH_E, WATCH_E_DRIVEN, WATCH_KNOB,
+    WATCH_OPERATING, WATCH_RS, WATCH_RW, WATCH_VDD, WATCH_VDD_4V5,
 };
 use crate::display;
 
-const WATCHES: usize = 16;
+const WATCHES: usize = 18;
 const NS: u64 = 1_000;
 const US: u64 = 1_000_000;
 
@@ -26,13 +26,20 @@ struct Bench {
 
 impl Bench {
     fn new() -> Bench {
+        Bench::with_knob(false)
+    }
+
+    /// A module whose `V0` a contrast knob sets when `knob`.
+    fn with_knob(knob: bool) -> Bench {
         let fields = [
+            ("contrast_knob", FieldValue::Int(i64::from(knob))),
             ("logic_na", FieldValue::Int(350_000)),
             ("holds_above_mv", FieldValue::Int(2_700)),
         ];
         let mut levels = [false; WATCHES];
         levels[WATCH_CONTRAST] = true;
         levels[WATCH_BACKLIGHT] = true;
+        levels[WATCH_E_DRIVEN] = true;
         Bench {
             dev: Hd44780::new(&Fields::new(&fields)).unwrap(),
             t_ps: 0,
@@ -146,6 +153,24 @@ impl Bench {
         self.command(0x06);
     }
 
+    /// Runs `ms` on a supply of `volts(ps)`, answering each sample the device stops for.
+    fn supply(&mut self, ms: u64, volts: impl Fn(u64) -> f64) {
+        let start = self.t_ps;
+        let limit = start + ms * 1_000 * US;
+        loop {
+            let mut cx = Cx::default();
+            let Some(stop) = self.dev.run_until(&mut cx, Time::from_ps(limit)) else {
+                break;
+            };
+            if stop.sample {
+                let volts = volts(stop.at.as_ps().saturating_sub(start));
+                self.dev.sample(&mut cx, stop.at, &[volts]);
+                self.broke.extend(cx.broken().map(|(rule, _)| rule));
+            }
+        }
+        self.t_ps = limit;
+    }
+
     fn panel(&self) -> display::Panel {
         display::panel(Hd44780::SHOWS, self.dev.view())
     }
@@ -218,6 +243,53 @@ fn v0_near_vdd_blanks_the_glass_and_warns_contrast() {
     assert_eq!(bench.lines()[0], line0("hello, world!"));
 }
 
+/// A bench with a knob at its blank end, on a supply no turn of it works at.
+fn dim_knob() -> Bench {
+    let mut bench = Bench::with_knob(true);
+    bench.levels[WATCH_CONTRAST] = false;
+    bench.begin(false);
+    bench
+}
+
+#[test]
+fn a_knob_at_its_blank_end_is_a_problem_only_on_a_supply_that_stays_too_low() {
+    let volts_per_ps = |volts: f64, ms: u64| volts / (ms * 1_000 * US) as f64;
+
+    // High enough for the knob.
+    let mut bench = Bench::with_knob(true);
+    bench.levels[WATCH_CONTRAST] = false;
+    bench.levels[WATCH_KNOB] = true;
+    bench.begin(false);
+    bench.supply(100, |_| 5.0);
+    assert_eq!(bench.broke, ["contrast_knob"]);
+    // Then it sags for good.
+    bench.set(WATCH_KNOB, false);
+    bench.supply(100, |_| 2.9);
+    assert_eq!(bench.broke, ["contrast_knob", "contrast"]);
+
+    // Too low, and steady.
+    let mut bench = dim_knob();
+    bench.supply(5, |_| 2.8);
+    assert_eq!(bench.broke, Vec::<&str>::new());
+    bench.supply(95, |_| 2.8);
+    assert_eq!(bench.broke, ["contrast"]);
+
+    // Climbing 0.3 V in 100 ms, to where the knob works.
+    let mut bench = dim_knob();
+    bench.supply(100, |ps| 2.75 + volts_per_ps(0.3, 100) * ps as f64);
+    assert_eq!(bench.broke, Vec::<&str>::new());
+    bench.set(WATCH_KNOB, true);
+    bench.supply(100, |_| 5.0);
+    assert_eq!(bench.broke, ["contrast_knob"]);
+
+    // Falling to off, as when the supply is unplugged.
+    let mut bench = dim_knob();
+    bench.supply(100, |ps| 3.0 - volts_per_ps(0.6, 100) * ps as f64);
+    bench.power(false);
+    bench.supply(100, |_| 0.0);
+    assert_eq!(bench.broke, Vec::<&str>::new());
+}
+
 #[test]
 fn unlit_backlight_leaves_the_blue_glass_unreadable() {
     let mut bench = Bench::new();
@@ -277,6 +349,57 @@ fn bus_timing_breaks_setup_hold_and_cycle() {
     bench.wait(50 * NS);
     bench.set(WATCH_E, true);
     assert_eq!(bench.broke, ["enable_cycle"]);
+}
+
+/// The sketch's pins let go together, as when the reset button goes down: `RS` and the data
+/// lines rise on their pull-ups in the same instant, and `E`, which has none, reads high from the
+/// leakage of the simulated pins.
+fn let_go(bench: &mut Bench) {
+    bench.levels[WATCH_E_DRIVEN] = false;
+    bench.levels[WATCH_E] = true;
+    bench.bus(true, 0xff);
+}
+
+#[test]
+fn a_reset_that_lets_e_go_is_no_bus_cycle() {
+    let mut bench = Bench::new();
+    bench.begin(false);
+    bench.print("hi");
+    bench.bus(false, 0x00);
+    bench.wait(20 * NS);
+    let_go(&mut bench);
+    bench.wait(50_000 * US);
+    // The sketch starts again and drives RS low, then E.
+    bench.set(WATCH_RS, false);
+    bench.wait(US);
+    bench.levels[WATCH_E_DRIVEN] = true;
+    bench.set(WATCH_E, false);
+    bench.set(WATCH_RS, true);
+    assert_eq!(bench.lines()[0], line0("hi"));
+    assert_eq!(bench.broke, Vec::<&str>::new());
+
+    // A real break after the reset still warns.
+    bench.bus(true, 0x40);
+    bench.wait(20 * NS);
+    bench.set(WATCH_E, true);
+    assert_eq!(bench.broke, ["setup"]);
+}
+
+#[test]
+fn a_reset_in_the_middle_of_an_e_pulse_breaks_no_timing() {
+    let mut bench = Bench::new();
+    bench.begin(false);
+    bench.bus(false, 0x80);
+    bench.wait(US);
+    bench.set(WATCH_E, true);
+    bench.wait(100 * NS);
+    let_go(&mut bench);
+    bench.wait(50_000 * US);
+    bench.set(WATCH_RS, false);
+    bench.wait(US);
+    bench.levels[WATCH_E_DRIVEN] = true;
+    bench.set(WATCH_E, false);
+    assert_eq!(bench.broke, Vec::<&str>::new());
 }
 
 #[test]

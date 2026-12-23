@@ -2,7 +2,8 @@
 // TI SLOS068AB p10 section 5.7, the LM358 column, at VS 5 V and 25 °C unless a row says otherwise.
 // The high swing and the output resistance are the line through figure 5-46 at 0.1 mA and 10 mA.
 // input_headroom is the VCM maximum, (V+) - 1.5 V at 25 °C. The bias current still turns off
-// at a fixed 0.8 V below vcc. The stage keeps comparing above the headroom, and the run warns.
+// at a fixed 0.8 V below vcc. Section 7.3.3 keeps the output correct while one input is inside
+// that range, so inputs_in_range is "one" and the run warns when both leave it.
 {
   "format": 7, "part": "lm358-dip8", "version": "0.2.6", "title": "LM358 dual op-amp, DIP-8", "license": "MIT OR Apache-2.0",
   "summary": "TI LM358P dual op-amp in PDIP-8, with two amplifiers sharing one supply. The notch marks lead 1.",
@@ -25,11 +26,13 @@
       "output_resistance": { "value": 30.0, "unit": "ohm", "source": { "closed_form": { "note": "the slope of the swing_high line, 338 mV over 9.9 mA, 34.1 ohm, rounded to 30. One resistance covers sourcing and sinking. Sinking into a load returned above V- is optimistic against p23 figure 5-47. Section 5.7's sink row at VO 200 mV is 30 uA typical and 12 uA minimum, so above about 30 uA the output leaves the bottom rail. Figure 5-47's 5 V curve goes vertical between 11 mA and 12 mA, while short_circuit_current lets the model sink 40 mA at 5 V. The model reads 12.5 mV into 10 kohm and 41.9 mV into 2 kohm, both returned to 2.5 V" } } },
       "short_circuit_current": { "value": 0.04, "unit": "A", "source": { "datasheet": { "doc": "TI SLOS068AB", "at": "p10 section 5.7, ISC +/-40 mA typical at VS 10 V, VO = VS / 2", "basis": "typical" } } },
       "supply_current": { "value": 0.00035, "unit": "A", "source": { "closed_form": { "note": "p10 section 5.7 IQ 350 uA typical per amplifier at VO 2.5 V and IO 0 A. The row is already one amplifier" } } },
+      "inputs_in_range": "one",
       "input_headroom": { "value": 1.5, "unit": "V", "source": { "datasheet": { "doc": "TI SLOS068AB", "at": "p10 section 5.7, VCM MAX (V+) - 1.5 V for the LM358 at 25 C, VS 5 V to 30 V. Over 0 C to 70 C the same row is (V+) - 2 V", "basis": "max" } } },
       "ratings": {
         "supply_voltage": { "value": 32, "unit": "V", "source": { "datasheet": { "doc": "TI SLOS068AB", "at": "p4 section 5.1 Absolute Maximum Ratings, supply voltage VS, 32 V for the LM358. Only this amplifier carries it, since both share the supply pins.", "basis": "absolute_max" } } },
         "supply_min": { "value": 3.0, "unit": "V", "source": { "datasheet": { "doc": "TI SLOS068AB", "at": "p4 section 5.3 Recommended Operating Conditions, single-supply VS 3 V to 30 V for the LM358. Only this amplifier carries it, since both share the supply pins.", "basis": "min" } }, "typical": { "value": 3.0, "unit": "V", "source": { "estimate": { "note": "The sheet gives no typical lowest supply, so orbe takes its guaranteed minimum." } } } },
         "input_below_gnd": { "value": 0.3, "unit": "V", "source": { "datasheet": { "doc": "TI SLOS068AB", "at": "p4 section 5.1 Absolute Maximum Ratings, input voltage VI on either input, -0.3 V", "basis": "absolute_max" } } },
+        "input_voltage": { "value": 32, "unit": "V", "source": { "datasheet": { "doc": "TI SLOS068AB", "at": "p4 section 5.1 Absolute Maximum Ratings, input voltage VI on either input, 32 V for the LM358", "basis": "absolute_max" } } },
       },
       "pins": { "in_p": "IN1_P", "in_n": "IN1_N", "out": "OUT1", "vcc": "VCC", "gnd": "GND" },
     },
@@ -44,9 +47,11 @@
       "output_resistance": { "value": 30.0, "unit": "ohm", "source": { "closed_form": { "note": "the slope of the swing_high line, 338 mV over 9.9 mA, 34.1 ohm, rounded to 30. One resistance covers sourcing and sinking. Sinking into a load returned above V- is optimistic against p23 figure 5-47. Section 5.7's sink row at VO 200 mV is 30 uA typical and 12 uA minimum, so above about 30 uA the output leaves the bottom rail. Figure 5-47's 5 V curve goes vertical between 11 mA and 12 mA, while short_circuit_current lets the model sink 40 mA at 5 V. The model reads 12.5 mV into 10 kohm and 41.9 mV into 2 kohm, both returned to 2.5 V" } } },
       "short_circuit_current": { "value": 0.04, "unit": "A", "source": { "datasheet": { "doc": "TI SLOS068AB", "at": "p10 section 5.7, ISC +/-40 mA typical at VS 10 V, VO = VS / 2", "basis": "typical" } } },
       "supply_current": { "value": 0.00035, "unit": "A", "source": { "closed_form": { "note": "p10 section 5.7 IQ 350 uA typical per amplifier at VO 2.5 V and IO 0 A. The row is already one amplifier" } } },
+      "inputs_in_range": "one",
       "input_headroom": { "value": 1.5, "unit": "V", "source": { "datasheet": { "doc": "TI SLOS068AB", "at": "p10 section 5.7, VCM MAX (V+) - 1.5 V for the LM358 at 25 C, VS 5 V to 30 V. Over 0 C to 70 C the same row is (V+) - 2 V", "basis": "max" } } },
       "ratings": {
         "input_below_gnd": { "value": 0.3, "unit": "V", "source": { "datasheet": { "doc": "TI SLOS068AB", "at": "p4 section 5.1 Absolute Maximum Ratings, input voltage VI on either input, -0.3 V", "basis": "absolute_max" } } },
+        "input_voltage": { "value": 32, "unit": "V", "source": { "datasheet": { "doc": "TI SLOS068AB", "at": "p4 section 5.1 Absolute Maximum Ratings, input voltage VI on either input, 32 V for the LM358", "basis": "absolute_max" } } },
       },
       "pins": { "in_p": "IN2_P", "in_n": "IN2_N", "out": "OUT2", "vcc": "VCC", "gnd": "GND" },
     },

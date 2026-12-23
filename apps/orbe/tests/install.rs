@@ -23,7 +23,8 @@ fn downloads_time_out_and_retry() {
     assert_eq!(last, "main \"$@\"");
 }
 
-/// Off PATH, the next command is the installed binary. On PATH, it is `orbe --version`.
+/// The last line is the next command, which prints the core skill. Off PATH it runs the
+/// installed binary, and on PATH it runs `orbe`.
 #[cfg(unix)]
 #[test]
 fn the_next_command_names_the_binary_when_its_folder_is_not_on_path() {
@@ -79,20 +80,16 @@ fn the_next_command_names_the_binary_when_its_folder_is_not_on_path() {
     let (ok, stdout, stderr) = install("/usr/bin:/bin");
     assert!(ok, "{stdout}{stderr}");
     let abs = dest.canonicalize().unwrap();
-    let quoted = format!("\"{}/orbe\" --version", abs.display());
-    assert!(stdout.lines().any(|line| line == quoted), "{stdout}");
-    assert!(
-        !stdout.lines().any(|line| line == "orbe --version"),
-        "{stdout}"
-    );
+    let next = format!("\"{}/orbe\" skills get core", abs.display());
+    assert_eq!(stdout.lines().last(), Some(next.as_str()), "{stdout}");
     assert!(stdout.contains("is not on PATH"), "{stdout}");
 
     let (ok, stdout, stderr) = install(&format!("{}:/usr/bin:/bin", abs.display()));
     assert!(ok, "{stdout}{stderr}");
-    assert!(
-        stdout.lines().any(|line| line == "orbe --version"),
+    assert_eq!(
+        stdout.lines().last(),
+        Some("orbe skills get core"),
         "{stdout}"
     );
-    assert!(!stdout.lines().any(|line| line == quoted), "{stdout}");
     assert!(!stdout.contains("is not on PATH"), "{stdout}");
 }

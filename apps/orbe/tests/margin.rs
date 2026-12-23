@@ -125,10 +125,11 @@ expect warning chip.input_level @matrix.CLK\nexpect warning chip.input_level @ma
 
     let run = orbe(project.path(), &["test", "-v"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    // The step lists the three pins' warnings as one, with the card's fix and odds once.
+    // The step lists the three pins' warnings as one, each with its own time, and the card's fix
+    // and odds once.
     let step = run.stdout.split("tests/run.test:3>").next().unwrap();
     assert!(
-        step.contains("warning[chip.input_level] matrix.CLK, and likewise matrix.DIN and matrix.CS, held 3.3 V"),
+        step.contains("warning[chip.input_level] matrix.CLK, and likewise matrix.DIN (0.4ms) and matrix.CS (0.6ms), held 3.3 V at 0.2ms"),
         "{}",
         run.stdout
     );

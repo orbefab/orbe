@@ -32,7 +32,7 @@ pub(crate) mod relay;
 pub use analog_temp_sensor::AnalogTempSensor;
 pub use dc_motor::DcMotor;
 pub use ne555::{Discharge, Ne555};
-pub use op_amp::OpAmp;
+pub use op_amp::{InputsInRange, OpAmp};
 pub use regulator::LinearRegulator;
 pub use relay::Relay;
 

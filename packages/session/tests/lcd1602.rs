@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use orbe_engine::diagnostic::Group;
 use orbe_session::{Command, Files, Live, Show};
 use serde_json::{Value, json};
 
@@ -52,6 +53,18 @@ fn open_with(
     supply: &[[&str; 2]],
     extra: Value,
 ) -> Live {
+    open_files(hex, wires, contrast, supply, extra, Vec::new())
+}
+
+/// [`open_with`] and `files` beside the scene. An `extra` part of `null` takes that part out.
+fn open_files(
+    hex: &str,
+    wires: &[[&str; 2]],
+    contrast: bool,
+    supply: &[[&str; 2]],
+    extra: Value,
+    files: Vec<(String, Vec<u8>)>,
+) -> Live {
     let mut parts = json!({
         "nano": { "type": "nano-board", "firmware": "build/lcd.hex" },
         "usb": { "type": "usb-cable-mini-b" },
@@ -79,7 +92,15 @@ fn open_with(
         ]);
     }
     all.extend_from_slice(wires);
-    let layout = json!({ "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } });
+    let mut layout = json!({ "nano": { "at": [0, 0, 0] }, "usb": { "mate": "nano.usb" } });
+    parts
+        .as_object_mut()
+        .unwrap()
+        .retain(|_, part| !part.is_null());
+    layout
+        .as_object_mut()
+        .unwrap()
+        .retain(|name, _| parts.get(name).is_some());
     let scene = json!({ "format": 4, "parts": parts, "layout": layout, "wires": all });
     let block = json!({
         "format": 1,
@@ -90,12 +111,13 @@ fn open_with(
         "license": "MIT OR Apache-2.0"
     });
     let hex = std::fs::read(repo().join(hex)).unwrap();
-    let files = Files::memory([
+    let mut files = files;
+    files.extend([
         ("block.jsonc".to_string(), block.to_string().into_bytes()),
         ("build/lcd.hex".to_string(), hex),
         ("scene.jsonc".to_string(), scene.to_string().into_bytes()),
-    ])
-    .with_catalog(catalog());
+    ]);
+    let files = Files::memory(files).with_catalog(catalog());
     let mut live = Live::new("t", files);
     let reply = live.run(&Command::Open(PathBuf::from("scene.jsonc")));
     assert!(reply.ok(), "{}", reply.text());
@@ -223,6 +245,281 @@ fn an_open_v0_leaves_the_glass_blank_and_warns_contrast() {
     ok(&mut live, "expect @lcd.text line 0 \"\"");
     ok(&mut live, "expect @lcd.text line 1 \"\"");
     assert_eq!(rules(&mut live), ["chip.protocol contrast"]);
+}
+
+/// A knob turned to its blank end is a setting, not a fault of the build. The line still says why
+/// the glass is blank, and the text is back when the knob is.
+#[test]
+fn a_contrast_knob_at_its_end_is_a_line_to_check_and_no_problem() {
+    let mut live = open(HELLO, &BUS4, true);
+    ok(&mut live, "step 1500ms");
+    ok(&mut live, "set @trim.position 0.9");
+    let step = live.run(
+        &Command::parse("step 100ms", Path::new(""))
+            .unwrap()
+            .unwrap(),
+    );
+    let groups: Vec<_> = step.warnings().iter().map(|d| d.group()).collect();
+    assert_eq!(groups, [Some(Group::Margin)], "{}", step.text());
+    ok(&mut live, "expect @lcd.text line 0 \"\"");
+    assert_eq!(rules(&mut live), ["chip.protocol contrast_knob"]);
+    let reply = live.run(&Command::parse("snapshot", Path::new("")).unwrap().unwrap());
+    let found = reply.json()["data"]["diagnostics"][0].clone();
+    assert!(
+        found["margin"]["fix"]
+            .as_str()
+            .is_some_and(|fix| fix.contains("contrast knob")),
+        "{found}"
+    );
+    ok(&mut live, "set @trim.position 0.1");
+    ok(&mut live, "step 100ms");
+    ok(&mut live, "expect @lcd.text line 0 \"hello, world!\"");
+}
+
+/// A trimmer whose track never reaches VSS blanks the glass at every turn, so it is the wiring.
+#[test]
+fn a_contrast_knob_with_no_way_to_ground_is_a_problem() {
+    let mut wires = BUS4.to_vec();
+    wires.extend([
+        ["trim.a", "nano.5V"],
+        ["trim.b", "nano.5V"],
+        ["trim.wiper", "lcd.V0"],
+    ]);
+    let extra = json!({ "trim": { "type": "trimmer-3362p", "resistance": "10k" } });
+    let mut live = open_with(HELLO, &wires, false, &SUPPLY, extra);
+    ok(&mut live, "step 1500ms");
+    ok(&mut live, "expect @lcd.text line 0 \"\"");
+    assert_eq!(rules(&mut live), ["chip.protocol contrast"]);
+}
+
+/// Only a knob that sets `V0` by itself can bring the text back. `V0` shorted to a rail stays
+/// blank at every turn, and so does one a small resistor pulls to `VDD`.
+#[test]
+fn a_contrast_knob_that_cannot_move_v0_is_a_problem() {
+    let shorted = |wires: &[[&'static str; 2]], extra: Value| {
+        let mut all = BUS4.to_vec();
+        all.extend_from_slice(wires);
+        let mut live = open_with(HELLO, &all, true, &SUPPLY, extra);
+        ok(&mut live, "step 200ms");
+        ok(&mut live, "expect @lcd.text line 0 \"\"");
+        let mut rules = rules(&mut live);
+        rules.retain(|rule| rule.starts_with("chip.protocol"));
+        rules
+    };
+    let resistor = |ohms: &str| json!({ "r2": { "type": "resistor-axial", "resistance": ohms } });
+    let pulled = [["r2.a", "nano.5V"], ["r2.b", "lcd.V0"]];
+    for (wires, extra) in [
+        (&[["lcd.V0", "nano.5V"]][..], json!({})),
+        (&[["lcd.V0", "nano.3V3"]][..], json!({})),
+        (&pulled[..], resistor("10")),
+    ] {
+        assert_eq!(
+            shorted(wires, extra),
+            ["chip.protocol contrast"],
+            "{wires:?}"
+        );
+    }
+}
+
+/// A resistor or a capacitor beside the knob leaves it in charge of `V0`.
+#[test]
+fn a_contrast_knob_with_a_resistor_and_a_capacitor_on_v0_is_still_a_knob() {
+    let mut wires = BUS4.to_vec();
+    wires.extend([
+        ["r2.a", "nano.5V"],
+        ["r2.b", "lcd.V0"],
+        ["c1.a", "lcd.V0"],
+        ["c1.b", "nano.GND"],
+    ]);
+    let extra = json!({
+        "r2": { "type": "resistor-axial", "resistance": "4.7k" },
+        "c1": { "type": "capacitor-ceramic-disc", "capacitance": "100n" },
+    });
+    let mut live = open_with(HELLO, &wires, true, &SUPPLY, extra);
+    ok(&mut live, "set @trim.position 0.9");
+    ok(&mut live, "step 200ms");
+    ok(&mut live, "expect @lcd.text line 0 \"\"");
+    assert_eq!(rules(&mut live), ["chip.protocol contrast_knob"]);
+    ok(&mut live, "set @trim.position 0.01");
+    ok(&mut live, "step 100ms");
+    ok(&mut live, "expect @lcd.text line 0 \"hello, world!\"");
+}
+
+/// A Nano on USB, and the display and its `knob` at the blank end on a supply of `volts`, with
+/// `wires` and `extra` parts beside them.
+fn on_supply(volts: Value, knob: &str, wires: &[[&str; 2]], extra: Value) -> Live {
+    let supply = json!({
+        "format": 4,
+        "part": "test-supply",
+        "version": "0.1.0",
+        "title": "Test supply",
+        "license": "MIT OR Apache-2.0",
+        "pins": { "pos": [1], "neg": [2] },
+        "model": {
+            "kind": "voltage_source",
+            "voltage": volts,
+            "pins": { "p": "pos", "n": "neg" },
+        },
+    });
+    let mut parts = json!({
+        "src": { "type": "./supply.jsonc" },
+        "trim": { "type": "trimmer-3362p", "resistance": knob, "position": 0.9 },
+    });
+    for (name, part) in extra.as_object().unwrap() {
+        parts[name] = part.clone();
+    }
+    let mut all = BUS4.to_vec();
+    all.extend([
+        ["src.neg", "nano.GND"],
+        ["trim.a", "nano.GND"],
+        ["trim.b", "src.pos"],
+        ["trim.wiper", "lcd.V0"],
+    ]);
+    all.extend_from_slice(wires);
+    open_files(
+        HELLO,
+        &all,
+        false,
+        &[["lcd.VSS", "nano.GND"], ["lcd.VDD", "src.pos"]],
+        parts,
+        vec![("supply.jsonc".into(), supply.to_string().into_bytes())],
+    )
+}
+
+fn at_volts(volts: f64) -> Value {
+    json!({ "value": volts, "unit": "V", "source": "user" })
+}
+
+/// A supply that climbs from 0 V to 5 V over `ms`, one step a millisecond.
+fn climbing(ms: u64) -> Value {
+    let events: Vec<Value> = (1..=ms)
+        .map(|at| {
+            json!({
+                "t_ps": at * 1_000_000_000,
+                "level": at_volts(5.0 * at as f64 / ms as f64),
+            })
+        })
+        .collect();
+    json!({ "kind": "steps", "initial": at_volts(0.0), "events": events })
+}
+
+/// The `chip.protocol` rules of [`rules`] that name the contrast.
+fn contrast_rules(live: &mut Live) -> Vec<String> {
+    let mut rules = rules(live);
+    rules.retain(|rule| rule.starts_with("chip.protocol contrast"));
+    rules
+}
+
+/// The display's `VDD` when it first reads on, in steps of 10 ms, `steps` at most.
+fn display_on_at(live: &mut Live, steps: usize) -> f64 {
+    for _ in 0..steps {
+        ok(live, "step 10ms");
+        if get(live, "@lcd.display.screen")["value"]["on"] == true {
+            return volts(live, "VDD");
+        }
+    }
+    panic!("the display never turned on");
+}
+
+/// `VDD - V0` cannot pass `VDD`, so under the glass's 3.0 V no turn of the knob shows text.
+#[test]
+fn a_contrast_knob_on_a_supply_too_low_for_the_glass_is_a_problem() {
+    let mut live = on_supply(at_volts(2.8), "10k", &[], json!({}));
+    ok(&mut live, "step 200ms");
+    assert_eq!(contrast_rules(&mut live), ["chip.protocol contrast"]);
+    for position in ["0.01", "0.0001"] {
+        ok(&mut live, &format!("set @trim.position {position}"));
+        ok(&mut live, "step 50ms");
+        ok(&mut live, "expect @lcd.text line 0 \"\"");
+    }
+}
+
+/// At 3.3 V the knob alone still takes `V0` low enough. With 470 ohm from the supply to `V0`,
+/// which 5 V has the room for, its end does not.
+#[test]
+fn a_contrast_knob_at_3v3_is_judged_with_what_pulls_on_v0() {
+    let mut live = on_supply(at_volts(3.3), "10k", &[], json!({}));
+    ok(&mut live, "step 200ms");
+    assert_eq!(contrast_rules(&mut live), ["chip.protocol contrast_knob"]);
+    ok(&mut live, "set @trim.position 0.01");
+    ok(&mut live, "step 50ms");
+    ok(&mut live, "expect @lcd.text line 0 \"hello, world!\"");
+
+    let pulled = [["r2.a", "src.pos"], ["r2.b", "lcd.V0"]];
+    let resistor = json!({ "r2": { "type": "resistor-axial", "resistance": "470" } });
+    let mut live = on_supply(at_volts(3.3), "10k", &pulled, resistor.clone());
+    ok(&mut live, "step 200ms");
+    assert_eq!(contrast_rules(&mut live), ["chip.protocol contrast"]);
+    ok(&mut live, "set @trim.position 0.01");
+    ok(&mut live, "step 50ms");
+    ok(&mut live, "expect @lcd.text line 0 \"\"");
+
+    let mut live = on_supply(at_volts(5.0), "10k", &pulled, resistor);
+    ok(&mut live, "step 200ms");
+    assert_eq!(contrast_rules(&mut live), ["chip.protocol contrast_knob"]);
+}
+
+/// The whole build on a supply that climbs to 5 V. The Nano starts at its brown-out level and
+/// turns the display on while the supply is still under what the glass needs.
+#[test]
+fn a_contrast_knob_on_a_supply_still_climbing_to_5v_is_a_knob() {
+    let mut live = on_supply(
+        climbing(3000),
+        "10k",
+        &[["src.pos", "nano.5V"]],
+        json!({ "usb": null }),
+    );
+    let on_at = display_on_at(&mut live, 250);
+    assert!((2.7..3.0).contains(&on_at), "it turned on at {on_at} V");
+    ok(&mut live, "step 1500ms");
+    assert_eq!(contrast_rules(&mut live), ["chip.protocol contrast_knob"]);
+    ok(&mut live, "set @trim.position 0.1");
+    ok(&mut live, "step 100ms");
+    ok(&mut live, "expect @lcd.text line 0 \"hello, world!\"");
+}
+
+/// A reset starts the sketch again, so its display-on can land while the display's supply
+/// climbs. On a steady 5 V a press changes nothing.
+#[test]
+fn a_reset_press_leaves_a_contrast_knob_a_knob() {
+    let mut live = on_supply(climbing(3000), "10k", &[], json!({}));
+    ok(&mut live, "step 160ms");
+    ok(&mut live, "press @nano.sw_reset");
+    ok(&mut live, "step 5ms");
+    ok(&mut live, "release @nano.sw_reset");
+    // The bootloader waits about 1.5 s for an upload before it starts the sketch.
+    let on_at = display_on_at(&mut live, 300);
+    assert!((2.7..3.0).contains(&on_at), "it turned on at {on_at} V");
+    ok(&mut live, "step 1500ms");
+    assert_eq!(contrast_rules(&mut live), ["chip.protocol contrast_knob"]);
+
+    let mut live = on_supply(at_volts(5.0), "10k", &[], json!({}));
+    ok(&mut live, "step 200ms");
+    ok(&mut live, "press @nano.sw_reset");
+    ok(&mut live, "step 50ms");
+    ok(&mut live, "release @nano.sw_reset");
+    ok(&mut live, "step 1800ms");
+    assert_eq!(contrast_rules(&mut live), ["chip.protocol contrast_knob"]);
+}
+
+/// A reset lets go of the whole bus. The LCD's pull-ups raise RS and the data while E stays
+/// where it was, which is no bus cycle, so the reset button breaks no timing at any moment.
+#[test]
+fn the_reset_button_breaks_no_bus_timing() {
+    let mut live = open(HELLO, &BUS4, true);
+    ok(&mut live, "step 251ms");
+    for _ in 0..12 {
+        ok(&mut live, "press @nano.sw_reset");
+        ok(&mut live, "step 7300us");
+        let e = volts(&mut live, "E");
+        assert!((1.0..3.5).contains(&e), "E floats in reset, at {e} V");
+        ok(&mut live, "release @nano.sw_reset");
+        ok(&mut live, "step 97100us");
+    }
+    assert_eq!(rules(&mut live), [] as [&str; 0]);
+    ok(&mut live, "step 2000ms");
+    ok(&mut live, "expect @lcd.text line 0 \"hello, world!\"");
+    assert_eq!(rules(&mut live), [] as [&str; 0]);
 }
 
 /// The glass's pixel origin of the character cell at `row` and `col`, and its dot pitch: 2 by 2

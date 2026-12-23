@@ -856,7 +856,7 @@ pub(crate) fn chip(part: PartId, kind: Active<'_>, radio: bool, netlist: &Netlis
         Active::Ssd1306(panel) => ssd1306::chip(part, panel, ssd1306::Variant::Ssd1306),
         Active::Sh1106(panel) => ssd1306::chip(part, panel, ssd1306::Variant::Sh1106),
         Active::Hd44780I2c(panel) => hd44780_i2c::chip(part, panel),
-        Active::Hd44780(panel) => hd44780::chip(part, panel),
+        Active::Hd44780(panel) => hd44780::chip(part, panel, netlist),
         Active::Cst816(dev) => cst816::chip(part, dev),
         Active::Dht22(dev) => dht22::chip(part, dev),
         Active::Ds18b20(dev) => ds18b20::chip(part, dev),

@@ -33,6 +33,7 @@
   },
   "marks": [{ "what": "flat face", "toward": [0, -1, 0] }],
   "not_simulated": [
+    { "what": "the order of the legs", "why": "Common PN2222A and 2N2222A parts in this body have collector and emitter the other way round, so check the sheet of the part in hand.", "pins": ["collector", "emitter"], "look": true },
     { "what": "low-current beta", "why": "A real 2N2222's gain falls below about 1 mA, and the simulated one keeps its gain, so it needs less base current there." },
     { "what": "switching times", "why": "A real saturated transistor takes time to turn off, and the simulated one has no storage time." },
     { "what": "breakdown", "why": "A real 2N2222 breaks down past its limits and holds the voltage there. The simulated one lets it rise, so a coil's kick reads higher." },

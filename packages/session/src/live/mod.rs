@@ -194,8 +194,16 @@ pub const TOUCH_REPORT: Duration = Duration::from_ms(10);
 
 /// A rating over now and the same rating's window warning are two keys, so a step lists the
 /// window warning when it crosses after the rating was listed over now. A peak limit's warning
-/// on the same quantity is a third. Each kind of crash of a chip is its own.
-type Key = (&'static str, Vec<String>, bool, bool, Option<&'static str>);
+/// on the same quantity is a third. An op-amp input's range and its rating are two. Each kind of
+/// crash of a chip is its own.
+type Key = (
+    &'static str,
+    Vec<String>,
+    bool,
+    bool,
+    bool,
+    Option<&'static str>,
+);
 
 fn key(d: &EngineDiagnostic) -> Key {
     (
@@ -203,6 +211,7 @@ fn key(d: &EngineDiagnostic) -> Key {
         d.refs().iter().map(ToString::to_string).collect(),
         d.over_now(),
         d.peak(),
+        d.input_range(),
         d.crash(),
     )
 }
@@ -1099,6 +1108,7 @@ impl Open {
         let margin = crate::reply::margin_json(d.code(), self.card_margin(d)).or_else(|| match d {
             EngineDiagnostic::NetSlowEdge(edge) => Some(crate::reply::slow_edge_margin(edge)),
             EngineDiagnostic::NetUndriven(undriven) => crate::reply::undriven_margin(undriven.rule),
+            EngineDiagnostic::ChipProtocol { rule, .. } => crate::reply::protocol_margin(rule),
             _ => None,
         });
         if !by_design && let Some(margin) = margin {

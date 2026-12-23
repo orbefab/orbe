@@ -520,13 +520,14 @@ impl Diagnostic {
     }
 
     /// The rule its `data` names, or the feature of a `chip.unmodeled_feature`, or the kind of a
-    /// `chip.crashed`, or nothing.
+    /// `chip.crashed`, or `input_range` of an op-amp input past its range, or nothing.
     pub fn about(&self) -> &str {
         let data = &self.json["data"];
         let kind = (self.code == "chip.crashed").then(|| data["kind"].as_str());
         (data["rule"].as_str())
             .or(data["feature"].as_str())
             .or(kind.flatten())
+            .or((data["input_range"] == true).then_some("input_range"))
             .unwrap_or_default()
     }
 
@@ -558,10 +559,15 @@ impl Diagnostic {
     }
 
     /// The message with `name`, the first ref's scene name, taken out, so the same warning on
-    /// several copies of a part reads the same. An accepted warning never reads the same as one
-    /// nothing accepted.
-    fn shape(&self) -> (String, Option<String>) {
-        let message = untimed(self.json["message"].as_str().unwrap_or_default());
+    /// several copies of a part reads the same, and with a mark for its time, which
+    /// [`grouped`] prints beside each copy. A message with several times keeps them all, since
+    /// one beside a copy would not say which it is. An accepted warning never reads the same as
+    /// one nothing accepted.
+    fn shape(&self) -> (String, Option<String>, Option<String>) {
+        let (message, time) = match untimed(self.message()) {
+            (message, mut times) if times.len() == 1 => (message, times.pop()),
+            _ => (self.message().to_string(), None),
+        };
         let message = if self.accepted().is_some() {
             format!("\u{3}{message}")
         } else {
@@ -575,8 +581,9 @@ impl Diagnostic {
             Some(name) if message.contains(name) => (
                 format!("{}\u{0}{}", self.code, message.replace(name, "\u{1}")),
                 Some(name.to_string()),
+                time,
             ),
-            _ => (format!("{}\u{0}{message}", self.code), None),
+            _ => (format!("{}\u{0}{message}", self.code), None, time),
         }
     }
 }
@@ -595,10 +602,10 @@ fn names(shown: impl Iterator<Item = String>) -> Vec<String> {
     names
 }
 
-/// `message` with each time, such as `1.5ms` or `2s`, as one mark, so copies that warned at
-/// different times read the same.
-fn untimed(message: &str) -> String {
+/// `message` with each time, such as `1.5ms` or `2s`, as one mark, and the times.
+fn untimed(message: &str) -> (String, Vec<String>) {
     let mut out = String::with_capacity(message.len());
+    let mut times = Vec::new();
     let mut rest = message;
     while let Some(start) = rest.find(|c: char| c.is_ascii_digit()) {
         let before = &rest[..start];
@@ -616,6 +623,7 @@ fn untimed(message: &str) -> String {
         match unit {
             Some(unit) if word_start => {
                 out.push('\u{2}');
+                times.push(after_start[..digits + unit.len()].to_string());
                 rest = &tail[unit.len()..];
             }
             _ => {
@@ -625,7 +633,7 @@ fn untimed(message: &str) -> String {
         }
     }
     out.push_str(rest);
-    out
+    (out, times)
 }
 
 /// Each `*_ps` field, at any depth, as `*_ms` in ms.
@@ -996,6 +1004,18 @@ pub(crate) fn undriven_margin(rule: orbe_engine::diagnostic::UndrivenRule) -> Op
     Some(json!({ "fix": fix, "odds": NO_ODDS, "first_sign": first_sign }))
 }
 
+/// The margin text for a `chip.protocol` that broke `rule`. `None` for a rule that is a build
+/// problem, which is all but the contrast knob.
+pub(crate) fn protocol_margin(rule: &orbe_engine::diagnostic::ProtocolRule) -> Option<Value> {
+    (*rule == orbe_engine::diagnostic::ProtocolRule::ContrastKnob).then(|| {
+        json!({
+            "fix": "Turn the contrast knob toward VSS until the characters show.",
+            "odds": NO_ODDS,
+            "first_sign": "A lit screen with no characters.",
+        })
+    })
+}
+
 /// The fix as a line says it, with its size when the card gives one, such as
 /// `(small) Buffer DIN through ahct125-dip14.`
 pub fn fix_text(margin: &Value) -> String {
@@ -1008,32 +1028,60 @@ pub fn fix_text(margin: &Value) -> String {
 
 /// Diagnostics with the same warning on several copies of a part, such as `matrix.m0` to
 /// `matrix.m3`, as one line: the first one's, with the other copies named after its own, as
-/// in `matrix.m0, and likewise matrix.m1 to m3, draws`. Its numbers are the first one's. One
-/// entry for each diagnostic, `None` for each one a line before already says.
+/// in `matrix.m0, and likewise matrix.m1 to m3, draws`. A copy that warned for another time has
+/// its own time beside it, as in `matrix.CLK, and likewise matrix.DIN (0.4ms), held 3.3 V at
+/// 0.2ms`. The same pin's warning with another time is a line of its own. One entry for each diagnostic, `None`
+/// for each one a line before already says.
 pub fn grouped(diagnostics: &[&Diagnostic]) -> Vec<Option<String>> {
-    // (shape, first name, every name, first's text, its index)
-    let mut groups: Vec<(String, String, Vec<String>, String, usize)> = Vec::new();
+    struct Group {
+        shape: String,
+        /// Each copy's name and time, the first one's first.
+        copies: Vec<(String, Option<String>)>,
+        text: String,
+        index: usize,
+    }
+    let mut groups: Vec<Group> = Vec::new();
     let mut out: Vec<Option<String>> = Vec::with_capacity(diagnostics.len());
     for (index, d) in diagnostics.iter().enumerate() {
-        let (shape, name) = d.shape();
-        match (name, groups.iter_mut().find(|(s, ..)| *s == shape)) {
-            (Some(name), Some((_, _, names, _, _))) => {
-                if !names.contains(&name) {
-                    names.push(name);
-                }
-                out.push(None);
-            }
-            (Some(name), None) => {
-                groups.push((shape, name.clone(), vec![name], d.text(), index));
-                out.push(Some(d.text()));
-            }
-            (None, _) => out.push(Some(d.text())),
+        let (shape, name, time) = d.shape();
+        let Some(name) = name else {
+            out.push(Some(d.text()));
+            continue;
+        };
+        let copy = (name, time);
+        let same: Vec<usize> = (0..groups.len())
+            .filter(|&g| groups[g].shape == shape)
+            .collect();
+        if same.iter().any(|&g| groups[g].copies.contains(&copy)) {
+            out.push(None);
+        } else if let Some(&g) = same
+            .iter()
+            .find(|&&g| groups[g].copies.iter().all(|(name, _)| *name != copy.0))
+        {
+            groups[g].copies.push(copy);
+            out.push(None);
+        } else {
+            out.push(Some(d.text()));
+            groups.push(Group {
+                shape,
+                copies: vec![copy],
+                text: d.text(),
+                index,
+            });
         }
     }
-    for (_, first, names, text, index) in groups {
-        if names.len() > 1 {
-            let named = format!("{first}, and likewise {},", copies(&names[1..]));
-            out[index] = Some(text.replacen(&first, &named, 1));
+    for group in groups {
+        let (first, at) = &group.copies[0];
+        let others: Vec<String> = group.copies[1..]
+            .iter()
+            .map(|(name, time)| match time {
+                Some(time) if Some(time) != at.as_ref() => format!("{name} ({time})"),
+                _ => name.clone(),
+            })
+            .collect();
+        if !others.is_empty() {
+            let named = format!("{first}, and likewise {},", copies(&others));
+            out[group.index] = Some(group.text.replacen(first, &named, 1));
         }
     }
     out
@@ -3178,6 +3226,52 @@ mod tests {
             [
                 Some("accepted warning[rating.supply_low] board.3V3 supply drops to 3.3 V, below its 3.7 V minimum".to_string()),
                 Some("warning[rating.supply_low] stick.5V supply drops to 3.3 V, below its 3.7 V minimum".to_string()),
+            ]
+        );
+    }
+
+    /// One line for several pins prints each one's own time, and a pin that warned for two
+    /// times has a line for each.
+    #[test]
+    fn each_copy_a_line_names_has_its_own_time() {
+        use super::{Diagnostic, grouped};
+        let gate = |name: &str, message: &str| Diagnostic {
+            code: "chip.undriven".into(),
+            json: serde_json::json!({
+                "severity": "warning",
+                "message": format!("nothing drives {name} {message}"),
+                "refs": [name],
+            }),
+            source: String::new(),
+        };
+        let shown = |all: &[Diagnostic]| -> Vec<String> {
+            let shown = grouped(&all.iter().collect::<Vec<_>>());
+            assert_eq!(shown.len(), all.len());
+            shown.into_iter().flatten().collect()
+        };
+        assert_eq!(
+            shown(&[
+                gate("q1.gate", "for 10ms"),
+                gate("q2.gate", "for 50ms"),
+                gate("q3.gate", "for 10ms"),
+                gate("q1.gate", "for 50ms"),
+                gate("q1.gate", "for 10ms"),
+            ]),
+            [
+                "warning[chip.undriven] nothing drives q1.gate, and likewise q2.gate (50ms) and q3.gate, for 10ms",
+                "warning[chip.undriven] nothing drives q1.gate for 50ms",
+            ]
+        );
+        // With two times in a message, a time beside a pin would not say which one it is.
+        assert_eq!(
+            shown(&[
+                gate("q1.gate", "for 10ms from 1ms"),
+                gate("q2.gate", "for 50ms from 1ms"),
+                gate("q3.gate", "for 50ms from 1ms"),
+            ]),
+            [
+                "warning[chip.undriven] nothing drives q1.gate for 10ms from 1ms",
+                "warning[chip.undriven] nothing drives q2.gate, and likewise q3.gate, for 50ms from 1ms",
             ]
         );
     }
