@@ -23,6 +23,7 @@ constexpr int RING_PIN = 0, RING_LEDS = 12;
 
 // Temperatures are in tenths of a degree.
 constexpr int LOWEST = 100, HIGHEST = 300, CLICK = 5;
+constexpr int UNKNOWN = -1000;
 constexpr int ARC_FROM = 135, ARC_SPAN = 270;
 
 LV_FONT_DECLARE(digits_100);
@@ -33,13 +34,14 @@ static lv_obj_t *track, *heat_arc, *set_dot, *room_dot, *set_label, *set_unit, *
 static esp_mqtt_client_handle_t mqtt;
 static rmt_data_t ring_bits[RING_LEDS * 24];
 
+static portMUX_TYPE click_lock = portMUX_INITIALIZER_UNLOCKED;   // a click can come while the loop takes the count
 static volatile int clicks;
 static volatile uint32_t last_click[2];
-static volatile int heard = -1000;       // the last room temperature that came in
+static volatile int heard = UNKNOWN;     // the last room temperature that came in
 static volatile bool broker;             // the MQTT broker answers
 
 static int wanted = 190;
-static int room = -1000;
+static int room = UNKNOWN;
 static bool heating, online;
 
 static void IRAM_ATTR click(int k, int step)
@@ -47,10 +49,20 @@ static void IRAM_ATTR click(int k, int step)
   uint32_t now = micros();
   if (now - last_click[k] < 5000) return;
   last_click[k] = now;
+  portENTER_CRITICAL_ISR(&click_lock);
   clicks += step;
+  portEXIT_CRITICAL_ISR(&click_lock);
 }
 static void IRAM_ATTR cw_isr() { click(0, 1); }
 static void IRAM_ATTR ccw_isr() { click(1, -1); }
+static int take_clicks()
+{
+  portENTER_CRITICAL(&click_lock);
+  const int turned = clicks;
+  clicks = 0;
+  portEXIT_CRITICAL(&click_lock);
+  return turned;
+}
 
 static void lcd_command(uint8_t cmd, const uint8_t *data, size_t len)
 {
@@ -190,10 +202,8 @@ static void build()
 
 // LVGL draws a label or an arc again even when it is set to what it already shows. These two leave
 // it alone then.
-static void set_text(lv_obj_t *label, const char *format, int tenths = 0)
+static void set_text(lv_obj_t *label, const char *text)
 {
-  char text[24];
-  snprintf(text, sizeof text, format, tenths / 10, tenths % 10);
   if (strcmp(lv_label_get_text(label), text) != 0) lv_label_set_text(label, text);
 }
 
@@ -209,10 +219,14 @@ static void show_heating(bool on, bool first)
 
 static void show(bool first = false)
 {
-  set_text(set_label, "%d.%d", wanted);
+  char text[24];
+  snprintf(text, sizeof text, "%d.%d", wanted / 10, wanted % 10);
+  set_text(set_label, text);
   place_dot(set_dot, wanted);
-  const bool known = room > -1000;
-  set_text(room_label, known ? "room %d.%d\xC2\xB0" : "room --", room);
+  const bool known = room != UNKNOWN;
+  // The minus sign stands on its own, since -0.5 has no whole degree to carry it.
+  snprintf(text, sizeof text, "room %s%d.%d\xC2\xB0", room < 0 ? "-" : "", abs(room) / 10, abs(room) % 10);
+  set_text(room_label, known ? text : "room --");
   place_dot(room_dot, known ? room : wanted);
   lv_arc_set_angles(heat_arc, angle_of(min(known ? room : wanted, wanted)), angle_of(wanted));
   set_text(state_label, !online ? "no Wi-Fi" : heating ? "heating" : "resting");
@@ -231,9 +245,11 @@ static void on_mqtt(void *, esp_event_base_t, int32_t id, void *data)
   } else if (id == MQTT_EVENT_DISCONNECTED) {
     broker = false;
   } else if (id == MQTT_EVENT_DATA) {
-    char text[12] = {};
+    // A sensor that has dropped out can send a word, such as "unavailable". That is no temperature.
+    char text[12] = {}, *end;
     memcpy(text, event->data, min(event->data_len, 11));
-    heard = lroundf(atof(text) * 10);
+    const float degrees = strtof(text, &end);
+    heard = end != text && degrees > -60 && degrees < 100 ? (int)lroundf(degrees * 10) : UNKNOWN;
   }
 }
 
@@ -246,8 +262,12 @@ void setup()
   lv_tick_set_cb([]() -> uint32_t { return millis(); });
   display = lv_display_create(LCD_SIZE, LCD_SIZE);
   const size_t bytes = LCD_SIZE * BUF_ROWS * 2;
-  lv_display_set_buffers(display, heap_caps_malloc(bytes, MALLOC_CAP_DMA), heap_caps_malloc(bytes, MALLOC_CAP_DMA), bytes,
-                         LV_DISPLAY_RENDER_MODE_PARTIAL);
+  void *buf1 = heap_caps_malloc(bytes, MALLOC_CAP_DMA), *buf2 = heap_caps_malloc(bytes, MALLOC_CAP_DMA);
+  if (!buf1 || !buf2) {
+    Serial.println("no memory for the screen");
+    for (;;) delay(1000);
+  }
+  lv_display_set_buffers(display, buf1, buf2, bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
   lv_display_set_flush_cb(display, flush);
   esp_lcd_panel_io_callbacks_t callbacks = {};
   callbacks.on_color_trans_done = flush_done;
@@ -272,30 +292,30 @@ void setup()
 
 void loop()
 {
-  static bool was_online = false, told = false, joined = false;
+  static bool was_online = false, told = false, joined = false, heard_once = false;
   const bool wifi = WiFi.status() == WL_CONNECTED;
   online = wifi && broker;
   if (!joined && wifi) {
     joined = true;
     esp_mqtt_client_start(mqtt);
   }
-  const int turned = clicks;
-  bool changed = online != was_online || heard != room;
+  const int turned = take_clicks();
+  const int came = heard;   // read once, since the next one can come at any moment
+  bool changed = online != was_online || came != room;
   if (online && !was_online) told = false;
   was_online = online;
-  room = heard;
+  room = came;
   if (turned != 0) {
-    clicks -= turned;
     wanted = constrain(wanted + turned * CLICK, LOWEST, HIGHEST);
     changed = true;
   }
-  // Heat from 0.3 degrees under the wanted temperature, until the room reaches it.
+  // Heat from 0.3 degrees under the wanted temperature, until the room reaches it. It never heats
+  // a room it knows nothing about.
   const bool was_heating = heating;
-  if (room > -1000) {
-    if (room <= wanted - 3) heating = true;
-    if (room >= wanted) heating = false;
-  }
-  if (online && room > -1000 && (heating != was_heating || !told)) {
+  if (room == UNKNOWN || room >= wanted) heating = false;
+  else if (room <= wanted - 3) heating = true;
+  if (room != UNKNOWN) heard_once = true;
+  if (online && heard_once && (heating != was_heating || !told)) {
     told = true;
     esp_mqtt_client_publish(mqtt, HEAT_TOPIC, heating ? "on" : "off", 0, 1, 1);
   }

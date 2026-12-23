@@ -1,22 +1,23 @@
 `build/thermostat.ino.bin` and `build/thermostat.ino.partitions.bin` are built from
 `firmware/thermostat/thermostat.ino`, `firmware/thermostat/digits_100.c` and
 `firmware/thermostat/lv_conf.h` with Arduino CLI 1.5.1 and esp32:esp32 3.3.12, fqbn
-`esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=hwcdc,FlashSize=16M`. That is the ESP32S3 Dev Module
-with USB CDC on boot over the chip's own USB serial and 16MB flash, as the JC3636K718 carries
-them, and the other options at their defaults: PSRAM disabled, since the sketch needs none, the
-default partition table, QIO 80MHz, and the sketch on core 1. The sketch folder is copied into
-an empty temporary directory, LVGL 9.3.0's `library.properties`, `LICENCE.txt`, `lvgl.h`,
-`lvgl_private.h`, `lv_version.h` and `src/` are unpacked into `$work/libs/lvgl`, and `lv_conf.h`
-is copied to `$work/libs/lv_conf.h`, beside the lvgl folder, where LVGL looks for it. It is
+`esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=hwcdc,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB`.
+That is the ESP32S3 Dev Module with USB CDC on boot over the chip's own USB serial, 16MB flash
+and its partition table of two 3MB apps and 9.9MB of FAT, as the JC3636K718 carries them, and
+the other options at their defaults: PSRAM disabled, since the sketch needs none, QIO 80MHz,
+and the sketch on core 1. The sketch folder is copied into an empty temporary directory, LVGL
+9.3.0's `library.properties`, `LICENCE.txt`, `lvgl.h`, `lvgl_private.h`, `lv_version.h` and
+`src/` are unpacked into `$work/libs/lvgl`, and `lv_conf.h` is copied to
+`$work/libs/lv_conf.h`, beside the lvgl folder, where LVGL looks for it. It is
 compiled from there, with `SOURCE_DATE_EPOCH=1767225600` and
 `-ffile-prefix-map=$work=/src -ffile-prefix-map=$build=/build -ffile-prefix-map=$HOME/.arduino15=/arduino15 -ffile-prefix-map=$work/libs=/arduino`
 on the C, C++ and assembler flags. `$work` is that directory, `$sketch` is `$work/thermostat`,
 `$build` is the build directory and `$out` is the output directory. The command, run with `$work`
-as the working directory, is `SOURCE_DATE_EPOCH=1767225600 arduino-cli compile --clean --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=hwcdc,FlashSize=16M --jobs 2 --libraries "$work/libs" --build-path "$build" --output-dir "$out" --build-property "compiler.c.extra_flags=$map" --build-property "compiler.cpp.extra_flags=$map" --build-property "compiler.S.extra_flags=$map" "$sketch"`.
-Two such builds in different directories are the same bytes. The app is 1248304 bytes,
-d415c2e486c1304e6324b46502e0b6d04d4ea94ccca21519efde7fc7d1212be7. The ELF is 16173116 bytes,
-336db6152b750c1e00a09f5a20a391f248e0bd70452fe0079cff17d31677d535. The partition table is 3072
-bytes, 148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1. The chip starts where
+as the working directory, is `SOURCE_DATE_EPOCH=1767225600 arduino-cli compile --clean --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=hwcdc,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB --jobs 2 --libraries "$work/libs" --build-path "$build" --output-dir "$out" --build-property "compiler.c.extra_flags=$map" --build-property "compiler.cpp.extra_flags=$map" --build-property "compiler.S.extra_flags=$map" "$sketch"`.
+Two such builds in different directories are the same bytes. The app is 1248720 bytes,
+f45b406c2cd4909e41bce03476cb243336345083064ad5110690a9f26f2a85d7. The ELF is 16174824 bytes,
+de5c96338efc0bdd117c1621bfbfb3105c8905bee8d31cf83da03a0eac6db3a1. The partition table is 3072
+bytes, ace02503447d0f470692e65fa76002f2d77a92dc81cd3813d8aa66718d716da9. The chip starts where
 the bootloader leaves the app, so the image needs neither the bootloader nor the merged binary.
 
 The sketch links the Arduino-ESP32 core, with its WiFi and Network libraries. The core is free
@@ -69,8 +70,8 @@ These files and their licences:
 
 `block.jsonc`, `README.md`, `scene.jsonc`, `firmware/NOTICE`,
 `firmware/thermostat/thermostat.ino`, `firmware/thermostat/lv_conf.h`, `tests/thermostat.test`,
-`tests/resting.screen` and `tests/heating.screen` are under MIT OR Apache-2.0.
-`firmware/thermostat/digits_100.c` is under OFL-1.1.
+`tests/resting.screen`, `tests/heating.screen` and `tests/below-zero.screen` are under
+MIT OR Apache-2.0. `firmware/thermostat/digits_100.c` is under OFL-1.1.
 
 `build/thermostat.ino.bin`, `build/thermostat.ino.partitions.bin` and `firmware/LICENSE-runtime`
 are under LGPL-2.1-or-later.

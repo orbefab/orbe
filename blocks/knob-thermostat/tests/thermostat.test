@@ -30,6 +30,16 @@ set network.mqtt.publish home/room/temperature 21.0
 step --until network.mqtt home/room/heat off --timeout 1s
 step 200ms
 expect @dial.px1 rgb(16,22,34)
+# Just under zero the room reads -0.5, with one minus sign, and it asks for heat again.
+set network.mqtt.publish home/room/temperature -0.5
+step --until network.mqtt home/room/heat on --timeout 1s
+step 200ms
+expect @dial.lcd.screen shows tests/below-zero.screen
+# The room's sensor drops out and says so. The thermostat never heats a room it knows nothing about.
+set network.mqtt.publish home/room/temperature unavailable
+step --until network.mqtt home/room/heat off --timeout 1s
+step 200ms
+expect @dial.px1 rgb(16,22,34)
 # The Wi-Fi goes down and comes back, and it joins again by itself.
 set network.aps.home.up false
 step 2s

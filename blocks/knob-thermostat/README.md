@@ -4,5 +4,6 @@ The Guition JC3636K718 holds everything the sketch drives, and the scene's netwo
 
 ```sh
 # Rebuild build/ after you change the sketch, with the libraries firmware/NOTICE names.
-arduino-cli compile --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=hwcdc,FlashSize=16M --output-dir build firmware/thermostat
+# PartitionScheme gives the app 3 MB of the 16 MB flash, so your own code has room to grow.
+arduino-cli compile --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=hwcdc,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB --output-dir build firmware/thermostat
 ```
