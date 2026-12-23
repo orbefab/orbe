@@ -33,6 +33,7 @@ POT_SHAFT = (6.0, 15.0)  # diameter, above the can's face
 POT_PINS = ((1, -5.0), (2, 0.0), (3, 5.0))  # lead, x
 POT_PIN_Y = -7.5  # verify
 POT_PIN = (1.2, 0.5, 6.0)  # wide, thick, below z = 0  # verify
+POT_TERMINALS = (13.0, 1.6)  # the board the pins leave, wide, thick  # verify
 POT_LUG = (7.0, 1.2, 2.0, 1.0)  # radius, wide, along, tall  # verify
 POT_KNOB = (15.0, 13.0, 2.0)  # diameter, tall, gap above the bushing  # verify
 
@@ -55,8 +56,13 @@ def potentiometer_wh148_shape():
     bushing_d, bushing_l = POT_BUSHING
     shaft_d, shaft_l = POT_SHAFT
     base_t = 2.0
+    pin_w, pin_t, below = POT_PIN
+    terminals_w, terminals_t = POT_TERMINALS
+    terminals_y = POT_PIN_Y - pin_t / 2.0
     children = [
         paint(cyl_z(0, 0, 0, base_t, diameter / 2.0), "base", _BASE),
+        # The pins stand at the can's edge, and the outer two clear of it, so this holds all three.
+        paint(box(0, terminals_y / 2.0, terminals_t / 2.0, terminals_w, -terminals_y, terminals_t), "terminals", _BASE),
         paint(cyl_z(0, 0, base_t, deep, diameter / 2.0), "can", _CAN),
         paint(
             cyl_z(0, 0, deep, deep + bushing_l, bushing_d / 2.0)
@@ -78,7 +84,6 @@ def potentiometer_wh148_shape():
     pointer = box(0, knob_d / 4.0, knob_z + knob_h + 0.01, 0.8, knob_d / 2.0 - 1.0, 0.02)
     turning += [paint(knob, "knob", _KNOB), paint(pointer, "knob-pointer", _POINTER)]
     children.append(bd.Compound(children=turning, label="shaft"))
-    pin_w, pin_t, below = POT_PIN
     for lead, x in POT_PINS:
         children.append(paint(tht.square_lead(x, POT_PIN_Y, -below, 0.0, pin_w, pin_t), f"pin-{lead}", _TIN))
     return bd.Compound(children=children, label="pot_wh148")

@@ -118,7 +118,7 @@ The simulation reports, and never stops on a warning. `expect` lines judge behav
 ## Catalog versions (Dec 16 2026)
 - A published version never changes. Before 1.0.0, a rebuild starts the catalog again from main. Old versions retire, and an older orbe is told to update.
 - Before 1.0.0, a 0.x release promises no compatibility. The catalog is rebuilt when a release needs it.
-- At 1.0.0 the catalog is rebuilt once more.
+- At 1.0.0 the catalog is rebuilt once more. A release from 1.0.0 on never builds on the catalog of one before it, and `scripts/registry.sh` holds to that.
 - From 1.0.0 on, the catalog keeps every published version. A new major version of orbe gets a new catalog at a new address, and the old catalog stays at its own, so an older orbe and its projects keep working.
 - Every 1.x reads every part file, scene and test that 1.0.0 reads, a maker's own parts too. An engine model keeps its name, its pins and its fields, and a field or key a later 1.x adds is optional. [Parts of your own](parts.md) says it for users, with the rules for a 3D model.
 - Each release takes every Block version that orbe 1.0.0 or a newer one installed, with the part versions it was published with, and runs `orbe check` on it. A Block that no longer checks holds the release, and so does a catalog with no Block to check. No check replays an old Block's tests or runs an old orbe against the catalog. [Registry](#registry-nov-8-2026) says what a site deploy stores.

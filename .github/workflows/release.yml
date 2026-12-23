@@ -9,12 +9,12 @@
 #
 # The catalog job builds catalog.tar.gz, the registry this release serves: the tag's parts and
 # Blocks published onto the catalog.tar.gz of the newest published release, with
-# scripts/registry.sh. The draft carries it, and the Site workflow deploys the catalog of the
-# newest published release, so a deploy never rebuilds a record. Before any release has one, it
-# starts the catalog again from the tag. The job then takes every Block version orbe 1.0.0
-# or newer installed from that catalog, each with the part versions it was published with, and
-# runs `orbe check` on it with this release's orbe. It replays no test, and no Block to check
-# fails it.
+# scripts/registry.sh. The 1.0.0 release starts the catalog again from the tag, since a release
+# from 1.0.0 on never builds on one from before. The draft carries it, and the Site workflow
+# deploys the catalog of the newest published release, so a deploy never rebuilds a record. The
+# job then takes every Block version orbe 1.0.0 or newer installed from that catalog, each with
+# the part versions it was published with, and runs `orbe check` on it with this release's orbe.
+# It replays no test, and no Block to check fails it.
 #
 # Each target installs its archive with scripts/install.sh --tarball, then runs every
 # Block's tests with that installed binary, one Block per CPU at a time, so each release

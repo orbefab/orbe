@@ -1,6 +1,6 @@
 # Microcontrollers
 
-`orbe-mcu`, in `packages/mcu`, is the contract a microcontroller's chip crate implements so the engine can run it. It is unstable: the crate is 0.x, and any release may change the trait or a type. It depends on `orbe-model` alone, for `Time`, `Drive`, `Stop`, the records and the air.
+`orbe-mcu`, in `packages/mcu`, is the contract a microcontroller's chip crate implements so the engine can run it. It is unstable: any release may change the trait or a type, whatever the crate's version. It depends on `orbe-model` alone, for `Time`, `Drive`, `Stop`, the records and the air.
 
 A microcontroller is a chip crate in `packages/socs`, such as `orbe-microchip` for the ATmega328P and `orbe-espressif` for the ESP32-S3. The chip crate holds the chip and its `bridge` module, which implements `Mcu` beside the registers it reads. A chip crate never depends on `orbe-engine`. `scripts/check.sh fast` runs `scripts/core-deps.sh`, which fails when a crate in `packages/socs` depends on `packages/engine`, or when `orbe-mcu` depends on anything but `orbe-model`.
 
