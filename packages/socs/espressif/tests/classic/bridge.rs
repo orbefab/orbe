@@ -339,6 +339,28 @@ fn a_run_split_anywhere_or_put_back_is_the_same_run() {
     });
 }
 
+/// Core 1 sleeps while core 0 runs on past the time the chip takes to draw for one core, and then
+/// core 0 changes the clock, by way of the 40 MHz crystal. The chip draws for one core at 240 MHz in between, wherever a run is
+/// split.
+#[test]
+fn a_core_that_sleeps_before_a_clock_change_draws_the_same_however_the_run_splits() {
+    let told = one_run("clocks", &[1], ms(220), |_| ());
+    assert!(told.text().ends_with("slept\r\n"), "{}", told.text());
+    let cpu = |clock, running| Load::Cpu { clock, running };
+    let rounds = told.loads.windows(3).filter(|three| {
+        let loads = [three[0].1, three[1].1, three[2].1];
+        let alone = three[2].0.as_ps() - three[1].0.as_ps();
+        loads
+            == [
+                cpu(Speed::Mhz240, 2),
+                cpu(Speed::Mhz240, 1),
+                cpu(Speed::Mhz40, 1),
+            ]
+            && (250_000_000..350_000_000).contains(&alone)
+    });
+    assert_eq!(rounds.count(), 3, "{:?}", told.loads);
+}
+
 #[test]
 fn a_sketch_blinks_and_prints_as_each_byte_ends() {
     let mut host = Host::new(&ROMS[1], flash("blink"), &[1, 2], true);
