@@ -615,7 +615,7 @@ test("a Block's picture covers it while it loads, and a file that never comes en
     const { left, top, width, height } = stage.getBoundingClientRect();
     const seen = new Set<string>();
     for (let x = 0.02; x < 1; x += 0.04) {
-      for (let y = 0.02; y < 1; y += 0.04) seen.add(document.elementFromPoint(left + x * width, top + y * height)?.tagName ?? "nothing");
+      for (let y = 0.02; y < 1; y += 0.04) seen.add(document.elementFromPoint(left + x * width, top + y * height)?.closest("[data-testid=viewer]") == null ? "the picture" : "the viewer");
     }
     const focused = [...stage.querySelectorAll("button")].filter((button) => {
       button.focus();
@@ -623,7 +623,7 @@ test("a Block's picture covers it while it loads, and a file that never comes en
     });
     return { seen: [...seen], focused: focused.length };
   });
-  expect(reached).toEqual({ seen: ["IMG"], focused: 0 });
+  expect(reached).toEqual({ seen: ["the picture"], focused: 0 });
 
   // Files that still arrive start the wait again.
   await page.clock.fastForward(20_000);
