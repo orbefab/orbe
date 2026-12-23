@@ -55,7 +55,7 @@ fn main() -> ExitCode {
         }
         Err(errors) => {
             for error in errors {
-                eprintln!("{error}");
+                eprintln!("{}", error.text().as_str());
             }
             ExitCode::from(1)
         }

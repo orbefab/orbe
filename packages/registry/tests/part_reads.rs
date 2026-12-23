@@ -17,11 +17,7 @@ fn every_listed_ref_resolves_through_get() {
         let files =
             orbe_registry::place_part_with(&folders, &cards, card, common::built()).unwrap();
         let net = orbe_scene::read(&files, Path::new("scene.jsonc")).unwrap_or_else(|found| {
-            let text = found
-                .iter()
-                .map(|d| d.to_string())
-                .collect::<Vec<_>>()
-                .join("\n");
+            let text = orbe_scene::Diagnostic::list(&found);
             panic!("{} did not read:\n{text}", card.name);
         });
         let reported = orbe_session::model_reports(&net.json, &net.blobs);

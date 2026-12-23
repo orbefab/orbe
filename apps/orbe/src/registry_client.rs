@@ -27,8 +27,8 @@ use std::thread;
 use orbe_registry::budget::{self, Size};
 use orbe_registry::{Index, Item, Kind, OwnPartProblem, Row};
 use orbe_scene::{
-    BlockCard, Card, CardFile, Code, Diagnostic, PlugPart, Rating, Version, breadboard_line, is_id,
-    shell_word,
+    BlockCard, Card, CardFile, Code, Diagnostic, PlugPart, Rank, Rating, Text, Version,
+    breadboard_line, is_id, shell_word,
 };
 use serde_json::{Value, json};
 
@@ -54,7 +54,7 @@ const UPDATE: &str = orbe_scene::UPDATE;
 const FETCH_LIMIT: usize = 8;
 
 pub struct Done {
-    pub text: String,
+    pub text: Text,
     pub json: Value,
 }
 
@@ -249,7 +249,7 @@ pub fn blocks() -> Outcome {
     let mut data = json!({ "blocks": json_rows });
     unreadable.add_json(&mut data);
     Outcome::Done(Done {
-        text,
+        text: text.into(),
         json: json!({ "ok": true, "data": data }),
     })
 }
@@ -514,7 +514,7 @@ fn install(
             lines.push("nothing was written".into());
             let data = with_notices(json!({ "wrote": [], "already": there }), &notices);
             return Ok(Done {
-                text: ended(lines),
+                text: ended(lines, &notices),
                 json: json!({ "ok": true, "data": data }),
             });
         }
@@ -534,7 +534,7 @@ fn install(
             &notices,
         );
         return Ok(Done {
-            text: ended(lines),
+            text: ended(lines, &notices),
             json: json!({ "ok": true, "data": data }),
         });
     }
@@ -596,7 +596,7 @@ fn install(
             &notices,
         );
         return Ok(Done {
-            text: ended(lines),
+            text: ended(lines, &notices),
             json: json!({ "ok": true, "data": data }),
         });
     }
@@ -625,7 +625,7 @@ fn install(
         &notices,
     );
     Ok(Done {
-        text: ended(lines),
+        text: ended(lines, &notices),
         json: json!({ "ok": true, "data": data }),
     })
 }
@@ -972,7 +972,7 @@ fn install_block(
             &notices,
         );
         return Ok(Done {
-            text: ended(lines),
+            text: ended(lines, &notices),
             json: json!({ "ok": true, "data": data }),
         });
     }
@@ -1025,7 +1025,7 @@ fn install_block(
         &notices,
     );
     Ok(Done {
-        text: ended(lines),
+        text: ended(lines, &notices),
         json: json!({ "ok": true, "data": data }),
     })
 }
@@ -1122,10 +1122,10 @@ fn part_card(
 }
 
 /// A card's text with each notice above it.
-fn after_notices(notices: &[Notice], text: &str) -> String {
-    let mut lines: Vec<String> = notices.iter().map(Notice::line).collect();
-    lines.push(text.to_string());
-    lines.join("\n")
+fn after_notices(notices: &[Notice], text: &str) -> Text {
+    let mut out = ended(notices.iter().map(Notice::line).collect(), notices);
+    out.push_str(text);
+    out
 }
 
 /// Marks each object in `value` whose `source` is an estimate with `"estimate": true`, a
@@ -1367,11 +1367,7 @@ fn facts_from(
         Ok(Ok(net)) => net,
         Ok(Err(unbuilt)) => unbuilt.netlist,
         Err(found) => {
-            let text = found
-                .iter()
-                .map(|d| d.to_string())
-                .collect::<Vec<_>>()
-                .join("\n");
+            let text = Diagnostic::list(&found);
             return Err(fail(
                 code,
                 format!("`{id}` did not read:\n{text}"),
@@ -1573,7 +1569,7 @@ fn search_index(catalog: &Catalog, words: &[String]) -> Result<Done, Fail> {
         let mut data = json!({ "groups": json_groups });
         unreadable.add_json(&mut data);
         return Ok(Done {
-            text,
+            text: text.into(),
             json: json!({ "ok": true, "data": data }),
         });
     }
@@ -1633,7 +1629,7 @@ fn search_index(catalog: &Catalog, words: &[String]) -> Result<Done, Fail> {
     }
     unreadable.add_json(&mut data);
     Ok(Done {
-        text,
+        text: text.into(),
         json: json!({ "ok": true, "data": data }),
     })
 }
@@ -3047,9 +3043,18 @@ fn next_command(dir: Option<&Path>) -> String {
     format!("run `orbe check {scene}` and `orbe test{tests}`")
 }
 
-fn ended(lines: Vec<String>) -> String {
-    let mut text = lines.join("\n");
-    text.push('\n');
+/// `lines` as text, with each that says one of `notices` as a warning.
+fn ended(lines: Vec<String>, notices: &[Notice]) -> Text {
+    let said: Vec<String> = notices.iter().map(Notice::line).collect();
+    let mut text = Text::default();
+    for line in lines {
+        if said.contains(&line) {
+            text.push(&Text::finding(Rank::Problem, line.as_str(), line.as_str()));
+        } else {
+            text.push_str(&line);
+        }
+        text.push_str("\n");
+    }
     text
 }
 

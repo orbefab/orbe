@@ -140,10 +140,15 @@ pub struct Bridge {
     refused: Option<Time>,
     /// Whether [`Bridge::hold_spi`] armed its SPI master, and [`Bridge::hold_i2c`] its TWI.
     held: [bool; 2],
+    /// What the sketch drove in the whole run.
     drove: Drove,
+    /// What it drove since the last reset, up to the last stop.
+    since_reset: Drove,
+    /// [`Cpu::sketch_from`] at the last stop, which tells one run of the sketch from the next.
+    sketch_from: Option<u64>,
 }
 
-/// What the sketch drove since it started.
+/// What the sketch drove over some time.
 #[derive(Clone, Copy, Debug, Default)]
 struct Drove {
     /// Bit `k` is output `k`, driven high or low at some stop.
@@ -157,6 +162,28 @@ struct Drove {
     ss_used: bool,
 }
 
+impl Drove {
+    /// Adds the drives `image` of the outputs, with the SPI running as `master` or not.
+    fn note(&mut self, image: &[Drive], master: bool) {
+        for (k, drive) in image.iter().enumerate() {
+            self.pins |= u32::from(matches!(drive, Drive::High | Drive::Low)) << k;
+        }
+        self.master |= master;
+        let ss = image[SS];
+        if matches!(ss, Drive::High | Drive::Low) && self.ss != Some(ss) {
+            self.ss_used |= self.ss.is_some() || ss == Drive::Low && !master;
+            self.ss = Some(ss);
+        }
+    }
+
+    /// Whether it drove `output`, and not only as the `SS` that the SPI, a `master` now or
+    /// before, needs held.
+    fn has(&self, output: usize, master: bool) -> bool {
+        let held = output == SS && (self.master || master) && !self.ss_used;
+        self.pins >> output & 1 == 1 && !held
+    }
+}
+
 clone_fields!(Bridge {
     timeline,
     clock_hz,
@@ -165,7 +192,9 @@ clone_fields!(Bridge {
     phases,
     refused,
     held,
-    drove
+    drove,
+    since_reset,
+    sketch_from
 });
 
 impl Bridge {
@@ -193,6 +222,8 @@ impl Bridge {
             refused: None,
             held: [false; 2],
             drove: Drove::default(),
+            since_reset: Drove::default(),
+            sketch_from: None,
         };
         bridge.refresh();
         bridge
@@ -426,22 +457,21 @@ impl Bridge {
                 PinDrive::Off => Drive::Off,
             };
         }
-        if self.cpu().started() {
-            self.note_drives();
-        }
+        self.note_drives();
     }
 
-    /// Adds the drives now to what the sketch drove.
+    /// Adds the drives now to what the sketch drove, unless a reset or the bootloader has the
+    /// chip.
     fn note_drives(&mut self) {
-        for (k, drive) in self.image.iter().enumerate() {
-            self.drove.pins |= u32::from(matches!(drive, Drive::High | Drive::Low)) << k;
+        let from = self.cpu().sketch_from();
+        if from != self.sketch_from {
+            self.sketch_from = from;
+            self.since_reset = Drove::default();
         }
-        let master = self.cpu().spi_drives_pins();
-        self.drove.master |= master;
-        let ss = self.image[SS];
-        if matches!(ss, Drive::High | Drive::Low) && self.drove.ss != Some(ss) {
-            self.drove.ss_used |= self.drove.ss.is_some() || ss == Drive::Low && !master;
-            self.drove.ss = Some(ss);
+        if from.is_some() {
+            let master = self.cpu().spi_drives_pins();
+            self.drove.note(&self.image, master);
+            self.since_reset.note(&self.image, master);
         }
     }
 }
@@ -483,9 +513,11 @@ impl Mcu for Bridge {
 
     fn drove(&self, output: usize) -> bool {
         // Turning the master on moves no pin, so it may be on only since the last stop.
-        let master = self.drove.master || self.cpu().spi_drives_pins();
-        let held = output == SS && master && !self.drove.ss_used;
-        self.drove.pins >> output & 1 == 1 && !held
+        self.drove.has(output, self.cpu().spi_drives_pins())
+    }
+
+    fn drove_since_reset(&self, output: usize) -> bool {
+        self.since_reset.has(output, self.cpu().spi_drives_pins())
     }
 
     fn held_shares(&self, from: Time, to: Time) -> [f64; 2] {

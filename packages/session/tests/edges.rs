@@ -122,7 +122,7 @@ fn an_i2c_line_too_slow_for_its_clock_warns_once() {
         .collect();
     assert_eq!(slow.len(), 2, "{:?}", seen.warnings);
     for warning in &slow {
-        let text = warning.text();
+        let text = warning.text().as_str().to_string();
         assert!(
             text.contains("past the 1000 ns rise the I2C specification allows in Standard-mode"),
             "{text}"
@@ -313,7 +313,7 @@ fn an_i2c_bus_counts_once_its_hardware_runs() {
         open_with("nano-oled", |text| text, &[("build/hello.ino.hex", &blink)]);
     assert!(
         opened.contains(
-            "1 thing not checked in this scene once a bus runs as records; `orbe sheet --only bench` lists them"
+            "1 thing not checked in this scene once a bus runs as records; `orbe sheet --only bench` lists it"
         ),
         "{opened}"
     );

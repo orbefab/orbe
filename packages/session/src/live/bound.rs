@@ -8,6 +8,7 @@ use std::path::Path;
 use orbe_engine::diagnostic::Group;
 use orbe_engine::display::widen;
 use orbe_engine::name::Ref as EngineRef;
+use orbe_scene::Text;
 
 use super::{Open, Outcome, engine_name, fail, failed, quantity, read_probe, t, unit_of};
 use crate::condition::{Condition, Op, Rgb, State as Want, Unit};
@@ -729,8 +730,8 @@ impl Open {
     }
 
     /// Whether the condition holds now, and what was seen. A probe that fails is its fault.
-    pub(super) fn observe(&self, bound: &Bound) -> Result<(bool, String), Error> {
-        Ok(match bound {
+    pub(super) fn observe(&self, bound: &Bound) -> Result<(bool, Text), Error> {
+        let (holds, read) = match bound {
             Bound::Light { part, index, want } => {
                 let probe = read_probe(&self.engine, &self.refs)?;
                 let glow = self.light.glow(*index, &probe);
@@ -911,7 +912,8 @@ impl Open {
                             "{label} has {} pixels on its glass, and {file} holds {}",
                             shown.len(),
                             pixels.len()
-                        ),
+                        )
+                        .into(),
                     ));
                 }
                 let mut differ = shown
@@ -951,7 +953,10 @@ impl Open {
                 let k = (usize::from(*y) * usize::from(glass.width) + usize::from(*x)) * 4;
                 let pixel = &glass.rgba[k..k + 4];
                 if pixel[3] == 0 {
-                    return Ok((false, format!("{label} pixel {x} {y} is off its glass")));
+                    return Ok((
+                        false,
+                        format!("{label} pixel {x} {y} is off its glass").into(),
+                    ));
                 }
                 let seen = Rgb([pixel[0], pixel[1], pixel[2]]);
                 (seen == *want, format!("{label} pixel {x} {y} is {seen}"))
@@ -1087,24 +1092,19 @@ impl Open {
                     .filter(|d| rule.as_deref().is_none_or(|rule| d.rule() == Some(rule)))
                     .collect();
                 let on: Vec<&Diagnostic> = found.iter().filter(|d| on_name(d, name)).collect();
-                let matched = !on.is_empty();
-                let actual = if matched {
-                    on.iter().map(|d| d.text()).collect::<Vec<_>>().join("; ")
-                } else if found.is_empty() {
-                    let of = rule.as_ref().map(|rule| format!(" rule {rule}"));
-                    format!(
-                        "no {code}{} warning; a chip warning can show up to {} late",
-                        of.unwrap_or_default(),
-                        t(self.max_step_ps)
-                    )
-                } else {
-                    found
-                        .iter()
-                        .map(Diagnostic::text)
-                        .collect::<Vec<_>>()
-                        .join("; ")
-                };
-                (matched, actual)
+                if !on.is_empty() {
+                    return Ok((true, listed("", &on)));
+                }
+                if !found.is_empty() {
+                    return Ok((false, listed("", &found)));
+                }
+                let of = rule.as_ref().map(|rule| format!(" rule {rule}"));
+                let actual = format!(
+                    "no {code}{} warning; a chip warning can show up to {} late",
+                    of.unwrap_or_default(),
+                    t(self.max_step_ps)
+                );
+                (false, actual)
             }
             Bound::NoDiagnostics => {
                 // An orbe limit says nothing of the build, so it fails no test. The verdict
@@ -1114,20 +1114,18 @@ impl Open {
                     .into_iter()
                     .filter(|d| d.runtime() && d.accepted().is_none())
                     .partition(|d| d.group() == Some(Group::OrbeLimit));
-                let text = |found: &[Diagnostic]| {
-                    (found.iter().map(Diagnostic::text).collect::<Vec<_>>()).join("; ")
-                };
+                if !found.is_empty() {
+                    return Ok((false, listed("", &found)));
+                }
+                if !limits.is_empty() {
+                    return Ok((true, listed("only what orbe did not check: ", &limits)));
+                }
                 let late = t(self.max_step_ps);
-                let actual = if !found.is_empty() {
-                    text(&found)
-                } else if limits.is_empty() {
-                    format!("no diagnostics; a chip warning can show up to {late} late")
-                } else {
-                    format!("only what orbe did not check: {}", text(&limits))
-                };
-                (found.is_empty(), actual)
+                let actual = format!("no diagnostics; a chip warning can show up to {late} late");
+                (true, actual)
             }
-        })
+        };
+        Ok((holds, read.into()))
     }
 
     /// Refuses a `warning` condition that names no rule when `code` checks several, with the
@@ -1433,6 +1431,18 @@ fn no_color(r: &crate::target::Ref) -> Error {
         format!("{r} has no colour"),
         "an addressable LED, a part with a reading of rgb, has a colour, such as `@pixel rgb(255,0,0)`",
     )
+}
+
+/// `lead`, then each of `found` with a `; ` between them.
+fn listed<D: std::borrow::Borrow<Diagnostic>>(lead: &str, found: &[D]) -> Text {
+    let mut text = Text::from(lead.to_string());
+    for (index, d) in found.iter().enumerate() {
+        if index > 0 {
+            text.push_str("; ");
+        }
+        text.push(&d.borrow().text());
+    }
+    text
 }
 
 /// Whether `d` names `name` or a part inside it, by the scene names its refs show, such as

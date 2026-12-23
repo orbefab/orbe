@@ -1438,9 +1438,10 @@ impl Session {
             .then_some("I2C")
     }
 
-    /// Whether the firmware has driven signal `signal`'s pin high or low so far, through its
-    /// output stage and not a pull-up, however briefly. [`orbe_mcu::Mcu::drove`] says what
-    /// counts. `None` for a signal no chip that runs firmware has an output on.
+    /// Whether the firmware has driven signal `signal`'s pin high or low at any time so far,
+    /// before a reset or after one, through its output stage and not a pull-up, however briefly.
+    /// [`orbe_mcu::Mcu::drove`] says what counts. `None` for a signal no chip that runs firmware
+    /// has an output on.
     pub fn drove(&self, signal: usize) -> Option<bool> {
         let Ref::Logic(part, _) = self.signals.get(signal)? else {
             return None;

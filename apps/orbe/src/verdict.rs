@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use orbe_scene::Files;
+use orbe_scene::{Files, Rank, Text};
 use orbe_session::Diagnostic;
 use orbe_session::test::Report;
 use orbe_session::verdict::{self as judge, Accept, Kind, Seen};
@@ -882,6 +882,23 @@ pub(crate) fn last(scene: &Path) -> Vec<String> {
     lines
 }
 
+/// `line`, one of [`last`]'s, as text that says whether it is a warning. The label [`verdict`]
+/// starts a line with tells, and nothing a scene names comes before it.
+pub(crate) fn marked(line: &str) -> Text {
+    let labels = [
+        ("problem ", Rank::Problem),
+        ("bench ", Rank::Margin),
+        ("not checked ", Rank::Limit),
+        ("accepted ", Rank::Accepted),
+        ("expected ", Rank::Accepted),
+    ];
+    let said = line.strip_prefix("  ").unwrap_or_default();
+    match labels.iter().find(|(label, _)| said.starts_with(label)) {
+        Some((_, rank)) => Text::finding(*rank, line, line),
+        None => line.to_string().into(),
+    }
+}
+
 /// The last test record on `scene` while it is still fresh, `None` otherwise.
 pub(crate) fn last_record(scene: &Path) -> Option<Value> {
     fresh(scene).ok().map(|(record, _)| record)
@@ -921,4 +938,38 @@ fn fresh(scene: &Path) -> Result<(Value, Vec<String>), String> {
     }
     let names = tests.into_iter().map(|(name, _)| name).collect();
     Ok((record, names))
+}
+
+#[cfg(test)]
+mod tests {
+    use orbe_scene::Rank;
+
+    use super::marked;
+
+    /// A verdict line is a warning by the label it starts with, not by words a name put in it.
+    #[test]
+    fn a_verdict_line_is_a_warning_by_its_label() {
+        let rank = |line: &str| marked(line).found().first().map(|found| found.rank);
+        for (line, want) in [
+            ("  problem      warning[a] led1", Some(Rank::Problem)),
+            (
+                "  accepted     a on led1 in the scene",
+                Some(Rank::Accepted),
+            ),
+            (
+                "  expected     warning[a] led1 (a.test)",
+                Some(Rank::Accepted),
+            ),
+            (
+                "  bench        warning[a] led1 (a.test)",
+                Some(Rank::Margin),
+            ),
+            ("  not checked  warning[a] nano", Some(Rank::Limit)),
+            ("Build problem x.jsonc: 1 problem", None),
+            ("  3 things not checked in this scene", None),
+            ("  seen         problem warning[fake]", None),
+        ] {
+            assert_eq!(rank(line), want, "{line}");
+        }
+    }
 }

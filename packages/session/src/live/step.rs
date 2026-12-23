@@ -344,7 +344,7 @@ impl Open {
             Some((condition, bound)) => {
                 let (passed, actual) = match (met, bound) {
                     (Some(Met::At(at) | Met::Edge(at)), Bound::Level { pin, want, .. }) => {
-                        (true, format!("{pin} {} at {}", want.as_str(), t(at)))
+                        (true, format!("{pin} {} at {}", want.as_str(), t(at)).into())
                     }
                     (met, _) => (met.is_some(), self.observe(bound)?.1),
                 };

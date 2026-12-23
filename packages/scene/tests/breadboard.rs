@@ -442,7 +442,12 @@ fn apply_every_hint(dir: &Path) -> Vec<String> {
             "after every hint:\n{}",
             found
                 .iter()
-                .map(|d| format!("{d}\n  hint was applied from {suggested:?}"))
+                .map(|d| {
+                    format!(
+                        "{}\n  hint was applied from {suggested:?}",
+                        d.text().as_str()
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join("\n")
         )
