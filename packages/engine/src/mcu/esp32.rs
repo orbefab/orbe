@@ -57,8 +57,8 @@ const INPUT_ONLY: Range<u8> = 34..40;
 /// Datasheet v5.3, Table 2-1.
 const SDIO: [u8; 2] = [16, 17];
 
-/// The chip `mcu` describes.
-pub(crate) fn chip(part: PartId, mcu: &Esp32) -> Chip {
+/// The chip `mcu` describes. With `radio` it has its Wi-Fi radio.
+pub(crate) fn chip(part: PartId, mcu: &Esp32, radio: bool) -> Chip {
     let (vcc, gnd) = (mcu.pins[0], mcu.pins[1]);
     let gpios: Vec<u8> = gpios(&mcu.names).collect();
     let pins = &mcu.pins[2..2 + gpios.len()];
@@ -136,6 +136,9 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32) -> Chip {
     .expect("parse checked the ROM and the flash");
     if let Some(mac) = mcu.mac {
         chip.use_mac(mac);
+    }
+    if radio {
+        chip.use_radio();
     }
     // A part with a draw table follows what the chip does, so each change of it is a stop.
     if mcu.draw.is_some() {

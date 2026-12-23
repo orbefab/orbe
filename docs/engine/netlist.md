@@ -157,7 +157,7 @@ Each curve is monotonic in `w` over the range of a quantity it may read, except 
 
 ## Network
 
-`network` is one access point on the air and the subnet behind it, which `orbe-net` runs. A scene's `network` writes it. A netlist without it builds no air, and its runs are the runs it had before the air existed. An `esp32s3` in a netlist with it is built with its radio, as [esp32s3.md](esp32s3.md#the-wi-fi-radio) says.
+`network` is one access point on the air and the subnet behind it, which `orbe-net` runs. A scene's `network` writes it. A netlist without it builds no air, and its runs are the runs it had before the air existed. An `esp32s3` or an `esp32` in a netlist with it is built with its radio, as [esp32s3.md](esp32s3.md#the-wi-fi-radio) and [esp32.md](esp32.md#wi-fi) say.
 
 ```json
 "network": {

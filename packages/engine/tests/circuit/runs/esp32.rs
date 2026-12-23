@@ -157,6 +157,15 @@ impl Board {
         self
     }
 
+    /// The WPA2 network the Wi-Fi sketches join.
+    fn network(mut self) -> Board {
+        self.netlist["network"] = json!({
+            "ssid": "orbe", "bssid": "02:6f:72:62:65:01", "channel": 6,
+            "passphrase": "orbe-password", "rssi_dbm": -61,
+        });
+        self
+    }
+
     fn open(&self) -> Session {
         let json = serde_json::to_vec(&self.netlist).unwrap();
         Session::open_json(&json, &self.blobs).unwrap_or_else(|refused| panic!("{refused:?}"))
@@ -649,4 +658,51 @@ fn a_run_in_any_steps_is_the_same_run_over_a_brown_out_and_a_power_cycle() {
     for net in ["vcc", "GPIO1", "GPIO2"] {
         assert_eq!(volts(&split, net), volts(&whole, net), "{net}");
     }
+}
+
+/// The chip joins the netlist's network and holds an address there, in one call as in many. An
+/// access point that goes down takes the address with it.
+#[test]
+fn a_stock_station_joins_the_network() {
+    let whole = std::thread::spawn(|| {
+        let mut whole = Board::new("station", &["GPIO2"]).network().open();
+        whole.advance_to(ms(5_000));
+        whole
+    });
+    let mut split = Board::new("station", &["GPIO2"]).network().open();
+    let mut step = 7_654_321;
+    while split.now() < ms(5_000) {
+        assert_eq!(split.status(), Status::Running, "{:?}", split.fault());
+        step = (step * 48_271) % 0x7fff_ffff;
+        let to = split.now().as_ps() + step * 16;
+        split.advance_to(Time::from_ps(to).min(ms(5_000)));
+    }
+    let mut whole = whole.join().unwrap();
+    assert_eq!(whole.status(), Status::Running, "{:?}", whole.fault());
+    assert_eq!(whole.diagnostics(), []);
+    let text = "ready\r\nmode 1\nscan 1\nap orbe ch 6 rssi -61 auth 3\nip 192.168.1.100\n";
+    assert_eq!(printed(&whole), text);
+    let ip = std::net::Ipv4Addr::new(192, 168, 1, 100);
+    assert_eq!(whole.joined_ip("u1"), Some(ip));
+    assert_eq!(all_printed(&split), all_printed(&whole));
+    assert_eq!(split.network_since(0), whole.network_since(0));
+    whole.set_network_up(false).unwrap();
+    whole.advance_to(ms(5_100));
+    assert_eq!(whole.joined_ip("u1"), None);
+}
+
+/// Without a network the chip has no radio, and with `draw` it has no figure for one.
+#[test]
+fn a_station_with_no_network_or_with_a_draw_ends_at_the_radio() {
+    let ends = |board: Board| {
+        let mut session = board.open();
+        session.advance_to(ms(600));
+        format!("{:?}", session.fault().expect("the radio ends the run"))
+    };
+    let alone = ends(Board::new("station", &["GPIO2"]));
+    assert!(alone.contains("peripheral: \"Wi-Fi\""), "{alone}");
+    let drawing = Board::new("station", &["GPIO2"]).network();
+    let drawing = ends(drawing.chip("draw", draw()));
+    assert!(drawing.contains("the Wi-Fi radio"), "{drawing}");
+    assert!(drawing.contains("what it draws"), "{drawing}");
 }

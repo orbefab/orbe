@@ -36,4 +36,17 @@ A part with [`draw`](netlist.md#esp32) draws its own current from `VCC` to `GND`
 - **Off.** Without its supply, or while `CHIP_PU` holds it in reset.
 - **CPU.** The row of its CPU clock, with no core running, one, or both. The crystal takes the 40 MHz row, and the PLL its 80, 160 or 240 MHz row. A core is idle in its `WAITI`, and while it is held. A new count of running cores takes the row once it has held for 100 us.
 
-Table 4-2 of the ESP32 Series Datasheet v5.3 gives each clock a range, such as 30 mA to 68 mA at 240 MHz, and does not say what the cores do at its ends. A part can take the low end for two idle cores and the high end for two running ones. The radio and the sleep modes have no row, since a sketch that uses one ends its run.
+Table 4-2 of the ESP32 Series Datasheet v5.3 gives each clock a range, such as 30 mA to 68 mA at 240 MHz, and does not say what the cores do at its ends. A part can take the low end for two idle cores and the high end for two running ones. The radio and the sleep modes have no row, so a sketch that turns one on ends its run on a part with `draw`.
+
+## Wi-Fi
+
+A chip in a netlist with a [`network`](netlist.md#network) has its radio, as an ESP32-S3 does. A sketch that starts the radio without one ends the run with `chip.unsupported_setting`. A stock Arduino station scans, joins an open or a WPA2 network, takes an address over DHCP, sends and receives packets, and sleeps between beacons. A join to a network that is not there, with a wrong password, or to an access point that goes away ends with the reason IDF gives for it.
+
+The classic ESP32's MAC is one design with the ESP32-S3's, and [`s3/wifi.rs`](../../packages/socs/espressif/src/s3/wifi.rs) models both: the frames it sends and receives, their timing, the receive list, the key table and CCMP-128, as [esp32s3.md](esp32s3.md#the-wi-fi-radio) says. [`esp32/wifi.rs`](../../packages/socs/espressif/src/esp32/wifi.rs) holds what is the classic's own: the address of each register, the event bits, the header before each frame received and the power bits. No Espressif document describes these registers. Their addresses come from the [esp32-open-mac](https://github.com/esp32-open-mac) project and from what the driver does with them, and none has been checked against a board.
+
+- **Tuning.** The PHY's calibration runs as on a chip and changes nothing. The radio is on the channel its PLL was last set to, and receives while `RTC_CNTL_ANA_CONF_REG` powers it.
+- **Strength.** `WiFi.RSSI()` reads the network's `rssi_dbm`.
+- **Crypto.** The CPU's AES block runs one block at a time, with a key of 128, 192 or 256 bits, and is done at once. The MAC seals and opens frames itself. The RSA block ends the run by name.
+- **ADC2.** On a chip a read of ADC2 fails while Wi-Fi runs. The model lets it go through.
+
+A register of the radio that a station does not touch ends the run by name, and so does any mode of it the model does not run.
