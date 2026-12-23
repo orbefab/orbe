@@ -3,7 +3,7 @@
 # It opens paused, and after Play the time reading changes. WebKit draws the board. Headless
 # Firefox on Linux cannot create a WebGL context, so the page shows that error instead of
 # the board. After Play its time reading still changes, and those console lines are the
-# expected ones. The site's Get orbe page, parts page and Blocks page load on vite preview.
+# expected ones. The site's Docs page, parts page and Blocks page load on vite preview.
 # A Block page draws its Block in WebKit. In Firefox it shows one sentence in place of the
 # view and starts no renderer, so it logs none of those lines. Any other page error or
 # console error fails the check.

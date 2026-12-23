@@ -7,7 +7,7 @@ const viewer = `http://127.0.0.1:${viewerPort}`;
 const site = `http://127.0.0.1:${sitePort}`;
 
 const PAGES = [
-  ["/orbe/", "A hardware simulator for the AI agent you already use."],
+  ["/orbe/", "Docs"],
   ["/orbe/parts/", "Parts"],
   ["/orbe/blocks/", "Blocks"],
 ] as const;

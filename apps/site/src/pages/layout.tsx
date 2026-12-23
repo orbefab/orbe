@@ -151,7 +151,13 @@ export function Command({ text, testId, stacked = false }: { text: string; testI
       data-copy-root
       data-testid={testId}
     >
-      <pre className="wrap-anywhere min-w-0 flex-1 whitespace-pre-wrap py-[7px] font-medium font-mono text-sm leading-[1.65]" data-copy-text>
+      <pre
+        className={cn(
+          "wrap-anywhere min-w-0 flex-1 whitespace-pre-wrap py-[7px] font-medium font-mono text-sm leading-[1.65]",
+          stacked && "max-sm:pt-3.5",
+        )}
+        data-copy-text
+      >
         {text}
       </pre>
       <CopyButton className={stacked ? "max-sm:absolute max-sm:top-2 max-sm:right-2" : undefined} text={text} />

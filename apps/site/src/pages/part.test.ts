@@ -77,9 +77,9 @@ describe("the part page", () => {
 
   it("lists every value's source in a closed section", () => {
     const sources = section(page(), "Sources");
-    expect(sources).toMatch(/<details data-testid="sources"><summary/);
+    expect(sources).toMatch(/<details[^>]* data-testid="sources"[^>]*><summary/);
     expect(sources).not.toMatch(/<details[^>]* open/);
-    expect(sources).toContain("Where each of 4 values comes from, 1 of them estimates");
+    expect(sources).toContain("Where each of 4 values comes from, one of them an estimate");
     expect(sources).toContain(`href="https://example.com/xc6206.pdf"`);
     expect(sources).toContain("p5 3.3 V row");
     expect(sources).toContain("absolute max");
@@ -112,7 +112,7 @@ describe("the part page", () => {
     });
     const notes = section(html, "Not simulated");
     expect(notes).toContain("Thermal shutdown");
-    expect(notes).toMatch(/<details data-testid="inner-notes"><summary[^>]*>3 notes on the parts inside<\/summary>/);
+    expect(notes).toMatch(/<details[^>]* data-testid="inner-notes"[^>]*><summary[^>]*><span[^>]*>3 notes on the parts inside<\/span>/);
     expect(notes).toContain(`href="/orbe/parts/atmega328p-tqfp32/"`);
     expect(notes).toContain("<li>The analog comparator</li><li>Brown-out detection</li>");
     expect(notes).toContain("<li>USB enumeration</li>");

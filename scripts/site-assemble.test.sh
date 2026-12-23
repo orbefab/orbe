@@ -22,7 +22,7 @@ sha256=$(scripts/tree-sha256.sh "$catalog")
 
 clean=$work/clean
 mkdir -p "$clean/assets" "$clean/parts/led" "$clean/r"
-echo '<!doctype html><title>Get orbe</title>' >"$clean/index.html"
+echo '<!doctype html><title>Docs</title>' >"$clean/index.html"
 echo 'console.log(1)' >"$clean/assets/app.js"
 echo '<p>led</p>' >"$clean/parts/led/index.html"
 printf 'wrangler.json\n.dev.vars\n' >"$clean/.assetsignore"

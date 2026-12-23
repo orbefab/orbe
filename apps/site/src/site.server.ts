@@ -7,7 +7,6 @@ import { readmeParagraphs } from "./readme";
 import { type BlockRecord, dependencyId, type Item, type PartRecord } from "./records";
 import type { Searchable } from "./search";
 import { type PartSection, sectionOfPart } from "./sections";
-import { STARTER } from "./starter";
 
 /** A link to an item's page, with its title. */
 export interface Linked {
@@ -84,20 +83,6 @@ const card = ({ record }: Item<BlockRecord>): BlockCard => {
 const dependencyIds = (record: PartRecord | BlockRecord) => record.registryDependencies.map(dependencyId);
 
 export const blockCards = () => data.blocks.map(card);
-
-export const home = () => {
-  const block = data.blocks.find((entry) => entry.record.name === STARTER);
-  const sceneFile = block?.record.files.find((file) => file.path === "scene.jsonc");
-  const scene = sceneFile === undefined ? undefined : data.texts[sceneFile.sha256];
-  if (scene === undefined) throw new Error(`${STARTER} has no scene.jsonc`);
-  return {
-    blocks: blockCards().length,
-    picture: blockPictures.has(STARTER) ? at.blockPicture(STARTER) : null,
-    hold: circuitOf(STARTER).hold,
-    parts: data.parts.filter((item) => item.listed !== false).length,
-    scene,
-  };
-};
 
 const pictures = new Set(data.pictures.parts);
 

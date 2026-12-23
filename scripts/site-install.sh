@@ -27,10 +27,10 @@ embeds=$(find "$dist/blocks" -mindepth 3 -maxdepth 3 -name index.html | wc -l)
 [[ $(grep -rlE 'orbe add [a-z]' "$dist/parts" "$dist/blocks" --include=index.html | wc -l) -eq $((parts + blocks)) ]] ||
   fail "not every part and Block page shows its orbe add line"
 grep -q 'curl -fsSL https://orbefab.com/orbe/install.sh | sh' "$dist/index.html" ||
-  fail "Get orbe shows no install command"
+  fail "Docs shows no install command"
 grep -q 'href="https://github.com/orbefab/orbe"' "$dist/index.html" ||
-  fail "Get orbe links no repo"
+  fail "Docs links no repo"
 [[ -f $dist/install.sh ]] || fail "the build does not serve install.sh"
 cmp -s scripts/install.sh "$dist/install.sh" ||
   fail "install.sh is not scripts/install.sh"
-echo "scripts/site-install.sh: orbe add is on $parts part and $blocks Block pages, and Get orbe shows the install command and the repo"
+echo "scripts/site-install.sh: orbe add is on $parts part and $blocks Block pages, and Docs shows the install command and the repo"

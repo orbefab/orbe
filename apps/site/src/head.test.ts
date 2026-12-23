@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { breadcrumbJsonLd, head, softwareApplicationJsonLd } from "./head.ts";
-import { HOME_DESCRIPTION } from "./llms.ts";
+import { DOCS_DESCRIPTION, WHAT_IT_IS } from "./llms.ts";
 import { at } from "./paths.ts";
 
 describe("head", () => {
@@ -13,8 +13,8 @@ describe("head", () => {
   });
 
   it("emits SoftwareApplication JSON-LD for /orbe/", () => {
-    const jsonLd = softwareApplicationJsonLd(HOME_DESCRIPTION);
-    const page = head({ title: "Get orbe", description: HOME_DESCRIPTION, path: at.home, jsonLd });
+    const jsonLd = softwareApplicationJsonLd(WHAT_IT_IS);
+    const page = head({ title: "Docs", description: DOCS_DESCRIPTION, path: at.home, jsonLd });
     expect(page.scripts).toHaveLength(1);
     expect(page.scripts[0]?.type).toBe("application/ld+json");
     expect(JSON.parse(page.scripts[0]?.children ?? "")).toEqual(jsonLd);
@@ -22,7 +22,7 @@ describe("head", () => {
       "@context": "https://schema.org",
       "@type": "SoftwareApplication",
       name: "orbe",
-      description: HOME_DESCRIPTION,
+      description: WHAT_IT_IS,
       applicationCategory: "DeveloperApplication",
       operatingSystem: "Linux x86_64, Linux arm64, macOS arm64",
       offers: {

@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { LIMITS } from "@orbe/brand/links";
 import { describe, expect, it } from "vitest";
 import type { Catalog } from "../build/catalog.ts";
 import { releaseLastmod, sitemapXml } from "../build/inputs.ts";
@@ -9,8 +10,7 @@ import {
   BLOCKS_DESCRIPTION,
   discoveryEntries,
   discoveryPaths,
-  HOME_DESCRIPTION,
-  LIMITS,
+  DOCS_DESCRIPTION,
   llmsFullTxt,
   llmsTxt,
   ORIGIN,
@@ -187,7 +187,7 @@ describe("discoveryPaths, sitemapXml and llms output", () => {
     expect(txt).toContain("- [Uno blink](https://orbefab.com/orbe/blocks/uno-blink/): Blinks the on-board LED.");
     expect(txt).toContain("- [LED 5mm](https://orbefab.com/orbe/parts/led-5mm/)\n");
     expect(full).toContain("### Uno blink\n\nURL: https://orbefab.com/orbe/blocks/uno-blink/\n\nBlinks the on-board LED.");
-    expect(full).toContain("### Get orbe\n\nURL: https://orbefab.com/orbe/\n\n" + HOME_DESCRIPTION);
+    expect(full).toContain(`### Docs\n\nURL: https://orbefab.com/orbe/\n\n${DOCS_DESCRIPTION}`);
   });
 
   it("derives sitemap lastmod dates from release tags, dates a part no tag holds by the commit, and omits unlisted parts", () => {
@@ -265,11 +265,9 @@ describe("discoveryPaths, sitemapXml and llms output", () => {
 
 describe("route copy sync", () => {
   it("keeps index descriptions aligned with the route files", () => {
-    const homeRoute = readFileSync(resolve(import.meta.dirname, "routes/index.tsx"), "utf8");
     const blocksRoute = readFileSync(resolve(import.meta.dirname, "routes/blocks/index.tsx"), "utf8");
     const partsRoute = readFileSync(resolve(import.meta.dirname, "routes/parts/index.tsx"), "utf8");
 
-    expect(homeRoute).toContain(HOME_DESCRIPTION);
     expect(blocksRoute).toContain(BLOCKS_DESCRIPTION);
     expect(partsRoute.replace(/\$\{[^}]+\}/g, "42")).toContain(partsDescription(42));
   });
