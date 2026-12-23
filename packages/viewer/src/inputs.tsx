@@ -1,9 +1,13 @@
-// The Inputs card: each world quantity and live param as a typed number between large − and +
-// buttons, and each bool as one large switch. A held button walks the value and sends one `set`
-// when it lifts. Enter, Tab or leaving the field sends the typed text to the session verbatim, as
+// The Inputs card: each world quantity and live param as a slider under a typed number between −
+// and + buttons, and each bool as a switch. A drag or a held button walks the value and sends one
+// `set` when it lifts. Enter, Tab or leaving the field sends the typed text to the session verbatim, as
 // `orbe set` reads it, so nothing snaps to a grid on the page. Escape drops it.
 
+import { Slider, SliderControl, SliderIndicator, SliderThumb, SliderTrack } from "@ui-sdk/react/slider";
+import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
+import { Minus, Plus } from "lucide-react";
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Chevron } from "./cards";
 import { useLatest, useRepeat } from "./hooks";
 import type { Command, Reply, SceneMessage } from "./protocol";
 import type { SessionSource } from "./session";
@@ -32,12 +36,14 @@ const SETTLE_MS = 300;
  * until a frame shows it. */
 function useThumb(control: Control, frame: number, send: (command: Command) => Promise<boolean>) {
   const [thumb, setThumb] = useState<Thumb>(IDLE);
-  const live = useRef({ thumb, frame });
+  // `began` is what the control showed when the person took the thumb.
+  const live = useRef({ thumb, frame, began: frame });
   live.current.frame = frame;
   const apply = useCallback(
     (event: ThumbEvent) => {
       const before = live.current.thumb;
       const after = nextThumb(before, event);
+      if (after.kind === "moving" && before.kind !== "moving") live.current.began = shownValue(before, live.current.frame);
       live.current.thumb = after;
       setThumb(after);
       if (after.kind === "sending" && after !== before) {
@@ -114,7 +120,7 @@ function useTyped(control: Control, frame: { readonly current: { readonly frame:
 }
 
 const BIG =
-  "grid h-10 w-10 shrink-0 select-none place-items-center rounded-md border border-orbe-line bg-orbe-field text-[18px] text-orbe-fg [touch-action:none] hover:border-orbe-field-line active:bg-orbe-accent/30 disabled:opacity-40";
+  "grid size-10 shrink-0 touch-none select-none place-items-center rounded-full enabled:hover:bg-orbe-lift enabled:active:bg-orbe-accent enabled:active:text-black disabled:opacity-35";
 
 function InputRow({ control, frame, off, send, caption }: { control: Control; frame: number; off: boolean; send: Send; caption?: string }) {
   const set = useCallback((command: Command) => send(command).then((reply) => reply?.ok === true), [send]);
@@ -170,63 +176,95 @@ function InputRow({ control, frame, off, send, caption }: { control: Control; fr
     keyTimer.current = window.setTimeout(settle, SETTLE_MS);
   };
   const name = caption ?? label;
+  const named = unit === "" ? label : `${label} in ${unit}`;
   if (control.kind === "toggle") {
     const on = shown !== 0;
     return (
-      <div className="flex items-center gap-2">
-        <span className="min-w-0 flex-1 truncate text-[12px] text-orbe-muted">{name}</span>
+      <div className="flex items-center gap-2 py-1">
+        <span className="min-w-0 flex-1 break-words text-sm font-semibold">{name}</span>
         <span className="sr-only" data-frame={String(frame)} data-testid={`${id}-value`}>
           {on ? "true" : "false"}
         </span>
-        <button
-          aria-checked={on}
+        <Switch
           aria-label={label}
-          className={`h-10 w-20 rounded-md border text-[13px] disabled:opacity-40 ${on ? "border-orbe-accent/60 bg-orbe-accent/25 text-orbe-accent" : "border-orbe-line bg-orbe-field text-orbe-fg"}`}
+          checked={on}
+          className="flex h-8 w-13 shrink-0 cursor-pointer items-center rounded-full bg-orbe-lift p-0.75 transition-colors motion-reduce:transition-none data-[checked]:bg-orbe-accent data-[disabled]:opacity-40"
           data-testid={id}
           disabled={off}
-          onClick={() => apply({ type: "send", value: on ? 0 : 1, frame: live.current.frame })}
-          role="switch"
-          type="button"
+          onCheckedChange={(next) => apply({ type: "send", value: next ? 1 : 0, frame: live.current.frame })}
         >
-          {on ? "on" : "off"}
-        </button>
+          <SwitchThumb className="block size-6.5 rounded-full bg-white shadow-sm transition-transform motion-reduce:transition-none data-[checked]:translate-x-5" />
+        </Switch>
       </div>
     );
   }
   return (
-    <div className="flex flex-col gap-1" data-testid={id}>
-      <label className="text-[11px] text-orbe-muted" htmlFor={`${id}-value`}>
-        {name}
-        {unit === "" ? "" : ` (${unit})`}
-      </label>
-      <div className="flex items-center gap-1.5">
-        <button aria-label={`Less ${label}`} className={BIG} data-testid={`${id}-dec`} disabled={off || nextOf(shown, -1) === undefined} type="button" {...less}>
-          −
-        </button>
-        <input
-          aria-label={unit === "" ? label : `${label} in ${unit}`}
-          className={`h-10 min-w-0 flex-1 rounded-md border bg-orbe-field px-2 text-center text-[15px] tabular-nums text-orbe-fg outline-none focus:border-orbe-accent ${why === null ? "border-orbe-line" : "border-orbe-bad"}`}
-          data-frame={String(frame)}
-          data-testid={`${id}-value`}
-          disabled={off}
-          id={`${id}-value`}
-          inputMode="decimal"
-          onBlur={commit}
-          onChange={(event) => change(event.currentTarget.value)}
-          onFocus={(event) => event.currentTarget.select()}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") reset();
-            else if (event.key === "Enter") commit();
-            else key(event);
-          }}
-          value={typed ?? formatValue(shown)}
-        />
-        <button aria-label={`More ${label}`} className={BIG} data-testid={`${id}-inc`} disabled={off || nextOf(shown, 1) === undefined} type="button" {...more}>
-          +
-        </button>
+    <div className="flex flex-col gap-1.5" data-testid={id}>
+      <div className="flex flex-col gap-1.5 @xs:flex-row @xs:items-center @xs:justify-between">
+        <label className="min-w-0 break-words text-sm font-semibold" htmlFor={`${id}-value`}>
+          {name}
+          {unit === "" ? "" : ` (${unit})`}
+        </label>
+        <div className={`flex w-full shrink-0 items-center @xs:w-40 rounded-full bg-orbe-field ring-inset focus-within:ring-2 ${why === null ? "focus-within:ring-orbe-accent" : "ring-2 ring-orbe-bad"}`}>
+          <button aria-label={`Less ${label}`} className={BIG} data-testid={`${id}-dec`} disabled={off || nextOf(shown, -1) === undefined} type="button" {...less}>
+            <Minus aria-hidden="true" className="size-4" />
+          </button>
+          <input
+            aria-label={named}
+            className="h-10 min-w-0 flex-1 bg-transparent px-2 text-center text-base font-semibold text-orbe-fg outline-none"
+            data-frame={String(frame)}
+            data-testid={`${id}-value`}
+            disabled={off}
+            id={`${id}-value`}
+            inputMode="decimal"
+            onBlur={commit}
+            onChange={(event) => change(event.currentTarget.value)}
+            onFocus={(event) => event.currentTarget.select()}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") reset();
+              else if (event.key === "Enter") commit();
+              else key(event);
+            }}
+            value={typed ?? formatValue(shown)}
+          />
+          <button aria-label={`More ${label}`} className={BIG} data-testid={`${id}-inc`} disabled={off || nextOf(shown, 1) === undefined} type="button" {...more}>
+            <Plus aria-hidden="true" className="size-4" />
+          </button>
+        </div>
       </div>
+      {control.kind === "slider" ? (
+        <Slider
+          disabled={off}
+          format={() => (unit === "" ? formatValue(shown) : `${formatValue(shown)} ${unit}`)}
+          max={control.stops.length - 1}
+          min={0}
+          onValueChange={(at) => {
+            const value = control.stops[at];
+            if (value === undefined) return;
+            reset();
+            // A drag that ends where it began commits nothing, so the value it began at comes back.
+            const { thumb: held, began, frame: latest } = live.current;
+            if (held.kind === "moving" && at === nearest(control.stops, began)) apply({ type: "back", value: began, frame: latest });
+            else apply({ type: "move", value });
+          }}
+          onValueCommit={settle}
+          thumbAlignment="edge"
+          value={nearest(control.stops, shown)}
+        >
+          <SliderControl className="flex h-7 cursor-pointer touch-none items-center data-[disabled]:opacity-40">
+            <SliderTrack className="relative h-1.5 w-full rounded-full bg-orbe-lift">
+              <SliderIndicator className="absolute h-full rounded-full bg-orbe-accent" />
+              <SliderThumb
+                aria-label={named}
+                className="block size-5 rounded-full border-[5px] border-orbe-accent bg-white shadow-md has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-orbe-fg"
+                data-testid={`${id}-slider`}
+              />
+            </SliderTrack>
+          </SliderControl>
+        </Slider>
+      ) : null}
       {why === null ? null : (
-        <div className="text-[11px] leading-snug">
+        <div className="px-1 text-xs leading-snug">
           <div className="text-orbe-bad" data-testid={`${id}-error`}>
             {why.message}
           </div>
@@ -249,15 +287,15 @@ function InputGroup({ part, children }: { part: string; children: ReactNode }) {
     <div className="flex flex-col gap-2" data-testid={`param-group-${slug}`}>
       <button
         aria-expanded={open}
-        className="flex items-center gap-1.5 text-left text-[12px] text-orbe-fg hover:text-orbe-accent"
+        className="flex min-h-9 items-center gap-1.5 text-left text-sm font-semibold"
         data-testid={`param-group-${slug}-toggle`}
         onClick={() => setOpen((was) => !was)}
         type="button"
       >
-        <span aria-hidden="true">{open ? "▾" : "▸"}</span>
         <span>{part}</span>
+        <Chevron open={open} />
       </button>
-      {open ? <div className="flex flex-col gap-2 border-l border-orbe-line pl-2">{children}</div> : null}
+      {open ? <div className="flex flex-col gap-3 border-l-2 border-orbe-line pl-3">{children}</div> : null}
     </div>
   );
 }
@@ -271,7 +309,7 @@ export function InputsBody({ scene, source, send }: { scene: SceneMessage; sourc
   const groups = useMemo(() => groupParamControls(params), [params]);
   const off = frame?.state === "stopped" || frame?.state === "faulted";
   return (
-    <div className="flex flex-col gap-2.5 p-2" data-testid="inputs">
+    <div className="@container flex flex-col gap-4 px-3.5 pb-3.5" data-testid="inputs">
       {world.map((control, k) => (
         <InputRow control={control} frame={frame?.world?.[k] ?? control.start} key={control.id} off={off} send={send} />
       ))}
@@ -295,7 +333,7 @@ export function InputsBody({ scene, source, send }: { scene: SceneMessage; sourc
         );
       })}
       {off ? (
-        <p className="m-0 text-[11px] text-orbe-muted" data-testid="inputs-off">
+        <p className="m-0 text-sm text-orbe-muted" data-testid="inputs-off">
           {`The session ${frame?.state}, so every input stays where it is.`}
         </p>
       ) : null}
