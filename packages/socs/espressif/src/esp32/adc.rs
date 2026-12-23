@@ -85,7 +85,7 @@ const HALL_FORCES: u32 = 0x3 << 26;
 const DAC_XPD: u32 = 0xf;
 
 /// The GPIO of each channel, `soc/esp32/include/soc/adc_channel.h`.
-const CHANNELS: [&[u8]; 2] = [
+pub(crate) const CHANNELS: [&[u8]; 2] = [
     &[36, 37, 38, 39, 32, 33, 34, 35],
     &[4, 0, 2, 15, 13, 12, 14, 27, 25, 26],
 ];

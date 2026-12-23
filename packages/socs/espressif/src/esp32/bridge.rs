@@ -1,0 +1,470 @@
+//! The classic ESP32 on the `orbe-mcu` contract. Each GPIO the host wires becomes an output and a
+//! watch around [`Esp32`], each byte a UART sends is a frame of `UART0`, `UART1` or `UART2`, and
+//! the chip's 480 MHz tick converts between picoseconds and its timeline.
+//!
+//! Its samples are its wired ADC pads, each against `GND`, in output order. A conversion's start is
+//! a stop that asks for them, and the chip takes its pad's voltage there.
+//!
+//! The chip is off until its supply and `CHIP_PU` are both high. It then starts as the real one
+//! does, in its mask ROM, with the bytes its flash has. Losing either turns it off again, and
+//! what it holds outside its flash is gone.
+//!
+//! The chip's cores may stand a few cycles past the time of a stop. So a pad's drive comes from the
+//! change the chip tells of, and never from the chip as it stands.
+
+use std::collections::VecDeque;
+
+use orbe_mcu::{self as mcu, Frame, Mcu, Note, Phase};
+use orbe_model::{Drive, Readings, Stop, Time};
+
+use super::{Esp32, Fault, Halt, Refused, Why};
+use crate::host::{flash_refused, pad_drive, pc, tick, time, unsupported};
+use crate::s3::{PadDrive, Pc, Tick};
+
+/// The supply pins, the GPIOs a board can wire, and the chip's enable and reset pin, `CHIP_PU`,
+/// which boards label `EN`. GPIO6 to GPIO11 carry the flash. GPIO20 is on one package only, and
+/// GPIO24 and GPIO28 to GPIO31 do not exist.
+pub const PINS: [&str; 31] = [
+    "VCC", "GND", "GPIO0", "GPIO1", "GPIO2", "GPIO3", "GPIO4", "GPIO5", "GPIO12", "GPIO13",
+    "GPIO14", "GPIO15", "GPIO16", "GPIO17", "GPIO18", "GPIO19", "GPIO21", "GPIO22", "GPIO23",
+    "GPIO25", "GPIO26", "GPIO27", "GPIO32", "GPIO33", "GPIO34", "GPIO35", "GPIO36", "GPIO37",
+    "GPIO38", "GPIO39", "CHIP_PU",
+];
+
+/// Whether `pad` is a channel of an ADC. ESP32 datasheet v5.3, section 4.9.1.
+pub fn adc_pad(pad: u8) -> bool {
+    super::adc::CHANNELS
+        .iter()
+        .any(|channels| channels.contains(&pad))
+}
+
+/// Whether the chip runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Power {
+    /// Before the first `input` at t = 0. It runs from there unless that input turns it off.
+    Init,
+    /// Its supply or `CHIP_PU` is low.
+    Off,
+    /// It runs, with its tick 0 at `origin`.
+    On { origin: Time },
+}
+
+/// What comes next and has no place in the stop before it.
+#[derive(Clone, Copy, Debug)]
+enum Next {
+    /// The chip told of it.
+    Halt(Halt),
+    /// The pads take what the chip does to them at power-on.
+    PowerOn,
+    /// The pads let go.
+    PowerOff,
+}
+
+/// An ESP32 and the GPIOs the host wired.
+#[derive(Debug)]
+pub struct Bridge {
+    chip: Esp32,
+    /// The GPIO of each output and watch.
+    gpios: Vec<u8>,
+    /// The output of each GPIO with one.
+    outputs: [Option<u8>; 40],
+    /// The GPIO of each sample.
+    sampled: Vec<u8>,
+    image: Vec<Drive>,
+    /// Whether each output pulls down, beside its drive in `image`.
+    pulled_down: Vec<bool>,
+    /// The GPIOs' levels it last took, in watch order. Empty before the first input.
+    levels: Vec<bool>,
+    power: Power,
+    next: Option<(Time, Next)>,
+    /// The latest time this copy has given the host: its last stop, or the limit of a call
+    /// that met none.
+    served: Option<Time>,
+    /// The fault that ended its run, once a stop reported it.
+    fault: Option<(Time, Fault)>,
+    /// The frames sent before the chip last turned off that `deliver` has not handed over.
+    archived: VecDeque<Frame>,
+    /// Its program had started before the chip last turned off.
+    ran: bool,
+    /// Bit `k` is output `k`, which its program drove high or low up to some stop. What it drives
+    /// now joins when it changes.
+    drove: u64,
+}
+
+impl Clone for Bridge {
+    fn clone(&self) -> Self {
+        Bridge {
+            chip: self.chip.clone(),
+            gpios: self.gpios.clone(),
+            sampled: self.sampled.clone(),
+            image: self.image.clone(),
+            pulled_down: self.pulled_down.clone(),
+            levels: self.levels.clone(),
+            archived: self.archived.clone(),
+            ..*self
+        }
+    }
+
+    /// Keeps the cores' decode tables when they hold on `source`'s code, which spares a rewind
+    /// to the committed copy decoding its code again.
+    fn clone_from(&mut self, source: &Self) {
+        let Bridge {
+            chip,
+            gpios,
+            outputs,
+            sampled,
+            image,
+            pulled_down,
+            levels,
+            power,
+            next,
+            served,
+            fault,
+            archived,
+            ran,
+            drove,
+        } = self;
+        chip.copy_from(&source.chip);
+        gpios.clone_from(&source.gpios);
+        sampled.clone_from(&source.sampled);
+        image.clone_from(&source.image);
+        pulled_down.clone_from(&source.pulled_down);
+        levels.clone_from(&source.levels);
+        archived.clone_from(&source.archived);
+        *outputs = source.outputs;
+        *power = source.power;
+        *next = source.next;
+        *served = source.served;
+        *fault = source.fault;
+        *ran = source.ran;
+        *drove = source.drove;
+    }
+}
+
+impl Bridge {
+    /// `chip` at power-on, wired on `gpios` in output order. They are the pads it started with a
+    /// net on.
+    pub fn new(mut chip: Esp32, gpios: Vec<u8>) -> Bridge {
+        chip.hear_serial();
+        let mut outputs = [None; 40];
+        for (k, &gpio) in gpios.iter().enumerate() {
+            outputs[usize::from(gpio)] = Some(k as u8);
+        }
+        let mut bridge = Bridge {
+            sampled: gpios.iter().copied().filter(|&pad| adc_pad(pad)).collect(),
+            image: vec![Drive::Off; gpios.len()],
+            pulled_down: vec![false; gpios.len()],
+            chip,
+            gpios,
+            outputs,
+            levels: Vec::new(),
+            power: Power::Init,
+            next: None,
+            served: None,
+            fault: None,
+            archived: VecDeque::new(),
+            ran: false,
+            drove: 0,
+        };
+        bridge.take_pads();
+        bridge
+    }
+
+    fn origin(&self) -> Time {
+        match self.power {
+            Power::On { origin } => origin,
+            Power::Init | Power::Off => Time::ZERO,
+        }
+    }
+
+    fn to_tick(&self, at: Time) -> Tick {
+        let since = at.as_ps().saturating_sub(self.origin().as_ps());
+        tick(Time::from_ps(since))
+    }
+
+    fn time(&self, at: Tick) -> Time {
+        Time::from_ps(self.origin().as_ps().saturating_add(time(at).as_ps()))
+    }
+
+    /// `at`, or the first picosecond past the last time given to the host.
+    fn no_earlier(&self, at: Time) -> Time {
+        let after = |served: Time| Time::from_ps(served.as_ps() + 1);
+        self.served.map_or(at, |served| at.max(after(served)))
+    }
+
+    /// Puts each output at what the chip does to its pad, which holds only where the chip has not
+    /// run yet.
+    fn take_pads(&mut self) {
+        for k in 0..self.gpios.len() {
+            self.put(k, self.chip.drive(self.gpios[k]));
+        }
+    }
+
+    fn put(&mut self, output: usize, drive: PadDrive) {
+        let (drive, pulled_down, _) = pad_drive(drive);
+        self.image[output] = drive;
+        self.pulled_down[output] = pulled_down;
+    }
+
+    /// Adds the drives up to now to what its program drove.
+    fn note_drives(&mut self) {
+        if self.started() {
+            self.drove |= self.driven();
+        }
+    }
+
+    /// Bit `k` is output `k`, driven high or low now.
+    fn driven(&self) -> u64 {
+        (self.image.iter().enumerate())
+            .filter(|(_, drive)| matches!(drive, Drive::High | Drive::Low))
+            .fold(0, |pins, (k, _)| pins | 1 << k)
+    }
+
+    /// What comes next, and its time, through `limit`.
+    fn next(&mut self, limit: Time) -> Option<(Time, Next)> {
+        if self.next.is_none() {
+            let runs = match self.power {
+                Power::Init => true,
+                Power::On { origin } => origin <= limit,
+                Power::Off => false,
+            };
+            if !runs || self.fault.is_some() {
+                return None;
+            }
+            let halt = self.chip.run_until(self.to_tick(limit))?;
+            self.next = Some((self.no_earlier(self.time(halt.at())), Next::Halt(halt)));
+        }
+        self.next.take_if(|&mut (at, _)| at <= limit)
+    }
+
+    /// The next stop through `limit`, with everything the chip tells of at its tick.
+    fn stop(&mut self, limit: Time) -> Option<Stop> {
+        let (at, next) = self.next(limit)?;
+        self.served = Some(at);
+        let mut sample = false;
+        let halt = match next {
+            Next::PowerOn => {
+                self.take_pads();
+                None
+            }
+            Next::PowerOff => {
+                self.note_drives();
+                self.image.fill(Drive::Off);
+                self.pulled_down.fill(false);
+                None
+            }
+            Next::Halt(halt) => Some(halt),
+        };
+        let tick = halt.map(Halt::at);
+        let mut halt = halt;
+        while let Some(told) = halt {
+            match told {
+                Halt::Change(change) => {
+                    self.note_drives();
+                    if let Some(output) = self.outputs[usize::from(change.pad)] {
+                        self.put(output.into(), change.drive);
+                    }
+                }
+                Halt::Sent(_) => {}
+                Halt::Sample(..) => {
+                    sample = true;
+                    break;
+                }
+                Halt::Transfer(_) => unreachable!("no transfer is asked for whole"),
+                Halt::Fault(_, fault) => {
+                    self.fault = Some((at, fault));
+                    break;
+                }
+            }
+            halt = self.chip.run_until(tick.expect("a halt's tick"));
+        }
+        Some(Stop {
+            at,
+            sample,
+            record: false,
+        })
+    }
+
+    /// Turns the chip off at `at`. Its pads let go 1 ps later.
+    fn turn_off(&mut self, at: Time) {
+        self.ran = self.started();
+        let through = self.to_tick(at);
+        let mut sent = Vec::new();
+        self.drain(through, |frame| sent.push(frame));
+        sent.sort_by_key(|frame| frame.end);
+        self.archived.extend(sent);
+        self.chip.power_cycle();
+        self.power = Power::Off;
+        self.next = Some((Time::from_ps(at.as_ps() + 1), Next::PowerOff));
+    }
+
+    /// Hands over each frame that ended by `through`.
+    fn drain(&mut self, through: Tick, mut sent: impl FnMut(Frame)) {
+        for usart in 0..3 {
+            while let Some(byte) = self.chip.next_sent(usart.into(), through) {
+                sent(Frame {
+                    usart,
+                    byte: byte.byte,
+                    start: self.time(byte.start),
+                    end: self.time(byte.end),
+                });
+            }
+        }
+    }
+}
+
+impl Halt {
+    fn at(self) -> Tick {
+        match self {
+            Halt::Change(change) => change.at,
+            Halt::Sample(at, _) | Halt::Transfer(at) | Halt::Sent(at) | Halt::Fault(at, _) => at,
+        }
+    }
+}
+
+impl Mcu for Bridge {
+    const USARTS: &'static [&'static str] = &["UART0", "UART1", "UART2"];
+
+    /// Leaves out what no later output reads, as `Esp32::take_bookkeeping` says.
+    fn same_run(&self, other: &Self) -> bool {
+        let mut other = other.clone();
+        other.chip.take_bookkeeping(&self.chip);
+        mcu::digest(self) == mcu::digest(&other)
+    }
+
+    #[inline]
+    fn run_until(&mut self, limit: Time) -> Option<Stop> {
+        let stop = self.stop(limit);
+        if stop.is_none() {
+            self.served = Some(limit);
+        }
+        stop
+    }
+
+    #[inline]
+    fn drive(&self) -> &[Drive] {
+        &self.image
+    }
+
+    #[inline]
+    fn pulled_down(&self) -> &[bool] {
+        &self.pulled_down
+    }
+
+    /// Once FreeRTOS runs its tick, which starts just before `setup()` or `app_main`.
+    fn started(&self) -> bool {
+        self.ran || self.chip.os_ticks()
+    }
+
+    fn drove(&self, output: usize) -> bool {
+        let now = if self.started() { self.driven() } else { 0 };
+        (self.drove | now) >> output & 1 == 1
+    }
+
+    fn sampling(&self) -> u32 {
+        let waits = self.chip.samples();
+        let sample = waits.and_then(|pad| self.sampled.iter().position(|&gpio| gpio == pad));
+        sample.map_or(0, |k| 1 << k)
+    }
+
+    /// Its ADC pads' voltages, in `sampled` order.
+    fn sample(&mut self, _at: Time, volts: &[f64], _world: &Readings) {
+        let Some(pad) = self.chip.samples() else {
+            return;
+        };
+        let k = self.sampled.iter().position(|&gpio| gpio == pad);
+        self.chip
+            .sample(pad, volts[k.expect("a conversion's pad has a net")]);
+    }
+
+    /// Its GPIOs' levels, in watch order, then its supply's and its `CHIP_PU`'s where the host
+    /// watches them.
+    fn input(&mut self, at: Time, levels: &[bool]) {
+        let (gpios, powers) = levels.split_at(self.gpios.len());
+        let on = powers.iter().all(|&high| high);
+        let starts = match (self.power, on) {
+            (Power::Init, true) => {
+                self.power = Power::On { origin: Time::ZERO };
+                true
+            }
+            (Power::Off, true) => {
+                self.power = Power::On { origin: at };
+                self.next = Some((Time::from_ps(at.as_ps() + 1), Next::PowerOn));
+                true
+            }
+            (Power::On { .. }, true) => false,
+            (Power::Off, false) => return,
+            (Power::Init | Power::On { .. }, false) => {
+                self.turn_off(at);
+                return;
+            }
+        };
+        let tick = self.to_tick(at);
+        for (k, &level) in gpios.iter().enumerate() {
+            if starts || self.levels.get(k) != Some(&level) {
+                self.chip.input(tick, self.gpios[k], level);
+            }
+        }
+        self.levels.clear();
+        self.levels.extend_from_slice(gpios);
+    }
+
+    fn deliver(&mut self, through: Time, mut sent: impl FnMut(Frame), _saw: impl FnMut(Phase)) {
+        while let Some(frame) = self.archived.pop_front_if(|frame| frame.end <= through) {
+            sent(frame);
+        }
+        if self.origin() <= through {
+            self.drain(self.to_tick(through), sent);
+        }
+    }
+
+    fn fault(&self) -> Option<(Time, mcu::Fault)> {
+        let (at, fault) = self.fault?;
+        let from = Pc {
+            core: fault.core,
+            pc: fault.pc,
+        };
+        let setting = |peripheral, setting| mcu::Fault::UnsupportedSetting {
+            peripheral,
+            setting,
+            pc: pc(from),
+        };
+        let fault = match fault.why {
+            Why::Refused(Refused::Register(part, address)) => {
+                setting(part, mcu::Setting::Address(address))
+            }
+            Why::Refused(Refused::Setting(part, what)) => setting(part, mcu::Setting::Asked(what)),
+            Why::Refused(Refused::FlashPin(pad)) => {
+                setting(super::pins::name(pad), mcu::Setting::Register("flash_pin"))
+            }
+            Why::Refused(Refused::Strap(pad)) => mcu::Fault::Strap {
+                pin: super::pins::name(pad),
+                high: pad != 0,
+            },
+            Why::NoAnswer(address) => setting(
+                "an empty part of the address space",
+                mcu::Setting::Address(address),
+            ),
+            Why::CacheOff(_) => setting(
+                "the flash cache",
+                mcu::Setting::Asked("a flash read while it is off"),
+            ),
+            Why::Unmapped(address) => mcu::Fault::UnmappedLoad {
+                address,
+                pc: pc(from),
+            },
+            Why::Flash(refusal) => flash_refused(refusal, from),
+            Why::Core(missing) => unsupported(fault.core, &missing),
+        };
+        Some((at, fault))
+    }
+
+    fn read(&self, output: usize) -> Option<Time> {
+        let gpio = *self.gpios.get(output)?;
+        self.chip.off_read(gpio).map(|at| self.time(at))
+    }
+
+    fn notes(&self, _through: Time) -> Vec<(Time, Note)> {
+        Vec::new()
+    }
+}

@@ -45,6 +45,9 @@ pub enum Fault {
     UnsupportedClock(Pc),
     /// The store at `pc` reset the chip after the firmware recorded `reason`.
     FaultRestart { reason: ResetReason, pc: Pc },
+    /// The chip came out of reset with strapping pin `pin` at a level, high or low, that does not
+    /// start the program in its flash.
+    Strap { pin: &'static str, high: bool },
     /// Supply returned after power loss; power-on restart is not simulated yet.
     PowerOnRestart,
     /// The load at `pc` read `address` in a cache window where no flash is mapped.
@@ -148,6 +151,11 @@ pub enum Setting {
     /// A register of a peripheral the model does not simulate at all. The words say what the
     /// peripheral is, as a maker knows it, such as `the pulse counter`.
     Unsimulated(&'static str),
+    /// A register of the peripheral, by its address, that the model does not keep.
+    Address(u32),
+    /// Something the peripheral does that the model does not, in the words a message names it by,
+    /// such as `a touch pad`.
+    Asked(&'static str),
     /// Sleep.
     Sleep,
 }
@@ -158,7 +166,8 @@ impl Setting {
             Setting::Transfer(name) => name,
             Setting::Register(name) => name,
             Setting::Interrupt => "interrupt",
-            Setting::Unsimulated(_) => "unsimulated",
+            Setting::Unsimulated(_) | Setting::Address(_) => "unsimulated",
+            Setting::Asked(what) => what,
             Setting::Sleep => "sleep",
         }
     }

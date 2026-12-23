@@ -5,6 +5,8 @@
 
 #[path = "../../../packages/scene/tests/common/mod.rs"]
 mod common;
+#[path = "preview/esp32.rs"]
+mod esp32;
 
 use std::fs;
 use std::path::Path;

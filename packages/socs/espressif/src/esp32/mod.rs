@@ -11,6 +11,7 @@
 mod adc;
 mod analog;
 mod blocks;
+mod bridge;
 mod buses;
 mod cores;
 mod dport;
@@ -44,10 +45,12 @@ use flash::Flash;
 use soc::Soc;
 
 pub use blocks::Refused;
+pub use bridge::{Bridge, PINS, adc_pad};
 pub use efuse::Revision;
 pub use rtc::ResetCause;
 pub use soc::{PadChange, Why};
 pub use spi::{SpiPads, Transfer};
+pub use uart::Sent;
 
 pub use crate::s3::{CoreId, FlashRefusal, PadDrive, TICK_HZ, Tick};
 
@@ -91,6 +94,9 @@ pub enum Halt {
     Sample(Tick, u8),
     /// SPI2 or SPI3 sent bytes by this tick that [`Esp32::take_transfer`] has whole.
     Transfer(Tick),
+    /// The stop bits of a byte a UART sent ended at this tick. Only a run that
+    /// [`Esp32::hear_serial`] asked for it halts here.
+    Sent(Tick),
     /// The chip did something the model does not, at this tick. It runs no further.
     Fault(Tick, Fault),
 }
@@ -162,6 +168,11 @@ impl Esp32 {
         self.soc.adc.sample(pad, volts);
     }
 
+    /// The pad whose voltage a conversion waits for.
+    pub(crate) fn samples(&self) -> Option<u8> {
+        self.soc.adc.waits().map(|(_, pad)| pad)
+    }
+
     /// Has the run halt once at each SPI transfer in place of at every edge of SCK and MOSI, which
     /// rest while it lasts. It holds for the transfers with SCK on a pad of `clocks`, which are
     /// the pads whose net clocks a part that takes whole bytes and gives none back. `frames` are
@@ -182,6 +193,54 @@ impl Esp32 {
         self.told.take().expect("a transfer the run halted at")
     }
 
+    /// Has the run halt where the stop bits of each byte a UART sends end.
+    pub fn hear_serial(&mut self) {
+        self.soc.hears = true;
+    }
+
+    /// The next byte UART `uart` sent by `through` that no call has taken yet.
+    pub fn next_sent(&mut self, uart: usize, through: Tick) -> Option<Sent> {
+        self.soc.uarts[uart].next_sent(through)
+    }
+
+    /// Burns the factory's MAC address, `mac`, before the chip runs.
+    pub fn use_mac(&mut self, mac: [u8; 6]) {
+        self.soc.efuse.mac = mac;
+    }
+
+    /// Takes the chip's power away and gives it back: the chip as [`Esp32::power_on`] made it, with
+    /// the bytes the flash now has and what the host set since.
+    pub(crate) fn power_cycle(&mut self) {
+        *self = Esp32::from_soc(self.soc.cold());
+    }
+
+    /// When the program first read `pad` as an input since the pad last stopped driving and pulling.
+    pub(crate) fn off_read(&self, pad: u8) -> Option<Tick> {
+        self.soc.off_read(pad)
+    }
+
+    /// Whether FreeRTOS has run its tick on a core.
+    pub(crate) fn os_ticks(&self) -> bool {
+        self.cores.os_ticks()
+    }
+
+    /// Makes it a copy of `source`, as `clone_from` does. Its cores keep the instructions they
+    /// decoded where `source` holds the same code, which spares a rewind decoding it again.
+    pub(crate) fn copy_from(&mut self, source: &Esp32) {
+        let same = self.soc.memory.code.same(&source.soc.memory.code);
+        let decodes = same.then(|| self.cores.take_decodes());
+        self.clone_from(source);
+        if let Some(decodes) = decodes {
+            self.cores.put_decodes(decodes);
+        }
+    }
+
+    /// Takes what in `other`, the same chip run to the same limit in other calls, no later output
+    /// reads.
+    pub(crate) fn take_bookkeeping(&mut self, other: &Esp32) {
+        self.soc.take_bookkeeping(&other.soc);
+    }
+
     /// The bytes UART `uart` has sent since the last call, each with the end of its stop bits.
     pub fn take_sent(&mut self, uart: usize) -> Vec<(Tick, u8)> {
         self.soc.uarts[uart].take_sent()
@@ -199,19 +258,23 @@ impl Esp32 {
             let sample = self.soc.adc.waits().filter(|&(at, _)| at <= limit);
             let reached = self.tick().min(limit);
             let until = sample.map_or(limit, |(at, _)| at);
-            let change = self.soc.changes.front().map_or(until, |change| change.at);
-            // Bytes told at a pad's move come before it.
+            // Bytes told at a pad's move come before it, and it before a byte that ends then.
+            let ended = self.soc.ended.front().map_or(until, |&at| at.min(until));
+            let change = self.soc.changes.front().map_or(ended, |change| change.at);
             if let Some(told) =
-                (self.soc.buses.told).pop_front_if(|told| told.end <= change.min(until))
+                (self.soc.buses.told).pop_front_if(|told| told.end <= change.min(ended))
             {
                 let at = told.end;
                 self.told = Some(told);
                 return Some(Halt::Transfer(at));
             }
-            if let Some(change) = self.soc.changes.front().filter(|change| change.at <= until) {
+            if let Some(change) = self.soc.changes.front().filter(|change| change.at <= ended) {
                 let change = *change;
                 self.soc.changes.pop_front();
                 return Some(Halt::Change(change));
+            }
+            if let Some(at) = self.soc.ended.pop_front_if(|&mut at| at <= until) {
+                return Some(Halt::Sent(at));
             }
             if let Some((at, pad)) = sample.filter(|&(at, _)| at == until) {
                 return Some(Halt::Sample(at, pad));

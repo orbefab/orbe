@@ -246,6 +246,7 @@ impl Drivers {
                     | Chip::HcSr04(_)
                     | Chip::Ws2812(_)
                     | Chip::PulsesReplay(_)
+                    | Chip::Esp32(_)
                     | Chip::Esp32s3(_)
                     | Chip::Sg90(_)
                     | Chip::QuadratureEncoder(_)

@@ -128,6 +128,7 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("chip.crashed", Group::BuildProblem),
     ("chip.stack_overflow", Group::BuildProblem),
     ("chip.fault_restart", Group::BuildProblem),
+    ("chip.strap", Group::BuildProblem),
     ("chip.power_on_restart", Group::BuildProblem),
     ("chip.unmapped_load", Group::OrbeLimit),
     ("chip.psram_past_end", Group::OrbeLimit),
@@ -221,6 +222,7 @@ impl Subject {
             | "chip.stack_overflow"
             | "chip.crashed"
             | "chip.fault_restart"
+            | "chip.strap"
             | "chip.power_on_restart"
             | "rating.temperature"
             | "network.http"
@@ -461,6 +463,15 @@ pub enum FirmwareRule {
     /// A `rom` that is not the one ROM the model runs, `rom` absent with `firmware.flash`, or
     /// `rom` present with `firmware.elf`.
     Rom,
+    /// [`FirmwareRule::Region`] on an `esp32`'s flash.
+    #[serde(rename = "region")]
+    Esp32Region,
+    /// An `esp32`'s flash with no bootloader where the ROM reads it, or no partition table.
+    #[serde(rename = "image")]
+    Esp32Image,
+    /// A `rom` that is none of the classic ESP32's, or a program that is no flash.
+    #[serde(rename = "rom")]
+    Esp32Rom,
 }
 
 /// Why a blob a netlist names is not there.
@@ -977,6 +988,17 @@ pub enum Diagnostic {
     /// - `rom`: `rom` is not the revision 0 ROM the model runs, or is absent beside
     ///   `firmware.flash`, or present beside `firmware.elf`. The message names the ROM's SHA-256
     ///   and length.
+    ///
+    /// An `esp32` part's `firmware` and `rom` have three of these, each with `line` `null` and `field`
+    /// `firmware`.
+    ///
+    /// - `region`: a region lies past the end of the 4 MB flash, or on a byte an earlier region
+    ///   placed.
+    /// - `image`: the flash has no ESP-IDF image at `0x1000`, where the ROM reads the bootloader, or
+    ///   no partition table at `0x8000`. What the bootloader finds past those it says on the serial
+    ///   port, as on a board.
+    /// - `rom`: `rom` is neither of the two ROMs [netlist.md](netlist.md#esp32) names, or `firmware`
+    ///   is an ELF.
     ///
     /// Parse stops at the first fault, so a part has at most one.
     /// [netlist.md](netlist.md#atmega328p) says how the text becomes flash, and
@@ -1986,6 +2008,14 @@ pub enum Diagnostic {
     /// value it stored. An `app_cpu_without_reset` at the 1,000-cycle bound is not a store. The run keeps every row before it, as [esp32s3.md](esp32s3.md#what-it-models)
     /// says.
     ///
+    /// An `esp32` names a peripheral and a setting in the words its message uses, such as `UART0`
+    /// and `a light sleep`, and three settings by a name.
+    ///
+    /// - `unsimulated`: a load or a store reached a register the model does not keep. The message
+    ///   gives its address.
+    /// - `flash_pin`, with `peripheral` a pin from `GPIO6` to `GPIO11`: a store gave a pin of the
+    ///   flash the sketch runs from another use, such as `pinMode(6, OUTPUT)`, where a board crashes.
+    ///
     /// An `atmega328p` ends the run on these, each a firmware store unless it says otherwise. `pc`
     /// is the instruction's byte address. The store completes, and nothing the chip does after it
     /// shows. [avr.md](avr.md#not-yet-modelled) gives each one's datasheet reason.
@@ -2237,6 +2267,23 @@ pub enum Diagnostic {
         /// The APP CPU ran the code at `pc`, rather than the PRO CPU.
         app: bool,
         symbol: Option<String>,
+    },
+    /// A chip came out of reset with a strapping pin at a level that does not start the program in
+    /// its flash. It ends the run.
+    ///
+    /// Refs are the chip. `t_ps` is when the chip read its strapping pins, some milliseconds after
+    /// its reset ended. It ends the run.
+    ///
+    /// `pin` is the strapping pin and `level` its level, `high` or `low`. An `esp32` reads its
+    /// strapping pins at power-on and at each reset of the whole chip. GPIO12 high sets the supply
+    /// it gives its flash to 1.8 V, on which a 3.3 V flash does not answer. GPIO0 low starts the
+    /// download mode of its ROM, which waits for a program over serial (ESP32 Series Datasheet
+    /// v5.3, Section 3).
+    ChipStrap {
+        part: Ref,
+        at: Time,
+        pin: &'static str,
+        high: bool,
     },
     /// A chip's supply returned after power loss, and power-on restart is not simulated yet. It
     /// ends the run.
@@ -3439,6 +3486,7 @@ impl Diagnostic {
             Diagnostic::ChipCrashed { .. } => "chip.crashed",
             Diagnostic::ChipStackOverflow { .. } => "chip.stack_overflow",
             Diagnostic::ChipFaultRestart { .. } => "chip.fault_restart",
+            Diagnostic::ChipStrap { .. } => "chip.strap",
             Diagnostic::ChipPowerOnRestart { .. } => "chip.power_on_restart",
             Diagnostic::ChipUnmappedLoad { .. } => "chip.unmapped_load",
             Diagnostic::ChipPsramPastEnd { .. } => "chip.psram_past_end",
@@ -3553,6 +3601,7 @@ impl Diagnostic {
             | Diagnostic::ChipFlashCommand { .. }
             | Diagnostic::ChipUnsupportedClock { .. }
             | Diagnostic::ChipFaultRestart { .. }
+            | Diagnostic::ChipStrap { .. }
             | Diagnostic::ChipPowerOnRestart { .. }
             | Diagnostic::ChipUnmappedLoad { .. }
             | Diagnostic::ChipPsramPastEnd { .. }
@@ -3588,6 +3637,7 @@ impl Diagnostic {
             | Diagnostic::ChipCrashed { at, .. }
             | Diagnostic::ChipStackOverflow { at, .. }
             | Diagnostic::ChipFaultRestart { at, .. }
+            | Diagnostic::ChipStrap { at, .. }
             | Diagnostic::ChipPowerOnRestart { at, .. }
             | Diagnostic::ChipUnmappedLoad { at, .. }
             | Diagnostic::ChipPsramPastEnd { at, .. }
@@ -3688,6 +3738,7 @@ impl Diagnostic {
             | Diagnostic::ChipCrashed { part, .. }
             | Diagnostic::ChipStackOverflow { part, .. }
             | Diagnostic::ChipFaultRestart { part, .. }
+            | Diagnostic::ChipStrap { part, .. }
             | Diagnostic::ChipPowerOnRestart { part, .. }
             | Diagnostic::ChipUnmappedLoad { part, .. }
             | Diagnostic::ChipPsramPastEnd { part, .. }
@@ -3948,6 +3999,15 @@ impl Diagnostic {
                     }
                     FirmwareRule::Rom => {
                         "needs `rom` with `flash` and none with `elf`, and `rom` must be the revision 0 ROM, sha256 c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd, 949552 bytes"
+                    }
+                    FirmwareRule::Esp32Region => {
+                        "places a flash region past the end of the 4 MB flash or onto a byte an earlier region placed"
+                    }
+                    FirmwareRule::Esp32Image => {
+                        "has no bootloader at 0x1000 or no partition table at 0x8000"
+                    }
+                    FirmwareRule::Esp32Rom => {
+                        "needs `rom` to be a ROM of the ESP32, revision 0's or 3's, and a `flash`"
                     }
                     FirmwareRule::Overlap if line.is_none() => {
                         "loads two segments onto one byte of memory"
@@ -4701,13 +4761,22 @@ impl Diagnostic {
                         format!("started a {peripheral} transfer with setting {setting}")
                     }
                     (_, Setting::Interrupt) => format!("enabled a {peripheral} interrupt"),
+                    (_, Setting::Register("flash_pin")) => format!(
+                        "took {peripheral}, a pin of the flash the sketch runs from, for another use"
+                    ),
                     (_, Setting::Register(setting)) => format!("set {peripheral} {setting}"),
                     (_, Setting::Unsimulated(what)) => format!("used {peripheral}, {what},"),
+                    (_, Setting::Address(address)) => {
+                        format!("reached {address:#010x} in {peripheral}")
+                    }
+                    (_, Setting::Asked(what)) => format!("asked {peripheral} for {what}"),
                     (_, Setting::Sleep) => "put the chip to sleep".to_string(),
                 };
                 let why = match (*peripheral, *setting) {
                     (_, Setting::Interrupt) => "which the model never raises",
-                    (_, Setting::Unsimulated(_)) => "which the model does not simulate",
+                    (_, Setting::Unsimulated(_) | Setting::Address(_)) => {
+                        "which the model does not simulate"
+                    }
                     ("AC", Setting::Register("aco_read")) => {
                         "which the model works out from the logic level on each input pin, not its voltage"
                     }
@@ -4943,6 +5012,29 @@ impl Diagnostic {
                         ResetReason::Brownout => "after a brownout",
                         ResetReason::Unreadable => "with no reset reason the model can read",
                     },
+                    time(at.as_ps())
+                )
+            }
+            Diagnostic::ChipStrap {
+                part,
+                at,
+                pin,
+                high,
+            } => {
+                let part = namer(part);
+                let (level, then) = if *high {
+                    (
+                        "high",
+                        "its flash gets 1.8 V in place of 3.3 V and the chip does not start",
+                    )
+                } else {
+                    (
+                        "low",
+                        "it waits for a download over serial in place of starting the program in its flash",
+                    )
+                };
+                format!(
+                    "{part} came out of reset with its strapping pin {pin} {level}, so {then}, at {}",
                     time(at.as_ps())
                 )
             }
@@ -5341,6 +5433,9 @@ impl Diagnostic {
                 "reason": reason.name(),
                 "symbol": symbol,
             }),
+            Diagnostic::ChipStrap { pin, high, .. } => {
+                serde_json::json!({ "level": if *high { "high" } else { "low" }, "pin": pin })
+            }
             Diagnostic::ChipFaultRestart {
                 reason, pc, symbol, ..
             } => serde_json::json!({ "pc": pc, "reason": reason.name(), "symbol": symbol }),

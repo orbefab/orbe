@@ -51,7 +51,7 @@ const ADC_VREF: u32 = 0x10 << 8;
 /// `EFUSE_RD_CONSOLE_DEBUG_DISABLE` in `EFUSE_BLK0_RDATA6_REG`.
 const CONSOLE_DEBUG_DISABLE: u32 = 1 << 2;
 
-/// The MAC address, which is locally administered, so it is nobody's.
+/// The MAC address of a chip whose host gives none. It is locally administered, so it is nobody's.
 const MAC: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
 
 /// The revision of the chip.
@@ -75,6 +75,8 @@ fn crc8(bytes: &[u8]) -> u8 {
 #[derive(Clone, Debug)]
 pub(crate) struct Efuse {
     revision: Revision,
+    /// The MAC address its factory burned.
+    pub(crate) mac: [u8; 6],
     clk: u32,
     conf: u32,
     date: u32,
@@ -86,11 +88,20 @@ impl Efuse {
     pub(crate) fn new(revision: Revision) -> Efuse {
         Efuse {
             revision,
+            mac: MAC,
             clk: 0x4052,
             conf: 0x1_0000,
             date: 0x1604_2600,
             done: Tick(0),
         }
+    }
+
+    /// A reset of the digital core, which changes nothing burned.
+    pub(crate) fn reset(&mut self) {
+        *self = Efuse {
+            mac: self.mac,
+            ..Efuse::new(self.revision)
+        };
     }
 
     pub(crate) fn revision(&self) -> Revision {
@@ -106,10 +117,10 @@ impl Efuse {
 
     pub(crate) fn read(&self, now: Tick, offset: u32) -> Option<u32> {
         let v3 = self.revision == Revision::V3;
-        let [a, b, c, d, e, f] = MAC;
+        let [a, b, c, d, e, f] = self.mac;
         Some(match offset {
             0x04 => u32::from_be_bytes([c, d, e, f]),
-            0x08 => u32::from_be_bytes([0, crc8(&MAC), a, b]),
+            0x08 => u32::from_be_bytes([0, crc8(&self.mac), a, b]),
             0x0c => REV1 | u32::from(v3) << PACKAGE_SHIFT,
             0x14 => u32::from(v3) * REV2,
             0x10 => ADC_VREF | (FAST_HZ / 100_000) as u32,

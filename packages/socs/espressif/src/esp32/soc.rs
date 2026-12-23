@@ -102,7 +102,7 @@ pub(crate) struct Soc {
     sha: Sha,
     pub(crate) rtc: Rtc,
     kept: Kept,
-    efuse: Efuse,
+    pub(crate) efuse: Efuse,
     rng: Rng,
     pub(crate) adc: Adc,
     analog: Analog,
@@ -121,6 +121,9 @@ pub(crate) struct Soc {
     shown: [PadDrive; 40],
     /// The changes of those pads' drives the run has not told yet.
     pub(crate) changes: VecDeque<PadChange>,
+    /// Whether the run halts where a byte a UART sent ends, and the ends it has not told yet.
+    pub(crate) hears: bool,
+    pub(crate) ended: VecDeque<Tick>,
     /// The next change of those drives, as the run was last told.
     promised: Tick,
     /// The cycle of the clock's last change.
@@ -179,6 +182,8 @@ impl Soc {
             parts: Tick(0),
             pads: nets.iter().fold(0, |pads, pad| pads | 1 << pad),
             changes: VecDeque::new(),
+            hears: false,
+            ended: VecDeque::new(),
             promised: NEVER,
             clock_since: Cycle(0),
             latest: Tick(0),
@@ -210,7 +215,7 @@ impl Soc {
         self.sha = Sha::default();
         self.analog = Analog::default();
         self.rng.reclock(now, RESET_CLOCK.apb());
-        self.efuse = Efuse::new(self.efuse.revision());
+        self.efuse.reset();
         self.timers = [0, 1].map(|index| Group::new(index, now, RESET_CLOCK.apb()));
         let rtc = cause == ResetCause::RtcWatchdogRtc;
         self.pins.reset(rtc);
@@ -389,8 +394,9 @@ impl Soc {
                 self.follow(at);
             }
             for uart in &mut self.uarts {
-                if uart.next_event().is_some_and(|next| next <= at) {
-                    uart.step(at);
+                if uart.next_event().is_some_and(|next| next <= at) && uart.step(at) && self.hears {
+                    self.ended.push_back(at);
+                    self.asks = true;
                 }
             }
             self.route(at);
@@ -398,17 +404,20 @@ impl Soc {
         self.parts = self.parts.max(now);
     }
 
-    /// The next tick at which a peripheral may change a pad with a net, or tell of a transfer.
+    /// The next tick at which a peripheral may change a pad with a net, or tell of a transfer or of
+    /// a byte sent.
     fn next_change(&self) -> Tick {
+        let ends = self.uarts.iter().filter_map(Uart::sent_at);
+        let ended = ends.filter(|_| self.hears).min().unwrap_or(NEVER);
         if self.pads == 0 {
-            return NEVER;
+            return ended;
         }
         let reaches = |signal| self.pins.route(signal) & self.pads != 0;
         let sending = (self.uarts.iter().zip(UART_SIGNALS)).filter(|&(_, signal)| reaches(signal));
         let uarts = sending.filter_map(|(uart, _)| uart.next_edge()).min();
         let outputs = self.outputs.next_change(&self.pins, self.pads);
         let buses = self.buses.next_change(&self.pins, self.pads);
-        uarts.unwrap_or(NEVER).min(outputs).min(buses)
+        uarts.unwrap_or(NEVER).min(outputs).min(buses).min(ended)
     }
 
     /// The next tick at which a pad with a net may change, for a run that goes no further.
@@ -434,6 +443,31 @@ impl Soc {
 
     pub(crate) fn drive(&self, pad: u8) -> PadDrive {
         self.pins.drive(pad)
+    }
+
+    /// When the program first read `pad` since the pad last stopped driving and pulling.
+    pub(crate) fn off_read(&self, pad: u8) -> Option<Tick> {
+        self.pins.off_read(pad)
+    }
+
+    /// The parts at power-on, with the ROM, the flash's bytes and what the host set as they are.
+    pub(crate) fn cold(&self) -> Soc {
+        let flash = Flash::new(self.flash.image().into()).expect("a flash the chip started from");
+        let rom = self.memory.rom_image().clone();
+        let mut soc = Soc::new(rom, flash, self.efuse.revision(), &[]);
+        soc.efuse = self.efuse.clone();
+        soc.efuse.reset();
+        soc.pads = self.pads;
+        soc.hears = self.hears;
+        soc.buses.whole = self.buses.whole;
+        soc
+    }
+
+    /// Takes `other`'s bookkeeping: the code's id, and what the last slice of a run was told, which
+    /// only ends a slice early. A run split at other limits holds others.
+    pub(crate) fn take_bookkeeping(&mut self, other: &Soc) {
+        self.memory.code.take_id(&other.memory.code);
+        self.promised = other.promised;
     }
 
     /// The first tick at which a watchdog resets the chip, if nothing feeds it.
@@ -627,7 +661,9 @@ impl Soc {
             pins::GPIO => {
                 self.outputs.catch_up(&mut self.pins, now);
                 match offset {
+                    pins::STRAP => Some(self.pins.latch_straps()?),
                     pins::IN | pins::IN1 => {
+                        self.pins.looked(now, offset == pins::IN1);
                         let hidden = self.buses.hidden(&self.pins, now);
                         Some(self.pins.inputs(hidden)[usize::from(offset == pins::IN1)])
                     }
@@ -698,6 +734,7 @@ impl Soc {
                 .or_else(|| told(self.matrix.write(offset, value))),
             pins::GPIO if offset < pins::SETTINGS => {
                 let stored = self.pins.write(offset, value);
+                self.pins.watched(now);
                 self.route(now);
                 told(stored)
             }
@@ -709,6 +746,7 @@ impl Soc {
                 } else {
                     self.pins.write_mux(offset, value)
                 };
+                self.pins.watched(now);
                 self.watch(now);
                 told(stored)
             }

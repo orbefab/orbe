@@ -14,6 +14,9 @@ pub enum Refused {
     Setting(&'static str, &'static str),
     /// A store that takes this pad away from the flash.
     FlashPin(u8),
+    /// A start with this strapping pad at the level its pull does not give it, which has the ROM
+    /// wait for a download on GPIO0, and the flash on 1.8 V on GPIO12.
+    Strap(u8),
 }
 
 impl fmt::Display for Refused {
@@ -27,6 +30,10 @@ impl fmt::Display for Refused {
                 f,
                 "GPIO{pad} was given another use, but the flash the sketch runs from uses it"
             ),
+            Refused::Strap(pad) => {
+                let level = if *pad == 0 { "low" } else { "high" };
+                write!(f, "GPIO{pad} was {level} as the chip came out of reset")
+            }
         }
     }
 }

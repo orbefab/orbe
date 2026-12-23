@@ -337,6 +337,7 @@ pub(crate) fn scene_part(name: &Name) -> &str {
 fn firmware_supply(chip: &Chip) -> Option<Vec<(&'static str, NetId)>> {
     match chip {
         Chip::Atmega328p(mcu) => Some(mcu.supply_pins()),
+        Chip::Esp32(mcu) => Some(mcu.supply_pins()),
         Chip::Esp32s3(mcu) => Some(mcu.supply_pins()),
         _ => None,
     }

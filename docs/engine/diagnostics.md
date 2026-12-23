@@ -156,6 +156,12 @@ An `esp32s3` part's `firmware.flash` and `rom` have these, each with `line` `nul
 - `unmapped`: an app segment lies outside the cache windows, the SRAM windows and RTC memory, or the entry lies in no segment in the instruction-bus SRAM window.
 - `rom`: `rom` is not the revision 0 ROM the model runs, or is absent beside `firmware.flash`, or present beside `firmware.elf`. The message names the ROM's SHA-256 and length.
 
+An `esp32` part's `firmware` and `rom` have three of these, each with `line` `null` and `field` `firmware`.
+
+- `region`: a region lies past the end of the 4 MB flash, or on a byte an earlier region placed.
+- `image`: the flash has no ESP-IDF image at `0x1000`, where the ROM reads the bootloader, or no partition table at `0x8000`. What the bootloader finds past those it says on the serial port, as on a board.
+- `rom`: `rom` is neither of the two ROMs [netlist.md](netlist.md#esp32) names, or `firmware` is an ELF.
+
 Parse stops at the first fault, so a part has at most one. [netlist.md](netlist.md#atmega328p) says how the text becomes flash, and [netlist.md](netlist.md#esp32-s3) how an ELF loads and how the flash finds its app.
 
 ## netlist.blob
@@ -645,6 +651,11 @@ Refs are the chip. `t_ps` is the time of the store that started the transfer or 
 
 The access writes nothing, apart from an `app_cpu_without_reset` store, whose word keeps the value it stored. An `app_cpu_without_reset` at the 1,000-cycle bound is not a store. The run keeps every row before it, as [esp32s3.md](esp32s3.md#what-it-models) says.
 
+An `esp32` names a peripheral and a setting in the words its message uses, such as `UART0` and `a light sleep`, and three settings by a name.
+
+- `unsimulated`: a load or a store reached a register the model does not keep. The message gives its address.
+- `flash_pin`, with `peripheral` a pin from `GPIO6` to `GPIO11`: a store gave a pin of the flash the sketch runs from another use, such as `pinMode(6, OUTPUT)`, where a board crashes.
+
 An `atmega328p` ends the run on these, each a firmware store unless it says otherwise. `pc` is the instruction's byte address. The store completes, and nothing the chip does after it shows. [avr.md](avr.md#not-yet-modelled) gives each one's datasheet reason.
 
 - `aco_read`, with `peripheral` `AC`: a load of `ACSR` while `ACD` is clear. A store that sets `ACD` within 1024 CPU cycles of the load shows it was `ACSR |= _BV(ACD)`, and clears it. A second load, a store that leaves `ACD` clear, or the 1024 cycles passing end the run at the load. The 1024 cycles are the model's bound, not a chip figure.
@@ -771,6 +782,16 @@ Refs are the chip. `t_ps` is the time of the store. It ends the run.
 - `unreadable`: any other word but 0, or no `RTC_CNTL_STORE6_REG` at all, as on a bare-metal chip.
 
 Two resets that are no fault on the board end the run here as `unreadable`: a bare-metal program's software reset, and `esp_restart` after a deep-sleep wake stub left its address, whose top bit is clear, in `RTC_CNTL_STORE6_REG`, which IDF reports as `ESP_RST_SW`.
+
+## chip.strap
+
+Severity `error`. Group `build_problem`. `data` holds `level` and `pin`.
+
+A chip came out of reset with a strapping pin at a level that does not start the program in its flash. It ends the run.
+
+Refs are the chip. `t_ps` is when the chip read its strapping pins, some milliseconds after its reset ended. It ends the run.
+
+`pin` is the strapping pin and `level` its level, `high` or `low`. An `esp32` reads its strapping pins at power-on and at each reset of the whole chip. GPIO12 high sets the supply it gives its flash to 1.8 V, on which a 3.3 V flash does not answer. GPIO0 low starts the download mode of its ROM, which waits for a program over serial (ESP32 Series Datasheet v5.3, Section 3).
 
 ## chip.power_on_restart
 
@@ -1211,6 +1232,7 @@ The scene reader's lint codes come last. [Groups](#groups) says what each group 
 | `chip.crashed` | `build_problem` |
 | `chip.stack_overflow` | `build_problem` |
 | `chip.fault_restart` | `build_problem` |
+| `chip.strap` | `build_problem` |
 | `chip.power_on_restart` | `build_problem` |
 | `chip.unmapped_load` | `orbe_limit` |
 | `chip.psram_past_end` | `orbe_limit` |

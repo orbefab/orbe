@@ -147,9 +147,18 @@ impl Frame {
     }
 }
 
+/// A byte sent, from the tick its start bit began to the end of its stop bits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sent {
+    pub start: Tick,
+    pub end: Tick,
+    pub byte: u8,
+}
+
 /// A byte on its way out.
 #[derive(Clone, Copy, Debug)]
 struct Sending {
+    start: Tick,
     frame: Frame,
     byte: u8,
     /// Its levels from the start bit to the first stop bit, the first in bit 0.
@@ -209,8 +218,8 @@ pub(crate) struct Uart {
     /// RXD, after its inversion.
     line: bool,
     times_out: Option<Tick>,
-    /// Each byte sent, by the end of its stop bits.
-    sent: Vec<(Tick, u8)>,
+    /// Each byte sent, until the host takes it.
+    sent: VecDeque<Sent>,
 }
 
 impl Uart {
@@ -237,7 +246,7 @@ impl Uart {
             taking: None,
             line: true,
             times_out: None,
-            sent: Vec::new(),
+            sent: VecDeque::new(),
         }
     }
 
@@ -258,8 +267,15 @@ impl Uart {
         self.enabled != 0 && self.pending() & self.enabled != 0
     }
 
+    /// Every byte sent that the host has not taken, by the end of its stop bits.
     pub(crate) fn take_sent(&mut self) -> Vec<(Tick, u8)> {
-        std::mem::take(&mut self.sent)
+        let sent = self.sent.drain(..);
+        sent.map(|sent| (sent.end, sent.byte)).collect()
+    }
+
+    /// The next byte sent by `through` that the host has not taken.
+    pub(crate) fn next_sent(&mut self, through: Tick) -> Option<Sent> {
+        self.sent.pop_front_if(|sent| sent.end <= through)
     }
 
     fn source(&self) -> u64 {
@@ -333,6 +349,7 @@ impl Uart {
         let (levels, bits) = self.levels(byte);
         self.wire = false;
         self.sending = Some(Sending {
+            start: at,
             frame: self.frame(at),
             byte,
             levels,
@@ -367,6 +384,12 @@ impl Uart {
         }
     }
 
+    /// The tick at which the byte on its way out ends.
+    pub(crate) fn sent_at(&self) -> Option<Tick> {
+        let sending = self.sending.as_ref();
+        sending.map(|sending| sending.frame.at(sending.halves))
+    }
+
     /// The tick of its next own step: a bit sent or sampled, or the timeout.
     pub(crate) fn next_event(&self) -> Option<Tick> {
         let sample = self
@@ -379,16 +402,16 @@ impl Uart {
             .min()
     }
 
-    /// Runs its own steps due at `at`, which [`Uart::next_event`] gave. A sample reads the line
-    /// as it stood before `at`.
-    pub(crate) fn step(&mut self, at: Tick) {
+    /// Runs its own steps due at `at`, which [`Uart::next_event`] gave, and returns whether a byte
+    /// it sent ended there. A sample reads the line as it stood before `at`.
+    pub(crate) fn step(&mut self, at: Tick) -> bool {
         self.sample(at);
         if self.times_out.is_some_and(|out| out <= at) {
             self.times_out = None;
             self.raw |= TOUT;
         }
         if self.next_edge().is_none_or(|edge| edge > at) {
-            return;
+            return false;
         }
         match &mut self.sending {
             Some(sending) if sending.next < sending.bits => {
@@ -396,7 +419,11 @@ impl Uart {
                 sending.next += 1;
             }
             Some(sending) => {
-                self.sent.push((at, sending.byte));
+                self.sent.push_back(Sent {
+                    start: sending.start,
+                    end: at,
+                    byte: sending.byte,
+                });
                 self.sending = None;
                 if self.tx.is_empty() {
                     self.raw |= TX_DONE;
@@ -404,9 +431,11 @@ impl Uart {
                     self.rests = self.frame(at).at(2 * idle);
                 }
                 self.start(at);
+                return true;
             }
             None => self.start(at),
         }
+        false
     }
 
     /// Takes RXD's level from `at` on.

@@ -7,38 +7,28 @@ use orbe_model::Time;
 
 use crate::active::{Chip, Supply};
 use crate::blob::{Blob, Blobs, Role, Sha256};
-use crate::diagnostic::{BlobRule, Diagnostic, FirmwareRule, ScheduleRule, ValueRule};
+use crate::diagnostic::{Diagnostic, FirmwareRule, ScheduleRule, ValueRule};
 use crate::mna::Node;
 use crate::name::Ref;
 use crate::netlist::Event;
 use crate::netlist::NetId;
 use crate::netlist::PartId;
-use crate::netlist::Rating;
 use crate::netlist::Threshold;
 use crate::netlist::Value;
 use crate::netlist::elf::{self, Elf};
 use crate::netlist::json::ParseCtx;
 use crate::netlist::json::threshold::{WireThreshold, resolve_threshold};
-use crate::netlist::json::{
-    PinMap, WireRating, WireValue, resolve_limit, resolve_rating, resolve_some_pins, resolve_value,
-};
+use crate::netlist::json::{PinMap, WireValue, resolve_some_pins, resolve_value};
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage};
-use crate::ratings::{Ceiling, PinRatings, PinWindow, SupplyMin};
+use crate::ratings::PinRatings;
 use crate::watch::{Signal, Watch};
 use orbe_espressif::s3::{self, Bridge};
 
-/// The pin pairs the chip joins at DC, for `net.floating`, by pin index: each GPIO to `VCC`
-/// and to `GND` through its leakage. A part's GPIOs with nets take the first `2 * n`.
-pub(crate) const DC_PATHS: [(usize, usize); 80] = {
-    let mut paths = [(0, 0); 80];
-    let mut k = 0;
-    while k < 40 {
-        paths[2 * k] = (2 + k, 0);
-        paths[2 * k + 1] = (2 + k, 1);
-        k += 1;
-    }
-    paths
+use super::espressif::{
+    DC_PATHS, Ratings, WireBlob, WireFirmware, WireRatings, find, gpio_count, gpios, mac,
+    pin_ratings, resolve_ratings,
 };
+
 const _: () = assert!(Esp32s3::PINS.len() == 3 + DC_PATHS.len() / 2);
 
 pub(crate) fn dc_paths(mcu: &Esp32s3) -> &'static [(usize, usize)] {
@@ -86,7 +76,8 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
             .zip(&gpios)
             .map(|(&net, &gpio)| super::Pad {
                 net,
-                pull_up: mcu.pull_up_resistance.si.get(),
+                stage: None,
+                pull_up: Some(mcu.pull_up_resistance.si.get()),
                 strong_pull_up: (gpio == 20).then_some(USB_DP_PULL_UP_OHM),
                 pull_down: mcu
                     .pull_down_resistance
@@ -203,61 +194,6 @@ pub(crate) fn chip(part: PartId, mcu: &Esp32s3, radio: bool) -> Chip {
     chip
 }
 
-/// The part's ratings on `VCC` and each wired GPIO, `None` when it has no `ratings` object.
-/// Every window is over `GND`: `VCC` takes `-rail_margin` to `supply_voltage`, and each wired
-/// GPIO takes `-rail_margin` to `VCC + rail_margin`. Each wired GPIO is an output for
-/// `pin_current`, and `VCC` and `GND` carry `supply_current`.
-pub(crate) fn pin_ratings(mcu: &Esp32s3) -> Option<PinRatings> {
-    let ratings = mcu.ratings.as_ref()?;
-    let si = |value: &Option<Value>| value.as_ref().map(|value| value.si.get());
-    let margin = si(&ratings.rail_margin);
-    let supply = si(&ratings.supply_voltage);
-    let mut windows = Vec::new();
-    if margin.is_some() || supply.is_some() {
-        windows.push(PinWindow {
-            pin: Esp32s3::PINS[0],
-            net: mcu.pins[0],
-            below: margin,
-            above: supply.map(Ceiling::Fixed),
-        });
-    }
-    if let Some(margin) = margin {
-        for (&pin, &net) in mcu.names[2..].iter().zip(&mcu.pins[2..]) {
-            windows.push(PinWindow {
-                pin,
-                net,
-                below: Some(margin),
-                above: Some(Ceiling::OverSupply(margin)),
-            });
-        }
-    }
-    let supply_mins = si(&ratings.supply_min)
-        .map(|min| SupplyMin {
-            pin: Esp32s3::PINS[0],
-            net: mcu.pins[0],
-            gnd: mcu.pins[1],
-            min,
-            clock_hz: None,
-        })
-        .into_iter()
-        .collect();
-    let currents = ratings.pin_current.is_some() || ratings.supply_current.is_some();
-    Some(PinRatings {
-        outputs: if currents {
-            mcu.names[2..2 + mcu.gpio_count()].to_vec()
-        } else {
-            Vec::new()
-        },
-        pin_current: ratings.pin_current.clone(),
-        supply_current: ratings.supply_current.clone(),
-        vcc: (Esp32s3::PINS[0], mcu.pins[0]),
-        gnd: (Esp32s3::PINS[1], mcu.pins[1]),
-        windows,
-        supply_mins,
-        supply_max: None,
-    })
-}
-
 /// An ESP32-S3 running `firmware`: a bare-metal program whose core starts at its entry at
 /// power-on, with every segment loaded, or the app on its flash, from where the bootloader
 /// leaves it.
@@ -305,7 +241,7 @@ pub struct Esp32s3 {
     pub draw: Option<Esp32s3Draw>,
     /// The ratings the run checks. `None` when the part has no `ratings` object, which leaves
     /// the chip unrated.
-    pub ratings: Option<Esp32s3Ratings>,
+    pub ratings: Option<Ratings>,
 }
 
 /// Ampere, each greater than 0. The chip's own draw at `VCC` = 3.3 V in each row of the ESP32-S3
@@ -335,22 +271,6 @@ impl Esp32s3Draw {
             s3::Load::Cpu { clock, running } => &self.cpu[clock as usize][usize::from(running)],
         }
     }
-}
-
-/// An ESP32-S3's ratings. Each is `None` when the part leaves it unrated.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Esp32s3Ratings {
-    /// Ampere. The current through any one wired GPIO.
-    pub pin_current: Option<Rating>,
-    /// Ampere. The current through `VCC`, and the current through `GND`.
-    pub supply_current: Option<Rating>,
-    /// Volt. How far `VCC` and each wired GPIO may sit below `GND`, and each wired GPIO above
-    /// `VCC`.
-    pub rail_margin: Option<Value>,
-    /// Volt. The most `VCC` may sit above `GND`.
-    pub supply_voltage: Option<Value>,
-    /// Volt. The least operating `VCC` may sit above `GND`.
-    pub supply_min: Option<Value>,
 }
 
 /// What an `esp32s3` runs.
@@ -406,7 +326,13 @@ impl Esp32s3 {
 
     /// How many wired GPIOs `pins` holds past `VCC` and `GND` (excluding `CHIP_PU`).
     pub fn gpio_count(&self) -> usize {
-        self.pins.len() - 2 - usize::from(self.chip_pu().is_some())
+        gpio_count(&self.names)
+    }
+
+    /// Its ratings, `None` when it has no `ratings` object.
+    pub(crate) fn pin_ratings(&self) -> Option<PinRatings> {
+        let ratings = self.ratings.as_ref()?;
+        Some(pin_ratings(ratings, &self.pins, &self.names))
     }
 
     /// The pin it draws its supply from, `VCC`, which joins every power pin of the package,
@@ -417,11 +343,7 @@ impl Esp32s3 {
 
     /// The GPIO number of each of `pins` past `VCC` and `GND`.
     pub fn gpios(&self) -> impl Iterator<Item = u8> + '_ {
-        self.names[2..2 + self.gpio_count()].iter().map(|name| {
-            name.strip_prefix("GPIO")
-                .and_then(|number| number.parse().ok())
-                .expect("a GPIO pin name")
-        })
+        gpios(&self.names)
     }
 }
 
@@ -495,22 +417,6 @@ struct WireCores {
     two_cores: WireValue,
 }
 
-/// Every key is required, and `null` leaves that rating out.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WireRatings {
-    #[serde(default)]
-    pin_current: Option<WireRating>,
-    #[serde(default)]
-    supply_current: Option<WireRating>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    rail_margin: Option<WireValue>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    supply_voltage: Option<WireValue>,
-    #[serde(default)]
-    supply_min: Option<WireValue>,
-}
-
 #[derive(Deserialize)]
 enum WirePsram {
     #[serde(rename = "octal_8mb")]
@@ -550,34 +456,6 @@ fn efuse<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<s3::EfuseS
     }
 }
 
-/// A MAC written as six pairs of hex digits joined by `:`, such as `02:a1:b2:c3:d4:e5`. A
-/// group address, bit 0 of the first byte set, is refused, as IDF's `esp_base_mac_addr_set`
-/// refuses one, since a station sends from a unicast address.
-fn mac<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<[u8; 6]>, D::Error> {
-    let text = String::deserialize(deserializer)?;
-    let mut mac = [0; 6];
-    let mut pairs = text.split(':');
-    let parsed = mac.iter_mut().all(|byte| {
-        pairs
-            .next()
-            .filter(|pair| pair.len() == 2 && pair.bytes().all(|b| b.is_ascii_hexdigit()))
-            .and_then(|pair| u8::from_str_radix(pair, 16).ok())
-            .map(|value| *byte = value)
-            .is_some()
-    }) && pairs.next().is_none();
-    if !parsed {
-        return Err(serde::de::Error::custom(format!(
-            "`{text}` is not a MAC; write six pairs of hex digits joined by `:`, such as `02:a1:b2:c3:d4:e5`"
-        )));
-    }
-    if mac[0] & 1 != 0 {
-        return Err(serde::de::Error::custom(format!(
-            "`{text}` is a group address, and a station's MAC is unicast, with bit 0 of its first byte clear"
-        )));
-    }
-    Ok(Some(mac))
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WireSend {
@@ -585,47 +463,13 @@ struct WireSend {
     bytes: Vec<u8>,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-enum WireFirmware {
-    Elf(WireBlob),
-    Flash(Vec<WireRegion>),
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WireRegion {
-    offset: u32,
-    #[serde(deserialize_with = "sha256")]
-    sha256: Sha256,
-    bytes: u64,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WireBlob {
-    #[serde(deserialize_with = "sha256")]
-    sha256: Sha256,
-    bytes: u64,
-}
-
-fn sha256<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Sha256, D::Error> {
-    let text = String::deserialize(deserializer)?;
-    Sha256::parse(&text)
-        .ok_or_else(|| serde::de::Error::custom(format!("`{text}` is not 64 lowercase hex digits")))
-}
-
 impl WireEsp32s3 {
     /// The SHA-256 of each blob it names: the ROM, then its firmware's.
     pub(crate) fn blob_names(&self) -> Vec<Sha256> {
-        let firmware = match &self.firmware {
-            WireFirmware::Elf(elf) => vec![elf.sha256],
-            WireFirmware::Flash(regions) => regions.iter().map(|region| region.sha256).collect(),
-        };
         self.rom
             .iter()
             .map(|rom| rom.sha256)
-            .chain(firmware)
+            .chain(self.firmware.blob_names())
             .collect()
     }
 }
@@ -764,37 +608,6 @@ fn resolve_draw(part: &Ref, wire: WireDraw, out: &mut Vec<Diagnostic>) -> Option
     })
 }
 
-fn resolve_ratings(
-    part: &Ref,
-    wire: WireRatings,
-    out: &mut Vec<Diagnostic>,
-) -> Option<Esp32s3Ratings> {
-    let rail_margin = resolve_limit(part, "ratings.rail_margin", "V", wire.rail_margin, out);
-    let supply_voltage = resolve_limit(
-        part,
-        "ratings.supply_voltage",
-        "V",
-        wire.supply_voltage,
-        out,
-    );
-    let supply_min = resolve_limit(part, "ratings.supply_min", "V", wire.supply_min, out);
-    let pin_current = resolve_rating(part, "ratings.pin_current", "A", wire.pin_current, out);
-    let supply_current = resolve_rating(
-        part,
-        "ratings.supply_current",
-        "A",
-        wire.supply_current,
-        out,
-    );
-    Some(Esp32s3Ratings {
-        pin_current: pin_current?,
-        supply_current: supply_current?,
-        rail_margin: rail_margin?,
-        supply_voltage: supply_voltage?,
-        supply_min: supply_min?,
-    })
-}
-
 /// The console's sends, each after t = 0, after the previous one, and with a byte. A port
 /// with no USB host has nobody to send them, so it takes none.
 fn resolve_console(
@@ -882,10 +695,7 @@ fn resolve_firmware(
             let rom = find(part, Role::Rom, &rom, blobs, out);
             let mut regions = Vec::new();
             for region in wire_regions {
-                let wire = WireBlob {
-                    sha256: region.sha256,
-                    bytes: region.bytes,
-                };
+                let wire = region.blob();
                 regions.push(find(part, Role::Flash(region.offset), &wire, blobs, out));
             }
             let regions: Option<Vec<_>> = regions.into_iter().collect();
@@ -907,42 +717,4 @@ fn resolve_firmware(
         }
         _ => fail(FirmwareRule::Rom, out),
     }
-}
-
-/// The blob `wire` names, when `blobs` has it under that name, it hashes to that name, and its
-/// length is the netlist's.
-fn find(
-    part: &Ref,
-    role: Role,
-    wire: &WireBlob,
-    blobs: &Blobs,
-    out: &mut Vec<Diagnostic>,
-) -> Option<Blob> {
-    let mut fail = |rule, found| {
-        out.push(Diagnostic::NetlistBlob {
-            part: part.clone(),
-            role,
-            sha256: wire.sha256,
-            rule,
-            bytes: wire.bytes,
-            found,
-            source: blobs.source(),
-        });
-        None
-    };
-    let Some(bytes) = blobs.get(&wire.sha256) else {
-        return fail(BlobRule::Missing, None);
-    };
-    let found = Some(bytes.len() as u64);
-    if Sha256::of(bytes) != wire.sha256 {
-        return fail(BlobRule::Hash, found);
-    }
-    if found != Some(wire.bytes) {
-        return fail(BlobRule::Length, found);
-    }
-    Some(Blob {
-        role,
-        sha256: wire.sha256,
-        bytes: bytes.clone(),
-    })
 }

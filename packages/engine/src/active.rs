@@ -868,6 +868,7 @@ pub(crate) fn chip(part: PartId, kind: Active<'_>, radio: bool, netlist: &Netlis
         Active::Ahct125(dev) => ahct125::chip(part, dev),
         Active::HcSr04(dev) => hc_sr04::chip(part, dev),
         Active::Max7219(dev) => max7219::chip(part, dev, netlist),
+        Active::Esp32(mcu) => crate::mcu::esp32::chip(part, mcu),
         Active::Esp32s3(mcu) => esp32s3::chip(part, mcu, radio),
         Active::Ws2812(chain) => ws2812::chip(part, chain),
         Active::Sg90(dev) => sg90::chip(part, dev),

@@ -30,7 +30,7 @@
 
 use super::blocks::Refused;
 use super::{i2c, spi};
-use crate::s3::PadDrive;
+use crate::s3::{PadDrive, Tick};
 
 pub(crate) const GPIO: u32 = 0x3ff4_4000;
 pub(crate) const IO_MUX: u32 = 0x3ff4_9000;
@@ -250,9 +250,32 @@ const RTC_WORDS: [u32; 14] = [
 /// `GPIO_IN_REG` and `GPIO_IN1_REG`.
 pub(crate) const IN: u32 = 0x3c;
 pub(crate) const IN1: u32 = 0x40;
+/// `GPIO_STRAP_REG`, and its bit for each strapping pad. ESP32 TRM v5.5, register 6.13, and IDF
+/// v5.5.5, `components/soc/esp32/include/soc/boot_mode.h`.
+pub(crate) const STRAP: u32 = 0x38;
+const STRAPS: [(usize, u32); 6] = [
+    (12, 1 << 5),
+    (0, 1 << 4),
+    (2, 1 << 3),
+    (4, 1 << 2),
+    (15, 1 << 1),
+    (5, 1 << 0),
+];
 
 const PART: &str = "GPIO";
 const RTC_PART: &str = "the RTC pins (RTC_IO)";
+
+/// The name of `pad`.
+pub(crate) fn name(pad: u8) -> &'static str {
+    const NAMES: [&str; PADS] = [
+        "GPIO0", "GPIO1", "GPIO2", "GPIO3", "GPIO4", "GPIO5", "GPIO6", "GPIO7", "GPIO8", "GPIO9",
+        "GPIO10", "GPIO11", "GPIO12", "GPIO13", "GPIO14", "GPIO15", "GPIO16", "GPIO17", "GPIO18",
+        "GPIO19", "GPIO20", "GPIO21", "GPIO22", "GPIO23", "GPIO24", "GPIO25", "GPIO26", "GPIO27",
+        "GPIO28", "GPIO29", "GPIO30", "GPIO31", "GPIO32", "GPIO33", "GPIO34", "GPIO35", "GPIO36",
+        "GPIO37", "GPIO38", "GPIO39",
+    ];
+    NAMES[usize::from(pad)]
+}
 
 /// The set bits of `bits`.
 pub(crate) fn pads(mut bits: u64) -> impl Iterator<Item = usize> {
@@ -290,6 +313,13 @@ pub(crate) struct Pins {
     routes: [u64; 256],
     drives: [PadDrive; PADS],
     pin_ctrl: u32,
+    /// The strapping pads' levels, once the ROM read them after a system reset. Later levels do
+    /// not change them.
+    strap: Option<u32>,
+    /// The pads that neither drive nor pull and that the program has not read since, and when it
+    /// first read each since the pad last stopped.
+    unread: u64,
+    off_reads: [Option<Tick>; PADS],
 }
 
 impl Pins {
@@ -318,6 +348,9 @@ impl Pins {
             routes: [0; 256],
             drives: [PadDrive::Off; PADS],
             pin_ctrl: 0,
+            strap: None,
+            unread: ALL,
+            off_reads: [None; PADS],
         };
         for word in 0..RTC_WORDS.len() {
             pins.take_rtc_pulls(word);
@@ -340,7 +373,9 @@ impl Pins {
     pub(crate) fn reset(&mut self, rtc: bool) {
         let old = std::mem::replace(self, Pins::new());
         self.nets = old.nets;
+        self.off_reads = old.off_reads;
         if !rtc {
+            self.strap = old.strap;
             self.rtc = old.rtc;
             self.rtc_pulls = old.rtc_pulls;
         }
@@ -598,7 +633,13 @@ impl Pins {
         for pad in pads(changed & ALL) {
             let before = self.input(pad);
             let drive = self.driven(pad);
-            self.drives[pad] = drive;
+            if std::mem::replace(&mut self.drives[pad], drive) != drive {
+                self.unread &= !(1 << pad);
+                if drive == PadDrive::Off {
+                    self.unread |= 1 << pad;
+                    self.off_reads[pad] = None;
+                }
+            }
             let level = match (self.nets[pad], drive) {
                 (Some(level), _) => level,
                 (None, PadDrive::High | PadDrive::PullUp | PadDrive::UsbPullUp) => true,
@@ -642,6 +683,57 @@ impl Pins {
         [levels as u32, (levels >> 32) as u32]
     }
 
+    /// Latches the strapping pads' levels at the first read of `GPIO_STRAP_REG` after a system
+    /// reset, which the ROM makes. The chip latches them as it leaves the reset. GPIO0 low there has
+    /// the ROM wait for a download, and GPIO12 high runs the flash's supply at 1.8 V, too low for
+    /// the 3.3 V flash of every board the model has. ESP32 datasheet v5.3, section 3.
+    pub(crate) fn latch_straps(&mut self) -> Result<u32, Refused> {
+        if let Some(strap) = self.strap {
+            return Ok(strap);
+        }
+        let high = |pad: usize| self.levels >> pad & 1 != 0;
+        let on = STRAPS.iter().filter(|&&(pad, _)| high(pad));
+        let strap = on.fold(0, |word, &(_, bit)| word | bit);
+        let bad = [(0, !high(0)), (12, high(12))];
+        if let Some((pad, _)) = bad.into_iter().find(|&(_, bad)| bad) {
+            return Err(Refused::Strap(pad));
+        }
+        self.strap = Some(strap);
+        Ok(strap)
+    }
+
+    /// The program reads `GPIO_IN` at `now`, or with `high` `GPIO_IN1`.
+    pub(crate) fn looked(&mut self, now: Tick, high: bool) {
+        let bank = if high {
+            ALL & !0xffff_ffff
+        } else {
+            0xffff_ffff
+        };
+        self.read_off(now, self.unread & bank);
+    }
+
+    /// The program gave a pad an interrupt or its input at `now`, which reads the pad from there on.
+    pub(crate) fn watched(&mut self, now: Tick) {
+        let taken = self.unread & (self.enabled[0] | self.enabled[1]);
+        let typed = pads(taken).filter(|&pad| self.pin[pad] >> INT_TYPE_SHIFT & 0x7 != 0);
+        let taken = typed.fold(0, |bits, pad| bits | 1 << pad);
+        self.read_off(now, taken);
+    }
+
+    fn read_off(&mut self, now: Tick, among: u64) {
+        for pad in pads(among) {
+            if self.mux[pad] & FUN_IE != 0 {
+                self.unread &= !(1 << pad);
+                self.off_reads[pad] = Some(now);
+            }
+        }
+    }
+
+    /// When the program first read `pad` since the pad last stopped driving and pulling.
+    pub(crate) fn off_read(&self, pad: u8) -> Option<Tick> {
+        self.off_reads[usize::from(pad)]
+    }
+
     /// The register at `offset` in the GPIO block.
     pub(crate) fn read(&self, offset: u32) -> Option<u32> {
         let [low, high] = [|bits: u64| bits as u32, |bits: u64| (bits >> 32) as u32];
@@ -650,9 +742,6 @@ impl Pins {
             0x10 => high(self.out),
             0x20 => low(self.enable),
             0x2c => high(self.enable),
-            // GPIO5, GPIO0 and GPIO15 high and GPIO2, GPIO4 and GPIO12 low, as their pulls hold
-            // them at power-on: a boot from flash at 3.3 V.
-            0x38 => 0x13,
             IN | IN1 => self.inputs([0; 2])[usize::from(offset == IN1)],
             0x44 => low(self.pending(ALL)),
             0x50 => high(self.pending(ALL)),

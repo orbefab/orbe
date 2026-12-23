@@ -13,7 +13,7 @@
 //! resets and stalls the PRO CPU. Both cores exist from power-on, with the APP CPU held. `CCOUNT`
 //! counts through a hold.
 
-use orbe_xtensa::{Core, Cycle, RamSpin, Stop};
+use orbe_xtensa::{Core, Cycle, Decodes, RamSpin, Sr, Stop};
 
 use super::soc::{CoreBus, Soc, Step};
 use crate::s3::CoreId;
@@ -54,6 +54,13 @@ impl Lane {
         }
     }
 
+    /// Whether the core takes FreeRTOS's tick, the timer interrupt of `CCOMPARE0`. The ROM and the
+    /// bootloader leave it off. IDF v5.5.5,
+    /// `components/freertos/FreeRTOS-Kernel/portable/xtensa/include/freertos/xtensa_timer.h`.
+    fn ticks(&self) -> bool {
+        self.core.special(Sr::IntEnable) & 1 << 6 != 0
+    }
+
     /// Unparks a parked core at `at`.
     fn rouse(&mut self, at: Cycle) {
         match self.run {
@@ -83,6 +90,8 @@ pub(crate) struct Cores {
     lanes: [Lane; 2],
     /// The cycle through which every core has run everything.
     reached: Cycle,
+    /// FreeRTOS ran its tick on a core that a reset has started over since.
+    ticked: bool,
 }
 
 /// Why [`Cores::run_until`] returned before its limit.
@@ -100,6 +109,7 @@ impl Cores {
         Cores {
             lanes: BOTH.map(|id| Lane::new(id, soc.held(id))),
             reached: Cycle(0),
+            ticked: false,
         }
     }
 
@@ -109,6 +119,25 @@ impl Cores {
 
     pub(crate) fn pc(&self, id: CoreId) -> u32 {
         self.lanes[id as usize].core.pc()
+    }
+
+    /// Whether FreeRTOS has run its tick on a core, which starts just before `setup()` or
+    /// `app_main`.
+    pub(crate) fn os_ticks(&self) -> bool {
+        self.ticked || self.lanes.iter().any(|lane| lane.ticks())
+    }
+
+    /// Each core's decode table, the PRO CPU's first, which leaves them none.
+    pub(crate) fn take_decodes(&mut self) -> [Decodes; 2] {
+        self.lanes.each_mut().map(|lane| lane.core.take_decodes())
+    }
+
+    /// Gives each core back the table [`Cores::take_decodes`] took from it, on code the same as the
+    /// code it was built on.
+    pub(crate) fn put_decodes(&mut self, decodes: [Decodes; 2]) {
+        for (lane, decodes) in self.lanes.iter_mut().zip(decodes) {
+            lane.core.put_decodes(decodes);
+        }
     }
 
     #[cfg(test)]
@@ -127,6 +156,7 @@ impl Cores {
 
     fn start_over(&mut self, id: CoreId, at: Cycle) {
         let lane = &mut self.lanes[id as usize];
+        self.ticked |= lane.ticks();
         lane.core = Core::reset(id.reset(), at);
         lane.run = Run::Ready;
     }

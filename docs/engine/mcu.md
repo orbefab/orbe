@@ -2,7 +2,7 @@
 
 `orbe-mcu`, in `packages/mcu`, is the contract a microcontroller's chip crate implements so the engine can run it. It is unstable: the crate is 0.x, and any release may change the trait or a type. It depends on `orbe-model` alone, for `Time`, `Drive`, `Stop`, the records and the air.
 
-A microcontroller is a chip crate in `packages/socs`, such as `orbe-microchip` for the ATmega328P and `orbe-espressif` for the ESP32-S3. The chip crate holds the chip and its `bridge` module, which implements `Mcu` beside the registers it reads. A chip crate never depends on `orbe-engine`. `scripts/check.sh fast` runs `scripts/core-deps.sh`, which fails when a crate in `packages/socs` depends on `packages/engine`, or when `orbe-mcu` depends on anything but `orbe-model`.
+A microcontroller is a chip crate in `packages/socs`, such as `orbe-microchip` for the ATmega328P and `orbe-espressif` for the ESP32-S3 and the classic ESP32. The chip crate holds the chip and its `bridge` module, which implements `Mcu` beside the registers it reads. A chip crate never depends on `orbe-engine`. `scripts/check.sh fast` runs `scripts/core-deps.sh`, which fails when a crate in `packages/socs` depends on `packages/engine`, or when `orbe-mcu` depends on anything but `orbe-model`.
 
 The engine keeps what the circuit sees, in `packages/engine/src/mcu/`. `mod.rs` holds the table of kinds, one row per chip crate's type. Each kind has its own file there with its netlist struct, its JSON wire type and its parse, and the samples it builds from its part's pins and electrical params. Each file describes its pads in one `Pads`: the supply pins, the output stage and the leakage they share, and each pad's net, pull-up, pull-down and thresholds. `Pads::build` makes one output and one watch per pad from it, the same way for every kind. The engine parses an ESP32-S3 executable and builds the chip crate's chip from it. `orbe-espressif`'s `App::parse` reads the app on an ESP32-S3's flash, and the engine names its blobs. The engine reads an ATmega328P's Intel HEX with `orbe-microchip`'s `parse_hex`. `orbe-espressif` maps the ROM by section, reading its ELF bytes with the `object` crate and keeping its own windows and refusals.
 
@@ -58,7 +58,7 @@ A chip with a radio is a station. It puts frames on the air with `take_aired`, l
 
 ## Faults and notes
 
-A `Fault` ends the run. A `Note` is a warning, and the run goes on. Each is a code and its fields. The engine turns each into its diagnostic, field for field, and names each PC by the symbol the part's firmware gives it. `Pc` names its CPU by index, 0 for the first. On the ESP32-S3, 1 is the APP CPU, and the diagnostic's `app` field is set for it.
+A `Fault` ends the run. A `Note` is a warning, and the run goes on. Each is a code and its fields. The engine turns each into its diagnostic, field for field, and names each PC by the symbol the part's firmware gives it. `Pc` names its CPU by index, 0 for the first. On an Espressif chip, 1 is the APP CPU, and the diagnostic's `app` field is set for it.
 
 | `Fault` | Diagnostic |
 | --- | --- |
@@ -71,6 +71,7 @@ A `Fault` ends the run. A `Note` is a warning, and the run goes on. Each is a co
 | `FlashCommand` | `chip.flash_command` |
 | `UnsupportedClock` | `chip.unsupported_clock` |
 | `FaultRestart` | `chip.fault_restart` |
+| `Strap` | `chip.strap` |
 | `PowerOnRestart` | `chip.power_on_restart` |
 | `UnmappedLoad` | `chip.unmapped_load` |
 | `PsramPastEnd` | `chip.psram_past_end` |

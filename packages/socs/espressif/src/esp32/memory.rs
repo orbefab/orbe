@@ -105,6 +105,10 @@ impl Memory {
         }
     }
 
+    pub(crate) fn rom_image(&self) -> &Rom {
+        &self.rom
+    }
+
     /// What `core` loads from the ROM at `addr`, or `None` outside it.
     pub(crate) fn rom(&self, core: CoreId, addr: u32, width: Width) -> Option<u32> {
         self.rom.load(core, addr, width)

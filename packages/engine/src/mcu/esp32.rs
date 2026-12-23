@@ -1,0 +1,370 @@
+//! The `esp32` part, the classic ESP32: its netlist struct and how parse reads it, its flash and
+//! ROM, and the outputs and watches its wired GPIOs give the circuit around
+//! `orbe_espressif::esp32::Bridge`.
+
+use std::ops::Range;
+use std::sync::Arc;
+
+use serde::Deserialize;
+
+use orbe_espressif::esp32::{self as chip_crate, Boot, Bridge, Revision};
+
+use super::espressif::{
+    DC_PATHS, Ratings, WireBlob, WireFirmware, WireRatings, find, gpio_count, gpios, mac,
+    pin_ratings, resolve_ratings,
+};
+use crate::active::Chip;
+use crate::blob::{Blob, Blobs, Role};
+use crate::diagnostic::{Diagnostic, FirmwareRule};
+use crate::mna::Node;
+use crate::name::Ref;
+use crate::netlist::json::threshold::{WireThreshold, resolve_threshold};
+use crate::netlist::json::{ParseCtx, PinMap, WireValue, resolve_some_pins, resolve_value};
+use crate::netlist::{NetId, PartId, Threshold, Value};
+use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage};
+use crate::ratings::PinRatings;
+use crate::watch::{Signal, Watch};
+
+const _: () = assert!(Esp32::PINS.len() - 3 <= DC_PATHS.len() / 2);
+
+pub(crate) fn dc_paths(mcu: &Esp32) -> &'static [(usize, usize)] {
+    &DC_PATHS[..2 * gpio_count(&mcu.names)]
+}
+
+/// Volt. The supply the chip starts at: the least one the ESP32 Series Datasheet v5.3, Table 5-2,
+/// recommends with a 3.3 V flash. The chip alone takes 2.3 V.
+const SUPPLY_ON_V: f64 = 3.0;
+/// Volt. The supply at and below which the chip is off, the least one Table 5-2 recommends for the
+/// chip alone. Below it Section 2.5.2 asks for `CHIP_PU` to be held low.
+const SUPPLY_OFF_V: f64 = 2.3;
+/// Margin inside the strict rising supply comparator so an exact 3.0 V supply reads high.
+const SUPPLY_BOUND_INSIDE_V: f64 = 1e-6;
+/// The share of its supply `CHIP_PU` releases the chip above, and the volts it holds it in reset
+/// at or below. Datasheet v5.3, Table 5-3, `VIH_nRST` at least 0.75 VDD and `VIL_nRST` at most
+/// 0.6 V. The sheet gives no hysteresis, so the band between the two is the hysteresis.
+const CHIP_PU_HIGH: f64 = 0.75;
+const CHIP_PU_LOW_V: f64 = 0.6;
+
+/// The pads with no output and no pulls. Datasheet v5.3, Section 2.2.
+const INPUT_ONLY: Range<u8> = 34..40;
+/// The pads the chip powers from its `VDD_SDIO` pin, apart from the flash's.
+/// Datasheet v5.3, Table 2-1.
+const SDIO: [u8; 2] = [16, 17];
+
+/// The chip `mcu` describes.
+pub(crate) fn chip(part: PartId, mcu: &Esp32) -> Chip {
+    let (vcc, gnd) = (mcu.pins[0], mcu.pins[1]);
+    let gpios: Vec<u8> = gpios(&mcu.names).collect();
+    let pins = &mcu.pins[2..2 + gpios.len()];
+    let pads = super::Pads {
+        vcc,
+        gnd,
+        output: &mcu.output,
+        leakage: mcu.leakage_resistance.si.get(),
+        off: SUPPLY_OFF_V,
+        pads: (pins.iter().zip(&gpios))
+            .map(|(&net, gpio)| {
+                let pull = |value: &Value| (!INPUT_ONLY.contains(gpio)).then(|| value.si.get());
+                super::Pad {
+                    net,
+                    stage: SDIO.contains(gpio).then_some(&mcu.sdio_output),
+                    pull_up: pull(&mcu.pull_up_resistance),
+                    strong_pull_up: None,
+                    pull_down: pull(&mcu.pull_down_resistance),
+                    threshold: &mcu.input_threshold,
+                }
+            })
+            .collect(),
+    };
+    let (outputs, mut watches) = pads.build();
+    let names = &mcu.names[2..2 + gpios.len()];
+    let mut signals: Vec<(&'static str, usize)> =
+        names.iter().enumerate().map(|(n, &pin)| (pin, n)).collect();
+    let over_gnd = |net, offset| Signal {
+        terms: vec![(Node::from(net), 1.0), (Node::from(gnd), -1.0)],
+        offset,
+    };
+    watches.push(Watch {
+        rise: over_gnd(vcc, SUPPLY_ON_V - SUPPLY_BOUND_INSIDE_V),
+        fall: over_gnd(vcc, SUPPLY_OFF_V),
+        gate: None,
+        guaranteed: None,
+    });
+    if let Some(chip_pu) = mcu.chip_pu() {
+        signals.push(("CHIP_PU", watches.len()));
+        watches.push(Watch {
+            rise: Signal {
+                terms: vec![
+                    (Node::from(chip_pu), 1.0),
+                    (Node::from(vcc), -CHIP_PU_HIGH),
+                    (Node::from(gnd), CHIP_PU_HIGH - 1.0),
+                ],
+                offset: 0.0,
+            },
+            fall: over_gnd(chip_pu, CHIP_PU_LOW_V),
+            // Like a pad, it reads low while the chip has no supply.
+            gate: Some(over_gnd(vcc, SUPPLY_OFF_V)),
+            guaranteed: None,
+        });
+    }
+    // The voltage of each ADC pad, in the order the bridge reads them.
+    let samples = (pins.iter().zip(&gpios))
+        .filter(|&(_, &gpio)| chip_crate::adc_pad(gpio))
+        .map(|(&pin, _)| over_gnd(pin, 0.0))
+        .collect();
+    signals.sort_unstable();
+
+    let mut chip = chip_crate::Esp32::power_on(&Boot {
+        revision: mcu.firmware.revision,
+        rom: &mcu.firmware.rom.bytes,
+        flash: Arc::clone(&mcu.firmware.flash),
+        nets: &gpios,
+    })
+    .expect("parse checked the ROM and the flash");
+    if let Some(mac) = mcu.mac {
+        chip.use_mac(mac);
+    }
+    let output_pins = names.to_vec();
+    super::chip(
+        part,
+        outputs,
+        output_pins,
+        watches,
+        signals,
+        samples,
+        Bridge::new(chip, gpios),
+    )
+}
+
+/// A classic ESP32 with the bytes of its flash, which starts in the mask ROM as the real one does.
+///
+/// `VCC` and `GND` need nets, and every GPIO is optional. A GPIO with no net is neither stamped
+/// nor watched. One with a net drives through `output` from `VCC` and into `GND`, pulls up and
+/// down through its resistances, or is off, as the firmware sets it. GPIO16 and GPIO17 drive high
+/// through `sdio_output`, and GPIO34 to GPIO39 neither drive nor pull. Each leaks to `VCC` and to
+/// `GND` through `leakage_resistance`, and reads its level through `input_threshold`. Only parse
+/// builds one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Esp32 {
+    /// `VCC`, `GND`, then each GPIO with a net, in `PINS` order, then `CHIP_PU` when it has one.
+    pub pins: Vec<NetId>,
+    /// The name of each of `pins`.
+    pub names: Vec<&'static str>,
+    pub firmware: Esp32Firmware,
+    pub output: OutputStage,
+    /// `output`, with the resistance GPIO16 and GPIO17 drive high through.
+    pub sdio_output: OutputStage,
+    /// Ohm. Every GPIO's but GPIO34 to GPIO39's.
+    pub pull_up_resistance: Value,
+    pub pull_down_resistance: Value,
+    /// Ohm. Every GPIO's to `VCC` and again to `GND`, in every drive state.
+    pub leakage_resistance: Value,
+    pub input_threshold: Threshold,
+    /// The MAC its eFuses hold. `None` keeps the chip crate's own.
+    pub mac: Option<[u8; 6]>,
+    /// The ratings the run checks. `None` leaves the chip unrated.
+    pub ratings: Option<Ratings>,
+}
+
+/// What an `esp32` starts from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Esp32Firmware {
+    pub rom: Blob,
+    /// The chip revision `rom` belongs to.
+    pub revision: Revision,
+    /// In netlist order.
+    pub regions: Vec<Blob>,
+    /// The whole flash the regions make, `0xFF` where no region lies.
+    pub flash: Arc<[u8]>,
+}
+
+impl Esp32 {
+    /// The mask ROMs the model runs, each as its SHA-256, its length and the revision of the chip
+    /// it starts. Revision 0's ROM is also revision 1's.
+    pub const ROMS: [(&'static str, u64, Revision); 2] = [
+        (
+            "bef39889393de40d7ae8dcf1cfe0bba32435a96a0b6ec35839724a9fddd6049f",
+            845_900,
+            Revision::V1,
+        ),
+        (
+            "920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31",
+            857_500,
+            Revision::V3,
+        ),
+    ];
+
+    /// The supply pins, the GPIOs a board can wire, and the optional `CHIP_PU` reset pin.
+    pub const PINS: [&'static str; 31] = chip_crate::PINS;
+    /// How many of [`PINS`](Self::PINS) a part must wire: `VCC` and `GND`.
+    pub(crate) const REQUIRED: usize = 2;
+
+    /// The net of `CHIP_PU`, when the part wires it.
+    pub fn chip_pu(&self) -> Option<NetId> {
+        (self.names.last() == Some(&"CHIP_PU")).then(|| *self.pins.last().expect("CHIP_PU net"))
+    }
+
+    /// Its ratings, `None` when it has no `ratings` object.
+    pub(crate) fn pin_ratings(&self) -> Option<PinRatings> {
+        let ratings = self.ratings.as_ref()?;
+        Some(pin_ratings(ratings, &self.pins, &self.names))
+    }
+
+    /// The pin it draws its supply from, `VCC`, which joins every power pin of the package,
+    /// with its net.
+    pub(crate) fn supply_pins(&self) -> Vec<(&'static str, NetId)> {
+        vec![(Esp32::PINS[0], self.pins[0])]
+    }
+
+    /// The blobs it names: the ROM and then each flash region.
+    pub fn blobs(&self) -> Vec<&Blob> {
+        std::iter::once(&self.firmware.rom)
+            .chain(&self.firmware.regions)
+            .collect()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WireEsp32 {
+    pub(crate) name: String,
+    pins: PinMap,
+    rom: WireBlob,
+    firmware: WireFirmware,
+    output: WireOutputStage,
+    sdio_high_resistance: WireValue,
+    pull_up_resistance: WireValue,
+    pull_down_resistance: WireValue,
+    leakage_resistance: WireValue,
+    input_threshold: WireThreshold,
+    #[serde(default, deserialize_with = "mac")]
+    mac: Option<[u8; 6]>,
+    #[serde(default)]
+    ratings: Option<WireRatings>,
+}
+
+impl WireEsp32 {
+    /// The SHA-256 of each blob it names: the ROM, then its firmware's.
+    pub(crate) fn blob_names(&self) -> Vec<crate::blob::Sha256> {
+        std::iter::once(self.rom.sha256)
+            .chain(self.firmware.blob_names())
+            .collect()
+    }
+}
+
+pub(crate) fn resolve_esp32(ctx: ParseCtx<'_>, wire: WireEsp32) -> Option<Esp32> {
+    let ParseCtx {
+        name,
+        part,
+        nets,
+        blobs,
+        out,
+        ..
+    } = ctx;
+    let ohm = |field, value, out: &mut Vec<Diagnostic>| {
+        resolve_value(part, field, "ohm", true, value, out)
+    };
+    let wired = &wire.pins.0;
+    let pins = resolve_some_pins(name, &Esp32::PINS, Esp32::REQUIRED, wired, nets, out);
+    let firmware = resolve_firmware(part, wire.rom, wire.firmware, blobs, out);
+    let output = resolve_output_stage(part, wire.output, out);
+    let sdio_high = ohm("sdio_high_resistance", wire.sdio_high_resistance, out);
+    let pull_up = ohm("pull_up_resistance", wire.pull_up_resistance, out);
+    let pull_down = ohm("pull_down_resistance", wire.pull_down_resistance, out);
+    let leakage = ohm("leakage_resistance", wire.leakage_resistance, out);
+    let input_threshold = resolve_threshold(
+        part,
+        ["input_threshold.low", "input_threshold.high"],
+        wire.input_threshold,
+        out,
+    );
+    let ratings = match wire.ratings {
+        None => Some(None),
+        Some(wire) => resolve_ratings(part, wire, out).map(Some),
+    };
+    let (pins, names) = pins?;
+    let output = output?;
+    Some(Esp32 {
+        pins,
+        names,
+        firmware: firmware?,
+        sdio_output: OutputStage {
+            high_resistance: sdio_high?,
+            ..output.clone()
+        },
+        output,
+        pull_up_resistance: pull_up?,
+        pull_down_resistance: pull_down?,
+        leakage_resistance: leakage?,
+        input_threshold: input_threshold?,
+        mac: wire.mac,
+        ratings: ratings?,
+    })
+}
+
+/// The flash, 4 MB as on every module Espressif sells the chip in but for a few larger ones.
+const FLASH: usize = 4 << 20;
+/// Where the ROM reads the second-stage bootloader, and an ESP-IDF image's first byte.
+/// `components/bootloader/Kconfig.projbuild` and
+/// `components/bootloader_support/include/esp_app_format.h`, IDF v5.5.5.
+const BOOTLOADER: usize = 0x1000;
+const IMAGE_MAGIC: u8 = 0xe9;
+/// Where the bootloader reads the partition table, and a row's first two bytes.
+/// `components/partition_table/Kconfig.projbuild` and
+/// `components/bootloader_support/include/esp_flash_partitions.h`.
+const PARTITION_TABLE: usize = 0x8000;
+const PARTITION_MAGIC: [u8; 2] = [0xaa, 0x50];
+
+/// The flash `wire` places, and `rom`.
+fn resolve_firmware(
+    part: &Ref,
+    rom: WireBlob,
+    wire: WireFirmware,
+    blobs: &Blobs,
+    out: &mut Vec<Diagnostic>,
+) -> Option<Esp32Firmware> {
+    let fail = |rule, out: &mut Vec<Diagnostic>| {
+        out.push(Diagnostic::NetlistFirmware {
+            part: part.clone(),
+            line: None,
+            rule,
+        });
+        None
+    };
+    let WireFirmware::Flash(wire_regions) = wire else {
+        return fail(FirmwareRule::Esp32Rom, out);
+    };
+    let known = Esp32::ROMS
+        .into_iter()
+        .find(|&(sha256, bytes, _)| rom.sha256.to_string() == sha256 && rom.bytes == bytes);
+    let Some((_, _, revision)) = known else {
+        return fail(FirmwareRule::Esp32Rom, out);
+    };
+    let rom = find(part, Role::Rom, &rom, blobs, out);
+    let regions: Vec<Option<Blob>> = (wire_regions.iter())
+        .map(|region| find(part, Role::Flash(region.offset), &region.blob(), blobs, out))
+        .collect();
+    let regions: Option<Vec<Blob>> = regions.into_iter().collect();
+    let (rom, regions) = (rom?, regions?);
+    let mut flash = vec![0xff; FLASH];
+    let mut placed: Vec<Range<usize>> = Vec::new();
+    for region in &regions {
+        let start = region.role.offset().expect("a flash region") as usize;
+        let span = start..start.saturating_add(region.bytes.len());
+        let shares = |other: &Range<usize>| other.start < span.end && span.start < other.end;
+        if span.end > FLASH || placed.iter().any(shares) {
+            return fail(FirmwareRule::Esp32Region, out);
+        }
+        flash[span.clone()].copy_from_slice(&region.bytes);
+        placed.push(span);
+    }
+    if flash[BOOTLOADER] != IMAGE_MAGIC || !flash[PARTITION_TABLE..].starts_with(&PARTITION_MAGIC) {
+        return fail(FirmwareRule::Esp32Image, out);
+    }
+    Some(Esp32Firmware {
+        rom,
+        revision,
+        regions,
+        flash: flash.into(),
+    })
+}
