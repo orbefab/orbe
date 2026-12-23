@@ -1108,6 +1108,16 @@ impl Uarts {
         port.rx_stale = old.rx_stale || old.rx_used;
     }
 
+    /// The boot ROM starts port `index` again after a CPU reset, FIFOs and pointers included.
+    /// Bytes that already left the shifter stay in the trace.
+    pub(crate) fn restart(&mut self, index: usize) {
+        let old = std::mem::replace(&mut self.ports[index], Port::new(index));
+        let port = &mut self.ports[index];
+        port.sent = old.sent;
+        port.mem_clk = old.mem_clk;
+        port.runs = old.runs;
+    }
+
     /// ROM `Uart_Init` programs a console port from `UartDev.baut_rate` on the 40 MHz
     /// crystal before the app runs: `(40_000_000 << 4) / baud`, `sclk_div_num` 0 and
     /// `sclk_sel` 3. A flash boot whose capture holds no UART register applies that to

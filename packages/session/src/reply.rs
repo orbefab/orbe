@@ -519,11 +519,14 @@ impl Diagnostic {
         })
     }
 
-    /// The rule its `data` names, or the feature of a `chip.unmodeled_feature`, or nothing.
+    /// The rule its `data` names, or the feature of a `chip.unmodeled_feature`, or the kind of a
+    /// `chip.crashed`, or nothing.
     pub fn about(&self) -> &str {
         let data = &self.json["data"];
+        let kind = (self.code == "chip.crashed").then(|| data["kind"].as_str());
         (data["rule"].as_str())
             .or(data["feature"].as_str())
+            .or(kind.flatten())
             .unwrap_or_default()
     }
 

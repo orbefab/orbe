@@ -62,7 +62,7 @@ impl Report {
     }
 
     /// Each build problem its scenes showed that no `accept` covers and no `expect warning`
-    /// line asked for, one per code, rule and name. A failed line's own reply already prints its
+    /// line asked for, one per code, rule or kind of crash, and name. A failed line's own reply already prints its
     /// fault, so a fault is left out.
     pub fn problems(&self) -> Vec<&crate::reply::Diagnostic> {
         let fault = self.failure().is_some_and(|line| {

@@ -256,8 +256,9 @@ impl<C: Config> Core<C> {
                 if old == self.sr[Sr::Scompare1 as usize] {
                     self.store(bus, op, addr, Width::Word, self.a(f[0]))?;
                 } else {
-                    bus.check_store(self.cycle, addr)
-                        .map_err(|exit| self.access_trap(exit, op, addr, Width::Word))?;
+                    bus.check_store(self.cycle, addr).map_err(|exit| {
+                        self.access_trap(exit, op, addr, Width::Word, Cause::StoreProhibited)
+                    })?;
                 }
                 self.set_a(f[0], old);
             }

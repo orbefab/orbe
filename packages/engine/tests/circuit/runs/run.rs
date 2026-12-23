@@ -279,9 +279,9 @@ pub(crate) fn assert_transient_example_folder(name: &str, out: &Path, results: &
         assert_eq!(edges.count(), 7, "{name}: {console}");
     } else if name == "esp32s3-hello" {
         // The restart sets SYSTEM_PERIP_RST_EN0_REG, then writes 0. Both stores change
-        // TIMERS_RST and SPI01_RST, which the model keeps and does not run, then the restart.
-        let mut want = vec![("chip.unmodeled_register".to_string(), "#u1".to_string()); 2];
-        want.push(("chip.restart".to_string(), "#u1".to_string()));
+        // TIMERS_RST and SPI01_RST, which the model keeps and does not run. The chip then boots
+        // again, which is no diagnostic.
+        let want = vec![("chip.unmodeled_register".to_string(), "#u1".to_string()); 2];
         assert_eq!(found, want, "{name}: {}", doc["diagnostics"]);
         assert_kept_resets(name, &doc, 2);
     } else if name == "esp32s3-screen" || name == "esp32s3-screen-psram" {

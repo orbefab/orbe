@@ -6,10 +6,14 @@
 //! board showed it at that point after a software restart, which `boot/state.txt` holds. The
 //! MMU entries come from the captured table, and the app's own DROM and IROM entries are mapped
 //! over it as the bootloader maps them, so another app image gets its own.
+//!
+//! A restart of the chip's CPUs applies the same state over the chip as its program left it. A CPU
+//! reset leaves what [`kept`] names, the peripherals the state does not list, and the RAM it does
+//! not write as they were.
 
 use orbe_xtensa::{Core, Esp32s3, Sr};
 
-use super::clock::Source;
+use super::clock::Tick;
 use super::flash;
 use super::soc::Soc;
 
@@ -56,15 +60,16 @@ pub(crate) fn state() -> impl Iterator<Item = Value<'static>> {
     })
 }
 
-/// The CPU clock the captured `SYSTEM_SYSCLK_CONF_REG` and `SYSTEM_CPU_PER_CONF_REG` select.
-pub(crate) fn clock_source(state: &[Value]) -> Option<Source> {
+/// The captured `SYSTEM_SYSCLK_CONF_REG` and `SYSTEM_CPU_PER_CONF_REG`, which select the CPU clock.
+pub(crate) fn clock_words(state: &[Value]) -> [u32; 2] {
     let register = |at| {
-        state.iter().find_map(|value| match *value {
+        let word = state.iter().find_map(|value| match *value {
             Value::Register(addr, word) if addr == at => Some(word),
             _ => None,
-        })
+        });
+        word.expect("a captured clock register")
     };
-    Source::of(register(0x600c_0060)?, register(0x600c_0010)?)
+    [register(0x600c_0060), register(0x600c_0010)]
 }
 
 /// The special register a core slot of the state names. The break registers have no model,
@@ -135,7 +140,14 @@ fn special(name: &str) -> Option<Sr> {
 ///
 /// `WindowStart` keeps only the current frame. The frames below it are the bootloader's, whose
 /// registers outside the window the state lacks, and the app's entry never returns to them.
-pub(crate) fn apply(state: &[Value], core: &mut Core<Esp32s3>, soc: &mut Soc) {
+///
+/// `restart` is the tick a CPU reset boots the chip again at, or `None` at its first boot.
+pub(crate) fn apply(
+    state: &[Value],
+    core: &mut Core<Esp32s3>,
+    soc: &mut Soc,
+    restart: Option<Tick>,
+) {
     let windowbase = state.iter().find_map(|value| match *value {
         Value::Core("windowbase", word) => Some(word),
         _ => None,
@@ -159,11 +171,33 @@ pub(crate) fn apply(state: &[Value], core: &mut Core<Esp32s3>, soc: &mut Soc) {
                     assert_eq!(word, 0, "{name} has no model and must be 0");
                 }
             }
-            Value::Register(addr, word) => soc.restore(addr, word),
+            Value::Register(addr, _) if restart.is_some() && kept(addr) => {}
+            Value::Register(addr, word) => {
+                let word = match restart {
+                    Some(_) if CLOCK_GATES.contains(&addr) => word | soc.clock_gates(addr),
+                    _ => word,
+                };
+                soc.restore_at(restart.unwrap_or_default(), addr, word);
+            }
             Value::Word(addr, word) => soc.poke(addr, &word.to_le_bytes()),
         }
     }
     core.set_special(Sr::Interrupt, interrupt);
+}
+
+/// `SYSTEM_PERIP_CLK_EN0_REG` and `SYSTEM_PERIP_CLK_EN1_REG`. A CPU reset leaves the clocks a
+/// program turned on, as IDF's `esp_perip_clk_init` reads them after one, and the boot ROM and
+/// the bootloader turn on theirs.
+const CLOCK_GATES: [u32; 2] = [0x600c_0018, 0x600c_001c];
+
+/// Whether a CPU reset and the boot after it leave the register at `addr` as the program did: the
+/// RTC timer's count, and the `RTC_CNTL_STOREn_REG` words, where IDF keeps its reset reason, the
+/// slow clock's calibration and the time.
+fn kept(addr: u32) -> bool {
+    matches!(
+        addr,
+        0x6000_8010 | 0x6000_8014 | 0x6000_8050..=0x6000_805c | 0x6000_80c0..=0x6000_80cc
+    )
 }
 
 /// `UartDev.baut_rate` in the captured SRAM. ROM `Uart_Init` reads it for UART0.

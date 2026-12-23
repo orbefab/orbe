@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use orbe_session::{Command, Data, Files, Live, Met, Snapshot};
+use orbe_session::{Command, Data, Files, Group, Live, Met, Snapshot};
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -3047,6 +3047,82 @@ fn devkitc_reset_with_boot_held_refuses_download_boot() {
                 .contains("came out of CHIP_PU reset with GPIO0 low, the strap for download boot"),
         "expected the download-boot refusal:\n{text}"
     );
+}
+
+/// A sketch that crashes a different way on each start prints ESP-IDF's panic text and starts
+/// again, with `ESP_RST_PANIC` as its reset reason, 4. Each way it crashed is one `chip.crashed`,
+/// a build problem that counts its times, and its restart of its own is none, with `ESP_RST_SW`,
+/// 3. A run split at other times is the same run.
+#[test]
+fn a_stock_sketch_that_crashes_prints_its_panic_and_starts_again() {
+    let crashed = |steps: &[&str]| {
+        let (project, mut live) = open("esp32s3-stock-crash");
+        for step in steps {
+            run(&mut live, project.path(), step);
+        }
+        let sent: String = live.serial().iter().map(|port| port.text).collect();
+        let Data::Snapshot(snapshot) = run(&mut live, project.path(), "snapshot") else {
+            panic!("no snapshot");
+        };
+        let found: Vec<String> = (snapshot.diagnostics.iter())
+            .filter(|diagnostic| diagnostic.accepted().is_none())
+            .map(|diagnostic| {
+                let data = &diagnostic.json["data"];
+                assert_eq!(diagnostic.group(), Some(Group::BuildProblem));
+                let (kind, times) = (data["kind"].as_str().unwrap(), &data["times"]);
+                format!("{} {kind} {times}", diagnostic.code)
+            })
+            .collect();
+        let counts = orbe_session::verdict::counts(&snapshot.diagnostics);
+        assert_eq!(counts, "4 problems, 1 accepted");
+        run(
+            &mut live,
+            project.path(),
+            "expect warning chip.crashed @board",
+        );
+        (sent, found)
+    };
+    let (sent, found) = crashed(&["step 2270ms"]);
+    assert_eq!(
+        found,
+        [
+            "chip.crashed LoadProhibited 1",
+            "chip.crashed IntegerDivideByZero 1",
+            "chip.crashed IllegalInstruction 2",
+            "chip.crashed StackCanary 1",
+        ]
+    );
+    let mut rest = sent.as_str();
+    for text in [
+        "start 1, reason 3\n",
+        "Guru Meditation Error: Core  1 panic'ed (LoadProhibited). Exception was unhandled.\r\n",
+        "EXCVADDR: 0x00000000",
+        "Backtrace: 0x",
+        "Rebooting...\r\nstart 2, reason 4\n",
+        "Guru Meditation Error: Core  1 panic'ed (IntegerDivideByZero). Exception was unhandled.\r\n",
+        "Rebooting...\r\nstart 3, reason 4\n",
+        "abort() was called at PC 0x",
+        "Rebooting...\r\nstart 4, reason 4\n",
+        "Stack canary watchpoint triggered (small)",
+        "Rebooting...\r\nstart 5, reason 4\nstart 6, reason 3\n",
+        "CORRUPT HEAP: Bad tail at 0x",
+        "assert failed: multi_heap_free",
+        "Rebooting...\r\nstart 7, reason 4\nup\r\n",
+    ] {
+        let at = rest
+            .find(text)
+            .unwrap_or_else(|| panic!("no `{text}` in:\n{rest}"));
+        rest = &rest[at + text.len()..];
+    }
+    assert_eq!(rest, "", "it stays up");
+    let split = [
+        "step 10.3ms",
+        "step 1us",
+        "step 437ms",
+        "step 1s",
+        "step 822.699ms",
+    ];
+    assert_eq!(crashed(&split), (sent, found));
 }
 
 /// What every serial port of `snapshot` shows, one after another.

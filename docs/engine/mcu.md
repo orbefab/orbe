@@ -79,9 +79,10 @@ A `Fault` ends the run. A `Note` is a warning, and the run goes on. Each is a co
 | --- | --- |
 | `UnmodeledRegister` | `chip.unmodeled_register` |
 | `Restart` | `chip.restart` |
+| `Crashed` | `chip.crashed` |
 | `StackOverflow` | `chip.stack_overflow` |
 
-`Unsupported`, `Setting`, `FlashRefusal` and `ResetReason` are the fields that say why. [diagnostics.md](diagnostics.md) lists each code.
+`Unsupported`, `Setting`, `FlashRefusal`, `ResetReason` and `Crash` are the fields that say why. [diagnostics.md](diagnostics.md) lists each code.
 
 ## Dispatch
 
