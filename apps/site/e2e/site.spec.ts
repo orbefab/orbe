@@ -605,9 +605,14 @@ test("a Block's picture covers it while it loads, and a file that never comes en
   });
   await context.route("**/orbe-wasm/orbe_wasm_bg.wasm", () => {});
   const page = await context.newPage();
-  let files = 0;
-  page.on("requestfinished", (request) => {
-    if (request.url().includes("/orbe/r/files/")) files += 1;
+  // The page posts the Block to its Worker once every file is in, so after that the simulator is
+  // all it waits for.
+  await page.addInitScript(() => {
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]) {
+      if ((args[0] as { type?: string }).type === "open") document.documentElement.dataset.blockIn = "";
+      (post as (...args: unknown[]) => void).apply(this, args);
+    };
   });
   await page.clock.install();
   await page.goto(`${host.base}/orbe/blocks/nano-button-led/`);
@@ -632,10 +637,10 @@ test("a Block's picture covers it while it loads, and a file that never comes en
   });
   expect(reached).toEqual({ seen: ["the picture"], focused: 0 });
 
-  // Files that still arrive start the wait again.
+  // The files arrive 20 s in and start the wait again, so 20 s more is not yet too long.
   await page.clock.fastForward(20_000);
   answer();
-  await expect.poll(() => files).toBeGreaterThan(20);
+  await expect(page.locator("html[data-block-in]")).toBeAttached({ timeout: 30_000 });
   await page.clock.fastForward(20_000);
   await expect(player).toHaveAttribute("data-player", "loading");
 
@@ -1665,9 +1670,12 @@ test("no page scrolls sideways or cuts a word from 320 px up", async ({ browser,
       await page.setViewportSize({ width, height: 800 });
       const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(wide, `${path} at ${width}`).toBeLessThanOrEqual(0);
-      // A box that hides what runs over its side cuts text. One that scrolls does not.
+      // A box that hides what runs over its side cuts text. One that scrolls does not. The 3D view's
+      // canvas is no text: it is 300 px wide and empty until the view sizes it, and takes a new
+      // width a frame after its box does.
       const cutOff = await page.locator("main *").evaluateAll((nodes) =>
         nodes
+          .filter((node) => node.querySelector(":scope > div > canvas") === null)
           .filter((node) => node.scrollWidth > node.clientWidth + 1 && ["hidden", "clip"].includes(getComputedStyle(node).overflowX) && node.clientWidth > 1)
           .map((node) => node.outerHTML.slice(0, 120)),
       );
