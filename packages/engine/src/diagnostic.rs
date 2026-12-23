@@ -1346,7 +1346,7 @@ pub enum Diagnostic {
     /// | `setup` | An `hd44780` `RS` or `RW` moved less than `tAS` before `E` rose, 40 ns or 60 ns, or a write's data less than `tDSW` before `E` fell, 80 ns or 195 ns. The cycle still runs. |
     /// | `hold` | An `hd44780` `RS` or `RW` moved less than `tAH` after `E` fell or while `E` was high, 10 ns or 20 ns, or a write's data less than `tH` after `E` fell, 10 ns. The cycle still runs. |
     /// | `contrast` | An `hd44780` had its display on with `VDD - V0` under its `lcd_voltage`, so its glass shows no characters. Its time is the first such moment. |
-    /// | `contrast_knob` | The same, with `V0` on a potentiometer whose track reaches `VSS`, so turning it toward `VSS` brings the characters back. It is in the group `margin`, since a knob turned to its end is not a build problem. |
+    /// | `contrast_knob` | The same, with a potentiometer between `V0` and `VSS` and nothing else that holds `V0`, so turning it toward `VSS` brings the characters back. It is in the group `margin`, since a knob turned to its end is not a build problem. |
     /// | `converting` | A `ds18b20` took Read Scratchpad during a temperature conversion and answered the last finished reading. The conversion runs on. |
     /// | `init_busy` | An `hd44780_i2c` or `hd44780` received a command or data write inside its HD44780U internal reset's busy time, 10 ms after `VCC` reaches 4.5 V (ADE-207-272 p. 23), or the whole 40 ms wait after `VCC` reaches 2.7 V below it (Figs. 23–24). The controller drops the write, and the message says so. Its time is the first such `E` falling edge. |
     /// | `init_wait` | An `hd44780_i2c` or `hd44780` received a command or data write after its internal reset's busy time and before its power-on reset wait elapsed, 15 ms after `VCC` reaches 4.5 V (Figs. 23–24). The controller runs the write, and the message says it ran early. Its time is the first such `E` falling edge. |
@@ -2743,9 +2743,10 @@ pub enum Diagnostic {
     /// `V(vcc) - input_headroom`. Above it the part's sheet does not define the output, and nothing
     /// is damaged. With `inputs_in_range` at `both`, the default, each input over the top warns.
     /// At `one`, an input over the top is sound while the other is inside, so only the two at once
-    /// warn, with the voltage of the lower one. The differential stage does not change, so the
-    /// output is still the comparison. An input exactly on the top is inside. Zero rates no
-    /// ceiling.
+    /// warn, with the voltage of the lower one. A warning of the range has `"input_range": true` in
+    /// its `data`, and one pin can warn of its floor too, each with its own time. The differential
+    /// stage does not change, so the output is still the comparison. An input exactly on the top is
+    /// inside. Zero rates no ceiling.
     ///
     /// An LM358 comparator on a 5 V supply, `input_headroom` 1.5 V, with `in_p` at 4 V and `in_n`
     /// at 3.9 V, reads:
@@ -3796,6 +3797,13 @@ impl Diagnostic {
             }
             _ => false,
         }
+    }
+
+    /// Whether this is an op-amp input past its input range. The same pin's floor and maximum
+    /// warn under the same code.
+    pub fn input_range(&self) -> bool {
+        matches!(self, Diagnostic::RatingVoltage(excursion)
+            if matches!(excursion.limit, VoltageLimit::InputRange { .. }))
     }
 
     /// `(time, code, refs)`. `Results` sorts by this and then by JSON bytes.
@@ -5455,13 +5463,17 @@ impl Diagnostic {
                 data
             }
             Diagnostic::RatingVoltage(excursion) => {
-                serde_json::json!({
+                let mut data = serde_json::json!({
                     "high": excursion.high,
                     "low": excursion.low,
                     "over_ps": excursion.over_ps,
                     "peak": excursion.peak,
                     "peak_ps": excursion.peak_at,
-                })
+                });
+                if self.input_range() {
+                    data["input_range"] = serde_json::json!(true);
+                }
+                data
             }
             Diagnostic::RatingSupplyLow(excursion) => {
                 let mut data = serde_json::json!({

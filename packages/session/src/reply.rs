@@ -494,27 +494,26 @@ impl Diagnostic {
 
     /// What tells one warning from another, however often it lists: its code, the rule or the
     /// feature it names, the engine refs it is about, and whether it is a rating over now, a
-    /// sustained one or a peak one.
-    pub(crate) fn key(&self) -> (&str, &str, &str, bool, bool) {
+    /// sustained one or a peak one, or an op-amp's input range.
+    pub(crate) fn key(&self) -> (&str, &str, &str, [bool; 3]) {
         let data = &self.json["data"];
         let sustained = data["average"].is_string();
         (
             &self.code,
             self.about(),
             &self.source,
-            self.notice(),
-            sustained,
+            [self.notice(), sustained, data["input_range"] == true],
         )
     }
 
     /// This warning among `later` ones of its scene. Its rule can have changed by then, as when
     /// a MOSFET that nothing drives starts to carry a real load.
     pub(crate) fn latest<'a>(&self, later: &'a [Diagnostic]) -> Option<&'a Diagnostic> {
-        let (code, _, source, notice, sustained) = self.key();
+        let (code, _, source, kind) = self.key();
         (later.iter().find(|d| d.key() == self.key())).or_else(|| {
             later.iter().find(|d| {
-                let (c, _, s, n, u) = d.key();
-                (c, s, n, u) == (code, source, notice, sustained)
+                let (c, _, s, k) = d.key();
+                (c, s, k) == (code, source, kind)
             })
         })
     }

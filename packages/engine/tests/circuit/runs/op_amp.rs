@@ -136,6 +136,26 @@ fn comparator_on(
     vn: f64,
     extra: serde_json::Value,
 ) -> (Vec<orbe_engine::diagnostic::Diagnostic>, f64) {
+    let doc = comparator_doc(supply, headroom, vp, vn, extra);
+    let netlist = orbe_engine::netlist::parse(&serde_json::to_vec(&doc).unwrap())
+        .unwrap_or_else(|errors| panic!("{errors:?}"));
+    let results = orbe_engine::simulate(&netlist);
+    let op = results
+        .observations()
+        .op()
+        .unwrap_or_else(|| panic!("{:?}", results.diagnostics()));
+    let out = op.values[&"#net.out".parse().unwrap()].get();
+    (results.diagnostics().to_vec(), out)
+}
+
+/// The netlist [`comparator_on`] solves.
+fn comparator_doc(
+    supply: f64,
+    headroom: f64,
+    vp: f64,
+    vn: f64,
+    extra: serde_json::Value,
+) -> serde_json::Value {
     let value = |number: f64, unit: &str| serde_json::json!({ "value": number, "unit": unit });
     let source = |name: &str, net: &str, volts: f64| {
         serde_json::json!({
@@ -182,15 +202,7 @@ fn comparator_on(
     for (field, value) in extra.as_object().unwrap() {
         doc["parts"][4][field] = value.clone();
     }
-    let netlist = orbe_engine::netlist::parse(&serde_json::to_vec(&doc).unwrap())
-        .unwrap_or_else(|errors| panic!("{errors:?}"));
-    let results = orbe_engine::simulate(&netlist);
-    let op = results
-        .observations()
-        .op()
-        .unwrap_or_else(|| panic!("{:?}", results.diagnostics()));
-    let out = op.values[&"#net.out".parse().unwrap()].get();
-    (results.diagnostics().to_vec(), out)
+    doc
 }
 
 fn warned_pins(found: &[orbe_engine::diagnostic::Diagnostic]) -> Vec<String> {
@@ -339,4 +351,37 @@ fn the_input_range_is_judged_once_the_part_has_its_supply() {
         found.iter().filter(ranged).count()
     };
     assert_eq!([0.0, 1.0, 2.9, 3.0, 3.4].map(ranged), [0, 0, 0, 1, 0]);
+}
+
+/// The LMV358's floor is a rating, TI SLOS263Y section 6.1, and its input range is not one. A
+/// spell under the floor and a spell over the range are two warnings, each with its own time.
+#[test]
+fn the_floor_and_the_input_range_each_count_their_own_spell() {
+    let volts = |number: f64| serde_json::json!({ "value": number, "unit": "V" });
+    let messages = |before: f64, after: f64| {
+        let steps = serde_json::json!({
+            "kind": "steps",
+            "initial": volts(before),
+            "events": [{ "t_ps": 2_000_000_000_u64, "level": volts(after) }],
+        });
+        let extra = serde_json::json!({ "ratings": { "input_below_gnd": volts(0.2) } });
+        let mut doc = comparator_doc(5.0, 0.8, 1.0, 1.0, extra);
+        doc["parts"][1]["voltage"] = steps;
+        doc["analysis"] = serde_json::json!({
+            "transient": { "stop_ps": 4_000_000_000_u64, "max_step_ps": 1_000_000_u64, "grid_ps": 1_000_000_u64 }
+        });
+        let netlist = orbe_engine::netlist::parse(&serde_json::to_vec(&doc).unwrap())
+            .unwrap_or_else(|errors| panic!("{errors:?}"));
+        orbe_engine::simulate(&netlist)
+            .diagnostics()
+            .iter()
+            .map(|d| d.message_with(&|r| r.to_string()))
+            .collect::<Vec<_>>()
+    };
+    let floor = "#u1.pin.in_p reaches -0.4 V over the chip's ground, outside its -0.2 V floor for 2000000000 ps";
+    let range = "#u1.pin.in_p reaches 4.55 V over the chip's ground for 2000000000 ps, above its 4.2 V input range, where the output is undefined";
+    assert_eq!(messages(1.0, 4.1), [""; 0]);
+    assert_eq!(messages(-0.4, 1.0), [floor]);
+    assert_eq!(messages(1.0, 4.55), [range]);
+    assert_eq!(messages(-0.4, 4.55), [floor, range]);
 }

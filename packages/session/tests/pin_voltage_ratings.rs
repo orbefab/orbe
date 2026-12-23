@@ -5,13 +5,14 @@
 //! - Driving the S3 GPIO below -0.3 V warns `rating.voltage`.
 //! - An SSD1306 OLED module on a 5 V I2C bus warns `rating.voltage` on `SCL` and `SDA` while
 //!   still answering and lighting the glass.
+//! - An LMV358 input under its floor and then over its input range warns of each.
 //! - A 3.3 V-powered HD44780 I2C LCD or SK68XX LED driven by 5 V warns `rating.voltage`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use orbe_session::{Command, Files, Live};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -675,4 +676,63 @@ fn a_brief_5v_pulse_into_an_esp32s3_gpio_still_warns() {
     );
     let peak = voltage[0]["data"]["peak"].as_f64().unwrap();
     assert!((4.95..=5.05).contains(&peak), "peak={peak} ({snap_text})");
+}
+
+/// An input that goes under the floor and then over the input range breaks two limits on one pin.
+/// A session lists both, each with its own reading.
+#[test]
+fn an_op_amp_input_under_its_floor_and_then_over_its_range_warns_of_both() {
+    let supply = r#"{ "format": 4, "part": "supply", "version": "0.1.0", "title": "Supply",
+      "summary": "A supply.", "tags": ["supply"], "license": "MIT OR Apache-2.0",
+      "real": { "generic": true }, "pins": { "pos": [1], "neg": [2] },
+      "params": { "voltage": { "unit": "V", "required": true, "example": 5, "sets": "/voltage" } },
+      "model": { "kind": "voltage_source", "pins": { "p": "pos", "n": "neg" },
+        "ratings": { "current": null } } }"#;
+    let scene = r#"{ "format": 4, "ground": "vs.neg",
+      "parts": {
+        "vs": { "type": "supply", "voltage": 5 }, "vn": { "type": "supply", "voltage": 1 },
+        "low": { "type": "supply", "voltage": -0.4 }, "high": { "type": "supply", "voltage": 4.6 },
+        "u1": { "type": "lmv358-msop8" }, "sw": { "type": "tactile-switch-6mm" },
+        "rl": { "type": "resistor-axial", "resistance": "10k" },
+        "rh": { "type": "resistor-axial", "resistance": "100" } },
+      "wires": [
+        ["vs.pos", "u1.VCC"], ["vs.neg", "u1.GND"], ["vn.neg", "vs.neg"], ["low.neg", "vs.neg"],
+        ["high.neg", "vs.neg"], ["vn.pos", "u1.IN1_N"], ["low.pos", "rl.a"],
+        ["rl.b", "u1.IN1_P"], ["high.pos", "rh.a"], ["rh.b", "sw.a"], ["sw.b", "u1.IN1_P"],
+        ["u1.IN2_P", "vs.neg"], ["u1.IN2_N", "u1.OUT2"] ] }"#;
+    let block = r#"{ "format": 1, "block": "test", "version": "0.0.0", "title": "test",
+      "board": "nano-board", "license": "MIT OR Apache-2.0" }"#;
+    let mut parts = catalog();
+    parts.push(("supply/part.jsonc".into(), supply.as_bytes().to_vec()));
+    let files = Files::memory([
+        ("proj/block.jsonc".to_string(), block.as_bytes().to_vec()),
+        ("proj/scene.jsonc".to_string(), scene.as_bytes().to_vec()),
+    ])
+    .with_catalog(parts);
+    let project = PathBuf::from("proj");
+    let mut live = Live::new("t", files);
+    run_cmd(&mut live, &project, "open");
+    run_cmd(&mut live, &project, "step 2ms");
+    run_cmd(&mut live, &project, "press @sw");
+    let (step, _) = run_cmd(&mut live, &project, "step 5ms");
+    let past_range = "u1.IN1_P reaches 4.55 V over the chip's ground";
+    assert!(step["data"].to_string().contains(past_range), "{step}");
+    let (found, _) = diagnostics_of(&mut live, &project);
+    let read: Vec<(&str, &Value, &Value)> = found
+        .iter()
+        .map(|d| {
+            (
+                d["code"].as_str().unwrap(),
+                &d["data"]["low"],
+                &d["data"]["high"],
+            )
+        })
+        .collect();
+    assert_eq!(
+        read,
+        [
+            ("rating.voltage", &json!(-0.2), &Value::Null),
+            ("rating.voltage", &Value::Null, &json!(4.2)),
+        ]
+    );
 }

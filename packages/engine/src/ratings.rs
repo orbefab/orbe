@@ -1175,7 +1175,8 @@ impl Ratings {
         // An input below `gnd` past `input_below_gnd` is a window like a chip pin below its
         // floor, and one above `max_input` like a pin above a fixed ceiling. An input above
         // `vcc - input_headroom` is out of its input range, and where one input in range is
-        // enough, the lower of the two is judged. The differential stage reads none of them. A
+        // enough, the lower of the two is judged. The range has its own window, since its top is
+        // no rating and its time is not the floor's. The differential stage reads none of them. A
         // headroom of zero gives the range no top: the law examples use that, and a step can
         // carry a node a little past the supply. The supply's own rating is a window on `vcc`.
         for (_, part) in netlist.parts() {
@@ -1200,43 +1201,35 @@ impl Ratings {
                     )
                 });
             };
+            for (name, net) in inputs {
+                if below.is_some() || most.is_some() {
+                    window(name, net, below, most, Role::Rated);
+                }
+            }
             match op.inputs_in_range {
+                _ if range.is_none() => {}
                 InputsInRange::Both => {
                     for (name, net) in inputs {
-                        if most.is_some() {
-                            window(name, net, None, most, Role::Rated);
-                        }
-                        if range.is_some() {
-                            let role = Role::InputRange {
-                                with: None,
-                                powered: f64::NEG_INFINITY,
-                            };
-                            window(name, net, below, range, role);
-                        } else if below.is_some() {
-                            window(name, net, below, None, Role::Rated);
-                        }
+                        let role = Role::InputRange {
+                            with: None,
+                            powered: f64::NEG_INFINITY,
+                        };
+                        window(name, net, None, range, role);
                     }
                 }
                 InputsInRange::One => {
-                    for (name, net) in inputs {
-                        if below.is_some() || most.is_some() {
-                            window(name, net, below, most, Role::Rated);
-                        }
-                    }
-                    if range.is_some() {
-                        let [(name, net), (other, other_net)] = inputs;
-                        let with = Some((pin(other), columns.net(other_net)));
-                        // A dual part states its supply minimum on one of its two amplifiers.
-                        let powered = (netlist.parts())
-                            .filter_map(|(_, other)| match &other.model {
-                                Model::OpAmp(half) if half.pins[3..] == op.pins[3..] => {
-                                    Some(half.min_supply.as_ref()?.si.get())
-                                }
-                                _ => None,
-                            })
-                            .fold(headroom, f64::max);
-                        window(name, net, None, range, Role::InputRange { with, powered });
-                    }
+                    let [(name, net), (other, other_net)] = inputs;
+                    let with = Some((pin(other), columns.net(other_net)));
+                    // A dual part states its supply minimum on one of its two amplifiers.
+                    let powered = (netlist.parts())
+                        .filter_map(|(_, other)| match &other.model {
+                            Model::OpAmp(half) if half.pins[3..] == op.pins[3..] => {
+                                Some(half.min_supply.as_ref()?.si.get())
+                            }
+                            _ => None,
+                        })
+                        .fold(headroom, f64::max);
+                    window(name, net, None, range, Role::InputRange { with, powered });
                 }
             }
             if let Some(supply) = &op.max_supply {
@@ -2654,7 +2647,6 @@ fn merge(
             excursion.high = reading.high;
             excursion.peak = reading.peak;
             excursion.peak_at = reading.peak_at;
-            excursion.limit = reading.limit;
         }
         Some(_) => {}
     }
@@ -2723,10 +2715,7 @@ impl Rated for Window {
                 _ => None,
             },
             low: reading.low,
-            // An input under its floor is past a rating, and the range's top is not one.
-            high: reading
-                .high
-                .filter(|_| reading.above || !matches!(self.role, Role::InputRange { .. })),
+            high: reading.high,
             peak: reading.v,
             peak_at: step.at,
             first,
@@ -2736,8 +2725,7 @@ impl Rated for Window {
                 .map(|_| step.at.as_ps() - first.as_ps()),
             limit: match &self.role {
                 Role::Operating => VoltageLimit::Operating,
-                // The window's floor is a rating.
-                Role::InputRange { with, .. } if reading.above => VoltageLimit::InputRange {
+                Role::InputRange { with, .. } => VoltageLimit::InputRange {
                     with: with.as_ref().map(|(pin, _)| pin.clone()),
                 },
                 _ => VoltageLimit::Rated,
