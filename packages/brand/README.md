@@ -1,28 +1,60 @@
 # @orbe/brand
 
-The Orbefab brand as this repo's site uses it: the mark, the favicons, the logo, the wordmark face, the colour tokens and the wordmark component.
+The Orbefab brand, and the pieces every page on orbefab.com shares. This is its source. A change here reaches each site with its next deploy.
 
-`website/` holds files copied unchanged from [orbefab/website](https://github.com/orbefab/website), at their paths there, from the commit in `website.commit`. `website.sha256` lists each one with its SHA-256. Nothing here is edited by hand. A change to the brand lands in the website repo first, and is then copied here.
+## The mark
 
-```sh
-scripts/brand.sh check                    # every file is listed and has its listed hash
-scripts/brand.sh check ../website         # and each one has its bytes at that commit there
-scripts/brand.sh copy ../website          # copy every listed file again from the checkout's HEAD
-```
+One thick ring and one orange dot. The ring alone is the icon. In the wordmark, the ring is the letter O.
 
-`copy` reads the commit with git, so a checkout's uncommitted changes are never copied, and the checkout is never written. The site build runs `check` and refuses a copy that differs from its list.
+- The ring is a circle of radius 100 with a stroke of 32, in a 320 by 320 box. The dot has radius 32 and sits at (221.6, 81.2).
+- The ring takes the colour of the text around it, dark on light and light on dark. The dot is always `#e85d04`.
+- The letters after the ring are RBEFAB, in Syne at weight 600. The ring nearly touches the R and never covers it.
+- Keep the ring whole and in its own colours. The dot stays with the ring.
+- Syne is for the wordmark only.
+- Write the domain in lowercase, orbefab.com, and the simulator's name too, orbe.
 
-| Export | File |
+`public/logo.svg` is the ring in dark ink, and `public/logo-white-bg.png` is the ring on white. On a page, use `Wordmark` or `Ring`, which follow the theme.
+
+## The colours
+
+| | Light | Dark |
+| --- | --- | --- |
+| Page | `#f4f4f1` | `#111216` |
+| Text | `#17181c` | `#f3f2ee` |
+| Quiet text | `#5d6068` | `#a4a7b0` |
+| Card | `#ffffff` | `#1b1d23` |
+| Panel | `#e9e8e2` | `#191b21` |
+| Lines | `#dddcd6` | `#2c2f38` |
+
+Orange, `#e85d04`, is the one accent, the same in both themes. It marks what to touch or what is on. A button with white text takes the darker `#c95103`, so the text stays easy to read. orbe's window and its commands are dark in both themes. Green `#1f9d55` and red `#d12b2b` only say what a check found.
+
+A page opens in the visitor's own setting, light or dark, and a visitor's choice holds on every page.
+
+## The type
+
+Schibsted Grotesk is for text and titles. Titles are 600 or 650, set tight. JetBrains Mono is for commands and code. Both are served from `public/fonts`, as their Latin subsets.
+
+## In code
+
+An app serves `public/` at its root, imports `styles.css` into its own sheet, and puts `ThemeHead` in the page's head.
+
+| Export | What it holds |
 | --- | --- |
-| `@orbe/brand/styles.css` | The colour, radius and font tokens for Tailwind 4, and the Syne `@font-face`. It loads Space Grotesk and Space Mono from Google Fonts, as the website does. |
-| `@orbe/brand/mark` | `Ring`, the mark, and `Wordmark`, the ring set as the O of Orbefab in Syne. |
-| `@orbe/brand/colors` | The ink, paper and accent colours as hex, for places that cannot read CSS variables. |
+| `@orbe/brand/styles.css` | Tailwind 4 with the colours, the type and the base styles. |
+| `@orbe/brand/mark` | `Ring` and `Wordmark`. |
+| `@orbe/brand/theme` | `ThemeHead`, which sets the theme before the first paint, and `ThemeSwitch`, the button. |
+| `@orbe/brand/header`, `@orbe/brand/footer` | The top and the end of a page. The app gives the links. |
+| `@orbe/brand/message-card` | `MessageCard`, where a visitor says what to build and copies the message for their agent. The app gives the ideas. |
+| `@orbe/brand/message` | The text of that message. |
+| `@orbe/brand/agents` | The agents orbe works with, and their logos. |
+| `@orbe/brand/picture` | `Picture`, an image that tries again once when it fails to load. |
+| `@orbe/brand/classes` | `cn`, which joins classes, and the classes of the page's column and the focus ring. |
 
-`website/public/` is the site's public folder, so the favicons, the logo and the font are served beside its pages.
+An element marked `data-js` needs JavaScript, and `ThemeHead` hides it where there is none.
 
 ## Licence
 
-The files here are under MIT OR Apache-2.0, as the rest of this repo, except the Syne font. `website/public/fonts/Syne-VariableFont_wght.ttf` is Syne, Copyright The Syne Project Authors, under the SIL Open Font License 1.1, which is in [`OFL.txt`](OFL.txt). The site serves that licence beside the font.
+The files here are under MIT OR Apache-2.0, as the rest of this repo, except the fonts and the agents' logos. Syne, Schibsted Grotesk and JetBrains Mono are under the SIL Open Font License 1.1. Each licence is beside its font in `public/fonts`, and is served with it. [`src/logos/README.md`](src/logos/README.md) says where the agents' logos come from and whose marks they are.
 
 ## Trademark
 

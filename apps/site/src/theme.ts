@@ -1,6 +1,6 @@
-/** The same theme contract as the main site: localStorage key `theme`, values `dark` and
- * `light`, that class on `<html>`, default dark, no system preference. Both sites share an
- * origin, so a choice on either one is the choice on the other. */
+/** The localStorage key `theme` holds `dark` or `light`, and `<html>` has that class. With no
+ * choice these pages are dark. The home page shares the origin and the key, so a choice on either
+ * site is the choice on the other. */
 export type ThemeName = "dark" | "light";
 
 export const THEME_KEY = "theme";

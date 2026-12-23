@@ -27,9 +27,7 @@
     },
     "apps/site": {
       // The pictures script runs scripts/pictures.ts. It loads picture-page.tsx from an HTML string.
-      "entry": ["scripts/picture-page.tsx", "e2e/**/*.spec.ts"],
-      // @tailwindcss/vite loads tailwindcss.
-      "ignoreDependencies": ["tailwindcss"]
+      "entry": ["scripts/picture-page.tsx", "e2e/**/*.spec.ts"]
     },
     "apps/home": {
       "entry": ["e2e/**/*.spec.ts"],
@@ -40,9 +38,8 @@
       "entry": ["e2e/**/*.spec.ts"]
     },
     "packages/brand": {
-      // Brand has no tsconfig. JSX needs @types/react, and styles.css imports
-      // tailwindcss, which the app's build provides.
-      "ignoreDependencies": ["@types/react", "tailwindcss"]
+      // styles.css imports tailwindcss, which the app's build provides.
+      "ignoreDependencies": ["tailwindcss"]
     },
     "packages/asset-step": {
       // scripts/model.sh runs asset-step.mjs. node --test runs the test.

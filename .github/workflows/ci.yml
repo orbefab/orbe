@@ -13,8 +13,8 @@
 # for the Rust tests and lint's Rust steps (lint then runs `check.sh lint --no-rust`),
 # `engine` for the engine circuit checks (`check.sh engine-circuits`), `wasm` for the two
 # halves of `check.sh engine-wasm`, `viewer` for the viewer and Block browser jobs, `site` for the
-# site jobs and `speed` for the Block speed check. A name is false only when every changed
-# file is one that job never reads, so a pull request that changes only contributor
+# site jobs, `home` for the home page and `speed` for the Block speed check. A name is false
+# only when every changed file is one that job never reads, so a pull request that changes only contributor
 # skills, docs no test reads, README.md, AGENTS.md or .github/ files outside CI and the
 # site skips all of them. The scope job first runs scripts/ci-scope.test.sh. When the script
 # fails, the scope job fails, and so does ci-ok.
@@ -42,6 +42,8 @@
 # `install.spec.ts` on the install-line site and the `@vite-smoke` subset of `site.spec.ts` on
 # `vite preview`. The Firefox and WebKit smoke drives the downloaded viewer page and site.
 # Those two jobs run on main and nightly.
+# The home page job runs `scripts/check-home.sh`, which builds apps/home and drives it. It needs no
+# Rust and nothing another job builds.
 # scope runs on pull requests only, so each job below it, directly or through another
 # job, starts its `if` with `always() && !cancelled()`. Without that, GitHub skips a job
 # whenever any job up its chain was skipped. ci-ok requires every job but the time budget. A
@@ -90,6 +92,7 @@ jobs:
       wasm: ${{ steps.paths.outputs.wasm }}
       viewer: ${{ steps.paths.outputs.viewer }}
       site: ${{ steps.paths.outputs.site }}
+      home: ${{ steps.paths.outputs.home }}
       speed: ${{ steps.paths.outputs.speed }}
     steps:
       - name: Checkout
@@ -495,6 +498,29 @@ jobs:
           chmod +x "$ORBE"
           scripts/check-site.sh --servers wrangler --shard "${{ matrix.shard }}" --no-build
 
+  home:
+    name: home page
+    needs: scope
+    if: >-
+      always() && !cancelled() &&
+      (needs.scope.result == 'success' || needs.scope.result == 'skipped') &&
+      (github.event_name != 'pull_request' || needs.scope.outputs.home == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup
+        uses: ./.github/actions/setup
+        with:
+          node: true
+          playwright: chromium
+          cache-save: ${{ env.CACHE_SAVE }}
+
+      - name: Home page
+        run: scripts/check-home.sh
+
   engine-circuits:
     name: engine-circuits
     needs: scope
@@ -719,7 +745,7 @@ jobs:
 
   ci-ok:
     name: ci-ok
-    needs: [scope, lint, rust-tests, orbe-build, web-build, viewer, viewer-live, site, site-vite, engines, engine-circuits, engine-wasm, block-speed]
+    needs: [scope, lint, rust-tests, orbe-build, web-build, viewer, viewer-live, site, home, site-vite, engines, engine-circuits, engine-wasm, block-speed]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -734,6 +760,7 @@ jobs:
           VIEWER: ${{ needs.viewer.result }}
           VIEWER_LIVE: ${{ needs.viewer-live.result }}
           SITE: ${{ needs.site.result }}
+          HOME_PAGE: ${{ needs.home.result }}
           SITE_VITE: ${{ needs.site-vite.result }}
           ENGINES: ${{ needs.engines.result }}
           ENGINE_CIRCUITS: ${{ needs.engine-circuits.result }}
@@ -741,7 +768,7 @@ jobs:
           BLOCK_SPEED: ${{ needs.block-speed.result }}
         run: |
           failed=
-          for name in SCOPE LINT RUST ORBE_BUILD WEB_BUILD VIEWER VIEWER_LIVE SITE SITE_VITE ENGINES ENGINE_CIRCUITS ENGINE_WASM BLOCK_SPEED; do
+          for name in SCOPE LINT RUST ORBE_BUILD WEB_BUILD VIEWER VIEWER_LIVE SITE HOME_PAGE SITE_VITE ENGINES ENGINE_CIRCUITS ENGINE_WASM BLOCK_SPEED; do
             result=${!name}
             case $result in
               success|skipped) ;;
@@ -757,7 +784,7 @@ jobs:
   # is not in ci-ok and cannot fail the run.
   ci-budget:
     name: time budget
-    needs: [scope, lint, rust-tests, orbe-build, web-build, viewer, viewer-live, site, site-vite, engines, engine-circuits, engine-wasm, block-speed]
+    needs: [scope, lint, rust-tests, orbe-build, web-build, viewer, viewer-live, site, home, site-vite, engines, engine-circuits, engine-wasm, block-speed]
     if: always() && !cancelled()
     continue-on-error: true
     runs-on: ubuntu-24.04
