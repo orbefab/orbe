@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::Command;
 
 use orbe_scene::Files;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 struct Run {
     code: i32,
@@ -323,6 +323,13 @@ fn every_block_has_a_sheet() {
         assert!(!sheet.placed.is_empty(), "{block} places no part");
         let listed: usize = sheet.parts.iter().map(|part| part.refs.len()).sum();
         assert_eq!(listed, sheet.placed.len(), "{block}: {:?}", sheet.parts);
+        let run: usize = sheet.jumpers.iter().map(|jumpers| jumpers.qty).sum();
+        assert_eq!(
+            run,
+            sheet.split_wires().0.len(),
+            "{block}: {:?}",
+            sheet.jumpers
+        );
         // A board that holds its own supply, such as a charger, names none.
         if block != "knob-dial" {
             assert!(!sheet.supplies.is_empty(), "{block} names no supply");
@@ -450,7 +457,7 @@ fn a_part_with_values_takes_a_row_for_each_value() {
         "{text}"
     );
     assert!(
-        text.contains("| 1 | Resistor, 1/4 W axial (`resistor-axial`) | 2.2 kohm | `rbot` | [DigiKey](https://www.digikey.com/en/products/detail/yageo/CFR-25JB-52-220R/1295), an example value, checked 2026-11-08 |"),
+        text.contains("| 1 | Resistor, 1/4 W axial (`resistor-axial`) | 2.2 kohm | `rbot` | [DigiKey](https://www.digikey.com/en/products/detail/yageo/CFR-25JB-52-220R/1295), shows 220 ohm, checked 2026-11-08 |"),
         "{text}"
     );
     assert!(
@@ -461,6 +468,12 @@ fn a_part_with_values_takes_a_row_for_each_value() {
         text.contains("| 1 | Nano (CH340 clone) (`nano-board`) |  | `nano` |"),
         "{text}"
     );
+    let link = |row: &Value| row["buy"][0]["shows"].as_str().map(str::to_string);
+    let shows: Vec<Option<String>> = rows.iter().map(|row| link(row)).collect();
+    let other = Some("220 ohm".to_string());
+    assert_eq!(shows, [other.clone(), other.clone(), other, None]);
+    assert_eq!(rows[1]["bands"]["four"], "yellow violet red gold");
+    assert_eq!(rows[1]["bands"]["five"], "yellow violet black brown brown");
     assert!(
         text.contains("as an example, so order the value in the row."),
         "{text}"
@@ -484,6 +497,62 @@ fn a_part_with_values_takes_a_row_for_each_value() {
             (vec!["r_load"], 25.0)
         ]
     );
+}
+
+/// The jumper wires are on the list, counted by the ends they take. A wire on a part's own lead
+/// is counted apart, and a servo's connector takes a jumper's pin.
+#[test]
+fn the_parts_list_counts_the_jumper_wires() {
+    let jumpers = |block: &str| data(block, &["--only", "parts"])["jumpers"].clone();
+    assert_eq!(
+        jumpers("nano-oled"),
+        json!([{ "qty": 4, "ends": ["pin", "pin"] }])
+    );
+    assert_eq!(
+        jumpers("nano-rotary-encoder"),
+        json!([{ "qty": 3, "ends": ["pin", "pin"] }, { "qty": 5, "ends": ["pin", "socket"] }])
+    );
+    assert_eq!(
+        jumpers("nano-aa-pack"),
+        json!([{ "qty": 9, "ends": ["pin", "pin"] }, { "qty": 2 }])
+    );
+    assert_eq!(jumpers("knob-dial"), json!([]));
+    let wiring = data("nano-oled", &["--only", "wiring"]);
+    assert!(wiring.get("jumpers").is_none(), "{wiring}");
+
+    let text = orbe(&["sheet", &scene("nano-aa-pack"), "--only", "parts"]).stdout;
+    for says in [
+        "| 9 | Jumper wire, pin to pin |  | the scene's wires | any colour |",
+        "2 more wires run from a part's own lead or terminal, which may need no jumper.",
+    ] {
+        assert!(text.contains(says), "no `{says}`:\n{text}");
+    }
+}
+
+/// A part with no link says what to search for: its maker and number, or else its title.
+#[test]
+fn a_part_with_no_link_says_what_to_search_for() {
+    for (block, part, words) in [
+        ("nano-buzzer", "npn-2n2222-to92", "onsemi P2N2222A"),
+        (
+            "nano-max7219-matrix",
+            "max7219-matrix-8x8",
+            "MAX7219 8 x 8 LED dot matrix module (FC-16)",
+        ),
+    ] {
+        let list = data(block, &["--only", "parts"]);
+        for row in list["parts"].as_array().unwrap() {
+            let expected = if row["part"] == part {
+                json!(words)
+            } else {
+                Value::Null
+            };
+            assert_eq!(row["search"], expected, "{row}");
+        }
+        let text = orbe(&["sheet", &scene(block), "--only", "parts"]).stdout;
+        let says = format!("| no link yet, search for {words} |");
+        assert!(text.contains(&says), "no `{says}`:\n{text}");
+    }
 }
 
 /// Two parts at the same values share a row, whatever order the scene writes the values in.

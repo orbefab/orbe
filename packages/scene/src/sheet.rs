@@ -8,12 +8,12 @@ use std::path::Path;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::circuit::{self, Instance, Netlist};
+use crate::circuit::{self, Instance, Netlist, PartData};
 use crate::diagnostic::{Code, Diagnostic, Findings};
+use crate::facts::{Bands, Shop, bands, value_words};
 use crate::files::Files;
 use crate::listed::WrittenValue;
 use crate::project::{self, Project};
-use crate::summary::Buy;
 use crate::syntax::{self, Node};
 
 /// What [`sheet`] reads from a scene.
@@ -45,6 +45,18 @@ pub struct Sheet {
     /// Each fix part a card's `margin` names that the build places, the part that keeps
     /// another in spec.
     pub keeps: Vec<Keeps>,
+    /// The wires a hand runs, counted by the ends they take.
+    pub jumpers: Vec<Jumpers>,
+}
+
+/// Wires a hand runs that take the same two ends.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Jumpers {
+    pub qty: usize,
+    /// `pin` or `socket` for each end, in that order. Absent for wires that start at a part's
+    /// own lead or terminal, such as a battery's, which may need no jumper.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ends: Option<[&'static str; 2]>,
 }
 
 /// Wires, each with its place in the scene's `wires`.
@@ -106,7 +118,13 @@ pub struct SheetPart {
     pub values: Vec<WrittenValue>,
     /// The scene's names for it.
     pub refs: Vec<String>,
-    pub buy: Vec<Buy>,
+    /// The colour bands of its value, on a part that shows it in bands.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bands: Option<Bands>,
+    pub buy: Vec<Shop>,
+    /// The words to search for, on a part with no link.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search: Option<String>,
     /// The links show the part at one value, as an example, so a maker orders the value in
     /// `values` instead. True on a row with values and a link.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -291,7 +309,7 @@ pub(crate) fn sheet_with<T>(
                 .collect()
         })
         .unwrap_or_default();
-    let sheet = Sheet {
+    let mut sheet = Sheet {
         parts: parts_list(&netlist, &trees, &values),
         placed: placed(&project, &netlist),
         wires: wires(&netlist, &trees),
@@ -303,7 +321,9 @@ pub(crate) fn sheet_with<T>(
         unbuilt,
         network: netlist.refs.network.is_some(),
         keeps: keeps(&netlist),
+        jumpers: Vec::new(),
     };
+    sheet.jumpers = crate::facts::jumpers(&netlist, &trees, &sheet);
     let more = then(&netlist, &trees, &sheet);
     Ok((sheet, more))
 }
@@ -438,19 +458,63 @@ pub(crate) fn text(node: &Node, key: &str) -> Option<String> {
     node.get(key).and_then(Node::str).map(str::to_string)
 }
 
-fn buy_links(node: &Node) -> Vec<Buy> {
+/// The shop links of a part at `values`. A param's `example` is the value its links show.
+fn shops(node: &Node, values: &[WrittenValue]) -> Vec<Shop> {
+    let example = |value: &WrittenValue| -> Option<WrittenValue> {
+        let example = node.get("params")?.get(&value.name)?.get("example")?;
+        Some(WrittenValue {
+            amount: value.amount.and_then(|_| example.number()),
+            text: (value.text.as_ref()).and_then(|_| example.str().map(str::to_string)),
+            ..value.clone()
+        })
+    };
+    let same = |a: &WrittenValue, b: &WrittenValue| {
+        let near = match (a.amount, b.amount) {
+            (Some(a), Some(b)) => (a - b).abs() <= 1e-9 * a.abs().max(b.abs()),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        near && a.text == b.text
+    };
+    let shown: Vec<WrittenValue> = values.iter().filter_map(example).collect();
+    let differs = shown.len() == values.len() && shown.iter().zip(values).any(|(a, b)| !same(a, b));
+    let words: Vec<String> = shown.iter().filter_map(value_words).collect();
     node.get("buy")
         .and_then(Node::items)
         .into_iter()
         .flatten()
         .filter_map(|item| {
-            Some(Buy {
+            Some(Shop {
                 seller: text(item, "seller")?,
                 url: text(item, "url")?,
                 checked: text(item, "checked")?,
+                shows: differs.then(|| words.join(", ")),
             })
         })
         .collect()
+}
+
+/// The words a shop's search finds a part by: its maker and part number, or else its title.
+fn search_words(node: &Node) -> Option<String> {
+    let real = node.get("real");
+    let real = |key: &str| real.and_then(|real| text(real, key));
+    match (real("maker"), real("number")) {
+        (Some(maker), Some(number)) => Some(format!("{maker} {number}")),
+        _ => text(node, "title"),
+    }
+}
+
+/// The colour bands of a part whose view paints a resistance in them.
+fn value_bands(data: &PartData, values: &[WrittenValue]) -> Option<Bands> {
+    (data.view["recolour"].as_array()?.iter())
+        .any(|entry| entry["rule"] == "iec60062-4-band")
+        .then_some(())?;
+    let ohms = (values.iter())
+        .find(|value| value.unit.as_deref() == Some("ohm"))
+        .and_then(|value| value.amount)?;
+    Some(Bands {
+        four: bands(ohms, 2),
+        five: bands(ohms, 3),
+    })
 }
 
 /// The scene's own parts, once per part and value, with every name the scene gives each. The
@@ -477,7 +541,7 @@ fn parts_list(
             continue;
         }
         let tree = trees.get(&instance.part);
-        let buy = tree.map(buy_links).unwrap_or_default();
+        let buy = tree.map(|t| shops(t, &written)).unwrap_or_default();
         let at = list
             .iter()
             .rposition(|row| row.part == instance.part)
@@ -489,6 +553,9 @@ fn parts_list(
                 title: tree.and_then(|t| text(t, "title")),
                 version: tree.and_then(|t| text(t, "version")),
                 buy_example: !written.is_empty() && !buy.is_empty(),
+                bands: (netlist.view.parts.get(&instance.part))
+                    .and_then(|data| value_bands(data, &written)),
+                search: tree.filter(|_| buy.is_empty()).and_then(search_words),
                 values: written,
                 refs: vec![instance.name.clone()],
                 buy,

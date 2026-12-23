@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use orbe_wasm::{Block, Session};
+use orbe_wasm::{Block, Session, buy_list};
 use serde_json::{Value, json};
 
 fn repo() -> PathBuf {
@@ -309,4 +309,19 @@ fn a_block_opens_with_a_catalog_text_default_and_a_catalog_blob_default() {
     let types: Vec<&str> = opened.iter().map(|m| m["type"].as_str().unwrap()).collect();
     assert_eq!(types, ["scene", "frame"]);
     assert_eq!(opened[0]["session"], "catalog-defaults");
+}
+
+/// What a Block's page lists to buy is what `orbe sheet` prints, and a scene that does not read
+/// says why.
+#[test]
+fn the_buy_list_is_the_sheets() {
+    let scene = repo().join("blocks/nano-buzzer/scene.jsonc");
+    let sheet = orbe_scene::sheet(&orbe_session::Files::disk(), &scene).unwrap();
+    let list: Value = serde_json::from_str(&buy_list(block("nano-buzzer", "")).unwrap()).unwrap();
+    assert_eq!(
+        list,
+        json!({ "parts": sheet.parts, "jumpers": sheet.jumpers })
+    );
+    let refused = buy_list(block("nano-buzzer", "buzzer-12mm")).unwrap_err();
+    assert!(refused.contains("error[part_missing]"), "{refused}");
 }

@@ -12,7 +12,7 @@ use crate::circuit::{Instance, Netlist, PartData, Placement, Seat};
 use crate::diagnostic::Diagnostic;
 use crate::files::Files;
 use crate::listed::WrittenValue;
-use crate::sheet::{Place, Sheet, SheetWire, sheet_with, text};
+use crate::sheet::{Jumpers, Place, Sheet, SheetWire, sheet_with, text};
 use crate::summary::si_amount;
 use crate::syntax::Node;
 
@@ -65,7 +65,7 @@ fn colour_word(colour: &str) -> String {
 /// The bands of a resistor by IEC 60062: two digits and gold on a 5 % part, three digits and
 /// brown on a 1 % one. `None` for a value that code does not show, such as 49.9 kohm in two
 /// digits.
-fn bands(ohms: f64, digits: i32) -> Option<String> {
+pub(crate) fn bands(ohms: f64, digits: i32) -> Option<String> {
     const DIGIT: [&str; 10] = [
         "black", "brown", "red", "orange", "yellow", "green", "blue", "violet", "grey", "white",
     ];
@@ -397,6 +397,32 @@ pub fn facts(files: &Files, scene: &Path) -> Result<Facts, Vec<Diagnostic>> {
     .map(|(_, facts)| facts)
 }
 
+/// The scene's jumpers, counted by the ends they take, those with a part's own lead last.
+pub(crate) fn jumpers(
+    netlist: &Netlist,
+    trees: &BTreeMap<String, Node>,
+    sheet: &Sheet,
+) -> Vec<Jumpers> {
+    let reader = Reader::new(netlist, trees, sheet);
+    let mut counts: BTreeMap<[&'static str; 2], usize> = BTreeMap::new();
+    let mut own = 0;
+    for (_, wire) in sheet.split_wires().0 {
+        match (reader.takes(&wire.from), reader.takes(&wire.to)) {
+            (Some(from), Some(to)) => {
+                let mut ends = [from, to];
+                ends.sort_unstable();
+                *counts.entry(ends).or_default() += 1;
+            }
+            _ => own += 1,
+        }
+    }
+    (counts.into_iter())
+        .map(|(ends, qty)| (qty, Some(ends)))
+        .chain((own > 0).then_some((own, None)))
+        .map(|(qty, ends)| Jumpers { qty, ends })
+        .collect()
+}
+
 /// A hole's row and column, as `W` and 12 for `W12`.
 fn row_column(hole: &str) -> Option<(&str, u32)> {
     let at = hole.find(|c: char| c.is_ascii_digit())?;
@@ -478,7 +504,7 @@ impl<'a> Reader<'a> {
     fn facts(&self) -> Facts {
         let shops = |part: &str| -> Vec<Shop> {
             let row = self.sheet.parts.iter().find(|row| row.part == part);
-            row.map(|row| self.shops(row)).unwrap_or_default()
+            row.map(|row| row.buy.clone()).unwrap_or_default()
         };
         let boards = (self.netlist.view.instances.iter())
             .filter_map(|instance| {
@@ -671,21 +697,12 @@ impl<'a> Reader<'a> {
 
     fn row(&self, row: &crate::SheetPart) -> PartRow {
         let instance = row.refs.first().and_then(|name| self.instance(name));
-        let data = instance.and_then(|instance| self.data(instance));
         let bench = (self.sheet.bench.iter()).find(|bench| bench.part == row.part);
         let notes = bench.map(|bench| {
             (bench.notes.iter())
                 .map(|note| note.what.clone())
                 .collect::<Vec<_>>()
         });
-        let banded = data.is_some_and(|data| {
-            (data.view["recolour"].as_array().into_iter().flatten())
-                .any(|entry| entry["rule"] == "iec60062-4-band")
-        });
-        let ohms = (row.values.iter())
-            .find(|value| value.unit.as_deref() == Some("ohm"))
-            .and_then(|value| value.amount)
-            .filter(|_| banded);
         let marks = instance.map(|i| self.pin_marks(i)).unwrap_or_default();
         let way_round = instance.map_or(Way::Unknown, |i| self.way(i, !marks.is_empty()));
         let values: Vec<String> = row.values.iter().filter_map(value_words).collect();
@@ -698,16 +715,13 @@ impl<'a> Reader<'a> {
             part: row.part.clone(),
             title: row.title.clone(),
             value: (!values.is_empty()).then(|| values.join(", ")),
-            bands: ohms.map(|ohms| Bands {
-                four: bands(ohms, 2),
-                five: bands(ohms, 3),
-            }),
+            bands: row.bands.clone(),
             legs_look_alike,
             way_round,
             notes: notes.unwrap_or_default(),
             notes_inside: bench.map(|b| b.inside.clone()).unwrap_or_default(),
             look: self.look(&row.part),
-            buy: self.shops(row),
+            buy: row.buy.clone(),
             uses: (row.refs.iter())
                 .filter_map(|name| self.instance(name))
                 .map(|instance| self.one_use(instance, &marks, unmarked))
@@ -728,41 +742,6 @@ impl<'a> Reader<'a> {
                     what: text(note, "what")?,
                     why: text(note, "why")?,
                 })
-            })
-            .collect()
-    }
-
-    /// The shop links of a row. A param's `example` is the value its links show.
-    fn shops(&self, row: &crate::SheetPart) -> Vec<Shop> {
-        let params = self.trees.get(&row.part).and_then(|t| t.get("params"));
-        let shown = |value: &WrittenValue| -> Option<WrittenValue> {
-            let example = params?.get(&value.name)?.get("example")?;
-            Some(WrittenValue {
-                amount: value.amount.and_then(|_| example.number()),
-                text: value
-                    .text
-                    .as_ref()
-                    .and_then(|_| example.str().map(str::to_string)),
-                ..value.clone()
-            })
-        };
-        let same = |a: &WrittenValue, b: &WrittenValue| {
-            let near = match (a.amount, b.amount) {
-                (Some(a), Some(b)) => (a - b).abs() <= 1e-9 * a.abs().max(b.abs()),
-                (a, b) => a.is_none() && b.is_none(),
-            };
-            near && a.text == b.text
-        };
-        let shown: Vec<WrittenValue> = row.values.iter().filter_map(shown).collect();
-        let differs = shown.len() == row.values.len()
-            && shown.iter().zip(&row.values).any(|(a, b)| !same(a, b));
-        let words: Vec<String> = shown.iter().filter_map(value_words).collect();
-        (row.buy.iter())
-            .map(|buy| Shop {
-                seller: buy.seller.clone(),
-                url: buy.url.clone(),
-                checked: buy.checked.clone(),
-                shows: differs.then(|| words.join(", ")),
             })
             .collect()
     }
@@ -1114,8 +1093,14 @@ impl<'a> Reader<'a> {
                 .and_then(|anchor| anchor["kind"].as_str().map(str::to_string))
         };
         if let Some(kind) = kind(data, pin) {
-            // A part of two pins has bare leads or tabs, and one of more has a header.
-            return (kind == "leg" && data.leads.len() > 2).then_some("socket");
+            // A part of two pins has bare leads or tabs. One of more has a header, or a
+            // connector on its cable, as a servo has.
+            return match kind.as_str() {
+                _ if data.leads.len() <= 2 => None,
+                "leg" => Some("socket"),
+                "socket" => Some("pin"),
+                _ => None,
+            };
         }
         // A board's pin is a lead of a part inside it, such as its header.
         let (child, lead) = data.labels.get(pin)?.first()?.split_once('.')?;
@@ -1265,7 +1250,7 @@ fn joined(data: &PartData) -> Vec<[String; 2]> {
 }
 
 /// The value a scene writes, in words, such as `220 ohm`.
-fn value_words(value: &WrittenValue) -> Option<String> {
+pub(crate) fn value_words(value: &WrittenValue) -> Option<String> {
     match (value.amount, &value.unit, &value.text) {
         (Some(amount), Some(unit), _) => Some(si_amount(amount, unit)),
         (_, _, Some(text)) => Some(text.clone()),

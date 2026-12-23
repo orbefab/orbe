@@ -157,14 +157,34 @@ pub fn scene_parts(block: Block) -> Result<String, JsError> {
         Ok(parts) => {
             serde_json::to_string(&parts).map_err(|error| JsError::new(&error.to_string()))
         }
-        Err(found) => Err(JsError::new(
-            &found
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("\n"),
-        )),
+        Err(found) => Err(JsError::new(&finding_lines(&found))),
     }
+}
+
+/// The JSON text `{"parts": [...], "jumpers": [...]}` of what a person buys to build the Block's
+/// `scene.jsonc`, as `orbe sheet --only parts --json` gives it. The `Block` holds every file of
+/// the parts it uses. It takes the `Block`, which is freed. Throws an `Error` that lists the
+/// findings as `orbe check` prints them.
+#[wasm_bindgen(js_name = sheetParts)]
+pub fn sheet_parts(block: Block) -> Result<String, JsError> {
+    buy_list(block).map_err(|text| JsError::new(&text))
+}
+
+/// `sheetParts`, with the refusal as text.
+pub fn buy_list(block: Block) -> Result<String, String> {
+    let files = Files::memory(block.own).with_catalog(block.parts);
+    match orbe_scene::sheet(&files, Path::new("scene.jsonc")) {
+        Ok(sheet) => {
+            Ok(serde_json::json!({ "parts": sheet.parts, "jumpers": sheet.jumpers }).to_string())
+        }
+        Err(found) => Err(finding_lines(&found)),
+    }
+}
+
+/// Each finding as `orbe check` prints it, one per line.
+fn finding_lines(found: &[orbe_scene::Diagnostic]) -> String {
+    let lines: Vec<String> = found.iter().map(ToString::to_string).collect();
+    lines.join("\n")
 }
 
 /// The wall time between two `play` ticks, in milliseconds.
