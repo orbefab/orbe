@@ -157,7 +157,7 @@ pub fn scene_parts(block: Block) -> Result<String, JsError> {
         Ok(parts) => {
             serde_json::to_string(&parts).map_err(|error| JsError::new(&error.to_string()))
         }
-        Err(found) => Err(JsError::new(&finding_lines(&found))),
+        Err(found) => Err(JsError::new(&orbe_scene::Diagnostic::list(&found))),
     }
 }
 
@@ -177,14 +177,8 @@ pub fn buy_list(block: Block) -> Result<String, String> {
         Ok(sheet) => {
             Ok(serde_json::json!({ "parts": sheet.parts, "jumpers": sheet.jumpers }).to_string())
         }
-        Err(found) => Err(finding_lines(&found)),
+        Err(found) => Err(orbe_scene::Diagnostic::list(&found)),
     }
-}
-
-/// Each finding as `orbe check` prints it, one per line.
-fn finding_lines(found: &[orbe_scene::Diagnostic]) -> String {
-    let lines: Vec<String> = found.iter().map(ToString::to_string).collect();
-    lines.join("\n")
 }
 
 /// The wall time between two `play` ticks, in milliseconds.

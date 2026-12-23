@@ -130,7 +130,9 @@ impl Report {
                 }
             }
         }
-        crate::reply::grouped(&all).into_iter().flatten().collect()
+        (crate::reply::grouped(&all).iter().flatten())
+            .map(|line| line.as_str().to_string())
+            .collect()
     }
 
     pub fn failure(&self) -> Option<&Line> {

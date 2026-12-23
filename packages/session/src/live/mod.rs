@@ -3004,7 +3004,7 @@ t=50ms (from 50ms), @led1 off at 50ms
 
         let unmet = step(&mut live, "--until @led1 lit");
         assert_eq!(unmet.error.as_ref().unwrap().code, Code::Ended);
-        let actual = &unmet.check().unwrap().actual;
+        let actual = unmet.check().unwrap().actual.as_str();
         assert!(actual.starts_with("led1 off, i="), "{}", unmet.text());
     }
 }

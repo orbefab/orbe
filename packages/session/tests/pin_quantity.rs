@@ -16,11 +16,7 @@ fn decide(block: &str, reference: &str) -> Result<Target, Error> {
     let net = orbe_scene::read(&Files::disk(), &scene).unwrap_or_else(|found| {
         panic!(
             "{block} did not read: {}",
-            found
-                .iter()
-                .map(|d| d.to_string())
-                .collect::<Vec<_>>()
-                .join("\n")
+            orbe_scene::Diagnostic::list(&found)
         )
     });
     let reported = model_reports(&net.json, &net.blobs);

@@ -104,7 +104,7 @@ pub fn outdated(dir: Option<&Path>) -> Outcome {
             }
         }
         Ok(Done {
-            text: ended(lines),
+            text: ended(lines, &notices),
             json: json!({ "ok": true, "data": with_notices(json!({ "parts": rows }), &notices) }),
         })
     })();
@@ -303,7 +303,7 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
             lines.push("nothing was written".into());
             let data = with_notices(json!({ "wrote": [], "skipped": skipped }), &notices);
             return Ok(Done {
-                text: ended(lines),
+                text: ended(lines, &notices),
                 json: json!({ "ok": true, "data": data }),
             });
         }
@@ -442,7 +442,7 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
                 &notices,
             );
             return Ok(Done {
-                text: ended(lines),
+                text: ended(lines, &notices),
                 json: json!({ "ok": true, "data": data }),
             });
         }
@@ -472,7 +472,7 @@ pub fn update(dir: Option<&Path>, ids: &[String], force: bool, diff: bool) -> Ou
             &notices,
         );
         Ok(Done {
-            text: ended(lines),
+            text: ended(lines, &notices),
             json: json!({ "ok": true, "data": data }),
         })
     })();
@@ -603,7 +603,7 @@ pub fn copy(id: &str, new_name: &str) -> Outcome {
             ));
         }
         Ok(Done {
-            text: ended(lines),
+            text: ended(lines, &[]),
             json: json!({ "ok": true, "data": {
                 "wrote": shown,
                 "from": id,
@@ -742,9 +742,9 @@ pub(super) fn local_card(id: &str, more: part::More) -> Result<Option<Done>, Fai
         None if own => None,
         None => read_version(&folder),
     };
+    let mut notices = Vec::new();
     if let Some(version) = version {
         count::command(Cmd::Part);
-        let mut notices = Vec::new();
         match Client::new().index() {
             Ok(index) => {
                 notices = Catalog::new(&index).notices_on_copy(id, &version, &folder);
@@ -756,7 +756,8 @@ pub(super) fn local_card(id: &str, more: part::More) -> Result<Option<Done>, Fai
         }
         data = with_notices(data, &notices);
     }
-    let text = part::text(
+    let mut text = ended(head, &notices);
+    text.push_str(&part::text(
         &card,
         &model,
         breadboard.as_deref(),
@@ -764,9 +765,9 @@ pub(super) fn local_card(id: &str, more: part::More) -> Result<Option<Done>, Fai
         &facts.child_ratings,
         &facts.child_notes,
         more,
-    );
+    ));
     Ok(Some(Done {
-        text: format!("{}\n{text}", head.join("\n")),
+        text,
         json: json!({ "ok": true, "data": data }),
     }))
 }

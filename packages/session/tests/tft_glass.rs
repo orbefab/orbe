@@ -83,7 +83,7 @@ fn command(line: &str) -> Command {
 fn expect(live: &mut Live, condition: &str) -> (bool, String) {
     let reply = live.run(&command(&format!("expect {condition}")));
     match reply.data {
-        Data::Checked(check) => (check.passed, check.actual),
+        Data::Checked(check) => (check.passed, check.actual.as_str().to_string()),
         _ => panic!("{condition}: {}", reply.text()),
     }
 }

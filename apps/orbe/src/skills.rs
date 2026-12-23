@@ -583,16 +583,8 @@ mod tests {
     }
 
     fn drawn(id: &str) -> orbe_scene::View {
-        orbe_scene::view(&one_part(id), Path::new("scene.jsonc")).unwrap_or_else(|found| {
-            panic!(
-                "{id}: {}",
-                found
-                    .iter()
-                    .map(|d| d.to_string())
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            )
-        })
+        orbe_scene::view(&one_part(id), Path::new("scene.jsonc"))
+            .unwrap_or_else(|found| panic!("{id}: {}", orbe_scene::Diagnostic::list(&found)))
     }
 
     /// Core points to `orbe search` and `orbe part` for parts, and pastes no catalog, which

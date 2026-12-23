@@ -1495,6 +1495,22 @@ fn a_notice_on_a_version_prints_in_add_outdated_update_and_part() {
     );
 }
 
+/// The notice comes after a diff of more than a command prints, and still prints.
+#[test]
+fn a_notice_after_a_long_diff_still_prints() {
+    let (registry, old, new) = Registry::with_newer_led();
+    set_notice(&registry, "led-5mm", &new, "It was too dim.");
+    let dir = tempfile::tempdir().unwrap();
+    registry.ok(dir.path(), &["add", &format!("led-5mm@{old}")]);
+    let card = dir.path().join("parts/led-5mm/part.jsonc");
+    let changed = fs::read_to_string(&card).unwrap() + &"// my own note\n".repeat(1_000);
+    fs::write(card, changed).unwrap();
+    let stdout = registry.ok(dir.path(), &["update", "led-5mm", "--diff"]);
+    assert!(stdout.contains(" characters, are in "), "{stdout}");
+    let notice = format!("in them:\nnotice on led-5mm {new}: It was too dim.\n");
+    assert!(stdout.contains(&notice), "{stdout}");
+}
+
 /// A copy `orbe.jsonc` does not list has the notice of the version it is, in `orbe part` and
 /// when `orbe add` takes it on.
 #[test]

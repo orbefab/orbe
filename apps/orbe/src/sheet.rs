@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use orbe_scene::{Code, Diagnostic, Files, Place, Sheet, SheetWire, WrittenValue};
+use orbe_scene::{Code, Diagnostic, Files, Place, Rank, Sheet, SheetWire, Text, WrittenValue};
 use serde_json::{Value, json};
 
 /// A section of the sheet, in the order the whole sheet prints them.
@@ -129,13 +129,14 @@ pub(crate) fn sheet(
         crate::print_json(&json!({ "ok": true, "data": data }));
         return ExitCode::SUCCESS;
     }
-    let mut text = String::new();
+    let mut text = Text::default();
     if only.is_none() {
         let _ = writeln!(text, "# Build sheet: {}\n", name(scene));
         let _ = writeln!(text, "From {}, as orbe reads it.\n", scene.display());
         let _ = writeln!(text, "```text");
         for line in crate::verdict::last(scene) {
-            let _ = writeln!(text, "{line}");
+            text.push(&crate::verdict::marked(&line));
+            text.push_str("\n");
         }
         let _ = writeln!(text, "```\n");
     }
@@ -145,26 +146,28 @@ pub(crate) fn sheet(
             "The firmware is not built yet, so the warnings that read the chips are left out:\n"
         );
         for error in crate::once(&unbuilt) {
-            let _ = writeln!(text, "    {}", error.replace('\n', "\n    "));
+            text.push_str("    ");
+            text.push(&error.map(|part| part.replace('\n', "\n    ")));
+            text.push_str("\n");
         }
-        text.push('\n');
+        text.push_str("\n");
     }
     for (index, section) in sections.iter().enumerate() {
         if index > 0 {
-            text.push('\n');
+            text.push_str("\n");
         }
-        let start = text.len();
+        let start = text.as_str().len();
         section_text(&mut text, *section, &sheet, &warnings, &record, &simplified);
         // A picture goes under its section's heading.
         for picture in drawn.iter().filter(|p| p.section == *section) {
-            let at = text[start..]
+            let at = text.as_str()[start..]
                 .find("\n\n")
-                .map_or(text.len(), |n| start + n + 2);
+                .map_or(text.as_str().len(), |n| start + n + 2);
             let link = format!("![{}](<{}>)\n\n", picture.title, picture.file.display());
             text.insert_str(at, &link);
         }
     }
-    print!("{text}");
+    crate::out::text(&text);
     ExitCode::SUCCESS
 }
 
@@ -298,7 +301,7 @@ fn pins_text(pins: &[String]) -> String {
 }
 
 fn section_text(
-    text: &mut String,
+    text: &mut Text,
     section: Section,
     sheet: &Sheet,
     warnings: &[Diagnostic],
@@ -336,7 +339,7 @@ fn value_text(values: &[WrittenValue]) -> String {
     }
 }
 
-fn parts_text(text: &mut String, sheet: &Sheet) {
+fn parts_text(text: &mut Text, sheet: &Sheet) {
     let _ = writeln!(text, "## Parts\n");
     let _ = writeln!(text, "| Qty | Part | Value | In the scene | Buy |");
     let _ = writeln!(text, "| ---: | --- | --- | --- | --- |");
@@ -399,7 +402,7 @@ fn parts_text(text: &mut String, sheet: &Sheet) {
             None => own += jumpers.qty,
         }
     }
-    text.push('\n');
+    text.push_str("\n");
     if own > 0 {
         let run = if own == 1 {
             format!("1 {more}wire runs")
@@ -434,21 +437,21 @@ fn parts_text(text: &mut String, sheet: &Sheet) {
     }
 }
 
-fn wiring_text(text: &mut String, sheet: &Sheet) {
+fn wiring_text(text: &mut Text, sheet: &Sheet) {
     let _ = writeln!(text, "## Wiring\n");
     let _ = writeln!(text, "| Part | Where |");
     let _ = writeln!(text, "| --- | --- |");
     for placed in &sheet.placed {
         let _ = writeln!(text, "| `{}` | {} |", placed.r#ref, place_text(&placed.at));
     }
-    text.push('\n');
+    text.push_str("\n");
     let (wires, touching) = sheet.split_wires();
     if !touching.is_empty() {
         let _ = writeln!(text, "Touching with no wire to run:\n");
         for (_, touch) in touching {
             let _ = writeln!(text, "- `{}` touches `{}`", touch.from, touch.to);
         }
-        text.push('\n');
+        text.push_str("\n");
     }
     if wires.is_empty() {
         let _ = writeln!(text, "The scene runs no wires.");
@@ -468,14 +471,14 @@ fn wiring_text(text: &mut String, sheet: &Sheet) {
             pins_text(&wire.to_pins)
         );
     }
-    text.push('\n');
+    text.push_str("\n");
     let _ = writeln!(
         text,
         "A hole joins the pins seated in its strip, and \"no pin\" means none is. `orbe nets` lists every net with its pins."
     );
 }
 
-fn power_text(text: &mut String, sheet: &Sheet, warnings: &[Diagnostic]) {
+fn power_text(text: &mut Text, sheet: &Sheet, warnings: &[Diagnostic]) {
     let _ = writeln!(text, "## Power\n");
     if sheet.supplies.is_empty() {
         if warnings.iter().any(|w| w.code == Code::NoSupply) {
@@ -529,7 +532,7 @@ fn power_text(text: &mut String, sheet: &Sheet, warnings: &[Diagnostic]) {
             }
         );
     }
-    text.push('\n');
+    text.push_str("\n");
     let reads: Vec<String> = sheet
         .supplies
         .iter()
@@ -558,7 +561,7 @@ fn tested_only<'a>(record: &'a Value, simplified: &[String]) -> Vec<&'a str> {
 
 /// What a run of the scene simplifies, so orbe does not check it, then what the last test run
 /// simplified beyond that, naming the tests it ran.
-fn simplified_text(text: &mut String, record: &Value, simplified: &[String]) {
+fn simplified_text(text: &mut Text, record: &Value, simplified: &[String]) {
     if !simplified.is_empty() {
         let _ = writeln!(
             text,
@@ -567,7 +570,7 @@ fn simplified_text(text: &mut String, record: &Value, simplified: &[String]) {
         for note in simplified {
             let _ = writeln!(text, "- {note}");
         }
-        text.push('\n');
+        text.push_str("\n");
     }
     let tested = tested_only(record, simplified);
     if tested.is_empty() {
@@ -585,12 +588,12 @@ fn simplified_text(text: &mut String, record: &Value, simplified: &[String]) {
     for note in tested {
         let _ = writeln!(text, "- {note}");
     }
-    text.push('\n');
+    text.push_str("\n");
 }
 
 /// The margin warnings and near readings of the last test run, each with its fix, its odds and
 /// its first sign, then each fix part the build places.
-fn tested_text(text: &mut String, sheet: &Sheet, record: &Value) {
+fn tested_text(text: &mut Text, sheet: &Sheet, record: &Value) {
     let bench = listed(record, "bench");
     let near = listed(record, "near");
     if !bench.is_empty() || !near.is_empty() {
@@ -601,12 +604,20 @@ fn tested_text(text: &mut String, sheet: &Sheet, record: &Value) {
     }
     for warning in bench {
         let margin = &warning["margin"];
-        let _ = writeln!(
-            text,
-            "- warning[{}] {}",
+        let said = format!(
+            "warning[{}] {}",
             warning["code"].as_str().unwrap_or_default(),
             warning["message"].as_str().unwrap_or_default()
         );
+        // The verdict that opens a whole sheet says it first.
+        let told = text.found().iter().any(|found| found.brief.contains(&said));
+        text.push_str("- ");
+        if told {
+            text.push_str(&said);
+        } else {
+            text.push(&Text::finding(Rank::Margin, said.as_str(), said.as_str()));
+        }
+        text.push_str("\n");
         if margin.is_object() {
             let _ = writeln!(text, "  - Fix: {}", orbe_session::fix_text(margin));
             let _ = writeln!(
@@ -637,7 +648,7 @@ fn tested_text(text: &mut String, sheet: &Sheet, record: &Value) {
         );
     }
     if !bench.is_empty() || !near.is_empty() {
-        text.push('\n');
+        text.push_str("\n");
     }
     let kept = kept(sheet, bench);
     if !kept.is_empty() {
@@ -658,7 +669,7 @@ fn tested_text(text: &mut String, sheet: &Sheet, record: &Value) {
                 keeps.warning
             );
         }
-        text.push('\n');
+        text.push_str("\n");
     }
 }
 
@@ -711,7 +722,7 @@ fn and(names: &[String]) -> String {
 }
 
 fn bench_text(
-    text: &mut String,
+    text: &mut Text,
     sheet: &Sheet,
     warnings: &[Diagnostic],
     record: &Value,
@@ -727,9 +738,11 @@ fn bench_text(
             "`orbe lint` warns of these. Fix each one, or check it on the bench:\n"
         );
         for warning in crate::once(warnings) {
-            let _ = writeln!(text, "- {}", warning.replace('\n', "\n  "));
+            text.push_str("- ");
+            text.push(&warning.map(|part| part.replace('\n', "\n  ")));
+            text.push_str("\n");
         }
-        text.push('\n');
+        text.push_str("\n");
     }
     if sheet.network {
         let _ = writeln!(
@@ -776,11 +789,11 @@ fn bench_text(
                 refs(&part.inside)
             );
         }
-        text.push('\n');
+        text.push_str("\n");
     }
     // One blank line ends the section, as the others end.
-    while text.ends_with("\n\n") {
-        text.pop();
+    while text.as_str().ends_with("\n\n") {
+        text.truncate(text.as_str().len() - 1);
     }
 }
 

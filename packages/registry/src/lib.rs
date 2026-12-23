@@ -64,15 +64,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Invalid(message) | Error::Io(message) => f.write_str(message),
-            Error::Check(found) => {
-                for (i, diagnostic) in found.iter().enumerate() {
-                    if i > 0 {
-                        writeln!(f)?;
-                    }
-                    write!(f, "{diagnostic}")?;
-                }
-                Ok(())
-            }
+            Error::Check(found) => f.write_str(&Diagnostic::list(found)),
             Error::NotEmpty(out) => write!(
                 f,
                 "{} is not empty, and a registry is written into an empty folder",

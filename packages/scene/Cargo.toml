@@ -34,6 +34,7 @@ orbe-model.workspace = true
 rustix.workspace = true
 
 [dev-dependencies]
+jsonc-parser = { workspace = true, features = ["serde"] }
 orbe-engine = { workspace = true, features = ["test-live"] }
 orbe-scene = { path = ".", features = ["rom"] }
 orbe-scratch.workspace = true
