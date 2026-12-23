@@ -1455,7 +1455,11 @@ test.describe("Blocks search", () => {
         });
         expect(room, at).toBeGreaterThanOrEqual(longest);
         expect(height, at).toBeGreaterThanOrEqual(40);
-        expect(right, at).toBeLessThanOrEqual(width);
+        // Both end where the search box does, inside the page's margin.
+        const column = await page.getByRole("searchbox", { name: "Search the Blocks" }).evaluate((box) => box.getBoundingClientRect().right);
+        const boards = await page.getByRole("group", { name: "Board" }).evaluate((group) => group.getBoundingClientRect().right);
+        expect(right, at).toBeLessThanOrEqual(column + 0.5);
+        expect(boards, at).toBeLessThanOrEqual(column + 0.5);
         for (const name of ["All", "Arduino", "ESP32-S3"]) {
           const button = page.getByRole("group", { name: "Board" }).getByRole("button", { name, exact: true });
           const box = await button.boundingBox();
