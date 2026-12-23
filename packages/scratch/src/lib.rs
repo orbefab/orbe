@@ -2,6 +2,10 @@
 //! panicking test does too, and a folder a test locked is opened first so the removal reaches
 //! inside it.
 
+mod parts;
+
+pub use parts::{link_dir, link_part, link_parts, parts};
+
 use std::ops::Deref;
 use std::path::Path;
 

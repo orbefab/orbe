@@ -126,13 +126,10 @@ pub fn run_shown(runtime: &Runtime, dir: &Path, transcript: &str) {
     }
 }
 
-/// Copies catalog parts into the project at `dir`, nested the way `orbe add` writes them.
+/// Installs catalog parts in the project at `dir`, nested the way `orbe add` writes them.
 pub fn add_parts(dir: &Path, ids: &[&str]) {
-    let catalog = super::common::repo().join("parts");
     for id in ids {
-        let dest = dir.join("parts").join(id);
-        super::common::copy_dir(&catalog.join(id), &dest);
-        super::common::nest_uses(&catalog, &dest, &mut Vec::new());
+        super::common::install_part(id, &dir.join("parts").join(id));
     }
 }
 

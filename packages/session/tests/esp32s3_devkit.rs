@@ -54,18 +54,7 @@ fn project() -> tempfile::TempDir {
         &root.join("packages/scene/tests/fixtures/esp32s3-devkitc"),
         dir.path(),
     );
-    let catalog = root.join("parts");
-    let mut ids: Vec<String> = fs::read_dir(&catalog)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .filter(|id| catalog.join(id).join("part.jsonc").is_file())
-        .collect();
-    ids.sort();
-    for id in &ids {
-        let dest = dir.path().join("parts").join(id);
-        copy_dir(&catalog.join(id), &dest);
-        layout::nest_uses(&catalog, &dest, &mut Vec::new());
-    }
+    layout::install_catalog(dir.path());
     dir
 }
 

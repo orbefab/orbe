@@ -1,5 +1,5 @@
 //! A temporary project built from a fixture, as `orbe add` would leave it: the fixture's own
-//! files, a copy of every catalog part, and the firmware build output.
+//! files, every catalog part, and the firmware build output.
 
 #![allow(dead_code)]
 
@@ -19,9 +19,28 @@ pub fn fixture(name: &str) -> PathBuf {
     repo().join("packages/scene/tests/fixtures").join(name)
 }
 
-/// Copies each part named in `dest`'s `uses` to `dest/parts/<id>/`, then the same for those.
-/// A cycle is skipped. This is the layout `orbe add` writes.
-pub fn nest_uses(catalog: &Path, dest: &Path, stack: &mut Vec<String>) {
+/// Catalog part `id` installed as the folder `dest`, with every part it uses nested below it, as
+/// `orbe add` writes them. [`orbe_scratch::link_part`] says which files a test may write.
+pub fn install_part(id: &str, dest: &Path) {
+    orbe_scratch::link_part(id, dest);
+    nest_uses(dest, &mut Vec::new());
+}
+
+/// Every catalog part installed below `dir/parts/`, as [`install_part`] installs one.
+pub fn install_catalog(dir: &Path) {
+    let parts = dir.join("parts");
+    for entry in fs::read_dir(orbe_scratch::parts()).unwrap() {
+        let from = entry.unwrap().path();
+        if from.join("part.jsonc").is_file() {
+            let id = from.file_name().unwrap().to_str().unwrap();
+            install_part(id, &parts.join(id));
+        }
+    }
+}
+
+/// Links each part named in `dest`'s `uses` to `dest/parts/<id>/`, then the same for those.
+/// A cycle is skipped.
+fn nest_uses(dest: &Path, stack: &mut Vec<String>) {
     let Ok(text) = fs::read_to_string(dest.join("part.jsonc")) else {
         return;
     };
@@ -29,16 +48,19 @@ pub fn nest_uses(catalog: &Path, dest: &Path, stack: &mut Vec<String>) {
         if stack.iter().any(|seen| seen == &dep) {
             continue;
         }
-        let from = catalog.join(&dep);
-        if !from.join("part.jsonc").is_file() {
+        if !orbe_scratch::parts()
+            .join(&dep)
+            .join("part.jsonc")
+            .is_file()
+        {
             continue;
         }
         let child = dest.join("parts").join(&dep);
         if !child.join("part.jsonc").is_file() {
-            copy_dir(&from, &child);
+            orbe_scratch::link_part(&dep, &child);
         }
         stack.push(dep);
-        nest_uses(catalog, &child, stack);
+        nest_uses(&child, stack);
         stack.pop();
     }
 }
@@ -85,6 +107,8 @@ pub fn firmware() -> PathBuf {
     repo().join("blocks/nano-button-led/build/button.ino.hex")
 }
 
+/// Copies every file below `from` to the same path below `to`. A file already there is removed
+/// first, since it may be a link to the parts every test reads.
 pub fn copy_dir(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
     for entry in fs::read_dir(from).unwrap() {
@@ -93,6 +117,7 @@ pub fn copy_dir(from: &Path, to: &Path) {
         if path.is_dir() {
             copy_dir(&path, &target);
         } else {
+            let _ = fs::remove_file(&target);
             fs::copy(&path, &target).unwrap();
         }
     }
@@ -112,22 +137,11 @@ pub fn mode_000_reads() -> bool {
 pub fn project(name: &str) -> TempDir {
     let dir = tempfile::tempdir().unwrap();
     copy_dir(&fixture(name), dir.path());
-    let catalog = repo().join("parts");
-    for id in fs::read_dir(&catalog).unwrap() {
-        let id = id.unwrap().file_name();
-        let from = catalog.join(&id);
-        if from.join("part.jsonc").is_file() {
-            copy_dir(&from, &dir.path().join("parts").join(&id));
-        }
+    // A part of the fixture's own may use catalog parts too.
+    for entry in fs::read_dir(dir.path().join("parts")).into_iter().flatten() {
+        nest_uses(&entry.unwrap().path(), &mut Vec::new());
     }
-    let parts = dir.path().join("parts");
-    let ids: Vec<_> = fs::read_dir(&parts)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name())
-        .collect();
-    for id in ids {
-        nest_uses(&catalog, &parts.join(id), &mut Vec::new());
-    }
+    install_catalog(dir.path());
     fs::create_dir_all(dir.path().join("build")).unwrap();
     fs::copy(firmware(), dir.path().join("build/button.ino.hex")).unwrap();
     dir
@@ -250,27 +264,12 @@ fn published(dir: &Path, prefix: &str, files: &mut Vec<(String, Vec<u8>)>) {
     }
 }
 
-/// This repo's `parts/` as `dir/parts`, each file a hard link to the repo's, or a copy where a
-/// link cannot be made, and a copy of its `registry.jsonc`. A project reads no link that leads
-/// out of its folder, and a hard link is a file, so the project reads the catalog as its own
-/// copies. With `registry.jsonc`, a Block in `dir/blocks/` reads that `parts/` as a Block in
-/// this repo does.
+/// This repo's `parts/` as `dir/parts`, as [`orbe_scratch::link_parts`] links them, and a copy
+/// of its `registry.jsonc`. With that file, a Block in `dir/blocks/` reads that `parts/` as a
+/// Block in this repo does.
 pub fn link_parts(dir: &Path) {
-    mirror(&repo().join("parts"), &dir.join("parts"));
+    orbe_scratch::link_parts(dir);
     fs::copy(repo().join("registry.jsonc"), dir.join("registry.jsonc")).unwrap();
-}
-
-fn mirror(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let path = entry.unwrap().path();
-        let target = to.join(path.file_name().unwrap());
-        if path.is_dir() {
-            mirror(&path, &target);
-        } else if fs::hard_link(&path, &target).is_err() {
-            fs::copy(&path, &target).unwrap();
-        }
-    }
 }
 
 /// `each` of every item, in the items' order, run on up to four threads at once. A test that
