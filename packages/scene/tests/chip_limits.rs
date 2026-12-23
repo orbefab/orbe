@@ -269,7 +269,7 @@ fn an_op_amp_input_past_its_range_warns_only_as_its_sheet_says() {
         (session.diagnostics().iter())
             .filter(|d| d.code() == "rating.voltage")
             .map(|d| {
-                let refs = d.refs().iter().map(ToString::to_string);
+                let refs = d.refs().into_iter().map(|r| r.to_string());
                 (refs.collect::<Vec<_>>().join(" ")).replace("#u1__a.pin.", "")
             })
             .collect::<Vec<_>>()
