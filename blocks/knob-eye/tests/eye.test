@@ -41,4 +41,7 @@ set @eye.detents 1
 step 300ms
 expect serial contains "color green"
 expect @eye.px1 rgb(8,107,25)
+# A quick turn of three more clicks counts each of them, past blue and violet to red.
+set @eye.detents 4
+step --until serial contains "color red" --timeout 1s
 expect no diagnostics

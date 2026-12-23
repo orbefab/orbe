@@ -28,6 +28,7 @@ static uint16_t *rows[2];
 static SemaphoreHandle_t row_free;
 static rmt_data_t ring_bits[RING_LEDS * 24];
 
+static portMUX_TYPE click_lock = portMUX_INITIALIZER_UNLOCKED;   // a click can come while the loop takes the count
 static volatile int clicks;
 static volatile bool touch_changed;
 static volatile uint32_t last_click[2];
@@ -37,17 +38,27 @@ static float want_x, want_y;
 static bool finger;
 static int color;
 static int blink_frame = -1;
-static uint32_t next_blink = 3200;
+static uint32_t last_blink, blink_after = 3200;
 
 static void IRAM_ATTR click(int k, int step)
 {
   uint32_t now = micros();
   if (now - last_click[k] < 5000) return;   // an edge this soon is the contact's bounce
   last_click[k] = now;
+  portENTER_CRITICAL_ISR(&click_lock);
   clicks += step;
+  portEXIT_CRITICAL_ISR(&click_lock);
 }
 static void IRAM_ATTR cw_isr() { click(0, 1); }
 static void IRAM_ATTR ccw_isr() { click(1, -1); }
+static int take_clicks()
+{
+  portENTER_CRITICAL(&click_lock);
+  const int turned = clicks;
+  clicks = 0;
+  portEXIT_CRITICAL(&click_lock);
+  return turned;
+}
 static void IRAM_ATTR touch_isr() { touch_changed = true; }
 
 static bool IRAM_ATTR row_sent(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t *, void *)
@@ -211,9 +222,8 @@ void loop()
     touch_changed = false;
     touch_read();
   }
-  const int turned = clicks;
+  const int turned = take_clicks();
   if (turned != 0) {
-    clicks -= turned;
     color = ((color + turned) % EYE_COLOR_COUNT + EYE_COLOR_COUNT) % EYE_COLOR_COUNT;
     Serial.printf("color %s\n", EYE_COLORS[color].name);
     paint_iris(EYE_COLORS[color]);
@@ -226,13 +236,14 @@ void loop()
   ease(shown.y, want_y);
   ease(shown.pupil, finger ? PUPIL_SMALL : PUPIL_WIDE);
 
-  if (blink_frame < 0 && started >= next_blink) blink_frame = 0;
+  if (blink_frame < 0 && started - last_blink >= blink_after) blink_frame = 0;
   if (blink_frame >= 0) {
     const float lids[BLINK_FRAMES + 1] = {0.35f, 0.8f, 1, 1, 0.7f, 0.3f, 0};
     shown.lid = lids[blink_frame];
     if (++blink_frame > BLINK_FRAMES) {
       blink_frame = -1;
-      next_blink = started + 2600 + (hash32(started) & 2047);
+      last_blink = started;
+      blink_after = 2600 + (hash32(started) & 2047);
     }
   }
 
