@@ -395,7 +395,7 @@ fn vdd_resets_the_part_and_vddio_alone_does_not() {
     };
     b.levels([false, false, false, false, false, false]);
     assert!(!b.dev.awake());
-    assert_eq!(b.dev.draw().amps, 0.0, "unpowered at t = 0 draws nothing");
+    assert_eq!(b.dev.draw().amps, 0.1e-6, "off, it draws as on powering up");
     b.levels(UP);
     b.write_reg(0xF5, 0x90);
 
@@ -406,7 +406,7 @@ fn vdd_resets_the_part_and_vddio_alone_does_not() {
     assert_eq!(b.reg(0xF5), 0x90, "kept across a VDDIO drop");
 
     b.levels([true, true, true, false, false, true]);
-    assert_eq!(b.dev.draw().amps, 0.0);
+    assert_eq!(b.dev.draw().amps, 0.1e-6);
     b.levels(UP);
     assert_eq!(b.reg(0xF5), 0x00, "a VDD drop resets");
 

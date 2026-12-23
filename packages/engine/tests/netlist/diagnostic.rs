@@ -147,6 +147,7 @@ fn samples() -> Vec<Diagnostic> {
             at: Time::from_ps(3_000),
             chips: vec![part("u1"), part("u2")],
             rounds: 8,
+            weak_supply: None,
         },
         Diagnostic::NetlistWaveform {
             part: part("i1"),

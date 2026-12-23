@@ -132,6 +132,8 @@ pub(crate) fn settle(
     let mut guessed = false;
     let mut prior = prior.cloned();
     let mut changed = Vec::new();
+    // The chip whose supply gate alone switched in the last round, and in the one before too.
+    let (mut lone, mut weak) = (None, None);
     let mut settled_cores: Option<Vec<active::Core>> = None;
     let mut switched = Vec::new();
     let mut image_changed = false;
@@ -230,6 +232,9 @@ pub(crate) fn settle(
                 Some(Ref::Part(circuit.netlist.part(id).name.clone()))
             }))
             .collect();
+        let alone = (changed.len() == 1 && newly_switched.len() == 1).then(|| newly_switched[0].0);
+        weak = alone.filter(|_| alone == lone);
+        lone = alone;
         chips = next;
         start = iterate;
         prior = Some(levels);
@@ -238,6 +243,7 @@ pub(crate) fn settle(
         at: base.at,
         chips: changed,
         rounds: SETTLE_ROUNDS,
+        weak_supply: weak.map(|k| active::gated_supply(circuit, k).1),
     })
 }
 

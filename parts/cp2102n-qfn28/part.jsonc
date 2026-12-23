@@ -1,7 +1,7 @@
 {
   "format": 7,
   "part": "cp2102n-qfn28",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "listed": false,
   "title": "CP2102N USB to serial, QFN-28",
   "summary": "Silicon Labs CP2102N-A02-GQFN28, a USB-to-UART bridge in a 5 x 5 mm QFN-28.",
@@ -21,20 +21,20 @@
       "voltage": {
         "kind": "serial",
         "mark": {
-          "value": 3.3,
-          "unit": "V",
-          "source": {
-            "closed_form": {
-              "note": "On CP2102N-A02, note 3 says VIO is VDD. The ESP32-S3-DevKitC-1 v1.1 ties VDD to 3.3 V, so a mark is that rail and a space is ground. Table 3.7 high-drive VOH is at least VIO minus 0.7 V at IOH = -7 mA when VIO is at least 3.0 V, modeled by series_resistance."
-            }
-          }
-        },
-        "space": {
           "value": 0.0,
           "unit": "V",
           "source": {
             "closed_form": {
-              "note": "A space is ground. The same note as the mark: the DevKit ties VDD, which is VIO on the A02, to 3.3 V."
+              "note": "On CP2102N-A02, note 3 says VIO is VDD, so a mark is 0 V from VDD and falls with it when the board is switched off. Table 3.7 high-drive VOH is at least VIO minus 0.7 V at IOH = -7 mA when VIO is at least 3.0 V, modeled by series_resistance."
+            }
+          }
+        },
+        "space": {
+          "value": -3.3,
+          "unit": "V",
+          "source": {
+            "closed_form": {
+              "note": "A space is ground, 3.3 V under the VDD of a board such as the ESP32-S3-DevKitC-1 v1.1."
             }
           }
         },
@@ -51,18 +51,18 @@
           }
         }
       },
-      "pins": { "p": "TXD", "n": "GND" }
+      "pins": { "p": "TXD", "n": "VDD" }
     },
     "host_dtr": {
       "kind": "voltage_source",
       "voltage": {
         "kind": "steps",
         "initial": {
-          "value": 3.3,
+          "value": 0.0,
           "unit": "V",
           "source": {
             "closed_form": {
-              "note": "Table 5.1 calls DTR an active-low output. It idles high, at the same 3.3 V rail as TXD, so the auto-reset transistors stay off until a program drives it."
+              "note": "Table 5.1 calls DTR an active-low output. It idles high, at VDD as TXD does, so the auto-reset transistors stay off until a program drives it."
             }
           }
         },
@@ -79,18 +79,18 @@
           }
         }
       },
-      "pins": { "p": "DTR", "n": "GND" }
+      "pins": { "p": "DTR", "n": "VDD" }
     },
     "host_rts": {
       "kind": "voltage_source",
       "voltage": {
         "kind": "steps",
         "initial": {
-          "value": 3.3,
+          "value": 0.0,
           "unit": "V",
           "source": {
             "closed_form": {
-              "note": "Table 5.1 calls RTS an active-low output. It idles high, at the same 3.3 V rail as TXD, so the auto-reset transistors stay off until a program drives it."
+              "note": "Table 5.1 calls RTS an active-low output. It idles high, at VDD as TXD does, so the auto-reset transistors stay off until a program drives it."
             }
           }
         },
@@ -107,13 +107,13 @@
           }
         }
       },
-      "pins": { "p": "RTS", "n": "GND" }
+      "pins": { "p": "RTS", "n": "VDD" }
     }
   },
   "not_simulated": [{
     "what": "USB to serial",
     "pins": [
-      "DCD", "RI", "DP", "DM", "VDD", "VREGIN", "VBUS", "RSTb", "NC", "SUSPENDb", "SUSPEND",
+      "DCD", "RI", "DP", "DM", "VREGIN", "VBUS", "RSTb", "NC", "SUSPENDb", "SUSPEND",
       "CHREN", "CHR1", "CHR0", "GPIO3", "GPIO2", "GPIO1", "GPIO0", "GPIO6", "GPIO5", "GPIO4",
       "CTS", "RXD", "DSR"
     ],

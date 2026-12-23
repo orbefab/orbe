@@ -1261,5 +1261,6 @@ fn a_clock_store_that_ends_the_slice_keeps_the_tick() {
 }
 
 mod crash;
+mod drawing;
 mod spinning;
 mod waiting;

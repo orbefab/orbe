@@ -189,10 +189,13 @@ impl Bench {
 }
 
 #[test]
-fn unpowered_part_does_nothing_and_draws_nothing() {
+fn unpowered_part_does_nothing_and_loads_its_supply_as_on_powering_up() {
     let mut b = Bench::new(true);
     assert!(!b.dev.awake());
-    assert_eq!(b.dev.draw().amps, 0.0);
+    let off = b.dev.draw();
+    b.power(true);
+    assert_eq!(b.dev.draw(), off);
+    b.power(false);
     let (ack, _) = b.write_port(0x30 | PIN_E | PIN_BL);
     assert_eq!(ack, Ack::No);
     assert_eq!(b.read_port(), 0xff);

@@ -114,7 +114,7 @@ impl Host {
         );
     }
 
-    /// Switches the sensor's supply gate on at `at` (at or above `MIN_SUPPLY_V`).
+    /// Switches the sensor's supply gate on at `at` (at or above `START_SUPPLY_V`).
     fn power_on(&mut self, at: u64) {
         self.run(at);
         self.powered = true;
@@ -306,7 +306,7 @@ fn a_start_too_soon_or_too_short_gets_no_reply() {
 #[test]
 fn unpowered_sensor_stays_silent_and_warms_up_from_power_on() {
     let mut host = Host::with_power(world(25.0, Some((2 * S, 31.5)), 48.0), false);
-    assert_eq!(host.core.min_supply_v(), Some(model::MIN_SUPPLY_V));
+    assert_eq!(host.core.min_supply_v(), Some(model::START_SUPPLY_V));
     assert_eq!(host.core.release_supply_v(), Some(model::RELEASE_SUPPLY_V));
     assert_eq!(host.core.draw(), Draw::NONE);
     assert_eq!(

@@ -9,6 +9,11 @@ use orbe_model::Time;
 use crate::mna::{Node, Solution};
 use crate::netlist::NetId;
 use crate::newton::{Converged, Failure};
+use crate::ratings::least_quiet_supply;
+
+/// Volt. Margin inside a part's supply levels so a rail exactly at one reads as at it, and 1-ULP
+/// solver rounding does not move it across.
+pub(crate) const SUPPLY_BOUND_INSIDE_V: f64 = 1e-6;
 
 /// `Σ coefficient * V(node) - offset`. Linear in the solution.
 #[derive(Clone, Debug, PartialEq)]
@@ -96,6 +101,26 @@ impl Watch {
         Watch {
             rise: signal.clone(),
             fall: signal,
+            gate: None,
+            guaranteed: None,
+        }
+    }
+
+    /// A part's supply: high once `V(vcc) - V(gnd)` rises to where a part of least supply `min`
+    /// starts, which is [`least_quiet_supply`], and low once it falls below `release`. The band
+    /// between keeps a part on while its own draw pulls the supply down. Each level sits
+    /// [`SUPPLY_BOUND_INSIDE_V`] under its figure.
+    pub(crate) fn supply(vcc: NetId, gnd: NetId, min: f64, release: f64) -> Watch {
+        let start = least_quiet_supply(min);
+        let release = release.min(start);
+        let margin = SUPPLY_BOUND_INSIDE_V.min(0.25 * release);
+        let at = |volts: f64| Signal {
+            terms: vec![(Node::from(vcc), 1.0), (Node::from(gnd), -1.0)],
+            offset: volts - margin,
+        };
+        Watch {
+            rise: at(start),
+            fall: at(release),
             gate: None,
             guaranteed: None,
         }
