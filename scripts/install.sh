@@ -276,16 +276,14 @@ while [ -n "$rest" ]; do
     on_path=1
   fi
 done
-if [ "$on_path" -eq 0 ]; then
-  echo "install.sh: $abs is not on PATH. Add it yourself. This script does not edit your shell rc files."
-fi
-echo "install.sh: next, run these:"
-if [ "$on_path" -eq 0 ]; then
-  echo "\"$abs/orbe\" --version"
+if [ "$on_path" -eq 1 ]; then
+  next=orbe
 else
-  echo "orbe --version"
+  next="\"$abs/orbe\""
+  echo "install.sh: $abs is not on PATH, so call orbe by its full path or add that folder yourself. This script does not edit your shell rc files."
 fi
-echo "npx skills add orbefab/orbe"
+echo "install.sh: next, run this. It prints how an agent uses orbe:"
+echo "$next skills get core"
 }
 
 main "$@"
