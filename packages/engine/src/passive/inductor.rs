@@ -51,7 +51,9 @@ pub(crate) fn stamp_inductor(stamp: &mut Stamp<'_>, k: usize, ends: [StoreEnd; 2
     let branch = stamp.layout.flux_branch(stamp.part, k);
     stamp.branch_current(x, b, branch);
     match stamp.conditions.history {
-        History::Start => stamp.branch_row(x, b, branch, 0.0, 1.0, 0.0),
+        History::Start | History::Leaky | History::Empty(_) => {
+            stamp.branch_row(x, b, branch, 0.0, 1.0, 0.0)
+        }
         History::Restart { previous } => {
             let i0 = stamp.probe(previous).branch(branch);
             let scale = stamp.conditions.source_scale;

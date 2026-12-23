@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use jsonc_parser::{JsonValue, ParseOptions, parse_to_value};
 use sha2::{Digest, Sha256};
 
-use orbe_scene::{Param, card, cards, catalog_cards, missing_fields, param_sentence};
+use orbe_scene::{Param, card, cards, catalog_cards, is_estimate, missing_fields, param_sentence};
 
 fn parts_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../parts")
@@ -390,24 +390,48 @@ fn a_null_rating_stays_on_the_card_and_a_number_default_keeps_its_unit() {
         .iter()
         .find(|param| param.name == "max_bounces")
         .unwrap();
-    assert!(serde_json::to_value(bounce).unwrap()["default"].is_null());
+    assert_eq!(serde_json::to_value(bounce).unwrap()["default"], "5ms");
     assert_eq!(
         serde_json::to_value(max_bounces).unwrap()["default"],
         serde_json::json!(2)
     );
-    assert_eq!(param_sentence(bounce), "a value in s, not set by default");
+    assert_eq!(param_sentence(bounce), "a value in s, \"5ms\" by default");
     assert_eq!(param_sentence(max_bounces), "a number, 2 by default");
+}
+
+/// A module that passes its `bounce` on to a switch inside it prints that switch's time.
+#[test]
+fn a_part_that_bounces_prints_the_time_its_default_rests_on() {
+    let mut found = Vec::new();
+    for card in catalog_cards(&parts_dir()) {
+        let time = card.values.iter().find(|value| value.name == "bounce_time");
+        let param = card.params.iter().find(|param| param.name == "bounce");
+        let default = param.map(|param| serde_json::to_value(param).unwrap()["default"].clone());
+        let printed = time.map(|time| serde_json::json!(format!("{}{}", time.value, time.unit)));
+        assert_eq!(printed, default, "{}", card.name);
+        if let Some(time) = time {
+            found.push((card.name, is_estimate(time.source.as_ref())));
+        }
+    }
+    for (name, estimate) in [
+        ("joystick-ky023", true),
+        ("ky-040", true),
+        ("keypad-4x4", false),
+        ("tactile-switch-6mm", false),
+    ] {
+        assert!(found.contains(&(name.to_string(), estimate)), "{found:?}");
+    }
 }
 
 #[test]
 fn a_null_default_reads_back_from_the_json_a_record_carries() {
-    let switch = card(&parts_dir(), "tactile-switch-6mm").unwrap();
-    let json = serde_json::to_string(&switch.params).unwrap();
+    let capacitor = card(&parts_dir(), "capacitor-0603").unwrap();
+    let json = serde_json::to_string(&capacitor.params).unwrap();
     let params: Vec<Param> = serde_json::from_str(&json).unwrap();
-    assert_eq!(params, switch.params);
-    let bounce = params.iter().find(|param| param.name == "bounce").unwrap();
-    assert_eq!(bounce.default, Some(None));
-    assert_eq!(param_sentence(bounce), "a value in s, not set by default");
+    assert_eq!(params, capacitor.params);
+    let initial = params.iter().find(|param| param.name == "initial").unwrap();
+    assert_eq!(initial.default, Some(None));
+    assert_eq!(param_sentence(initial), "a value in V, not set by default");
 
     let resistor = card(&parts_dir(), "resistor-axial").unwrap();
     let json = serde_json::to_string(&resistor.params).unwrap();

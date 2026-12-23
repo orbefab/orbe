@@ -10,6 +10,7 @@ use crate::name::Quantity;
 use crate::netlist::json::{ParseCtx, PinMap, WireValue, bounded, resolve_pins, resolve_value};
 use crate::netlist::{Conduction, Kind, NetId, Value};
 use crate::newton::{History, Side};
+use crate::power_on::BLEED;
 
 /// Seconds. A held capacitor sits behind `HOLD / C` ohm, the backward Euler companion
 /// of a step this long. An exact hold would make a capacitor across a voltage source,
@@ -36,7 +37,7 @@ pub(crate) fn stamp_capacitor(
         stamp.branch_row(a, b, k, -HOLD / capacitance, 1.0, volts * scale);
     };
     match stamp.conditions.history {
-        History::Start => match initial {
+        History::Start | History::Leaky | History::Empty(_) => match initial {
             None => stamp.branch_row(a, b, k, 1.0, 0.0, 0.0),
             Some(volts) => held(stamp, volts),
         },
@@ -260,7 +261,19 @@ impl Kind for Capacitor {
         if let Some(esr) = &self.series_resistance {
             stamp.conductance(self.pins[0], stamp.internal(0), 1.0 / esr.si.get());
         }
-        stamp_capacitor(stamp, 0, self.dielectric(), farad, initial);
+        match stamp.conditions.history {
+            History::Leaky if initial.is_none() => {
+                let [a, b] = self
+                    .dielectric()
+                    .map(|end| end.node(stamp.layout, stamp.part));
+                stamp.branch_current(a, b, 0);
+                stamp.branch_row(a, b, 0, 1.0, -BLEED, 0.0);
+            }
+            History::Empty(empty) if empty.contains(&stamp.part) => {
+                stamp_capacitor(stamp, 0, self.dielectric(), farad, Some(0.0));
+            }
+            _ => stamp_capacitor(stamp, 0, self.dielectric(), farad, initial),
+        }
     }
     fn reads_iterate(&self) -> bool {
         false

@@ -22,6 +22,7 @@ A chip is its state. `Mcu` needs `Clone`, and a copy is a checkpoint. The engine
 | `load()` | Which of the currents its part names it draws from its supply now, as an index into them. The ATmega328P's is 1 while a reset holds it and 0 while it runs, and the ESP32-S3's the row of its datasheet's current tables it stands in. 0 by default. |
 | `input(at, levels)` | Its watches' levels from `at` on, in the order the engine built its watches. |
 | `sample(at, volts, world)` | The volts of its samples at a stop that asked for them, and each `WORLD` quantity the netlist declares, as it stands just before `at`. A chip that never asks keeps the default, which does nothing. |
+| `sampling()` | Which of its samples the stop it waits at reads, bit `k` for sample `k`, so [`net.undriven`](diagnostics.md#netundriven) can say the firmware measured a pin nothing drove. It comes before `sample`. 0 by default, which reads none. |
 | `deliver(through, sent, saw)` | Hands over each USART byte whose stop bit ended at or before `through`, as a `Frame`, and each TWI phase that ended by then, as a `Phase`. |
 | `take_sent(sent)` | Hands over each record it sent at the stop `run_until` last returned with `record` set. |
 | `answered(at, miso)` | The bytes the targets answered on MISO to the one record of the stop at `at` that reads, `0xFF` where none answered. It comes before the chip runs past `at`. Does nothing by default. |
@@ -78,9 +79,10 @@ A `Fault` ends the run. A `Note` is a warning, and the run goes on. Each is a co
 | --- | --- |
 | `UnmodeledRegister` | `chip.unmodeled_register` |
 | `Restart` | `chip.restart` |
+| `Crashed` | `chip.crashed` |
 | `StackOverflow` | `chip.stack_overflow` |
 
-`Unsupported`, `Setting`, `FlashRefusal` and `ResetReason` are the fields that say why. [diagnostics.md](diagnostics.md) lists each code.
+`Unsupported`, `Setting`, `FlashRefusal`, `ResetReason` and `Crash` are the fields that say why. [diagnostics.md](diagnostics.md) lists each code.
 
 ## Dispatch
 

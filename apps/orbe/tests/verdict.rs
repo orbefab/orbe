@@ -893,7 +893,7 @@ fn an_led_that_lit_briefly_is_not_reversed() {
     };
     let dir = bench(
         &format!(
-            r#"{}, {}, {}, {}, "btn": {{ "type": "tactile-switch-6mm" }}, "led1": {{ "type": "led-5mm" }}"#,
+            r#"{}, {}, {}, {}, "btn": {{ "type": "tactile-switch-6mm", "bounce": null }}, "led1": {{ "type": "led-5mm" }}"#,
             r("r_top", "220ohm"),
             r("r_bot", "220ohm"),
             r("r_down", "1k"),

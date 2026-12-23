@@ -34,27 +34,33 @@ def test_console_text_and_times() -> None:
         (7 * TICK_PS + SECOND_PS, "Restarting in 0 seconds...\r\n"),
         (7 * TICK_PS + 2 * SECOND_PS, "Restarting now.\r\n"),
     ]
-    restart = [{"code": "chip.restart", "severity": "warning", "t_ps": 7 * TICK_PS + 2 * SECOND_PS}]
+    restart = 7 * TICK_PS + 2 * SECOND_PS
+    timed.append((restart + 5, "I (59) cpu_start: Unicore app\r\n"))
     got = lines(serial_of(timed))
     expect("a good run passes the text", not raises(lambda: check_text(got, want)))
-    expect("a good run passes the times", not raises(lambda: check_times(got, restart)))
+    expect("a good run passes the times", not raises(lambda: check_times(got, want, [])))
     expect("log times are masked", masked("W (12) x\r\nI (3) y\r\n") == "W (T) x\r\nI (T) y\r\n")
     expect("a changed byte fails", raises(lambda: check_text(got, want.replace("Unicore", "Unicorn"))))
     expect("a lost carriage return fails", raises(lambda: check_text(got, want.replace("\r", ""))))
     late = list(timed)
     late[2] = (late[2][0] + 2 * TICK_PS, late[2][1])
-    expect("a late countdown line fails", raises(lambda: check_times(lines(serial_of(late)), restart)))
+    expect("a late countdown line fails", raises(lambda: check_times(lines(serial_of(late)), want, [])))
     first = list(timed)
     first[1] = (first[1][0] + 2 * TICK_PS, first[1][1])
-    expect("a late first countdown line fails", raises(lambda: check_times(lines(serial_of(first)), restart)))
+    expect("a late first countdown line fails", raises(lambda: check_times(lines(serial_of(first)), want, [])))
     expect("an empty console fails", raises(lambda: check_text([], want)))
-    expect("a truncated console fails", raises(lambda: check_text(got[:-1], want)))
-    expect("a reordered console fails", raises(lambda: check_text([got[0], got[2], got[1], got[3]], want)))
-    early = [{**restart[0], "t_ps": restart[0]["t_ps"] - 2 * TICK_PS}]
-    expect("an early restart fails", raises(lambda: check_times(got, early)))
-    expect("a run without the restart fails", raises(lambda: check_times(got, [])))
-    error = [{"code": "chip.clock", "severity": "error", "t_ps": 0}, *restart]
-    expect("an error fails", raises(lambda: check_times(got, error)))
+    expect("a truncated console fails", raises(lambda: check_text(got[:3], want)))
+    expect("a run without the second boot fails its text", raises(lambda: check_text(got[:-1], want)))
+    second = [*got[:-1], (got[-1][0], "Hello\r\n")]
+    expect("another text in the second boot fails", raises(lambda: check_text(second, want)))
+    expect("a reordered console fails", raises(lambda: check_text([got[0], got[2], got[1], *got[3:]], want)))
+    early = [*got[:-1], (got[-1][0] - 2 * TICK_PS, got[-1][1])]
+    expect("an early restart fails", raises(lambda: check_times(early, want, [])))
+    expect("a run without the restart fails", raises(lambda: check_times(got[:-1], want, [])))
+    held = [{"code": "chip.restart", "severity": "warning", "t_ps": restart}]
+    expect("a chip that stays in reset fails", raises(lambda: check_times(got, want, held)))
+    error = [{"code": "chip.clock", "severity": "error", "t_ps": 0}]
+    expect("an error fails", raises(lambda: check_times(got, want, error)))
     other = serial_of(timed).replace("USB_SERIAL_JTAG", "USART0", 1)
     expect("another port fails", raises(lambda: lines(other)))
     netlist = {

@@ -155,6 +155,219 @@ fn a_relay_contact_closing_onto_a_discharged_capacitor_warns_on_its_inrush() {
     assert_warns_at(&results, closed);
 }
 
+/// `json` with `c1` given no `initial` and `farad`.
+fn with_no_initial(json: &str, farad: f64) -> String {
+    let mut netlist: Value = serde_json::from_str(json).unwrap();
+    let c1 = (netlist["parts"].as_array_mut().unwrap().iter_mut())
+        .find(|part| part["name"] == "c1")
+        .unwrap();
+    c1["initial"] = Value::Null;
+    c1["capacitance"]["value"] = farad.into();
+    netlist.to_string()
+}
+
+/// An open contact's insulation would charge the capacitor in hours, and the run would start as
+/// if it had, with no inrush left to find.
+#[test]
+fn a_capacitor_behind_an_open_contact_starts_empty_with_no_initial_set() {
+    let results = simulate(&with_no_initial(&switched(), FARAD));
+    assert_warns_at(&results, CLOSE_PS);
+    let results = simulate(&with_no_initial(&relayed(), FARAD));
+    assert_warns_at(&results, contact_closed(&results));
+}
+
+#[test]
+fn a_capacitor_behind_an_open_contact_is_not_floating() {
+    let results = simulate(&with_no_initial(&switched(), FARAD));
+    let codes: Vec<&str> = results.diagnostics().iter().map(|d| d.code()).collect();
+    assert_eq!(codes, ["rating.current"]);
+}
+
+/// The voltage across `c1` at the start of `parts`, with `c1` of `farad` and no `initial`, and
+/// the run's warnings.
+fn starts_at(nets: &str, parts: &str, farad: f64) -> (f64, Vec<Diagnostic>) {
+    let results = simulate(&with_no_initial(&netlist(nets, parts), farad));
+    let trace = results.trace().unwrap();
+    let cap: Ref = "#net.cap".parse().unwrap();
+    let column = trace.columns().iter().position(|c| *c == cap).unwrap();
+    (trace.column(column)[0], results.diagnostics().to_vec())
+}
+
+fn ohms(name: &str, a: &str, b: &str, ohm: f64) -> String {
+    format!(
+        r#"{{ "name": "{name}", "kind": "resistor", "pins": {{ "a": "{a}", "b": "{b}" }},
+          "resistance": {{ "value": {ohm:?}, "unit": "ohm" }}, "ratings": {{ "power": null }} }}"#
+    )
+}
+
+#[test]
+fn a_capacitor_behind_an_off_transistor_starts_empty() {
+    let nmos = |gate: &str| {
+        format!(
+            r#"{{ "name": "q1", "kind": "nmos",
+          "pins": {{ "drain": "vcc", "gate": "{gate}", "source": "cap" }},
+          "transconductance_parameter": {{ "value": 0.5, "unit": "A/V^2" }},
+          "threshold_voltage": {{ "value": 2.0, "unit": "V" }},
+          "channel_length_modulation": {{ "value": 0.01, "unit": "1/V" }},
+          "gate_source_capacitance": {{ "value": 1e-10, "unit": "F" }},
+          "gate_drain_capacitance": {{ "value": 1e-11, "unit": "F" }},
+          "drain_source_capacitance": {{ "value": 1e-11, "unit": "F" }},
+          "ratings": {{ "current": null, "power": null }} }}"#
+        )
+    };
+    let (off, _) = starts_at("", &nmos("gnd"), FARAD);
+    assert!(off.abs() < 1e-6, "{off} V");
+    // On, it charges it to a threshold under its gate.
+    let (on, _) = starts_at("", &nmos("vcc"), FARAD);
+    assert!(on > 2.5, "{on} V");
+}
+
+/// The volts each of 10 uF capacitors in series starts with, from `cap` down to ground, with
+/// `parts` around them. The lowest is `c1`, and the nets between them are `s1` and up.
+fn in_series(count: usize, nets: &str, parts: &[String]) -> Vec<f64> {
+    let mut names: Vec<String> = (1..count).map(|n| format!("s{n}")).collect();
+    names.push("gnd".to_string());
+    let nets: String = (names[..count - 1].iter())
+        .map(|net| format!(", \"{net}\""))
+        .chain([nets.to_string()])
+        .collect();
+    let mut json: Value = serde_json::from_str(&netlist(&nets, &parts.join(","))).unwrap();
+    let all = json["parts"].as_array_mut().unwrap();
+    let c1 = all.iter_mut().find(|part| part["name"] == "c1").unwrap();
+    c1["initial"] = Value::Null;
+    let one = c1.clone();
+    c1["pins"]["a"] = names
+        .get(count.wrapping_sub(2))
+        .map_or("cap", |net| net)
+        .into();
+    let mut top = "cap";
+    for (n, net) in names[..count - 1].iter().enumerate() {
+        let mut more = one.clone();
+        more["name"] = format!("more{n}").into();
+        more["pins"] = serde_json::json!({ "a": top, "b": net });
+        all.push(more);
+        top = net;
+    }
+    let results = simulate(&json.to_string());
+    let trace = results.trace().unwrap();
+    let volts = |net: &str| {
+        if net == "gnd" {
+            return 0.0;
+        }
+        let net: Ref = format!("#net.{net}").parse().unwrap();
+        let column = trace.columns().iter().position(|c| *c == net).unwrap();
+        trace.column(column)[0]
+    };
+    let mut top = "cap";
+    let across = names.iter().map(|net| {
+        let volts = volts(top) - volts(net);
+        top = net;
+        volts
+    });
+    across.collect()
+}
+
+/// The insulation of an open contact charges the first of a row of capacitors, and once that one
+/// starts empty, the next.
+#[test]
+fn capacitors_in_series_behind_an_open_contact_all_start_empty() {
+    let open = [switch("sw1", "vcc", "cap", OHM)];
+    for count in [1, 2, 3] {
+        let volts = in_series(count, "", &open);
+        assert!(volts.iter().all(|v| v.abs() < 1e-3), "{count}: {volts:?}");
+    }
+}
+
+/// A supply charges the lower of two capacitors through a resistor, and only an open contact the
+/// upper one.
+#[test]
+fn a_capacitor_a_supply_charges_stays_charged_beside_one_that_starts_empty() {
+    let parts = [
+        switch("sw1", "vcc", "cap", OHM),
+        ohms("r1", "vcc", "mid", 1000.0),
+        ohms("r2", "mid", "gnd", 1000.0),
+        ohms("r3", "mid", "s1", 1000.0),
+    ];
+    let volts = in_series(2, ", \"mid\"", &parts);
+    assert!(volts[0].abs() < 1e-3, "{volts:?}");
+    assert!((volts[1] - 2.5).abs() < 1e-3, "{volts:?}");
+}
+
+/// A resistor charges a capacitor in earnest, up to the largest a maker uses, beside an open
+/// contact or not.
+#[test]
+fn a_capacitor_a_resistor_charges_starts_charged() {
+    let parts = [
+        ohms("r1", "vcc", "cap", 10e6),
+        switch("sw1", "cap", "gnd", OHM),
+    ];
+    let (volts, _) = starts_at("", &parts.join(","), FARAD);
+    assert!(volts > 4.9, "{volts} V");
+}
+
+/// The capacitor each `capacitor.power_on_surge` names.
+fn surges(found: &[Diagnostic]) -> Vec<String> {
+    (found.iter())
+        .filter(|d| d.code() == "capacitor.power_on_surge")
+        .flat_map(|d| d.refs())
+        .map(|r| r.to_string())
+        .collect()
+}
+
+#[test]
+fn a_large_capacitor_that_starts_charged_from_a_supply_is_not_checked_at_power_on() {
+    let near = ohms("r1", "vcc", "cap", 0.5);
+    let (_, found) = starts_at("", &near, 1000e-6);
+    assert_eq!(surges(&found), ["#c1"]);
+    let surge = found
+        .iter()
+        .find(|d| d.code() == "capacitor.power_on_surge");
+    let json = serde_json::to_value(surge.unwrap()).unwrap();
+    assert_eq!(json["t_ps"], Value::Null);
+    assert_eq!(
+        json["message"],
+        "#c1 is 1000 uF and starts the run charged to 5 V, so the surge that charges it at power-on is not checked; give it \"initial\": \"0V\" to check it"
+    );
+
+    // At 47 uF, or behind a resistor that holds the surge down, or inside a board, or empty.
+    assert_eq!(surges(&starts_at("", &near, 47e-6).1), [""; 0]);
+    let far = ohms("r1", "vcc", "cap", 1000.0);
+    assert_eq!(surges(&starts_at("", &far, 1000e-6).1), [""; 0]);
+    let empty = netlist("", &near).replace("1e-5", "1e-3");
+    assert_eq!(surges(simulate(&empty).diagnostics()), [""; 0]);
+    let inside = with_no_initial(&empty, 1000e-6).replace("\"c1\"", "\"board__c1\"");
+    assert_eq!(surges(simulate(&inside).diagnostics()), [""; 0]);
+}
+
+/// What holds the surge down is a resistor anywhere on the way round, before the capacitor or
+/// after it.
+#[test]
+fn a_resistor_on_the_ground_side_of_a_large_capacitor_holds_its_surge_down() {
+    for (fed, back, warns) in [
+        (0.5, 0.5, true),
+        (0.5, 10e3, false),
+        (10e3, 0.5, false),
+        // Each step counts on its own.
+        (99.0, 99.0, true),
+        (0.5, 100.0, false),
+    ] {
+        let parts = [
+            ohms("r1", "vcc", "cap", fed),
+            ohms("r2", "low", "gnd", back),
+        ];
+        let mut json: Value = serde_json::from_str(&with_no_initial(
+            &netlist(", \"low\"", &parts.join(",")),
+            1000e-6,
+        ))
+        .unwrap();
+        let all = json["parts"].as_array_mut().unwrap();
+        let c1 = all.iter_mut().find(|part| part["name"] == "c1").unwrap();
+        c1["pins"]["b"] = "low".into();
+        let found = surges(simulate(&json.to_string()).diagnostics());
+        assert_eq!(found == ["#c1"], warns, "{fed} and {back} ohm: {found:?}");
+    }
+}
+
 const RAIL_V: f64 = 5.0;
 /// The second rail, 10 uV over the first.
 const RAIL_HIGH_V: f64 = 5.00001;

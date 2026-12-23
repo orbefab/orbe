@@ -995,7 +995,7 @@ test("a part's settings and rating notes read as orbe part prints them", async (
   for (const id of ["hc-sr501", "hc-sr04", "led-5mm", "thermistor-ntc-10k", "atmega328p-dip28", "resistor-axial", "tactile-switch-6mm"]) {
     await page.goto(`${host.base}/orbe/parts/${id}/`);
     const want = partLines(id);
-    if (id === "tactile-switch-6mm") expect(want.params).toContainEqual(["bounce", "a value in s, not set by default"]);
+    if (id === "tactile-switch-6mm") expect(want.params).toContainEqual(["bounce", "a value in s, \"5ms\" by default"]);
     const settings = page.locator("section", { has: page.getByRole("heading", { name: "Settings" }) });
     if (id.startsWith("hc-sr")) {
       await settings.scrollIntoViewIfNeeded();

@@ -1,6 +1,8 @@
 //! Both cores: the APP CPU's start, hold and reset, the strict order across a split run, and
 //! the time axis they share. Each chip has a ROM of a few instructions at the reset vector.
 
+use orbe_xtensa::Raise;
+
 use super::super::rom;
 use super::*;
 
@@ -471,13 +473,18 @@ fn a_release_with_the_clock_already_open_waits_the_same_bound() {
     );
 }
 
-/// A store into watch 1's `DBREAK` window ends the run at that instruction. Watch 1 is
+/// A store into watch 1's `DBREAK` window takes the debug vector at that instruction. Watch 1 is
 /// `DBREAKA1` (SR 145) and `DBREAKC1` (SR 161).
 #[test]
-fn a_data_watchpoint_hit_ends_the_run() {
+fn a_data_watchpoint_hit_takes_the_debug_vector() {
     let base = 0x3fc8_8000u32;
-    let mut program = Program::new(&[base, 0x8000_0020]);
+    let mut program = Program::new(&[base, 0x8000_0020, PRO_VECTORS]);
     program
+        .l32r(2, 2)
+        .wsr(2, VECBASE)
+        .movi(2, 0)
+        .wsr(2, PS)
+        .rsync()
         .l32r(2, 0)
         .wsr(2, 145)
         .l32r(2, 1)
@@ -486,12 +493,12 @@ fn a_data_watchpoint_hit_ends_the_run() {
         .movi(2, 1);
     let store = program.pc();
     program.raw(&[0x22, 0x43, 31]).raw(&LOOP);
-    let refused = Refused::Register("CPU", "watchpoint");
-    let mut chip = program.chip();
-    assert_eq!(
-        chip.run_until(c(100)),
-        Some(Halt::Fault(c(6), Fault::Refused(refused, pro(store))))
-    );
+    let handler = pads_high(PRO_VECTORS + 0x280, GPIO21);
+    let mut chip = chip(&program, &boot_rom(), &[&handler]);
+    while chip.run_until(c(100)).is_some() {}
+    assert_eq!(chip.drive(21), PadDrive::High);
+    let raised = chip.cores.core(CoreId::Pro).raised().expect("an exception");
+    assert_eq!((raised.why, raised.pc), (Raise::Debug(0x104), store));
 }
 
 /// A reset whose store starts 999 PRO CPU cycles after the release starts the lane. The release
@@ -999,32 +1006,6 @@ fn a_clear_of_the_rtc_stall_that_lets_an_app_cpu_never_reset_run_ends_the_run() 
     );
 }
 
-/// The APP CPU makes the four stores of ESP-IDF's `esp_cpu_stall(0)`, a clear and then a set of
-/// the PRO CPU's `C0` and then of its `C1`. The last one completes the pattern and ends the
-/// run, as the model does not stall the PRO CPU.
-#[test]
-fn a_store_that_would_stall_the_pro_cpu_ends_the_run() {
-    let mut pro = Program::new(&[SYSTEM, APP + 8]);
-    pro.l32r(2, 0).l32r(4, 1).release().raw(&LOOP);
-    let mut app_code = Program::at(APP, &[RTC_CNTL, 0x21 << 26]);
-    app_code
-        .l32r(2, 0)
-        .l32r(3, 1)
-        .movi(4, 2 << 2)
-        .movi(5, 0)
-        .s32i(5, 2, 0)
-        .s32i(4, 2, 0)
-        .s32i(5, 2, 0xbc);
-    let completes = app_code.pc();
-    app_code.s32i(3, 2, 0xbc).raw(&LOOP);
-    let refused = Refused::Register("RTC_CNTL", "pro_cpu_stall");
-    let mut chip = chip(&pro, &boot_rom(), &[&app_code]);
-    assert!(matches!(
-        chip.run_until(c(200)),
-        Some(Halt::Fault(_, Fault::Refused(why, pc))) if why == refused && pc == app(completes)
-    ));
-}
-
 /// The APP CPU's unaligned store turns its own RTC stall on with its first half and stops at a
 /// word the model does not keep with its second. The stall holds the APP CPU, so the PRO CPU
 /// runs on through a delay and sets GPIO4, and the touch is listed against the store.
@@ -1279,5 +1260,6 @@ fn a_clock_store_that_ends_the_slice_keeps_the_tick() {
     }
 }
 
+mod crash;
 mod spinning;
 mod waiting;

@@ -1,4 +1,4 @@
-use orbe_mcu::{FlashRefusal, ResetReason, Setting, Unsupported};
+use orbe_mcu::{Crash, FlashRefusal, ResetReason, Setting, Unsupported};
 use orbe_model::Time;
 
 use crate::netlist::{Average, Basis, MIN_GAP_PS};
@@ -63,6 +63,17 @@ impl Group {
             .find(|(c, _)| *c == code)
             .map(|(_, group)| *group)
     }
+
+    /// The group of a warning of `code` that broke `rule`. A rule of `net.undriven` sets its own.
+    pub fn of_rule(code: &str, rule: Option<&str>) -> Option<Group> {
+        match (code, rule) {
+            ("net.undriven", Some(rule)) => UndrivenRule::ALL
+                .into_iter()
+                .find(|each| each.name() == rule)
+                .map(UndrivenRule::group),
+            _ => Group::of(code),
+        }
+    }
 }
 
 /// Each code with its group: the engine's codes, then the scene's lint codes, which the scene
@@ -85,6 +96,7 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("netlist.world", Group::Input),
     ("netlist.waveform", Group::Input),
     ("net.floating", Group::BuildProblem),
+    ("net.undriven", Group::BuildProblem),
     ("scene.no_supply", Group::BuildProblem),
     ("net.short", Group::BuildProblem),
     ("solver.singular", Group::Solver),
@@ -113,6 +125,7 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("chip.flash_command", Group::OrbeLimit),
     ("chip.unsupported_clock", Group::OrbeLimit),
     ("chip.restart", Group::BuildProblem),
+    ("chip.crashed", Group::BuildProblem),
     ("chip.stack_overflow", Group::BuildProblem),
     ("chip.fault_restart", Group::BuildProblem),
     ("chip.power_on_restart", Group::BuildProblem),
@@ -129,6 +142,7 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("regulator.current_limit", Group::BuildProblem),
     ("rating.temperature", Group::BuildProblem),
     ("mosfet.body_diode", Group::OrbeLimit),
+    ("capacitor.power_on_surge", Group::OrbeLimit),
     ("network.http", Group::BuildProblem),
     ("network.tls", Group::BuildProblem),
     ("network.dns", Group::BuildProblem),
@@ -154,6 +168,7 @@ pub const GROUPS: &[(&str, Group)] = &[
 pub fn rules(code: &str) -> Vec<&'static str> {
     match code {
         "chip.protocol" => ProtocolRule::ALL.map(ProtocolRule::name).to_vec(),
+        "net.undriven" => UndrivenRule::ALL.map(UndrivenRule::name).to_vec(),
         "net.slow_edge" => crate::edges::EdgeRule::ALL
             .map(crate::edges::EdgeRule::key)
             .to_vec(),
@@ -188,6 +203,7 @@ impl Subject {
             "chip.link_levels"
             | "chip.floating_input"
             | "chip.input_level"
+            | "net.undriven"
             | "rating.supply_low"
             | "rating.supply_reversed"
             | "regulator.current_limit"
@@ -203,6 +219,7 @@ impl Subject {
             | "chip.watchdog"
             | "chip.restart"
             | "chip.stack_overflow"
+            | "chip.crashed"
             | "chip.fault_restart"
             | "chip.power_on_restart"
             | "rating.temperature"
@@ -1428,6 +1445,39 @@ pub enum Diagnostic {
     /// `i2c_fast_mode_plus`, `ohms` and `farads`, the resistance and capacitance it comes from,
     /// and `wiring`, the farads of that capacitance the scene's wiring adds. Once per net.
     NetSlowEdge(Box<SlowEdge>),
+    /// A pin acted on its net's level while nothing drove the net.
+    ///
+    /// Refs are the pin and its net. `t_ps` is when nothing first drove the net in the stretch
+    /// this names for a gate, and when the pin was first read for the other rules.
+    ///
+    /// `data` holds `rule`, `over_ps`, how long nothing had driven the net, up to the time of the
+    /// read for a gate nothing drives still, `volts`, the level the run shows there over ground,
+    /// `amps`, the most the transistor carried in the run or null, and `clock`, the pin that
+    /// clocked the level in or null.
+    ///
+    /// Nothing drives a net while its only paths to ground, or from a gate to its own source, are
+    /// the leakage of chips' pins that are off and of open contacts, a switch's or a relay's. A
+    /// resistor, a pull-up, a zener, a transistor, a closed contact, a source and a pin that drives
+    /// high or low each count as a drive, and so does a chip with no power. A transistor counts
+    /// while it is off too, so a gate on an open collector with no pull-up does not warn. The level
+    /// the run shows there is what leakage leaves, which a bench does not repeat.
+    ///
+    /// - `gate`: a MOSFET's gate for at least 1 ms, while its drain and source stand 0.5 V apart or
+    ///   it carries 1 mA. An MCU's pins are off while it resets and boots, so a gate with no
+    ///   resistor on it stands so at each power-on. It is a build problem.
+    /// - `gate_light_load`: the same, for a MOSFET that never carries more than 40 mA in the run, or
+    ///   whose gate has a capacitor that holds its level. It is a margin warning.
+    /// - `clocked_input`: a 74HC595's `SER` or a MAX7219's `DIN` as its clock shifts in a bit that
+    ///   the latch pin then latches, one of the last 8 bits for a 74HC595 and of the last 12 for a
+    ///   MAX7219, which does not read the top 4 of its 16. It counts bits from the time a sketch
+    ///   first drives the clock, whatever any other chip does. `t_ps` is when the first such bit
+    ///   shifted in. It is a build problem.
+    /// - `analog_read`: an analog pin a firmware measures after nothing drove it for 1 ms. A sketch
+    ///   may do so on purpose, to seed `random`. It is a margin warning.
+    ///
+    /// Once per pin and rule. A net with no DC path at all warns [`net.floating`](#netfloating)
+    /// and not this.
+    NetUndriven(Box<UndrivenNet>),
     /// A chip whose CS and SCLK sit on `sender`'s nets dropped an SPI transaction whose data
     /// lanes are not on its own data pins, first at `at`.
     ///
@@ -1606,9 +1656,9 @@ pub enum Diagnostic {
     ///
     /// Refs are the chip. `t_ps` is the time of the fetch. It ends the run.
     ///
-    /// `data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. An `esp32s3`
-    /// fetches only from its instruction-bus SRAM window, as
-    /// [esp32s3.md](esp32s3.md#what-it-models) says.
+    /// `data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. On an
+    /// `esp32s3` booted from flash, a jump to data or to most addresses with nothing behind them is
+    /// `chip.crashed`, as [esp32s3.md](esp32s3.md#what-it-models) says.
     ChipUnmappedFetch {
         part: Ref,
         at: Time,
@@ -1629,7 +1679,7 @@ pub enum Diagnostic {
     /// the current interrupt level, `PS.INTLEVEL` or `EXCMLEVEL` while `PS.EXCM` is set, the
     /// interrupt matrix mapped no source to that core's CPU interrupt 14, the non-maskable one, and
     /// no watchdog ran. ESP-IDF's panic handler ends in such a loop when the app is built to print
-    /// and halt, so a panic there ends the run with this error. A bare-metal program that ends in
+    /// and halt, so a panic there is `chip.crashed` and then ends the run with this error. A bare-metal program that ends in
     /// such a loop does too.
     ChipHalted {
         part: Ref,
@@ -1761,13 +1811,13 @@ pub enum Diagnostic {
     ///   not a chip figure. ESP-IDF's `cpu_utility_ll_enable_clock_and_reset_app_cpu` sets
     ///   `CLKGATE_EN`, clears `RUNSTALL`, then sets and clears `RESETING`, and the APP CPU starts
     ///   at that clear, as [esp32s3.md](esp32s3.md#the-two-cores) says.
-    /// - `pro_cpu_stall`, with `peripheral` `RTC_CNTL`: the store left
-    ///   `RTC_CNTL_SW_STALL_PROCPU_C0` at 2 and `RTC_CNTL_SW_STALL_PROCPU_C1` at `0x21`, which
-    ///   would stall the PRO CPU. The model does not stall it.
-    /// - `watchpoint`, with `peripheral` `CPU`: a load or a store reached a byte of a window
-    ///   `DBREAKAn` and `DBREAKCn` name. `pc` is that instruction, and the access does not
-    ///   complete. `DBREAKCn` bits 0 to 5 select which low address bits are compared, a set bit
-    ///   compared and a clear bit ignored. Bit 30 arms a load and bit 31 a store.
+    /// - `pro_cpu_stall`, with `peripheral` `RTC_CNTL`: the PRO CPU's stall fields,
+    ///   `RTC_CNTL_SW_STALL_PROCPU_C0` at 2 and `RTC_CNTL_SW_STALL_PROCPU_C1` at `0x21`, hold it,
+    ///   the APP CPU cannot run either, and no watchdog runs, so nothing can let them go. `pc` is
+    ///   where the PRO CPU stands, which need not be a store.
+    /// - `pro_cpu_reset`, with `peripheral` `RTC_CNTL`: the APP CPU reset the PRO CPU and ran on
+    ///   for 1,000 cycles, beside a boot ROM the model does not run. `pc` is the instruction the
+    ///   APP CPU had reached. The 1,000 cycles are the model's bound.
     /// - `hpoint` and `duty_fraction`, with `peripheral` `LEDC`: the store sent a channel's update
     ///   with a nonzero `LEDC_HPOINT_LSCHn` or with a duty that has a fraction.
     /// - `clock`, `tick_sel`, `clock_divider`, `duty_resolution`, `fractional_divider`,
@@ -1932,9 +1982,8 @@ pub enum Diagnostic {
     ///   `ENCAL_GND` was set. A bit of the analog test mux, bits 0 to 4 of the SAR block's register
     ///   7, was set.
     ///
-    /// The access writes nothing, apart from an `app_cpu_without_reset` or `pro_cpu_stall` store,
-    /// whose word keeps the value it stored. An `app_cpu_without_reset` at the 1,000-cycle bound is
-    /// not a store. The run keeps every row before it, as [esp32s3.md](esp32s3.md#what-it-models)
+    /// The access writes nothing, apart from an `app_cpu_without_reset` store, whose word keeps the
+    /// value it stored. An `app_cpu_without_reset` at the 1,000-cycle bound is not a store. The run keeps every row before it, as [esp32s3.md](esp32s3.md#what-it-models)
     /// says.
     ///
     /// An `atmega328p` ends the run on these, each a firmware store unless it says otherwise. `pc`
@@ -2071,16 +2120,18 @@ pub enum Diagnostic {
         app: bool,
         symbol: Option<String>,
     },
-    /// A chip's firmware reset the chip from the store at `pc`. The model does not run the boot
-    /// ROM, so the chip stays in reset to the end of the run.
+    /// A chip's firmware reset the chip from the store at `pc`, in a way the model does not run on
+    /// from. The chip stays in reset to the end of the run.
     ///
     /// Refs are the chip. `t_ps` is the time of the store.
     ///
     /// `data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. The store set
-    /// `RTC_CNTL_SW_PROCPU_RST` or `RTC_CNTL_SW_SYS_RST` in `RTC_CNTL_OPTIONS0_REG` while
-    /// `RTC_CNTL_STORE6_REG` held 0 or the hint `ESP_RST_SW`, as `esp_restart` leaves it. From that
+    /// `RTC_CNTL_SW_SYS_RST` in `RTC_CNTL_OPTIONS0_REG`, or `RTC_CNTL_SW_PROCPU_RST` there on a
+    /// chip not booted from flash, while `RTC_CNTL_STORE6_REG` held 0 or the hint `ESP_RST_SW`, as `esp_restart` leaves it. From that
     /// cycle the core runs no further and each pad drives as at power-on, while the rest of the
-    /// circuit runs on to `stop_ps`. Any other reset is `chip.fault_restart`.
+    /// circuit runs on to `stop_ps`. Any other such reset is `chip.fault_restart`. The restart
+    /// ESP-IDF makes, `ESP.restart()` or a panic's, boots a chip booted from flash again and is
+    /// neither.
     ChipRestart {
         part: Ref,
         at: Time,
@@ -2088,6 +2139,46 @@ pub enum Diagnostic {
         /// The APP CPU ran the code at `pc`, rather than the PRO CPU.
         app: bool,
         symbol: Option<String>,
+    },
+    /// A chip's firmware crashed, `times` times in the way `kind` names, first at `at` and from
+    /// `pc`. Its panic handler took each crash, and the run goes on as the chip does.
+    ///
+    /// Refs are the chip. `t_ps` is the time of the first crash of this kind, when the panic
+    /// handler stopped the other CPU, some microseconds after the fault itself. Each kind is
+    /// listed once per run and chip.
+    ///
+    /// `data` holds `kind`, `pc`, `symbol` and `times`. `pc` is the instruction that crashed in the
+    /// first of them, or `null` where the chip holds none, and `symbol` is written as
+    /// `chip.unsupported_instruction` writes it. `kind` is one of these.
+    ///
+    /// - `LoadProhibited`, `StoreProhibited`, `InstrFetchProhibited`, `InstructionFetchError`,
+    ///   `IntegerDivideByZero`, `IllegalInstruction`, `LoadStoreError`, `LoadStoreAlignment` or
+    ///   `Cp0Dis`: the CPU exception, by the name ESP-IDF's panic handler prints. `abort()` ends in
+    ///   an illegal instruction, so a failed `assert`, an uncaught C++ exception and a heap that
+    ///   ESP-IDF finds overwritten are `IllegalInstruction` too. `Cp0Dis` is a floating-point op
+    ///   where none may run, such as in an interrupt handler. A jump through a bad pointer is
+    ///   `InstrFetchProhibited` at a null one, `InstructionFetchError` in data, and
+    ///   `IllegalInstruction` at most addresses with nothing behind them.
+    /// - `StackCanary`: a task stored past the end of its stack, where FreeRTOS keeps a data
+    ///   breakpoint.
+    /// - `DebugException`: another debug exception.
+    /// - `InterruptWatchdog`: interrupts were off, or one interrupt ran, for longer than ESP-IDF's
+    ///   interrupt watchdog allows. `pc` is where the code stood.
+    /// - `TaskWatchdog`: a task kept the idle task from running for longer than ESP-IDF's task
+    ///   watchdog allows. `pc` is `null`, and the console names the task.
+    /// - `Panic`: ESP-IDF recorded a panic before it reset the chip, and the chip shows no more.
+    ///
+    /// The chip takes the sign of a crash from its registers, never from the console's text, as
+    /// [esp32s3.md](esp32s3.md#what-it-models) says. `ESP.restart()` is no crash.
+    ChipCrashed {
+        part: Ref,
+        at: Time,
+        kind: Crash,
+        pc: Option<u32>,
+        /// The APP CPU crashed, rather than the PRO CPU.
+        app: bool,
+        symbol: Option<String>,
+        times: u32,
     },
     /// A push or a frame store from `pc` found the stack pointer at `sp`, under the chip's RAM. The
     /// firmware's stack ran out of RAM and its pushes overwrite the registers below it. The run
@@ -2121,7 +2212,8 @@ pub enum Diagnostic {
     /// Refs are the chip. `t_ps` is the time of the store. It ends the run.
     ///
     /// `pc` and `symbol` are as `chip.unsupported_instruction` writes them. The store set
-    /// `RTC_CNTL_SW_PROCPU_RST` or `RTC_CNTL_SW_SYS_RST`, and `RTC_CNTL_STORE6_REG` held what
+    /// `RTC_CNTL_SW_SYS_RST`, or `RTC_CNTL_SW_PROCPU_RST` on a chip not booted from flash, whose
+    /// restarts by ESP-IDF run on, and `RTC_CNTL_STORE6_REG` held what
     /// ESP-IDF records before such a reset, `hint | hint << 16 | 1 << 31`, as
     /// [esp32s3.md](esp32s3.md#what-it-models) says. `reason` is one of these.
     ///
@@ -2865,6 +2957,25 @@ pub enum Diagnostic {
     /// external `diode` from source to drain (for `nmos`) or drain to source (for `pmos`) if the
     /// circuit relies on the body diode path.
     MosfetBodyDiode(BodyDiodeExcursion),
+    /// A capacitor placed in the scene starts the run charged, so what it draws as a supply
+    /// charges it from empty is not in the run.
+    ///
+    /// Refs are the capacitor. `t_ps` is null, because the start holds for the whole run.
+    ///
+    /// `data` holds `volts`, what it starts at, and `farads`, its capacitance. A run starts with
+    /// each capacitor that has no `initial` charged to where the supplies leave it. A real one
+    /// starts empty, and one of more than 47 uF takes a surge that can pull a supply down or
+    /// restart a board. This names each such capacitor that is not inside a board or a module and
+    /// that a source charges round a loop whose steps, before the capacitor and after it, are less
+    /// than 100 ohm each. With `"initial": "0V"` it starts empty, the run charges it, and this does
+    /// not warn.
+    ///
+    /// A capacitor that only an open contact's or an off transistor's leakage would charge starts
+    /// empty on its own, so the surge when the contact closes is in the run. The check asks the
+    /// operating point again with open contacts passing nothing and 1 nS across each capacitor. One
+    /// that keeps less than a tenth of its voltage there starts at 0 V. With that one empty, leakage
+    /// may charge the next one in series with it, so the check goes on until it finds no more.
+    CapacitorPowerOnSurge { part: Ref, farads: f64, volts: f64 },
     /// An HTTP request got 404 or 405, which no route matched, or 400, 408, 417 or 501, which the
     /// router refused before a route could answer. Once per method, host and path.
     ///
@@ -3219,6 +3330,63 @@ pub struct BodyDiodeExcursion {
     pub over_ps: Option<u64>,
 }
 
+/// How a pin acted on a net nothing drove.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UndrivenRule {
+    /// A MOSFET's gate.
+    Gate,
+    /// The gate of a MOSFET that carries little, or that a capacitor holds.
+    GateLightLoad,
+    /// A data pin its chip clocked in.
+    ClockedInput,
+    /// An analog pin the firmware measured.
+    AnalogRead,
+}
+
+impl UndrivenRule {
+    pub const ALL: [UndrivenRule; 4] = [
+        UndrivenRule::Gate,
+        UndrivenRule::GateLightLoad,
+        UndrivenRule::ClockedInput,
+        UndrivenRule::AnalogRead,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            UndrivenRule::Gate => "gate",
+            UndrivenRule::GateLightLoad => "gate_light_load",
+            UndrivenRule::ClockedInput => "clocked_input",
+            UndrivenRule::AnalogRead => "analog_read",
+        }
+    }
+
+    pub fn group(self) -> Group {
+        match self {
+            UndrivenRule::Gate | UndrivenRule::ClockedInput => Group::BuildProblem,
+            UndrivenRule::GateLightLoad | UndrivenRule::AnalogRead => Group::Margin,
+        }
+    }
+}
+
+/// One pin that acted on a net nothing drove.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UndrivenNet {
+    pub rule: UndrivenRule,
+    /// `#<part>.pin.<pin>`.
+    pub pin: Ref,
+    pub net: Ref,
+    /// When nothing first drove a gate's net, or when the pin was first read.
+    pub at: Time,
+    /// How long nothing had driven the net.
+    pub over_ps: u64,
+    /// The net's level over ground.
+    pub volts: f64,
+    /// The most a gate's transistor carried in the run, in A.
+    pub amps: Option<f64>,
+    /// The pin that clocked the level in.
+    pub clock: Option<Ref>,
+}
+
 impl Diagnostic {
     pub fn code(&self) -> &'static str {
         match self {
@@ -3254,6 +3422,7 @@ impl Diagnostic {
             Diagnostic::ChipSupplyLow { .. } => "chip.supply_low",
             Diagnostic::ChipInputLevel(_) => "chip.input_level",
             Diagnostic::NetSlowEdge(_) => "net.slow_edge",
+            Diagnostic::NetUndriven(_) => "net.undriven",
             Diagnostic::ChipLinkMiswired { .. } => "chip.link_miswired",
             Diagnostic::ChipLinkUnsupported { .. } => "chip.link_unsupported",
             Diagnostic::ChipLinkLevels(_) => "chip.link_levels",
@@ -3267,6 +3436,7 @@ impl Diagnostic {
             Diagnostic::ChipFlashCommand { .. } => "chip.flash_command",
             Diagnostic::ChipUnsupportedClock { .. } => "chip.unsupported_clock",
             Diagnostic::ChipRestart { .. } => "chip.restart",
+            Diagnostic::ChipCrashed { .. } => "chip.crashed",
             Diagnostic::ChipStackOverflow { .. } => "chip.stack_overflow",
             Diagnostic::ChipFaultRestart { .. } => "chip.fault_restart",
             Diagnostic::ChipPowerOnRestart { .. } => "chip.power_on_restart",
@@ -3283,6 +3453,7 @@ impl Diagnostic {
             Diagnostic::RegulatorCurrentLimit(_) => "regulator.current_limit",
             Diagnostic::RatingTemperature(_) => "rating.temperature",
             Diagnostic::MosfetBodyDiode(_) => "mosfet.body_diode",
+            Diagnostic::CapacitorPowerOnSurge { .. } => "capacitor.power_on_surge",
             Diagnostic::NetworkHttp { .. } => "network.http",
             Diagnostic::NetworkTls { .. } => "network.tls",
             Diagnostic::NetworkDns { .. } => "network.dns",
@@ -3291,9 +3462,17 @@ impl Diagnostic {
         }
     }
 
-    /// The code's group, from [`GROUPS`].
+    /// The code's group, from [`GROUPS`], or its rule's own.
     pub fn group(&self) -> Group {
-        Group::of(self.code()).expect("GROUPS names every engine code")
+        Group::of_rule(self.code(), self.rule()).expect("GROUPS names every engine code")
+    }
+
+    /// How the firmware crashed, for `chip.crashed`, whose kinds are listed one by one.
+    pub fn crash(&self) -> Option<&'static str> {
+        match self {
+            Diagnostic::ChipCrashed { kind, .. } => Some(kind.name()),
+            _ => None,
+        }
     }
 
     /// The rule of its code this warning broke, one of [`rules`] its code has. `None` for a code
@@ -3302,6 +3481,7 @@ impl Diagnostic {
         match self {
             Diagnostic::ChipProtocol { rule, .. } => Some(rule.name()),
             Diagnostic::NetSlowEdge(edge) => Some(edge.rule.key()),
+            Diagnostic::NetUndriven(undriven) => Some(undriven.rule.name()),
             _ => None,
         }
     }
@@ -3315,11 +3495,14 @@ impl Diagnostic {
             | Diagnostic::ChipSupplyLow { .. }
             | Diagnostic::ChipInputLevel(_)
             | Diagnostic::NetSlowEdge(_)
+            | Diagnostic::NetUndriven(_)
+            | Diagnostic::CapacitorPowerOnSurge { .. }
             | Diagnostic::ChipLinkMiswired { .. }
             | Diagnostic::ChipLinkLevels(_)
             | Diagnostic::ChipFloatingInput { .. }
             | Diagnostic::ChipUnmodeledRegister { .. }
             | Diagnostic::ChipRestart { .. }
+            | Diagnostic::ChipCrashed { .. }
             | Diagnostic::ChipStackOverflow { .. }
             | Diagnostic::TraceRowInterpolated { .. }
             | Diagnostic::RatingCurrent(_)
@@ -3402,6 +3585,7 @@ impl Diagnostic {
             | Diagnostic::ChipFlashCommand { at, .. }
             | Diagnostic::ChipUnsupportedClock { at, .. }
             | Diagnostic::ChipRestart { at, .. }
+            | Diagnostic::ChipCrashed { at, .. }
             | Diagnostic::ChipStackOverflow { at, .. }
             | Diagnostic::ChipFaultRestart { at, .. }
             | Diagnostic::ChipPowerOnRestart { at, .. }
@@ -3413,6 +3597,7 @@ impl Diagnostic {
             Diagnostic::ChipLinkLevels(levels) => Some(levels.at),
             Diagnostic::ChipInputLevel(level) => Some(level.at),
             Diagnostic::NetSlowEdge(edge) => Some(edge.at),
+            Diagnostic::NetUndriven(undriven) => Some(undriven.at),
             Diagnostic::RatingCurrent(excursion) | Diagnostic::RatingPower(excursion) => {
                 Some(excursion.first)
             }
@@ -3444,6 +3629,7 @@ impl Diagnostic {
             | Diagnostic::NetlistWaveform { .. }
             | Diagnostic::NetlistWorld { .. }
             | Diagnostic::NetFloating { .. }
+            | Diagnostic::CapacitorPowerOnSurge { .. }
             | Diagnostic::NoSupply { .. }
             | Diagnostic::NetShort { .. } => None,
         }
@@ -3484,6 +3670,8 @@ impl Diagnostic {
             }
             Diagnostic::ChipInputLevel(level) => vec![level.pin.clone()],
             Diagnostic::NetSlowEdge(edge) => vec![edge.net.clone()],
+            Diagnostic::NetUndriven(undriven) => vec![undriven.pin.clone(), undriven.net.clone()],
+            Diagnostic::CapacitorPowerOnSurge { part, .. } => vec![part.clone()],
             Diagnostic::ChipProtocol { part, .. }
             | Diagnostic::ChipUnmodeledFeature { part, .. }
             | Diagnostic::ChipSupplyLow { part, .. }
@@ -3497,6 +3685,7 @@ impl Diagnostic {
             | Diagnostic::ChipFlashCommand { part, .. }
             | Diagnostic::ChipUnsupportedClock { part, .. }
             | Diagnostic::ChipRestart { part, .. }
+            | Diagnostic::ChipCrashed { part, .. }
             | Diagnostic::ChipStackOverflow { part, .. }
             | Diagnostic::ChipFaultRestart { part, .. }
             | Diagnostic::ChipPowerOnRestart { part, .. }
@@ -4689,6 +4878,36 @@ impl Diagnostic {
                     time(at.as_ps())
                 )
             }
+            Diagnostic::ChipCrashed {
+                part,
+                at,
+                kind,
+                pc,
+                app,
+                symbol,
+                times,
+            } => {
+                let part = namer(part);
+                let place = pc.map_or(String::new(), |pc| {
+                    format!(" at {pc:#010x}{}", symbol_text(symbol))
+                });
+                // Without a PC, the PRO CPU is only the core that found the crash.
+                let core = match (app, pc) {
+                    (false, Some(_)) => " on the PRO CPU",
+                    _ => core_text(*app),
+                };
+                let again = match times {
+                    1 => String::new(),
+                    2 => ", and once more since".to_string(),
+                    times => format!(", and {} more times since", times - 1),
+                };
+                format!(
+                    "{part} crashed with {}{place}{core} at {}{again}; {}, and the panic text on its console has the backtrace",
+                    kind.name(),
+                    time(at.as_ps()),
+                    crash_text(*kind)
+                )
+            }
             Diagnostic::ChipStackOverflow {
                 part,
                 at,
@@ -4823,6 +5042,17 @@ impl Diagnostic {
             Diagnostic::RegulatorCurrentLimit(excursion) => regulator_limit(excursion, namer, time),
             Diagnostic::RatingTemperature(excursion) => outside_temperature(excursion, namer, time),
             Diagnostic::MosfetBodyDiode(excursion) => mosfet_body_diode(excursion, namer, time),
+            Diagnostic::NetUndriven(undriven) => undriven_net(undriven, namer, time),
+            Diagnostic::CapacitorPowerOnSurge {
+                part,
+                farads,
+                volts,
+            } => format!(
+                "{} is {} uF and starts the run charged to {} V, so the surge that charges it at power-on is not checked; give it \"initial\": \"0V\" to check it",
+                namer(part),
+                significant_text(farads * 1e6),
+                significant_text(*volts),
+            ),
             Diagnostic::NetworkHttp {
                 at,
                 method,
@@ -4876,6 +5106,7 @@ impl Diagnostic {
                 | Diagnostic::ChipFlashCommand { app: true, .. }
                 | Diagnostic::ChipUnsupportedClock { app: true, .. }
                 | Diagnostic::ChipRestart { app: true, .. }
+                | Diagnostic::ChipCrashed { app: true, .. }
                 | Diagnostic::ChipFaultRestart { app: true, .. }
                 | Diagnostic::ChipUnmappedLoad { app: true, .. }
                 | Diagnostic::ChipPsramPastEnd { app: true, .. }
@@ -5002,6 +5233,17 @@ impl Diagnostic {
                 serde_json::json!({ "feature": feature })
             }
             Diagnostic::ChipSupplyLow { work, .. } => serde_json::json!({ "work": work }),
+            Diagnostic::NetUndriven(undriven) => serde_json::json!({
+                "amps": undriven.amps,
+                "clock": undriven.clock,
+                "over_ps": undriven.over_ps,
+                "rule": undriven.rule.name(),
+                "volts": undriven.volts,
+            }),
+            Diagnostic::CapacitorPowerOnSurge { farads, volts, .. } => serde_json::json!({
+                "farads": farads,
+                "volts": volts,
+            }),
             Diagnostic::NetSlowEdge(edge) => serde_json::json!({
                 "farads": edge.farads,
                 "limit": edge.limit,
@@ -5072,6 +5314,18 @@ impl Diagnostic {
             | Diagnostic::ChipRestart { pc, symbol, .. } => {
                 serde_json::json!({ "pc": pc, "symbol": symbol })
             }
+            Diagnostic::ChipCrashed {
+                kind,
+                pc,
+                symbol,
+                times,
+                ..
+            } => serde_json::json!({
+                "kind": kind.name(),
+                "pc": pc,
+                "symbol": symbol,
+                "times": times,
+            }),
             Diagnostic::ChipStackOverflow { sp, pc, symbol, .. } => {
                 serde_json::json!({ "sp": sp, "pc": pc, "symbol": symbol })
             }
@@ -5253,6 +5507,31 @@ impl Diagnostic {
 /// ` on the APP CPU` for code the APP CPU ran, or nothing.
 fn core_text(app: bool) -> &'static str {
     if app { " on the APP CPU" } else { "" }
+}
+
+/// What a crash of `kind` says of the firmware.
+fn crash_text(kind: Crash) -> &'static str {
+    match kind.name() {
+        "LoadProhibited" => "it read an address it may not read, as through a null pointer",
+        "StoreProhibited" => "it wrote an address it may not write, as through a null pointer",
+        "InstrFetchProhibited" => {
+            "it ran on at an address that holds no code, as through a null function pointer"
+        }
+        "InstructionFetchError" => {
+            "it ran on at an address that holds data, as through an overwritten function pointer"
+        }
+        "IntegerDivideByZero" => "it divided an integer by zero",
+        "IllegalInstruction" => {
+            "it ran an instruction the CPU does not have, as abort(), a failed assert, an uncaught C++ exception and a jump to no code do"
+        }
+        "Cp0Dis" => "it used the floating-point unit where it may not, as in an interrupt handler",
+        "StackCanary" => "a task stored past the end of its stack",
+        "InterruptWatchdog" => "interrupts were off, or one interrupt ran, for too long",
+        "TaskWatchdog" => "a task kept the idle task from running for too long",
+        "DebugException" => "it raised a debug exception that no debugger took",
+        "Panic" => "ESP-IDF recorded a panic before it reset the chip",
+        _ => "nothing in the firmware handles that CPU exception",
+    }
 }
 
 /// ` in name+0x1c`, or nothing with no symbol.
@@ -5599,6 +5878,46 @@ fn regulator_limit(
         significant_text(*voltage),
         for_time(time, *over_ps),
     )
+}
+
+fn undriven_net(
+    undriven: &UndrivenNet,
+    namer: &dyn Fn(&Ref) -> String,
+    time: &dyn Fn(u64) -> String,
+) -> String {
+    let pin = namer(&undriven.pin);
+    let net = namer(&undriven.net);
+    // A board pin and its net often share a scene name.
+    let on = if net == pin {
+        String::new()
+    } else {
+        format!(" on {net}")
+    };
+    let at = time(undriven.at.as_ps());
+    let over = time(undriven.over_ps);
+    let volts = significant_text(undriven.volts);
+    match undriven.rule {
+        UndrivenRule::Gate | UndrivenRule::GateLightLoad => {
+            let carried = undriven.amps.map_or(String::new(), |amps| {
+                format!(
+                    "; its transistor carried up to {} A in this run",
+                    significant_text(amps)
+                )
+            });
+            format!(
+                "nothing drives the gate {pin}{on} for {over} from {at}, and the {volts} V the run shows there is not a real level{carried}"
+            )
+        }
+        UndrivenRule::ClockedInput => {
+            let clock = undriven.clock.as_ref().map(namer).unwrap_or_default();
+            format!(
+                "{clock} clocked {pin} in at {at}{on} with nothing driving it for {over} by then, and the {volts} V the run shows there is not a real level"
+            )
+        }
+        UndrivenRule::AnalogRead => format!(
+            "the firmware measured {pin}{on} at {at} with nothing driving it for {over} by then, and the {volts} V the run shows there is not a real level"
+        ),
+    }
 }
 
 fn mosfet_body_diode(

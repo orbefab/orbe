@@ -15,7 +15,7 @@ A diagnostic is one JSON object. The fields are written in this order.
 
 The run sorts diagnostics by `t_ps`, then `code`, then `refs`, then the JSON bytes of the whole object. A `null` time sorts before a number, so every input finding precedes a solver finding.
 
-A session's `diagnostics()` returns the warnings found so far, and once the session ends they are that list's. While it runs, a `Pulses` record still in flight is not yet counted, as the rustdoc of `Session::diagnostics` in [session.rs](../../packages/engine/src/session.rs) says. The folder's warnings are `net.floating`, `scene.no_supply`, `trace.row_interpolated`, `rating.current`, `rating.power`, `rating.voltage`, `rating.supply_low`, `rating.supply_reversed`, `rating.temperature`, `regulator.current_limit`, `mosfet.body_diode`, `chip.protocol`, `chip.unmodeled_feature`, `chip.supply_low`, `chip.input_level`, `chip.link_miswired`, `chip.link_levels`, `chip.floating_input`, `chip.unmodeled_register`, `chip.restart`, `network.http`, `network.tls`, `network.dns` and `network.join`. `diagnostics()` returns all but `trace.row_interpolated`. It leaves out `trace.row_interpolated`, because that warning names a grid row whose probe failed twice, and only a recorded trace defines those rows. An open session has no grid. The accepted steps do not depend on the grid, and neither do the warnings `diagnostics()` returns. Every other code on this page is an error. The error that ends a run is `fault` on the session, and `diagnostics()` does not return it. [rating.current](#ratingcurrent) says when the samples are taken.
+A session's `diagnostics()` returns the warnings found so far, and once the session ends they are that list's. While it runs, a `Pulses` record still in flight is not yet counted, as the rustdoc of `Session::diagnostics` in [session.rs](../../packages/engine/src/session.rs) says. The folder's warnings are `net.floating`, `scene.no_supply`, `trace.row_interpolated`, `rating.current`, `rating.power`, `rating.voltage`, `rating.supply_low`, `rating.supply_reversed`, `rating.temperature`, `regulator.current_limit`, `mosfet.body_diode`, `net.undriven`, `capacitor.power_on_surge`, `chip.protocol`, `chip.unmodeled_feature`, `chip.supply_low`, `chip.input_level`, `chip.link_miswired`, `chip.link_levels`, `chip.floating_input`, `chip.unmodeled_register`, `chip.restart`, `chip.crashed`, `network.http`, `network.tls`, `network.dns` and `network.join`. `diagnostics()` returns all but `trace.row_interpolated`. It leaves out `trace.row_interpolated`, because that warning names a grid row whose probe failed twice, and only a recorded trace defines those rows. An open session has no grid. The accepted steps do not depend on the grid, and neither do the warnings `diagnostics()` returns. Every other code on this page is an error. The error that ends a run is `fault` on the session, and `diagnostics()` does not return it. [rating.current](#ratingcurrent) says when the samples are taken.
 
 A run whose diagnostics are all warnings still writes the operating point. A run with an error writes the observations it reached, as [run-folder.md](run-folder.md#observationsjson) says. That is `{}` when nothing solved, as at t = 0. A transient keeps its grid rows before the error, and its last accepted step is the last row. Its observations end there. A warning found before that error is kept, including a rating sampled on any accepted step before it.
 
@@ -466,6 +466,25 @@ Refs are the net. `t_ps` is the edge or the clock edge at which the line first f
 
 `data` holds `seconds`, the edge's time, `limit`, the longest it may take, `rule`, what sets that limit, `quarter_gap`, `i2c_standard_mode`, `i2c_fast_mode` or `i2c_fast_mode_plus`, `ohms` and `farads`, the resistance and capacitance it comes from, and `wiring`, the farads of that capacitance the scene's wiring adds. Once per net.
 
+## net.undriven
+
+Severity `warning`. Group `build_problem`. `data` holds `amps`, `clock`, `over_ps`, `rule` and `volts`.
+
+A pin acted on its net's level while nothing drove the net.
+
+Refs are the pin and its net. `t_ps` is when nothing first drove the net in the stretch this names for a gate, and when the pin was first read for the other rules.
+
+`data` holds `rule`, `over_ps`, how long nothing had driven the net, up to the time of the read for a gate nothing drives still, `volts`, the level the run shows there over ground, `amps`, the most the transistor carried in the run or null, and `clock`, the pin that clocked the level in or null.
+
+Nothing drives a net while its only paths to ground, or from a gate to its own source, are the leakage of chips' pins that are off and of open contacts, a switch's or a relay's. A resistor, a pull-up, a zener, a transistor, a closed contact, a source and a pin that drives high or low each count as a drive, and so does a chip with no power. A transistor counts while it is off too, so a gate on an open collector with no pull-up does not warn. The level the run shows there is what leakage leaves, which a bench does not repeat.
+
+- `gate`: a MOSFET's gate for at least 1 ms, while its drain and source stand 0.5 V apart or it carries 1 mA. An MCU's pins are off while it resets and boots, so a gate with no resistor on it stands so at each power-on. It is a build problem.
+- `gate_light_load`: the same, for a MOSFET that never carries more than 40 mA in the run, or whose gate has a capacitor that holds its level. It is a margin warning.
+- `clocked_input`: a 74HC595's `SER` or a MAX7219's `DIN` as its clock shifts in a bit that the latch pin then latches, one of the last 8 bits for a 74HC595 and of the last 12 for a MAX7219, which does not read the top 4 of its 16. It counts bits from the time a sketch first drives the clock, whatever any other chip does. `t_ps` is when the first such bit shifted in. It is a build problem.
+- `analog_read`: an analog pin a firmware measures after nothing drove it for 1 ms. A sketch may do so on purpose, to seed `random`. It is a margin warning.
+
+Once per pin and rule. A net with no DC path at all warns [`net.floating`](#netfloating) and not this.
+
 ## chip.link_miswired
 
 Severity `warning`. Group `build_problem`. `data` holds `sender`.
@@ -545,7 +564,7 @@ A chip's core fetched code at `pc`, where the model maps no memory. It ends the 
 
 Refs are the chip. `t_ps` is the time of the fetch. It ends the run.
 
-`data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. An `esp32s3` fetches only from its instruction-bus SRAM window, as [esp32s3.md](esp32s3.md#what-it-models) says.
+`data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. On an `esp32s3` booted from flash, a jump to data or to most addresses with nothing behind them is `chip.crashed`, as [esp32s3.md](esp32s3.md#what-it-models) says.
 
 ## chip.halted
 
@@ -555,7 +574,7 @@ A chip's core reached a jump to itself at `pc` that nothing can take it out of: 
 
 Refs are the chip. `t_ps` is the time the core reached the jump. With both cores started, it is the time the last core that could run stopped. It ends the run.
 
-`data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. The core reached a `j` to its own address while every interrupt `INTENABLE` enabled was at or below the current interrupt level, `PS.INTLEVEL` or `EXCMLEVEL` while `PS.EXCM` is set, the interrupt matrix mapped no source to that core's CPU interrupt 14, the non-maskable one, and no watchdog ran. ESP-IDF's panic handler ends in such a loop when the app is built to print and halt, so a panic there ends the run with this error. A bare-metal program that ends in such a loop does too.
+`data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. The core reached a `j` to its own address while every interrupt `INTENABLE` enabled was at or below the current interrupt level, `PS.INTLEVEL` or `EXCMLEVEL` while `PS.EXCM` is set, the interrupt matrix mapped no source to that core's CPU interrupt 14, the non-maskable one, and no watchdog ran. ESP-IDF's panic handler ends in such a loop when the app is built to print and halt, so a panic there is `chip.crashed` and then ends the run with this error. A bare-metal program that ends in such a loop does too.
 
 ## chip.unsupported_setting
 
@@ -586,8 +605,8 @@ Refs are the chip. `t_ps` is the time of the store that started the transfer or 
 - `clock_change_while_sending`, with `peripheral` `SPI2` or `SPI3`: a store would change the CPU clock's source while that port sends from PSRAM, and it writes nothing.
 - `clock_change_while_sending` and `no_end`, with `peripheral` `RMT`: a store would change the APB rate while channel 0 sends, and it writes nothing, or a transmission reaches 65,536 entries with no end word. For `no_end`, `pc` is the instruction after the store that started the transmission.
 - `app_cpu_without_reset`, with `peripheral` `SYSTEM`: a store made the APP CPU runnable and it has not been reset in this run, so the model cannot know its state. The run ends at a later store to `SYSTEM_CORE_1_CONTROL_0_REG` that does not set `RESETING`, or when 1,000 PRO CPU cycles pass with no reset. `pc` is that store, or the instruction the PRO CPU had reached at the bound, which need not be a store. The 1,000 cycles are the model's bound, not a chip figure. ESP-IDF's `cpu_utility_ll_enable_clock_and_reset_app_cpu` sets `CLKGATE_EN`, clears `RUNSTALL`, then sets and clears `RESETING`, and the APP CPU starts at that clear, as [esp32s3.md](esp32s3.md#the-two-cores) says.
-- `pro_cpu_stall`, with `peripheral` `RTC_CNTL`: the store left `RTC_CNTL_SW_STALL_PROCPU_C0` at 2 and `RTC_CNTL_SW_STALL_PROCPU_C1` at `0x21`, which would stall the PRO CPU. The model does not stall it.
-- `watchpoint`, with `peripheral` `CPU`: a load or a store reached a byte of a window `DBREAKAn` and `DBREAKCn` name. `pc` is that instruction, and the access does not complete. `DBREAKCn` bits 0 to 5 select which low address bits are compared, a set bit compared and a clear bit ignored. Bit 30 arms a load and bit 31 a store.
+- `pro_cpu_stall`, with `peripheral` `RTC_CNTL`: the PRO CPU's stall fields, `RTC_CNTL_SW_STALL_PROCPU_C0` at 2 and `RTC_CNTL_SW_STALL_PROCPU_C1` at `0x21`, hold it, the APP CPU cannot run either, and no watchdog runs, so nothing can let them go. `pc` is where the PRO CPU stands, which need not be a store.
+- `pro_cpu_reset`, with `peripheral` `RTC_CNTL`: the APP CPU reset the PRO CPU and ran on for 1,000 cycles, beside a boot ROM the model does not run. `pc` is the instruction the APP CPU had reached. The 1,000 cycles are the model's bound.
 - `hpoint` and `duty_fraction`, with `peripheral` `LEDC`: the store sent a channel's update with a nonzero `LEDC_HPOINT_LSCHn` or with a duty that has a fraction.
 - `clock`, `tick_sel`, `clock_divider`, `duty_resolution`, `fractional_divider`, `duty_range` and `full_duty`, with `peripheral` `LEDC`: an update waits on a counting timer whose `LEDC_APB_CLK_SEL` is neither 1 nor 3, whose `LEDC_TICK_SEL_LSTIMERn` is set, whose divider is below 256, whose resolution is 0 or above 14, or whose period is not whole ticks of 480 MHz, or the update's duty or fade target is at or above `2^14` or below 0, or is `2^14` at 14 bits; or a counting timer latches such a setting through `LEDC_LSTIMERn_PARA_UP` or sets `LEDC_TICK_SEL_LSTIMERn`.
 - `clock_change_while_running`, with `peripheral` `LEDC`: the store changed `LEDC_APB_CLK_SEL` or the APB clock while a timer counted it.
@@ -624,7 +643,7 @@ Refs are the chip. `t_ps` is the time of the store that started the transfer or 
 - `tsens_in_inv`, `tsens_clk_inv`, `tsens_clock_off`, `tsens_held_in_reset`, `tsens_power`, `tsens_clk_div` and `tsens_range`, with `peripheral` `SENS`: the store set `SENS_TSENS_IN_INV`, cleared `SENS_TSENS_CLK_INV`, or raised `SENS_TSENS_DUMP_OUT` while `SENS_TSENS_CLK_EN` or `RTC_CNTL_DIG_CLK8M_EN` was clear, `SENS_TSENS_RESET` was set, the sensor power force bits were off, `SENS_TSENS_CLK_DIV` was 0, or `I2C_SARADC_TSENS_DAC` held an undocumented range code.
 - `ulp_controller`, `channels`, `pad_no_net`, `power`, `clock_off`, `held_in_reset`, `clk_div`, `arbiter`, `arbiter_clock`, `arbiter_fair`, `calibration`, `initial_code`, `dref`, `sample_cycle`, `internal_ground` and `test_mux`, with `peripheral` `SENS`: the store raised `MEASn_START_SAR` and the first of these held (or, for `arbiter_clock` and `arbiter_fair`, the APB clock dropped or PWDET contended while ADC2 converted). `MEASn_START_FORCE` or `SARn_EN_PAD_FORCE` was clear, so the ULP would drive the start. `SARn_EN_PAD` named no channel, more than one, or one above 9. The channel's GPIO, `n + 1` on ADC1 and `n + 11` on ADC2, has no net. `FORCE_XPD_SAR` was not 3. `SARADC_CLK_EN` was clear. `SARADC_RESET` was set. `SARn_CLK_DIV` was 0. ADC2's arbiter (`APB_SARADC_APB_ADC_ARB_CTRL_REG`) set reserved bits, masked the arbiter (`ADC_ARB_GRANT_FORCE`) with other than `ADC_ARB_RTC_FORCE` or `ADC_ARB_WIFI_FORCE` alone, or, while unmasked, left `ADC_ARB_APB_PRIORITY` nonzero, `ADC_ARB_WIFI_PRIORITY` or `ADC_ARB_RTC_PRIORITY` at 3, or `ADC_ARB_WIFI_PRIORITY == ADC_ARB_RTC_PRIORITY` in fixed-priority mode (`arbiter`); ran unmasked while `APB_CLK` was 8 MHz or lower (`arbiter_clock`); or encountered PWDET contention in fair mode with `ADC_ARB_FIX_PRIORITY` clear (`arbiter_fair`). The chip's eFuse set gives IDF no calibration, or a `digi` of 0, as [esp32s3.md](esp32s3.md#the-sar-adcs) says. The unit's initial code in the analog I2C was not the one IDF works out from the set for the channel's attenuation. `DREF` was not 4. ADC1's `SAMPLE_CYCLE` was not 0. The unit's `ENCAL_GND` was set. A bit of the analog test mux, bits 0 to 4 of the SAR block's register 7, was set.
 
-The access writes nothing, apart from an `app_cpu_without_reset` or `pro_cpu_stall` store, whose word keeps the value it stored. An `app_cpu_without_reset` at the 1,000-cycle bound is not a store. The run keeps every row before it, as [esp32s3.md](esp32s3.md#what-it-models) says.
+The access writes nothing, apart from an `app_cpu_without_reset` store, whose word keeps the value it stored. An `app_cpu_without_reset` at the 1,000-cycle bound is not a store. The run keeps every row before it, as [esp32s3.md](esp32s3.md#what-it-models) says.
 
 An `atmega328p` ends the run on these, each a firmware store unless it says otherwise. `pc` is the instruction's byte address. The store completes, and nothing the chip does after it shows. [avr.md](avr.md#not-yet-modelled) gives each one's datasheet reason.
 
@@ -699,11 +718,30 @@ Refs are the chip. `t_ps` is the time of the store. It ends the run.
 
 Severity `warning`. Group `build_problem`. `data` holds `pc` and `symbol`.
 
-A chip's firmware reset the chip from the store at `pc`. The model does not run the boot ROM, so the chip stays in reset to the end of the run.
+A chip's firmware reset the chip from the store at `pc`, in a way the model does not run on from. The chip stays in reset to the end of the run.
 
 Refs are the chip. `t_ps` is the time of the store.
 
-`data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. The store set `RTC_CNTL_SW_PROCPU_RST` or `RTC_CNTL_SW_SYS_RST` in `RTC_CNTL_OPTIONS0_REG` while `RTC_CNTL_STORE6_REG` held 0 or the hint `ESP_RST_SW`, as `esp_restart` leaves it. From that cycle the core runs no further and each pad drives as at power-on, while the rest of the circuit runs on to `stop_ps`. Any other reset is `chip.fault_restart`.
+`data` holds `pc` and `symbol`, as `chip.unsupported_instruction` writes them. The store set `RTC_CNTL_SW_SYS_RST` in `RTC_CNTL_OPTIONS0_REG`, or `RTC_CNTL_SW_PROCPU_RST` there on a chip not booted from flash, while `RTC_CNTL_STORE6_REG` held 0 or the hint `ESP_RST_SW`, as `esp_restart` leaves it. From that cycle the core runs no further and each pad drives as at power-on, while the rest of the circuit runs on to `stop_ps`. Any other such reset is `chip.fault_restart`. The restart ESP-IDF makes, `ESP.restart()` or a panic's, boots a chip booted from flash again and is neither.
+
+## chip.crashed
+
+Severity `warning`. Group `build_problem`. `data` holds `core`, `kind`, `pc`, `symbol` and `times`.
+
+A chip's firmware crashed, `times` times in the way `kind` names, first at `at` and from `pc`. Its panic handler took each crash, and the run goes on as the chip does.
+
+Refs are the chip. `t_ps` is the time of the first crash of this kind, when the panic handler stopped the other CPU, some microseconds after the fault itself. Each kind is listed once per run and chip.
+
+`data` holds `kind`, `pc`, `symbol` and `times`. `pc` is the instruction that crashed in the first of them, or `null` where the chip holds none, and `symbol` is written as `chip.unsupported_instruction` writes it. `kind` is one of these.
+
+- `LoadProhibited`, `StoreProhibited`, `InstrFetchProhibited`, `InstructionFetchError`, `IntegerDivideByZero`, `IllegalInstruction`, `LoadStoreError`, `LoadStoreAlignment` or `Cp0Dis`: the CPU exception, by the name ESP-IDF's panic handler prints. `abort()` ends in an illegal instruction, so a failed `assert`, an uncaught C++ exception and a heap that ESP-IDF finds overwritten are `IllegalInstruction` too. `Cp0Dis` is a floating-point op where none may run, such as in an interrupt handler. A jump through a bad pointer is `InstrFetchProhibited` at a null one, `InstructionFetchError` in data, and `IllegalInstruction` at most addresses with nothing behind them.
+- `StackCanary`: a task stored past the end of its stack, where FreeRTOS keeps a data breakpoint.
+- `DebugException`: another debug exception.
+- `InterruptWatchdog`: interrupts were off, or one interrupt ran, for longer than ESP-IDF's interrupt watchdog allows. `pc` is where the code stood.
+- `TaskWatchdog`: a task kept the idle task from running for longer than ESP-IDF's task watchdog allows. `pc` is `null`, and the console names the task.
+- `Panic`: ESP-IDF recorded a panic before it reset the chip, and the chip shows no more.
+
+The chip takes the sign of a crash from its registers, never from the console's text, as [esp32s3.md](esp32s3.md#what-it-models) says. `ESP.restart()` is no crash.
 
 ## chip.stack_overflow
 
@@ -723,7 +761,7 @@ A chip's firmware reset the chip from the store at `pc` after recording `reason`
 
 Refs are the chip. `t_ps` is the time of the store. It ends the run.
 
-`pc` and `symbol` are as `chip.unsupported_instruction` writes them. The store set `RTC_CNTL_SW_PROCPU_RST` or `RTC_CNTL_SW_SYS_RST`, and `RTC_CNTL_STORE6_REG` held what ESP-IDF records before such a reset, `hint | hint << 16 | 1 << 31`, as [esp32s3.md](esp32s3.md#what-it-models) says. `reason` is one of these.
+`pc` and `symbol` are as `chip.unsupported_instruction` writes them. The store set `RTC_CNTL_SW_SYS_RST`, or `RTC_CNTL_SW_PROCPU_RST` on a chip not booted from flash, whose restarts by ESP-IDF run on, and `RTC_CNTL_STORE6_REG` held what ESP-IDF records before such a reset, `hint | hint << 16 | 1 << 31`, as [esp32s3.md](esp32s3.md#what-it-models) says. `reason` is one of these.
 
 - `panic`: the hint `ESP_RST_PANIC`, which IDF's panic handler records after an abort, an assert or an unhandled exception.
 - `interrupt_watchdog`: `ESP_RST_INT_WDT`.
@@ -1046,6 +1084,18 @@ Refs is the MOSFET part, `#<part>`. `t_ps` is the first time the MOSFET's revers
 
 The Level-1 `nmos` and `pmos` models omit the intrinsic body diode, so an off MOSFET reverse-biased past its datasheet diode knee shows no diode current where a real part conducts freely (such as in H-bridges, reverse-polarity wiring, or inductive kickback through a switch). A MOSFET without `body_diode_forward_voltage` is not checked. Reverse bias is past the threshold when, rounded to 3 significant digits, it is strictly greater than the rounded `body_diode_forward_voltage`; unpowered devices (0 V) and reverse voltages at or below the threshold stay quiet. An operating point warns at once. In a transient, reverse bias must hold continuously for at least 1 us before warning, so single solver steps and nanosecond switching edges (such as a bidirectional level shifter pulling low) stay quiet. The bias passing the threshold and falling back are found inside their steps, as [`rating.current`](#ratingcurrent) finds a crossing, so a spell that held 1 us warns though no accepted step fell 1 us into it. The part keeps running as its model behaves; add an external `diode` from source to drain (for `nmos`) or drain to source (for `pmos`) if the circuit relies on the body diode path.
 
+## capacitor.power_on_surge
+
+Severity `warning`. Group `orbe_limit`. `data` holds `farads` and `volts`.
+
+A capacitor placed in the scene starts the run charged, so what it draws as a supply charges it from empty is not in the run.
+
+Refs are the capacitor. `t_ps` is null, because the start holds for the whole run.
+
+`data` holds `volts`, what it starts at, and `farads`, its capacitance. A run starts with each capacitor that has no `initial` charged to where the supplies leave it. A real one starts empty, and one of more than 47 uF takes a surge that can pull a supply down or restart a board. This names each such capacitor that is not inside a board or a module and that a source charges round a loop whose steps, before the capacitor and after it, are less than 100 ohm each. With `"initial": "0V"` it starts empty, the run charges it, and this does not warn.
+
+A capacitor that only an open contact's or an off transistor's leakage would charge starts empty on its own, so the surge when the contact closes is in the run. The check asks the operating point again with open contacts passing nothing and 1 nS across each capacitor. One that keeps less than a tenth of its voltage there starts at 0 V. With that one empty, leakage may charge the next one in series with it, so the check goes on until it finds no more.
+
 ## network.http
 
 Severity `warning`. Group `build_problem`. `data` holds `host`, `method`, `path`, `rule` and `status`.
@@ -1129,6 +1179,7 @@ The scene reader's lint codes come last. [Groups](#groups) says what each group 
 | `netlist.world` | `input` |
 | `netlist.waveform` | `input` |
 | `net.floating` | `build_problem` |
+| `net.undriven` | `build_problem` |
 | `scene.no_supply` | `build_problem` |
 | `net.short` | `build_problem` |
 | `solver.singular` | `solver` |
@@ -1157,6 +1208,7 @@ The scene reader's lint codes come last. [Groups](#groups) says what each group 
 | `chip.flash_command` | `orbe_limit` |
 | `chip.unsupported_clock` | `orbe_limit` |
 | `chip.restart` | `build_problem` |
+| `chip.crashed` | `build_problem` |
 | `chip.stack_overflow` | `build_problem` |
 | `chip.fault_restart` | `build_problem` |
 | `chip.power_on_restart` | `build_problem` |
@@ -1173,6 +1225,7 @@ The scene reader's lint codes come last. [Groups](#groups) says what each group 
 | `regulator.current_limit` | `build_problem` |
 | `rating.temperature` | `build_problem` |
 | `mosfet.body_diode` | `orbe_limit` |
+| `capacitor.power_on_surge` | `orbe_limit` |
 | `network.http` | `build_problem` |
 | `network.tls` | `build_problem` |
 | `network.dns` | `build_problem` |

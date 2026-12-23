@@ -62,7 +62,7 @@ impl Report {
     }
 
     /// Each build problem its scenes showed that no `accept` covers and no `expect warning`
-    /// line asked for, one per code, rule and name. A failed line's own reply already prints its
+    /// line asked for, one per code, rule or kind of crash, and name. A failed line's own reply already prints its
     /// fault, so a fault is left out.
     pub fn problems(&self) -> Vec<&crate::reply::Diagnostic> {
         let fault = self.failure().is_some_and(|line| {
@@ -109,16 +109,27 @@ impl Report {
     }
 
     /// Each warning the test's lines raised, in order, one line for a warning shared by
-    /// several copies of a part. A failed line's own reply already prints its warnings, so
-    /// they are left out.
+    /// several copies of a part. Each one says what it said as its scene closed or the test
+    /// ended, since a line lists it only as it appears. A failed line's own reply already prints
+    /// its warnings, so they are left out.
     pub fn warnings(&self) -> Vec<String> {
         let failed = self.failure().map(|line| line.number);
-        let all: Vec<&crate::reply::Diagnostic> = self
-            .lines
-            .iter()
-            .filter(|line| Some(line.number) != failed)
-            .flat_map(|line| line.reply.warnings())
-            .collect();
+        let mut opened = 0;
+        let mut all: Vec<&crate::reply::Diagnostic> = Vec::new();
+        for line in &self.lines {
+            opened += usize::from(matches!(line.reply.data, Data::Opened { .. }));
+            if Some(line.number) == failed {
+                continue;
+            }
+            let last = opened.checked_sub(1).and_then(|n| self.seen.get(n));
+            for listed in line.reply.warnings() {
+                let now = last.and_then(|seen| listed.latest(&seen.warnings));
+                let now = now.unwrap_or(listed);
+                if !all.iter().any(|&d| std::ptr::eq(d, now)) {
+                    all.push(now);
+                }
+            }
+        }
         crate::reply::grouped(&all).into_iter().flatten().collect()
     }
 

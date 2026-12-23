@@ -802,18 +802,16 @@ fn only_a_flag_moves_ahead_of_the_command() {
 /// press last and a release last.
 #[test]
 fn a_bouncing_switch_lands_after_the_previous_window() {
-    let (_, diff) = blocks(&skill("testing"))
-        .into_iter()
-        .find(|(info, _)| info == "diff scene.jsonc")
-        .expect("testing shows its bounce change");
     let project = worked_example();
     let dir = project.path();
     let scene = fs::read_to_string(dir.join("scene.jsonc")).unwrap();
     let runtime = Runtime::new();
     let orbe = |args: &[&str]| runtime.orbe(dir, &[args, &["--json"]].concat()).ok().json();
     for (window, window_ps) in [("2ms", 2_000_000_000u64), ("200us", 200_000_000)] {
-        fs::write(dir.join("scene.jsonc"), &scene).unwrap();
-        apply_diff(dir, "scene.jsonc", &diff.replace("2ms", window));
+        let button = r#""type": "tactile-switch-6mm""#;
+        assert_eq!(scene.matches(button).count(), 1);
+        let bouncing = scene.replace(button, &format!(r#"{button}, "bounce": "{window}""#));
+        fs::write(dir.join("scene.jsonc"), bouncing).unwrap();
         orbe(&["open"]);
         let mut now = ps(&orbe(&["step", "100ms"])["t_ms"]);
         for inputs in [&["press"][..], &["release", "press"], &["release"]] {
@@ -1217,7 +1215,8 @@ fn part_readings_show_a_pin_edge_where_until_stops_and_led_l_follows_d13() {
         }
         let bound = if cmp == ">" { "5mA" } else { "100uA" };
         orbe(&["expect", "@led1.i", cmp, bound]);
-        orbe(&["step", "20ms"]);
+        // The button's 5 ms of bounce, then the 20 ms a brightness covers.
+        orbe(&["step", "30ms"]);
         for led in ["@led1", "@nano.led_l"] {
             orbe(&["expect", led, after]);
         }

@@ -264,6 +264,12 @@ impl Timeline {
         self.held
     }
 
+    /// The ADC channel the waiting sample-and-hold is on, 0 to 7. `None` for an internal input.
+    pub(crate) fn sampling(&self) -> Option<u8> {
+        self.sample?;
+        self.cpu.sampling()
+    }
+
     /// The volts of ADC0 to ADC7, `AVCC`, and `AREF` at the halt that asked for them.
     pub fn sample(&mut self, channels: [f32; 8], avcc: f32, aref: f32) {
         assert_eq!(
@@ -279,10 +285,19 @@ impl Timeline {
     /// across that cycle. The synchronizer times the core's first sight of it. While `PC6` is
     /// `RESET`, low on it holds the chip in reset from the instruction boundary the core is on.
     pub fn set_pad(&mut self, pin: u32, high: bool) {
+        self.set_pad_inside(pin, high, false);
+    }
+
+    /// [`Self::set_pad`]. With `inside`, the level came after the start of the oscillator cycle
+    /// it reached, so a bit the SPI module sampled on that cycle is the one before it. A part
+    /// that answers a clock edge in less than a cycle, as a 74HC595's `QH'` does, changes
+    /// there.
+    pub fn set_pad_inside(&mut self, pin: u32, high: bool, inside: bool) {
         let level = if high { Level::High } else { Level::Low };
         let cycle = self.cpu.cpu_cycle_of(self.reached);
         if !self.cpu.is_reset_pin(pin) {
-            self.cpu.drive_pin_at(pin, level, cycle);
+            let inside = inside || self.cpu.oscillator_cycle_of(cycle) < self.reached;
+            self.cpu.drive_pin_at(pin, level, cycle, inside);
         } else if high {
             self.cpu.drive_pin(pin, level);
             self.cpu.release_reset();

@@ -16,8 +16,8 @@ mod world;
 
 pub use device::{
     Ack, Cx, Device, Dir, Draw, Drawn, DutyTarget, Error, Event, Fields, I2cTarget, Idle, Inputs,
-    OneWireTarget, Panel, Params, PulseTarget, Settings, Shows, Slot, SpiTarget, State, Talk,
-    Value, View,
+    OneWireTarget, Panel, Params, PulseTarget, Settings, Shifted, Shows, Slot, SpiTarget, State,
+    Talk, Value, View,
 };
 pub use pages::{HeapPages, Pages};
 pub use pins::{Drive, Drives, Levels, Stop};

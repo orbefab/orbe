@@ -19,7 +19,7 @@
   },
   "pins": { "a": [1], "b": [2] },
   "params": {
-    "bounce": { "unit": "s", "default": null, "sets": "/bounce/window" },
+    "bounce": { "unit": "s", "default": "2ms", "sets": "/bounce/window" },
     "max_bounces": { "unit": "1", "default": 2, "sets": "/bounce/max_bounces" },
   },
   "model": {
@@ -65,6 +65,9 @@
         },
       },
     },
+  },
+  "facts": {
+    "bounce_time": { "value": 2, "unit": "ms", "source": { "estimate": { "note": "Neither the Joy-IT nor the RKJXV sheet gives a bounce time for the push switch. 2 ms is orbe's figure for a switch whose sheet gives none." } } },
   },
   "not_simulated": [
     { "what": "operating force", "why": "A real switch needs a push of some force, and the simulated press is only a contact change." },

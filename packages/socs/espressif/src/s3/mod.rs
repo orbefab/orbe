@@ -74,7 +74,7 @@ mod wifi;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use orbe_xtensa::{Core, Stop, Unimplemented};
+use orbe_xtensa::{Cause, Core, Stop, Unimplemented};
 
 use clock::{CpuClock, Source, XTAL};
 use cores::Cores;
@@ -193,6 +193,33 @@ pub enum Fault {
     UnmappedLoad { address: u32, pc: Pc },
     /// The load or store at `pc` accessed `address` past the end of the 8 MB PSRAM.
     PsramPastEnd { address: u32, write: bool, pc: Pc },
+}
+
+/// What the program on a core crashed with, as its panic handler took it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CrashKind {
+    /// The core raised this exception, and no handler returned from it.
+    Exception(Cause),
+    /// FreeRTOS's data breakpoint at the end of a task's stack.
+    StackCanary,
+    /// Another debug exception.
+    Debug,
+    /// Interrupts were off for too long.
+    InterruptWatchdog,
+    /// A task did not let the idle task run for too long.
+    TaskWatchdog,
+    /// The panic handler ran, and left no other sign.
+    Panic,
+}
+
+/// A crash of the program: when its panic handler stalled the other CPU, on which core, and the
+/// PC it crashed at, where the core holds one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Crash {
+    pub at: Tick,
+    pub core: CoreId,
+    pub kind: CrashKind,
+    pub pc: Option<u32>,
 }
 
 /// Why firmware reset the chip, when the reset ends the run: the cause ESP-IDF records in
@@ -392,6 +419,9 @@ pub struct Esp32s3 {
     drawn: Load,
     /// The tick of a change of what it draws, not reported yet.
     redrawn: Option<Tick>,
+    /// Each crash of the program so far. The chip is copied on every landing, so copies share
+    /// the list.
+    crashes: Arc<Vec<Crash>>,
     /// The tick and PC of the store that reset the chip, which holds it in reset from then on.
     restarted: Option<(Tick, Pc)>,
     /// The PC after the store that started the last I2C0 or I2C1 transfer, which a setting the
@@ -496,13 +526,15 @@ impl Esp32s3 {
                 segments,
             } => {
                 let state: Vec<boot::Value> = boot::state().collect();
-                let source =
-                    boot::clock_source(&state).expect("the captured clock is one the model runs");
+                let [sysclk_conf, cpu_per_conf] = boot::clock_words(&state);
+                let source = Source::of(sysclk_conf, cpu_per_conf)
+                    .expect("the captured clock is one the model runs");
                 let mut soc = Soc::new(CpuClock::new(source), netted, Watchdogs::new(source.apb()));
+                soc.boots_again = true;
                 apply_rom(&mut soc, rom);
                 soc.attach_flash(flash.expect("flash boot has flash"));
                 let mut core = Core::new(CoreId::Pro.reset());
-                boot::apply(&state, &mut core, &mut soc);
+                boot::apply(&state, &mut core, &mut soc, None);
                 if chip_pu_reset {
                     // TRM v1.8 Section 7.1.4, Table 7.1-1: a CHIP_PU release is a chip power-on,
                     // a Chip Reset, whose cause is `RESET_REASON_CHIP_POWER_ON` (0x01,
@@ -510,17 +542,7 @@ impl Esp32s3 {
                     soc.restore(RTC_CNTL_RESET_STATE_REG, RESET_STATE_POWERON);
                 }
                 boot::program_rom_uart(&state, &mut soc);
-                // An empty segment copies and maps nothing, and one may start where a RAM ends.
-                for segment in segments.iter().filter(|segment| segment.len > 0) {
-                    if segment.mapped() {
-                        soc.map_flash(segment.addr, segment.offset, segment.len);
-                    } else {
-                        let bytes = soc
-                            .read_flash(segment.offset as usize, segment.len as usize)
-                            .expect("segment inside attached flash");
-                        soc.poke(segment.addr, &bytes);
-                    }
-                }
+                load(&mut soc, segments);
                 core.set_pc(*entry);
                 (core, soc)
             }
@@ -530,7 +552,7 @@ impl Esp32s3 {
         }
         soc.use_efuse(efuse);
         if radio {
-            soc.use_radio();
+            soc.use_radio(Tick(0));
         }
         Esp32s3::with(core, soc, cold_boot, omit_pull_down, efuse)
     }
@@ -576,6 +598,58 @@ impl Esp32s3 {
         }
     }
 
+    /// Boots the chip again after a reset of both CPUs, with the PRO CPU at the app's entry at the
+    /// cycle the reset landed on. The boot ROM and the bootloader take no time, as at power-on.
+    /// The captured state is the board's after such a restart, so its reset reason is a software
+    /// CPU reset's. A CPU reset leaves the pads and most peripherals as they were, as
+    /// [`Soc::restart`] says.
+    fn reboot(&mut self) {
+        let boot = Arc::clone(&self.cold_boot);
+        let ColdBoot::Flash {
+            rom,
+            entry,
+            segments,
+            ..
+        } = &*boot
+        else {
+            unreachable!("only a chip booted from flash boots again");
+        };
+        let at = self.cores.core(CoreId::Pro).cycle();
+        self.cores.crash_at_boot(self.soc.clock.tick(at), &self.soc);
+        self.take_crash();
+        let state: Vec<boot::Value> = boot::state().collect();
+        let now = self.soc.restart(at, boot::clock_words(&state));
+        for (addr, bytes) in &rom.data {
+            self.soc.poke(*addr, bytes);
+        }
+        let mut core = Core::reset(CoreId::Pro.reset(), at);
+        boot::apply(&state, &mut core, &mut self.soc, Some(now));
+        self.soc.restarted(now);
+        boot::program_rom_uart(&state, &mut self.soc);
+        load(&mut self.soc, segments);
+        core.set_pc(*entry);
+        let old = std::mem::replace(&mut self.cores, Cores::new(core));
+        if self.soc.draws {
+            self.cores.follow_waits(&self.soc);
+            self.cores.draw_as(&old, now);
+            self.note_load(now);
+        }
+        if self.soc.image() != self.shown {
+            self.changed = Some(self.changed.map_or(now, |at| at.min(now)));
+        }
+    }
+
+    fn take_crash(&mut self) {
+        if let Some(crash) = self.cores.crash.take() {
+            Arc::make_mut(&mut self.crashes).push(crash);
+        }
+    }
+
+    /// Each crash of the program so far, in order.
+    pub fn crashes(&self) -> &[Crash] {
+        &self.crashes
+    }
+
     /// The part names no pull-down resistor. A store that sets `FUN_WPD` on a pad with a net
     /// ends the run and writes nothing. A pad with no net keeps the bit.
     pub fn omit_pull_down(&mut self) {
@@ -593,7 +667,7 @@ impl Esp32s3 {
     /// `esp_wifi_start` use, which `docs/engine/esp32s3.md` lists by block. A chip without it
     /// refuses them, as before.
     pub fn use_radio(&mut self) {
-        self.soc.use_radio();
+        self.soc.use_radio(self.now());
         self.drawn = self.load_at(self.now());
     }
 
@@ -695,6 +769,12 @@ impl Esp32s3 {
         }
     }
 
+    /// The GPIO of each ADC conversion the chip reported a `sample` halt for, until
+    /// [`sample`](Self::sample) answers it.
+    pub(crate) fn sampling(&self) -> impl Iterator<Item = u8> {
+        self.soc.sampling()
+    }
+
     /// Gives each ADC conversion the chip reported a `sample` halt for the code at its pad's
     /// voltage: `volts` of a GPIO that [`adc_pad`] names, against `GND`.
     pub fn sample(&mut self, volts: impl Fn(u8) -> f64) {
@@ -752,6 +832,7 @@ impl Esp32s3 {
             ended: false,
             drawn: Load::Off,
             redrawn: None,
+            crashes: Arc::default(),
             restarted: None,
             i2c_pc: [Pc {
                 core: CoreId::Pro,
@@ -943,6 +1024,7 @@ impl Esp32s3 {
             {
                 self.note_load(start);
             }
+            self.take_crash();
             self.soc.rearmed = false;
             self.soc.reclocked = false;
             self.soc.started = false;
@@ -1027,6 +1109,10 @@ impl Esp32s3 {
                                 continue;
                             }
                             Ending::Restart(Some(cause)) => Fault::FaultRestart(cause, pc),
+                            Ending::Reboot => {
+                                self.reboot();
+                                continue;
+                            }
                             Ending::Clock => Fault::Clock(pc),
                             Ending::Refused(refused) => Fault::Refused(refused, pc),
                             Ending::UnmappedLoad(address) => Fault::UnmappedLoad { address, pc },
@@ -1041,7 +1127,13 @@ impl Esp32s3 {
                 }
                 Stop::Spin => {
                     let nmi = self.soc.routes_to_nmi(id);
-                    if !nmi && self.soc.watchdogs.deadline().is_none() {
+                    if self.soc.watchdogs.deadline().is_some() {
+                        continue;
+                    }
+                    if self.soc.stalled(id) {
+                        let refused = Refused::Register("RTC_CNTL", "pro_cpu_stall");
+                        self.fault = Some((now, Fault::Refused(refused, pc)));
+                    } else if !nmi {
                         self.fault = Some((now, Fault::Halted(pc)));
                     }
                 }
@@ -1626,6 +1718,21 @@ fn parse_rom(rom: &[u8]) -> rom::Image {
             && Soc::sram_offset(addr + len as u32 - 1, false).is_some()
     })
     .expect("the pinned ROM ELF")
+}
+
+/// Loads the app's `segments` from the flash into RAM or maps them, as the bootloader does. An
+/// empty segment copies and maps nothing, and one may start where a RAM ends.
+fn load(soc: &mut Soc, segments: &[Segment]) {
+    for segment in segments.iter().filter(|segment| segment.len > 0) {
+        if segment.mapped() {
+            soc.map_flash(segment.addr, segment.offset, segment.len);
+        } else {
+            let bytes = soc
+                .read_flash(segment.offset as usize, segment.len as usize)
+                .expect("segment inside attached flash");
+            soc.poke(segment.addr, &bytes);
+        }
+    }
 }
 
 fn apply_rom(soc: &mut Soc, image: &rom::Image) {
@@ -3620,6 +3727,11 @@ mod tests {
             chip.run_until(c(10)),
             Some(Halt::Fault(c(0), Fault::UnmappedFetch(pro(data)))),
             "the data bus does not fetch"
+        );
+        let mut chip = Esp32s3::new(&[], 0x6c61_5674, [], None);
+        assert_eq!(
+            chip.run_until(c(10)),
+            Some(Halt::Fault(c(0), Fault::UnmappedFetch(pro(0x6c61_5674))))
         );
     }
 

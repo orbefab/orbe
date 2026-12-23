@@ -5,11 +5,12 @@ use orbe_engine::diagnostic::{
     AnalysisRule, BlobRule, BodyDiodeExcursion, CurrentLimitExcursion, Diagnostic, Excursion,
     Feature, FirmwareRule, InputLevel, LinkKind, LinkLevel, LinkLevels, LinkLimit, LowSupplyWork,
     ProtocolRule, ReversedExcursion, ScheduleRule, Severity, SlowEdge, Solve, SupplyExcursion,
-    TemperatureExcursion, ValueRule, VoltageExcursion, WaveformRule, WorldRule,
+    TemperatureExcursion, UndrivenNet, UndrivenRule, ValueRule, VoltageExcursion, WaveformRule,
+    WorldRule,
 };
 use orbe_engine::name::{Name, NameError, Ref};
 use orbe_engine::netlist::{Average, Basis};
-use orbe_mcu::{FlashRefusal, ResetReason, Setting, Unsupported};
+use orbe_mcu::{Crash, FlashRefusal, ResetReason, Setting, Unsupported};
 
 fn name(text: &str) -> Name {
     Name::new(text).unwrap()
@@ -187,6 +188,21 @@ fn samples() -> Vec<Diagnostic> {
             farads: 67e-12,
             wiring: 47e-12,
         })),
+        Diagnostic::NetUndriven(Box::new(UndrivenNet {
+            rule: UndrivenRule::Gate,
+            pin: Ref::Pin(name("q1"), name("gate")),
+            net: Ref::Net(name("g1")),
+            at: Time::from_ps(5_500),
+            over_ps: 66_000_000_000,
+            volts: 2.38,
+            amps: Some(0.7),
+            clock: None,
+        })),
+        Diagnostic::CapacitorPowerOnSurge {
+            part: part("c1"),
+            farads: 1e-3,
+            volts: 4.77,
+        },
         Diagnostic::ChipLinkMiswired {
             part: part("lcd1"),
             at: Time::from_ps(6_000),
@@ -392,6 +408,15 @@ fn other_samples() -> Vec<Diagnostic> {
             pc,
             app: false,
             symbol: None,
+        },
+        Diagnostic::ChipCrashed {
+            part: u1(),
+            at,
+            kind: Crash::StackCanary,
+            pc: Some(pc),
+            app: true,
+            symbol: None,
+            times: 1,
         },
         Diagnostic::ChipStackOverflow {
             part: u1(),
@@ -705,6 +730,8 @@ fn refs_and_time_follow_the_variant() {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(4_500)));
         } else if code == "net.slow_edge" {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(5_000)));
+        } else if code == "net.undriven" {
+            assert_eq!(diagnostic.at(), Some(Time::from_ps(5_500)));
         } else if code == "chip.link_miswired" {
             assert_eq!(diagnostic.at(), Some(Time::from_ps(6_000)));
         } else if code == "chip.link_unsupported" {
@@ -1260,6 +1287,52 @@ fn an_esp32s3_refusal_names_its_reason_in_its_message_and_data() {
         "#u1 supply returned at 5 ps; power-on restart of the ESP32-S3 is not simulated yet"
     );
     assert_eq!(data, serde_json::json!({}));
+
+    let crash = |kind, app, pc, symbol: Option<&str>, times| {
+        chip_json(Diagnostic::ChipCrashed {
+            part: part("u1"),
+            at,
+            kind,
+            pc,
+            app,
+            symbol: symbol.map(str::to_string),
+            times,
+        })
+    };
+    let kind = Crash::Exception("LoadProhibited");
+    let (message, data) = crash(kind, true, Some(0x4200_1aeb), Some("setup+0x1f"), 3);
+    assert_eq!(
+        message,
+        "#u1 crashed with LoadProhibited at 0x42001aeb in setup+0x1f on the APP CPU at 5 ps, and 2 more times since; it read an address it may not read, as through a null pointer, and the panic text on its console has the backtrace"
+    );
+    assert_eq!(
+        data,
+        serde_json::json!({
+            "core": "app",
+            "kind": "LoadProhibited",
+            "pc": 0x4200_1aeb,
+            "symbol": "setup+0x1f",
+            "times": 3,
+        })
+    );
+    let kind = Crash::Exception("InstructionFetchError");
+    let (message, _) = crash(kind, true, Some(0x3fc9_6ad8), None, 1);
+    assert_eq!(
+        message,
+        "#u1 crashed with InstructionFetchError at 0x3fc96ad8 on the APP CPU at 5 ps; it ran on at an address that holds data, as through an overwritten function pointer, and the panic text on its console has the backtrace"
+    );
+    let (message, data) = crash(Crash::StackCanary, false, Some(0x4200_1aeb), None, 2);
+    assert_eq!(
+        message,
+        "#u1 crashed with StackCanary at 0x42001aeb on the PRO CPU at 5 ps, and once more since; a task stored past the end of its stack, and the panic text on its console has the backtrace"
+    );
+    assert_eq!(data["core"], serde_json::Value::Null);
+    let (message, data) = crash(Crash::TaskWatchdog, false, None, None, 1);
+    assert_eq!(
+        message,
+        "#u1 crashed with TaskWatchdog at 5 ps; a task kept the idle task from running for too long, and the panic text on its console has the backtrace"
+    );
+    assert_eq!(data["pc"], serde_json::Value::Null);
 
     let (message, data) = chip_json(Diagnostic::ChipStackOverflow {
         part: part("u1"),

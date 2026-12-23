@@ -149,13 +149,13 @@ pub(crate) fn settle(
             ..base
         };
         // Levels are read on this round's drives and contacts.
-        let undriven = circuit.drivers.undriven(
-            (conditions.at, conditions.side()),
-            &circuit.netlist,
-            &circuit.actives,
+        let now = circuit.moment(
+            conditions.at,
+            conditions.side(),
             conditions.cores,
-            &circuit.watches,
+            conditions.chips,
         );
+        let undriven = circuit.drivers.undriven(&now, &circuit.watches);
         let budget_from_guess = crate::session::predict::GUESS_BUDGET.min(budget);
         let iterate = match guess
             .take()

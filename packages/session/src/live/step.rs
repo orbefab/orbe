@@ -5,8 +5,8 @@ use std::ops::ControlFlow;
 
 use orbe_model::Time;
 
-use orbe_engine::diagnostic::Diagnostic as EngineDiagnostic;
-use orbe_engine::{EdgeCursor, Status, SupplyMark};
+use orbe_engine::diagnostic::{Diagnostic as EngineDiagnostic, UndrivenRule};
+use orbe_engine::{EdgeCursor, Probe, Status, SupplyMark};
 
 use super::bound::Bound;
 use super::light;
@@ -37,10 +37,24 @@ fn held_then(mut held: Stepped, data: Data) -> Data {
     Data::Stepped(held)
 }
 
-/// Whether a step lists `d` as it appears, as it does each finding with a time.
-/// `list_supply` lists each `rating.supply_low` once the step ends.
+/// Whether a step lists `d` as it appears, as it does each finding with a time. `list_open` lists
+/// each `rating.supply_low` and each gate nothing drives once the step ends, since what those say
+/// goes on moving.
 fn listable(d: &EngineDiagnostic) -> bool {
-    d.at().is_some() && !matches!(d, EngineDiagnostic::RatingSupplyLow(_))
+    d.at().is_some() && !matches!(d, EngineDiagnostic::RatingSupplyLow(_)) && !undriven_gate(d)
+}
+
+/// Whether `d` is about a MOSFET's gate that nothing drives.
+fn undriven_gate(d: &EngineDiagnostic) -> bool {
+    matches!(d, EngineDiagnostic::NetUndriven(net) if net.amps.is_some())
+}
+
+/// What a listing said of a gate nothing drives: its rule, and its longest stretch.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct ListedGate {
+    rule: UndrivenRule,
+    since: Time,
+    over_ps: u64,
 }
 
 /// Adds `edges` to `stepped`'s, up to [`EDGES`], and counts the rest.
@@ -410,7 +424,7 @@ impl Open {
         }
     }
 
-    /// What `play` held, then `data`, with the supply episodes the stretch opened or closed. A
+    /// What `play` held, then `data`, with what [`Self::list_open`] adds. A
     /// probe that fails there replies with its fault and that data.
     fn after_held(&mut self, data: Data) -> Outcome {
         let mut data = match self.unlisted.take() {
@@ -418,7 +432,7 @@ impl Open {
             None => data,
         };
         if let Data::Stepped(stepped) = &mut data
-            && let Err(error) = self.list_supply(stepped)
+            && let Err(error) = self.list_open(stepped)
         {
             return Err(failed(error, data));
         }
@@ -430,8 +444,12 @@ impl Open {
     /// first listing that ends inside it and once more on the one where it closes with a warning.
     /// One that opens and closes between listings lists once. A power cycle that closes before
     /// its first listing never lists, and the snapshot leaves it out too.
-    pub(super) fn list_supply(&mut self, stepped: &mut Stepped) -> Result<(), Error> {
+    ///
+    /// Each gate nothing drives lists the same way, once on the first listing that finds it, and
+    /// again on one that finds another rule or another stretch, or the stretch listed over.
+    pub(super) fn list_open(&mut self, stepped: &mut Stepped) -> Result<(), Error> {
         let probe = read_probe(&self.engine, &self.refs)?;
+        let gates = self.gates_to_list(&probe, stepped);
         let marks = self.engine.supply_marks(&probe);
         let fresh = |mark: &SupplyMark| {
             let listed = self.listed_supply.iter().find(|m| m.pin == mark.pin);
@@ -454,7 +472,35 @@ impl Open {
         }
         drop(probe);
         self.listed_supply = marks;
+        self.listed_gates.extend(gates);
         Ok(())
+    }
+
+    /// Adds each gate [`Self::list_open`] lists to `stepped`, and returns what it said of each.
+    fn gates_to_list(&self, probe: &Probe, stepped: &mut Stepped) -> Vec<(Key, ListedGate)> {
+        let mut gates = Vec::new();
+        for d in &self.findings(probe) {
+            let EngineDiagnostic::NetUndriven(gate) = d else {
+                continue;
+            };
+            let now = ListedGate {
+                rule: gate.rule,
+                since: gate.at,
+                over_ps: gate.over_ps,
+            };
+            let lasts = gate.at.as_ps() + gate.over_ps == probe.at().as_ps();
+            let listed = self.listed_gates.get(&key(d)).is_some_and(|was| {
+                *was == now || lasts && (was.rule, was.since) == (now.rule, now.since)
+            });
+            if undriven_gate(d) && !listed {
+                stepped.changes.push(Change::Diagnostic {
+                    by_ps: gate.at.as_ps(),
+                    diagnostic: self.diagnostic(d),
+                });
+                gates.push((key(d), now));
+            }
+        }
+        gates
     }
 
     /// Steps as `step` asks. A step that runs ends `play`, and one refused before it runs

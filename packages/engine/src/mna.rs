@@ -392,6 +392,29 @@ impl System {
         }
     }
 
+    /// Each row's terms on `x`, as their sum and as the sum of their magnitudes. On a net's row
+    /// those are currents.
+    #[cfg(debug_assertions)]
+    pub(crate) fn terms(&mut self, x: &[f64]) -> Vec<(f64, f64)> {
+        self.widen();
+        let mut terms = vec![(0.0, 0.0); x.len()];
+        for (col, x) in x.iter().enumerate() {
+            for slot in self.pattern.column_slots(col) {
+                let term = self.values[slot] * x;
+                let (sum, size) = &mut terms[self.pattern.row(slot)];
+                *sum += term;
+                *size += term.abs();
+            }
+        }
+        terms
+    }
+
+    /// Replaces the right-hand side.
+    #[cfg(debug_assertions)]
+    pub(crate) fn set_rhs(&mut self, b: Vec<f64>) {
+        self.b = b;
+    }
+
     #[inline]
     fn add_term(&mut self, row: Node, col: Node, value: f64) {
         let (Node::Row(row), Node::Row(col)) = (row, col) else {

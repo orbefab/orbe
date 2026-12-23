@@ -40,4 +40,6 @@ mod ssd1306;
 mod supply_cycling;
 mod supply_gate;
 mod transistor;
+mod two_boards;
+mod undriven;
 mod ws2812;

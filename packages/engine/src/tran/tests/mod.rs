@@ -24,6 +24,8 @@ mod pulse;
 mod quadrature_encoder;
 mod radio;
 mod replay;
+#[cfg(debug_assertions)]
+mod rounding;
 mod route;
 mod sar;
 mod serial;

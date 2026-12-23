@@ -9,11 +9,15 @@
 //! registers and `cop_ai` user registers as plain state: `ld.qr`, `st.qr`, `mv.qr`, `rur` and
 //! `wur`. `PRID` reads what the chip set in the core's [`Reset`], with its reset PC and `VECBASE`.
 //! The region protection ops `witlb` and `wdtlb` keep each 512 MB region's attribute for `ritlb1` and
-//! `rdtlb1` to read back, and no access is checked against it. `iitlb` and `idtlb` do nothing,
+//! `rdtlb1` to read back. In a region set to 15, which denies every access, a fetch raises
+//! `InstFetchProhibited`, and a load or store the bus faults raises `LoadProhibited` or
+//! `StoreProhibited`. No access is checked against another attribute. `iitlb` and `idtlb` do nothing,
 //! and the external registers read 0 through `rer` and drop `wer`. `DBREAKA0`, `DBREAKA1`,
-//! `DBREAKC0` and `DBREAKC1` read back what was written. A load or a store that hits one stops
-//! the core with [`Stop::Watchpoint`] before the bus access. Every other op ends the run
-//! with [`Stop::Unimplemented`], among them the classic `f64*` ops and the S3's `ee.*` vector ops.
+//! `DBREAKC0` and `DBREAKC1` read back what was written. A load or a store that hits one takes
+//! the debug exception before the bus access on the S3's core, and stops the classic one with
+//! [`Stop::Watchpoint`]. The core keeps the exception it raised last as [`Core::raised`] until its
+//! handler returns. Every other op ends the run with [`Stop::Unimplemented`], among them the
+//! classic `f64*` ops and the S3's `ee.*` vector ops.
 //! `bus` is what the core asks of its SoC, and `paged` is the copy-on-write RAM a SoC keeps its
 //! memory in.
 //!
@@ -81,7 +85,9 @@ mod special;
 
 pub use bus::{Bus, Cause, Cycle, Exit, Reset, Width};
 pub use config::{Config, Esp32, Esp32s3, Interrupts};
-pub use core::{CoprocessorDisabled, Core, Decodes, Missing, RamSpin, Stop, Unimplemented};
+pub use core::{
+    CoprocessorDisabled, Core, Decodes, Missing, Raise, Raised, RamSpin, Stop, Unimplemented,
+};
 pub use decode::{Decoded, Insn, Op};
 pub use paged::{PAGE, PagedRam};
 pub use special::Sr;
