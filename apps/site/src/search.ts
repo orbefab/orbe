@@ -94,3 +94,20 @@ export function search<P extends Searchable>(parts: readonly P[], query: string)
     .sort((a, b) => a.at - b.at || (a.part.name < b.part.name ? -1 : a.part.name > b.part.name ? 1 : 0))
     .map(({ part }) => part);
 }
+
+/** What the parts page answers. The parts are those `orbe search` finds. When it finds none, they are
+ * the parts of a group by that name, such as "screens", or of the same words without a plural "s". With
+ * no part either way, the Blocks that match answer. */
+export function answer<P extends Searchable & { readonly section: string }, B extends Searchable>(
+  parts: readonly P[],
+  blocks: readonly B[],
+  query: string,
+): { readonly parts: readonly P[]; readonly blocks: readonly B[] } {
+  const queries = [query, query.replace(/(?<=\w{2})s\b/g, "")];
+  const first = <T extends Searchable>(items: readonly T[], tried: readonly string[]) => tried.map((text) => search(items, text)).find((found) => found.length > 0) ?? [];
+  const exact = search(parts, query);
+  if (exact.length > 0) return { parts: exact, blocks: [] };
+  const grouped = parts.map((part) => ({ ...part, categories: [...(part.categories ?? []), part.section] }));
+  const found = first(grouped, queries);
+  return { parts: found.map(({ name }) => parts.find((part) => part.name === name) as P), blocks: found.length > 0 ? [] : first(blocks, queries) };
+}

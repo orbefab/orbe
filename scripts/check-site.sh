@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Checks the site. It runs the type check, the circuit unit tests, the asset-step tests and the
-# brand check, then a build with ORBE_SITE_INSTALL=1. scripts/site-install.sh checks that build:
-# every part and Block page shows its orbe add line, and Get orbe shows the install command, the
+# Checks the site. It runs the type check, the circuit unit tests and the asset-step tests, then a build with ORBE_SITE_INSTALL=1. scripts/site-install.sh checks that build:
+# every part and Block page shows its orbe add line, and Docs shows the install command, the
 # repo link and install.sh. The site workflow runs the same script on the build it uploads.
 # scripts/site-assemble.sh, which picks what the site workflow deploys from a build, must take
 # both builds.
@@ -135,7 +134,6 @@ if [[ $no_build -eq 0 ]]; then
   pnpm --filter @orbe/site typecheck
   pnpm --filter @orbe/site test
   node --test packages/asset-step/asset-step.test.mjs
-  scripts/brand.sh check
 fi
 own() { grep -rlE "$1" "$dist" --exclude-dir=r --exclude-dir=orbe-wasm --exclude-dir=sources || true; }
 # The site workflow deploys what scripts/site-assemble.sh takes from a build, so a build it

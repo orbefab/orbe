@@ -24,7 +24,6 @@ export function BlockView({
   onArrived,
   onLive,
   onClosed,
-  away = false,
 }: {
   id: string;
   registry: string;
@@ -38,9 +37,6 @@ export function BlockView({
   onLive?: () => void;
   /** Called when its session ends, as when its files do not load. */
   onClosed?: () => void;
-  /** The page shows the view off screen. A Block that plays waits then, as it does in a hidden
-   * tab, and goes on when it is back. One the person paused stays paused. */
-  away?: boolean;
 }) {
   const [source, setSource] = useState<SessionSource | null>(null);
   const [pressedAt, setPressedAt] = useState<number | null>(null);
@@ -51,8 +47,7 @@ export function BlockView({
   useEffect(() => {
     if (drawn && framed) tell.current.onLive?.();
   }, [drawn, framed]);
-  const hidden = useHidden();
-  const unseen = away || hidden;
+  const unseen = useHidden();
   const rests = useRef(unseen);
   rests.current = unseen;
   // The page paused the Block, or did not start it, because nobody sees it.
@@ -167,6 +162,6 @@ export function PartView({ url }: { url: string }) {
       current = false;
     };
   }, [url]);
-  if (failed) return <p className="p-6 font-mono text-destructive text-sm">The 3D model could not load.</p>;
+  if (failed) return <p className="absolute inset-x-0 bottom-0 bg-screen px-6 pt-2 pb-4 text-center text-[15px]">The 3D model could not load.</p>;
   return source === null ? null : <Viewer onCreated={expose} pageScroll source={source} />;
 }

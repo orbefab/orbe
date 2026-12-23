@@ -4,12 +4,21 @@
   "license": "MIT OR Apache-2.0",
   "type": "module",
   "exports": {
-    "./styles.css": "./website/src/styles.css",
-    "./mark": "./website/src/components/brand/mark.tsx",
-    "./colors": "./website/src/lib/brand.ts"
+    "./styles.css": "./src/styles.css",
+    "./mark": "./src/mark.tsx",
+    "./classes": "./src/classes.ts",
+    "./theme": "./src/theme.tsx",
+    "./header": "./src/header.tsx",
+    "./footer": "./src/footer.tsx",
+    "./links": "./src/links.ts",
+    "./message": "./src/message.ts",
+    "./message-card": "./src/message-card.tsx",
+    "./agents": "./src/agents.tsx",
+    "./picture": "./src/picture.tsx"
   },
   "dependencies": {
     "clsx": "2.1.1",
+    "lucide-react": "0.576.0",
     "tailwind-merge": "3.6.0"
   },
   "peerDependencies": {

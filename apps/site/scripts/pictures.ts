@@ -1,6 +1,7 @@
 // The pictures on the parts list's and the Blocks list's cards: one WebP per listed part, drawn
 // ahead of time from the part's own 3D model, and one per Block, drawn from its scene as it runs
-// about a second in. They are kept in apps/site/pictures with manifest.json, which keys each
+// about a second in. Each Block has a second one, a 1200 x 630 JPEG with its name, which an app
+// shows for a link to its page. They are kept in apps/site/pictures with manifest.json, which keys each
 // picture to what it was drawn from (build/pictures.ts says how).
 //
 // The release runs it on main before the tag, after scripts/site.sh, so the pictures match the
@@ -22,7 +23,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readCatalog } from "../build/catalog.ts";
 import { PUBLIC } from "../build/inputs.ts";
-import { MANIFEST, manifestText, PICTURES, pictureFile, pictureProblems, readManifest, RENDER_COMMAND, wantedPictures } from "../build/pictures.ts";
+import { MANIFEST, manifestText, PICTURES, pictureFile, pictureProblems, readManifest, RENDER_COMMAND, type Wanted, wantedPictures } from "../build/pictures.ts";
 import { at } from "../src/paths.ts";
 
 const REPO = resolve(import.meta.dirname, "../../..");
@@ -31,10 +32,13 @@ const LAUNCH_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"];
 /** How long a Block may run, in wall time, to reach the moment its picture shows. */
 const BLOCK_LIMIT_MS = 300_000;
 
+/** How many pictures one browser draws. A new one for each batch gives back the memory of the last. */
+const BATCH = 6;
+
 /** What picture-page.tsx puts on `window`. */
 interface PicturePage {
   drawPart(viewUrl: string): Promise<string>;
-  drawBlock(id: string, atMs: number, press: string | null, limitMs: number): Promise<{ picture: string; t_ps: number }>;
+  drawBlock(id: string, atMs: number, press: string | null, limitMs: number, title: string | null): Promise<{ picture: string; t_ps: number }>;
 }
 
 function fail(message: string): never {
@@ -70,9 +74,9 @@ async function render(all: boolean): Promise<void> {
   const todo = wanted.filter((each) => all || manifest[each.name] !== each.key || !existsSync(pictureFile(each.name)));
   for (const each of todo) {
     if (each.kind === "part" && !existsSync(join(PUBLIC, "parts", each.id, "view.json"))) fail(`no view of ${each.id} in ${PUBLIC}. Run scripts/site.sh first.`);
-    if (each.kind === "block" && !existsSync(join(PUBLIC, "orbe-wasm", "worker.js"))) fail(`no orbe-wasm in ${PUBLIC}. Run scripts/site.sh first.`);
+    if (each.kind !== "part" && !existsSync(join(PUBLIC, "orbe-wasm", "worker.js"))) fail(`no orbe-wasm in ${PUBLIC}. Run scripts/site.sh first.`);
   }
-  mkdirSync(join(PICTURES, "blocks"), { recursive: true });
+  for (const folder of ["blocks", "links"]) mkdirSync(join(PICTURES, folder), { recursive: true });
   if (todo.length > 0) {
     const { createServer } = await import("vite");
     const { default: react } = await import("@vitejs/plugin-react");
@@ -106,37 +110,47 @@ async function render(all: boolean): Promise<void> {
     if (address === null || address === undefined || typeof address === "string") fail("the page server has no port");
     const executablePath = process.env.ORBE_CHROMIUM || chromium.executablePath();
     if (!existsSync(executablePath)) fail(`no Chromium at ${executablePath}. Set ORBE_CHROMIUM, or run \`pnpm exec playwright install chromium\`.`);
-    const browser = await chromium.launch({ executablePath, args: LAUNCH_ARGS });
-    try {
-      const tab = await browser.newPage();
-      const errors: string[] = [];
-      tab.on("pageerror", (error) => errors.push(error.message));
-      await tab.goto(`http://127.0.0.1:${address.port}/orbe/${page}`);
-      await tab.waitForFunction(() => "drawPart" in window, undefined, { timeout: 60_000 });
-      for (const each of todo) {
-        let data: string;
-        let shown = "";
-        if (each.kind === "part") {
-          data = await tab.evaluate((view) => (window as unknown as PicturePage).drawPart(view), at.partView(each.id));
-        } else {
-          const started = Date.now();
-          const { atMs, press } = each.moment;
-          const drawn = await tab
-            .evaluate(([id, at, held, limit]) => (window as unknown as PicturePage).drawBlock(id, at, held, limit), [each.id, atMs, press, BLOCK_LIMIT_MS] as const)
-            .catch((error: unknown) => fail(`Block ${each.id}: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`));
-          data = drawn.picture;
-          const held = press === null ? "" : `, holding ${press}`;
-          shown = ` at t = ${(drawn.t_ps / 1e12).toFixed(3)} s${held}, after ${((Date.now() - started) / 1000).toFixed(1)} s of wall time`;
+    const drawBatch = async (batch: readonly Wanted[]) => {
+      const browser = await chromium.launch({ executablePath, args: LAUNCH_ARGS });
+      try {
+        const tab = await browser.newPage();
+        const errors: string[] = [];
+        tab.on("pageerror", (error) => errors.push(error.message));
+        await tab.goto(`http://127.0.0.1:${address.port}/orbe/${page}`);
+        await tab.waitForFunction(() => "drawPart" in window, undefined, { timeout: 60_000 });
+        for (const each of batch) {
+          let data: string;
+          let shown = "";
+          if (each.kind === "part") {
+            data = await tab.evaluate((view) => (window as unknown as PicturePage).drawPart(view), at.partView(each.id));
+          } else {
+            const started = Date.now();
+            const { atMs, press } = each.moment;
+            const drawn = await tab
+              .evaluate(
+                ([id, at, held, limit, title]) => (window as unknown as PicturePage).drawBlock(id, at, held, limit, title),
+                [each.id, atMs, press, BLOCK_LIMIT_MS, each.kind === "link" ? each.title : null] as const,
+              )
+              .catch((error: unknown) => fail(`Block ${each.id}: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`));
+            data = drawn.picture;
+            const held = press === null ? "" : `, holding ${press}`;
+            shown = ` at t = ${(drawn.t_ps / 1e12).toFixed(3)} s${held}, after ${((Date.now() - started) / 1000).toFixed(1)} s of wall time`;
+          }
+          if (errors.length > 0) fail(`${each.name}: ${errors.join("; ")}`);
+          const type = each.kind === "link" ? "jpeg" : "webp";
+          const prefix = `data:image/${type};base64,`;
+          if (!data.startsWith(prefix)) fail(`${each.name}: the page returned no ${type}`);
+          writeFileSync(pictureFile(each.name), Buffer.from(data.slice(prefix.length), "base64"));
+          manifest[each.name] = each.key;
+          console.log(`pictures: drew ${each.name}${shown}`);
         }
-        if (errors.length > 0) fail(`${each.name}: ${errors.join("; ")}`);
-        const prefix = "data:image/webp;base64,";
-        if (!data.startsWith(prefix)) fail(`${each.name}: the page returned no WebP`);
-        writeFileSync(pictureFile(each.name), Buffer.from(data.slice(prefix.length), "base64"));
-        manifest[each.name] = each.key;
-        console.log(`pictures: drew ${each.name}${shown}`);
+      } finally {
+        await browser.close();
       }
+    };
+    try {
+      for (let from = 0; from < todo.length; from += BATCH) await drawBatch(todo.slice(from, from + BATCH));
     } finally {
-      await browser.close();
       await server.close();
     }
   }

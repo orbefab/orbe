@@ -54,7 +54,7 @@ none="no no"
 # check runs feed none of them.
 check "$none" docs/a.md README.md packages/engine/README.md .agents/skills/x/SKILL.md \
   .claude/settings.json .github/workflows/ci.yml .github/actions/setup/action.yml \
-  apps/site/src/page.ts apps/site/pictures/a.webp
+  apps/site/src/page.ts apps/site/pictures/a.webp apps/home/src/server.ts
 check "$none" packages/engine/tests/solve.rs apps/orbe/tests/cli.rs apps/viewer/e2e/a.spec.ts \
   e2e/engines.spec.ts scripts/site-assemble.test.sh
 

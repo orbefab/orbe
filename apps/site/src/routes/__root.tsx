@@ -1,10 +1,16 @@
+import { ThemeHead } from "@orbe/brand/theme";
 import { createRootRoute, HeadContent, Outlet, Scripts, useRouterState } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { NotFoundPage } from "../pages/home";
+import { NotFoundPage } from "../pages/not-found";
 import { Shell } from "../pages/layout";
 import { at, sitePath } from "../paths";
 import css from "../site.css?url";
-import { THEME_INIT } from "../theme";
+
+/** With no script, a Block's files show in full under its picture, and nothing stretches beside them. */
+const NO_SCRIPT = `[data-nojs],[data-nojs-tall]{display:block!important;height:auto!important}
+[data-nojs-tall],[data-nojs-tall]+*{align-self:start}
+[data-nojs-tall] [data-testid=block-stage]{height:400px;flex:none}
+[data-nojs] pre{height:auto;max-height:400px}`;
 
 /** The embed is the player alone, so the home page can frame it. */
 const isEmbed = (pathname: string) => /^\/blocks\/[^/]+\/embed\/?$/.test(sitePath(pathname));
@@ -14,10 +20,8 @@ export const Route = createRootRoute({
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
-      { name: "theme-color", content: "#111111" },
       { property: "og:type", content: "website" },
       { property: "og:site_name", content: "Orbefab" },
-      { property: "og:image", content: `https://orbefab.com${at.asset("logo.png")}` },
     ],
     links: [
       { rel: "stylesheet", href: css },
@@ -35,7 +39,7 @@ function RootView() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   if (isEmbed(pathname)) return <Outlet />;
   return (
-    <Shell missing={/^\/404\/?$/.test(sitePath(pathname))}>
+    <Shell>
       <Outlet />
     </Shell>
   );
@@ -45,8 +49,11 @@ function Document({ children }: { children: ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: THEME_INIT }} suppressHydrationWarning />
         <HeadContent />
+        <ThemeHead />
+        <noscript>
+          <style>{NO_SCRIPT}</style>
+        </noscript>
       </head>
       <body>
         {children}

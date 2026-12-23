@@ -38,6 +38,16 @@ The table at the end of the page gives every code's group, the scene reader's li
 
 An `accept` entry covers a warning by what the warning is about, its first ref of a kind its code can be about. `rating.current` and `rating.voltage` are about a pin on a chip and about `i` or `v` on a two-terminal part. `rating.supply_low`, `rating.supply_reversed`, `regulator.current_limit`, `chip.floating_input` and `scene.unconnected` are about a pin, and `chip.link_levels` about the taker's pin, whose input the level breaks, so an entry on the sender's pin covers no taker on its line, `rating.power` about a quantity, and `net.floating` about a net. Every other build problem and margin code is about a part, and a network warning that names no station is about the scene's network. `Subject::of` in [diagnostic.rs](../../packages/engine/src/diagnostic.rs) holds the list. Each rating names the code and ref it raises, and `orbe_engine::rated` lists them for a netlist. A test places every catalog part and accepts each rating by the name its warning prints. `net.short` refuses the netlist before a run, so nothing accepts it. `up_to` bounds a rating's peak, or the current a regulator gives at its limit.
 
+## What a wire adds
+
+The edge check, [`net.slow_edge`](#netslow_edge), counts the capacitance of a line's wiring. The scene reader writes it from the scene's wires and breadboard strips. A breadboard's card gives what each strip adds, and each wire adds what its kind does. A line that passes but would fail with twice its wiring reads `near`.
+
+| Wire | Adds | Basis |
+| --- | --- | --- |
+| `jumper` | 1 pF per cm of its length; with no length, its ends' distance in the layout times 1.5, or 10 cm times 1.5 when an end has no place | Estimate. A lone hookup wire over a bench holds a few tenths of a pF per cm, and one bundled beside others or a ground wire nearer 1 pF per cm. orbe takes 1 pF per cm of the length a wire gives. A wire that gives none counts the distance between its ends in the layout times 1.5, since a real wire runs longer than its ends are apart, or 10 cm times 1.5 when an end has no place in the layout. |
+| `trace` | nothing | orbe has no circuit board geometry yet, so a trace adds nothing. A board's own traces are part of its pins. |
+| `contact` | nothing | A lead in a hole or a header in a socket adds no wire. The breadboard strip it sits in counts on the board's own card. |
+
 ## Codes
 
 Each code below states its severity, the `data` keys it writes, its refs and its time, and what it means. The page is generated from the doc comment of each `Diagnostic` variant in [diagnostic.rs](../../packages/engine/src/diagnostic.rs), so a change to a code changes its comment. The message text lives in `diagnostic.rs` alone.

@@ -1,0 +1,39 @@
+@import "@orbe/brand/styles.css";
+
+@source "./";
+
+/* What only this page draws: its jumper wires, its agents' tiles, and the parts that slide by. */
+:root {
+  --jumper: #1b1c20;
+  --cable-black: #24262c;
+  --lift: 0 24px 60px rgba(20, 22, 30, 0.09);
+
+  @variant dark {
+    --jumper: #3a3d46;
+    --cable-black: #8b8f9a;
+    --lift: 0 0 transparent;
+  }
+}
+
+@theme inline {
+  --color-jumper: var(--jumper);
+  --shadow-lift: var(--lift);
+
+  --animate-parts: slide-half 70s linear infinite;
+  --animate-ripple: ripple 1.9s infinite;
+  @keyframes slide-half {
+    to {
+      transform: translateX(-50%);
+    }
+  }
+  @keyframes ripple {
+    0% {
+      opacity: 0.7;
+      transform: scale(0.92);
+    }
+    100% {
+      opacity: 0;
+      transform: scale(1.35);
+    }
+  }
+}

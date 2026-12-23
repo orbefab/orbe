@@ -16,6 +16,7 @@ const VIEWER_PORT = process.env.ORBE_VIEWER_PORT ?? "4174";
 const VIEWER = `http://127.0.0.1:${VIEWER_PORT}`;
 const SITE_VITE_PORT = process.env.ORBE_SITE_VITE_PORT ?? "4173";
 const SITE_WRANGLER_PORT = process.env.ORBE_SITE_WRANGLER_PORT ?? "8791";
+const HOME_PORT = process.env.ORBE_HOME_PORT ?? "4176";
 const SITE_VITE = `http://127.0.0.1:${SITE_VITE_PORT}`;
 const SITE_WRANGLER = `http://127.0.0.1:${SITE_WRANGLER_PORT}`;
 
@@ -140,6 +141,24 @@ const suites: Record<string, PlaywrightTestConfig> = {
     },
   },
   site: siteSuite(),
+  home: {
+    ...shared,
+    testDir: "apps/home/e2e",
+    testMatch: "*.spec.ts",
+    timeout: 30_000,
+    // These pages have no 3D, so two tests at once do not slow each other.
+    workers: 2,
+    fullyParallel: true,
+    use: { ...shared.use, baseURL: `http://127.0.0.1:${HOME_PORT}`, viewport: { width: 1280, height: 900 } },
+    webServer: {
+      command: `pnpm exec vite preview --strictPort --host 127.0.0.1 --port ${HOME_PORT}`,
+      cwd: "apps/home",
+      url: `http://127.0.0.1:${HOME_PORT}/`,
+      reuseExistingServer: false,
+      stdout: "ignore",
+      timeout: 60_000,
+    },
+  },
 };
 
 function siteSuite(): PlaywrightTestConfig {
@@ -253,7 +272,7 @@ function enginesSuite(): PlaywrightTestConfig {
 }
 
 if (suite === undefined || (suite !== "engines" && !(suite in suites))) {
-  console.error("usage: ORBE_E2E=viewer|block|headed|world|knob|touch|dial|site|engines pnpm exec playwright test");
+  console.error("usage: ORBE_E2E=viewer|block|headed|world|knob|touch|dial|site|home|engines pnpm exec playwright test");
   process.exit(2);
 }
 

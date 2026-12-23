@@ -1,12 +1,14 @@
-// The pictures on the parts list's and the Blocks list's cards. apps/site/scripts/pictures.ts
-// draws one per listed part from its 3D model, and one per Block from its scene as the Block
-// runs, into apps/site/pictures, and manifest.json there keys each picture to what it was drawn
-// from. The build copies the pictures it finds, and the check fails while a listed part or a
-// Block has no picture or its key differs from the registry the site is built from. A release
-// draws them on main before its tag, so between releases a card may show no picture.
+// The pictures on the parts list's and the Blocks list's cards, and the one a link to a Block
+// shows. apps/site/scripts/pictures.ts draws them into apps/site/pictures: one per listed part from
+// its 3D model, and a card's and a link's per Block from its scene as the Block runs. manifest.json
+// there keys each picture to what it was drawn from. The build copies the pictures it finds, and the
+// check fails while a listed part or a Block has no picture or its key differs from the registry the
+// site is built from. A release draws them on main before its tag, so between releases a card may
+// show no picture.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { shortTitle } from "../src/blocks.ts";
 import { dependencyId, type FileEntry } from "../src/records.ts";
 import type { Catalog } from "./catalog.ts";
 
@@ -15,9 +17,12 @@ export const MANIFEST = join(PICTURES, "manifest.json");
 /** What a person runs to draw missing or stale pictures, after scripts/site.sh. */
 export const RENDER_COMMAND = "pnpm --filter @orbe/site pictures";
 
-/** A picture's name in the manifest: a part's id, or `blocks/` and a Block's id. */
+/** A picture's name in the manifest: a part's id, or `blocks/` and a Block's id, or `links/` and a
+ * Block's id for the one a link to its page shows. */
 export const blockPicture = (id: string) => `blocks/${id}`;
-export const pictureFile = (name: string) => join(PICTURES, `${name}.webp`);
+export const linkPicture = (id: string) => `links/${id}`;
+/** A link's picture is a JPEG, which every app that shows links reads. */
+export const pictureFile = (name: string) => join(PICTURES, `${name}.${name.startsWith("links/") ? "jpg" : "webp"}`);
 
 /** The moment a Block's picture shows: the simulated time in milliseconds, and the part held
  * pressed from the start, as the Block page's Hold to press holds it, or null for none. */
@@ -48,7 +53,8 @@ export const momentOf = (id: string): Moment => ({ ...MOMENT, ...MOMENT_OF[id] }
 /** One picture the site wants: its manifest name, the key it is drawn from, and what to draw. */
 export type Wanted =
   | { readonly kind: "part"; readonly name: string; readonly id: string; readonly key: string }
-  | { readonly kind: "block"; readonly name: string; readonly id: string; readonly key: string; readonly moment: Moment };
+  | { readonly kind: "block"; readonly name: string; readonly id: string; readonly key: string; readonly moment: Moment }
+  | { readonly kind: "link"; readonly name: string; readonly id: string; readonly key: string; readonly moment: Moment; readonly title: string };
 
 /** Each listed part id, in id order. */
 export function listedParts(catalog: Catalog): string[] {
@@ -175,16 +181,20 @@ export function blockPictureKey(catalog: Catalog, id: string): string {
   return `sha256:${sha256(lines.sort().join("\n"))} at ${atMs} ms${press === null ? "" : ` holding ${press}`}`;
 }
 
-/** Every picture the site wants, parts first, each in id order. A part with no model has none. */
+/** Every picture the site wants: the parts', the Blocks' and their links', each in id order. A part with no model has none. */
 export function wantedPictures(catalog: Catalog): Wanted[] {
   const parts = listedParts(catalog).flatMap((id): Wanted[] => {
     const key = pictureKey(catalog, id);
     return key === null ? [] : [{ kind: "part", name: id, id, key }];
   });
-  const blocks = listedBlocks(catalog).map(
-    (id): Wanted => ({ kind: "block", name: blockPicture(id), id, key: blockPictureKey(catalog, id), moment: momentOf(id) }),
-  );
-  return [...parts, ...blocks];
+  const blocks = [...catalog.blocks]
+    .map(({ record }) => ({ id: record.name, title: shortTitle(record.title), key: blockPictureKey(catalog, record.name), moment: momentOf(record.name) }))
+    .sort((a, b) => (a.id < b.id ? -1 : 1));
+  return [
+    ...parts,
+    ...blocks.map(({ id, key, moment }): Wanted => ({ kind: "block", name: blockPicture(id), id, key, moment })),
+    ...blocks.map(({ id, key, moment, title }): Wanted => ({ kind: "link", name: linkPicture(id), id, key: `${key} named ${title}`, moment, title })),
+  ];
 }
 
 /** Picture name to the key it was rendered from. */
@@ -207,12 +217,13 @@ export function pictureProblems(catalog: Catalog): string[] {
   for (const { kind, name, id, key } of wanted) {
     const had = manifest[name];
     const what = kind === "part" ? id : `Block ${id}`;
-    if (had === undefined || !existsSync(pictureFile(name))) problems.push(`${what} has no picture`);
+    const picture = kind === "link" ? "link picture" : "picture";
+    if (had === undefined || !existsSync(pictureFile(name))) problems.push(`${what} has no ${picture}`);
     else if (had !== key)
       problems.push(
         kind === "part"
           ? `${id}'s picture is stale: it was drawn from model ${had.slice(0, 12)}, and the registry has ${key.slice(0, 12)}`
-          : `Block ${id}'s picture is stale: it was drawn from ${had}, and the registry has ${key}`,
+          : `Block ${id}'s ${picture} is stale: it was drawn from ${had}, and the registry has ${key}`,
       );
   }
   const names = new Set(wanted.map((each) => each.name));

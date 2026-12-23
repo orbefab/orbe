@@ -6,11 +6,6 @@
       "node",
       "vite/client"
     ],
-    "paths": {
-      "@/*": [
-        "../../packages/brand/website/src/*"
-      ]
-    },
     "allowImportingTsExtensions": true
   },
   "include": [

@@ -19,7 +19,8 @@ Before a push, run `scripts/check.sh lint` and the tests of the crates you chang
 | --- | --- |
 | [`apps/orbe`](../apps/orbe/) | The `orbe` CLI in Rust. `orbe` is the binary. |
 | [`apps/viewer`](../apps/viewer/) | The page `orbe show` serves. |
-| [`apps/site`](../apps/site/) | The homepage at orbefab.com/orbe: the parts catalog, the Blocks live in 3D, and the registry. [`docs/site.md`](site.md) says how to build, check and deploy it. |
+| [`apps/home`](../apps/home/) | The home page of orbefab.com. [`docs/site.md`](site.md#the-home-page) says how to build and check it. |
+| [`apps/site`](../apps/site/) | The site at orbefab.com/orbe: the parts catalog, the Blocks live in 3D, and the registry. [`docs/site.md`](site.md) says how to build, check and deploy it. |
 | [`packages/scene`](../packages/scene/) | `orbe-scene` reads and checks scenes and part files and turns them into a netlist. |
 | [`packages/session`](../packages/session/) | `orbe-session` is a live session. |
 | [`packages/render`](../packages/render/) | `orbe-render` draws a scene as the viewer shows it, on the CPU, into a PNG, for `orbe render`, `orbe draw` and `orbe sheet --pictures`. Only `orbe` uses it, so the site's WASM never holds it, and `scripts/core-deps.sh` fails when another crate depends on it. |
@@ -30,7 +31,7 @@ Before a push, run `scripts/check.sh lint` and the tests of the crates you chang
 | [`packages/socs`](../packages/socs/) | Chips around a core. `espressif` is the ESP32-S3 and `microchip` is the ATmega328P. A chip never decodes a CPU's instructions. |
 | [`packages/scratch`](../packages/scratch/) | `orbe-scratch`, the temp folder the tests use. It is removed when it drops, even when a test panics, and folders a test locked are opened first. It also holds one read-only copy of `parts/` per test run, which test projects hard-link to, so no test can change the checkout. |
 | [`packages/viewer`](../packages/viewer/) | The 3D scene viewer, in React and three.js. |
-| [`packages/brand`](../packages/brand/README.md) | The Orbefab brand, copied unchanged from the website repo, with `scripts/brand.sh` to check and refresh the copy. |
+| [`packages/brand`](../packages/brand/README.md) | The Orbefab brand: the logo, the colours, the type and the rules for them, with the header, the footer and the message card its pages share. |
 | [`packages/asset-step`](../packages/asset-step/) | Imports each part's 3D model and checks it against the part's pins. |
 | [`packages/cad`](../packages/cad/) | Helpers for part models. A part's `model.py` uses build123d and these helpers. |
 | [`parts/`](../parts/) | The parts catalog. Each folder is one real part: `part.jsonc`, `model.py` when the model is built here, its 3D model and `asset.json`. |

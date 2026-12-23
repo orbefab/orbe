@@ -182,24 +182,6 @@ pub fn part_text(record: &str) -> Result<String, JsError> {
     part_lines(record).map_err(|text| JsError::new(&text))
 }
 
-/// The JSON text of the site's wire card: each wire kind a scene names, in the order its hint
-/// lists them, as `{"kind", "allowance", "basis"}`, where `allowance` says in words what a wire
-/// of that kind adds to the edge check's load.
-#[wasm_bindgen(js_name = wireCard)]
-pub fn wire_card() -> String {
-    let kinds: Vec<serde_json::Value> = orbe_scene::WIRE_ALLOWANCES
-        .iter()
-        .map(|allowance| {
-            serde_json::json!({
-                "kind": allowance.kind,
-                "allowance": allowance.text(),
-                "basis": allowance.basis,
-            })
-        })
-        .collect();
-    serde_json::Value::Array(kinds).to_string()
-}
-
 /// `partText`, with the refusal as text.
 pub fn part_lines(record: &str) -> Result<String, String> {
     let record: serde_json::Value =

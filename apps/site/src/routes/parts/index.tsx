@@ -13,7 +13,7 @@ export const Route = createFileRoute("/parts/")({
       path: at.parts,
     }),
   component: () => {
-    const { parts, wires } = Route.useLoaderData();
-    return <PartsPage parts={parts} wires={wires} />;
+    const { parts, blocks } = Route.useLoaderData();
+    return <PartsPage blocks={blocks} parts={parts} />;
   },
 });
