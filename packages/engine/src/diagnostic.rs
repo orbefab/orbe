@@ -2199,7 +2199,8 @@ pub enum Diagnostic {
     /// - `Panic`: ESP-IDF recorded a panic before it reset the chip, and the chip shows no more.
     ///
     /// The chip takes the sign of a crash from its registers, never from the console's text, as
-    /// [esp32s3.md](esp32s3.md#what-it-models) says. `ESP.restart()` is no crash.
+    /// [esp32s3.md](esp32s3.md#what-it-models) and [esp32.md](esp32.md#restarts-and-crashes) say.
+    /// `ESP.restart()` is no crash.
     ChipCrashed {
         part: Ref,
         at: Time,

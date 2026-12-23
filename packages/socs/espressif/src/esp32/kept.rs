@@ -90,7 +90,7 @@ const ROWS: &[Row] = &[
     free(0x3ff4_80a8, 0),
     free(0x3ff4_80b0, 0),
     free(0x3ff4_80b4, 0),
-    free(0x3ff4_80b8, 0),
+    free(STORE6, 0),
     free(0x3ff4_80bc, 0),
     but(0x3ff4_80c8, 0, 0x0003_ffff, "a hold of the pads"),
     // The ROM's check of RTC memory, `set_rtc_memory_crc`, which IDF starts on the way into a deep
@@ -118,6 +118,9 @@ const ROWS: &[Row] = &[
     // I2S1, whose clock IDF's start turns to the audio PLL while the block is off.
     free(0x3ff6_d0ac, 0x4),
 ];
+
+/// `RTC_CNTL_STORE6_REG`, where IDF records why it resets the chip.
+pub(crate) const STORE6: u32 = 0x3ff4_80b8;
 
 const POWER_DOWN: &str = "a memory or a power domain turned off";
 

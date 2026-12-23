@@ -4,9 +4,9 @@
 
 use orbe_mcu::{self as mcu, Note};
 use orbe_model::{Drive, Time};
-use orbe_xtensa::{Cause, Missing, Raise, Unimplemented};
+use orbe_xtensa::{Cause, Missing, Raise, Raised, Unimplemented};
 
-use crate::s3::{CoreId, Crash, CrashKind, FlashRefusal, PadDrive, Pc, TICK_HZ, Tick};
+use crate::s3::{CoreId, Crash, CrashKind, FlashRefusal, PadDrive, Pc, ResetCause, TICK_HZ, Tick};
 
 /// The last tick at or before `at`.
 pub(crate) fn tick(at: Time) -> Tick {
@@ -90,6 +90,30 @@ pub(crate) fn flash_refused(refusal: FlashRefusal, at: Pc) -> mcu::Fault {
     }
 }
 
+/// Why ESP-IDF resets the chip, from `store6`, the word in `RTC_CNTL_STORE6_REG`. IDF records a hint
+/// there as `hint | hint << 16 | 1 << 31` before a panic or watchdog reset, and `esp_restart`
+/// leaves it 0, which is `None`. Any other word, or none, is a cause the model cannot read.
+pub(crate) fn recorded_cause(store6: Option<u32>) -> Option<ResetCause> {
+    let word = match store6 {
+        Some(0) => return None,
+        Some(word) => word,
+        None => return Some(ResetCause::Unreadable),
+    };
+    let hint = word & 0x7fff;
+    if word & 1 << 31 == 0 || (word >> 16) & 0x7fff != hint {
+        return Some(ResetCause::Unreadable);
+    }
+    Some(match hint {
+        3 => return None,
+        4 => ResetCause::Panic,
+        5 => ResetCause::InterruptWatchdog,
+        6 => ResetCause::TaskWatchdog,
+        7 => ResetCause::Watchdog,
+        9 => ResetCause::Brownout,
+        _ => ResetCause::Unreadable,
+    })
+}
+
 /// `DEBUGCAUSE` bit 2 is a data breakpoint, and bits 8 to 11 its number. FreeRTOS guards the end
 /// of the running task's stack with number 1, `XCHAL_NUM_DBREAK - 1`, as IDF v5.5.5's
 /// `components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c` sets it, and its panic handler
@@ -98,7 +122,7 @@ const DEBUGCAUSE_DBREAK: u32 = 1 << 2;
 const STACK_BREAK: u32 = 1;
 
 /// What a program crashed with whose core raised `why`, with no handler that returned from it.
-pub(crate) fn raised_as(why: Raise) -> CrashKind {
+fn raised_as(why: Raise) -> CrashKind {
     match why {
         Raise::Fault(cause) => CrashKind::Exception(cause),
         Raise::Debug(cause)
@@ -108,6 +132,36 @@ pub(crate) fn raised_as(why: Raise) -> CrashKind {
         }
         Raise::Debug(_) => CrashKind::Debug,
     }
+}
+
+/// What the program on a core crashed with, when that core is in a panic handler, and the PC it
+/// crashed at. Each sign is one no sound program leaves there:
+///
+/// - IDF's task watchdog handler records its reset reason in `RTC_CNTL_STORE6_REG`, whose cause is
+///   `recorded`, before it calls the panic handler, with no exception.
+/// - The core raised an exception that no handler has returned from.
+/// - Timer group 1's watchdog, which IDF uses to find interrupts off for too long, raised its
+///   interrupt. Only the panic handler takes it, from the PC `interrupted`.
+pub(crate) fn crash_sign(
+    recorded: Option<ResetCause>,
+    raised: Option<Raised>,
+    interrupted: Option<u32>,
+) -> Option<(CrashKind, Option<u32>)> {
+    if recorded == Some(ResetCause::TaskWatchdog) {
+        return Some((CrashKind::TaskWatchdog, None));
+    }
+    if let Some(raised) = raised {
+        return Some((raised_as(raised.why), Some(raised.pc)));
+    }
+    interrupted.map(|pc| (CrashKind::InterruptWatchdog, Some(pc)))
+}
+
+/// Whether IDF recorded `cause` before it reset the chip after a crash.
+pub(crate) fn panicked(cause: Option<ResetCause>) -> bool {
+    matches!(
+        cause,
+        Some(ResetCause::Panic | ResetCause::InterruptWatchdog | ResetCause::TaskWatchdog)
+    )
 }
 
 /// `crash` as a note of one crash. A CPU exception has the name IDF v5.5.5's panic handler prints

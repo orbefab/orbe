@@ -752,7 +752,7 @@ Refs are the chip. `t_ps` is the time of the first crash of this kind, when the 
 - `TaskWatchdog`: a task kept the idle task from running for longer than ESP-IDF's task watchdog allows. `pc` is `null`, and the console names the task.
 - `Panic`: ESP-IDF recorded a panic before it reset the chip, and the chip shows no more.
 
-The chip takes the sign of a crash from its registers, never from the console's text, as [esp32s3.md](esp32s3.md#what-it-models) says. `ESP.restart()` is no crash.
+The chip takes the sign of a crash from its registers, never from the console's text, as [esp32s3.md](esp32s3.md#what-it-models) and [esp32.md](esp32.md#restarts-and-crashes) say. `ESP.restart()` is no crash.
 
 ## chip.stack_overflow
 

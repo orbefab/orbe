@@ -19,7 +19,7 @@ use orbe_mcu::{self as mcu, Frame, Mcu, Note, Phase};
 use orbe_model::{Drive, Readings, Stop, Time};
 
 use super::{Esp32, Fault, Halt, Load, Refused, Why};
-use crate::host::{flash_refused, pad_drive, pc, tick, time, unsupported};
+use crate::host::{crashed, flash_refused, fold_crashes, pad_drive, pc, tick, time, unsupported};
 use crate::s3::{PadDrive, Pc, Tick};
 
 /// The supply pins, the GPIOs a board can wire, and the chip's enable and reset pin, `CHIP_PU`,
@@ -94,6 +94,8 @@ pub struct Bridge {
     fault: Option<(Time, Fault)>,
     /// The frames sent before the chip last turned off that `deliver` has not handed over.
     archived: VecDeque<Frame>,
+    /// The program's crashes before the chip last turned off.
+    archived_notes: Vec<(Time, Note)>,
     /// Its program had started before the chip last turned off.
     ran: bool,
     /// Bit `k` is output `k`, which its program drove high or low up to some stop. What it drives
@@ -111,6 +113,7 @@ impl Clone for Bridge {
             pulled_down: self.pulled_down.clone(),
             levels: self.levels.clone(),
             archived: self.archived.clone(),
+            archived_notes: self.archived_notes.clone(),
             ..*self
         }
     }
@@ -133,6 +136,7 @@ impl Clone for Bridge {
             served,
             fault,
             archived,
+            archived_notes,
             ran,
             drove,
         } = self;
@@ -143,6 +147,7 @@ impl Clone for Bridge {
         pulled_down.clone_from(&source.pulled_down);
         levels.clone_from(&source.levels);
         archived.clone_from(&source.archived);
+        archived_notes.clone_from(&source.archived_notes);
         *outputs = source.outputs;
         *under = source.under;
         *power = source.power;
@@ -179,6 +184,7 @@ impl Bridge {
             served: None,
             fault: None,
             archived: VecDeque::new(),
+            archived_notes: Vec::new(),
             ran: false,
             drove: 0,
         };
@@ -320,9 +326,18 @@ impl Bridge {
         self.drain(through, |frame| sent.push(frame));
         sent.sort_by_key(|frame| frame.end);
         self.archived.extend(sent);
+        let notes: Vec<_> = self.crashes(at).collect();
+        self.archived_notes.extend(notes);
         self.chip.power_cycle();
         self.power = Power::Off;
         self.next = Some((Time::from_ps(at.as_ps() + 1), Next::PowerOff));
+    }
+
+    /// Its program's crashes since it last turned on, through `through`.
+    fn crashes(&self, through: Time) -> impl Iterator<Item = (Time, Note)> + '_ {
+        let crashes = self.chip.crashes().iter();
+        let notes = crashes.map(|crash| (self.time(crash.at), crashed(crash)));
+        notes.filter(move |&(at, _)| at <= through)
     }
 
     /// Hands over each frame that ended by `through`.
@@ -506,7 +521,9 @@ impl Mcu for Bridge {
         self.chip.off_read(gpio).map(|at| self.time(at))
     }
 
-    fn notes(&self, _through: Time) -> Vec<(Time, Note)> {
-        Vec::new()
+    fn notes(&self, through: Time) -> Vec<(Time, Note)> {
+        let archived = self.archived_notes.iter().cloned();
+        let archived = archived.filter(|&(at, _)| at <= through);
+        fold_crashes(archived.chain(self.crashes(through)).collect())
     }
 }

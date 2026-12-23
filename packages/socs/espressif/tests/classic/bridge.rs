@@ -4,7 +4,7 @@
 use super::run::random_steps;
 use super::{ROMS, Rom, chip, flash};
 use orbe_espressif::esp32::{BROWN_OUT_V, Bridge, Load, Speed, TICK_HZ, adc_pad};
-use orbe_mcu::{Fault, Frame, Mcu, Setting};
+use orbe_mcu::{Crash, Fault, Frame, Mcu, Note, Setting};
 use orbe_model::{Drive, Readings, Time};
 
 const MS: u64 = 1_000_000_000;
@@ -346,4 +346,44 @@ fn what_the_model_refuses_ends_the_run_with_its_name() {
     };
     let asked = Setting::Asked("a conversion of a pin with no net");
     assert_eq!((peripheral, setting), ("the ADC (SENS)", asked));
+}
+
+/// `crashes` restarts itself and then crashes in seven ways, on either core. Each crash is one note
+/// of its kind, and the restart is none. They outlast the chip's power.
+#[test]
+fn each_crash_of_a_sketch_is_told_once_by_its_kind() {
+    let mut host = Host::new(&ROMS[1], flash("crashes"), &[2], true);
+    host.run(Time::ZERO, ms(10_000), whole);
+    assert_eq!(host.bridge.fault(), None);
+    let text = host.told.text();
+    assert!(text.contains("step 8 after reason 6"), "{text}");
+    let told = |host: &Host, through| -> Vec<(Crash, u8, bool, u32)> {
+        let notes = host.bridge.notes(through).into_iter();
+        notes
+            .map(|(_, note)| match note {
+                Note::Crashed {
+                    kind,
+                    core,
+                    pc,
+                    times,
+                } => (kind, core, pc.is_some(), times),
+                note => panic!("{note:?}"),
+            })
+            .collect()
+    };
+    let crashes = [
+        (Crash::Exception("StoreProhibited"), 1, true, 1),
+        (Crash::Exception("IllegalInstruction"), 1, true, 1),
+        (Crash::Exception("IntegerDivideByZero"), 1, true, 1),
+        (Crash::Exception("InstrFetchProhibited"), 1, true, 1),
+        (Crash::StackCanary, 1, true, 1),
+        (Crash::InterruptWatchdog, 1, true, 1),
+        (Crash::TaskWatchdog, 0, false, 1),
+    ];
+    assert_eq!(told(&host, ms(10_000)), crashes, "{text}");
+    assert_eq!(told(&host, ms(10)), []);
+    host.on = false;
+    host.settle(ms(10_000));
+    host.run(ms(10_000), ms(10_100), whole);
+    assert_eq!(told(&host, ms(10_100)), crashes);
 }

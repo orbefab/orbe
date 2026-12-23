@@ -55,6 +55,7 @@ use super::uart::{self, Uarts};
 use super::usb::{self, UsbSerialJtag};
 use super::wifi::{self, Radio, Store};
 use super::{Duty, Pc, RAM, Refused, ResetCause, Touch};
+use crate::host::recorded_cause;
 
 pub(crate) const SRAM: usize = 512 * 1024;
 /// RTC fast memory, on both buses at one address.
@@ -450,30 +451,6 @@ const SYS_RST: u32 = 1 << 31;
 /// `RTC_CNTL_STORE6_REG`, where ESP-IDF records why it resets the chip. IDF v5.5.5,
 /// `components/esp_system/port/soc/esp32s3/reset_reason.c`.
 const STORE6: u32 = 0xc8;
-
-/// Why the chip resets, from `store6`, the word in `RTC_CNTL_STORE6_REG`. IDF records a hint
-/// there as `hint | hint << 16 | 1 << 31` before a panic or watchdog reset, and `esp_restart`
-/// leaves it 0, which is `None`. Any other word, or none, is a cause the model cannot read.
-fn reset_cause(store6: Option<u32>) -> Option<ResetCause> {
-    let word = match store6 {
-        Some(0) => return None,
-        Some(word) => word,
-        None => return Some(ResetCause::Unreadable),
-    };
-    let hint = word & 0x7fff;
-    if word & 1 << 31 == 0 || (word >> 16) & 0x7fff != hint {
-        return Some(ResetCause::Unreadable);
-    }
-    Some(match hint {
-        3 => return None,
-        4 => ResetCause::Panic,
-        5 => ResetCause::InterruptWatchdog,
-        6 => ResetCause::TaskWatchdog,
-        7 => ResetCause::Watchdog,
-        9 => ResetCause::Brownout,
-        _ => ResetCause::Unreadable,
-    })
-}
 
 /// An access whose effect on a pin, a clock or a reading is nil with Wi-Fi and Bluetooth off.
 /// A read returns 0 and a store is dropped, and the run does not list it. Any other address
@@ -1399,7 +1376,7 @@ impl Soc {
     /// Why the program resets the chip, as `RTC_CNTL_STORE6_REG` holds it, which is `None` from
     /// `esp_restart`.
     pub(crate) fn reset_cause(&self) -> Option<ResetCause> {
-        reset_cause(self.plain.get(&(RTC_CNTL + STORE6)).copied())
+        recorded_cause(self.plain.get(&(RTC_CNTL + STORE6)).copied())
     }
 
     /// Keeps `steer` unless the step already has a stronger one.

@@ -13,14 +13,18 @@
 //! resets and stalls the PRO CPU. Both cores exist from power-on, with the APP CPU held. `CCOUNT`
 //! counts through a hold.
 //!
+//! IDF's panic handler stalls the other CPU before it prints, so a stall of one core by the other
+//! is where the run looks for a crash, as [`crash_sign`] says.
+//!
 //! On a chip that follows its draw, each core stops where it enters `WAITI` and where it takes the
 //! interrupt that ends one, so the run sees each change of how many cores run at its cycle.
 
 use orbe_xtensa::{Core, Cycle, Decodes, RamSpin, Sr, Stop};
 
 use super::soc::{CoreBus, Soc, Step};
+use crate::host::{crash_sign, panicked};
 use crate::running::Running;
-use crate::s3::{CoreId, Tick};
+use crate::s3::{CoreId, Crash, CrashKind, Tick};
 
 type Xtensa = Core<orbe_xtensa::Esp32>;
 
@@ -96,6 +100,11 @@ pub(crate) struct Cores {
     reached: Cycle,
     /// FreeRTOS ran its tick on a core that a reset has started over since.
     ticked: bool,
+    /// A crash the run has not taken.
+    pub(crate) crash: Option<Crash>,
+    /// The [`Soc::starts`] of the last crash. A panic that itself faults, and the restart after a
+    /// panic, stall or reset the other core again before the next program starts.
+    crashed: Option<u32>,
     /// How many cores the chip draws for.
     running: Running,
     /// Whether each core stops where its `WAITI` starts and ends, so the run follows `running`.
@@ -118,6 +127,8 @@ impl Cores {
             lanes: BOTH.map(|id| Lane::new(id, soc.held(id))),
             reached: Cycle(0),
             ticked: false,
+            crash: None,
+            crashed: None,
             running: Running::new(1),
             waits: false,
         }
@@ -199,6 +210,7 @@ impl Cores {
 
     /// Starts both cores over at `at`, as a reset of the whole chip does.
     pub(crate) fn reset(&mut self, soc: &mut Soc, at: Cycle) {
+        self.crash_at_restart(at, soc);
         for id in BOTH {
             self.start_over(id, at);
             self.lanes[id as usize].held = soc.held(id);
@@ -312,6 +324,12 @@ impl Cores {
                 Cycle(start.0 + bias(id))
             };
             let held = soc.held(id);
+            if held && !self.lanes[id as usize].held && id != storer && soc.stalled(id) {
+                self.look_for_crash(storer, start, soc);
+            }
+            if reset && id == CoreId::Pro {
+                self.crash_at_restart(start, soc);
+            }
             let lane = &mut self.lanes[id as usize];
             if held != lane.held {
                 lane.rouse(at);
@@ -324,6 +342,44 @@ impl Cores {
             if reset {
                 self.start_over(id, at);
             }
+        }
+    }
+}
+
+impl Cores {
+    /// What the program on `core` crashed with, as [`crash_sign`] says. The panic handler takes
+    /// the interrupt watchdog at level 5.
+    fn crash(&self, core: CoreId, soc: &Soc) -> Option<(CrashKind, Option<u32>)> {
+        let core = &self.lanes[core as usize].core;
+        let interrupted = soc.interrupt_watchdog();
+        let interrupted = interrupted.then(|| core.special(Sr::Epc5));
+        crash_sign(soc.recorded(), core.raised(), interrupted)
+    }
+
+    /// Keeps the crash `core` handles at `at`, when it handles one, unless one was found since the
+    /// program started.
+    fn look_for_crash(&mut self, core: CoreId, at: Cycle, soc: &Soc) {
+        if self.crashed == Some(soc.starts) {
+            return;
+        }
+        if let Some((kind, pc)) = self.crash(core, soc) {
+            self.crashed = Some(soc.starts);
+            let at = soc.time(at);
+            self.crash = Some(Crash { at, core, kind, pc });
+        }
+    }
+
+    /// As [`Cores::look_for_crash`], where the PRO CPU starts over at `at`, for a panic that
+    /// stalled no core on its way.
+    fn crash_at_restart(&mut self, at: Cycle, soc: &Soc) {
+        if self.crashed != Some(soc.starts) && panicked(soc.recorded()) {
+            let found = BOTH
+                .into_iter()
+                .find_map(|core| Some((core, self.crash(core, soc)?)));
+            let (core, (kind, pc)) = found.unwrap_or((CoreId::Pro, (CrashKind::Panic, None)));
+            let at = soc.time(at);
+            self.crash = Some(Crash { at, core, kind, pc });
+            self.crashed = Some(soc.starts);
         }
     }
 }

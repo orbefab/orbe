@@ -29,6 +29,7 @@ use super::rtc::{self, ResetCause, Rtc};
 use super::sha::{self, Sha};
 use super::timers::{self, Group};
 use super::uart::{self, Clocks, Uart};
+use crate::host::{panicked, recorded_cause};
 use crate::s3::clock::{CpuClock, Source, XTAL};
 use crate::s3::rng::{RNG_EN, Rng};
 use crate::s3::{CoreId, FlashRefusal, PadDrive, Tick};
@@ -130,6 +131,8 @@ pub(crate) struct Soc {
     pub(crate) draws: bool,
     /// The first tick at which what it draws may have changed since the run last looked.
     pub(crate) redrawn: Option<Tick>,
+    /// How many programs have started after a crash, and taken its record away.
+    pub(crate) starts: u32,
     /// The cycle of the clock's last change.
     clock_since: Cycle,
     /// The latest tick a peripheral saw. A later access is never earlier.
@@ -191,6 +194,7 @@ impl Soc {
             promised: NEVER,
             draws: false,
             redrawn: None,
+            starts: 0,
             clock_since: Cycle(0),
             latest: Tick(0),
             steer: false,
@@ -237,6 +241,7 @@ impl Soc {
         (self.buses.whole, self.buses.told) = (old.whole, old.told);
         self.watch(now);
         self.kept.reset(rtc);
+        self.starts += u32::from(rtc);
         self.rtc.reset_core(now);
         if rtc {
             let under = self.rtc.under();
@@ -500,6 +505,23 @@ impl Soc {
     pub(crate) fn resets_at(&self) -> Option<(Tick, ResetCause)> {
         let timers = self.timers.iter().filter_map(Group::resets_at);
         timers.chain(self.rtc.resets_at()).min_by_key(|&(at, _)| at)
+    }
+
+    /// Why IDF recorded that it resets the chip.
+    pub(crate) fn recorded(&self) -> Option<crate::s3::ResetCause> {
+        recorded_cause(self.kept.read(kept::STORE6))
+    }
+
+    /// Whether timer group 1's watchdog, IDF's interrupt watchdog, raised its interrupt with no
+    /// feed since. IDF's handler clears the interrupt before it knows whether a CPU is stuck, and
+    /// feeds the watchdog when none is.
+    pub(crate) fn interrupt_watchdog(&self) -> bool {
+        self.timers[1].dog_unfed()
+    }
+
+    /// Whether the RTC controller stalls `id`.
+    pub(crate) fn stalled(&self, id: CoreId) -> bool {
+        self.rtc.stalled(id)
     }
 
     /// Whether something holds `id`.
@@ -848,7 +870,13 @@ impl Soc {
             }
             _ => None,
         }
-        .or_else(|| told(self.kept.write(addr, value)))
+        .or_else(|| {
+            let crashed = panicked(self.recorded());
+            let stored = self.kept.write(addr, value);
+            // IDF's start takes the record of a crash away once it has read it.
+            self.starts += u32::from(crashed && !panicked(self.recorded()));
+            told(stored)
+        })
         .unwrap_or_else(|| refused(blocks::unkept(addr)))
     }
 

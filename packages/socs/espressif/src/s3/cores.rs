@@ -65,8 +65,8 @@ use orbe_xtensa::{Core, Cycle, Decodes, RamSpin, Sr, Stop};
 use super::app::{Move, Steer};
 use super::clock::Tick;
 use super::soc::{CoreBus, Ending, Soc, Step};
-use super::{Crash, CrashKind, Refused, ResetCause};
-use crate::host::raised_as;
+use super::{Crash, CrashKind, Refused};
+use crate::host::{crash_sign, panicked};
 use crate::running::Running;
 
 /// Which of the S3's two CPUs.
@@ -645,12 +645,7 @@ impl Cores {
     /// recorded in `RTC_CNTL_STORE6_REG`. A program built for one core stalls no other in its
     /// panic, so its crash shows here first.
     pub(crate) fn crash_at_boot(&mut self, at: Tick, soc: &Soc) {
-        let cause = soc.reset_cause();
-        let panicked = matches!(
-            cause,
-            Some(ResetCause::Panic | ResetCause::InterruptWatchdog | ResetCause::TaskWatchdog)
-        );
-        if self.crashed || !panicked {
+        if self.crashed || !panicked(soc.reset_cause()) {
             return;
         }
         let found = [CoreId::Pro, CoreId::App]
@@ -662,24 +657,13 @@ impl Cores {
         self.crash = Some(Crash { at, core, kind, pc });
     }
 
-    /// What the program on `core` crashed with, when that core is in a panic handler, and the PC
-    /// it crashed at. Each sign is one no sound program leaves there:
-    ///
-    /// - IDF's task watchdog handler records its reset reason in `RTC_CNTL_STORE6_REG` before it
-    ///   calls the panic handler, with no exception.
-    /// - The core raised an exception that no handler has returned from.
-    /// - Timer group 1's watchdog, which IDF uses to find interrupts off for too long, raised its
-    ///   interrupt. Only the panic handler takes it, at level 4.
+    /// What the program on `core` crashed with, as [`crash_sign`] says. The panic handler takes
+    /// the interrupt watchdog at level 4.
     fn crash(&self, core: CoreId, soc: &Soc) -> Option<(CrashKind, Option<u32>)> {
-        if soc.reset_cause() == Some(ResetCause::TaskWatchdog) {
-            return Some((CrashKind::TaskWatchdog, None));
-        }
         let core = self.core(core);
-        if let Some(raised) = core.raised() {
-            return Some((raised_as(raised.why), Some(raised.pc)));
-        }
-        (soc.watchdogs.timg1_raised())
-            .then(|| (CrashKind::InterruptWatchdog, Some(core.special(Sr::Epc4))))
+        let interrupted = soc.watchdogs.timg1_raised();
+        let interrupted = interrupted.then(|| core.special(Sr::Epc4));
+        crash_sign(soc.reset_cause(), core.raised(), interrupted)
     }
 
     /// Draws on for the cores that ran before the chip booted again at `now`, until the new

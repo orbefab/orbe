@@ -54,7 +54,7 @@ pub use soc::{PadChange, Why};
 pub use spi::{SpiPads, Transfer};
 pub use uart::Sent;
 
-pub use crate::s3::{CoreId, FlashRefusal, PadDrive, Speed, TICK_HZ, Tick};
+pub use crate::s3::{CoreId, Crash, CrashKind, FlashRefusal, PadDrive, Speed, TICK_HZ, Tick};
 
 /// What a chip starts from.
 #[derive(Clone, Debug)]
@@ -113,6 +113,7 @@ pub struct Esp32 {
     cores: Cores,
     /// Each reset of the whole chip, power-on apart.
     resets: Vec<(Tick, ResetCause)>,
+    crashes: Vec<Crash>,
     fault: Option<Fault>,
     /// The bytes the run halted at last.
     told: Option<Transfer>,
@@ -137,6 +138,7 @@ impl Esp32 {
             cores: Cores::new(&soc),
             soc,
             resets: Vec::new(),
+            crashes: Vec::new(),
             fault: None,
             told: None,
             drawn: Load::Off,
@@ -185,6 +187,11 @@ impl Esp32 {
     /// since it resets the CPUs one by one.
     pub fn resets(&self) -> &[(Tick, ResetCause)] {
         &self.resets
+    }
+
+    /// Each crash of the program so far, in order.
+    pub fn crashes(&self) -> &[Crash] {
+        &self.crashes
     }
 
     /// The flash's bytes as the sketch has left them, which a later power-on can start from.
@@ -348,6 +355,7 @@ impl Esp32 {
             let until = self.soc.clock.cycle_after(end.min(Tick(limit.0 + 1)));
             let early = self.cores.run_until(&mut self.soc, until);
             let now = self.tick();
+            self.crashes.extend(self.cores.crash.take());
             if let Some(Early::Stopped(core, stop)) = early {
                 let why = match stop {
                     Stop::Unimplemented(missing) => Why::Core(missing),
@@ -374,6 +382,7 @@ impl Esp32 {
         self.resets.push((now, cause));
         self.soc.dport.recorded = recorded;
         self.cores.reset(&mut self.soc, at);
+        self.crashes.extend(self.cores.crash.take());
     }
 }
 

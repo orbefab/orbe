@@ -237,6 +237,8 @@ pub(crate) struct Group {
     timers: [Timer; 3],
     lact_rtc: u32,
     dog: Watchdog,
+    /// The watchdog raised its interrupt, and nothing has fed it since.
+    dog_unfed: bool,
     wdt_config: [u32; 2],
     unlocked: u32,
     calibration: Calibration,
@@ -254,6 +256,7 @@ impl Group {
             timers: TIMERS.map(|(_, config)| Timer::new(config)),
             lact_rtc: 0,
             dog: Watchdog::new(apb, [0x018c_ba80, 0x07ff_ffff, 0x000f_ffff, 0x000f_ffff]),
+            dog_unfed: false,
             wdt_config: [0x0004_c000, 0x0001_0000],
             unlocked: WDT_KEY,
             calibration: Calibration {
@@ -305,6 +308,7 @@ impl Group {
         }
         if self.dog.settle(now) {
             self.raw |= WDT_BIT;
+            self.dog_unfed = true;
         }
     }
 
@@ -323,6 +327,11 @@ impl Group {
     /// Whether a timer or the watchdog counts.
     pub(crate) fn counts(&self) -> bool {
         self.timers.iter().any(|timer| timer.config & EN != 0) || self.dog.resets_at().is_some()
+    }
+
+    /// Whether its watchdog raised its interrupt, and no store has fed it since.
+    pub(crate) fn dog_unfed(&self) -> bool {
+        self.dog_unfed
     }
 
     /// The interrupt lines that are high: T0's, T1's, the watchdog's and the LAC timer's.
@@ -430,7 +439,10 @@ impl Group {
                 self.wdt_config[1] = value;
             }
             0x50..=0x5c => self.dog.holds[(offset - 0x50) as usize / 4] = value,
-            WDT_FEED => self.dog.feed(now),
+            WDT_FEED => {
+                self.dog.feed(now);
+                self.dog_unfed = false;
+            }
             WDT_WPROTECT => self.unlocked = value,
             LACT_RTC => self.lact_rtc = value,
             CAL if self.index != 0 => return None,
