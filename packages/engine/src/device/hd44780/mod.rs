@@ -33,6 +33,7 @@ use crate::netlist::{Model, NetId, Netlist, PartId, Threshold, Value};
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage_at};
 use crate::ratings::{PinRatings, rail_margin_pins};
 use crate::watch::{Guaranteed, Signal, Watch};
+use crate::world::Param;
 
 pub use glass::{backlight_on, glass, text_visible, visible_lines};
 pub use model::controller::{HEIGHT, WIDTH};
@@ -169,18 +170,52 @@ pub(crate) fn chip(part: PartId, dev: &Hd44780) -> Chip {
     }
 }
 
-/// Whether a potentiometer sets `V0` and its track reaches `VSS`, so a turn toward `VSS` brings
-/// `VDD - V0` over the LCD voltage floor. The wiper is on `V0` with an end on `VSS`, or the
-/// wiper is on `VSS` with an end on `V0`. A wiper with both ends elsewhere, such as on `VDD`,
-/// blanks the glass at every turn.
+/// The share of its track a potentiometer keeps at its end, at most. Bourns 3362 (REV. 03/25),
+/// Absolute Minimum Resistance, 1 % or 2 ohms.
+const KNOB_END: f64 = 0.01;
+
+/// Whether a turn of a potentiometer can bring `VDD - V0` over the LCD voltage floor.
+///
+/// The potentiometer joins `V0` to `VSS`, with its wiper on one and an end of its track on the
+/// other, and nothing else sets `V0`. Beside it the net may hold the `V0` of any display,
+/// capacitors, and resistors the knob outweighs at its end. Any other part there, such as the
+/// supply or the chip `V0` is shorted to, holds `V0` at every turn. The resistors count as if
+/// all went to `VDD`, at the module's minimum supply.
 pub(crate) fn contrast_knob(netlist: &Netlist, lcd: &Hd44780) -> bool {
     let (v0, vss) = (lcd.pins[V0], lcd.pins[VSS]);
-    netlist.parts().any(|(_, part)| {
-        let Model::Potentiometer(pot) = &part.model else {
-            return false;
-        };
-        let [a, wiper, b] = pot.pins;
-        (wiper == v0 && [a, b].contains(&vss)) || (wiper == vss && [a, b].contains(&v0))
+    let mut track = None;
+    let mut pull = 0.0;
+    for (_, part) in netlist.parts() {
+        if !part.model.pins().contains(&v0) {
+            continue;
+        }
+        match &part.model {
+            Model::Potentiometer(pot) if track.is_none() => {
+                let [a, wiper, b] = pot.pins;
+                let joins = (wiper == v0 && [a, b].contains(&vss))
+                    || (wiper == vss && [a, b].contains(&v0));
+                if !joins {
+                    return false;
+                }
+                track = Some(pot.resistance.si.get());
+            }
+            Model::Resistor(resistor) => {
+                let Param::Fixed(ohms) = &resistor.resistance else {
+                    return false;
+                };
+                if !resistor.pins.contains(&vss) {
+                    pull += 1.0 / ohms.si.get();
+                }
+            }
+            Model::Capacitor(_) => {}
+            Model::Chip(crate::netlist::Chip::Hd44780(other))
+                if (0..other.pins.len()).all(|pin| pin == V0 || other.pins[pin] != v0) => {}
+            _ => return false,
+        }
+    }
+    track.is_some_and(|track| {
+        let least = lcd.operating_voltage.si.get() / (1.0 + KNOB_END * track * pull);
+        least >= lcd.lcd_voltage.si.get()
     })
 }
 

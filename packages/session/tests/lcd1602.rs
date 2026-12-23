@@ -271,6 +271,59 @@ fn a_contrast_knob_with_no_way_to_ground_is_a_problem() {
     assert_eq!(rules(&mut live), ["chip.protocol contrast"]);
 }
 
+/// Only a knob that sets `V0` by itself can bring the text back. `V0` shorted to a rail stays
+/// blank at every turn, and so does one a small resistor pulls to `VDD`.
+#[test]
+fn a_contrast_knob_that_cannot_move_v0_is_a_problem() {
+    let shorted = |wires: &[[&'static str; 2]], extra: Value| {
+        let mut all = BUS4.to_vec();
+        all.extend_from_slice(wires);
+        let mut live = open_with(HELLO, &all, true, &SUPPLY, extra);
+        ok(&mut live, "step 200ms");
+        ok(&mut live, "expect @lcd.text line 0 \"\"");
+        let mut rules = rules(&mut live);
+        rules.retain(|rule| rule.starts_with("chip.protocol"));
+        rules
+    };
+    let resistor = |ohms: &str| json!({ "r2": { "type": "resistor-axial", "resistance": ohms } });
+    let pulled = [["r2.a", "nano.5V"], ["r2.b", "lcd.V0"]];
+    for (wires, extra) in [
+        (&[["lcd.V0", "nano.5V"]][..], json!({})),
+        (&[["lcd.V0", "nano.3V3"]][..], json!({})),
+        (&pulled[..], resistor("10")),
+    ] {
+        assert_eq!(
+            shorted(wires, extra),
+            ["chip.protocol contrast"],
+            "{wires:?}"
+        );
+    }
+}
+
+/// A resistor or a capacitor beside the knob leaves it in charge of `V0`.
+#[test]
+fn a_contrast_knob_with_a_resistor_and_a_capacitor_on_v0_is_still_a_knob() {
+    let mut wires = BUS4.to_vec();
+    wires.extend([
+        ["r2.a", "nano.5V"],
+        ["r2.b", "lcd.V0"],
+        ["c1.a", "lcd.V0"],
+        ["c1.b", "nano.GND"],
+    ]);
+    let extra = json!({
+        "r2": { "type": "resistor-axial", "resistance": "4.7k" },
+        "c1": { "type": "capacitor-ceramic-disc", "capacitance": "100n" },
+    });
+    let mut live = open_with(HELLO, &wires, true, &SUPPLY, extra);
+    ok(&mut live, "set @trim.position 0.9");
+    ok(&mut live, "step 200ms");
+    ok(&mut live, "expect @lcd.text line 0 \"\"");
+    assert_eq!(rules(&mut live), ["chip.protocol contrast_knob"]);
+    ok(&mut live, "set @trim.position 0.01");
+    ok(&mut live, "step 100ms");
+    ok(&mut live, "expect @lcd.text line 0 \"hello, world!\"");
+}
+
 /// A reset lets go of the whole bus. The LCD's pull-ups raise RS and the data while E stays
 /// where it was, which is no bus cycle, so the reset button breaks no timing at any moment.
 #[test]
