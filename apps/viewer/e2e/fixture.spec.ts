@@ -260,7 +260,7 @@ async function downOn(page: Page, ref: string, rest: number[]) {
 }
 
 const STAGE_THEMES = {
-  dark: { stage: "#17191c", mat: "#202327", line: "#2c3036" },
+  dark: { stage: "#111216", mat: "#16181d", line: "#262931" },
   light: { stage: "#e9e9ec", mat: "#e2e2e6", line: "#d2d2d8" },
 } as const;
 
@@ -272,7 +272,7 @@ async function setStageTheme(page: Page, name: keyof typeof STAGE_THEMES) {
     root.style.setProperty("--stage-mat", theme.mat);
     root.style.setProperty("--stage-line", theme.line);
     root.classList.remove("light", "dark");
-    root.classList.add(theme.stage === "#17191c" ? "dark" : "light");
+    root.classList.add(theme.stage === "#111216" ? "dark" : "light");
   }, theme);
   await page.waitForFunction(
     (hex) => window.orbeViewer.get().scene.background?.getHexString?.() === hex,

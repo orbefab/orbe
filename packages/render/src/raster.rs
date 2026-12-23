@@ -153,10 +153,10 @@ impl Stage {
     }
 
     pub(crate) fn dark() -> Stage {
-        let line = hex_linear("#2c3036");
+        let line = hex_linear("#262931");
         Stage {
-            background: hex_linear("#17191c"),
-            mat: hex_linear("#202327"),
+            background: hex_linear("#111216"),
+            mat: hex_linear("#16181d"),
             line,
             major: line.map(|c| c + (1.0 - c) * 0.025),
             shadow: true,

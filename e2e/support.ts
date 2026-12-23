@@ -244,7 +244,7 @@ export function skyPoints(page: Page): Promise<{ x: number; y: number }[]> {
 /** Sets the page's stage colours, as the site's light or dark theme does, and waits until the
  * canvas draws them. */
 export async function stageTheme(page: Page, theme: "light" | "dark"): Promise<void> {
-  const colours = theme === "light" ? ["#e9e9ec", "#e2e2e6", "#d2d2d8"] : ["#17191c", "#202327", "#2c3036"];
+  const colours = theme === "light" ? ["#e9e9ec", "#e2e2e6", "#d2d2d8"] : ["#111216", "#16181d", "#262931"];
   await page.evaluate(
     ([theme, stage, mat, line]) => {
       const root = document.documentElement;

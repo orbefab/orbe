@@ -13,6 +13,9 @@ const TILT_DEG: f64 = 40.0;
 const AZIMUTH_DEG: f64 = -35.0;
 const MIN_DISTANCE: f64 = 28.0;
 const INSET_PX: f64 = 56.0;
+/// A picture up to this wide keeps a twentieth of its width clear on each side instead.
+const PHONE_PX: f64 = 480.0;
+const PHONE_SPAN: f64 = 0.9;
 const MIN_FRAME: f64 = 16.0;
 const TOP_Y: f64 = 400.0;
 /// A card's part fills this much of its half width or half height.
@@ -53,8 +56,12 @@ fn direction(azimuth_deg: f64) -> V3 {
     )
 }
 
-fn usable(length: f64) -> f64 {
-    (length - 2.0 * INSET_PX).max(length / 2.0)
+/// The width and height of a `w` by `h` picture the scene may fill.
+fn usable(w: f64, h: f64) -> (f64, f64) {
+    (
+        (w - 2.0 * INSET_PX).max(w.min(PHONE_PX) * PHONE_SPAN),
+        (h - 2.0 * INSET_PX).max(h / 2.0),
+    )
 }
 
 /// The box with each side across the floor at least [`MIN_FRAME`].
@@ -72,7 +79,7 @@ pub(crate) fn frame(view: View, boxes: &[Box3], width: usize, height: usize) -> 
     let all = padded(union(boxes));
     let target = all.centre();
     let (w, h) = (width as f64, height.max(1) as f64);
-    let (uw, uh) = (usable(w), usable(h));
+    let (uw, uh) = usable(w, h);
     match view {
         View::Top => {
             let zoom =
