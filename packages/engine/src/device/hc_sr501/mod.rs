@@ -20,22 +20,17 @@ use super::{InputKind, InputSpec, LiveInputs, Row};
 use crate::active::native::{Native, Quiet};
 use crate::active::{Chip, Core, Output, Stage, Takes};
 use crate::diagnostic::{Bounds, Diagnostic, ValueRule};
-use crate::mna::Node;
 use crate::netlist::json::waveform::WirePosition;
 use crate::netlist::json::{
     ParseCtx, PinMap, WireValue, resolve_limit, resolve_pins, resolve_value,
 };
 use crate::netlist::{NetId, PartId, Value};
 use crate::ratings::{PinRatings, SupplyMax, SupplyMin};
-use crate::watch::{Signal, Watch};
+use crate::watch::Watch;
 
 const VCC: usize = 0;
 const OUT: usize = 1;
 const GND: usize = 2;
-
-/// Margin inside the supply thresholds so a rail exactly at one reads as at it, and 1-ULP solver
-/// rounding does not move it across. The supply gate's own.
-const BOUND_INSIDE_V: f64 = 1e-6;
 
 /// `OUT` drives to `GND` low and from its own level high. Its high side is over `GND` too.
 pub(crate) const DC_PATHS: [(usize, usize); 1] = [(OUT, GND)];
@@ -59,10 +54,6 @@ const _: () = ROW.check_inputs(model::HcSr501::INPUTS);
 pub(crate) fn chip(part: PartId, dev: &HcSr501) -> Chip {
     let pins = dev.pins;
     let resistance = dev.output_resistance.si.get();
-    let supply = |offset| Signal {
-        terms: vec![(Node::from(pins[VCC]), 1.0), (Node::from(pins[GND]), -1.0)],
-        offset,
-    };
     let params = [
         ("warmup_ps", FieldValue::Int(dev.warmup_ps)),
         ("delay_ps", FieldValue::Int(dev.delay_ps)),
@@ -88,12 +79,12 @@ pub(crate) fn chip(part: PartId, dev: &HcSr501) -> Chip {
             pull_down: None,
             leakage: None,
         }],
-        watches: vec![Watch {
-            rise: supply(model::MIN_SUPPLY_V - BOUND_INSIDE_V),
-            fall: supply(model::RELEASE_SUPPLY_V - BOUND_INSIDE_V),
-            gate: None,
-            guaranteed: None,
-        }],
+        watches: vec![Watch::supply(
+            pins[VCC],
+            pins[GND],
+            model::MIN_SUPPLY_V,
+            model::RELEASE_SUPPLY_V,
+        )],
         signals: Vec::new(),
         samples: Vec::new(),
         usarts: &[],

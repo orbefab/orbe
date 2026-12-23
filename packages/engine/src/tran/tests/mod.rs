@@ -33,4 +33,5 @@ mod session;
 mod spi;
 mod spi_records;
 mod steps;
+mod supply_start;
 mod tft;

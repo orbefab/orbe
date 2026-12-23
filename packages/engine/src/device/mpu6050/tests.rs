@@ -209,7 +209,7 @@ fn losing_a_supply_resets_it_and_it_comes_back_asleep() {
     bench.write(0x1B, 0x18);
     bench.power(false);
     assert!(!bench.dev.awake());
-    assert_eq!(bench.dev.draw().amps, 0.0);
+    assert_eq!(bench.dev.draw().amps, SLEEP_A);
     bench.power(true);
     assert_eq!(bench.read(0x6B), 0x40);
     assert_eq!(bench.read(0x1B), 0x00);

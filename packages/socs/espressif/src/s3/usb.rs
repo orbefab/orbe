@@ -151,9 +151,9 @@ impl UsbSerialJtag {
         self.conf0 & USB_PAD_ENABLE != 0
     }
 
-    /// Whether a committed TX packet is currently transferring to the USB host.
-    pub(crate) fn tx_busy(&self) -> bool {
-        self.tx_pending && self.tx_done.is_some()
+    /// Whether a committed TX packet is still transferring to the USB host at `now`.
+    pub(crate) fn tx_busy(&self, now: Tick) -> bool {
+        self.tx_pending && self.tx_done.is_some_and(|at| at > now)
     }
 
     /// Whether the Full-Speed D+ pull-up is asserted: hardware default when `PAD_PULL_OVERRIDE`
@@ -380,6 +380,13 @@ impl UsbSerialJtag {
             .then(|| self.tx_done.filter(|&at| at > now))
             .flatten();
         [recv, token, tx].into_iter().flatten().min()
+    }
+
+    /// What a run stops for after `now`: the next enabled event, and the host's read of a packet,
+    /// which is a halt with its interrupt enabled or not. A store that moves either ends its
+    /// slice, so the run stops there before anything a core does later.
+    pub(crate) fn due(&self, now: Tick) -> (Option<Tick>, Option<Tick>) {
+        (self.next_event(now), self.sent_after(now))
     }
 
     /// The first tick after `after` at which the host finished, or will finish, reading a packet

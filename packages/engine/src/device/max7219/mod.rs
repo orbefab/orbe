@@ -287,18 +287,14 @@ pub(crate) fn chip(part: PartId, dev: &Max7219, netlist: &Netlist) -> Chip {
             (above_gnd(pin, rise), above_gnd(pin, fall))
         }),
     };
-    let supply = |offset: f64| Signal {
-        terms: vec![(Node::from(pins[VCC]), 1.0), (Node::from(pins[GND]), -1.0)],
-        offset,
-    };
     let watched = [DIN, CLK, LOAD];
     let mut watches: Vec<Watch> = watched.into_iter().map(watch).collect();
-    watches.push(Watch {
-        rise: supply(model::RETENTION_VCC_V - BOUND_INSIDE_V),
-        fall: supply(model::RELEASE_VCC_V - BOUND_INSIDE_V),
-        gate: None,
-        guaranteed: None,
-    });
+    watches.push(Watch::supply(
+        pins[VCC],
+        pins[GND],
+        model::RETENTION_VCC_V,
+        model::RELEASE_VCC_V,
+    ));
     // The head's `DIN` against this part's own switch points, as the head reads it. The head's
     // own watch there checks its band.
     if let Some((_, head)) = place.filter(|&(chain, _)| chain > 0) {
