@@ -1,7 +1,8 @@
 // The controller of a filament dry box, on an ESP32-S3. A BME280 reads the air in the box, a color
 // screen shows how damp it is, and a fan blows the air through the drying beads. At 40 % the screen
 // turns red and the fan starts, and it runs until the air is down to 20 %. The gap between the two
-// keeps the fan from starting and stopping all the time.
+// keeps the fan from starting and stopping all the time. If the sensor stops answering, the screen
+// says so and the fan rests, and both go on when it answers again.
 #include <Adafruit_BME280.h>
 #include <Adafruit_ST7789.h>
 #include <SPI.h>
@@ -9,12 +10,13 @@
 #include <lvgl.h>
 
 const int LCD_CLK = 12, LCD_DIN = 11, LCD_CS = 10, LCD_DC = 4, LCD_RST = 5, LCD_BL = 6;
-const int SDA_PIN = 8, SCL_PIN = 9;
+const int SDA_PIN = 8, SCL_PIN = 9, SENSOR = 0x76;
 const int FAN = 7;
 
 const int DRY = 20, DAMP = 40;   // the fan stops at 20 % of humidity and starts at 40 %
 const int READ_EVERY_MS = 500;   // the air in a box changes slowly
 const int SIZE = 240, BUF_ROWS = 24;
+const int NO_ANSWER = -1;
 
 LV_FONT_DECLARE(digits_76);
 
@@ -72,24 +74,62 @@ static void set_text(lv_obj_t *label, const char *text)
   if (strcmp(lv_label_get_text(label), text) != 0) lv_label_set_text(label, text);
 }
 
+// The big number and its % sign, which moves over and gets smaller when 100 needs the room.
+static void place_number(bool wide)
+{
+  static int placed = -1;
+  if (placed == wide) return;
+  placed = wide;
+  lv_obj_align(number, LV_ALIGN_CENTER, wide ? -5 : -14, wide ? -8 : -16);
+  lv_obj_set_style_text_letter_space(number, wide ? -4 : 0, 0);
+  lv_obj_align(percent, LV_ALIGN_CENTER, wide ? 69 : 54, wide ? 11 : -30);
+  lv_obj_set_style_text_font(percent, wide ? &lv_font_montserrat_20 : &lv_font_montserrat_28, 0);
+}
+
 static void show(int damp, int degrees, bool fan)
 {
+  const bool known = damp != NO_ANSWER;
   static uint32_t shown_color = 0;
-  const uint32_t color = damp <= DRY ? 0x2fd6a3 : damp < DAMP ? 0xffb020 : 0xff4438;
+  const uint32_t color = !known ? 0xffb020 : damp <= DRY ? 0x2fd6a3 : damp < DAMP ? 0xffb020 : 0xff4438;
   if (color != shown_color) {
     shown_color = color;
     lv_obj_set_style_arc_color(arc, lv_color_hex(color), LV_PART_INDICATOR);
     lv_obj_set_style_text_color(state, lv_color_hex(color), 0);
   }
-  lv_arc_set_value(arc, damp);
+  lv_arc_set_value(arc, known ? damp : 0);
+  place_number(damp > 99);
   char text[16];
   snprintf(text, sizeof text, "%d", damp);
-  set_text(number, text);
+  set_text(number, known ? text : "--");
   snprintf(text, sizeof text, "%d\xC2\xB0""C", degrees);
-  set_text(warmth, text);
-  set_text(state, damp <= DRY ? "dry" : damp >= DAMP ? "too damp" : fan ? "drying" : "still fine");
+  set_text(warmth, known ? text : "--\xC2\xB0""C");
+  set_text(state, !known ? "no sensor" : damp <= DRY ? "dry" : damp >= DAMP ? "too damp" : fan ? "drying" : "still fine");
   set_text(fan_label, fan ? "fan on" : "fan off");
   lv_refr_now(display);
+}
+
+// Whether the sensor answers and is measuring. One that lost its power for a moment answers again,
+// but it is asleep.
+static bool measuring()
+{
+  Wire.beginTransmission(SENSOR);
+  Wire.write(0xf4);   // its mode is in the low two bits, and 3 is measuring
+  return Wire.endTransmission(false) == 0 && Wire.requestFrom(SENSOR, 1) == 1 && (Wire.read() & 3) == 3;
+}
+
+// Reads the air, and starts the sensor first when it needs that. The library gives a number even
+// when nothing answered, so the numbers count only if the sensor is still there after them.
+static bool read_air(int &damp, int &degrees)
+{
+  if (!measuring()) {
+    if (!air.begin(SENSOR)) return false;
+    delay(20);   // with the 100 ms begin() waits, this covers the first measurement
+  }
+  const float humidity = air.readHumidity(), temperature = air.readTemperature();
+  if (!measuring() || isnan(humidity) || isnan(temperature)) return false;
+  damp = lroundf(humidity);
+  degrees = lroundf(temperature);
+  return true;
 }
 
 void setup()
@@ -104,10 +144,6 @@ void setup()
   tft.setSPISpeed(40000000);
   tft.setRotation(2);
   Wire.begin(SDA_PIN, SCL_PIN);
-  if (!air.begin(0x76)) {
-    Serial.println("no BME280");
-    for (;;) delay(1000);
-  }
   lv_init();
   lv_tick_set_cb([]() -> uint32_t { return millis(); });
   display = lv_display_create(SIZE, SIZE);
@@ -118,18 +154,22 @@ void setup()
 
 void loop()
 {
-  static int shown_damp = -1, shown_degrees = -100;
-  static bool fan = false;
-  const int damp = lroundf(air.readHumidity()), degrees = lroundf(air.readTemperature());
-  if (damp >= DAMP) fan = true;
-  if (damp <= DRY) fan = false;
+  static int shown_damp = -2, shown_degrees = 0;
+  static bool drying = false;
+  int damp = NO_ANSWER, degrees = 0;
+  const bool known = read_air(damp, degrees);
+  if (known && damp >= DAMP) drying = true;
+  if (known && damp <= DRY) drying = false;
+  // With no sensor nothing would tell the fan when to stop, so it rests until there is one.
+  const bool fan = known && drying;
   digitalWrite(FAN, fan);
   if (damp != shown_damp || degrees != shown_degrees) {
     shown_damp = damp;
     shown_degrees = degrees;
     show(damp, degrees, fan);
     digitalWrite(LCD_BL, HIGH);
-    Serial.printf("damp=%d fan=%s\n", damp, fan ? "on" : "off");
+    if (known) Serial.printf("damp=%d fan=%s\n", damp, fan ? "on" : "off");
+    else Serial.println("no sensor");
   }
   delay(READ_EVERY_MS);
 }

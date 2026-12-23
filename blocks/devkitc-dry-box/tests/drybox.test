@@ -13,6 +13,11 @@ step 300ms
 expect @lcd.display.screen shows tests/damp.screen
 expect @lcd.display.screen pixel 218 120 rgb(255,69,57)
 expect @fan.rpm > 5000rpm
+# At 100 % the number is wider, and it still fits inside the arc, with its % sign beside it.
+set humidity 100
+step --until serial contains "damp=100 fan=on" --timeout 1s
+step 100ms
+expect @lcd.display.screen shows tests/full.screen
 # At 25 % the fan is still running, to finish the job.
 set humidity 25
 step --until serial contains "damp=25 fan=on" --timeout 1s

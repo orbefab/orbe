@@ -4,7 +4,9 @@ Arduino CLI 1.5.1 and esp32:esp32 3.3.12, fqbn `esp32:esp32:esp32s3`. That is th
 Module defaults: USB CDC on boot disabled, PSRAM disabled, 4MB flash, the default partition
 table, QIO 80MHz, and the sketch on core 1. The sketch folder is copied into an empty temporary
 directory. Adafruit ST7735 and ST7789 Library 1.12.0, Adafruit GFX 1.13.0, Adafruit BME280
-2.3.0, Adafruit BusIO 1.17.4 and Adafruit Unified Sensor 1.1.15 are unpacked into `$work/libs`.
+2.3.0, Adafruit BusIO 1.17.4 and Adafruit Unified Sensor 1.1.15 are unpacked into the folders
+`Adafruit_ST7735_and_ST7789_Library`, `Adafruit_GFX_Library`, `Adafruit_BME280_Library`,
+`Adafruit_BusIO` and `Adafruit_Unified_Sensor` of `$work/libs`.
 LVGL 9.3.0's `library.properties`, `LICENCE.txt`, `lvgl.h`, `lvgl_private.h`, `lv_version.h` and
 `src/` are unpacked into `$work/libs/lvgl`, and `lv_conf.h` is copied to `$work/libs/lv_conf.h`,
 beside the lvgl folder, where LVGL looks for it. It is compiled from there, with
@@ -13,9 +15,9 @@ beside the lvgl folder, where LVGL looks for it. It is compiled from there, with
 on the C, C++ and assembler flags. `$work` is that directory, `$sketch` is `$work/drybox`,
 `$build` is the build directory and `$out` is the output directory. The command, run with `$work`
 as the working directory, is `SOURCE_DATE_EPOCH=1767225600 arduino-cli compile --clean --fqbn esp32:esp32:esp32s3 --jobs 2 --libraries "$work/libs" --build-path "$build" --output-dir "$out" --build-property "compiler.c.extra_flags=$map" --build-property "compiler.cpp.extra_flags=$map" --build-property "compiler.S.extra_flags=$map" "$sketch"`.
-Two such builds in different directories are the same bytes. The app is 580096 bytes,
-2b1af5a9f2a0e12f3bf32b133c0940073fa16af2bbb27d8552b1bbcfadf9f67a. The ELF is 9874288 bytes,
-f4b7279623f684a61d9cc02419a6e30fa7069982faa492ab68b9ebf866701981. The partition table is 3072
+Two such builds in different directories are the same bytes. The app is 580432 bytes,
+82f25c69a6c39427fbdf6d5645f26eb6bfe61be2749ea9edafb003b7bccaf004. The ELF is 9876836 bytes,
+552b5794c3dc898a461a2e6cc9c68e445859798992a20b278d923aff8c5eea9c. The partition table is 3072
 bytes, 148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1. The chip starts where
 the bootloader leaves the app, so the image needs neither the bootloader nor the merged binary.
 
@@ -84,8 +86,8 @@ carries under Apache-2.0 OR GPL-2.0-or-later, used here under the Apache License
 These files and their licences:
 
 `block.jsonc`, `README.md`, `scene.jsonc`, `firmware/NOTICE`, `firmware/drybox/drybox.ino`,
-`firmware/drybox/lv_conf.h`, `tests/drybox.test`, `tests/dry.screen` and `tests/damp.screen` are
-under MIT OR Apache-2.0. `firmware/drybox/digits_76.c` is under OFL-1.1.
+`firmware/drybox/lv_conf.h`, `tests/drybox.test`, `tests/dry.screen`, `tests/damp.screen` and
+`tests/full.screen` are under MIT OR Apache-2.0. `firmware/drybox/digits_76.c` is under OFL-1.1.
 
 `build/drybox.ino.bin`, `build/drybox.ino.partitions.bin` and `firmware/LICENSE-runtime` are
 under LGPL-2.1-or-later.
