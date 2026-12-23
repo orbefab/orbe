@@ -271,7 +271,7 @@ fn declared_newline(script: &str) -> (u64, Option<(u64, u64, String)>, bool, Str
                     serial = Some((sent, by, text.to_string()));
                 }
             }
-            Data::Checked(check) => actual = Some(check.actual.clone()),
+            Data::Checked(check) => actual = Some(check.actual.as_str().to_string()),
             _ => {}
         }
     }

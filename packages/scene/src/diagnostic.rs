@@ -2,7 +2,10 @@
 
 use std::fmt;
 
+use orbe_engine::diagnostic::Group;
+
 use crate::source::{Sources, Span};
+use crate::text::{Rank, Text};
 
 /// What a finding is about. Every code is an error except [`Code::NoSupply`], a warning that
 /// `orbe check` and `orbe lint` report and that never blocks, and a [`Lint`], which only
@@ -151,20 +154,22 @@ pub struct Diagnostic {
     pub refs: Vec<String>,
 }
 
-impl fmt::Display for Diagnostic {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{}:{}:{}: {}[{}]: {}",
-            self.file,
-            self.line,
-            self.column,
-            self.code.severity(),
-            self.code,
-            self.message
-        )?;
-        write!(f, "\n  hint: {}", self.hint)?;
-        Ok(())
+impl Diagnostic {
+    /// It as `orbe check` prints it, `scene.jsonc:4:23: error[part_missing]: ...` and its hint.
+    pub fn text(&self) -> Text {
+        let severity = self.code.severity();
+        let said = format!("{severity}[{}]: {}", self.code, self.message);
+        let place = format!("{}:{}:{}", self.file, self.line, self.column);
+        let rank = Rank::of(severity, Group::of(self.code.as_str()));
+        let whole = format!("{place}: {said}\n  hint: {}", self.hint);
+        Text::finding(rank, said, whole)
+    }
+
+    /// Each of `found` as [`Diagnostic::text`] gives it, one per line, for a message.
+    pub fn list(found: &[Diagnostic]) -> String {
+        let texts: Vec<Text> = found.iter().map(Diagnostic::text).collect();
+        let lines: Vec<&str> = texts.iter().map(Text::as_str).collect();
+        lines.join("\n")
     }
 }
 

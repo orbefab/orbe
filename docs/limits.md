@@ -15,5 +15,5 @@ Results are for typical parts at room temperature. Your own parts vary a little,
 ## Where orbe tells you
 
 - **On the part's card.** `orbe part <id>` lists what that part leaves out, under "not simulated".
-- **In the run.** When a sketch uses something its chip does not simulate, the run stops, and the message names it.
+- **In the run.** When a sketch uses something orbe does not simulate, the message names it. On a board's chip the run stops there. On a sensor or display chip it is a warning, and the run goes on.
 - **On the build sheet.** `orbe sheet` lists what to look at on the real build, under "Check these on the bench".

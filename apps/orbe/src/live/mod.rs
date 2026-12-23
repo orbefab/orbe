@@ -24,6 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
 
+use orbe_scene::Text;
 use orbe_session::{Code, Command, Data, Error, Reading, Reply, Show, Spec, State, speed_note};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -244,7 +245,7 @@ pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
             if json {
                 print_json(&done.json_with(&show));
             } else {
-                println!("{}", done.text_with(&show));
+                crate::out::line(&done.text_with(&show));
                 if let Some(note) = note {
                     println!("{note}");
                 }
@@ -264,7 +265,7 @@ pub fn main(spec: &Spec, args: &[String]) -> ExitCode {
                 print_json(&envelope);
             } else {
                 let text = done.text_with(&show);
-                let first = text.lines().next().unwrap_or("");
+                let first = text.as_str().lines().next().unwrap_or("");
                 println!("{first}\nwrote {wrote}");
             }
             ExitCode::from(done.exit())
@@ -386,7 +387,7 @@ pub fn render(session: Option<&str>, mut ask: Render, json: bool) -> ExitCode {
             if json {
                 print_json(&reply.json());
             } else if reply.ok() {
-                println!("{}", reply.text());
+                crate::out::line(&reply.text_with(&Show::default()));
             } else {
                 eprintln!("{}", reply.text());
             }
@@ -411,7 +412,7 @@ pub fn show(session: Option<&str>, json: bool, browser: bool) -> ExitCode {
             if json {
                 print_json(&reply.json());
             } else {
-                println!("{}", reply.text());
+                crate::out::line(&reply.text_with(&Show::default()));
             }
             if browser {
                 open_browser(&reply);
@@ -456,9 +457,9 @@ fn print_headed(
     if json {
         print_json(&envelope);
     } else {
-        println!("{}", opened.text());
+        crate::out::line(&opened.text_with(&Show::default()));
         match &shown {
-            Ok(reply) => println!("{}", reply.text()),
+            Ok(reply) => crate::out::line(&reply.text_with(&Show::default())),
             Err(refused) => eprintln!("{}", refused.text()),
         }
     }
@@ -541,11 +542,11 @@ impl Done {
         }
     }
 
-    fn text(&self) -> String {
+    fn text(&self) -> Text {
         self.text_with(&Show::default())
     }
 
-    fn text_with(&self, show: &Show) -> String {
+    fn text_with(&self, show: &Show) -> Text {
         match self {
             Done::Reply(reply) => reply.text_with(show),
             Done::Stale(Stale { log, .. }) => {
@@ -554,9 +555,12 @@ impl Done {
                 if let Some(log) = log {
                     text.push_str(&format!("; its last output is in {}", log.display()));
                 }
-                text
+                text.into()
             }
-            Done::Unopened(_) => "no scene is open; its process is starting or ending".into(),
+            Done::Unopened(_) => {
+                let text = "no scene is open; its process is starting or ending";
+                text.to_string().into()
+            }
         }
     }
 
@@ -1700,8 +1704,14 @@ fn print_all(all: &Closed, json: bool) -> ExitCode {
     }
     for c in closed {
         match c {
-            Ok(done) => println!("{}: {}", done.session(), done.text()),
-            Err(refused) => println!("{}: {}", refused.session, refused.text()),
+            Ok(done) => {
+                print!("{}: ", done.session());
+                crate::out::line(&done.text());
+            }
+            Err(refused) => {
+                print!("{}: ", refused.session);
+                crate::out::line(&refused.reply().text_with(&Show::default()));
+            }
         }
     }
     if let Some(first) = others.first() {

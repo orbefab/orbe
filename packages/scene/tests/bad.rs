@@ -55,7 +55,9 @@ fn run(case: &Path) -> (Vec<(String, String, String)>, String) {
             )
         })
         .collect();
-    let shown = diagnostics.iter().map(|d| format!("{d}\n")).collect();
+    let shown = (diagnostics.iter())
+        .map(|d| format!("{}\n", d.text().as_str()))
+        .collect();
     (found, shown)
 }
 

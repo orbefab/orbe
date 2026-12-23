@@ -97,6 +97,7 @@ fn a_catalog_default_that_is_not_in_the_part_is_firmware_missing() {
         .unwrap_or_else(|| panic!("{found:#?}"));
     assert!(
         missing.message.contains("no file at `program.hex`"),
-        "{missing}"
+        "{}",
+        missing.text().as_str()
     );
 }

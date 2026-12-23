@@ -182,7 +182,7 @@ fn a_test_says_of_an_undriven_gate_what_its_verdict_does() {
         panic!("{problems:?}");
     };
     assert_eq!(gate(&problem.json), Some(("gate".to_string(), 30.0)));
-    assert_eq!(report.warnings(), [problem.text()]);
+    assert_eq!(report.warnings(), [problem.text().as_str()]);
 }
 
 /// Two gates that float for different times read apart, each with its own time, and so does the

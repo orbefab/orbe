@@ -188,8 +188,8 @@ function Privacy() {
         <Fold data-testid="privacy" title={<h2 className={cn(TITLE, "text-[21px] lg:text-[21px]")}>Privacy</h2>}>
           <div className="grid scroll-mt-20 gap-3" id="privacy">
             <p>
-              orbe counts its installs anonymously. It adds a few facts to the requests its add, search, part and blocks commands already make to this
-              registry. It opens no connection of its own, and it sends no ID, no file, no path and no text from your machine.
+              orbe counts its installs anonymously. It adds a few facts to the requests its add, search, part, blocks, outdated and update commands
+              already make to this registry. It opens no connection of its own, and it sends no ID, no file, no path and no text from your machine.
             </p>
             <p>
               Each request carries <Code>X-Orbe-Env</Code>, five values from fixed lists.
@@ -197,7 +197,7 @@ function Privacy() {
             <ul className="grid list-disc gap-1 pl-5">
               {fact("os", "is linux, macos, windows or other.")}
               {fact("arch", "is x86_64, aarch64 or other.")}
-              {fact("cmd", "is add, search, part, blocks or other.")}
+              {fact("cmd", "is add, search, part, blocks or other, which outdated, update and part copy send.")}
               {fact("ci", "is 1 when a CI variable such as CI or GITHUB_ACTIONS is set, and 0 otherwise. Its value is never read.")}
               {fact(
                 "agent",

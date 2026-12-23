@@ -810,7 +810,7 @@ impl Open {
                     .hint
                     .replace("`snapshot`", "`orbe snapshot`")
                     .replace("then `open`", "then run `orbe open`");
-                format!("{}\n  hint: {hint}", self.diagnostic(fault).text())
+                format!("{}\n  hint: {hint}", self.diagnostic(fault).text().as_str())
             }),
         })
     }

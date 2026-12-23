@@ -96,7 +96,7 @@ The simulation reports, and never stops on a warning. `expect` lines judge behav
 
 ## Output (Dec 16 2026)
 - The default output is what the agent needs for its next step. Everything else is one flag or one command away, and the output says which.
-- No default output passes 8,000 characters. Skills are exempt, since an agent loads them on purpose, and so are `--json` and `orbe test`'s report, which a program reads whole. Output that would pass it, such as a long step's events, goes to a file, and the output prints the path.
+- No default output passes 8,000 characters. Skills are exempt, since an agent loads them on purpose, and so are `--json` and `orbe test`'s report, which a program reads whole. Output that would pass it, such as a long step's events, goes to a file. The output prints its start, each warning and error in the rest, and the path.
 - A big artefact, such as a screen image, goes to a file, and the output prints its path.
 - Output uses scene names only. No engine names, no picoseconds and no pins inside a board, unless asked.
 - Analog readings have three significant digits and a unit, as [The CLI](#the-cli-nov-21-2026) says.
