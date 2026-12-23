@@ -176,7 +176,7 @@ export function BlockSearch({ blocks, parts }: { blocks: readonly BlockCard[]; p
         <KindSelect kind={kind} pick={(to) => ask({ ...asked, kind: to })} />
       </div>
       <p className={shown ? "wrap-anywhere mt-[18px] pl-5 text-[15px] text-muted-foreground" : "sr-only"} data-testid="count" role="status">
-        {!filtered ? "" : found.length === 0 ? nothingFor(asked) : searching ? `${found.length} for “${q.trim()}”` : `${found.length} Blocks`}
+        {!filtered ? "" : found.length === 0 ? nothingFor(asked) : searching ? `${found.length} for “${q.trim()}”` : `${found.length} ${found.length === 1 ? "Block" : "Blocks"}`}
       </p>
       {found.length === 0 ? (
         <NoBlock ask={ask} asked={asked} blocks={blocks} parts={parts} />
