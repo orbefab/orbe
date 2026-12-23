@@ -1,14 +1,16 @@
 // What the Blocks page and a Block's page say beyond a Block's own record: its group, and a project
 // that starts from it. Keeping them here avoids adding keys to blocks/*/block.jsonc, which would bump
 // the Block format. A new Block takes one line.
+import { rank, type Searchable } from "./search.ts";
 
+/** `short` is its name in the list of kinds. A search for a word in `words` finds the whole group. */
 export const BLOCK_GROUPS = [
-  { id: "lights", name: "Lights" },
-  { id: "controls", name: "Buttons, knobs and keys" },
-  { id: "sensors", name: "Sensors" },
-  { id: "screens", name: "Screens" },
-  { id: "motors", name: "Motors, sound and power" },
-  { id: "wifi", name: "Wi-Fi" },
+  { id: "lights", name: "Lights", short: "Lights", words: ["lights"] },
+  { id: "controls", name: "Buttons, knobs and keys", short: "Buttons", words: ["buttons", "knobs", "keys"] },
+  { id: "sensors", name: "Sensors", short: "Sensors", words: ["sensors"] },
+  { id: "screens", name: "Screens", short: "Screens", words: ["screens", "displays"] },
+  { id: "motors", name: "Motors, sound and power", short: "Motors", words: ["motors"] },
+  { id: "wifi", name: "Wi-Fi", short: "Wi-Fi", words: ["wifi", "wi-fi", "internet"] },
 ] as const;
 
 export type BlockGroupId = (typeof BLOCK_GROUPS)[number]["id"];
@@ -33,7 +35,7 @@ export interface BlockNote {
 
 const note = (group: BlockGroupId, name: string, text: string, part: string): BlockNote => ({ group, project: { name, text, part } });
 
-// The same Block on another board shares its project.
+// The same Block on another board shares its line.
 const buttonLed = note("controls", "Doorbell", "a doorbell with a buzzer", "buzzer-12mm");
 const encoder = note("controls", "Kitchen timer", "a kitchen timer that I set with the knob", "oled-ssd1306-128x64");
 const ds18b20 = note("sensors", "Freezer alarm", "an alarm for when my freezer gets too warm", "buzzer-12mm");
@@ -97,26 +99,108 @@ export function blockNote(id: string): BlockNote {
   return found;
 }
 
-export const blockGroupName = (id: BlockGroupId): string => BLOCK_GROUPS.find((group) => group.id === id)?.name ?? "";
-
-/** The Blocks in their groups, each group in the order of BLOCK_NOTES. */
-export function groupBlocks<B extends { readonly name: string }>(blocks: readonly B[]): { id: BlockGroupId; name: string; blocks: B[] }[] {
-  const order = Object.keys(BLOCK_NOTES);
-  const sorted = [...blocks].sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
-  return BLOCK_GROUPS.map(({ id, name }) => ({ id, name, blocks: sorted.filter((block) => blockNote(block.name).group === id) })).filter(
-    (group) => group.blocks.length > 0,
-  );
-}
-
-/** A board by the name people use, on a card and in a line of its own. */
-const BOARDS: Readonly<Record<string, { readonly short: string; readonly long: string }>> = {
-  "nano-board": { short: "Nano", long: "Arduino Nano" },
-  "uno-board": { short: "Uno", long: "Arduino Uno" },
-  "esp32s3-devkitc-1": { short: "ESP32-S3", long: "ESP32-S3 board" },
-  jc3636k718: { short: "ESP32-S3", long: "ESP32-S3 device" },
+/** The same Block on every board it runs on, itself included, in the order of BLOCK_NOTES. */
+export const sameBlock = (id: string): string[] => {
+  const its = blockNote(id);
+  return Object.keys(BLOCK_NOTES).filter((other) => BLOCK_NOTES[other] === its);
 };
 
-export const boardName = (id: string, title: string) => BOARDS[id] ?? { short: title, long: title };
+/** What people also call a Block that its title and tags do not say. */
+const ALSO: Readonly<Record<string, readonly string[]>> = {
+  "nano-buzzer": ["sound", "music", "speaker", "beep", "alarm"],
+  "nano-dc-motor-mosfet": ["fan"],
+  "nano-light-comparator": ["dark", "night"],
+  "nano-lcd-st7789": ["color"],
+  "devkitc-lcd-st7789": ["color"],
+  "knob-dial": ["touchscreen"],
+  "devkitc-gy-bmp280": ["weather"],
+};
+
+export const alsoCalled = (id: string): readonly string[] => ALSO[id] ?? [];
+
+export const blockGroupName = (id: BlockGroupId): string => BLOCK_GROUPS.find((group) => group.id === id)?.name ?? "";
+
+/** The boards the switch over the Blocks offers. */
+export const BOARD_KINDS = [
+  { id: "arduino", name: "Arduino" },
+  { id: "esp32-s3", name: "ESP32-S3" },
+] as const;
+
+export type BoardKind = (typeof BOARD_KINDS)[number]["id"];
+
+export interface BoardName {
+  /** On a card. */
+  readonly short: string;
+  /** In a line of its own. */
+  readonly long: string;
+  readonly kind?: BoardKind;
+}
+
+/** A board by the name people use. */
+const BOARDS: Readonly<Record<string, BoardName>> = {
+  "nano-board": { short: "Nano", long: "Arduino Nano", kind: "arduino" },
+  "uno-board": { short: "Uno", long: "Arduino Uno", kind: "arduino" },
+  "esp32s3-devkitc-1": { short: "ESP32-S3", long: "ESP32-S3 board", kind: "esp32-s3" },
+  jc3636k718: { short: "ESP32-S3", long: "ESP32-S3 device", kind: "esp32-s3" },
+};
+
+export const boardName = (id: string, title: string): BoardName => BOARDS[id] ?? { short: title, long: title };
+
+/** A Block on one of its boards, which has a page of its own. The search reads its words. */
+export interface BlockOn extends Searchable {
+  readonly href: string;
+  /** The board as its card says it, such as "Nano". */
+  readonly board: string;
+  readonly kind?: BoardKind;
+  readonly wires: number;
+  /** The Block's picture, drawn ahead of time from its scene as it runs, or null when it has none. */
+  readonly picture: string | null;
+  /** The same one, small, for a row of the list. */
+  readonly small: string | null;
+}
+
+/** One card of the list: a Block, on each of its boards. */
+export interface BlockCard {
+  readonly group: BlockGroupId;
+  readonly on: readonly [BlockOn, ...BlockOn[]];
+}
+
+/** Where a card leads, and what it says. */
+export interface ShownCard extends BlockOn {
+  readonly group: BlockGroupId;
+  /** Its boards, and its wires when every board takes the same number. */
+  readonly facts: readonly string[];
+}
+
+/** The cards in the list's order. A search puts the best first. With `board`, a card leads to its page
+ * on that board, and a Block without one is left out. */
+export function findBlocks(cards: readonly BlockCard[], query = "", board: BoardKind | null = null, group: BlockGroupId | null = null): ShownCard[] {
+  const words = query.trim().toLowerCase();
+  const tried = [words, words.replace(/(?<=\w{2})s\b/g, "")];
+  const place = (card: BlockCard, block: BlockOn): number => {
+    if (words === "") return 0;
+    const named = BLOCK_GROUPS.some((each) => each.id === card.group && (each.words as readonly string[]).includes(words)) ? 1 : 3;
+    return Math.min(named, ...tried.map((text) => rank(block, text) ?? 3));
+  };
+  return cards
+    .filter((card) => group === null || card.group === group)
+    .flatMap((card) => {
+      const [best] = card.on
+        .filter((block) => board === null || block.kind === board)
+        .map((block) => ({ block, at: place(card, block) }))
+        .sort((a, b) => a.at - b.at);
+      if (best === undefined || best.at === 3) return [];
+      const boards = [...new Set(card.on.map((block) => block.board))];
+      const same = new Set(card.on.map((block) => block.wires)).size === 1;
+      return [{ at: best.at, shown: { ...best.block, group: card.group, facts: [...boards, ...(same ? [wiresText(best.block.wires)] : [])] } }];
+    })
+    .sort((a, b) => a.at - b.at)
+    .map(({ shown }) => shown);
+}
+
+/** The cards in their groups. */
+export const groupBlocks = (cards: readonly ShownCard[]) =>
+  BLOCK_GROUPS.map(({ id, name }) => ({ id, name, blocks: cards.filter((card) => card.group === id) })).filter((group) => group.blocks.length > 0);
 
 /** A Block's title without its board, which its card and its page say beside it. */
 export const shortTitle = (title: string): string => title.replace(/ (?:on|with) an? (?:Nano|Uno|DevKitC-1)$/, "");

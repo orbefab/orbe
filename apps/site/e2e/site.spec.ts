@@ -26,7 +26,7 @@ import {
 } from "../../../e2e/support";
 
 import worker from "../redirect.js";
-import { BLOCK_GROUPS, boardName, CHOSEN_BLOCKS, shortTitle, wiresText } from "../src/blocks";
+import { BLOCK_GROUPS, BLOCK_NOTES, boardName, CHOSEN_BLOCKS, sameBlock, shortTitle, wiresText } from "../src/blocks";
 import { blockLicenseSummary } from "../src/format";
 import { WHAT_IT_CHECKS } from "../src/llms";
 import { PART_SECTIONS } from "../src/sections";
@@ -277,14 +277,21 @@ async function openSceneReader(): Promise<SceneReader> {
   };
 }
 
-/** What each Block's card says under its name, by id: its board, and the wires its scene lists. */
+/** How many wires a Block's scene lists. */
+const sceneWires = (id: string) => (servedFile(id, "scene.jsonc").split('"wires": [')[1] ?? "").split(/^ {2}\]/m)[0]?.match(/^ {4}\[/gm)?.length ?? 0;
+
+/** The Blocks with a card: each one, or the first of those that are the same on several boards. */
+const cardIds = () => Object.keys(BLOCK_NOTES).filter((id) => blockIds().includes(id) && sameBlock(id)[0] === id);
+
+/** What each card says under its name, by its Block's id: its boards, and its wires when each board's
+ * scene lists as many. */
 async function sceneFacts(): Promise<Record<string, string>> {
   const read = await sceneReader();
   const facts: Record<string, string> = {};
-  for (const id of blockIds()) {
-    const scene = servedFile(id, "scene.jsonc");
-    const wires = (scene.split('"wires": [')[1] ?? "").split(/^ {2}\]/m)[0]?.match(/^ {4}\[/gm)?.length ?? 0;
-    facts[id] = `${boardName(read.board(id), "").short} · ${wiresText(wires)}`;
+  for (const id of cardIds()) {
+    const wires = new Set(sameBlock(id).map(sceneWires));
+    const boards = sameBlock(id).map((each) => boardName(read.board(each), "").short);
+    facts[id] = [...boards, ...(wires.size === 1 ? [wiresText(sceneWires(id))] : [])].join(" · ");
   }
   return facts;
 }
@@ -353,13 +360,13 @@ async function noServerCall(page: Page, act: () => Promise<void>): Promise<void>
   await expect(page.locator("body")).not.toContainText("Something went wrong");
 }
 
-/** What the page's cards say. The count of wires and its word stay on one line. */
+/** What the page's cards say. */
 async function cardFacts(page: Page): Promise<Record<string, string>> {
   return page
     .locator("[data-block]")
     .evaluateAll((cards) =>
       Object.fromEntries(
-        cards.map((card) => [card.getAttribute("data-block"), card.querySelector("[data-testid=facts]")?.textContent?.replace(/\u00a0/g, " ")]),
+        cards.map((card) => [card.getAttribute("data-block"), card.querySelector("[data-testid=facts]")?.textContent]),
       ),
     );
 }
@@ -689,7 +696,11 @@ test("with no script, every kind of page shows its lists and its text", async ({
   await page.goto(`${host.base}/orbe/#privacy`);
   await expect(page.locator("#privacy")).toBeVisible();
   await page.goto(`${host.base}/orbe/blocks/`);
-  await expect(page.locator("[data-block]")).toHaveCount(blockIds().length);
+  await expect(page.locator("[data-block]")).toHaveCount(cardIds().length);
+  for (const control of ['input[name="q"]', "select", "[aria-label=Board] button"]) await expect(page.locator(control).first()).toBeHidden();
+  await page.goto(`${host.base}/orbe/blocks/nano-button-led/`);
+  await expect(page.getByRole("navigation", { name: "Board" }).getByRole("link")).toHaveCount(3);
+  await expect(page.locator('[data-need="nano-board"]')).toBeVisible();
   await page.goto(`${host.base}/orbe/parts/`);
   await expect(page.locator('[data-part="led-5mm"]')).toBeVisible();
   await expect(page.locator('input[name="q"]')).toBeHidden();
@@ -1134,7 +1145,8 @@ test.describe("nano-button-led", () => {
 
   test("it says the board, the wires and that the Block is tested", async () => {
     await expect(page.locator("h1")).toHaveText("Button and LED");
-    await expect(page.getByTestId("about")).toHaveText("Arduino Nano · 6 wires · tested in orbe");
+    await expect(page.getByTestId("about")).toHaveText("6 wires · tested in orbe");
+    await expect(page.getByRole("navigation", { name: "Board" }).locator("[aria-current=page]")).toHaveText("Nano");
     await expect(page.getByTestId("cli-coming")).toBeVisible();
   });
 
@@ -1324,7 +1336,7 @@ test("every Block page shows its README, its summary, the hold control only when
   await context.close();
 });
 
-test("the Blocks page starts with four Blocks, then shows every Block in its group with its board and its wires", async ({ browser, host }) => {
+test("the Blocks page starts with four Blocks, then shows every Block in its group once, with its boards and its wires", async ({ browser, host }) => {
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.goto(`${host.base}/orbe/blocks/`);
@@ -1335,6 +1347,127 @@ test("the Blocks page starts with four Blocks, then shows every Block in its gro
   for (const { id, name } of BLOCK_GROUPS) await expect(page.locator(`#${id} h2`)).toHaveText(name);
   expect(await cardFacts(page)).toEqual(await sceneFacts());
   await context.close();
+});
+
+test.describe("Blocks search", () => {
+  test.describe.configure({ mode: "default" });
+  let context: BrowserContext;
+  let page: Page;
+  let errors: string[] = [];
+  const found = () => page.locator("[data-block]").evaluateAll((cards) => cards.map((card) => card.getAttribute("data-block")));
+  const search = (text: string) => page.getByRole("searchbox", { name: "Search the Blocks" }).fill(text);
+  const pick = (board: string) => page.getByRole("group", { name: "Board" }).getByRole("button", { name: board, exact: true }).click();
+
+  test.beforeAll(async ({ browser, host }) => {
+    ({ context, page, errors } = await openTracked(browser, `${host.base}/orbe/blocks/`));
+    await hydrated(page);
+  });
+
+  test.beforeEach(async () => {
+    await search("");
+    await pick("All");
+    await page.getByRole("combobox", { name: "Kind of Block" }).selectOption("");
+  });
+
+  test.afterAll(async () => {
+    await context?.close();
+  });
+
+  for (const [words, first] of [
+    ["thermometer", "nano-tmp36"],
+    ["oled", "nano-oled"],
+    ["temperature", "nano-tmp36"],
+    ["servo", "nano-servo-sweep"],
+    ["buttons", "nano-button-led"],
+    ["wifi", "devkitc-wifi-ntp-clock"],
+  ] as const) {
+    test(`"${words}" finds a Block for it first`, async () => {
+      await search(words);
+      const ids = await found();
+      expect(ids[0]).toBe(first);
+      expect(new Set(ids).size).toBe(ids.length);
+      await expect(page.getByTestId("count")).toHaveText(`${ids.length} for “${words}”`);
+      await expect(page.getByTestId("chosen")).toHaveCount(0);
+    });
+  }
+
+  test("a board leads each card to its page on that board, and a kind keeps one group", async () => {
+    await pick("ESP32-S3");
+    const read = await sceneReader();
+    for (const id of await found()) expect(boardName(read.board(id ?? ""), "").kind, id ?? "").toBe("esp32-s3");
+    await expect(page.locator('[data-block="devkitc-button-led"] a')).toHaveAttribute("href", "/orbe/blocks/devkitc-button-led/");
+    await page.getByRole("combobox", { name: "Kind of Block" }).selectOption("Screens");
+    await expect(page.locator("main h2")).toHaveText(["Screens"]);
+    expect(await found()).toContain("devkitc-oled-sh1106");
+  });
+
+  test("the address holds the search and the filters, and opens on them", async () => {
+    await search("oled");
+    await pick("ESP32-S3");
+    await page.getByRole("combobox", { name: "Kind of Block" }).selectOption("Screens");
+    expect(new URL(page.url()).search).toBe("?q=oled&board=esp32-s3&kind=screens");
+    const ids = await found();
+    expect(ids).toEqual(["devkitc-oled-sh1106"]);
+    await page.reload();
+    await expect(page.locator("[data-block]")).toHaveCount(ids.length);
+    await expect(page.getByRole("searchbox")).toHaveValue("oled");
+    await expect(page.getByRole("button", { name: "ESP32-S3", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("combobox")).toHaveValue("screens");
+  });
+
+  test("a Block only another board has is one click away", async () => {
+    await search("keypad");
+    await pick("ESP32-S3");
+    const answer = page.getByTestId("no-block");
+    await expect(answer).toContainText("No Block for “keypad” on ESP32-S3 yet");
+    await expect(answer).toContainText("There is one for Arduino. Your agent can adapt it to your board.");
+    await answer.getByRole("button", { name: "Show it" }).click();
+    expect(await found()).toEqual(["nano-keypad"]);
+    expect(new URL(page.url()).search).toBe("?q=keypad");
+  });
+
+  test("a part with no Block shows the part", async () => {
+    await search("dht22");
+    const answer = page.getByTestId("no-block");
+    await expect(answer).toContainText("But orbe has this part, so your agent can build with it.");
+    await expect(answer.getByRole("link", { name: "DHT22" })).toHaveAttribute("href", "/orbe/parts/dht22/");
+  });
+
+  test("a word nothing matches leads to a project, and back to every Block", async () => {
+    await search("submarine");
+    const answer = page.getByTestId("no-block");
+    await expect(answer).toContainText("Tell your agent what you want to build. It can start from the parts orbe has.");
+    await expect(answer.getByRole("link", { name: "Start a project" })).toHaveAttribute("href", "/#start");
+    await answer.getByRole("button", { name: "See all Blocks" }).click();
+    await expect(page.locator("[data-block]")).toHaveCount(cardIds().length);
+    expect(new URL(page.url()).search).toBe("");
+  });
+
+  test("the Blocks page logged no error", () => {
+    expect(errors, JSON.stringify(errors)).toEqual([]);
+  });
+});
+
+test("each Block's page lists every part of its scene once, with its count, and leads to its other boards", async ({ host }) => {
+  const read = await sceneReader();
+  for (const id of blockIds()) {
+    const html = await (await fetch(`${host.base}/orbe/blocks/${id}/`)).text();
+    const attribute = (tag: string, name: string) => new RegExp(` ${name}="([^"]*)"`).exec(tag)?.[1] ?? "";
+    const rows = (html.match(/<li [^>]*data-need="[^>]*>/g) ?? []).map((tag) => ({
+      part: attribute(tag, "data-need"),
+      count: Number(attribute(tag, "data-count")),
+      refs: attribute(tag, "data-refs").split(" ").filter(Boolean),
+    }));
+    const parts = rows.filter((row) => row.part !== "wires");
+    for (const { part, count, refs } of parts) expect(refs.length, `${id} ${part}`).toBe(count);
+    const listed = parts.flatMap(({ part, refs }) => refs.map((ref) => `${ref} ${part}`)).sort();
+    expect(listed, id).toEqual(read.parts(id).map(({ ref, part }) => `${ref} ${part}`).sort());
+    const wires = rows.filter((row) => row.part === "wires").reduce((sum, { count }) => sum + count, 0);
+    expect(wires, id).toBe(sceneWires(id));
+    const boards = sameBlock(id).length > 1 ? sameBlock(id) : [];
+    const nav = /<nav aria-label="Board".*?<\/nav>/s.exec(html)?.[0] ?? "";
+    expect([...nav.matchAll(/href="([^"]*)"/g)].map(([, href]) => href), id).toEqual(boards.map((each) => `/orbe/blocks/${each}/`));
+  }
 });
 
 // The pictures are drawn at a release, so a Block added or changed since shows its card without one.
@@ -1349,8 +1482,11 @@ test("a card on the Blocks page shows its Block's picture once one is drawn, and
     nodes.map((node) => ({ block: node.closest("[data-block]")?.getAttribute("data-block"), src: node.getAttribute("src"), loading: node.getAttribute("loading") })),
   );
   for (const { block, src, loading } of sources) {
-    expect(src).toBe(`/orbe/blocks/${block}/picture.webp`);
+    expect(src).toBe(`/orbe/blocks/${block}/small.webp`);
     expect(loading).toBe("lazy");
+  }
+  for (const src of await page.getByTestId("chosen").getByTestId("item-picture").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("src")))) {
+    expect(src).toMatch(/^\/orbe\/blocks\/[a-z0-9-]+\/picture\.webp$/);
   }
   const response = await page.request.get(new URL(sources[0]?.src ?? "", page.url()).href);
   expect(response.status()).toBe(200);
@@ -1424,7 +1560,7 @@ test("no page scrolls sideways or cuts a word from 320 px up", async ({ browser,
   const page = await context.newPage();
   // The circuit and the 3D model fit the box they get, so this looks at the page around them.
   await context.route("**/orbe-wasm/**", (route) => route.abort());
-  for (const path of ["/orbe/", "/orbe/blocks/", "/orbe/parts/", "/orbe/parts/?q=wifi", "/orbe/parts/hc-sr04/", "/orbe/blocks/devkitc-wifi-bmp280-poster/"]) {
+  for (const path of ["/orbe/", "/orbe/blocks/", "/orbe/parts/", "/orbe/parts/?q=wifi", "/orbe/blocks/?q=dht22", "/orbe/blocks/?q=keypad&board=esp32-s3", "/orbe/blocks/nano-battery/", "/orbe/parts/hc-sr04/", "/orbe/blocks/devkitc-wifi-bmp280-poster/"]) {
     await page.goto(`${host.base}${path}`);
     await openFolds(page);
     for (const width of [320, 390, 820, 1280]) {

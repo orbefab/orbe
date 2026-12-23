@@ -1,7 +1,55 @@
 import { agentMessage, INSTALL } from "@orbe/brand/message";
 import { describe, expect, it } from "vitest";
-import { BLOCK_GROUPS, BLOCK_NOTES, blockNote, boardName, CHOSEN_BLOCKS, groupBlocks, shortTitle, wiresText } from "./blocks";
+import {
+  BLOCK_GROUPS,
+  BLOCK_NOTES,
+  type BlockCard,
+  type BlockOn,
+  blockNote,
+  boardName,
+  CHOSEN_BLOCKS,
+  findBlocks,
+  groupBlocks,
+  sameBlock,
+  shortTitle,
+  wiresText,
+} from "./blocks";
 import { repoItems } from "./test-repo";
+
+const on = (block: Partial<BlockOn>): BlockOn => ({ name: "b", title: "", href: "", board: "Nano", kind: "arduino", wires: 4, picture: null, small: null, ...block });
+
+describe("the search on Blocks", () => {
+  const cards: readonly BlockCard[] = [
+    { group: "controls", on: [on({ name: "nano-button-led", title: "Button and LED", wires: 6 }), on({ name: "devkitc-button-led", title: "Button and RGB LED", board: "ESP32-S3", kind: "esp32-s3", wires: 3 })] },
+    { group: "screens", on: [on({ name: "nano-oled", title: "Hello on an OLED", description: "OLED display module, screen" }), on({ name: "devkitc-oled", title: "Hello on an OLED", board: "ESP32-S3", kind: "esp32-s3" })] },
+    { group: "screens", on: [on({ name: "knob-dial", title: "Dial", board: "ESP32-S3", kind: "esp32-s3", wires: 0 })] },
+    { group: "sensors", on: [on({ name: "nano-pir", title: "Motion sensor", description: "Arduino Nano, 5 mm LED" })] },
+  ];
+  const names = (...asked: [string, ("arduino" | "esp32-s3" | null)?, ("controls" | "screens" | null)?]) => findBlocks(cards, ...asked).map((card) => card.name);
+
+  it("shows one card for the Blocks that share a line, with each board on it", () => {
+    expect(findBlocks(cards).map((card) => card.facts.join(", "))).toEqual(["Nano, ESP32-S3", "Nano, ESP32-S3, 4 wires", "ESP32-S3, no wires", "Nano, 4 wires"]);
+    expect(sameBlock("uno-button-led")).toEqual(["nano-button-led", "uno-button-led", "devkitc-button-led"]);
+    expect(sameBlock("nano-pir")).toEqual(["nano-pir"]);
+  });
+
+  it("puts a Block named by the words before one that has such a part", () => {
+    expect(names("led")).toEqual(["nano-button-led", "nano-oled", "nano-pir"]);
+    expect(names("LEDs")).toEqual(["nano-button-led", "nano-oled", "nano-pir"]);
+    expect(names("stepper")).toEqual([]);
+  });
+
+  it("finds a kind by its name", () => {
+    expect(names("screens")).toEqual(["nano-oled", "knob-dial"]);
+  });
+
+  it("leads to the board that was picked, or the one the words name", () => {
+    expect(names("", "esp32-s3")).toEqual(["devkitc-button-led", "devkitc-oled", "knob-dial"]);
+    expect(names("", "arduino", "screens")).toEqual(["nano-oled"]);
+    expect(names("rgb")).toEqual(["devkitc-button-led"]);
+    expect(names("motion", "esp32-s3")).toEqual([]);
+  });
+});
 
 describe("the Blocks' groups and projects", () => {
   const blocks = repoItems("blocks");
@@ -26,7 +74,8 @@ describe("the Blocks' groups and projects", () => {
   });
 
   it("puts every Block in one group, in the groups' order", () => {
-    const groups = groupBlocks(blocks.listed.map((name) => ({ name })));
+    const cards = Object.keys(BLOCK_NOTES).map((name): BlockCard => ({ group: blockNote(name).group, on: [on({ name })] }));
+    const groups = groupBlocks(findBlocks(cards));
     expect(groups.map((group) => group.id)).toEqual(BLOCK_GROUPS.map((group) => group.id));
     expect(groups.flatMap((group) => group.blocks.map((block) => block.name)).sort()).toEqual(blocks.listed);
     for (const id of CHOSEN_BLOCKS) expect(blocks.listed).toContain(id);

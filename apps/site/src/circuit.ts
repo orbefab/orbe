@@ -1,5 +1,5 @@
 // A Block's parts and a part's "used in" list. The parts and the values written on them come
-// from the scene reader. The card count and "Parts in this circuit" are both `placed.length`.
+// from the scene reader. "Names in the code" on a Block's page lists `placed`.
 
 import { si } from "./format";
 import { at } from "./paths";
@@ -155,7 +155,7 @@ function circuitOf(
   };
 }
 
-const isBoard = (record: PartRecord) => record.categories?.includes("board") === true;
+export const isBoard = (record: PartRecord) => record.categories?.includes("board") === true;
 
 /** Every Block's circuit, and for each part the Blocks and boards that carry it. */
 export function readCatalogUse(

@@ -12,5 +12,8 @@ export const Route = createFileRoute("/blocks/")({
       description: "Small circuits that work. Play one in your browser, then make it yours.",
       path: at.blocks,
     }),
-  component: () => <BlocksPage blocks={Route.useLoaderData()} />,
+  component: () => {
+    const { blocks, parts } = Route.useLoaderData();
+    return <BlocksPage blocks={blocks} parts={parts} />;
+  },
 });

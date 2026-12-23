@@ -4,7 +4,7 @@ import { notFound } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
 import * as server from "./site.server";
 
-export type { BlockCard, Linked, Listed } from "./site.server";
+export type { Linked, Listed, NamedPart } from "./site.server";
 
 function found<T>(value: T | null): T {
   if (value === null) throw notFound();
@@ -12,7 +12,7 @@ function found<T>(value: T | null): T {
 }
 
 export const getParts = createServerFn({ method: "GET" }).handler(() => ({ parts: server.parts(), blocks: server.blockCards() }));
-export const getBlocks = createServerFn({ method: "GET" }).handler(() => server.blockCards());
+export const getBlocks = createServerFn({ method: "GET" }).handler(() => ({ blocks: server.blockCards(), parts: server.namedParts() }));
 
 export const getPart = createServerFn({ method: "GET" })
   .validator((id: string) => id)
