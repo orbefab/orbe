@@ -15,6 +15,8 @@ export interface HeadOptions {
    * one shows Orbefab's mark. */
   readonly picture?: { readonly path: string; readonly alt: string };
   readonly jsonLd?: JsonLdObject;
+  /** The page has an index.md beside it. */
+  readonly markdown?: boolean;
 }
 
 /** JSON string safe to inline inside an HTML <script type="application/ld+json"> element. */
@@ -64,7 +66,7 @@ export function breadcrumbJsonLd(section: "Blocks" | "Parts", itemName: string, 
 }
 
 /** A page's title, description, robots directive, structured data and address, as its head shows them. */
-export function head({ title, description, path, noindex, picture, jsonLd }: HeadOptions) {
+export function head({ title, description, path, noindex, picture, jsonLd, markdown }: HeadOptions) {
   const full = `${title} | Orbefab`;
   const url = `${ORIGIN}${path}`;
   const meta: HeadMeta[] = [
@@ -89,7 +91,7 @@ export function head({ title, description, path, noindex, picture, jsonLd }: Hea
   if (noindex) meta.push({ name: "robots", content: "noindex" });
   return {
     meta,
-    links: path.startsWith(BASE) && path.endsWith("/") ? [{ rel: "canonical", href: url }] : [],
+    links: path.startsWith(BASE) && path.endsWith("/") ? [{ rel: "canonical", href: url }, ...(markdown ? [{ rel: "alternate", type: "text/markdown", href: `${path}index.md` }] : [])] : [],
     scripts: jsonLd === undefined ? [] : [{ type: "application/ld+json", children: serializeJsonLd(jsonLd) }],
   };
 }

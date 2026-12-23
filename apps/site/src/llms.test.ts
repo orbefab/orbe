@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { LIMITS } from "@orbe/brand/links";
+import { INSTALL_STEPS } from "@orbe/brand/message";
 import { describe, expect, it } from "vitest";
 import type { Catalog } from "../build/catalog.ts";
 import { releaseLastmod, sitemapXml } from "../build/inputs.ts";
@@ -166,8 +167,8 @@ describe("discoveryPaths, sitemapXml and llms output", () => {
     expect(dated).toContain("<loc>https://orbefab.com/orbe/parts/resistor-220/</loc></url>");
 
     const entries = discoveryEntries(FIXTURE_CATALOG);
-    const txt = llmsTxt(entries);
-    const full = llmsFullTxt(entries);
+    const txt = llmsTxt(entries, true);
+    const full = llmsFullTxt(entries, true);
 
     expect(extractLinks(txt)).toEqual([`${ORIGIN}${at.parts}`, LIMITS.href, ...expectedDiscovery.map((path) => `${ORIGIN}${path}`)]);
     expect(txt).toContain("/orbe/parts/atmega328p/");
@@ -176,8 +177,8 @@ describe("discoveryPaths, sitemapXml and llms output", () => {
     expect(full).not.toContain("/embed/");
     expect(txt).not.toContain("## CLI");
     expect(full).not.toContain("## CLI");
-    expect(txt).not.toContain("orbe skills get");
-    expect(full).not.toContain("orbe skills get");
+    for (const text of [txt, full]) expect(text).toContain(`## Install\n\n${INSTALL_STEPS}\n\n`);
+    for (const text of [llmsTxt(entries, false), llmsFullTxt(entries, false)]) expect(text).not.toMatch(/install\.sh|orbe skills get/);
 
     for (const text of [txt, full]) {
       expect(text).toContain(`\n\n${WHAT_IT_CHECKS} [Parts](${ORIGIN}${at.parts}) lists them all.\n\n[${LIMITS.title}](${LIMITS.href})\n\n`);

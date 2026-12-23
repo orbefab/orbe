@@ -1,4 +1,5 @@
 import { LIMITS } from "@orbe/brand/links";
+import { INSTALL_STEPS } from "@orbe/brand/message";
 import { at, ORIGIN } from "./paths.ts";
 
 export { ORIGIN };
@@ -21,6 +22,9 @@ export const BLOCKS_DESCRIPTION =
 
 export const partsDescription = (count: number) =>
   `The ${count} parts of the catalog, each with its pins, ratings, 3D model and files.`;
+
+/** Over the Blocks in llms.txt. A Block's page and a part's page each have one. */
+const EACH_IN_MARKDOWN = "Each Block's page and each part's page is also there in Markdown, at `index.md` under its address.";
 
 export interface DiscoveryCatalog {
   readonly blocks: readonly { readonly record: { readonly name: string } }[];
@@ -137,26 +141,32 @@ export function discoveryEntries(catalog: PageCatalog): PageEntry[] {
   });
 }
 
-export function llmsTxt(entries: readonly PageEntry[]): string {
+/** The parts of a list with those left out that a build does not show. */
+const shown = (sections: readonly (string | undefined)[]) => sections.filter((section) => section !== undefined);
+
+/** `install` says whether the build shows install lines. */
+export function llmsTxt(entries: readonly PageEntry[], install: boolean): string {
   const { site, blocks, parts } = partitionEntries(entries);
-  return `${[
+  return `${shown([
     "# Orbe",
     `> ${WHAT_IT_IS}`,
+    install ? section("Install", [INSTALL_STEPS]) : undefined,
     CHECKS,
     section("Site", [site.map(pageBullet).join("\n")]),
-    section("Blocks", [blocks.map(pageBullet).join("\n")]),
+    section("Blocks", [EACH_IN_MARKDOWN, blocks.map(pageBullet).join("\n")]),
     section("Parts", [parts.map(pageBullet).join("\n")]),
-  ].join("\n\n")}\n`;
+  ]).join("\n\n")}\n`;
 }
 
-export function llmsFullTxt(entries: readonly PageEntry[]): string {
+export function llmsFullTxt(entries: readonly PageEntry[], install: boolean): string {
   const { site, blocks, parts } = partitionEntries(entries);
-  return `${[
+  return `${shown([
     "# Orbe",
     `> ${WHAT_IT_IS}`,
+    install ? section("Install", [INSTALL_STEPS]) : undefined,
     CHECKS,
     section("Site", site.map(fullPageBlock)),
     section("Blocks", blocks.map(fullPageBlock)),
     section("Parts", parts.map(fullPageBlock)),
-  ].join("\n\n")}\n`;
+  ]).join("\n\n")}\n`;
 }

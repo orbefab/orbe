@@ -3,7 +3,7 @@
  * search data and its Markdown (src/lib/home-markdown.ts) read it too. The message for the agent is
  * in packages/brand.
  */
-import { INSTALL } from "@orbe/brand/message";
+import { INSTALL_STEPS } from "@orbe/brand/message";
 
 /** What orbe does, at length. */
 export const ABOUT =
@@ -179,13 +179,7 @@ export const CLOSING = {
   picture: "The theremin’s ring of 16 lights, all lit",
 };
 
-/** How an agent gets orbe and where it reads on, in Markdown. */
-export const INSTALL_STEPS = `Install it on Linux or on a Mac with Apple silicon:
-
-    ${INSTALL}
-
-Then run \`orbe skills get core\` and follow it. It tells an agent how to use orbe.`;
-
+/** Where an agent reads on, in Markdown. */
 export const ORBE_LINKS = `- [orbe for agents](https://orbefab.com/orbe/llms.txt): every page, Block and part
 - [Docs](https://orbefab.com/orbe/): install orbe, update it, and what to ask your agent
 - [Blocks](https://orbefab.com/orbe/blocks/): small circuits that work, to play with in a browser

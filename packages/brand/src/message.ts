@@ -2,6 +2,13 @@
 
 export const INSTALL = "curl -fsSL https://orbefab.com/orbe/install.sh | sh";
 
+/** How an agent gets orbe, in Markdown. */
+export const INSTALL_STEPS = `Install it on Linux or on a Mac with Apple silicon:
+
+    ${INSTALL}
+
+Then run \`orbe skills get core\` and follow it. It tells an agent how to use orbe.`;
+
 export interface Idea {
   /** On the idea's button. */
   name: string;
