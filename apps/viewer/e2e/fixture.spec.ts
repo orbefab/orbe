@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Browser, BrowserContext, CDPSession, Page } from "@playwright/test";
-import { collectLogs, expect, pointOn, rendersDir, shot, startCards, test, textOf, twoFrames, viewSettled, waitState } from "../../../e2e/support";
+import { collectLogs, expect, menuFits, pointOn, rendersDir, shot, startCards, test, textOf, twoFrames, viewSettled, waitState } from "../../../e2e/support";
 
 const VIEW = { width: 1280, height: 720 };
 const near = (a: number[], b: number[], tolerance = 1e-3) => a.length === b.length && a.every((value, i) => Math.abs(value - b[i]) <= tolerance);
@@ -1194,6 +1194,24 @@ test.describe("viewer page", () => {
       expect(railsOpen(states[700])).toEqual([false, true]);
       await viewSettled(page);
       expect((await boardCover(page)).share).toBeLessThan(0.02);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("More's menu is whole at each width and text size, with Only the circuit on and off", async ({ browser, host }) => {
+    const { context, page, cdp } = await open(browser, host.base);
+    try {
+      for (const standard of [16, 24]) {
+        await cdp.send("Page.setFontSizes", { fontSizes: { standard } });
+        for (const width of [320, 390, 620]) {
+          await page.setViewportSize({ width, height: 720 });
+          for (const only of [false, true]) {
+            await menuFits(page, `${width} px, text ${standard}, Only the circuit ${only ? "on" : "off"}`);
+            await page.keyboard.press("h");
+          }
+        }
+      }
     } finally {
       await context.close();
     }

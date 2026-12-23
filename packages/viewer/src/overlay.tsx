@@ -2,7 +2,7 @@
 // or one at a time over a phone's bar, and the bar along the bottom. It tells the camera which
 // room that leaves for the board. No other file places anything.
 
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Rail } from "./desk";
 import { useSize } from "./hooks";
 import { freeRooms, type Rect } from "./view-fit";
@@ -26,6 +26,22 @@ export interface Size {
 /** The width of a rail of cards and the gap at the view's edges, in CSS px. */
 export const railWidth = ({ width }: Size) => Math.round(Math.min(380, Math.max(260, width * 0.3)));
 export const gutter = (phone: boolean) => (phone ? 8 : 12);
+
+/** Where More's menu sits, measured from the bar, which stands in the middle of the view. It opens
+ * over More, the bar's last button, with their right edges in line. When that would pass the view's
+ * left gap, it starts at that gap, so the whole menu shows at any width of the bar, of the view and
+ * of the text. The lengths in rem are the bar's padding and More's height, and the gaps the menu
+ * keeps above More and below the view's top. */
+export function menuPlace({ width, height }: Size): CSSProperties {
+  const room = width - 2 * gutter(width < PHONE_PX);
+  const wide = `min(15rem, ${room}px)`;
+  return {
+    width: wide,
+    left: `max(50% - ${room / 2}px, 100% - 0.375rem - ${wide})`,
+    bottom: "3.375rem",
+    maxHeight: `calc(${height}px - 5.25rem)`,
+  };
+}
 
 /** The rooms, rounded to whole pixels, as one string, so a move under 1 px measures as no move. */
 const roomsKey = (rooms: readonly Rect[]): string => rooms.map(({ x, y, width, height }) => [x, y, width, height].map(Math.round).join(",")).join(" ");

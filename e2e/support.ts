@@ -503,6 +503,28 @@ export async function showBlock(page: Page, block: RepoBlock, shotName: string |
   expect(await ledGlow(page)).toBeLessThan(0.05);
 }
 
+/** Opens More, checks its whole menu is inside the view, and closes it. */
+export async function menuFits(page: Page, at: string): Promise<void> {
+  const menu = page.getByTestId("more-menu");
+  await page.getByTestId("more").click();
+  await expect(menu, at).toBeVisible();
+  // The view takes a new width a frame after the page does.
+  await expect
+    .poll(
+      () =>
+        menu.evaluate((node) => {
+          const view = node.closest("[data-testid=viewer]")!.getBoundingClientRect();
+          const box = node.getBoundingClientRect();
+          return Math.max(view.left - box.left, box.right - view.right, view.top - box.top, box.bottom - view.bottom);
+        }),
+      { message: `how far the menu passes the view's edge, ${at}` },
+    )
+    .toBeLessThanOrEqual(0);
+  expect(await menu.evaluate((node) => node.scrollWidth - node.clientWidth), `what the menu cuts, ${at}`).toBeLessThanOrEqual(0);
+  await page.keyboard.press("Escape");
+  await expect(menu, at).toHaveCount(0);
+}
+
 export interface Camera {
   readonly position: number[];
   readonly target: number[];

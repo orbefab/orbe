@@ -15,6 +15,7 @@ import {
   compareVersions,
   expect,
   ledGlow,
+  menuFits,
   orbeJson,
   registryDir,
   registryIds,
@@ -2205,6 +2206,27 @@ test("a Block's page has Hold to press once, beside Play, and only when its scen
   await expect(page.getByTestId("hold-to-press")).toHaveCount(0);
   await expect(page.getByTestId("chip-inputs")).toBeVisible();
   await expect(page.getByTestId("chip-serial")).toBeVisible();
+  await context.close();
+});
+
+test("More's menu is whole on a phone and in larger text, on a Block's page and on a part's", async ({ browser, host }) => {
+  const context = await browser.newContext({ viewport: VIEW });
+  const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  for (const [path, only] of [["blocks/nano-button-led", [false, true]], ["parts/led-5mm", [false]]] as const) {
+    await page.goto(`${host.base}/orbe/${path}/`);
+    if (only.length > 1) await circuitLive(page);
+    for (const standard of [16, 24]) {
+      await cdp.send("Page.setFontSizes", { fontSizes: { standard } });
+      for (const width of [320, 390, 620]) {
+        await page.setViewportSize({ width, height: 800 });
+        for (const on of only) {
+          await menuFits(page, `${path} at ${width} px, text ${standard}, Only the circuit ${on ? "on" : "off"}`);
+          if (only.length > 1) await page.keyboard.press("h");
+        }
+      }
+    }
+  }
   await context.close();
 });
 

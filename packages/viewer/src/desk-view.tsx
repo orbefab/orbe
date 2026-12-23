@@ -9,14 +9,14 @@ import type { CameraPad } from "./camera-rig";
 import { Badge } from "./cards";
 import { type CardId, CARDS, type Desk, type DeskAction, pressed } from "./desk";
 import { useRepeat } from "./hooks";
-import type { Size } from "./overlay";
+import { menuPlace, type Size } from "./overlay";
 import { PANEL } from "./play-bar";
 
 /** The bar over the view's lower edge. What does not fit its width goes on a second row, so
  * nothing in it is ever cut or scrolled out of sight. `full` spans the view. */
 export function Bar({ full = false, children }: { full?: boolean; children: ReactNode }) {
   return (
-    <div className={`${PANEL} flex max-w-full flex-wrap items-center gap-1.5 rounded-orbe-bar p-1.5 ${full ? "w-full" : "w-fit"}`} data-testid="bar">
+    <div className={`${PANEL} relative flex max-w-full flex-wrap items-center gap-1.5 rounded-orbe-bar p-1.5 ${full ? "w-full" : "w-fit"}`} data-testid="bar">
       {children}
     </div>
   );
@@ -136,7 +136,7 @@ export function MoreMenu({
   touch: boolean;
   probing: boolean;
   setProbing: (on: boolean) => void;
-  /** The view's size, which the menu stays inside. With no room for its rows it scrolls. */
+  /** The view's size, which the menu stays inside. */
   size: Size;
 }) {
   const [open, setOpen] = useState(false);
@@ -171,17 +171,17 @@ export function MoreMenu({
   };
   const key = (name: string) => !touch && name;
   return (
-    <div className="relative ml-auto shrink-0" ref={box}>
+    <div className="ml-auto shrink-0" ref={box}>
       <button aria-expanded={open} aria-label="More" className={TOOL} data-testid="more" onClick={() => setOpen((was) => !was)} ref={button} title="More" type="button">
         <Ellipsis aria-hidden="true" className="size-5" />
       </button>
       {open ? (
         <div
           aria-label="More"
-          className={`${PANEL} absolute bottom-[calc(100%+0.75rem)] right-0 w-60 overflow-y-auto rounded-orbe-bar p-1.5 text-sm`}
+          className={`${PANEL} absolute overflow-y-auto rounded-orbe-bar p-1.5 text-sm`}
           data-testid="more-menu"
           role="group"
-          style={{ maxHeight: `calc(${size.height}px - 100% - 3rem)`, maxWidth: size.width - 40 }}
+          style={menuPlace(size)}
         >
           {tools ? (
             <>
