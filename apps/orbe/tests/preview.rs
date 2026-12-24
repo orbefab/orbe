@@ -5,14 +5,15 @@
 
 #[path = "../../../packages/scene/tests/common/mod.rs"]
 mod common;
-#[path = "preview/esp32.rs"]
-mod esp32;
+mod files;
 
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 
 use tempfile::TempDir;
+
+use files::{SUPPLY, project};
 
 struct Run {
     code: i32,
@@ -32,18 +33,6 @@ fn orbe(dir: &Path, args: &[&str]) -> Run {
         code: output.status.code().unwrap(),
         stdout: String::from_utf8(output.stdout).unwrap(),
     }
-}
-
-/// A project of `files`, by path, beside the catalog parts and `registry.jsonc`.
-fn project(files: &[(&str, &[u8])]) -> TempDir {
-    let dir = tempfile::tempdir().unwrap();
-    common::link_parts(dir.path());
-    for (path, bytes) in files {
-        let path = dir.path().join(path);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, bytes).unwrap();
-    }
-    dir
 }
 
 /// A Nano lights an LED while a button is held, and the LED sits on a printed case's mount.
@@ -174,13 +163,6 @@ const FILLED: &str = r#"{
     ["rstart.a", "v3.pos"], ["rstart.b", "mcu.PD2"],
   ],
   "ground": "v5.neg",
-}"#;
-
-const SUPPLY: &str = r#"{
-  "format": 1, "part": "supply", "version": "0.1.0", "title": "Supply", "license": "MIT",
-  "pins": { "pos": [1], "neg": [2] },
-  "params": { "voltage": { "unit": "V", "required": true, "sets": "/voltage" } },
-  "model": { "kind": "voltage_source", "pins": { "p": "pos", "n": "neg" } },
 }"#;
 
 /// A 128 x 64 panel with an SH1106 on I2C at 0x3C, with the engine circuit's values.

@@ -35,9 +35,7 @@ pub const BUILT_IN: &[BuiltIn] = &[
         bytes: 949_552,
         flash_only: true,
     },
-    // Chip revision 3, which an ESP32-WROOM-32E carries. `src/preview.rs` holds it
-    // back with its kind.
-    #[cfg(feature = "preview")]
+    // Chip revision 3, which an ESP32-WROOM-32E carries.
     BuiltIn {
         kind: "esp32",
         file: "esp32_rev300_rom.elf",
@@ -52,7 +50,6 @@ pub const BUILT_IN: &[BuiltIn] = &[
 fn held(file: &str) -> Option<&'static [u8]> {
     match file {
         "esp32s3_rev0_rom.elf" => Some(include_bytes!("../rom/esp32s3_rev0_rom.elf")),
-        #[cfg(feature = "preview")]
         "esp32_rev300_rom.elf" => Some(include_bytes!("../rom/esp32_rev300_rom.elf")),
         _ => None,
     }

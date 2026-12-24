@@ -36,7 +36,7 @@ describe("the search on Blocks", () => {
 
   it("shows one card for the Blocks that share a line, with each board on it", () => {
     expect(findBlocks(cards).map((card) => card.facts.join(", "))).toEqual(["Nano, ESP32-S3", "Nano, ESP32-S3, 4 wires", "ESP32-S3, no wires", "Nano, 4 wires"]);
-    expect(sameBlock("uno-button-led")).toEqual(["nano-button-led", "uno-button-led", "devkitc-button-led"]);
+    expect(sameBlock("uno-button-led")).toEqual(["nano-button-led", "uno-button-led", "devkitc-button-led", "esp32-button-led"]);
     expect(sameBlock("nano-pir")).toEqual(["nano-pir"]);
   });
 
@@ -133,7 +133,7 @@ describe("the search over every Block", () => {
   });
 
   it("finds each Block with the thing, and all of a group", () => {
-    expect(find("batteries").sort()).toEqual(["nano-9v-regulator", "nano-aa-pack", "nano-dc-motor-mosfet"]);
+    expect(find("batteries").sort()).toEqual(["esp32-wifi-bme280-sleep", "nano-9v-regulator", "nano-aa-pack", "nano-dc-motor-mosfet"]);
     expect(find("knobs").slice(0, 2)).toEqual(["nano-rotary-encoder", "knob-dial"]);
     for (const id of ["nano-button-led", "nano-keypad", "nano-joystick", "nano-rotary-encoder"]) expect(find("switches")).toContain(id);
     for (const { id, words } of BLOCK_GROUPS) {
@@ -192,18 +192,20 @@ describe("the search over every Block", () => {
   });
 
   it("promises a move to another board only where the board can do it", () => {
-    const line = (words: string, board: "arduino" | "esp32-s3") => elsewhereLine(findBlocks(cards, words), board);
-    expect(line("wifi", "arduino")).toBe("An Arduino Nano or Uno has no Wi-Fi. There are 3 for ESP32-S3, which has it.");
-    expect(line("mqtt", "arduino")).toBe("An Arduino Nano or Uno has no Wi-Fi. There is one for ESP32-S3, which has it.");
+    const line = (words: string, board: "arduino" | "esp32" | "esp32-s3") => elsewhereLine(findBlocks(cards, words), board);
+    expect(line("wifi", "arduino")).toBe("An Arduino Nano or Uno has no Wi-Fi. There are 4 for ESP32 and ESP32-S3, which have it.");
+    expect(line("mqtt", "arduino")).toBe("An Arduino Nano or Uno has no Wi-Fi. There is one for ESP32 and ESP32-S3, which have it.");
     expect(line("touchscreen", "arduino")).toBe("There is one for ESP32-S3, on a device with everything built in.");
-    expect(line("bme280", "arduino")).toBe("There is one for ESP32-S3. Your agent can adapt it to your board.");
+    expect(line("bme280", "arduino")).toBe("There are 2 for ESP32 and ESP32-S3. Your agent can adapt one to your board.");
+    expect(line("clock", "arduino")).toBe("An Arduino Nano or Uno has no Wi-Fi. There is one for ESP32-S3, which has it.");
+    expect(line("rotary encoder", "esp32")).toBe("There is one for Arduino and ESP32-S3. Your agent can adapt it to your board.");
     expect(line("keypad", "esp32-s3")).toBe("There is one for Arduino. Your agent can adapt it to your board.");
   });
 });
 
 it("says what else a Block takes, for Blocks it has and in a sentence", () => {
   const said = repoItems("blocks").existing.flatMap((id) => alsoNeeds(id) ?? []);
-  expect(said).toHaveLength(14);
+  expect(said).toHaveLength(16);
   for (const line of said) expect(line).toMatch(/^You also need (a|four) [^.]*\.$/);
   expect(alsoNeeds("nano-aa-pack")).toBe("You also need four AA cells for the holder.");
   expect(alsoNeeds("nano-button-led")).toBeNull();
@@ -246,6 +248,7 @@ describe("the Blocks' groups and projects", () => {
 
 it("says a Block's title without its board, and its wires", () => {
   expect(shortTitle("Button and LED on a Nano")).toBe("Button and LED");
+  expect(shortTitle("Button and LED on an ESP32-DevKitC")).toBe("Button and LED");
   expect(shortTitle("Hello on a 0.96 inch OLED")).toBe("Hello on a 0.96 inch OLED");
   expect([wiresText(0), wiresText(1), wiresText(4)]).toEqual(["no wires", "1 wire", "4 wires"]);
   expect(boardName("nano-board", "Nano (CH340 clone)").short).toBe("Nano");

@@ -21,7 +21,6 @@ fn repo() -> PathBuf {
 
 /// Every part of the catalog, by id, with its file.
 fn catalog() -> Vec<(String, Value)> {
-    let waiting = orbe_scene::unlaunched(&repo());
     let mut parts: Vec<(String, Value)> = fs::read_dir(repo().join("parts"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -31,17 +30,16 @@ fn catalog() -> Vec<(String, Value)> {
             let id = dir.file_name().unwrap().to_str().unwrap().to_string();
             (id, orbe_scene::read_value(&text).unwrap())
         })
-        .filter(|(id, _)| !waiting.contains(id))
         .collect();
     parts.sort_by(|(a, _), (b, _)| a.cmp(b));
     assert!(!parts.is_empty());
     parts
 }
 
-/// The parts that need an ESP32-S3 image. Their own chip is quiet, and a board's screen and
+/// The parts that need an ESP32 or ESP32-S3 image. Their own chip is quiet, and a board's screen and
 /// LEDs count once a sketch wrote to them, which the Blocks on them test.
 fn needs_an_image(id: &str) -> bool {
-    id.starts_with("esp32s3") || id == "jc3636k718"
+    id.starts_with("esp32") || id == "jc3636k718"
 }
 
 /// The scene's folder, and a scene in memory of the one part `id` as `x`, with each param it
@@ -216,12 +214,13 @@ fn a_part_with_no_model_only_joins_wires_or_is_never_quiet() {
 }
 
 /// Boards, sockets, headers and terminals.
-const JOINS: [&str; 19] = [
+const JOINS: [&str; 20] = [
     "breadboard-400",
     "breadboard-830",
     "dip-socket-28",
     "pin-header-1x15",
     "pin-header-1x16",
+    "pin-header-1x19",
     "pin-header-1x22",
     "pin-header-1x3",
     "pin-header-1x4",

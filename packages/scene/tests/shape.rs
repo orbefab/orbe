@@ -96,12 +96,10 @@ fn with_format(text: &str, format: u32) -> String {
 #[test]
 fn every_catalog_part_reads_in_every_format() {
     let parts = common::repo().join("parts");
-    let waiting = orbe_scene::unlaunched(&common::repo());
     let mut ids: Vec<String> = fs::read_dir(&parts)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .filter(|id| parts.join(id).join("part.jsonc").is_file())
-        .filter(|id| !waiting.contains(id))
         .collect();
     ids.sort();
     assert!(ids.len() > 100, "{} parts", ids.len());

@@ -16,7 +16,7 @@ fail() {
 }
 
 mkdir -p "$repo/scripts"
-cp scripts/release-checks.sh scripts/unlaunched.sh "$repo/scripts/"
+cp scripts/release-checks.sh "$repo/scripts/"
 # The one Block the checks below add has a floor.
 echo "nano-button-led 1.5" >"$repo/scripts/block-speed-floors"
 git -C "$repo" init -q

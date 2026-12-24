@@ -418,7 +418,7 @@ fn a_part_left_out_of_search_is_false_on_its_index_row_and_absent_from_its_recor
     let left_out = unlisted_in_manifest();
     let want: BTreeSet<String> = HIDDEN.iter().map(|id| (*id).to_string()).collect();
     assert_eq!(left_out, want);
-    for name in left_out.difference(&orbe_scene::unlaunched(&repo())) {
+    for name in &left_out {
         assert_eq!(row(name)["listed"], json!(false), "{name}");
         let version = row(name)["version"].as_str().unwrap();
         let record = record(&registry.output, &format!("{name}@{version}"));
@@ -434,11 +434,7 @@ fn a_part_left_out_of_search_is_false_on_its_index_row_and_absent_from_its_recor
 }
 
 fn a_part_record_maps_to_orbe_part_json_both_ways(registry: &Registry) {
-    let waiting = orbe_scene::unlaunched(&repo());
     for card in orbe_scene::catalog_cards(&repo().join("parts")) {
-        if waiting.contains(&card.name) {
-            continue;
-        }
         let mut cli = serde_json::to_value(&card).unwrap();
         // A card's model values and margin text come from its part file, which the record
         // holds whole.
@@ -778,13 +774,10 @@ fn the_item_schema_has_the_part_and_block_types(registry: &Registry) {
 
 fn every_item_is_a_part_or_a_block_of_the_repo(registry: &Registry) {
     // A file beside the folders, such as blocks/README.md, is not an item.
-    let waiting = orbe_scene::unlaunched(&repo());
     let folders = |kind: &str| {
         fs::read_dir(repo().join(kind))
             .unwrap()
-            .map(Result::unwrap)
-            .filter(|entry| entry.path().is_dir())
-            .filter(|entry| !waiting.contains(entry.file_name().to_str().unwrap()))
+            .filter(|entry| entry.as_ref().unwrap().path().is_dir())
             .count()
     };
     let parts = folders("parts");

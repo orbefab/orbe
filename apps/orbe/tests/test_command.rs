@@ -14,20 +14,9 @@ use live::{common, failed, orbe, project, ps, replies, replies_in};
 /// This checks verdicts, not speed, so a step gets longer than the default 120 s on a busy
 /// machine. The CI profile kills a test at 300 s, so a step that hangs still ends as `orbe`'s own
 /// timeout, with the line it stopped at.
-///
-/// A Block that waits for its launch is refused, and `tests/preview.rs` runs it.
 fn block_passes(id: &str) {
     let block = format!("blocks/{id}");
     let run = orbe(&common::repo(), &["test", "--step-timeout", "200s", &block]);
-    if orbe_scene::unlaunched(&common::repo()).contains(id) {
-        assert_ne!(run.code, 0, "{id}: {}", run.stdout);
-        assert!(
-            run.stdout.contains("is not in this orbe yet"),
-            "{id}: {}",
-            run.stdout
-        );
-        return;
-    }
     assert!(
         run.stdout.contains("1 passed, 0 failed\n"),
         "{id}: {}{}",
@@ -42,15 +31,7 @@ mod each_block_passes {
 
     #[test]
     fn covers_every_block() {
-        let repo = super::common::repo();
-        let waiting = orbe_scene::unlaunched(&repo);
-        let waiting = waiting
-            .into_iter()
-            .filter(|id| repo.join("blocks").join(id).is_dir());
-        let mut blocks: Vec<String> = super::common::block_ids();
-        blocks.extend(waiting);
-        blocks.sort();
-        assert_eq!(GENERATED_BLOCKS, blocks.as_slice());
+        assert_eq!(GENERATED_BLOCKS, super::common::block_ids().as_slice());
     }
 }
 

@@ -13,15 +13,7 @@ function git(args: readonly string[]): string {
   return execFileSync("git", args, { cwd: REPO_ROOT, encoding: "utf8" });
 }
 
-interface Manifest {
-  readonly unlisted?: readonly string[];
-  readonly unlaunched?: readonly string[];
-}
-
-const manifestOf = (text: string) => parseJsonc(text) as Manifest;
-
-// The items a release's index does not offer. One that waits for its launch is not in the index at all.
-const hiddenIn = ({ unlisted = [], unlaunched = [] }: Manifest) => new Set([...unlisted, ...unlaunched]);
+const unlistedIn = (manifest: string) => new Set((parseJsonc(manifest) as { unlisted?: readonly string[] }).unlisted ?? []);
 
 // The site lists an item when the newest release tag that contains it does.
 function publishedListed(kind: keyof typeof FILES): string[] {
@@ -31,7 +23,7 @@ function publishedListed(kind: keyof typeof FILES): string[] {
     .sort((a, b) => compareVersions(a.slice(1), b.slice(1)));
   const listed = new Map<string, boolean>();
   for (const tag of tags) {
-    const hidden = hiddenIn(manifestOf(git(["show", `${tag}:registry.jsonc`])));
+    const hidden = unlistedIn(git(["show", `${tag}:registry.jsonc`]));
     for (const path of git(["ls-tree", "-r", "--name-only", tag, kind]).split("\n")) {
       const [folder, name, file, more] = path.split("/");
       if (folder === kind && name !== undefined && file === FILES[kind] && more === undefined) listed.set(name, !hidden.has(name));
@@ -42,13 +34,11 @@ function publishedListed(kind: keyof typeof FILES): string[] {
 
 export function repoItems(kind: keyof typeof FILES): { existing: string[]; listed: string[] } {
   const folder = join(REPO_ROOT, kind);
-  const manifest = manifestOf(readFileSync(join(REPO_ROOT, "registry.jsonc"), "utf8"));
-  const waiting = new Set(manifest.unlaunched);
   const existing = readdirSync(folder)
-    .filter((entry) => existsSync(join(folder, entry, FILES[kind])) && !waiting.has(entry))
+    .filter((entry) => existsSync(join(folder, entry, FILES[kind])))
     .sort();
-  const hidden = hiddenIn(manifest);
-  const listed = new Set(existing.filter((id) => !hidden.has(id)));
+  const unlisted = unlistedIn(readFileSync(join(REPO_ROOT, "registry.jsonc"), "utf8"));
+  const listed = new Set(existing.filter((id) => !unlisted.has(id)));
   for (const name of publishedListed(kind)) listed.add(name);
   return { existing, listed: [...listed].sort() };
 }

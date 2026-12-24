@@ -247,10 +247,8 @@ for netlist in packages/engine/tests/circuits/*/netlist.json; do
   hash_tree "$out" "circuits/$name" >>"$lines"
 done
 
-waiting=$(scripts/unlaunched.sh)
 for scene in blocks/*/scene.jsonc; do
   name=$(basename "$(dirname "$scene")")
-  if grep -qxF "$name" <<<"$waiting"; then continue; fi
   echo "run-hashes: blocks/$name" >&2
   rm -rf "$scratch/blobs"
   "$resolve" --blobs "$scratch/blobs" "$scene" >"$scratch/netlist.json"

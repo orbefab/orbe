@@ -72,9 +72,12 @@ if (manifest.license !== '(MIT OR Apache-2.0) AND Apache-2.0') {
 const files = [
   'LICENSE-APACHE',
   'LICENSE-MIT',
+  'LICENSE-esp32-rom',
   'LICENSE-esp32s3-rom',
+  'NOTICE-esp32-rom',
   'NOTICE-esp32s3-rom',
   'THIRD_PARTY_LICENSES',
+  'esp32_rev300_rom.elf',
   'esp32s3_rev0_rom.elf',
   'package.json',
   'orbe_wasm.d.ts',

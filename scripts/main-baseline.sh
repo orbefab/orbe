@@ -144,10 +144,8 @@ resolve=$CARGO_TARGET_DIR/release/examples/netlist
 mkdir -p "$tmp/netlists" "$tmp/blobs"
 # This reads the output, not the speed, so a step gets longer than the default 120 s on a busy
 # machine.
-waiting=$(scripts/unlaunched.sh "$src/registry.jsonc")
 for block in "$src"/blocks/*/scene.jsonc; do
   name=$(basename "$(dirname "$block")")
-  if grep -qxF "$name" <<<"$waiting"; then continue; fi
   (cd "$src" && "$tmp/orbe" test -v --step-timeout 600s "blocks/$name") >"$tmp/orbe-test/$name"
   (cd "$src" && "$resolve" --blobs "$tmp/blobs" "blocks/$name/scene.jsonc") >"$tmp/netlists/$name.json"
 done

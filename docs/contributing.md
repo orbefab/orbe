@@ -28,7 +28,7 @@ Before a push, run `scripts/check.sh lint` and the tests of the crates you chang
 | [`packages/registry`](../packages/registry/) | `orbe-registry` builds a registry of parts and Blocks for `orbe registry build`. [`docs/registry.md`](registry.md) is the contract a client reads it by. |
 | [`packages/engine`](../packages/engine/) | The simulation engine in Rust: the netlist and run folder, the circuit solver, and its test circuits and firmware. See [`docs/engine`](engine/README.md). |
 | [`packages/cores`](../packages/cores/) | Instruction-set cores. `xtensa` runs the ESP32 and ESP32-S3 cores, and `avr` runs the AVR instruction set. A core never names a vendor's registers. |
-| [`packages/socs`](../packages/socs/) | Chips around a core. `espressif` is the ESP32-S3 and `microchip` is the ATmega328P. A chip never decodes a CPU's instructions. |
+| [`packages/socs`](../packages/socs/) | Chips around a core. `espressif` is the ESP32 and the ESP32-S3, and `microchip` is the ATmega328P. A chip never decodes a CPU's instructions. |
 | [`packages/scratch`](../packages/scratch/) | `orbe-scratch`, the temp folder the tests use. It is removed when it drops, even when a test panics, and folders a test locked are opened first. It also holds one read-only copy of `parts/` per test run, which test projects hard-link to, so no test can change the checkout. |
 | [`packages/viewer`](../packages/viewer/) | The 3D scene viewer, in React and three.js. |
 | [`packages/brand`](../packages/brand/README.md) | The Orbefab brand: the logo, the colours, the type and the rules for them, with the header, the footer and the message card its pages share. |
@@ -51,8 +51,6 @@ scripts/queue.sh cargo build -p orbe --features preview
 
 That `orbe --version` ends in `(preview)`, and `scripts/release-build.sh` refuses to ship it. Only `--features` opens the gate. `scripts/check.sh lint` fails on a `Cargo.toml` that turns it on, and runs clippy both ways. `scripts/check.sh rust` runs the tests of `orbe-scene`, `orbe-registry` and [`apps/orbe/tests/preview.rs`](../apps/orbe/tests/preview.rs) again with the gate open. A test of the default refusal takes `#[cfg(not(feature = "preview"))]`, and a test of the opened path `#[cfg(feature = "preview")]`.
 
-A part or Block that needs the gate may land before its launch when `unlaunched` in [`registry.jsonc`](../registry.jsonc) names it. A default build leaves it out of the registry, the tests of the whole catalog cover it only with the gate open, and `scripts/unlaunched.sh` lists it for a script that runs every Block.
-
-[`packages/scene/src/preview.rs`](../packages/scene/src/preview.rs) lists what the gate opens. Each entry has a test in `apps/orbe/tests/preview.rs` that opens a scene using it and runs that scene through `orbe test`, with a test that the default build refuses the same scene. The launch PR reads the keys in every build, or moves the kind into `SCREEN_KINDS`, takes it out of `preview.rs` and its ids out of `unlaunched`, drops the refusal test and the `cfg` on the run, and lands the parts, Blocks, site sections, skill text and README lines with it.
+[`packages/scene/src/preview.rs`](../packages/scene/src/preview.rs) lists what the gate opens. Each entry has a test in `apps/orbe/tests/preview.rs` that opens a scene using it and runs that scene through `orbe test`, with a test that the default build refuses the same scene. The launch PR reads the keys in every build, or moves the kind into `SCREEN_KINDS`, takes it out of `preview.rs`, drops the refusal test and the `cfg` on the run, and lands the parts, Blocks, skill text and README lines with it.
 
 Pull requests are welcome. Before you open one, run the checks [`AGENTS.md`](../AGENTS.md) names for what you changed.

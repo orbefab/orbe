@@ -313,11 +313,10 @@ fn voltages(scene: &Path) -> Vec<String> {
 #[test]
 fn the_sweep_holds_every_catalog_part_with_a_supply_pin() {
     let project = common::project("nano-button");
-    let waiting = orbe_scene::unlaunched(&common::repo());
     let mut found = BTreeSet::new();
     for entry in fs::read_dir(common::repo().join("parts")).unwrap() {
         let id = entry.unwrap().file_name().into_string().unwrap();
-        if !waiting.contains(&id) && has_supply_name(&pins(project.path(), &id)) {
+        if has_supply_name(&pins(project.path(), &id)) {
             found.insert(id);
         }
     }

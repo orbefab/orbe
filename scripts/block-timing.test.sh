@@ -19,7 +19,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 repo=$work/repo
 mkdir -p "$repo/scripts" "$repo/blocks/a" "$repo/blocks/b"
-cp scripts/block-timing.sh scripts/unlaunched.sh "$repo/scripts/"
+cp scripts/block-timing.sh "$repo/scripts/"
 version=$(sed -n 's/^RULER_VERSION=//p' scripts/block-timing.sh)
 mkdir -p "$work/ruler/blocks/nano-button-led" "$work/ruler/blocks/devkitc-button-led"
 

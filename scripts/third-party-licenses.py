@@ -7,10 +7,10 @@ cargo tree lists the normal dependencies compiled in. Workspace crates, whose
 source is a local path, are left out. --package defaults to orbe-wasm on
 wasm32-unknown-unknown and to orbe otherwise. --js appends the production
 dependencies of that package and of the workspace packages it depends on.
-For orbe, which carries the files in packages/scene/rom such as the ESP32-S3
-ROM, and the label glyphs in packages/render/font, the notices and licences of
+For orbe, which carries the ESP32 and ESP32-S3 ROMs in packages/scene/rom, and
+the label glyphs in packages/render/font, the notices and licences of
 those files follow, unchanged. With --js, so do the licences of the two fonts
-the viewer page brings. The orbe-wasm package ships the ROM beside it
+the viewer page brings. The orbe-wasm package ships the ROMs beside it
 instead, and holds no glyphs.
 """
 
@@ -165,9 +165,13 @@ def main() -> None:
         rom = ROOT / "packages/scene/rom"
         font = ROOT / "packages/render/font"
         fonts = "font.bin and font22.bin"
-        chunks.append(f"Files orbe carries\nesp32s3_rev0_rom.elf, Apache-2.0\n{fonts}, Bitstream-Vera\n\n")
-        for label, folder in (("esp32s3_rev0_rom.elf", rom), (fonts, font)):
-            for name in ("NOTICE", "LICENSE"):
+        roms = "esp32_rev300_rom.elf and esp32s3_rev0_rom.elf"
+        chunks.append(f"Files orbe carries\n{roms}, Apache-2.0\n{fonts}, Bitstream-Vera\n\n")
+        for label, folder, names in (
+            (roms, rom, ("NOTICE-esp32", "NOTICE", "LICENSE")),
+            (fonts, font, ("NOTICE", "LICENSE")),
+        ):
+            for name in names:
                 chunks.append(f"--- {label} {name}\n")
                 chunks.append((folder / name).read_text(encoding="utf-8"))
                 chunks.append("\n")

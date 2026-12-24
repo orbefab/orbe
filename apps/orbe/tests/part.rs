@@ -531,8 +531,14 @@ fn search_lists_switches_and_boards_before_summary_matches() {
     assert_eq!(code, 0, "{stderr}");
     let names = names_of(&stdout);
     assert_eq!(
-        &names[..4],
-        ["esp32s3-devkitc-1", "jc3636k718", "nano-board", "uno-board"]
+        &names[..5],
+        [
+            "esp32-devkitc-v4",
+            "esp32s3-devkitc-1",
+            "jc3636k718",
+            "nano-board",
+            "uno-board"
+        ]
     );
 }
 
@@ -643,29 +649,28 @@ fn unknown_id_suggestions_skip_unlisted_parts() {
         )
     };
 
+    // The chip and the module of the same name are parts of the board alone, so neither is here.
+    let hint = "did you mean `esp32-bmp280-oled`, `esp32-button-led`, `esp32-devkitc-v4`, `esp32-ldr-led`, `esp32-wifi-bme280-sleep`, `esp32-wifi-mqtt-relay`?";
     let (code, stdout, stderr) = run_add(&["add", "esp32"]);
     assert_eq!(code, 1);
     assert!(stdout.is_empty(), "{stdout}");
     assert_eq!(
         stderr,
-        "error[unknown_part]: no Block or part named `esp32`\n  hint: did you mean `esp32s3-devkitc-1`?\n"
+        format!("error[unknown_part]: no Block or part named `esp32`\n  hint: {hint}\n")
     );
 
     let (code, stdout, stderr) = run_add(&["add", "esp32", "--json"]);
     assert_eq!(code, 1, "{stderr}");
     let envelope: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(envelope["error"]["code"], "unknown_part");
-    assert_eq!(
-        envelope["error"]["hint"],
-        "did you mean `esp32s3-devkitc-1`?"
-    );
+    assert_eq!(envelope["error"]["hint"], hint);
 
     let (code, stdout, stderr) = orbe(&["part", "esp32"]);
     assert_eq!(code, 1);
     assert!(stdout.is_empty(), "{stdout}");
     assert_eq!(
         stderr,
-        "error[unknown_part]: no Block or part named `esp32`\n  hint: did you mean `esp32s3-devkitc-1`?\n"
+        format!("error[unknown_part]: no Block or part named `esp32`\n  hint: {hint}\n")
     );
 
     let (code, stdout, stderr) = orbe(&["part", "esp32s3-qfn56"]);
@@ -949,6 +954,7 @@ fn seats_as_printed(
                 "firmware" => Value::String("build/button.ino.hex".into()),
                 "app" => Value::String("build/button.ino.bin".into()),
                 "partitions" => Value::String("build/button.ino.partitions.bin".into()),
+                "bootloader" => Value::String("build/button.ino.bootloader.bin".into()),
                 _ => param["example"].clone(),
             };
             assert!(
@@ -1053,13 +1059,11 @@ const PRINTED: [&str; 3] = [
 #[test]
 fn every_part_card_breadboard_line_seats_as_printed() {
     let repo = common::repo();
-    let waiting = orbe_scene::unlaunched(&repo);
     let parts_dir = repo.join("parts");
     let mut ids: Vec<String> = fs::read_dir(&parts_dir)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .filter(|id| parts_dir.join(id).join("part.jsonc").is_file())
-        .filter(|id| !waiting.contains(id))
         .collect();
     ids.sort();
 
@@ -1075,6 +1079,11 @@ fn every_part_card_breadboard_line_seats_as_printed() {
         fs::copy(
             devkitc_build.join("button.ino.partitions.bin"),
             project.path().join("build/button.ino.partitions.bin"),
+        )
+        .unwrap();
+        fs::copy(
+            repo.join("blocks/esp32-button-led/build/button.ino.bootloader.bin"),
+            project.path().join("build/button.ino.bootloader.bin"),
         )
         .unwrap();
         project
@@ -1232,8 +1241,14 @@ fn search_ranks_an_exact_id_then_whole_words_then_the_rest() {
     let boards = search_parts("board");
     let names = ids(&boards);
     assert_eq!(
-        &names[..4],
-        ["esp32s3-devkitc-1", "jc3636k718", "nano-board", "uno-board"]
+        &names[..5],
+        [
+            "esp32-devkitc-v4",
+            "esp32s3-devkitc-1",
+            "jc3636k718",
+            "nano-board",
+            "uno-board"
+        ]
     );
     let diode = names
         .iter()

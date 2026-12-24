@@ -75,6 +75,7 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "battery-9v": "Motors, sound and power",
   "battery-aa-4x": "Motors, sound and power",
 
+  "esp32-devkitc-v4": "Boards",
   "esp32s3-devkitc-1": "Boards",
   jc3636k718: "Boards",
   "nano-board": "Boards",
@@ -103,6 +104,7 @@ export const PART_SECTION_BY_ID: Readonly<Record<string, PartSection>> = {
   "dip-socket-28": "Small parts",
   "pin-header-1x15": "Small parts",
   "pin-header-1x16": "Small parts",
+  "pin-header-1x19": "Small parts",
   "pin-header-1x22": "Small parts",
   "pin-header-1x3": "Small parts",
   "pin-header-1x4": "Small parts",

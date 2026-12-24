@@ -41,6 +41,7 @@ const buttonLed = note("controls", "Doorbell", "a doorbell with a buzzer", "buzz
 const encoder = note("controls", "Kitchen timer", "a kitchen timer that I set with the knob", "oled-ssd1306-128x64");
 const ds18b20 = note("sensors", "Freezer alarm", "an alarm for when my freezer gets too warm", "buzzer-12mm");
 const oledSh1106 = note("screens", "Reaction game", "a game that times how fast I press a button", "tactile-switch-6mm");
+const mqttRelay = note("wifi", "Phone switch", "a lamp that I switch on from my phone", "relay-module-1ch");
 const st7789 = note("screens", "Snake", "a Snake game that I steer with a joystick", "joystick-ky023");
 
 /** Every Block, in the order its group shows it. */
@@ -54,6 +55,7 @@ export const BLOCK_NOTES: Readonly<Record<string, BlockNote>> = {
   "nano-button-led": buttonLed,
   "uno-button-led": buttonLed,
   "devkitc-button-led": buttonLed,
+  "esp32-button-led": buttonLed,
   "nano-joystick": note("controls", "Cat toy", "a cat toy that I steer with the joystick", "servo-sg90"),
   "nano-rotary-encoder": encoder,
   "devkitc-rotary-encoder": encoder,
@@ -67,10 +69,12 @@ export const BLOCK_NOTES: Readonly<Record<string, BlockNote>> = {
   "devkitc-ds18b20": ds18b20,
   "nano-thermistor": note("sensors", "Cabinet fan", "a fan that starts when my cabinet gets warm", "dc-motor-rf300fa"),
   "nano-light-comparator": note("sensors", "Night light", "a night light that turns on in the dark", "led-5mm-white"),
+  "esp32-ldr-led": note("sensors", "Stair light", "a stair light that turns on in the dark when I walk by", "hc-sr501"),
   "devkitc-gy-bmp280": note("sensors", "Barometer", "a barometer that tells me when the weather is about to change", "oled-ssd1306-128x64"),
   "devkitc-bme280": note("sensors", "Fresh air", "a small screen that tells me when to air the room", "oled-sh1106-128x64"),
 
   "nano-oled": note("screens", "Thermometer", "a room thermometer with this screen", "ds18b20"),
+  "esp32-bmp280-oled": note("screens", "Weather display", "a small screen with the temperature indoors and outdoors", "ds18b20"),
   "nano-oled-sh1106": oledSh1106,
   "devkitc-oled-sh1106": oledSh1106,
   "nano-lcd1602-i2c": note("screens", "Scoreboard", "a scoreboard for game night with two buttons", "tactile-switch-6mm"),
@@ -91,7 +95,9 @@ export const BLOCK_NOTES: Readonly<Record<string, BlockNote>> = {
 
   "devkitc-wifi-ntp-clock": note("wifi", "Desk clock", "a desk clock that shows the room temperature too", "ds18b20"),
   "devkitc-wifi-bmp280-poster": note("wifi", "Room sensor", "a room sensor that sends its readings to my home server", "gy-bmp280"),
-  "devkitc-wifi-mqtt-relay": note("wifi", "Phone switch", "a lamp that I switch on from my phone", "relay-module-1ch"),
+  "devkitc-wifi-mqtt-relay": mqttRelay,
+  "esp32-wifi-mqtt-relay": mqttRelay,
+  "esp32-wifi-bme280-sleep": note("wifi", "Garden sensor", "a weather sensor for my garden that runs on batteries", "gy-bme280"),
 };
 
 export function blockNote(id: string): BlockNote {
@@ -112,16 +118,19 @@ const ALSO: Readonly<Record<string, readonly string[]>> = {
   "nano-button-led": ["switch"],
   "uno-button-led": ["switch"],
   "devkitc-button-led": ["switch"],
+  "esp32-button-led": ["switch"],
   "nano-keypad": ["keys"],
   "nano-buzzer": ["sound", "music", "speaker", "beep", "alarm"],
   "nano-dc-motor-mosfet": ["fan"],
   "nano-servo-sweep": ["robot"],
   "devkitc-wifi-ntp-clock": ["time"],
   "nano-light-comparator": ["light sensor", "dark", "night"],
+  "esp32-ldr-led": ["light sensor", "dark", "night"],
   "nano-lcd-st7789": ["color"],
   "devkitc-lcd-st7789": ["color"],
   "knob-dial": ["touchscreen"],
   "devkitc-gy-bmp280": ["weather"],
+  "esp32-wifi-bme280-sleep": ["weather"],
 };
 
 export const alsoCalled = (id: string): readonly string[] => ALSO[id] ?? [];
@@ -141,6 +150,8 @@ const ALSO_TAKES: Readonly<Record<string, string>> = {
   "devkitc-bme280": "a soldering iron, to put on the pins that come with the sensor",
   "devkitc-gy-bmp280": "a soldering iron, to put on the pins that come with the sensor",
   "devkitc-wifi-bmp280-poster": "a soldering iron, to put on the pins that come with the sensor",
+  "esp32-bmp280-oled": "a soldering iron, to put on the pins that come with the sensor",
+  "esp32-wifi-bme280-sleep": "four AA cells for the holder, a soldering iron to put on the pins that come with the sensor, and a USB cable with a micro-B plug to load the sketch",
   "knob-dial": "a USB-C cable to load the sketch",
 };
 
@@ -152,6 +163,7 @@ export const blockGroupName = (id: BlockGroupId): string => BLOCK_GROUPS.find((g
 /** The boards the switch over the Blocks offers. */
 export const BOARD_KINDS = [
   { id: "arduino", name: "Arduino" },
+  { id: "esp32", name: "ESP32" },
   { id: "esp32-s3", name: "ESP32-S3" },
 ] as const;
 
@@ -171,6 +183,7 @@ export interface BoardName {
 const BOARDS: Readonly<Record<string, BoardName>> = {
   "nano-board": { short: "Nano", long: "Arduino Nano", kind: "arduino" },
   "uno-board": { short: "Uno", long: "Arduino Uno", kind: "arduino" },
+  "esp32-devkitc-v4": { short: "ESP32", long: "ESP32 board", kind: "esp32" },
   "esp32s3-devkitc-1": { short: "ESP32-S3", long: "ESP32-S3 board", kind: "esp32-s3" },
   jc3636k718: { short: "ESP32-S3", long: "ESP32-S3 device", kind: "esp32-s3", device: true },
 };
@@ -200,6 +213,8 @@ export interface BlockCard {
 /** Where a card leads, and what it says. */
 export interface ShownCard extends BlockOn {
   readonly group: BlockGroupId;
+  /** The kinds of board it runs on. */
+  readonly kinds: readonly (BoardKind | undefined)[];
   /** Its boards, and its wires when every board takes the same number. */
   readonly facts: readonly string[];
 }
@@ -247,7 +262,7 @@ export function findBlocks(cards: readonly BlockCard[], query = "", board: Board
       if (best === undefined) return [];
       const boards = [...new Set(card.on.map((block) => block.board))];
       const same = new Set(card.on.map((block) => block.wires)).size === 1;
-      return [{ at: best.at, shown: { ...best.block, group: card.group, facts: [...boards, ...(same ? [wiresText(best.block.wires)] : [])] } }];
+      return [{ at: best.at, shown: { ...best.block, group: card.group, kinds: card.on.map(({ kind }) => kind), facts: [...boards, ...(same ? [wiresText(best.block.wires)] : [])] } }];
     })
     .sort((a, b) => a.at - b.at)
     .map(({ shown }) => shown);
@@ -286,10 +301,10 @@ export function nearest(cards: readonly BlockCard[], parts: readonly (Searchable
  * another board. One that needs Wi-Fi or a device of its own does not. */
 export function elsewhereLine(found: readonly ShownCard[], board: BoardKind): string {
   const one = found.length === 1;
-  const others = BOARD_KINDS.filter(({ id }) => id !== board).map(({ name }) => name).join(" and ");
-  const there = `${one ? "There is one" : `There are ${found.length}`} for ${others}`;
+  const others = BOARD_KINDS.filter(({ id }) => id !== board && found.some((card) => card.kinds.includes(id))).map(({ name }) => name);
+  const there = `${one ? "There is one" : `There are ${found.length}`} for ${others.join(" and ")}`;
   const wifi = (card: ShownCard) => board === "arduino" && card.group === "wifi";
-  if (found.every(wifi)) return `An Arduino Nano or Uno has no Wi-Fi. ${there}, which has it.`;
+  if (found.every(wifi)) return `An Arduino Nano or Uno has no Wi-Fi. ${there}, which ${others.length === 1 ? "has" : "have"} it.`;
   if (found.every((card) => card.device === true)) return `${there}, on a device with everything built in.`;
   if (found.every((card) => wifi(card) || card.device === true)) return `${there}.`;
   return `${there}. Your agent can adapt ${one ? "it" : "one"} to your board.`;
@@ -300,6 +315,6 @@ export const groupBlocks = (cards: readonly ShownCard[]) =>
   BLOCK_GROUPS.map(({ id, name }) => ({ id, name, blocks: cards.filter((card) => card.group === id) })).filter((group) => group.blocks.length > 0);
 
 /** A Block's title without its board, which its card and its page say beside it. */
-export const shortTitle = (title: string): string => title.replace(/ (?:on|with) an? (?:Nano|Uno|DevKitC-1)$/, "");
+export const shortTitle = (title: string): string => title.replace(/ (?:on|with) an? (?:Nano|Uno|DevKitC-1|ESP32-DevKitC)$/, "");
 
 export const wiresText = (count: number): string => (count === 0 ? "no wires" : count === 1 ? "1 wire" : `${count} wires`);

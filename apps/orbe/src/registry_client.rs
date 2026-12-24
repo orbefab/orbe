@@ -1774,9 +1774,9 @@ fn listed_names(rows: &BTreeMap<String, &Row>) -> Vec<String> {
 fn unknown(id: &str, rows: &BTreeMap<String, &Row>, list: bool) -> Fail {
     let names = listed_names(rows);
     let matches = segments(id, &names);
-    // `orbe part` lists every close id, and every id a word is a segment of when several match.
-    // `orbe add` names the one closest id, the same suggestion a typo in a scene gets.
-    let near = if list && matches.len() > 1 {
+    // Both list every id a word is a segment of when several match. For a typo `orbe part` lists
+    // every close id, and `orbe add` the one closest, the same suggestion a typo in a scene gets.
+    let near = if matches.len() > 1 {
         matches
     } else if list {
         near_names(id, &names)

@@ -1,13 +1,17 @@
 //! The engine kind `esp32`, the classic ESP32, in scenes with catalog parts. Each runs a stock
 //! Arduino sketch from the chip crate's fixtures through a session, as a user's scene would.
 
-use tempfile::TempDir;
-
-use super::{SUPPLY, common, orbe, project};
-
-#[cfg(feature = "preview")]
+mod files;
+mod live;
+#[path = "registry_env.rs"]
+mod registry_env;
 #[path = "esp32/runs.rs"]
 mod runs;
+
+use tempfile::TempDir;
+
+use files::{SUPPLY, project};
+use live::{common, orbe};
 
 /// A scene of a chip `mcu` that runs `sketch` on a 3.3 V supply `v3`, with the 10 kohm and 100 nF
 /// Espressif's boards put on `CHIP_PU`, which they label EN. `parts` and `wires` are the rest of
@@ -67,14 +71,12 @@ fn button() -> TempDir {
 }
 
 /// Runs the test of `dir` with `-v` and gives what it printed.
-#[cfg(feature = "preview")]
 fn passes(dir: &TempDir) -> String {
     let test = orbe(dir.path(), &["test", "-v"]);
     assert_eq!(test.code, 0, "{}", test.stdout);
     test.stdout
 }
 
-#[cfg(feature = "preview")]
 #[test]
 fn a_button_lights_an_led() {
     let dir = button();
@@ -84,7 +86,6 @@ fn a_button_lights_an_led() {
 }
 
 /// The Block on the ESP32-DevKitC V4, as it sits in the repo.
-#[cfg(feature = "preview")]
 #[test]
 fn the_devkitc_v4_block_passes() {
     let repo = common::repo();
@@ -102,7 +103,6 @@ fn the_devkitc_v4_block_passes() {
 
 /// `@board.wifi` reads the ESP32-DevKitC V4's link and its address, waits for each, and follows the
 /// access point as it goes down and comes back.
-#[cfg(feature = "preview")]
 #[test]
 fn the_devkitc_v4_s_wifi_reads_its_link_and_its_address() {
     const RELAY: &str = "blocks/esp32-wifi-mqtt-relay";
@@ -136,7 +136,6 @@ fn the_devkitc_v4_s_wifi_reads_its_link_and_its_address() {
 }
 
 /// An ESP32-DevKitC V4 on a USB cable that runs `sketch` with nothing else wired.
-#[cfg(feature = "preview")]
 fn devkitc(sketch: &str, test: &str) -> TempDir {
     let fixtures = common::repo().join("packages/socs/espressif/tests/fixtures/esp32");
     let fixture = |name: &str| std::fs::read(fixtures.join(name)).unwrap();
@@ -169,7 +168,6 @@ fn devkitc(sketch: &str, test: &str) -> TempDir {
 
 /// The board's auto-program circuit holds an idle GPIO0 high, so a sketch reads the Boot button
 /// with no pull-up of the chip's own, and it leaves EN to its own button.
-#[cfg(feature = "preview")]
 #[test]
 fn the_devkitc_v4_boot_button_reads_high_again_after_a_press() {
     passes(&devkitc(
@@ -182,28 +180,41 @@ fn the_devkitc_v4_boot_button_reads_high_again_after_a_press() {
     ));
 }
 
-#[cfg(not(feature = "preview"))]
+/// The chip with an engine kind no orbe has, as a part from a newer catalog reads in this one.
+fn newer_chip() -> String {
+    let part = common::repo().join("parts/esp32-d0wd-v3-qfn48/part.jsonc");
+    let text = std::fs::read_to_string(part).unwrap();
+    assert_eq!(text.matches(r#""kind": "esp32""#).count(), 1);
+    text.replace(r#""kind": "esp32""#, r#""kind": "esp99""#)
+}
+
+/// A part whose engine model is refused has that one finding, and its wires add none.
 #[test]
-fn the_default_build_refuses_a_classic_esp32() {
-    let check = orbe(button().path(), &["check"]);
+fn a_chip_of_an_unknown_kind_is_refused_once() {
+    let dir = button();
+    let parts = dir.path().join("chip");
+    std::fs::create_dir(&parts).unwrap();
+    std::fs::write(parts.join("part.jsonc"), newer_chip()).unwrap();
+    let scene = std::fs::read_to_string(dir.path().join("scene.jsonc")).unwrap();
+    let scene = scene.replace(r#""esp32-d0wd-v3-qfn48""#, r#""./chip""#);
+    std::fs::write(dir.path().join("scene.jsonc"), scene).unwrap();
+    let check = orbe(dir.path(), &["check"]);
     assert_eq!(check.code, 1, "{}", check.stdout);
-    let refusal = "the engine model `esp32` is not in this orbe yet";
-    assert_eq!(check.stdout.matches(refusal).count(), 1, "{}", check.stdout);
     assert_eq!(
         check.stdout.matches("error[").count(),
         1,
         "{}",
         check.stdout
     );
+    assert!(check.stdout.contains("esp99"), "{}", check.stdout);
 }
 
-/// A part's card names the refusal alone, not the firmware files a placed part has yet to get.
-#[cfg(not(feature = "preview"))]
+/// Its card names the refusal alone, not the firmware files a placed part has yet to get.
 #[test]
-fn the_default_build_refuses_a_classic_esp32_card_once() {
-    let card = orbe(project(&[]).path(), &["part", "esp32-devkitc-v4", "--json"]);
+fn the_card_of_a_chip_of_an_unknown_kind_names_the_refusal_alone() {
+    let dir = project(&[("chip/part.jsonc", newer_chip().as_bytes())]);
+    let card = orbe(dir.path(), &["part", "./chip", "--json"]);
     assert_eq!(card.code, 1, "{}", card.stdout);
-    let refusal = "the engine model `esp32` is not in this orbe yet";
-    assert_eq!(card.stdout.matches(refusal).count(), 1, "{}", card.stdout);
+    assert!(card.stdout.contains("esp99"), "{}", card.stdout);
     assert!(!card.stdout.contains("firmware_missing"), "{}", card.stdout);
 }

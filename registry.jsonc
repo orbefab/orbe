@@ -77,20 +77,4 @@
     "ws2812e-1313",
     "ws2812b-5050",
   ],
-  // Parts and Blocks that wait for a launch. Only a build with `--features preview` publishes
-  // them. A launch takes its ids out.
-  "unlaunched": [
-    "ams1117-3v3-sot223",
-    "diode-bat760-sod323",
-    "esp32-bmp280-oled",
-    "esp32-button-led",
-    "esp32-d0wd-v3-qfn48",
-    "esp32-devkitc-v4",
-    "esp32-ldr-led",
-    "esp32-wifi-bme280-sleep",
-    "esp32-wifi-mqtt-relay",
-    "esp32-wroom-32e",
-    "pin-header-1x19",
-    "tactile-switch-pts820",
-  ],
 }

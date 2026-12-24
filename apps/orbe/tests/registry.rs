@@ -36,12 +36,10 @@ fn build(src: &Path, out: &Path, json: bool) -> (Option<i32>, String, String) {
 
 #[test]
 fn build_writes_a_registry_and_reports_its_files_and_gaps() {
-    let waiting = orbe_scene::unlaunched(&repo());
     let blocks = std::fs::read_dir(repo().join("blocks"))
         .unwrap()
-        .map(|entry| entry.unwrap())
-        .filter(|entry| entry.path().is_dir())
-        .filter(|entry| !waiting.contains(entry.file_name().to_str().unwrap()))
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_dir())
         .count();
     assert!(blocks > 0);
     let dir = tempfile::tempdir().unwrap();

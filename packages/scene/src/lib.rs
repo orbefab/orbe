@@ -76,7 +76,7 @@ pub use outline::{
     passed_to,
 };
 pub use params::on_step;
-pub use preview::{OPEN as PREVIEW, unlaunched};
+pub use preview::OPEN as PREVIEW;
 pub use project::{
     BLOCK, REGISTRY, hash_files, hex, is_registry_name, nesting, part_file, project_root,
     scene_root, shell_word,

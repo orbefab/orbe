@@ -143,7 +143,7 @@ jobs:
           ORBE: ${{ runner.temp }}/orbe-bin/orbe
           TARGET_NAME: ${{ matrix.name }}
         run: |
-          python3 - $(ls blocks/*/block.jsonc | cut -d/ -f2 | grep -vxFf <(scripts/unlaunched.sh)) <<'EOF'
+          python3 - blocks/*/ <<'EOF'
           import os
           import subprocess
           import sys
@@ -152,7 +152,7 @@ jobs:
 
           orbe = os.environ["ORBE"]
           name = os.environ["TARGET_NAME"]
-          ids = sys.argv[1:]
+          ids = [os.path.basename(path.rstrip("/")) for path in sys.argv[1:]]
 
 
           def run(id):

@@ -39,15 +39,12 @@ fn non_empty_text(value: &Value) -> bool {
     value.as_str().is_some_and(|text| !text.trim().is_empty())
 }
 
-/// The folder of each Block this build publishes. A file beside them, such as `README.md`, is not
-/// one.
+/// Each Block is a folder. A file beside them, such as `README.md`, is not one.
 fn block_dirs() -> Vec<std::path::PathBuf> {
-    let waiting = orbe_scene::unlaunched(&common::repo());
     let mut dirs: Vec<_> = fs::read_dir(common::repo().join("blocks"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.is_dir())
-        .filter(|path| !waiting.contains(path.file_name().unwrap().to_str().unwrap()))
         .collect();
     dirs.sort();
     dirs

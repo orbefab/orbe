@@ -2752,6 +2752,7 @@ mod tests {
         }
         match (param.file.as_deref(), param.name.as_str()) {
             (Some("hex"), _) => return "\"build/button.ino.hex\"".into(),
+            (Some(_), "bootloader") => return "\"build/button.ino.bootloader.bin\"".into(),
             (Some(_), "partitions") => return "\"build/button.ino.partitions.bin\"".into(),
             (Some(_), _) => return "\"build/button.ino.bin\"".into(),
             (None, _) => {}
@@ -2778,9 +2779,7 @@ mod tests {
     /// and the `accept` entries `accepts` holds for it, as `(code, pin)`.
     fn every_part(accepts: &BTreeMap<String, BTreeSet<(String, String)>>) -> Files {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let mut cards = orbe_scene::catalog_cards(&root.join("parts"));
-        let waiting = orbe_scene::unlaunched(&root);
-        cards.retain(|card| !waiting.contains(&card.name));
+        let cards = orbe_scene::catalog_cards(&root.join("parts"));
         let mut parts = String::new();
         for (i, card) in cards.iter().enumerate() {
             let name = format!("u{i}");
@@ -2820,6 +2819,7 @@ mod tests {
             build("nano-button-led", "button.ino.hex"),
             build("devkitc-button-led", "button.ino.bin"),
             build("devkitc-button-led", "button.ino.partitions.bin"),
+            build("esp32-button-led", "button.ino.bootloader.bin"),
         ])
         .with_catalog(catalog(&root))
     }

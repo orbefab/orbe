@@ -383,6 +383,7 @@ const BROWSER_PART_IDS = [
   "resistor-axial",
   "led-5mm",
   "trimmer-3362p",
+  "esp32-devkitc-v4",
   "esp32s3-devkitc-1",
   "neopixel-stick-8",
   ...DISPLAY_CANDIDATES.filter((id) => PART_IDS.includes(id)),
@@ -705,7 +706,7 @@ test("with no script, every kind of page shows its lists and its text", async ({
   await expect(page.locator("[data-block]")).toHaveCount(cardIds().length);
   for (const control of ['input[name="q"]', "select", "[aria-label=Board] button"]) await expect(page.locator(control).first()).toBeHidden();
   await page.goto(`${host.base}/orbe/blocks/nano-button-led/`);
-  await expect(page.getByRole("navigation", { name: "Board" }).getByRole("link")).toHaveCount(3);
+  await expect(page.getByRole("navigation", { name: "Board" }).getByRole("link")).toHaveCount(4);
   await expect(page.locator('[data-need="nano-board"]')).toBeVisible();
   await page.goto(`${host.base}/orbe/parts/`);
   await expect(page.locator('[data-part="led-5mm"]')).toBeVisible();
@@ -1463,7 +1464,7 @@ test.describe("Blocks search", () => {
         const boards = await page.getByRole("group", { name: "Board" }).evaluate((group) => group.getBoundingClientRect().right);
         expect(right, at).toBeLessThanOrEqual(column + 0.5);
         expect(boards, at).toBeLessThanOrEqual(column + 0.5);
-        for (const name of ["All", "Arduino", "ESP32-S3"]) {
+        for (const name of ["All", "Arduino", "ESP32", "ESP32-S3"]) {
           const button = page.getByRole("group", { name: "Board" }).getByRole("button", { name, exact: true });
           const box = await button.boundingBox();
           expect(box !== null && box.x >= 0 && box.x + box.width <= width && box.width >= 40 && box.height >= 32, `${name} at ${at}: ${JSON.stringify(box)}`).toBe(true);
@@ -1499,7 +1500,7 @@ test.describe("Blocks search", () => {
     await pick("Arduino");
     await page.getByRole("combobox", { name: "Kind of Block" }).selectOption("Wi-Fi");
     const answer = page.getByTestId("no-block");
-    await expect(answer).toContainText("An Arduino Nano or Uno has no Wi-Fi. There are 3 for ESP32-S3, which has it.");
+    await expect(answer).toContainText("An Arduino Nano or Uno has no Wi-Fi. There are 4 for ESP32 and ESP32-S3, which have it.");
     await expect(answer).not.toContainText("adapt");
     // A browser breaks a line at a hyphen, so the word is kept whole at every phone width.
     const before = page.viewportSize() ?? VIEW;
@@ -1691,11 +1692,10 @@ test("a part that only sits inside a board names that board and is noindex when 
   const page = await context.newPage();
   await page.goto(`${host.base}/orbe/parts/led-0603/`);
   expect(await page.locator('meta[name="robots"]').getAttribute("content")).toBe("noindex");
-  const value = await page.locator("dt", { hasText: /^On boards$/ }).locator("xpath=following-sibling::dd[1]").innerText();
-  expect(value.trim()).toBe("Nano (CH340 clone)");
   expect(await page.locator('[data-testid="used-in"]').count()).toBe(0);
-  const href = await page.locator('[data-testid="on-boards"] a').getAttribute("href");
-  expect(href).toBe("/orbe/parts/nano-board/");
+  const boards = page.locator('[data-testid="on-boards"] a');
+  await expect(boards).toHaveText(["ESP32-DevKitC V4", "Nano (CH340 clone)"]);
+  expect(await boards.evaluateAll((links) => links.map((link) => link.getAttribute("href")))).toEqual(["/orbe/parts/esp32-devkitc-v4/", "/orbe/parts/nano-board/"]);
   await context.close();
 });
 

@@ -134,18 +134,15 @@ done
 if [[ -n $rev ]]; then
   mapfile -t ids < <(git ls-tree -d --name-only "$rev" blocks/ | sed 's|^blocks/||')
   floors=$(git show "$rev:scripts/block-speed-floors" 2>/dev/null || true)
-  waiting=$(git show "$rev:registry.jsonc" 2>/dev/null | scripts/unlaunched.sh - || true)
 else
   ids=()
   for dir in blocks/*/; do
     [[ -d $dir ]] && ids+=("$(basename "$dir")")
   done
   floors=$(cat scripts/block-speed-floors 2>/dev/null || true)
-  waiting=$(scripts/unlaunched.sh)
 fi
 missing=()
 for id in "${ids[@]}"; do
-  if grep -qxF "$id" <<<"$waiting"; then continue; fi
   awk -v id="$id" '$1 == id && NF >= 2 { found = 1 } END { exit !found }' <<<"$floors" ||
     missing+=("$id")
 done

@@ -1774,7 +1774,7 @@ Each GPIO with a net is a DC path to `VCC` and to `GND` in every drive state, th
 
 ### ESP32
 
-`kind` is `esp32`, a classic ESP32 that starts from its mask ROM and its flash, as [esp32.md](esp32.md) describes. A part file can name it in a build with the preview gate open only. Pins are `VCC`, `GND`, the GPIOs a board can wire (`GPIO0` to `GPIO5`, `GPIO12` to `GPIO19`, `GPIO21` to `GPIO23`, `GPIO25` to `GPIO27` and `GPIO32` to `GPIO39`), and `CHIP_PU`, which boards label EN. GPIO6 to GPIO11 carry the flash, GPIO20 is on one package only, and the numbers left out do not exist. `VCC` and `GND` are required.
+`kind` is `esp32`, a classic ESP32 that starts from its mask ROM and its flash, as [esp32.md](esp32.md) describes. Pins are `VCC`, `GND`, the GPIOs a board can wire (`GPIO0` to `GPIO5`, `GPIO12` to `GPIO19`, `GPIO21` to `GPIO23`, `GPIO25` to `GPIO27` and `GPIO32` to `GPIO39`), and `CHIP_PU`, which boards label EN. GPIO6 to GPIO11 carry the flash, GPIO20 is on one package only, and the numbers left out do not exist. `VCC` and `GND` are required.
 
 | Field | Unit | Rule |
 | --- | --- | --- |
