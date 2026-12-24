@@ -623,7 +623,8 @@ test.describe("live session", () => {
     writeFileSync(at("orbe.jsonc"), '{ "format": 1 }\n');
     const run = () => orbe("test", TESTED);
     const name = (orbe("get", "@bb") as OrbeEnvelope & { session?: string }).session ?? "";
-    const context = await browser.newContext({ viewport: VIEW });
+    // Small, since the browser draws in software. The widths below cover the rest.
+    const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
     try {
       const opened = orbe("open", `${TESTED}/scene.jsonc`, "--session", name);
       expect(opened.ok, JSON.stringify(opened.error)).toBe(true);
@@ -658,16 +659,19 @@ test.describe("live session", () => {
       await part.click();
       const mark = watch.getByTestId("pointed-part");
       await expect(mark).toBeVisible();
-      await viewSettled(watch);
-      const middle = await watch.evaluate(() => {
-        const { scene, camera, size } = window.orbeViewer.get();
-        const at = camera.position.clone();
-        scene.getObjectByName("@led1").children[0].getWorldPosition(at);
-        at.project(camera);
-        return { x: ((at.x + 1) / 2) * size.width, y: ((1 - at.y) / 2) * size.height };
-      });
-      const box = await mark.boundingBox();
-      expect(box !== null && middle.x > box.x && middle.x < box.x + box.width && middle.y > box.y && middle.y < box.y + box.height, JSON.stringify({ middle, box })).toBe(true);
+      const around = async () => {
+        const middle = await watch.evaluate(() => {
+          const { scene, camera, size } = window.orbeViewer.get();
+          const at = camera.position.clone();
+          scene.getObjectByName("@led1").children[0].getWorldPosition(at);
+          at.project(camera);
+          return { x: ((at.x + 1) / 2) * size.width, y: ((1 - at.y) / 2) * size.height };
+        });
+        const box = await mark.boundingBox();
+        const inside = box !== null && middle.x > box.x && middle.x < box.x + box.width && middle.y > box.y && middle.y < box.y + box.height;
+        return inside ? "around led1" : JSON.stringify({ middle, box });
+      };
+      await expect.poll(around, { timeout: 30_000 }).toBe("around led1");
       await shot(watch, "headed-tested-never-checked");
       await part.click();
       await expect(mark).toHaveCount(0);
@@ -682,8 +686,6 @@ test.describe("live session", () => {
       await watch.setViewportSize({ width: 390, height: 844 });
       await expect(card).toBeVisible();
       await expect(watch.getByTestId("chip-test")).toBeInViewport({ ratio: 1 });
-      await viewSettled(watch);
-      await shot(watch, "headed-tested-problems-390");
 
       // A name about as long as orbe takes wraps inside the card, at each width.
       const long = `led_${"behind_the_front_panel_".repeat(2)}1`;
