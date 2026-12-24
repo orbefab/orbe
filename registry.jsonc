@@ -86,6 +86,7 @@
     "esp32-button-led",
     "esp32-d0wd-v3-qfn48",
     "esp32-devkitc-v4",
+    "esp32-ldr-led",
     "esp32-wroom-32e",
     "pin-header-1x19",
     "tactile-switch-pts820",
