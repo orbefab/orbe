@@ -130,6 +130,11 @@ export class DialPacer {
     return { cmd: "set", ref: this.param.ref, value: this.sent as number };
   }
 
+  /** Forgets a value still to go. The `set` in flight stays the last one. */
+  drop(): void {
+    this.wanted = this.sent;
+  }
+
   /** Ends the `set` in flight with its reply, null when it never arrived. A refused `set` leaves
    * the value where it was before it. A value asked for since still goes, such as the middle a
    * stick springs back to. */

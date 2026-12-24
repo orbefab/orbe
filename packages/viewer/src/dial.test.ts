@@ -89,6 +89,17 @@ describe("DialPacer", () => {
     expect(pacer.next(200)).toBeNull();
   });
 
+  test("a dropped value never goes, even once the set in flight is answered", () => {
+    const pacer = new DialPacer(POSITION);
+    pacer.start(0.5);
+    pacer.want(0.6);
+    pacer.next(0);
+    pacer.want(0.9);
+    pacer.drop();
+    pacer.replied(ok);
+    expect(pacer.next(100)).toBeNull();
+  });
+
   test("the middle a stick springs back to goes even when the set before it is lost", () => {
     const pacer = new DialPacer(POSITION);
     pacer.start(0.5);

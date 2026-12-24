@@ -631,8 +631,9 @@ export function SceneView({
       grabbed.current = null;
       for (const clock of clocks.current.values()) clearTimeout(clock);
       clocks.current.clear();
+      for (const pacer of movers.values()) pacer.drop();
     },
-    [scene]
+    [movers, scene]
   );
   /** A pointer lands on a knob or a stick. A drag moves it. A pointer that rests on it holds the
    * switch under it, and a tap presses that switch or, where there is none, selects the part. */
