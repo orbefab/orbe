@@ -31,7 +31,7 @@ lines() {
 }
 
 # check <want> <path>...: from the tag, writes each path, commits, and checks the yes or no of
-# esp32s3-diff and replay, in that order.
+# qemu-diff and replay, in that order.
 check() {
   local want=$1 path got rev
   shift
@@ -67,6 +67,7 @@ for path in .cargo/config.toml Cargo.toml Cargo.lock rust-toolchain.toml pnpm-lo
   package.json blocks/nano-button-led/scene.jsonc blocks/nano-button-led/README.md \
   parts/nano-board/part.jsonc packages/engine/tests/circuits/atmega-blink/netlist.json \
   packages/engine/tests/circuits/esp32s3-hello/netlist.json \
+  packages/socs/espressif/tests/fixtures/esp32-dio/chip/chip.ino.bin \
   packages/scene/tests/fixtures/esp32s3-stock-serial/app.bin packages/crypto/src/sha256.rs \
   packages/mcu/src/lib.rs packages/model/src/lib.rs packages/engine/src/bin/orbe-run.rs \
   packages/engine/src/mcu/mod.rs packages/engine/scripts/blobs.sh \
@@ -80,8 +81,8 @@ for path in .cargo/config.toml Cargo.toml Cargo.lock rust-toolchain.toml pnpm-lo
 done
 
 # A check's harness calls for it, and is on every other check's list.
-check "yes no" scripts/diff-esp32s3.sh
-check "yes no" scripts/diff_esp32s3.py
+check "yes no" scripts/diff-qemu.sh
+check "yes no" scripts/diff_qemu.py
 check "no yes" packages/net/tests/induction.rs
 check "no yes" packages/net/tests/http.rs
 
@@ -91,7 +92,7 @@ check "$all" docs/a.md packages/engine/src/solve.rs
 # The line names the first three paths and counts the rest.
 check "$all" docs/a.md packages/a.rs packages/b.rs packages/c.rs packages/d.rs
 line=$(cd "$repo" && scripts/release-checks.sh HEAD | grep '^replay')
-[[ $line == "replay        yes  packages/a.rs packages/b.rs packages/c.rs and 1 more" ]] ||
+[[ $line == "replay     yes  packages/a.rs packages/b.rs packages/c.rs and 1 more" ]] ||
   fail "the replay line said: $line"
 
 # Without a commit it reads the working tree, untracked files included.

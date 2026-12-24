@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""Differential serial check: stock ESP32-S3 apps in Espressif QEMU vs orbe.
+"""Differential serial check: ESP32 and ESP32-S3 apps in Espressif QEMU vs orbe.
 
-    scripts/diff-esp32s3.sh [--app NAME ...] [--list] [--cache DIR] [--orbe-run PATH]
+    scripts/diff-qemu.sh [--chip esp32|esp32s3] [--app NAME ...] [--image APP.bin] [--list]
+                         [--cache DIR] [--orbe-run PATH]
 
 Fetches the pinned Espressif QEMU release and Arduino-ESP32 3.3.12 bootloaders
 into the cache directory when missing (each verified against its pinned
 SHA-256), builds fail-loud user-space libSDL2/libslirp stubs if the system
 lacks them, builds a merged flash image per app, runs each app in both headless
 QEMU and `orbe-run`, normalizes the expected hardware-identity differences, and
-exits non-zero with a unified diff on any mismatch, panic, watchdog reset, or
-timeout.
+exits non-zero with a unified diff on any mismatch, unexpected panic, watchdog
+reset, or timeout.
+
+On the ESP32 orbe runs the mask ROM and the second-stage bootloader, so their
+lines are compared too. On the ESP32-S3 it starts after them.
 """
 
 from __future__ import annotations
@@ -70,8 +74,9 @@ BOOTLOADERS: dict[str, tuple[int, str, str]] = {
     ),
 }
 
-ROM_SHA256 = "c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd"
-ROM_BYTES = 949552
+# The ESP32's own bootloader, partition table and OTA record are fixtures beside its sketches.
+ESP32_FIXTURES = "packages/socs/espressif/tests/fixtures/esp32"
+ESP32_DIO_FIXTURES = "packages/socs/espressif/tests/fixtures/esp32-dio"
 
 FLASH_SIZE_NIBBLE_TO_MB: dict[int, int] = {0: 1, 1: 2, 2: 4, 3: 8, 4: 16}
 FLASH_MB_TO_NIBBLE: dict[int, int] = {mb: nib for nib, mb in FLASH_SIZE_NIBBLE_TO_MB.items()}
@@ -148,6 +153,61 @@ def _terminate_process_group(proc: subprocess.Popen[bytes] | subprocess.Popen[st
         pass
 
 
+def _value(value: float, unit: str) -> dict:
+    return {"value": value, "unit": unit}
+
+
+@dataclasses.dataclass(frozen=True)
+class Chip:
+    """What differs between the chips, for QEMU and for the netlist."""
+
+    title: str
+    rom_sha256: str
+    rom_bytes: int
+    boot_offset: int
+    # Whether orbe runs the mask ROM and the bootloader, so the serial log starts at the reset.
+    boots_rom: bool
+    # The chip's own pads in the netlist, beside what every chip has.
+    pads: tuple[tuple[str, float], ...] = ()
+    # The boot pins QEMU latches, and the first words of its eFuse file.
+    strap: int | None = None
+    efuses: tuple[int, ...] = ()
+
+
+CHIPS: dict[str, Chip] = {
+    "esp32": Chip(
+        title="ESP32",
+        rom_sha256="920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31",
+        rom_bytes=857500,
+        boot_offset=0x1000,
+        boots_rom=True,
+        pads=(("sdio_high_resistance", 33.0), ("pull_down_resistance", 45000.0)),
+        # GPIO0, GPIO5 and GPIO15 high and GPIO2, GPIO4 and GPIO12 low, as the chip's own pulls leave them.
+        strap=0x13,
+        # Block 0 of the chip orbe models, packages/socs/espressif/src/esp32/efuse.rs. Left empty,
+        # QEMU's chip is a revision 0 ESP32-D0WDQ6 with no MAC address.
+        efuses=(0, 0x00000001, 0x00300200, 0x00008200, 0x00001055, 0x00100000, 0x00000004),
+    ),
+    "esp32s3": Chip(
+        title="ESP32-S3",
+        rom_sha256="c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd",
+        rom_bytes=949552,
+        boot_offset=0,
+        boots_rom=False,
+    ),
+}
+
+
+@dataclasses.dataclass(frozen=True)
+class Edit:
+    """A difference that is explained. `pattern` is replaced on both sides, and with `None` for the
+    replacement its whole line goes."""
+
+    pattern: re.Pattern[str]
+    replacement: str | None
+    reason: str
+
+
 @dataclasses.dataclass(frozen=True)
 class PeriodicSpec:
     pattern: re.Pattern[str]
@@ -158,7 +218,7 @@ class PeriodicSpec:
 @dataclasses.dataclass(frozen=True)
 class AppSpec:
     name: str
-    kind: str  # "fixture" or "circuit"
+    kind: str  # "fixture", "circuit", "sketch" for an ESP32 one, or "image" for --image
     rel_dir: str
     boot_mode: str  # "dio" or "qio"
     orbe_usart: str  # "UART0" or "USB_SERIAL_JTAG"
@@ -169,6 +229,47 @@ class AppSpec:
     periodic: PeriodicSpec | None = None
     extra_pins: tuple[tuple[str, str], ...] = ()
     note: str = ""
+    chip: str = "esp32s3"
+    # The line both logs end at, for an app that goes on to what QEMU does not model.
+    last: str | None = None
+    # Whether the app means to crash.
+    crashes: bool = False
+    edits: tuple[Edit, ...] = ()
+    # A line UART0 hears once the app has printed something.
+    send: str | None = None
+
+
+# A register dump holds two leftovers that no program reads back.
+WINDOW_EDIT = Edit(
+    re.compile(r"(PS +: 0x000[0-9a-f]{2})[0-9a-f]"),
+    r"\1x",
+    "PS.OWB is what the last window overflow left, and the time of the last interrupt decides which that was",
+)
+LOOP_EDIT = Edit(
+    re.compile(r"(LCOUNT +: 0x)fffffff[ef]"),
+    r"\1fffffffx",
+    "the ISA leaves LCOUNT undefined after a taken branch at a loop's last instruction, as in strlen",
+)
+CORE_DUMP_EDIT = Edit(
+    re.compile(r"^E \(<T>\) esp_core_dump_flash: Incorrect size of core dump image: \d+$"),
+    None,
+    "QEMU's SPI1 sends a dummy byte too many in a quad read at 80 MHz, so the app's reads of flash come one byte late",
+)
+
+
+def esp32_app(name: str, stop_ms: int, qemu_timeout_s: float, *, dio: bool = False, **more) -> AppSpec:
+    """An ESP32 sketch of the repo. One built for DIO reads its own flash right in QEMU."""
+    return AppSpec(
+        name=f"esp32-{name}",
+        kind="sketch",
+        rel_dir=f"{ESP32_DIO_FIXTURES if dio else ESP32_FIXTURES}/{name}",
+        boot_mode="dio" if dio else "qio",
+        orbe_usart="UART0",
+        orbe_stop_ms=stop_ms,
+        qemu_timeout_s=qemu_timeout_s,
+        chip="esp32",
+        **{"orbe_timeout_s": 60.0, **more},
+    )
 
 
 APPS: tuple[AppSpec, ...] = (
@@ -343,10 +444,48 @@ APPS: tuple[AppSpec, ...] = (
             min_ticks=3,
         ),
     ),
+    # The CPU, FreeRTOS, the crypto engines and the flash, whose apps are built for DIO.
+    esp32_app("maths", 2500, 20.0, dio=True, last="done"),
+    esp32_app("cores", 2500, 20.0, dio=True, last="done"),
+    esp32_app("crypto", 1500, 20.0, dio=True, last="done"),
+    esp32_app("chip", 500, 15.0, dio=True, last="done", note="QEMU is given the eFuses of the chip orbe models"),
+    esp32_app("storage", 10_000, 90.0, dio=True, last="done", note="restarts three times, once into the other slot"),
+    esp32_app("panics", 6000, 150.0, dio=True, last="done", crashes=True, edits=(WINDOW_EDIT, LOOP_EDIT)),
+    esp32_app(
+        "crashes",
+        3500,
+        90.0,
+        last="step 6 after reason 4",
+        crashes=True,
+        edits=(WINDOW_EDIT, LOOP_EDIT, CORE_DUMP_EDIT),
+        note="QEMU often resets the chip before the interrupt watchdog's panic prints",
+    ),
+    esp32_app(
+        "resets",
+        1500,
+        45.0,
+        last="step 2: panic",
+        crashes=True,
+        edits=(WINDOW_EDIT, LOOP_EDIT, CORE_DUMP_EDIT),
+        note="QEMU often resets the chip before the interrupt watchdog's panic prints, and has no RTC watchdog",
+    ),
+    esp32_app(
+        "blink",
+        3500,
+        15.0,
+        periodic=PeriodicSpec(pattern=re.compile(r"^(on|off)$"), period_ms=1000.0, min_ticks=4),
+        edits=(Edit(re.compile(r"^(on|off) \d+$"), r"\1", "the time a sketch starts at, which is the host's in QEMU"),),
+    ),
+    esp32_app("echo", 300, 15.0, send="A line for UART0", last="A line for UART0"),
+    esp32_app("clocks", 1500, 15.0, qemu_quiet_s=3.0),
+    esp32_app("servo", 1500, 15.0, qemu_quiet_s=3.0, note="serial only; QEMU does not model LEDC electrical output"),
+    esp32_app("strength", 1500, 15.0, qemu_quiet_s=3.0, note="serial only; QEMU does not model the pads"),
+    esp32_app("sensor", 2500, 20.0, qemu_quiet_s=3.0, note="no device on the bus in either"),
+    esp32_app("screen", 2500, 20.0, qemu_quiet_s=3.0, note="no device on the bus in either"),
 )
 
 # Every remaining ESP32-S3 fixture, circuit, and DevKitC Block in the repo, with why QEMU cannot diff it.
-EXCLUDED_APPS: dict[str, str] = {
+EXCLUDED_S3: dict[str, str] = {
     # Duplicate hello_world fixtures (identical app.bin and partitions.bin to circuits/esp32s3-hello)
     "packages/scene/tests/fixtures/esp32s3-devkitc": "duplicate of packages/engine/tests/circuits/esp32s3-hello",
     "packages/scene/tests/fixtures/esp32s3-hello": "duplicate of packages/engine/tests/circuits/esp32s3-hello",
@@ -485,6 +624,53 @@ EXCLUDED_APPS: dict[str, str] = {
     "blocks/devkitc-wifi-mqtt-relay": "Wi-Fi radio, AP and MQTT broker are unmodeled in QEMU (-nic none)",
 }
 
+# The same for the ESP32.
+EXCLUDED_ESP32: dict[str, str] = {
+    f"{ESP32_FIXTURES}/preferences": "QEMU reads a QIO app's flash one byte late; storage covers NVS",
+    f"{ESP32_FIXTURES}/timers": "QEMU drops an alarm set at or behind the counter; cores covers the timers",
+    f"{ESP32_FIXTURES}/baud": "QEMU sends at once, so it prints what Serial.begin() clears; UART2 hears nothing",
+    f"{ESP32_FIXTURES}/bootpin": "QEMU's GPIO_IN reads 0, with no pin levels or pulls",
+    f"{ESP32_FIXTURES}/button": "QEMU's GPIO_IN reads 0, with no pin levels or pulls",
+    f"{ESP32_FIXTURES}/encoder": "QEMU's GPIO_IN reads 0, with no pin levels or pulls, nor the pulse counter",
+    f"{ESP32_FIXTURES}/ranger": "QEMU's GPIO_IN reads 0, with no pin levels or pulls",
+    f"{ESP32_FIXTURES}/nightlight": "QEMU's GPIO_IN reads 0, with no pin levels or pulls, nor sleep",
+    f"{ESP32_FIXTURES}/pwmread": "QEMU's GPIO_IN reads 0, with no pin levels or pulls",
+    f"{ESP32_FIXTURES}/pads": "reads the ADC and the pads, which are unmodeled in QEMU",
+    f"{ESP32_FIXTURES}/analog": "the ADC is unmodeled in QEMU",
+    f"{ESP32_FIXTURES}/counter": "the pulse counter is unmodeled in QEMU",
+    f"{ESP32_FIXTURES}/limits": "the pulse counter is unmodeled in QEMU",
+    f"{ESP32_FIXTURES}/fade": "QEMU keeps LEDC's duty registers and runs no fade",
+    f"{ESP32_FIXTURES}/pwm": "QEMU keeps LEDC's duty registers and runs no timer",
+    f"{ESP32_FIXTURES}/motor": "MCPWM is unmodeled in QEMU",
+    f"{ESP32_FIXTURES}/fastled": "RMT is unimplemented in QEMU",
+    f"{ESP32_FIXTURES}/pixels": "RMT is unimplemented in QEMU",
+    f"{ESP32_FIXTURES}/symbols": "RMT is unimplemented in QEMU",
+    f"{ESP32_FIXTURES}/receivers": "RMT is unimplemented in QEMU",
+    f"{ESP32_FIXTURES}/together": "RMT is unimplemented in QEMU",
+    f"{ESP32_FIXTURES}/spi": "QEMU's SPI2 and SPI3 have no pins, so a read returns what was written",
+    f"{ESP32_FIXTURES}/spidma": "QEMU's SPI2 and SPI3 have no DMA",
+    f"{ESP32_FIXTURES}/spimiddle": "QEMU's SPI2 and SPI3 have no DMA",
+    f"{ESP32_FIXTURES}/wire": "QEMU's I2C bus holds a sensor of its own at 0x48",
+    f"{ESP32_FIXTURES}/wires": "QEMU's I2C bus has no pins and a sensor of its own",
+    f"{ESP32_FIXTURES}/wireheld": "QEMU's I2C bus has no lines to hold",
+    f"{ESP32_FIXTURES}/naps": "sleep is unmodeled in QEMU",
+    f"{ESP32_FIXTURES}/mishaps": "waits for letters that use sleep, the ULP and the touch pads",
+    f"{ESP32_FIXTURES}/refused": "waits for letters that use what orbe refuses",
+    f"{ESP32_FIXTURES}/adc2wifi": "Wi-Fi radio is unmodeled in QEMU",
+    f"{ESP32_FIXTURES}/battery": "Wi-Fi radio is unmodeled in QEMU",
+    f"{ESP32_FIXTURES}/joins": "Wi-Fi radio is unmodeled in QEMU",
+    f"{ESP32_FIXTURES}/lightsleep": "Wi-Fi radio is unmodeled in QEMU",
+    f"{ESP32_FIXTURES}/servers": "Wi-Fi radio is unmodeled in QEMU",
+    f"{ESP32_FIXTURES}/station": "Wi-Fi radio is unmodeled in QEMU",
+    "blocks/esp32-button-led": "QEMU's GPIO_IN reads 0, with no pin levels or pulls",
+    "blocks/esp32-ldr-led": "the ADC is unmodeled in QEMU",
+    "blocks/esp32-bmp280-oled": "requires external BMP280 and SSD1306 on I2C0 (unmodeled in QEMU)",
+    "blocks/esp32-wifi-bme280-sleep": "Wi-Fi radio and sleep are unmodeled in QEMU",
+    "blocks/esp32-wifi-mqtt-relay": "Wi-Fi radio is unmodeled in QEMU",
+}
+
+EXCLUDED_APPS = {"esp32": EXCLUDED_ESP32, "esp32s3": EXCLUDED_S3}
+
 
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
@@ -499,7 +685,7 @@ def download_verified(url: str, dest: Path, expected_sha256: str) -> None:
     tmp = dest.with_suffix(dest.suffix + ".part")
     if tmp.exists():
         tmp.unlink()
-    req = urllib.request.Request(url, headers={"User-Agent": "orbe-diff-esp32s3"})
+    req = urllib.request.Request(url, headers={"User-Agent": "diff-qemu"})
     with urllib.request.urlopen(req, timeout=180) as resp, tmp.open("wb") as out:
         shutil.copyfileobj(resp, out)
     got = sha256_file(tmp)
@@ -509,7 +695,9 @@ def download_verified(url: str, dest: Path, expected_sha256: str) -> None:
     tmp.replace(dest)
 
 
-def elf_to_esp32s3_bin(elf_bytes: bytes, flash_mode: int, flash_size_nibble: int = 2, flash_freq: int = 0xF) -> bytes:
+def elf_to_bootloader_bin(
+    elf_bytes: bytes, flash_mode: int, flash_size_nibble: int = 2, flash_freq: int = 0xF
+) -> bytes:
     """Convert an ESP32-S3 bootloader ELF into an ESP image binary (matches esptool elf2image)."""
     if elf_bytes[:4] != b"\x7fELF" or elf_bytes[4] != 1 or elf_bytes[5] != 1:
         raise ValueError("not a 32-bit little-endian ELF")
@@ -571,11 +759,11 @@ def ensure_qemu(cache_dir: Path) -> Path:
     if qemu_bin.is_file():
         if expected_bin_sha is None or sha256_file(qemu_bin) == expected_bin_sha:
             return qemu_bin
-        print(f"diff-esp32s3: cached {qemu_bin} hash mismatch; re-fetching", file=sys.stderr)
+        print(f"diff-qemu: cached {qemu_bin} hash mismatch; re-fetching", file=sys.stderr)
 
     asset_name, asset_sha = QEMU_ASSETS[arch]
     url = f"{QEMU_RELEASE_BASE}/{asset_name}"
-    print(f"diff-esp32s3: fetching {asset_name}...", file=sys.stderr)
+    print(f"diff-qemu: fetching {asset_name}...", file=sys.stderr)
     with tempfile.TemporaryDirectory(prefix="orbe-qemu-fetch-") as td:
         archive = Path(td) / asset_name
         download_verified(url, archive, asset_sha)
@@ -619,7 +807,7 @@ def ensure_bootloaders(cache_dir: Path) -> dict[str, Path]:
             need_zip = True
 
     if need_zip:
-        print("diff-esp32s3: fetching Arduino-ESP32 3.3.12 esp32s3-libs bootloaders...", file=sys.stderr)
+        print("diff-qemu: fetching Arduino-ESP32 3.3.12 esp32s3-libs bootloaders...", file=sys.stderr)
         with tempfile.TemporaryDirectory(prefix="orbe-boot-fetch-") as td:
             zip_path = Path(td) / "esp32s3-libs-3.3.12.zip"
             download_verified(BOOT_LIBS_URL, zip_path, BOOT_LIBS_SHA256)
@@ -643,7 +831,7 @@ def ensure_bootloaders(cache_dir: Path) -> dict[str, Path]:
 
     for mode in missing:
         mode_byte, _elf_sha, bin_sha = BOOTLOADERS[mode]
-        bin_bytes = elf_to_esp32s3_bin(elf_paths[mode].read_bytes(), flash_mode=mode_byte)
+        bin_bytes = elf_to_bootloader_bin(elf_paths[mode].read_bytes(), flash_mode=mode_byte)
         got = hashlib.sha256(bin_bytes).hexdigest()
         if got != bin_sha:
             raise RuntimeError(f"generated bootloader_{mode}_80m.bin SHA-256 mismatch: got {got}, expected {bin_sha}")
@@ -685,7 +873,7 @@ def ensure_userspace_libs(qemu_bin: Path, cache_dir: Path) -> Path:
             lines = ["#include <stdio.h>", "#include <stdlib.h>"]
             for sym in sdl_syms:
                 lines.append(
-                    f'void {sym}(void) {{ fprintf(stderr, "diff-esp32s3: unexpected call to {sym}\\n"); abort(); }}'
+                    f'void {sym}(void) {{ fprintf(stderr, "diff-qemu: unexpected call to {sym}\\n"); abort(); }}'
                 )
             c_path.write_text("\n".join(lines) + "\n")
             subprocess.check_call(
@@ -710,7 +898,7 @@ def ensure_userspace_libs(qemu_bin: Path, cache_dir: Path) -> Path:
                 name, ver = sym.split("@", 1) if "@" in sym else (sym, "SLIRP_4.0")
                 by_ver.setdefault(ver, []).append(name)
                 lines.append(
-                    f'void {name}(void) {{ fprintf(stderr, "diff-esp32s3: unexpected call to {name}\\n"); abort(); }}'
+                    f'void {name}(void) {{ fprintf(stderr, "diff-qemu: unexpected call to {name}\\n"); abort(); }}'
                 )
             c_path.write_text("\n".join(lines) + "\n")
             map_lines: list[str] = []
@@ -744,7 +932,27 @@ def ensure_userspace_libs(qemu_bin: Path, cache_dir: Path) -> Path:
     return lib_dir
 
 
-def resolve_app_images(app: AppSpec) -> tuple[Path, Path]:
+def resolve_app_images(app: AppSpec, bootloaders: dict[str, Path]) -> dict[int, Path]:
+    """The files of the app's flash by offset, the bootloader first."""
+    chip = CHIPS[app.chip]
+    if app.chip == "esp32":
+        base = ROOT / (ESP32_DIO_FIXTURES if app.boot_mode == "dio" else ESP32_FIXTURES)
+        shared = ROOT / ESP32_FIXTURES
+        if app.kind == "image":
+            image = Path(app.rel_dir)
+        else:
+            image = ROOT / app.rel_dir / f"{Path(app.rel_dir).name}.ino.bin"
+        return {
+            chip.boot_offset: base / "bootloader.bin",
+            0x8000: shared / "partitions.bin",
+            0xE000: shared / "boot_app0.bin",
+            0x10000: image,
+        }
+    part, image = _s3_app_images(app)
+    return {chip.boot_offset: bootloaders[app.boot_mode], 0x8000: part, 0x10000: image}
+
+
+def _s3_app_images(app: AppSpec) -> tuple[Path, Path]:
     base = ROOT / app.rel_dir
     if app.kind == "fixture":
         part = base / "partitions.bin"
@@ -760,21 +968,39 @@ def resolve_app_images(app: AppSpec) -> tuple[Path, Path]:
     raise ValueError(f"unknown app kind {app.kind}")
 
 
-def build_merged_flash(boot_path: Path, part_path: Path, app_path: Path, dest: Path) -> int:
+def build_merged_flash(images: dict[int, Path], dest: Path) -> int:
+    app_path = images[0x10000]
     app_bytes = app_path.read_bytes()
-    part_bytes = part_path.read_bytes()
     if len(app_bytes) < 24 or app_bytes[0] != 0xE9:
-        raise ValueError(f"{app_path} is not a valid ESP32-S3 app image")
+        raise ValueError(f"{app_path} is not a valid ESP app image")
     size_nibble = (app_bytes[3] >> 4) & 0xF
     flash_mb = FLASH_SIZE_NIBBLE_TO_MB.get(size_nibble, 4)
-    boot_bytes = patch_bootloader_flash_size(boot_path.read_bytes(), flash_mb)
 
     image = bytearray(b"\xff" * (flash_mb * 1024 * 1024))
-    image[0 : len(boot_bytes)] = boot_bytes
-    image[0x8000 : 0x8000 + len(part_bytes)] = part_bytes
-    image[0x10000 : 0x10000 + len(app_bytes)] = app_bytes
+    for offset, path in images.items():
+        data = path.read_bytes()
+        if offset == min(images):
+            data = patch_bootloader_flash_size(data, flash_mb)
+        image[offset : offset + len(data)] = data
     dest.write_bytes(image)
     return flash_mb
+
+
+def qemu_chip_args(chip: Chip, efuse_path: Path) -> list[str]:
+    """The boot pins and the eFuses of the chip orbe models."""
+    args: list[str] = []
+    if chip.strap is not None:
+        args += ["-global", f"driver=esp32.gpio,property=strap_mode,value={chip.strap:#x}"]
+    if chip.efuses:
+        # Block 0 has 7 words, and the three key blocks 8 each.
+        efuse_path.write_bytes(struct.pack(f"<{len(chip.efuses)}I", *chip.efuses).ljust(4 * (7 + 3 * 8), b"\0"))
+        args += [
+            "-drive",
+            f"file={efuse_path},if=none,format=raw,id=efuse",
+            "-global",
+            "driver=nvram.esp32.efuse,property=drive,value=efuse",
+        ]
+    return args
 
 
 def run_qemu(
@@ -801,7 +1027,7 @@ def run_qemu(
                 "-display",
                 "none",
                 "-machine",
-                "esp32s3",
+                app.chip,
                 "-drive",
                 f"file={flash_img},if=mtd,format=raw",
                 "-nic",
@@ -810,6 +1036,7 @@ def run_qemu(
                 "none",
                 "-serial",
                 f"unix:{sock_path}",
+                *qemu_chip_args(CHIPS[app.chip], Path(td) / "efuse.bin"),
             ]
             proc = subprocess.Popen(
                 cmd,
@@ -853,7 +1080,10 @@ def run_qemu(
                             elapsed = now - start
                             if elapsed >= app.qemu_timeout_s:
                                 break
-                            if app.periodic is not None:
+                            if app.last is not None:
+                                if lines and lines[-1][1] == app.last:
+                                    break
+                            elif app.periodic is not None:
                                 if periodic_count >= app.periodic.min_ticks:
                                     break
                             elif (
@@ -876,8 +1106,13 @@ def run_qemu(
                                         line = partial.decode("utf-8", errors="replace").rstrip("\r")
                                         lines.append((t_rel, line))
                                         partial.clear()
+                                        if line == app.last:
+                                            break
                                         if line.startswith("entry 0x"):
                                             saw_entry = True
+                                        elif saw_entry and app.send and app_line_count == 0:
+                                            conn.sendall(f"{app.send}\n".encode())
+                                            app_line_count += 1
                                         elif saw_entry:
                                             if not BOOT_RTCINIT_RE.match(line) and line != "":
                                                 app_line_count += 1
@@ -911,22 +1146,39 @@ def run_qemu(
     return lines, err_bytes.decode("utf-8", errors="replace"), early_rc
 
 
+def uart_source(net: str, data: bytes, at_ps: int, baud: int = 115200) -> dict:
+    """A voltage source that sends `data` on `net` as 8N1."""
+    bits = [bit for byte in data for bit in (0, *(byte >> k & 1 for k in range(8)), 1)]
+    steps, level = [], 1
+    for k, bit in enumerate(bits):
+        if bit != level:
+            steps.append({"t_ps": at_ps + k * 10**12 // baud, "level": _value(3.3 * bit, "V")})
+            level = bit
+    return {
+        "name": f"{net}_source",
+        "kind": "voltage_source",
+        "pins": {"p": net, "n": "gnd"},
+        "voltage": {"kind": "steps", "initial": _value(3.3, "V"), "events": steps},
+    }
+
+
 def run_orbe(
     orbe_run: Path,
     rom_cache: Path,
-    part_path: Path,
-    app_path: Path,
+    images: dict[int, Path],
     app: AppSpec,
     *,
     orbe_timeout_s: float | None = None,
 ) -> tuple[list[tuple[float, str]], dict]:
-    """Run orbe-run on a minimal ESP32-S3 netlist and return timestamped lines and the JSON report."""
-    part_bytes = part_path.read_bytes()
-    app_bytes = app_path.read_bytes()
-    part_sha = hashlib.sha256(part_bytes).hexdigest()
-    app_sha = hashlib.sha256(app_bytes).hexdigest()
+    """Run orbe-run on a netlist with the chip alone and return timestamped lines and the JSON report."""
+    chip = CHIPS[app.chip]
 
     pins: dict[str, str] = {"VCC": "vcc", "GND": "gnd"}
+    nets, sources = ["gnd", "vcc"], []
+    if app.send is not None:
+        pins["GPIO3"] = "rx"
+        nets.append("rx")
+        sources.append(uart_source("rx", f"{app.send}\n".encode(), at_ps=app.orbe_stop_ms * 1_000_000_000 // 2))
     for pin, net in app.extra_pins:
         pins[pin] = net
 
@@ -934,8 +1186,14 @@ def run_orbe(
         tmp = Path(td)
         bdir = tmp / "blobs"
         bdir.mkdir()
-        (bdir / part_sha).write_bytes(part_bytes)
-        (bdir / app_sha).write_bytes(app_bytes)
+        flash = []
+        for offset, path in images.items():
+            if offset == chip.boot_offset and not chip.boots_rom:
+                continue
+            data = path.read_bytes()
+            sha = hashlib.sha256(data).hexdigest()
+            (bdir / sha).write_bytes(data)
+            flash.append({"offset": offset, "sha256": sha, "bytes": len(data)})
 
         netlist = {
             "version": 1,
@@ -948,37 +1206,31 @@ def run_orbe(
                 }
             },
             "ground": "gnd",
-            "nets": ["gnd", "vcc"],
+            "nets": nets,
             "parts": [
+                *sources,
                 {
                     "name": "v1",
                     "kind": "voltage_source",
                     "pins": {"p": "vcc", "n": "gnd"},
-                    "voltage": {"value": 3.3, "unit": "V"},
+                    "voltage": _value(3.3, "V"),
                 },
                 {
                     "name": "u1",
-                    "kind": "esp32s3",
+                    "kind": app.chip,
                     "pins": pins,
-                    "rom": {"sha256": ROM_SHA256, "bytes": ROM_BYTES},
-                    "firmware": {
-                        "flash": [
-                            {"offset": 32768, "sha256": part_sha, "bytes": len(part_bytes)},
-                            {"offset": 65536, "sha256": app_sha, "bytes": len(app_bytes)},
-                        ]
-                    },
+                    "rom": {"sha256": chip.rom_sha256, "bytes": chip.rom_bytes},
+                    "firmware": {"flash": flash},
                     "output": {
-                        "high_drop": {"value": 0.0, "unit": "V"},
-                        "high_resistance": {"value": 16.5, "unit": "ohm"},
-                        "low_drop": {"value": 0.0, "unit": "V"},
-                        "low_resistance": {"value": 17.68, "unit": "ohm"},
+                        "high_drop": _value(0.0, "V"),
+                        "high_resistance": _value(16.5, "ohm"),
+                        "low_drop": _value(0.0, "V"),
+                        "low_resistance": _value(17.68, "ohm"),
                     },
-                    "pull_up_resistance": {"value": 45000.0, "unit": "ohm"},
-                    "leakage_resistance": {"value": 66000000.0, "unit": "ohm"},
-                    "input_threshold": {
-                        "low": {"value": 0.25, "unit": "1"},
-                        "high": {"value": 0.75, "unit": "1"},
-                    },
+                    "pull_up_resistance": _value(45000.0, "ohm"),
+                    "leakage_resistance": _value(66000000.0, "ohm"),
+                    "input_threshold": {"low": _value(0.25, "1"), "high": _value(0.75, "1")},
+                    **{name: _value(ohms, "ohm") for name, ohms in chip.pads},
                 },
             ],
         }
@@ -1074,9 +1326,19 @@ def strip_qemu_boot_banner(raw_lines: list[tuple[float, str]]) -> list[tuple[flo
     return rest
 
 
-def normalize_lines(lines: list[tuple[float, str]], *, is_qemu: bool) -> list[tuple[float, str]]:
-    """Normalize serial output: strip ROM/bootloader banner, IDF timestamps, Chip rev, and flash chip."""
-    working = strip_qemu_boot_banner(lines) if is_qemu else list(lines)
+def cut_after(lines: list[tuple[float, str]], last: str | None) -> list[tuple[float, str]]:
+    """The lines up to the app's last one to compare."""
+    for i, (_t, line) in enumerate(lines):
+        if line == last:
+            return lines[: i + 1]
+    return lines
+
+
+def normalize_lines(lines: list[tuple[float, str]], app: AppSpec, *, is_qemu: bool) -> list[tuple[float, str]]:
+    """Normalize serial output: strip a ROM/bootloader banner only QEMU has, IDF timestamps, Chip rev, and flash
+    chip, and make the app's own edits."""
+    only_qemu_boots = is_qemu and not CHIPS[app.chip].boots_rom
+    working = strip_qemu_boot_banner(lines) if only_qemu_boots else list(lines)
     out: list[tuple[float, str]] = []
     for t_s, raw in working:
         line = IDF_TS_RE.sub(r"\1 (<T>) ", raw)
@@ -1085,6 +1347,11 @@ def normalize_lines(lines: list[tuple[float, str]], *, is_qemu: bool) -> list[tu
         if FLASH_CHIP_LINE_RE.match(line):
             continue
         line = SILICON_REV_RE.sub(r"\1v<REV>\2", line)
+        if any(edit.replacement is None and edit.pattern.search(line) for edit in app.edits):
+            continue
+        for edit in app.edits:
+            if edit.replacement is not None:
+                line = edit.pattern.sub(edit.replacement, line)
         out.append((t_s, line))
     return out
 
@@ -1134,18 +1401,25 @@ def compare_outputs(
     orbe_raw: list[tuple[float, str]],
 ) -> tuple[bool, str]:
     """Compare raw QEMU and orbe outputs for one app. Returns (ok, summary_or_error)."""
-    if fatal := detect_fatal(qemu_raw, is_qemu=True):
-        return False, f"QEMU fatal output: {fatal}"
-    if fatal := detect_fatal(orbe_raw, is_qemu=False):
-        return False, f"orbe fatal output: {fatal}"
+    qemu_raw, orbe_raw = cut_after(qemu_raw, app.last), cut_after(orbe_raw, app.last)
+    if not app.crashes:
+        if fatal := detect_fatal(qemu_raw, is_qemu=True):
+            return False, f"QEMU fatal output: {fatal}"
+        if fatal := detect_fatal(orbe_raw, is_qemu=False):
+            return False, f"orbe fatal output: {fatal}"
 
-    qemu_norm = normalize_lines(qemu_raw, is_qemu=True)
-    orbe_norm = normalize_lines(orbe_raw, is_qemu=False)
+    qemu_norm = normalize_lines(qemu_raw, app, is_qemu=True)
+    orbe_norm = normalize_lines(orbe_raw, app, is_qemu=False)
 
     if not qemu_norm:
         return False, f"QEMU timed out or produced no app serial output within {app.qemu_timeout_s:.1f}s"
     if not orbe_norm:
         return False, f"orbe produced no serial output on {app.orbe_usart} within {app.orbe_stop_ms}ms"
+
+    if app.last is not None:
+        for side, lines in (("QEMU", qemu_norm), ("orbe", orbe_norm)):
+            if lines[-1][1] != app.last:
+                return False, f"{side} stopped before {app.last!r}, at {lines[-1][1]!r}"
 
     if app.periodic is None:
         q_texts = [line for _, line in qemu_norm]
@@ -1241,18 +1515,41 @@ def default_orbe_run() -> Path:
     return target / "debug" / "orbe-run"
 
 
-def print_inventory() -> None:
-    print(f"Covered ESP32-S3 apps ({len(APPS)}):")
-    for app in APPS:
-        suffix = f"  [{app.note}]" if app.note else ""
-        print(f"  {app.name:30s} {app.rel_dir}{suffix}")
-    print(f"\nExcluded ESP32-S3 apps ({len(EXCLUDED_APPS)}):")
-    for rel, reason in sorted(EXCLUDED_APPS.items()):
-        print(f"  {rel:52s} {reason}")
+def print_inventory(chips: list[str]) -> None:
+    for name in chips:
+        chip = CHIPS[name]
+        apps = [app for app in APPS if app.chip == name]
+        print(f"Covered {chip.title} apps ({len(apps)}):")
+        for app in apps:
+            suffix = f"  [{app.note}]" if app.note else ""
+            print(f"  {app.name:30s} {app.rel_dir}{suffix}")
+            if app.last is not None:
+                print(f"    compared up to {app.last!r}")
+        excluded = EXCLUDED_APPS[name]
+        print(f"\nExcluded {chip.title} apps ({len(excluded)}):")
+        for rel, reason in sorted(excluded.items()):
+            print(f"  {rel:52s} {reason}")
+        edits = {edit.reason: None for app in apps for edit in app.edits}
+        if edits:
+            print(f"\nDifferences the {chip.title} check looks past ({len(edits)}):")
+            for reason in edits:
+                print(f"  {reason}")
+        print()
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--chip", choices=list(CHIPS), help="Run only this chip's apps. Defaults to both chips.")
+    ap.add_argument(
+        "--image",
+        type=Path,
+        action="append",
+        default=[],
+        help="Compare this ESP32 app instead (repeatable). Compile it for esp32:esp32:esp32:FlashMode=dio.",
+    )
+    ap.add_argument(
+        "--stop-ms", type=int, default=2000, help="Simulated time an --image runs for in orbe. Defaults to 2000."
+    )
     ap.add_argument(
         "--app",
         action="append",
@@ -1260,7 +1557,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default=[],
         help="Run only the named app (repeatable). Defaults to all covered apps.",
     )
-    ap.add_argument("--list", action="store_true", help="List covered and excluded ESP32-S3 apps and exit.")
+    ap.add_argument("--list", action="store_true", help="List covered and excluded apps and exit.")
     ap.add_argument("--cache", type=Path, default=default_cache_dir(), help="Cache directory for QEMU and bootloaders.")
     ap.add_argument("--orbe-run", type=Path, default=default_orbe_run(), help="Path to orbe-run binary.")
     ap.add_argument(
@@ -1273,30 +1570,48 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     return ap.parse_args(argv)
 
 
+def image_app(path: Path, stop_ms: int) -> AppSpec:
+    """An ESP32 app from outside the repo."""
+    return AppSpec(
+        name=path.name,
+        kind="image",
+        rel_dir=str(path.resolve()),
+        boot_mode="dio",
+        orbe_usart="UART0",
+        orbe_stop_ms=stop_ms,
+        qemu_timeout_s=stop_ms / 1000 + 8,
+        qemu_quiet_s=2.0,
+        orbe_timeout_s=60.0,
+        chip="esp32",
+    )
+
+
 def main(argv: list[str]) -> int:
     args = parse_args(argv)
+    chips = [args.chip] if args.chip else list(CHIPS)
     if args.list:
-        print_inventory()
+        print_inventory(chips)
         return 0
     if args.orbe_timeout is not None and args.orbe_timeout <= 0:
-        print("diff-esp32s3: --orbe-timeout must be positive", file=sys.stderr)
+        print("diff-qemu: --orbe-timeout must be positive", file=sys.stderr)
         return 2
 
     by_name = {a.name: a for a in APPS}
-    if args.apps:
+    if args.image:
+        selected = [image_app(path, args.stop_ms) for path in args.image]
+    elif args.apps:
         unknown = [name for name in args.apps if name not in by_name]
         if unknown:
-            print(f"diff-esp32s3: unknown app(s): {', '.join(unknown)}", file=sys.stderr)
+            print(f"diff-qemu: unknown app(s): {', '.join(unknown)}", file=sys.stderr)
             return 2
         selected = [by_name[name] for name in args.apps]
     else:
-        selected = list(APPS)
+        selected = [app for app in APPS if app.chip in chips]
 
     orbe_run = args.orbe_run
     if not orbe_run.is_file():
         print(
-            f"diff-esp32s3: {orbe_run} not found "
-            "(build with cargo build -p orbe-engine --features runner --bin orbe-run)",
+            f"diff-qemu: {orbe_run} not found (build with cargo build -p orbe-engine --features runner --bin orbe-run)",
             file=sys.stderr,
         )
         return 2
@@ -1312,7 +1627,8 @@ def main(argv: list[str]) -> int:
 
     qemu_bin = ensure_qemu(args.cache)
     lib_dir = ensure_userspace_libs(qemu_bin, args.cache)
-    bootloaders = ensure_bootloaders(args.cache)
+    needs_s3 = any(app.chip == "esp32s3" for app in selected)
+    bootloaders = ensure_bootloaders(args.cache) if needs_s3 else {}
 
     qemu_ver_lines = subprocess.check_output(
         [str(qemu_bin), "--version"],
@@ -1322,7 +1638,7 @@ def main(argv: list[str]) -> int:
     qemu_ver = qemu_ver_lines[0] if qemu_ver_lines else str(qemu_bin)
     print(f"QEMU: {qemu_ver}", flush=True)
     print(f"orbe-run: {orbe_run}", flush=True)
-    print(f"Running {len(selected)} ESP32-S3 app(s)...\n", flush=True)
+    print(f"Running {len(selected)} app(s)...\n", flush=True)
 
     failures: list[tuple[str, str]] = []
     t0 = time.monotonic()
@@ -1331,9 +1647,9 @@ def main(argv: list[str]) -> int:
         img_dir = Path(td)
         for app in selected:
             app_start = time.monotonic()
-            part_path, app_path = resolve_app_images(app)
+            images = resolve_app_images(app, bootloaders)
             flash_img = img_dir / f"{app.name}.bin"
-            flash_mb = build_merged_flash(bootloaders[app.boot_mode], part_path, app_path, flash_img)
+            flash_mb = build_merged_flash(images, flash_img)
 
             qemu_raw, qemu_err, early_rc = run_qemu(qemu_bin, lib_dir, flash_img, app)
             if early_rc is not None:
@@ -1367,8 +1683,7 @@ def main(argv: list[str]) -> int:
                 orbe_raw, _report = run_orbe(
                     orbe_run,
                     rom_cache,
-                    part_path,
-                    app_path,
+                    images,
                     app,
                     orbe_timeout_s=args.orbe_timeout,
                 )

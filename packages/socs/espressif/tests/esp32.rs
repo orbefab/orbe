@@ -36,6 +36,20 @@ fn blink_starts_from_the_rom_and_toggles_its_pin() {
     });
 }
 
+/// The CPU's integers and floats, FreeRTOS on both cores, and the crypto engines. Each sketch's
+/// `qemu.txt` is what Espressif's QEMU printed, which `scripts/diff-qemu.sh` compares whole.
+#[test]
+fn what_qemu_models_too_comes_out_the_same() {
+    for (name, ms) in [("maths", 2_000), ("cores", 1_000), ("crypto", 600)] {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/esp32-dio");
+        let expected = std::fs::read_to_string(format!("{folder}/{name}/qemu.txt")).unwrap();
+        let app = sketch(&ROMS[1], name, &[], &[], ms).app();
+        let expected: Vec<_> = expected.lines().collect();
+        assert!(app.len() >= expected.len(), "{name} stopped at {app:?}");
+        assert_eq!(app[..expected.len()], expected, "{name}");
+    }
+}
+
 const UART0: Frame = Frame {
     baud: 115_200,
     bits: 8,

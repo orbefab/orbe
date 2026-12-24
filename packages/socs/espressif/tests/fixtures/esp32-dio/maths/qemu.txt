@@ -1,0 +1,171 @@
+add c345db2a
+sub fc7cc73d
+addx8 f400b6c5
+subx4 612b1241
+and d64ac1aa
+xor d1c42211
+mull 75e8cd19
+muluh e497f892
+mulsh 71cf2b95
+mul16u 34405be3
+mul16s 8755fd41
+quou 7c587edd
+quos 370d7a45
+remu dbc9cae0
+rems 391d3e85
+min 84fbce28
+max a9e3e1fd
+minu 6533b9d4
+maxu 482b9601
+nsa dec3ebbf
+nsau 5d263e67
+abs fb8646f7
+neg 508d1e63
+sext, 7 2591efc0
+sext, 22 7e1dd924
+clamps, 7 c81e5182
+clamps, 22 9c0439fc
+extui, 5, 16 147d686a
+srai, 31 946cc828
+slli, 17 d30bf1fb
+ssl sll %0, %1 25171a73
+ssr srl %0, %1 7f1a3b51
+ssr sra %0, %1 df9d2c6d
+ssr src %0, %1, %2 6dc0f9be
+ssa8l src %0, %1, %2 a175fac7
+umul.aa.hl f3d3ab58
+mul.aa.lh 6a048cab
+mula.aa.hh 8edef5cc
+muls.ad.ll 81255e8d
+mula.dd.lh c19f60de
+64-bit e31a783c
+loops b77fe086
+rounding 0
+add.s 118e476e
+sub.s 819f282e
+mul.s 3d816fa8
+madd.s 18f428de
+msub.s 81413fcc
+abs.s 18a1212c
+neg.s aa2d2742
+round.s0 5036f838
+round.s5 875a607b
+trunc.s0 ef91fb3c
+trunc.s15 634d8918
+floor.s0 41af3957
+ceil.s0 b6fb47bd
+utrunc.s0 d7736a85
+utrunc.s3 ebdaa008
+float.s0 f279941d
+float.s15 6577d2bc
+ufloat.s0 6f612de5
+ufloat.s9 7bc5ccc2
+oeq.s 9d97217e
+ueq.s 26c4df7c
+olt.s 08602bad
+ult.s 9102eadd
+ole.s 40a3acf5
+ule.s d9c16d85
+un.s 6e075824
+rounding 1
+add.s 920bae67
+sub.s bb30c81e
+mul.s fe063ba5
+madd.s bd148c52
+msub.s ca6a0cd4
+abs.s 18a1212c
+neg.s aa2d2742
+round.s0 5036f838
+round.s5 875a607b
+trunc.s0 ef91fb3c
+trunc.s15 634d8918
+floor.s0 41af3957
+ceil.s0 b6fb47bd
+utrunc.s0 d7736a85
+utrunc.s3 ebdaa008
+float.s0 4763cffb
+float.s15 c220f309
+ufloat.s0 7f3acbd6
+ufloat.s9 54355454
+oeq.s 9d97217e
+ueq.s 26c4df7c
+olt.s 08602bad
+ult.s 9102eadd
+ole.s 40a3acf5
+ule.s d9c16d85
+un.s 6e075824
+rounding 2
+add.s c3a11ff1
+sub.s b97cbd51
+mul.s 8bd25081
+madd.s 8288fc52
+msub.s 5103b110
+abs.s 18a1212c
+neg.s aa2d2742
+round.s0 5036f838
+round.s5 875a607b
+trunc.s0 ef91fb3c
+trunc.s15 634d8918
+floor.s0 41af3957
+ceil.s0 b6fb47bd
+utrunc.s0 d7736a85
+utrunc.s3 ebdaa008
+float.s0 1052b503
+float.s15 875cf3a2
+ufloat.s0 d6e5e99b
+ufloat.s9 c24108bc
+oeq.s 9d97217e
+ueq.s 26c4df7c
+olt.s 08602bad
+ult.s 9102eadd
+ole.s 40a3acf5
+ule.s d9c16d85
+un.s 6e075824
+rounding 3
+add.s 3de5f228
+sub.s 3146d7b5
+mul.s 48c64750
+madd.s 421c393f
+msub.s df679531
+abs.s 18a1212c
+neg.s aa2d2742
+round.s0 5036f838
+round.s5 875a607b
+trunc.s0 ef91fb3c
+trunc.s15 634d8918
+floor.s0 41af3957
+ceil.s0 b6fb47bd
+utrunc.s0 d7736a85
+utrunc.s3 ebdaa008
+float.s0 2699d322
+float.s15 a3daefd0
+ufloat.s0 7f3acbd6
+ufloat.s9 54355454
+oeq.s 9d97217e
+ueq.s 26c4df7c
+olt.s 08602bad
+ult.s 9102eadd
+ole.s 40a3acf5
+ule.s d9c16d85
+un.s 6e075824
+x / y 194db54a
+sqrtf bfd588db
+1 / x e5629983
+fmodf e14ac37b
+sinf 8b456ef3
+atan2f df566d64
+expf ce473701
+logf 27f0b3d2
+powf 784dde5c
+double + c5b7b57a
+double * 0fc5c0da
+double / a409a638
+double <  2a7c6d4d
+sqrt 50971612
+sin 1c3eaed8
+exp f4bd766b
+log10 90d9dd86
+pow 1fb3cf14
+to int64 f39568be
+3.141593 0.3333333333 6.022141e+23 1e-310 0x1.999999999999ap-4
+done

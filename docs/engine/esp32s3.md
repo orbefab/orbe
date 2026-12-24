@@ -278,7 +278,7 @@ A fault ends the run at the stop that reports it. The run keeps every row and ev
 
 ## Differential check against QEMU
 
-`scripts/diff-esp32s3.sh` (implemented in `scripts/diff_esp32s3.py`) is a by-hand pre-release differential check on Linux. It does not run in PR CI or nightly. It boots each covered ESP32-S3 app in both Espressif's QEMU (`qemu-system-xtensa -machine esp32s3 -nographic -display none -nic none`) and `orbe-run`, normalizes only the expected hardware-identity differences, and exits non-zero with a unified diff on any mismatch, panic, abort, watchdog reset, unexpected reboot, or timeout.
+`scripts/diff-qemu.sh --chip esp32s3` (implemented in `scripts/diff_qemu.py`, which also does the [ESP32](esp32.md#differential-check-against-qemu)) is a by-hand pre-release differential check on Linux. It does not run in PR CI or nightly. It boots each covered ESP32-S3 app in both Espressif's QEMU (`qemu-system-xtensa -machine esp32s3 -nographic -display none -nic none`) and `orbe-run`, normalizes only the expected hardware-identity differences, and exits non-zero with a unified diff on any mismatch, panic, abort, watchdog reset, unexpected reboot, or timeout.
 
 ### Cache and user-space setup
 
@@ -301,7 +301,7 @@ For each app, the script builds a merged flash image (4 MB or 16 MB, matching th
 
 ### Covered apps
 
-Run `scripts/diff-esp32s3.sh --list` to print the current table. The check covers 16 apps:
+Run `scripts/diff-qemu.sh --chip esp32s3 --list` to print the current table. The check covers 16 apps:
 
 - Stock Arduino-ESP32 UART0 sketches under `packages/scene/tests/fixtures/`: `esp32s3-stock-serial`, `esp32s3-stock-blink`, `esp32s3-stock-crypto`, `esp32s3-stock-nvs`, `esp32s3-stock-eeprom`, `esp32s3-stock-littlefs`, `esp32s3-stock-preferences`, `esp32s3-stock-analogwrite`, `esp32s3-stock-fade`, `esp32s3-stock-servo`, `esp32s3-stock-esp32servo`, `esp32s3-stock-ledcdetach`, `esp32s3-stock-ledcreattach`, `esp32s3-stock-wire`, and `esp32s3-stock-pcnt`.
 - For `esp32s3-stock-preferences`, `orbe`'s netlist ties `GPIO5` to ground to match QEMU's unimplemented IO_MUX (`INPUT_PULLUP` reads LOW in QEMU), so both simulators run both `setup()`'s initial write/read (`prefs count=1 ...`) and `loop()`'s read-modify-write increment (`press count=2`).

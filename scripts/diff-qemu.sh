@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Differential check: boots stock ESP32-S3 apps in both Espressif's QEMU and
+# Differential check: boots ESP32 and ESP32-S3 apps in both Espressif's QEMU and
 # orbe and fails with a unified diff if their normalized serial output differs.
 # Run by hand before a release; not part of PR CI or nightly.
 #
-# Usage: scripts/diff-esp32s3.sh [--app NAME ...] [--list] [--cache DIR] [--orbe-run PATH]
+# Usage: scripts/diff-qemu.sh [--chip esp32|esp32s3] [--app NAME ...] [--image APP.bin]
+#                             [--list] [--cache DIR] [--orbe-run PATH]
 #
 # Runs the first of python3.13, python3.12 and python3 that has tarfile.data_filter.
 #
@@ -30,7 +31,7 @@ built=()
 if ((need_build)); then
   # shellcheck source=scripts/check-lock.sh
   source scripts/check-lock.sh
-  check_lock "scripts/diff-esp32s3.sh" "scripts/diff-esp32s3.sh $*"
+  check_lock "scripts/diff-qemu.sh" "scripts/diff-qemu.sh $*"
   cargo build -q -p orbe-engine --features runner --bin orbe-run --locked
   target=$(cargo metadata --format-version 1 --no-deps --locked |
     sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
@@ -46,7 +47,7 @@ for candidate in python3.13 python3.12 python3; do
   fi
 done
 if [[ -z $python ]]; then
-  echo "scripts/diff-esp32s3.sh: needs Python with tarfile.data_filter: 3.12 or later, or a patch release at or after 3.8.17, 3.9.17, 3.10.12 or 3.11.4" >&2
+  echo "scripts/diff-qemu.sh: needs Python with tarfile.data_filter: 3.12 or later, or a patch release at or after 3.8.17, 3.9.17, 3.10.12 or 3.11.4" >&2
   exit 1
 fi
-exec "$python" scripts/diff_esp32s3.py "${built[@]}" "$@"
+exec "$python" scripts/diff_qemu.py "${built[@]}" "$@"

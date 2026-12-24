@@ -1,0 +1,44 @@
+The sketches in this directory are Arduino-ESP32 programs that scripts/diff-qemu.sh runs in both
+Espressif's QEMU and orbe. They were compiled as those of ../esp32 were, but with fqbn
+esp32:esp32:esp32:FlashMode=dio, since that QEMU misreads the flash of a QIO app.
+packages/socs/espressif/scripts/esp32-arduino.sh builds each one to the bytes kept here. A
+sketch's qemu.txt is what that QEMU printed, from the app's first line to "done".
+
+../esp32/NOTICE names the terms of the core and of the libraries under it. The maths, crypto and
+storage sketches link more of the same ones: Mbed TLS from libmbedcrypto.a, and littlefs,
+Copyright (c) 2022 The littlefs authors and Copyright (c) 2017 Arm Limited, under BSD-3-Clause
+below, with its ESP-IDF port joltwallet/littlefs, Copyright 2020 Brian Pugh, under the MIT License
+in ../esp32/NOTICE.
+
+bootloader.bin is ESP-IDF's second stage bootloader as the core ships it for this flash mode. The
+partition table and boot_app0.bin are those of ../esp32.
+
+  Redistribution and use in source and binary forms, with or without modification, are permitted
+  provided that the following conditions are met:
+
+  -  Redistributions of source code must retain the above copyright notice, this list of
+     conditions and the following disclaimer.
+  -  Redistributions in binary form must reproduce the above copyright notice, this list of
+     conditions and the following disclaimer in the documentation and/or other materials provided
+     with the distribution.
+  -  Neither the name of ARM nor the names of its contributors may be used to endorse or promote
+     products derived from this software without specific prior written permission.
+
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR
+  IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND
+  FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
+  CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+  DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+  DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER
+  IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF
+  THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+sha256 and size in bytes:
+
+bootloader.bin     23488 7c5e6c42dcd3b658a81374d51e42aa839559b936df3ec181e94e864880b29fc2
+chip              274880 fd988e8c80be0ef7a227a715027aa301607d915c8d196e518f164cbb3fa0507e
+cores             281648 3447f1cae2fcd37f14c1881ff50c8fe46535f4de25efc800e7a63e6bbf39764e
+crypto            309840 33cde9bb34d84a36e67c59e614c4282b866d6f8ecc5aad3c703968fa493fe91b
+maths             304320 1ee62b01493f9ae02cdaa1ab7dc47c190f07d0d36a255914a6652f066d95b508
+panics            270816 997888c989e5df91923d96111e4c2cce78e3690f10a7155a6acc2d8024c8b410
+storage           327968 fd2f8a90635f62b35a36097fa9b4bc117c1f0cd894b461083716846d2a1d1001

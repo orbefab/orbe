@@ -77,7 +77,7 @@ ships_nothing() {
     docs/* | .agents/* | .claude/* | .github/* | apps/site/* | apps/home/*) return 0 ;;
     scripts/check-speed.sh | scripts/run-hashes.sh | scripts/block-speed-floors) return 0 ;;
     scripts/block-timing.sh) return 0 ;;
-    scripts/diff-esp32s3.sh | scripts/diff_esp32s3.py | scripts/check-release.sh) return 0 ;;
+    scripts/diff-qemu.sh | scripts/diff_qemu.py | scripts/check-release.sh) return 0 ;;
     scripts/next-version.sh | scripts/release-checks.sh) return 0 ;;
     packages/wasm/tests/* | packages/net/tests/*) return 0 ;;
     */src/*) return 1 ;;

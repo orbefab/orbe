@@ -50,7 +50,7 @@
 # that people start on their own: scripts/check.sh, check-speed.sh, check-wasm.sh,
 # check-site.sh, check-viewer-e2e.sh, check-block.sh, check-headed.sh, check-engines.sh,
 # wasm.sh, site.sh, compare-throughput.sh, run-hashes.sh, main-baseline.sh, compare-runs.sh,
-# release-build.sh, diff-esp32s3.sh, packages/engine/scripts/wasi-check.sh,
+# release-build.sh, diff-qemu.sh, packages/engine/scripts/wasi-check.sh,
 # packages/scene/scripts/wasi-check.sh and packages/render/scripts/wasi-check.sh.
 # scripts/queue.sh takes it for any other command.
 #

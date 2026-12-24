@@ -64,3 +64,15 @@ The classic ESP32's MAC is one design with the ESP32-S3's, and [`s3/wifi.rs`](..
 - **ADC2.** ESP-IDF's driver holds ADC2 from the start of Wi-Fi to its end, so a read of it fails with `ESP_ERR_TIMEOUT`, Arduino's `analogRead` gives 0 and `analogReadMilliVolts` prints ESP-IDF's error. ADC1 reads as ever. A program that reads ADC2 through its registers while the radio holds it ends the run by name.
 
 A register of the radio that a station does not touch ends the run by name, and so does any mode of it the model does not run.
+
+## Differential check against QEMU
+
+`scripts/diff-qemu.sh --chip esp32` boots the sketches both sides can run in Espressif's QEMU (`qemu-system-xtensa -machine esp32`) and in `orbe-run`, and compares what they print on UART0. It is a by-hand check on Linux, before a release. [esp32s3.md](esp32s3.md#differential-check-against-qemu) says how the script fetches QEMU and what fails a run. `--list` prints each sketch, with the reason for each one left out. `--image APP.bin` compares any app built with `esp32:esp32:esp32:FlashMode=dio`.
+
+- **The whole log is compared**, from the ROM's `rst:` line on, since orbe runs the ROM and the bootloader on this chip.
+- **The chip is the same on both sides.** The script hands QEMU the eFuses of the chip orbe models and the boot pins' levels. Without them QEMU's chip is a revision 0 ESP32-D0WDQ6.
+- **Sketches built for DIO.** That QEMU reads flash one byte late in the quad mode that Arduino's default build uses at 80 MHz, so an app that reads its own flash goes wrong there. The sketches of [`esp32-dio`](../../packages/socs/espressif/tests/fixtures/esp32-dio/) are built with `FlashMode=dio` for this reason. They cover arithmetic and floating point, the two cores and FreeRTOS, the crypto blocks, NVS, LittleFS and an OTA update, the crash texts and the chip's own description.
+- **Four texts are evened out.** They are the time in a log line, the window bits of `PS` and an undefined `LCOUNT` in a register dump, and IDF's complaint about a core dump read one byte late.
+- **What it cannot tell.** That QEMU has no pin levels, ADC, touch, DAC, RMT, pulse counter, MCPWM, LEDC timing, sleep, RTC watchdog, brown-out detector or Wi-Fi radio. Its time is the host's, so no duration is compared, and a busy machine can move an interrupt and change a leftover register in a dump. Run the check with nothing else going. Its interrupt watchdog often resets the chip before IDF prints the panic.
+
+A test in [`tests/esp32.rs`](../../packages/socs/espressif/tests/esp32.rs) holds orbe to what QEMU printed for three of those sketches, so CI needs no QEMU.

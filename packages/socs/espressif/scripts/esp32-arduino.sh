@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the classic ESP32's Arduino test sketches with the plain fqbn esp32:esp32:esp32, and
 # puts each app beside its source in packages/socs/espressif/tests/fixtures/esp32. The sketches
-# share one bootloader, partition table and boot_app0, which go in that folder.
+# share one bootloader, partition table and boot_app0, which go in that folder. A sketch of
+# esp32-dio beside it is built with FlashMode=dio, and its folder holds that mode's bootloader.
 #
 #   packages/socs/espressif/scripts/esp32-arduino.sh                   build every sketch
 #   packages/socs/espressif/scripts/esp32-arduino.sh blink             build these sketches
@@ -16,6 +17,7 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../../.." && pwd)
 fixtures=$root/packages/socs/espressif/tests/fixtures/esp32
+dio=$fixtures-dio
 
 check=
 out=
@@ -23,7 +25,7 @@ while [[ ${1:-} == --* ]]; do
   case $1 in
     --check) check=1; shift ;;
     --out) mkdir -p "${2:?--out needs a folder}"; out=$(cd "$2" && pwd); shift 2 ;;
-    *) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+    *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
   esac
 done
 
@@ -64,9 +66,11 @@ sources=()
 if [[ -n $out ]]; then
   sources=("$(cd "${1:?--out needs a sketch folder}" && pwd)")
 elif [[ $# -gt 0 ]]; then
-  for name in "$@"; do sources+=("$fixtures/$name"); done
+  for name in "$@"; do
+    if [[ -d $dio/$name ]]; then sources+=("$dio/$name"); else sources+=("$fixtures/$name"); fi
+  done
 else
-  for ino in "$fixtures"/*/*.ino; do sources+=("$(dirname "$ino")"); done
+  for ino in "$fixtures"/*/*.ino "$dio"/*/*.ino; do sources+=("$(dirname "$ino")"); done
 fi
 
 mkdir -p "$root/.scratch"
@@ -87,12 +91,18 @@ place() {
 
 for source in "${sources[@]}"; do
   name=$(basename "$source")
+  fqbn=esp32:esp32:esp32
+  boot=${out:-$fixtures}
+  if [[ $(dirname "$source") == "$dio" ]]; then
+    fqbn+=:FlashMode=dio
+    boot=${out:-$dio}
+  fi
   check_libraries "$source/$name.ino"
   mkdir -p "$work/$name"
   cp "$source/$name.ino" "$work/$name/"
   (
     cd "$work"
-    SOURCE_DATE_EPOCH=1767225600 arduino-cli compile --clean --fqbn esp32:esp32:esp32 --jobs 4 \
+    SOURCE_DATE_EPOCH=1767225600 arduino-cli compile --clean --fqbn "$fqbn" --jobs 4 \
       --build-path "$work/build" --output-dir "$work/out" \
       --build-property "compiler.c.extra_flags=$map" \
       --build-property "compiler.cpp.extra_flags=$map" \
@@ -106,7 +116,7 @@ for source in "${sources[@]}"; do
   app=${out:-$source}
   shared=${out:-$fixtures}
   place "$work/out/$name.ino.bin" "$app/$name.ino.bin"
-  place "$work/out/$name.ino.bootloader.bin" "$shared/bootloader.bin"
+  place "$work/out/$name.ino.bootloader.bin" "$boot/bootloader.bin"
   place "$work/out/$name.ino.partitions.bin" "$shared/partitions.bin"
   place "$work/build/boot_app0.bin" "$shared/boot_app0.bin"
   if [[ -n $out ]]; then

@@ -82,7 +82,8 @@ impl Seen {
     /// The lines the app printed on UART0 after its last start.
     pub fn app(&self) -> Vec<String> {
         let text = self.text(0);
-        let (_, app) = text.rsplit_once("\nentry 0x400805b4\r\n").expect(&text);
+        let (_, started) = text.rsplit_once("\nentry 0x").expect(&text);
+        let (_, app) = started.split_once("\r\n").expect(&text);
         let lines = app.lines().skip_while(|line| line.is_empty());
         lines.map(str::to_owned).collect()
     }

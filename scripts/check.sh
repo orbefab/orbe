@@ -29,7 +29,7 @@
 # `web` runs `viewer`, then `site-port.test.sh`, `check-site.sh` and `check-engines.sh`,
 # each once. `check-site.sh` runs the asset-step tests on the site build.
 # `check-assets.sh` stays separate, because it rebuilds every part model.
-# `diff-esp32s3.sh` stays separate as a by-hand pre-release differential check against Espressif's
+# `diff-qemu.sh` stays separate as a by-hand pre-release differential check against Espressif's
 # QEMU on Linux; it does not run in PR CI or nightly.
 # `engine-circuits` and `engine-wasm` are the steps of `full` beyond `fast` and
 # `web`. `full` runs those steps in the order below, then `web`. The wasm package check runs
