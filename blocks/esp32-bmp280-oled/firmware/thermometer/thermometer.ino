@@ -1,10 +1,12 @@
 // Shows the temperature from a GY-BMP280-3.3 on a 0.96 inch OLED, and looks for a new
-// one every second. Both modules share the two I2C wires, GPIO21 (SDA) and GPIO22 (SCL), which
-// are the pins Wire uses when a sketch names none.
+// one every second. Both modules share the two I2C wires, GPIO32 (SDA) and GPIO33 (SCL).
 #include <Wire.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 #include <Adafruit_BMP280.h>
+
+const int sdaPin = 32;
+const int sclPin = 33;
 
 Adafruit_SSD1306 display(128, 64, &Wire, -1);  // the module has no reset pin
 Adafruit_BMP280 bmp;
@@ -12,6 +14,7 @@ Adafruit_BMP280 bmp;
 void setup() {
   Serial.begin(115200);
   delay(100);  // the display module holds itself in reset for about 76 ms after power-on
+  Wire.begin(sdaPin, sclPin);
   if (!display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
     Serial.println("no display");
     while (true) delay(1000);

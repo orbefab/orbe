@@ -9,9 +9,9 @@ that directory. The libraries below are unpacked into the `libraries` folder of 
 folder `arduino-cli config get directories.user` prints, and
 `-ffile-prefix-map=$user/libraries=/libraries` joins those flags. The repo's script
 `packages/socs/espressif/scripts/esp32-arduino.sh --out "$out" firmware/thermometer` runs that
-build. Two such builds in different directories are the same bytes. The app is 311680 bytes,
-e71bc1df49718c0b4261ca06744757faf1b0abc15c8f27bb61d31eedfd63d327. The ELF is
-e87f883374aa9af568caeb47d0e2e775eebd8475e97144c35ae36b74bcf57232. The bootloader is 24992 bytes,
+build. Two such builds in different directories are the same bytes. The app is 311696 bytes,
+32e665767b5d223bdb23fafb2d6216257c0626ba7b6904be37c2ccda41fdbc1d. The ELF is
+c4976f8a74f0ecb8b339fa87e64cc7a1f2830075d092e7690aa6b83e5a301099. The bootloader is 24992 bytes,
 47bbbfca119fe87190f63a67af9d85adff6433bcf3812ec92a9b9c9416a53ad1. It is ESP-IDF's second stage
 bootloader as the core ships it. The partition table is 3072 bytes,
 148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1.

@@ -1,10 +1,12 @@
-// A GY-BMP280-3.3 and a 0.96 inch SSD1306 OLED module share one I2C bus: GPIO21 (SDA) and GPIO22
-// (SCL), the pins Wire uses on this board. The app is firmware/thermometer/thermometer.ino.
-// On a breadboard the ESP32-DevKitC leaves one row of holes free, on one side. GPIO21 and GPIO22
-// are on one side and 3V3 on the other, so here the board lies on its back beside the breadboard,
-// pins up and antenna toward it, and four socket-to-pin jumpers go to its pins. Along the row with
-// two GNDs, from the antenna end, GND is the first pin, GPIO22 the third and GPIO21 the sixth.
-// 3V3 is the first pin of the other row. The boot and EN buttons face down, clear of the desk.
+// A GY-BMP280-3.3 and a 0.96 inch SSD1306 OLED module share one I2C bus: GPIO32 (SDA) and GPIO33
+// (SCL). The app is firmware/thermometer/thermometer.ino.
+// The board spans columns 1 to 19 of a half-size breadboard, its 5V pin at i1 and its 3V3 pin at
+// i19. Its other row of pins is in row a, so row j is the only free row beside the board, and
+// every wire to it starts there. GPIO21 and GPIO22, the pins Wire uses when a sketch names none,
+// are on the covered side. The antenna reaches over columns 20 and 21.
+// Both modules plug in past the antenna and share columns 25 to 28. The screen's header is in row
+// a, so the screen hangs off the front edge and reads upright from there. The sensor's header is
+// in row j, so the sensor sits over the rails at the back.
 // A USB cable in the board's socket powers it. Both modules run at 3.3 V.
 {
   "format": 4,
@@ -22,21 +24,23 @@
   },
   "layout": {
     "bb": { "at": [0, 0, 0] },
-    "board": { "at": [-88, -4, 10], "rotate": [180, 0, 90] },
+    "board": { "on": { "GPIO27": "bb.i9" }, "rotate": [0, 0, 270] },
     "usb": { "mate": "board.j1" },
-    "oled": { "on": { "GND": "bb.a10" } }, // VCC in a11, SCL in a12, SDA in a13
-    "mod": { "on": { "VCC": "bb.j10" } }, // GND in j11, SCL in j12, SDA in j13, CSB in j14, SDO in j15
+    "oled": { "on": { "GND": "bb.a25" } }, // VCC in a26, SCL in a27, SDA in a28
+    "mod": { "on": { "VCC": "bb.j25" } }, // GND in j26, SCL in j27, SDA in j28, CSB in j29, SDO in j30
   },
   "nets": { "GND": "board.GND" },
   "world": { "temperature": 21.5, "pressure": 101325 },
   "wires": [
-    ["board.3V3", "bb.c11", { "color": "#d12b2b" }], // to oled.VCC
-    ["board.GPIO21", "bb.g13", { "color": "#3a7bd5" }], // to mod.SDA
-    ["board.GPIO22", "bb.h12", { "color": "#2e8b57" }], // to mod.SCL
-    ["board.GND", "bb.i11", { "color": "#161616" }], // to mod.GND
-    ["bb.e11", "bb.f10", { "color": "#d12b2b" }], // oled.VCC to mod.VCC
-    ["bb.e10", "bb.f11", { "color": "#161616" }], // oled.GND to mod.GND
-    ["bb.e12", "bb.f12", { "color": "#2e8b57" }], // SCL
-    ["bb.e13", "bb.f13", { "color": "#3a7bd5" }], // SDA
+    ["bb.j6", "bb.Z7", { "color": "#161616" }], // GND to the - rail beside j
+    ["bb.j19", "bb.Y19", { "color": "#d12b2b" }], // 3V3 to the + rail beside j
+    ["bb.Y22", "bb.i25", { "color": "#d12b2b" }], // the + rail to mod.VCC
+    ["bb.Z22", "bb.i26", { "color": "#161616" }], // the - rail to mod.GND
+    ["bb.j12", "bb.i27", { "color": "#2e8b57" }], // GPIO33 to SCL
+    ["bb.j13", "bb.i28", { "color": "#3a7bd5" }], // GPIO32 to SDA
+    ["bb.f25", "bb.e26", { "color": "#d12b2b" }], // mod.VCC to oled.VCC
+    ["bb.f26", "bb.e25", { "color": "#161616" }], // mod.GND to oled.GND
+    ["bb.f27", "bb.e27", { "color": "#2e8b57" }], // SCL
+    ["bb.f28", "bb.e28", { "color": "#3a7bd5" }], // SDA
   ],
 }
