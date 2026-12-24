@@ -20,17 +20,38 @@ step 50ms
 expect @relay open
 expect @led1 off
 expect @board.GPIO26 low
-# The Wi-Fi drops and comes back. The relay stays on, and so does the last command at the broker.
-set network.mqtt.retain cmd/relay on
+# The Wi-Fi drops and comes back, and the relay's pin stays high throughout. This "on" is not
+# retained, so the broker does not repeat it, and a sketch that let the pin go would leave it low.
+set network.mqtt.publish cmd/relay on
 step --until network.mqtt state/relay on --timeout 1s
 set network.aps.home.up false
 step --until serial contains "mqtt disconnected" --timeout 15s
+expect @board.GPIO26 high
 expect @relay closed
 # A mark on state/relay, so the next "on" there is the board's own report once it is back.
 set network.mqtt.publish state/relay gone
 set network.aps.home.up true
 step --until network.mqtt state/relay on --timeout 30s
 step 100ms
+expect @board.GPIO26 high
+expect @relay closed
+expect @led1 lit
+# The board takes a command after it is back, so it subscribed again.
+set network.mqtt.publish cmd/relay off
+step --until network.mqtt state/relay off --timeout 1s
+step 50ms
+expect @board.GPIO26 low
+expect @relay open
+expect @led1 off
+# A retained command waits at the broker, so the relay ends up where it was after a restart too.
+set network.mqtt.retain cmd/relay on
+step --until network.mqtt state/relay on --timeout 1s
+press @board.sw_en
+step 50ms
+expect @board.GPIO26 low
+release @board.sw_en
+step --until @board.GPIO26 high --timeout 10s
+step 50ms
 expect @relay closed
 expect @led1 lit
 expect no diagnostics
