@@ -1105,6 +1105,10 @@ pub(crate) fn kept(scene: &Path) -> Kept {
         kept.result = Err(Stale::Unfinished(at_s, failed.collect()));
         return kept;
     }
+    if !crate::tested::by_this_orbe(run) {
+        kept.result = Err(Stale::Changed(at_s, vec!["orbe"]));
+        return kept;
+    }
     let tests: Vec<(String, PathBuf)> = record["tests"]
         .as_array()
         .into_iter()

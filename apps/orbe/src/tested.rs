@@ -303,6 +303,12 @@ impl Started {
     }
 }
 
+/// Whether this orbe wrote `run`, the part of a record [`Started::ended`] gave. Another one may
+/// judge apart, and may count what a result rests on in another way.
+pub(crate) fn by_this_orbe(run: &Value) -> bool {
+    run["orbe"] == this_orbe().as_str()
+}
+
 /// What changed since `run`, the part of a record [`Started::ended`] wrote, beside what the
 /// scene's reader reads. `watched` gets each file it read that no folder of the scene holds.
 pub(crate) fn changed_beside(
@@ -311,10 +317,6 @@ pub(crate) fn changed_beside(
     run: &Value,
     watched: &mut Vec<PathBuf>,
 ) -> Vec<&'static str> {
-    // Another orbe may have counted the rest in another way.
-    if run["orbe"] != this_orbe().as_str() {
-        return vec!["orbe"];
-    }
     let names: Vec<String> = (run["tests"].as_object().into_iter())
         .flat_map(|tests| tests.keys().cloned())
         .collect();
