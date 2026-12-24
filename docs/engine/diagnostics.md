@@ -637,6 +637,7 @@ Refs are the chip. `t_ps` is the time of the store that started the transfer or 
 - `watchdog_cpu_reset`, `watchdog_interrupt` and `watchdog_stage`, with `peripheral` `TIMG0`, `TIMG1` or `RTC_CNTL`: the store left a running watchdog, at or before its first stage that resets, a CPU reset while its `PROCPU_RESET_EN` is clear, an interrupt of the RTC watchdog, or a stage field that names no action.
 - `super_watchdog`, with `peripheral` `RTC_CNTL`: the store left both `SWD_AUTO_FEED_EN` and `SWD_DISABLE` clear in `RTC_CNTL_SWD_CONF_REG`.
 - `pin_int_ena`, `pin_int_type` and `pin_wakeup`, with `peripheral` `GPIO`: the store set a `GPIO_PINn` word whose `INT_ENA` enables the NMI or an SDIO interrupt, whose `INT_TYPE` is the reserved 6 or 7, or whose `WAKEUP_ENABLE` is set.
+- `flash_quad_pin`, with `peripheral` `GPIO9` on an `esp32` or `GPIO27` or `GPIO28` on an `esp32s3`: the store gave a pin the flash carries data on only when it is read on four lines another use, while it is read on fewer. GPIO9 and GPIO27 are then the flash's HOLD, which stops it while low unless the quad enable bit in the flash turns the pin off, and the model does not know that bit. GPIO28 ends the run so only before the program's first own read of the flash, which shows the model how many lines are in use.
 - `pull_down`, with `peripheral` `IO_MUX`: the store set `FUN_WPD` on a pad with a net, and the part names no `pull_down_resistance`. The model has no resistor to stamp. A pad with no net keeps the bit, because it is never stamped.
 - `clock_off`, with `peripheral` `RNG`: a load reached `WDEV_RND_REG` while `SYSTEM_WIFI_CLK_RNG_EN` was clear. No source says what the register reads then.
 - `download_boot`, with `peripheral` `CHIP_PU`: an ESP32-S3 came out of `CHIP_PU` reset with GPIO0 reading low once its power-on pull-up landed. GPIO0 low is the strap for the ROM's joint download boot (ESP32-S3 Series Datasheet v2.2 Table 3-3), and the model runs only the app in flash. `pc` is the app's entry, where the core stands, and `t_ps` is 2 ps after the release.
@@ -811,7 +812,9 @@ A chip's program took `pin`, which the flash it runs from needs, for another use
 
 Refs are the chip. `t_ps` is the time of the store. It ends the run.
 
-`pin` is `GPIO6` to `GPIO11` on an `esp32` and `GPIO27` to `GPIO32` on an `esp32s3`, which Espressif's datasheets give the flash. `pc` and `symbol` are as `chip.unsupported_instruction` writes them. The store gives the pin an IO_MUX function other than the flash's, turns on its GPIO output, or routes a signal of the GPIO matrix to it, as `pinMode(6, OUTPUT)` does on an `esp32`. It writes nothing.
+`pin` is `GPIO6` to `GPIO11` on an `esp32` and `GPIO27` to `GPIO32` on an `esp32s3`, which Espressif's datasheets give the flash. `pc` and `symbol` are as `chip.unsupported_instruction` writes them. The store takes the pin from the flash, with another IO_MUX function or, on an `esp32`, another signal of the GPIO matrix, as `pinMode(6, OUTPUT)` does. A store that leaves the pin the flash's, such as one that only turns on its GPIO output, does not end the run.
+
+Two of the pins, `GPIO9` and `GPIO10` on an `esp32` and `GPIO27` and `GPIO28` on an `esp32s3`, carry data only when the flash is read on four lines, as a build with Flash Mode QIO reads it. On fewer the first of them ends the run with `chip.unsupported_setting`, `flash_quad_pin`, and the run goes on without the second, which then only guards the flash's settings.
 
 ## chip.power_on_restart
 

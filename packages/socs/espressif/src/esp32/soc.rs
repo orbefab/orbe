@@ -891,7 +891,7 @@ impl Soc {
             dport::BASE => (self.write_dport(now, offset, value))
                 .or_else(|| told(self.matrix.write(offset, value))),
             pins::GPIO if offset < pins::SETTINGS && !self.pins.turns(offset, value) => {
-                let stored = self.pins.write(offset, value);
+                let stored = self.pins.write(offset, value, self.flash.lines());
                 self.pins.watched(now);
                 self.route(now);
                 told(stored)
@@ -900,9 +900,9 @@ impl Soc {
             pins::GPIO | pins::IO_MUX => {
                 self.outputs.show_all(&mut self.pins, now);
                 let stored = if addr & !0xfff == pins::GPIO {
-                    self.pins.write(offset, value)
+                    self.pins.write(offset, value, self.flash.lines())
                 } else {
-                    self.pins.write_mux(offset, value)
+                    self.pins.write_mux(offset, value, self.flash.lines())
                 };
                 self.pins.watched(now);
                 self.watch(now);

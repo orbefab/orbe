@@ -15,9 +15,13 @@
 //! GPIO6 to GPIO11 carry the flash. A store that takes one of them from it ends the run, since the
 //! chip then fetches no more code. A pad carries the flash on IO_MUX's function 1, or on the GPIO
 //! function with its SPI signal and no other setting of the matrix, as IDF's bootloader leaves
-//! all but the clock. The flash's own two data lines need their input on too. The model takes all
-//! six pads as the flash's in the two-line modes as well, where GPIO9 and GPIO10 are its HOLD and
-//! WP pins.
+//! all but the clock. A pad the flash's data comes in on needs its input on too.
+//!
+//! GPIO9 and GPIO10 carry data only while SPI0 reads the flash on four lines. On fewer they are
+//! the flash's HOLD and WP pins. WP guards only the flash's status registers, so the run goes on
+//! without it. HOLD low stops the flash, unless a bit in the flash turns the pin off, and the
+//! model does not know that bit. So a store that takes GPIO9 ends the run as something the model
+//! can't tell.
 //!
 //! A pad reads the level its net last had. One with no net reads what it drives, else its pull,
 //! else low. With both pulls it keeps its last level. A pad whose input is off reads 0.
@@ -139,8 +143,9 @@ const SPI_MISO: [(usize, u8); 2] = [(12, spi::MISO[0]), (19, spi::MISO[1])];
 /// directions: the clock, Q, D, HD, WP and CS0. `FLASH_CLK_IO` and its fellows in
 /// `components/bootloader_support/bootloader_flash/include/bootloader_flash_config.h`.
 const FLASH: [(usize, u32); 6] = [(6, 0), (7, 1), (8, 2), (9, 3), (10, 4), (11, 5)];
-/// The pads of Q and D, which carry the data in every mode.
-const FLASH_DATA: u64 = 1 << 7 | 1 << 8;
+/// The pads of HD and WP, which carry data only on four lines.
+const FLASH_HD: usize = 9;
+const FLASH_WP: usize = 10;
 /// The IO_MUX function that gives a pad to SPI0 and SPI1, `MSPI_FUNC_NUM`.
 const FLASH_FUNCTION: u32 = 1;
 
@@ -613,8 +618,8 @@ impl Pins {
         }
     }
 
-    /// Whether `pad` carries the flash.
-    fn carries_flash(&self, pad: usize) -> bool {
+    /// Whether `pad` carries the flash, which SPI0 reads on `lines` data lines.
+    fn carries_flash(&self, pad: usize, lines: u8) -> bool {
         let Some(&(_, signal)) = FLASH.iter().find(|&&(at, _)| at == pad) else {
             return false;
         };
@@ -622,7 +627,23 @@ impl Pins {
             FLASH_FUNCTION => true,
             _ => self.is_gpio(pad) && self.out_sel[pad] == signal,
         };
-        given && (FLASH_DATA >> pad & 1 == 0 || self.mux[pad] & FUN_IE != 0)
+        // The pads the data comes in on: Q, then D, then HD and WP.
+        let read = match pad {
+            7 => true,
+            8 => lines >= 2,
+            FLASH_HD | FLASH_WP => lines == 4,
+            _ => false,
+        };
+        given && (!read || self.mux[pad] & FUN_IE != 0)
+    }
+
+    /// What a store does that took `pad` from a flash read on `lines` data lines.
+    fn taken(pad: usize, lines: u8) -> Result<(), Refused> {
+        match pad {
+            FLASH_WP if lines < 4 => Ok(()),
+            FLASH_HD if lines < 4 => Err(Refused::FlashHold(pad as u8)),
+            _ => Err(Refused::FlashPin(pad as u8)),
+        }
     }
 
     /// The level the pad's output gives it, while its output is on.
@@ -810,7 +831,14 @@ impl Pins {
         })
     }
 
-    pub(crate) fn write(&mut self, offset: u32, value: u32) -> Option<Result<(), Refused>> {
+    /// Writes the register at `offset` in GPIO's block, while the flash is read on `lines` data
+    /// lines.
+    pub(crate) fn write(
+        &mut self,
+        offset: u32,
+        value: u32,
+        lines: u8,
+    ) -> Option<Result<(), Refused>> {
         let refused = |what| Some(Err(Refused::Setting(PART, what)));
         /// Applies a store to a word (0), its set (1) or its clear (2) register.
         fn apply(bits: &mut u64, high: bool, how: u32, value: u32) -> u64 {
@@ -863,10 +891,13 @@ impl Pins {
                     return refused("an input passed on to another pin");
                 }
                 let pad = (offset - 0x530) as usize / 4;
-                let flash = self.carries_flash(pad);
+                let flash = self.carries_flash(pad, lines);
                 self.out_sel[pad] = value & 0xfff;
-                if flash && !self.carries_flash(pad) {
-                    return Some(Err(Refused::FlashPin(pad as u8)));
+                if flash
+                    && !self.carries_flash(pad, lines)
+                    && let Err(taken) = Self::taken(pad, lines)
+                {
+                    return Some(Err(taken));
                 }
                 self.take_source(pad);
                 1 << pad
@@ -890,7 +921,13 @@ impl Pins {
         Some(self.mux[Self::mux_pad(offset)?])
     }
 
-    pub(crate) fn write_mux(&mut self, offset: u32, value: u32) -> Option<Result<(), Refused>> {
+    /// As [`Pins::write`], in IO_MUX's block.
+    pub(crate) fn write_mux(
+        &mut self,
+        offset: u32,
+        value: u32,
+        lines: u8,
+    ) -> Option<Result<(), Refused>> {
         if offset == PIN_CTRL {
             // The clock each clock output carries, and [`CLOCK_FUNCTION_1`] refuses those.
             self.pin_ctrl = value;
@@ -902,10 +939,13 @@ impl Pins {
             return Some(Err(Refused::Setting("the pin functions (IO_MUX)", what)));
         }
         let before = self.input(pad);
-        let flash = self.carries_flash(pad);
+        let flash = self.carries_flash(pad, lines);
         self.mux[pad] = value;
-        if flash && !self.carries_flash(pad) {
-            return Some(Err(Refused::FlashPin(pad as u8)));
+        if flash
+            && !self.carries_flash(pad, lines)
+            && let Err(taken) = Self::taken(pad, lines)
+        {
+            return Some(Err(taken));
         }
         self.take_source(pad);
         self.latch(pad, before);
@@ -984,7 +1024,7 @@ mod tests {
     }
 
     fn write(pins: &mut Pins, offset: u32, value: u32) {
-        pins.write(offset, value).unwrap().unwrap();
+        pins.write(offset, value, 4).unwrap().unwrap();
     }
 
     #[test]
@@ -1007,7 +1047,7 @@ mod tests {
     #[test]
     fn a_pin_drives_its_out_bit_once_enabled() {
         let mut pins = Pins::new();
-        pins.write_mux(mux(2), 2 << MCU_SEL_SHIFT | FUN_IE);
+        pins.write_mux(mux(2), 2 << MCU_SEL_SHIFT | FUN_IE, 4);
         write(&mut pins, 0x08, 1 << 2);
         assert_eq!(pins.drive(2), PadDrive::PullDown);
         write(&mut pins, 0x24, 1 << 2);
@@ -1018,7 +1058,7 @@ mod tests {
         write(&mut pins, 0x530 + 8, OUT_SEL_GPIO | OUT_INV);
         assert_eq!(pins.drive(2), PadDrive::Low);
         write(&mut pins, 0x30, 1 << 1);
-        pins.write_mux(mux(33), 2 << MCU_SEL_SHIFT);
+        pins.write_mux(mux(33), 2 << MCU_SEL_SHIFT, 4);
         assert_eq!(pins.drive(33), PadDrive::Low, "the high word");
         write(&mut pins, 0x30, 1 << 2);
         assert_eq!(pins.drive(34), PadDrive::Off, "an input only pad");
@@ -1029,11 +1069,11 @@ mod tests {
         let mut pins = Pins::new();
         assert_eq!(pins.weaker(18), 0, "it does not drive");
         for pad in [18, 4, 25, 32, 33] {
-            pins.write_mux(mux(pad), 2 << MCU_SEL_SHIFT | FUN_DRV_RESET);
+            pins.write_mux(mux(pad), 2 << MCU_SEL_SHIFT | FUN_DRV_RESET, 4);
             let enable = if pad < 32 { 0x24 } else { 0x30 };
             write(&mut pins, enable, 1 << (pad % 32));
             assert_eq!(pins.weaker(pad), 1, "GPIO{pad} at reset");
-            pins.write_mux(mux(pad), 2 << MCU_SEL_SHIFT | 3 << FUN_DRV_SHIFT);
+            pins.write_mux(mux(pad), 2 << MCU_SEL_SHIFT | 3 << FUN_DRV_SHIFT, 4);
             assert_eq!(pins.weaker(pad), u8::from(pad != 18), "GPIO{pad}");
         }
         let pads = [
@@ -1055,7 +1095,7 @@ mod tests {
     #[test]
     fn a_uart_reaches_a_pad_through_the_matrix_or_io_mux() {
         let mut pins = Pins::new();
-        pins.write_mux(mux(27), 2 << MCU_SEL_SHIFT);
+        pins.write_mux(mux(27), 2 << MCU_SEL_SHIFT, 4);
         write(&mut pins, 0x530 + 4 * 27, 17);
         assert_eq!([pins.route(17), pins.route(14)], [1 << 27, 1 << 1]);
         pins.set_signal(17, false);
@@ -1076,7 +1116,7 @@ mod tests {
     #[test]
     fn a_falling_edge_interrupts_the_cpu_that_asked() {
         let mut pins = Pins::new();
-        pins.write_mux(mux(4), 2 << MCU_SEL_SHIFT | FUN_IE);
+        pins.write_mux(mux(4), 2 << MCU_SEL_SHIFT | FUN_IE, 4);
         pins.write_rtc(0x94, 1 << 27).unwrap().unwrap();
         assert_eq!(pins.drive(4), PadDrive::PullUp);
         write(&mut pins, 0x88 + 16, INT_ENA[1] | 2 << INT_TYPE_SHIFT);
@@ -1098,39 +1138,61 @@ mod tests {
         // As IDF's bootloader leaves them: the clock on IO_MUX and the others on the matrix.
         let mut booted = Pins::new();
         let gpio = 2 << MCU_SEL_SHIFT | FUN_IE;
-        booted.write_mux(mux(6), 1 << MCU_SEL_SHIFT | FUN_IE);
+        booted.write_mux(mux(6), 1 << MCU_SEL_SHIFT | FUN_IE, 4);
         for (pad, signal) in &FLASH[1..] {
-            booted.write_mux(mux(*pad as u8), 1 << MCU_SEL_SHIFT | FUN_IE);
+            let at = mux(*pad as u8);
+            booted.write_mux(at, 1 << MCU_SEL_SHIFT | FUN_IE, 4);
             write(&mut booted, 0x530 + 4 * *pad as u32, *signal);
-            booted.write_mux(mux(*pad as u8), gpio).unwrap().unwrap();
+            booted.write_mux(at, gpio, 4).unwrap().unwrap();
         }
-        for (pad, signal) in FLASH {
-            let out_sel = 0x530 + 4 * pad as u32;
-            let taken = Some(Err(Refused::FlashPin(pad as u8)));
-            // The same setting again, a pull, a drive strength, an output bit and an enable.
-            let mut pins = booted.clone();
-            let kept = pins.read_mux(mux(pad as u8)).unwrap();
-            for value in [kept, kept | FUN_PU, kept | 3 << 10] {
-                assert_eq!(pins.write_mux(mux(pad as u8), value), Some(Ok(())));
+        for lines in [1, 2, 4] {
+            for (pad, signal) in FLASH {
+                let (at, out_sel) = (mux(pad as u8), 0x530 + 4 * pad as u32);
+                // HD is the flash's HOLD on fewer than four lines, and WP does nothing to a read.
+                let taken = Some(match pad {
+                    9 if lines < 4 => Err(Refused::FlashHold(9)),
+                    10 if lines < 4 => Ok(()),
+                    _ => Err(Refused::FlashPin(pad as u8)),
+                });
+                // The same setting again, a pull, a drive strength, an output bit and an enable.
+                let mut pins = booted.clone();
+                let kept = pins.read_mux(at).unwrap();
+                for value in [kept, kept | FUN_PU, kept | 3 << 10] {
+                    assert_eq!(pins.write_mux(at, value, lines), Some(Ok(())));
+                }
+                for offset in [0x08, 0x24] {
+                    assert_eq!(pins.write(offset, 1 << pad, lines), Some(Ok(())));
+                }
+                if pad == 6 {
+                    assert_eq!(pins.write(out_sel, OUT_SEL_GPIO, lines), Some(Ok(())));
+                    assert_eq!(pins.write_mux(at, gpio, lines), taken);
+                    continue;
+                }
+                assert_eq!(pins.write(out_sel, signal, lines), Some(Ok(())));
+                for value in [OUT_SEL_GPIO, signal | OEN_SEL, signal | OUT_INV] {
+                    assert_eq!(pins.clone().write(out_sel, value, lines), taken);
+                }
+                let read = match lines {
+                    1 => pad == 7,
+                    2 => pad == 7 || pad == 8,
+                    _ => pad != 11,
+                };
+                let input_off = pins.write_mux(at, kept & !FUN_IE, lines);
+                assert_eq!(input_off, if read { taken } else { Some(Ok(())) });
             }
-            write(&mut pins, 0x08, 1 << pad);
-            write(&mut pins, 0x28, 1 << pad);
-            if pad == 6 {
-                write(&mut pins, out_sel, OUT_SEL_GPIO);
-                assert_eq!(pins.write_mux(mux(6), gpio), taken);
-                continue;
-            }
-            write(&mut pins, out_sel, signal);
-            for value in [OUT_SEL_GPIO, signal | OEN_SEL, signal | OUT_INV] {
-                assert_eq!(pins.clone().write(out_sel, value), taken);
-            }
-            let input_off = pins.write_mux(mux(pad as u8), kept & !FUN_IE);
-            assert_eq!(input_off == taken, pad == 7 || pad == 8);
         }
         let told = Refused::FlashPin(6).to_string();
         assert!(told.contains("GPIO6") && told.contains("flash"), "{told}");
+        let told = Refused::FlashHold(9).to_string();
+        assert!(told.contains("GPIO9") && told.contains("HOLD"), "{told}");
         let mut pins = Pins::new();
-        assert_eq!(pins.write_mux(mux(7), gpio), Some(Ok(())), "not yet its");
+        assert_eq!(pins.write_mux(mux(7), gpio, 4), Some(Ok(())), "not yet its");
+        // A pad that is free of the flash is a pin as any other.
+        let mut pins = booted;
+        pins.write(0x530 + 40, OUT_SEL_GPIO, 2).unwrap().unwrap();
+        pins.write(0x08, 1 << 10, 2).unwrap().unwrap();
+        pins.write(0x24, 1 << 10, 2).unwrap().unwrap();
+        assert_eq!(pins.output(10), Some(true));
     }
 
     #[test]
@@ -1144,9 +1206,9 @@ mod tests {
         assert_eq!(pins.write_rtc(0x80, 1 << 23), Some(Ok(())), "a plain input");
         assert!(refusal(pins.write_rtc(0x74, 1)).contains("hold"));
         assert!(refusal(pins.write_rtc(0x78, 1 << 31)).contains("the Hall sensor"));
-        assert!(refusal(pins.write(0x88, WAKEUP)).contains("wakes"));
-        assert!(refusal(pins.write_mux(mux(0), 1 << 12)).contains("clock output"));
+        assert!(refusal(pins.write(0x88, WAKEUP, 4)).contains("wakes"));
+        assert!(refusal(pins.write_mux(mux(0), 1 << 12, 4)).contains("clock output"));
         assert!(pins.write_rtc(0x90, 0).is_none());
-        assert!(pins.write(0x00, 0).is_none());
+        assert!(pins.write(0x00, 0, 4).is_none());
     }
 }

@@ -1915,6 +1915,12 @@ pub enum Diagnostic {
     /// - `pin_int_ena`, `pin_int_type` and `pin_wakeup`, with `peripheral` `GPIO`: the store set a
     ///   `GPIO_PINn` word whose `INT_ENA` enables the NMI or an SDIO interrupt, whose `INT_TYPE` is
     ///   the reserved 6 or 7, or whose `WAKEUP_ENABLE` is set.
+    /// - `flash_quad_pin`, with `peripheral` `GPIO9` on an `esp32` or `GPIO27` or `GPIO28` on an
+    ///   `esp32s3`: the store gave a pin the flash carries data on only when it is read on four
+    ///   lines another use, while it is read on fewer. GPIO9 and GPIO27 are then the flash's HOLD,
+    ///   which stops it while low unless the quad enable bit in the flash turns the pin off, and
+    ///   the model does not know that bit. GPIO28 ends the run so only before the program's first
+    ///   own read of the flash, which shows the model how many lines are in use.
     /// - `pull_down`, with `peripheral` `IO_MUX`: the store set `FUN_WPD` on a pad with a net, and
     ///   the part names no `pull_down_resistance`. The model has no resistor to stamp. A pad with
     ///   no net keeps the bit, because it is never stamped.
@@ -2306,9 +2312,16 @@ pub enum Diagnostic {
     ///
     /// `pin` is `GPIO6` to `GPIO11` on an `esp32` and `GPIO27` to `GPIO32` on an `esp32s3`, which
     /// Espressif's datasheets give the flash. `pc` and `symbol` are as
-    /// `chip.unsupported_instruction` writes them. The store gives the pin an IO_MUX function other
-    /// than the flash's, turns on its GPIO output, or routes a signal of the GPIO matrix to it, as
-    /// `pinMode(6, OUTPUT)` does on an `esp32`. It writes nothing.
+    /// `chip.unsupported_instruction` writes them. The store takes the pin from the flash, with
+    /// another IO_MUX function or, on an `esp32`, another signal of the GPIO matrix, as
+    /// `pinMode(6, OUTPUT)` does. A store that leaves the pin the flash's, such as one that only
+    /// turns on its GPIO output, does not end the run.
+    ///
+    /// Two of the pins, `GPIO9` and `GPIO10` on an `esp32` and `GPIO27` and `GPIO28` on an
+    /// `esp32s3`, carry data only when the flash is read on four lines, as a build with Flash Mode
+    /// QIO reads it. On fewer the first of them ends the run with `chip.unsupported_setting`,
+    /// `flash_quad_pin`, and the run goes on without the second, which then only guards the
+    /// flash's settings.
     ChipFlashPin {
         part: Ref,
         at: Time,
@@ -4850,6 +4863,9 @@ impl Diagnostic {
                         "changed the drive of a bit-banged clock pin in the middle of a bit"
                             .to_string()
                     }
+                    (_, Setting::Register("flash_quad_pin")) => format!(
+                        "took {peripheral}, a pin that carries the flash's data only when it is read on four lines, for another use"
+                    ),
                     (_, Setting::Transfer(setting)) => {
                         format!("started a {peripheral} transfer with setting {setting}")
                     }
@@ -4884,6 +4900,9 @@ impl Diagnostic {
                     }
                     ("GPIO", Setting::Register("bang_clock_mid_bit")) => {
                         "which the model does not run, since the bus runs as records and its shift registers would miss a clock edge the firmware made; finish the bit, returning the clock to the level it idles at, as shiftOut leaves it, before pinMode or analogWrite changes it"
+                    }
+                    (_, Setting::Register("flash_quad_pin")) => {
+                        "which the model does not run, since the flash decides what comes next; a real board runs on when it reads its flash on two lines or one and that flash's quad enable (QE) bit is set, and can stop otherwise, so use another pin"
                     }
                     ("GDMA", Setting::Register("reset_while_sending")) => {
                         "which the model does not run; ESP-IDF sets GDMA's reset when it restarts or panics, so the console holds any panic text"

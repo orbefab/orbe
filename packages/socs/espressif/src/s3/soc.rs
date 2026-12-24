@@ -478,19 +478,14 @@ fn quiet(word: u32, write: bool, value: u32) -> bool {
     }
 }
 
-/// GPIO27 to GPIO31, the pads of the flash among the first 32.
-const FLASH_PADS: u32 = 0x1f << 27;
-
 /// What a write does that the model does not run.
 #[derive(Clone, Copy, Debug)]
 enum Effect {
     /// The write ends the run when it leaves any of these bits set.
     Refuse(u32, Ending),
-    /// The write ends the run unless it leaves these bits at this value.
-    Pin(u32, u32, Ending),
-    /// A write to the outputs' enables ends the run when it leaves one of [`FLASH_PADS`] on, by
-    /// that pad, or any of these bits.
-    Enables(u32, Ending),
+    /// The write ends the run when it gives this pad of the flash another IO_MUX function, unless
+    /// the flash runs on without the pad.
+    FlashPad(u8),
     /// Each write that changes these bits is listed as an unmodeled register, and then kept.
     Report(u32),
     /// A write to SYSTEM's gates is listed when it changes a bit the model keeps without
@@ -560,21 +555,11 @@ fn effect(addr: u32) -> Option<Effect> {
             Ending::Refused(Refused::Register("SPI1", "auto_suspend")),
         ),
         (SYSTEM, _) if gates::OFFSETS.contains(&offset) => Effect::Gates,
-        // GPIO26, a PSRAM's CS, and the flash's pads, GPIO27 to GPIO32, keep IO_MUX function 0,
-        // SPI0's and SPI1's, their GPIO output enables clear, and their matrix outputs at the reset
-        // value.
-        (IO_MUX, 0x6c) => Effect::Pin(gpio::MCU_SEL, 0, psram_cs),
-        (IO_MUX, 0x70..=0x84) => {
-            let pad = 27 + (offset - 0x70) / 4;
-            Effect::Pin(gpio::MCU_SEL, 0, Ending::FlashPin(pad as u8))
-        }
-        (GPIO, 0x20 | 0x24) => Effect::Enables(1 << 26, psram_cs),
-        (GPIO, 0x2c | 0x30) => Effect::Refuse(1, Ending::FlashPin(32)),
-        (GPIO, 0x5bc) => Effect::Pin(0xfff, 0x100, psram_cs),
-        (GPIO, 0x5c0..=0x5d4) => {
-            let pad = 27 + (offset - 0x5c0) / 4;
-            Effect::Pin(0xfff, 0x100, Ending::FlashPin(pad as u8))
-        }
+        // GPIO26, a PSRAM's CS, and the flash's pads, GPIO27 to GPIO32, are SPI0's and SPI1's on
+        // IO_MUX function 0. The GPIO output enables and the matrix reach a pad only on the GPIO
+        // function, so a write of theirs takes none of these.
+        (IO_MUX, 0x6c) => Effect::Refuse(gpio::MCU_SEL, psram_cs),
+        (IO_MUX, 0x70..=0x84) => Effect::FlashPad((27 + (offset - 0x70) / 4) as u8),
         (GPIO, 0x74..=0x134) => Effect::Report(gpio::PIN_UNRUN),
         (I2C0 | I2C1, 0x04) => Effect::Report(i2c::CTR_UNRUN),
         (I2C0 | I2C1, 0x10 | 0x78 | 0x7c | 0x84) => Effect::Report(u32::MAX),
@@ -3281,6 +3266,22 @@ impl Soc {
         Ok(())
     }
 
+    /// How the run ends as the flash loses `pad`, or `None` when the flash runs on.
+    ///
+    /// GPIO27 and GPIO28 are HD and WP, which carry data only when the flash is read on four
+    /// lines. On fewer they are its HOLD and WP pins, as `esp32/pins.rs` says. The model starts at
+    /// the app, past the bootloader that picks the lines, so it takes them from the app's own
+    /// reads through SPI1, which IDF does in the same mode. Before the first it can't tell.
+    fn without_flash_pad(&self, pad: u8) -> Option<Ending> {
+        let quad_pin = |name| Ending::Refused(Refused::Register(name, "flash_quad_pin"));
+        match (pad, self.spi1.lines()) {
+            (27, 0..4) => Some(quad_pin("GPIO27")),
+            (28, 0) => Some(quad_pin("GPIO28")),
+            (28, 1..4) => None,
+            _ => Some(Ending::FlashPin(pad)),
+        }
+    }
+
     /// A store to the peripheral register at `addr`.
     fn store_register(
         &mut self,
@@ -3324,16 +3325,10 @@ impl Soc {
                 self.ending = Some(ending);
                 return Err(Exit::Stop);
             }
-            Some(Effect::Enables(..)) if value & FLASH_PADS != 0 => {
-                let pad = (value & FLASH_PADS).trailing_zeros() as u8;
-                self.ending = Some(Ending::FlashPin(pad));
-                return Err(Exit::Stop);
-            }
-            Some(Effect::Enables(bits, ending)) if value & bits != 0 => {
-                self.ending = Some(ending);
-                return Err(Exit::Stop);
-            }
-            Some(Effect::Pin(bits, held, ending)) if value & bits != held => {
+            Some(Effect::FlashPad(pad))
+                if value & gpio::MCU_SEL != 0
+                    && let Some(ending) = self.without_flash_pad(pad) =>
+            {
                 self.ending = Some(ending);
                 return Err(Exit::Stop);
             }

@@ -42,6 +42,10 @@ pub(crate) const SPI0: u32 = 0x3ff4_3000;
 const CMD: u32 = 0x00;
 const ADDR: u32 = 0x04;
 const CTRL: u32 = 0x08;
+/// `SPI_CTRL_REG`'s read modes: `SPI_FREAD_QIO` and `SPI_FREAD_QUAD`, which take the data on four
+/// lines, and `SPI_FREAD_DIO` and `SPI_FREAD_DUAL`, which take it on two.
+const FOUR_LINES: u32 = 1 << 24 | 1 << 20;
+const TWO_LINES: u32 = 1 << 23 | 1 << 14;
 const RD_STATUS: u32 = 0x10;
 const CTRL2: u32 = 0x14;
 const CLOCK: u32 = 0x18;
@@ -250,6 +254,15 @@ impl Flash {
             CMD | EXT2 => Some(0),
             CACHE_FCTRL => Some(self.cache_fctrl),
             _ => slot(offset).map(|slot| self.regs[1][slot]),
+        }
+    }
+
+    /// How many data lines SPI0 reads the flash on.
+    pub(crate) fn lines(&self) -> u8 {
+        match self.regs[1][slot(CTRL).expect("a kept register")] {
+            ctrl if ctrl & FOUR_LINES != 0 => 4,
+            ctrl if ctrl & TWO_LINES != 0 => 2,
+            _ => 1,
         }
     }
 

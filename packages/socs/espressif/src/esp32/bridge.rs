@@ -717,6 +717,10 @@ impl Mcu for Bridge {
                 pin: super::pins::name(pad),
                 pc: pc(from),
             },
+            Why::Refused(Refused::FlashHold(pad)) => setting(
+                super::pins::name(pad),
+                mcu::Setting::Register("flash_quad_pin"),
+            ),
             Why::Refused(Refused::Strap(pad)) => mcu::Fault::Strap {
                 pin: super::pins::name(pad),
                 high: pad != 0,

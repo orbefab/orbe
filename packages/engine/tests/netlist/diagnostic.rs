@@ -1268,6 +1268,12 @@ fn an_esp32s3_refusal_names_its_reason_in_its_message_and_data() {
             &serde_json::json!("pin_hold")
         )
     );
+    let (message, data) = chip_json(setting(Setting::Register("flash_quad_pin"), "GPIO9"));
+    assert_eq!(
+        message,
+        "#u1 took GPIO9, a pin that carries the flash's data only when it is read on four lines, for another use at 0x00000010, which the model does not run, since the flash decides what comes next; a real board runs on when it reads its flash on two lines or one and that flash's quad enable (QE) bit is set, and can stop otherwise, so use another pin, at 5 ps"
+    );
+    assert_eq!(data["peripheral"], "GPIO9");
 
     let restart = |reason| Diagnostic::ChipFaultRestart {
         part: part("u1"),

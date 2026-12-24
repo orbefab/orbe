@@ -2990,46 +2990,63 @@ mod tests {
         );
     }
 
-    /// A write that would take GPIO26, or a flash pad, GPIO27 to GPIO32, from SPI0 and SPI1 ends
-    /// the run: another IO_MUX function, its GPIO output enable, or a matrix output. A write that
-    /// keeps function 0, as IDF's start-up writes those pads, and the same writes on the pads
-    /// beside them, finish.
+    /// A write that gives GPIO26, or a flash pad, GPIO27 to GPIO32, another IO_MUX function takes
+    /// it from SPI0 and SPI1 and ends the run. GPIO27 and GPIO28 carry data only on four lines.
+    /// Their GPIO output enable and their matrix output reach no pad on function 0, so those
+    /// writes finish, as do one that keeps function 0, as IDF's start-up writes those pads, and
+    /// the same writes on the pads beside them.
     #[test]
     fn a_write_that_takes_a_flash_pad_ends_the_run() {
-        let takes = |pad: u32| {
+        // What reads the flash on 0, 1, 2 and 4 lines, 0 being no read yet.
+        let read = |chip: &mut Esp32s3, lines: u8| {
+            let command = match lines {
+                0 => return,
+                1 => 0x0b,
+                2 => 0xbb,
+                _ => 0xeb,
+            };
+            let mut flash = flash::Flash::new(vec![0xff; 0x1000].into());
+            let spi1 = &mut chip.soc.spi1;
+            spi1.transact(Tick(0), command, 0, Some((24, 0)), 0, &[], 4, Some(&mut flash))
+                .unwrap();
+            assert_eq!(spi1.lines(), lines);
+        };
+        let gpio = 1 << 12 | 0x800;
+        for (pad, lines) in (26..=32).flat_map(|pad| [0, 1, 2, 4].map(|lines| (pad, lines))) {
+            let mux = IO_MUX + 4 + 4 * pad;
+            let program = store_after_two_loads(mux, gpio, 0);
+            let pc = pro(program.entry() + 6);
+            let limit = |name| Fault::Refused(Refused::Register(name, "flash_quad_pin"), pc);
+            let fault = match (pad, lines) {
+                (26, _) => Some(Fault::FlashCommand(FlashRefusal::Pads, pc)),
+                (27, 0..4) => Some(limit("GPIO27")),
+                (28, 0) => Some(limit("GPIO28")),
+                (28, 1..4) => None,
+                _ => Some(Fault::FlashPin(pad as u8, pc)),
+            };
+            let mut chip = program.chip();
+            read(&mut chip, lines);
+            let halt = chip.run_until(c(1000));
+            let expected = fault.map(|fault| Halt::Fault(c(2), fault));
+            assert_eq!(halt, expected, "GPIO{pad} on {lines} lines");
+            let mut chip = store_after_two_loads(mux, 0x80a, 0).chip();
+            assert_eq!(chip.run_until(c(1000)), None, "GPIO{pad} keeps function 0");
+        }
+        for pad in [21, 26, 27, 28, 29, 30, 31, 32, 33] {
             let (enable, bit) = if pad < 32 {
                 (0x20, 1 << pad)
             } else {
                 (0x2c, 1 << (pad - 32))
             };
-            [
-                (IO_MUX + 4 + 4 * pad, 1 << 12 | 0x800),
+            let mut writes = vec![
                 (GPIO + enable, bit),
                 (GPIO + enable + 4, bit),
                 (GPIO + 0x554 + 4 * pad, 0x80),
-            ]
-        };
-        for pad in 26..=32 {
-            for (address, value) in takes(pad) {
-                let program = store_after_two_loads(address, value, 0);
-                assert_eq!(
-                    program.chip().run_until(c(1000)),
-                    Some(Halt::Fault(
-                        c(2),
-                        if pad == 26 {
-                            Fault::FlashCommand(FlashRefusal::Pads, pro(program.entry() + 6))
-                        } else {
-                            Fault::FlashPin(pad as u8, pro(program.entry() + 6))
-                        }
-                    )),
-                    "GPIO{pad} {address:#x}"
-                );
+            ];
+            if pad == 21 || pad == 33 {
+                writes.push((IO_MUX + 4 + 4 * pad, gpio));
             }
-            let mut chip = store_after_two_loads(IO_MUX + 4 + 4 * pad, 0x80a, 0).chip();
-            assert_eq!(chip.run_until(c(1000)), None, "GPIO{pad} keeps function 0");
-        }
-        for pad in [21, 33] {
-            for (address, value) in takes(pad) {
+            for (address, value) in writes {
                 let halt = store_after_two_loads(address, value, 0)
                     .chip()
                     .run_until(c(1000));
