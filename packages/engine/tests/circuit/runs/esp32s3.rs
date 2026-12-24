@@ -1089,8 +1089,8 @@ fn a_flash_erase_with_no_flash_ends_the_run() {
     );
 }
 
-/// A pad of the flash given to the GPIO matrix could send the flash any command, so that write
-/// ends the run.
+/// A pad of the flash given to the GPIO matrix cuts the program off from its code, so that write
+/// ends the run as a fault of the build.
 #[test]
 fn a_write_that_takes_a_flash_pad_ends_the_run() {
     // l32r a2 <- IO_MUX_GPIO30_REG; l32r a3 <- function 1, the GPIO; s32i a3, a2, 0; then idle.
@@ -1099,20 +1099,15 @@ fn a_write_that_takes_a_flash_pad_ends_the_run() {
     let doc = run_program(&[0x6000_907c, 1 << 12], &code, 10_000_000_000);
     let found = diagnostics(&doc);
     assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0]["code"], "chip.flash_command");
+    assert_eq!(found[0]["code"], "chip.flash_pin");
     assert_eq!(found[0]["severity"], "error");
     assert_eq!(
         found[0]["data"],
-        serde_json::json!({
-            "command": null,
-            "pc": IRAM + 8 + 6,
-            "reason": "pads",
-            "symbol": "main+0x6"
-        })
+        serde_json::json!({ "pc": IRAM + 8 + 6, "pin": "GPIO30", "symbol": "main+0x6" })
     );
     let message = found[0]["message"].as_str().unwrap();
     assert!(
-        message.contains("took a flash pad from SPI0 and SPI1 at 0x4038000e in main+0x6, which could send the flash any command"),
+        message.contains("took GPIO30, a pin of the flash the sketch runs from, for another use at 0x4038000e in main+0x6, where a real chip crashes"),
         "{message}"
     );
 }

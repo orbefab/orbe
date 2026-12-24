@@ -15,6 +15,7 @@ pub(crate) fn symbolize(chip: &Chip, pc: u32) -> Option<String> {
         Chip::Esp32s3(mcu) => mcu.firmware.symbolize(pc),
         Chip::Ne555(_)
         | Chip::Atmega328p(_)
+        | Chip::Esp32(_)
         | Chip::SpiReplay(_)
         | Chip::St7789(_)
         | Chip::Ili9341(_)
@@ -45,7 +46,7 @@ pub(crate) fn symbolize(chip: &Chip, pc: u32) -> Option<String> {
     }
 }
 
-/// Whether the second CPU ran the code at `pc`, the ESP32-S3's APP CPU.
+/// Whether the second CPU ran the code at `pc`, an Espressif chip's APP CPU.
 fn app(pc: Pc) -> bool {
     pc.core == 1
 }
@@ -141,6 +142,20 @@ pub(crate) fn fault(
             pc: pc.pc,
             app: app(pc),
             symbol: symbol(pc.pc),
+        },
+        Fault::FlashPin { pin, pc } => Diagnostic::ChipFlashPin {
+            part,
+            at,
+            pin,
+            pc: pc.pc,
+            app: app(pc),
+            symbol: symbol(pc.pc),
+        },
+        Fault::Strap { pin, high } => Diagnostic::ChipStrap {
+            part,
+            at,
+            pin,
+            high,
         },
         Fault::PowerOnRestart => Diagnostic::ChipPowerOnRestart { part, at },
         Fault::UnmappedLoad { address, pc } => Diagnostic::ChipUnmappedLoad {

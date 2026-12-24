@@ -33,6 +33,7 @@ pub(crate) struct Code {
     id: u64,
     sram: [u64; SRAM_LINES / 64],
     rtc_fast: [u64; RTC_LINES / 64],
+    rtc_slow: [u64; RTC_LINES / 64],
 }
 
 impl Default for Code {
@@ -42,6 +43,7 @@ impl Default for Code {
             id: fresh_id(),
             sram: [0; SRAM_LINES / 64],
             rtc_fast: [0; RTC_LINES / 64],
+            rtc_slow: [0; RTC_LINES / 64],
         }
     }
 }
@@ -106,12 +108,31 @@ impl Code {
         }
     }
 
+    /// As [`Code::fetched_rtc_fast`], in RTC slow memory, which only the classic ESP32 runs code
+    /// from.
+    pub(crate) fn fetched_rtc_slow(&mut self, offset: u32) {
+        let (word, mask) = bit(offset);
+        if self.rtc_slow[word] & mask == 0 {
+            self.rtc_slow[word] |= mask;
+            self.id = fresh_id();
+        }
+    }
+
+    /// As [`Code::stored_rtc_fast`], in RTC slow memory.
+    pub(crate) fn stored_rtc_slow(&mut self, offset: u32) {
+        let (word, mask) = bit(offset);
+        if self.rtc_slow[word] & mask != 0 {
+            self.moved();
+        }
+    }
+
     /// Something other than a core's store changed what a fetch can read.
     pub(crate) fn moved(&mut self) {
         self.version += 1;
         self.id = fresh_id();
         self.sram = [0; SRAM_LINES / 64];
         self.rtc_fast = [0; RTC_LINES / 64];
+        self.rtc_slow = [0; RTC_LINES / 64];
     }
 }
 

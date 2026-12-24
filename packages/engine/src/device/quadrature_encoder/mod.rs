@@ -21,7 +21,7 @@ use crate::netlist::json::{
     resolve_rating, resolve_value,
 };
 use crate::netlist::{IntValue, NetId, PartId, Rating, Value};
-use crate::ratings::{Ceiling, PinRatings, PinWindow};
+use crate::ratings::{Ceiling, PinCurrent, PinRatings, PinWindow};
 
 const A: usize = 0;
 const B: usize = 1;
@@ -104,7 +104,7 @@ pub(crate) fn pin_ratings(dev: &QuadratureEncoder) -> Option<PinRatings> {
         .unwrap_or_default();
     Some(PinRatings {
         outputs: vec![QuadratureEncoder::PINS[A], QuadratureEncoder::PINS[B]],
-        pin_current: ratings.current.clone(),
+        pin_current: ratings.current.clone().map(PinCurrent::Each),
         supply_current: None,
         vcc: (QuadratureEncoder::PINS[C], dev.pins[C]),
         gnd: (QuadratureEncoder::PINS[C], dev.pins[C]),

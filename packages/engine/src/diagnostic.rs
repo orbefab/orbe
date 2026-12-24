@@ -132,6 +132,8 @@ pub const GROUPS: &[(&str, Group)] = &[
     ("chip.crashed", Group::BuildProblem),
     ("chip.stack_overflow", Group::BuildProblem),
     ("chip.fault_restart", Group::BuildProblem),
+    ("chip.strap", Group::BuildProblem),
+    ("chip.flash_pin", Group::BuildProblem),
     ("chip.power_on_restart", Group::BuildProblem),
     ("chip.unmapped_load", Group::OrbeLimit),
     ("chip.psram_past_end", Group::OrbeLimit),
@@ -225,6 +227,8 @@ impl Subject {
             | "chip.stack_overflow"
             | "chip.crashed"
             | "chip.fault_restart"
+            | "chip.strap"
+            | "chip.flash_pin"
             | "chip.power_on_restart"
             | "rating.temperature"
             | "network.http"
@@ -465,6 +469,15 @@ pub enum FirmwareRule {
     /// A `rom` that is not the one ROM the model runs, `rom` absent with `firmware.flash`, or
     /// `rom` present with `firmware.elf`.
     Rom,
+    /// [`FirmwareRule::Region`] on an `esp32`'s flash.
+    #[serde(rename = "region")]
+    Esp32Region,
+    /// An `esp32`'s flash with no bootloader where the ROM reads it, or no partition table.
+    #[serde(rename = "image")]
+    Esp32Image,
+    /// A `rom` that is none of the classic ESP32's, or a program that is no flash.
+    #[serde(rename = "rom")]
+    Esp32Rom,
 }
 
 /// Why a blob a netlist names is not there.
@@ -986,6 +999,17 @@ pub enum Diagnostic {
     /// - `rom`: `rom` is not the revision 0 ROM the model runs, or is absent beside
     ///   `firmware.flash`, or present beside `firmware.elf`. The message names the ROM's SHA-256
     ///   and length.
+    ///
+    /// An `esp32` part's `firmware` and `rom` have three of these, each with `line` `null` and `field`
+    /// `firmware`.
+    ///
+    /// - `region`: a region lies past the end of the 4 MB flash, or on a byte an earlier region
+    ///   placed.
+    /// - `image`: the flash has no ESP-IDF image at `0x1000`, where the ROM reads the bootloader, or
+    ///   no partition table at `0x8000`. What the bootloader finds past those it says on the serial
+    ///   port, as on a board.
+    /// - `rom`: `rom` is neither of the two ROMs [netlist.md](netlist.md#esp32) names, or `firmware`
+    ///   is an ELF.
     ///
     /// Parse stops at the first fault, so a part has at most one.
     /// [netlist.md](netlist.md#atmega328p) says how the text becomes flash, and
@@ -1891,6 +1915,12 @@ pub enum Diagnostic {
     /// - `pin_int_ena`, `pin_int_type` and `pin_wakeup`, with `peripheral` `GPIO`: the store set a
     ///   `GPIO_PINn` word whose `INT_ENA` enables the NMI or an SDIO interrupt, whose `INT_TYPE` is
     ///   the reserved 6 or 7, or whose `WAKEUP_ENABLE` is set.
+    /// - `flash_quad_pin`, with `peripheral` `GPIO9` on an `esp32` or `GPIO27` or `GPIO28` on an
+    ///   `esp32s3`: the store gave a pin the flash carries data on only when it is read on four
+    ///   lines another use, while it is read on fewer. GPIO9 and GPIO27 are then the flash's HOLD,
+    ///   which stops it while low unless the quad enable bit in the flash turns the pin off, and
+    ///   the model does not know that bit. GPIO28 ends the run so only before the program's first
+    ///   own read of the flash, which shows the model how many lines are in use.
     /// - `pull_down`, with `peripheral` `IO_MUX`: the store set `FUN_WPD` on a pad with a net, and
     ///   the part names no `pull_down_resistance`. The model has no resistor to stamp. A pad with
     ///   no net keeps the bit, because it is never stamped.
@@ -2001,6 +2031,12 @@ pub enum Diagnostic {
     /// value it stored. An `app_cpu_without_reset` at the 1,000-cycle bound is not a store. The run keeps every row before it, as [esp32s3.md](esp32s3.md#what-it-models)
     /// says.
     ///
+    /// An `esp32` names a peripheral and a setting in the words its message uses, such as `UART0`
+    /// and `software flow control`, and a setting by a name.
+    ///
+    /// - `unsimulated`: a load or a store reached a register the model does not keep. The message
+    ///   gives its address.
+    ///
     /// An `atmega328p` ends the run on these, each a firmware store unless it says otherwise. `pc`
     /// is the instruction's byte address. The store completes, and nothing the chip does after it
     /// shows. [avr.md](avr.md#not-yet-modelled) gives each one's datasheet reason.
@@ -2098,10 +2134,8 @@ pub enum Diagnostic {
     ///   bytes or more than 64 bytes in one SPI1 transaction.
     /// - `mode`: an SPI1 command started in octal, DDR, or an unsupported write-width mode.
     /// - `spi0`: a write of SPI0's `SPI_MEM_CMD_REG` that starts a command. `command` is `null`.
-    /// - `pads`: a write that would take one of the flash's pads, GPIO26 to GPIO32, from SPI0 and
-    ///   SPI1. It gives the pad an IO_MUX function other than 0, sets its `GPIO_ENABLE` bit, or
-    ///   moves its `GPIO_FUNCn_OUT_SEL_CFG_REG` from its reset value, as
-    ///   [esp32s3.md](esp32s3.md#what-it-models) says. `command` is `null`.
+    /// - `pads`: a write that would take GPIO26, which selects a PSRAM, from SPI0 and SPI1, as
+    ///   `chip.flash_pin` says of the flash's own pins. `command` is `null`.
     /// - `cs`: a user command while `SPI_MEM_MISC_REG` has `CS0_DIS` set or `CS1_DIS` clear. The
     ///   register resets to `0x2`, so CS0 is on and CS1 is off. The fixed commands do not look at
     ///   it.
@@ -2184,7 +2218,8 @@ pub enum Diagnostic {
     /// - `Panic`: ESP-IDF recorded a panic before it reset the chip, and the chip shows no more.
     ///
     /// The chip takes the sign of a crash from its registers, never from the console's text, as
-    /// [esp32s3.md](esp32s3.md#what-it-models) says. `ESP.restart()` is no crash.
+    /// [esp32s3.md](esp32s3.md#what-it-models) and [esp32.md](esp32.md#restarts-and-crashes) say.
+    /// `ESP.restart()` is no crash.
     ChipCrashed {
         part: Ref,
         at: Time,
@@ -2248,6 +2283,51 @@ pub enum Diagnostic {
         part: Ref,
         at: Time,
         reason: ResetReason,
+        pc: u32,
+        /// The APP CPU ran the code at `pc`, rather than the PRO CPU.
+        app: bool,
+        symbol: Option<String>,
+    },
+    /// A chip came out of reset with a strapping pin at a level that does not start the program in
+    /// its flash. It ends the run.
+    ///
+    /// Refs are the chip. `t_ps` is when the chip read its strapping pins, some milliseconds after
+    /// its reset ended. It ends the run.
+    ///
+    /// `pin` is the strapping pin and `level` its level, `high` or `low`. An `esp32` reads its
+    /// strapping pins at power-on and at each reset of the whole chip. GPIO12 high sets the supply
+    /// it gives its flash to 1.8 V, on which a 3.3 V flash does not answer. GPIO0 low starts the
+    /// download mode of its ROM, which waits for a program over serial (ESP32 Series Datasheet
+    /// v5.3, Section 3).
+    ChipStrap {
+        part: Ref,
+        at: Time,
+        pin: &'static str,
+        high: bool,
+    },
+    /// A chip's program took `pin`, which the flash it runs from needs, for another use, from the
+    /// store at `pc`. It ends the run.
+    ///
+    /// Refs are the chip. `t_ps` is the time of the store. It ends the run.
+    ///
+    /// `pin` is `GPIO6` to `GPIO11` on an `esp32` and `GPIO27` to `GPIO32` on an `esp32s3`, which
+    /// Espressif's datasheets give the flash. `pc` and `symbol` are as
+    /// `chip.unsupported_instruction` writes them. The store takes the pin from the flash, with
+    /// another IO_MUX function or, on an `esp32`, another signal of the GPIO matrix, as
+    /// `pinMode(6, OUTPUT)` does. Turning off the input of a pin that the flash's data comes in on
+    /// takes it too, and so does, on an `esp32`, having the matrix read that signal from another
+    /// pin. A store that leaves the pin the flash's, such as one that only turns on its GPIO
+    /// output, does not end the run.
+    ///
+    /// Two of the pins, `GPIO9` and `GPIO10` on an `esp32` and `GPIO27` and `GPIO28` on an
+    /// `esp32s3`, carry data only when the flash is read on four lines, as a build with Flash Mode
+    /// QIO reads it. On fewer the first of them ends the run with `chip.unsupported_setting`,
+    /// `flash_quad_pin`, and the run goes on without the second, which then only guards the
+    /// flash's settings.
+    ChipFlashPin {
+        part: Ref,
+        at: Time,
+        pin: &'static str,
         pc: u32,
         /// The APP CPU ran the code at `pc`, rather than the PRO CPU.
         app: bool,
@@ -3474,6 +3554,8 @@ impl Diagnostic {
             Diagnostic::ChipCrashed { .. } => "chip.crashed",
             Diagnostic::ChipStackOverflow { .. } => "chip.stack_overflow",
             Diagnostic::ChipFaultRestart { .. } => "chip.fault_restart",
+            Diagnostic::ChipStrap { .. } => "chip.strap",
+            Diagnostic::ChipFlashPin { .. } => "chip.flash_pin",
             Diagnostic::ChipPowerOnRestart { .. } => "chip.power_on_restart",
             Diagnostic::ChipUnmappedLoad { .. } => "chip.unmapped_load",
             Diagnostic::ChipPsramPastEnd { .. } => "chip.psram_past_end",
@@ -3588,6 +3670,8 @@ impl Diagnostic {
             | Diagnostic::ChipFlashCommand { .. }
             | Diagnostic::ChipUnsupportedClock { .. }
             | Diagnostic::ChipFaultRestart { .. }
+            | Diagnostic::ChipStrap { .. }
+            | Diagnostic::ChipFlashPin { .. }
             | Diagnostic::ChipPowerOnRestart { .. }
             | Diagnostic::ChipUnmappedLoad { .. }
             | Diagnostic::ChipPsramPastEnd { .. }
@@ -3623,6 +3707,8 @@ impl Diagnostic {
             | Diagnostic::ChipCrashed { at, .. }
             | Diagnostic::ChipStackOverflow { at, .. }
             | Diagnostic::ChipFaultRestart { at, .. }
+            | Diagnostic::ChipStrap { at, .. }
+            | Diagnostic::ChipFlashPin { at, .. }
             | Diagnostic::ChipPowerOnRestart { at, .. }
             | Diagnostic::ChipUnmappedLoad { at, .. }
             | Diagnostic::ChipPsramPastEnd { at, .. }
@@ -3723,6 +3809,8 @@ impl Diagnostic {
             | Diagnostic::ChipCrashed { part, .. }
             | Diagnostic::ChipStackOverflow { part, .. }
             | Diagnostic::ChipFaultRestart { part, .. }
+            | Diagnostic::ChipStrap { part, .. }
+            | Diagnostic::ChipFlashPin { part, .. }
             | Diagnostic::ChipPowerOnRestart { part, .. }
             | Diagnostic::ChipUnmappedLoad { part, .. }
             | Diagnostic::ChipPsramPastEnd { part, .. }
@@ -3994,6 +4082,15 @@ impl Diagnostic {
                     }
                     FirmwareRule::Rom => {
                         "needs `rom` with `flash` and none with `elf`, and `rom` must be the revision 0 ROM, sha256 c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd, 949552 bytes"
+                    }
+                    FirmwareRule::Esp32Region => {
+                        "places a flash region past the end of the 4 MB flash or onto a byte an earlier region placed"
+                    }
+                    FirmwareRule::Esp32Image => {
+                        "has no bootloader at 0x1000 or no partition table at 0x8000"
+                    }
+                    FirmwareRule::Esp32Rom => {
+                        "needs `rom` to be a ROM of the ESP32, revision 0's or 3's, and a `flash`"
                     }
                     FirmwareRule::Overlap if line.is_none() => {
                         "loads two segments onto one byte of memory"
@@ -4768,17 +4865,26 @@ impl Diagnostic {
                         "changed the drive of a bit-banged clock pin in the middle of a bit"
                             .to_string()
                     }
+                    (_, Setting::Register("flash_quad_pin")) => format!(
+                        "took {peripheral}, a pin that carries the flash's data only when it is read on four lines, for another use"
+                    ),
                     (_, Setting::Transfer(setting)) => {
                         format!("started a {peripheral} transfer with setting {setting}")
                     }
                     (_, Setting::Interrupt) => format!("enabled a {peripheral} interrupt"),
                     (_, Setting::Register(setting)) => format!("set {peripheral} {setting}"),
                     (_, Setting::Unsimulated(what)) => format!("used {peripheral}, {what},"),
+                    (_, Setting::Address(address)) => {
+                        format!("reached {address:#010x} in {peripheral}")
+                    }
+                    (_, Setting::Asked(what)) => format!("asked {peripheral} for {what}"),
                     (_, Setting::Sleep) => "put the chip to sleep".to_string(),
                 };
                 let why = match (*peripheral, *setting) {
                     (_, Setting::Interrupt) => "which the model never raises",
-                    (_, Setting::Unsimulated(_)) => "which the model does not simulate",
+                    (_, Setting::Unsimulated(_) | Setting::Address(_)) => {
+                        "which the model does not simulate"
+                    }
                     ("AC", Setting::Register("aco_read")) => {
                         "which the model works out from the logic level on each input pin, not its voltage"
                     }
@@ -4796,6 +4902,9 @@ impl Diagnostic {
                     }
                     ("GPIO", Setting::Register("bang_clock_mid_bit")) => {
                         "which the model does not run, since the bus runs as records and its shift registers would miss a clock edge the firmware made; finish the bit, returning the clock to the level it idles at, as shiftOut leaves it, before pinMode or analogWrite changes it"
+                    }
+                    (_, Setting::Register("flash_quad_pin")) => {
+                        "which the model does not run, since the flash decides what comes next; a real board runs on when it reads its flash on two lines or one and that flash's quad enable (QE) bit is set, and can stop otherwise, so use another pin"
                     }
                     ("GDMA", Setting::Register("reset_while_sending")) => {
                         "which the model does not run; ESP-IDF sets GDMA's reset when it restarts or panics, so the console holds any panic text"
@@ -4884,8 +4993,8 @@ impl Diagnostic {
                         "which the model does not run",
                     ),
                     FlashRefusal::Pads => (
-                        "took a flash pad from SPI0 and SPI1".to_string(),
-                        "which could send the flash any command",
+                        "took GPIO26, which selects a PSRAM, from SPI0 and SPI1".to_string(),
+                        "which the model does not run",
                     ),
                     FlashRefusal::Cs => (
                         format!("sent the flash {command} with CS0 disabled or CS1 enabled"),
@@ -5014,6 +5123,45 @@ impl Diagnostic {
                         ResetReason::Brownout => "after a brownout",
                         ResetReason::Unreadable => "with no reset reason the model can read",
                     },
+                    time(at.as_ps())
+                )
+            }
+            Diagnostic::ChipStrap {
+                part,
+                at,
+                pin,
+                high,
+            } => {
+                let part = namer(part);
+                let (level, then) = if *high {
+                    (
+                        "high",
+                        "its flash gets 1.8 V in place of 3.3 V and the chip does not start",
+                    )
+                } else {
+                    (
+                        "low",
+                        "it waits for a download over serial in place of starting the program in its flash",
+                    )
+                };
+                format!(
+                    "{part} came out of reset with its strapping pin {pin} {level}, so {then}, at {}",
+                    time(at.as_ps())
+                )
+            }
+            Diagnostic::ChipFlashPin {
+                part,
+                at,
+                pin,
+                pc,
+                app,
+                symbol,
+            } => {
+                let part = namer(part);
+                format!(
+                    "{part} took {pin}, a pin of the flash the sketch runs from, for another use at {pc:#010x}{}{}, where a real chip crashes, at {}",
+                    symbol_text(symbol),
+                    core_text(*app),
                     time(at.as_ps())
                 )
             }
@@ -5175,6 +5323,7 @@ impl Diagnostic {
                 | Diagnostic::ChipUnsupportedSetting { app: true, .. }
                 | Diagnostic::ChipEfuseProgram { app: true, .. }
                 | Diagnostic::ChipFlashCommand { app: true, .. }
+                | Diagnostic::ChipFlashPin { app: true, .. }
                 | Diagnostic::ChipUnsupportedClock { app: true, .. }
                 | Diagnostic::ChipRestart { app: true, .. }
                 | Diagnostic::ChipCrashed { app: true, .. }
@@ -5412,6 +5561,12 @@ impl Diagnostic {
                 "reason": reason.name(),
                 "symbol": symbol,
             }),
+            Diagnostic::ChipFlashPin {
+                pin, pc, symbol, ..
+            } => serde_json::json!({ "pc": pc, "pin": pin, "symbol": symbol }),
+            Diagnostic::ChipStrap { pin, high, .. } => {
+                serde_json::json!({ "level": if *high { "high" } else { "low" }, "pin": pin })
+            }
             Diagnostic::ChipFaultRestart {
                 reason, pc, symbol, ..
             } => serde_json::json!({ "pc": pc, "reason": reason.name(), "symbol": symbol }),

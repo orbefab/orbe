@@ -48,7 +48,7 @@ pub enum Speed {
 }
 
 impl Speed {
-    const ALL: [Speed; 4] = [Speed::Mhz40, Speed::Mhz80, Speed::Mhz160, Speed::Mhz240];
+    pub(crate) const ALL: [Speed; 4] = [Speed::Mhz40, Speed::Mhz80, Speed::Mhz160, Speed::Mhz240];
 
     pub(crate) fn of(source: Source) -> Speed {
         match source {
@@ -61,7 +61,7 @@ impl Speed {
 }
 
 impl Modulation {
-    const ALL: [Modulation; 3] = [Modulation::Dsss, Modulation::Ofdm, Modulation::Ht];
+    pub(crate) const ALL: [Modulation; 3] = [Modulation::Dsss, Modulation::Ofdm, Modulation::Ht];
 
     pub(crate) fn of(rate: Rate) -> Modulation {
         match rate {

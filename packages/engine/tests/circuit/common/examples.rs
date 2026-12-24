@@ -55,7 +55,7 @@ pub fn blob_dirs(example: &Path) -> Vec<PathBuf> {
 }
 
 /// The folder `packages/engine/scripts/blobs.sh` fills and prints.
-fn cache() -> PathBuf {
+pub fn cache() -> PathBuf {
     let set = |name| std::env::var_os(name).filter(|value| !value.is_empty());
     if let Some(folder) = set("ORBE_BLOBS") {
         return PathBuf::from(folder);
@@ -89,6 +89,7 @@ pub fn runs_a_core(netlist: &Netlist) -> bool {
             | Chip::Hd44780I2c(_)
             | Chip::Hd44780(_)
             | Chip::Cst816(_)
+            | Chip::Esp32(_)
             | Chip::Esp32s3(_)
             | Chip::Ws2812(_)
             | Chip::Dht22(_)

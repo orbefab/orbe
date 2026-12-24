@@ -30,7 +30,7 @@ use crate::netlist::json::{
 };
 use crate::netlist::{NetId, PartId, Rating, Threshold, Value};
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage_at};
-use crate::ratings::{Ceiling, PinRatings, PinWindow, SupplyMin};
+use crate::ratings::{Ceiling, PinCurrent, PinRatings, PinWindow, SupplyMin};
 use crate::watch::{Guaranteed, Signal, Watch};
 
 const QB: usize = 0;
@@ -299,7 +299,7 @@ pub(crate) fn pin_ratings(part: &Hc595) -> Option<PinRatings> {
         .collect();
     Some(PinRatings {
         outputs: OUTPUT_PINS.iter().map(|&pin| Hc595::PINS[pin]).collect(),
-        pin_current: part.ratings.pin_current.clone(),
+        pin_current: part.ratings.pin_current.clone().map(PinCurrent::Each),
         supply_current: part.ratings.supply_current.clone(),
         vcc: (Hc595::PINS[VCC], part.pins[VCC]),
         gnd: (Hc595::PINS[GND], part.pins[GND]),

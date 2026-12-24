@@ -182,8 +182,8 @@ pub enum FlashRefusal {
     AddressBits(u8),
     /// A write of SPI0's `SPI_MEM_CMD_REG` that starts a command.
     Spi0,
-    /// A write that would take a flash pad, GPIO26 to GPIO32, from SPI0 and SPI1: another
-    /// IO_MUX function, its output enable, or a matrix output route.
+    /// A write that would take GPIO26, a PSRAM's CS, from SPI0 and SPI1, by another IO_MUX
+    /// function.
     Pads,
     /// A user command while `CS0_DIS` is set or `CS1_DIS` is clear.
     Cs(u8),
@@ -203,6 +203,8 @@ pub(crate) struct Spi1 {
     status: [u8; 3],
     /// Tick at which the current program or erase finishes (`WIP` and `WEL` clear). `None` when idle.
     busy_until: Option<Tick>,
+    /// The most data lines a read has used, or 0 before the first.
+    lines: u8,
 }
 
 impl Default for Spi1 {
@@ -214,6 +216,7 @@ impl Default for Spi1 {
             regs,
             status: [0, QE, 0],
             busy_until: None,
+            lines: 0,
         }
     }
 }
@@ -221,6 +224,11 @@ impl Default for Spi1 {
 impl Spi1 {
     pub(crate) fn read(&self, offset: u32) -> Option<u32> {
         self.regs.get((offset / 4) as usize).copied()
+    }
+
+    /// The most data lines a read of the flash has used, or 0 before the first.
+    pub(crate) fn lines(&self) -> u8 {
+        self.lines
     }
 
     /// Cheap check for whether a program or erase might still be in progress.
@@ -235,7 +243,18 @@ impl Spi1 {
         self.busy_until.is_some_and(|until| now < until)
     }
 
-    fn settle(&mut self, now: Tick) {
+    /// When the program or erase under way at `now` ends.
+    pub(crate) fn busy_until(&self, now: Tick) -> Option<Tick> {
+        self.busy_until.filter(|&until| now < until)
+    }
+
+    /// Puts the flash chip in the middle of a program or an erase that ends at `until`.
+    pub(crate) fn hold_busy(&mut self, until: Tick) {
+        self.status[0] |= WEL;
+        self.busy_until = Some(until);
+    }
+
+    pub(crate) fn settle(&mut self, now: Tick) {
         if let Some(until) = self.busy_until
             && now >= until
         {
@@ -602,7 +621,7 @@ impl Spi1 {
     /// Runs `command` in user mode, returning its MISO bytes (`miso_len` of them) and whether
     /// flash contents changed.
     #[allow(clippy::too_many_arguments)]
-    fn transact(
+    pub(crate) fn transact(
         &mut self,
         now: Tick,
         command: u8,
@@ -651,6 +670,12 @@ impl Spi1 {
                 let Some(bytes) = flash.and_then(|f| f.read(start, miso_len)) else {
                     return Err(FlashRefusal::PastEnd(command));
                 };
+                let lines = match command {
+                    0x6b | 0xeb => 4,
+                    0x3b | 0xbb => 2,
+                    _ => 1,
+                };
+                self.lines = self.lines.max(lines);
                 Ok((bytes, false))
             }
             0x02 | 0x32 => {

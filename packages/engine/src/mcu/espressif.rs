@@ -1,0 +1,449 @@
+//! What the netlist parts of both Espressif chips share: how parse reads their blobs, MAC, draw
+//! and ratings, and which of their nets are GPIOs.
+
+use std::sync::Arc;
+
+use serde::Deserialize;
+
+use crate::active::{Chip, Core, Supply};
+use crate::blob::{Blob, Blobs, Role, Sha256};
+use crate::diagnostic::{BlobRule, Diagnostic};
+use crate::name::Ref;
+use crate::netlist::json::{WireRating, WireValue, resolve_limit, resolve_rating, resolve_value};
+use crate::netlist::{self, Model, NetId, Netlist, PartId, Rating, Value};
+use crate::ratings::{Ceiling, PinCurrent, PinRatings, PinWindow, SupplyMin};
+
+/// The pin pairs the chip joins at DC, for `net.floating`, by pin index: each GPIO to `VCC`
+/// and to `GND` through its leakage. A part's GPIOs with nets take the first `2 * n`.
+pub(crate) const DC_PATHS: [(usize, usize); 80] = {
+    let mut paths = [(0, 0); 80];
+    let mut k = 0;
+    while k < 40 {
+        paths[2 * k] = (2 + k, 0);
+        paths[2 * k + 1] = (2 + k, 1);
+        k += 1;
+    }
+    paths
+};
+
+/// How many of a part's `names` are GPIOs. `VCC` and `GND` come before them, and `CHIP_PU` after
+/// them where the part wires it.
+pub(crate) fn gpio_count(names: &[&str]) -> usize {
+    names.len() - 2 - usize::from(names.last() == Some(&"CHIP_PU"))
+}
+
+/// The GPIO number of each of a part's `names` that is one.
+pub(crate) fn gpios<'a>(names: &'a [&'static str]) -> impl Iterator<Item = u8> + 'a {
+    names[2..2 + gpio_count(names)].iter().map(|name| {
+        name.strip_prefix("GPIO")
+            .and_then(|number| number.parse().ok())
+            .expect("a GPIO pin name")
+    })
+}
+
+/// The net of `CHIP_PU`, the last of a part's pins when the part wires it.
+pub(crate) fn chip_pu(pins: &[NetId], names: &[&str]) -> Option<NetId> {
+    (names.last() == Some(&"CHIP_PU")).then(|| *pins.last().expect("as many nets as names"))
+}
+
+/// Farad. The capacitor Espressif puts on `CHIP_PU`, with 10 kohm to the 3.3 V supply (ESP32-S3
+/// Hardware Design Guidelines and ESP32 Hardware Design Guidelines, Schematic Checklist, "Chip
+/// Power-up and Reset Timing"). Its own ESP32-S3-DevKitC-1 has both.
+const RESET_DELAY_F: f64 = 1e-6;
+
+/// Whether nothing but the chip's own supply can charge `CHIP_PU`, through resistors, into at
+/// most [`RESET_DELAY_F`]. A supply that falls faster than that capacitor empties leaves
+/// the pin over `VCC` for a few milliseconds, at each switch-off of Espressif's own circuit, so
+/// the pin's ceiling over `VCC` is not judged there. Any other part on the net, such as a source,
+/// another chip or a larger capacitor, keeps the ceiling, and so do another pin of this chip and
+/// any resistor to another net.
+pub(crate) fn delayed_reset(netlist: &Netlist, id: PartId) -> bool {
+    let (pins, names) = match &netlist.part(id).model {
+        Model::Chip(netlist::Chip::Esp32(mcu)) => (&mcu.pins, &mcu.names),
+        Model::Chip(netlist::Chip::Esp32s3(mcu)) => (&mcu.pins, &mcu.names),
+        _ => return false,
+    };
+    let Some(reset) = chip_pu(pins, names) else {
+        return false;
+    };
+    let alone = pins.iter().filter(|&&net| net == reset).count() == 1;
+    let (vcc, gnd) = (pins[0], pins[1]);
+    let across = |pins: [NetId; 2], rail| pins == [reset, rail] || pins == [rail, reset];
+    let mut farads = 0.0;
+    let own = (netlist.parts())
+        .filter(|&(other, part)| other != id && part.model.pins().contains(&reset))
+        .all(|(_, part)| match &part.model {
+            Model::Resistor(part) => across(part.pins, vcc) || across(part.pins, gnd),
+            Model::Switch(part) => across(part.pins, gnd),
+            Model::Capacitor(part) => {
+                farads += part.capacitance.si.get();
+                across(part.pins, gnd) && part.initial.is_none()
+            }
+            _ => false,
+        });
+    alone && own && farads <= RESET_DELAY_F
+}
+
+/// A part's ratings on `VCC` and each wired GPIO, from its nets and their pins' names.
+/// Every window is over `GND`: `VCC` takes `-rail_margin` to `supply_voltage`, and each wired
+/// GPIO takes `-rail_margin` to `VCC + rail_margin`. Each wired GPIO is an output for
+/// `pin_current`, and `VCC` and `GND` carry `supply_current`.
+pub(crate) fn pin_ratings(ratings: &Ratings, pins: &[NetId], names: &[&'static str]) -> PinRatings {
+    let si = |value: &Option<Value>| value.as_ref().map(|value| value.si.get());
+    let margin = si(&ratings.rail_margin);
+    let supply = si(&ratings.supply_voltage);
+    let mut windows = Vec::new();
+    if margin.is_some() || supply.is_some() {
+        windows.push(PinWindow {
+            pin: names[0],
+            net: pins[0],
+            below: margin,
+            above: supply.map(Ceiling::Fixed),
+        });
+    }
+    if let Some(margin) = margin {
+        for (&pin, &net) in names[2..].iter().zip(&pins[2..]) {
+            windows.push(PinWindow {
+                pin,
+                net,
+                below: Some(margin),
+                above: Some(Ceiling::OverSupply(margin)),
+            });
+        }
+    }
+    let supply_mins = si(&ratings.supply_min)
+        .map(|min| SupplyMin {
+            pin: names[0],
+            net: pins[0],
+            gnd: pins[1],
+            min,
+            clock_hz: None,
+        })
+        .into_iter()
+        .collect();
+    let currents = ratings.pin_current.is_some() || ratings.supply_current.is_some();
+    PinRatings {
+        outputs: if currents {
+            names[2..2 + gpio_count(names)].to_vec()
+        } else {
+            Vec::new()
+        },
+        pin_current: ratings.pin_current.clone().map(PinCurrent::Each),
+        supply_current: ratings.supply_current.clone(),
+        vcc: (names[0], pins[0]),
+        gnd: (names[1], pins[1]),
+        windows,
+        supply_mins,
+        supply_max: None,
+    }
+}
+
+/// The supply at which a chip's own conductance draws each current of its part's `draw`, volt.
+/// ESP32-S3 Series Datasheet v2.2 Section 5.6.1 measures every current with a 3.3 V supply. ESP32
+/// Series Datasheet v5.3 names none for its Table 4-2, and measures its radio with 3.3 V in
+/// Section 5.4.
+const DRAW_AT: f64 = 3.3;
+
+/// Picoseconds a chip's own draw takes to move linearly from one load's current to the next.
+/// The datasheets give each row's current and not how a chip moves between them, so this is an
+/// assumption, and a part's `not_simulated` says so. A step settles the ESP32-S3-DevKitC's 3.3 V
+/// rail, 2.5 mohm against about 43 uF, at steps of about 2 ns, and so cost about 85 to 200 steps a
+/// change. 5 us is under a sixth of the shortest frame an ESP32-S3 sends, about 34 us at an OFDM
+/// rate, and a twentieth of the 100 us a new count of running cores holds before its row applies.
+/// Changes inside one another's ramp add, so each row keeps its charge.
+pub(crate) const DRAW_RAMP_PS: u64 = 5_000_000;
+
+/// Has `chip` draw its own current from `vcc` into `gnd`, the ampere of `rows` at its load's place.
+pub(crate) fn draw_from(chip: &mut Chip, vcc: NetId, gnd: NetId, rows: &[f64]) {
+    chip.supply = Some(Supply {
+        vcc,
+        gnd,
+        conductances: rows.iter().map(|amps| amps / DRAW_AT).collect(),
+        ramp: DRAW_RAMP_PS,
+        held: Arc::from([]),
+    });
+    if let Core::Mcu(mcu) = &mut chip.core {
+        mcu.ramp_load(DRAW_RAMP_PS);
+    }
+}
+
+/// Ampere, each greater than 0: the CPUs at 40, 80, 160 and 240 MHz, each with no core running,
+/// one, and both.
+pub type CpuDraw = [[Value; 3]; 4];
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WireCpu {
+    mhz_40: WireCores,
+    mhz_80: WireCores,
+    mhz_160: WireCores,
+    mhz_240: WireCores,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireCores {
+    idle: WireValue,
+    one_core: WireValue,
+    two_cores: WireValue,
+}
+
+/// Ampere, each greater than 0: a frame on the air at an 802.11b, an 802.11g and an 802.11n rate.
+pub type TxDraw = [Value; 3];
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WireTx {
+    dsss: WireValue,
+    ofdm: WireValue,
+    ht: WireValue,
+}
+
+/// Each current of `wire`, every one greater than 0.
+pub(crate) fn resolve_tx_draw(
+    part: &Ref,
+    wire: WireTx,
+    out: &mut Vec<Diagnostic>,
+) -> Option<TxDraw> {
+    let mut amp = |field: &'static str, value| resolve_value(part, field, "A", true, value, out);
+    let dsss = amp("draw.wifi_tx.dsss", wire.dsss);
+    let ofdm = amp("draw.wifi_tx.ofdm", wire.ofdm);
+    let ht = amp("draw.wifi_tx.ht", wire.ht);
+    Some([dsss?, ofdm?, ht?])
+}
+
+/// Each current of `wire`, every one greater than 0.
+pub(crate) fn resolve_cpu_draw(
+    part: &Ref,
+    wire: WireCpu,
+    out: &mut Vec<Diagnostic>,
+) -> Option<CpuDraw> {
+    let mut amp = |field: &'static str, value| resolve_value(part, field, "A", true, value, out);
+    let mut row = |fields: [&'static str; 3], cores: WireCores| {
+        [
+            amp(fields[0], cores.idle),
+            amp(fields[1], cores.one_core),
+            amp(fields[2], cores.two_cores),
+        ]
+    };
+    let rows = [
+        row(
+            [
+                "draw.cpu.mhz_40.idle",
+                "draw.cpu.mhz_40.one_core",
+                "draw.cpu.mhz_40.two_cores",
+            ],
+            wire.mhz_40,
+        ),
+        row(
+            [
+                "draw.cpu.mhz_80.idle",
+                "draw.cpu.mhz_80.one_core",
+                "draw.cpu.mhz_80.two_cores",
+            ],
+            wire.mhz_80,
+        ),
+        row(
+            [
+                "draw.cpu.mhz_160.idle",
+                "draw.cpu.mhz_160.one_core",
+                "draw.cpu.mhz_160.two_cores",
+            ],
+            wire.mhz_160,
+        ),
+        row(
+            [
+                "draw.cpu.mhz_240.idle",
+                "draw.cpu.mhz_240.one_core",
+                "draw.cpu.mhz_240.two_cores",
+            ],
+            wire.mhz_240,
+        ),
+    ];
+    let all = |values: [Option<Value>; 3]| -> Option<[Value; 3]> {
+        let [a, b, c] = values;
+        Some([a?, b?, c?])
+    };
+    let [c40, c80, c160, c240] = rows.map(all);
+    Some([c40?, c80?, c160?, c240?])
+}
+
+/// An Espressif chip's ratings. Each is `None` when the part leaves it unrated.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ratings {
+    /// Ampere. The current through any one wired GPIO.
+    pub pin_current: Option<Rating>,
+    /// Ampere. The current through `VCC`, and the current through `GND`.
+    pub supply_current: Option<Rating>,
+    /// Volt. How far `VCC` and each wired GPIO may sit below `GND`, and each wired GPIO above
+    /// `VCC`.
+    pub rail_margin: Option<Value>,
+    /// Volt. The most `VCC` may sit above `GND`.
+    pub supply_voltage: Option<Value>,
+    /// Volt. The least operating `VCC` may sit above `GND`.
+    pub supply_min: Option<Value>,
+}
+
+/// Every key is required, and `null` leaves that rating out.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WireRatings {
+    #[serde(default)]
+    pub(super) pin_current: Option<WireRating>,
+    #[serde(default)]
+    pub(super) supply_current: Option<WireRating>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub(super) rail_margin: Option<WireValue>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub(super) supply_voltage: Option<WireValue>,
+    #[serde(default)]
+    pub(super) supply_min: Option<WireValue>,
+}
+
+pub(crate) fn resolve_ratings(
+    part: &Ref,
+    wire: WireRatings,
+    out: &mut Vec<Diagnostic>,
+) -> Option<Ratings> {
+    let rail_margin = resolve_limit(part, "ratings.rail_margin", "V", wire.rail_margin, out);
+    let supply_voltage = resolve_limit(
+        part,
+        "ratings.supply_voltage",
+        "V",
+        wire.supply_voltage,
+        out,
+    );
+    let supply_min = resolve_limit(part, "ratings.supply_min", "V", wire.supply_min, out);
+    let pin_current = resolve_rating(part, "ratings.pin_current", "A", wire.pin_current, out);
+    let supply_current = resolve_rating(
+        part,
+        "ratings.supply_current",
+        "A",
+        wire.supply_current,
+        out,
+    );
+    Some(Ratings {
+        pin_current: pin_current?,
+        supply_current: supply_current?,
+        rail_margin: rail_margin?,
+        supply_voltage: supply_voltage?,
+        supply_min: supply_min?,
+    })
+}
+
+/// A MAC written as six pairs of hex digits joined by `:`, such as `02:a1:b2:c3:d4:e5`. A
+/// group address, bit 0 of the first byte set, is refused, as IDF's `esp_base_mac_addr_set`
+/// refuses one, since a station sends from a unicast address.
+pub(crate) fn mac<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<[u8; 6]>, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    let mut mac = [0; 6];
+    let mut pairs = text.split(':');
+    let parsed = mac.iter_mut().all(|byte| {
+        pairs
+            .next()
+            .filter(|pair| pair.len() == 2 && pair.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+            .map(|value| *byte = value)
+            .is_some()
+    }) && pairs.next().is_none();
+    if !parsed {
+        return Err(serde::de::Error::custom(format!(
+            "`{text}` is not a MAC; write six pairs of hex digits joined by `:`, such as `02:a1:b2:c3:d4:e5`"
+        )));
+    }
+    if mac[0] & 1 != 0 {
+        return Err(serde::de::Error::custom(format!(
+            "`{text}` is a group address, and a station's MAC is unicast, with bit 0 of its first byte clear"
+        )));
+    }
+    Ok(Some(mac))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum WireFirmware {
+    Elf(WireBlob),
+    Flash(Vec<WireRegion>),
+}
+
+impl WireFirmware {
+    /// The SHA-256 of each blob it names.
+    pub(crate) fn blob_names(&self) -> Vec<Sha256> {
+        match self {
+            WireFirmware::Elf(elf) => vec![elf.sha256],
+            WireFirmware::Flash(regions) => regions.iter().map(|region| region.sha256).collect(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WireRegion {
+    pub(crate) offset: u32,
+    #[serde(deserialize_with = "sha256")]
+    pub(crate) sha256: Sha256,
+    pub(crate) bytes: u64,
+}
+
+impl WireRegion {
+    pub(crate) fn blob(&self) -> WireBlob {
+        WireBlob {
+            sha256: self.sha256,
+            bytes: self.bytes,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WireBlob {
+    #[serde(deserialize_with = "sha256")]
+    pub(crate) sha256: Sha256,
+    pub(crate) bytes: u64,
+}
+
+fn sha256<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Sha256, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    Sha256::parse(&text)
+        .ok_or_else(|| serde::de::Error::custom(format!("`{text}` is not 64 lowercase hex digits")))
+}
+
+/// The blob `wire` names, when `blobs` has it under that name, it hashes to that name, and its
+/// length is the netlist's.
+pub(crate) fn find(
+    part: &Ref,
+    role: Role,
+    wire: &WireBlob,
+    blobs: &Blobs,
+    out: &mut Vec<Diagnostic>,
+) -> Option<Blob> {
+    let mut fail = |rule, found| {
+        out.push(Diagnostic::NetlistBlob {
+            part: part.clone(),
+            role,
+            sha256: wire.sha256,
+            rule,
+            bytes: wire.bytes,
+            found,
+            source: blobs.source(),
+        });
+        None
+    };
+    let Some(bytes) = blobs.get(&wire.sha256) else {
+        return fail(BlobRule::Missing, None);
+    };
+    let found = Some(bytes.len() as u64);
+    if Sha256::of(bytes) != wire.sha256 {
+        return fail(BlobRule::Hash, found);
+    }
+    if found != Some(wire.bytes) {
+        return fail(BlobRule::Length, found);
+    }
+    Some(Blob {
+        role,
+        sha256: wire.sha256,
+        bytes: bytes.clone(),
+    })
+}

@@ -434,6 +434,20 @@ fn other_samples() -> Vec<Diagnostic> {
             app: false,
             symbol: None,
         },
+        Diagnostic::ChipStrap {
+            part: u1(),
+            at,
+            pin: "GPIO12",
+            high: true,
+        },
+        Diagnostic::ChipFlashPin {
+            part: u1(),
+            at,
+            pin: "GPIO6",
+            pc,
+            app: true,
+            symbol: None,
+        },
         Diagnostic::ChipPowerOnRestart { part: u1(), at },
         Diagnostic::ChipUnmappedLoad {
             part: u1(),
@@ -1254,6 +1268,12 @@ fn an_esp32s3_refusal_names_its_reason_in_its_message_and_data() {
             &serde_json::json!("pin_hold")
         )
     );
+    let (message, data) = chip_json(setting(Setting::Register("flash_quad_pin"), "GPIO9"));
+    assert_eq!(
+        message,
+        "#u1 took GPIO9, a pin that carries the flash's data only when it is read on four lines, for another use at 0x00000010, which the model does not run, since the flash decides what comes next; a real board runs on when it reads its flash on two lines or one and that flash's quad enable (QE) bit is set, and can stop otherwise, so use another pin, at 5 ps"
+    );
+    assert_eq!(data["peripheral"], "GPIO9");
 
     let restart = |reason| Diagnostic::ChipFaultRestart {
         part: part("u1"),
@@ -1278,6 +1298,28 @@ fn an_esp32s3_refusal_names_its_reason_in_its_message_and_data() {
         "#u1 reset itself at 0x00000010 with no reset reason the model can read, at 5 ps"
     );
     assert_eq!(data["reason"], "unreadable");
+
+    let strap = |pin, high| Diagnostic::ChipStrap {
+        part: part("u1"),
+        at,
+        pin,
+        high,
+    };
+    let (message, data) = chip_json(strap("GPIO12", true));
+    assert_eq!(
+        message,
+        "#u1 came out of reset with its strapping pin GPIO12 high, so its flash gets 1.8 V in place of 3.3 V and the chip does not start, at 5 ps"
+    );
+    assert_eq!(
+        data,
+        serde_json::json!({ "level": "high", "pin": "GPIO12" })
+    );
+    let (message, data) = chip_json(strap("GPIO0", false));
+    assert_eq!(
+        message,
+        "#u1 came out of reset with its strapping pin GPIO0 low, so it waits for a download over serial in place of starting the program in its flash, at 5 ps"
+    );
+    assert_eq!(data, serde_json::json!({ "level": "low", "pin": "GPIO0" }));
 
     let (message, data) = chip_json(Diagnostic::ChipPowerOnRestart {
         part: part("u1"),

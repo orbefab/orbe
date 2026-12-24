@@ -58,7 +58,7 @@ pub(crate) const PIN_UNRUN: u32 = 0x3 | 0x3 << 3 | 0x3 << 11;
 
 const FUN_WPD: u32 = 1 << 7;
 const FUN_WPU: u32 = 1 << 8;
-const FUN_IE: u32 = 1 << 9;
+pub(crate) const FUN_IE: u32 = 1 << 9;
 const MCU_SEL_SHIFT: u32 = 12;
 pub(crate) const MCU_SEL: u32 = 0x7 << MCU_SEL_SHIFT;
 /// `FUN_DRV` 2, no pull, input off and function 0, as every pad but GPIO0 reads at power-on
@@ -188,6 +188,10 @@ impl Gpio {
         }
         let mut io_mux = [IO_MUX_RESET; PADS];
         io_mux[0] = IO_MUX_RESET_GPIO0;
+        // HD, WP, Q and D, which the flash's data came in on before the app started.
+        for pad in [27, 28, 31, 32] {
+            io_mux[pad] |= FUN_IE;
+        }
         let mut gpio = Gpio {
             out: 0,
             enable: 0,

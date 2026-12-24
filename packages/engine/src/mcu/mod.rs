@@ -8,7 +8,9 @@
 //! kind, so no call on a chip goes through a `dyn`.
 
 pub(crate) mod atmega328p;
+pub(crate) mod esp32;
 pub(crate) mod esp32s3;
+pub(crate) mod espressif;
 pub(crate) mod i2c_records;
 mod report;
 
@@ -26,7 +28,9 @@ use crate::output_stage::OutputStage;
 use crate::watch::{Guaranteed, Signal, Watch};
 
 pub use atmega328p::{Atmega328p, Atmega328pRatings, Bootloader, Firmware, Fuses, Start};
+pub use esp32::{Esp32, Esp32Firmware};
 pub use esp32s3::{Esp32s3, Esp32s3Firmware};
+pub(crate) use espressif::delayed_reset;
 pub(crate) use report::{fault, note, symbolize};
 
 /// A chip, and the net of each of its outputs, the records it sent that it still holds and the
@@ -346,8 +350,10 @@ pub(crate) struct Pads<'a> {
 /// One pad with a net.
 pub(crate) struct Pad<'a> {
     pub(crate) net: NetId,
-    /// Ohm.
-    pub(crate) pull_up: f64,
+    /// The stage it drives through where it is not every pad's.
+    pub(crate) stage: Option<&'a OutputStage>,
+    /// Ohm. `None` on a pad that never pulls up.
+    pub(crate) pull_up: Option<f64>,
     /// Ohm. Alternate strong pull-up when the core asserts `strong_pull_up`, `None` when none.
     pub(crate) strong_pull_up: Option<f64>,
     /// Ohm. `None` on a pad that never pulls down.
@@ -365,21 +371,22 @@ impl Pads<'_> {
             drop: drop.si.get(),
             resistance: resistance.si.get(),
         };
-        let high = stage(&self.output.high_drop, &self.output.high_resistance);
-        let low = stage(&self.output.low_drop, &self.output.low_resistance);
         let outputs = self
             .pads
             .iter()
-            .map(|pad| Output {
-                pin: pad.net,
-                vcc: self.vcc,
-                gnd: self.gnd,
-                high,
-                low,
-                pull_up: Some(pad.pull_up),
-                strong_pull_up: pad.strong_pull_up,
-                pull_down: pad.pull_down,
-                leakage: Some(self.leakage),
+            .map(|pad| {
+                let output = pad.stage.unwrap_or(self.output);
+                Output {
+                    pin: pad.net,
+                    vcc: self.vcc,
+                    gnd: self.gnd,
+                    high: stage(&output.high_drop, &output.high_resistance),
+                    low: stage(&output.low_drop, &output.low_resistance),
+                    pull_up: pad.pull_up,
+                    strong_pull_up: pad.strong_pull_up,
+                    pull_down: pad.pull_down,
+                    leakage: Some(self.leakage),
+                }
             })
             .collect();
         let watches = self
@@ -531,6 +538,7 @@ macro_rules! table {
 
 table! { $
     Atmega328p(orbe_microchip::Bridge),
+    Esp32(orbe_espressif::esp32::Bridge),
     Esp32s3(orbe_espressif::s3::Bridge),
 }
 
@@ -554,6 +562,19 @@ impl Mcu {
     #[inline]
     pub(crate) fn strong_pull_up(&self) -> &[bool] {
         each!(self, host => host.mcu.strong_pull_up())
+    }
+
+    #[inline]
+    pub(crate) fn weaker(&self) -> &[u8] {
+        each!(self, host => host.mcu.weaker())
+    }
+
+    /// The most [`Mcu::weaker`] says of any output.
+    pub(crate) fn weakest(&self) -> u8 {
+        fn of<M: orbe_mcu::Mcu>(_: &M) -> u8 {
+            M::WEAKEST
+        }
+        each!(self, host => of(&host.mcu))
     }
 
     #[inline]

@@ -26,7 +26,7 @@ use crate::netlist::json::{
     resolve_some_pins, resolve_value,
 };
 use crate::output_stage::{OutputStage, WireOutputStage, resolve_output_stage};
-use crate::ratings::{Ceiling, PinRatings, PinWindow, SupplyMin};
+use crate::ratings::{Ceiling, PinCurrent, PinRatings, PinWindow, SupplyMin};
 use crate::watch::{Signal, Watch};
 use crate::world::Param;
 use orbe_microchip::{
@@ -115,7 +115,8 @@ pub(crate) fn chip(part: PartId, mcu: &Atmega328p) -> Chip {
                 };
                 super::Pad {
                     net: mcu.pins[k],
-                    pull_up: pull_up.si.get(),
+                    stage: None,
+                    pull_up: Some(pull_up.si.get()),
                     strong_pull_up: None,
                     pull_down: None,
                     threshold,
@@ -1001,7 +1002,7 @@ pub(crate) fn pin_ratings(mcu: &Atmega328p) -> Option<PinRatings> {
         .collect();
     Some(PinRatings {
         outputs: PORT_PINS.iter().map(|&k| Atmega328p::PINS[k]).collect(),
-        pin_current: ratings.pin_current.clone(),
+        pin_current: ratings.pin_current.clone().map(PinCurrent::Each),
         supply_current: ratings.supply_current.clone(),
         vcc: (Atmega328p::PINS[VCC], mcu.pins[VCC]),
         gnd: (Atmega328p::PINS[GND_8], mcu.pins[GND_8]),

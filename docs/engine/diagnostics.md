@@ -166,6 +166,12 @@ An `esp32s3` part's `firmware.flash` and `rom` have these, each with `line` `nul
 - `unmapped`: an app segment lies outside the cache windows, the SRAM windows and RTC memory, or the entry lies in no segment in the instruction-bus SRAM window.
 - `rom`: `rom` is not the revision 0 ROM the model runs, or is absent beside `firmware.flash`, or present beside `firmware.elf`. The message names the ROM's SHA-256 and length.
 
+An `esp32` part's `firmware` and `rom` have three of these, each with `line` `null` and `field` `firmware`.
+
+- `region`: a region lies past the end of the 4 MB flash, or on a byte an earlier region placed.
+- `image`: the flash has no ESP-IDF image at `0x1000`, where the ROM reads the bootloader, or no partition table at `0x8000`. What the bootloader finds past those it says on the serial port, as on a board.
+- `rom`: `rom` is neither of the two ROMs [netlist.md](netlist.md#esp32) names, or `firmware` is an ELF.
+
 Parse stops at the first fault, so a part has at most one. [netlist.md](netlist.md#atmega328p) says how the text becomes flash, and [netlist.md](netlist.md#esp32-s3) how an ELF loads and how the flash finds its app.
 
 ## netlist.blob
@@ -631,6 +637,7 @@ Refs are the chip. `t_ps` is the time of the store that started the transfer or 
 - `watchdog_cpu_reset`, `watchdog_interrupt` and `watchdog_stage`, with `peripheral` `TIMG0`, `TIMG1` or `RTC_CNTL`: the store left a running watchdog, at or before its first stage that resets, a CPU reset while its `PROCPU_RESET_EN` is clear, an interrupt of the RTC watchdog, or a stage field that names no action.
 - `super_watchdog`, with `peripheral` `RTC_CNTL`: the store left both `SWD_AUTO_FEED_EN` and `SWD_DISABLE` clear in `RTC_CNTL_SWD_CONF_REG`.
 - `pin_int_ena`, `pin_int_type` and `pin_wakeup`, with `peripheral` `GPIO`: the store set a `GPIO_PINn` word whose `INT_ENA` enables the NMI or an SDIO interrupt, whose `INT_TYPE` is the reserved 6 or 7, or whose `WAKEUP_ENABLE` is set.
+- `flash_quad_pin`, with `peripheral` `GPIO9` on an `esp32` or `GPIO27` or `GPIO28` on an `esp32s3`: the store gave a pin the flash carries data on only when it is read on four lines another use, while it is read on fewer. GPIO9 and GPIO27 are then the flash's HOLD, which stops it while low unless the quad enable bit in the flash turns the pin off, and the model does not know that bit. GPIO28 ends the run so only before the program's first own read of the flash, which shows the model how many lines are in use.
 - `pull_down`, with `peripheral` `IO_MUX`: the store set `FUN_WPD` on a pad with a net, and the part names no `pull_down_resistance`. The model has no resistor to stamp. A pad with no net keeps the bit, because it is never stamped.
 - `clock_off`, with `peripheral` `RNG`: a load reached `WDEV_RND_REG` while `SYSTEM_WIFI_CLK_RNG_EN` was clear. No source says what the register reads then.
 - `download_boot`, with `peripheral` `CHIP_PU`: an ESP32-S3 came out of `CHIP_PU` reset with GPIO0 reading low once its power-on pull-up landed. GPIO0 low is the strap for the ROM's joint download boot (ESP32-S3 Series Datasheet v2.2 Table 3-3), and the model runs only the app in flash. `pc` is the app's entry, where the core stands, and `t_ps` is 2 ps after the release.
@@ -655,6 +662,10 @@ Refs are the chip. `t_ps` is the time of the store that started the transfer or 
 - `ulp_controller`, `channels`, `pad_no_net`, `power`, `clock_off`, `held_in_reset`, `clk_div`, `arbiter`, `arbiter_clock`, `arbiter_fair`, `calibration`, `initial_code`, `dref`, `sample_cycle`, `internal_ground` and `test_mux`, with `peripheral` `SENS`: the store raised `MEASn_START_SAR` and the first of these held (or, for `arbiter_clock` and `arbiter_fair`, the APB clock dropped or PWDET contended while ADC2 converted). `MEASn_START_FORCE` or `SARn_EN_PAD_FORCE` was clear, so the ULP would drive the start. `SARn_EN_PAD` named no channel, more than one, or one above 9. The channel's GPIO, `n + 1` on ADC1 and `n + 11` on ADC2, has no net. `FORCE_XPD_SAR` was not 3. `SARADC_CLK_EN` was clear. `SARADC_RESET` was set. `SARn_CLK_DIV` was 0. ADC2's arbiter (`APB_SARADC_APB_ADC_ARB_CTRL_REG`) set reserved bits, masked the arbiter (`ADC_ARB_GRANT_FORCE`) with other than `ADC_ARB_RTC_FORCE` or `ADC_ARB_WIFI_FORCE` alone, or, while unmasked, left `ADC_ARB_APB_PRIORITY` nonzero, `ADC_ARB_WIFI_PRIORITY` or `ADC_ARB_RTC_PRIORITY` at 3, or `ADC_ARB_WIFI_PRIORITY == ADC_ARB_RTC_PRIORITY` in fixed-priority mode (`arbiter`); ran unmasked while `APB_CLK` was 8 MHz or lower (`arbiter_clock`); or encountered PWDET contention in fair mode with `ADC_ARB_FIX_PRIORITY` clear (`arbiter_fair`). The chip's eFuse set gives IDF no calibration, or a `digi` of 0, as [esp32s3.md](esp32s3.md#the-sar-adcs) says. The unit's initial code in the analog I2C was not the one IDF works out from the set for the channel's attenuation. `DREF` was not 4. ADC1's `SAMPLE_CYCLE` was not 0. The unit's `ENCAL_GND` was set. A bit of the analog test mux, bits 0 to 4 of the SAR block's register 7, was set.
 
 The access writes nothing, apart from an `app_cpu_without_reset` store, whose word keeps the value it stored. An `app_cpu_without_reset` at the 1,000-cycle bound is not a store. The run keeps every row before it, as [esp32s3.md](esp32s3.md#what-it-models) says.
+
+An `esp32` names a peripheral and a setting in the words its message uses, such as `UART0` and `software flow control`, and a setting by a name.
+
+- `unsimulated`: a load or a store reached a register the model does not keep. The message gives its address.
 
 An `atmega328p` ends the run on these, each a firmware store unless it says otherwise. `pc` is the instruction's byte address. The store completes, and nothing the chip does after it shows. [avr.md](avr.md#not-yet-modelled) gives each one's datasheet reason.
 
@@ -710,7 +721,7 @@ Refs are the chip. `t_ps` is the time of the store. It ends the run.
 - `length`: a command with an invalid phase or byte count, such as a page program with zero bytes or more than 64 bytes in one SPI1 transaction.
 - `mode`: an SPI1 command started in octal, DDR, or an unsupported write-width mode.
 - `spi0`: a write of SPI0's `SPI_MEM_CMD_REG` that starts a command. `command` is `null`.
-- `pads`: a write that would take one of the flash's pads, GPIO26 to GPIO32, from SPI0 and SPI1. It gives the pad an IO_MUX function other than 0, sets its `GPIO_ENABLE` bit, or moves its `GPIO_FUNCn_OUT_SEL_CFG_REG` from its reset value, as [esp32s3.md](esp32s3.md#what-it-models) says. `command` is `null`.
+- `pads`: a write that would take GPIO26, which selects a PSRAM, from SPI0 and SPI1, as `chip.flash_pin` says of the flash's own pins. `command` is `null`.
 - `cs`: a user command while `SPI_MEM_MISC_REG` has `CS0_DIS` set or `CS1_DIS` clear. The register resets to `0x2`, so CS0 is on and CS1 is off. The fixed commands do not look at it.
 
 The flash reads, programs, erases, and reports its ID and status, as [esp32s3.md](esp32s3.md#what-it-models) says.
@@ -752,7 +763,7 @@ Refs are the chip. `t_ps` is the time of the first crash of this kind, when the 
 - `TaskWatchdog`: a task kept the idle task from running for longer than ESP-IDF's task watchdog allows. `pc` is `null`, and the console names the task.
 - `Panic`: ESP-IDF recorded a panic before it reset the chip, and the chip shows no more.
 
-The chip takes the sign of a crash from its registers, never from the console's text, as [esp32s3.md](esp32s3.md#what-it-models) says. `ESP.restart()` is no crash.
+The chip takes the sign of a crash from its registers, never from the console's text, as [esp32s3.md](esp32s3.md#what-it-models) and [esp32.md](esp32.md#restarts-and-crashes) say. `ESP.restart()` is no crash.
 
 ## chip.stack_overflow
 
@@ -782,6 +793,28 @@ Refs are the chip. `t_ps` is the time of the store. It ends the run.
 - `unreadable`: any other word but 0, or no `RTC_CNTL_STORE6_REG` at all, as on a bare-metal chip.
 
 Two resets that are no fault on the board end the run here as `unreadable`: a bare-metal program's software reset, and `esp_restart` after a deep-sleep wake stub left its address, whose top bit is clear, in `RTC_CNTL_STORE6_REG`, which IDF reports as `ESP_RST_SW`.
+
+## chip.strap
+
+Severity `error`. Group `build_problem`. `data` holds `level` and `pin`.
+
+A chip came out of reset with a strapping pin at a level that does not start the program in its flash. It ends the run.
+
+Refs are the chip. `t_ps` is when the chip read its strapping pins, some milliseconds after its reset ended. It ends the run.
+
+`pin` is the strapping pin and `level` its level, `high` or `low`. An `esp32` reads its strapping pins at power-on and at each reset of the whole chip. GPIO12 high sets the supply it gives its flash to 1.8 V, on which a 3.3 V flash does not answer. GPIO0 low starts the download mode of its ROM, which waits for a program over serial (ESP32 Series Datasheet v5.3, Section 3).
+
+## chip.flash_pin
+
+Severity `error`. Group `build_problem`. `data` holds `core`, `pc`, `pin` and `symbol`.
+
+A chip's program took `pin`, which the flash it runs from needs, for another use, from the store at `pc`. It ends the run.
+
+Refs are the chip. `t_ps` is the time of the store. It ends the run.
+
+`pin` is `GPIO6` to `GPIO11` on an `esp32` and `GPIO27` to `GPIO32` on an `esp32s3`, which Espressif's datasheets give the flash. `pc` and `symbol` are as `chip.unsupported_instruction` writes them. The store takes the pin from the flash, with another IO_MUX function or, on an `esp32`, another signal of the GPIO matrix, as `pinMode(6, OUTPUT)` does. Turning off the input of a pin that the flash's data comes in on takes it too, and so does, on an `esp32`, having the matrix read that signal from another pin. A store that leaves the pin the flash's, such as one that only turns on its GPIO output, does not end the run.
+
+Two of the pins, `GPIO9` and `GPIO10` on an `esp32` and `GPIO27` and `GPIO28` on an `esp32s3`, carry data only when the flash is read on four lines, as a build with Flash Mode QIO reads it. On fewer the first of them ends the run with `chip.unsupported_setting`, `flash_quad_pin`, and the run goes on without the second, which then only guards the flash's settings.
 
 ## chip.power_on_restart
 
@@ -1222,6 +1255,8 @@ The scene reader's lint codes come last. [Groups](#groups) says what each group 
 | `chip.crashed` | `build_problem` |
 | `chip.stack_overflow` | `build_problem` |
 | `chip.fault_restart` | `build_problem` |
+| `chip.strap` | `build_problem` |
+| `chip.flash_pin` | `build_problem` |
 | `chip.power_on_restart` | `build_problem` |
 | `chip.unmapped_load` | `orbe_limit` |
 | `chip.psram_past_end` | `orbe_limit` |

@@ -714,7 +714,7 @@ fn board(refs: &RefMap, top: &str) -> bool {
             && part
                 .engine
                 .iter()
-                .any(|e| matches!(e.kind.as_str(), "atmega328p" | "esp32s3"))
+                .any(|e| matches!(e.kind.as_str(), "atmega328p" | "esp32" | "esp32s3"))
     })
 }
 
