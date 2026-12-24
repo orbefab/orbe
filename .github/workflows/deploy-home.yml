@@ -123,6 +123,8 @@ jobs:
           node_modules/.bin/wrangler --version
 
       # The run's log is public, so the account's workers.dev name stays out of it, here and below.
+      # After an error with the token, wrangler looks up the account and prints its name, which can
+      # be an email. The error comes first, so the log ends where that lookup starts.
       - name: Deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -132,7 +134,7 @@ jobs:
           set -o pipefail
           .github/wrangler/node_modules/.bin/wrangler deploy "$RUNNER_TEMP/home/server/index.js" --no-bundle \
             --assets "$RUNNER_TEMP/home/client" --config apps/home/wrangler.jsonc 2>&1 |
-            sed -E 's/[A-Za-z0-9-]+\.workers\.dev/<account>.workers.dev/g'
+            sed -E 's/[A-Za-z0-9-]+\.workers\.dev/<account>.workers.dev/g; /Getting User settings/,$d'
 
       # wrangler writes the workers.dev address it deployed to. orbefab.com is checked too, unless
       # its /commit.txt is missing: then the domain still points to a Worker this repo does not build.
