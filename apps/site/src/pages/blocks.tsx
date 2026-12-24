@@ -51,7 +51,7 @@ export function BlocksPage({ blocks, parts }: { blocks: readonly BlockCard[]; pa
   return (
     <>
       <PageTitle>Blocks</PageTitle>
-      <Lead>Small circuits that work. Play one here, then make it yours.</Lead>
+      <Lead>Working example circuits. Run one here, or have your agent change it.</Lead>
       <BlockSearch blocks={blocks} parts={parts} />
     </>
   );

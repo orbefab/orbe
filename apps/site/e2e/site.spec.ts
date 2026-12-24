@@ -1343,7 +1343,7 @@ test("the Blocks page starts with four Blocks, then shows every Block in its gro
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.goto(`${host.base}/orbe/blocks/`);
-  await expect(page.locator("main")).toContainText("Small circuits that work. Play one here, then make it yours.");
+  await expect(page.locator("main")).toContainText("Working example circuits. Run one here, or have your agent change it.");
   expect(await page.getByTestId("chosen").locator("a").evaluateAll((links) => links.map((link) => link.getAttribute("href")))).toEqual(
     CHOSEN_BLOCKS.map((id) => `/orbe/blocks/${id}/`),
   );

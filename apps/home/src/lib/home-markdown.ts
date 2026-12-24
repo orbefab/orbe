@@ -48,7 +48,7 @@ ${others.map(({ text }) => `- ${text}`).join("\n")}
 
 ## What it works with
 
-${AGENTS_SECTION.lead} Some of them:
+${AGENTS_SECTION.title}. Some of them:
 
 ${AGENTS.map(({ name }) => `- ${name}`).join("\n")}
 

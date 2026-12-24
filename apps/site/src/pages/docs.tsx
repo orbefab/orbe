@@ -98,7 +98,7 @@ export function DocsPage() {
                 </p>
               </Fold>
               <Fold title="It plays slowly">
-                <p>A busy circuit can play slower than the real one. The results stay the same. They take longer to arrive.</p>
+                <p>A busy circuit can play slower than the real one. The results are the same, only slower.</p>
               </Fold>
               <Fold title="Something else">
                 <p>
