@@ -332,6 +332,7 @@ const HIDDEN: &[&str] = &[
     "ams1117-sot223",
     "atmega16u2-qfn32",
     "atmega328p-tqfp32",
+    "auto-program-hold",
     "battery-9v-cell",
     "battery-aa-4x-cell",
     "bme280",

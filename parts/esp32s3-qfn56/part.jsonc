@@ -11,7 +11,7 @@
 {
   "format": 14,
   "part": "esp32s3-qfn56",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "title": "ESP32-S3, QFN-56",
   "summary": "Espressif ESP32-S3, a dual-core Xtensa LX7 microcontroller with Wi-Fi and Bluetooth LE, in a 7 x 7 mm QFN-56.",
   "tags": ["microcontroller", "esp32-s3", "qfn"],
@@ -124,6 +124,7 @@
     { "what": "reset reason at first boot", "why": "A real chip's first boot reports a power-on reset, and the simulated chip's reports ESP_RST_SW; a reset through CHIP_PU reports a power-on reset." },
     { "what": "USB host", "pins": ["GPIO19", "GPIO20"], "why": "A real chip's USB Serial/JTAG port has a host only while a cable is plugged in, and the simulated port always has one attached." },
     { "what": "flash layout", "why": "A real chip boots from the flash offsets its build sets, and the simulated chip reads the partition table at 0x8000 and places the app at 0x10000." },
+    { "what": "time to read flash", "why": "The real chip waits for flash its cache does not hold, so code that reads much flash, or runs for the first time, takes longer on it than in a run." },
     { "what": "random numbers", "why": "A real chip's random numbers differ on every board and boot, and every simulated chip gives the same stream in each run, whatever the scene's sim.seed." },
     { "what": "PSRAM size in eFuse", "why": "A real chip's eFuses say how much PSRAM its package holds, and every simulated chip's eFuses report 8 MB." },
     { "what": "temperature sensor", "why": "A real chip's sensor reads its own die, warmer than the room, and the simulated one reads the scene's world temperature, 25 C when the scene sets none." },
