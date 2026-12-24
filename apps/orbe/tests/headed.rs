@@ -812,9 +812,8 @@ fn open_headed_opens_a_browser_only_when_no_viewer_is_connected() {
 /// The next `tested` message that `wanted` holds for, within 10 s.
 fn tested(viewer: &mut Viewer, what: &str, wanted: impl Fn(&Value) -> bool) -> Value {
     let mut last = Value::Null;
-    let until = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < until {
-        // A read ends after 50 ms, with a message or without.
+    // A read ends after 50 ms, with a message or without.
+    for _ in 0..200 {
         let Ok(Message::Text(text)) = viewer.socket.read() else {
             continue;
         };

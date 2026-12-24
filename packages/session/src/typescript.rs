@@ -25,7 +25,7 @@ use crate::viewer::{ClosedMessage, FrameMessage, ReplyMessage, SENT, SceneMessag
 enum ToViewer<'a> {
     Scene(Box<SceneMessage<'a>>),
     Frame(Box<FrameMessage<'a>>),
-    Tested(TestedMessage),
+    Tested(Box<TestedMessage>),
     Closed(ClosedMessage<'a>),
 }
 
