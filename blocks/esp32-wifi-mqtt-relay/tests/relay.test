@@ -1,6 +1,7 @@
-# The broker holds a retained "off" on cmd/relay, so the sketch gets it as soon as it
-# subscribes and reports the relay open on state/relay.
+# The board joins the Wi-Fi. The broker holds a retained "off" on cmd/relay, so the sketch gets it
+# as soon as it subscribes and reports the relay open on state/relay.
 open
+step --until @board.wifi connected --timeout 5s
 step --until network.mqtt state/relay off --timeout 10s
 expect network contains "mqtt board connected as esp32-relay"
 expect network contains "mqtt board sub cmd/relay"

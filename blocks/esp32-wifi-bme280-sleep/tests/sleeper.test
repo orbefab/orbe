@@ -1,6 +1,6 @@
 # The first start posts one reading and goes to sleep.
 open
-step --until network contains "board joined home" --timeout 5s
+step --until @board.wifi connected --timeout 5s
 # Awake with the radio on, the whole board draws over 100 mA from the pack. A supply's current
 # reads negative while it gives current.
 expect @bat.cell.i < -100mA
