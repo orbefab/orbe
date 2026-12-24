@@ -640,14 +640,19 @@ test.describe("live session", () => {
 
       writeFileSync(at("firmware/button/button.ino"), "void setup() {}\nvoid loop() {}\n");
       await says("out of date");
-      await shot(watch, "headed-tested-out-of-date");
-
-      writeFileSync(at("tests/a.test"), presses);
       expect(run().ok).toBe(true);
-      await says("led1 never checked");
+      await says("sketch not built");
       await watch.getByTestId("chip-test").focus();
       await watch.keyboard.press("Enter");
       const card = watch.getByTestId("test-card");
+      await expect(card.getByTestId("test-next")).toHaveText("Build the sketch, then run `orbe open` and `orbe test`.");
+      await shot(watch, "headed-tested-not-built");
+
+      // A build writes the image again.
+      writeFileSync(at("build/button.ino.hex"), readFileSync(at("build/button.ino.hex")));
+      writeFileSync(at("tests/a.test"), presses);
+      expect(run().ok).toBe(true);
+      await says("led1 never checked");
       await expect(card.getByTestId("test-ago")).toHaveText("just now");
       const part = card.getByRole("button", { name: "Point at led1" });
       await part.click();
@@ -679,6 +684,28 @@ test.describe("live session", () => {
       await expect(watch.getByTestId("chip-test")).toBeInViewport({ ratio: 1 });
       await viewSettled(watch);
       await shot(watch, "headed-tested-problems-390");
+
+      // A long name wraps inside the card, at each width.
+      const long = `led_${"behind_the_front_panel_".repeat(4)}1`;
+      writeFileSync(at("scene.jsonc"), text.replaceAll("led1", long));
+      writeFileSync(at("tests/a.test"), presses);
+      expect(orbe("open", `${TESTED}/scene.jsonc`, "--session", name).ok).toBe(true);
+      expect(run().ok).toBe(true);
+      await expect(label).toHaveAttribute("data-state", "unchecked", { timeout: 30_000 });
+      const wide = card.getByRole("button", { name: `Point at ${long}` });
+      for (const width of [320, 390, 1000, VIEW.width]) {
+        await watch.setViewportSize({ width, height: 844 });
+        await expect(wide).toBeVisible();
+        const over = await card.evaluate((node) => {
+          const right = node.getBoundingClientRect().right;
+          const past = [...node.querySelectorAll("*")].filter((each) => each.getBoundingClientRect().right > right + 0.5);
+          return { past: past.map((each) => each.textContent), scrolls: node.scrollWidth - node.clientWidth };
+        });
+        expect(over, `at ${width} px`).toEqual({ past: [], scrolls: 0 });
+        const chip = await watch.getByTestId("chip-test").boundingBox();
+        expect(chip !== null && chip.x >= 0 && chip.x + chip.width <= width, JSON.stringify({ width, chip })).toBe(true);
+        if (width === 320) await shot(watch, "headed-tested-long-name-320");
+      }
     } finally {
       await context.close();
       await page.goto(session.url ?? "");

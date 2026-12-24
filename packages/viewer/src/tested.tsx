@@ -21,12 +21,14 @@ const LOOKS: Readonly<Record<TestedState, { icon: LucideIcon | null; look: strin
   no_project: { icon: null, look: "" },
 };
 
-function Label({ tested }: { tested: TestedMessage }) {
+/** The state in the verdict's words. The chip cuts a long one short, and the card has the room
+ * to `wrap` it. */
+function Label({ tested, wrap = false }: { tested: TestedMessage; wrap?: boolean }) {
   const { icon: Icon, look } = LOOKS[tested.state];
   return (
     <span className={`inline-flex min-w-0 items-center gap-1 ${look}`} data-state={tested.state} data-testid="test-label">
       {Icon === null ? null : <Icon aria-hidden="true" className="size-4 shrink-0" />}
-      <span className="truncate">{tested.label}</span>
+      <span className={wrap ? "min-w-0 wrap-anywhere" : "truncate"}>{tested.label}</span>
     </span>
   );
 }
@@ -94,18 +96,18 @@ const LIST = "m-0 flex list-none flex-col gap-1.5 p-0";
  * a part's name points at the part, and a second press lets it go. */
 export function TestBody({ tested, scene, pointed, point }: { tested: Tested | null; scene: SceneMessage; pointed: Ref | null; point: (ref: Ref | null) => void }) {
   if (tested === null || tested === "reading") return <p className="m-0 px-3.5 pb-3.5 text-sm text-orbe-muted">Reading the last test…</p>;
-  const { problems = [], failed = [], never_checked = [], not_run = [], not_checked = [], bench = [], not_driven = [] } = tested;
+  const { problems = [], failed = [], never_checked = [], not_run = [], not_checked = [], bench = [], accepted = [], not_driven = [] } = tested;
   const part = ({ ref, name }: TestedPart) => {
     const path = ref.slice(1).split(".");
     // A pin stands for its part, and a name of neither is only text.
     const drawn = path.some((_, k) => instanceAt(scene, path.slice(0, path.length - k)) !== undefined);
-    if (!drawn) return <span className="py-1 font-semibold">{name}</span>;
+    if (!drawn) return <span className="py-1 font-semibold wrap-anywhere">{name}</span>;
     const on = pointed === ref;
     return (
       <button
         aria-label={`Point at ${name}`}
         aria-pressed={on}
-        className="min-h-8 rounded-full bg-orbe-field px-3 text-left text-sm font-semibold hover:bg-orbe-lift aria-pressed:bg-orbe-fg aria-pressed:text-orbe-ground pointer-coarse:min-h-10"
+        className="min-h-8 max-w-full rounded-2xl bg-orbe-field px-3 py-1 text-left text-sm font-semibold wrap-anywhere hover:bg-orbe-lift aria-pressed:bg-orbe-fg aria-pressed:text-orbe-ground pointer-coarse:min-h-10"
         data-testid="test-part"
         onClick={() => point(on ? null : ref)}
         type="button"
@@ -117,35 +119,41 @@ export function TestBody({ tested, scene, pointed, point }: { tested: Tested | n
   const parts = (list: readonly TestedPart[]) => (
     <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
       {list.map((each) => (
-        <li key={each.name}>{part(each)}</li>
+        <li className="min-w-0 max-w-full" key={each.name}>
+          {part(each)}
+        </li>
       ))}
     </ul>
   );
   const findings = (list: readonly TestedFinding[], tint: string, code: string) =>
     list.map((each, k) => (
-      <li className={`rounded-orbe px-3 py-2 ${tint}`} key={k}>
+      <li className={`rounded-orbe px-3 py-2 wrap-anywhere ${tint}`} key={k}>
         {each.message}
         <div className={`mt-0.5 font-orbe-mono text-xs ${code}`}>{each.code}</div>
+        {each.why === undefined ? null : <div className="mt-0.5">Reason given: {each.why}</div>}
         {each.refs.length === 0 ? null : <div className="mt-1.5">{parts(each.refs)}</div>}
       </li>
     ));
   const lines = (list: readonly string[]) =>
     list.map((line) => (
-      <li className="break-words font-orbe-mono text-xs leading-normal" key={line}>
+      <li className="font-orbe-mono text-xs leading-normal wrap-anywhere" key={line}>
         {line}
       </li>
     ));
   return (
     <div className="flex flex-col gap-3.5 px-3.5 pb-3.5 pt-0.5 text-sm leading-snug" data-testid="test-card">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <span className="font-semibold">
-          <Label tested={tested} />
+        <span className="min-w-0 max-w-full font-semibold">
+          <Label tested={tested} wrap />
         </span>
         {tested.at_s === undefined ? null : <Ago at_s={tested.at_s} />}
       </div>
-      {tested.why === undefined ? null : <p className="m-0">{tested.why}</p>}
-      {tested.state === "untested" ? <p className="m-0 text-orbe-muted">Ask your agent to run `orbe test`.</p> : null}
-      {tested.state === "out_of_date" ? <p className="m-0 text-orbe-muted">Run `orbe test` again to know.</p> : null}
+      {tested.why === undefined ? null : <p className="m-0 wrap-anywhere">{tested.why}</p>}
+      {tested.next === undefined ? null : (
+        <p className="m-0 text-orbe-muted" data-testid="test-next">
+          {tested.next}
+        </p>
+      )}
       {problems.length === 0 ? null : (
         <Section title="Problems">
           <ul className={LIST}>{findings(problems, "bg-orbe-bad/12", "text-orbe-bad")}</ul>
@@ -170,7 +178,9 @@ export function TestBody({ tested, scene, pointed, point }: { tested: Tested | n
         <Section title="orbe could not check">
           <ul className={LIST}>
             {not_checked.map((line) => (
-              <li key={line}>{line}</li>
+              <li className="wrap-anywhere" key={line}>
+                {line}
+              </li>
             ))}
           </ul>
         </Section>
@@ -178,6 +188,11 @@ export function TestBody({ tested, scene, pointed, point }: { tested: Tested | n
       {bench.length === 0 ? null : (
         <Section title="Check on the bench">
           <ul className={LIST}>{findings(bench, "bg-orbe-field", "text-orbe-muted")}</ul>
+        </Section>
+      )}
+      {accepted.length === 0 ? null : (
+        <Section title="Accepted in the scene">
+          <ul className={LIST}>{findings(accepted, "bg-orbe-field", "text-orbe-muted")}</ul>
         </Section>
       )}
       {not_driven.length === 0 ? null : <Section title="No test drove">{parts(not_driven)}</Section>}

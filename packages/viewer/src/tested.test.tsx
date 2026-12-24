@@ -97,10 +97,26 @@ test("the card lists only what the run gave", () => {
         not_run: ["tests/b.test"],
         not_checked: ["nano never started its sketch"],
         bench: [{ code: "margin.current", message: "check it", refs: [] }],
+        accepted: [{ code: "rating.voltage on lcd.VCC", message: "lcd.VCC is at 5 V", refs: [], why: "It takes it." }],
         not_driven: [{ ref: "@led1", name: "led1" }],
       }),
     ),
-  ).toEqual(["Problems", "Failed at", "Tests not run", "orbe could not check", "Check on the bench", "No test drove"]);
-  const stale = card(message({ state: "out_of_date", label: "out of date", why: "Changed since the last test: the sketch." }));
-  expect(stale.host.textContent).toContain("Changed since the last test: the sketch.");
+  ).toEqual(["Problems", "Failed at", "Tests not run", "orbe could not check", "Check on the bench", "Accepted in the scene", "No test drove"]);
+});
+
+test("the card gives the one next step the session names", () => {
+  const next = "Build the sketch, then run `orbe open` and `orbe test`.";
+  const stale = card(message({ state: "out_of_date", label: "sketch not built", why: "The sketch changed after `build/button.ino.hex` was built.", next }));
+  expect(stale.host.textContent).toContain("The sketch changed after `build/button.ino.hex` was built.");
+  expect(stale.host.querySelector("[data-testid=test-next]")?.textContent).toBe(next);
+  expect(stale.host.textContent?.match(/Run |run /g)).toHaveLength(1);
+  expect(card(message({})).host.querySelector("[data-testid=test-next]")).toBeNull();
+});
+
+test("the card says which warning the scene accepts, and why", () => {
+  const accepted = [{ code: "rating.voltage on lcd.VCC", message: "lcd.VCC is at 5 V", refs: [{ ref: "@led1", name: "led1" }], why: "The maker says it takes 5 V." }] as const;
+  const { host, parts } = card(message({ state: "noted", label: "1 accepted in the scene", accepted }));
+  const list = host.querySelector("[aria-label='Accepted in the scene']");
+  expect(list?.textContent).toBe("Accepted in the scenelcd.VCC is at 5 Vrating.voltage on lcd.VCCReason given: The maker says it takes 5 V.led1");
+  expect(parts()).toHaveLength(1);
 });
