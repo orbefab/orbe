@@ -26,19 +26,34 @@ pub struct BuiltIn {
 }
 
 /// Every file orbe carries.
-pub const BUILT_IN: &[BuiltIn] = &[BuiltIn {
-    kind: "esp32s3",
-    file: "esp32s3_rev0_rom.elf",
-    field: "rom",
-    sha256: "c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd",
-    bytes: 949_552,
-    flash_only: true,
-}];
+pub const BUILT_IN: &[BuiltIn] = &[
+    BuiltIn {
+        kind: "esp32s3",
+        file: "esp32s3_rev0_rom.elf",
+        field: "rom",
+        sha256: "c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd",
+        bytes: 949_552,
+        flash_only: true,
+    },
+    // Chip revision 3, which an ESP32-WROOM-32E carries. `src/preview.rs` holds it
+    // back with its kind.
+    #[cfg(feature = "preview")]
+    BuiltIn {
+        kind: "esp32",
+        file: "esp32_rev300_rom.elf",
+        field: "rom",
+        sha256: "920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31",
+        bytes: 857_500,
+        flash_only: true,
+    },
+];
 
 #[cfg(feature = "rom")]
 fn held(file: &str) -> Option<&'static [u8]> {
     match file {
         "esp32s3_rev0_rom.elf" => Some(include_bytes!("../rom/esp32s3_rev0_rom.elf")),
+        #[cfg(feature = "preview")]
+        "esp32_rev300_rom.elf" => Some(include_bytes!("../rom/esp32_rev300_rom.elf")),
         _ => None,
     }
 }
@@ -164,10 +179,11 @@ mod tests {
 
     #[cfg(feature = "rom")]
     #[test]
-    fn the_held_rom_is_the_one_the_table_names() {
-        let entry = &BUILT_IN[0];
-        let bytes = bytes(entry).unwrap();
-        assert_eq!(bytes.len() as u64, entry.bytes);
-        assert_eq!(Sha256::of(&bytes).to_string(), entry.sha256);
+    fn each_held_rom_is_the_one_the_table_names() {
+        for entry in BUILT_IN {
+            let bytes = bytes(entry).unwrap();
+            assert_eq!(bytes.len() as u64, entry.bytes, "{}", entry.file);
+            assert_eq!(Sha256::of(&bytes).to_string(), entry.sha256);
+        }
     }
 }

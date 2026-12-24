@@ -1,0 +1,25 @@
+ESP32 revision 3 mask ROM
+=========================
+
+File: esp32_rev300_rom.elf
+SHA-256: 920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31
+Length: 857500 bytes
+
+Taken from Espressif's esp-rom-elfs release 20241011, the file of that name
+inside esp-rom-elfs-20241011.tar.gz. The ELF is usable under the Apache
+License 2.0. LICENSE beside it is that licence, copied unchanged from
+https://github.com/espressif/esp-rom-elfs/blob/master/LICENSE
+
+From the README of https://github.com/espressif/esp-rom-elfs:
+
+    The ROMs of ESP32 series of chips are Copyright (c) 2015-2022
+    Espressif Systems (Shanghai) Co. Ltd.
+
+    The ROM code of the currently available ESP32 series of chips is not
+    open-source. You can use the ELF files in this repository under the
+    terms of Apache License 2.0.
+
+The ROM also includes third-party libraries. ESP-IDF v5.5.5 lists them for all
+its chips under "ROM Source Code Copyrights" in docs/en/COPYRIGHT.rst, and does
+not say which of them each ROM has. NOTICE beside this file has that text and
+the notices it names, and they hold for this ROM too.
