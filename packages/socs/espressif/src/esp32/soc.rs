@@ -787,6 +787,14 @@ impl Soc {
             self.memory.write(place, width, value);
             return Ok(());
         }
+        // The cache only reads, so IDF's fatal-errors guide lists a store here under this cause.
+        if flash::DATA.contains(&addr) || flash::CODE.contains(&addr) {
+            return Err(if self.dport.reads_flash(step.core, addr) {
+                Exit::Fault(Cause::LoadStoreError)
+            } else {
+                self.stop(Why::CacheOff(addr))
+            });
+        }
         let Some(register) = blocks::register(addr) else {
             return Err(self.absent(addr, Cause::StoreProhibited));
         };

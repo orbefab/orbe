@@ -1,4 +1,4 @@
-use orbe_xtensa::{Bus, Cycle, Width};
+use orbe_xtensa::{Bus, Cause, Cycle, Exit, Width};
 
 use super::rom::Rom;
 use super::soc::{CoreBus, Step};
@@ -212,4 +212,24 @@ fn the_setup_of_the_psram_is_named() {
     assert_eq!(store(3), Ok(()));
     let told = store(1).unwrap_err();
     assert!(told.starts_with("the external RAM (PSRAM)"), "{told}");
+}
+
+#[test]
+fn a_store_to_flash_is_a_crash() {
+    let mut chip = chip(HANG);
+    let step = Step {
+        core: CoreId::Pro,
+        start: Cycle(0),
+        other_sleeps: false,
+        watched: None,
+    };
+    let mut store =
+        |addr, value| CoreBus::new(&mut chip.soc, step).store(Cycle(0), addr, Width::Word, value);
+    // `DPORT_PRO_CACHE_CTRL_REG` with the cache on, and nothing masked in `CTRL1`.
+    store(0x3ff0_0040, 1 << 3).unwrap();
+    store(0x3ff0_0044, 0).unwrap();
+    for addr in [0x3f40_0000, 0x400d_0000] {
+        let crash = Err(Exit::Fault(Cause::LoadStoreError));
+        assert_eq!(store(addr, 1), crash, "{addr:#x}");
+    }
 }
