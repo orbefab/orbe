@@ -2,9 +2,9 @@
 # scripts/check.sh says what each command runs.
 # Lint (`check.sh lint`) and the Rust tests (`check.sh rust`) run in parallel on every pull
 # request, push to main and nightly, on arm runners. Main and nightly also run both on x64,
-# which a pull request does not. The Rust tests' workspace run is three nextest
-# `--partition hash:N/3` shards (`--pass 1`), and the run with the preview gate open
-# (`--pass 2`) is a fourth job, whole. Lint also runs clippy with the preview gate open, as the
+# which a pull request does not. The Rust tests' workspace run is four nextest
+# `--partition hash:N/4` shards (`--pass 1`), and the run with the preview gate open
+# (`--pass 2`) is a fifth job, whole. Lint also runs clippy with the preview gate open, as the
 # header of scripts/check.sh says. The other jobs run on x64.
 # wiki.wireshark.org refuses GitHub's runners, so orbe-net's WPA2-PSK replay test
 # skips here and the release runs it.
@@ -186,7 +186,7 @@ jobs:
           rustup target add wasm32-wasip1
           cargo clippy -p orbe --bins --locked --target wasm32-wasip1 -- -D warnings
 
-  # The workspace run is three nextest shards. The run with the preview gate open builds other
+  # The workspace run is four nextest shards. The run with the preview gate open builds other
   # features, so it runs whole in a job of its own, and no shard builds them. That job reads the
   # shards' cargo cache and saves none, so the cache keeps what the shards build.
   rust-tests:
@@ -202,7 +202,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04-arm"]' || '["ubuntu-24.04-arm", "ubuntu-24.04"]') }}
-        part: ["1/3", "2/3", "3/3", "preview"]
+        part: ["1/4", "2/4", "3/4", "4/4", "preview"]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
