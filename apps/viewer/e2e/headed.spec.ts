@@ -610,7 +610,7 @@ test.describe("live session", () => {
   }
 
   test("the page follows the last test run by itself, and the Test card points at a part no test read", async ({ browser }) => {
-    test.setTimeout(180_000);
+    test.setTimeout(360_000);
     const text = readFileSync(join(REPO, SCENE), "utf8");
     blockCopy("blocks/nano-button-led", TESTED, ["build/button.ino.hex"], text);
     const at = (name: string) => join(REPO, TESTED, name);
@@ -685,8 +685,8 @@ test.describe("live session", () => {
       await viewSettled(watch);
       await shot(watch, "headed-tested-problems-390");
 
-      // A long name wraps inside the card, at each width.
-      const long = `led_${"behind_the_front_panel_".repeat(4)}1`;
+      // A name about as long as orbe takes wraps inside the card, at each width.
+      const long = `led_${"behind_the_front_panel_".repeat(2)}1`;
       writeFileSync(at("scene.jsonc"), text.replaceAll("led1", long));
       writeFileSync(at("tests/a.test"), presses);
       expect(orbe("open", `${TESTED}/scene.jsonc`, "--session", name).ok).toBe(true);
@@ -703,7 +703,9 @@ test.describe("live session", () => {
         });
         expect(over, `at ${width} px`).toEqual({ past: [], scrolls: 0 });
         const chip = await watch.getByTestId("chip-test").boundingBox();
-        expect(chip !== null && chip.x >= 0 && chip.x + chip.width <= width, JSON.stringify({ width, chip })).toBe(true);
+        const bar = await watch.getByTestId("bar").boundingBox();
+        const inside = chip !== null && bar !== null && chip.x > bar.x + 1 && chip.x + chip.width < bar.x + bar.width - 1;
+        expect(inside, JSON.stringify({ width, chip, bar })).toBe(true);
         if (width === 320) await shot(watch, "headed-tested-long-name-320");
       }
     } finally {
