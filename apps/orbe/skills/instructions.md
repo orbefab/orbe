@@ -55,6 +55,6 @@ What helps a person build it right the first time:
 - Never write orbe's own names, such as `r1`, `w3` or `nano.D13`, for a beginner. Say "the 220 ohm resistor", "wire 3" and "pin D13".
 - Give the board to pick and the way to load the program, as `Program` in the facts has them, with what to try when the upload fails.
 - Say which metal tabs are live, and pass on each note under `Look at the real part`.
-- Keep it short. A page nobody finishes helps nobody.
+- Keep it short. Leave out anything the reader does not need to build, test or use the project.
 
 `orbe pack` does not check your words. Compare the page with `orbe facts` once more, leg by leg and wire by wire. Then look at the packed file about 390 pixels wide, and printed to PDF.
