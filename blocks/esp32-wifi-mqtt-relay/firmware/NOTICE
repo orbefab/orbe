@@ -6,9 +6,9 @@ temporary directory and compiled from there, with `SOURCE_DATE_EPOCH=1767225600`
 `-ffile-prefix-map=$work=/src -ffile-prefix-map=$HOME/.arduino15=/arduino15` on the C, C++ and
 assembler flags. `$work` is that directory. The repo's script
 `packages/socs/espressif/scripts/esp32-arduino.sh --out "$out" firmware/relay` runs that build.
-Two such builds in different directories are the same bytes. The app is 999648 bytes,
-55cd2ecba10cf180488737dfb07196bc31e6bf7d6625f5ca8895b91245d2ca4e. The ELF is
-000acbd3fe40791c6907104675aaaa25d5f2c9b72e0187df5bd31781aa998aae. The bootloader is 24992 bytes,
+Two such builds in different directories are the same bytes. The app is 999776 bytes,
+4aa21283d89519fe122cca7e08d0c7cc0122c11164a14e967680abe94e3e9dcc. The ELF is
+4635ed07eccef237daebbcfbbfcda2487747995d81a2a3b1afcaf904878eedcc. The bootloader is 24992 bytes,
 47bbbfca119fe87190f63a67af9d85adff6433bcf3812ec92a9b9c9416a53ad1. It is ESP-IDF's second stage
 bootloader as the core ships it. The partition table is 3072 bytes,
 148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1.

@@ -23,7 +23,7 @@ use live::common;
 const RELAY: &str = "devkitc-wifi-mqtt-relay";
 
 /// The relay Block in a folder of its own, beside a link to the repo's parts, with `test` as
-/// its only test.
+/// its only test and a retained `off` on `cmd/relay` at its broker.
 fn relay(test: &str) -> TempDir {
     let dir = tempfile::tempdir().unwrap();
     let block = dir.path().join("blocks").join(RELAY);
@@ -32,6 +32,11 @@ fn relay(test: &str) -> TempDir {
     fs::remove_dir_all(block.join("tests")).unwrap();
     fs::create_dir(block.join("tests")).unwrap();
     fs::write(block.join("tests/wifi.test"), test).unwrap();
+    let scene = fs::read_to_string(block.join("scene.jsonc")).unwrap();
+    let host = r#""host": "mqtt.orbe.test","#;
+    assert_eq!(scene.matches(host).count(), 1);
+    let seeded = format!(r#"{host} "retained": {{ "cmd/relay": "off" }},"#);
+    fs::write(block.join("scene.jsonc"), scene.replace(host, &seeded)).unwrap();
     dir
 }
 

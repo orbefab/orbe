@@ -15,7 +15,9 @@ void setup() {
   Serial.begin(115200);
   delay(100);  // the display module holds itself in reset for about 76 ms after power-on
   Wire.begin(sdaPin, sclPin);
-  if (!display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
+  // display.begin() does not notice a screen that is missing, so ask for its address first.
+  Wire.beginTransmission(0x3C);
+  if (Wire.endTransmission() != 0 || !display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
     Serial.println("no display");
     while (true) delay(1000);
   }
