@@ -13,12 +13,12 @@ export const DOCS_DESCRIPTION =
 
 /** What orbe checks, as Docs, llms.txt and README.md say it. A link to the parts follows. */
 export const WHAT_IT_CHECKS =
-  "orbe runs your firmware on simulated parts and checks the build against each part's datasheet. It checks the firmware, the wiring, the power and the parts' limits, and says what failed and why. It runs Arduino Nano and Uno boards, and ESP32-S3 boards and devices, with Wi-Fi on the ESP32-S3.";
+  "orbe runs your firmware on a simulated board with the rest of the circuit. It compares voltages and currents with each part's datasheet, and finds wiring mistakes such as a missing ground. It runs Arduino Nano and Uno boards, and ESP32-S3 boards and devices with Wi-Fi.";
 
 const CHECKS = `${WHAT_IT_CHECKS} [Parts](${ORIGIN}${at.parts}) lists them all.\n\n[${LIMITS.title}](${LIMITS.href})`;
 
 export const BLOCKS_DESCRIPTION =
-  "Small circuits that work. Play one in your browser, then make it yours.";
+  "Working example circuits. Run one in your browser, or have your agent change it.";
 
 export const partsDescription = (count: number) =>
   `The ${count} parts of the catalog, each with its pins, ratings, 3D model and files.`;

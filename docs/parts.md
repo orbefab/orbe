@@ -1,8 +1,8 @@
 # Parts of your own
 
-A part orbe does not have can be a folder in your project. `orbe skills get parts` says how to make one. This page says what orbe 1.x promises such a part, and what its 3D model has to be.
+A part orbe does not have can be a folder in your project. To make one, run `orbe skills get parts`. Below are the files it holds, the rules for its 3D model, and what stays the same through every orbe 1.x.
 
-## What 1.x promises
+## What stays the same in 1.x
 
 Every orbe 1.x reads every part file, scene and test that orbe 1.0.0 reads. orbe updates the parts in its own catalog when it changes something, and it cannot update yours, so this holds for your files too.
 
@@ -12,7 +12,7 @@ Every orbe 1.x reads every part file, scene and test that orbe 1.0.0 reads. orbe
 
 A file for a newer orbe may hold a key or an engine model yours does not know. orbe then names it, lists the ones it has, and says a newer orbe may read it.
 
-Three things can still change what a test says about your part in a 1.x. A fix to an engine model that was wrong against the datasheet can move a reading. A new check can warn about something no check saw before. A catalog part can get a corrected value, which reaches you only when you update that part. A new major version may change anything, as [decisions.md](decisions.md#catalog-versions-dec-16-2026) says.
+Three things can still change what a test says about your part in a 1.x. A fix to an engine model that was wrong against the datasheet can move a reading. A new check can warn about something no check saw before. A catalog part can get a corrected value, which reaches you only when you update that part. A new major version may change anything (see [decisions.md](decisions.md#catalog-versions-dec-16-2026)).
 
 A version whose value was wrong gets a notice, one sentence that says what was wrong. `orbe add`, `orbe outdated`, `orbe update` and `orbe part` print it for the parts in `parts/` and the parts inside those. A copy you made with `orbe part copy` is yours, so orbe never updates it and prints no notice on it. Keep the part it came from in `parts/`, and `orbe outdated` prints the notice there. Then make the same change in your copy.
 

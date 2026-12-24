@@ -1,12 +1,12 @@
 # orbe
 
-A hardware simulator for maker projects, driven by the AI agent you already use.
+orbe is a free, open source simulator for Arduino and ESP32-S3 projects. Your AI agent runs it from the command line to test the firmware and the wiring before you build. You can watch the circuit run in 3D in your browser.
 
-orbe runs your firmware on simulated Arduino and ESP32-S3 boards, so your agent can test a project's circuit and code before you buy parts or build it. orbe checks your agent's work, so the agent does not grade its own design. Your agent drives it from the command line, headless. You can watch the same circuit live in 3D. It works with any agent, on your own subscription. orbe is made by [Orbefab](https://orbefab.com), and its parts and Blocks are at [orbefab.com/orbe](https://orbefab.com/orbe/).
+It works with any agent that can run commands. The parts and the example circuits, called Blocks, are at [orbefab.com/orbe](https://orbefab.com/orbe/).
 
 ## What orbe checks
 
-orbe runs your firmware on simulated parts and checks the build against each part's datasheet. It checks the firmware, the wiring, the power and the parts' limits, and says what failed and why. It runs Arduino Nano and Uno boards, and ESP32-S3 boards and devices, with Wi-Fi on the ESP32-S3. [Parts](https://orbefab.com/orbe/parts/) lists them all.
+orbe runs your firmware on a simulated board with the rest of the circuit. It compares voltages and currents with each part's datasheet, and finds wiring mistakes such as a missing ground. It runs Arduino Nano and Uno boards, and ESP32-S3 boards and devices with Wi-Fi. [Parts](https://orbefab.com/orbe/parts/) lists them all.
 
 `orbe search <words>` finds a part or a [Block](https://orbefab.com/orbe/blocks/).
 
@@ -33,7 +33,17 @@ orbe play
 orbe close
 ```
 
-`orbe sheet` prints the build sheet, with the parts to buy, the wiring, the power and what to check on the bench. Your agent can write build instructions with pictures from `orbe facts`, `orbe draw` and `orbe pack`, and `orbe skills get instructions` says how. `orbe render` draws the running session's 3D view into a PNG. `orbe part <id>` prints a part's card. `orbe add` records each part in `orbe.jsonc`, with its version and hash. `orbe outdated` lists newer versions and copies you edited, `orbe update` replaces the copies you did not edit, and `orbe part copy <id> <new-name>` makes a part of your own to change. [Parts of your own](docs/parts.md) says what such a part holds and what orbe promises it.
+| Command | What it does |
+| --- | --- |
+| `orbe part <id>` | Prints a part's pins, ratings and what orbe does not simulate |
+| `orbe sheet` | Prints the parts to buy, the wiring, the power and what to check on the bench |
+| `orbe facts`, `orbe draw`, `orbe pack` | Give your agent the facts and pictures for build instructions, and pack them into one file |
+| `orbe render` | Saves a 3D picture of the running circuit as a PNG |
+| `orbe outdated` | Lists parts with a newer version, and copies you edited |
+| `orbe update` | Updates the parts you did not edit |
+| `orbe part copy <id> <new-name>` | Copies a part so you can change it. See [Parts of your own](docs/parts.md). |
+
+`orbe add` records each part's version and hash in `orbe.jsonc`.
 
 ## Give it to your agent
 
@@ -51,9 +61,8 @@ npx skills add orbefab/orbe
 
 ## Docs and contributing
 
-[What orbe does not simulate yet](docs/limits.md) says what is left to check on the real build.
-
-[docs/contributing.md](docs/contributing.md) says how to build `orbe` from source, run the checks, and find your way around the repo.
+- [What orbe does not simulate yet](docs/limits.md)
+- [Building orbe from source, and contributing](docs/contributing.md)
 
 ## License
 
