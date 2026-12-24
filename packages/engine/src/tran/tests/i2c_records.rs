@@ -222,6 +222,18 @@ fn a_regulator_its_loads_can_overrun_keeps_the_bus_on_its_edges() {
     assert!(!armed(&module("vcc", &load(33.0))));
     // A switch straight to ground.
     assert!(!armed(&module("vcc", &[switch("s1", "v33", "gnd")])));
+    // A USB bridge's line over the rail, which a button takes to ground, draws through the
+    // line's own resistance.
+    let line = |ohms: f64| {
+        let source = format!(
+            r#"{{ "name": "host", "kind": "voltage_source", "pins": {{ "p": "gate", "n": "v33" }},
+                  "voltage": {{ "value": 0, "unit": "V" }},
+                  "series_resistance": {{ "value": {ohms}, "unit": "ohm" }} }}"#
+        );
+        [source, switch("s1", "gate", "gnd")]
+    };
+    assert!(armed(&module("vcc", &line(1000.0))));
+    assert!(!armed(&module("vcc", &line(33.0))));
 }
 
 /// The Nano's own 5 V pull-ups push the OLED module's rail up while its display draws nothing.

@@ -10,7 +10,7 @@
 //! level for the whole run feeds it through parts that always conduct:
 //!
 //! - a diode, an inductor, or a resistor up to [`SERIES_OHMS`], such as a fuse or a battery's
-//!   own resistance,
+//!   own resistance, or a source's,
 //! - a linear regulator, while everything on its output together draws less than its current
 //!   limit.
 //!
@@ -72,8 +72,16 @@ impl<'a> Supplies<'a> {
             let volts = match &part.model {
                 Model::VoltageSource(source) if source.pins[0] == net => {
                     let level = source.voltage.as_steps();
-                    (level.filter(|level| level.events().is_empty()))
-                        .and_then(|level| Some(from(source.pins[1])? + level.initial().si.get()))
+                    let level = level.filter(|level| level.events().is_empty());
+                    let volts = level
+                        .and_then(|level| Some(from(source.pins[1])? + level.initial().si.get()));
+                    match source.series_resistance.as_ref().map(|ohms| ohms.si.get()) {
+                        None => volts,
+                        Some(ohms) if ohms <= SERIES_OHMS => {
+                            volts.and_then(|volts| behind(volts, ohms))
+                        }
+                        Some(_) => None,
+                    }
                 }
                 Model::LinearRegulator(regulator) if grounded(regulator, net) => {
                     from(regulator.pins[0]).and_then(|input| {
@@ -194,8 +202,25 @@ impl<'a> Supplies<'a> {
                     [a, b, ..] if a == net || b == net => volts / relay.coil_resistance.si.get(),
                     [_, _, com, no, nc] => past(com)? + past(no)? + past(nc)?,
                 },
-                // A signal's, such as a USB bridge's line. One over ground is another supply.
-                Model::VoltageSource(source) => past(other(source.pins, net))?,
+                // A signal's, such as a USB bridge's line, which its own resistance limits. One
+                // straight over ground is another supply.
+                Model::VoltageSource(source) => {
+                    let next = other(source.pins, net);
+                    let level = source.voltage.as_steps().map(|steps| {
+                        let set = steps.events().iter().map(|event| &event.to);
+                        // A host can also set it anew, up to the rail.
+                        (set.chain([steps.initial()]))
+                            .fold(volts, |most, level| most.max(level.si.get().abs()))
+                    });
+                    match (&source.series_resistance, level) {
+                        (Some(ohms), Some(level)) => {
+                            let most = (volts + level) / ohms.si.get();
+                            (self.drawn(next, volts + level, id, &mut seen.to_vec()))
+                                .map_or(most, |amps| amps.min(most))
+                        }
+                        _ => past(next)?,
+                    }
+                }
                 Model::Switch(switch) => past(other(switch.pins, net))?,
                 Model::Inductor(inductor) => past(other(inductor.pins, net))?,
                 // Its own resistance limits what it passes on, so what it reaches counts again
