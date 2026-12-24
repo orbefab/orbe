@@ -27,6 +27,12 @@
 //!   pin's `rating.voltage` counts how long the line sits past its ceiling, and a records line
 //!   sits high through every transfer, so a line whose level is past or near a ceiling keeps
 //!   its edges.
+//! - Of several rails, none can float past a limit. A regulator only gives, so a line's other
+//!   pull-ups push its rail up while it draws less than they pass in. The lows of a busy bus
+//!   pull such a rail back down on its edges, which records do not. So the level the rail can
+//!   float to keeps each chip on it, and on the line, out of the near band of its ceiling. A
+//!   bus with one rail does not have this check. There a module that draws nothing, on a bus
+//!   that is always busy, reads its rail as an idle bus would leave it.
 //!
 //! A bus that runs as records still gets the edge check's verdict. Each record carries the
 //! level changes a pin-level bus would have made on SCL and SDA, at their times, and the run
@@ -53,7 +59,7 @@ use crate::active::route::NetLines;
 use crate::active::{Chip, Core, I2cTake, Output};
 use crate::mna::Node;
 use crate::netlist::{Model, NetId, Netlist, PartId};
-use crate::ratings::Ceiling;
+use crate::ratings::{Ceiling, PinRatings};
 
 /// The hold every bus that runs as records takes: an SCL low longer than a target's data hold.
 pub(crate) const HOLD: I2cHold = I2cHold {
@@ -222,6 +228,7 @@ fn bus_qualifies(
             supplies.least(rail)?;
         }
     }
+    let mut pulls: Vec<Pull> = Vec::new();
     for (lane, &net) in nets.iter().enumerate() {
         // The line holds the net alone, since every resistor on it ends on a fixed rail.
         if lines.line(net) != [net] {
@@ -253,7 +260,14 @@ fn bus_qualifies(
                     return None;
                 }
                 least_amps += supplies.least(other)? / ohms;
-                amps += rail_volts(netlist, other)? / ohms;
+                let volts = rail_volts(netlist, other)?;
+                pulls.push(Pull {
+                    net,
+                    rail: Some(other),
+                    volts,
+                    ohms,
+                });
+                amps += volts / ohms;
                 siemens += 1.0 / ohms;
             }
         }
@@ -284,7 +298,14 @@ fn bus_qualifies(
                     (weak, strong) => weak.or(strong),
                 };
                 if let Some(ohms) = strongest {
-                    amps += rail_volts(netlist, output.vcc)? / ohms;
+                    let volts = rail_volts(netlist, output.vcc)?;
+                    pulls.push(Pull {
+                        net,
+                        rail: None,
+                        volts,
+                        ohms,
+                    });
+                    amps += volts / ohms;
                     siemens += 1.0 / ohms;
                 }
                 on.push((output, other.core.weakest(output.low.resistance)));
@@ -309,21 +330,92 @@ fn bus_qualifies(
             let Some(ratings) = crate::chip::pin_ratings(chip) else {
                 continue;
             };
-            for window in ratings.windows.iter().filter(|window| window.net == net) {
-                let ceiling = match window.above {
-                    None => continue,
-                    Some(Ceiling::Fixed(limit)) => limit * (1.0 - NEAR),
-                    Some(Ceiling::OverSupply(margin)) => {
-                        rail_volts(netlist, ratings.vcc.1)? + margin * (1.0 - NEAR)
-                    }
-                };
-                if volts > ceiling {
-                    return None;
-                }
+            if !keeps_under(netlist, &ratings, net, volts) {
+                return None;
             }
         }
     }
-    Some(())
+    rails_hold(netlist, &supplies, &pulls).then_some(())
+}
+
+/// Whether `volts` on `net` is under the near band of every ceiling `ratings` puts on it. A
+/// ceiling over the supply moves with it, so on the supply's own net there is none.
+fn keeps_under(netlist: &Netlist, ratings: &PinRatings, net: NetId, volts: f64) -> bool {
+    let windows = ratings.windows.iter().filter(|window| window.net == net);
+    let mut ceilings = windows.filter_map(|window| match window.above? {
+        Ceiling::Fixed(limit) => Some(Some(limit * (1.0 - NEAR))),
+        Ceiling::OverSupply(_) if ratings.vcc.1 == net => None,
+        Ceiling::OverSupply(margin) => {
+            Some(rail_volts(netlist, ratings.vcc.1).map(|vcc| vcc + margin * (1.0 - NEAR)))
+        }
+    });
+    let max = (ratings.supply_max.as_ref()).filter(|max| max.net == net);
+    ceilings.all(|ceiling| ceiling.is_some_and(|ceiling| volts <= ceiling))
+        && max.is_none_or(|max| volts <= max.max * (1.0 - NEAR))
+}
+
+/// A pull-up on one of the bus's lines.
+struct Pull {
+    net: NetId,
+    /// The rail a pull-up resistor goes to. `None` for a chip output's own.
+    rail: Option<NetId>,
+    /// Volt, the set voltage of its rail.
+    volts: f64,
+    ohms: f64,
+}
+
+/// Whether no rail of `pulls` can float past a limit, as the module says.
+fn rails_hold(netlist: &Netlist, supplies: &Supplies, pulls: &[Pull]) -> bool {
+    let mut rails: Vec<(NetId, f64)> = Vec::new();
+    for pull in pulls {
+        if let Some(rail) = pull.rail
+            && !rails.iter().any(|&(seen, _)| seen == rail)
+        {
+            rails.push((rail, pull.volts));
+        }
+    }
+    if rails.len() < 2 {
+        return true;
+    }
+    // A rail holds its level when it takes the most the lines can push into it.
+    let holds = |&(rail, volts): &(NetId, f64)| {
+        let lines: Vec<NetId> = (pulls.iter().filter(|pull| pull.rail == Some(rail)))
+            .map(|pull| pull.net)
+            .collect();
+        let push: f64 = (pulls.iter())
+            .filter(|pull| pull.rail != Some(rail) && lines.contains(&pull.net))
+            .map(|pull| (pull.volts - volts).max(0.0) / pull.ohms)
+            .sum();
+        push <= supplies.takes(rail, volts)
+    };
+    let floating: Vec<(NetId, f64)> = rails.into_iter().filter(|rail| !holds(rail)).collect();
+    // A floating rail follows its lines, which the pull-ups that hold set between them.
+    floating.iter().all(|&(rail, set)| {
+        let mut most = set;
+        for line in pulls.iter().filter(|pull| pull.rail == Some(rail)) {
+            let (mut siemens, mut amps) = (0.0, 0.0);
+            for pull in pulls.iter().filter(|pull| pull.net == line.net) {
+                if !floating.iter().any(|&(net, _)| pull.rail == Some(net)) {
+                    siemens += 1.0 / pull.ohms;
+                    amps += pull.volts / pull.ohms;
+                }
+            }
+            // With none that hold, no line is above the highest of them.
+            most = most.max(if siemens > 0.0 {
+                amps / siemens
+            } else {
+                pulls.iter().map(|pull| pull.volts).fold(set, f64::max)
+            });
+        }
+        netlist.parts().all(|(_, part)| match &part.model {
+            Model::Chip(chip) => crate::chip::pin_ratings(chip).is_none_or(|ratings| {
+                keeps_under(netlist, &ratings, rail, most)
+                    && (pulls.iter().filter(|pull| pull.rail == Some(rail)))
+                        .all(|pull| keeps_under(netlist, &ratings, pull.net, most))
+            }),
+            _ => true,
+        })
+    })
 }
 
 /// Whether each input of `chip` on `net` reads `volts` high, over the sheet's `VIH` where it

@@ -22,6 +22,7 @@
 use crate::active::Chip;
 use crate::chip::LinearRegulator;
 use crate::netlist::{Chip as ChipModel, Model, NetId, Netlist, PartId};
+use crate::semiconductor::Junction;
 
 /// Ohm, the most a resistor that only carries a supply has.
 const SERIES_OHMS: f64 = 10.0;
@@ -106,6 +107,55 @@ impl<'a> Supplies<'a> {
             };
         }
         most.filter(|&volts| volts > 0.0)
+    }
+
+    /// Ampere, at least what `rail` takes from another supply that pushes into it at its own
+    /// level, `volts` over ground. A source takes any current. A regulator takes none, so there
+    /// it is what resistors to ground, and through one LED or diode to ground, always draw.
+    pub(crate) fn takes(&self, rail: NetId, volts: f64) -> f64 {
+        let mut sum = 0.0;
+        for (_, part) in self.netlist.parts() {
+            match &part.model {
+                Model::VoltageSource(source) if source.pins == [rail, NetId::GROUND] => {
+                    return f64::INFINITY;
+                }
+                Model::Resistor(resistor) if resistor.pins.contains(&rail) => {
+                    let Some(ohms) = resistor.resistance.fixed() else {
+                        continue;
+                    };
+                    let amps = volts / ohms.si.get();
+                    sum += match other(resistor.pins, rail) {
+                        NetId::GROUND => amps,
+                        next => self.lit(next, volts, ohms.si.get()),
+                    };
+                }
+                _ => {}
+            }
+        }
+        sum
+    }
+
+    /// Ampere, at least what `ohms` from `volts` pass through a junction from `net` to ground.
+    /// 0 when more than that junction and the resistor sit on `net`.
+    fn lit(&self, net: NetId, volts: f64, ohms: f64) -> f64 {
+        let on = self.netlist.parts().map(|(_, part)| &part.model);
+        let on: Vec<&Model> = on.filter(|model| model.pins().contains(&net)).collect();
+        let junction = on.iter().find_map(|model| match model {
+            Model::Led(junction) | Model::Diode(junction)
+                if junction.pins == [net, NetId::GROUND] =>
+            {
+                Some(junction)
+            }
+            _ => None,
+        });
+        let (Some(junction), 2) = (junction, on.len()) else {
+            return 0.0;
+        };
+        // Its forward voltage at more current than flows is more than it has.
+        let ohms = ohms + junction.series_resistance.si.get();
+        let nvt = junction.emission_coefficient.si.get() * Junction::VT;
+        let forward = nvt * libm::log1p(volts / ohms / junction.saturation_current.si.get());
+        ((volts - forward) / ohms).max(0.0)
     }
 
     /// Ampere, the most the parts on `net` but `from` pass out of it with `net` at up to `volts`

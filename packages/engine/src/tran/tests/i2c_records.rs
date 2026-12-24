@@ -224,6 +224,27 @@ fn a_regulator_its_loads_can_overrun_keeps_the_bus_on_its_edges() {
     assert!(!armed(&module("vcc", &[switch("s1", "v33", "gnd")])));
 }
 
+/// The Nano's own 5 V pull-ups push the OLED module's rail up while its display draws nothing.
+/// The sensor module's power LED holds the other rail, and with it the lines. With no LED both
+/// rails float, past the display's 4 V.
+#[test]
+fn a_rail_that_can_float_past_a_limit_keeps_the_bus_on_its_edges() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/pack/nano-i2c-two-rails/netlist.json"
+    );
+    let mut doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let on = |doc: &serde_json::Value| {
+        armed(&crate::netlist::parse(doc.to_string().as_bytes()).unwrap())
+    };
+    assert!(on(&doc));
+    let parts = doc["parts"].as_array_mut().unwrap();
+    let led = parts.iter().position(|part| part["name"] == "imu__led");
+    parts.remove(led.unwrap());
+    assert!(!on(&doc));
+}
+
 /// The cst816 on 5 V reads high from 3.5 V, and pull-ups to 3.3 V leave the line under that,
 /// where it warns on its edges.
 #[test]
