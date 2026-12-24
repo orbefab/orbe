@@ -18,6 +18,7 @@ use std::sync::Arc;
 use sha2::{Digest, Sha256};
 
 use super::Segment;
+use crate::built_for::{HEADER, built_for};
 
 const SIZE: u32 = 16 << 20;
 const PARTITION_TABLE: usize = 0x8000;
@@ -28,9 +29,6 @@ const DATA: u8 = 1;
 const FACTORY: u8 = 0x00;
 const OTA_0: u8 = 0x10;
 const OTADATA: u8 = 0x00;
-const IMAGE_MAGIC: u8 = 0xe9;
-const CHIP_ID_ESP32S3: u16 = 9;
-const HEADER: usize = 24;
 const MAX_SEGMENTS: u8 = 16;
 const CHECKSUM_SEED: u8 = 0xef;
 const MMU_PAGE: u32 = 0x1_0000;
@@ -135,10 +133,7 @@ fn app_image(bytes: &[u8], partition: Range<usize>) -> Result<(u32, Vec<Segment>
     };
     let header = image.get(..HEADER).ok_or(ImageRule::Image)?;
     let count = header[1];
-    if header[0] != IMAGE_MAGIC
-        || count > MAX_SEGMENTS
-        || u16::from_le_bytes([header[12], header[13]]) != CHIP_ID_ESP32S3
-    {
+    if built_for(header) != Some("ESP32-S3") || count > MAX_SEGMENTS {
         return Err(ImageRule::Image);
     }
     let entry = word(4)?;
@@ -228,10 +223,10 @@ mod tests {
 
     /// An image with one IRAM segment holding the entry, and one IROM segment.
     fn image(sha: bool) -> Vec<u8> {
-        let mut image = vec![IMAGE_MAGIC, 2, 2, 0x2f];
+        let mut image = vec![crate::built_for::MAGIC, 2, 2, 0x2f];
         image.extend(0x4037_5000u32.to_le_bytes());
         image.extend([0xee, 0, 0, 0]);
-        image.extend(CHIP_ID_ESP32S3.to_le_bytes());
+        image.extend(9u16.to_le_bytes());
         image.extend([0; 9]);
         image.push(u8::from(sha));
         let mut checksum = CHECKSUM_SEED;

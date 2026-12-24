@@ -2744,17 +2744,24 @@ mod tests {
         parts
     }
 
-    /// A value for `param`, a required param: the first choice, a build of the Blocks for a
-    /// firmware file, or a number inside its range.
-    fn required_value(param: &orbe_scene::Param) -> String {
+    /// A value for `param`, a required param of `card`: the first choice, a build of the Blocks for
+    /// a firmware file, or a number inside its range. A part that takes a bootloader is an ESP32,
+    /// whose files an ESP32-S3 does not run.
+    fn required_value(card: &orbe_scene::Card, param: &orbe_scene::Param) -> String {
         if let Some(choices) = &param.choices {
             return serde_json::to_string(&choices[0].name).unwrap();
         }
         match (param.file.as_deref(), param.name.as_str()) {
             (Some("hex"), _) => return "\"build/button.ino.hex\"".into(),
-            (Some(_), "bootloader") => return "\"build/button.ino.bootloader.bin\"".into(),
-            (Some(_), "partitions") => return "\"build/button.ino.partitions.bin\"".into(),
-            (Some(_), _) => return "\"build/button.ino.bin\"".into(),
+            (Some(_), name) => {
+                let esp32 = card.params.iter().any(|param| param.name == "bootloader");
+                let build = if esp32 { "build/esp32" } else { "build" };
+                return match name {
+                    "bootloader" => format!("\"{build}/button.ino.bootloader.bin\""),
+                    "partitions" => format!("\"{build}/button.ino.partitions.bin\""),
+                    _ => format!("\"{build}/button.ino.bin\""),
+                };
+            }
             (None, _) => {}
         }
         if param.is_bool {
@@ -2785,7 +2792,11 @@ mod tests {
             let name = format!("u{i}");
             let mut fields = format!("\"type\": \"{}\"", card.name);
             for param in card.params.iter().filter(|param| param.required) {
-                fields.push_str(&format!(", \"{}\": {}", param.name, required_value(param)));
+                fields.push_str(&format!(
+                    ", \"{}\": {}",
+                    param.name,
+                    required_value(card, param)
+                ));
             }
             if let Some(entries) = accepts.get(&name) {
                 let entries: Vec<String> = entries
@@ -2805,8 +2816,13 @@ mod tests {
         let scene =
             format!("{{ \"format\": 4, \"parts\": {{ {parts} }}, \"ground\": \"u{ground}.GND\" }}");
         let build = |block: &str, file: &str| {
+            let to = if block == "esp32-button-led" {
+                "build/esp32"
+            } else {
+                "build"
+            };
             (
-                format!("build/{file}"),
+                format!("{to}/{file}"),
                 std::fs::read(root.join("blocks").join(block).join("build").join(file)).unwrap(),
             )
         };
@@ -2819,6 +2835,8 @@ mod tests {
             build("nano-button-led", "button.ino.hex"),
             build("devkitc-button-led", "button.ino.bin"),
             build("devkitc-button-led", "button.ino.partitions.bin"),
+            build("esp32-button-led", "button.ino.bin"),
+            build("esp32-button-led", "button.ino.partitions.bin"),
             build("esp32-button-led", "button.ino.bootloader.bin"),
         ])
         .with_catalog(catalog(&root))

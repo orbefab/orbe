@@ -26,13 +26,6 @@ fn every_part_under_parts_loads_in_a_format_this_binary_reads() {
         serde_json::to_string_pretty(&probe_ground()).unwrap(),
     )
     .unwrap();
-    // A required file param with no example is a file the user builds, such as a chip's app.
-    // The probe hands it the files `common::built` names.
-    for (path, bytes) in common::built() {
-        let at = dir.path().join(path);
-        fs::create_dir_all(at.parent().unwrap()).unwrap();
-        fs::write(at, bytes).unwrap();
-    }
     let cards = catalog_cards(&root.join("parts"));
     let mut loaded = 0usize;
     let mut failures = Vec::new();
@@ -49,6 +42,13 @@ fn every_part_under_parts_loads_in_a_format_this_binary_reads() {
             .iter()
             .find(|card| card.name == *id)
             .unwrap_or_else(|| panic!("{id} is in parts/ and has no card"));
+        // A required file param with no example is a file the user builds, such as a chip's app.
+        // The probe hands it the files `common::built` names.
+        for (path, bytes) in common::built(card) {
+            let at = dir.path().join(path);
+            fs::create_dir_all(at.parent().unwrap()).unwrap();
+            fs::write(at, bytes).unwrap();
+        }
         let scene = scene_for(&root, dir.path(), card, has_ground(&text));
         let path = dir.path().join("scene.jsonc");
         fs::write(&path, &scene).unwrap();

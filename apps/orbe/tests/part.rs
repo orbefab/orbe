@@ -945,6 +945,9 @@ fn seats_as_printed(
     let mut part_spec = serde_json::Map::new();
     part_spec.insert("type".into(), Value::String(id.to_string()));
     if let Some(params) = card["params"].as_array() {
+        // A part that takes a bootloader is an ESP32, whose files an ESP32-S3 does not run.
+        let esp32 = params.iter().any(|param| param["name"] == "bootloader");
+        let build = if esp32 { "build/esp32" } else { "build" };
         for param in params {
             if param["required"].as_bool() != Some(true) {
                 continue;
@@ -952,9 +955,9 @@ fn seats_as_printed(
             let name = param["name"].as_str().unwrap();
             let value = match name {
                 "firmware" => Value::String("build/button.ino.hex".into()),
-                "app" => Value::String("build/button.ino.bin".into()),
-                "partitions" => Value::String("build/button.ino.partitions.bin".into()),
-                "bootloader" => Value::String("build/button.ino.bootloader.bin".into()),
+                "app" => Value::String(format!("{build}/button.ino.bin")),
+                "partitions" => Value::String(format!("{build}/button.ino.partitions.bin")),
+                "bootloader" => Value::String(format!("{build}/button.ino.bootloader.bin")),
                 _ => param["example"].clone(),
             };
             assert!(
@@ -1081,11 +1084,10 @@ fn every_part_card_breadboard_line_seats_as_printed() {
             project.path().join("build/button.ino.partitions.bin"),
         )
         .unwrap();
-        fs::copy(
-            repo.join("blocks/esp32-button-led/build/button.ino.bootloader.bin"),
-            project.path().join("build/button.ino.bootloader.bin"),
-        )
-        .unwrap();
+        common::copy_dir(
+            &repo.join("blocks/esp32-button-led/build"),
+            &project.path().join("build/esp32"),
+        );
         project
     };
 

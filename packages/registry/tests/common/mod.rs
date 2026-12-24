@@ -26,26 +26,33 @@ pub fn record(output: &BTreeMap<String, Vec<u8>>, address: &str) -> Value {
     serde_json::from_slice(bytes).unwrap()
 }
 
-/// An ESP-IDF app and its partition table, from the scene crate's fixtures, as a part placed
-/// alone names them: the files a user builds for a chip's `app` and `partitions`.
-pub fn built() -> Vec<(PathBuf, Vec<u8>)> {
+/// The files a user builds for the chip `card` places, as a part placed alone names them. A part
+/// that takes a bootloader is an ESP32, and gets a Block's sketch. Any other gets the ESP32-S3's
+/// app and partition table from the scene crate's fixtures.
+pub fn built(card: &orbe_scene::Card) -> Vec<(PathBuf, Vec<u8>)> {
     let hello = "packages/scene/tests/fixtures/esp32s3-hello/firmware";
-    [
-        ("app.bin", format!("{hello}/hello_world.bin")),
-        ("partitions.bin", format!("{hello}/partition-table.bin")),
-        (
-            "bootloader.bin",
-            "blocks/esp32-button-led/build/button.ino.bootloader.bin".to_string(),
-        ),
-    ]
-    .into_iter()
-    .map(|(name, file)| {
-        (
-            Path::new(orbe_registry::UNBUILT_DIR).join(name),
-            fs::read(repo().join(file)).unwrap(),
-        )
-    })
-    .collect()
+    let button = "blocks/esp32-button-led/build/button.ino";
+    let files = if card.params.iter().any(|param| param.name == "bootloader") {
+        vec![
+            ("app.bin", format!("{button}.bin")),
+            ("partitions.bin", format!("{button}.partitions.bin")),
+            ("bootloader.bin", format!("{button}.bootloader.bin")),
+        ]
+    } else {
+        vec![
+            ("app.bin", format!("{hello}/hello_world.bin")),
+            ("partitions.bin", format!("{hello}/partition-table.bin")),
+        ]
+    };
+    files
+        .into_iter()
+        .map(|(name, file)| {
+            (
+                Path::new(orbe_registry::UNBUILT_DIR).join(name),
+                fs::read(repo().join(file)).unwrap(),
+            )
+        })
+        .collect()
 }
 
 /// The newest version of `id` among the records in `output`.

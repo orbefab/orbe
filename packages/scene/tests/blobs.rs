@@ -337,3 +337,110 @@ fn an_esp32s3_part_that_maps_no_gnd_is_refused() {
         "VCC, 0V",
     );
 }
+
+/// Makes the image `file` of `project` one built for the chip `id` names in its header.
+fn built_for(project: &Path, file: &str, id: u8) {
+    let path = project.join(file);
+    let mut bytes = fs::read(&path).unwrap();
+    bytes[12] = id;
+    fs::write(path, bytes).unwrap();
+}
+
+/// Each chip reads an ESP-IDF image's header by the one rule, so an ESP32's app on an ESP32-S3 is
+/// one error at the app, and the engine's own words on the image stay out.
+#[test]
+fn an_app_built_for_another_chip_is_one_error_that_names_both_chips() {
+    let project = project();
+    built_for(project.path(), "firmware/hello_world.bin", 0);
+    let found = errors(project.path());
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].code, Code::Param);
+    assert_eq!(
+        found[0].line,
+        line_of(project.path(), "scene.jsonc", "\"app\":")
+    );
+    assert_eq!(
+        found[0].message,
+        "`u1.app` (firmware/hello_world.bin) is built for the ESP32, and `u1` has the ESP32-S3"
+    );
+    assert_eq!(
+        found[0].hint,
+        "build the sketch again for the ESP32-S3, and use the files of that build"
+    );
+}
+
+/// A project with `board`, a board of the catalog, whose params are `files`.
+fn on_a_board(board: &str, files: &str) -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    common::link_parts(dir.path());
+    let scene = format!(
+        r#"{{ "format": 4, "parts": {{ "board": {{ "type": "{board}", {files} }} }}, "layout": {{ "board": {{ "at": [0, 0, 0] }} }} }}"#
+    );
+    fs::write(dir.path().join("scene.jsonc"), scene).unwrap();
+    let mut image = vec![0; 64];
+    image[0] = 0xe9;
+    for (name, id) in [("s3.bin", 9), ("esp32.bin", 0), ("c3.bin", 5)] {
+        image[12] = id;
+        fs::write(dir.path().join(name), &image).unwrap();
+    }
+    fs::write(dir.path().join("table.bin"), [0xaa, 0x50]).unwrap();
+    dir
+}
+
+#[test]
+fn a_board_names_the_fqbn_to_build_with() {
+    let cases = [
+        (
+            "esp32-devkitc-v4",
+            r#""bootloader": "s3.bin", "partitions": "table.bin", "app": "s3.bin""#,
+            "`board.bootloader` (s3.bin) and `board.app` (s3.bin) are built for the ESP32-S3, and `board` has the ESP32",
+            "esp32:esp32:esp32",
+        ),
+        (
+            "esp32-devkitc-v4",
+            r#""bootloader": "esp32.bin", "partitions": "table.bin", "app": "c3.bin""#,
+            "`board.app` (c3.bin) is built for the ESP32-C3, and `board` has the ESP32",
+            "esp32:esp32:esp32",
+        ),
+        (
+            "esp32s3-devkitc-1",
+            r#""partitions": "table.bin", "app": "esp32.bin""#,
+            "`board.app` (esp32.bin) is built for the ESP32, and `board` has the ESP32-S3",
+            "esp32:esp32:esp32s3",
+        ),
+    ];
+    for (board, files, message, fqbn) in cases {
+        let project = on_a_board(board, files);
+        let found = errors(project.path());
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!(found[0].message, message);
+        assert_eq!(
+            found[0].hint,
+            format!("build the sketch again with `--fqbn {fqbn}`, and use the files of that build")
+        );
+    }
+}
+
+/// The scene is where the file is missing, so nothing is said of the chip inside the board.
+#[test]
+fn a_board_without_one_of_its_files_is_one_error_at_the_board() {
+    let all = [
+        ("bootloader", "esp32.bin"),
+        ("partitions", "table.bin"),
+        ("app", "esp32.bin"),
+    ];
+    for (missing, _) in all {
+        let files: Vec<String> = (all.iter())
+            .filter(|(param, _)| *param != missing)
+            .map(|(param, file)| format!(r#""{param}": "{file}""#))
+            .collect();
+        let project = on_a_board("esp32-devkitc-v4", &files.join(", "));
+        let found = errors(project.path());
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!(found[0].message, format!("`board` needs param `{missing}`"));
+        assert_eq!(
+            found[0].hint,
+            "esp32-devkitc-v4 takes bootloader, partitions, app"
+        );
+    }
+}

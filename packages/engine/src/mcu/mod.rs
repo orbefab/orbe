@@ -33,6 +33,18 @@ pub use esp32s3::{Esp32s3, Esp32s3Firmware};
 pub(crate) use espressif::delayed_reset;
 pub(crate) use report::{fault, note, symbolize};
 
+/// The chip `image` was built for and the chip a part of `kind` has, when they are two. An ESP-IDF
+/// image names its chip in its header, and any other file says nothing.
+pub fn other_chip(kind: &str, image: &[u8]) -> Option<(&'static str, &'static str)> {
+    let has = match kind {
+        "esp32" => "ESP32",
+        "esp32s3" => "ESP32-S3",
+        _ => return None,
+    };
+    let built_for = orbe_espressif::built_for(image)?;
+    (built_for != has).then_some((built_for, has))
+}
+
 /// A chip, and the net of each of its outputs, the records it sent that it still holds and the
 /// frame it put on the air that ended at its last stop.
 #[derive(Debug)]
