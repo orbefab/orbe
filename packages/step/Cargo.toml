@@ -1,0 +1,15 @@
+[package]
+name = "orbe-step"
+description = "Reads the shapes of a STEP file as triangles with colours, names and the tree of parts."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+libm.workspace = true
+robust.workspace = true
+
+[lints]
+workspace = true

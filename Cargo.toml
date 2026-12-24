@@ -14,6 +14,7 @@ members = [
   "packages/net",
   "packages/crypto",
   "packages/scratch",
+  "packages/step",
   "packages/cores/*",
   "packages/socs/*",
 ]
@@ -109,6 +110,9 @@ opt-level = 3
 
 # The pictures `orbe render` draws, and the tests that compare them.
 [profile.dev.package.orbe-render]
+opt-level = 3
+
+[profile.dev.package.orbe-step]
 opt-level = 3
 
 [profile.dev.package.miniz_oxide]
