@@ -110,6 +110,8 @@ pub struct Body {
 
 #[derive(Clone, Debug)]
 pub struct Face {
+    /// The face's number in the file.
+    pub number: u64,
     pub colour: Option<Colour>,
     pub mesh: FaceMesh,
 }
@@ -152,6 +154,8 @@ pub struct Measures {
     pub open_edges: usize,
     /// Open edges of solids, which should have none.
     pub open_solid_edges: usize,
+    /// Each solid's volume and its middle.
+    pub each: Vec<(f64, V3)>,
 }
 
 impl Model {
@@ -186,6 +190,7 @@ impl Model {
             solids: 0,
             open_edges: 0,
             open_solid_edges: 0,
+            each: Vec::new(),
         };
         let mut moment = V3::default();
         for (i, at, _) in self.placed() {
@@ -213,7 +218,10 @@ impl Model {
                     m.open_solid_edges += b.open_edges;
                     m.volume += volume.abs();
                     let sign = if volume < 0.0 { -1.0 } else { 1.0 };
-                    moment = moment + (first * sign) + o * volume.abs();
+                    let own = first * sign + o * volume.abs();
+                    moment = moment + own;
+                    m.each
+                        .push((volume.abs(), own * (1.0 / volume.abs().max(1e-300))));
                 }
             }
         }

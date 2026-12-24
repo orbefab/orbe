@@ -1,23 +1,28 @@
 //! Reads a STEP file and prints what it measures, as JSON. With a second path it also writes
 //! the GLB there.
 //!
-//! Usage: convert <file.step> [<out.glb>] [--chord <mm>] [--angle <radians>]
+//! Usage: convert <file.step> [<out.glb>] [--chord <mm>] [--angle <radians>] [--faces]
+//!
+//! `--faces` prints a line for each face instead: its number, area and middle.
 #![allow(clippy::disallowed_methods)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
-use orbe_step::{Options, glb, read};
+use orbe_step::math::V3;
+use orbe_step::{Model, Options, glb, read};
 
 fn main() {
     let mut options = Options::default();
     let mut paths = Vec::new();
+    let mut faces = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut number = || args.next().and_then(|n| n.parse::<f64>().ok());
         match a.as_str() {
             "--chord" => options.chord = number(),
             "--angle" => options.angle = number().unwrap_or(options.angle),
+            "--faces" => faces = true,
             _ => paths.push(a),
         }
     }
@@ -49,6 +54,10 @@ fn main() {
     {
         eprintln!("{to}: {e}");
         std::process::exit(2);
+    }
+    if faces {
+        print_faces(&model);
+        return;
     }
     let m = model.measure();
     let mut colours: BTreeMap<String, f64> = BTreeMap::new();
@@ -89,9 +98,9 @@ fn main() {
         .filter(|n| n.shape.is_some())
         .map(|n| n.name.as_str())
         .collect();
-    let list = |v: orbe_step::math::V3| format!("{},{},{}", v.x, v.y, v.z);
+    let list = |v: V3| format!("{},{},{}", v.x, v.y, v.z);
     println!(
-        "{{\"ok\":true,\"volume\":{},\"area\":{},\"centroid\":[{}],\"bbox\":[{},{}],\"triangles\":{},\"solids\":{},\"open_edges\":{},\"open_solid_edges\":{},\"nodes\":{},\"names\":[{}],\"colors\":{:?},\"warnings\":[{}],\"read_s\":{read_s},\"write_s\":{write_s},\"glb_bytes\":{}}}",
+        "{{\"ok\":true,\"volume\":{},\"area\":{},\"centroid\":[{}],\"bbox\":[{},{}],\"triangles\":{},\"solids\":{},\"open_edges\":{},\"open_solid_edges\":{},\"nodes\":{},\"names\":[{}],\"colors\":{:?},\"warnings\":[{}],\"read_s\":{read_s},\"write_s\":{write_s},\"glb_bytes\":{},\"per_solid\":[{}]}}",
         m.volume,
         m.area,
         list(m.centre),
@@ -105,6 +114,31 @@ fn main() {
         names.into_iter().map(json).collect::<Vec<_>>().join(","),
         colours,
         model.warnings.iter().map(|w| json(w)).collect::<Vec<_>>().join(","),
-        out.len()
+        out.len(),
+        m.each
+            .iter()
+            .take(3000)
+            .map(|(v, c)| format!("[{v},{}]", list(*c)))
+            .collect::<Vec<_>>()
+            .join(",")
     );
+}
+
+fn print_faces(model: &Model) {
+    for (i, at, _) in model.placed() {
+        for b in model.nodes[i].shape.iter().flat_map(|s| &model.shapes[*s].bodies) {
+            for f in &b.faces {
+                let (mut area, mut middle) = (0.0, V3::default());
+                for t in &f.mesh.triangles {
+                    let [p, q, r] =
+                        t.map(|i| at.point(b.points[f.mesh.points[i as usize] as usize]));
+                    let a = (q - p).cross(r - p).len() / 2.0;
+                    area += a;
+                    middle = middle + (p + q + r) * (a / 3.0);
+                }
+                let c = middle * (1.0 / area.max(1e-300));
+                println!("{} {area} {} {} {}", f.number, c.x, c.y, c.z);
+            }
+        }
+    }
 }

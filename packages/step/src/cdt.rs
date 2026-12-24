@@ -16,7 +16,8 @@ pub struct Tri {
     pub n: [u32; 3],
     /// How often that edge was asked for. Such an edge never moves.
     pub kept: [u8; 3],
-    pub inside: bool,
+    /// How often the borders go round it. Zero is outside.
+    pub wind: i8,
 }
 
 #[derive(Debug)]
@@ -71,7 +72,7 @@ impl Cdt {
                 v: [0, 1, 2],
                 n: [NONE; 3],
                 kept: [0; 3],
-                inside: false,
+                wind: 0,
             }],
             at: vec![0; 3],
             last: 0,
@@ -150,7 +151,7 @@ impl Cdt {
                         v: [old.v[i], old.v[(i + 1) % 3], id],
                         n: [old.n[i], ids[(i + 1) % 3], ids[(i + 2) % 3]],
                         kept: [old.kept[i], 0, 0],
-                        inside: old.inside,
+                        wind: old.wind,
                     };
                     if i == 0 {
                         self.tris[t as usize] = tri;
@@ -177,13 +178,13 @@ impl Cdt {
                     v: [a, id, d],
                     n: [NONE, t2, da.0],
                     kept: [kept, 0, da.1],
-                    inside: old.inside,
+                    wind: old.wind,
                 };
                 self.tris.push(Tri {
                     v: [id, b, d],
                     n: [NONE, bd.0, t],
                     kept: [kept, bd.1, 0],
-                    inside: old.inside,
+                    wind: old.wind,
                 });
                 self.point_back(bd.0, t, t2);
                 self.at[a as usize] = t;
@@ -202,13 +203,13 @@ impl Cdt {
                         v: [b, id, e],
                         n: [t2, u2, eb.0],
                         kept: [kept, 0, eb.1],
-                        inside: far.inside,
+                        wind: far.wind,
                     };
                     self.tris.push(Tri {
                         v: [id, a, e],
                         n: [t, ae.0, u],
                         kept: [kept, ae.1, 0],
-                        inside: far.inside,
+                        wind: far.wind,
                     });
                     self.point_back(ae.0, u, u2);
                     self.at[e as usize] = u;
@@ -285,13 +286,13 @@ impl Cdt {
             v: [p, e, d],
             n: [pe.0, u, dp.0],
             kept: [pe.1, 0, dp.1],
-            inside: a.inside,
+            wind: a.wind,
         };
         self.tris[u as usize] = Tri {
             v: [q, d, e],
             n: [qd.0, t, eq.0],
             kept: [qd.1, 0, eq.1],
-            inside: b.inside,
+            wind: b.wind,
         };
         self.point_back(pe.0, u, t);
         self.point_back(qd.0, t, u);
@@ -480,12 +481,12 @@ impl Cdt {
         Ok(())
     }
 
-    /// Marks the triangles that lie inside the kept edges. An edge kept twice separates nothing.
-    pub fn mark_inside(&mut self) {
+    /// Counts how often the borders go round each triangle. `net` says how often a kept edge runs
+    /// from its first point to its second, less how often it runs back.
+    pub fn mark(&mut self, net: &dyn Fn(u32, u32) -> i8) {
         let mut seen = vec![false; self.tris.len()];
         let start = self.at[0];
         seen[start as usize] = true;
-        self.tris[start as usize].inside = false;
         let mut todo = vec![start];
         while let Some(t) = todo.pop() {
             let tri = self.tris[t as usize];
@@ -493,7 +494,12 @@ impl Cdt {
                 let n = tri.n[i];
                 if n != NONE && !seen[n as usize] {
                     seen[n as usize] = true;
-                    self.tris[n as usize].inside = tri.inside ^ (tri.kept[i] % 2 == 1);
+                    let step = if tri.kept[i] > 0 {
+                        net(tri.v[i], tri.v[(i + 1) % 3])
+                    } else {
+                        0
+                    };
+                    self.tris[n as usize].wind = tri.wind.saturating_sub(step);
                     todo.push(n);
                 }
             }
@@ -525,19 +531,29 @@ mod tests {
     fn area(c: &Cdt) -> f64 {
         c.tris
             .iter()
-            .filter(|t| t.inside)
             .map(|t| {
                 let [a, b, d] = t.v.map(|v| c.p[v as usize]);
-                0.5 * side(a, b, d)
+                0.5 * side(a, b, d) * f64::from(t.wind)
             })
             .sum()
     }
 
-    fn ring(c: &mut Cdt, pts: &[P2]) {
+    fn ring(c: &mut Cdt, pts: &[P2]) -> Vec<u32> {
         let ids: Vec<u32> = pts.iter().map(|p| c.insert(*p)).collect();
         for i in 0..ids.len() {
             c.keep(ids[i], ids[(i + 1) % ids.len()]).unwrap();
         }
+        ids
+    }
+
+    fn mark(c: &mut Cdt, rings: &[Vec<u32>]) {
+        let runs = |a: u32, b: u32| {
+            let after = |r: &Vec<u32>, i: usize| r[(i + 1) % r.len()];
+            rings
+                .iter()
+                .any(|r| (0..r.len()).any(|i| r[i] == a && after(r, i) == b))
+        };
+        c.mark(&|a, b| i8::from(runs(a, b)) - i8::from(runs(b, a)));
     }
 
     #[test]
@@ -548,9 +564,9 @@ mod tests {
                 c.insert([f64::from(i), f64::from(j)]);
             }
         }
-        ring(&mut c, &[[0.0, 0.0], [10.0, 0.5], [10.0, 10.0], [0.0, 10.0]]);
-        ring(&mut c, &[[3.1, 3.2], [3.3, 7.7], [7.2, 6.9], [6.8, 3.4]]);
-        c.mark_inside();
+        let outer = ring(&mut c, &[[0.0, 0.0], [10.0, 0.5], [10.0, 10.0], [0.0, 10.0]]);
+        let inner = ring(&mut c, &[[3.1, 3.2], [3.3, 7.7], [7.2, 6.9], [6.8, 3.4]]);
+        mark(&mut c, &[outer, inner]);
         sound(&c);
         let hole = side([3.1, 3.2], [7.2, 6.9], [3.3, 7.7]) + side([3.1, 3.2], [6.8, 3.4], [7.2, 6.9]);
         assert!((area(&c) - 97.5 + 0.5 * hole).abs() < 1e-9);
@@ -574,8 +590,8 @@ mod tests {
                 [r * k, r * s]
             })
             .collect();
-        ring(&mut c, &star);
-        c.mark_inside();
+        let star_ids = ring(&mut c, &star);
+        mark(&mut c, &[star_ids]);
         sound(&c);
         let want: f64 = (0..60)
             .map(|i| {

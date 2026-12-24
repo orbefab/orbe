@@ -86,6 +86,16 @@ fn area(c: &[Corner]) -> f64 {
     0.5 * sum
 }
 
+/// Runs a ring the other way. Each corner takes the edge that now leaves it.
+fn turn_back(c: &mut [Corner]) {
+    let edges: Vec<u32> = c.iter().map(|c| c.edge).collect();
+    let n = c.len();
+    c.reverse();
+    for (i, c) in c.iter_mut().enumerate() {
+        c.edge = edges[(2 * n - 2 - i) % n];
+    }
+}
+
 fn holds(c: &[Corner], p: Uv) -> bool {
     let mut yes = false;
     for i in 0..c.len() {
@@ -303,9 +313,14 @@ impl Mesher<'_> {
 
     /// Joins the loops into closed rings around the face.
     fn join(&mut self, flats: Vec<Flat>) -> Result<(), FaceError> {
+        let any = !flats.is_empty();
         let (round, flat): (Vec<Flat>, Vec<Flat>) =
             flats.into_iter().partition(|f| f.turns != [0, 0]);
         let mut flat: Vec<Flat> = flat.into_iter().filter(|f| f.c.len() > 2).collect();
+        // A border that only runs there and back encloses nothing.
+        if round.is_empty() && flat.is_empty() && any {
+            return Ok(());
+        }
         let outer = if round.is_empty() {
             let outer = (0..flat.len()).max_by(|a, b| {
                 area(&flat[*a].c).total_cmp(&area(&flat[*b].c))
@@ -344,6 +359,23 @@ impl Mesher<'_> {
                 });
             if let Some(d) = shift {
                 f.shift(d);
+            }
+        }
+        // The face lies left of its outer border and left of each hole, whatever the file says.
+        let mut outer = outer;
+        if area(&outer) < 0.0 {
+            turn_back(&mut outer);
+        }
+        let islands: Vec<bool> = flat
+            .iter()
+            .map(|f| {
+                flat.iter()
+                    .any(|h| area(&h.c) < 0.0 && holds(&h.c, f.c[0].uv))
+            })
+            .collect();
+        for (f, island) in flat.iter_mut().zip(islands) {
+            if area(&f.c) > 0.0 && !island {
+                turn_back(&mut f.c);
             }
         }
         self.rings.push(outer);
@@ -697,6 +729,9 @@ impl Mesher<'_> {
 
     /// Fills the rings with triangles.
     fn fill(&mut self, reversed: bool, force: bool) -> Result<FaceMesh, FaceError> {
+        if self.rings.is_empty() {
+            return Ok(FaceMesh::default());
+        }
         let mut lo = [f64::INFINITY; 2];
         let mut hi = [f64::NEG_INFINITY; 2];
         for c in self.rings.iter().flatten() {
@@ -745,7 +780,14 @@ impl Mesher<'_> {
             f.crossing.dedup();
             return Err(FaceError::Crossing(f.crossing));
         }
-        f.t.mark_inside();
+        let edges = &f.edges;
+        f.t.mark(&|a, b| {
+            let all = edges.get(&(a.min(b), a.max(b)));
+            all.into_iter()
+                .flatten()
+                .map(|e| if e.0 == a { 1 } else { -1 })
+                .sum()
+        });
         if !plane {
             self.grid(&mut f, &lines, &flat);
             self.refine(&mut f, &flat);
@@ -841,7 +883,7 @@ impl Mesher<'_> {
                     continue;
                 };
                 let tri = f.t.tris[t as usize];
-                if !tri.inside || f.crowded(&tri, q) {
+                if tri.wind == 0 || f.crowded(&tri, q) {
                     continue;
                 }
                 let p = self.s.eval(uv[0], uv[1]).0;
@@ -864,7 +906,7 @@ impl Mesher<'_> {
             }
             let mut split = Vec::new();
             for t in &f.t.tris {
-                if !t.inside {
+                if t.wind == 0 {
                     continue;
                 }
                 for i in 0..3 {
@@ -902,10 +944,10 @@ impl Mesher<'_> {
                 let q = flat(uv);
                 let spot = f.t.locate(q);
                 let ok = match spot {
-                    Spot::In(t) => f.t.tris[t as usize].inside,
+                    Spot::In(t) => f.t.tris[t as usize].wind != 0,
                     Spot::Edge(t, i) => {
                         let t = f.t.tris[t as usize];
-                        t.inside && t.kept[i] == 0
+                        t.wind != 0 && t.kept[i] == 0
                     }
                     Spot::Corner(_) => false,
                 };
@@ -923,7 +965,12 @@ impl Mesher<'_> {
     fn collect(&self, f: &Fill, reversed: bool) -> FaceMesh {
         let mut out = FaceMesh::default();
         let mut places: BTreeMap<u32, u32> = BTreeMap::new();
-        let inside = f.t.tris.iter().filter(|t| t.inside).map(|t| t.v);
+        // Where borders overlap, the face runs backwards. Drawing it so keeps the body closed.
+        let inside = f.t.tris.iter().flat_map(|t| {
+            let [a, b, c] = t.v;
+            let v = if t.wind < 0 { [a, c, b] } else { t.v };
+            std::iter::repeat_n(v, usize::from(t.wind.unsigned_abs().min(4)))
+        });
         for t in inside.chain(f.slivers.iter().copied()) {
             let p = t.map(|v| f.point[v as usize]);
             if p[0] == p[1] || p[1] == p[2] || p[2] == p[0] {

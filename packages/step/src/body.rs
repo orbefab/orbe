@@ -20,6 +20,8 @@ const MAX_EDGE: usize = 20_000;
 pub struct BodyRecords {
     /// Each face and whether its outward side is turned over.
     pub faces: Vec<(Id, bool)>,
+    /// Where the faces of each further shell start. In a solid those are the hollows.
+    pub hollows: Vec<usize>,
     /// Whether the faces close a volume, as the file tells it.
     pub solid: bool,
 }
@@ -158,7 +160,10 @@ pub fn build(
             .filter_map(|f| Some((f.record, f.mesh?)))
             .collect(),
     };
-    out.tidy(records.solid);
+    if records.solid {
+        out.face_out(records);
+    }
+    out.tidy();
     Ok(out)
 }
 
@@ -418,11 +423,11 @@ impl FaceMesh {
 }
 
 impl BodyMesh {
-    /// Six times the volume inside, negative when the faces look inward.
-    fn volume(&self) -> f64 {
+    /// Six times the volume inside these faces, negative when they look inward.
+    fn volume(&self, faces: std::ops::Range<usize>) -> f64 {
         let o = self.points.first().copied().unwrap_or_default();
         let mut sum = 0.0;
-        for (_, m) in &self.faces {
+        for (_, m) in &self.faces[faces] {
             for t in &m.triangles {
                 let [a, b, c] = t.map(|i| self.points[m.points[i as usize] as usize] - o);
                 sum += a.dot(b.cross(c));
@@ -431,13 +436,27 @@ impl BodyMesh {
         sum
     }
 
-    /// Drops points no triangle uses. A solid that is inside out is turned over.
-    fn tidy(&mut self, solid: bool) {
-        if solid && self.volume() < 0.0 {
-            for (_, m) in &mut self.faces {
-                m.turn_over();
+    /// Turns a solid's outer shell outward and its hollows inward, whatever the file says.
+    fn face_out(&mut self, records: &BodyRecords) {
+        // A face may be missing, so count the ones that came before the hollow.
+        let order: BTreeMap<Id, usize> =
+            records.faces.iter().enumerate().map(|(i, f)| (f.0, i)).collect();
+        let before = |i: usize| self.faces.partition_point(|f| order.get(&f.0) < Some(&i));
+        let mut cuts = vec![0];
+        cuts.extend(records.hollows.iter().map(|i| before(*i)));
+        cuts.push(self.faces.len());
+        for (i, w) in cuts.windows(2).enumerate() {
+            let faces = w[0]..w[1].max(w[0]);
+            if (self.volume(faces.clone()) < 0.0) == (i == 0) {
+                for (_, m) in &mut self.faces[faces] {
+                    m.turn_over();
+                }
             }
         }
+    }
+
+    /// Drops points no triangle uses.
+    fn tidy(&mut self) {
         let mut place = vec![u32::MAX; self.points.len()];
         let mut kept = Vec::new();
         for (_, m) in &mut self.faces {
@@ -550,6 +569,9 @@ pub fn tessellated(g: &Geometry<'_>, faces: &[Id], solid: bool) -> BodyMesh {
         }
         out.faces.push((face, m));
     }
-    out.tidy(solid);
+    if solid {
+        out.face_out(&BodyRecords::default());
+    }
+    out.tidy();
     out
 }

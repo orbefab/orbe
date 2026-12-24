@@ -300,6 +300,7 @@ impl Reader<'_> {
                     self.faces(shell, turned, depth + 1, out);
                 }
                 for void in f.ids_of(arg(args, 2)) {
+                    out.hollows.push(out.faces.len());
                     self.faces(void, turned, depth + 1, out);
                 }
             }
@@ -309,6 +310,9 @@ impl Reader<'_> {
                         out.solid = true;
                         for v in a {
                             for s in f.id(*v).into_iter().chain(f.ids_of(*v)) {
+                                if !out.faces.is_empty() {
+                                    out.hollows.push(out.faces.len());
+                                }
                                 self.faces(s, turned, depth + 1, out);
                             }
                         }
@@ -365,6 +369,7 @@ impl Reader<'_> {
             .faces
             .into_iter()
             .map(|(face, mesh): (Id, FaceMesh)| Face {
+                number: f.number(face),
                 colour: self
                     .colours
                     .get(&face)
