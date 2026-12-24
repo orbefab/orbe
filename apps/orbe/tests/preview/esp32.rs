@@ -135,6 +135,53 @@ fn the_devkitc_v4_s_wifi_reads_its_link_and_its_address() {
     }
 }
 
+/// An ESP32-DevKitC V4 on a USB cable that runs `sketch` with nothing else wired.
+#[cfg(feature = "preview")]
+fn devkitc(sketch: &str, test: &str) -> TempDir {
+    let fixtures = common::repo().join("packages/socs/espressif/tests/fixtures/esp32");
+    let fixture = |name: &str| std::fs::read(fixtures.join(name)).unwrap();
+    project(&[
+        (
+            "scene.jsonc",
+            br#"{
+  "format": 4,
+  "parts": {
+    "board": {
+      "type": "esp32-devkitc-v4", "bootloader": "build/bootloader.bin",
+      "partitions": "build/partitions.bin", "app": "build/app.bin",
+    },
+    "usb": { "type": "usb-cable-micro-b" },
+  },
+  "wires": [],
+  "nets": { "GND": "board.GND" },
+  "layout": { "board": { "at": [0, 0, 0] }, "usb": { "mate": "board.j1" } },
+}"#,
+        ),
+        ("build/bootloader.bin", &fixture("bootloader.bin")),
+        ("build/partitions.bin", &fixture("partitions.bin")),
+        (
+            "build/app.bin",
+            &fixture(&format!("{sketch}/{sketch}.ino.bin")),
+        ),
+        ("tests/a.test", test.as_bytes()),
+    ])
+}
+
+/// The board's auto-program circuit holds an idle GPIO0 high, so a sketch reads the Boot button
+/// with no pull-up of the chip's own, and it leaves EN to its own button.
+#[cfg(feature = "preview")]
+#[test]
+fn the_devkitc_v4_boot_button_reads_high_again_after_a_press() {
+    passes(&devkitc(
+        "bootpin",
+        "open\nstep 300ms\nexpect @board.GPIO0 high\npress @board.sw_boot\nstep 100ms\n\
+         expect @board.GPIO0 low\nrelease @board.sw_boot\nstep 100ms\n\
+         expect @board.GPIO0 high\nexpect @board.EN high\npress @board.sw_en\nstep 10ms\n\
+         expect @board.EN low\nrelease @board.sw_en\nstep 200ms\nexpect @board.EN high\n\
+         expect @board.GPIO0 high\nexpect no diagnostics\nclose\n",
+    ));
+}
+
 #[cfg(not(feature = "preview"))]
 #[test]
 fn the_default_build_refuses_a_classic_esp32() {
@@ -148,4 +195,15 @@ fn the_default_build_refuses_a_classic_esp32() {
         "{}",
         check.stdout
     );
+}
+
+/// A part's card names the refusal alone, not the firmware files a placed part has yet to get.
+#[cfg(not(feature = "preview"))]
+#[test]
+fn the_default_build_refuses_a_classic_esp32_card_once() {
+    let card = orbe(project(&[]).path(), &["part", "esp32-devkitc-v4", "--json"]);
+    assert_eq!(card.code, 1, "{}", card.stdout);
+    let refusal = "the engine model `esp32` is not in this orbe yet";
+    assert_eq!(card.stdout.matches(refusal).count(), 1, "{}", card.stdout);
+    assert!(!card.stdout.contains("firmware_missing"), "{}", card.stdout);
 }

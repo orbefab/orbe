@@ -664,10 +664,12 @@ impl Inputs {
                 continue;
             }
             let candidate = self.candidates.remove(k);
+            let output = &actives[candidate.active].outputs[candidate.output];
             self.found.push(Diagnostic::ChipFloatingInput {
                 pin: candidate.pin,
                 net: Ref::Net(netlist.net_name(candidate.net).clone()),
                 at,
+                pull_up: output.pull_up.is_some(),
             });
         }
         for idx in 0..self.bands.len() {

@@ -56,6 +56,7 @@ case_paths "rust=T engine=f wasm=f viewer=f site=f home=f speed=f" .agents/skill
 case_paths "rust=f engine=f wasm=f viewer=f site=T home=f speed=f" apps/site/src/pages/home.tsx
 case_paths "rust=f engine=f wasm=f viewer=f site=T home=f speed=f" .github/workflows/site.yml
 case_paths "rust=f engine=f wasm=f viewer=f site=f home=T speed=f" apps/home/src/server.ts scripts/check-home.sh
+case_paths "rust=f engine=f wasm=f viewer=f site=f home=T speed=f" .github/workflows/deploy-home.yml scripts/home-deployed.sh
 case_paths "rust=f engine=f wasm=f viewer=T site=T home=T speed=f" packages/brand/src/header.tsx
 case_paths "rust=T engine=f wasm=f viewer=T site=T home=T speed=T" skills/orbe/SKILL.md
 case_paths "rust=f engine=f wasm=f viewer=T site=f home=f speed=f" apps/viewer/src/main.ts
@@ -235,7 +236,7 @@ reads engine packages/engine/tests/circuit packages/engine/tests/support package
 reads wasm '*/wasi-check.sh' packages/wasm scripts/{check-wasm,wasm,install-wasm-bindgen}.sh
 reads viewer apps/viewer packages/viewer e2e scripts/{check-viewer,check-viewer-e2e,check-block,check-headed,e2e-args}.sh
 reads site apps/site scripts/{check-site,site,registry,site-install,site-assemble,site-port,site-deploy-pointer}.sh
-reads home apps/home packages/brand scripts/check-home.sh
+reads home apps/home packages/brand scripts/{check-home,home-deployed}.sh
 reads speed scripts/block-timing.sh
 [[ $failed -eq 0 ]] || exit 1
 echo "ci-scope.test: ok"
