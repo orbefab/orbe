@@ -231,9 +231,10 @@ pub(crate) fn lcd_engine(map: &RefMap, path: &str) -> Result<String, Error> {
     }
 }
 
-/// The one Wi-Fi chip (`esp32s3`) at `path` or among its descendants.
+/// The one Wi-Fi chip (`esp32` or `esp32s3`) at `path` or among its descendants.
 pub(crate) fn radio_engine(map: &RefMap, path: &str) -> Result<String, Error> {
     let mut found = Vec::new();
+    collect_kind(map, path, "esp32", &mut found);
     collect_kind(map, path, "esp32s3", &mut found);
     match found.as_slice() {
         [one] => Ok(one.clone()),

@@ -100,6 +100,41 @@ fn the_devkitc_v4_block_passes() {
     );
 }
 
+/// `@board.wifi` reads the ESP32-DevKitC V4's link and its address, waits for each, and follows the
+/// access point as it goes down and comes back.
+#[cfg(feature = "preview")]
+#[test]
+fn the_devkitc_v4_s_wifi_reads_its_link_and_its_address() {
+    const RELAY: &str = "blocks/esp32-wifi-mqtt-relay";
+    let test = "open\nexpect @board.wifi disconnected\n\
+                step --until @board.wifi connected --timeout 5s\n\
+                expect @board.wifi.ip 192.168.1.100\n\
+                get @board.wifi\nget @board.wifi.ip\n\
+                set network.aps.home.rssi -80\nget @board.wifi\n\
+                set network.aps.home.up false\n\
+                step --until @board.wifi disconnected --timeout 1ms\nget @board.wifi\n\
+                set network.aps.home.up true\n\
+                step --until @board.wifi connected --timeout 15s\n\
+                step --until @board.wifi.ip 192.168.1.100 --timeout 1ms\n\
+                expect no diagnostics\n";
+    let dir = project(&[]);
+    let block = dir.path().join(RELAY);
+    common::copy_dir(&common::repo().join(RELAY), &block);
+    std::fs::remove_dir_all(block.join("tests")).unwrap();
+    std::fs::create_dir(block.join("tests")).unwrap();
+    std::fs::write(block.join("tests/wifi.test"), test).unwrap();
+    let run = orbe(&block, &["test", "-v"]);
+    assert!(run.stdout.contains("1 passed, 0 failed"), "{}", run.stdout);
+    for line in [
+        "  board.wifi connected home 192.168.1.100 -50 dBm\n",
+        "  board.wifi.ip 192.168.1.100\n",
+        "  board.wifi connected home 192.168.1.100 -80 dBm\n",
+        "  board.wifi disconnected\n",
+    ] {
+        assert!(run.stdout.contains(line), "{line:?} in\n{}", run.stdout);
+    }
+}
+
 #[cfg(not(feature = "preview"))]
 #[test]
 fn the_default_build_refuses_a_classic_esp32() {
