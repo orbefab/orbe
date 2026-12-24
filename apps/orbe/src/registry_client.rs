@@ -1366,7 +1366,8 @@ fn facts_from(
     let net = match orbe_scene::read_unbuilt(&files, Path::new("scene.jsonc")) {
         Ok(Ok(net)) => net,
         Ok(Err(unbuilt)) => unbuilt.netlist,
-        Err(found) => {
+        Err(mut found) => {
+            found.retain(|found| found.code != orbe_scene::Code::FirmwareMissing);
             let text = Diagnostic::list(&found);
             return Err(fail(
                 code,
