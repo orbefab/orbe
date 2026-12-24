@@ -161,7 +161,8 @@ function markOf(name: string, place: Place, control: Control | null, shy: boolea
 }
 
 const eye = new Vector3();
-const still = () => typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+/** Whether the person asks for less motion, which may change while the page is open. */
+const lessMotion = () => (typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null);
 
 /** The marks of `controls`. The one under the pointer and the one the bar holds turn to the
  * brand's colour, and a switch that is closed fills its own. */
@@ -207,7 +208,7 @@ export function Marks({
     [marks],
   );
   const orange = useMemo(() => new Color(accent === "" ? "#ff6a13" : accent), [accent]);
-  const reduced = useMemo(still, []);
+  const motion = useMemo(lessMotion, []);
   const since = useRef<number | null>(null);
   const asks = first ?? controls[0]?.ref;
   useFrame(({ camera, size, clock }) => {
@@ -256,7 +257,7 @@ export function Marks({
       // A cap as big as a stick's stays its own colour under the fill.
       set("uFill", !down ? 0 : control?.kind === "button" ? 0.6 : 0.3);
       set("uShow", lit || chosen || calls ? LIT : used ? USED : FRESH);
-      set("uHalo", reduced ? -1 : age < HELLO_S ? age / HELLO_S : calls ? (age % PULSE_S) / PULSE_S : -1);
+      set("uHalo", motion?.matches === true ? -1 : age < HELLO_S ? age / HELLO_S : calls ? (age % PULSE_S) / PULSE_S : -1);
       const filled = uniforms.uFilled as { value: Vector2 };
       filled.value.set(0, 0);
       if (lit && open > 0 && control?.kind === "dial") {

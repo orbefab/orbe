@@ -463,7 +463,8 @@ function outlined(page: Page): Promise<number[]> {
   });
 }
 
-/** The session is paused and damping is off, so two frames differ only by the effect.
+/** The session is paused, damping is off and the marks do not pulse, so two frames differ only by
+ * the effect.
  * A click on the page would move the pointer, so the play control is clicked in the page. */
 async function withStill<T>(page: Page, read: () => Promise<T>): Promise<T> {
   const playing = (await textOf(page, "state")) === "playing";
@@ -471,6 +472,7 @@ async function withStill<T>(page: Page, read: () => Promise<T>): Promise<T> {
     await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-testid="play"]')?.click());
     await waitState(page, "paused");
   }
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.evaluate(() => {
     const controls = window.orbeViewer.get().controls;
     controls.enableDamping = false;
@@ -479,6 +481,7 @@ async function withStill<T>(page: Page, read: () => Promise<T>): Promise<T> {
   try {
     return await read();
   } finally {
+    await page.emulateMedia({ reducedMotion: null });
     await page.evaluate(() => {
       window.orbeViewer.get().controls.enableDamping = true;
     });
