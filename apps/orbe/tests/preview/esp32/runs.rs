@@ -144,11 +144,11 @@ fn knob() -> TempDir {
 }
 
 /// Each position of the knob, what the sketch reads there, and the LED's current as a meter
-/// averages it, 4.35 mA times the duty.
+/// averages it, 4.17 mA times the duty.
 const KNOB: [(f64, u32, &str); 3] = [
-    (0.5, 1872, "brightness=1.95 mA"),
-    (0.2, 640, "brightness=665 µA"),
-    (0.7, 2688, "brightness=2.81 mA"),
+    (0.5, 1872, "brightness=1.87 mA"),
+    (0.2, 640, "brightness=637 µA"),
+    (0.7, 2688, "brightness=2.69 mA"),
 ];
 
 /// A knob in the middle puts 1.65 V on GPIO34, which the sketch reads and turns into the LED's
@@ -489,7 +489,8 @@ fn weak(dir: TempDir, ohms: &str) -> TempDir {
     dir
 }
 
-/// Each mistake names the chip's pin and the number that is past its limit.
+/// Each mistake names the chip's pin and the number that is past its limit. A pin drives at the
+/// 20 mA strength the sketches leave it at: 33 ohm to its supply and 35.4 ohm to ground.
 #[test]
 fn each_mistake_in_the_wiring_names_the_pin_and_the_number() {
     let load = r#""rl": { "type": "resistor-axial", "resistance": "47" },"#;
@@ -500,20 +501,20 @@ fn each_mistake_in_the_wiring_names_the_pin_and_the_number() {
         (
             "a pin shorted to ground",
             board("blink", "", short, ""),
-            &["rating.current mcu.GPIO2 carries 200 mA RMS"],
+            &["rating.current mcu.GPIO2 carries 100 mA RMS"],
         ),
         (
             "two outputs against each other",
             board("fade", "", tied, ""),
             &[
-                "rating.current mcu.GPIO4 carries 80.6 mA RMS",
-                "rating.current mcu.GPIO5 carries 80.6 mA RMS",
+                "rating.current mcu.GPIO5 carries 35 mA RMS",
+                "rating.current mcu.GPIO4 carries 39.7 mA RMS",
             ],
         ),
         (
             "a load past the pin's limit",
             board("blink", load, to_ground, ""),
-            &["rating.current mcu.GPIO2 carries 52 mA RMS"],
+            &["rating.current mcu.GPIO2 carries 41.2 mA RMS"],
         ),
         (
             "5 V on an input",
