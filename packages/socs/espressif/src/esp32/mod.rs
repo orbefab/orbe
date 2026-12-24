@@ -548,11 +548,14 @@ impl Esp32 {
             let now = self.tick();
             self.crashes.extend(self.cores.crash.take());
             if let Some(Early::Stopped(core, stop)) = early {
+                let pc = self.cores.pc(core);
                 let why = match stop {
-                    Stop::Unimplemented(missing) => Why::Core(missing),
+                    Stop::Unimplemented(missing) => self
+                        .soc
+                        .lost_wake_stub(pc, self.cores.raised_at(core))
+                        .map_or(Why::Core(missing), Why::Refused),
                     _ => self.soc.fault.take().expect("a stop has a reason"),
                 };
-                let pc = self.cores.pc(core);
                 let fault = Fault { core, pc, why };
                 self.fault = Some(fault);
                 return Some(Halt::Fault(now, fault));
