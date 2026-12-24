@@ -1,7 +1,7 @@
 //! The files a scene's sketch is built from, and which of their contents each image came from.
 //! orbe never compiles, so a source edited after the image was built changes nothing a run
 //! shows. The image alone cannot tell, so a project keeps in `.orbe/sketch/` what the sources
-//! held when `orbe test` last ran each image.
+//! held when `orbe test` last ran each image, or when `orbe add` wrote it with its Block.
 //!
 //! A source counts by its kind, anywhere in the scene's folder, and so does a file one of them
 //! includes by its path. An editor's and git's own files are none of those kinds.
@@ -92,28 +92,51 @@ struct Found {
     path: PathBuf,
 }
 
+/// How many files and folders [`list`] looks at, so a link to a whole disk costs a fraction of
+/// a second. The largest libraries hold a few thousand.
+pub(crate) const MOST_ENTRIES: usize = 50_000;
+
+/// Why the sources of a scene are not known.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Unknown {
+    /// The scene's folder holds more than [`MOST_ENTRIES`], with what its links lead to.
+    TooMany,
+    /// The folder does not read, or a file went while it was read.
+    Unread,
+}
+
+impl From<io::Error> for Unknown {
+    fn from(_: io::Error) -> Unknown {
+        Unknown::Unread
+    }
+}
+
 /// Every source in the scene's `folder`, a real path, in the order of their names. A folder
-/// with an `orbe.jsonc` of its own is another project. `closed` gets each folder no one may
-/// list, which the compiler cannot read either.
-fn list(folder: &Path, closed: &mut Vec<String>) -> io::Result<Vec<Found>> {
+/// with an `orbe.jsonc` of its own is another project, and a link to a folder that holds the
+/// scene leads to no library. `closed` gets each folder no one may list, which the compiler
+/// cannot read either.
+fn list(folder: &Path, closed: &mut Vec<String>) -> Result<Vec<Found>, Unknown> {
     let mut found = Vec::new();
+    let mut room = MOST_ENTRIES;
     // A folder is read once, by whichever link leads to it first, so a link to one above ends.
     let mut seen = BTreeSet::new();
     let mut left = vec![(String::new(), folder.to_path_buf())];
     while let Some((prefix, dir)) = left.pop() {
         let top = prefix.is_empty();
-        let place = fs::metadata(&dir)?;
-        if !seen.insert((place.dev(), place.ino())) {
-            continue;
-        }
-        let entries = match fs::read_dir(&dir) {
-            Ok(entries) => entries.collect::<io::Result<Vec<_>>>()?,
+        let opened = fs::metadata(&dir).and_then(|place| Ok((place, fs::read_dir(&dir)?)));
+        let (place, entries) = match opened {
+            Ok(opened) => opened,
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied && !top => {
                 closed.push(prefix);
                 continue;
             }
-            Err(error) => return Err(error),
+            Err(error) => return Err(error.into()),
         };
+        if !seen.insert((place.dev(), place.ino())) {
+            continue;
+        }
+        let entries = entries.take(room + 1).collect::<io::Result<Vec<_>>>()?;
+        room = room.checked_sub(entries.len()).ok_or(Unknown::TooMany)?;
         if !top && (entries.iter()).any(|entry| entry.file_name() == crate::project_file::NAME) {
             continue;
         }
@@ -129,6 +152,9 @@ fn list(folder: &Path, closed: &mut Vec<String>) -> io::Result<Vec<Found>> {
                 let Ok(real) = path.canonicalize() else {
                     continue;
                 };
+                if folder.starts_with(&real) {
+                    continue;
+                }
                 kind = fs::metadata(&real)?.file_type();
                 path = real;
             }
@@ -148,7 +174,8 @@ fn list(folder: &Path, closed: &mut Vec<String>) -> io::Result<Vec<Found>> {
 
 /// The stamp of every source in the scene's `folder`, for a page to see one move.
 pub(crate) fn stamps(folder: &Path) -> Vec<(PathBuf, Option<Stamp>)> {
-    let found = (folder.canonicalize()).and_then(|folder| list(&folder, &mut Vec::new()));
+    let real = folder.canonicalize().map_err(Unknown::from);
+    let found = real.and_then(|folder| list(&folder, &mut Vec::new()));
     (found.unwrap_or_default().into_iter())
         .map(|found| {
             let stamp = stamp(&found.path);
@@ -211,7 +238,7 @@ fn may_leave(name: &str) -> bool {
 /// What one source holds.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Held {
-    /// The start of its SHA-256.
+    /// The start of its SHA-256, or [`unread`]'s words.
     hash: String,
     /// When it was last written or put in place, as [`moved_ns`] gives it.
     moved: i128,
@@ -235,13 +262,12 @@ pub(crate) struct Scan {
 pub(crate) type Sketch = BTreeMap<String, String>;
 
 impl Scan {
-    /// Reads the sources of the scene in `folder`. `None` when one does not read, so nothing
-    /// tells what it holds.
-    pub(crate) fn of(folder: &Path, memory: &mut Memory) -> Option<Scan> {
-        let folder = folder.canonicalize().ok()?;
+    /// Reads the sources of the scene in `folder`.
+    pub(crate) fn of(folder: &Path, memory: &mut Memory) -> Result<Scan, Unknown> {
+        let folder = folder.canonicalize()?;
         let mut scan = Scan::default();
         let trust = Trust::new(&folder);
-        let listed = list(&folder, &mut scan.closed).ok()?;
+        let listed = list(&folder, &mut scan.closed)?;
         // By the text of the path, since a path compares name by name, which adds up here.
         let mut names: BTreeMap<OsString, String> = (listed.iter())
             .map(|found| (found.path.clone().into_os_string(), found.name.clone()))
@@ -251,10 +277,11 @@ impl Scan {
         while let Some((found, inside)) = left.pop_front() {
             let known = memory.hashed.remove(&found.name).filter(|_| inside);
             let was_known = known.is_some();
-            let read = trust.read(&found.path, known, inside).ok()?;
+            let read = trust.read(&found.path, known, inside)?;
+            let lasts = inside && !is_unread(&read.hash) && trust.lasts(&read.stamp);
             // What is known and what is kept differ once a source is read anew that lasts.
-            let fresh = inside && (was_known || trust.lasts(&read.stamp)) && !read.reused;
-            let dir = found.path.parent()?;
+            let fresh = (was_known || lasts) && !read.reused;
+            let dir = found.path.parent().unwrap_or(&folder);
             let mut to = Vec::new();
             for name in &read.includes {
                 let target = plain(&dir.join(name));
@@ -263,17 +290,22 @@ impl Scan {
                     continue;
                 }
                 // The compiler looks for it among its libraries when it is not here.
-                let there = target.is_file();
-                if there || name.contains("..") || !counts(name) {
-                    scan.outside.push(target.clone());
+                let real = target.canonicalize().ok().filter(|real| real.is_file());
+                if real.is_some() || name.contains("..") || !counts(name) {
+                    scan.outside.push(target);
                 }
-                if there {
-                    let name = crate::verdict::from_folder(&folder, &target.to_string_lossy());
+                let Some(path) = real else {
+                    continue;
+                };
+                // A link gives a file a second name, and it is read under its own.
+                if let Some(name) = names.get(path.as_os_str()) {
                     to.push(name.clone());
-                    names.insert(target.clone().into_os_string(), name.clone());
-                    let path = target;
-                    left.push_back((Found { name, path }, false));
+                    continue;
                 }
+                let name = crate::verdict::from_folder(&folder, &path.to_string_lossy());
+                to.push(name.clone());
+                names.insert(path.clone().into_os_string(), name.clone());
+                left.push_back((Found { name, path }, false));
             }
             let held = Held {
                 hash: read.hash.clone(),
@@ -282,14 +314,14 @@ impl Scan {
             };
             scan.files.insert(found.name.clone(), held);
             memory.changed |= fresh;
-            if inside && trust.lasts(&read.stamp) {
+            if lasts {
                 hashed.insert(found.name, read);
             }
         }
         // One left in it is no longer there, or did not stand still.
         memory.changed |= !memory.hashed.is_empty();
         memory.hashed = hashed;
-        let own = folder.file_name()?.to_string_lossy();
+        let own = folder.file_name().unwrap_or_default().to_string_lossy();
         for name in scan.files.keys() {
             let (dir, file) = name.rsplit_once('/').unwrap_or(("", name));
             let last = match dir {
@@ -302,7 +334,7 @@ impl Scan {
         }
         scan.outside.sort();
         scan.outside.dedup();
-        Some(scan)
+        Ok(scan)
     }
 
     /// The sketch whose folder holds the source `name`, the nearest one above it.
@@ -338,6 +370,14 @@ impl Scan {
             }
         }
         sources
+    }
+
+    /// The sources of `image` whose content is known, each by name with its hash.
+    fn sketch(&self, image: &Image) -> Sketch {
+        (self.of_image(image).into_iter())
+            .filter(|(_, held)| !is_unread(&held.hash))
+            .map(|(name, held)| (name.to_string(), held.hash.clone()))
+            .collect()
     }
 
     /// The hash of every source the `images` of a scene are built from. A scene that runs no
@@ -386,6 +426,18 @@ struct Read {
     reused: bool,
 }
 
+/// What stands for the hash of a file orbe does not read, such as a pipe, one its owner shut or
+/// one too large: all the file system says of it, so it still tells when the file moved.
+fn unread(meta: Option<&Metadata>) -> String {
+    let said = meta.map(|meta| (meta.mode(), stamp_of(meta)));
+    let text = said.map(|(mode, stamp)| format!("{mode} {:?}", &stamp[2..]));
+    format!("?{}", text.unwrap_or_default())
+}
+
+fn is_unread(hash: &str) -> bool {
+    hash.starts_with('?')
+}
+
 impl Trust {
     fn new(folder: &Path) -> Trust {
         Trust {
@@ -404,7 +456,11 @@ impl Trust {
     /// What `path` holds, from `known` when that still tells. `inside` says [`list`] gives the
     /// file, and with it each header beside it.
     fn read(&self, path: &Path, known: Option<Read>, inside: bool) -> io::Result<Read> {
-        let before = stamp_of(&fs::metadata(path)?);
+        let meta = match fs::metadata(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(error),
+            meta => meta.ok(),
+        };
+        let before = meta.as_ref().map(stamp_of).unwrap_or_default();
         if let Some(known) = known
             && known.stamp == before
             && self.lasts(&before)
@@ -414,7 +470,17 @@ impl Trust {
                 ..known
             });
         }
-        let bytes = orbe_scene::read_file(path)?;
+        // Each file has the whole budget, or the ones read before would tell which it reads.
+        let bytes = (meta.as_ref().filter(|meta| meta.is_file()))
+            .and_then(|_| orbe_scene::as_command(|| orbe_scene::read_file(path)).ok());
+        let Some(bytes) = bytes else {
+            return Ok(Read {
+                stamp: before,
+                hash: unread(meta.as_ref()),
+                includes: Vec::new(),
+                reused: false,
+            });
+        };
         let hash = orbe_scene::hash_files(std::iter::once(("", bytes.as_slice())));
         let mut includes = includes(&bytes);
         includes.retain(|name| !inside || may_leave(name));
@@ -505,7 +571,8 @@ pub(crate) fn images<'a>(files: impl Iterator<Item = ImageFile<'a>>) -> Vec<Imag
         .collect()
 }
 
-/// What an image is known to be built from: what its sources held at a test that ran it.
+/// What an image is known to be built from: what its sources held at a test that ran it, or in
+/// the Block that shipped it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Built {
     part: String,
@@ -569,11 +636,8 @@ impl Memory {
     }
 
     fn is_unbuilt(&self, folder: &Path, scan: &Scan, image: &Image) -> bool {
-        let sources = scan.of_image(image);
-        let same = |built: &Built| {
-            built.sketch.len() == sources.len()
-                && (sources.iter()).all(|(name, held)| built.sketch.get(*name) == Some(&held.hash))
-        };
+        let sketch = scan.sketch(image);
+        let same = |built: &Built| built.sketch == sketch;
         let of_image = || self.built.iter().rev().filter(|b| b.image == image.hash);
         if of_image().any(same) {
             return false;
@@ -591,28 +655,29 @@ impl Memory {
         let apart = if known.is_some() { 0 } else { APART_NS };
         let later = |at: i128| at >= image.written.saturating_add(apart);
         let before: BTreeSet<&String> = built.sketch.values().collect();
-        let now: BTreeSet<&String> = sources.values().map(|held| &held.hash).collect();
+        let now: BTreeSet<&String> = sketch.values().collect();
         // A file moved to another folder holds what it held.
-        let edited = |held: &Held| !before.contains(&held.hash) && later(held.moved);
+        let edited = |(name, hash): (&String, &String)| {
+            !before.contains(hash) && later(scan.files[name].moved)
+        };
         let gone = |(name, hash): (&String, &String)| {
             let path = folder.join(name);
             !now.contains(hash)
-                && !path.exists()
+                && matches!(path.try_exists(), Ok(false))
                 && (path.ancestors().skip(1).find_map(stamp))
                     .is_some_and(|stamp| later(moved_ns(&stamp)))
         };
-        sources.values().any(|held| edited(held)) || built.sketch.iter().any(gone)
+        sketch.iter().any(edited) || built.sketch.iter().any(gone)
     }
 
-    /// Notes that a test ran `images` with the sources as `scan` has them.
+    /// Notes that a test ran `images`, or a Block shipped them, with the sources as `scan` has
+    /// them.
     pub(crate) fn ran(&mut self, scan: &Scan, images: &[Image]) {
         let ran: Vec<Built> = (images.iter())
             .map(|image| Built {
                 part: image.part.clone(),
                 image: image.hash.clone(),
-                sketch: (scan.of_image(image).into_iter())
-                    .map(|(name, held)| (name.to_string(), held.hash.clone()))
-                    .collect(),
+                sketch: scan.sketch(image),
             })
             .collect();
         if self.built.ends_with(&ran) {
@@ -759,6 +824,98 @@ mod tests {
         let before = scan.hash(std::slice::from_ref(&button));
         folder.write("../shared/more.h", "b");
         assert_ne!(folder.scan().hash(&[button]), before);
+    }
+
+    /// A header a link gives a second name is read once by each include that leads to it, in the
+    /// scene's folder and out of it.
+    #[test]
+    fn a_header_with_two_names_reads() {
+        let folder = Folder::new(&["shared/pins.h", "button/src/own.h", "../far/real.h"]);
+        folder.write(
+            "button/button.ino",
+            "#include \"src/pins.h\"\n#include \"../build/far.h\"\n",
+        );
+        let link = |to: &str, at: &str| {
+            fs::create_dir_all(folder.at(at).parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(to, folder.at(at)).unwrap();
+        };
+        link("../../shared/pins.h", "button/src/pins.h");
+        link("../../far/real.h", "build/far.h");
+        let button = [image(&folder, HEX, "a", 1)];
+        for name in ["shared/pins.h", "../far/real.h"] {
+            let before = folder.scan().hash(&button);
+            assert_eq!(folder.scan().hash(&button), before);
+            folder.write(name, "edited");
+            assert_ne!(folder.scan().hash(&button), before, "{name}");
+        }
+    }
+
+    /// A source orbe does not read, and never opens when it is no file, still tells by what the
+    /// file system says of it, and never that the sketch was not built.
+    #[test]
+    fn a_source_that_does_not_read_counts_by_its_size_and_times() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = Folder::new(&["button/button.ino", "shut.c", "in/a.h"]);
+        let button = image(&folder, HEX, "first", 0);
+        let mut memory = Memory::from_json(b"");
+        memory.ran(&folder.scan(), std::slice::from_ref(&button));
+        let hash = || folder.scan().hash(std::slice::from_ref(&button));
+
+        let huge = fs::File::create(folder.at("dump.c")).unwrap();
+        huge.set_len(1 << 30).unwrap();
+        rustix::fs::mkfifoat(
+            rustix::fs::CWD,
+            folder.at("pipe.c"),
+            rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+        )
+        .unwrap();
+        // It would end no read, so a scan that opened it would wait for good.
+        let before = hash();
+        assert_eq!(hash(), before);
+        assert!(!folder.unbuilt(&memory, &button));
+        huge.set_len((1 << 30) + 1).unwrap();
+        assert_ne!(hash(), before);
+        fs::remove_file(folder.at("pipe.c")).unwrap();
+        fs::remove_file(folder.at("dump.c")).unwrap();
+
+        let shut = |name: &str, mode: u32| {
+            fs::set_permissions(folder.at(name), fs::Permissions::from_mode(mode)).unwrap();
+        };
+        shut("shut.c", 0);
+        // One may list it and not reach what is in it.
+        shut("in", 0o400);
+        // The one who runs this may read any file, such as in a container.
+        if fs::read(folder.at("shut.c")).is_err() {
+            let before = hash();
+            assert_eq!(hash(), before);
+            assert!(!folder.unbuilt(&memory, &button));
+        }
+        shut("in", 0o700);
+    }
+
+    /// A link to a folder that holds the scene leads back to it and to all beside it, so it is
+    /// not followed, and one to a library is. No folder is looked through without end.
+    #[test]
+    fn a_link_above_the_scene_is_not_followed_and_a_scan_ends() {
+        let folder = Folder::new(&["button/button.ino", "../library/src/a.h", "../beside.c"]);
+        let link = |to: &Path, at: &str| std::os::unix::fs::symlink(to, folder.at(at)).unwrap();
+        link(Path::new("/"), "root");
+        link(folder.0.path(), "above");
+        link(Path::new("../library"), "library");
+        let names: Vec<String> = folder.scan().files.into_keys().collect();
+        assert_eq!(names, ["button/button.ino", "library/src/a.h"]);
+
+        let many = folder.at("many");
+        fs::create_dir(&many).unwrap();
+        for n in 0..MOST_ENTRIES {
+            // A name with no file of its own, which costs the disk least.
+            std::os::unix::fs::symlink("a", many.join(format!("{n}"))).unwrap();
+        }
+        let scan = || Scan::of(&folder.at(""), &mut Memory::from_json(b""));
+        assert_eq!(scan().err(), Some(Unknown::TooMany));
+        fs::remove_file(folder.at("root")).unwrap();
+        fs::remove_dir_all(&many).unwrap();
+        assert!(scan().is_ok());
     }
 
     /// The Arduino tools name an image after its sketch, so a scene does not rest on the sketch

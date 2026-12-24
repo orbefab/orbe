@@ -17,7 +17,7 @@ use orbe_session::viewer::{TestedFinding, TestedMessage, TestedPart, TestedState
 use serde_json::{Value, json};
 
 use crate::project_file;
-use crate::sources::{self, Image, Memory, Scan, Stamp};
+use crate::sources::{self, Image, Memory, Scan, Stamp, Unknown};
 use crate::verdict::{self, Stale};
 
 /// The time since 1970.
@@ -178,8 +178,8 @@ struct Before {
     sketch: Arc<Mutex<Option<JoinHandle<Sources>>>>,
 }
 
-/// The sources of a scene, `None` when one does not read, and what the project knows of them.
-type Sources = (Option<Scan>, Memory);
+/// The sources of a scene, and what the project knows of them.
+type Sources = (Result<Scan, Unknown>, Memory);
 
 /// Reads the sources of `scene` on a thread of its own, since a folder may hold thousands. A run
 /// reads only the image, so an edit while this looks is one made just before the run.
@@ -294,9 +294,9 @@ impl Started {
         let after = orbe_scene::as_command(|| Beside::now(&real, root, &names));
         let before = (sketch.lock().unwrap_or_else(PoisonError::into_inner)).take();
         let (before, mut memory) = (before.and_then(|thread| thread.join().ok()))
-            .unwrap_or_else(|| (None, verdict::memory(root, &real)));
+            .unwrap_or_else(|| (Err(Unknown::Unread), verdict::memory(root, &real)));
         let scan = Scan::of(folder_of(&real), &mut memory);
-        let hash = |scan: &Option<Scan>| Some(scan.as_ref()?.hash(images));
+        let hash = |scan: &Result<Scan, Unknown>| Some(scan.as_ref().ok()?.hash(images));
         let sketch = hash(&scan);
         let held = sketch.is_some()
             && hash(&before) == sketch
@@ -304,7 +304,7 @@ impl Started {
             && after.all_read
             && read.is_some_and(|read| reads.iter().all(|each| *each == read));
         let mut unbuilt = Vec::new();
-        if let Some(scan) = scan.as_ref().filter(|_| held) {
+        if let Some(scan) = scan.as_ref().ok().filter(|_| held) {
             unbuilt = memory.unbuilt(folder_of(&real), scan, images);
             if unbuilt.is_empty() {
                 memory.ran(scan, images);
@@ -336,19 +336,23 @@ pub(crate) fn by_this_orbe(run: &Value) -> bool {
 
 /// What changed since `run`, the part of a record [`Started::ended`] wrote, beside what the
 /// scene's reader reads, and each of `images` that is older than its sketch now. `watched` gets
-/// each file it read that no folder of the scene holds.
+/// each file it read that no folder of the scene holds. `None` when the scene's folder holds too
+/// many files to look for its sources.
 pub(crate) fn changed_beside(
     scene: &Path,
     root: &Path,
     run: &Value,
     images: &[Image],
     watched: &mut Vec<PathBuf>,
-) -> (Vec<&'static str>, Vec<String>) {
+) -> Option<(Vec<&'static str>, Vec<String>)> {
     let names: Vec<String> = (run["tests"].as_object().into_iter())
         .flat_map(|tests| tests.keys().cloned())
         .collect();
     let mut memory = verdict::memory(root, scene);
-    let scan = Scan::of(folder_of(scene), &mut memory);
+    let scan = match Scan::of(folder_of(scene), &mut memory) {
+        Err(Unknown::TooMany) => return None,
+        scan => scan.ok(),
+    };
     let now = Beside::now(scene, root, &names);
     watched.extend(names.iter().map(|name| root.join(name)));
     let sketch = scan.as_ref().map(|scan| scan.hash(images));
@@ -365,7 +369,7 @@ pub(crate) fn changed_beside(
     if !now.all_read || run["tests"] != json!(now.tests) {
         changed.push("the tests");
     }
-    (changed, unbuilt)
+    Some((changed, unbuilt))
 }
 
 /// What a page is to show, and what to watch for the next change.
@@ -471,7 +475,12 @@ fn without(stale: &Stale, same: bool) -> TestedMessage {
         "Run `orbe open` to load the change, then `orbe test`."
     };
     // A build writes the image again, so the page then holds the old one.
-    let build = "Build the sketch, then run `orbe open` and `orbe test`.";
+    let build = |images| {
+        format!(
+            "{}, then run `orbe open` and `orbe test`.",
+            build_text(images)
+        )
+    };
     let mut message = match stale {
         Stale::NoProject(_) => TestedMessage::new(TestedState::NoProject, "not kept"),
         Stale::Never => {
@@ -499,7 +508,11 @@ fn without(stale: &Stale, same: bool) -> TestedMessage {
                 [] => "Something it rests on changed while the test ran.".to_string(),
                 what => format!("Changed since the last test: {}.", what.join(", ")),
             },
-            if unbuilt.is_empty() { test } else { build },
+            &if unbuilt.is_empty() {
+                test.to_string()
+            } else {
+                build(unbuilt)
+            },
             None,
         ),
         Stale::Unbuilt(_, images) => out_of_date(
@@ -507,7 +520,15 @@ fn without(stale: &Stale, same: bool) -> TestedMessage {
                 "The sketch changed after {} was built, and the last test ran that image.",
                 images_text(images)
             ),
-            build,
+            &build(images),
+            None,
+        ),
+        Stale::TooMany(_) => out_of_date(
+            &format!(
+                "Nothing tells whether the sketch changed: {}.",
+                too_many_text()
+            ),
+            "Take away the link to the large folder, or give the scene a folder of its own. Then run `orbe test`.",
             None,
         ),
     };
@@ -531,6 +552,23 @@ pub(crate) fn images_text(images: &[String]) -> String {
     let named: Vec<String> = images.iter().map(|image| format!("`{image}`")).collect();
     let named: Vec<&str> = named.iter().map(String::as_str).collect();
     orbe_session::verdict::listed(&named, "and")
+}
+
+/// How to have `images` written again. PlatformIO leaves one that comes out the same as it was,
+/// so nothing tells that it was built, unless it is gone before.
+pub(crate) fn build_text(images: &[String]) -> String {
+    let left = |image: &&String| Path::new(image).iter().any(|name| name == ".pio");
+    let left: Vec<String> = images.iter().filter(left).cloned().collect();
+    match left.as_slice() {
+        [] => "Build the sketch".to_string(),
+        left => format!("Delete {} and build the sketch again", images_text(left)),
+    }
+}
+
+/// Why orbe did not look for the sources of a scene.
+pub(crate) fn too_many_text() -> String {
+    let most = sources::MOST_ENTRIES / 1000;
+    format!("the scene's folder holds more than {most},000 files, with what its links lead to")
 }
 
 /// The message for a record that still holds, in the words of its verdict.
@@ -620,6 +658,24 @@ fn part(name: &str) -> TestedPart {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A build tool that leaves an image that comes out the same untouched never ends a sketch
+    /// that reads not built, so the one next step takes the image away first.
+    #[test]
+    fn the_next_step_for_an_image_of_platformio_deletes_it() {
+        let next = |images: &[&str]| {
+            let images = images.iter().map(ToString::to_string).collect();
+            without(&Stale::Unbuilt(None, images), true).next.unwrap()
+        };
+        assert_eq!(
+            next(&["build/a.ino.hex"]),
+            "Build the sketch, then run `orbe open` and `orbe test`."
+        );
+        assert_eq!(
+            next(&["build/a.ino.hex", ".pio/build/uno/firmware.hex"]),
+            "Delete `.pio/build/uno/firmware.hex` and build the sketch again, then run `orbe open` and `orbe test`."
+        );
+    }
 
     /// Each file beside the scene that a result rests on, changed alone, changes what is kept,
     /// and one it does not rest on changes nothing.

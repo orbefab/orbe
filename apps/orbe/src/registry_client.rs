@@ -1013,6 +1013,7 @@ fn install_block(
     }
     lines.extend(notices.iter().map(Notice::line));
     lines.push(record(catalog, opened, Some(row), &placed, &hashes)?);
+    crate::verdict::shipped(root, &root.join("scene.jsonc"));
     let next = next_command(dir);
     lines.push(format!("installed the Block `{}`. {next}", block.head.name));
     let data = with_notices(

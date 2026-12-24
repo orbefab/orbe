@@ -14,7 +14,7 @@ use orbe_session::verdict::{self as judge, Accept, Kind, Seen};
 use serde_json::{Value, json};
 
 use crate::project_file;
-use crate::sources::{self, Image, ImageFile, Memory};
+use crate::sources::{self, Image, ImageFile, Memory, Scan};
 use crate::tested::{Ended, Started};
 
 /// The shape of a test record. A record of another shape reads as none. Format 2 added `bench`
@@ -442,6 +442,17 @@ pub(crate) fn remember(root: &Path, scene: &Path, memory: &Memory) {
     let _ = write_whole(root, &memory_path(root, scene), &memory.to_json());
 }
 
+/// Notes that a Block just written to the project in `root` ships the images of its `scene` with
+/// the sources beside it, so the first edit already tells that they are not built.
+pub(crate) fn shipped(root: &Path, scene: &Path) {
+    let mut memory = memory(root, scene);
+    let scan = Scan::of(scene.parent().unwrap_or(root), &mut memory);
+    if let (Ok(scan), Some(judged)) = (scan, judged(scene, &[])) {
+        memory.ran(&scan, &judged.images);
+        remember(root, scene, &memory);
+    }
+}
+
 /// One warning as the verdict files it, with the test that saw it first.
 struct Filed<'r> {
     kind: Kind,
@@ -842,8 +853,9 @@ fn verdict(scene: &str, reports: &[Report], started: &Started) -> Verdict {
     let unbuilt = ended.as_ref().map_or(&[][..], |ended| &ended.unbuilt);
     if !unbuilt.is_empty() {
         lines.push(format!(
-            "  not built    the sketch changed after {} was built, so build it and test again",
-            crate::tested::images_text(unbuilt)
+            "  not built    the sketch changed after {} was built. {}, then run `orbe test`",
+            crate::tested::images_text(unbuilt),
+            crate::tested::build_text(unbuilt)
         ));
     }
     if let Some(judged) = &judged {
@@ -1073,6 +1085,8 @@ pub(crate) enum Stale {
     Changed(Option<u64>, Vec<&'static str>, Vec<String>),
     /// When the run ended, and each image it ran that is older than its sketch.
     Unbuilt(Option<u64>, Vec<String>),
+    /// When the run ended. The scene's folder holds too many files to look for its sources.
+    TooMany(Option<u64>),
 }
 
 impl Stale {
@@ -1080,9 +1094,10 @@ impl Stale {
     pub(crate) fn at_s(&self) -> Option<u64> {
         match self {
             Stale::NoProject(_) | Stale::Never | Stale::Unread(_) => None,
-            Stale::Unfinished(at_s, _) | Stale::Changed(at_s, ..) | Stale::Unbuilt(at_s, _) => {
-                *at_s
-            }
+            Stale::Unfinished(at_s, _)
+            | Stale::Changed(at_s, ..)
+            | Stale::Unbuilt(at_s, _)
+            | Stale::TooMany(at_s) => *at_s,
         }
     }
 
@@ -1094,7 +1109,8 @@ impl Stale {
             Stale::Never => "No test record yet. Run `orbe test` for the build verdict.".into(),
             Stale::Unfinished(_, failed) if !failed.is_empty() => "The last `orbe test` run ended before it opened the scene. Run `orbe test` for the build verdict.".into(),
             Stale::Unfinished(..) => "The last `orbe test` run has not finished, or stopped before its end. Run `orbe test` for the build verdict.".into(),
-            Stale::Unbuilt(_, images) => format!("The last `orbe test` ran {}, and the sketch changed after that was built. Build the sketch, then run `orbe test` for the build verdict.", crate::tested::images_text(images)),
+            Stale::Unbuilt(_, images) => format!("The last `orbe test` ran {}, and the sketch changed after that was built. {}, then run `orbe test` for the build verdict.", crate::tested::images_text(images), crate::tested::build_text(images)),
+            Stale::TooMany(_) => format!("Nothing tells whether the last test record still holds, since {}.", crate::tested::too_many_text()),
             Stale::Changed(..) => "The last test record is stale, since the scene, its parts, its firmware, its tests or orbe changed after it. Run `orbe test` for the build verdict.".into(),
         }
     }
@@ -1197,8 +1213,12 @@ pub(crate) fn kept(scene: &Path) -> Kept {
     if changed.is_empty() && run["read"] != now.read.as_str() {
         changed.push(A_PART);
     }
-    let (beside, unbuilt) =
-        crate::tested::changed_beside(scene, &root, run, &now.images, &mut kept.watched);
+    let Some((beside, unbuilt)) =
+        crate::tested::changed_beside(scene, &root, run, &now.images, &mut kept.watched)
+    else {
+        kept.result = Err(Stale::TooMany(at_s));
+        return kept;
+    };
     changed.extend(beside);
     if moved(project_file::NAME) {
         changed.push(project_file::NAME);

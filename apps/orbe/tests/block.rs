@@ -170,6 +170,28 @@ fn a_block_installs_into_an_empty_folder_and_checks_there() {
     });
 }
 
+/// `orbe add` writes the image and the sketch it came from together, so an edit before the first
+/// test already tells that the sketch was not built, and an untouched Block tests clean.
+#[test]
+fn a_new_block_edited_and_not_built_is_not_clean() {
+    let project = tempfile::tempdir().unwrap();
+    let dir = project.path();
+    let add = orbe(dir, &["add", "nano-button-led"]);
+    assert_eq!(add.code, 0, "{}", add.stderr);
+    let tested = |not_built: bool| {
+        let test = orbe(dir, &["test"]);
+        assert_eq!(test.code, 0, "{}", test.stdout);
+        let said = test.stdout.contains("  not built    the sketch changed");
+        assert_eq!(said, not_built, "{}", test.stdout);
+    };
+    let ino = dir.join("firmware/button/button.ino");
+    let shipped = fs::read_to_string(&ino).unwrap();
+    fs::write(&ino, format!("{shipped}// edited\n")).unwrap();
+    tested(true);
+    fs::write(&ino, shipped).unwrap();
+    tested(false);
+}
+
 #[test]
 fn a_block_json_names_the_same_next_as_the_text() {
     let text = orbe(

@@ -466,7 +466,7 @@ fn a_sketch_edited_and_not_built_leaves_no_result() {
     assert_eq!(run(), None);
 
     fs::write(&ino, "void setup() {} // edited\n").unwrap();
-    let line = "  not built    the sketch changed after `build/button.ino.hex` was built, so build it and test again";
+    let line = "  not built    the sketch changed after `build/button.ino.hex` was built. Build the sketch, then run `orbe test`";
     for _ in 0..2 {
         assert_eq!(run().as_deref(), Some(line));
         let sheet = tested(&dir, "scene.jsonc");
@@ -487,6 +487,26 @@ fn a_sketch_edited_and_not_built_leaves_no_result() {
     assert!(tested(&dir, "scene.jsonc").starts_with("The last test record is stale"));
     assert_eq!(run(), None);
     assert_eq!(tested(&dir, "scene.jsonc"), clean);
+}
+
+/// A scene whose folder leads to more files than orbe looks through says so, and never clean.
+#[test]
+fn a_folder_of_too_many_files_leaves_no_result() {
+    let dir = kept_project();
+    let far = tempfile::tempdir().unwrap();
+    for n in 0..50_000 {
+        std::os::unix::fs::symlink("a", far.path().join(n.to_string())).unwrap();
+    }
+    std::os::unix::fs::symlink(far.path(), dir.path().join("far")).unwrap();
+    assert_eq!(orbe(dir.path(), &["test"]).code, 0);
+    assert_eq!(
+        tested(&dir, "scene.jsonc"),
+        "Nothing tells whether the last test record still holds, since the scene's folder holds more than 50,000 files, with what its links lead to."
+    );
+    fs::remove_file(dir.path().join("far")).unwrap();
+    assert!(tested(&dir, "scene.jsonc").starts_with("The last test record is stale"));
+    assert_eq!(orbe(dir.path(), &["test"]).code, 0);
+    assert!(tested(&dir, "scene.jsonc").contains(": clean"));
 }
 
 /// What an editor, a system or git leaves beside a sketch, a test or a part changes no result,
