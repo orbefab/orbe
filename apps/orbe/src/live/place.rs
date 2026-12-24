@@ -214,7 +214,7 @@ impl Place {
 /// log. A child of this process that has ended is reaped here, which needs no `/proc`, so it
 /// reads as dead on macOS too. A pid this user cannot signal belongs to another user, so it is
 /// not a session.
-pub(super) fn pid_alive(pid: u32) -> bool {
+pub(crate) fn pid_alive(pid: u32) -> bool {
     let Some(raw) = rustix::process::Pid::from_raw(pid as i32) else {
         return false;
     };

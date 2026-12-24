@@ -116,6 +116,16 @@ impl From<io::Error> for Unknown {
 /// scene leads to no library. `closed` gets each folder no one may list, which the compiler
 /// cannot read either.
 fn list(folder: &Path, closed: &mut Vec<String>) -> Result<Vec<Found>, Unknown> {
+    list_of(folder, closed, counts, skipped)
+}
+
+/// [`list`], of the files whose names `counts` takes, in the folders `skipped` does not name.
+fn list_of(
+    folder: &Path,
+    closed: &mut Vec<String>,
+    counts: fn(&str) -> bool,
+    skipped: fn(&str, bool) -> bool,
+) -> Result<Vec<Found>, Unknown> {
     let mut found = Vec::new();
     let mut room = MOST_ENTRIES;
     // A folder is read once, by whichever link leads to it first, so a link to one above ends.
@@ -170,6 +180,42 @@ fn list(folder: &Path, closed: &mut Vec<String>) -> Result<Vec<Found>, Unknown> 
     }
     found.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(found)
+}
+
+/// Every file a person writes in the project's `folder`, with what it holds: the scenes, the part
+/// files, the tests and the sources, and each file outside the folder that a source includes.
+/// Of the folder `parts/` it gives the part files. One that does not read is left out.
+pub(crate) fn written(folder: &Path) -> Result<Vec<(String, Vec<u8>)>, Unknown> {
+    let named = |name: &str| {
+        let kind = name.rsplit_once('.').map_or("", |(_, kind)| kind);
+        counts(name)
+            || (!name.starts_with('.') && ["jsonc", "test", "screen"].contains(&kind))
+            || name == "anchors.json"
+    };
+    let folder = folder.canonicalize()?;
+    let listed = list_of(&folder, &mut Vec::new(), named, |name, _| {
+        skipped(name, false)
+    })?;
+    let mut seen: BTreeSet<PathBuf> = listed.iter().map(|found| found.path.clone()).collect();
+    let mut left: VecDeque<Found> = listed.into();
+    let mut files = Vec::new();
+    while let Some(Found { name, path }) = left.pop_front() {
+        let Ok(bytes) = orbe_scene::as_command(|| orbe_scene::read_file(&path)) else {
+            continue;
+        };
+        let dir = path.parent().unwrap_or(&folder);
+        for include in includes(&bytes).iter().filter(|name| may_leave(name)) {
+            let real = plain(&dir.join(include)).canonicalize().ok();
+            if let Some(path) = real.filter(|real| real.is_file())
+                && seen.insert(path.clone())
+            {
+                let name = crate::verdict::from_folder(&folder, &path.to_string_lossy());
+                left.push_back(Found { name, path });
+            }
+        }
+        files.push((name, bytes));
+    }
+    Ok(files)
 }
 
 /// The stamp of every source in the scene's `folder`, for a page to see one move.

@@ -742,6 +742,67 @@ fn a_viewer_that_dies_lets_go_of_what_only_it_held() {
     runtime.orbe(dir.path(), &["close"]).ok();
 }
 
+/// One press and one drag are one entry each in the project's log, with where each started and
+/// ended, whichever page they came from.
+#[test]
+fn the_log_keeps_each_gesture_on_a_page_once() {
+    let runtime = Runtime::new();
+    let dir = project("open\n");
+    let joystick = dir.path().join("parts/joystick-ky023");
+    live::common::install_part("joystick-ky023", &joystick);
+    edit_scene(
+        &dir,
+        "\"parts\": {",
+        "\"parts\": { \"joy\": { \"type\": \"joystick-ky023\" },",
+    );
+    runtime.orbe(dir.path(), &["log", "on"]).ok();
+    runtime.orbe(dir.path(), &["open"]).ok();
+    let page = page();
+    let url = show(&runtime, dir.path(), page.path()).ok().stdout;
+    let (mut one, mut two) = (Viewer::connect(&url), Viewer::connect(&url));
+    let seen = &mut Vec::new();
+    let log = || {
+        let log = runtime.orbe(dir.path(), &["log", "--json"]).ok().json();
+        let entries = log["data"]["entries"].as_array().unwrap().clone();
+        let page = entries.into_iter().filter(|entry| entry["kind"] == "page");
+        page.collect::<Vec<Value>>()
+    };
+
+    one.run(1, "press", Some("@btn1"), seen);
+    two.run(1, "snapshot", None, seen);
+    runtime.orbe(dir.path(), &["step", "20ms"]).ok();
+    one.run(2, "release", Some("@btn1"), seen);
+    for (id, axis, value) in [(2, "x", 0.4), (3, "y", 0.2), (4, "x", 0.9), (5, "x", 0.7)] {
+        let param = format!("@joy.{axis}.position");
+        two.send(json!({"id": id, "cmd": "set", "ref": param, "value": value}));
+        assert_eq!(two.until("reply", seen)["reply"]["ok"], true);
+    }
+    wait_until("the drag is written", || {
+        log().get(1).is_some_and(|entry| entry["ms"].is_u64())
+    });
+    two.run(6, "play", None, seen);
+    two.run(7, "pause", None, seen);
+    // One that a page leaves behind ends with the page.
+    one.run(3, "press", Some("@btn1"), seen);
+    one.leave();
+    runtime.orbe(dir.path(), &["close"]).ok();
+
+    let did: Vec<String> = log()
+        .iter()
+        .map(|entry| entry["did"].as_str().unwrap().into())
+        .collect();
+    assert_eq!(did.len(), 5, "{did:?}");
+    assert_eq!(did[0], "pressed @btn1, t=0s to 0.02s");
+    assert_eq!(
+        did[1],
+        "moved @joy.x.position from 0.5 by way of 0.4 and 0.9 to 0.7, moved @joy.y.position from 0.5 to 0.2, t=0.02s"
+    );
+    assert!(did[2].starts_with("pressed play, "), "{did:?}");
+    assert!(did[3].starts_with("pressed pause, "), "{did:?}");
+    assert!(did[4].starts_with("pressed @btn1, "), "{did:?}");
+    assert!(log().iter().all(|entry| entry["ended"] == "ok"));
+}
+
 /// An `xdg-open` that records the URL it was given.
 fn xdg_open(dir: &Path) -> (PathBuf, PathBuf) {
     let bin = dir.join("bin");

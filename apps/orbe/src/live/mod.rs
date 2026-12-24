@@ -8,6 +8,7 @@
 //! `orbe show` asks the process for a viewer's URL and opens it in the default browser.
 
 mod daemon;
+mod gestures;
 mod page;
 mod place;
 mod tested;
@@ -30,6 +31,7 @@ use orbe_session::{Code, Command, Data, Error, Reading, Reply, Show, Spec, State
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+pub(crate) use place::pid_alive;
 use place::{Name, Place};
 
 use crate::render::Render;
@@ -353,6 +355,9 @@ fn write_out(reply: &Reply, file: &Path) -> Result<String, String> {
         _ => return Err("`--out` writes a screen or the serial text".into()),
     };
     fs::write(file, bytes).map_err(|error| format!("cannot write `{shown}`: {error}"))?;
+    if matches!(reply.data, Data::Got(_)) {
+        crate::log::picture(file);
+    }
     Ok(format!("{shown}, {what}"))
 }
 
@@ -375,8 +380,10 @@ struct Closed {
 
 /// `orbe render [--view ...] [--focus @ref] [--labels ...] [--pieces ...] [--out <file>]`.
 pub fn render(session: Option<&str>, mut ask: Render, json: bool) -> ExitCode {
+    let mut out = PathBuf::new();
     let rendered = Client::new(session, None).and_then(|client| {
         ask.out = Path::new(&client.cwd).join(&ask.out);
+        out.clone_from(&ask.out);
         match client.find()? {
             Found::Listening(stream) => client.send(stream, Ask::Render(ask)),
             Found::Missing => Err(client.no_session()),
@@ -385,6 +392,9 @@ pub fn render(session: Option<&str>, mut ask: Render, json: bool) -> ExitCode {
     });
     match rendered {
         Ok(reply) => {
+            if reply.ok() {
+                crate::log::picture(&out);
+            }
             if json {
                 print_json(&reply.json());
             } else if reply.ok() {
@@ -1584,7 +1594,7 @@ fn arm_ctrlc(stream: &UnixStream) {
         let _ = ctrlc::set_handler(|| {
             static PRESSED: AtomicBool = AtomicBool::new(false);
             if PRESSED.swap(true, Ordering::Relaxed) {
-                std::process::exit(130);
+                std::process::exit(i32::from(crate::log::end(130)));
             }
             if let Ok(slot) = HANGUP.lock()
                 && let Some(stream) = slot.as_ref()

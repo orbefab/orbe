@@ -37,6 +37,7 @@ mod draw;
 mod facts;
 #[cfg(unix)]
 mod live;
+mod log;
 mod out;
 mod pack;
 mod part;
@@ -327,12 +328,40 @@ enum Command {
         #[command(subcommand)]
         command: SkillsCommand,
     },
+    /// Prints what orbe did in this project, oldest first, while its log is on: each command
+    /// with its answer, what a person did on the page, and how the scene and the sketch changed.
+    /// The log stays on this computer.
+    #[command(display_order = 25, after_help = LOG_HELP)]
+    Log {
+        /// `on` or `off` for this project, or an entry's number to print it whole.
+        #[arg(value_parser = log_what)]
+        what: Option<LogWhat>,
+        /// Print one JSON envelope instead of text.
+        #[arg(long)]
+        json: bool,
+    },
     /// The session's background process, which `orbe open` starts.
     #[command(hide = true)]
     Daemon {
         #[arg(long)]
         session: String,
     },
+}
+
+/// What `orbe log` takes.
+#[derive(Clone, Copy)]
+enum LogWhat {
+    Switch(bool),
+    Entry(u64),
+}
+
+fn log_what(text: &str) -> Result<LogWhat, String> {
+    match text {
+        "on" => Ok(LogWhat::Switch(true)),
+        "off" => Ok(LogWhat::Switch(false)),
+        _ => (text.parse().map(LogWhat::Entry))
+            .map_err(|_| "write `on`, `off` or an entry's number".into()),
+    }
 }
 
 #[derive(Subcommand)]
@@ -398,6 +427,7 @@ fn cli() -> clap::Command {
 const LIVE_HELP: &str = "Refs: @btn1, @nano.D13, @led1.i, @led1.brightness. Conditions: @led1 lit, @led1 dim, @nano.D13 high, @led1.brightness '>' 2mA, serial contains \"text\", no diagnostics. Durations: 100ms, 1.5ms, 20us. `orbe skills get core` explains each.";
 
 const RENDER_HELP: &str = "The picture shows the session at its present time, as a viewer that joins now sees it: lit LEDs glow and screens show their pixels. Labels move aside so none covers another. A relative --out is from the current folder. --json adds where the camera stood.";
+const LOG_HELP: &str = "The log is off until `orbe log on`. ORBE_LOG=1 in the environment keeps one in every project. It lies in the project's .orbe/log folder, which git ignores, and deleting that folder deletes it. Wi-Fi passwords are hidden in it, but read it before you share it.";
 const SHOW_HELP: &str = "The URL holds a token that only this session's process accepts. Give the address to the user of this machine, and do not share it beyond this machine. Several viewers may watch one session. Closing the page leaves the session running, and `orbe close` ends the viewers too. A person can press buttons in the page, and `play` and `pause` there are the CLI's own. ORBE_VIEWER_DIR serves a built page's folder in place of the one built into orbe. An orbe built without the page says how to build it.";
 
 const SWITCH_HELP: &str = "The input lands at the session's time t, and reads show it after t. A switch bounces for its `bounce` after an input, and the next input lands after that. The reply gives the time.";
@@ -461,10 +491,28 @@ fn live_help(spec: &orbe_session::Spec) -> clap::Command {
 use orbe_session::{EXIT_FAILED as FAILED, EXIT_IO as IO, EXIT_USAGE as USAGE};
 
 fn main() -> ExitCode {
-    let code = run();
-    out::flush();
-    code
+    let whole = || {
+        let code = run();
+        out::flush();
+        code
+    };
+    let code = match std::panic::catch_unwind(whole) {
+        Ok(code) => code,
+        Err(panic) => {
+            log::end(CRASHED);
+            std::panic::resume_unwind(panic);
+        }
+    };
+    if !log::keeps() {
+        return code;
+    }
+    // An `ExitCode` does not give its number.
+    let number = (0..=u8::MAX).find(|number| ExitCode::from(*number) == code);
+    ExitCode::from(log::end(number.unwrap_or(FAILED)))
 }
+
+/// The exit code of a program that panics.
+const CRASHED: u8 = 101;
 
 /// Holds the text a command prints, so a long one goes to a file. `skills get` prints whole,
 /// and so does the session's own process, which prints nothing a person reads.
@@ -488,6 +536,7 @@ fn hold_output(args: &[OsString]) {
 fn run() -> ExitCode {
     install_panic_hook();
     let mut args: Vec<OsString> = std::env::args_os().collect();
+    log::begin(&args);
     if args.iter().skip(1).any(|arg| arg.to_str().is_none()) {
         eprintln!("error[usage]: orbe takes UTF-8 arguments");
         return ExitCode::from(USAGE);
@@ -625,6 +674,11 @@ fn run() -> ExitCode {
                 },
                 json,
             ),
+            Command::Log { what, json } => match what {
+                Some(LogWhat::Switch(on)) => log::switch(on, json),
+                Some(LogWhat::Entry(number)) => log::log(Some(number), json),
+                None => log::log(None, json),
+            },
             Command::Daemon { session } => daemon(&session),
         },
         Err(err) => usage(err),
@@ -855,6 +909,8 @@ fn usage(err: clap::Error) -> ExitCode {
         }
         return ExitCode::from(u8::try_from(err.exit_code()).unwrap_or(USAGE));
     }
+    log::said(err.use_stderr(), &text);
+    log::end(u8::try_from(err.exit_code()).unwrap_or(USAGE));
     err.exit();
 }
 
@@ -944,6 +1000,7 @@ fn install_panic_hook() {
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(|error| error.kind() == std::io::ErrorKind::BrokenPipe);
         if broken {
+            log::end(0);
             std::process::exit(0);
         }
         // A panic message can quote text a project wrote. One that holds a control character
@@ -953,6 +1010,7 @@ fn install_panic_hook() {
             out::stderr(&format!("{shown}\n"));
             return;
         }
+        log::said(true, &format!("{shown}\n"));
         default(info);
     }));
 }
@@ -1194,7 +1252,7 @@ fn watch_test_steps(
             }
             out::flush();
             started.unfinished();
-            std::process::exit(i32::from(FAILED));
+            std::process::exit(i32::from(log::end(FAILED)));
         },
     )
 }

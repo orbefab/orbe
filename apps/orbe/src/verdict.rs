@@ -1010,15 +1010,23 @@ pub(crate) fn keep(root: &Path, scene: &Path, record: &Value) {
     }
 }
 
-/// Writes `text` to `path` whole, through a file beside it, so two runs at once and a reader
-/// never mix two of them. A `.gitignore` keeps `.orbe/` out of the project's history.
-fn write_whole(root: &Path, path: &Path, text: &str) -> std::io::Result<()> {
+/// The folder orbe keeps its own files of a project in. A `.gitignore` keeps it out of the
+/// project's history.
+pub(crate) fn own_folder(root: &Path) -> std::io::Result<PathBuf> {
     let folder = root.join(".orbe");
-    fs::create_dir_all(path.parent().unwrap_or(&folder))?;
+    fs::create_dir_all(&folder)?;
     let ignore = folder.join(".gitignore");
     if !ignore.exists() {
         fs::write(&ignore, "*\n")?;
     }
+    Ok(folder)
+}
+
+/// Writes `text` to `path` whole, through a file beside it, so two runs at once and a reader
+/// never mix two of them.
+fn write_whole(root: &Path, path: &Path, text: &str) -> std::io::Result<()> {
+    let folder = own_folder(root)?;
+    fs::create_dir_all(path.parent().unwrap_or(&folder))?;
     let written = path.with_extension(format!("{}.tmp", std::process::id()));
     fs::write(&written, format!("{text}\n"))?;
     fs::rename(&written, path).inspect_err(|_| {
