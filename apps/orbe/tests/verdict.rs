@@ -7,7 +7,7 @@ mod registry_env;
 
 use std::fs;
 
-use live::{edit_scene, orbe, project};
+use live::{build, edit_scene, orbe, project};
 use tempfile::TempDir;
 
 /// A Nano on its USB cable with a 7 V jack on `feed`, `nano_accept` as the Nano's `accept`
@@ -365,6 +365,7 @@ fn kept_project() -> TempDir {
     fs::write(dir.path().join("orbe.jsonc"), "{ \"format\": 1 }\n").unwrap();
     fs::create_dir_all(dir.path().join("button")).unwrap();
     fs::write(dir.path().join("button/button.ino"), "void setup() {}\n").unwrap();
+    build(&dir);
     dir
 }
 
@@ -397,8 +398,12 @@ fn a_run_that_did_not_reach_a_scene_leaves_it_no_result() {
     assert_eq!(orbe(dir.path(), &["test"]).code, 1);
     fs::write(at("other.jsonc"), text).unwrap();
     assert_eq!(tested(&dir, "scene.jsonc"), clean);
-    let before = tested(&dir, "other.jsonc");
-    assert!(before.contains("ended before it opened"), "{before}");
+    // Its one test failed, and the scene was mended after it.
+    let mended = tested(&dir, "other.jsonc");
+    assert!(
+        mended.starts_with("The last test record is stale"),
+        "{mended}"
+    );
 
     // The second test is a link out of the project, which ends the run there.
     let out = other.path().join("tests/a.test");
@@ -464,7 +469,6 @@ fn a_sketch_edited_and_not_built_leaves_no_result() {
     let dir = kept_project();
     let at = |name: &str| dir.path().join(name);
     let ino = at("button/button.ino");
-    let hex = at("build/button.ino.hex");
     let clean = "Build scene.jsonc: clean, 150ms simulated";
     let run = || {
         let run = orbe(dir.path(), &["test"]);
@@ -495,12 +499,21 @@ fn a_sketch_edited_and_not_built_leaves_no_result() {
     assert!(verdict["run"].is_null(), "{verdict}");
 
     // The build gives the same image, and the next test tells that it holds.
-    let image = fs::read(&hex).unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    fs::write(&hex, image).unwrap();
+    build(&dir);
     assert!(tested(&dir, "scene.jsonc").starts_with("The last test record is stale"));
     assert_eq!(run(), None);
     assert_eq!(tested(&dir, "scene.jsonc"), clean);
+
+    // No test knows this image, as in a clone, and it is long older than its sketch.
+    fs::remove_dir_all(at(".orbe")).unwrap();
+    let hex = fs::File::options()
+        .write(true)
+        .open(at("build/button.ino.hex"))
+        .unwrap();
+    let before =
+        fs::metadata(&ino).unwrap().modified().unwrap() - std::time::Duration::from_secs(11);
+    hex.set_modified(before).unwrap();
+    assert_eq!(run().as_deref(), Some(line));
 }
 
 /// A scene whose folder leads to more files than orbe looks through says so, and never clean.

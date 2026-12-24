@@ -453,25 +453,19 @@ export interface TestedMessage {
   readonly at_s?: number;
   /** Each warning to check on the bench. */
   readonly bench?: readonly TestedFinding[];
-  /** Each catalog part whose copy was changed, with the version it was, such as `led-5mm 1.0.2`. */
-  readonly edited?: readonly string[];
-  /** Each warning a test expects that is not in `bench`. */
-  readonly expected?: readonly TestedFinding[];
   /** The state in a few words, such as `tested`, `1 of 3 tests failed` or `led1 not checked`. */
   readonly label: string;
-  /** Each part no `expect` read. */
+  /** Each part no `expect` read, when every test of the scene ran. */
   readonly never_checked?: readonly TestedPart[];
   /** What brings a result that holds, as a sentence. */
   readonly next?: string;
   /** What orbe could not check in the run, one sentence each. */
   readonly not_checked?: readonly string[];
-  /** Each input no test drove. */
-  readonly not_driven?: readonly TestedPart[];
   readonly state: TestedState;
   /** Each test of the scene, the ones that did not pass first and the ones left out last. */
   readonly tests?: readonly TestedTest[];
   readonly type: "tested";
-  /** What makes the result out of date, or why there is none, as a sentence. */
+  /** What makes the result out of date or less than sure, or why there is none, as a sentence. */
   readonly why?: string;
 }
 

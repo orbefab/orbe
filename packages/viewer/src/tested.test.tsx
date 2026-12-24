@@ -139,12 +139,9 @@ test("the card lists only what the run gave", () => {
         not_checked: ["nano never started its sketch"],
         bench: [warning],
         accepted: [{ code: "rating.voltage on lcd.VCC", message: "lcd.VCC is at 5 V", refs: [], why: "It takes it." }],
-        expected: [warning],
-        edited: ["led-5mm 1.0.2"],
-        not_driven: [led],
       }),
     ),
-  ).toEqual(["Never checked", "orbe could not check", "Check on the bench", "Accepted in the scene", "Expected by a test", "Changed since the catalog published them", "No test drove"]);
+  ).toEqual(["Never checked", "orbe could not check", "Check on the bench", "Accepted in the scene"]);
 });
 
 test("the card says which warning the scene accepts, and why", () => {

@@ -76,6 +76,15 @@ pub fn firmware(name: &str) -> PathBuf {
         .join(format!("{name}.hex"))
 }
 
+/// Writes the image of `project` again, as a build that gives the same one does.
+pub fn build(dir: &TempDir) {
+    let hex = dir.path().join("build/button.ino.hex");
+    let image = fs::read(&hex).unwrap();
+    // The clock of a disk moves in steps.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(&hex, image).unwrap();
+}
+
 pub fn edit_scene(dir: &TempDir, from: &str, to: &str) {
     let scene = dir.path().join("scene.jsonc");
     let text = fs::read_to_string(&scene).unwrap();

@@ -617,6 +617,9 @@ test.describe("live session", () => {
     mkdirSync(at("tests"));
     mkdirSync(at("firmware/button"), { recursive: true });
     copyFileSync(join(REPO, "blocks/nano-button-led/firmware/button/button.ino"), at("firmware/button/button.ino"));
+    // A build writes the image after its sketch.
+    const build = () => writeFileSync(at("build/button.ino.hex"), readFileSync(at("build/button.ino.hex")));
+    build();
     // The project keeps the board itself, so its own two lights are read too.
     const presses = "open\nstep 100ms\npress @btn1\nstep 20ms\nexpect @nano.led_pwr lit\nexpect @nano.led_l.i < 1A\nexpect no diagnostics\n";
     writeFileSync(at("tests/a.test"), `${presses}expect @led1 lit\n`);
@@ -647,13 +650,12 @@ test.describe("live session", () => {
       await watch.keyboard.press("Enter");
       await expect(word).toHaveAttribute("aria-expanded", "true");
       const card = watch.getByTestId("test-card");
-      await expect(card.getByTestId("test-why")).toContainText("The sketch changed after build/button.ino.hex was built", { timeout: 30_000 });
+      await expect(card.getByTestId("test-why")).toContainText("The sketch is newer than the program build/button.ino.hex", { timeout: 30_000 });
       await expect(card.getByTestId("test-next")).toHaveText("Build the sketch, then run orbe open and orbe test.");
       await expect(card.getByTestId("test-row")).toHaveCount(0);
       await shot(watch, "headed-tested-not-built");
 
-      // A build writes the image again.
-      writeFileSync(at("build/button.ino.hex"), readFileSync(at("build/button.ino.hex")));
+      build();
       writeFileSync(at("tests/a.test"), `# Presses the button.\n${presses}`);
       expect(run().ok).toBe(true);
       await says("led1 not checked");

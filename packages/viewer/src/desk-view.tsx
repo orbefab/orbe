@@ -52,7 +52,7 @@ export function ChipRow({
         return (
           <button
             aria-pressed={on}
-            className="flex min-h-9 min-w-0 max-w-full items-center rounded-full px-3 text-sm font-semibold text-orbe-muted hover:bg-orbe-field hover:text-orbe-fg aria-pressed:bg-orbe-field aria-pressed:text-orbe-fg"
+            className="flex min-h-9 items-center rounded-full px-3 text-sm font-semibold text-orbe-muted hover:bg-orbe-field hover:text-orbe-fg aria-pressed:bg-orbe-field aria-pressed:text-orbe-fg"
             data-testid={`chip-${card}`}
             key={card}
             onClick={() => dispatch({ type: "chip", card, phone, folds })}

@@ -1,7 +1,8 @@
 //! The files a scene's sketch is built from, and which of their contents each image came from.
 //! orbe never compiles, so a source edited after the image was built changes nothing a run
 //! shows. The image alone cannot tell, so a project keeps in `.orbe/sketch/` what the sources
-//! held when `orbe test` last ran each image, or when `orbe add` wrote it with its Block.
+//! held when `orbe test` last ran each image, or when `orbe add` wrote it with its Block. For
+//! any other image only the dates tell.
 //!
 //! A source counts by its kind, anywhere in the scene's folder, and so does a file one of them
 //! includes by its path. An editor's and git's own files are none of those kinds.
@@ -74,6 +75,11 @@ fn stamp_of(meta: &Metadata) -> Stamp {
         meta.ctime(),
         meta.ctime_nsec(),
     ]
+}
+
+/// When the file was last written, in ns since 1970. A copy that keeps dates keeps it.
+fn written_ns(stamp: &Stamp) -> i128 {
+    i128::from(stamp[3]) * SECOND_NS + i128::from(stamp[4])
 }
 
 /// When the file was last written or put in place, in ns since 1970. Unlike the time a program
@@ -229,20 +235,15 @@ fn includes(text: &[u8]) -> Vec<String> {
     found
 }
 
-/// Whether an include of `name` may lead to a file [`list`] does not give, as a header beside
-/// the one that names it never does.
-fn may_leave(name: &str) -> bool {
-    name.contains('/') || !counts(name)
-}
-
 /// What one source holds.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Held {
     /// The start of its SHA-256, or [`unread`]'s words.
     hash: String,
-    /// When it was last written or put in place, as [`moved_ns`] gives it.
-    moved: i128,
-    /// Each source it includes by a path, by name.
+    stamp: Stamp,
+    /// Each file it includes, as [`includes`] gives it.
+    includes: Vec<String>,
+    /// Each of those that is a source here, by name.
     to: Vec<String>,
 }
 
@@ -262,31 +263,29 @@ pub(crate) struct Scan {
 pub(crate) type Sketch = BTreeMap<String, String>;
 
 impl Scan {
-    /// Reads the sources of the scene in `folder`.
-    pub(crate) fn of(folder: &Path, memory: &mut Memory) -> Result<Scan, Unknown> {
+    /// Reads the sources of the scene in `folder`. One whose stamp is as in `before`, a scan of
+    /// this run, is not read again, since 90 MB of libraries take half a second.
+    pub(crate) fn of(folder: &Path, before: Option<&Scan>) -> Result<Scan, Unknown> {
         let folder = folder.canonicalize()?;
         let mut scan = Scan::default();
-        let trust = Trust::new(&folder);
         let listed = list(&folder, &mut scan.closed)?;
         // By the text of the path, since a path compares name by name, which adds up here.
         let mut names: BTreeMap<OsString, String> = (listed.iter())
             .map(|found| (found.path.clone().into_os_string(), found.name.clone()))
             .collect();
-        let mut hashed = BTreeMap::new();
-        let mut left: VecDeque<(Found, bool)> = listed.into_iter().map(|f| (f, true)).collect();
-        while let Some((found, inside)) = left.pop_front() {
-            let known = memory.hashed.remove(&found.name).filter(|_| inside);
-            let was_known = known.is_some();
-            let read = trust.read(&found.path, known, inside)?;
-            let lasts = inside && !is_unread(&read.hash) && trust.lasts(&read.stamp);
-            // What is known and what is kept differ once a source is read anew that lasts.
-            let fresh = (was_known || lasts) && !read.reused;
+        let mut left = VecDeque::from(listed);
+        while let Some(found) = left.pop_front() {
+            let known = before.and_then(|scan| scan.files.get(&found.name));
+            let mut held = match known.filter(|held| stamp(&found.path) == Some(held.stamp)) {
+                Some(held) => held.clone(),
+                None => read(&found.path)?,
+            };
+            held.to.clear();
             let dir = found.path.parent().unwrap_or(&folder);
-            let mut to = Vec::new();
-            for name in &read.includes {
+            for name in &held.includes {
                 let target = plain(&dir.join(name));
                 if let Some(name) = names.get(target.as_os_str()) {
-                    to.push(name.clone());
+                    held.to.push(name.clone());
                     continue;
                 }
                 // The compiler looks for it among its libraries when it is not here.
@@ -299,28 +298,16 @@ impl Scan {
                 };
                 // A link gives a file a second name, and it is read under its own.
                 if let Some(name) = names.get(path.as_os_str()) {
-                    to.push(name.clone());
+                    held.to.push(name.clone());
                     continue;
                 }
                 let name = crate::verdict::from_folder(&folder, &path.to_string_lossy());
-                to.push(name.clone());
+                held.to.push(name.clone());
                 names.insert(path.clone().into_os_string(), name.clone());
-                left.push_back((Found { name, path }, false));
+                left.push_back(Found { name, path });
             }
-            let held = Held {
-                hash: read.hash.clone(),
-                moved: moved_ns(&read.stamp),
-                to,
-            };
-            scan.files.insert(found.name.clone(), held);
-            memory.changed |= fresh;
-            if lasts {
-                hashed.insert(found.name, read);
-            }
+            scan.files.insert(found.name, held);
         }
-        // One left in it is no longer there, or did not stand still.
-        memory.changed |= !memory.hashed.is_empty();
-        memory.hashed = hashed;
         let own = folder.file_name().unwrap_or_default().to_string_lossy();
         for name in scan.files.keys() {
             let (dir, file) = name.rsplit_once('/').unwrap_or(("", name));
@@ -398,34 +385,6 @@ impl Scan {
     }
 }
 
-/// How a source read before is known not to have changed since: its stamp is the same, and it
-/// stood still for [`SETTLED_NS`] when it was read. No program can set the time in a stamp that
-/// says when the file last changed. The wait covers what one leaves open: two writes in one tick
-/// of the clock, and a program that writes through memory, whose later writes move the time only
-/// once the system has put the earlier ones on the disk, 30 s after them at most. A disk of
-/// another kind than those named here, such as one on a network, may not keep that time, so its
-/// files are read each time.
-struct Trust {
-    /// The device the scene's folder is on, when it keeps the times.
-    device: Option<i64>,
-    now: i128,
-}
-
-const SETTLED_NS: i128 = 60 * SECOND_NS;
-
-/// What a source held when it was read.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct Read {
-    stamp: Stamp,
-    hash: String,
-    /// The files it includes that [`list`] may not give.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    includes: Vec<String>,
-    /// It was known, and still tells of the file.
-    #[serde(skip)]
-    reused: bool,
-}
-
 /// What stands for the hash of a file orbe does not read, such as a pipe, one its owner shut or
 /// one too large: all the file system says of it, so it still tells when the file moved.
 fn unread(meta: Option<&Metadata>) -> String {
@@ -438,81 +397,34 @@ fn is_unread(hash: &str) -> bool {
     hash.starts_with('?')
 }
 
-impl Trust {
-    fn new(folder: &Path) -> Trust {
-        Trust {
-            device: keeps_times(folder)
-                .then(|| stamp(folder).map(|stamp| stamp[0]))
-                .flatten(),
-            now: crate::tested::now().as_nanos().cast_signed(),
+/// What the source at `path` holds.
+fn read(path: &Path) -> io::Result<Held> {
+    let meta = match fs::metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(error),
+        meta => meta.ok(),
+    };
+    // Each file has the whole budget, or the ones read before would tell which it reads.
+    let bytes = (meta.as_ref().filter(|meta| meta.is_file()))
+        .and_then(|_| orbe_scene::as_command(|| orbe_scene::read_file(path)).ok());
+    let (hash, includes) = match &bytes {
+        Some(bytes) => {
+            let hash = orbe_scene::hash_files(std::iter::once(("", bytes.as_slice())));
+            (start(&hash).to_string(), includes(bytes))
         }
-    }
-
-    /// Whether what is read now still tells of the file as long as its `stamp` is the same.
-    fn lasts(&self, stamp: &Stamp) -> bool {
-        self.device == Some(stamp[0]) && moved_ns(stamp) + SETTLED_NS <= self.now
-    }
-
-    /// What `path` holds, from `known` when that still tells. `inside` says [`list`] gives the
-    /// file, and with it each header beside it.
-    fn read(&self, path: &Path, known: Option<Read>, inside: bool) -> io::Result<Read> {
-        let meta = match fs::metadata(path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(error),
-            meta => meta.ok(),
-        };
-        let before = meta.as_ref().map(stamp_of).unwrap_or_default();
-        if let Some(known) = known
-            && known.stamp == before
-            && self.lasts(&before)
-        {
-            return Ok(Read {
-                reused: true,
-                ..known
-            });
-        }
-        // Each file has the whole budget, or the ones read before would tell which it reads.
-        let bytes = (meta.as_ref().filter(|meta| meta.is_file()))
-            .and_then(|_| orbe_scene::as_command(|| orbe_scene::read_file(path)).ok());
-        let Some(bytes) = bytes else {
-            return Ok(Read {
-                stamp: before,
-                hash: unread(meta.as_ref()),
-                includes: Vec::new(),
-                reused: false,
-            });
-        };
-        let hash = orbe_scene::hash_files(std::iter::once(("", bytes.as_slice())));
-        let mut includes = includes(&bytes);
-        includes.retain(|name| !inside || may_leave(name));
-        Ok(Read {
-            // One written while it was read has just moved, so this stamp does not last.
-            stamp: stamp_of(&fs::metadata(path)?),
-            hash: start(&hash).to_string(),
-            includes,
-            reused: false,
-        })
-    }
+        None => (unread(meta.as_ref()), Vec::new()),
+    };
+    Ok(Held {
+        hash,
+        stamp: meta.as_ref().map(stamp_of).unwrap_or_default(),
+        includes,
+        to: Vec::new(),
+    })
 }
 
 /// The first 16 hex digits of a `sha256:` hash.
 fn start(hash: &str) -> &str {
     let hex = hash.strip_prefix("sha256:").unwrap_or(hash);
     &hex[..hex.len().min(16)]
-}
-
-/// Whether `folder` is on a disk of this machine that notes each change of a file.
-#[cfg(target_os = "linux")]
-fn keeps_times(folder: &Path) -> bool {
-    // ext4, XFS, Btrfs and F2FS, by the numbers in Linux's `magic.h`.
-    const KINDS: [u64; 4] = [0xEF53, 0x5846_5342, 0x9123_683E, 0xF2F5_2010];
-    rustix::fs::statfs(folder).is_ok_and(|disk| {
-        u64::try_from(disk.f_type).is_ok_and(|kind| KINDS.contains(&(kind & 0xFFFF_FFFF)))
-    })
-}
-
-#[cfg(not(target_os = "linux"))]
-fn keeps_times(_folder: &Path) -> bool {
-    false
 }
 
 /// The files one part of a scene runs, such as an app and its partition table, which one build
@@ -550,8 +462,7 @@ pub(crate) fn images<'a>(files: impl Iterator<Item = ImageFile<'a>>) -> Vec<Imag
     }
     (parts.into_iter())
         .map(|(part, files)| {
-            let written = (files.iter().filter_map(|file| stamp(file.path)))
-                .map(|stamp| i128::from(stamp[3]) * SECOND_NS + i128::from(stamp[4]));
+            let written = (files.iter()).filter_map(|file| Some(written_ns(&stamp(file.path)?)));
             let sketches = files.iter().filter_map(|file| {
                 let name = Path::new(file.shown).file_name()?.to_str()?;
                 Some(name.split_once(".ino.")?.0.to_string())
@@ -581,28 +492,30 @@ struct Built {
 }
 
 /// The shape of a [`Memory`]. One of another shape reads as empty.
-const FORMAT: u64 = 1;
+const FORMAT: u64 = 2;
 
-/// How many images it keeps, and how many names of sources in all of them.
-const MOST_IMAGES: usize = 16;
-const MOST_NAMES: usize = 5000;
+/// How many images it keeps.
+const MOST_IMAGES: usize = 8;
 
-/// What a project keeps of a scene's sources between commands.
+/// What a project knows of the images of a scene.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Memory {
     format: u64,
-    /// Each source by name, as it was when it was last read.
-    hashed: BTreeMap<String, Read>,
     /// The image tested last comes last.
     built: Vec<Built>,
-    /// It is no longer what the project keeps.
-    #[serde(skip)]
-    changed: bool,
 }
 
-/// How long after an image no earlier test ran a source must have changed to tell that it was
-/// edited later. A checkout or a copy writes both, in any order, well within it.
-const APART_NS: i128 = 10 * SECOND_NS;
+/// The images that may not come from the sketch beside them, as the scene writes them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Doubts {
+    /// Each that is older than its sketch.
+    pub(crate) older: Vec<String>,
+    /// Each no test knows, with a source written [`CLOSE_NS`] after it at most.
+    pub(crate) close: Vec<String>,
+}
+
+/// A checkout or a copy writes an image and its sources in any order, well within this.
+const CLOSE_NS: i128 = 10 * SECOND_NS;
 
 impl Memory {
     /// The one in `text`, empty when that is of another shape.
@@ -610,88 +523,87 @@ impl Memory {
         let read: Option<Memory> = serde_json::from_slice(text).ok();
         (read.filter(|memory| memory.format == FORMAT)).unwrap_or(Memory {
             format: FORMAT,
-            ..Memory::default()
+            built: Vec::new(),
         })
-    }
-
-    /// Whether it holds something the project does not keep yet.
-    pub(crate) fn changed(&self) -> bool {
-        self.changed
     }
 
     pub(crate) fn to_json(&self) -> String {
         serde_json::to_string(self).unwrap_or_default()
     }
 
-    /// Each of `images` that is surely older than its sketch, as the scene writes it. A source
-    /// counts as edited only by its content, against what an earlier test knew the image by, so
-    /// a checkout or a copy, which moves only dates, tells nothing. It counts as not built only
-    /// when it also changed after the image was written, so a build that gives the same image
-    /// again ends it.
-    pub(crate) fn unbuilt(&self, folder: &Path, scan: &Scan, images: &[Image]) -> Vec<String> {
-        (images.iter())
-            .filter(|image| self.is_unbuilt(folder, scan, image))
-            .map(|image| image.shown.clone())
-            .collect()
+    /// Which of `images` may not come from the sources in `scan`.
+    pub(crate) fn doubts(&self, folder: &Path, scan: &Scan, images: &[Image]) -> Doubts {
+        let mut doubts = Doubts::default();
+        for image in images {
+            let known = self.built.iter().any(|built| built.image == image.hash);
+            match self.later_by(folder, scan, image) {
+                Some(by) if by > CLOSE_NS || known => doubts.older.push(image.shown.clone()),
+                Some(by) if by > 0 => doubts.close.push(image.shown.clone()),
+                _ => {}
+            }
+        }
+        doubts
     }
 
-    fn is_unbuilt(&self, folder: &Path, scan: &Scan, image: &Image) -> bool {
+    /// How long after `image` its sketch last changed, in ns, or `None` when the image comes from
+    /// it. For an image a test knows, only a source that holds something else counts, by the time
+    /// no program can set, so a checkout, which moves only dates, tells nothing. For any other
+    /// one, only dates tell.
+    fn later_by(&self, folder: &Path, scan: &Scan, image: &Image) -> Option<i128> {
         let sketch = scan.sketch(image);
         let same = |built: &Built| built.sketch == sketch;
         let of_image = || self.built.iter().rev().filter(|b| b.image == image.hash);
         if of_image().any(same) {
-            return false;
+            return None;
         }
         let known = of_image().next();
         // These sources gave another image, and this one came from others, such as an older
         // image put back.
         if known.is_some() && self.built.iter().any(same) {
-            return true;
+            return Some(0);
         }
         let last = || self.built.iter().rev().find(|b| b.part == image.part);
-        let Some(built) = known.or_else(last) else {
-            return false;
-        };
-        let apart = if known.is_some() { 0 } else { APART_NS };
-        let later = |at: i128| at >= image.written.saturating_add(apart);
-        let before: BTreeSet<&String> = built.sketch.values().collect();
+        let before: BTreeMap<&String, &String> = (known.or_else(last).into_iter())
+            .flat_map(|built| built.sketch.iter().map(|(name, hash)| (hash, name)))
+            .collect();
         let now: BTreeSet<&String> = sketch.values().collect();
-        // A file moved to another folder holds what it held.
-        let edited = |(name, hash): (&String, &String)| {
-            !before.contains(hash) && later(scan.files[name].moved)
-        };
-        let gone = |(name, hash): (&String, &String)| {
+        let sources = scan.of_image(image);
+        let changed = (sources.values()).filter_map(|held| match known {
+            // A file moved to another folder holds what it held.
+            Some(_) if before.contains_key(&held.hash) || is_unread(&held.hash) => None,
+            Some(_) => Some(moved_ns(&held.stamp)),
+            None => Some(written_ns(&held.stamp)),
+        });
+        // A source that is gone moved the time of its folder.
+        let gone = (before.iter()).filter_map(|(hash, name)| {
             let path = folder.join(name);
-            !now.contains(hash)
-                && matches!(path.try_exists(), Ok(false))
-                && (path.ancestors().skip(1).find_map(stamp))
-                    .is_some_and(|stamp| later(moved_ns(&stamp)))
-        };
-        sketch.iter().any(edited) || built.sketch.iter().any(gone)
+            let gone = !now.contains(hash) && matches!(path.try_exists(), Ok(false));
+            let place = path.ancestors().skip(1).find_map(stamp).filter(|_| gone);
+            place.as_ref().map(written_ns)
+        });
+        let by = changed.chain(gone).max()?.saturating_sub(image.written);
+        (by >= 0).then_some(by)
     }
 
     /// Notes that a test ran `images`, or a Block shipped them, with the sources as `scan` has
-    /// them.
-    pub(crate) fn ran(&mut self, scan: &Scan, images: &[Image]) {
+    /// them, but none of `doubts`.
+    pub(crate) fn ran(&mut self, scan: &Scan, images: &[Image], doubts: &Doubts) {
         let ran: Vec<Built> = (images.iter())
+            .filter(|image| {
+                ![&doubts.older, &doubts.close]
+                    .iter()
+                    .any(|d| d.contains(&image.shown))
+            })
             .map(|image| Built {
                 part: image.part.clone(),
                 image: image.hash.clone(),
                 sketch: scan.sketch(image),
             })
             .collect();
-        if self.built.ends_with(&ran) {
-            return;
-        }
-        self.changed = true;
         self.built.retain(|known| !ran.contains(known));
         self.built.extend(ran);
-        let names = |built: &[Built]| built.iter().map(|b| b.sketch.len()).sum::<usize>();
-        while self.built.len() > MOST_IMAGES.max(images.len())
-            || (self.built.len() > images.len() && names(&self.built) > MOST_NAMES)
-        {
-            self.built.remove(0);
-        }
+        let most = MOST_IMAGES.max(images.len());
+        self.built.drain(..self.built.len().saturating_sub(most));
     }
 }
 
@@ -718,11 +630,23 @@ mod tests {
         }
 
         fn scan(&self) -> Scan {
-            Scan::of(&self.at(""), &mut Memory::from_json(b"")).unwrap()
+            Scan::of(&self.at(""), None).unwrap()
         }
 
-        fn unbuilt(&self, memory: &Memory, image: &Image) -> bool {
-            memory.is_unbuilt(&self.at(""), &self.scan(), image)
+        /// Whether `image` comes from the sketch as it is: `built`, `older` or `close`.
+        fn is(&self, memory: &Memory, image: &Image) -> &'static str {
+            let images = std::slice::from_ref(image);
+            let doubts = memory.doubts(&self.at(""), &self.scan(), images);
+            match (doubts.older.as_slice(), doubts.close.as_slice()) {
+                ([], []) => "built",
+                ([_], []) => "older",
+                _ => "close",
+            }
+        }
+
+        fn ran(&self, memory: &mut Memory, image: &Image) {
+            let images = std::slice::from_ref(image);
+            memory.ran(&self.scan(), images, &Doubts::default());
         }
     }
 
@@ -740,7 +664,8 @@ mod tests {
             bytes,
         };
         let mut image = images(std::iter::once(file)).remove(0);
-        let newest = folder.scan().files.values().map(|held| held.moved).max();
+        let scan = folder.scan();
+        let newest = scan.files.values().map(|held| moved_ns(&held.stamp)).max();
         image.written = newest.unwrap() + i128::from(after_s) * SECOND_NS;
         image
     }
@@ -823,7 +748,11 @@ mod tests {
         let button = image(&folder, HEX, "a", 1);
         let before = scan.hash(std::slice::from_ref(&button));
         folder.write("../shared/more.h", "b");
-        assert_ne!(folder.scan().hash(&[button]), before);
+        let button = [button];
+        assert_ne!(folder.scan().hash(&button), before);
+        // A scan that reads only what moved since another one sees the same.
+        let again = Scan::of(&folder.at(""), Some(&scan)).unwrap();
+        assert_eq!(again.hash(&button), folder.scan().hash(&button));
     }
 
     /// A header a link gives a second name is read once by each include that leads to it, in the
@@ -858,7 +787,7 @@ mod tests {
         let folder = Folder::new(&["button/button.ino", "shut.c", "in/a.h"]);
         let button = image(&folder, HEX, "first", 0);
         let mut memory = Memory::from_json(b"");
-        memory.ran(&folder.scan(), std::slice::from_ref(&button));
+        folder.ran(&mut memory, &button);
         let hash = || folder.scan().hash(std::slice::from_ref(&button));
 
         let huge = fs::File::create(folder.at("dump.c")).unwrap();
@@ -872,7 +801,7 @@ mod tests {
         // It would end no read, so a scan that opened it would wait for good.
         let before = hash();
         assert_eq!(hash(), before);
-        assert!(!folder.unbuilt(&memory, &button));
+        assert_eq!(folder.is(&memory, &button), "built");
         huge.set_len((1 << 30) + 1).unwrap();
         assert_ne!(hash(), before);
         fs::remove_file(folder.at("pipe.c")).unwrap();
@@ -888,7 +817,7 @@ mod tests {
         if fs::read(folder.at("shut.c")).is_err() {
             let before = hash();
             assert_eq!(hash(), before);
-            assert!(!folder.unbuilt(&memory, &button));
+            assert_eq!(folder.is(&memory, &button), "built");
         }
         shut("in", 0o700);
     }
@@ -911,7 +840,7 @@ mod tests {
             // A name with no file of its own, which costs the disk least.
             std::os::unix::fs::symlink("a", many.join(format!("{n}"))).unwrap();
         }
-        let scan = || Scan::of(&folder.at(""), &mut Memory::from_json(b""));
+        let scan = || Scan::of(&folder.at(""), None);
         assert_eq!(scan().err(), Some(Unknown::TooMany));
         fs::remove_file(folder.at("root")).unwrap();
         fs::remove_dir_all(&many).unwrap();
@@ -953,38 +882,42 @@ mod tests {
         assert_eq!(scan.hash(&[]), Scan::default().hash(&[]));
     }
 
-    /// An image is older than its sketch only when a source holds what no test knew the image
-    /// by, and changed after the image was written.
+    /// An image a test knows is older than its sketch only when a source holds what that test did
+    /// not see, and changed after the image was written. Dates alone tell of any other one.
     #[test]
-    fn a_sketch_is_not_built_by_its_content_and_never_by_dates_alone() {
+    fn an_image_comes_from_its_sketch_by_content_or_else_by_dates() {
         let folder = Folder::new(&["button/button.ino", "button/pins.h"]);
         let ino = "button/button.ino";
         let mut memory = Memory::from_json(b"");
-        // Nothing tells of the first image, whatever its date.
-        let first = image(&folder, HEX, "first", -100);
-        assert!(!folder.unbuilt(&memory, &first));
-        memory.ran(&folder.scan(), std::slice::from_ref(&first));
+        for (after_s, is) in [(1, "built"), (0, "built"), (-2, "close"), (-100, "older")] {
+            let unknown = image(&folder, HEX, "first", after_s);
+            assert_eq!(folder.is(&memory, &unknown), is, "{after_s} s");
+        }
+        // One that may not come from its sketch stays unknown.
+        let first = image(&folder, HEX, "first", -2);
+        let scan = folder.scan();
+        let images = std::slice::from_ref(&first);
+        let doubts = memory.doubts(&folder.at(""), &scan, images);
+        memory.ran(&scan, images, &doubts);
+        assert_eq!(folder.is(&memory, &first), "close");
+        folder.ran(&mut memory, &first);
+        assert_eq!(folder.is(&memory, &first), "built");
 
         // The same bytes written again, as a checkout does.
         folder.write(ino, ino);
-        assert!(!folder.unbuilt(&memory, &first));
-
+        assert_eq!(folder.is(&memory, &first), "built");
         folder.write(ino, "edited");
-        assert!(folder.unbuilt(&memory, &first));
+        assert_eq!(folder.is(&memory, &first), "older");
         // Built again after a comment, it is the same image, and written later.
         let again = image(&folder, HEX, "first", 1);
-        assert!(!folder.unbuilt(&memory, &again));
-        // Another image, and the sketch from before it, in one checkout and long after it.
-        assert!(!folder.unbuilt(&memory, &image(&folder, HEX, "second", -2)));
-        assert!(folder.unbuilt(&memory, &image(&folder, HEX, "second", -100)));
+        assert_eq!(folder.is(&memory, &again), "built");
 
         // The image that was tested with the edit, then the first one put back.
-        let second = image(&folder, HEX, "second", 1);
-        memory.ran(&folder.scan(), &[second]);
-        assert!(folder.unbuilt(&memory, &again));
+        folder.ran(&mut memory, &image(&folder, HEX, "second", 1));
+        assert_eq!(folder.is(&memory, &again), "older");
         // And both put back.
         folder.write(ino, ino);
-        assert!(!folder.unbuilt(&memory, &first));
+        assert_eq!(folder.is(&memory, &first), "built");
     }
 
     /// A source that is gone tells as one that changed does, and one that moved does not.
@@ -993,54 +926,13 @@ mod tests {
         let folder = Folder::new(&["button/button.ino", "button/pins.h", "button/a/more.h"]);
         let mut memory = Memory::from_json(b"");
         let built = image(&folder, HEX, "first", 0);
-        memory.ran(&folder.scan(), std::slice::from_ref(&built));
+        folder.ran(&mut memory, &built);
         fs::rename(folder.at("button/pins.h"), folder.at("button/a/pins.h")).unwrap();
         // A rename moves the file's own time, and its content stays known.
-        assert!(!folder.unbuilt(&memory, &built));
+        assert_eq!(folder.is(&memory, &built), "built");
         fs::remove_dir_all(folder.at("button/a")).unwrap();
-        assert!(folder.unbuilt(&memory, &built));
-        assert!(!folder.unbuilt(&memory, &image(&folder, HEX, "first", 1000)));
-    }
-
-    /// What was read before is used again only for a file that stood still, on a disk that keeps
-    /// the time of each change, and any write to it, whatever date it sets, ends that.
-    #[test]
-    fn a_source_is_read_again_unless_it_surely_holds_the_same() {
-        let folder = Folder::new(&["a.h"]);
-        let path = folder.at("a.h");
-        let stamp = stamp(&path).unwrap();
-        let known = || {
-            let hash = "known".to_string();
-            let includes = Vec::new();
-            Some(Read {
-                stamp,
-                hash,
-                includes,
-                reused: false,
-            })
-        };
-        let trust = |after_s: i64| Trust {
-            device: Some(stamp[0]),
-            now: moved_ns(&stamp) + i128::from(after_s) * SECOND_NS,
-        };
-        let hash = |trust: Trust| trust.read(&path, known(), true).unwrap().hash;
-        assert_eq!(hash(trust(61)), "known");
-        assert_ne!(hash(trust(59)), "known");
-        // The clock went back.
-        assert_ne!(hash(trust(-1000)), "known");
-        let network = Trust {
-            device: None,
-            ..trust(61)
-        };
-        assert_ne!(hash(network), "known");
-
-        // The same size and the same date, one tick of the system's clock later at least. Within
-        // one tick only the wait above tells them apart.
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        let date = fs::metadata(&path).unwrap().modified().unwrap();
-        fs::write(&path, "A.h").unwrap();
-        let file = fs::File::options().write(true).open(&path).unwrap();
-        file.set_modified(date).unwrap();
-        assert_ne!(hash(trust(61)), "known");
+        assert_eq!(folder.is(&memory, &built), "older");
+        let later = image(&folder, HEX, "first", 1000);
+        assert_eq!(folder.is(&memory, &later), "built");
     }
 }

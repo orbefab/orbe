@@ -457,12 +457,10 @@ fn own_scene(
 /// What a test's lines name in its project, by the parser that runs them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Named {
-    /// Each scene it opens.
+    /// Each scene it opens, there or not. An `open` that does not parse is an empty path.
     pub scenes: Vec<PathBuf>,
     /// Each file a condition compares a screen with.
     pub files: Vec<PathBuf>,
-    /// A line does not parse, so it may open a scene that is not listed.
-    pub unsure: bool,
 }
 
 /// What the test `text` of the project folder `root` names.
@@ -480,8 +478,10 @@ pub fn named(files: &Files, text: &str, root: &Path) -> Named {
                     ..
                 }),
             )) => named.files.push(root.join(file)),
-            Ok(_) => {}
-            Err(_) => named.unsure = true,
+            Err(_) if line.split_whitespace().next() == Some("open") => {
+                named.scenes.push(PathBuf::new());
+            }
+            _ => {}
         }
     }
     named

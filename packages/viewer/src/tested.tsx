@@ -82,19 +82,18 @@ function Said({ text }: { text: string }) {
     k % 2 === 0 ? (
       piece
     ) : (
-      <code className={`${CODE} inline-block max-w-full rounded-md bg-orbe-field px-1 wrap-anywhere`} key={k}>
+      <code className={`${CODE} box-decoration-clone rounded-md bg-orbe-field px-1 wrap-anywhere`} key={k}>
         {piece}
       </code>
     ),
   );
 }
 
-function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section aria-label={title} className="flex flex-col gap-1.5">
       <h3 className="m-0 text-xs font-semibold text-orbe-muted">{title}</h3>
       {children}
-      {hint === undefined ? null : <p className="m-0 text-xs text-orbe-muted">{hint}</p>}
     </section>
   );
 }
@@ -150,7 +149,7 @@ function Test({ test, findings }: { test: TestedTest; findings: (list: readonly 
  * press on a part's name points at the part, and a second press lets it go. */
 export function TestBody({ tested, scene, pointed, point }: { tested: Tested | null; scene: SceneMessage; pointed: Ref | null; point: (ref: Ref | null) => void }) {
   if (tested === null || tested === "reading") return <p className="m-0 px-3.5 pb-3.5 text-sm text-orbe-muted">Reading the last test…</p>;
-  const { tests = [], never_checked = [], not_checked = [], bench = [], accepted = [], expected = [], edited = [], not_driven = [] } = tested;
+  const { tests = [], never_checked = [], not_checked = [], bench = [], accepted = [] } = tested;
   const part = ({ ref, name }: TestedPart) => {
     const path = ref.slice(1).split(".");
     // A pin stands for its part, and a name of neither is only text.
@@ -195,18 +194,6 @@ export function TestBody({ tested, scene, pointed, point }: { tested: Tested | n
         <ul className={LIST}>{findings(list, "bg-orbe-field", "text-orbe-muted")}</ul>
       </Section>
     );
-  const lines = (title: string, list: readonly string[]) =>
-    list.length === 0 ? null : (
-      <Section title={title}>
-        <ul className={LIST}>
-          {list.map((line) => (
-            <li className="wrap-anywhere" key={line}>
-              <Said text={line} />
-            </li>
-          ))}
-        </ul>
-      </Section>
-    );
   return (
     <div className="flex flex-col gap-3.5 px-3.5 pb-3.5 pt-0.5 text-sm leading-snug" data-testid="test-card">
       {tested.why === undefined ? null : (
@@ -227,16 +214,24 @@ export function TestBody({ tested, scene, pointed, point }: { tested: Tested | n
         </ul>
       )}
       {never_checked.length === 0 ? null : (
-        <Section hint="No test read these. Ask your agent to test them." title="Never checked">
+        <Section title="Never checked">
           {parts(never_checked)}
+          <p className="m-0 text-xs text-orbe-muted">No test read these. Ask your agent to test them.</p>
         </Section>
       )}
-      {lines("orbe could not check", not_checked)}
+      {not_checked.length === 0 ? null : (
+        <Section title="orbe could not check">
+          <ul className={LIST}>
+            {not_checked.map((line) => (
+              <li className="wrap-anywhere" key={line}>
+                <Said text={line} />
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
       {notes("Check on the bench", bench)}
       {notes("Accepted in the scene", accepted)}
-      {notes("Expected by a test", expected)}
-      {lines("Changed since the catalog published them", edited)}
-      {not_driven.length === 0 ? null : <Section title="No test drove">{parts(not_driven)}</Section>}
     </div>
   );
 }

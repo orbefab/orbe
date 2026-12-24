@@ -325,7 +325,7 @@ pub struct TestedMessage {
     pub state: TestedState,
     /// The state in a few words, such as `tested`, `1 of 3 tests failed` or `led1 not checked`.
     pub label: String,
-    /// What makes the result out of date, or why there is none, as a sentence.
+    /// What makes the result out of date or less than sure, or why there is none, as a sentence.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
     /// What brings a result that holds, as a sentence.
@@ -337,7 +337,7 @@ pub struct TestedMessage {
     /// Each test of the scene, the ones that did not pass first and the ones left out last.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tests: Vec<TestedTest>,
-    /// Each part no `expect` read.
+    /// Each part no `expect` read, when every test of the scene ran.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub never_checked: Vec<TestedPart>,
     /// What orbe could not check in the run, one sentence each.
@@ -349,15 +349,6 @@ pub struct TestedMessage {
     /// Each warning the scene accepts, with what a test saw of it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub accepted: Vec<TestedFinding>,
-    /// Each warning a test expects that is not in `bench`.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub expected: Vec<TestedFinding>,
-    /// Each catalog part whose copy was changed, with the version it was, such as `led-5mm 1.0.2`.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub edited: Vec<String>,
-    /// Each input no test drove.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub not_driven: Vec<TestedPart>,
 }
 
 /// What a page shows of the last test run.
@@ -480,9 +471,6 @@ impl TestedMessage {
             not_checked: Vec::new(),
             bench: Vec::new(),
             accepted: Vec::new(),
-            expected: Vec::new(),
-            edited: Vec::new(),
-            not_driven: Vec::new(),
         }
     }
 }
