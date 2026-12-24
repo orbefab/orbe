@@ -10,8 +10,9 @@ use serde::Deserialize;
 use orbe_espressif::esp32::{self as chip_crate, Boot, Bridge, Revision};
 
 use super::espressif::{
-    CpuDraw, DC_PATHS, Ratings, WireBlob, WireCpu, WireFirmware, WireRatings, chip_pu, draw_from,
-    find, gpio_count, gpios, mac, pin_ratings, resolve_cpu_draw, resolve_ratings,
+    CpuDraw, DC_PATHS, Ratings, TxDraw, WireBlob, WireCpu, WireFirmware, WireRatings, WireTx,
+    chip_pu, draw_from, find, gpio_count, gpios, mac, pin_ratings, resolve_cpu_draw,
+    resolve_ratings, resolve_tx_draw,
 };
 use crate::active::route::NetLines;
 use crate::active::{Chip, Core};
@@ -283,11 +284,16 @@ pub struct Esp32Ratings {
 }
 
 /// Ampere, each greater than 0. The chip's own draw at `VCC` = 3.3 V in each row of ESP32 Series
-/// Datasheet v5.3, Table 4-2, that the model can stand in.
+/// Datasheet v5.3, Tables 4-2 and 5-4, that the model can stand in.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Esp32Draw {
     /// Without its supply, or held in reset by `CHIP_PU`.
     pub off: Value,
+    /// The radio is tuned to a channel and sends nothing.
+    pub wifi_rx: Value,
+    /// A frame on the air at an 802.11b, an 802.11g and an 802.11n rate.
+    pub wifi_tx: TxDraw,
+    /// The CPUs at 40, 80, 160 and 240 MHz with the radio off.
     pub cpu: CpuDraw,
 }
 
@@ -296,6 +302,8 @@ impl Esp32Draw {
     pub fn current(&self, load: chip_crate::Load) -> &Value {
         match load {
             chip_crate::Load::Off => &self.off,
+            chip_crate::Load::Rx => &self.wifi_rx,
+            chip_crate::Load::Tx(modulation) => &self.wifi_tx[modulation as usize],
             chip_crate::Load::Cpu { clock, running } => {
                 &self.cpu[clock as usize][usize::from(running)]
             }
@@ -419,11 +427,13 @@ struct WireEsp32Ratings {
     supply_min: Option<WireValue>,
 }
 
-/// Both keys are required.
+/// Every key is required.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WireDraw {
     off: WireValue,
+    wifi_rx: WireValue,
+    wifi_tx: WireTx,
     cpu: WireCpu,
 }
 
@@ -515,9 +525,13 @@ fn resolve_esp32_ratings(
 /// Each current of `wire`, every one greater than 0.
 fn resolve_draw(part: &Ref, wire: WireDraw, out: &mut Vec<Diagnostic>) -> Option<Esp32Draw> {
     let off = resolve_value(part, "draw.off", "A", true, wire.off, out);
+    let wifi_rx = resolve_value(part, "draw.wifi_rx", "A", true, wire.wifi_rx, out);
+    let wifi_tx = resolve_tx_draw(part, wire.wifi_tx, out);
     let cpu = resolve_cpu_draw(part, wire.cpu, out);
     Some(Esp32Draw {
         off: off?,
+        wifi_rx: wifi_rx?,
+        wifi_tx: wifi_tx?,
         cpu: cpu?,
     })
 }

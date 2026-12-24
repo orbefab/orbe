@@ -4,9 +4,9 @@ use std::net::Ipv4Addr;
 
 use super::run::on_both_roms;
 use super::{ROMS, Rom, chip, flash};
-use orbe_espressif::esp32::Bridge;
+use orbe_espressif::esp32::{Bridge, Esp32, Load, Modulation};
 use orbe_mcu::{Fault, Mcu, Setting};
-use orbe_model::air::{Ack, AirFrame, Channel, Signal};
+use orbe_model::air::{Ack, AirFrame, Channel, Rate, Signal};
 use orbe_model::{Drive, Readings, Stop, Time};
 use orbe_net::{
     Config, Event, HttpHost, HttpMethod, HttpRoute, Mac, MqttConfig, Network, Security,
@@ -44,6 +44,8 @@ struct Air {
     levels: Vec<bool>,
     /// What each of its ADC pads reads, in volts.
     volts: Vec<f64>,
+    /// The row the chip draws from each time on, where its draw is followed.
+    loads: Vec<(Time, Load)>,
     network: Network,
     /// The network run to its next stop, which it takes once the chip has run there.
     ahead: Option<(Network, Option<Stop>)>,
@@ -61,19 +63,32 @@ impl Air {
         Air::wired(rom, sketch, config(security), &[])
     }
 
+    /// The same on a chip whose draw from its supply is followed.
+    fn drawing(rom: &Rom, sketch: &str, security: Security<'_>) -> Air {
+        let mut chip = chip(rom, flash(sketch), &[]);
+        chip.follow_load();
+        Air::on(chip, config(security), &[])
+    }
+
     /// `sketch` on a chip whose `analog` pads each sit at a voltage.
     fn wired(rom: &Rom, sketch: &str, config: Config, analog: &[(u8, f64)]) -> Air {
         let pads: Vec<u8> = analog.iter().map(|&(pad, _)| pad).collect();
-        let mut chip = chip(rom, flash(sketch), &pads);
+        Air::on(chip(rom, flash(sketch), &pads), config, analog)
+    }
+
+    fn on(mut chip: Esp32, config: Config, analog: &[(u8, f64)]) -> Air {
+        let pads = analog.iter().map(|&(pad, _)| pad).collect();
         chip.use_radio();
         let mut chip = Bridge::new(chip, pads);
         assert!(chip.drive().iter().all(|&drive| drive == Drive::Off));
         let levels = [&vec![false; analog.len()][..], &POWERED].concat();
         chip.input(Time::ZERO, &levels);
+        let loads = vec![(Time::ZERO, Load::ALL[usize::from(chip.load())])];
         Air {
             chip,
             levels,
             volts: analog.iter().map(|&(_, volts)| volts).collect(),
+            loads,
             network: Network::new(config),
             ahead: None,
             text: String::new(),
@@ -103,6 +118,10 @@ impl Air {
                     self.chip_sent(at);
                 }
                 self.chip.input(at, &self.levels);
+            }
+            let load = Load::ALL[usize::from(self.chip.load())];
+            if self.loads.last().expect("the first row").1 != load {
+                self.loads.push((at, load));
             }
             let text = &mut self.text;
             let take = |frame: orbe_mcu::Frame| text.push(char::from(frame.byte));
@@ -204,6 +223,7 @@ impl Air {
         self.text == other.text
             && self.rows == other.rows
             && self.sent == other.sent
+            && self.loads == other.loads
             && self.chip.same_run(&other.chip)
     }
 }
@@ -418,12 +438,36 @@ fn adc2_cannot_be_read_while_wifi_runs_and_adc1_can() {
     });
 }
 
+/// The chip draws the receive row while its radio is on, and from the start of each frame it sends
+/// to the frame's end the row of the frame's rate.
+fn draws_each_frame(air: &Air) {
+    let row = |at: Time| {
+        let after = air.loads.partition_point(|&(from, _)| from <= at);
+        air.loads[after - 1]
+    };
+    for (frame, _) in &air.sent {
+        let load = Load::Tx(match frame.rate {
+            Rate::Ofdm(_) => Modulation::Ofdm,
+            Rate::Ht(_) => Modulation::Ht,
+            _ => Modulation::Dsss,
+        });
+        assert_eq!(row(frame.start), (frame.start, load));
+        assert_eq!(row(frame.end), (frame.end, Load::Rx));
+    }
+    let of = |kind: fn(&Load) -> bool| air.loads.iter().filter(|(_, load)| kind(load)).count();
+    assert_eq!(of(|load| matches!(load, Load::Tx(_))), air.sent.len());
+    // The station sleeps between beacons with its radio off, which leaves the CPUs' own rows.
+    let received = air.loads.iter().rposition(|&(_, load)| load == Load::Rx);
+    let after = &air.loads[received.expect("the radio receives")..];
+    assert!(after.len() > 1, "{:?}", air.loads.last());
+}
+
 /// A run to the join and past the first sleeps is one run in one call, a second time, in random
 /// steps, and on from a copy, also one put over a chip that ran ahead of it.
 #[test]
 fn a_join_is_the_same_run_again_in_steps_and_from_a_copy() {
     let end = ms(5_600);
-    let start = || Air::new(&ROMS[1], "station", WPA2);
+    let start = || Air::drawing(&ROMS[1], "station", WPA2);
     let run = |mut air: Air, until: Time| {
         air.run(until);
         air
@@ -465,6 +509,7 @@ fn a_join_is_the_same_run_again_in_steps_and_from_a_copy() {
         for (seed, split) in (1..).zip(split) {
             assert!(split.join().unwrap().same(&whole), "seed {seed}");
         }
+        draws_each_frame(&whole);
         for (copy, name) in copied.join().unwrap().iter().zip(["on", "put back"]) {
             assert!(copy.same(&whole), "{name}");
         }
@@ -531,30 +576,15 @@ fn a_frame_that_no_one_acknowledges_is_sent_again() {
     assert_eq!(air.joins(), joined(true));
 }
 
-/// Without its radio, and on a chip whose draw from its supply is followed, the sketch ends at the
-/// radio, by name.
+/// Without its radio the sketch ends at the first register of the radio, by name.
 #[test]
-fn a_chip_with_no_radio_or_no_figure_for_its_draw_stops_at_the_radio() {
-    let fault = |radio: bool, draws: bool| -> Fault {
-        let mut chip = chip(&ROMS[1], flash("station"), &[]);
-        if draws {
-            chip.follow_load();
-        }
-        if radio {
-            chip.use_radio();
-        }
-        let mut chip = Bridge::new(chip, Vec::new());
-        chip.input(Time::ZERO, &POWERED);
-        while chip.run_until(ms(600)).is_some() {}
-        chip.fault().expect("the sketch stops").1
+fn a_chip_with_no_radio_stops_at_the_radio() {
+    let mut chip = Bridge::new(chip(&ROMS[1], flash("station"), &[]), Vec::new());
+    chip.input(Time::ZERO, &POWERED);
+    while chip.run_until(ms(600)).is_some() {}
+    let (_, fault) = chip.fault().expect("the sketch stops");
+    let Fault::UnsupportedSetting { setting, .. } = fault else {
+        panic!("{fault:?}");
     };
-    let named = |fault| match fault {
-        Fault::UnsupportedSetting { setting, .. } => match setting {
-            Setting::Asked(what) => what.to_string(),
-            other => format!("{other:?}"),
-        },
-        other => panic!("{other:?}"),
-    };
-    assert!(named(fault(false, false)).contains("Address"));
-    assert_eq!(named(fault(true, true)), "what it draws from the supply");
+    assert!(matches!(setting, Setting::Address(..)), "{setting:?}");
 }

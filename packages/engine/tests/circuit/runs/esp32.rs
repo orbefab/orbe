@@ -51,12 +51,15 @@ fn steps(initial: f64, events: &[(u64, f64)]) -> Value {
 }
 
 /// ESP32 Series Datasheet v5.3, Table 4-2: the least and the most of each range for no core and
-/// both, and halfway for one. The 40 MHz row goes on from the 160 MHz and 80 MHz ones.
+/// both, and halfway for one. The 40 MHz row goes on from the 160 MHz and 80 MHz ones. Table 5-4
+/// has the middle of its receive range, and each transmit row's average over half in frames and
+/// half receiving, from which a frame's own current comes.
 fn draw() -> Value {
     let amp = |value: f64| json!({ "value": value, "unit": "A" });
     let row = |idle: f64, one: f64, two: f64| json!({ "idle": amp(idle), "one_core": amp(one), "two_cores": amp(two) });
     json!({
-        "off": amp(1e-6),
+        "off": amp(1e-6), "wifi_rx": amp(0.0975),
+        "wifi_tx": { "dsss": amp(0.3825), "ofdm": amp(0.2825), "ht": amp(0.2625) },
         "cpu": {
             "mhz_40": row(0.0165, 0.0205, 0.0245), "mhz_80": row(0.020, 0.0255, 0.031),
             "mhz_160": row(0.027, 0.0355, 0.044), "mhz_240": row(0.030, 0.049, 0.068),
@@ -691,18 +694,56 @@ fn a_stock_station_joins_the_network() {
     assert_eq!(whole.joined_ip("u1"), None);
 }
 
-/// Without a network the chip has no radio, and with `draw` it has no figure for one.
+/// Without a network the chip has no radio.
 #[test]
-fn a_station_with_no_network_or_with_a_draw_ends_at_the_radio() {
-    let ends = |board: Board| {
-        let mut session = board.open();
-        session.advance_to(ms(600));
-        format!("{:?}", session.fault().expect("the radio ends the run"))
+fn a_station_with_no_network_ends_at_the_radio() {
+    let mut session = Board::new("station", &["GPIO2"]).open();
+    session.advance_to(ms(600));
+    let fault = session.fault().expect("the radio ends the run");
+    let fault = format!("{fault:?}");
+    assert!(fault.contains("peripheral: \"Wi-Fi\""), "{fault}");
+}
+
+/// Behind 1 ohm the supply of a chip with `draw` sags by the current of the row the station
+/// stands in: a core at 240 MHz before the radio is on, then receiving, and a frame at 1 Mbps on
+/// the air. The station joins and prints what it does with no `draw`, and a run in many calls is
+/// the same.
+#[test]
+fn a_station_with_a_draw_joins_and_draws_the_radios_rows() {
+    let open = || {
+        let board = Board::new("station", &["GPIO2"]).network();
+        let mut session = board.supply(volt(3.3), 1.0).chip("draw", draw()).open();
+        session.advance_to(ms(400));
+        session
     };
-    let alone = ends(Board::new("station", &["GPIO2"]));
-    assert!(alone.contains("peripheral: \"Wi-Fi\""), "{alone}");
-    let drawing = Board::new("station", &["GPIO2"]).network();
-    let drawing = ends(drawing.chip("draw", draw()));
-    assert!(drawing.contains("the Wi-Fi radio"), "{drawing}");
-    assert!(drawing.contains("what it draws"), "{drawing}");
+    let mut fine = open();
+    let mut rows = std::collections::BTreeSet::new();
+    let currents = [
+        ("receive", 0.0975),
+        ("a frame at 1 Mbps", 0.3825),
+        ("one core", 0.049),
+    ];
+    // Finer than the 192 us preamble of a frame at 1 Mbps.
+    while fine.now() < ms(1_700) {
+        fine.advance_to(Time::from_ps(fine.now().as_ps() + 100_000_000));
+        let sagged = volts(&fine, "vcc");
+        // The draw is a conductance, so it follows the supply it sags.
+        let row = currents.iter().find(|(_, amps)| {
+            let expected = 3.3 / (1.0 + amps / 3.3);
+            (sagged - expected).abs() < 2e-3
+        });
+        rows.extend(row.map(|(name, _)| *name));
+    }
+    assert_eq!(fine.status(), Status::Running, "{:?}", fine.fault());
+    assert_eq!(rows.len(), currents.len(), "{rows:?}");
+    let mut whole = open();
+    whole.advance_to(ms(1_700));
+    assert_eq!(volts(&fine, "vcc"), volts(&whole, "vcc"));
+    assert_eq!(all_printed(&fine), all_printed(&whole));
+    assert_eq!(fine.network_since(0), whole.network_since(0));
+    whole.advance_to(ms(5_000));
+    assert_eq!(whole.status(), Status::Running, "{:?}", whole.fault());
+    assert_eq!(whole.diagnostics(), []);
+    let text = "ready\r\nmode 1\nscan 1\nap orbe ch 6 rssi -61 auth 3\nip 192.168.1.100\n";
+    assert_eq!(printed(&whole), text);
 }

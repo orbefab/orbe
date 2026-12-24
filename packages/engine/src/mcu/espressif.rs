@@ -188,6 +188,30 @@ struct WireCores {
     two_cores: WireValue,
 }
 
+/// Ampere, each greater than 0: a frame on the air at an 802.11b, an 802.11g and an 802.11n rate.
+pub type TxDraw = [Value; 3];
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WireTx {
+    dsss: WireValue,
+    ofdm: WireValue,
+    ht: WireValue,
+}
+
+/// Each current of `wire`, every one greater than 0.
+pub(crate) fn resolve_tx_draw(
+    part: &Ref,
+    wire: WireTx,
+    out: &mut Vec<Diagnostic>,
+) -> Option<TxDraw> {
+    let mut amp = |field: &'static str, value| resolve_value(part, field, "A", true, value, out);
+    let dsss = amp("draw.wifi_tx.dsss", wire.dsss);
+    let ofdm = amp("draw.wifi_tx.ofdm", wire.ofdm);
+    let ht = amp("draw.wifi_tx.ht", wire.ht);
+    Some([dsss?, ofdm?, ht?])
+}
+
 /// Each current of `wire`, every one greater than 0.
 pub(crate) fn resolve_cpu_draw(
     part: &Ref,

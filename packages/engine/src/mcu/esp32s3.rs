@@ -25,8 +25,9 @@ use crate::watch::{SUPPLY_BOUND_INSIDE_V, Signal, Watch};
 use orbe_espressif::s3::{self, Bridge};
 
 use super::espressif::{
-    CpuDraw, DC_PATHS, Ratings, WireBlob, WireCpu, WireFirmware, WireRatings, chip_pu, draw_from,
-    find, gpio_count, gpios, mac, pin_ratings, resolve_cpu_draw, resolve_ratings,
+    CpuDraw, DC_PATHS, Ratings, TxDraw, WireBlob, WireCpu, WireFirmware, WireRatings, WireTx,
+    chip_pu, draw_from, find, gpio_count, gpios, mac, pin_ratings, resolve_cpu_draw,
+    resolve_ratings, resolve_tx_draw,
 };
 
 const _: () = assert!(Esp32s3::PINS.len() == 3 + DC_PATHS.len() / 2);
@@ -231,7 +232,7 @@ pub struct Esp32s3Draw {
     /// The radio's RF receives and sends nothing.
     pub wifi_rx: Value,
     /// A frame on the air at an 802.11b, an 802.11g and an 802.11n rate.
-    pub wifi_tx: [Value; 3],
+    pub wifi_tx: TxDraw,
     /// The CPUs at 40, 80, 160 and 240 MHz, each with no core running, one, and both.
     pub cpu: CpuDraw,
 }
@@ -369,14 +370,6 @@ struct WireDraw {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WireTx {
-    dsss: WireValue,
-    ofdm: WireValue,
-    ht: WireValue,
-}
-
-#[derive(Deserialize)]
 enum WirePsram {
     #[serde(rename = "octal_8mb")]
     Octal8mb,
@@ -505,19 +498,13 @@ fn resolve_draw(part: &Ref, wire: WireDraw, out: &mut Vec<Diagnostic>) -> Option
     let off = amp("draw.off", wire.off);
     let light_sleep = amp("draw.light_sleep", wire.light_sleep);
     let wifi_rx = amp("draw.wifi_rx", wire.wifi_rx);
-    let tx = wire.wifi_tx;
-    let wifi_tx = [
-        amp("draw.wifi_tx.dsss", tx.dsss),
-        amp("draw.wifi_tx.ofdm", tx.ofdm),
-        amp("draw.wifi_tx.ht", tx.ht),
-    ];
-    let [dsss, ofdm, ht] = wifi_tx;
+    let wifi_tx = resolve_tx_draw(part, wire.wifi_tx, out);
     let cpu = resolve_cpu_draw(part, wire.cpu, out);
     Some(Esp32s3Draw {
         off: off?,
         light_sleep: light_sleep?,
         wifi_rx: wifi_rx?,
-        wifi_tx: [dsss?, ofdm?, ht?],
+        wifi_tx: wifi_tx?,
         cpu: cpu?,
     })
 }

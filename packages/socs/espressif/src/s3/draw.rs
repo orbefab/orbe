@@ -61,7 +61,7 @@ impl Speed {
 }
 
 impl Modulation {
-    const ALL: [Modulation; 3] = [Modulation::Dsss, Modulation::Ofdm, Modulation::Ht];
+    pub(crate) const ALL: [Modulation; 3] = [Modulation::Dsss, Modulation::Ofdm, Modulation::Ht];
 
     pub(crate) fn of(rate: Rate) -> Modulation {
         match rate {

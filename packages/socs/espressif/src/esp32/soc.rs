@@ -1008,8 +1008,24 @@ impl Soc {
         .unwrap_or_else(|| refused(blocks::unkept(addr)))
     }
 
+    /// What a store can change of what the radio draws: its channel, and whether it has a frame.
+    fn on_radio(&self) -> (Option<u8>, bool) {
+        let radio = self.radio();
+        let frame = radio.and_then(Radio::end).is_some();
+        (radio.and_then(Radio::tuned), frame)
+    }
+
+    /// Has the run look at what the chip draws where a store changed [`Soc::on_radio`].
+    fn retuned(&mut self, now: Tick, before: (Option<u8>, bool)) {
+        if self.draws && self.on_radio() != before {
+            self.redraw(now);
+            self.asks = true;
+        }
+    }
+
     /// A store to a word the radio keeps.
     fn write_radio(&mut self, now: Tick, addr: u32, value: u32) -> Option<Result<(), Why>> {
+        let before = self.on_radio();
         let radio = self.radio.as_deref_mut()?;
         let byte = sram_byte(&self.memory);
         match wifi::write(radio, now, addr, value, byte) {
@@ -1021,11 +1037,13 @@ impl Soc {
                 return Some(Err(Refused::Setting(wifi::PART, setting).into()));
             }
         }
+        self.retuned(now, before);
         Some(Ok(()))
     }
 
     /// Has the radio follow a store to a kept word that feeds it or resets its MAC.
     fn follow_power(&mut self, now: Tick, addr: u32, value: u32) -> Result<(), Why> {
+        let before = self.on_radio();
         let Some(radio) = self.radio.as_deref_mut() else {
             return Ok(());
         };
@@ -1035,9 +1053,6 @@ impl Soc {
                 if let Some(setting) = radio.power(now, value) {
                     return refused(setting);
                 }
-                if self.draws && value & wifi::RF_ON != 0 {
-                    return refused("what it draws from the supply");
-                }
             }
             wifi::DIG_PWC | wifi::DIG_ISO => {
                 let kept = |register| self.kept.read(register).expect("a kept register");
@@ -1046,6 +1061,7 @@ impl Soc {
             wifi::CORE_RST_EN if value & wifi::MAC_RST != 0 => radio.reset_mac(now),
             _ => {}
         }
+        self.retuned(now, before);
         Ok(())
     }
 

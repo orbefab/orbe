@@ -65,7 +65,7 @@ pub use uart::Sent;
 use crate::s3::i2c::Armed;
 use crate::s3::wifi::{Frame, Heard, Radio};
 pub use crate::s3::{
-    CoreId, Crash, CrashKind, FlashRefusal, PadDrive, Speed, TICK_HZ, Tick, Train,
+    CoreId, Crash, CrashKind, FlashRefusal, Modulation, PadDrive, Speed, TICK_HZ, Tick, Train,
 };
 
 /// What a chip starts from.
@@ -166,7 +166,7 @@ impl Esp32 {
         if chip.soc.draws {
             chip.cores.follow_waits();
         }
-        chip.drawn = chip.load_now();
+        chip.drawn = chip.load_at(Tick(0));
         chip
     }
 
@@ -175,7 +175,7 @@ impl Esp32 {
     pub fn follow_load(&mut self) {
         self.soc.draws = true;
         self.cores.follow_waits();
-        self.drawn = self.load_now();
+        self.drawn = self.load_at(Tick(0));
     }
 
     /// What it draws from its supply, as a row of the datasheet's current tables, from its last
@@ -184,8 +184,17 @@ impl Esp32 {
         self.drawn
     }
 
-    /// The row it stands in where its cores do.
-    fn load_now(&self) -> Load {
+    /// The row it stands in at `at`, where its cores are: a frame on the air, then the radio
+    /// receiving, then its CPUs.
+    fn load_at(&self, at: Tick) -> Load {
+        if let Some(radio) = self.soc.radio() {
+            if let Some(rate) = radio.on_air(at) {
+                return Load::Tx(Modulation::of(rate));
+            }
+            if radio.tuned().is_some() {
+                return Load::Rx;
+            }
+        }
         Load::Cpu {
             clock: Speed::of(self.soc.clock.source),
             running: self.cores.counted(),
@@ -193,8 +202,7 @@ impl Esp32 {
     }
 
     /// Gives the chip its Wi-Fi radio, before it runs. A sketch that starts the radio of a chip
-    /// without it ends the run, and so does one on a chip that follows what it draws
-    /// ([`Esp32::follow_load`]), since [`Load`] has no row for the radio.
+    /// without it ends the run.
     pub fn use_radio(&mut self) {
         self.soc.use_radio(Tick(0));
     }
@@ -440,14 +448,17 @@ impl Esp32 {
         loop {
             self.soc.settle(self.cores.reached());
             self.cores.settle(self.tick(), &mut self.soc);
-            if self.soc.redrawn.is_some() && self.load_now() == self.drawn {
+            if (self.soc.redrawn).is_some_and(|at| self.load_at(at) == self.drawn) {
                 self.soc.redrawn = None;
             }
+            // The start of a frame the run has not been told of.
+            let starts = (self.soc.radio().and_then(Radio::start))
+                .filter(|_| self.soc.draws && !matches!(self.drawn, Load::Tx(_)));
             if let Some((at, fault)) = self.unheard.take() {
                 self.fault = Some(fault);
                 return Some(Halt::Fault(at, fault));
             }
-            let redrawn = self.soc.redrawn.filter(|&at| at <= limit);
+            let redrawn = self.soc.redrawn.or(starts).filter(|&at| at <= limit);
             let sample = self.soc.adc.waits().filter(|&(at, _)| at <= limit);
             let reached = self.tick().min(limit);
             let until = sample.map_or(limit, |(at, _)| at);
@@ -476,9 +487,9 @@ impl Esp32 {
             if let Some(at) = self.soc.ended.pop_front_if(|&mut at| at <= until) {
                 return Some(Halt::Sent(at));
             }
-            if let Some(at) = redrawn.filter(|&at| at == until) {
+            if let Some(at) = redrawn.filter(|&at| at == until && at <= reached) {
                 self.soc.redrawn = None;
-                self.drawn = self.load_now();
+                self.drawn = self.load_at(at);
                 return Some(Halt::Load(at));
             }
             if let Some((at, pad)) = sample.filter(|&(at, _)| at == until) {
@@ -486,6 +497,7 @@ impl Esp32 {
             }
             if let Some(at) = aired.filter(|&at| at <= reached) {
                 self.soc.radio_mut().expect("a radio").report(at);
+                self.drawn = self.load_at(at);
                 return Some(Halt::Aired(at));
             }
             if self.fault.is_some() {
@@ -503,6 +515,7 @@ impl Esp32 {
             let end = reset.map_or(change, |(at, _)| at.min(change));
             let end = self.cores.settles().map_or(end, |at| at.min(end));
             let end = aired.map_or(end, |at| at.min(end));
+            let end = starts.map_or(end, |at| at.min(end));
             let until = self.soc.clock.cycle_after(end.min(Tick(limit.0 + 1)));
             let early = self.cores.run_until(&mut self.soc, until);
             let now = self.tick();

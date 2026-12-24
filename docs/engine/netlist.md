@@ -1785,7 +1785,7 @@ Each GPIO with a net is a DC path to `VCC` and to `GND` in every drive state, th
 | `pull_up_resistance`, `pull_down_resistance`, `leakage_resistance` | `ohm` | the resistor's |
 | `input_threshold.low`, `input_threshold.high` | `1` | as an `esp32s3`'s |
 | `mac` | a MAC | optional, as an `esp32s3`'s |
-| `draw.off`, and `idle`, `one_core` and `two_cores` of each of `draw.cpu.mhz_40`, `draw.cpu.mhz_80`, `draw.cpu.mhz_160` and `draw.cpu.mhz_240` | `A` | optional `draw` object, with every key; each greater than 0 |
+| `draw.off`, `draw.wifi_rx`, `draw.wifi_tx.dsss`, `draw.wifi_tx.ofdm`, `draw.wifi_tx.ht`, and `idle`, `one_core` and `two_cores` of each of `draw.cpu.mhz_40`, `draw.cpu.mhz_80`, `draw.cpu.mhz_160` and `draw.cpu.mhz_240` | `A` | optional `draw` object, with every key; each greater than 0 |
 | `ratings` | | optional, as an `esp32s3`'s, with optional `sdio_current` and `sink_current` in `A` |
 
 `rom` picks the chip's revision. Its SHA-256 and length are `bef39889393de40d7ae8dcf1cfe0bba32435a96a0b6ec35839724a9fddd6049f` and 845,900 bytes for revision 1, or `920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31` and 857,500 bytes for revision 3. Another value is `netlist.firmware` rule `rom`. The ROM reads the bootloader at `0x1000`, and the bootloader the partition table at `0x8000`. A flash without either is rule `image`. What the bootloader finds past those it prints, as on a board. A region past the end of the 4 MB, or on a byte an earlier region placed, is rule `region`.

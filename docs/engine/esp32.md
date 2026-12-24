@@ -34,9 +34,12 @@ A bus gives the parts on it [records](engine.md#records), one for each transfer,
 A part with [`draw`](netlist.md#esp32) draws its own current from `VCC` to `GND` through a conductance, the current of the row it stands in over 3.3 V. The conductance moves to a new row's over 5 us, as an [ESP32-S3's](esp32s3.md#its-supply-draw) does.
 
 - **Off.** Without its supply, or while `CHIP_PU` holds it in reset.
-- **CPU.** The row of its CPU clock, with no core running, one, or both. The crystal takes the 40 MHz row, and the PLL its 80, 160 or 240 MHz row. A core is idle in its `WAITI`, and while it is held. A new count of running cores takes the row once it has held for 100 us.
+- **Wi-Fi.** While the radio is tuned to a channel, the receive row, and from the start of each frame it sends to the frame's end, the row of the frame's rate: 802.11b, 802.11g or 802.11n. What the CPUs do changes nothing then.
+- **CPU.** With the radio off, the row of its CPU clock, with no core running, one, or both. The crystal takes the 40 MHz row, and the PLL its 80, 160 or 240 MHz row. A core is idle in its `WAITI`, and while it is held. A new count of running cores takes the row once it has held for 100 us.
 
-Table 4-2 of the ESP32 Series Datasheet v5.3 gives each clock a range, such as 30 mA to 68 mA at 240 MHz, and does not say what the cores do at its ends. A part can take the low end for two idle cores and the high end for two running ones. The radio and the sleep modes have no row, so a sketch that turns one on ends its run on a part with `draw`.
+Table 4-2 of the ESP32 Series Datasheet v5.3 gives each clock a range, such as 30 mA to 68 mA at 240 MHz, and does not say what the cores do at its ends. A part can take the low end for two idle cores and the high end for two running ones. The sleep modes have no row, since the model runs none.
+
+Table 5-4 gives the radio's currents, and its transmit rows are measured at a 50% duty cycle, such as 240 mA at 1 Mbps. A row of `draw` is the current while a frame is on the air, so a part takes twice the sheet's figure less the current of the other half. With receiving there, 97.5 mA, a frame at 1 Mbps draws 382.5 mA. The sheet does not say what the chip does in the other half, so that is an estimate.
 
 ## Wi-Fi
 

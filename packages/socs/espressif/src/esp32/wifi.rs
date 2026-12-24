@@ -47,7 +47,7 @@ pub(crate) const DIG_ISO: u32 = 0x3ff4_8088;
 /// `RTC_CNTL_PLLA_FORCE_PD`, which stands at reset and keeps the audio PLL off.
 const ANA_CONF_BITS: u32 = RF_ON | 1 << 29 | 1 << 23;
 /// The bits that power the RF.
-pub(crate) const RF_ON: u32 = 0b11 << 30 | 0b11 << 27;
+const RF_ON: u32 = 0b11 << 30 | 0b11 << 27;
 
 /// The part of the chip a refusal names.
 pub(crate) const PART: &str = "the Wi-Fi radio";
