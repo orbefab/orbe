@@ -194,6 +194,11 @@ impl Cores {
         self.lanes[id as usize].core.pc()
     }
 
+    /// Where the last exception of `id` came from.
+    pub(crate) fn raised_at(&self, id: CoreId) -> u32 {
+        self.lanes[id as usize].core.special(Sr::Epc1)
+    }
+
     /// Whether FreeRTOS has run its tick on a core, which starts just before `setup()` or
     /// `app_main`.
     pub(crate) fn os_ticks(&self) -> bool {

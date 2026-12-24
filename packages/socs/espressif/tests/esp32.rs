@@ -228,6 +228,37 @@ fn a_stack_overflow_prints_the_tasks_name_and_restarts_the_chip() {
     });
 }
 
+/// IDF starts the CPUs over with the digital signature in reset, which SHA's driver leaves so.
+#[test]
+fn a_sketch_hashes_after_a_restart() {
+    on_both_roms(|rom| {
+        let mut inputs = UART0.send(3, Tick(160 * MS), b"s");
+        inputs.extend(UART0.send(3, Tick(900 * MS), b"h"));
+        let seen = run(&mut mishaps(rom), &inputs, Tick(950 * MS));
+        assert_eq!(seen.fault(), None);
+        assert_eq!(seen.causes(), ["0xc (SW_CPU_RESET)"]);
+        assert_eq!(
+            seen.app(),
+            ["ready 4 ffffffff", "sha256 ba7816bf", "h done"]
+        );
+    });
+}
+
+#[test]
+fn a_wake_stub_whose_memory_lost_its_power_names_what_turned_it_off() {
+    on_both_roms(|rom| {
+        let seen = mishap(&mishaps(rom), b'm', 400);
+        let fault = seen.fault().expect("no stub to run");
+        let says = "RTC slow memory: the wake stub";
+        assert!(fault.contains(says), "{fault}");
+        assert!(fault.contains("esp_sleep_pd_config()"), "{fault}");
+        // The timer's sleep with that memory on.
+        let slept = mishap(&mishaps(rom), b'z', 600);
+        assert_eq!(slept.fault(), None);
+        assert_eq!(slept.app(), ["ready 8 ffffffff"]);
+    });
+}
+
 #[test]
 fn a_boot_into_a_flash_that_still_erases_goes_as_the_rom_says() {
     // The erase takes 40 ms and the reset comes 5 ms into it. Revision 0's ROM gives up until

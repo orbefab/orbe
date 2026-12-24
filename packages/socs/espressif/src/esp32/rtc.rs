@@ -261,6 +261,10 @@ impl Rtc {
         self.causes[id as usize] = cause;
     }
 
+    pub(crate) fn cause(&self, id: CoreId) -> ResetCause {
+        self.causes[id as usize]
+    }
+
     pub(crate) fn stalled(&self, id: CoreId) -> bool {
         let (low, high) = match id {
             CoreId::Pro => (2, 26),

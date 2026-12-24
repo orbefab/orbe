@@ -362,21 +362,21 @@ fn servers() -> Config {
         .expect("each server has a port of its own")
 }
 
-/// A stock sketch gets and posts over HTTP, and over HTTPS with the network's own certificate
-/// authority and with no check. A certificate from another authority and one for another name each
-/// end the handshake with Mbed TLS's error. The broker gives it a retained message, and one
-/// published while it runs, which it answers. A copy made inside a handshake goes on to the same
-/// run in random steps.
+/// A stock sketch restarts once, then gets and posts over HTTP, and over HTTPS with the network's
+/// own certificate authority and with no check. A certificate from another authority and one for
+/// another name each end the handshake with Mbed TLS's error. The broker gives it a retained
+/// message, and one published while it runs, which it answers. A copy made inside a handshake goes
+/// on to the same run in random steps.
 #[test]
 fn a_station_talks_to_http_https_and_mqtt_servers() {
     on_both_roms(|rom| {
         let mut air = Air::wired(rom, "servers", servers(), &[]);
-        // In the middle of the first TLS handshake, which takes from 3.01 s to 3.28 s.
-        air.run(ms(3_150));
+        // In the middle of the first TLS handshake, which takes from 3.25 s to 3.53 s.
+        air.run(ms(3_400));
         let mut copy = air.clone();
         air.run(ms(4_500));
         let mut step = super::run::random_steps(3);
-        let mut at = ms(3_150);
+        let mut at = ms(3_400);
         while at < ms(4_500) {
             at = Time::from_ps(at.as_ps() + step() * 2000).min(ms(4_500));
             copy.run(at);
