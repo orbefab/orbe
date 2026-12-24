@@ -360,16 +360,25 @@ impl Surface {
                 return best.1;
             }
         }
-        let mut starts: Vec<(f64, Uv)> = Vec::new();
+        // The nearest seeds, each at a point of its own. Around a pole many share one.
+        let mut starts: Vec<(f64, Uv, V3)> = Vec::new();
+        const STARTS: usize = 12;
         for (at, q) in &self.seeds {
             let d = q.dist(p);
-            if starts.len() < 6 || d < starts[5].0 {
+            if starts.len() < STARTS || d < starts[STARTS - 1].0 {
+                if starts.iter().any(|s| s.2.dist(*q) < 1e-7) {
+                    continue;
+                }
                 let i = starts.partition_point(|s| s.0 <= d);
-                starts.insert(i, (d, *at));
-                starts.truncate(6);
+                starts.insert(i, (d, *at, *q));
+                starts.truncate(STARTS);
             }
         }
-        for (_, at) in starts {
+        for (i, (_, at, _)) in starts.into_iter().enumerate() {
+            // The far seeds help only where the near ones all fail.
+            if i >= 5 && best.0 < 1e-2 {
+                break;
+            }
             let at = self.newton(p, at);
             let d = self.eval(at[0], at[1]).0.dist(p);
             if d < best.0 - 1e-9 {

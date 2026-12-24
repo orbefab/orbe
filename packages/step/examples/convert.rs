@@ -3,7 +3,7 @@
 //!
 //! Usage: convert <file.step> [<out.glb>] [--chord <mm>] [--angle <radians>] [--faces]
 //!
-//! `--faces` prints a line for each face instead: its number, area and middle.
+//! `--faces` prints a line for each face instead: its number, area, middle and open edges.
 #![allow(clippy::disallowed_methods)]
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -127,7 +127,25 @@ fn main() {
 fn print_faces(model: &Model) {
     for (i, at, _) in model.placed() {
         for b in model.nodes[i].shape.iter().flat_map(|s| &model.shapes[*s].bodies) {
+            let sides = |f: &orbe_step::Face| -> Vec<(u32, u32)> {
+                f.mesh
+                    .triangles
+                    .iter()
+                    .flat_map(|t| {
+                        let [a, b, c] = t.map(|i| f.mesh.points[i as usize]);
+                        [(a, b), (b, c), (c, a)]
+                    })
+                    .collect()
+            };
+            let mut net: BTreeMap<(u32, u32), i32> = BTreeMap::new();
+            for (p, q) in b.faces.iter().flat_map(sides) {
+                *net.entry((p.min(q), p.max(q))).or_default() += if p < q { 1 } else { -1 };
+            }
             for f in &b.faces {
+                let open = sides(f)
+                    .iter()
+                    .filter(|(p, q)| net[&(*p.min(q), *p.max(q))] != 0)
+                    .count();
                 let (mut area, mut middle) = (0.0, V3::default());
                 for t in &f.mesh.triangles {
                     let [p, q, r] =
@@ -137,7 +155,7 @@ fn print_faces(model: &Model) {
                     middle = middle + (p + q + r) * (a / 3.0);
                 }
                 let c = middle * (1.0 / area.max(1e-300));
-                println!("{} {area} {} {} {}", f.number, c.x, c.y, c.z);
+                println!("{} {area} {} {} {} {open}", f.number, c.x, c.y, c.z);
             }
         }
     }

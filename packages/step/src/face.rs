@@ -86,6 +86,17 @@ fn area(c: &[Corner]) -> f64 {
     0.5 * sum
 }
 
+/// Whether a ring runs out and almost the same way back.
+fn is_sliver(c: &[Corner]) -> bool {
+    let round: f64 = (0..c.len())
+        .map(|i| {
+            let (a, b) = (c[i].uv, c[(i + 1) % c.len()].uv);
+            libm::hypot(b[0] - a[0], b[1] - a[1])
+        })
+        .sum();
+    area(c).abs() < 1e-4 * round * round
+}
+
 /// Runs a ring the other way. Each corner takes the edge that now leaves it.
 fn turn_back(c: &mut [Corner]) {
     let edges: Vec<u32> = c.iter().map(|c| c.edge).collect();
@@ -159,9 +170,15 @@ pub fn mesh(
                 })
                 .collect();
         }
-        if let Some(f) = m.lay_flat(&l) {
-            flats.push(f);
-        }
+        // Round a pole the file's way decides, and a loop that then does not close has it wrong.
+        let f = m.lay_flat(&l, false);
+        let again = match &f {
+            Some(f) if f.turns != [0, 0] && !s.poles.is_empty() => {
+                m.lay_flat(&l, true).filter(|f| f.turns == [0, 0])
+            }
+            _ => None,
+        };
+        flats.extend(again.or(f));
     }
     m.join(flats)?;
     m.fill(reversed, force)
@@ -227,8 +244,9 @@ impl Mesher<'_> {
         self.points.len() as u32 - 1
     }
 
-    /// Lays a loop out on the plane of places, the inside on its left.
-    fn lay_flat(&mut self, l: &[LoopPoint]) -> Option<Flat> {
+    /// Lays a loop out on the plane of places, the inside on its left, or on its right when it is
+    /// `mirrored`.
+    fn lay_flat(&mut self, l: &[LoopPoint], mirrored: bool) -> Option<Flat> {
         let n = l.len();
         let pole_of = |p: V3| {
             self.s
@@ -262,7 +280,7 @@ impl Mesher<'_> {
                     b[free] = uv[free];
                     if let Some(period) = self.s.period[free] {
                         let above = pole.at > prev[pole.axis];
-                        let up = above != (pole.axis == 1);
+                        let up = above ^ (pole.axis == 1) ^ mirrored;
                         let sign = if up { 1.0 } else { -1.0 };
                         let mut d = (sign * (uv[free] - prev[free])).rem_euclid(period);
                         if d < 1e-6 * period {
@@ -326,7 +344,11 @@ impl Mesher<'_> {
                 area(&flat[*a].c).total_cmp(&area(&flat[*b].c))
             });
             match outer {
-                Some(i) if area(&flat[i].c) > 0.0 || !self.is_whole() => {
+                Some(i)
+                    if area(&flat[i].c) > 0.0
+                        || !self.is_whole()
+                        || flat.iter().any(|f| self.goes_round(f)) =>
+                {
                     let big = (0..flat.len())
                         .max_by(|a, b| {
                             let size = |i: usize| area(&flat[i].c).abs();
@@ -363,7 +385,8 @@ impl Mesher<'_> {
         }
         // The face lies left of its outer border and left of each hole, whatever the file says.
         let mut outer = outer;
-        if area(&outer) < 0.0 {
+        // A sliver's area is too small to tell, and there the way of its edges counts.
+        if area(&outer) < 0.0 && !is_sliver(&outer) {
             turn_back(&mut outer);
         }
         let islands: Vec<bool> = flat
@@ -374,13 +397,24 @@ impl Mesher<'_> {
             })
             .collect();
         for (f, island) in flat.iter_mut().zip(islands) {
-            if area(&f.c) > 0.0 && !island {
+            if area(&f.c) > 0.0 && !island && !is_sliver(&f.c) {
                 turn_back(&mut f.c);
             }
         }
         self.rings.push(outer);
         self.rings.extend(flat.into_iter().map(|f| f.c));
         Ok(())
+    }
+
+    /// Whether a loop reaches all the way round a closed direction, so it can be no hole.
+    fn goes_round(&self, f: &Flat) -> bool {
+        (0..2).any(|a| {
+            self.s.period[a].is_some_and(|p| {
+                let all = || f.c.iter().map(|c| c.uv[a]);
+                let least = all().fold(f64::INFINITY, f64::min);
+                all().fold(f64::NEG_INFINITY, f64::max) - least > p * (1.0 - 1e-6)
+            })
+        })
     }
 
     /// Whether the surface closes on itself all round, such as a sphere.
@@ -1045,13 +1079,22 @@ struct Fill {
 
 impl Fill {
     fn insert(&mut self, q: P2, point: u32, uv: Uv) -> u32 {
-        let before = self.t.p.len();
-        let v = self.t.insert(q);
-        if self.t.p.len() > before {
-            self.point.push(point);
-            self.uv.push(uv);
+        // Another point of the body may be at this very place, where two borders touch. A step
+        // too small to see keeps the two apart, so each border keeps its own points.
+        for k in 0..6 {
+            let step = f64::from(k * k) * 1e-9;
+            let before = self.t.p.len();
+            let v = self.t.insert([q[0] + step, q[1] + step * 0.7]);
+            if self.t.p.len() > before {
+                self.point.push(point);
+                self.uv.push(uv);
+                return v;
+            }
+            if self.point[v as usize] == point {
+                return v;
+            }
         }
-        v
+        self.t.insert(q)
     }
 
     /// Whether a grid point is so close to a corner or a border that it makes thin triangles.

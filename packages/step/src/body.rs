@@ -12,6 +12,8 @@ use crate::{Error, Options};
 
 /// How often edges get more points before crossing borders are joined where they cross.
 const ROUNDS: u32 = 3;
+/// Corners closer than this are one, in millimetres.
+const SAME: f64 = 1e-5;
 /// The most points one edge may have.
 const MAX_EDGE: usize = 20_000;
 
@@ -62,6 +64,8 @@ pub struct Builder<'a> {
     g: &'a Geometry<'a>,
     points: Vec<V3>,
     vertices: BTreeMap<Id, u32>,
+    /// The corners by where they are, in steps of [`SAME`].
+    corners: BTreeMap<[i64; 3], u32>,
     edges: BTreeMap<Id, Edge>,
     warnings: &'a mut Vec<String>,
 }
@@ -82,6 +86,7 @@ pub fn build(
         g,
         points: Vec::new(),
         vertices: BTreeMap::new(),
+        corners: BTreeMap::new(),
         edges: BTreeMap::new(),
         warnings,
     };
@@ -210,8 +215,20 @@ impl Builder<'_> {
             return Some(*i);
         }
         let p = self.g.point(id)?;
-        self.points.push(p);
-        let i = self.points.len() as u32 - 1;
+        // Some files write one corner twice.
+        let cell = p.array().map(|c| (c / SAME).round() as i64);
+        let near = (0..27).find_map(|k| {
+            let at = [k / 9, k / 3 % 3, k % 3];
+            let key = [0, 1, 2].map(|a| cell[a].saturating_add(at[a] - 1));
+            let i = *self.corners.get(&key)?;
+            (self.points[i as usize].dist(p) < SAME).then_some(i)
+        });
+        let i = near.unwrap_or_else(|| {
+            self.points.push(p);
+            let i = self.points.len() as u32 - 1;
+            self.corners.insert(cell, i);
+            i
+        });
         self.vertices.insert(id, i);
         Some(i)
     }
