@@ -7,13 +7,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use orbe_scene::Files;
 use orbe_session::test::{self, Located, Report};
-use orbe_session::viewer::{TestedFinding, TestedMessage, TestedPart, TestedState};
+use orbe_session::viewer::{
+    TestedFinding, TestedMessage, TestedOutcome, TestedPart, TestedState, TestedTest,
+};
 use serde_json::{Value, json};
 
 use crate::project_file;
@@ -98,6 +100,8 @@ fn folder_of(scene: &Path) -> &Path {
 #[derive(Clone, Debug, PartialEq)]
 struct Beside {
     tests: BTreeMap<String, String>,
+    /// What each of them checks, as [`about`] reads it, for one that says so.
+    about: BTreeMap<String, String>,
     /// Each file a test compares a screen with.
     compared: Vec<PathBuf>,
     /// Every test read, so a change to one shows.
@@ -111,6 +115,7 @@ impl Beside {
         let folder = folder_of(scene);
         let mut beside = Beside {
             tests: BTreeMap::new(),
+            about: BTreeMap::new(),
             compared: Vec::new(),
             all_read: true,
         };
@@ -150,6 +155,9 @@ impl Beside {
         if !(opens || asked || named.unsure) {
             return;
         }
+        if let Some(about) = about(&text) {
+            self.about.insert(name.clone(), about);
+        }
         let mut hashed = vec![("test".to_string(), text.into_bytes())];
         for file in named.files {
             let bytes = files.read_inside(&file, folder).ok().flatten();
@@ -164,6 +172,50 @@ impl Beside {
     }
 }
 
+/// The most characters of a test's comment a page shows.
+const MOST_ABOUT: usize = 200;
+
+/// What the test `text` checks: its first comment line, with the lines after it when its sentence
+/// runs on. A full stop inside brackets ends no sentence.
+fn about(text: &str) -> Option<String> {
+    let comment = |line: &'_ str| -> Option<String> {
+        let said = line.trim_start().strip_prefix('#')?;
+        Some(said.trim_start_matches('#').trim().to_string())
+    };
+    let mut said = String::new();
+    let lines = (text.lines().map(comment))
+        .skip_while(|line| line.as_ref().is_none_or(String::is_empty))
+        .map_while(|line| line.filter(|line| !line.is_empty()));
+    for line in lines {
+        if !said.is_empty() {
+            said.push(' ');
+        }
+        said.push_str(&line);
+        let mut depth = 0;
+        let mut chars = said.char_indices().peekable();
+        while let Some((at, c)) = chars.next() {
+            match c {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                '.' | '!' | '?'
+                    if depth <= 0 && chars.peek().is_none_or(|(_, next)| *next == ' ') =>
+                {
+                    said.truncate(at + 1);
+                    return Some(said);
+                }
+                _ => {}
+            }
+        }
+        if let Some((end, _)) = said.char_indices().nth(MOST_ABOUT) {
+            let end = said[..end].rfind(' ').unwrap_or(end);
+            said.truncate(end);
+            said.push('…');
+            return Some(said);
+        }
+    }
+    (!said.is_empty()).then_some(said)
+}
+
 /// The scenes a run is about to open, each by its real path.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Started {
@@ -175,14 +227,13 @@ pub(crate) struct Started {
 struct Before {
     root: PathBuf,
     beside: Beside,
-    sketch: Arc<Mutex<Option<JoinHandle<Sources>>>>,
+    sketch: Arc<Sources>,
 }
 
 /// The sources of a scene, and what the project knows of them.
 type Sources = (Result<Scan, Unknown>, Memory);
 
-/// Reads the sources of `scene` on a thread of its own, since a folder may hold thousands. A run
-/// reads only the image, so an edit while this looks is one made just before the run.
+/// Reads the sources of `scene` on a thread of its own, since a folder may hold thousands.
 fn read_beside(root: &Path, scene: &Path) -> JoinHandle<Sources> {
     let (root, scene) = (root.to_path_buf(), scene.to_path_buf());
     thread::spawn(move || {
@@ -199,8 +250,9 @@ pub(crate) struct Ended {
     pub(crate) unbuilt: Vec<String>,
 }
 
-/// Marks the record of each scene `files` open as unfinished, and notes what the run rests on.
-/// A scene outside a project keeps no record, so it gets no mark.
+/// Notes what the run of `files` rests on, and then marks the record of each scene they open as
+/// unfinished. All of it is read before the mark, so an edit after the mark always shows as one
+/// made during the run. A scene outside a project keeps no record, so it gets no mark.
 pub(crate) fn start(files: &[Located]) -> Started {
     orbe_scene::as_command(|| {
         let mut opened: BTreeMap<PathBuf, (PathBuf, Vec<String>)> = BTreeMap::new();
@@ -219,11 +271,17 @@ pub(crate) fn start(files: &[Located]) -> Started {
                 (opened.entry(real).or_insert((root, Vec::new())).1).push(name);
             }
         }
-        let scenes = (opened.into_iter())
-            .map(|(real, (root, names))| {
+        let reading: Vec<_> = (opened.into_iter())
+            .map(|(real, (root, names))| (read_beside(&root, &real), real, root, names))
+            .collect();
+        let scenes = (reading.into_iter())
+            .map(|(sketch, real, root, names)| {
+                let beside = Beside::now(&real, &root, &names);
+                let sketch = (sketch.join())
+                    .unwrap_or_else(|_| (Err(Unknown::Unread), verdict::memory(&root, &real)));
                 let before = Before {
-                    beside: Beside::now(&real, &root, &names),
-                    sketch: Arc::new(Mutex::new(Some(read_beside(&root, &real)))),
+                    beside,
+                    sketch: Arc::new(sketch),
                     root,
                 };
                 (real, before)
@@ -252,19 +310,29 @@ impl Started {
             if opened.contains(scene) {
                 continue;
             }
-            let failed: Vec<String> = (reports.iter())
+            let failed: Vec<Value> = (reports.iter())
                 .filter(|report| !report.passed())
-                .filter(|report| {
-                    (beside.tests).contains_key(&verdict::from_root(root, &report.file))
+                .map(|report| (verdict::from_root(root, &report.file), report))
+                .filter(|(name, _)| beside.tests.contains_key(name))
+                .map(|(name, report)| {
+                    let mut result = verdict::result(&name, report);
+                    result["about"] = json!(beside.about.get(&name));
+                    result
                 })
-                .map(|report| verdict::failed_at(root, report))
                 .collect();
             verdict::keep(root, scene, &verdict::unfinished(now_s(), &failed));
         }
     }
 
-    /// What the record of `scene` keeps of the run beside its verdict. `ran` names the tests
-    /// that opened it, `images` is what its parts run, `read` is what its files hold now, and
+    /// Whether the run counts the test `name` among those of `scene`.
+    pub(crate) fn counts(&self, scene: &Path, name: &str) -> bool {
+        let real = scene.canonicalize().ok();
+        (real.and_then(|real| self.scenes.get(&real)))
+            .is_some_and(|before| before.beside.tests.contains_key(name))
+    }
+
+    /// What the record of `scene` keeps of the run beside its verdict. `ran` names every test
+    /// of the run, `images` is what its parts run, `read` is what its files hold now, and
     /// `reads` what each run of it got from them, as [`orbe_scene::Netlist::read_hash`] gives
     /// both. `held` says nothing it rests on changed while the tests ran.
     pub(crate) fn ended(
@@ -292,14 +360,13 @@ impl Started {
         };
         let names: Vec<String> = beside.tests.keys().cloned().collect();
         let after = orbe_scene::as_command(|| Beside::now(&real, root, &names));
-        let before = (sketch.lock().unwrap_or_else(PoisonError::into_inner)).take();
-        let (before, mut memory) = (before.and_then(|thread| thread.join().ok()))
-            .unwrap_or_else(|| (Err(Unknown::Unread), verdict::memory(root, &real)));
+        let (before, memory) = sketch.as_ref();
+        let mut memory = memory.clone();
         let scan = Scan::of(folder_of(&real), &mut memory);
         let hash = |scan: &Result<Scan, Unknown>| Some(scan.as_ref().ok()?.hash(images));
         let sketch = hash(&scan);
         let held = sketch.is_some()
-            && hash(&before) == sketch
+            && hash(before) == sketch
             && beside == &after
             && after.all_read
             && read.is_some_and(|read| reads.iter().all(|each| *each == read));
@@ -321,6 +388,7 @@ impl Started {
             "sketch": sketch,
             "unbuilt": unbuilt,
             "tests": after.tests,
+            "about": after.about,
             "not_run": left,
             "held": held,
         });
@@ -459,7 +527,7 @@ pub(crate) fn look(scene: &Path, opened: &str) -> Look {
 }
 
 fn out_of_date(why: &str, next: &str, at_s: Option<u64>) -> TestedMessage {
-    let mut message = TestedMessage::new(TestedState::OutOfDate, "out of date");
+    let mut message = TestedMessage::new(TestedState::OutOfDate, "changed since the test");
     message.why = Some(why.to_string());
     message.next = Some(next.to_string());
     message.at_s = at_s;
@@ -484,7 +552,7 @@ fn without(stale: &Stale, same: bool) -> TestedMessage {
     let mut message = match stale {
         Stale::NoProject(_) => TestedMessage::new(TestedState::NoProject, "not kept"),
         Stale::Never => {
-            let mut message = TestedMessage::new(TestedState::Untested, "not run yet");
+            let mut message = TestedMessage::new(TestedState::Untested, "not tested yet");
             message.next = Some("Ask your agent to run `orbe test`.".to_string());
             message
         }
@@ -532,16 +600,8 @@ fn without(stale: &Stale, same: bool) -> TestedMessage {
             None,
         ),
     };
-    match stale {
-        Stale::Unfinished(_, failed) if failed.is_empty() => {
-            message.label = "not finished".to_string();
-        }
-        Stale::Unfinished(_, failed) => {
-            message.label = "not tested".to_string();
-            message.failed.clone_from(failed);
-        }
-        Stale::Unbuilt(..) => message.label = "sketch not built".to_string(),
-        _ => {}
+    if let Stale::Unfinished(_, failed) = stale {
+        message.tests = failed.iter().map(|result| ran(result, &[])).collect();
     }
     message.at_s = stale.at_s();
     message
@@ -571,63 +631,115 @@ pub(crate) fn too_many_text() -> String {
     format!("the scene's folder holds more than {most},000 files, with what its links lead to")
 }
 
-/// The message for a record that still holds, in the words of its verdict.
+/// Each text of `list`.
+fn texts(list: &Value) -> Vec<String> {
+    (list.as_array().into_iter().flatten())
+        .filter_map(|text| text.as_str().map(str::to_string))
+        .collect()
+}
+
+fn parts(list: &Value) -> Vec<TestedPart> {
+    texts(list).iter().map(|name| part(name)).collect()
+}
+
+/// Each warning of `list`, as the verdict keeps it.
+fn findings(list: &Value) -> Vec<TestedFinding> {
+    (list.as_array().into_iter().flatten())
+        .map(|each| TestedFinding {
+            code: each["code"].as_str().unwrap_or_default().to_string(),
+            message: each["message"].as_str().unwrap_or_default().to_string(),
+            refs: parts(&each["refs"]),
+            why: None,
+        })
+        .collect()
+}
+
+/// The test `result` tells of, which [`verdict::result`] wrote, with those of `problems` it lists.
+fn ran(result: &Value, problems: &[TestedFinding]) -> TestedTest {
+    let text = |key: &str| result[key].as_str().map(str::to_string);
+    let listed = (result["problems"].as_array().into_iter().flatten())
+        .filter_map(|at| problems.get(usize::try_from(at.as_u64()?).ok()?).cloned());
+    TestedTest {
+        file: text("file").unwrap_or_default(),
+        about: text("about"),
+        outcome: match result["outcome"].as_str() {
+            Some("passed") => TestedOutcome::Passed,
+            Some("timed_out") => TestedOutcome::TimedOut,
+            Some("stopped") => TestedOutcome::Stopped,
+            _ => TestedOutcome::Failed,
+        },
+        line: result["line"].as_u64(),
+        command: text("command"),
+        reason: text("reason"),
+        problems: listed.collect(),
+    }
+}
+
+/// How the tests that ran read beside the project's name when one of them did not pass: by the
+/// tests that failed, or by the `problems` when every line of every test passed.
+fn failed_text(results: &[Value], problems: usize) -> Option<String> {
+    let count = |outcome: &str| (results.iter().filter(|r| r["outcome"] == outcome)).count();
+    let (failed, found, timed_out) = (count("failed"), count("problem"), count("timed_out"));
+    let how = match (failed, timed_out) {
+        (0, 0) if found == 0 => return None,
+        (0, 0) if problems == 1 => return Some("1 problem".to_string()),
+        (0, 0) => return Some(format!("{problems} problems")),
+        (0, _) if found == 0 => "timed out",
+        _ => "failed",
+    };
+    Some(match results.len() {
+        1 => format!("1 test {how}"),
+        all => format!("{} of {all} tests {how}", failed + found + timed_out),
+    })
+}
+
+/// The message for a record that still holds.
 fn found(record: &Value) -> TestedMessage {
     let run = &record["run"];
-    let texts = |list: &Value| -> Vec<String> {
-        (list.as_array().into_iter().flatten())
-            .filter_map(|text| text.as_str().map(str::to_string))
-            .collect()
-    };
-    let parts =
-        |list: &Value| -> Vec<TestedPart> { texts(list).iter().map(|name| part(name)).collect() };
-    let findings = |list: &Value| -> Vec<TestedFinding> {
-        (list.as_array().into_iter().flatten())
-            .map(|each| TestedFinding {
-                code: each["code"].as_str().unwrap_or_default().to_string(),
-                message: each["message"].as_str().unwrap_or_default().to_string(),
-                refs: parts(&each["refs"]),
-                why: None,
-            })
-            .collect()
-    };
-    let serious = texts(&run["serious"]);
     let never_checked = parts(&run["never_checked"]);
     let not_run = texts(&run["not_run"]);
-    let fully_checked = record["fully_checked"] == true;
-    let (state, label) = if !serious.is_empty() {
-        (TestedState::Problems, serious.join(", "))
+    let results = run["results"].as_array().map_or(&[][..], Vec::as_slice);
+    let problems = findings(&record["problems"]);
+    let failed = failed_text(results, problems.len());
+    let (state, label) = if let Some(failed) = failed {
+        (TestedState::Problems, failed)
     } else if !never_checked.is_empty() {
         let tops: BTreeSet<&str> = (never_checked.iter())
             .map(|part| part.r#ref.split('.').next().unwrap_or(&part.r#ref))
             .collect();
         let label = match (never_checked.as_slice(), tops.first()) {
-            ([one], _) if !one.name.contains(' ') => format!("{} never checked", one.name),
+            ([one], _) if !one.name.contains(' ') => format!("{} not checked", one.name),
             (_, Some(top)) if tops.len() == 1 => {
-                format!("{} never checked", top.trim_start_matches('@'))
+                format!("{} not checked", top.trim_start_matches('@'))
             }
-            _ => format!("{} parts never checked", tops.len()),
+            _ => format!("{} parts not checked", tops.len()),
         };
         (TestedState::Unchecked, label)
-    } else if !fully_checked {
+    } else if record["fully_checked"] != true {
         (TestedState::Unchecked, "not fully checked".to_string())
     } else if !not_run.is_empty() {
-        let all = run["tests"].as_object().map_or(0, serde_json::Map::len);
-        let ran = all.saturating_sub(not_run.len());
+        let ran = results.len();
+        let all = ran + not_run.len();
         (TestedState::Unchecked, format!("{ran} of {all} tests run"))
     } else if record["clean"] == true {
-        (TestedState::Clean, "clean".to_string())
+        (TestedState::Clean, "tested".to_string())
     } else {
-        (TestedState::Noted, texts(&run["counts"]).join(", "))
+        (TestedState::Noted, "tested, with notes".to_string())
     };
     let mut message = TestedMessage::new(state, label);
     message.at_s = run["at_s"].as_u64();
-    message.problems = findings(&record["problems"]);
-    message.failed = texts(&run["failed"]);
+    message.tests = results.iter().map(|each| ran(each, &problems)).collect();
+    message.tests.extend(not_run.into_iter().map(|file| {
+        let about = run["about"][&file].as_str().map(str::to_string);
+        TestedTest::not_run(file, about)
+    }));
     message.never_checked = never_checked;
-    message.not_run = not_run;
     message.not_checked = texts(&run["not_checked"]);
     message.bench = findings(&record["bench"]);
+    // A margin a test expects is one to check on the bench too.
+    message.expected = (findings(&record["expected"]).into_iter())
+        .filter(|each| !message.bench.contains(each))
+        .collect();
     // What a part accepts by its design is no choice of the maker's, and it leaves a build clean.
     message.accepted = (record["accepted"].as_array().into_iter().flatten())
         .filter(|each| each["by"] == "scene")
@@ -640,6 +752,15 @@ fn found(record: &Value) -> TestedMessage {
             },
             refs: parts(&each["refs"]),
             why: each["why"].as_str().map(str::to_string),
+        })
+        .collect();
+    message.edited = (record["edited"].as_array().into_iter().flatten())
+        .filter_map(|each| {
+            Some(format!(
+                "{} {}",
+                each["part"].as_str()?,
+                each["version"].as_str()?
+            ))
         })
         .collect();
     message.not_driven = parts(&record["undriven"]);
@@ -675,6 +796,50 @@ mod tests {
             next(&["build/a.ino.hex", ".pio/build/uno/firmware.hex"]),
             "Delete `.pio/build/uno/firmware.hex` and build the sketch again, then run `orbe open` and `orbe test`."
         );
+    }
+
+    #[test]
+    fn a_test_says_what_it_checks_by_the_first_sentence_of_its_first_comment() {
+        for (text, says) in [
+            ("open\nexpect @led1 lit\n", None),
+            ("open # not a comment line\n#\n", None),
+            ("# Lights the LED.\nopen\n", Some("Lights the LED.")),
+            ("#\n## Lights the LED\n\n# later\n", Some("Lights the LED")),
+            (
+                "# Draws a frame,\n# and a circle. Then it stops.\nopen\n",
+                Some("Draws a frame, and a circle."),
+            ),
+            (
+                "# TMP36 (Rev. H): 0.75 V at 25 C.\n",
+                Some("TMP36 (Rev. H): 0.75 V at 25 C."),
+            ),
+        ] {
+            assert_eq!(about(text).as_deref(), says, "{text}");
+        }
+        let long = about(&format!("# {}\n", "word ".repeat(100))).unwrap();
+        assert!(long.ends_with("word…") && long.chars().count() <= MOST_ABOUT);
+    }
+
+    #[test]
+    fn the_word_counts_the_tests_that_did_not_pass() {
+        let text = |outcomes: &[&str], problems| {
+            let results: Vec<Value> = (outcomes.iter())
+                .map(|outcome| json!({ "outcome": outcome }))
+                .collect();
+            failed_text(&results, problems)
+        };
+        assert_eq!(text(&["passed", "stopped"], 0), None);
+        for (outcomes, problems, says) in [
+            (&["failed"][..], 0, "1 test failed"),
+            (&["timed_out"], 0, "1 test timed out"),
+            (&["failed", "passed", "passed"], 0, "1 of 3 tests failed"),
+            (&["timed_out", "passed"], 0, "1 of 2 tests timed out"),
+            (&["failed", "problem", "passed"], 2, "2 of 3 tests failed"),
+            (&["problem", "passed"], 1, "1 problem"),
+            (&["problem", "problem"], 3, "3 problems"),
+        ] {
+            assert_eq!(text(outcomes, problems).as_deref(), Some(says));
+        }
     }
 
     /// Each file beside the scene that a result rests on, changed alone, changes what is kept,

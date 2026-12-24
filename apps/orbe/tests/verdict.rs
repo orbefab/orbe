@@ -413,34 +413,48 @@ fn a_run_that_did_not_reach_a_scene_leaves_it_no_result() {
 #[test]
 fn an_edit_during_a_run_leaves_no_result() {
     let dir = kept_project();
-    let run = || {
+    let run = |dir: &TempDir| {
         let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_orbe"));
         registry_env::apply(&mut command);
         let command = command.arg("test").current_dir(dir.path());
         command.stdout(std::process::Stdio::null()).spawn().unwrap()
     };
-    let (mut first, mut second) = (run(), run());
+    let (mut first, mut second) = (run(&dir), run(&dir));
     assert!(first.wait().unwrap().success() && second.wait().unwrap().success());
     assert!(tested(&dir, "scene.jsonc").contains(": clean"));
 
-    let record = dir.path().join(".orbe/verdict/scene.jsonc.json");
-    let whole = |text: &str| !text.contains("\"unfinished\"");
-    let mut running = run();
-    while whole(&fs::read_to_string(&record).unwrap()) {
+    let edited_during = |dir: &TempDir| {
+        let record = dir.path().join(".orbe/verdict/scene.jsonc.json");
+        let read = || fs::read_to_string(&record).unwrap_or_default();
+        let marked = || read().contains("\"unfinished\"");
+        let mut running = run(dir);
+        while !marked() {
+            assert!(
+                running.try_wait().unwrap().is_none(),
+                "the run never marked it"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        fs::write(dir.path().join("button/button.ino"), "void setup() { }\n").unwrap();
+        assert!(running.wait().unwrap().success());
+        assert!(!marked());
+        let after = tested(dir, "scene.jsonc");
         assert!(
-            running.try_wait().unwrap().is_none(),
-            "the run never marked it"
+            after.starts_with("The last test record is stale"),
+            "{after}"
         );
-        std::thread::sleep(std::time::Duration::from_millis(1));
+    };
+    edited_during(&dir);
+
+    // Nothing tells what the sketch of a first run was, but the run itself. So many sources take
+    // a while to read, and an edit in that while counts too.
+    let first = kept_project();
+    let library = first.path().join("libraries/many");
+    fs::create_dir_all(&library).unwrap();
+    for n in 0..4000 {
+        fs::write(library.join(format!("{n}.h")), "int a;\n").unwrap();
     }
-    fs::write(dir.path().join("button/button.ino"), "void setup() { }\n").unwrap();
-    assert!(running.wait().unwrap().success());
-    assert!(whole(&fs::read_to_string(&record).unwrap()));
-    let after = tested(&dir, "scene.jsonc");
-    assert!(
-        after.starts_with("The last test record is stale"),
-        "{after}"
-    );
+    edited_during(&first);
 }
 
 /// A sketch edited and not built leaves no clean result, though its image still passes. The

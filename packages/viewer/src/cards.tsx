@@ -38,6 +38,7 @@ export const DRAG_PX = 6;
 export function Card({
   id,
   title,
+  aside,
   badge,
   folded,
   wide,
@@ -52,6 +53,8 @@ export function Card({
 }: {
   id: CardId;
   title: ReactNode;
+  /** A few quiet words at the far end of the title bar. */
+  aside?: ReactNode;
   badge: number;
   folded: boolean;
   /** Two rails, so the card drags and swaps sides. */
@@ -127,7 +130,7 @@ export function Card({
             <Chevron open={!folded} />
           </span>
         </button>
-        <span className="flex-1" />
+        <span className="min-w-0 flex-1 truncate px-1 text-right text-xs text-orbe-muted">{aside}</span>
         {wide ? (
           <button aria-label={`Move ${name} to the other side`} className={`${icon} opacity-0 focus-visible:opacity-100 group-hover/card:opacity-100 pointer-coarse:opacity-100`} onClick={onSwap} title="Move to the other side, or drag the title" type="button">
             <ArrowLeftRight aria-hidden="true" className="size-4" />

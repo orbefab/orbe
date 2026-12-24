@@ -453,11 +453,12 @@ pub(crate) fn shipped(root: &Path, scene: &Path) {
     }
 }
 
-/// One warning as the verdict files it, with the test that saw it first.
+/// One warning as the verdict files it, with the test that saw it first and each one that did.
 struct Filed<'r> {
     kind: Kind,
     diagnostic: &'r Diagnostic,
     file: String,
+    seen_by: Vec<&'r Path>,
 }
 
 /// A warning's line: its code, message and the test that saw it.
@@ -545,12 +546,15 @@ fn verdict(scene: &str, reports: &[Report], started: &Started) -> Verdict {
                 d.json["refs"].to_string(),
                 source,
             );
-            if !keys.contains(&key) {
+            if let Some(at) = keys.iter().position(|known| *known == key) {
+                filed[at].seen_by.push(&report.file);
+            } else {
                 keys.push(key);
                 filed.push(Filed {
                     kind,
                     diagnostic: d,
                     file: report.file.display().to_string(),
+                    seen_by: vec![&report.file],
                 });
             }
         }
@@ -699,7 +703,6 @@ fn verdict(scene: &str, reports: &[Report], started: &Started) -> Verdict {
     if timed_out > 0 {
         counts.push(plural(timed_out, "timed out test", "timed out tests"));
     }
-    let serious = counts.clone();
     if scene_accepts > 0 {
         counts.push(format!("{scene_accepts} accepted in the scene"));
     }
@@ -730,7 +733,6 @@ fn verdict(scene: &str, reports: &[Report], started: &Started) -> Verdict {
     if clean {
         counts.push("clean".to_string());
     }
-    let found = counts.clone();
     counts.push(ran);
     let mut lines = vec![format!("Build {scene}: {}", counts.join(", "))];
     for f in filed.iter().filter(|f| f.kind == Kind::Problem) {
@@ -812,9 +814,9 @@ fn verdict(scene: &str, reports: &[Report], started: &Started) -> Verdict {
         not_checked.push(line);
     }
     for file in &stopped {
-        let line = format!("{file} stopped at something orbe cannot run");
-        lines.push(format!("  not checked  {line}"));
-        not_checked.push(line);
+        lines.push(format!(
+            "  not checked  {file} stopped at something orbe cannot run"
+        ));
     }
     for fact in &facts {
         lines.push(format!("  seen         {}", fact.message));
@@ -844,7 +846,9 @@ fn verdict(scene: &str, reports: &[Report], started: &Started) -> Verdict {
         lines.push(format!("  project      {}", part.text()));
     }
     let ended = (!root.as_os_str().is_empty()).then(|| {
-        let ran: Vec<String> = tests.iter().map(|(name, _)| name.clone()).collect();
+        let ran: Vec<String> = (reports.iter())
+            .map(|report| from_root(&root, &report.file))
+            .collect();
         let images = judged.as_ref().map_or(&[][..], |judged| &judged.images);
         let read = judged.as_ref().map(|judged| judged.read.as_str());
         let reads: Vec<&str> = runs.iter().map(|seen| seen.read_hash.as_str()).collect();
@@ -949,15 +953,14 @@ fn verdict(scene: &str, reports: &[Report], started: &Started) -> Verdict {
     }
     let verdict = Verdict { lines, record };
     if let Some(Ended { mut run, .. }) = ended {
-        run["serious"] = json!(serious);
-        run["counts"] = json!(found);
+        let problems: Vec<&Filed<'_>> = filed.iter().filter(|f| f.kind == Kind::Problem).collect();
+        let mut results = results(&root, scene, reports, started, &problems);
+        for result in &mut results {
+            result["about"] = run["about"][result["file"].as_str().unwrap_or_default()].clone();
+        }
+        run["results"] = json!(results);
         run["never_checked"] = json!(unread_names);
         run["not_checked"] = json!(not_checked);
-        run["failed"] = (reports.iter())
-            .filter(cut_short)
-            .map(|report| failed_at(&root, report))
-            .collect::<Vec<_>>()
-            .into();
         run["part_folders"] = json!(judged.as_ref().map(|judged| &judged.part_folders));
         run["apart"] = json!(judged.as_ref().map(|judged| &judged.apart));
         // The printed record is of the build alone, so when and on what it ran stays in the file.
@@ -976,27 +979,115 @@ fn verdict(scene: &str, reports: &[Report], started: &Started) -> Verdict {
     verdict
 }
 
-/// Where `report` failed, such as `tests/a.test:3: expect @led1 lit`, or why it was refused.
-pub(crate) fn failed_at(root: &Path, report: &Report) -> String {
-    let file = from_root(root, &report.file);
-    match (report.failure(), &report.refused) {
-        (Some(line), _) => format!("{file}:{}: {}", line.number, line.text),
-        (None, Some(refused)) => {
-            let why = (refused.error.as_ref()).map_or("it was refused", |e| e.message.as_str());
-            format!("{file}: {why}")
+/// How the test `name` of the project ended, for a page: its outcome, and the line and the reason
+/// when a line of it did not pass, or why it was refused.
+pub(crate) fn result(name: &str, report: &Report) -> Value {
+    let Some(line) = report.failure() else {
+        let refused = report.refused.as_ref().and_then(|r| r.error.as_ref());
+        return match refused {
+            Some(error) => json!({ "file": name, "outcome": "failed", "reason": error.message }),
+            None => json!({ "file": name, "outcome": "passed" }),
+        };
+    };
+    let outcome = if report.timed_out() {
+        "timed_out"
+    } else if report.stopped() {
+        "stopped"
+    } else {
+        "failed"
+    };
+    let reason = match (line.reply.check(), &line.reply.error) {
+        // The line says what it expected, so what is left to say is what it read, and when.
+        (Some(check), _) => {
+            let at = orbe_session::time_text(line.reply.t_ps);
+            Some(format!("At {at}: {}", check.actual.as_str()))
         }
-        (None, None) => file,
+        (None, error) => error.as_ref().map(|error| error.message.clone()),
+    };
+    json!({
+        "file": name,
+        "outcome": outcome,
+        "line": line.number,
+        "command": line.text,
+        "reason": reason,
+    })
+}
+
+/// How each test of `scene` in the run ended, the ones that did not pass first. Each of
+/// `problems` is listed once, by its place, under the first test that saw it.
+fn results(
+    root: &Path,
+    scene: &str,
+    reports: &[Report],
+    started: &Started,
+    problems: &[&Filed<'_>],
+) -> Vec<Value> {
+    let mut results: Vec<(&Report, Value)> = Vec::new();
+    for report in reports {
+        let name = from_root(root, &report.file);
+        let opened = report.seen.iter().any(|seen| seen.scene == scene);
+        // One that failed before it opened a scene is one of this scene's when it may open it.
+        if !opened && (report.passed() || !started.counts(Path::new(scene), &name)) {
+            continue;
+        }
+        let mut result = result(&name, report);
+        let saw = |problem: &&Filed<'_>| problem.seen_by.contains(&report.file.as_path());
+        if result["outcome"] == "passed" && problems.iter().any(saw) {
+            result["outcome"] = json!("problem");
+        }
+        results.push((report, result));
     }
+    let rank = |result: &Value| match result["outcome"].as_str() {
+        Some("failed") => 0,
+        Some("problem") => 1,
+        Some("timed_out") => 2,
+        Some("stopped") => 3,
+        _ => 4,
+    };
+    results.sort_by_key(|(_, result)| rank(result));
+    // The test each problem is listed under.
+    let mut under: Vec<Option<String>> = vec![None; problems.len()];
+    for (report, result) in &mut results {
+        let mut own = Vec::new();
+        let mut other = None;
+        for (at, problem) in problems.iter().enumerate() {
+            if !problem.seen_by.contains(&report.file.as_path()) {
+                continue;
+            }
+            if let Some(name) = &under[at] {
+                other.get_or_insert_with(|| name.clone());
+            } else {
+                under[at] = result["file"].as_str().map(str::to_string);
+                own.push(at);
+            }
+        }
+        // `expect no diagnostics` reads the problems, which the list has already.
+        let reads_them = (report.failure().and_then(|line| line.reply.check()))
+            .is_some_and(|check| check.expected == "no diagnostics");
+        let listed = !own.is_empty() || other.is_some();
+        let said = |at: &usize| result["reason"] == problems[*at].diagnostic.message();
+        if (reads_them && listed) || own.iter().any(said) {
+            result["reason"] = Value::Null;
+        }
+        if own.is_empty()
+            && result["reason"].is_null()
+            && let Some(name) = other
+        {
+            result["reason"] = json!(format!("It found a problem listed under {name}."));
+        }
+        result["problems"] = json!(own);
+    }
+    results.into_iter().map(|(_, result)| result).collect()
 }
 
 /// The record of a run that has no verdict on its scene. It began at `at_s` and has not ended,
-/// or it ended before it opened the scene, for each of `failed`.
-pub(crate) fn unfinished(at_s: u64, failed: &[String]) -> Value {
+/// or it ended before it opened the scene, with each of `failed` as [`result`] gives it.
+pub(crate) fn unfinished(at_s: u64, failed: &[Value]) -> Value {
     json!({
         "format": FORMAT,
         "key": null,
         "unfinished": true,
-        "run": { "at_s": at_s, "failed": failed },
+        "run": { "at_s": at_s, "results": failed },
     })
 }
 
@@ -1079,7 +1170,7 @@ pub(crate) enum Stale {
     Unread(String),
     /// The last run has no verdict on it, with when it began. It lists each test that ended
     /// before it opened the scene, or nothing when the run did not reach its end.
-    Unfinished(Option<u64>, Vec<String>),
+    Unfinished(Option<u64>, Vec<Value>),
     /// When the run ended, and what changed after it. Nothing is listed when it changed while
     /// the tests ran. Last comes each image older than its sketch now.
     Changed(Option<u64>, Vec<&'static str>, Vec<String>),
@@ -1177,9 +1268,8 @@ pub(crate) fn kept(scene: &Path) -> Kept {
     let run = &record["run"];
     let at_s = run["at_s"].as_u64();
     if record["unfinished"] == true {
-        let failed = (run["failed"].as_array().into_iter().flatten())
-            .filter_map(|line| line.as_str().map(str::to_string));
-        kept.result = Err(Stale::Unfinished(at_s, failed.collect()));
+        let failed = run["results"].as_array().cloned().unwrap_or_default();
+        kept.result = Err(Stale::Unfinished(at_s, failed));
         return kept;
     }
     if !crate::tested::by_this_orbe(run) {

@@ -453,10 +453,11 @@ export interface TestedMessage {
   readonly at_s?: number;
   /** Each warning to check on the bench. */
   readonly bench?: readonly TestedFinding[];
-  /** Each line a test failed or timed out at, such as `tests/a.test:3: expect @led1 lit`. */
-  readonly failed?: readonly string[];
-  /** The state in the build verdict's own words, such as `clean`, `2 problems` or `led1 never
-   * checked`. */
+  /** Each catalog part whose copy was changed, with the version it was, such as `led-5mm 1.0.2`. */
+  readonly edited?: readonly string[];
+  /** Each warning a test expects that is not in `bench`. */
+  readonly expected?: readonly TestedFinding[];
+  /** The state in a few words, such as `tested`, `1 of 3 tests failed` or `led1 not checked`. */
   readonly label: string;
   /** Each part no `expect` read. */
   readonly never_checked?: readonly TestedPart[];
@@ -466,15 +467,25 @@ export interface TestedMessage {
   readonly not_checked?: readonly string[];
   /** Each input no test drove. */
   readonly not_driven?: readonly TestedPart[];
-  /** Each of the scene's tests the run left out. */
-  readonly not_run?: readonly string[];
-  /** Each problem of the verdict. */
-  readonly problems?: readonly TestedFinding[];
   readonly state: TestedState;
+  /** Each test of the scene, the ones that did not pass first and the ones left out last. */
+  readonly tests?: readonly TestedTest[];
   readonly type: "tested";
   /** What makes the result out of date, or why there is none, as a sentence. */
   readonly why?: string;
 }
+
+/** How a test ended. */
+export type TestedOutcome =
+  | "passed"
+  /** A line failed, or every line passed and the build has a problem nothing accepts or expects. */
+  | "failed"
+  /** A `step` ran out of wall time. */
+  | "timed_out"
+  /** It came to something orbe cannot run. */
+  | "stopped"
+  /** The last run left it out. */
+  | "not_run";
 
 /** A part, a pin or an input as the build verdict names it. */
 export interface TestedPart {
@@ -486,7 +497,7 @@ export interface TestedPart {
 
 /** What a page shows of the last test run. */
 export type TestedState =
-  /** The verdict reads clean, and the run ran every test of the scene. */
+  /** The verdict reads clean, and every test of the scene ran. */
   | "clean"
   /** No problem, and nothing left unchecked, but something to know, such as an accepted warning
    * or one to check on the bench. */
@@ -502,6 +513,23 @@ export type TestedState =
   | "untested"
   /** The scene is outside a project, where `orbe test` keeps no result. */
   | "no_project";
+
+/** How one test of the scene ended in the last run. */
+export interface TestedTest {
+  /** What it checks, by the first comment in it. */
+  readonly about?: string;
+  /** That line, such as `expect @led1 lit`. */
+  readonly command?: string;
+  /** Its path from the project's folder, such as `tests/button.test`. */
+  readonly file: string;
+  /** The number of the line it ended at, when that line did not pass. */
+  readonly line?: number;
+  readonly outcome: TestedOutcome;
+  /** Each problem of the build it saw that no test before it in the list did. */
+  readonly problems?: readonly TestedFinding[];
+  /** Why it did not pass, when `problems` does not say it. */
+  readonly reason?: string;
+}
 
 /** Everything a viewer gets from its session's source. */
 export type ToViewer = SceneMessage | FrameMessage | TestedMessage | ClosedMessage;

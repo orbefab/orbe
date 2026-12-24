@@ -854,7 +854,11 @@ fn a_page_shows_the_last_test_until_something_it_rests_on_changes() {
 
     runtime.orbe(dir.path(), &["test"]).ok();
     let clean = tested(&mut viewer, "the test ended", state("clean"));
-    assert_eq!(clean["label"], "clean");
+    assert_eq!(clean["label"], "tested");
+    assert_eq!(
+        clean["tests"],
+        json!([{"file": "tests/a.test", "outcome": "passed"}])
+    );
     assert_eq!(
         clean["not_driven"],
         json!([{"ref": "@btn1", "name": "btn1"}])
@@ -898,7 +902,8 @@ fn a_page_shows_the_last_test_until_something_it_rests_on_changes() {
         )
         .unwrap();
         let stale = tested(&mut viewer, file, state("out_of_date"));
-        assert_eq!(stale["label"], "out of date");
+        assert_eq!(stale["label"], "changed since the test");
+        assert!(stale["tests"].is_null(), "{stale}");
         assert_eq!(
             stale["why"],
             format!("Changed since the last test: {named}."),
@@ -956,7 +961,7 @@ fn a_page_names_what_the_last_test_found_and_left_out() {
 
     runtime.orbe(dir.path(), &["test"]).ok();
     let unchecked = tested(&mut viewer, "led1 is unread", state("unchecked"));
-    assert_eq!(unchecked["label"], "2 parts never checked");
+    assert_eq!(unchecked["label"], "2 parts not checked");
     assert_eq!(
         unchecked["never_checked"][0],
         json!({"ref": "@led1", "name": "led1"})
@@ -965,20 +970,46 @@ fn a_page_names_what_the_last_test_found_and_left_out() {
     let reads =
         "open\nstep 150ms\nexpect @led1 off\nexpect @nano.led_pwr lit\nexpect @nano.led_l.i < 1A\n";
     fs::write(at("tests/a.test"), reads).unwrap();
-    fs::write(at("tests/b.test"), "open\nstep 1ms\n").unwrap();
+    fs::write(
+        at("tests/b.test"),
+        "# Runs on for\n# 1 ms. Then ends.\nopen\nstep 1ms\n",
+    )
+    .unwrap();
     runtime.orbe(dir.path(), &["test", "tests/a.test"]).ok();
     let some = tested(&mut viewer, "one test ran", state("unchecked"));
     assert_eq!(some["label"], "1 of 2 tests run");
-    assert_eq!(some["not_run"], json!(["tests/b.test"]));
+    assert_eq!(
+        some["tests"],
+        json!([
+            {"file": "tests/a.test", "outcome": "passed"},
+            {"file": "tests/b.test", "about": "Runs on for 1 ms.", "outcome": "not_run"},
+        ])
+    );
 
     fs::write(at("tests/b.test"), "open\nstep 10ms\nexpect @led1 lit\n").unwrap();
     assert_eq!(runtime.orbe(dir.path(), &["test"]).code, 1);
     let failed = tested(&mut viewer, "a test failed", state("problems"));
-    assert_eq!(failed["label"], "1 failed test");
+    assert_eq!(failed["label"], "1 of 2 tests failed");
+    let first = &failed["tests"][0];
     assert_eq!(
-        failed["failed"],
-        json!(["tests/b.test:3: expect @led1 lit"])
+        (&first["file"], &first["line"], &first["command"]),
+        (
+            &json!("tests/b.test"),
+            &json!(3),
+            &json!("expect @led1 lit")
+        )
     );
+    let reason = first["reason"].as_str().unwrap();
+    assert!(reason.starts_with("At 10ms: led1 off"), "{reason}");
+
+    // One that failed before it opened the scene ran and failed too.
+    fs::write(at("tests/b.test"), "bogus\n").unwrap();
+    assert_eq!(runtime.orbe(dir.path(), &["test"]).code, 2);
+    let refused = tested(&mut viewer, "a line does not parse", |message| {
+        message["tests"][0]["command"] == "bogus"
+    });
+    assert_eq!(refused["label"], "1 of 2 tests failed");
+    assert_eq!(refused["state"], "problems");
 
     fs::remove_file(at("tests/b.test")).unwrap();
     let scene = fs::read_to_string(at("scene.jsonc")).unwrap();
@@ -1012,7 +1043,7 @@ fn a_page_names_what_the_last_test_found_and_left_out() {
     runtime.orbe(dir.path(), &["open"]).ok();
     runtime.orbe(dir.path(), &["test"]).ok();
     let noted = tested(&mut viewer, "the scene accepts three", state("noted"));
-    assert_eq!(noted["label"], "3 accepted in the scene");
+    assert_eq!(noted["label"], "tested, with notes");
     let led = (noted["accepted"].as_array().unwrap().iter())
         .find(|each| each["refs"][0]["ref"] == "@led1.i")
         .unwrap_or_else(|| panic!("{noted}"));
@@ -1020,6 +1051,31 @@ fn a_page_names_what_the_last_test_found_and_left_out() {
     assert_eq!(led["why"], "It only blinks.");
     let saw = led["message"].as_str().unwrap();
     assert!(saw.contains("over its 30 mA rating"), "{saw}");
+
+    // Without the accept on the LED, every line passes and the build has two problems. The second
+    // test saw the same two, and each is listed once.
+    let scene = fs::read_to_string(at("scene.jsonc")).unwrap();
+    let start = scene.find(r#", "accept": [{ "warning": "rating.current", "pin": "i""#);
+    let start = start.unwrap();
+    let end = start + scene[start..].find(']').unwrap() + 1;
+    fs::write(
+        at("scene.jsonc"),
+        format!("{}{}", &scene[..start], &scene[end..]),
+    )
+    .unwrap();
+    fs::write(at("tests/b.test"), presses).unwrap();
+    runtime.orbe(dir.path(), &["open"]).ok();
+    assert_eq!(runtime.orbe(dir.path(), &["test"]).code, 1);
+    let found = tested(&mut viewer, "the build has problems", state("problems"));
+    assert_eq!(found["label"], "2 problems");
+    let (a, b) = (&found["tests"][0], &found["tests"][1]);
+    assert_eq!(
+        (&a["outcome"], &b["outcome"]),
+        (&json!("failed"), &json!("failed"))
+    );
+    assert_eq!(a["problems"].as_array().unwrap().len(), 2, "{found}");
+    assert!(b["problems"].is_null(), "{found}");
+    assert_eq!(b["reason"], "It found a problem listed under tests/a.test.");
     runtime.orbe(dir.path(), &["close"]).ok();
 }
 
@@ -1047,7 +1103,9 @@ fn a_page_says_when_the_sketch_was_not_built() {
     tested(&mut viewer, "the sketch changed", state("out_of_date"));
     runtime.orbe(dir.path(), &["test"]).ok();
     let not_built = tested(&mut viewer, "the old image ran", |message| {
-        message["label"] == "sketch not built"
+        message["why"]
+            .as_str()
+            .is_some_and(|why| why.starts_with("The sketch changed after"))
     });
     assert_eq!(not_built["state"], "out_of_date");
     assert_eq!(

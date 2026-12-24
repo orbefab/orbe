@@ -609,7 +609,7 @@ test.describe("live session", () => {
     });
   }
 
-  test("the page follows the last test run by itself, and the Test card points at a part no test read", async ({ browser }) => {
+  test("the page follows the last test run by itself, and its card points at a part no test read", async ({ browser }) => {
     test.setTimeout(360_000);
     const text = readFileSync(join(REPO, SCENE), "utf8");
     blockCopy("blocks/nano-button-led", TESTED, ["build/button.ino.hex"], text);
@@ -631,30 +631,34 @@ test.describe("live session", () => {
       await page.goto("about:blank");
       const watch = await context.newPage();
       await watch.goto(session.url ?? "");
-      const label = watch.getByTestId("chip-test").getByTestId("test-label");
-      const says = (text: string) => expect(label).toHaveText(text, { timeout: 30_000 });
-      await says("not run yet");
+      const word = watch.getByTestId("tested");
+      const says = (text: string) => expect(word).toHaveText(`Last test: ${text}`, { timeout: 30_000 });
+      await says("not tested yet");
       expect(run().ok).toBe(true);
-      await says("clean");
-      await expect(watch.getByTestId("test-status")).toHaveText("Last test: clean");
+      await says("tested");
+      await expect(watch.getByTestId("test-status")).toHaveText("Last test: tested");
+      await expect(watch.getByTestId("bar")).not.toContainText("est");
       await shot(watch, "headed-tested-clean");
 
       writeFileSync(at("firmware/button/button.ino"), "void setup() {}\nvoid loop() {}\n");
-      await says("out of date");
+      await says("changed since the test");
       expect(run().ok).toBe(true);
-      await says("sketch not built");
-      await watch.getByTestId("chip-test").focus();
+      await word.focus();
       await watch.keyboard.press("Enter");
+      await expect(word).toHaveAttribute("aria-expanded", "true");
       const card = watch.getByTestId("test-card");
-      await expect(card.getByTestId("test-next")).toHaveText("Build the sketch, then run `orbe open` and `orbe test`.");
+      await expect(card.getByTestId("test-why")).toContainText("The sketch changed after build/button.ino.hex was built", { timeout: 30_000 });
+      await expect(card.getByTestId("test-next")).toHaveText("Build the sketch, then run orbe open and orbe test.");
+      await expect(card.getByTestId("test-row")).toHaveCount(0);
       await shot(watch, "headed-tested-not-built");
 
       // A build writes the image again.
       writeFileSync(at("build/button.ino.hex"), readFileSync(at("build/button.ino.hex")));
-      writeFileSync(at("tests/a.test"), presses);
+      writeFileSync(at("tests/a.test"), `# Presses the button.\n${presses}`);
       expect(run().ok).toBe(true);
-      await says("led1 never checked");
-      await expect(card.getByTestId("test-ago")).toHaveText("just now");
+      await says("led1 not checked");
+      await expect(card.getByTestId("test-row")).toHaveText("Passed: a.testPresses the button.");
+      await expect(watch.getByTestId("test-ago")).toHaveText("just now");
       const part = card.getByRole("button", { name: "Point at led1" });
       await part.click();
       const mark = watch.getByTestId("pointed-part");
@@ -677,15 +681,19 @@ test.describe("live session", () => {
       await expect(mark).toHaveCount(0);
 
       writeFileSync(at("scene.jsonc"), text.replace('"resistance": "220"', '"resistance": "10"'));
-      await says("out of date");
+      await says("changed since the test");
       expect(orbe("open", `${TESTED}/scene.jsonc`, "--session", name).ok).toBe(true);
       expect(run().ok).toBe(false);
-      await expect(label).toHaveAttribute("data-state", "problems", { timeout: 30_000 });
-      await expect(card).toContainText("rating.current");
+      await says("1 test failed");
+      await expect(card.locator("[data-outcome=failed]")).toContainText("rating.current");
       await shot(watch, "headed-tested-problems");
       await watch.setViewportSize({ width: 390, height: 844 });
       await expect(card).toBeVisible();
-      await expect(watch.getByTestId("chip-test")).toBeInViewport({ ratio: 1 });
+      await expect(word).toBeInViewport({ ratio: 1 });
+      await watch.keyboard.press("h");
+      await expect(word).toHaveCount(0);
+      await expect(card).toHaveCount(0);
+      await watch.keyboard.press("h");
 
       // A name about as long as orbe takes wraps inside the card, at each width.
       const long = `led_${"behind_the_front_panel_".repeat(2)}1`;
@@ -693,7 +701,7 @@ test.describe("live session", () => {
       writeFileSync(at("tests/a.test"), presses);
       expect(orbe("open", `${TESTED}/scene.jsonc`, "--session", name).ok).toBe(true);
       expect(run().ok).toBe(true);
-      await expect(label).toHaveAttribute("data-state", "unchecked", { timeout: 30_000 });
+      await expect(word).toHaveAttribute("data-state", "unchecked", { timeout: 30_000 });
       const wide = card.getByRole("button", { name: `Point at ${long}` });
       for (const width of [320, 390, 1000, VIEW.width]) {
         await watch.setViewportSize({ width, height: 844 });
@@ -704,10 +712,17 @@ test.describe("live session", () => {
           return { past: past.map((each) => each.textContent), scrolls: node.scrollWidth - node.clientWidth };
         });
         expect(over, `at ${width} px`).toEqual({ past: [], scrolls: 0 });
-        const chip = await watch.getByTestId("chip-test").boundingBox();
-        const bar = await watch.getByTestId("bar").boundingBox();
-        const inside = chip !== null && bar !== null && chip.x > bar.x + 1 && chip.x + chip.width < bar.x + bar.width - 1;
-        expect(inside, JSON.stringify({ width, chip, bar })).toBe(true);
+        const shown = await watch.evaluate(() => {
+          const box = (id: string) => document.querySelector(`[data-testid=${id}]`)?.getBoundingClientRect();
+          const [name, word, clock] = [box("project"), box("tested"), box("clock")];
+          if (name === undefined || word === undefined || clock === undefined) return "one is missing";
+          // The word is taller than its text, and gives its line back what that does not need.
+          const [top, bottom] = [word.top + 6, word.bottom - 6];
+          const beside = word.left >= name.right - 0.5 || top >= name.bottom - 0.5;
+          const apart = word.right <= clock.left + 0.5 || bottom <= clock.top + 0.5 || top >= clock.bottom - 0.5;
+          return beside && apart && word.height >= 36 && word.right <= window.innerWidth ? "fits" : JSON.stringify({ name, word, clock });
+        });
+        expect(shown, `at ${width} px`).toBe("fits");
         if (width === 320) await shot(watch, "headed-tested-long-name-320");
       }
     } finally {

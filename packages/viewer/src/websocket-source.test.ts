@@ -135,10 +135,10 @@ describe("websocketSource", () => {
     const socket = new FakeSocket();
     const source = websocketSource(() => socket as unknown as WebSocket);
     socket.open();
-    const tested = { type: "tested", state: "clean", label: "clean" };
+    const tested = { type: "tested", state: "clean", label: "tested" };
     socket.receive(scene);
     socket.receive(frame(0));
-    socket.receive({ ...tested, state: "untested", label: "not run yet" });
+    socket.receive({ ...tested, state: "untested", label: "not tested yet" });
     socket.receive(tested);
     const late = () => {
       const got: ToViewer[] = [];

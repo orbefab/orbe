@@ -323,8 +323,7 @@ pub(crate) struct ReplyMessage<'a> {
 pub struct TestedMessage {
     r#type: TestedTag,
     pub state: TestedState,
-    /// The state in the build verdict's own words, such as `clean`, `2 problems` or
-    /// `led1 never checked`.
+    /// The state in a few words, such as `tested`, `1 of 3 tests failed` or `led1 not checked`.
     pub label: String,
     /// What makes the result out of date, or why there is none, as a sentence.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -335,18 +334,12 @@ pub struct TestedMessage {
     /// When the run ended, in seconds since 1970. Absent when there is no run to tell of.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at_s: Option<u64>,
-    /// Each problem of the verdict.
+    /// Each test of the scene, the ones that did not pass first and the ones left out last.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub problems: Vec<TestedFinding>,
-    /// Each line a test failed or timed out at, such as `tests/a.test:3: expect @led1 lit`.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub failed: Vec<String>,
+    pub tests: Vec<TestedTest>,
     /// Each part no `expect` read.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub never_checked: Vec<TestedPart>,
-    /// Each of the scene's tests the run left out.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub not_run: Vec<String>,
     /// What orbe could not check in the run, one sentence each.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub not_checked: Vec<String>,
@@ -356,6 +349,12 @@ pub struct TestedMessage {
     /// Each warning the scene accepts, with what a test saw of it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub accepted: Vec<TestedFinding>,
+    /// Each warning a test expects that is not in `bench`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub expected: Vec<TestedFinding>,
+    /// Each catalog part whose copy was changed, with the version it was, such as `led-5mm 1.0.2`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub edited: Vec<String>,
     /// Each input no test drove.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub not_driven: Vec<TestedPart>,
@@ -366,7 +365,7 @@ pub struct TestedMessage {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TestedState {
-    /// The verdict reads clean, and the run ran every test of the scene.
+    /// The verdict reads clean, and every test of the scene ran.
     Clean,
     /// No problem, and nothing left unchecked, but something to know, such as an accepted
     /// warning or one to check on the bench.
@@ -382,6 +381,62 @@ pub enum TestedState {
     Untested,
     /// The scene is outside a project, where `orbe test` keeps no result.
     NoProject,
+}
+
+/// How one test of the scene ended in the last run.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct TestedTest {
+    /// Its path from the project's folder, such as `tests/button.test`.
+    pub file: String,
+    /// What it checks, by the first comment in it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
+    pub outcome: TestedOutcome,
+    /// The number of the line it ended at, when that line did not pass.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
+    /// That line, such as `expect @led1 lit`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// Why it did not pass, when `problems` does not say it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Each problem of the build it saw that no test before it in the list did.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<TestedFinding>,
+}
+
+impl TestedTest {
+    /// The test `file` the run left out, which checks `about`.
+    pub fn not_run(file: String, about: Option<String>) -> TestedTest {
+        TestedTest {
+            file,
+            about,
+            outcome: TestedOutcome::NotRun,
+            line: None,
+            command: None,
+            reason: None,
+            problems: Vec::new(),
+        }
+    }
+}
+
+/// How a test ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TestedOutcome {
+    Passed,
+    /// A line failed, or every line passed and the build has a problem nothing accepts or
+    /// expects.
+    Failed,
+    /// A `step` ran out of wall time.
+    TimedOut,
+    /// It came to something orbe cannot run.
+    Stopped,
+    /// The last run left it out.
+    NotRun,
 }
 
 /// A warning of the build verdict.
@@ -420,13 +475,13 @@ impl TestedMessage {
             why: None,
             next: None,
             at_s: None,
-            problems: Vec::new(),
-            failed: Vec::new(),
+            tests: Vec::new(),
             never_checked: Vec::new(),
-            not_run: Vec::new(),
             not_checked: Vec::new(),
             bench: Vec::new(),
             accepted: Vec::new(),
+            expected: Vec::new(),
+            edited: Vec::new(),
             not_driven: Vec::new(),
         }
     }

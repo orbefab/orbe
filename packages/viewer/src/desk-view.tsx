@@ -11,7 +11,6 @@ import { type CardId, CARDS, type Desk, type DeskAction, pressed } from "./desk"
 import { useRepeat } from "./hooks";
 import { menuPlace, type Size } from "./overlay";
 import { PANEL } from "./play-bar";
-import { TestLabel, type Tested } from "./tested";
 
 /** The bar over the view's lower edge. What does not fit its width goes on a second row, so
  * nothing in it is ever cut or scrolled out of sight. `full` spans the view. */
@@ -38,7 +37,6 @@ export function ChipRow({
   phone,
   folds,
   unread,
-  tested = null,
 }: {
   cards: readonly CardId[];
   desk: Desk;
@@ -46,8 +44,6 @@ export function ChipRow({
   phone: boolean;
   folds: ReadonlySet<CardId>;
   unread: Readonly<Partial<Record<CardId, number>>>;
-  /** What the Test chip says beside its name. */
-  tested?: Tested | null;
 }) {
   return (
     <div aria-label="Panels" className={phone ? "contents" : "flex min-w-0 flex-wrap gap-0.5"} data-testid="chips" role="group">
@@ -63,7 +59,6 @@ export function ChipRow({
             type="button"
           >
             {CARDS[card].title}
-            {card === "test" && tested !== null ? <TestLabel tested={tested} /> : null}
             {on ? null : <Badge count={unread[card] ?? 0} warn={card === "warnings"} />}
           </button>
         );
