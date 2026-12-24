@@ -5,6 +5,7 @@
 #include <esp_sleep.h>
 #include <esp_system.h>
 #include <hal/wdt_hal.h>
+#include <mbedtls/sha256.h>
 
 const esp_partition_t *spiffs() {
   return esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, NULL);
@@ -34,6 +35,12 @@ void cutErase() {
   esp_flash_erase_region(NULL, spiffs()->address, 4096);
 }
 
+void hash() {
+  uint8_t sum[32];
+  mbedtls_sha256((const uint8_t *)"abc", 3, sum, 0);
+  Serial.printf("sha256 %02x%02x%02x%02x\n", sum[0], sum[1], sum[2], sum[3]);
+}
+
 void setup() {
   Serial.begin(115200);
   uint32_t word;
@@ -49,9 +56,11 @@ void loop() {
     case 'r': Serial.printf("GPIO11 %d\n", digitalRead(11)); break;
     case 's': xTaskCreatePinnedToCore(deep, "deep", 1024, NULL, 2, NULL, 1); break;
     case 'e': cutErase(); break;
+    case 'h': hash(); break;
     case 'u': ulp_run(0); break;
     case 'z': esp_sleep_enable_timer_wakeup(100000); esp_deep_sleep_start(); break;
     case 'Z': esp_deep_sleep_start(); break;
+    case 'm': esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_SLOW_MEM, ESP_PD_OPTION_OFF); esp_deep_sleep(100000); break;
     case 'l': esp_sleep_enable_timer_wakeup(100000); esp_light_sleep_start(); break;
     case 't': Serial.println(touchRead(32)); break;
     case 'T': Serial.println(touchRead(33)); break;

@@ -106,8 +106,10 @@ pub(crate) const AES: u32 = 1 << 0;
 pub(crate) const SHA: u32 = 1 << 1;
 pub(crate) const RSA: u32 = 1 << 2;
 /// The resets of secure boot, which also holds the AES and the SHA block, and of the digital
-/// signature, which holds all three (`aes_ll_reset_register`, `sha_ll_reset_register` and
-/// `mpi_ll_reset_register` in `components/hal/esp32/include/hal/`).
+/// signature, which also holds the AES and the RSA block. Each driver lets go of the resets that
+/// hold its block (`aes_ll_reset_register`, `sha_ll_reset_register` and `mpi_ll_reset_register` in
+/// `components/hal/esp32/include/hal/`), so SHA runs with the digital signature in reset, as
+/// `esp_perip_clk_init` leaves it after a restart of the CPUs.
 const SECURE_BOOT: u32 = 1 << 3;
 const SIGNATURE: u32 = 1 << 4;
 /// `DPORT_RSA_PD_CTRL_REG`, whose bit 0, `DPORT_RSA_PD`, takes the RSA block's power away. It is
@@ -198,8 +200,12 @@ impl Dport {
     }
 
     pub(crate) fn crypto_reset(&self, bit: u32) -> bool {
-        let boot = if bit == RSA { 0 } else { SECURE_BOOT };
-        self.crypto_resets & (bit | boot | SIGNATURE) != 0
+        let held_by = match bit {
+            AES => AES | SECURE_BOOT | SIGNATURE,
+            SHA => SHA | SECURE_BOOT,
+            _ => RSA | SIGNATURE,
+        };
+        self.crypto_resets & held_by != 0
     }
 
     /// Whether the peripheral of `bit` in `DPORT_PERIP_CLK_EN_REG` has its clock and is out of

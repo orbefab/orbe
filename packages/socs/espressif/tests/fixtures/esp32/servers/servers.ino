@@ -1,7 +1,7 @@
 // A stock station that talks to servers on a WPA2 network: HTTP and HTTPS requests with
 // HTTPClient, HTTPS with the scene's certificate authority, with no check, with an authority that
 // did not sign the certificate and to a name the certificate does not hold, and MQTT with the
-// core's esp-mqtt client. Each line it prints is one answer.
+// core's esp-mqtt client. Each line it prints is one answer. It restarts once first.
 #include <HTTPClient.h>
 #include <NetworkClientSecure.h>
 #include <WiFi.h>
@@ -93,6 +93,9 @@ static void on_mqtt(void *, esp_event_base_t, int32_t id, void *data) {
 }
 
 void setup() {
+  if (esp_reset_reason() == ESP_RST_POWERON) {
+    ESP.restart();
+  }
   Serial.begin(115200);
   Serial.println("ready");
   WiFi.mode(WIFI_STA);

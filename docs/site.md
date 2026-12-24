@@ -1,6 +1,13 @@
 # The site
 
-Two apps make orbefab.com. [`apps/home`](#the-home-page) is its home page, and `apps/site` is everything under `/orbe/`.
+Two apps make orbefab.com, each with a Cloudflare Worker of its own.
+
+| Address | Worker | Folder | What puts it live | The name |
+| --- | --- | --- | --- | --- |
+| [orbefab.com](https://orbefab.com/), but for the paths below | `orbefab-home` | [`apps/home`](#the-home-page) | [Deploy home page](../.github/workflows/deploy-home.yml), on a push to `main` | Orbefab's home page |
+| [orbefab.com/orbe](https://orbefab.com/orbe/), and `/embedded`, which redirects there | `orbefab-embedded` | `apps/site` | [Site](../.github/workflows/site.yml), on a push to `main` | orbe's own pages. `/embedded` was their address before `/orbe` |
+
+Cloudflare's dashboard says which Worker `orbefab.com` is bound to. Until that is `orbefab-home`, the older Worker `orbefab-docs` answers there, and a deploy of the home page shows only on its workers.dev address.
 
 `apps/site` is the Docs at [orbefab.com/orbe](https://orbefab.com/orbe), the Blocks, the parts catalog, and the `@orbefab` registry itself. Both apps take their header, footer, colours and type from `packages/brand`, so they read as one site. Every page is static and is built from the catalog of the newest published release. A part or Block reaches the site when a published release contains it, and an older release's record stays.
 
@@ -90,7 +97,7 @@ It prints each page's requests and bytes, uncompressed and gzipped, and the time
 
 ## Hosting
 
-`apps/site/wrangler.jsonc` names the Worker `orbefab-embedded`. The name stays, because a new name would be a second Worker and this one would keep the routes. The build writes the deploy config, `dist/orbefab_embedded/wrangler.json`. Its `main` is `redirect.js`, bundled, and it serves `dist/client` as Workers static assets mounted at `/orbe` by `assets.base_path` ([Serving a subdirectory](https://developers.cloudflare.com/workers/static-assets/routing/advanced/serving-a-subdirectory/)). A request under `/orbe` is an asset, except `/orbe/r/*`, which runs the Worker first. A request for `/embedded` or a path under it is not an asset. The Worker answers 301 with the same path under `/orbe`, and the query stays. `/embeddedfoo` does not match. It runs on four routes: `orbefab.com/orbe`, `orbefab.com/orbe/*`, `orbefab.com/embedded` and `orbefab.com/embedded/*`. A pattern that ends in `*` matches every suffix, so `orbefab.com/orbe*` would also take `/orbefoo`, and the same for `/embedded` ([Routes](https://developers.cloudflare.com/workers/configuration/routing/routes/)). The website's Worker holds `orbefab.com` as a Custom Domain, and a route takes precedence over a Custom Domain on the paths it matches, so this Worker answers `/orbe` and `/embedded`, and the website answers the rest.
+`apps/site/wrangler.jsonc` names the Worker `orbefab-embedded`. The name stays, because a new name would be a second Worker and this one would keep the routes. The build writes the deploy config, `dist/orbefab_embedded/wrangler.json`. Its `main` is `redirect.js`, bundled, and it serves `dist/client` as Workers static assets mounted at `/orbe` by `assets.base_path` ([Serving a subdirectory](https://developers.cloudflare.com/workers/static-assets/routing/advanced/serving-a-subdirectory/)). A request under `/orbe` is an asset, except `/orbe/r/*`, which runs the Worker first. A request for `/embedded` or a path under it is not an asset. The Worker answers 301 with the same path under `/orbe`, and the query stays. `/embeddedfoo` does not match. It runs on four routes: `orbefab.com/orbe`, `orbefab.com/orbe/*`, `orbefab.com/embedded` and `orbefab.com/embedded/*`. A pattern that ends in `*` matches every suffix, so `orbefab.com/orbe*` would also take `/orbefoo`, and the same for `/embedded` ([Routes](https://developers.cloudflare.com/workers/configuration/routing/routes/)). The home page's Worker holds `orbefab.com` as a Custom Domain, and a route takes precedence over a Custom Domain on the paths it matches, so this Worker answers `/orbe` and `/embedded`, and the home page's answers the rest.
 
 - `_headers` caches `/orbe/assets/*` for a year, since their names are their hashes, and `/orbe/fonts/*` for 30 days. A rule in `_headers` applies to every response at a matching path, a 404 included ([Headers](https://developers.cloudflare.com/workers/static-assets/headers/)), and nothing in `_headers` or `not_found_handling` tells a hit from a miss. So `_headers` does not cache `/orbe/r/`. The Worker sets `Cache-Control: public, max-age=31536000, immutable` on a 200 for `files/<sha256>`. A `<id>@<version>.json` record revalidates like the index, because a rebuild can replace its bytes at the same URL. A 404 stays uncached, and so do `index.json` and the schemas, which change in place. A browser that sends the ETag still gets 304 while the file is unchanged. Every file gets `X-Content-Type-Options: nosniff`, and the registry gets `Access-Control-Allow-Origin: *`, so any page can read it.
 - The Worker fetches a registry path that holds `@` as the same path with `%40`, which is the name of the asset. The response is that file, with no 307.
@@ -108,7 +115,7 @@ It prints each page's requests and bytes, uncompressed and gzipped, and the time
 
 ## Deploy
 
-A push to `main` runs [`.github/workflows/site.yml`](../.github/workflows/site.yml) on GitHub's `ubuntu-24.04` runner, unless it changes only files the build never reads, which the workflow's `paths-ignore` lists: the docs and contributor skills, `parts/`, `blocks/`, `skills/`, `apps/orbe/`, `apps/viewer/`, `apps/home/`, `packages/cad/` and the other workflows. The workflow also runs when someone starts it by hand. The hand run has one input, `deploy`, which defaults to false. The `site` environment, limited to the `main` branch, holds the two secrets. That is what keeps them from other branches and from pull requests.
+A push to `main` runs [`.github/workflows/site.yml`](../.github/workflows/site.yml) on GitHub's `ubuntu-24.04` runner, unless it changes only files the build never reads, which the workflow's `paths-ignore` lists: the docs and contributor skills, `parts/`, `blocks/`, `skills/`, `apps/orbe/`, `apps/viewer/`, `apps/home/`, `packages/cad/`, the other workflows and the home page's live check. The workflow also runs when someone starts it by hand. The hand run has one input, `deploy`, which defaults to false. The `site` environment, limited to the `main` branch, holds the two secrets. That is what keeps them from other branches and from pull requests.
 
 The push starts the workflow only when the repository variable `SITE_DEPLOY` is `1`. Until then the push skips every job and spends nothing. A hand run always builds and checks, and deploys only on `main`, when `SITE_DEPLOY` is `1` and `deploy` is true. Deploy runs on `main` share one concurrency group, and a build that does not deploy does not. A newer pending deploy replaces an older pending one, so the latest commit wins. A deploy that has started is left to finish.
 
@@ -182,4 +189,21 @@ It needs no Rust. `build/public.ts` gathers what the page serves beside itself i
 
 `scripts/check-home.sh` drives the build in headless Chromium on `vite preview`: the copied message, the Markdown answer, the redirects, the 404, the theme, the page with no JavaScript, and that every file comes from the page's own address. CI's `home page` job runs it when a change reaches `apps/home`, `packages/brand` or what the check reads.
 
-`apps/home/wrangler.jsonc` names the Worker `orbefab-docs`, which holds `orbefab.com` as a Custom Domain in Cloudflare. Nothing in this repo deploys it.
+### Deploy the home page
+
+A push to `main` that changes what the page is built from runs [`.github/workflows/deploy-home.yml`](../.github/workflows/deploy-home.yml), whose `paths` lists those files. It deploys only when the repository variable `DEPLOY_HOME` is `1`. Until then the push skips every job and spends nothing. A run by hand always builds, and it deploys too on `main` when `DEPLOY_HOME` is `1`. One run goes at a time on `main`, and the newest that waits replaces any other that does.
+
+The `build` job runs the workspace's npm packages and holds no secret. It builds the page and uploads `apps/home/dist`: `client/` is the page's files and `server/` the Worker. The `deploy` job installs wrangler alone, as [the deploy of orbe's pages](#deploy) does, and uploads that build as it is, with the name and settings of the checkout's `apps/home/wrangler.jsonc`. The Worker renders each request, so the code that answers comes from the build too, and it is as trusted as the workspace's locked npm packages. A bad package could change anything orbefab.com serves outside `/orbe` and `/embedded`. It could not read the token.
+
+The `deploy` job reads two secrets from the GitHub environment `deploy-home`, which is limited to the `main` branch.
+
+| Secret | What it is |
+| --- | --- |
+| `CLOUDFLARE_API_TOKEN` | An account API token with the role Editor on the Worker `orbefab-home` alone. It can deploy that Worker, change its settings and roll it back. It cannot create or delete a Worker, reach another one, or change a route or a domain ([Workers roles](https://developers.cloudflare.com/workers/authorization/workers/)). |
+| `CLOUDFLARE_ACCOUNT_ID` | The account that owns the Worker. |
+
+The Worker must exist before the first deploy, since that role cannot create it. The domain stays a setting in Cloudflare's dashboard. Were it in `wrangler.jsonc`, wrangler would ask Cloudflare to set it on each deploy, and a token that can set it can also change the zone's routes, those of `/orbe` too.
+
+After the deploy, `scripts/home-deployed.sh <address>` fails the job unless the live page is this commit's build. The build writes its commit to `/commit.txt`, and Cloudflare puts a deploy's files and its Worker live together. It also checks the page with its scripts and styles, the Markdown answer, `/llms.txt`, `/sitemap.xml`, the logo, where `/docs` and `/brand` lead, and the 404. The job checks the Worker's workers.dev address, and `https://orbefab.com` once that has a `/commit.txt`.
+
+To go back to the version before, open the Worker `orbefab-home` in Cloudflare's dashboard, then Deployments, and pick Rollback on that version. `pnpm exec wrangler rollback` in `apps/home` does the same. The next deploy replaces it, so revert the change on `main` too.

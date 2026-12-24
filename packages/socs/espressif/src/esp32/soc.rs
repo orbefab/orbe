@@ -1247,6 +1247,25 @@ impl Soc {
         self.powered_asleep(1 << 20, 1 << 19)
     }
 
+    /// The same of RTC slow memory, by `RTC_CNTL_SLOWMEM_PD_EN` and its `FORCE_PU`.
+    fn slow_memory_powered(&self) -> bool {
+        self.powered_asleep(1 << 17, 1 << 16)
+    }
+
+    /// Why the run stopped in the ROM at `pc`, after an exception at `raised_at`, where the ROM
+    /// called a wake stub in RTC slow memory that had no power in the deep sleep. IDF keeps its
+    /// stub there (IDF v5.5.5, `components/esp_hw_support/sleep_modes.c`,
+    /// `esp_default_wake_deep_sleep`), and the ROM's vectors take the exception to a debugger.
+    pub(crate) fn lost_wake_stub(&self, pc: u32, raised_at: u32) -> Option<Refused> {
+        let what = "the wake stub, which it lost in the deep sleep because esp_sleep_pd_config() \
+                    turned ESP_PD_DOMAIN_RTC_SLOW_MEM off, so leave that domain on,";
+        let lost = self.rtc.cause(CoreId::Pro) == ResetCause::DeepSleep
+            && !self.slow_memory_powered()
+            && memory::ROM.contains(&pc)
+            && memory::RTC_SLOW.contains(&raised_at);
+        lost.then_some(Refused::Setting("RTC slow memory", what))
+    }
+
     fn powered_asleep(&self, off: u32, on: u32) -> bool {
         let pwc = self.kept.read(kept::PWC).expect("a kept register");
         pwc & off == 0 || pwc & on != 0
@@ -1295,9 +1314,9 @@ impl Soc {
             let auto_hold = iso & kept::AUTOHOLD_EN != 0;
             self.cut(now);
             self.pins.sleep(auto_hold, self.rtc_pins_powered());
-            // `RTC_CNTL_FASTMEM_PD_EN` and `RTC_CNTL_SLOWMEM_PD_EN`, each with its `FORCE_PU`.
+            // `RTC_CNTL_FASTMEM_PD_EN` and its `FORCE_PU`.
             let fast = !self.powered_asleep(1 << 14, 1 << 13);
-            let slow = !self.powered_asleep(1 << 17, 1 << 16);
+            let slow = !self.slow_memory_powered();
             self.reset(ResetCause::DeepSleep, at);
             self.memory.clear_after_sleep(true, fast, slow);
         }

@@ -637,18 +637,19 @@ fn servers() -> TempDir {
     dir
 }
 
-/// The chip's part follows its supply draw. It joins the scene's network, and its sketch gets and
-/// posts over HTTP and HTTPS and hears the broker. The run is the same in uneven steps with a
-/// snapshot read after each.
+/// The chip's part follows its supply draw. It restarts once and joins the scene's WPA2
+/// network, and its sketch gets and posts over HTTP and HTTPS and hears the broker. The run is the
+/// same in uneven steps with a snapshot read after each.
 #[test]
 fn a_sketch_talks_to_the_scene_s_servers() {
     let (whole, uneven) = std::thread::scope(|scope| {
-        let whole = scope.spawn(|| seen(servers(), 4_200, BOOT * MS, &[50 * MS]));
+        let whole = scope.spawn(|| seen(servers(), 4_450, BOOT * MS, &[50 * MS]));
         let uneven = [37 * MS + 13, 11 * MS, 1, 450 * US];
-        let uneven = scope.spawn(move || seen(servers(), 4_200, 13 * MS + 1, &uneven));
+        let uneven = scope.spawn(move || seen(servers(), 4_450, 13 * MS + 1, &uneven));
         (whole.join().unwrap(), uneven.join().unwrap())
     });
     for line in [
+        "rst:0xc (SW_CPU_RESET)",
         "ip 192.168.1.100",
         "get 200 {\"interval_s\":5}",
         "post 201 ok",
