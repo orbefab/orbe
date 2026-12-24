@@ -1112,6 +1112,7 @@ fn an_open_whose_every_process_dies_names_the_crash_log() {
     let child = runtime
         .command(dir.path(), &["open", "--session", "s2"])
         .env("ORBE_TEST_READ_DELAY", OPEN_READ_DELAY)
+        .env("ORBE_TEST_LISTEN_WAIT", LISTEN_WAIT)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -1133,6 +1134,27 @@ fn an_open_whose_every_process_dies_names_the_crash_log() {
     );
 }
 
+/// An `open` whose process does not listen in time gives up, says so and leaves no process.
+#[test]
+fn an_open_whose_process_never_listens_gives_up() {
+    let dir = project("open\n");
+    let runtime = Runtime::new();
+    let run = runtime
+        .command(dir.path(), &["open", "--session", "s3"])
+        .env("ORBE_TEST_LISTEN_WAIT", "0s")
+        .output()
+        .unwrap();
+    let run = Run::new(run);
+    assert_eq!(run.code, 3, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stderr
+            .starts_with("error[io_error]: the session process did not listen within 0 s"),
+        "{}",
+        run.stderr
+    );
+    assert!(runtime.daemons().is_empty());
+}
+
 /// An earlier crash's output stays the file the note names when every retry of `open` also
 /// writes. The retries are not a previous session.
 #[test]
@@ -1147,6 +1169,7 @@ fn an_open_after_a_crash_names_that_crash_not_a_retry() {
     let child = runtime
         .command(dir.path(), &["open", "--session", "s2"])
         .env("ORBE_TEST_READ_DELAY", OPEN_READ_DELAY)
+        .env("ORBE_TEST_LISTEN_WAIT", LISTEN_WAIT)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -1436,6 +1459,11 @@ fn a_client_refused_open_after_a_crash_uses_previous_crash() {
 /// reply after 30 s. A busy machine can leave this test unscheduled for longer than 3 s, and
 /// then that process answers `open` before the test can kill it.
 const OPEN_READ_DELAY: &str = "25s";
+
+/// How long `open` waits for each session process to listen in a test that kills five of them.
+/// The 2 s a user gets ends an `open` whose process never listens. A busy machine can take longer
+/// to start one, and `open` would then give up before the test could kill it.
+const LISTEN_WAIT: &str = "25s";
 
 /// Kills each session process that has accepted `open`, five times. `open` starts the next
 /// process as soon as the socket closes, while the killed process can still be listed. The
