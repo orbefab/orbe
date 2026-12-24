@@ -62,7 +62,11 @@ fn main() {
     let m = model.measure();
     let mut colours: BTreeMap<String, f64> = BTreeMap::new();
     for (i, at, over) in model.placed() {
-        for b in model.nodes[i].shape.iter().flat_map(|s| &model.shapes[*s].bodies) {
+        for b in model.nodes[i]
+            .shape
+            .iter()
+            .flat_map(|s| &model.shapes[*s].bodies)
+        {
             for f in &b.faces {
                 let area: f64 = f
                     .mesh
@@ -74,9 +78,9 @@ fn main() {
                         (q - p).cross(r - p).len() / 2.0
                     })
                     .sum();
-                let key = over
-                    .or(f.colour)
-                    .map_or("None".into(), |c| format!("{:.3} {:.3} {:.3}", c[0], c[1], c[2]));
+                let key = over.or(f.colour).map_or("None".into(), |c| {
+                    format!("{:.3} {:.3} {:.3}", c[0], c[1], c[2])
+                });
                 *colours.entry(key).or_default() += area;
             }
         }
@@ -113,7 +117,12 @@ fn main() {
         model.nodes.len(),
         names.into_iter().map(json).collect::<Vec<_>>().join(","),
         colours,
-        model.warnings.iter().map(|w| json(w)).collect::<Vec<_>>().join(","),
+        model
+            .warnings
+            .iter()
+            .map(|w| json(w))
+            .collect::<Vec<_>>()
+            .join(","),
         out.len(),
         m.each
             .iter()
@@ -126,7 +135,11 @@ fn main() {
 
 fn print_faces(model: &Model) {
     for (i, at, _) in model.placed() {
-        for b in model.nodes[i].shape.iter().flat_map(|s| &model.shapes[*s].bodies) {
+        for b in model.nodes[i]
+            .shape
+            .iter()
+            .flat_map(|s| &model.shapes[*s].bodies)
+        {
             let sides = |f: &orbe_step::Face| -> Vec<(u32, u32)> {
                 f.mesh
                     .triangles

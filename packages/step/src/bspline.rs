@@ -16,7 +16,10 @@ pub struct Knots {
 impl Knots {
     /// Checks that `count` control points fit. Knots only just out of order are put in order.
     pub fn new(degree: usize, mut knots: Vec<f64>, count: usize) -> Option<Knots> {
-        if degree == 0 || degree > MAX_DEGREE || count <= degree || knots.len() != count + degree + 1
+        if degree == 0
+            || degree > MAX_DEGREE
+            || count <= degree
+            || knots.len() != count + degree + 1
         {
             return None;
         }

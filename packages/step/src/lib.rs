@@ -42,8 +42,8 @@ impl Default for Options {
         Options {
             chord: None,
             angle: 0.2,
-            max_bytes: 300 << 20,
-            max_triangles: 10_000_000,
+            max_bytes: 200 << 20,
+            max_triangles: 5_000_000,
             max_nodes: 100_000,
         }
     }
@@ -53,7 +53,10 @@ impl Default for Options {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Error {
     NotStep,
-    Syntax { line: usize, what: String },
+    Syntax {
+        line: usize,
+        what: String,
+    },
     TooBig(String),
     /// A part sits inside itself.
     Loop(String),
@@ -65,7 +68,9 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::NotStep => write!(f, "this is not a STEP file"),
-            Error::Syntax { line, what } => write!(f, "the STEP file is broken at line {line}: {what}"),
+            Error::Syntax { line, what } => {
+                write!(f, "the STEP file is broken at line {line}: {what}")
+            }
             Error::TooBig(what) => write!(f, "the STEP file is too big: {what}"),
             Error::Loop(name) => write!(f, "the part `{name}` sits inside itself"),
             Error::NoShape(why) => {
@@ -127,6 +132,9 @@ pub struct Node {
     pub colour: Option<Colour>,
 }
 
+/// The most values a file may hold, about 500 MB in memory. Real files of 200 MB stay below it.
+const MAX_VALUES: usize = 20_000_000;
+
 /// Reads a file.
 pub fn read(bytes: &[u8], options: &Options) -> Result<Model, Error> {
     if bytes.len() > options.max_bytes {
@@ -136,7 +144,7 @@ pub fn read(bytes: &[u8], options: &Options) -> Result<Model, Error> {
             options.max_bytes >> 20
         )));
     }
-    let file = part21::parse(bytes, options.max_bytes)?;
+    let file = part21::parse(bytes, MAX_VALUES)?;
     assembly::read(&file, options)
 }
 

@@ -21,17 +21,35 @@ pub struct Pole {
 #[derive(Clone, Debug)]
 pub enum Shape {
     Plane,
-    Cylinder { r: f64 },
+    Cylinder {
+        r: f64,
+    },
     /// `r` at v = 0, wider by `slope` for each step along the axis.
-    Cone { r: f64, slope: f64 },
-    Sphere { r: f64 },
-    Torus { big: f64, small: f64 },
+    Cone {
+        r: f64,
+        slope: f64,
+    },
+    Sphere {
+        r: f64,
+    },
+    Torus {
+        big: f64,
+        small: f64,
+    },
     Spline(Box<SplineSurface>),
     /// A curve moved along a direction.
-    Extrusion { c: Curve, d: V3 },
+    Extrusion {
+        c: Curve,
+        d: V3,
+    },
     /// A curve turned about the frame's z.
-    Revolution { c: Curve },
-    Offset { base: Box<Surface>, by: f64 },
+    Revolution {
+        c: Curve,
+    },
+    Offset {
+        base: Box<Surface>,
+        by: f64,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -58,9 +76,7 @@ impl Surface {
         };
         s.period = match &s.shape {
             Shape::Plane => [None, None],
-            Shape::Cylinder { .. } | Shape::Cone { .. } | Shape::Sphere { .. } => {
-                [Some(TAU), None]
-            }
+            Shape::Cylinder { .. } | Shape::Cone { .. } | Shape::Sphere { .. } => [Some(TAU), None],
             Shape::Torus { .. } => [Some(TAU), Some(TAU)],
             Shape::Spline(b) => {
                 s.range = [Some(b.u.domain()), Some(b.v.domain())];
@@ -142,9 +158,7 @@ impl Surface {
                             }
                         };
                         let first = p(a);
-                        if (1..=8).all(|i| {
-                            p(a + (b - a) * f64::from(i) / 8.0).dist(first) < 1e-5
-                        }) {
+                        if (1..=8).all(|i| p(a + (b - a) * f64::from(i) / 8.0).dist(first) < 1e-5) {
                             out.push(pole(axis, at, first));
                         }
                     }
@@ -256,13 +270,13 @@ impl Surface {
 
     /// Brings a place into the range, round the way a closed direction goes.
     fn inside(&self, mut at: Uv) -> Uv {
-        for axis in 0..2 {
-            if let Some((a, b)) = self.range[axis]
-                && !(a..=b).contains(&at[axis])
+        for (t, (range, period)) in at.iter_mut().zip(self.range.iter().zip(self.period)) {
+            if let Some((a, b)) = *range
+                && !(a..=b).contains(t)
             {
-                at[axis] = match self.period[axis] {
-                    Some(p) => a + (at[axis] - a).rem_euclid(p),
-                    None => at[axis].clamp(a, b),
+                *t = match period {
+                    Some(p) => a + (*t - a).rem_euclid(p),
+                    None => t.clamp(a, b),
                 };
             }
         }
@@ -485,7 +499,9 @@ impl Surface {
             }
             (Shape::Offset { base, .. }, _) => base.breaks(axis, from, to),
             _ => match self.period[axis] {
-                Some(p) => spread(((to - from) / (p / 8.0) - 1e-9).ceil().clamp(1.0, 64.0) as usize),
+                Some(p) => {
+                    spread(((to - from) / (p / 8.0) - 1e-9).ceil().clamp(1.0, 64.0) as usize)
+                }
                 None => spread(1),
             },
         }
@@ -563,9 +579,7 @@ fn search(c: &Curve, near: Option<f64>, off: &dyn Fn(V3) -> f64) -> f64 {
         }
     }
     let mut starts: Vec<(f64, usize)> = (0..=last)
-        .filter(|i| {
-            (*i == 0 || at[*i] <= at[i - 1]) && (*i == last || at[*i] <= at[i + 1])
-        })
+        .filter(|i| (*i == 0 || at[*i] <= at[i - 1]) && (*i == last || at[*i] <= at[i + 1]))
         .map(|i| (at[i], i))
         .collect();
     starts.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -605,9 +619,15 @@ mod tests {
         let shapes = [
             Shape::Plane,
             Shape::Cylinder { r: 2.0 },
-            Shape::Cone { r: 5.0, slope: -0.4 },
+            Shape::Cone {
+                r: 5.0,
+                slope: -0.4,
+            },
             Shape::Sphere { r: 3.0 },
-            Shape::Torus { big: 4.0, small: 1.0 },
+            Shape::Torus {
+                big: 4.0,
+                small: 1.0,
+            },
             Shape::Spline(Box::new(spline.clone())),
             Shape::Extrusion {
                 c: c.clone(),
@@ -649,7 +669,13 @@ mod tests {
 
     #[test]
     fn poles_are_found() {
-        let s = Surface::new(frame(), Shape::Cone { r: 5.0, slope: -0.5 });
+        let s = Surface::new(
+            frame(),
+            Shape::Cone {
+                r: 5.0,
+                slope: -0.5,
+            },
+        );
         assert_eq!(s.poles.len(), 1);
         assert!((s.poles[0].at - 10.0).abs() < 1e-12);
         assert!(s.eval(1.0, 10.0).0.dist(s.poles[0].point) < 1e-12);

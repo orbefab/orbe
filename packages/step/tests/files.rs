@@ -67,7 +67,13 @@ fn shapes_have_their_size_and_are_closed() {
 fn an_inch_file_reads_in_millimetres() {
     let (a, b) = (open("box").measure(), open("box_inch").measure());
     assert!(a.bounds.min.dist(b.bounds.min) < 1e-6);
-    assert!(b.bounds.max.dist(V3 { x: 20.0, y: 10.0, z: 5.0 }) < 1e-6);
+    assert!(
+        b.bounds.max.dist(V3 {
+            x: 20.0,
+            y: 10.0,
+            z: 5.0
+        }) < 1e-6
+    );
 }
 
 #[test]
@@ -96,10 +102,16 @@ fn an_assembly_keeps_names_places_and_colours() {
         .iter()
         .map(|c| m.nodes[*c].name.as_str())
         .collect();
-    assert_eq!(names, ["plate", "post \u{e9}", "post \u{e9}", "post \u{e9}", "ball"]);
+    assert_eq!(
+        names,
+        ["plate", "post \u{e9}", "post \u{e9}", "post \u{e9}", "ball"]
+    );
     // Three posts are one shape in three places.
     assert_eq!(m.shapes.len(), 3);
-    let posts: BTreeSet<_> = root.children[1..4].iter().map(|c| m.nodes[*c].shape).collect();
+    let posts: BTreeSet<_> = root.children[1..4]
+        .iter()
+        .map(|c| m.nodes[*c].shape)
+        .collect();
     assert_eq!(posts.len(), 1);
     let colours: BTreeSet<[i64; 3]> = m
         .shapes
@@ -138,7 +150,10 @@ fn the_glb_holds_its_parts() {
     let json = std::str::from_utf8(&b[20..end]).unwrap();
     assert!(json.contains("\"name\":\"post \u{e9}\"") && json.contains("\"materials\""));
     assert_eq!(json.matches("\"primitives\"").count(), 3);
-    assert_eq!((word(end), &b[end + 4..end + 8]), (b.len() - end - 8, &b"BIN\0"[..]));
+    assert_eq!(
+        (word(end), &b[end + 4..end + 8]),
+        (b.len() - end - 8, &b"BIN\0"[..])
+    );
 }
 
 fn file(data: &str) -> Vec<u8> {
@@ -158,7 +173,11 @@ fn a_file_without_a_shape_says_so() {
     assert_eq!(e.to_string(), "this is not a STEP file");
     let sphere = data("sphere");
     let e = fails(&sphere[..sphere.len() / 2], &o);
-    assert!(e.to_string().starts_with("the STEP file is broken at line "), "{e}");
+    assert!(
+        e.to_string()
+            .starts_with("the STEP file is broken at line "),
+        "{e}"
+    );
 }
 
 #[test]
@@ -170,11 +189,27 @@ fn limits_end_a_file_that_is_too_big() {
     let d = Options::default;
     for e in [
         few(Options { max_bytes, ..d() }),
-        few(Options { max_triangles, ..d() }),
+        few(Options {
+            max_triangles,
+            ..d()
+        }),
         few(Options { max_nodes, ..d() }),
     ] {
         assert!(matches!(e, Error::TooBig(_)), "{e}");
     }
+}
+
+#[test]
+fn numbers_beyond_reach_leave_faces_out() {
+    let text = String::from_utf8(data("sphere")).unwrap();
+    let bad = text.replace(
+        "SPHERICAL_SURFACE('',#23,6.)",
+        "SPHERICAL_SURFACE('',#23,1.E200)",
+    );
+    assert_ne!(text, bad);
+    let m = read(bad.as_bytes(), &Options::default()).unwrap();
+    assert_eq!(m.warnings.len(), 1);
+    assert_eq!(m.measure().triangles, 0);
 }
 
 /// `n` parts, each holding the next one twice.
@@ -224,7 +259,14 @@ fn damage(text: &[u8], seed: u64) -> Vec<u8> {
                     .position(|b| !digit(b))
                     .map_or(from, |i| from + i);
                 let new: &[u8] = [
-                    &b"0."[..], b"-1.", b"1.E300", b"1.E-300", b"1.E9", b"3", b"99999999", b"0.5",
+                    &b"0."[..],
+                    b"-1.",
+                    b"1.E300",
+                    b"1.E-300",
+                    b"1.E9",
+                    b"3",
+                    b"99999999",
+                    b"0.5",
                 ][next(8)];
                 out.splice(from..to, new.iter().copied());
             }
@@ -263,9 +305,29 @@ fn damage(text: &[u8], seed: u64) -> Vec<u8> {
 }
 
 /// Every damaged file ends in a model or a message. `STEP_DAMAGE` sets how many are tried of
-/// each shape, and `STEP_FILES` names a folder of other files to damage.
+/// each shape, and `STEP_FILES` names a folder of other files to damage. The files are shared
+/// out over four tests, which run side by side.
 #[test]
-fn damaged_files_end_cleanly() {
+fn damaged_files_end_cleanly_1() {
+    damaged_files_end_cleanly(0);
+}
+
+#[test]
+fn damaged_files_end_cleanly_2() {
+    damaged_files_end_cleanly(1);
+}
+
+#[test]
+fn damaged_files_end_cleanly_3() {
+    damaged_files_end_cleanly(2);
+}
+
+#[test]
+fn damaged_files_end_cleanly_4() {
+    damaged_files_end_cleanly(3);
+}
+
+fn damaged_files_end_cleanly(part: usize) {
     let number = |k: &str| std::env::var(k).ok().and_then(|n| n.parse::<u64>().ok());
     let tries = number("STEP_DAMAGE").unwrap_or(25);
     let from = number("STEP_SEED").unwrap_or(0);
@@ -289,7 +351,8 @@ fn damaged_files_end_cleanly() {
         files.sort();
     }
     let mut slowest = (0.0, String::new());
-    for (name, text) in &files {
+    let mut crashed: Vec<String> = Vec::new();
+    for (name, text) in files.iter().skip(part).step_by(4) {
         for seed in from..from + tries {
             let bad = damage(text, seed);
             let start = std::time::Instant::now();
@@ -299,7 +362,9 @@ fn damaged_files_end_cleanly() {
                     assert!(size > 0 && m.measure().area.is_finite());
                 }
             });
-            assert!(done.is_ok(), "{name} with seed {seed} crashed");
+            if done.is_err() {
+                crashed.push(format!("{name} with seed {seed}"));
+            }
             let took = start.elapsed().as_secs_f64();
             assert!(took < 20.0, "{name} with seed {seed} took {took} s");
             if took > slowest.0 {
@@ -307,5 +372,6 @@ fn damaged_files_end_cleanly() {
             }
         }
     }
+    assert_eq!(crashed, Vec::<String>::new());
     println!("slowest: {} in {:.2} s", slowest.1, slowest.0);
 }

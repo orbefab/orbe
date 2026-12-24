@@ -212,14 +212,9 @@ impl Placement {
 
     pub fn is_identity(&self) -> bool {
         let i = Placement::IDENTITY;
-        [
-            self.x - i.x,
-            self.y - i.y,
-            self.z - i.z,
-            self.o - i.o,
-        ]
-        .iter()
-        .all(|d| d.len() < 1e-12)
+        [self.x - i.x, self.y - i.y, self.z - i.z, self.o - i.o]
+            .iter()
+            .all(|d| d.len() < 1e-12)
     }
 }
 

@@ -141,19 +141,17 @@ impl Reader<'_> {
                     }
                 }
                 "SHAPE_REPRESENTATION_RELATIONSHIP" => links.push(id),
-                "" => {
-                    if f.part(id, "SHAPE_REPRESENTATION_RELATIONSHIP").is_some() {
-                        links.push(id);
-                    }
-                }
+                "" if f.part(id, "SHAPE_REPRESENTATION_RELATIONSHIP").is_some() => links.push(id),
                 _ => {}
             }
             if kind.ends_with("REPRESENTATION") && args.len() == 3 {
-                self.units.extend(f.id(arg(args, 2)).map(|c| (id, units(f, c))));
+                self.units
+                    .extend(f.id(arg(args, 2)).map(|c| (id, units(f, c))));
             } else if kind.is_empty()
                 && let Some(a) = f.part(id, "REPRESENTATION")
             {
-                self.units.extend(f.id(arg(a, 2)).map(|c| (id, units(f, c))));
+                self.units
+                    .extend(f.id(arg(a, 2)).map(|c| (id, units(f, c))));
             }
         }
         for (shape, rep) in shapes {
@@ -354,7 +352,10 @@ impl Reader<'_> {
                 return Ok(None);
             }
             // A shell's own colour holds for its faces.
-            for shell in args.iter().flat_map(|v| f.id(*v).into_iter().chain(f.ids_of(*v))) {
+            for shell in args
+                .iter()
+                .flat_map(|v| f.id(*v).into_iter().chain(f.ids_of(*v)))
+            {
                 if let Some(c) = self.colours.get(&shell) {
                     let mut own = BodyRecords::default();
                     self.faces(shell, false, 0, &mut own);
@@ -442,7 +443,8 @@ impl Reader<'_> {
                             return Err(Error::TooBig("parts nest too deep".into()));
                         }
                         let label = self.f.text(arg(self.f.args(inner), 0));
-                        let (shape, children) = self.contents(inner, &[inner], &label, depth + 1)?;
+                        let (shape, children) =
+                            self.contents(inner, &[inner], &label, depth + 1)?;
                         if shape.is_some() || !children.is_empty() {
                             nodes.push(self.node(Node {
                                 name: label,
@@ -487,6 +489,10 @@ impl Reader<'_> {
     }
 
     fn node(&mut self, n: Node) -> Result<usize, Error> {
+        // Placements that scale can multiply beyond any number.
+        if !n.placement.det().is_finite() {
+            return Err(Error::TooBig("a part is scaled beyond any size".into()));
+        }
         if self.model.nodes.len() >= self.options.max_nodes {
             return Err(Error::TooBig(format!(
                 "the file places more than {} parts",

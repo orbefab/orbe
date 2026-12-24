@@ -119,7 +119,14 @@ pub fn build(
                 continue;
             };
             let loops: Vec<Vec<LoopPoint>> = f.loops.iter().map(|l| b.lay(l)).collect();
-            match mesh(surface, &loops, f.reversed, &mut b.points, tol, round == ROUNDS) {
+            match mesh(
+                surface,
+                &loops,
+                f.reversed,
+                &mut b.points,
+                tol,
+                round == ROUNDS,
+            ) {
                 Ok(mut m) => {
                     if f.turned {
                         m.turn_over();
@@ -135,8 +142,10 @@ pub fn build(
                 }
                 Err(FaceError::Crossing(edges)) => crossing.extend(edges),
                 Err(FaceError::Shape(why)) => {
-                    b.warnings
-                        .push(format!("face #{} is missing: {why}", g.file.number(f.record)));
+                    b.warnings.push(format!(
+                        "face #{} is missing: {why}",
+                        g.file.number(f.record)
+                    ));
                     f.surface = None;
                 }
             }
@@ -249,8 +258,9 @@ impl Builder<'_> {
         let forward = self.g.file.flag(arg(self.g.file.args(id), 4));
         let curve = self.arg_id(id, 3).and_then(|c| self.g.curve(c));
         if curve.is_none() {
-            self.warnings
-                .push(format!("edge #{number} is drawn straight: its curve does not read"));
+            self.warnings.push(format!(
+                "edge #{number} is drawn straight: its curve does not read"
+            ));
         }
         let [a, b] = ends.map(|e| self.points[e as usize]);
         let curve = curve.and_then(|c| {
@@ -338,8 +348,9 @@ impl Builder<'_> {
         }
         let read = self.arg_id(record, 2).and_then(|s| self.g.surface(s));
         let Some(read) = read else {
-            self.warnings
-                .push(format!("face #{number} is missing: its surface does not read"));
+            self.warnings.push(format!(
+                "face #{number} is missing: its surface does not read"
+            ));
             return None;
         };
         let same = f.flag(arg(&args, 3));
@@ -459,8 +470,12 @@ impl BodyMesh {
     /// Turns a solid's outer shell outward and its hollows inward, whatever the file says.
     fn face_out(&mut self, records: &BodyRecords) {
         // A face may be missing, so count the ones that came before the hollow.
-        let order: BTreeMap<Id, usize> =
-            records.faces.iter().enumerate().map(|(i, f)| (f.0, i)).collect();
+        let order: BTreeMap<Id, usize> = records
+            .faces
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.0, i))
+            .collect();
         let before = |i: usize| self.faces.partition_point(|f| order.get(&f.0) < Some(&i));
         let mut cuts = vec![0];
         cuts.extend(records.hollows.iter().map(|i| before(*i)));

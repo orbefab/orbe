@@ -5,11 +5,25 @@ use crate::math::{Frame, TAU, V3, sin_cos, v3};
 
 #[derive(Clone, Debug)]
 pub enum Curve {
-    Line { o: V3, d: V3 },
+    Line {
+        o: V3,
+        d: V3,
+    },
     /// Half axes along the frame's x and y. A circle has two alike.
-    Ellipse { f: Frame, a: f64, b: f64 },
-    Parabola { f: Frame, focal: f64 },
-    Hyperbola { f: Frame, a: f64, b: f64 },
+    Ellipse {
+        f: Frame,
+        a: f64,
+        b: f64,
+    },
+    Parabola {
+        f: Frame,
+        focal: f64,
+    },
+    Hyperbola {
+        f: Frame,
+        a: f64,
+        b: f64,
+    },
     Spline(Box<SplineCurve>),
     /// Straight pieces, one per unit of the parameter.
     Polyline(Vec<V3>),

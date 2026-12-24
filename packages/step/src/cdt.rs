@@ -448,7 +448,10 @@ impl Cdt {
                 continue;
             }
             self.flip(t, i);
-            let (sd, se) = (side(pa, pb, self.p[d as usize]), side(pa, pb, self.p[e as usize]));
+            let (sd, se) = (
+                side(pa, pb, self.p[d as usize]),
+                side(pa, pb, self.p[e as usize]),
+            );
             let ends = [a, b];
             if !ends.contains(&d) && !ends.contains(&e) && sd * se < 0.0 {
                 queue.push_back((d, e));
@@ -564,11 +567,15 @@ mod tests {
                 c.insert([f64::from(i), f64::from(j)]);
             }
         }
-        let outer = ring(&mut c, &[[0.0, 0.0], [10.0, 0.5], [10.0, 10.0], [0.0, 10.0]]);
+        let outer = ring(
+            &mut c,
+            &[[0.0, 0.0], [10.0, 0.5], [10.0, 10.0], [0.0, 10.0]],
+        );
         let inner = ring(&mut c, &[[3.1, 3.2], [3.3, 7.7], [7.2, 6.9], [6.8, 3.4]]);
         mark(&mut c, &[outer, inner]);
         sound(&c);
-        let hole = side([3.1, 3.2], [7.2, 6.9], [3.3, 7.7]) + side([3.1, 3.2], [6.8, 3.4], [7.2, 6.9]);
+        let hole =
+            side([3.1, 3.2], [7.2, 6.9], [3.3, 7.7]) + side([3.1, 3.2], [6.8, 3.4], [7.2, 6.9]);
         assert!((area(&c) - 97.5 + 0.5 * hole).abs() < 1e-9);
     }
 
@@ -577,7 +584,9 @@ mod tests {
         let mut c = Cdt::new([-1.0, -1.0], [1.0, 1.0]);
         let mut x = 12_345_u64;
         let mut next = || {
-            x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695);
+            x = x
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695);
             (x >> 40) as f64 / f64::from(1 << 23) - 1.0
         };
         for _ in 0..500 {

@@ -140,7 +140,9 @@ pub fn mesh(
         own = Surface::new(own.f, own.shape);
         s = &own;
     }
+    let first = points.len();
     let mut m = Mesher {
+        first,
         s,
         points,
         tol,
@@ -150,9 +152,11 @@ pub fn mesh(
     let mut flats = Vec::new();
     for l in loops {
         let mut l: Vec<LoopPoint> = l.clone();
-        l.dedup_by(|b, a| b.point == a.point && {
-            a.edge = b.edge;
-            true
+        l.dedup_by(|b, a| {
+            b.point == a.point && {
+                a.edge = b.edge;
+                true
+            }
         });
         while l.len() > 1 && l[0].point == l[l.len() - 1].point {
             l.pop();
@@ -236,6 +240,8 @@ struct Mesher<'a> {
     tol: Tolerance,
     rings: Vec<Vec<Corner>>,
     pole_eps: f64,
+    /// Where the points this face adds begin.
+    first: usize,
 }
 
 impl Mesher<'_> {
@@ -319,9 +325,8 @@ impl Mesher<'_> {
             }
         }
         let (start, end) = (out[0].uv, last?);
-        let turns = [0, 1].map(|a| {
-            self.s.period[a].map_or(0, |p| ((end[a] - start[a]) / p).round() as i32)
-        });
+        let turns = [0, 1]
+            .map(|a| self.s.period[a].map_or(0, |p| ((end[a] - start[a]) / p).round() as i32));
         Some(Flat { c: out, turns })
     }
 
@@ -340,9 +345,8 @@ impl Mesher<'_> {
             return Ok(());
         }
         let outer = if round.is_empty() {
-            let outer = (0..flat.len()).max_by(|a, b| {
-                area(&flat[*a].c).total_cmp(&area(&flat[*b].c))
-            });
+            let outer =
+                (0..flat.len()).max_by(|a, b| area(&flat[*a].c).total_cmp(&area(&flat[*b].c)));
             match outer {
                 Some(i)
                     if area(&flat[i].c) > 0.0
@@ -511,10 +515,7 @@ impl Mesher<'_> {
         } else {
             // Poles lie along u, so the two sides are points and the closed direction is v.
             let e = corner(self, [hi[0], lo[1]], None);
-            let ne = Corner {
-                uv: hi,
-                ..e
-            };
+            let ne = Corner { uv: hi, ..e };
             let nw = Corner {
                 uv: [lo[0], hi[1]],
                 ..sw
@@ -763,6 +764,7 @@ impl Mesher<'_> {
 
     /// Fills the rings with triangles.
     fn fill(&mut self, reversed: bool, force: bool) -> Result<FaceMesh, FaceError> {
+        let first = self.first;
         if self.rings.is_empty() {
             return Ok(FaceMesh::default());
         }
@@ -825,6 +827,9 @@ impl Mesher<'_> {
         if !plane {
             self.grid(&mut f, &lines, &flat);
             self.refine(&mut f, &flat);
+        }
+        if self.points[first..].iter().any(|p| !p.is_finite()) {
+            return Err(FaceError::Shape("its surface does not compute"));
         }
         Ok(self.collect(&f, reversed))
     }
@@ -1045,7 +1050,10 @@ fn free_gap(holes: &[Flat], axis: usize, period: f64, start: f64) -> f64 {
     let mut spans: Vec<(f64, f64)> = Vec::new();
     for h in holes {
         let lo = h.c.iter().map(|c| c.uv[axis]).fold(f64::INFINITY, f64::min);
-        let hi = h.c.iter().map(|c| c.uv[axis]).fold(f64::NEG_INFINITY, f64::max);
+        let hi =
+            h.c.iter()
+                .map(|c| c.uv[axis])
+                .fold(f64::NEG_INFINITY, f64::max);
         let a = (lo - start).rem_euclid(period);
         spans.push((a, a + hi - lo));
     }
@@ -1054,7 +1062,10 @@ fn free_gap(holes: &[Flat], axis: usize, period: f64, start: f64) -> f64 {
         return 0.0;
     };
     let mut best = (f64::NEG_INFINITY, 0.0);
-    let mut end = spans.iter().map(|s| s.1 - period).fold(f64::NEG_INFINITY, f64::max);
+    let mut end = spans
+        .iter()
+        .map(|s| s.1 - period)
+        .fold(f64::NEG_INFINITY, f64::max);
     for (a, b) in spans.iter().chain([&(first.0 + period, 0.0)]) {
         if a - end > best.0 {
             best = (a - end, 0.5 * (a + end));
@@ -1064,13 +1075,16 @@ fn free_gap(holes: &[Flat], axis: usize, period: f64, start: f64) -> f64 {
     best.1
 }
 
+/// A border piece: its first point, its second, and the edge behind it.
+type Kept = (u32, u32, u32);
+
 /// A triangulation on its way, with the body's point and the place behind each of its points.
 struct Fill {
     t: Cdt,
     point: Vec<u32>,
     uv: Vec<Uv>,
     /// The border pieces kept, each with its way and the edge behind it.
-    edges: BTreeMap<(u32, u32), Vec<(u32, u32, u32)>>,
+    edges: BTreeMap<(u32, u32), Vec<Kept>>,
     /// Flat triangles between a border piece and the point it was split at.
     slivers: Vec<[u32; 3]>,
     crossing: Vec<u32>,
@@ -1119,13 +1133,24 @@ mod tests {
         angle: 0.2,
     };
 
-    fn circle(points: &mut Vec<V3>, f: &dyn Fn(f64) -> V3, n: u32, back: bool, edge: u32) -> Vec<LoopPoint> {
+    fn circle(
+        points: &mut Vec<V3>,
+        f: &dyn Fn(f64) -> V3,
+        n: u32,
+        back: bool,
+        edge: u32,
+    ) -> Vec<LoopPoint> {
         let base = points.len() as u32;
         for i in 0..n {
             let k = if back { n - i } else { i };
             points.push(f(TAU * f64::from(k) / f64::from(n)));
         }
-        (0..n).map(|i| LoopPoint { point: base + i, edge }).collect()
+        (0..n)
+            .map(|i| LoopPoint {
+                point: base + i,
+                edge,
+            })
+            .collect()
     }
 
     fn size(points: &[V3], m: &FaceMesh) -> (f64, f64) {
@@ -1152,7 +1177,10 @@ mod tests {
             let m = mesh(&s, &[high, low], reversed, &mut p, TOL, false).unwrap();
             let (area, volume) = size(&p, &m);
             near(area, TAU * 10.0);
-            near(volume, if reversed { -1.0 } else { 1.0 } * TAU * 4.0 * 5.0 / 3.0);
+            near(
+                volume,
+                if reversed { -1.0 } else { 1.0 } * TAU * 4.0 * 5.0 / 3.0,
+            );
         }
     }
 
@@ -1184,7 +1212,13 @@ mod tests {
 
     #[test]
     fn a_cone_up_to_its_tip() {
-        let s = Surface::new(Frame::WORLD, Shape::Cone { r: 3.0, slope: -0.5 });
+        let s = Surface::new(
+            Frame::WORLD,
+            Shape::Cone {
+                r: 3.0,
+                slope: -0.5,
+            },
+        );
         let mut p = Vec::new();
         let low = circle(&mut p, &|t| s.eval(t, 0.0).0, 48, false, 1);
         let m = mesh(&s, &[low], false, &mut p, TOL, false).unwrap();
@@ -1194,7 +1228,13 @@ mod tests {
 
     #[test]
     fn half_a_torus_either_way_round() {
-        let s = Surface::new(Frame::WORLD, Shape::Torus { big: 5.0, small: 1.0 });
+        let s = Surface::new(
+            Frame::WORLD,
+            Shape::Torus {
+                big: 5.0,
+                small: 1.0,
+            },
+        );
         let whole = TAU * TAU * 5.0;
         for swap in [false, true] {
             // The outer half, then the inner half, between the rings at the top and the bottom.
@@ -1216,14 +1256,23 @@ mod tests {
     #[test]
     fn borders_that_cross_ask_for_more_points_then_join() {
         let s = Surface::new(Frame::WORLD, Shape::Plane);
-        let ring = |r: f64| move |t: f64| {
-            let (a, b) = crate::math::sin_cos(t);
-            v3(r * b, r * a, 0.0)
+        let ring = |r: f64| {
+            move |t: f64| {
+                let (a, b) = crate::math::sin_cos(t);
+                v3(r * b, r * a, 0.0)
+            }
         };
         let mut p = Vec::new();
         let outer = circle(&mut p, &ring(10.0), 8, false, 1);
         let inner = circle(&mut p, &ring(9.9), 90, true, 2);
-        let stop = mesh(&s, &[outer.clone(), inner.clone()], false, &mut p, TOL, false);
+        let stop = mesh(
+            &s,
+            &[outer.clone(), inner.clone()],
+            false,
+            &mut p,
+            TOL,
+            false,
+        );
         assert_eq!(stop.unwrap_err(), FaceError::Crossing(vec![1, 2]));
         let m = mesh(&s, &[outer, inner], false, &mut p, TOL, true).unwrap();
         // Every border piece is still there once, so the faces next door still fit.

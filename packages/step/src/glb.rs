@@ -66,7 +66,11 @@ impl Writer {
             words.len() * 4,
             if points { 34962 } else { 34963 }
         ));
-        let (kind, component) = if points { ("VEC3", 5126) } else { ("SCALAR", 5125) };
+        let (kind, component) = if points {
+            ("VEC3", 5126)
+        } else {
+            ("SCALAR", 5125)
+        };
         self.accessors.push(format!(
             "{{\"bufferView\":{},\"componentType\":{component},\"count\":{count},\"type\":\"{kind}\"{more}}}",
             self.views.len() - 1
@@ -80,7 +84,11 @@ impl Writer {
             return *i;
         }
         let [r, g, b] = [linear(c[0]), linear(c[1]), linear(c[2])];
-        let blend = if c[3] < 1.0 { ",\"alphaMode\":\"BLEND\"" } else { "" };
+        let blend = if c[3] < 1.0 {
+            ",\"alphaMode\":\"BLEND\""
+        } else {
+            ""
+        };
         self.materials.push(format!(
             "{{\"pbrMetallicRoughness\":{{\"baseColorFactor\":[{r},{g},{b},{}],\"metallicFactor\":0,\"roughnessFactor\":0.6}}{blend}}}",
             c[3]
@@ -115,7 +123,11 @@ pub fn write(model: &Model) -> Vec<u8> {
             let _ = write!(s, ",\"mesh\":{m}");
         }
         if !n.children.is_empty() {
-            let _ = write!(s, ",\"children\":[{}]", joined(&n.children, |c| c.to_string()));
+            let _ = write!(
+                s,
+                ",\"children\":[{}]",
+                joined(&n.children, |c| c.to_string())
+            );
         }
         if !n.placement.is_identity() {
             let p = &n.placement;
@@ -214,5 +226,8 @@ fn mesh(w: &mut Writer, model: &Model, shape: usize, colour: Option<Colour>) -> 
             "{{\"attributes\":{{\"POSITION\":{at},\"NORMAL\":{normals}}},\"indices\":{faces},\"material\":{material}}}"
         )
     });
-    format!("{{\"name\":{},\"primitives\":[{parts}]}}", text(&shape.name))
+    format!(
+        "{{\"name\":{},\"primitives\":[{parts}]}}",
+        text(&shape.name)
+    )
 }

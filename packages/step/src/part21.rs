@@ -452,9 +452,7 @@ impl File<'_> {
     /// A choice's name without its dots, such as `T`.
     pub fn choice(&self, v: Val) -> &str {
         match v {
-            Val::Enum(a, b) => {
-                std::str::from_utf8(&self.src[a as usize..b as usize]).unwrap_or("")
-            }
+            Val::Enum(a, b) => std::str::from_utf8(&self.src[a as usize..b as usize]).unwrap_or(""),
             _ => "",
         }
     }
@@ -509,10 +507,9 @@ fn decode(raw: &[u8]) -> String {
             if raw[i..].starts_with(b"\\X0\\") {
                 i += 4;
             }
-        } else if let (true, Some(code)) = (
-            rest.starts_with(b"\\X\\"),
-            rest.get(3..5).and_then(hex),
-        ) {
+        } else if let (true, Some(code)) =
+            (rest.starts_with(b"\\X\\"), rest.get(3..5).and_then(hex))
+        {
             push(&mut out, char::from_u32(code).unwrap_or('\u{fffd}'));
             i += 5;
         } else if rest.starts_with(b"\\S\\") && rest.len() > 3 {
@@ -537,7 +534,9 @@ mod tests {
     use super::*;
 
     fn file(data: &str) -> String {
-        format!("ISO-10303-21;\nHEADER;\nFILE_NAME('a;b');\nENDSEC;\nDATA;\n{data}\nENDSEC;\nEND-ISO-10303-21;\n")
+        format!(
+            "ISO-10303-21;\nHEADER;\nFILE_NAME('a;b');\nENDSEC;\nDATA;\n{data}\nENDSEC;\nEND-ISO-10303-21;\n"
+        )
     }
 
     #[test]
@@ -569,9 +568,19 @@ mod tests {
 
     #[test]
     fn a_broken_file_says_where() {
-        for bad in ["#1=A(1", "#1=A((1);", "#1=;", "#=A();", "#1=A('x);", "#1=A(1..2);"] {
+        for bad in [
+            "#1=A(1",
+            "#1=A((1);",
+            "#1=;",
+            "#=A();",
+            "#1=A('x);",
+            "#1=A(1..2);",
+        ] {
             let e = parse(file(bad).as_bytes(), 1000).unwrap_err();
-            assert!(matches!(e, Error::Syntax { line, .. } if line >= 6), "{bad}: {e}");
+            assert!(
+                matches!(e, Error::Syntax { line, .. } if line >= 6),
+                "{bad}: {e}"
+            );
         }
         assert!(matches!(parse(b"solid x", 10), Err(Error::NotStep)));
         let deep = file(&format!("#1=A({}{});", "(".repeat(5000), ")".repeat(5000)));

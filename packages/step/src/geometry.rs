@@ -21,6 +21,9 @@ pub struct Oriented {
     pub turned: bool,
 }
 
+/// The furthest a point may be and the longest a length, a thousand kilometres. Beyond it a
+/// number is broken, and products of such numbers no longer compute.
+const FAR: f64 = 1e9;
 /// Curves may rest on curves, but not for ever.
 const MAX_DEPTH: u32 = 12;
 
@@ -40,7 +43,7 @@ impl Geometry<'_> {
 
     fn length(&self, id: Id, i: usize) -> Option<f64> {
         let n = self.file.num(arg(self.file.args(id), i))? * self.units.length;
-        n.is_finite().then_some(n)
+        (n.abs() < FAR).then_some(n)
     }
 
     fn triple(&self, v: Val) -> Option<V3> {
@@ -58,13 +61,13 @@ impl Geometry<'_> {
                 .part(id, "CARTESIAN_POINT")
                 .and_then(|a| self.triple(arg(a, a.len().checked_sub(1)?))),
         }? * self.units.length;
-        p.is_finite().then_some(p)
+        (p.len() < FAR).then_some(p)
     }
 
     fn direction(&self, id: Id) -> Option<V3> {
         (self.file.kind(id) == "DIRECTION")
             .then(|| self.triple(arg(self.file.args(id), 1)))?
-            .filter(|d| d.is_finite())
+            .filter(|d| d.len() < FAR)
     }
 
     pub fn frame(&self, id: Id) -> Option<Frame> {
@@ -96,6 +99,9 @@ impl Geometry<'_> {
         let dir = |i: usize| self.file.id(arg(&args, i)).and_then(|d| self.direction(d));
         let o = self.point(self.file.id(arg(&args, 2))?)?;
         let k = self.file.num(arg(&args, 3)).unwrap_or(1.0);
+        if !(1e-6..1e6).contains(&k) {
+            return None;
+        }
         let f = Frame::new(o, dir(4), dir(0));
         let y = match dir(1) {
             Some(y) if y.dot(f.y) < 0.0 => -f.y,
@@ -203,7 +209,10 @@ impl Geometry<'_> {
             "COMPOSITE_CURVE" => self.composite(id, depth),
             _ => {
                 // A record of several parts may be a surface curve over a plain one.
-                if let Some(a) = f.part(id, "SURFACE_CURVE").filter(|_| f.kind(id).is_empty()) {
+                if let Some(a) = f
+                    .part(id, "SURFACE_CURVE")
+                    .filter(|_| f.kind(id).is_empty())
+                {
                     return self.curve_at(f.id(arg(a, 0))?, depth + 1);
                 }
                 self.spline_curve(id).map(|c| Curve::Spline(Box::new(c)))
@@ -370,12 +379,9 @@ impl Geometry<'_> {
                 )
             }
         };
-        let weights: Option<Vec<f64>> = f.part(id, "RATIONAL_B_SPLINE_SURFACE").map(|w| {
-            f.list(arg(w, 0))
-                .iter()
-                .flat_map(|r| f.nums(*r))
-                .collect()
-        });
+        let weights: Option<Vec<f64>> = f
+            .part(id, "RATIONAL_B_SPLINE_SURFACE")
+            .map(|w| f.list(arg(w, 0)).iter().flat_map(|r| f.nums(*r)).collect());
         let s = SplineSurface::new(u, v, &points, weights.as_deref())?;
         Some(Oriented {
             surface: Surface::new(Frame::WORLD, Shape::Spline(Box::new(s))),
@@ -512,7 +518,13 @@ fn revolve(c: Curve, f: Frame) -> Option<Oriented> {
             } else if ring < 1e-7 {
                 Some(Surface::new(p, Shape::Sphere { r: *a }))
             } else if ring > *a {
-                Some(Surface::new(p, Shape::Torus { big: ring, small: *a }))
+                Some(Surface::new(
+                    p,
+                    Shape::Torus {
+                        big: ring,
+                        small: *a,
+                    },
+                ))
             } else {
                 None
             }
