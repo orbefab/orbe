@@ -70,6 +70,14 @@ use orbe_model::air::{Ack, Mcs, Ofdm, Preamble, Rate, SIFS_PS};
 use super::clock::{TICK_HZ, Tick};
 use super::keys::{self, Opened, Sealed};
 
+/// The access point's BSSID when `mpdu` is an Association or Reassociation Response that takes the
+/// station, with Status Code 0 after the Capability Information (IEEE 802.11-2020, 9.3.3.6 and
+/// 9.3.3.8).
+fn associates(mpdu: &[u8]) -> Option<[u8; 6]> {
+    let response = matches!(mpdu[0], 0x10 | 0x30) && mpdu.get(26..28)? == [0, 0];
+    response.then(|| mpdu[16..22].try_into().expect("6 bytes"))
+}
+
 /// One chip's radio: the words it keeps and what its MAC does otherwise than another's. The words
 /// whose meaning the chips share go by the S3's addresses, which each chip's own table gives for
 /// its registers.
@@ -1077,6 +1085,9 @@ pub(crate) struct Radio {
     rx_last: u32,
     /// When [`EVENT_RX`] rises for the frames received and not yet raised.
     rx_at: Option<Tick>,
+    /// The access point whose Association Response last took the station, since the MAC's last
+    /// reset.
+    associated: Option<[u8; 6]>,
     /// When [`EVENT_BEACON`] rises for the beacons the filter took and not yet raised.
     beacon_at: Option<Tick>,
     /// The TSF the last latch copied, which [`TSF_LOW`] and [`TSF_HIGH`] read.
@@ -1206,6 +1217,7 @@ impl Radio {
             rx_next: 0,
             rx_last: 0,
             rx_at: None,
+            associated: None,
             beacon_at: None,
             tsf_latched: 0,
             tsf_offset: [0; TSF_TIMERS],
@@ -1273,6 +1285,7 @@ impl Radio {
         self.rx_next = 0;
         self.rx_last = 0;
         self.rx_at = None;
+        self.associated = None;
         self.beacon_at = None;
         self.keys.fill(0);
     }
@@ -1865,13 +1878,19 @@ impl Radio {
             .flatten()
     }
 
+    /// Whether the RF is powered.
+    pub(crate) fn rf_on(&self) -> bool {
+        self.rf & RF_ALL_PU == RF_ALL_PU
+    }
+
     /// Whether the station can use a network it joined: the SoC is awake, and slot 0 takes the
-    /// frames of an access point. A scan sets slot 0's BSSID to the station's own MAC, and a reset
-    /// or the end of the power domain clears it. An RF that sleeps between beacons keeps it.
+    /// frames of the access point that associated it. A scan sets slot 0's BSSID to the station's
+    /// own MAC, and the driver sets it to the access point's before it asks to join, while an
+    /// access point may still hold the station from before a restart. A reset or the end of the
+    /// power domain clears both. An RF that sleeps between beacons keeps them.
     pub(crate) fn linked(&self) -> bool {
-        let address = |at, mask| self.mac(at, mask).map(|(mac, _)| mac);
-        let bssid = address(BSSID, BSSID_MASK);
-        !self.sleeping && bssid.is_some() && bssid != address(RA, RA_MASK)
+        let bssid = self.mac(BSSID, BSSID_MASK).map(|(mac, _)| mac);
+        !self.sleeping && bssid.is_some() && bssid == self.associated
     }
 
     /// Whether a TX frame or TXOP burst is still on the air or awaiting its ACK.
@@ -2031,6 +2050,9 @@ impl Radio {
         self.rx_last = descriptor;
         self.rx_next = next;
         self.rx_at.get_or_insert(Tick(now.0 + 1));
+        if let Some(bssid) = associates(frame.mpdu) {
+            self.associated = Some(bssid);
+        }
         Received::Kept {
             writes: vec![(buffer, bytes), (descriptor, head.to_le_bytes().to_vec())],
             ack,
@@ -3164,17 +3186,9 @@ mod tests {
             ] {
                 assert!(write(&mut radio, at, value));
             }
-            assert!(radio.linked());
-            radio.set_sleeping(Tick(0), true);
-            assert!(!radio.linked(), "a light sleep");
-            radio.set_sleeping(Tick(0), false);
-            assert!(radio.linked());
-            let mut reset = radio.clone();
-            reset.reset_mac(Tick(0));
-            assert!(!reset.linked(), "a reset");
-            let mut land = |mpdu: &[u8]| {
+            let mut land = |radio: &mut Radio, mpdu: &[u8]| {
                 ram.descriptor(RX0, BUF0, SIZE, RX1);
-                assert!(write(&mut radio, RX_BASE, RX0));
+                assert!(write(radio, RX_BASE, RX0));
                 let map = ram.0.clone();
                 match radio.hear(Tick(0), heard(mpdu), |at| map.get(&at).copied()) {
                     Received::Kept { ack, .. } => Some(ack),
@@ -3182,7 +3196,18 @@ mod tests {
                     refused => panic!("{refused:?}"),
                 }
             };
-            assert_eq!(land(&management(8, [0xff; 6])), Some(false), "{high:#x}");
+            assert_eq!(
+                land(&mut radio, &management(8, [0xff; 6])),
+                Some(false),
+                "{high:#x}"
+            );
+            // Capability Information, a status, and AID 1.
+            let response = |status: u8| {
+                let mut mpdu = management(1, STA);
+                mpdu.truncate(24);
+                mpdu.extend([0x31, 0x04, status, 0, 0x01, 0xc0]);
+                mpdu
+            };
             // A Data frame from the DS: Address 1 the receiver, Address 2 the BSSID.
             let data = |ra: [u8; 6]| {
                 let mut mpdu = vec![0x08, 0x02, 0, 0];
@@ -3191,11 +3216,27 @@ mod tests {
                 mpdu.extend([0x02, 0, 0, 0, 0, 0x09, 0x10, 0x00, 0xaa, 0xaa]);
                 mpdu
             };
-            assert_eq!(land(&data(STA)), Some(true));
-            assert_eq!(land(&data([0xff; 6])), Some(false));
+            assert_eq!(land(&mut radio, &data(STA)), Some(true));
+            assert_eq!(land(&mut radio, &data([0xff; 6])), Some(false));
             let mut other = management(8, [0xff; 6]);
             other[10..22].copy_from_slice(&[0x02, 0, 0, 0, 0, 0x07, 0x02, 0, 0, 0, 0, 0x07]);
-            assert_eq!(land(&other), None);
+            assert_eq!(land(&mut radio, &other), None);
+            // 17, the access point holds as many stations as it can (Table 9-50).
+            assert_eq!(land(&mut radio, &response(17)), Some(true));
+            assert!(!radio.linked(), "a join the access point refused");
+            land(&mut radio, &response(0));
+            assert!(radio.linked());
+            radio.set_sleeping(Tick(0), true);
+            assert!(!radio.linked(), "a light sleep");
+            radio.set_sleeping(Tick(0), false);
+            assert!(radio.linked());
+            filter(&mut radio, BSSID, BSSID_MASK, STA);
+            assert!(!radio.linked(), "a scan");
+            filter(&mut radio, BSSID, BSSID_MASK, AP);
+            assert!(radio.linked());
+            radio.reset_mac(Tick(0));
+            filter(&mut radio, BSSID, BSSID_MASK, AP);
+            assert!(!radio.linked(), "a reset, and no answer yet");
         }
     }
 

@@ -25,9 +25,14 @@ const RELAY: &str = "devkitc-wifi-mqtt-relay";
 /// The relay Block in a folder of its own, beside a link to the repo's parts, with `test` as
 /// its only test and a retained `off` on `cmd/relay` at its broker.
 fn relay(test: &str) -> TempDir {
+    relay_block(RELAY, test)
+}
+
+/// [`relay`] with the Block `id`, a relay Block of either chip.
+fn relay_block(id: &str, test: &str) -> TempDir {
     let dir = tempfile::tempdir().unwrap();
-    let block = dir.path().join("blocks").join(RELAY);
-    common::copy_dir(&common::repo().join("blocks").join(RELAY), &block);
+    let block = dir.path().join("blocks").join(id);
+    common::copy_dir(&common::repo().join("blocks").join(id), &block);
     common::link_parts(dir.path());
     fs::remove_dir_all(block.join("tests")).unwrap();
     fs::create_dir(block.join("tests")).unwrap();
@@ -86,6 +91,35 @@ fn the_relay_reads_the_network_takes_a_publish_and_rejoins_after_the_access_poin
     ] {
         assert!(out.contains(line), "{line:?} in\n{out}");
     }
+}
+
+/// The network keeps a station's place while its chip restarts, and the chip has its radio on for
+/// milliseconds before it joins again. `connected` waits for that join and its address.
+#[test]
+fn a_board_restarted_by_its_button_reads_connected_only_once_it_has_joined_again() {
+    let boards = [(RELAY, "sw_reset"), ("esp32-wifi-mqtt-relay", "sw_en")];
+    common::in_parallel(&boards, |(block, button)| {
+        let test = format!(
+            "open\n\
+             step --until @board.wifi connected --timeout 5s\n\
+             press @board.{button}\n\
+             step 20ms\n\
+             expect @board.wifi disconnected\n\
+             release @board.{button}\n\
+             step --until @board.wifi connected --timeout 5s\n"
+        );
+        let dir = relay_block(block, &test);
+        let run = Runtime::new()
+            .orbe(&dir.path().join("blocks").join(block), &["test", "-v"])
+            .ok();
+        let (_, last) = run.stdout.rsplit_once("step --until").unwrap();
+        for line in [
+            "network board joined home\n",
+            "network dhcp board 192.168.1.100\n",
+        ] {
+            assert!(last.contains(line), "{block}: {line:?} in\n{last}");
+        }
+    });
 }
 
 /// A board that subscribes again after the access point drops is given the retained payload,
