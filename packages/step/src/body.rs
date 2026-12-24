@@ -97,10 +97,13 @@ pub fn build(
         .collect();
     let mut bounds = Bounds::EMPTY;
     b.points.iter().for_each(|p| bounds.add(*p));
+    let size = bounds.diagonal();
     let tol = Tolerance {
+        // A shape kilometres wide is most likely a mistake, and must not take hours.
         chord: options
             .chord
-            .unwrap_or_else(|| (bounds.diagonal() * 2e-4).clamp(0.005, 0.1)),
+            .unwrap_or_else(|| (size * 2e-4).clamp(0.005, 0.1))
+            .max(size * 1e-5),
         angle: options.angle,
     };
     for e in b.edges.values_mut() {

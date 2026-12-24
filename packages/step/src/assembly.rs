@@ -55,6 +55,8 @@ struct Reader<'a> {
     /// The shape made for each representation or part.
     made: BTreeMap<Id, Option<usize>>,
     triangles: usize,
+    /// Parts and representations gone into so far, with or without a shape.
+    visits: usize,
 }
 
 pub fn read(f: &File<'_>, options: &Options) -> Result<Model, Error> {
@@ -70,6 +72,7 @@ pub fn read(f: &File<'_>, options: &Options) -> Result<Model, Error> {
         model: Model::default(),
         made: BTreeMap::new(),
         triangles: 0,
+        visits: 0,
     };
     r.index();
     r.tree()?;
@@ -415,6 +418,7 @@ impl Reader<'_> {
         name: &str,
         depth: usize,
     ) -> Result<(Option<usize>, Vec<usize>), Error> {
+        self.visit()?;
         let reps = self.alike(reps);
         let mut nodes = Vec::new();
         let mut bodies = Vec::new();
@@ -467,6 +471,19 @@ impl Reader<'_> {
             }
         };
         Ok((shape, nodes))
+    }
+
+    /// Counts one more part gone into. Parts without a shape make no node, and a few records can
+    /// nest them without end.
+    fn visit(&mut self) -> Result<(), Error> {
+        self.visits += 1;
+        if self.visits > self.options.max_nodes.saturating_mul(4) {
+            return Err(Error::TooBig(format!(
+                "the file nests more than {} parts",
+                self.options.max_nodes.saturating_mul(4)
+            )));
+        }
+        Ok(())
     }
 
     fn node(&mut self, n: Node) -> Result<usize, Error> {
