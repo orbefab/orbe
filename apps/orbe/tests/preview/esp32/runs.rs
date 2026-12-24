@@ -557,3 +557,52 @@ same_every_way! {
     a_ranger_is_the_same_run_every_way: || ranger(DIVIDED), 175;
     a_counter_is_the_same_run_every_way: counter, 300;
 }
+
+/// The network of a scene whose servers the sketch talks to.
+const NETWORK: &str = r#""network": {
+    "aps": { "home": { "ssid": "orbe", "password": "orbe-password" } },
+    "hosts": {
+      "plain.orbe.test": { "routes": {
+        "GET /config": { "json": { "interval_s": 5 } }, "POST /readings": { "status": 201, "body": "ok" },
+      } },
+      "api.orbe.test": { "tls": true, "routes": {
+        "GET /config": { "json": { "interval_s": 5 } }, "POST /readings": { "status": 201, "body": "ok" },
+      } },
+    },
+    "mqtt": { "host": "mqtt.orbe.test", "retained": { "cmd/relay": "off" } },
+  },
+  "ground""#;
+
+fn servers() -> TempDir {
+    let dir = board("servers", "", "", "");
+    let path = dir.path().join("scene.jsonc");
+    let scene = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(path, scene.replacen("\"ground\"", NETWORK, 1)).unwrap();
+    dir
+}
+
+/// The chip's part follows its supply draw. It joins the scene's network, and its sketch gets and
+/// posts over HTTP and HTTPS and hears the broker. The run is the same in uneven steps with a
+/// snapshot read after each.
+#[test]
+fn a_sketch_talks_to_the_scene_s_servers() {
+    let (whole, uneven) = std::thread::scope(|scope| {
+        let whole = scope.spawn(|| seen(servers(), 4_200, BOOT * MS, &[50 * MS]));
+        let uneven = [37 * MS + 13, 11 * MS, 1, 450 * US];
+        let uneven = scope.spawn(move || seen(servers(), 4_200, 13 * MS + 1, &uneven));
+        (whole.join().unwrap(), uneven.join().unwrap())
+    });
+    for line in [
+        "ip 192.168.1.100",
+        "get 200 {\"interval_s\":5}",
+        "post 201 ok",
+        "mqtt cmd/relay=off retain 1",
+        "tls post 201 ok",
+        "tls get 200 {\"interval_s\":5}",
+        "tls wrong ca -1",
+        "done",
+    ] {
+        assert!(whole.0.contains(line), "no {line}: {}", whole.0);
+    }
+    assert_eq!(uneven, whole);
+}
