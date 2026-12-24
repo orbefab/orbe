@@ -289,6 +289,8 @@ pub struct Esp32Ratings {
 pub struct Esp32Draw {
     /// Without its supply, or held in reset by `CHIP_PU`.
     pub off: Value,
+    pub light_sleep: Value,
+    pub deep_sleep: Value,
     /// The radio is tuned to a channel and sends nothing.
     pub wifi_rx: Value,
     /// A frame on the air at an 802.11b, an 802.11g and an 802.11n rate.
@@ -302,6 +304,8 @@ impl Esp32Draw {
     pub fn current(&self, load: chip_crate::Load) -> &Value {
         match load {
             chip_crate::Load::Off => &self.off,
+            chip_crate::Load::LightSleep => &self.light_sleep,
+            chip_crate::Load::DeepSleep => &self.deep_sleep,
             chip_crate::Load::Rx => &self.wifi_rx,
             chip_crate::Load::Tx(modulation) => &self.wifi_tx[modulation as usize],
             chip_crate::Load::Cpu { clock, running } => {
@@ -432,6 +436,8 @@ struct WireEsp32Ratings {
 #[serde(deny_unknown_fields)]
 struct WireDraw {
     off: WireValue,
+    light_sleep: WireValue,
+    deep_sleep: WireValue,
     wifi_rx: WireValue,
     wifi_tx: WireTx,
     cpu: WireCpu,
@@ -524,12 +530,17 @@ fn resolve_esp32_ratings(
 
 /// Each current of `wire`, every one greater than 0.
 fn resolve_draw(part: &Ref, wire: WireDraw, out: &mut Vec<Diagnostic>) -> Option<Esp32Draw> {
-    let off = resolve_value(part, "draw.off", "A", true, wire.off, out);
-    let wifi_rx = resolve_value(part, "draw.wifi_rx", "A", true, wire.wifi_rx, out);
+    let mut amps = |field, value| resolve_value(part, field, "A", true, value, out);
+    let off = amps("draw.off", wire.off);
+    let light_sleep = amps("draw.light_sleep", wire.light_sleep);
+    let deep_sleep = amps("draw.deep_sleep", wire.deep_sleep);
+    let wifi_rx = amps("draw.wifi_rx", wire.wifi_rx);
     let wifi_tx = resolve_tx_draw(part, wire.wifi_tx, out);
     let cpu = resolve_cpu_draw(part, wire.cpu, out);
     Some(Esp32Draw {
         off: off?,
+        light_sleep: light_sleep?,
+        deep_sleep: deep_sleep?,
         wifi_rx: wifi_rx?,
         wifi_tx: wifi_tx?,
         cpu: cpu?,

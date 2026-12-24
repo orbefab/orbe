@@ -663,7 +663,7 @@ Refs are the chip. `t_ps` is the time of the store that started the transfer or 
 
 The access writes nothing, apart from an `app_cpu_without_reset` store, whose word keeps the value it stored. An `app_cpu_without_reset` at the 1,000-cycle bound is not a store. The run keeps every row before it, as [esp32s3.md](esp32s3.md#what-it-models) says.
 
-An `esp32` names a peripheral and a setting in the words its message uses, such as `UART0` and `a light sleep`, and a setting by a name.
+An `esp32` names a peripheral and a setting in the words its message uses, such as `UART0` and `software flow control`, and a setting by a name.
 
 - `unsimulated`: a load or a store reached a register the model does not keep. The message gives its address.
 

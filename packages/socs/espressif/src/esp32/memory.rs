@@ -133,7 +133,8 @@ impl Memory {
         match place {
             Place::Sram(at) if at < SRAM2_AT => self.code.fetched_sram(at),
             Place::RtcFast(at) => self.code.fetched_rtc_fast(at),
-            Place::Sram(_) | Place::RtcSlow(_) => return None,
+            Place::RtcSlow(at) => self.code.fetched_rtc_slow(at),
+            Place::Sram(_) => return None,
         }
         Some(self.read(place, Width::Word))
     }
@@ -151,15 +152,42 @@ impl Memory {
                 self.rtc_fast.write(at, width, value);
                 self.code.stored_rtc_fast(at);
             }
-            Place::RtcSlow(at) => self.rtc_slow.write(at, width, value),
+            Place::RtcSlow(at) => {
+                self.rtc_slow.write(at, width, value);
+                self.code.stored_rtc_slow(at);
+            }
         }
     }
 
     /// Clears the RTC memories, as a loss of the RTC domain's power does.
     pub(crate) fn clear_rtc(&mut self) {
-        self.rtc_fast = PagedRam::new(0, 0x2000);
-        self.rtc_slow = PagedRam::new(0, 0x2000);
+        self.clear_after_sleep(false, true, true);
+    }
+
+    /// Clears each memory that lost its power. The chip's SRAM then holds nothing a program may
+    /// count on, and the model has it all 0.
+    pub(crate) fn clear_after_sleep(&mut self, sram: bool, fast: bool, slow: bool) {
+        if sram {
+            self.sram = PagedRam::new(0, SRAM_LEN);
+        }
+        if fast {
+            self.rtc_fast = PagedRam::new(0, 0x2000);
+        }
+        if slow {
+            self.rtc_slow = PagedRam::new(0, 0x2000);
+        }
         self.code.moved();
+    }
+
+    /// The CRC-32 of `len` bytes of RTC fast memory from offset `at`, which goes round at its end.
+    pub(crate) fn rtc_fast_crc(&self, at: u32, len: u32) -> u32 {
+        let words = (0..len / 4).map(|word| (at + 4 * word) % 0x2000);
+        !words.fold(u32::MAX, |crc, at| {
+            let crc = crc ^ self.rtc_fast.read(at, Width::Word);
+            (0..32).fold(crc, |crc, _| {
+                crc >> 1 ^ if crc & 1 != 0 { 0xedb8_8320 } else { 0 }
+            })
+        })
     }
 }
 
@@ -188,5 +216,28 @@ mod tests {
         assert_ne!(memory.code.version(), before);
         assert_eq!(memory.fetch(code), Some(2));
         assert_eq!(memory.fetch(place(0x3ffb_0000).unwrap()), None, "SRAM2");
+        let slow = place(0x5000_0000).unwrap();
+        memory.write(slow, Width::Word, 3);
+        let before = memory.code.version();
+        assert_eq!(memory.fetch(slow), Some(3));
+        memory.write(slow, Width::Word, 4);
+        assert_ne!(memory.code.version(), before);
+    }
+
+    /// The check value of CRC-32, of the bytes "1234", and memories that kept their power or not.
+    #[test]
+    fn rtc_fast_memory_has_a_crc_and_each_memory_goes_with_its_power() {
+        let mut memory = Memory::new(Rom::blank());
+        let places = [0x3ffb_0000, 0x3ff8_0000, 0x5000_0000].map(|at| place(at).unwrap());
+        for at in places {
+            memory.write(at, Width::Word, 0x3433_3231);
+        }
+        assert_eq!(memory.rtc_fast_crc(0, 4), 0x9be3_e0a3);
+        assert_ne!(memory.rtc_fast_crc(0, 8), 0x9be3_e0a3);
+        memory.clear_after_sleep(true, false, false);
+        let read = |memory: &Memory| places.map(|at| memory.read(at, Width::Word));
+        assert_eq!(read(&memory), [0, 0x3433_3231, 0x3433_3231]);
+        memory.clear_after_sleep(false, true, true);
+        assert_eq!(read(&memory), [0; 3]);
     }
 }

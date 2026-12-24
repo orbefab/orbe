@@ -51,14 +51,15 @@ fn steps(initial: f64, events: &[(u64, f64)]) -> Value {
 }
 
 /// ESP32 Series Datasheet v5.3, Table 4-2: the least and the most of each range for no core and
-/// both, and halfway for one. The 40 MHz row goes on from the 160 MHz and 80 MHz ones. Table 5-4
-/// has the middle of its receive range, and each transmit row's average over half in frames and
-/// half receiving, from which a frame's own current comes.
+/// both, and halfway for one. The 40 MHz row goes on from the 160 MHz and 80 MHz ones. The deep
+/// sleep's row is the one with the RTC timer and memory on. Table 5-4 has
+/// the middle of its receive range, and each transmit row's average over half in frames and half
+/// receiving, from which a frame's own current comes.
 fn draw() -> Value {
     let amp = |value: f64| json!({ "value": value, "unit": "A" });
     let row = |idle: f64, one: f64, two: f64| json!({ "idle": amp(idle), "one_core": amp(one), "two_cores": amp(two) });
     json!({
-        "off": amp(1e-6), "wifi_rx": amp(0.0975),
+        "off": amp(1e-6), "light_sleep": amp(800e-6), "deep_sleep": amp(10e-6), "wifi_rx": amp(0.0975),
         "wifi_tx": { "dsss": amp(0.3825), "ofdm": amp(0.2825), "ht": amp(0.2625) },
         "cpu": {
             "mhz_40": row(0.0165, 0.0205, 0.0245), "mhz_80": row(0.020, 0.0255, 0.031),
@@ -467,6 +468,45 @@ fn the_chip_draws_the_current_of_what_it_does() {
         let expected = row * vcc / 3.3;
         assert!((drawn - expected).abs() < 1e-5, "{drawn} A at {at} ms");
     }
+}
+
+/// A light sleep and a deep one each draw their row, and a pin's leakage beside it. A supply that
+/// goes while the chip sleeps turns it off, and starts it anew once it is back.
+#[test]
+fn the_chip_draws_its_sleeps_rows_and_starts_anew_after_a_cut_in_one() {
+    let drawn = |session: &mut Session, from: u64, row: f64| {
+        let mut to = from;
+        let sleeps = |session: &mut Session, at| {
+            session.advance_to(ms(at));
+            let vcc = volts(session, "vcc");
+            (3.3 - vcc - row * vcc / 3.3).abs() < 1e-7
+        };
+        while !sleeps(session, to) {
+            to += 1;
+            assert!(to < from + 400, "{:?}", session.fault());
+        }
+    };
+    let mut light = Board::new("lightsleep", &["GPIO4"])
+        .supply(volt(3.3), 1.0)
+        .chip("draw", draw())
+        .network()
+        .open();
+    drawn(&mut light, 100, 800e-6);
+    let supply = steps(3.3, &[(1000, 0.0), (1500, 3.3)]);
+    let mut deep = Board::new("nightlight", &["GPIO18"])
+        .supply(supply, 1.0)
+        .chip("draw", draw())
+        .with(resistor("r1", "GPIO18", "gnd", 100e3))
+        .open();
+    drawn(&mut deep, 100, 10e-6);
+    deep.advance_to(ms(990));
+    assert_eq!(starts(&deep).len(), 1);
+    deep.advance_to(ms(1400));
+    assert!(volts(&deep, "GPIO18") < 1e-3);
+    deep.advance_to(ms(1900));
+    assert_eq!(starts(&deep).len(), 2);
+    assert_eq!(deep.status(), Status::Running, "{:?}", deep.fault());
+    assert_eq!(printed(&deep), "power, light off\n");
 }
 
 /// 10 mF behind 1 ohm takes 24 ms to 3.0 V, and nothing warns on the way up or down.

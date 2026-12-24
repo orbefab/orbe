@@ -25,7 +25,8 @@ use super::matrix::{Levels, Matrix};
 use super::memory::{self, Memory, Place};
 use super::motor;
 use super::outputs::{self, NEVER, Outputs};
-use super::pins::{self, Pins, UART_SIGNALS};
+use super::pcnt;
+use super::pins::{self, Holds, Pins, UART_SIGNALS};
 use super::records::Record;
 use super::rom::Rom;
 use super::rsa::{self, Rsa};
@@ -40,6 +41,7 @@ use crate::s3::i2c::Armed;
 use crate::s3::rng::{RNG_EN, Rng};
 use crate::s3::wifi::{Heard, Radio, Received, Store};
 use crate::s3::{CoreId, FlashRefusal, PadDrive, Tick};
+use crate::sleep::Sleeping;
 
 /// Why a run ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,6 +159,8 @@ pub(crate) struct Soc {
     pub(crate) core_resets: [bool; 2],
     /// The reset of the whole chip that step asked for.
     pub(crate) chip_reset: Option<ResetCause>,
+    /// The sleep that step asked for, deep or light.
+    pub(crate) sleep_asked: Option<bool>,
     /// The run wants the cores to return before their next step.
     pub(crate) asks: bool,
     /// Why the step just run ended the run.
@@ -216,13 +220,15 @@ impl Soc {
             steer: false,
             core_resets: [false; 2],
             chip_reset: None,
+            sleep_asked: None,
             asks: false,
             fault: None,
         }
     }
 
     /// Resets what `cause` resets, from cycle `at` on. SRAM and the RTC domain keep what they
-    /// hold through every reset but the RTC watchdog's last stage and power-on.
+    /// hold through every reset but the RTC watchdog's last stage and power-on. A deep sleep's
+    /// takes SRAM's in [`Soc::fall_asleep`].
     ///
     /// Every watchdog that has run out by then is part of this one reset, and none is due as the
     /// chip leaves it. Returns the reset's cause, which is `cause` unless the RTC watchdog resets
@@ -514,7 +520,10 @@ impl Soc {
 
     /// The supply stands under the brown-out levels of `under` from `at` on, as
     /// [`Soc::input`] takes a level.
-    pub(crate) fn supply(&mut self, at: Tick, under: u8) {
+    pub(crate) fn supply(&mut self, at: Tick, under: u8, asleep: bool) {
+        if asleep {
+            return self.rtc.supply(at, under);
+        }
         self.latest = self.latest.max(at);
         self.run_buses_to(self.latest, at);
         self.rtc.supply(self.latest, under);
@@ -918,8 +927,16 @@ impl Soc {
                 told(stored)
             }
             _ if pins::RTC_IO.contains(&addr) => {
+                let turns = self.pins.turns_rtc(offset - 0x400, value);
+                if turns {
+                    self.outputs.show_all(&mut self.pins, now);
+                }
                 let stored = self.pins.write_rtc(offset - 0x400, value);
-                self.route(now);
+                if turns {
+                    self.watch(now);
+                } else {
+                    self.route(now);
+                }
                 told(stored)
             }
             // After each restart the ROM clears UART1's interrupts with its clock off.
@@ -1003,6 +1020,7 @@ impl Soc {
             let stored = self.kept.write(addr, value);
             // IDF's start takes the record of a crash away once it has read it.
             self.starts += u32::from(crashed && !panicked(self.recorded()));
+            self.follow_kept(now, addr, value);
             told(stored).map(|stored| stored.and_then(|()| self.follow_power(now, addr, value)))
         })
         .unwrap_or_else(|| refused(blocks::unkept(addr)))
@@ -1039,6 +1057,31 @@ impl Soc {
         }
         self.retuned(now, before);
         Some(Ok(()))
+    }
+
+    /// Has the pads follow a store to a kept word that holds them, and the RTC check its memory.
+    fn follow_kept(&mut self, now: Tick, addr: u32, value: u32) {
+        match addr {
+            kept::DIG_ISO | kept::HOLD_FORCE => {
+                let kept = |register| self.kept.read(register).expect("a kept register");
+                self.outputs.show_all(&mut self.pins, now);
+                self.pins.hold(Holds {
+                    force: kept(kept::HOLD_FORCE),
+                    digital_off: kept(kept::DIG_ISO) & kept::FORCE_UNHOLD != 0,
+                });
+                self.watch(now);
+            }
+            // `RTC_MEM_CRC_START`, with `RTC_MEM_CRC_ADDR` and `RTC_MEM_CRC_LEN` in words, the
+            // latter less one. The model has the check done at once.
+            kept::RTC_MEM_CONF if value & 1 << 8 != 0 => {
+                let (at, len) = (value >> 9 & 0x7ff, (value >> 20 & 0x7ff) + 1);
+                let crc = self.memory.rtc_fast_crc(4 * at, 4 * len);
+                self.kept.put(kept::RTC_MEM_CRC_RES, crc);
+                self.kept.put(kept::RTC_MEM_CONF, value | 1 << 31);
+            }
+            kept::RTC_MEM_CONF => self.kept.put(kept::RTC_MEM_CONF, value & !(1 << 31)),
+            _ => {}
+        }
     }
 
     /// Has the radio follow a store to a kept word that feeds it or resets its MAC.
@@ -1176,16 +1219,140 @@ impl Soc {
         }))
     }
 
+    /// Has the run put the chip to sleep, unless the RTC controller rejects that.
+    fn ask_for_sleep(&mut self, now: Tick) -> Result<(), Refused> {
+        let refused = |what| Err(Refused::Setting("the RTC controller", what));
+        let deep = self.kept.read(kept::DIG_PWC).expect("a kept register") >> 31 != 0;
+        let sources = self.rtc.wake_sources()?;
+        if deep && sources & rtc::GPIO != 0 {
+            return refused("a wake from a deep sleep by GPIO");
+        }
+        if sources & rtc::EXT0 != 0 && !self.rtc_pins_powered() {
+            return refused("a wake by ext0 with the power of the RTC pins off");
+        }
+        if self.rtc.rejects(now, deep, &self.pins)? {
+            return Ok(());
+        }
+        if !deep {
+            self.may_doze()?;
+        }
+        self.sleep_asked = Some(deep);
+        self.asks = true;
+        Ok(())
+    }
+
+    /// Whether the RTC's side of the pads keeps its power in a sleep: `RTC_CNTL_PD_EN` lets it go,
+    /// and `RTC_CNTL_FORCE_PU` keeps it on whatever that says.
+    fn rtc_pins_powered(&self) -> bool {
+        self.powered_asleep(1 << 20, 1 << 19)
+    }
+
+    fn powered_asleep(&self, off: u32, on: u32) -> bool {
+        let pwc = self.kept.read(kept::PWC).expect("a kept register");
+        pwc & off == 0 || pwc & on != 0
+    }
+
+    /// Refuses a light sleep in the middle of something that its clock would stop.
+    fn may_doze(&self) -> Result<(), Refused> {
+        let what = "a light sleep while it runs";
+        let outputs = outputs::CLOCKS.into_iter();
+        let outputs = outputs.filter(|&(bit, base)| {
+            let counts = base != pcnt::BASE && self.outputs.counts(base);
+            self.dport.runs(bit) && counts
+        });
+        let buses = buses::CLOCKS.into_iter();
+        let buses = buses.filter(|&(_, base)| self.buses.runs(base));
+        let uarts = uart::BASES.into_iter().zip(&self.uarts);
+        let uarts = uarts.filter(|(_, uart)| uart.sends()).map(|(base, _)| base);
+        let bases = outputs.chain(buses).map(|(_, base)| base).chain(uarts);
+        let radio = self
+            .radio()
+            .is_some_and(Radio::tx_busy)
+            .then_some(wifi::PART);
+        match bases.map(blocks::part).chain(radio).next() {
+            Some(part) => Err(Refused::Setting(part, what)),
+            None => Ok(()),
+        }
+    }
+
+    /// Falls asleep where the cores stand, at cycle `at`. A deep sleep takes the power of the
+    /// digital core, so all in it starts over, and the memories without power lose what they hold.
+    pub(crate) fn fall_asleep(&mut self, deep: bool, at: Cycle) -> Sleeping {
+        self.settle(at);
+        let now = self.stamp(at);
+        let sources = self.rtc.wake_sources().expect("a sleep that was asked for");
+        let ext1 = if sources & rtc::EXT1 != 0 {
+            self.rtc.ext1_pads()
+        } else {
+            0
+        };
+        self.pins
+            .watched_asleep(now, sources & rtc::EXT0 != 0, ext1);
+        self.redraw(now);
+        let asleep = self.rtc.sleep(now, deep);
+        if deep {
+            let iso = self.kept.read(kept::DIG_ISO).expect("a kept register");
+            let auto_hold = iso & kept::AUTOHOLD_EN != 0;
+            self.cut(now);
+            self.pins.sleep(auto_hold, self.rtc_pins_powered());
+            // `RTC_CNTL_FASTMEM_PD_EN` and `RTC_CNTL_SLOWMEM_PD_EN`, each with its `FORCE_PU`.
+            let fast = !self.powered_asleep(1 << 14, 1 << 13);
+            let slow = !self.powered_asleep(1 << 17, 1 << 16);
+            self.reset(ResetCause::DeepSleep, at);
+            self.memory.clear_after_sleep(true, fast, slow);
+        }
+        if let Some(radio) = &mut self.radio {
+            radio.set_sleeping(now, true);
+        }
+        asleep
+    }
+
+    /// The wake sources up at `now`, in a sleep. The pads that `ext1` finds stay in its status.
+    pub(crate) fn wakes(&mut self, now: Tick) -> u32 {
+        let up = self.rtc.up(now, &self.pins);
+        if up & rtc::EXT1 != 0 {
+            self.rtc.note_ext1(&self.pins);
+        }
+        up
+    }
+
+    /// Sets the level of `pad`'s net in a sleep, and returns the wake sources then up.
+    pub(crate) fn input_asleep(&mut self, now: Tick, pad: u8, level: bool) -> u32 {
+        self.pins.set_net_asleep(pad, level);
+        self.wakes(now)
+    }
+
+    /// Wakes at `to` for `sources` where the cores stand, at cycle `at`. After a light sleep each
+    /// part of the digital core goes on where its clock stood. After a deep one a reset follows.
+    pub(crate) fn wake(&mut self, asleep: &Sleeping, to: Tick, sources: u32, at: Cycle) {
+        let from = asleep.entered;
+        self.clock.advance_paused(to.0 - self.time(at).0);
+        self.latest = to;
+        self.parts = to;
+        self.rtc.wake(from, to, sources);
+        if asleep.deep {
+            self.pins.wake();
+            return;
+        }
+        let delta = to.0 - from.0;
+        for group in &mut self.timers {
+            group.pause(from, to);
+        }
+        for uart in &mut self.uarts {
+            uart.pause(delta);
+        }
+        self.rng.shift(from, to);
+        if let Some(radio) = &mut self.radio {
+            radio.set_sleeping(to, false);
+        }
+        self.redraw(to);
+        self.route(to);
+    }
+
     fn write_rtc(&mut self, now: Tick, offset: u32, value: u32) -> Option<Result<(), Why>> {
         let steer = self.rtc.write(now, offset, value)?;
         if matches!(steer, Ok(steer) if steer.sleep) {
-            let deep = self.kept.read(kept::DIG_PWC).expect("a kept register") >> 31 != 0;
-            let what = if deep {
-                "a deep sleep"
-            } else {
-                "a light sleep"
-            };
-            return Some(Err(Refused::Setting("the RTC controller", what).into()));
+            return Some(self.ask_for_sleep(now).map_err(Why::Refused));
         }
         Some(steer.map_err(Why::Refused).map(|steer| {
             self.steer |= steer.hold;

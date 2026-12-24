@@ -7,6 +7,7 @@ mod i2c;
 mod libraries;
 mod pulses;
 pub mod run;
+mod sleeps;
 mod spi;
 mod symbols;
 mod together;

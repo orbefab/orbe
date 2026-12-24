@@ -599,3 +599,103 @@ fn a_chip_with_no_radio_stops_at_the_radio() {
     };
     assert!(matches!(setting, Setting::Address(..)), "{setting:?}");
 }
+
+/// A battery sensor wakes five times, by the timer and once by a pin, and each time joins, posts a
+/// reading that counts up in RTC memory and goes back into a deep sleep. The run is the same again,
+/// in random steps, and on from a copy made in the third sleep, also one put over a chip that has
+/// since woken.
+#[test]
+fn a_battery_sensor_wakes_joins_posts_and_sleeps_again() {
+    let end = ms(48_000);
+    let button = |air: &mut Air, high: bool| {
+        air.levels[0] = high;
+        let at = air.network.reached();
+        air.chip.input(at, &air.levels);
+        air.ahead = None;
+    };
+    // GPIO33 is high but for a press in the first sleep.
+    let run = |rom: &Rom, step: &mut dyn FnMut() -> u64, until: Time| {
+        let mut air = Air::wired(rom, "battery", servers(), &[(33, 3.0)]);
+        button(&mut air, true);
+        for (to, high) in [(ms(5_000), false), (ms(5_100), true), (until, true)] {
+            while air.network.reached() < to {
+                let at = air.network.reached().as_ps().saturating_add(step());
+                air.run(Time::from_ps(at).min(to));
+            }
+            button(&mut air, high);
+        }
+        air
+    };
+    let whole = || u64::MAX;
+    on_both_roms(|rom| {
+        let air = run(rom, &mut whole.clone(), end);
+        assert_eq!(air.chip.fault(), None, "{}: {}", rom.name, air.text);
+        let said = |line: &&str| line.starts_with("wake ") || line.starts_with("post ");
+        let lines: Vec<_> = air.text.lines().filter(said).collect();
+        let wakes = [(1, 0), (2, 2), (3, 4), (4, 4), (5, 4)];
+        let wanted = wakes.map(|(count, by)| [format!("wake {count} by {by}"), "post 201".into()]);
+        assert_eq!(lines[..10], wanted.concat(), "{}", rom.name);
+        let posts = air.rows.iter().filter_map(|(_, row)| match row {
+            Event::Http { body, .. } => Some(body.clone()),
+            _ => None,
+        });
+        let bodies: Vec<_> = posts.collect();
+        let wanted: Vec<_> = (1..=bodies.len())
+            .map(|n| format!("{{\"reading\":{n}}}"))
+            .collect();
+        assert_eq!(bodies, wanted);
+        assert!(bodies.len() >= 5, "{bodies:?}");
+
+        let again = || {
+            assert!(run(rom, &mut whole.clone(), end).same(&air), "again");
+        };
+        let split = || {
+            // Up to 40 ms at a time, which cut each sleep and each start many times.
+            let mut steps = super::run::random_steps(7);
+            assert!(run(rom, &mut || steps() * 20_000, end).same(&air), "split");
+        };
+        let copied = || {
+            let asleep = run(rom, &mut whole.clone(), ms(25_000));
+            let mut copy = asleep.clone();
+            copy.run(end);
+            assert!(copy.same(&air), "a copy");
+            copy.chip.clone_from(&asleep.chip);
+            let mut back = Air {
+                chip: copy.chip,
+                ..asleep
+            };
+            back.run(end);
+            assert!(back.same(&air), "put back");
+        };
+        std::thread::scope(|scope| {
+            scope.spawn(again);
+            scope.spawn(split);
+            scope.spawn(copied);
+        });
+    });
+}
+
+/// The S3's light sleep sketch: the pins keep their levels, and the station is still joined after
+/// each sleep and sends again.
+#[test]
+fn a_station_stays_joined_through_a_light_sleep() {
+    on_both_roms(|rom| {
+        let mut air = Air::new(rom, "lightsleep", WPA2);
+        air.run(ms(9_000));
+        assert_eq!(air.chip.fault(), None, "{}", air.text);
+        let lines = [
+            "boot",
+            "wake 0 cause=4 dt=49693 g4=1 g5=0",
+            "wake 1 cause=4 dt=150154 g4=0 g5=1",
+            "wake 2 cause=4 dt=300153 g4=1 g5=1",
+            "timer ok",
+            "ip=192.168.1.100",
+            "pre udp=1",
+            "wifi_wake 0 cause=4 dt=200231 conn=1 udp=1",
+            "wifi_wake 1 cause=4 dt=400227 conn=1 udp=1",
+            "all ok",
+        ];
+        assert_eq!(air.lines(), lines, "{}", rom.name);
+        assert_eq!(air.joins(), joined(true), "one join");
+    });
+}

@@ -324,6 +324,18 @@ impl Group {
         self.apb = apb;
     }
 
+    /// Leaves out the ticks from `from`, to which the group has settled, to `to`, for which its
+    /// clock stood.
+    pub(crate) fn pause(&mut self, from: Tick, to: Tick) {
+        let delta = to.0 - from.0;
+        for timer in &mut self.timers {
+            timer.advance(from, self.apb);
+            timer.since.0 += delta;
+            timer.aim(self.apb);
+        }
+        self.dog.pause(delta);
+    }
+
     /// Whether a timer or the watchdog counts.
     pub(crate) fn counts(&self) -> bool {
         self.timers.iter().any(|timer| timer.config & EN != 0) || self.dog.resets_at().is_some()

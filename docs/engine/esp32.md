@@ -20,6 +20,16 @@ Its brown-out detector works while the program has it on, as ESP-IDF's start doe
 
 `ESP.restart()`, a crash and a watchdog each start the program again as on the chip, and what RTC memory and the flash hold stays. A crash is [`chip.crashed`](diagnostics.md#chipcrashed). The chip looks for one when a core stalls the other, the panic handler's first step, and once more when the PRO CPU starts over. It goes by the three signs [esp32s3.md](esp32s3.md#what-it-models) lists for the ESP32-S3, and each start of the program has one crash at most. A restart after a brown-out is no crash. A watchdog that resets the chip with no panic before it gives no message, and the ROM prints it as the reason it starts.
 
+## Sleep
+
+`esp_deep_sleep_start()`, `esp_light_sleep_start()` and the calls around them put the chip to sleep, and the timer, `ext0`, either mode of `ext1` and, in a light sleep, `gpio_wakeup_enable()` wake it. IDF rejects a light sleep whose GPIO is up already. Time asleep costs nothing to simulate, so an hour of it passes at once. A wake by touch, the ULP coprocessor, a UART, SDIO, Wi-Fi or Bluetooth ends the run with `chip.unsupported_setting`, which names it.
+
+- **Deep sleep.** The digital core loses its power, so its registers and its memory go. RTC memory stays, unless the sketch has its power taken away, and the RTC's clock goes on, so `RTC_DATA_ATTR` variables and `time()` do too. The wake runs the ROM, which checks RTC fast memory and calls the wake stub there, and then the bootloader and the app. `esp_reset_reason()`, `esp_sleep_get_wakeup_cause()` and `esp_sleep_get_ext1_wakeup_status()` give the cause. The RTC clock is exact, but IDF times a sleep by a short calibration of it, which reads 0.025% short, so an hour ends 0.9 s late.
+- **Its pins in a deep sleep.** A digital pin lets go. `gpio_hold_en()` with `gpio_deep_sleep_hold_en()` keeps it as it is, through the restart too, until `gpio_hold_dis()`. An RTC pin does what `rtc_gpio` set, with its pull, while the RTC pins keep their power, which IDF takes away unless `ext0` or `esp_sleep_pd_config()` needs it. `gpio_hold_en()` or `rtc_gpio_hold_en()` alone holds an RTC pin.
+- **Light sleep.** The cores and the peripherals stand still and go on from there, each pin stays as it is, and `millis()` moves on by the time asleep. A light sleep in the middle of a transfer, or while LEDC, MCPWM or RMT runs, ends the run by name. A station stays joined, and misses what the access point sends meanwhile.
+
+A few things no document says are assumptions. A pin that is up already, or an alarm that is past, wakes the chip after the shortest sleep the RTC takes, 128 of its cycles. The wake takes the waits that IDF sets for the crystal, the 8 MHz oscillator and the digital core, one after the other. SRAM reads 0 after a deep sleep. `esp_sleep_get_ext1_wakeup_status()` has every pin asked for after `ESP_EXT1_WAKEUP_ALL_LOW`.
+
 ## What its buses hand the parts
 
 A bus gives the parts on it [records](engine.md#records), one for each transfer, where they act on nothing else. Elsewhere it moves its pads, and both give the same run.
@@ -34,10 +44,11 @@ A bus gives the parts on it [records](engine.md#records), one for each transfer,
 A part with [`draw`](netlist.md#esp32) draws its own current from `VCC` to `GND` through a conductance, the current of the row it stands in over 3.3 V. The conductance moves to a new row's over 5 us, as an [ESP32-S3's](esp32s3.md#its-supply-draw) does.
 
 - **Off.** Without its supply, or while `CHIP_PU` holds it in reset.
+- **Sleep.** One row for a light sleep and one for a deep one. What keeps its power in it changes nothing.
 - **Wi-Fi.** While the radio is tuned to a channel, the receive row, and from the start of each frame it sends to the frame's end, the row of the frame's rate: 802.11b, 802.11g or 802.11n. What the CPUs do changes nothing then.
 - **CPU.** With the radio off, the row of its CPU clock, with no core running, one, or both. The crystal takes the 40 MHz row, and the PLL its 80, 160 or 240 MHz row. A core is idle in its `WAITI`, and while it is held. A new count of running cores takes the row once it has held for 100 us.
 
-Table 4-2 of the ESP32 Series Datasheet v5.3 gives each clock a range, such as 30 mA to 68 mA at 240 MHz, and does not say what the cores do at its ends. A part can take the low end for two idle cores and the high end for two running ones. The sleep modes have no row, since the model runs none.
+Table 4-2 of the ESP32 Series Datasheet v5.3 gives each clock a range, such as 30 mA to 68 mA at 240 MHz, and does not say what the cores do at its ends. A part can take the low end for two idle cores and the high end for two running ones. Its light sleep is 0.8 mA, and its deep sleep 10 uA with the RTC timer and memory on.
 
 Table 5-4 gives the radio's currents, and its transmit rows are measured at a 50% duty cycle, such as 240 mA at 1 Mbps. A row of `draw` is the current while a frame is on the air, so a part takes twice the sheet's figure less the current of the other half. With receiving there, 97.5 mA, a frame at 1 Mbps draws 382.5 mA. The sheet does not say what the chip does in the other half, so that is an estimate.
 

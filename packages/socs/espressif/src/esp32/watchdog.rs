@@ -73,6 +73,11 @@ impl Watchdog {
         (self.since, self.clock) = (now, clock);
     }
 
+    /// Leaves out `delta` ticks for which its clock stood.
+    pub(crate) fn pause(&mut self, delta: u64) {
+        self.since.0 += delta;
+    }
+
     /// Changes the prescaler at `now`. The stage keeps its count.
     pub(crate) fn prescale(&mut self, now: Tick, prescale: u32) {
         self.advance(now);

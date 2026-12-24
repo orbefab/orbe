@@ -10,8 +10,20 @@
 
 use super::blocks::Refused;
 
+/// `RTC_CNTL_PWC_REG`, which has each part of the RTC keep or lose its power in a sleep.
+pub(crate) const PWC: u32 = 0x3ff4_8080;
 /// `RTC_CNTL_DIG_PWC_REG`, with `RTC_CNTL_DG_WRAP_PD_EN`, which a deep sleep sets, in bit 31.
 pub(crate) const DIG_PWC: u32 = 0x3ff4_8084;
+/// `RTC_CNTL_DIG_ISO_REG`, with `RTC_CNTL_DG_PAD_FORCE_UNHOLD` and `RTC_CNTL_DG_PAD_AUTOHOLD_EN`.
+pub(crate) const DIG_ISO: u32 = 0x3ff4_8088;
+pub(crate) const FORCE_UNHOLD: u32 = 1 << 14;
+pub(crate) const AUTOHOLD_EN: u32 = 1 << 11;
+/// `RTC_CNTL_HOLD_FORCE_REG`, a hold of each pad with an RTC side.
+pub(crate) const HOLD_FORCE: u32 = 0x3ff4_80c8;
+/// `RTC_MEM_CONF`, which starts the check of RTC fast memory that the ROM makes before a deep sleep
+/// and after it, and `RTC_MEM_CRC_RES`, its result.
+pub(crate) const RTC_MEM_CONF: u32 = 0x3ff4_8100;
+pub(crate) const RTC_MEM_CRC_RES: u32 = 0x3ff4_8104;
 /// `DPORT_WIFI_CLK_EN_REG`, with the random number generator's clock in bit 15.
 pub(crate) const WIFI_CLK_EN: u32 = 0x3ff0_00cc;
 /// `SYSCON_SYSCLK_CONF_REG`, with the crystal's divider in bits 0 to 9.
@@ -65,37 +77,27 @@ const ROWS: &[Row] = &[
     // The radio's power, which IDF sets before each sleep. No header gives a value at reset.
     free(0x3ff4_50f0, 0),
     free(0x3ff4_6090, 0),
-    // RTC_CNTL: wait times, words software keeps, regulators and power domains, and what a sleep
-    // or the ULP coprocessor starts from.
-    free(0x3ff4_8004, 0),
-    free(0x3ff4_8008, 0),
-    free(0x3ff4_801c, 0x2814_0403),
+    // RTC_CNTL: wait times, words software keeps, regulators and power domains.
     free(0x3ff4_8024, 0x1416_0a08),
-    free(0x3ff4_8028, 0x1020_0a08),
-    free(0x3ff4_802c, 0x1214_8001),
     free(0x3ff4_8030, 0x0080_0000),
-    free(0x3ff4_8038, 0x6000),
     free(0x3ff4_804c, 0),
     free(0x3ff4_8050, 0),
     free(0x3ff4_8054, 0),
     free(0x3ff4_8058, 0),
-    free(0x3ff4_8060, 0),
-    free(0x3ff4_8064, 0),
     free(0x3ff4_8074, 0x02a0_0000),
     free(0x3ff4_8078, 0),
     free(0x3ff4_807c, 0xa900_2400),
-    but(0x3ff4_8080, 0x0001_2925, 0x9000, POWER_DOWN),
+    but(PWC, 0x0001_2925, 0x9000, POWER_DOWN),
     but(DIG_PWC, 0x0015_5550, 0x0008_aaa8, POWER_DOWN),
-    but(0x3ff4_8088, 0xaaaa_5000, 0x4555_a000, "a hold of the pads"),
+    but(DIG_ISO, 0xaaaa_5000, 0x4555_a000, "a hold of the pads"),
     free(0x3ff4_80a8, 0),
     free(0x3ff4_80b0, 0),
     free(0x3ff4_80b4, 0),
     free(STORE6, 0),
     free(0x3ff4_80bc, 0),
-    but(0x3ff4_80c8, 0, 0x0003_ffff, "a hold of the pads"),
-    // The ROM's check of RTC memory, `set_rtc_memory_crc`, which IDF starts on the way into a deep
-    // sleep alone.
-    but(0x3ff4_8100, 0, u32::MAX, "a deep sleep"),
+    free(HOLD_FORCE, 0),
+    free(RTC_MEM_CONF, 0),
+    free(RTC_MEM_CRC_RES, 0),
     // I2S0, as far as the bootloader's random numbers and IDF's start use it.
     but(0x3ff4_f008, 0x0003_0300, 1 << 4, "sending"),
     free(0x3ff4_f0a4, 0xa),
@@ -153,6 +155,11 @@ impl Kept {
 
     pub(crate) fn read(&self, address: u32) -> Option<u32> {
         row(address).map(|at| self.values[at])
+    }
+
+    /// Sets a register to what the chip itself puts in it.
+    pub(crate) fn put(&mut self, address: u32, value: u32) {
+        self.values[row(address).expect("a kept register")] = value;
     }
 
     pub(crate) fn write(&mut self, address: u32, value: u32) -> Option<Result<(), Refused>> {

@@ -9,8 +9,22 @@
 //!
 //! The pads with an RTC side take their pulls and their drive strength from RTC_IO, and the others
 //! theirs from IO_MUX. Each of the four strengths gives about half the current of the next, 40 mA
-//! at the most and 20 mA after reset. The model refuses the RTC functions of a pad, which are the DAC, touch and the ULP's pins, and a
-//! hold. The ADC reads a pad whatever has it.
+//! at the most and 20 mA after reset. The ADC reads a pad whatever has it.
+//!
+//! `MUX_SEL` in RTC_IO gives a pad to the RTC's own GPIO, which drives it from `RTC_GPIO_OUT` and
+//! reads it into `RTC_GPIO_IN`. GPIO then neither drives the pad nor reads it. The model refuses
+//! the other RTC functions of a pad, which are the DAC, touch and the ULP's I2C, and the settings a
+//! pad may switch to for a sleep.
+//!
+//! A hold keeps what the pad does and whether its inputs are on as they are, whatever a register
+//! or a reset then says, until it ends. Each RTC pad has a bit of its own in RTC_IO and one in
+//! `RTC_CNTL_HOLD_FORCE_REG`, and each other pad one in `RTC_IO_DIG_PAD_HOLD_REG`.
+//!
+//! In a deep sleep the digital core has no power, so a pad with no RTC side lets go, unless
+//! `RTC_CNTL_DG_PAD_AUTOHOLD_EN` has all of them held for the length of the sleep. A pad with an
+//! RTC side does what RTC_IO has it do, and lets go too where the RTC peripherals lose their power.
+//! A light sleep leaves each pad as it is. `RTC_GPIO_PINn` and `GPIO_PINn` have a level of a pad
+//! wake the chip from one.
 //!
 //! GPIO6 to GPIO11 carry the flash. A store that takes one of them from it ends the run, since the
 //! chip then fetches no more code. A pad carries the flash on IO_MUX's function 1, or on the GPIO
@@ -158,13 +172,22 @@ struct RtcPad {
     /// `MUX_SEL`, which gives the pad to the RTC.
     mux_sel: u32,
     hold: u32,
+    /// `FUN_IE`, the RTC's input.
+    input: u32,
+    /// `FUN_SEL`, 0 for the RTC's GPIO.
+    function: u32,
+    /// `SLP_SEL`, which has the pad take other settings in a sleep.
+    sleeps: u32,
+    /// Its bit of `RTC_CNTL_HOLD_FORCE_REG`.
+    hold_force: u32,
     /// Where its drive strength's two bits start.
     strength: u32,
     /// The bits that power the DAC or a touch pad.
     analog: (u32, &'static str),
 }
 
-const fn touch(offset: u32, pad: usize) -> RtcPad {
+/// Touch pad `index`.
+const fn touch(index: u32, offset: u32, pad: usize) -> RtcPad {
     RtcPad {
         offset,
         pad,
@@ -172,12 +195,17 @@ const fn touch(offset: u32, pad: usize) -> RtcPad {
         pull_down: 1 << 28,
         mux_sel: 1 << 19,
         hold: 1 << 31,
+        input: 1 << 13,
+        function: 0x3 << 17,
+        sleeps: 1 << 16,
+        hold_force: 1 << (8 + index),
         strength: 29,
         analog: (1 << 20 | 1 << 22, "a touch pad"),
     }
 }
 
-const fn dac(offset: u32, pad: usize) -> RtcPad {
+/// The pad of DAC `index`, from 0.
+const fn dac(index: u32, offset: u32, pad: usize) -> RtcPad {
     RtcPad {
         offset,
         pad,
@@ -185,46 +213,47 @@ const fn dac(offset: u32, pad: usize) -> RtcPad {
         pull_down: 1 << 28,
         mux_sel: 1 << 17,
         hold: 1 << 29,
+        input: 1 << 11,
+        function: 0x3 << 15,
+        sleeps: 1 << 14,
+        hold_force: 1 << (2 + index),
         strength: 30,
         analog: (1 << 10 | 1 << 18, "the DAC"),
     }
 }
 
-/// GPIO34 to GPIO39, which have no pulls and no output.
-const fn sense(offset: u32, pad: usize, mux_sel: u32, hold: u32) -> RtcPad {
+/// GPIO34 to GPIO39, which have no pulls and no output. `input` is the place of `FUN_IE`, from
+/// which the other fields lie as in one another's.
+const fn sense(offset: u32, pad: usize, [hold, mux_sel, input, force]: [u32; 4]) -> RtcPad {
     RtcPad {
         offset,
         pad,
         pull_up: 0,
         pull_down: 0,
-        mux_sel,
-        hold,
+        mux_sel: 1 << mux_sel,
+        hold: 1 << hold,
+        input: 1 << input,
+        function: 0x3 << (input + 3),
+        sleeps: 1 << (input + 2),
+        hold_force: 1 << force,
         strength: 0,
         analog: (0, ""),
     }
 }
 
-/// Where `RTC_IO_SENSOR_PADS_REG` lies, the first of the pads' registers.
+/// Where `RTC_IO_SENSOR_PADS_REG` lies, the first of the pads' registers. The pads of
+/// [`RTC_PADS`] are in the order of the RTC's own numbers for them, `RTCIO_GPIO36_CHANNEL` and its
+/// fellows. `components/soc/esp32/rtc_io_periph.c`.
 const RTC_PADS_AT: u32 = 0x7c;
 const RTC_PADS: [RtcPad; 18] = [
-    sense(0x7c, 36, 1 << 27, 1 << 31),
-    sense(0x7c, 37, 1 << 26, 1 << 30),
-    sense(0x7c, 38, 1 << 25, 1 << 29),
-    sense(0x7c, 39, 1 << 24, 1 << 28),
-    sense(0x80, 34, 1 << 29, 1 << 31),
-    sense(0x80, 35, 1 << 28, 1 << 30),
-    dac(0x84, 25),
-    dac(0x88, 26),
-    RtcPad {
-        offset: 0x8c,
-        pad: 32,
-        pull_up: 1 << 22,
-        pull_down: 1 << 23,
-        mux_sel: 1 << 17,
-        hold: 1 << 24,
-        strength: 25,
-        analog: (1 << 19, "the 32 kHz crystal's pads"),
-    },
+    sense(0x7c, 36, [31, 27, 19, 4]),
+    sense(0x7c, 37, [30, 26, 14, 5]),
+    sense(0x7c, 38, [29, 25, 9, 6]),
+    sense(0x7c, 39, [28, 24, 4, 7]),
+    sense(0x80, 34, [31, 29, 23, 0]),
+    sense(0x80, 35, [30, 28, 18, 1]),
+    dac(0, 0x84, 25),
+    dac(1, 0x88, 26),
     RtcPad {
         offset: 0x8c,
         pad: 33,
@@ -232,18 +261,56 @@ const RTC_PADS: [RtcPad; 18] = [
         pull_down: 1 << 28,
         mux_sel: 1 << 18,
         hold: 1 << 29,
+        input: 1 << 11,
+        function: 0x3 << 15,
+        sleeps: 1 << 14,
+        hold_force: 1 << 17,
         strength: 30,
         analog: (1 << 19, "the 32 kHz crystal's pads"),
     },
-    touch(0x94, 4),
-    touch(0x98, 0),
-    touch(0x9c, 2),
-    touch(0xa0, 15),
-    touch(0xa4, 13),
-    touch(0xa8, 12),
-    touch(0xac, 14),
-    touch(0xb0, 27),
+    RtcPad {
+        offset: 0x8c,
+        pad: 32,
+        pull_up: 1 << 22,
+        pull_down: 1 << 23,
+        mux_sel: 1 << 17,
+        hold: 1 << 24,
+        input: 1 << 5,
+        function: 0x3 << 9,
+        sleeps: 1 << 8,
+        hold_force: 1 << 16,
+        strength: 25,
+        analog: (1 << 19, "the 32 kHz crystal's pads"),
+    },
+    touch(0, 0x94, 4),
+    touch(1, 0x98, 0),
+    touch(2, 0x9c, 2),
+    touch(3, 0xa0, 15),
+    touch(4, 0xa4, 13),
+    touch(5, 0xa8, 12),
+    touch(6, 0xac, 14),
+    touch(7, 0xb0, 27),
 ];
+/// The pads with an RTC side.
+const RTC_SIDE: u64 = {
+    let (mut bits, mut k) = (0, 0);
+    while k < RTC_PADS.len() {
+        bits |= 1 << RTC_PADS[k].pad;
+        k += 1;
+    }
+    bits
+};
+/// The pad of each bit of `RTC_IO_DIG_PAD_HOLD_REG`, or 40 for none. `GPIO_HOLD_MASK` in
+/// `components/soc/esp32/gpio_periph.c`.
+const DIG_HOLDS: [u8; 17] = [3, 1, 6, 7, 8, 9, 10, 11, 5, 16, 17, 18, 19, 40, 21, 22, 23];
+/// Where the RTC's words for its 18 pads start in `RTC_GPIO_OUT_REG` and its fellows.
+const RTC_BITS_SHIFT: u32 = 14;
+/// `RTC_GPIO_PIN0_REG`, and past the last one. Each has `PAD_DRIVER`, `INT_TYPE` and
+/// `WAKEUP_ENABLE` where `GPIO_PINn` has them.
+const RTC_PINS: std::ops::Range<u32> = 0x28..0x70;
+const DIG_PAD_HOLD: u32 = 0x74;
+/// `RTC_IO_EXT_WAKEUP0_REG`, with the RTC's number of a pad from bit 27 on.
+const EXT_WAKEUP0: u32 = 0xbc;
 /// The registers of [`RTC_PADS`] from [`RTC_PADS_AT`] on, with their reset values.
 const RTC_WORDS: [u32; 14] = [
     0,
@@ -303,6 +370,32 @@ pub(crate) fn pads(mut bits: u64) -> impl Iterator<Item = usize> {
     })
 }
 
+/// What a pad does while a hold keeps it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Frozen {
+    drive: PadDrive,
+    weaker: u8,
+    /// Whether GPIO has the pad with its input on, and whether the RTC has.
+    inputs: [bool; 2],
+}
+
+impl Frozen {
+    const NONE: Frozen = Frozen {
+        drive: PadDrive::Off,
+        weaker: 0,
+        inputs: [false; 2],
+    };
+}
+
+/// The holds that RTC_CNTL sets for the pads.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Holds {
+    /// `RTC_CNTL_HOLD_FORCE_REG`.
+    pub(crate) force: u32,
+    /// `RTC_CNTL_DG_PAD_FORCE_UNHOLD`, with which no pad without an RTC side is held.
+    pub(crate) digital_off: bool,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Pins {
     out: u64,
@@ -314,6 +407,24 @@ pub(crate) struct Pins {
     /// Each pad's RTC pulls and strength as `FUN_PU`, `FUN_PD` and `FUN_DRV`, for the pads of
     /// [`RTC_PADS`].
     rtc_pulls: [Option<u32>; PADS],
+    /// The pads `MUX_SEL` gives to the RTC, and those of them with their RTC input on.
+    rtc_has: u64,
+    rtc_reads: u64,
+    /// `RTC_GPIO_OUT_REG`, `RTC_GPIO_ENABLE_REG` and `RTC_GPIO_PINn_REG`, a bit or a word for each
+    /// of [`RTC_PADS`].
+    rtc_out: u32,
+    rtc_enable: u32,
+    rtc_pin: [u32; RTC_PADS.len()],
+    dig_pad_hold: u32,
+    ext_wakeup0: u32,
+    holds: Holds,
+    /// Whether all the pads without an RTC side are held, for the length of a deep sleep.
+    auto_hold: bool,
+    /// The pads a hold keeps, and what each does.
+    held: u64,
+    frozen: [Frozen; PADS],
+    /// In a deep sleep, the pads whose side has its power.
+    powered: Option<u64>,
     pin: [u32; PADS],
     /// The pads each CPU takes interrupts from, the PRO CPU's first.
     enabled: [u64; 2],
@@ -354,6 +465,21 @@ impl Pins {
             mux,
             rtc: RTC_WORDS,
             rtc_pulls: [None; PADS],
+            rtc_has: 0,
+            rtc_reads: 0,
+            rtc_out: 0,
+            rtc_enable: 0,
+            rtc_pin: [0; RTC_PADS.len()],
+            dig_pad_hold: 0,
+            ext_wakeup0: 0,
+            holds: Holds {
+                force: 0,
+                digital_off: true,
+            },
+            auto_hold: false,
+            held: 0,
+            frozen: [Frozen::NONE; PADS],
+            powered: None,
             pin: [0; PADS],
             enabled: [0; 2],
             status: 0,
@@ -369,7 +495,7 @@ impl Pins {
             off_reads: [None; PADS],
         };
         for word in 0..RTC_WORDS.len() {
-            pins.take_rtc_pulls(word);
+            pins.take_rtc_pads(word);
         }
         for signal in UART_SIGNALS.into_iter().chain(i2c::SIGNALS.concat()).chain(
             spi::OUTPUTS
@@ -385,7 +511,7 @@ impl Pins {
     }
 
     /// A reset of the digital core, and with `rtc` of the RTC domain. The nets keep their levels,
-    /// and without `rtc` the RTC side keeps its pulls.
+    /// and without `rtc` the RTC side and the holds keep all they have.
     pub(crate) fn reset(&mut self, rtc: bool) {
         let old = std::mem::replace(self, Pins::new());
         self.nets = old.nets;
@@ -394,6 +520,16 @@ impl Pins {
             self.strap = old.strap;
             self.rtc = old.rtc;
             self.rtc_pulls = old.rtc_pulls;
+            (self.rtc_has, self.rtc_reads) = (old.rtc_has, old.rtc_reads);
+            self.rtc_out = old.rtc_out;
+            self.rtc_enable = old.rtc_enable;
+            self.rtc_pin = old.rtc_pin;
+            self.dig_pad_hold = old.dig_pad_hold;
+            self.ext_wakeup0 = old.ext_wakeup0;
+            self.holds = old.holds;
+            self.auto_hold = old.auto_hold;
+            (self.held, self.frozen) = (old.held, old.frozen);
+            self.powered = old.powered;
         }
         self.refresh(ALL);
         self.status = 0;
@@ -646,9 +782,23 @@ impl Pins {
         }
     }
 
-    /// The level the pad's output gives it, while its output is on.
+    /// The level the RTC's GPIO gives `pad`, which it has, while its output is on.
+    fn rtc_output(&self, pad: usize) -> Option<bool> {
+        let index = RTC_PADS.iter().position(|rtc| rtc.pad == pad)?;
+        let on = self.rtc_enable >> index & 1 != 0 && OUTPUTS >> pad & 1 != 0;
+        let level = self.rtc_out >> index & 1 != 0;
+        let open_drain = self.rtc_pin[index] & PAD_DRIVER != 0;
+        (on && !(open_drain && level)).then_some(level)
+    }
+
+    /// Whether GPIO has no say in what `pad` does: a hold, the RTC or a deep sleep has it.
+    fn is_away(&self, pad: usize) -> bool {
+        (self.held | self.rtc_has) >> pad & 1 != 0 || self.powered.is_some()
+    }
+
+    /// The level the output GPIO or IO_MUX gives the pad, while that is on.
     fn output(&self, pad: usize) -> Option<bool> {
-        if OUTPUTS >> pad & 1 == 0 {
+        if OUTPUTS >> pad & 1 == 0 || self.is_away(pad) {
             return None;
         }
         let signal = self.sources[pad].map(|signal| self.signals[usize::from(signal)]);
@@ -675,6 +825,9 @@ impl Pins {
     /// How many times the pad's strength is halved from the strongest, 0 while it does not drive.
     pub(crate) fn weaker(&self, pad: u8) -> u8 {
         let pad = usize::from(pad);
+        if self.held >> pad & 1 != 0 {
+            return self.frozen[pad].weaker;
+        }
         if !matches!(self.drives[pad], PadDrive::High | PadDrive::Low) {
             return 0;
         }
@@ -683,8 +836,20 @@ impl Pins {
     }
 
     fn driven(&self, pad: usize) -> PadDrive {
-        let open_drain = self.pin[pad] & PAD_DRIVER != 0;
-        match self.output(pad) {
+        if self.held >> pad & 1 != 0 {
+            return self.frozen[pad].drive;
+        }
+        if self.powered.is_some_and(|powered| powered >> pad & 1 == 0) {
+            return PadDrive::Off;
+        }
+        let rtc = self.rtc_has >> pad & 1 != 0;
+        let open_drain = !rtc && self.pin[pad] & PAD_DRIVER != 0;
+        let output = if rtc {
+            self.rtc_output(pad)
+        } else {
+            self.output(pad)
+        };
+        match output {
             Some(true) if !open_drain => PadDrive::High,
             Some(false) => PadDrive::Low,
             _ => match self.pulls(pad) {
@@ -696,9 +861,142 @@ impl Pins {
         }
     }
 
+    /// Whether GPIO has the pad with its input on, and whether the RTC has.
+    fn listens(&self, pad: usize) -> [bool; 2] {
+        if self.held >> pad & 1 != 0 {
+            return self.frozen[pad].inputs;
+        }
+        let gpio = self.mux[pad] & FUN_IE != 0 && self.rtc_has >> pad & 1 == 0;
+        [gpio, self.rtc_reads >> pad & 1 != 0]
+    }
+
     /// Whether the pad reads high, with its input on.
     fn input(&self, pad: usize) -> bool {
-        self.mux[pad] & FUN_IE != 0 && self.levels >> pad & 1 != 0
+        self.levels >> pad & 1 != 0 && self.listens(pad)[0]
+    }
+
+    /// The RTC's pads that read high, a bit for each of [`RTC_PADS`].
+    fn rtc_inputs(&self) -> u32 {
+        let high = |rtc: &RtcPad| self.levels >> rtc.pad & 1 != 0 && self.listens(rtc.pad)[1];
+        let pads = RTC_PADS.iter().zip(0..);
+        pads.fold(0, |bits, (rtc, index)| bits | u32::from(high(rtc)) << index)
+    }
+
+    /// Holds and lets go of the pads as the registers now say, and returns those that changed.
+    fn follow_holds(&mut self) -> u64 {
+        let mut held = 0;
+        for rtc in &RTC_PADS {
+            let word = self.rtc[Self::rtc_word(rtc.offset).expect("a pad's register")];
+            let on = word & rtc.hold != 0 || self.holds.force & rtc.hold_force != 0;
+            held |= u64::from(on) << rtc.pad;
+        }
+        // In a deep sleep the pads with no RTC side are held all together or not at all.
+        if self.auto_hold {
+            held |= ALL & !RTC_SIDE;
+        } else if !self.holds.digital_off && self.powered.is_none() {
+            for (bit, &pad) in DIG_HOLDS.iter().enumerate() {
+                held |= u64::from(self.dig_pad_hold >> bit & 1) << pad;
+            }
+            held &= ALL;
+        }
+        for pad in pads(held & !self.held) {
+            self.frozen[pad] = Frozen {
+                drive: self.drives[pad],
+                weaker: self.weaker(pad as u8),
+                inputs: self.listens(pad),
+            };
+        }
+        let changed = held ^ self.held;
+        self.held = held;
+        changed
+    }
+
+    /// Takes the holds RTC_CNTL sets.
+    pub(crate) fn hold(&mut self, holds: Holds) {
+        self.holds = holds;
+        let changed = self.follow_holds();
+        self.refresh(changed);
+    }
+
+    /// The chip goes into a deep sleep, with all the pads that have no RTC side held or none, and
+    /// with power on the RTC's side of the others or not.
+    pub(crate) fn sleep(&mut self, auto_hold: bool, rtc_powered: bool) {
+        self.auto_hold = auto_hold && !self.holds.digital_off;
+        self.powered = Some(if rtc_powered { RTC_SIDE } else { 0 });
+        self.follow_holds();
+        self.refresh(ALL);
+    }
+
+    /// The chip wakes from a deep sleep, which reset GPIO and IO_MUX as it began. A hold bit still
+    /// set holds its pad on as the sleep did, or as the reset leaves it.
+    pub(crate) fn wake(&mut self) {
+        self.auto_hold = false;
+        self.powered = None;
+        self.refresh(ALL & !self.held);
+        let changed = self.follow_holds();
+        self.refresh(changed);
+    }
+
+    /// Sets the level of a pad's net while GPIO's clock stands, so no edge latches.
+    pub(crate) fn set_net_asleep(&mut self, pad: u8, level: bool) {
+        let status = self.status;
+        self.set_net(pad, level);
+        self.status = status;
+    }
+
+    /// Whether the pad `RTC_IO_EXT_WAKEUP0_REG` picks reads `high`, with its RTC input on.
+    pub(crate) fn wakes_ext0(&self, high: bool) -> bool {
+        let index = self.ext_wakeup0 >> 27;
+        let pad = RTC_PADS.get(index as usize).map(|rtc| rtc.pad);
+        pad.is_some_and(|pad| self.listens(pad)[1] && (self.levels >> pad & 1 != 0) == high)
+    }
+
+    /// The pads of `select`, a bit for each of [`RTC_PADS`], that wake the chip as `ext1` does: any
+    /// that reads high, or with `high` false all of them once each reads low. A pad whose input is
+    /// off reads low.
+    pub(crate) fn wakes_ext1(&self, select: u32, high: bool) -> u32 {
+        match self.rtc_inputs() & select {
+            up if high => up,
+            0 => select,
+            _ => 0,
+        }
+    }
+
+    /// Whether a pad stands at the level that `GPIO_PINn` or `RTC_GPIO_PINn` has wake the chip from
+    /// a light sleep.
+    pub(crate) fn wakes_light_sleep(&self) -> bool {
+        let stands = |word: u32, pad: usize, on: bool| {
+            let high = on && self.levels >> pad & 1 != 0;
+            word & WAKEUP != 0
+                && match word >> INT_TYPE_SHIFT & 0x7 {
+                    4 => !high,
+                    5 => high,
+                    _ => false,
+                }
+        };
+        let on = |pad| self.listens(pad) != [false; 2];
+        let rtc = RTC_PADS.iter().zip(self.rtc_pin);
+        (0..PADS).any(|pad| stands(self.pin[pad], pad, on(pad)))
+            || rtc
+                .into_iter()
+                .any(|(rtc, word)| stands(word, rtc.pad, on(rtc.pad)))
+    }
+
+    /// The chip falls asleep at `now` and wakes by the pads of `select`, as `ext1` takes them, and
+    /// with `ext0` by its pad, which reads each of them from there on.
+    pub(crate) fn watched_asleep(&mut self, now: Tick, ext0: bool, select: u32) {
+        let ext0 = if ext0 {
+            1 << (self.ext_wakeup0 >> 27)
+        } else {
+            0
+        };
+        for (index, rtc) in RTC_PADS.iter().enumerate() {
+            let bit = 1 << rtc.pad;
+            if (select | ext0) >> index & 1 != 0 && self.unread & bit != 0 {
+                self.unread &= !bit;
+                self.off_reads[rtc.pad] = Some(now);
+            }
+        }
     }
 
     /// Takes what the pads of `changed` now drive and read, and latches their edges.
@@ -795,7 +1093,7 @@ impl Pins {
 
     fn read_off(&mut self, now: Tick, among: u64) {
         for pad in pads(among) {
-            if self.mux[pad] & FUN_IE != 0 {
+            if self.listens(pad)[0] {
                 self.unread &= !(1 << pad);
                 self.off_reads[pad] = Some(now);
             }
@@ -869,9 +1167,6 @@ impl Pins {
                 let pad = (offset - 0x88) as usize / 4;
                 if value & INT_ENA_OTHERS != 0 {
                     return refused("a pin interrupt as an NMI or for the SDIO slave");
-                }
-                if value & WAKEUP != 0 {
-                    return refused("a pin that wakes the chip");
                 }
                 if value >> INT_TYPE_SHIFT & 0x7 > 5 {
                     return refused("a reserved interrupt type");
@@ -960,48 +1255,92 @@ impl Pins {
 
     /// The register at `offset` in the RTC_IO block.
     pub(crate) fn read_rtc(&self, offset: u32) -> Option<u32> {
-        match offset {
-            // `RTC_GPIO_ENABLE_W1TC_REG`, `RTC_GPIO_PIN0_REG` on, `RTC_IO_DIG_PAD_HOLD_REG` and
-            // `RTC_IO_HALL_SENS_REG`, where a store only takes the value they hold.
-            0x14 | 0x28..=0x6c | 0x74 | 0x78 => Some(0),
-            _ => Some(self.rtc[Self::rtc_word(offset)?]),
+        Some(match offset {
+            0x00 => self.rtc_out << RTC_BITS_SHIFT,
+            0x0c => self.rtc_enable << RTC_BITS_SHIFT,
+            0x04 | 0x08 | 0x10 | 0x14 => 0,
+            0x24 => self.rtc_inputs() << RTC_BITS_SHIFT,
+            _ if RTC_PINS.contains(&offset) => self.rtc_pin[(offset - RTC_PINS.start) as usize / 4],
+            DIG_PAD_HOLD => self.dig_pad_hold,
+            // `RTC_IO_HALL_SENS_REG`, where a store only takes the value it holds.
+            0x78 => 0,
+            EXT_WAKEUP0 => self.ext_wakeup0,
+            _ => self.rtc[Self::rtc_word(offset)?],
+        })
+    }
+
+    /// Whether a store of `value` at `offset` in the RTC_IO block may give a pad to the RTC or to
+    /// GPIO, or hold one or let it go.
+    pub(crate) fn turns_rtc(&self, offset: u32, value: u32) -> bool {
+        if offset == DIG_PAD_HOLD {
+            return value != self.dig_pad_hold;
         }
+        let Some(word) = Self::rtc_word(offset) else {
+            return false;
+        };
+        let pads = RTC_PADS.iter().filter(|pad| pad.offset == offset);
+        let bits = pads.fold(0, |bits, pad| bits | pad.mux_sel | pad.hold);
+        (self.rtc[word] ^ value) & bits != 0
     }
 
     pub(crate) fn write_rtc(&mut self, offset: u32, value: u32) -> Option<Result<(), Refused>> {
         let refused = |what| Some(Err(Refused::Setting(RTC_PART, what)));
+        let bits = value >> RTC_BITS_SHIFT;
         match offset {
-            0x14 => return Some(Ok(())),
-            0x28..=0x6c if value == 0 => return Some(Ok(())),
-            0x28..=0x6c => return refused("a pin of the RTC as an interrupt or a wake source"),
-            0x74 if value == 0 => return Some(Ok(())),
-            0x74 => return refused("a hold of a pin"),
+            0x00 => self.rtc_out = bits,
+            0x04 => self.rtc_out |= bits,
+            0x08 => self.rtc_out &= !bits,
+            0x0c => self.rtc_enable = bits,
+            0x10 => self.rtc_enable |= bits,
+            0x14 => self.rtc_enable &= !bits,
+            _ if RTC_PINS.contains(&offset) => {
+                self.rtc_pin[(offset - RTC_PINS.start) as usize / 4] = value;
+            }
+            DIG_PAD_HOLD => {
+                self.dig_pad_hold = value;
+                let changed = self.follow_holds();
+                self.refresh(changed);
+                return Some(Ok(()));
+            }
             0x78 if value == 0 => return Some(Ok(())),
             0x78 => return refused("the Hall sensor"),
-            _ => {}
+            EXT_WAKEUP0 => {
+                self.ext_wakeup0 = value;
+                return Some(Ok(()));
+            }
+            _ => return self.write_rtc_pads(offset, value),
         }
+        self.refresh(RTC_SIDE);
+        Some(Ok(()))
+    }
+
+    /// A store to the register at `offset`, which has pads of [`RTC_PADS`].
+    fn write_rtc_pads(&mut self, offset: u32, value: u32) -> Option<Result<(), Refused>> {
+        let refused = |what| Some(Err(Refused::Setting(RTC_PART, what)));
         let word = Self::rtc_word(offset)?;
         for pad in RTC_PADS.iter().filter(|pad| pad.offset == offset) {
             if value & pad.analog.0 != 0 {
                 return refused(pad.analog.1);
             }
-            if value & pad.mux_sel != 0 {
-                return refused(
-                    "a pin given to the RTC, as touch, the ULP and a wake from sleep take it",
-                );
+            if value & pad.mux_sel != 0 && value & pad.function != 0 {
+                return refused("a pin given to the ULP's I2C or another RTC function");
             }
-            if value & pad.hold != 0 {
-                return refused("a hold of a pin");
+            if value & pad.sleeps != 0 {
+                return refused("a pin's own settings for a sleep");
             }
         }
         self.rtc[word] = value;
-        let changed = self.take_rtc_pulls(word);
+        let here = self.take_rtc_pads(word);
+        self.refresh(here);
+        // A hold that starts here keeps what the rest of the store set.
+        let changed = self.follow_holds();
         self.refresh(changed);
         Some(Ok(()))
     }
 
-    /// Takes the pulls and strengths RTC_IO's word `word` sets, and returns its pads.
-    fn take_rtc_pulls(&mut self, word: usize) -> u64 {
+    /// Takes the pulls and strengths RTC_IO's word `word` sets, which pads the RTC has and which of
+    /// them it reads, and returns the word's pads.
+    fn take_rtc_pads(&mut self, word: usize) -> u64 {
         let offset = RTC_PADS_AT + 4 * word as u32;
         let mut bits = 0;
         for pad in RTC_PADS.iter().filter(|pad| pad.offset == offset) {
@@ -1009,7 +1348,12 @@ impl Pins {
             let strength = (self.rtc[word] >> pad.strength & 0x3) << FUN_DRV_SHIFT;
             let pulls = on(pad.pull_up, FUN_PU) | on(pad.pull_down, FUN_PD);
             self.rtc_pulls[pad.pad] = Some(pulls | strength);
-            bits |= 1 << pad.pad;
+            let bit = 1 << pad.pad;
+            let given = u64::from(self.rtc[word] & pad.mux_sel != 0) << pad.pad;
+            let input = u64::from(self.rtc[word] & pad.input != 0) << pad.pad;
+            self.rtc_has = self.rtc_has & !bit | given;
+            self.rtc_reads = self.rtc_reads & !bit | given & input;
+            bits |= bit;
         }
         bits
     }
@@ -1195,18 +1539,134 @@ mod tests {
         assert_eq!(pins.output(10), Some(true));
     }
 
+    /// GPIO4 given to the RTC, whose channel 10 it is: bit 24 of the RTC's registers.
+    #[test]
+    fn the_rtc_drives_and_reads_a_pad_given_to_it() {
+        let rtc = |pins: &mut Pins, offset, value| {
+            pins.write_rtc(offset, value).unwrap().unwrap();
+        };
+        let mut pins = Pins::new();
+        pins.write_mux(mux(4), 2 << MCU_SEL_SHIFT | FUN_IE, 4);
+        write(&mut pins, 0x24, 1 << 4);
+        assert_eq!(pins.drive(4), PadDrive::Low);
+        assert!(pins.turns_rtc(0x94, 1 << 19), "MUX_SEL");
+        rtc(&mut pins, 0x94, 1 << 19 | 1 << 13);
+        assert_eq!(pins.drive(4), PadDrive::Off, "the RTC has its output off");
+        rtc(&mut pins, 0x10, 1 << 24);
+        rtc(&mut pins, 0x04, 1 << 24);
+        assert_eq!(pins.drive(4), PadDrive::High);
+        assert_eq!(pins.read_rtc(0x24), Some(1 << 24));
+        assert_eq!(pins.read(0x3c).unwrap() >> 4 & 1, 0, "GPIO reads nothing");
+        rtc(&mut pins, 0x28 + 40, PAD_DRIVER);
+        assert_eq!(pins.drive(4), PadDrive::Off, "open drain");
+        rtc(&mut pins, 0x94, 0);
+        assert_eq!(pins.drive(4), PadDrive::Low, "GPIO has it again");
+    }
+
+    #[test]
+    fn a_hold_keeps_a_pad_until_it_ends() {
+        let mut pins = Pins::new();
+        for (pad, high) in [(18, 1 << 18), (19, 1 << 19), (4, 1 << 4)] {
+            pins.write_mux(mux(pad), 2 << MCU_SEL_SHIFT | FUN_IE, 4);
+            write(&mut pins, 0x24, high);
+            write(&mut pins, 0x08, high);
+        }
+        let holds = |force, digital_off| Holds { force, digital_off };
+        pins.write_rtc(DIG_PAD_HOLD, 1 << 11);
+        write(&mut pins, 0x0c, 1 << 18);
+        assert_eq!(
+            pins.drive(18),
+            PadDrive::Low,
+            "RTC_CNTL lets no digital pad be held"
+        );
+        write(&mut pins, 0x08, 1 << 18);
+        // GPIO4 by its bit of `RTC_CNTL_HOLD_FORCE_REG`.
+        pins.hold(holds(1 << 8, false));
+        write(&mut pins, 0x0c, 1 << 18 | 1 << 4);
+        assert_eq!([18, 4].map(|pad| pins.drive(pad)), [PadDrive::High; 2]);
+        pins.reset(false);
+        assert_eq!([18, 4].map(|pad| pins.drive(pad)), [PadDrive::High; 2]);
+        pins.hold(holds(0, false));
+        assert_eq!(pins.drive(4), PadDrive::PullDown, "as the reset left it");
+        pins.reset(true);
+        assert_eq!(pins.drive(18), PadDrive::Off, "power-on ends all of them");
+    }
+
+    #[test]
+    fn a_deep_sleep_lets_go_of_the_pads_with_no_power_and_no_hold() {
+        let up = || {
+            let mut pins = Pins::new();
+            for pad in [18, 19, 4] {
+                pins.write_mux(mux(pad), 2 << MCU_SEL_SHIFT, 4);
+                write(&mut pins, 0x24, 1 << pad);
+                write(&mut pins, 0x08, 1 << pad);
+            }
+            pins.write_rtc(0x94, 1 << 27).unwrap().unwrap();
+            pins.write_rtc(DIG_PAD_HOLD, 1 << 11);
+            pins.hold(Holds {
+                force: 0,
+                digital_off: false,
+            });
+            pins
+        };
+        let drives = |pins: &Pins| [18, 19, 4].map(|pad| pins.drive(pad));
+        let (high, off, pulled) = (PadDrive::High, PadDrive::Off, PadDrive::PullUp);
+        let mut pins = up();
+        pins.sleep(false, true);
+        assert_eq!(drives(&pins), [off, off, pulled]);
+        let mut pins = up();
+        pins.sleep(true, false);
+        assert_eq!(drives(&pins), [high, high, off]);
+        pins.reset(false);
+        assert_eq!(drives(&pins), [high, high, off]);
+        pins.wake();
+        assert_eq!(
+            drives(&pins),
+            [high, off, pulled],
+            "GPIO18 has a hold of its own"
+        );
+    }
+
+    #[test]
+    fn a_pad_wakes_the_chip_by_the_level_asked_for() {
+        let mut pins = Pins::new();
+        for pad in [4, 0] {
+            let rtc = if pad == 4 { 0x94 } else { 0x98 };
+            pins.write_rtc(rtc, 1 << 19 | 1 << 13).unwrap().unwrap();
+            pins.set_net(pad, false);
+        }
+        let both = 1 << 10 | 1 << 11;
+        pins.write_rtc(EXT_WAKEUP0, 10 << 27);
+        assert!(pins.wakes_ext0(false) && !pins.wakes_ext0(true));
+        assert_eq!(
+            [true, false].map(|high| pins.wakes_ext1(both, high)),
+            [0, both]
+        );
+        pins.set_net(4, true);
+        assert!(pins.wakes_ext0(true) && !pins.wakes_ext0(false));
+        assert_eq!(
+            [true, false].map(|high| pins.wakes_ext1(both, high)),
+            [1 << 10, 0]
+        );
+
+        assert!(!pins.wakes_light_sleep());
+        pins.write_mux(mux(18), 2 << MCU_SEL_SHIFT | FUN_IE, 4);
+        write(&mut pins, 0x88 + 4 * 18, WAKEUP | 5 << INT_TYPE_SHIFT);
+        assert!(!pins.wakes_light_sleep());
+        pins.set_net(18, true);
+        assert!(pins.wakes_light_sleep());
+    }
+
     #[test]
     fn what_the_pads_do_not_do_is_refused_by_name() {
         let mut pins = Pins::new();
         let refusal = |told: Option<Result<(), Refused>>| told.unwrap().unwrap_err().to_string();
         assert!(refusal(pins.write_rtc(0x84, 1 << 18)).contains("the DAC"));
         assert!(refusal(pins.write_rtc(0x94, 1 << 20)).contains("a touch pad"));
-        assert!(refusal(pins.write_rtc(0x94, 1 << 19)).contains("given to the RTC"));
-        assert!(refusal(pins.write_rtc(0x80, 1 << 29)).contains("from sleep"));
+        assert!(refusal(pins.write_rtc(0x94, 1 << 19 | 1 << 17)).contains("RTC function"));
+        assert!(refusal(pins.write_rtc(0x80, 1 << 25)).contains("for a sleep"));
         assert_eq!(pins.write_rtc(0x80, 1 << 23), Some(Ok(())), "a plain input");
-        assert!(refusal(pins.write_rtc(0x74, 1)).contains("hold"));
         assert!(refusal(pins.write_rtc(0x78, 1 << 31)).contains("the Hall sensor"));
-        assert!(refusal(pins.write(0x88, WAKEUP, 4)).contains("wakes"));
         assert!(refusal(pins.write_mux(mux(0), 1 << 12, 4)).contains("clock output"));
         assert!(pins.write_rtc(0x90, 0).is_none());
         assert!(pins.write(0x00, 0, 4).is_none());

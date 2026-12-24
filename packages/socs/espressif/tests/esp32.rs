@@ -172,8 +172,6 @@ fn a_part_no_model_runs_is_named() {
         (b'd', "the DAC"),
         (b'i', "I2S0"),
         (b'c', "CAN (TWAI)"),
-        (b'z', "a deep sleep"),
-        (b'l', "a light sleep"),
         (b'a', "the ADC's continuous mode, which runs through I2S0"),
         (b'w', "I2C0: a use as a slave"),
         (b's', "SPI2 (HSPI): a use as a slave"),
@@ -250,13 +248,10 @@ fn a_boot_into_a_flash_that_still_erases_goes_as_the_rom_says() {
 }
 
 #[test]
-fn a_sleep_the_ulp_and_each_touch_pad_name_themselves() {
+fn the_ulp_and_each_touch_pad_name_themselves() {
     on_both_roms(|rom| {
         let booted = mishaps(rom);
         for (letter, part) in [
-            (b'z', "a deep sleep"),
-            (b'Z', "a deep sleep"),
-            (b'l', "a light sleep"),
             (b'u', "the ULP coprocessor"),
             (b't', "the touch pads"),
             (b'T', "the touch pads"),

@@ -21,7 +21,10 @@
 //! manual says fewer, but Arduino runs with a threshold of 0 and waits for this interrupt in each
 //! print of over 128 bytes, and Espressif's QEMU compares the same way.
 //!
-//! The model refuses flow control, RS-485, IrDA, a break, baud rate detection and a FIFO larger
+//! IDF holds each transmitter with `UART_FORCE_XOFF` around a light sleep. The byte on its way out
+//! ends, and the next waits for `UART_FORCE_XON`.
+//!
+//! The model refuses other flow control, RS-485, IrDA, a break, baud rate detection and a FIFO larger
 //! than 128 bytes.
 //!
 //! ESP32 TRM v5.5, chapter 13, and IDF v5.5.5, `components/soc/esp32/register/soc/uart_reg.h`
@@ -57,7 +60,8 @@ const MEM_RX_STATUS: u32 = 0x60;
 const DATE: u32 = 0x78;
 const ID: u32 = 0x7c;
 
-/// `UART_FORCE_XOFF`.
+/// `UART_FORCE_XON` and `UART_FORCE_XOFF`.
+const FORCE_XON: u32 = 1 << 2;
 const FORCE_XOFF: u32 = 1 << 3;
 
 const FULL: u32 = 1 << 0;
@@ -201,6 +205,9 @@ pub(crate) struct Uart {
     mem_conf: u32,
     idle_conf: u32,
     rs485_conf: u32,
+    flow_conf: u32,
+    /// `UART_FORCE_XOFF` holds the bytes in the TX FIFO, until `UART_FORCE_XON`.
+    stopped: bool,
     /// The registers from `SLEEP_CONF` to `AT_CMD_CHAR` that only hold a value.
     held: [u32; 8],
     enabled: u32,
@@ -234,6 +241,8 @@ impl Uart {
             mem_conf: MEM_CONF_RESET,
             idle_conf: 0x00a4_0100,
             rs485_conf: 0,
+            flow_conf: 0,
+            stopped: false,
             held: [0xf0, 0, 0, 0, 0, 0, 0, 0],
             enabled: 0,
             raw: 0,
@@ -305,6 +314,24 @@ impl Uart {
         }
     }
 
+    /// Leaves out `delta` ticks for which its clock stood.
+    pub(crate) fn pause(&mut self, delta: u64) {
+        if let Some(sending) = &mut self.sending {
+            sending.frame.origin += delta as i64;
+        }
+        if let Some(taking) = &mut self.taking {
+            taking.frame.origin += delta as i64;
+        }
+        for at in self.times_out.iter_mut().chain([&mut self.rests]) {
+            at.0 += delta;
+        }
+    }
+
+    /// Whether a byte is on its way out.
+    pub(crate) fn sends(&self) -> bool {
+        self.sending.is_some()
+    }
+
     fn frame(&self, start: Tick) -> Frame {
         Frame {
             origin: start.0 as i64,
@@ -340,7 +367,7 @@ impl Uart {
 
     /// Starts the next byte at `at` if one waits and the line is free.
     fn start(&mut self, at: Tick) {
-        if self.sending.is_some() || at < self.rests {
+        if self.sending.is_some() || self.stopped || at < self.rests {
             return;
         }
         let Some(byte) = self.tx.pop_front() else {
@@ -380,7 +407,7 @@ impl Uart {
     pub(crate) fn next_edge(&self) -> Option<Tick> {
         match &self.sending {
             Some(sending) => Some(sending.frame.at(sending.next_halves())),
-            None => (!self.tx.is_empty()).then_some(self.rests),
+            None => (!self.tx.is_empty() && !self.stopped).then_some(self.rests),
         }
     }
 
@@ -555,7 +582,8 @@ impl Uart {
             INT_RAW => self.pending(),
             INT_ST => self.pending() & self.enabled,
             INT_ENA => self.enabled,
-            INT_CLR | FLOW_CONF => 0,
+            INT_CLR => 0,
+            FLOW_CONF => self.flow_conf,
             CLKDIV => self.clkdiv,
             AUTOBAUD => self.autobaud,
             STATUS => {
@@ -620,12 +648,18 @@ impl Uart {
             }
             CONF1 if value & RX_FLOW_EN != 0 => return refused("hardware flow control"),
             CONF1 => self.conf1 = value,
-            // Only IDF's entry to a light sleep holds the transmitter back this way.
-            FLOW_CONF if value & FORCE_XOFF != 0 => {
-                return Some(Err(Refused::Setting("the RTC controller", "a light sleep")));
+            FLOW_CONF if value & !(FORCE_XON | FORCE_XOFF) != 0 => {
+                return refused("software flow control");
             }
-            FLOW_CONF if value != 0 => return refused("software flow control"),
-            FLOW_CONF => {}
+            FLOW_CONF => {
+                self.flow_conf = value;
+                if value & FORCE_XOFF != 0 {
+                    self.stopped = true;
+                } else if value & FORCE_XON != 0 {
+                    self.stopped = false;
+                    self.start(now);
+                }
+            }
             IDLE_CONF => self.idle_conf = value,
             RS485_CONF if value & !DL1_EN != 0 => return refused("RS-485"),
             RS485_CONF => self.rs485_conf = value,
@@ -717,6 +751,26 @@ mod tests {
         assert_eq!(uart.read(MEM_RX_STATUS), Some(2 << 13 | 2 << 2));
         assert_ne!(uart.read(INT_RAW).unwrap() & TX_DONE, 0);
         assert_eq!(uart.read(INT_RAW).unwrap() & (FRM_ERR | PARITY_ERR), 0);
+    }
+
+    #[test]
+    fn a_held_transmitter_ends_its_byte_and_goes_on_when_let_go() {
+        let mut uart = uart();
+        for byte in [0x55, 0xff] {
+            write(&mut uart, 100, FIFO, byte);
+        }
+        write(&mut uart, 200, FLOW_CONF, FORCE_XOFF);
+        run(&mut uart, 5_000);
+        assert_eq!(uart.take_sent(), [(Tick(700), 0x55)]);
+        assert!(!uart.sends());
+        uart.pause(1_000);
+        write(&mut uart, 6_000, FLOW_CONF, 0);
+        assert!(!uart.sends(), "until UART_FORCE_XON");
+        write(&mut uart, 6_000, FLOW_CONF, FORCE_XON);
+        run(&mut uart, 9_000);
+        assert_eq!(uart.take_sent(), [(Tick(6_600), 0xff)]);
+        let refused = uart.write(Tick(9_000), FLOW_CONF, 1);
+        assert!(refused.unwrap().is_err(), "the bytes that hold it");
     }
 
     #[test]

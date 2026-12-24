@@ -15,16 +15,28 @@
 //! a supply that stays low. The model refuses its reset of the chip, which no Arduino sketch
 //! turns on, and leaves out what it does to the flash and the radio.
 //!
-//! A store that puts the chip to sleep is refused.
+//! A store of `RTC_CNTL_SLEEP_EN` puts the chip to sleep, light or deep, until one of the sources
+//! `RTC_CNTL_WAKEUP_ENA` names is up: the timer, once its count reaches `RTC_CNTL_SLP_VAL`, a pin
+//! as `ext0`, pins as `ext1`, and in a light sleep a pin as GPIO. The RTC's own count takes the
+//! sleep's times: at least `RTC_CNTL_MIN_SLP_VAL` asleep, and from the source on the waits for the
+//! crystal and the 8 MHz oscillator that lost their power, then [`WAKEUP_DELAY`]. A deep sleep adds
+//! the wait for the digital core's power. The model takes the sleep to start at the store. A wake by
+//! GPIO whose pin is up already is rejected, and the chip runs on. The watchdog rests in a sleep
+//! where `RTC_CNTL_WDT_PAUSE_IN_SLP` says so.
 //!
-//! IDF v5.5.5, `components/soc/esp32/register/soc/rtc_cntl_reg.h` and
-//! `components/esp_rom/esp32/include/esp32/rom/rtc.h`.
+//! The model refuses a wake by touch, the ULP, a UART, SDIO, Wi-Fi or Bluetooth.
+//!
+//! IDF v5.5.5, `components/soc/esp32/register/soc/rtc_cntl_reg.h`,
+//! `components/esp_rom/esp32/include/esp32/rom/rtc.h` and
+//! `components/esp_hw_support/port/esp32/rtc_sleep.c`.
 
 use super::blocks::Refused;
+use super::pins::Pins;
 use super::timers::{FAST_HZ, WDT_KEY};
 use super::watchdog::{Act, Watchdog};
 use crate::s3::clock::{TICK_HZ, XTAL};
 use crate::s3::{CoreId, Tick};
+use crate::sleep::Sleeping;
 
 pub(crate) const BASE: u32 = 0x3ff4_8000;
 
@@ -33,20 +45,69 @@ pub(crate) const SLOW_HZ: u64 = 150_000;
 const SLOW: u64 = TICK_HZ / SLOW_HZ;
 
 const OPTIONS0: u32 = 0x00;
+const SLP_TIMER0: u32 = 0x04;
+const SLP_TIMER1: u32 = 0x08;
 const TIME_UPDATE: u32 = 0x0c;
 const TIME0: u32 = 0x10;
 const TIME1: u32 = 0x14;
 const STATE0: u32 = 0x18;
+const TIMER1: u32 = 0x1c;
+const TIMER4: u32 = 0x28;
+const TIMER5: u32 = 0x2c;
 const RESET_STATE: u32 = 0x34;
+const WAKEUP_STATE: u32 = 0x38;
 const INT_ENA: u32 = 0x3c;
+const INT_RAW: u32 = 0x40;
 const INT_ST: u32 = 0x44;
 const INT_CLR: u32 = 0x48;
+const EXT_WAKEUP_CONF: u32 = 0x60;
+const SLP_REJECT_CONF: u32 = 0x64;
 const CLK_CONF: u32 = 0x70;
 const WDT_CONFIG0: u32 = 0x8c;
 const WDT_FEED: u32 = 0xa0;
 const WDT_WPROTECT: u32 = 0xa4;
 const SW_CPU_STALL: u32 = 0xac;
+const EXT_WAKEUP1: u32 = 0xcc;
+const EXT_WAKEUP1_STATUS: u32 = 0xd0;
 const BROWN_OUT: u32 = 0xd4;
+
+/// `RTC_CNTL_WAKEUP_ENA` and `RTC_CNTL_WAKEUP_CAUSE`, 11 bits each, with a bit for each source:
+/// `RTC_EXT0_TRIG_EN` and its fellows, `components/esp_hw_support/port/esp32/include/soc/rtc.h`.
+const WAKEUP_ENA_SHIFT: u32 = 11;
+const WAKEUP_CAUSE: u32 = 0x7ff;
+pub(crate) const EXT0: u32 = 1 << 0;
+pub(crate) const EXT1: u32 = 1 << 1;
+pub(crate) const GPIO: u32 = 1 << 2;
+pub(crate) const TIMER: u32 = 1 << 3;
+/// The sources no model has.
+const OTHER_SOURCES: [(u32, &str); 6] = [
+    (1 << 4, "a wake from sleep by SDIO"),
+    (1 << 5, "a wake from sleep by Wi-Fi"),
+    (1 << 6 | 1 << 7, "a wake from sleep by a UART"),
+    (1 << 8, "a wake from sleep by a touch pad"),
+    (1 << 9, "a wake from sleep by the ULP coprocessor"),
+    (1 << 10, "a wake from sleep by Bluetooth"),
+];
+/// `RTC_CNTL_EXT_WAKEUP1_LV` and `RTC_CNTL_EXT_WAKEUP0_LV`.
+const EXT1_HIGH: u32 = 1 << 31;
+const EXT0_HIGH: u32 = 1 << 30;
+/// `RTC_CNTL_EXT_WAKEUP1_STATUS_CLR` and `RTC_CNTL_EXT_WAKEUP1_SEL`.
+const EXT1_STATUS_CLR: u32 = 1 << 18;
+const EXT1_SEL: u32 = 0x3_ffff;
+/// `RTC_CNTL_DEEP_SLP_REJECT_EN`, `RTC_CNTL_LIGHT_SLP_REJECT_EN`, `RTC_CNTL_SDIO_REJECT_EN` and
+/// `RTC_CNTL_GPIO_REJECT_EN`.
+const DEEP_REJECT: u32 = 1 << 27;
+const LIGHT_REJECT: u32 = 1 << 26;
+const SDIO_REJECT: u32 = 1 << 25;
+const GPIO_REJECT: u32 = 1 << 24;
+/// `RTC_CNTL_SLP_WAKEUP_INT_RAW` and `RTC_CNTL_SLP_REJECT_INT_RAW`.
+const WAKEUP_INT: u32 = 1 << 0;
+const REJECT_INT: u32 = 1 << 1;
+/// Cycles of the slow clock that the wake takes past its waits, `RTC_CNTL_WAKEUP_DELAY_CYCLES`.
+const WAKEUP_DELAY: u64 = 7;
+/// `RTC_CNTL_XTL_FORCE_PU`, and `RTC_CNTL_CK8M_FORCE_PU` in `RTC_CNTL_CLK_CONF_REG`.
+const XTL_FORCE_PU: u32 = 1 << 13;
+const CK8M_FORCE_PU: u32 = 1 << 26;
 
 const UPDATE: u32 = 1 << 31;
 const TIME_VALID: u32 = 1 << 30;
@@ -80,6 +141,7 @@ const WDT_EN: u32 = 1 << 31;
 const WDT_EDGE_INT_EN: u32 = 1 << 18;
 const WDT_LEVEL_INT_EN: u32 = 1 << 17;
 const WDT_FLASHBOOT: u32 = 1 << 10;
+const WDT_PAUSE_IN_SLP: u32 = 1 << 7;
 
 const PART: &str = "the RTC controller";
 
@@ -98,6 +160,8 @@ pub enum ResetCause {
     PowerOn = 1,
     /// `RTC_CNTL_SW_SYS_RST`.
     Software = 3,
+    /// A wake from a deep sleep.
+    DeepSleep = 5,
     /// A stage of timer group 0's watchdog that resets the system.
     Timer0Watchdog = 7,
     /// The same of timer group 1's.
@@ -140,6 +204,16 @@ pub(crate) struct Rtc {
     enabled: u32,
     raw: u32,
     brown_out: u32,
+    /// `RTC_CNTL_SLP_TIMER0_REG` and `RTC_CNTL_SLP_TIMER1_REG`.
+    slp_val: [u32; 2],
+    /// `RTC_CNTL_TIMER1_REG`, `RTC_CNTL_TIMER4_REG` and `RTC_CNTL_TIMER5_REG`, the waits.
+    waits: [u32; 3],
+    /// `RTC_CNTL_WAKEUP_STATE_REG`, with the cause of the last wake.
+    wakeup: u32,
+    ext_wakeup: u32,
+    reject: u32,
+    ext1: u32,
+    ext1_status: u32,
     /// Bit `k` is level `k` of the brown-out detector, which the supply stands under.
     under: u8,
 }
@@ -160,6 +234,13 @@ impl Rtc {
             enabled: 0,
             raw: 0,
             brown_out: BROWN_OUT_RESET,
+            slp_val: [0; 2],
+            waits: [0x2814_0403, 0x1020_0a08, 0x1214_8001],
+            wakeup: 0x6000,
+            ext_wakeup: 0,
+            reject: 0,
+            ext1: 0,
+            ext1_status: 0,
             under: 0,
         };
         let acts = Rtc::acts(rtc.wdt_config0).expect("the reset value");
@@ -281,6 +362,109 @@ impl Rtc {
         self.dog.resets_at()
     }
 
+    /// The sources that may wake the chip, or what one of them would take that no model has.
+    pub(crate) fn wake_sources(&self) -> Result<u32, Refused> {
+        let enabled = self.wakeup >> WAKEUP_ENA_SHIFT & WAKEUP_CAUSE;
+        match (OTHER_SOURCES.iter()).find(|&(source, _)| enabled & source != 0) {
+            Some(&(_, what)) => Err(Refused::Setting(PART, what)),
+            None => Ok(enabled),
+        }
+    }
+
+    /// Those of [`Rtc::wake_sources`] that are up at `now`, with the pads as `pins` has them.
+    pub(crate) fn up(&self, now: Tick, pins: &Pins) -> u32 {
+        let enabled = self.wakeup >> WAKEUP_ENA_SHIFT;
+        let ext0 = || pins.wakes_ext0(self.ext_wakeup & EXT0_HIGH != 0);
+        let up = |source| match source {
+            EXT0 => ext0(),
+            EXT1 => self.ext1_up(pins) != 0,
+            GPIO => pins.wakes_light_sleep(),
+            _ => self.alarm().is_none_or(|alarm| alarm <= now),
+        };
+        let sources = [EXT0, EXT1, GPIO, TIMER].into_iter();
+        let sources = sources.filter(|source| enabled & source != 0);
+        sources
+            .filter(|&source| up(source))
+            .fold(0, |bits, source| bits | source)
+    }
+
+    fn ext1_up(&self, pins: &Pins) -> u32 {
+        pins.wakes_ext1(self.ext1, self.ext_wakeup & EXT1_HIGH != 0)
+    }
+
+    /// The pads that wake the chip as `ext1`, a bit for each by the RTC's number of it.
+    pub(crate) fn ext1_pads(&self) -> u32 {
+        self.ext1
+    }
+
+    /// When the timer's count reaches its alarm, unless that is past the end of time.
+    fn alarm(&self) -> Option<Tick> {
+        let count = u64::from(self.slp_val[1] & 0xffff) << 32 | u64::from(self.slp_val[0]);
+        let ticks = count.checked_mul(SLOW)?.checked_add(self.since.0);
+        ticks.map(Tick)
+    }
+
+    /// Whether `RTC_CNTL_SLP_REJECT_CONF_REG` keeps the chip from a sleep that a pin would end at
+    /// once, as a wake by GPIO, and notes that it did.
+    pub(crate) fn rejects(&mut self, now: Tick, deep: bool, pins: &Pins) -> Result<bool, Refused> {
+        let sleep = if deep { DEEP_REJECT } else { LIGHT_REJECT };
+        if self.reject & sleep == 0 {
+            return Ok(false);
+        }
+        if self.reject & SDIO_REJECT != 0 {
+            let what = "a sleep that SDIO may reject";
+            return Err(Refused::Setting(PART, what));
+        }
+        let rejects = self.reject & GPIO_REJECT != 0 && self.up(now, pins) & GPIO != 0;
+        self.raw |= u32::from(rejects) * REJECT_INT;
+        Ok(rejects)
+    }
+
+    /// The chip as it falls asleep at `now`.
+    pub(crate) fn sleep(&self, now: Tick, deep: bool) -> Sleeping {
+        let [timer1, timer4, timer5] = self.waits;
+        let field = |word: u32, low: u32, bits: u32| u64::from(word >> low & ((1 << bits) - 1));
+        let mut waits = WAKEUP_DELAY;
+        if self.options0 & XTL_FORCE_PU == 0 {
+            waits += field(timer1, 14, 10);
+        }
+        if self.clk_conf & CK8M_FORCE_PU == 0 {
+            waits += field(timer1, 6, 8);
+        }
+        if deep {
+            waits += field(timer4, 25, 7) + field(timer4, 16, 9);
+        }
+        let least = field(timer5, 8, 8) * SLOW;
+        let timer = self.wakeup >> WAKEUP_ENA_SHIFT & TIMER != 0;
+        let alarm = self.alarm().filter(|_| timer);
+        Sleeping::new(deep, now, least, alarm, waits * SLOW)
+    }
+
+    /// Notes the pads that are up as `ext1` is, as one wakes the chip.
+    pub(crate) fn note_ext1(&mut self, pins: &Pins) {
+        self.ext1_status = self.ext1_up(pins);
+    }
+
+    /// The chip wakes at `to` for `sources` from the sleep it fell into at `from`.
+    pub(crate) fn wake(&mut self, from: Tick, to: Tick, sources: u32) {
+        if self.rests_asleep() {
+            self.dog.pause(to.0 - from.0);
+        }
+        self.settle(to);
+        self.wakeup = self.wakeup & !WAKEUP_CAUSE | sources;
+        self.raw |= WAKEUP_INT;
+    }
+
+    /// Whether the watchdog's count stands in a sleep.
+    fn rests_asleep(&self) -> bool {
+        self.wdt_config0 & WDT_PAUSE_IN_SLP != 0
+    }
+
+    /// As [`Rtc::resets_at`], in a sleep.
+    pub(crate) fn resets_asleep(&self) -> Option<(Tick, ResetCause)> {
+        self.resets_at().filter(|_| !self.rests_asleep())
+    }
+
     pub(crate) fn read(&mut self, now: Tick, offset: u32) -> Option<u32> {
         self.settle(now);
         let (count, shows) = self.latched;
@@ -293,7 +477,15 @@ impl Rtc {
             RESET_STATE => STAT_VECTOR_SEL | (self.causes[1] as u32) << 6 | self.causes[0] as u32,
             INT_ENA => self.enabled,
             INT_ST => self.status(),
+            INT_RAW => self.raw,
             INT_CLR | WDT_FEED => 0,
+            SLP_TIMER0 | SLP_TIMER1 => self.slp_val[(offset - SLP_TIMER0) as usize / 4],
+            TIMER1 | TIMER4 | TIMER5 => self.waits[wait(offset)],
+            WAKEUP_STATE => self.wakeup,
+            EXT_WAKEUP_CONF => self.ext_wakeup,
+            SLP_REJECT_CONF => self.reject,
+            EXT_WAKEUP1 => self.ext1,
+            EXT_WAKEUP1_STATUS => self.ext1_status,
             CLK_CONF => self.clk_conf,
             WDT_CONFIG0 => self.wdt_config0,
             0x90..=0x9c => self.dog.holds[(offset - 0x90) as usize / 4],
@@ -345,6 +537,17 @@ impl Rtc {
                 self.raw &= !value;
                 self.detect();
             }
+            SLP_TIMER0 | SLP_TIMER1 => self.slp_val[(offset - SLP_TIMER0) as usize / 4] = value,
+            TIMER1 | TIMER4 | TIMER5 => self.waits[wait(offset)] = value,
+            WAKEUP_STATE => self.wakeup = value & !WAKEUP_CAUSE | self.wakeup & WAKEUP_CAUSE,
+            EXT_WAKEUP_CONF => self.ext_wakeup = value,
+            SLP_REJECT_CONF => self.reject = value,
+            EXT_WAKEUP1 => {
+                self.ext1 = value & EXT1_SEL;
+                if value & EXT1_STATUS_CLR != 0 {
+                    self.ext1_status = 0;
+                }
+            }
             CLK_CONF if value & SLOW_SEL != 0 => {
                 return refused("a slow clock other than the 150 kHz oscillator");
             }
@@ -378,9 +581,19 @@ impl Rtc {
     }
 }
 
+/// The place in [`Rtc::waits`] of the register at `offset`.
+fn wait(offset: u32) -> usize {
+    match offset {
+        TIMER1 => 0,
+        TIMER4 => 1,
+        _ => 2,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sleep::Next;
 
     #[test]
     fn a_cpu_stalls_on_its_own_two_fields() {
@@ -466,5 +679,72 @@ mod tests {
         assert!(write(CLK_CONF, CLK_CONF_RESET | 1 << 30).is_err());
         assert!(write(WDT_CONFIG0, WDT_EN | 2 << 28).is_err());
         assert_eq!(rtc.resets_at(), None);
+    }
+
+    /// The timer wakes the chip at its count, 7 cycles and the waits of each part that lost its
+    /// power later, and the count shows as the cause.
+    #[test]
+    fn the_timer_ends_a_sleep_at_its_count_and_past_its_waits() {
+        let mut rtc = Rtc::new(Tick(0));
+        let write = |rtc: &mut Rtc, offset, value| {
+            rtc.write(Tick(0), offset, value).unwrap().unwrap();
+        };
+        write(&mut rtc, SLP_TIMER0, 5000);
+        write(&mut rtc, WAKEUP_STATE, TIMER << WAKEUP_ENA_SHIFT);
+        write(&mut rtc, TIMER1, 20 << 14 | 3 << 6);
+        write(&mut rtc, TIMER4, 2 << 25 | 40 << 16);
+        write(&mut rtc, TIMER5, 128 << 8);
+        let from = Tick(1000 * SLOW);
+        let ends = |rtc: &Rtc, deep| {
+            let mut asleep = rtc.sleep(from, deep);
+            assert_eq!(asleep.next(), Next::Look(Tick(1128 * SLOW)));
+            asleep.look(Tick(1128 * SLOW), 0);
+            assert_eq!(asleep.next(), Next::Look(Tick(5000 * SLOW)));
+            assert_eq!(rtc.up(Tick(5000 * SLOW - 1), &Pins::new()), 0);
+            let up = rtc.up(Tick(5000 * SLOW), &Pins::new());
+            asleep.look(Tick(5000 * SLOW), up);
+            asleep.next()
+        };
+        let forced = rtc.options0 & XTL_FORCE_PU != 0;
+        let crystal = if forced { 0 } else { 20 };
+        let light = Next::Wake(Tick((5000 + 7 + 3 + crystal) * SLOW), TIMER);
+        let deep = Next::Wake(Tick((5000 + 7 + 3 + crystal + 42) * SLOW), TIMER);
+        assert_eq!([ends(&rtc, false), ends(&rtc, true)], [light, deep]);
+        rtc.wake(from, Tick(5052 * SLOW), TIMER);
+        assert_eq!(
+            rtc.read(Tick(5052 * SLOW), WAKEUP_STATE).unwrap() & WAKEUP_CAUSE,
+            TIMER
+        );
+        assert_eq!(rtc.read(Tick(5052 * SLOW), INT_RAW), Some(WAKEUP_INT));
+    }
+
+    #[test]
+    fn a_pin_already_up_rejects_a_light_sleep_and_the_watchdog_may_rest() {
+        let mut rtc = Rtc::new(Tick(0));
+        let mut pins = Pins::new();
+        // `GPIO_PIN3_REG` on GPIO3, whose pull-up has it high.
+        pins.write(0x88 + 12, 1 << 10 | 5 << 7, 4).unwrap().unwrap();
+        rtc.write(Tick(0), WAKEUP_STATE, GPIO << WAKEUP_ENA_SHIFT);
+        assert!(!rtc.rejects(Tick(0), false, &pins).unwrap(), "off");
+        rtc.write(Tick(0), SLP_REJECT_CONF, LIGHT_REJECT | GPIO_REJECT);
+        assert!(!rtc.rejects(Tick(0), true, &pins).unwrap(), "a deep one");
+        assert!(rtc.rejects(Tick(0), false, &pins).unwrap());
+        assert_eq!(rtc.read(Tick(0), INT_RAW), Some(REJECT_INT));
+
+        let (reset, _) = rtc.resets_at().unwrap();
+        assert_eq!(rtc.resets_asleep().is_some(), !rtc.rests_asleep());
+        rtc.wdt_config0 |= WDT_PAUSE_IN_SLP;
+        assert_eq!(rtc.resets_asleep(), None);
+        rtc.wake(Tick(0), Tick(500 * SLOW), GPIO);
+        assert_eq!(rtc.resets_at().unwrap().0, Tick(reset.0 + 500 * SLOW));
+    }
+
+    #[test]
+    fn a_wake_source_no_model_has_is_refused_by_name() {
+        for (source, what) in OTHER_SOURCES {
+            let mut rtc = Rtc::new(Tick(0));
+            rtc.write(Tick(0), WAKEUP_STATE, source << WAKEUP_ENA_SHIFT);
+            assert!(rtc.wake_sources().unwrap_err().to_string().contains(what));
+        }
     }
 }

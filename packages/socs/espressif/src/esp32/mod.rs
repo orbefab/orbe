@@ -51,6 +51,7 @@ use flash::Flash;
 use soc::Soc;
 
 use crate::host::Program;
+use crate::sleep::{Next, Sleeping};
 
 pub use blocks::Refused;
 pub use bridge::{BROWN_OUT_V, Bridge, PINS, adc_pad};
@@ -135,6 +136,8 @@ pub struct Esp32 {
     /// answer to it.
     told: Option<Record>,
     asks: Option<usize>,
+    /// The sleep it is in, while its cores stand.
+    sleeping: Option<Sleeping>,
     /// What it draws from its last [`Halt::Load`] on.
     drawn: Load,
 }
@@ -161,6 +164,7 @@ impl Esp32 {
             unheard: None,
             told: None,
             asks: None,
+            sleeping: None,
             drawn: Load::Off,
         };
         if chip.soc.draws {
@@ -184,9 +188,14 @@ impl Esp32 {
         self.drawn
     }
 
-    /// The row it stands in at `at`, where its cores are: a frame on the air, then the radio
+    /// The row it stands in at `at`, where its cores are: a sleep, a frame on the air, the radio
     /// receiving, then its CPUs.
     fn load_at(&self, at: Tick) -> Load {
+        match self.sleeping {
+            Some(asleep) if asleep.deep => return Load::DeepSleep,
+            Some(_) => return Load::LightSleep,
+            None => {}
+        }
         if let Some(radio) = self.soc.radio() {
             if let Some(rate) = radio.on_air(at) {
                 return Load::Tx(Modulation::of(rate));
@@ -232,6 +241,9 @@ impl Esp32 {
     /// The radio hears `frame`, which ended at `at`, and returns whether the MAC acknowledges it.
     /// One the model can't receive ends the run at `at`.
     pub(crate) fn hear(&mut self, at: Tick, frame: Heard<'_>) -> bool {
+        if self.sleeping.is_some() {
+            return false;
+        }
         self.soc.hear(at, frame).unwrap_or_else(|setting| {
             let core = CoreId::Pro;
             let pc = self.cores.pc(core);
@@ -244,12 +256,15 @@ impl Esp32 {
     /// The supply stands under the brown-out detector's levels of `under` from `at` on, bit `k`
     /// for level `k`, as [`Esp32::input`] sets a pad's.
     pub fn supply(&mut self, at: Tick, under: u8) {
-        self.soc.supply(at, under);
+        self.soc.supply(at, under, self.sleeping.is_some());
     }
 
     /// The tick through which the chip has run.
     pub fn tick(&self) -> Tick {
-        self.soc.time(self.cores.reached())
+        match &self.sleeping {
+            Some(asleep) => asleep.reached,
+            None => self.soc.time(self.cores.reached()),
+        }
     }
 
     /// The resets of the whole chip so far, power-on apart. IDF's `esp_restart` is none of them,
@@ -282,6 +297,10 @@ impl Esp32 {
     /// Sets the level of `pad`'s net from `at` on. It takes effect no earlier than the last tick
     /// a part of the chip saw, which is a few cycles past [`Esp32::tick`] at the most.
     pub fn input(&mut self, at: Tick, pad: u8, level: bool) {
+        if let Some(asleep) = &mut self.sleeping {
+            asleep.look(at, self.soc.input_asleep(at, pad, level));
+            return;
+        }
         self.soc.input(at, pad, level);
     }
 
@@ -446,8 +465,10 @@ impl Esp32 {
     /// they return depends on the steps alone, so a run split at any limits is the same run.
     pub fn run_until(&mut self, limit: Tick) -> Option<Halt> {
         loop {
-            self.soc.settle(self.cores.reached());
-            self.cores.settle(self.tick(), &mut self.soc);
+            if self.sleeping.is_none() {
+                self.soc.settle(self.cores.reached());
+                self.cores.settle(self.tick(), &mut self.soc);
+            }
             if (self.soc.redrawn).is_some_and(|at| self.load_at(at) == self.drawn) {
                 self.soc.redrawn = None;
             }
@@ -503,6 +524,12 @@ impl Esp32 {
             if self.fault.is_some() {
                 break;
             }
+            if let Some(asleep) = self.sleeping {
+                if self.sleep_through(asleep, limit) {
+                    continue;
+                }
+                break;
+            }
             let reset = self.soc.resets_at();
             if let Some((_, cause)) = reset.filter(|&(at, _)| at <= reached) {
                 self.reset(cause);
@@ -532,9 +559,48 @@ impl Esp32 {
             }
             if let Some(cause) = self.soc.chip_reset.take() {
                 self.reset(cause);
+            } else if let Some(deep) = self.soc.sleep_asked.take() {
+                let at = self.cores.reached();
+                self.sleeping = Some(self.soc.fall_asleep(deep, at));
             }
         }
         None
+    }
+
+    /// Runs the sleep `asleep` to the next thing that happens in it by `limit`, or returns false
+    /// where nothing does.
+    fn sleep_through(&mut self, mut asleep: Sleeping, limit: Tick) -> bool {
+        let next = asleep.next();
+        let at = match next {
+            Next::Look(at) | Next::Wake(at, _) => at,
+            Next::Never => Tick(u64::MAX),
+        };
+        let reset = self.soc.rtc.resets_asleep();
+        if let Some((due, cause)) = reset.filter(|&(due, _)| due <= at.min(limit)) {
+            self.wake(asleep, due, 0);
+            self.reset(cause);
+        } else if at > limit {
+            asleep.reached = Tick(limit.0 + 1);
+            self.sleeping = Some(asleep);
+            return false;
+        } else if let Next::Wake(_, sources) = next {
+            self.wake(asleep, at, sources);
+            if asleep.deep {
+                self.reset(ResetCause::DeepSleep);
+            }
+        } else {
+            asleep.reached = at;
+            asleep.look(at, self.soc.wakes(at));
+            self.sleeping = Some(asleep);
+        }
+        true
+    }
+
+    /// Ends the sleep `asleep` at `at`, for `sources`.
+    fn wake(&mut self, asleep: Sleeping, at: Tick, sources: u32) {
+        self.sleeping = None;
+        self.soc.wake(&asleep, at, sources, self.cores.reached());
+        self.cores.recounted();
     }
 
     /// Resets the chip where the cores stand.

@@ -556,6 +556,62 @@ same_every_way! {
     a_strip_is_the_same_run_every_way: strip, 150;
     a_ranger_is_the_same_run_every_way: || ranger(DIVIDED), 175;
     a_counter_is_the_same_run_every_way: counter, 300;
+    a_night_light_is_the_same_run_every_way: night_light, 400;
+}
+
+/// A night light with its button to 3.3 V on GPIO33, pulled down, a relay behind a transistor on
+/// GPIO26 and an LED on GPIO18.
+fn night_light() -> TempDir {
+    board(
+        "nightlight",
+        &format!(
+            r#"{V5} "btn1": {{ "type": "tactile-switch-6mm" }},
+    "rdown": {{ "type": "resistor-axial", "resistance": "10k" }},
+    "rb": {{ "type": "resistor-axial", "resistance": "1k" }},
+    "q1": {{ "type": "npn-2n2222-to92" }}, "d1": {{ "type": "diode-1n4007" }},
+    "relay": {{ "type": "relay-srd-05vdc-sl-c" }},
+    "r1": {{ "type": "resistor-axial", "resistance": "330" }}, "led1": {{ "type": "led-5mm" }},"#
+        ),
+        r#"["v5.neg", "mcu.GND"], ["btn1.a", "mcu.VCC"], ["btn1.b", "mcu.GPIO33"],
+    ["rdown.a", "mcu.GPIO33"], ["rdown.b", "mcu.GND"],
+    ["mcu.GPIO26", "rb.a"], ["rb.b", "q1.base"], ["q1.emitter", "mcu.GND"],
+    ["q1.collector", "relay.coil_b"], ["relay.coil_a", "v5.pos"],
+    ["d1.anode", "relay.coil_b"], ["d1.cathode", "v5.pos"],
+    ["mcu.GPIO18", "r1.a"], ["r1.b", "led1.anode"], ["led1.cathode", "mcu.GND"],"#,
+        "",
+    )
+}
+
+/// The button wakes the chip from a deep sleep, and the sketch reads that cause. The relay and the
+/// LED, each on a held pin, stay on through the next sleep and the start that ends it.
+#[test]
+fn a_button_wakes_a_night_light_whose_relay_stays_closed_asleep() {
+    let mut session = Session::open(night_light());
+    session.all(&[
+        "step 400ms",
+        r#"expect serial contains "power, light off""#,
+        "expect @relay open",
+        "expect @led1 off",
+        "press @btn1",
+        r#"step --until serial contains "button, light on" --timeout 300ms"#,
+        "release @btn1",
+        "step 100ms",
+        "expect @relay closed",
+        "expect @led1 lit",
+        "step 10s",
+        "expect @relay closed",
+        "expect @led1 lit",
+        "press @btn1",
+        "step 20ms",
+        "expect @relay closed",
+        "expect @led1 lit",
+        r#"step --until serial contains "button, light off" --timeout 300ms"#,
+        "release @btn1",
+        "step 100ms",
+        "expect @relay open",
+        "expect @led1 off",
+        "expect no diagnostics",
+    ]);
 }
 
 /// The network of a scene whose servers the sketch talks to.

@@ -41,6 +41,8 @@
     },
     "draw": {
       "off": { "value": 1e-6, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, power off, CHIP_PU low, 1 uA", "basis": "typical" } } },
+      "light_sleep": { "value": 0.0008, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, Light-sleep, 0.8 mA", "basis": "typical" } } },
+      "deep_sleep": { "value": 1e-5, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, Deep-sleep, RTC timer + RTC memory, 10 uA", "basis": "typical" } } },
       "wifi_rx": { "value": 0.0975, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-4, Receive 802.11b/g/n, 95 mA to 100 mA, the middle", "basis": "typical" } } },
       "wifi_tx": {
         "dsss": { "value": 0.3825, "unit": "A", "source": { "estimate": { "note": "Table 5-4 of ESP32 Series Datasheet v5.3 has 240 mA for 802.11b at 1 Mbps and +19.5 dBm, measured at a 50% duty cycle. Taken as half in frames and half at the 97.5 mA of receiving, a frame draws 2 x 240 mA - 97.5 mA." } } },

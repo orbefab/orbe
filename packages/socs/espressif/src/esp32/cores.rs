@@ -170,6 +170,13 @@ impl Cores {
         }
     }
 
+    /// Draws for the cores that run now, with nothing pending, as after a wake from sleep.
+    pub(crate) fn recounted(&mut self) {
+        if self.waits {
+            self.running = Running::new(self.count());
+        }
+    }
+
     /// The step that ended at `cycle` may have changed how many cores run.
     fn recount(&mut self, cycle: Cycle, soc: &mut Soc) {
         if self.waits {

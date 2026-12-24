@@ -149,6 +149,10 @@ station         905536 f2d4c4c1c51509e47f81d1c4b2f3b0f6549aff2607d249bbf85e026bf
 joins           881088 f3fbeee8cf0354423b7aaa4bcf6415579aafc0dee7263a8321caf073c71c249a
 servers        1061968 9fd9b53ecdb57d0a060eb2481c4abc09547fa98b9ab1f0b9f57b0984e5504ae0
 adc2wifi        887552 f35d2802acaaa6f04a3770838552d15f6fb3fba8e40f84ca716a9412b67f6136
+naps            285312 a0d2a01d417e3220c04a786f31b494ce0e8eca5f69bd9d33ba59a7c48dccfe9d
+battery        1024064 c4c47a05c1ebc5fc526f5028186c54ad52cab634c0e033b8c5a9ff4d62a7dc7a
+lightsleep      899952 3723827c70ea13af944d1f73b2b686bd4a5f6fc7f240887a459c13f982b34c66
+nightlight      280096 f727a6a94019982cfc0ddf1c135a363ee03af2307f54b86cd03c53bd866cea77
 
 ESP32 mask ROMs, revisions 0 and 3
 ==================================
@@ -182,9 +186,9 @@ The ROMs also include third-party libraries. ESP-IDF v5.5.5 lists them for all i
 "ROM Source Code Copyrights" in docs/en/COPYRIGHT.rst, and does not say which portions each ROM
 has. packages/scene/rom/NOTICE has that text and the notices it names.
 
-The station, joins, servers and adc2wifi sketches also link ESP-IDF's Wi-Fi, PHY and coexistence libraries
-(esp_wifi/lib, esp_phy/lib and esp_coex/lib in ESP-IDF v5.5.5), which Espressif ships as object
-code under the Apache License 2.0, and more of Mbed TLS, under the terms above. They link lwIP,
+The station, joins, servers, adc2wifi, battery and lightsleep sketches also link ESP-IDF's Wi-Fi,
+PHY and coexistence libraries (esp_wifi/lib, esp_phy/lib and esp_coex/lib in ESP-IDF v5.5.5), which
+Espressif ships as object code under the Apache License 2.0, and more of Mbed TLS, under the terms above. They link lwIP,
 Copyright (c) 2001, 2002 Swedish Institute of Computer Science, under the BSD 3-clause license
 whose notice is in LICENSE-lwip, wpa_supplicant, Copyright (c) 2002-2022 Jouni Malinen and
 contributors, under the BSD license whose notice is in LICENSE-wpa_supplicant, and cJSON,
@@ -193,6 +197,6 @@ in LICENSE-cjson. The three files are in
 packages/engine/tests/firmware/esp32s3/arduino/stock/station.
 
 The servers sketch also links the whole TLS client of Mbed TLS and ESP-IDF's esp-mqtt, under the
-terms of ESP-IDF above, and the core's HTTPClient, Copyright (c) 2015 Markus Sattler, and
-NetworkClientSecure, Copyright (c) 2011 Adrian McEwen and (C) 2017 Evandro Luis Copercini, under
+terms of ESP-IDF above. It and the battery sketch link the core's HTTPClient,
+Copyright (c) 2015 Markus Sattler, and NetworkClientSecure, Copyright (c) 2011 Adrian McEwen and (C) 2017 Evandro Luis Copercini, under
 LGPL-2.1-or-later. The two certificates in its source are public and for tests.

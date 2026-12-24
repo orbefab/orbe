@@ -2032,7 +2032,7 @@ pub enum Diagnostic {
     /// says.
     ///
     /// An `esp32` names a peripheral and a setting in the words its message uses, such as `UART0`
-    /// and `a light sleep`, and a setting by a name.
+    /// and `software flow control`, and a setting by a name.
     ///
     /// - `unsimulated`: a load or a store reached a register the model does not keep. The message
     ///   gives its address.
