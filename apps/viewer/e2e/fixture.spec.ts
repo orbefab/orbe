@@ -225,7 +225,8 @@ async function hoverUntil(page: Page, at: { x: number; y: number }, ref: string)
     for (const [dx, dy] of ring) {
       await page.mouse.move(at.x + dx, at.y + dy);
       await page.waitForTimeout(40);
-      if ((await label(page))?.split("\n")[0] === ref) return { x: at.x + dx, y: at.y + dy };
+      // A part a hand can touch says so first, then its ref.
+      if ((await label(page))?.split("\n").includes(ref) === true) return { x: at.x + dx, y: at.y + dy };
     }
   }
   return null;
@@ -462,7 +463,8 @@ function outlined(page: Page): Promise<number[]> {
   });
 }
 
-/** The session is paused and damping is off, so two frames differ only by the effect.
+/** The session is paused, damping is off and the marks do not pulse, so two frames differ only by
+ * the effect.
  * A click on the page would move the pointer, so the play control is clicked in the page. */
 async function withStill<T>(page: Page, read: () => Promise<T>): Promise<T> {
   const playing = (await textOf(page, "state")) === "playing";
@@ -470,6 +472,7 @@ async function withStill<T>(page: Page, read: () => Promise<T>): Promise<T> {
     await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-testid="play"]')?.click());
     await waitState(page, "paused");
   }
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.evaluate(() => {
     const controls = window.orbeViewer.get().controls;
     controls.enableDamping = false;
@@ -478,6 +481,7 @@ async function withStill<T>(page: Page, read: () => Promise<T>): Promise<T> {
   try {
     return await read();
   } finally {
+    await page.emulateMedia({ reducedMotion: null });
     await page.evaluate(() => {
       window.orbeViewer.get().controls.enableDamping = true;
     });
@@ -816,6 +820,22 @@ test.describe("viewer page", () => {
       await waitHeld(page, "@btn1", rest, false);
       expect(secondFingerOn).toBe("@btn1");
       expect(await errorsShown(page)).toBeNull();
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("the arrows of Hold to press light the keypad key it names, before any press", async ({ browser, host }) => {
+    const context = await browser.newContext({ viewport: VIEW });
+    try {
+      await startCards(context, []);
+      const page = await context.newPage();
+      await page.goto(`${host.base}/?block=nano-keypad`);
+      const lit = () => page.evaluate(() => window.orbeViewer?.get().scene.getObjectByName("marks")?.children.filter((mark: any) => mark.visible).map((mark: any) => mark.name));
+      await expect.poll(lit, { timeout: 60_000 }).toEqual(["mark:@pad"]);
+      await page.click('[data-testid="hold-next"]');
+      await expect(page.getByTestId("hold-to-press")).toContainText("pad.k2");
+      await expect.poll(lit).toEqual(["mark:@pad.k2", "mark:@pad"]);
     } finally {
       await context.close();
     }

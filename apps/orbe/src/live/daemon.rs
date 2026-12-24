@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use orbe_session::viewer::{self as messages, Feed, PortText, TICK};
+use orbe_session::viewer::{self as messages, Feed, Hands, PortText, TICK};
 use orbe_session::{
     Code, Command, Data, Error, Files, Live, NetworkLines, Pace, Reply, STEP_BUDGET, Sample,
     StepTimeoutHint, below_real_time, test_step_budget,
@@ -91,6 +91,8 @@ struct Held {
     live: Live,
     scene: Option<(PathBuf, PathBuf)>,
     watchers: Watchers,
+    /// What each viewer's hand holds.
+    hands: Hands,
     /// The page's URL, once `show` started the listener.
     url: Option<String>,
     models: Models,
@@ -294,6 +296,7 @@ impl Held {
                 }
             },
         );
+        self.hands.ran(command, &reply);
         if stepping {
             self.watch.disarm();
             if reply.ok() {
@@ -527,7 +530,7 @@ impl Held {
                 self.watchers.send_all(frame);
             }
             Viewer::Command(id, text) => {
-                let (reply, message) = messages::answer(&mut self.live, &text);
+                let (reply, message) = self.hands.answer(&mut self.live, id, &text);
                 if let Some(viewer) = self.watchers.viewers.get(&id) {
                     let _ = viewer.send(Out::Text(message.to_string().into()));
                 }
@@ -535,6 +538,9 @@ impl Held {
             }
             Viewer::Left(id) => {
                 self.watchers.viewers.remove(&id);
+                for reply in self.hands.left(&mut self.live, id) {
+                    self.after(&reply);
+                }
             }
         }
     }
@@ -702,6 +708,7 @@ pub fn run(name: &Name) -> ExitCode {
         live: Live::new(name.as_str(), Files::disk()),
         scene: None,
         watchers: Watchers::default(),
+        hands: Hands::default(),
         url: None,
         models: Arc::new(Mutex::new(BTreeMap::new())),
         events: events.clone(),
@@ -1126,6 +1133,7 @@ mod tests {
             live: Live::new("t", Files::disk()),
             scene: None,
             watchers: Watchers::default(),
+            hands: Hands::default(),
             url: None,
             models: Arc::new(Mutex::new(BTreeMap::new())),
             events,

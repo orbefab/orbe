@@ -125,6 +125,21 @@ pub struct Joint {
     /// shaft that follows its angle in degrees.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub continuous: bool,
+    /// The node goes back to the middle of its range when a hand lets go, as a thumbstick does.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub spring: bool,
+    /// What a hand on the node turns, when the joint shows an encoder's angle.
+    #[serde(skip)]
+    pub hand: Option<Hand>,
+}
+
+/// The live param of an encoder that a hand turns, and how far its shaft goes for each count.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hand {
+    /// The part's own param, such as `detents`.
+    pub param: String,
+    /// Degrees the shaft turns for a count of 1.
+    pub degrees: f64,
 }
 
 /// A param that poses a joint. At the middle of the param's range the node sits where the
@@ -511,7 +526,8 @@ pub(super) fn joints<'v>(
         .into_iter()
         .flatten()
         .filter_map(|(name, written)| {
-            let joint = joint(written, &tree["params"], &tree["readings"], child_params)?;
+            let mut joint = joint(written, &tree["params"], &tree["readings"], child_params)?;
+            joint.hand = hand(written, tree);
             Some((name.clone(), joint))
         })
         .collect()
@@ -588,6 +604,28 @@ fn joint<'v>(
         range,
         by,
         continuous,
+        spring: written["spring"].as_bool() == Some(true),
+        hand: None,
+    })
+}
+
+/// What a hand turns on a joint that shows the angle of the encoder `tree` holds: the live param
+/// that sets the encoder's `detents`.
+fn hand(written: &Value, tree: &Value) -> Option<Hand> {
+    let model = &tree["model"];
+    let shown = written["by"].as_str()?;
+    if model["kind"].as_str() != Some("quadrature_encoder")
+        || tree["readings"][shown]["of"].as_str() != Some("angle")
+    {
+        return None;
+    }
+    let per_turn = model["detents_per_turn"]["value"].as_f64()?;
+    let (param, _) = tree["params"].as_object()?.iter().find(|(_, decl)| {
+        decl["sets"].as_str() == Some("/detents") && decl["live"].as_bool() == Some(true)
+    })?;
+    Some(Hand {
+        param: param.clone(),
+        degrees: 360.0 / per_turn,
     })
 }
 

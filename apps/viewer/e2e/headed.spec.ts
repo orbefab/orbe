@@ -207,6 +207,8 @@ test.describe("live session", () => {
   let logs: string[] = [];
   let env: NodeJS.ProcessEnv = process.env;
   let session = { ok: false, url: null as string | null, error: null as unknown, runtime: "" };
+  /** Every press and release the page sent, in order. */
+  const sent: string[] = [];
 
   const orbe = (...args: string[]): OrbeEnvelope => orbeJson(process.env.ORBE ?? "", args, env);
 
@@ -220,6 +222,12 @@ test.describe("live session", () => {
     await startCards(context, []);
     page = await context.newPage();
     logs = collectLogs(page, "all");
+    page.on("websocket", (socket) =>
+      socket.on("framesent", ({ payload }) => {
+        const { cmd, ref } = JSON.parse(String(payload)) as { cmd: string; ref?: string };
+        if (cmd === "press" || cmd === "release") sent.push(`${cmd} ${ref}`);
+      }),
+    );
   });
 
   test.afterAll(async () => {
@@ -327,6 +335,31 @@ test.describe("live session", () => {
     const after = await cameraOf(page);
     expect(moved(after, orbited), JSON.stringify({ orbited, after })).toBeLessThan(1e-6);
     await shot(page, "headed-reopened");
+  });
+
+  test("`orbe open` drops a button held on the board or in the bar, and the lift sends nothing", async () => {
+    const name = (orbe("get", "@led1") as OrbeEnvelope & { session?: string }).session ?? "";
+    const bar = await page.getByTestId("hold-to-press").boundingBox();
+    if (bar === null) throw new Error("no Hold to press");
+    const board = await pointOn(page, "@btn1", "stem");
+    const hold = { x: bar.x + bar.width / 2, y: bar.y + bar.height / 2 };
+    // The last scene has no button, so the bar's goes from under the hand.
+    for (const [at, next] of [[board, SCENE], [hold, SCENE], [hold, "blocks/nano-led-fade/scene.jsonc"]] as const) {
+      const from = sent.length;
+      const before = await drawn(page);
+      await page.mouse.move(at.x, at.y);
+      await page.mouse.down();
+      await expect.poll(() => sent.slice(from)).toEqual(["press @btn1"]);
+      expect(orbe("open", next, "--session", name).ok).toBe(true);
+      await expect.poll(() => drawn(page), { timeout: 30_000 }).not.toBe(before);
+      await page.mouse.up();
+      await twoFrames(page);
+      expect(sent.slice(from)).toEqual(["press @btn1"]);
+      expect(await textOf(page, "errors")).toBeNull();
+    }
+    await expect(page.getByTestId("hold-to-press")).toHaveCount(0);
+    expect(orbe("open", SCENE, "--session", name).ok).toBe(true);
+    await expect(page.getByTestId("hold-to-press")).toBeVisible({ timeout: 30_000 });
   });
 
   test("`orbe open` of the same scene with a model the page has not loaded keeps the camera too", async () => {

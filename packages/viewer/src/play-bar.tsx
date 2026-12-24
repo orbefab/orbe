@@ -1,11 +1,12 @@
 // What runs the session, and what it says: the project's name, Play, the time, a button that holds
 // the scene's own button down, and what a person watching must not miss.
 
-import { Hand, Pause, Play } from "lucide-react";
+import { ChevronLeft, ChevronRight, Hand, Pause, Play } from "lucide-react";
 import { useEffect, useState } from "react";
+import { isBoardButton } from "./controls";
 import { Figures } from "./figures";
 import { HoldButton } from "./hold-button";
-import type { Command, FrameMessage, FrameState, Ref, SceneMessage } from "./protocol";
+import type { BuiltInstance, Command, FrameMessage, FrameState, Ref, SceneMessage } from "./protocol";
 import type { SessionSource } from "./session";
 import { SpeedMeter } from "./speed";
 
@@ -17,18 +18,34 @@ const NOTE = `${PANEL} max-w-full rounded-orbe-bar px-3.5 py-2 text-sm`;
 /** How many warnings nothing accepted a frame has, with the fault as one more. */
 export const openWarnings = (frame: FrameMessage | null): number => (frame?.warning?.count ?? 0) + (frame?.fault === undefined ? 0 : 1);
 
-/** The part Hold to press drives, and whether the button names it. */
-export interface Hold {
-  readonly ref: Ref;
-  readonly named: boolean;
+/** How far apart, in mm, two buttons of one row may stand. */
+const ROW_MM = 6;
+
+/** Each button Hold to press can hold. The scene's own come first, as a person reads the board
+ * from its far left, row by row, then the ones inside a part, such as a keypad's keys, in that
+ * part's own order. A board's reset and boot buttons are not among them. */
+export function holdsOf(scene: SceneMessage): readonly Ref[] {
+  const all = scene.built.instances.filter((each) => each.pressable && !isBoardButton(`@${each.path}`));
+  const own = all.filter((each) => !each.path.includes("."));
+  const x = (each: BuiltInstance) => each.matrix[12] ?? 0;
+  const y = (each: BuiltInstance) => each.matrix[13] ?? 0;
+  const rows: BuiltInstance[][] = [];
+  for (const each of [...own].sort((a, b) => y(b) - y(a))) {
+    const row = rows.at(-1);
+    if (row?.[0] !== undefined && y(row[0]) - y(each) <= ROW_MM) row.push(each);
+    else rows.push([each]);
+  }
+  const inside = all.filter((each) => each.path.includes("."));
+  return [...rows.flatMap((row) => row.sort((a, b) => x(a) - x(b))), ...inside].map((each): Ref => `@${each.path}`);
 }
 
-/** The part Hold to press drives: the first of the scene's own parts that presses. It is named
- * when the scene has more than one. A click on such a part presses it and never selects it. */
-export function holdOf(scene: SceneMessage): Hold | null {
-  const own = scene.built.instances.filter((each) => each.pressable && !each.path.includes(".")).map((each): Ref => `@${each.path}`);
-  const ref = own[0];
-  return ref === undefined ? null : { ref, named: own.length > 1 };
+/** What Hold to press holds: the button pressed last, or the first one before any press. */
+export interface Hold {
+  readonly ref: Ref;
+  /** Every button it can hold, in the order ‹ and › reach them. */
+  readonly all: readonly Ref[];
+  /** Holds another one. */
+  readonly choose: (ref: Ref) => void;
 }
 
 /** `t_ps` in seconds, to the microsecond. */
@@ -122,16 +139,65 @@ export function PlayControls({
         t = {seconds(now.t_ps)}
       </span>
       {clock ? <Clock source={source} /> : null}
-      {hold === null || ended ? null : (
-        <HoldButton
-          className="flex min-h-9 min-w-0 items-center gap-1.5 rounded-full bg-orbe-field px-3.5 text-sm font-semibold hover:bg-orbe-lift active:bg-orbe-accent active:text-black"
-          key={hold.ref}
-          target={{ press: () => send({ cmd: "press", ref: hold.ref }), release: () => send({ cmd: "release", ref: hold.ref }) }}
-        >
-          <Hand aria-hidden="true" className="size-4 shrink-0" />
-          {hold.named ? `Hold to press ${hold.ref.slice(1)}` : "Hold to press"}
-        </HoldButton>
-      )}
+      {hold === null || ended ? null : <HoldControl hold={hold} phone={phone} send={send} />}
+    </div>
+  );
+}
+
+const STEP = "grid h-9 w-7 shrink-0 place-items-center text-orbe-muted hover:text-orbe-fg";
+
+/** Hold to press. With more than one button it names the one it holds, between ‹ and ›. While a
+ * hand holds it, it stays on the button it pressed, whatever else is pressed, until a new scene
+ * comes with buttons of its own. */
+function HoldControl({ hold, phone, send }: { hold: Hold; phone: boolean; send: (command: Command) => void }) {
+  const [held, setHeld] = useState<Ref | null>(null);
+  const ref = held ?? hold.ref;
+  const target = {
+    press: () => {
+      setHeld(ref);
+      send({ cmd: "press", ref });
+    },
+    release: () => {
+      setHeld(null);
+      send({ cmd: "release", ref });
+    },
+  };
+  const many = hold.all.length > 1;
+  const look = "flex min-h-9 min-w-0 items-center gap-1.5 rounded-full text-sm font-semibold active:bg-orbe-accent active:text-black";
+  if (!many) {
+    return (
+      <HoldButton className={`${look} bg-orbe-field px-3.5 hover:bg-orbe-lift`} scope={hold.all} target={target}>
+        <Hand aria-hidden="true" className="size-4 shrink-0" />
+        Hold to press
+      </HoldButton>
+    );
+  }
+  const step = (by: number) => {
+    if (held !== null) return;
+    const { all } = hold;
+    hold.choose(all[(all.indexOf(ref) + by + all.length) % all.length] as Ref);
+  };
+  const name = ref.slice(1);
+  // As wide as its longest name, so ‹ and › stay under the pointer that steps through them.
+  const longest = hold.all.reduce((most, each) => Math.max(most, each.length - 1), 0);
+  return (
+    <div aria-label="Buttons" className="flex min-w-0 items-center rounded-full bg-orbe-field" role="group">
+      <button aria-label="Previous button" className={STEP} data-testid="hold-previous" onClick={() => step(-1)} title="Previous button" type="button">
+        <ChevronLeft aria-hidden="true" className="size-4" />
+      </button>
+      <HoldButton className={`${look} px-2 hover:bg-orbe-lift`} label={`Hold to press ${name}`} scope={hold.all} target={target}>
+        <Hand aria-hidden="true" className="size-4 shrink-0" />
+        <span className="shrink-0">{phone ? "Hold" : "Hold to press"}</span>
+        <span className="truncate text-left" style={{ minWidth: `min(${longest}ch, 8rem)` }}>
+          {name}
+        </span>
+      </HoldButton>
+      <button aria-label="Next button" className={STEP} data-testid="hold-next" onClick={() => step(1)} title="Next button" type="button">
+        <ChevronRight aria-hidden="true" className="size-4" />
+      </button>
+      <span aria-live="polite" className="sr-only">
+        {name}
+      </span>
     </div>
   );
 }

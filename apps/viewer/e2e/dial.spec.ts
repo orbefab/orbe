@@ -220,7 +220,7 @@ test.describe("dial", () => {
     await context?.close();
   });
 
-  test("the page opens the dial at 0, and hovering the ring shows a grab cursor and names @knob.detents", async () => {
+  test("the page opens the dial at 0, and hovering the ring shows a grab cursor and says what a hand can do", async () => {
     expect(session.ok, JSON.stringify(session.error)).toBe(true);
     await page.goto(session.url ?? "");
     await page.waitForFunction(() => window.orbeViewer?.get().scene.getObjectByName("@knob")?.getObjectByName("ring") !== undefined, null, {
@@ -243,11 +243,11 @@ test.describe("dial", () => {
     const rim = await rimAt(page, front);
     await page.mouse.move(rim.x, rim.y);
     await expect.poll(() => cursor(page)).toBe("grab");
-    await expect(page.locator('[data-testid="hover-label"]')).toHaveText("@knob.detents");
+    await expect(page.locator('[data-testid="hover-label"]')).toHaveText("Turn knob@knob.detents");
     await shot(page, "dial-hover-ring");
     const middle = await pixelAt(page, 180, 180);
     await page.mouse.move(middle.x, middle.y);
-    await expect.poll(() => cursor(page)).toBe("");
+    await expect.poll(() => cursor(page)).toBe("pointer");
     expect({ detents: detents(), ring: await ringDegrees(page) }).toEqual({ detents: 0, ring: 0 });
   });
 
@@ -424,6 +424,20 @@ test.describe("dial", () => {
     await shot(page, "dial-two-finger-pinch");
     // Back to the framed view, where the next drag finds the ring's front.
     await reframe();
+  });
+
+  test("a finger on the glass that the window loses within its grace sends nothing", async () => {
+    const from = sent.length;
+    const at = await pixelAt(page, 180, 180);
+    await page.evaluate(() => window.addEventListener("pointerdown", () => setTimeout(() => window.dispatchEvent(new Event("blur")), 0), { once: true }));
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: at.x, y: at.y, id: 1 }] });
+    // Longer than the grace.
+    await page.waitForTimeout(400);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await cdp.detach();
+    await twoFrames(page);
+    expect(sent.slice(from).filter((m) => m.cmd === "press" || m.cmd === "release")).toEqual([]);
   });
 
   test("a drag that starts just below the ring, off its mesh, turns it, and the camera stays still", async () => {

@@ -2193,10 +2193,13 @@ test("a Block's page has Hold to press once, beside Play, and only when its scen
   await circuitLive(page);
   await expect(page.getByTestId("hold-to-press")).toHaveText("Hold to press");
   await expect(page.getByTestId("controls").getByTestId("hold-to-press")).toBeVisible();
-  // The ring stands on the button until it is pressed.
-  await expect(page.getByTestId("press-here")).toHaveAttribute("data-ref", "@btn1");
-  await page.getByTestId("hold-to-press").click();
-  await expect(page.getByTestId("press-here")).toHaveCount(0);
+  // The button wears its mark, and with only the circuit nothing does.
+  const mark = () => page.evaluate(() => window.orbeViewer?.get().scene.getObjectByName("mark:@btn1")?.visible === true);
+  await expect.poll(mark).toBe(true);
+  await page.keyboard.press("h");
+  await expect.poll(mark).toBe(false);
+  await page.keyboard.press("h");
+  await expect.poll(mark).toBe(true);
   // The page has no clock, no speed and no Probes chip.
   for (const id of ["clock", "speed", "chip-probes", "chip-serial", "chip-warnings", "chip-inputs", "chip-network"]) await expect(page.getByTestId(id), id).toHaveCount(0);
 

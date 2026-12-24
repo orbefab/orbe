@@ -205,6 +205,7 @@ const JOINT: Shape = Shape::Obj(
         ("range", VALUE),
         ("by", Shape::Str),
         ("continuous", Shape::Bool),
+        ("spring", Shape::Bool),
     ],
 );
 

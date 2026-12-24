@@ -1,10 +1,11 @@
-// A ring a person turns by dragging around it, such as a knob display's detent ring: the angle the
-// pointer travels about the ring's axis becomes whole steps of the param that turns it, sent as the
-// `set` the param's `-` and `+` controls send. The page sends the count the drag has reached, not
-// each step, so a fast drag neither drops nor repeats a step, and the session turns the part toward
-// that count at its own pace.
+// What a hand does to a part that turns or tilts, such as a knob display's ring, a potentiometer or
+// a joystick: a drag becomes an angle or a tilt, that becomes whole steps of the param that poses
+// the part, and those go as the `set` the param's `-` and `+` controls send. The page sends the
+// value the drag has reached, not each step, so a fast drag neither drops nor repeats a step, and
+// the session turns a counted part toward that count at its own pace.
 
 import type { Command, LiveParam, Reply } from "./protocol";
+import { clean, stepOf } from "./world";
 
 const TAU = 2 * Math.PI;
 
@@ -14,21 +15,30 @@ function wrap(radians: number): number {
   return wrapped === -Math.PI ? Math.PI : wrapped;
 }
 
-/** The angle a drag has travelled about the ring's axis, unwrapped across whole turns. Each
- * `to` is the pointer's angle about the axis, right-handed, in radians. A step between two
- * readings is taken the short way round, so a turn of more than half a revolution between two
- * pointer moves reads backwards. */
+/** The angle a drag has turned a part, unwrapped across whole turns and held between `low` and
+ * `high`, where the part stops. A drag that goes on past an end turns the part back as soon as it
+ * comes back, as a real knob slips under a finger. */
 export class DragAngle {
-  private last: number;
   private total = 0;
 
-  constructor(from: number) {
-    this.last = from;
+  constructor(
+    private last: number,
+    private readonly low = Number.NEGATIVE_INFINITY,
+    private readonly high = Number.POSITIVE_INFINITY,
+  ) {}
+
+  /** The pointer is at `angle` about the part's axis, right-handed, in radians. A step between two
+   * readings is taken the short way round, so a turn of more than half a revolution between two
+   * pointer moves reads backwards. */
+  to(angle: number): number {
+    const moved = wrap(angle - this.last);
+    this.last = angle;
+    return this.by(moved);
   }
 
-  to(angle: number): number {
-    this.total += wrap(angle - this.last);
-    this.last = angle;
+  /** The drag turned the part `radians` more. */
+  by(radians: number): number {
+    this.total = Math.min(this.high, Math.max(this.low, this.total + radians));
     return this.total;
   }
 }
@@ -42,7 +52,7 @@ export function stepsOf(travelled: number, perStep: number): number {
 
 /** `value` held inside the param's bounds, a step inside an exclusive one. */
 export function clampParam(param: LiveParam, value: number): number {
-  const step = param.step ?? 1;
+  const step = stepOf(param);
   let held = value;
   if (param.max !== undefined) held = Math.min(held, param.max);
   if (param.below !== undefined) held = Math.min(held, param.below - step);
@@ -51,51 +61,114 @@ export function clampParam(param: LiveParam, value: number): number {
   return held;
 }
 
-/** The `set` commands one dial's drags become. The page says the count a drag has reached with
+/** The value of `param` nearest `value` that is a whole number of steps, inside its bounds. */
+export function stepped(param: LiveParam, value: number): number {
+  const step = stepOf(param);
+  return clean(clampParam(param, stepsOf(value, step) * step));
+}
+
+/** `value` of `param` as a label beside the part shows it, with as many decimals as a step has, so
+ * it keeps its width as it changes. */
+export function shownParam(param: LiveParam, value: number): string {
+  return value.toFixed(Math.max(0, Math.ceil(-Math.log10(stepOf(param)))));
+}
+
+/** The least wall time between two `set`s of one param, in ms. About 33 a second look like one
+ * smooth turn, and each one makes the engine solve the circuit again. */
+export const SET_MS = 30;
+
+/** The `set` commands one param's drags become. The page says the value a drag has reached with
  * `want` as often as the pointer moves, and sends whatever `next` gives.
  *
- * - One `set` is in flight at a time. `replied` ends it.
- * - Only the newest count goes, and only when it differs from the last one sent, so a drag sends
- *   at most one `set` per change of count and never floods the session. */
+ * - One `set` is in flight at a time, and `replied` ends it. The next goes at least {@link SET_MS}
+ *   after it went.
+ * - Only the newest value goes, and only when it differs from the one the circuit has, so a drag
+ *   sends at most one `set` per change of value and never floods the session. */
 export class DialPacer {
   private wanted: number | null = null;
   private sent: number | null = null;
   private before: number | null = null;
   private busy = false;
+  private sentAt = Number.NEGATIVE_INFINITY;
+  /** The page's frame when the last reply came, from before that `set`. */
+  private older: unknown = null;
 
-  constructor(readonly param: LiveParam) {}
+  /** `rest` is where the part springs back to when a hand lets go. A `set` away from it carries it,
+   * so the session springs the part back when this page goes away in the middle of a drag. */
+  constructor(
+    readonly param: LiveParam,
+    private readonly rest?: number,
+  ) {}
 
-  /** The count of the `set` in flight, which the session's frames may not show yet, else null. */
-  get pending(): number | null {
-    return this.busy ? this.sent : null;
+  /** What the hand asks for, or null before the first drag. */
+  get value(): number | null {
+    return this.wanted;
   }
 
-  /** Starts a drag from `value`, the count the session shows now. */
-  start(value: number): void {
-    this.sent = value;
-    this.before = value;
-    this.wanted = value;
+  /** The value a `set` in flight, or one still to go, asks for, which the session's frames may not
+   * show yet, else null. */
+  get pending(): number | null {
+    return this.busy || this.wanted !== this.sent ? this.wanted : null;
+  }
+
+  /** Starts a drag from `shown`, the value the session shows now, and gives the value it starts
+   * from, which is the pending one when there is one. */
+  start(shown: number): number {
+    const { pending } = this;
+    if (pending !== null) return pending;
+    this.sent = shown;
+    this.before = shown;
+    this.wanted = shown;
+    return shown;
   }
 
   want(value: number): void {
     this.wanted = clampParam(this.param, value);
   }
 
-  next(): Command | null {
+  /** How long until the next `set` may go, in ms from `now`, or null when none waits for the
+   * clock. */
+  waits(now: number): number | null {
     if (this.busy || this.wanted === null || this.wanted === this.sent) return null;
-    this.before = this.sent;
-    this.sent = this.wanted;
-    this.busy = true;
-    return { cmd: "set", ref: this.param.ref, value: this.wanted };
+    return Math.max(0, this.sentAt + SET_MS - now);
   }
 
-  /** Ends the `set` in flight with its reply, null when it never arrived. A refused `set` leaves
-   * the count where it was before it, and the next change of count tries again. */
-  replied(reply: Reply | null): void {
+  next(now: number): Command | null {
+    if (this.waits(now) !== 0) return null;
+    this.before = this.sent;
+    this.sent = this.wanted;
+    this.sentAt = now;
+    this.busy = true;
+    const value = this.sent as number;
+    return { cmd: "set", ref: this.param.ref, value, ...(this.rest === undefined || value === this.rest ? {} : { rest: this.rest }) };
+  }
+
+  /** `frame` shows the param at `value`. True when something else moved it there, such as `orbe
+   * set`: that is then the value the next one starts from, so the hand's next move goes even where
+   * the hand asked for the same value before. */
+  shows(value: number, frame: unknown): boolean {
+    if (this.sent === null || this.pending !== null || frame === this.older || value === this.sent) return false;
+    this.sent = value;
+    this.wanted = value;
+    return true;
+  }
+
+  /** Ends the `set` in flight with its reply, null when it never arrived, on a page that still shows
+   * `frame`. A refused `set` leaves the value where it was before it. A value asked for since still
+   * goes, such as the middle a stick springs back to. */
+  replied(reply: Reply | null, frame: unknown = null): void {
     this.busy = false;
+    this.older = frame;
     if (reply === null || !reply.ok) {
+      if (this.wanted === this.sent) this.wanted = this.before;
       this.sent = this.before;
-      this.wanted = this.before;
     }
   }
+}
+
+/** A tilt to each side, from -1 to 1 on each axis, held inside the circle a stick's housing leaves
+ * it. */
+export function inCircle(x: number, y: number): readonly [number, number] {
+  const far = Math.max(1, Math.hypot(x, y));
+  return [x / far, y / far];
 }

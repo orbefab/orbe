@@ -108,7 +108,7 @@ export interface BuiltTurn {
    * it. */
   readonly channel: number;
   /** Radians the node turns for one step of its param, when a drag turns it a step at a time, as
-   * a knob's ring. The param is the scene message's `params` at `channel`. */
+   * a knob's ring. The param is the scene message's `params` at `sets`, else at `channel`. */
   readonly dial?: number;
   /** The value comes from a frame's `horn_deg`, in degrees, rather than its `params`. */
   readonly horn: boolean;
@@ -121,6 +121,11 @@ export interface BuiltTurn {
   /** The turn in radians from where the model draws the node is `per` times the value plus
    * `zero`. */
   readonly per: number;
+  /** The index in `params` of the param a drag sets, on a turn that follows something else, as
+   * an encoder's shaft follows its angle in `horn_deg`. */
+  readonly sets?: number;
+  /** The node goes back to the middle of its param's range when a hand lets go. */
+  readonly spring?: boolean;
   /** The value that poses the node when no frame says more, the instance's own, or 90 for a
    * horn. */
   readonly value: number;
@@ -176,7 +181,7 @@ export type Command =
   | { readonly cmd: "pause" }
   | { readonly cmd: "set"; readonly quantity: WorldName; readonly value: WorldValue }
   /** A part's live param, such as `@pot1.position`, as `orbe set @pot1.position 0.8`. */
-  | { readonly cmd: "set"; readonly ref: Ref; readonly value: ParamValue }
+  | { readonly cmd: "set"; readonly ref: Ref; readonly rest?: number; readonly value: ParamValue }
   /** Reads one part or pin now, as `orbe get @ldr` does. The reply's `data` is what `orbe get
    * --json` prints. */
   | { readonly cmd: "get"; readonly ref: Ref }

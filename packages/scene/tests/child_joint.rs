@@ -152,6 +152,71 @@ fn a_joint_follows_only_a_bounded_param_of_a_child_the_part_holds() {
 }
 
 #[test]
+fn a_joint_springs_back_only_to_the_middle_of_a_param_s_range() {
+    let joint = |rest: &str| {
+        format!(
+            r#"{{ "tilt": {{ "node": "sw/cap", "turn": [0, 1, 0], "range": {{ "value": 46, "unit": "deg", "source": "user" }}, "spring": true{rest} }} }}"#
+        )
+    };
+    let view = orbe_scene::view(
+        &files(&stick(14, &joint(r#", "by": "x.position""#))),
+        Path::new("scene.jsonc"),
+    )
+    .unwrap_or_else(|found| panic!("{found:#?}"));
+    let view = serde_json::to_value(&view).unwrap();
+    let sprung = |part: &Value| part["joints"]["tilt"]["spring"] == json!(true);
+    assert!(view["parts"].as_object().unwrap().values().any(sprung));
+}
+
+#[test]
+fn a_joint_no_hand_moves_does_not_spring_back() {
+    let joint = |way: &str, rest: &str| {
+        let (axis, unit) = if way == "turn" {
+            ("[0, 1, 0]", "deg")
+        } else {
+            ("[0, 0, 1]", "m")
+        };
+        format!(
+            r#"{{ "tilt": {{ "node": "sw/cap", "{way}": {axis}, "range": {{ "value": 0.001, "unit": "{unit}", "source": "user" }}{rest} }} }}"#
+        )
+    };
+    let read = |joints: &str, pot: &str| -> Vec<String> {
+        let files = Files::memory([
+            ("scene.jsonc", SCENE.as_bytes().to_vec()),
+            ("supply.jsonc", SUPPLY.as_bytes().to_vec()),
+            ("pot.jsonc", pot.as_bytes().to_vec()),
+            ("switch.jsonc", SWITCH.as_bytes().to_vec()),
+            ("stick.jsonc", stick(14, joints).into_bytes()),
+        ]);
+        match orbe_scene::view(&files, Path::new("scene.jsonc")) {
+            Ok(_) => Vec::new(),
+            Err(found) => found.into_iter().map(|d| d.message).collect(),
+        }
+    };
+    let want = "joint `tilt` springs back when a hand lets go, so it turns between two ends by a live param";
+    let fixed = POT.replace(r#", "live": true"#, "");
+    for (way, rest, pot) in [
+        ("turn", r#", "spring": true"#, POT),
+        (
+            "turn",
+            r#", "by": "x.position", "continuous": true, "spring": true"#,
+            POT,
+        ),
+        ("slide", r#", "by": "x.position", "spring": true"#, POT),
+        ("turn", r#", "by": "x.position", "spring": true"#, &fixed),
+    ] {
+        assert_eq!(read(&joint(way, rest), pot), [want], "{way}{rest}");
+    }
+    // A joint may say it has no spring, whatever moves it.
+    for rest in [
+        r#", "spring": false"#,
+        r#", "by": "x.position", "continuous": true, "spring": false"#,
+    ] {
+        assert_eq!(read(&joint("turn", rest), POT), [""; 0], "{rest}");
+    }
+}
+
+#[test]
 fn a_continuous_joint_follows_a_childs_param_with_no_bounds() {
     let joints = r#"{
       "spin": { "node": "sw/cap", "turn": [0, 0, 1], "range": { "value": 18, "unit": "deg", "source": "user" }, "by": "sw.bounce", "continuous": true }

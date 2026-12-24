@@ -2,9 +2,23 @@ import { type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useRe
 import { type HoldGesture, holdGesture, type HoldTarget } from "./hold-gesture";
 
 /** Holds the circuit's button while a pointer, Space or Enter is down on this control, and
- * releases when that gesture ends, the control blurs, the window blurs, or the page is hidden.
- * The gesture acts on the `target` of its latest render. */
-export function HoldButton({ target, className, children = "Hold to press" }: { target: HoldTarget; className: string; children?: ReactNode }) {
+ * releases when that gesture ends, the control blurs, the window blurs, the page is hidden or
+ * `scope` changes. A gesture presses the `target` of the latest render, and releases the one it
+ * pressed. */
+export function HoldButton({
+  target,
+  scope,
+  className,
+  label,
+  children = "Hold to press",
+}: {
+  target: HoldTarget;
+  /** What the button belongs to, such as one scene's buttons. */
+  scope: unknown;
+  className: string;
+  label?: string;
+  children?: ReactNode;
+}) {
   const latest = useRef(target);
   latest.current = target;
   const gesture = useRef<HoldGesture | null>(null);
@@ -12,11 +26,16 @@ export function HoldButton({ target, className, children = "Hold to press" }: { 
   /** Where the pointer last was. */
   const at = useRef({ x: 0, y: 0 });
   if (gesture.current === null) {
+    let pressed = target;
     gesture.current = holdGesture({
-      press: () => latest.current.press(),
-      release: () => latest.current.release(),
+      press: () => {
+        pressed = latest.current;
+        pressed.press();
+      },
+      release: () => pressed.release(),
     });
   }
+  useEffect(() => () => gesture.current?.drop(), [scope]);
 
   useEffect(() => {
     const current = gesture.current;
@@ -67,6 +86,7 @@ export function HoldButton({ target, className, children = "Hold to press" }: { 
 
   return (
     <button
+      aria-label={label}
       className={`touch-none select-none ${className}`}
       data-testid="hold-to-press"
       ref={button}

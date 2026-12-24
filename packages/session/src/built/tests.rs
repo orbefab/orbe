@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use orbe_scene::{
-    Controls, Full, Instance, Joint, JointBy, Model as Bytes, MountedOn, PartData, PinWhy,
+    Controls, Full, Hand, Instance, Joint, JointBy, Model as Bytes, MountedOn, PartData, PinWhy,
     Placement, Readings, View, Wire,
 };
 use serde_json::{Value, json};
@@ -153,6 +153,8 @@ fn turn(node: &str, axis: V3, range: f64, param: &str, min: f64, max: f64) -> Jo
             max,
         }),
         continuous: false,
+        spring: false,
+        hand: None,
     }
 }
 
@@ -281,6 +283,7 @@ impl Scene {
     fn param(mut self, r#ref: &str, start: f64, step: Option<f64>) -> Scene {
         self.params.push(LiveParam {
             r#ref: r#ref.into(),
+            inner: vec![],
             unit: "1".into(),
             is_bool: false,
             min: None,
@@ -703,6 +706,34 @@ fn a_continuous_joint_by_a_shown_angle_starts_at_0_and_turns_by_the_frame_s_degr
     assert!((degrees(turn.per) - 1.0).abs() < 1e-12);
 }
 
+/// An encoder in a module that hands its count on, so the page sets the module's param while the
+/// shaft follows the encoder's own angle.
+#[test]
+fn an_encoder_s_shaft_is_a_dial_that_sets_the_module_s_count() {
+    let mut ec11 = part("ec11.glb");
+    let mut shaft = continuous(turn("shaft", [0.0, 0.0, -1.0], 1.0, "angle", 0.0, 180.0));
+    shaft.hand = Some(Hand {
+        param: "detents".into(),
+        degrees: 12.0,
+    });
+    ec11.joints.insert("shaft".into(), shaft);
+    let mut module = inst("enc", "module", json!({}));
+    module.children = vec![inst("encoder", "ec11", json!({}))];
+    let mut scene = Scene::new(vec![module])
+        .part("module", part("module.glb"))
+        .part("ec11", ec11)
+        .model("module.glb", body(&["board"]))
+        .model("ec11.glb", body(&["shaft"]))
+        .param("@enc.detents", 0.0, Some(1.0));
+    scene.params[0].inner = vec!["@enc.encoder.detents".into()];
+    scene.channels.horns = vec!["@enc.encoder".into()];
+    let built = scene.build();
+    assert!(built.errors.is_empty(), "{:?}", built.errors);
+    let turn = &built.turns[0];
+    assert_eq!((turn.horn, turn.channel, turn.sets), (true, 0, Some(0)));
+    assert!((degrees(turn.dial.unwrap()) - 12.0).abs() < 1e-12);
+}
+
 #[test]
 fn multiple_turn_joints_on_one_node_each_turn_it_in_order() {
     let mut gimbal = part("gimbal.glb");
@@ -811,6 +842,8 @@ fn a_press_slides_its_node_by_the_joint_s_range_while_its_switch_is_closed() {
             range: 0.5,
             by: None,
             continuous: false,
+            spring: false,
+            hand: None,
         },
     );
     button.controls.press = Some(orbe_scene::Press {

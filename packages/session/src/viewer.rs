@@ -3,7 +3,7 @@
 //! from either. `packages/viewer/src/protocol.ts` is generated from these types, and
 //! `scripts/bless.sh` rewrites it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,12 +14,13 @@ use serde_json::{Value, json};
 
 use crate::Files;
 use crate::built::Built;
-use crate::command::{Command, spec};
+use crate::command::{Command, ParamSet, Touch, spec};
 use crate::live::{
     Channels, FrameState, Glass, Live, LiveParam, NetworkLines, OpenWarning, Pace, Sample,
     WorldQuantity,
 };
 use crate::reply::{Code, Data, Envelope, Error, Reply};
+use crate::target::Ref;
 
 /// `play` ticks this often, and each runs the wall time since the last, at speed 1. A tick runs
 /// at most this much simulated time and [`CATCH_UP`], so a slow engine plays in slow motion and
@@ -382,10 +383,21 @@ fn viewer_args(name: &str, message: &Value) -> Vec<String> {
 /// Runs a viewer's command text on `live`: the reply, and the message that carries it back to
 /// that viewer alone.
 pub fn answer(live: &mut Live, text: &str) -> (Reply, Value) {
+    answer_to(live, text, |_, _| {})
+}
+
+/// [`answer`], with `ran` told of the command and its reply.
+fn answer_to(live: &mut Live, text: &str, ran: impl FnOnce(&Command, &Reply)) -> (Reply, Value) {
     let (id, command) = command(text);
     let reply = match command {
-        Ok(Command::Pause) => live.pause_from_viewer(),
-        Ok(command) => live.run(&command),
+        Ok(command) => {
+            let reply = match command {
+                Command::Pause => live.pause_from_viewer(),
+                _ => live.run(&command),
+            };
+            ran(&command, &reply);
+            reply
+        }
         Err(error) => live.refuse(error),
     };
     let message = ReplyMessage {
@@ -395,6 +407,88 @@ pub fn answer(live: &mut Live, text: &str) -> (Reply, Value) {
     };
     let message = serde_json::to_value(message).expect("a reply message serializes");
     (reply, message)
+}
+
+/// Who runs a session's commands: the CLI, or one of its viewers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Who {
+    Cli,
+    Viewer(u64),
+}
+
+/// What each viewer's hand holds, so the session lets go of it when that viewer leaves, however it
+/// went. What the CLI or another viewer holds too stays held.
+#[derive(Default)]
+pub struct Hands {
+    /// Who pressed each switch or touch controller that is still pressed, by its path.
+    pressed: BTreeMap<String, BTreeSet<Who>>,
+    /// The viewer that last moved a param away from where it springs back to, and that value, by
+    /// the param's path.
+    sprung: BTreeMap<String, (u64, f64)>,
+}
+
+impl Hands {
+    /// [`answer`] for the viewer `id`.
+    pub fn answer(&mut self, live: &mut Live, id: u64, text: &str) -> (Reply, Value) {
+        let rest = serde_json::from_str::<Value>(text).map_or(None, |m| m["rest"].as_f64());
+        answer_to(live, text, |command, reply| {
+            self.note(Who::Viewer(id), command, reply);
+            if let (Command::SetParam(set), Some(rest), true) = (command, rest, reply.ok()) {
+                self.sprung.insert(set.target.path(), (id, rest));
+            }
+        })
+    }
+
+    /// Notes a command the CLI ran.
+    pub fn ran(&mut self, command: &Command, reply: &Reply) {
+        self.note(Who::Cli, command, reply);
+    }
+
+    fn note(&mut self, who: Who, command: &Command, reply: &Reply) {
+        match command {
+            Command::Open(_) if reply.ok() => *self = Hands::default(),
+            Command::Release(target) if reply.ok() => {
+                self.pressed.remove(&target.path());
+            }
+            Command::SetParam(set) if reply.ok() => {
+                self.sprung.remove(&set.target.path());
+            }
+            Command::Press(target) | Command::Touch(Touch { target, .. }) => {
+                let by = self.pressed.entry(target.path()).or_default();
+                // A press of what someone already holds is refused, and holds it too.
+                let already = |error: &Error| error.code == Code::NoChange && !by.is_empty();
+                if reply.error.as_ref().is_none_or(already) {
+                    by.insert(who);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Lets go of what only the viewer `id` held, and gives the reply of each command that did.
+    pub fn left(&mut self, live: &mut Live, id: u64) -> Vec<Reply> {
+        let mut commands = Vec::new();
+        self.pressed.retain(|path, by| {
+            if by.remove(&Who::Viewer(id)) && by.is_empty() {
+                commands.extend(at(path).map(Command::Release));
+            }
+            !by.is_empty()
+        });
+        self.sprung.retain(|path, &mut (by, rest)| {
+            if by == id {
+                let text = rest.to_string();
+                commands
+                    .extend(at(path).map(|target| Command::SetParam(ParamSet { target, text })));
+            }
+            by != id
+        });
+        commands.iter().map(|command| live.run(command)).collect()
+    }
+}
+
+/// The ref of `path`.
+fn at(path: &str) -> Option<Ref> {
+    Ref::parse(&format!("@{path}")).ok()
 }
 
 /// The last message a viewer gets, with why the session ended.

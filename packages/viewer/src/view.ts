@@ -105,6 +105,8 @@ export interface Joint {
    * of `min` to `max` the node sits where the model draws it, and it moves half of `range` toward
    * each end, `+` toward `max`. */
   readonly by?: { readonly param: string; readonly min: number; readonly max: number };
+  /** The node goes back to the middle when a hand lets go of it, as a joystick's cap does. */
+  readonly spring?: boolean;
 }
 
 /** One entry of `part.jsonc`'s `not_simulated`, unchanged. It names a feature the engine

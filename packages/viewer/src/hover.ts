@@ -9,7 +9,15 @@ export interface Hovered {
   readonly error: string | undefined;
   /** A breadboard hole's strip, such as `strip bb.a20 to bb.e20`. */
   readonly strip?: string;
-  readonly object: Object3D;
+  /** What a hand can do here, such as `Turn pot1`. */
+  readonly does?: string;
+  /** What a drag has set, such as `0.72`, while it moves the part. */
+  readonly value?: string;
+  /** The label stays clear of the finger that drags. */
+  readonly finger?: boolean;
+  /** The control under the pointer, as its `ref`. */
+  readonly control?: Ref;
+  readonly object?: Object3D;
   /** The pointer, in client pixels. */
   readonly x: number;
   readonly y: number;

@@ -697,6 +697,51 @@ fn a_viewer_leaving_keeps_the_session_and_close_ends_the_rest() {
     wait_until("the session process ends", || gone(pid));
 }
 
+#[test]
+fn a_viewer_that_dies_lets_go_of_what_only_it_held() {
+    let runtime = Runtime::new();
+    let (dir, _page, url) = opened(&runtime);
+    let lit = || {
+        runtime.orbe(dir.path(), &["step", "50ms"]).ok();
+        let got = runtime.orbe(dir.path(), &["get", "@led1", "--json"]).ok();
+        got.json()["data"]["value"]["state"] == "lit"
+    };
+    let press = |id: u64| {
+        let mut viewer = Viewer::connect(&url);
+        let reply = viewer.run(id, "press", Some("@btn1"), &mut Vec::new());
+        (viewer, reply["ok"] == true)
+    };
+    // A dropped socket ends with no WebSocket close, as a killed browser's does.
+    let dies = |viewer: Viewer, left: u64| {
+        drop(viewer);
+        wait_until("the session sees the viewer go", || {
+            let shown = runtime.orbe(dir.path(), &["show", "--no-browser", "--json"]);
+            shown.ok().json()["data"]["viewers"] == left
+        });
+    };
+
+    runtime.orbe(dir.path(), &["step", "100ms"]).ok();
+    let (alone, pressed) = press(1);
+    assert!(pressed && lit());
+    dies(alone, 0);
+    assert!(!lit(), "nobody holds the button");
+
+    let (first, pressed) = press(2);
+    let (second, again) = press(3);
+    assert!(pressed && !again);
+    dies(first, 1);
+    assert!(lit(), "the other page still holds it");
+    dies(second, 0);
+    assert!(!lit(), "nobody holds the button");
+
+    runtime.orbe(dir.path(), &["press", "@btn1"]).ok();
+    let (page, pressed) = press(4);
+    assert!(!pressed);
+    dies(page, 0);
+    assert!(lit(), "the CLI still holds it");
+    runtime.orbe(dir.path(), &["close"]).ok();
+}
+
 /// An `xdg-open` that records the URL it was given.
 fn xdg_open(dir: &Path) -> (PathBuf, PathBuf) {
     let bin = dir.join("bin");
