@@ -52,15 +52,14 @@ fn steps(initial: f64, events: &[(u64, f64)]) -> Value {
 
 /// ESP32 Series Datasheet v5.3, Table 4-2: the least and the most of each range for no core and
 /// both, and halfway for one. The 40 MHz row goes on from the 160 MHz and 80 MHz ones. The deep
-/// sleep's row is the one with the RTC timer and memory on. Table 5-4 has
-/// the middle of its receive range, and each transmit row's average over half in frames and half
-/// receiving, from which a frame's own current comes.
+/// sleep's row is the one with the RTC timer and memory on. The radio's rows are the peaks of the
+/// ESP32-WROOM-32E datasheet v2.1, Table 16.
 fn draw() -> Value {
     let amp = |value: f64| json!({ "value": value, "unit": "A" });
     let row = |idle: f64, one: f64, two: f64| json!({ "idle": amp(idle), "one_core": amp(one), "two_cores": amp(two) });
     json!({
-        "off": amp(1e-6), "light_sleep": amp(800e-6), "deep_sleep": amp(10e-6), "wifi_rx": amp(0.0975),
-        "wifi_tx": { "dsss": amp(0.3825), "ofdm": amp(0.2825), "ht": amp(0.2625) },
+        "off": amp(1e-6), "light_sleep": amp(800e-6), "deep_sleep": amp(10e-6), "wifi_rx": amp(0.112),
+        "wifi_tx": { "dsss": amp(0.379), "ofdm": amp(0.276), "ht": amp(0.258) },
         "cpu": {
             "mhz_40": row(0.0165, 0.0205, 0.0245), "mhz_80": row(0.020, 0.0255, 0.031),
             "mhz_160": row(0.027, 0.0355, 0.044), "mhz_240": row(0.030, 0.049, 0.068),
@@ -759,8 +758,8 @@ fn a_station_with_a_draw_joins_and_draws_the_radios_rows() {
     let mut fine = open();
     let mut rows = std::collections::BTreeSet::new();
     let currents = [
-        ("receive", 0.0975),
-        ("a frame at 1 Mbps", 0.3825),
+        ("receive", 0.112),
+        ("a frame at 1 Mbps", 0.379),
         ("one core", 0.049),
     ];
     // Finer than the 192 us preamble of a frame at 1 Mbps.

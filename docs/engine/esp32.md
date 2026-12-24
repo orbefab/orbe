@@ -50,7 +50,7 @@ A part with [`draw`](netlist.md#esp32) draws its own current from `VCC` to `GND`
 
 Table 4-2 of the ESP32 Series Datasheet v5.3 gives each clock a range, such as 30 mA to 68 mA at 240 MHz, and does not say what the cores do at its ends. A part can take the low end for two idle cores and the high end for two running ones. Its light sleep is 0.8 mA, and its deep sleep 10 uA with the RTC timer and memory on.
 
-Table 5-4 gives the radio's currents, and its transmit rows are measured at a 50% duty cycle, such as 240 mA at 1 Mbps. A row of `draw` is the current while a frame is on the air, so a part takes twice the sheet's figure less the current of the other half. With receiving there, 97.5 mA, a frame at 1 Mbps draws 382.5 mA. The sheet does not say what the chip does in the other half, so that is an estimate.
+A transmit row is the current while a frame is on the air, which is the peak at a 100% duty cycle. Table 16 of the ESP32-WROOM-32E datasheet v2.1 has it: 379 mA for 802.11b at 1 Mbps, 276 mA for 802.11g at 54 Mbps and 258 mA for 802.11n at MCS7, and 112 mA for receiving. Table 5-4 of the chip's own datasheet gives its transmit rows at a 50% duty cycle, such as 240 mA at 1 Mbps.
 
 ## Wi-Fi
 

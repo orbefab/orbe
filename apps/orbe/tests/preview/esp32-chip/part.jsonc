@@ -1,6 +1,7 @@
 // The classic ESP32 as a bare chip, for the runs in apps/orbe/tests/preview/esp32.rs. The pins are
 // numbered in their order here, not by a package. The electrical values are ESP32 Series Datasheet
-// v5.3's at 3.3 V and 25 C.
+// v5.3's at 3.3 V and 25 C, and the
+// radio's currents the ESP32-WROOM-32E Datasheet v2.1's.
 {
   "format": 14,
   "part": "esp32-chip",
@@ -43,11 +44,11 @@
       "off": { "value": 1e-6, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, power off, CHIP_PU low, 1 uA", "basis": "typical" } } },
       "light_sleep": { "value": 0.0008, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, Light-sleep, 0.8 mA", "basis": "typical" } } },
       "deep_sleep": { "value": 1e-5, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 4-2, Deep-sleep, RTC timer + RTC memory, 10 uA", "basis": "typical" } } },
-      "wifi_rx": { "value": 0.0975, "unit": "A", "source": { "datasheet": { "doc": "ESP32 Series Datasheet v5.3", "at": "Table 5-4, Receive 802.11b/g/n, 95 mA to 100 mA, the middle", "basis": "typical" } } },
+      "wifi_rx": { "value": 0.112, "unit": "A", "source": { "datasheet": { "doc": "ESP32-WROOM-32E & ESP32-WROOM-32UE Datasheet v2.1", "at": "Table 16, RX 802.11b/g/n, 20 MHz, peak 112 mA", "basis": "typical" } } },
       "wifi_tx": {
-        "dsss": { "value": 0.3825, "unit": "A", "source": { "estimate": { "note": "Table 5-4 of ESP32 Series Datasheet v5.3 has 240 mA for 802.11b at 1 Mbps and +19.5 dBm, measured at a 50% duty cycle. Taken as half in frames and half at the 97.5 mA of receiving, a frame draws 2 x 240 mA - 97.5 mA." } } },
-        "ofdm": { "value": 0.2825, "unit": "A", "source": { "estimate": { "note": "Table 5-4 of ESP32 Series Datasheet v5.3 has 190 mA for 802.11g at 54 Mbps and +16 dBm, measured at a 50% duty cycle. Taken as half in frames and half at the 97.5 mA of receiving, a frame draws 2 x 190 mA - 97.5 mA." } } },
-        "ht": { "value": 0.2625, "unit": "A", "source": { "estimate": { "note": "Table 5-4 of ESP32 Series Datasheet v5.3 has 180 mA for 802.11n at MCS7 and +14 dBm, measured at a 50% duty cycle. Taken as half in frames and half at the 97.5 mA of receiving, a frame draws 2 x 180 mA - 97.5 mA." } } },
+        "dsss": { "value": 0.379, "unit": "A", "source": { "datasheet": { "doc": "ESP32-WROOM-32E & ESP32-WROOM-32UE Datasheet v2.1", "at": "Table 16, TX 802.11b, 20 MHz, 1 Mbps, 19.5 dBm, peak 379 mA at a 100% duty cycle", "basis": "typical" } } },
+        "ofdm": { "value": 0.276, "unit": "A", "source": { "datasheet": { "doc": "ESP32-WROOM-32E & ESP32-WROOM-32UE Datasheet v2.1", "at": "Table 16, TX 802.11g, 20 MHz, 54 Mbps, 15 dBm, peak 276 mA at a 100% duty cycle", "basis": "typical" } } },
+        "ht": { "value": 0.258, "unit": "A", "source": { "datasheet": { "doc": "ESP32-WROOM-32E & ESP32-WROOM-32UE Datasheet v2.1", "at": "Table 16, TX 802.11n, 20 MHz, MCS7, 13 dBm, peak 258 mA at a 100% duty cycle", "basis": "typical" } } },
       },
       "cpu": {
         "mhz_40": {
