@@ -2,7 +2,7 @@
 //! delivers through its USARTs and its TWI, the records it sends, and the faults and notes it
 //! reports.
 //!
-//! Unstable, 0.x. [docs/engine/mcu.md](../../../docs/engine/mcu.md) says what a chip implements
+//! Unstable. [docs/engine/mcu.md](../../../docs/engine/mcu.md) says what a chip implements
 //! and what the engine keeps.
 
 mod fault;

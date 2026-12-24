@@ -10,6 +10,11 @@
 # --stored none, or when no published release has a catalog.tar.gz, the catalog starts again
 # from the working tree.
 #
+# A release from 1.0.0 on never builds on the catalog of a release before 1.0.0, so there the
+# catalog starts again too, wherever the stored one came from. Each index row's `orbe` tells: a
+# release before 1.0.0 wrote none from 1.0.0 on, and a catalog that started again holds none from
+# before. The run fails when a stored catalog holds both, or a row's `orbe` does not read.
+#
 # --version names the release. The Release workflow passes the tag's version. Without it the
 # release is the workspace version in Cargo.toml when it is newer than every tag, else the
 # minor after the newest tag.
@@ -94,6 +99,36 @@ if [[ -z $stored ]]; then
       exit 1
       ;;
   esac
+fi
+if [[ $stored != none && ${version%%.*} -ge 1 ]]; then
+  if ! before=$(python3 - "$stored/index.json" <<'EOF'
+import json
+import re
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as file:
+        rows = json.load(file)["items"]
+    ages = set()
+    for row in rows:
+        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", row.get("orbe") or ""):
+            sys.exit(f"{row['name']}@{row['version']} names no orbe release")
+        ages.add(row["orbe"].startswith("0."))
+except (AttributeError, KeyError, TypeError, ValueError) as error:
+    sys.exit(f"its index.json does not read: {error!r}")
+if len(ages) != 1:
+    sys.exit("it holds records from before 1.0.0 and from after" if ages else "it holds no record")
+print("yes" if ages.pop() else "no")
+EOF
+  ); then
+    echo "scripts/registry.sh: cannot tell which release the stored catalog is from, so $version is not built on it." >&2
+    echo "Pass --stored <dir>, the unpacked catalog.tar.gz of a release from 1.0.0 on, or --stored none to start the catalog again, with no stored record." >&2
+    exit 1
+  fi
+  if [[ $before == yes ]]; then
+    echo "scripts/registry.sh: the stored catalog is of a release before 1.0.0, so the catalog of $version starts again from the working tree" >&2
+    stored=none
+  fi
 fi
 stored_args=()
 if [[ $stored != none ]]; then

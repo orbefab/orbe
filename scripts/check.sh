@@ -4,7 +4,7 @@
 # `lint` runs shellcheck on every shell script git tracks or would add, `scripts/main-baseline.test.sh`,
 # `scripts/check-lock.test.sh`, `scripts/site-assemble.test.sh`, `scripts/next-version.test.sh`,
 # `scripts/release-checks.test.sh`, `scripts/block-timing.test.sh`, `scripts/ci-scope.test.sh`,
-# `scripts/check-stored-blocks.test.sh`,
+# `scripts/check-stored-blocks.test.sh`, `scripts/registry.test.sh`,
 # `scripts/ci-budget.test.mjs`,
 # `scripts/site-wrangler.sh check`,
 # `scripts/check-toolchains.sh`,
@@ -13,8 +13,8 @@
 # orbe-engine's `runner` on, a check that no Cargo.toml turns that gate on, and clippy on
 # orbe-model, orbe-scene, orbe-session and orbe-wasm for wasm32. `lint --no-rust` runs only the
 # steps before scripts/core-deps.sh: shellcheck, the main-baseline, check-lock, site-assemble,
-# next-version, release-checks, block-timing, ci-scope, check-stored-blocks and ci-budget tests, the wrangler lock check,
-# the toolchain check, ruff, vulture and knip.
+# next-version, release-checks, block-timing, ci-scope, check-stored-blocks, registry and ci-budget tests, the
+# wrangler lock check, the toolchain check, ruff, vulture and knip.
 # `fast` runs `lint`, then `rust`, except when `scripts/ci-scope.sh --worktree origin/main`
 # prints `rust=false` (including uncommitted and untracked edits), in which case it runs only
 # what `lint --no-rust` runs.
@@ -94,6 +94,7 @@ lint_tracked() {
   scripts/block-timing.test.sh
   scripts/ci-scope.test.sh
   scripts/check-stored-blocks.test.sh
+  scripts/registry.test.sh
   node --test --test-reporter=dot scripts/ci-budget.test.mjs
   scripts/site-wrangler.sh check
   scripts/check-toolchains.sh

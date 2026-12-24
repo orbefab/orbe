@@ -63,7 +63,7 @@ scripts/queue.sh cargo nextest run -p orbe-net --test induction
 scripts/diff-esp32s3.sh
 ```
 
-5. Draw the card pictures from main and merge them before the tag, so the pictures match the catalog this release serves. `scripts/site.sh` builds the working tree at this commit's orbe version, on the catalog of the newest published release.
+5. Draw the card pictures from main and merge them before the tag, so the pictures match the catalog this release serves. `scripts/site.sh` builds the working tree at this commit's orbe version, on the catalog of the newest published release. For 1.0.0 that release is a 0.x one, so `scripts/registry.sh` starts the catalog again from the tree.
 
 ```sh
 git switch -c pictures-X.Y.Z origin/main
@@ -73,7 +73,7 @@ node apps/site/scripts/pictures.ts check
 git status --short apps/site/pictures
 ```
 
-When it drew new pictures, look at a few, commit `apps/site/pictures`, open the pull request and merge it once CI passes. When `git status` lists nothing, there is no pull request. From this merge until publishing, a push to main does not deploy, and the site keeps the last release. The Site workflow builds on the published catalog, and its pictures check fails there. Its build may fail before that, when main refuses a part of that catalog, as after a rule for parts got stricter. Either one ends when the release is published, so there is nothing to fix.
+When it drew new pictures, open each one. No check judges how a picture looks, so a wrong one ships with the tag unless you see it. After an engine or viewer change, draw them all again with `pnpm --filter @orbe/site pictures -- --all`, since the check does not see such a change. Fix what is wrong, commit `apps/site/pictures`, open the pull request and merge it once CI passes. When `git status` lists nothing, there is no pull request. From this merge until publishing, a push to main does not deploy, and the site keeps the last release. The Site workflow builds on the published catalog, and its pictures check fails there. Its build may fail before that, when main refuses a part of that catalog, as after a rule for parts got stricter. Either one ends when the release is published, so there is nothing to fix.
 
 6. Bump the workspace version with `scripts/bump-version.sh`, and merge that pull request before the tag. The script updates `Cargo.toml`, `docs/engine/run-folder.md` and `Cargo.lock`, and fails if `Cargo.lock` changes anything other than workspace crate `version` lines.
 
@@ -81,18 +81,19 @@ When it drew new pictures, look at a few, commit `apps/site/pictures`, open the 
 scripts/bump-version.sh X.Y.Z
 ```
 
-Once it merges, run the Release workflow as a dry run of main and wait for it to pass. Download its `pictures` artifact and open a sample of the Block and part pictures, with each part and Block changed since the last release. No check judges how a picture looks, so a wrong one ships with the tag unless you see it. Fix it on main before the tag.
+Once it merges, run the Release workflow as a dry run of main and wait for it to pass. Download its `catalog` artifact and count its records by the orbe each needs. The rows at X.Y.Z are what this release publishes, and the rest is what the last release served. At 1.0.0 every row is at 1.0.0.
 
 ```sh
 gh workflow run release.yml --ref main
 gh run list --workflow release.yml --branch main --limit 1
-gh run download RUN_ID --name pictures --dir .scratch/dry-run-pictures
-tar -xzf .scratch/dry-run-pictures/pictures.tar.gz -C .scratch/dry-run-pictures
+gh run download RUN_ID --name catalog --dir .scratch/dry-run-catalog
+tar -xzf .scratch/dry-run-catalog/catalog.tar.gz -C .scratch/dry-run-catalog
+jq -r '.items[] | "\(.orbe) \(.type)"' .scratch/dry-run-catalog/index.json | sort | uniq -c
 ```
 
 ## Tag
 
-7. Tag the current `origin/main` and push the tag, then wait until the Release workflow passes. It builds Linux x86_64, Linux arm64 and macOS arm64, installs each archive on its own runner and runs every Block's tests with it, builds `catalog.tar.gz`, the tag's parts and Blocks published onto the catalog of the newest published release, runs `orbe check` on every Block stored there since 1.0.0, then puts the archives and the catalog in a draft. It does not publish.
+7. Tag the current `origin/main` and push the tag, then wait until the Release workflow passes. It builds Linux x86_64, Linux arm64 and macOS arm64, installs each archive on its own runner and runs every Block's tests with it, builds `catalog.tar.gz`, the tag's parts and Blocks published onto the catalog of the newest published release, or a catalog of the tag alone at 1.0.0, runs `orbe check` on every Block stored there since 1.0.0, then puts the archives and the catalog in a draft. It does not publish.
 
 Its `Part models` job runs the `packages/cad` tests and rebuilds every part model, and a failed test or build fails the run and holds the draft. Its last step compares the rebuilt models with the commit and reports a change as a warning without failing the run, since a model can build to other GLB bytes on another CPU. When that step reports a change, read the diff in its log. A GLB hash that moved at the same size can come from the runner's CPU, which the log names. Any other change means a committed model is stale. The tag already holds those files, so rebuild that part with `scripts/model.sh <id>` on main for the next release.
 

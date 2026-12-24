@@ -7,7 +7,7 @@ import { INSTALL_STEPS } from "@orbe/brand/message";
 
 /** What orbe does, at length. */
 export const ABOUT =
-  "orbe runs your firmware on simulated parts and checks the build against each part's datasheet. It checks the firmware, the wiring, the power and the parts' limits, and says what failed and why. It runs Arduino Nano and Uno boards, and ESP32-S3 boards and devices, with Wi-Fi on the ESP32-S3.";
+  "orbe runs your firmware on a simulated board with the rest of the circuit. It compares voltages and currents with each part's datasheet, and finds wiring mistakes such as a missing ground. It runs Arduino Nano and Uno boards, and ESP32-S3 boards and devices with Wi-Fi.";
 
 export const HERO = {
   title: "Try your next project before you buy the parts.",
@@ -29,8 +29,8 @@ export const SEARCH = {
 };
 
 export const AGENTS_SECTION = {
-  title: "orbe plugs into the agent you already use",
-  lead: "orbe is a command line tool (CLI), so any AI agent that can run commands can use it.",
+  title: "Works with any AI agent that can run commands",
+  lead: "orbe is a command line tool (CLI). Your agent installs it and runs it for you.",
 };
 
 export const CONVERSATION = {
@@ -182,13 +182,11 @@ export const CLOSING = {
 /** Where an agent reads on, in Markdown. */
 export const ORBE_LINKS = `- [orbe for agents](https://orbefab.com/orbe/llms.txt): every page, Block and part
 - [Docs](https://orbefab.com/orbe/): install orbe, update it, and what to ask your agent
-- [Blocks](https://orbefab.com/orbe/blocks/): small circuits that work, to play with in a browser
+- [Blocks](https://orbefab.com/orbe/blocks/): working example circuits to run in a browser
 - [Parts](https://orbefab.com/orbe/parts/): the catalog`;
 
 /** What /llms.txt says. */
 export const LLMS = `# Orbefab
-
-> For people who make things move.
 
 ## orbe
 

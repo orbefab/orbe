@@ -19,14 +19,14 @@ Before a push, run `scripts/check.sh lint` and the tests of the crates you chang
 | --- | --- |
 | [`apps/orbe`](../apps/orbe/) | The `orbe` CLI in Rust. `orbe` is the binary. |
 | [`apps/viewer`](../apps/viewer/) | The page `orbe show` serves. |
-| [`apps/home`](../apps/home/) | The home page of orbefab.com. [`docs/site.md`](site.md#the-home-page) says how to build and check it. |
-| [`apps/site`](../apps/site/) | The site at orbefab.com/orbe: the parts catalog, the Blocks live in 3D, and the registry. [`docs/site.md`](site.md) says how to build, check and deploy it. |
+| [`apps/home`](../apps/home/) | The home page of orbefab.com. See [`docs/site.md`](site.md#the-home-page). |
+| [`apps/site`](../apps/site/) | The site at orbefab.com/orbe: the parts catalog, the Blocks live in 3D, and the registry. See [`docs/site.md`](site.md). |
 | [`packages/scene`](../packages/scene/) | `orbe-scene` reads and checks scenes and part files and turns them into a netlist. |
 | [`packages/session`](../packages/session/) | `orbe-session` is a live session. |
 | [`packages/render`](../packages/render/) | `orbe-render` draws a scene as the viewer shows it, on the CPU, into a PNG, for `orbe render`, `orbe draw` and `orbe sheet --pictures`. Only `orbe` uses it, so the site's WASM never holds it, and `scripts/core-deps.sh` fails when another crate depends on it. |
-| [`packages/wasm`](../packages/wasm/) | `orbe-wasm` runs a Block live in a browser Web Worker. [`docs/wasm.md`](wasm.md) says how to build and load it. |
+| [`packages/wasm`](../packages/wasm/) | `orbe-wasm` runs a Block live in a browser Web Worker. See [`docs/wasm.md`](wasm.md). |
 | [`packages/registry`](../packages/registry/) | `orbe-registry` builds a registry of parts and Blocks for `orbe registry build`. [`docs/registry.md`](registry.md) is the contract a client reads it by. |
-| [`packages/engine`](../packages/engine/) | The simulation engine in Rust: the netlist and run folder, the circuit solver, and its test circuits and firmware. [`docs/engine`](engine/README.md) says how it fits together. |
+| [`packages/engine`](../packages/engine/) | The simulation engine in Rust: the netlist and run folder, the circuit solver, and its test circuits and firmware. See [`docs/engine`](engine/README.md). |
 | [`packages/cores`](../packages/cores/) | Instruction-set cores. `xtensa` runs the ESP32 and ESP32-S3 cores, and `avr` runs the AVR instruction set. A core never names a vendor's registers. |
 | [`packages/socs`](../packages/socs/) | Chips around a core. `espressif` is the ESP32-S3 and `microchip` is the ATmega328P. A chip never decodes a CPU's instructions. |
 | [`packages/scratch`](../packages/scratch/) | `orbe-scratch`, the temp folder the tests use. It is removed when it drops, even when a test panics, and folders a test locked are opened first. It also holds one read-only copy of `parts/` per test run, which test projects hard-link to, so no test can change the checkout. |
@@ -35,7 +35,7 @@ Before a push, run `scripts/check.sh lint` and the tests of the crates you chang
 | [`packages/asset-step`](../packages/asset-step/) | Imports each part's 3D model and checks it against the part's pins. |
 | [`packages/cad`](../packages/cad/) | Helpers for part models. A part's `model.py` uses build123d and these helpers. |
 | [`parts/`](../parts/) | The parts catalog. Each folder is one real part: `part.jsonc`, `model.py` when the model is built here, its 3D model and `asset.json`. |
-| [`blocks/`](../blocks/) | Blocks: small circuits that work, each with its scene, firmware and tests. `orbe add <block>` installs one into a project. |
+| [`blocks/`](../blocks/) | Blocks: working example circuits, each with its scene, firmware and tests. `orbe add <block>` installs one into a project. |
 | [`registry.jsonc`](../registry.jsonc) | Names the official registry, `@orbefab`, that `orbe registry build .` builds from `parts/` and `blocks/`. |
 | [`scripts/`](../scripts/) | The checks. `check.sh` runs them in tiers, and its header says what each tier runs. `scripts/check-assets.sh`, which the Release workflow runs, `scripts/check-release.sh`, which runs on a release archive, and `scripts/diff-esp32s3.sh`, a by-hand pre-release differential check of stock ESP32-S3 apps against Espressif's QEMU on Linux, are in no tier. `scripts/release-build.sh` builds a release binary with the viewer, and `scripts/install.sh` is the install script the site serves. `scripts/check-release.sh` checks that archive's sha256, installs it with `scripts/install.sh --tarball` and refuses a wrong checksum, and runs a newcomer's first commands on the installed `orbe`, including the viewer page, its session socket and one part model. The Release workflow runs it on each target, then runs every Block's tests with the installed binary, and attests each archive's build, so `gh attestation verify <archive> --repo orbefab/orbe` shows that it built that archive from its tag. `scripts/model.sh` builds a part's model. Run `scripts/bless.sh` after changing a viewer message type, to rewrite the viewer's `protocol.ts`. `scripts/registry.sh` builds the registry the next release serves, the working tree published onto the catalog the site stores. `scripts/next-version.sh` lists what changed since the last tag, and `scripts/release-checks.sh` prints which by-hand checks the release needs. [`.agents/skills/release/SKILL.md`](../.agents/skills/release/SKILL.md) is the order for cutting a release. |
 | [`skills/orbe`](../skills/orbe/SKILL.md) | The stub an agent installs. |
